@@ -35,8 +35,6 @@ export interface Totals {
   cost: number;
   /** Tokens of models with no known price, left out of cost. */
   unpricedTokens: number;
-  /** Hours whose kind of work was decided by the agent's kind alone: nothing said what it was. */
-  guessedHours: number;
 }
 
 export interface TypeRow extends Totals {
@@ -109,7 +107,6 @@ const emptyTotals = (): Totals => ({
   tokens: 0,
   cost: 0,
   unpricedTokens: 0,
-  guessedHours: 0,
 });
 const emptyGroups = (): GroupHours => ({ technical: 0, 'non-technical': 0, other: 0 });
 
@@ -150,16 +147,22 @@ function usageCost(list: TokenUsage[]): { tokens: number; cost: number; unpriced
   return { tokens, cost, unpriced };
 }
 
-export function buildReport(data: ReportingResponse, filters: Filters): Report {
-  const nowMs = Date.parse(data.now);
-  const bucket: Report['bucket'] = data.days > 60 ? 'week' : 'day';
-  const agents = new Map(data.agents.map((a) => [a.id, a]));
+/** Looks agents up by id, with the project each one's work counts for. */
+function lookup(list: ReportingAgent[]) {
+  const agents = new Map(list.map((a) => [a.id, a]));
   /** The session a sub-agent belongs to carries its project and story. */
   const root = (id: string): ReportingAgent | undefined => {
     const a = agents.get(id);
     return a?.parentId ? (agents.get(a.parentId) ?? a) : a;
   };
   const projectOf = (id: string) => agents.get(id)?.project ?? root(id)?.project ?? NO_PROJECT;
+  return { agents, root, projectOf };
+}
+
+export function buildReport(data: ReportingResponse, filters: Filters): Report {
+  const nowMs = Date.parse(data.now);
+  const bucket: Report['bucket'] = data.days > 60 ? 'week' : 'day';
+  const { agents, root, projectOf } = lookup(data.agents);
   const sort = (agentId: string, declared: WorkType | null, texts: (string | null | undefined)[]) => {
     const r = root(agentId);
     return workType({ declared: declared ?? r?.workType ?? null, kind: r?.kind ?? 'other', texts: [...texts, r?.story] });
@@ -208,7 +211,6 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
       row.requests += 1;
       if (t.outcome === 'finished') row.finished += 1;
       if (t.outcome !== 'running') row.ended += 1;
-      if (source === 'kind') row.guessedHours += hours;
     }
     byGroup[group] += hours;
     const day = days.get(bucketOf(start, bucket));
@@ -273,6 +275,83 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
     projects: [...new Set(data.agents.map((a) => projectOf(a.id)))].sort((a, b) => a.localeCompare(b)),
     noUsage: data.usage.length === 0,
     costLast7Days,
+  };
+}
+
+// ---- Tokens per minute, right now ----
+
+export interface RateFilters {
+  /** null for every project. */
+  project: string | null;
+  /** null for every model. */
+  model: string | null;
+  /** The rolling period: the last this many minutes, up to the window the data covers. */
+  minutes: number;
+}
+
+export interface Rate {
+  /** Tokens sent to the models per minute: fresh input, cache writes and cache reads. */
+  inPerMin: number;
+  /** The part of inPerMin read from the cache. */
+  cachedPerMin: number;
+  outPerMin: number;
+  /** API-equivalent dollars per hour at this rate; models with no known price are left out. */
+  costPerHour: number;
+  /** The period in RATE_SLICES equal slices, oldest first, each in tokens per minute. */
+  series: { in: number; out: number }[];
+  /** Agents (sub-agents included) that reported tokens in the period. */
+  agents: number;
+  /** Every model with tokens in the data, for the filter. */
+  models: string[];
+}
+
+export const RATE_SLICES = 30;
+
+/**
+ * The average tokens in and out per minute over the last `minutes`. Tokens count when they're
+ * reported, which is when a request ends: a long request lands all at once.
+ */
+export function buildRate(data: ReportingResponse, filters: RateFilters): Rate {
+  const nowMs = Date.parse(data.now);
+  const { projectOf } = lookup(data.agents);
+  const periodMs = filters.minutes * 60_000;
+  const from = nowMs - periodMs;
+  const sliceMinutes = filters.minutes / RATE_SLICES;
+  const series = Array.from({ length: RATE_SLICES }, () => ({ in: 0, out: 0 }));
+  const models = new Set<string>();
+  const agents = new Set<string>();
+  let tokensIn = 0;
+  let cached = 0;
+  let tokensOut = 0;
+  let cost = 0;
+
+  for (const u of data.usage) {
+    for (const m of u.usage) models.add(m.model);
+    const at = Date.parse(u.at);
+    if (at <= from) continue;
+    if (filters.project !== null && projectOf(u.agentId) !== filters.project) continue;
+    const slice = series[Math.min(RATE_SLICES - 1, Math.floor(((at - from) / periodMs) * RATE_SLICES))]!;
+    for (const m of u.usage) {
+      if (filters.model !== null && m.model !== filters.model) continue;
+      const into = m.input + m.cacheWrite + m.cacheRead;
+      tokensIn += into;
+      cached += m.cacheRead;
+      tokensOut += m.output;
+      cost += costOf(m) ?? 0;
+      slice.in += into / sliceMinutes;
+      slice.out += m.output / sliceMinutes;
+      agents.add(u.agentId);
+    }
+  }
+
+  return {
+    inPerMin: tokensIn / filters.minutes,
+    cachedPerMin: cached / filters.minutes,
+    outPerMin: tokensOut / filters.minutes,
+    costPerHour: (cost / filters.minutes) * 60,
+    series,
+    agents: agents.size,
+    models: [...models].sort((a, b) => a.localeCompare(b)),
   };
 }
 

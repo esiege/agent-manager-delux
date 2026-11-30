@@ -3,7 +3,7 @@
 
 import '@mantine/charts/styles.css';
 
-import { BarChart, DonutChart } from '@mantine/charts';
+import { BarChart, DonutChart, Sparkline } from '@mantine/charts';
 import {
   WORK_GROUP_LABEL,
   WORK_TYPE_INFO,
@@ -28,7 +28,7 @@ import {
   Title,
   Tooltip,
 } from '@mantine/core';
-import { IconInfoCircle } from '@tabler/icons-react';
+import { IconArrowDownRight, IconArrowUpRight, IconFlame, IconInfoCircle } from '@tabler/icons-react';
 import { useLocalStorage } from '@mantine/hooks';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -37,7 +37,7 @@ import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
 import { allowancePerDay, calibrate, DEFAULT_PLAN, type PlanSettings } from '../lib/plans';
-import { buildReport, formatCost, formatCount, formatHours, type GroupHours, type Report, type TypeRow } from '../lib/reporting';
+import { buildRate, buildReport, formatCost, formatCount, formatHours, type GroupHours, type Report, type TypeRow } from '../lib/reporting';
 import { useUrlState } from '../lib/urlState';
 import { usePolling } from '../lib/usePolling';
 
@@ -47,6 +47,17 @@ const WINDOWS = [
   { value: '90', label: '90 days' },
   { value: '365', label: '1 year' },
 ];
+
+/** The rolling periods of the tokens-per-minute header, in minutes. */
+const RATE_PERIODS = [
+  { value: '5', label: '5 min', text: '5 minutes' },
+  { value: '15', label: '15 min', text: '15 minutes' },
+  { value: '60', label: '1 hour', text: 'hour' },
+  { value: '1440', label: '24 hours', text: '24 hours' },
+];
+const DEFAULT_RATE_PERIOD = '15';
+/** The header reads its own day of data, often: the report below reloads every 5 minutes. */
+const RATE_POLL_MS = 30_000;
 
 /** Plan view: usage as a share of the plan's limit, measured in API-equivalent dollars (lib/plans). */
 interface PlanView {
@@ -141,6 +152,134 @@ function TypeLabel({ type, guessed }: { type: WorkType; guessed?: boolean }) {
         </Tooltip>
       )}
     </Group>
+  );
+}
+
+function RateStat({
+  label,
+  icon,
+  value,
+  unit,
+  note,
+  color,
+  trend,
+}: {
+  label: string;
+  icon: ReactNode;
+  value: string;
+  unit: string;
+  note: string;
+  color: string;
+  trend?: number[];
+}) {
+  return (
+    <div className="am-live-stat">
+      <Group gap={6} wrap="nowrap" c="dimmed">
+        {icon}
+        <Text size="sm">{label}</Text>
+      </Group>
+      <Group gap={6} align="baseline" wrap="nowrap">
+        <Text fz={40} fw={700} lh={1.15} style={{ fontVariantNumeric: 'tabular-nums', color }}>
+          {value}
+        </Text>
+        <Text size="sm" c="dimmed">
+          {unit}
+        </Text>
+      </Group>
+      <Text size="xs" c="dimmed" mih={18}>
+        {note}
+      </Text>
+      {trend && <Sparkline h={36} mt={4} data={trend} color={color} curveType="monotone" fillOpacity={0.3} strokeWidth={1.5} aria-hidden />}
+    </div>
+  );
+}
+
+/**
+ * The header: tokens in and out per minute over a rolling period, for the page's project and one
+ * model or all. Loads its own last day of data so it stays current.
+ */
+function LiveRate({ project }: { project: string | null }) {
+  const { params, update } = useUrlState();
+  const period = RATE_PERIODS.find((p) => p.value === params.get('rate')) ?? RATE_PERIODS.find((p) => p.value === DEFAULT_RATE_PERIOD)!;
+  const model = params.get('model');
+  const { data } = usePolling<ReportingResponse>('reporting:rate', (signal) => api.reporting(1, signal), { intervalMs: RATE_POLL_MS });
+  const rate = useMemo(() => (data ? buildRate(data, { project, model, minutes: Number(period.value) }) : null), [data, project, model, period]);
+  const models = useMemo(() => [...new Set([...(rate?.models ?? []), ...(model ? [model] : [])])], [rate, model]);
+  const live = !!rate && rate.inPerMin + rate.outPerMin > 0;
+  const fresh = rate ? rate.inPerMin - rate.cachedPerMin : 0;
+  const count = (n: number) => (rate ? formatCount(n) : '–');
+
+  return (
+    <Paper withBorder radius="md" p="md" mb="md" className="am-live" component="section" aria-label="Tokens per minute">
+      <Group justify="space-between" align="flex-start" gap="sm" mb="sm" wrap="wrap">
+        <Stack gap={2}>
+          <Group gap={8} wrap="nowrap">
+            <span className={`am-live-dot${live ? ' am-live-dot-on' : ''}`} aria-hidden />
+            <Title order={2} size="h4">
+              Tokens per minute
+            </Title>
+            <Tooltip
+              label="The average over the period. Tokens are counted when an agent reports them, which is when a request ends, so a long request lands all at once."
+              multiline
+              maw={320}
+            >
+              <IconInfoCircle size={16} color="var(--mantine-color-dimmed)" aria-label="About tokens per minute" />
+            </Tooltip>
+          </Group>
+          <Text size="xs" c="dimmed">
+            {live ? `${rate.agents} agent${rate.agents === 1 ? '' : 's'} reporting` : rate ? 'Quiet' : 'Loading'} · last {period.text} ·{' '}
+            {project ?? 'all projects'} · {model ?? 'all models'}
+          </Text>
+        </Stack>
+        <Group gap="sm" wrap="wrap">
+          <Select
+            aria-label="Model"
+            placeholder="All models"
+            size="xs"
+            data={models}
+            value={model}
+            onChange={(value) => update({ model: value })}
+            clearable
+            w={210}
+          />
+          <SegmentedControl
+            aria-label="Rolling period"
+            size="xs"
+            data={RATE_PERIODS.map(({ value, label }) => ({ value, label }))}
+            value={period.value}
+            onChange={(value) => update({ rate: value === DEFAULT_RATE_PERIOD ? null : value })}
+          />
+        </Group>
+      </Group>
+      <SimpleGrid cols={{ base: 1, xs: 3 }} spacing="md">
+        <RateStat
+          label="In"
+          icon={<IconArrowDownRight size={16} />}
+          value={count(rate?.inPerMin ?? 0)}
+          unit="/ min"
+          note={rate && rate.inPerMin > 0 ? `${formatCount(fresh)} fresh, ${formatCount(rate.cachedPerMin)} read from cache` : 'prompts, files and cache'}
+          color="var(--am-series-technical)"
+          trend={rate?.series.map((s) => s.in)}
+        />
+        <RateStat
+          label="Out"
+          icon={<IconArrowUpRight size={16} />}
+          value={count(rate?.outPerMin ?? 0)}
+          unit="/ min"
+          note="what the models wrote"
+          color="var(--am-series-nontechnical)"
+          trend={rate?.series.map((s) => s.out)}
+        />
+        <RateStat
+          label="Burn rate"
+          icon={<IconFlame size={16} />}
+          value={rate ? formatCost(rate.costPerHour) : '–'}
+          unit="/ hour"
+          note="at API list prices, at this rate"
+          color="var(--mantine-color-text)"
+        />
+      </SimpleGrid>
+    </Paper>
   );
 }
 
@@ -507,21 +646,12 @@ function NoUsageYet() {
 }
 
 function Notes({ report, plan }: { report: Report; plan: PlanView | null }) {
-  const guessed = report.totals.hours ? report.totals.guessedHours / report.totals.hours : 0;
   const notes: ReactNode[] = [];
   if (report.noUsage) {
     notes.push(
       <>
         <b>No token counts yet.</b> Each PC starts sending them once it's on agentctl version 3: ask an agent on each PC to follow{' '}
         <code>update.md</code> (the Instructions tab has the link). Costs then fill in from that point on.
-      </>,
-    );
-  }
-  if (guessed > 0.25) {
-    notes.push(
-      <>
-        <b>{Math.round(guessed * 100)}% of the hours were sorted by guesswork:</b> nothing said what kind of work they were, so Claude Code
-        sessions count as feature development. Agents on version 3 name it with <code>agentctl story --type</code>.
       </>,
     );
   }
@@ -636,6 +766,7 @@ export function ReportingPage() {
           onChange={(value) => update({ days: value === '30' ? null : value })}
         />
       </PageHeader>
+      <LiveRate project={project} />
       {billing === 'plan' && <PlanControls settings={settings} costLast7Days={report?.costLast7Days ?? 0} onChange={setSettings} />}
       {!report ? (
         error ? (

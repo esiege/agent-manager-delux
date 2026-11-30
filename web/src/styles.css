@@ -1014,3 +1014,44 @@
     animation: none;
   }
 }
+
+/* The Reporting tab's header: tokens per minute, on a wash of the two series colors. */
+.am-live {
+  background:
+    radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--am-series-technical) 16%, transparent), transparent 60%),
+    radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--am-series-nontechnical) 14%, transparent), transparent 60%),
+    var(--mantine-color-body);
+  overflow: hidden;
+}
+
+.am-live-stat {
+  min-width: 0;
+}
+
+.am-live-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--am-series-other);
+}
+
+.am-live-dot-on {
+  background: var(--mantine-color-green-6);
+  animation: am-live-pulse 1.8s ease-out infinite;
+}
+
+@keyframes am-live-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--mantine-color-green-6) 60%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 9px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-live-dot-on {
+    animation: none;
+  }
+}
