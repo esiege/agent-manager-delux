@@ -319,7 +319,7 @@ function LiveRate({
           </Text>
         </Stack>
       </Group>
-      <SimpleGrid cols={{ base: 1, xs: 3 }} spacing="md">
+      <div className="am-live-grid">
         <RateStat
           label="In"
           icon={<IconArrowDownRight size={16} />}
@@ -352,7 +352,7 @@ function LiveRate({
           }
           color="var(--mantine-color-text)"
         />
-      </SimpleGrid>
+      </div>
     </Paper>
   );
 }
