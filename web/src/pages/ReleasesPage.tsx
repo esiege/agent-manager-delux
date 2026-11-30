@@ -102,7 +102,13 @@ function PlaytestNotes({ release, sent, onSaved }: { release: Release; sent: Fee
             <Textarea
               value={d}
               onChange={(e) => setDraft(i, e.currentTarget.value)}
-              placeholder="What you noticed: a bug, a feel, an idea"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                  e.preventDefault();
+                  if (!busy && filled.length > 0) void save();
+                }
+              }}
+              placeholder="What you noticed: a bug, a feel, an idea. Ctrl+Enter saves."
               autosize
               minRows={2}
               maxLength={4000}
