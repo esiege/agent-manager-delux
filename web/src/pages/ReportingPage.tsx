@@ -44,7 +44,9 @@ import {
   formatCost,
   formatCount,
   formatHours,
+  type Bucket,
   type GroupHours,
+  type Rate,
   type RateSlice,
   type Report,
   type TypeRow,
@@ -52,32 +54,36 @@ import {
 import { useUrlState } from '../lib/urlState';
 import { usePolling } from '../lib/usePolling';
 
-const WINDOWS = [
-  { value: '7', label: '7 days' },
-  { value: '30', label: '30 days' },
-  { value: '90', label: '90 days' },
-  { value: '365', label: '1 year' },
-];
-
-/** The rolling periods of the tokens-per-minute header, in minutes. */
-const RATE_PERIODS = [
+/** The page's period, in minutes: everything on the page covers the last this long. */
+const PERIODS = [
   { value: '5', label: '5 min', text: '5 minutes' },
   { value: '15', label: '15 min', text: '15 minutes' },
   { value: '60', label: '1 hour', text: 'hour' },
   { value: '1440', label: '24 hours', text: '24 hours' },
+  { value: '10080', label: '7 days', text: '7 days' },
+  { value: '43200', label: '30 days', text: '30 days' },
+  { value: '129600', label: '90 days', text: '90 days' },
+  { value: '525600', label: '1 year', text: 'year' },
 ];
-const DEFAULT_RATE_PERIOD = '15';
-/** The header reads its own day of data, often: the report below reloads every 5 minutes. */
-const RATE_POLL_MS = 30_000;
+type Period = (typeof PERIODS)[number];
+const DEFAULT_PERIOD = '43200';
+
+/** Periods of a day or less reload often, to stay current; longer ones every 5 minutes. */
+const SHORT_POLL_MS = 30_000;
+const LONG_POLL_MS = 5 * 60_000;
 
 /** Plan view: usage as a share of the plan's limit, measured in API-equivalent dollars (lib/plans). */
 interface PlanView {
   /** API-equivalent dollars the plan allows over the whole window; 0 until calibrated. */
   allowance: number;
-  /** Dollars the plan allows per bar of the per-day (or per-week) chart. */
+  /** Dollars the plan allows per bar of the chart over time. */
   perBucket: number;
-  days: number;
+  /** The period in words, as in "in the last 7 days". */
+  period: string;
 }
+
+/** How much of a day each bar of the chart over time covers. */
+const BUCKET_DAYS: Record<Bucket, number> = { minute: 1 / 1440, hour: 1 / 24, day: 1, week: 7 };
 
 const ofPlan = (cost: number, plan: PlanView) => (plan.allowance ? `${Math.round((cost / plan.allowance) * 100)}%` : '–');
 
@@ -103,7 +109,8 @@ function seriesWith(totals: GroupHours) {
   return GROUP_SERIES.filter((s) => totals[s.name as WorkGroup] > 0);
 }
 
-function shortDay(iso: string, bucket: Report['bucket']): string {
+function shortDay(iso: string, bucket: Bucket): string {
+  if (bucket === 'minute' || bucket === 'hour') return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   const [y, m, d] = iso.split('-').map(Number) as [number, number, number];
   const text = new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   return bucket === 'week' ? `Wk of ${text}` : text;
@@ -265,16 +272,10 @@ function RateStat({
 }
 
 /**
- * The header: tokens in and out per minute over a rolling period, for the page's project and one
- * model or all. Loads its own last day of data so it stays current.
+ * The header: tokens in and out per minute, averaged over the page's period, for the page's
+ * project and model.
  */
-function LiveRate({ project }: { project: string | null }) {
-  const { params, update } = useUrlState();
-  const period = RATE_PERIODS.find((p) => p.value === params.get('rate')) ?? RATE_PERIODS.find((p) => p.value === DEFAULT_RATE_PERIOD)!;
-  const model = params.get('model');
-  const { data } = usePolling<ReportingResponse>('reporting:rate', (signal) => api.reporting(1, signal), { intervalMs: RATE_POLL_MS });
-  const rate = useMemo(() => (data ? buildRate(data, { project, model, minutes: Number(period.value) }) : null), [data, project, model, period]);
-  const models = useMemo(() => [...new Set([...(rate?.models ?? []), ...(model ? [model] : [])])], [rate, model]);
+function LiveRate({ rate, project, model, period }: { rate: Rate | null; project: string | null; model: string | null; period: Period }) {
   const live = !!rate && rate.inPerMin + rate.outPerMin > 0;
   const fresh = rate ? rate.inPerMin - rate.cachedPerMin : 0;
   const count = (n: number) => (rate ? formatCount(n) : '–');
@@ -301,25 +302,6 @@ function LiveRate({ project }: { project: string | null }) {
             {project ?? 'all projects'} · {model ?? 'all models'}
           </Text>
         </Stack>
-        <Group gap="sm" wrap="wrap">
-          <Select
-            aria-label="Model"
-            placeholder="All models"
-            size="xs"
-            data={models}
-            value={model}
-            onChange={(value) => update({ model: value })}
-            clearable
-            w={210}
-          />
-          <SegmentedControl
-            aria-label="Rolling period"
-            size="xs"
-            data={RATE_PERIODS.map(({ value, label }) => ({ value, label }))}
-            value={period.value}
-            onChange={(value) => update({ rate: value === DEFAULT_RATE_PERIOD ? null : value })}
-          />
-        </Group>
       </Group>
       <SimpleGrid cols={{ base: 1, xs: 3 }} spacing="md">
         <RateStat
@@ -374,7 +356,7 @@ function Tiles({ report, plan }: { report: Report; plan: PlanView | null }) {
           value={ofPlan(t.cost, plan)}
           note={
             plan.allowance
-              ? `${formatCost(t.cost)} of ${formatCost(plan.allowance)} API-equivalent in ${plan.days} days`
+              ? `${formatCost(t.cost)} of ${formatCost(plan.allowance)} API-equivalent in the last ${plan.period}`
               : 'set the weekly % Claude shows, above'
           }
         />
@@ -462,15 +444,15 @@ function TimeByType({ report }: { report: Report }) {
 function TimeOverTime({ report, plan }: { report: Report; plan: PlanView | null }) {
   const data = report.byDay.map((d) => ({
     day: shortDay(d.day, report.bucket),
-    technical: Number(d.technical.toFixed(2)),
-    'non-technical': Number(d['non-technical'].toFixed(2)),
-    other: Number(d.other.toFixed(2)),
-    cost: Number(d.cost.toFixed(2)),
+    technical: Number(d.technical.toFixed(4)),
+    'non-technical': Number(d['non-technical'].toFixed(4)),
+    other: Number(d.other.toFixed(4)),
+    cost: Number(d.cost.toFixed(4)),
     tokens: d.tokens,
   }));
   return (
     <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md" mb="md">
-      <Section title={`Hours per ${report.bucket}`} description="When the requests started.">
+      <Section title={`Agent time per ${report.bucket}`} description="When the requests started.">
         <BarChart
           h={240}
           data={data}
@@ -746,9 +728,18 @@ function Notes({ report, plan }: { report: Report; plan: PlanView | null }) {
  * The Plan view's settings. Anthropic doesn't publish what a plan allows, so the owner types the
  * weekly percentage Claude shows and the page works out 100% from the last 7 days.
  */
-function PlanControls({ settings, costLast7Days, onChange }: { settings: PlanSettings; costLast7Days: number; onChange: (next: PlanSettings) => void }) {
+function PlanControls({
+  settings,
+  costLast7Days,
+  onChange,
+}: {
+  settings: PlanSettings;
+  /** null when the period is under 7 days: the page doesn't hold a week to set the limit from. */
+  costLast7Days: number | null;
+  onChange: (next: PlanSettings) => void;
+}) {
   const [percent, setPercent] = useState<number | string>('');
-  const weekly = calibrate(costLast7Days, Number(percent));
+  const weekly = costLast7Days === null ? null : calibrate(costLast7Days, Number(percent));
   return (
     <Group gap="xs" mb="md" align="center" wrap="wrap">
       <Text size="xs" c="dimmed">
@@ -774,6 +765,7 @@ function PlanControls({ settings, costLast7Days, onChange }: { settings: PlanSet
       </Button>
       <Text size="xs" c="dimmed">
         {settings.weekly > 0 ? `Plan allows about ${formatCost(settings.weekly)} a week at API prices.` : 'Not set yet.'}
+        {costLast7Days === null && ' Pick 7 days or more to set it.'}
       </Text>
       <Tooltip
         label="Plan limits follow compute, roughly API prices, not raw tokens: most tokens are cache reads, which cost a tenth of fresh input or less. Anthropic doesn't publish the limits, so read the weekly % from claude.ai Settings > Usage (or /usage in Claude Code) and this works out what 100% is from the last 7 days. Their week resets at a fixed time, so it's closest just before the reset."
@@ -788,13 +780,21 @@ function PlanControls({ settings, costLast7Days, onChange }: { settings: PlanSet
 
 export function ReportingPage() {
   const { params, update } = useUrlState();
-  const days = WINDOWS.some((w) => w.value === params.get('days')) ? Number(params.get('days')) : 30;
+  // "days" is the period's old name: links saved with it still work.
+  const asked = params.get('period') ?? (params.get('days') ? String(Number(params.get('days')) * 1440) : null);
+  const period = PERIODS.find((p) => p.value === asked) ?? PERIODS.find((p) => p.value === DEFAULT_PERIOD)!;
+  const minutes = Number(period.value);
+  // The data comes by whole days; a shorter period is cut from the last day (lib/reporting).
+  const days = Math.ceil(minutes / 1440);
   const project = params.get('project');
 
   const { data, error, updatedAt, refresh } = usePolling<ReportingResponse>(`reporting:${days}`, (signal) => api.reporting(days, signal), {
-    intervalMs: 5 * 60_000,
+    intervalMs: days === 1 ? SHORT_POLL_MS : LONG_POLL_MS,
   });
-  const report = useMemo(() => (data ? buildReport(data, { project }) : null), [data, project]);
+  const model = params.get('model');
+  const report = useMemo(() => (data ? buildReport(data, { project, model, minutes }) : null), [data, project, model, minutes]);
+  const rate = useMemo(() => (data ? buildRate(data, { project, model, minutes }) : null), [data, project, model, minutes]);
+  const allModels = useMemo(() => [...new Set([...(rate?.models ?? []), ...(model ? [model] : [])])], [rate, model]);
   const allProjects = useMemo(() => (data ? buildReport(data, { project: null }).projects : []), [data]);
 
   // Plan or API is how this browser's owner pays, not a filter of the view: kept in the browser.
@@ -803,7 +803,7 @@ export function ReportingPage() {
   const [settings, setSettings] = useLocalStorage<PlanSettings>({ key: 'am-reporting-plan-v2', defaultValue: DEFAULT_PLAN, getInitialValueInEffect: false });
   const plan: PlanView | null =
     billing === 'plan' && report
-      ? { allowance: allowancePerDay(settings) * days, perBucket: allowancePerDay(settings) * (report.bucket === 'week' ? 7 : 1), days }
+      ? { allowance: (allowancePerDay(settings) * minutes) / 1440, perBucket: allowancePerDay(settings) * BUCKET_DAYS[report.bucket], period: period.text }
       : null;
 
   return (
@@ -820,6 +820,22 @@ export function ReportingPage() {
           searchable
           w={200}
         />
+        <Tooltip
+          label="Tokens and cost are known per model. Agent time, requests and finished work go by the model the agent is on now."
+          multiline
+          maw={300}
+          openDelay={400}
+        >
+          <Select
+            aria-label="Model"
+            placeholder="All models"
+            data={allModels}
+            value={model}
+            onChange={(value) => update({ model: value })}
+            clearable
+            w={200}
+          />
+        </Tooltip>
         <SegmentedControl
           aria-label="Billing"
           data={[
@@ -830,14 +846,15 @@ export function ReportingPage() {
           onChange={(value) => setBilling(value as 'api' | 'plan')}
         />
         <SegmentedControl
-          aria-label="Time window"
-          data={WINDOWS}
-          value={String(days)}
-          onChange={(value) => update({ days: value === '30' ? null : value })}
+          aria-label="Period"
+          data={PERIODS.map(({ value, label }) => ({ value, label }))}
+          value={period.value}
+          onChange={(value) => update({ period: value === DEFAULT_PERIOD ? null : value, days: null, rate: null })}
+          style={{ maxWidth: '100%', overflowX: 'auto' }}
         />
       </PageHeader>
-      <LiveRate project={project} />
-      {billing === 'plan' && <PlanControls settings={settings} costLast7Days={report?.costLast7Days ?? 0} onChange={setSettings} />}
+      <LiveRate rate={rate} project={project} model={model} period={period} />
+      {billing === 'plan' && <PlanControls settings={settings} costLast7Days={days >= 7 ? (report?.costLast7Days ?? 0) : null} onChange={setSettings} />}
       {!report ? (
         error ? (
           <LoadError message={error.message} onRetry={refresh} />
@@ -846,7 +863,9 @@ export function ReportingPage() {
         )
       ) : report.totals.requests === 0 && report.totals.tokens === 0 ? (
         <EmptyState title="Nothing to report yet">
-          No requests in the last {days} days{project ? ` on ${project}` : ''}. Requests are counted from when they start until they finish.
+          No requests in the last {period.text}
+          {project ? ` on ${project}` : ''}
+          {model ? ` with ${model}` : ''}. Requests are counted from when they start until they finish.
         </EmptyState>
       ) : (
         <>

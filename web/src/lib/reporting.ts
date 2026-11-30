@@ -22,7 +22,19 @@ const MAX_TURN_MS = 24 * 3600_000;
 export interface Filters {
   /** null for every project. */
   project: string | null;
+  /**
+   * null or left out for every model. Tokens and cost are known per model; requests and finished
+   * work go by the model their agent is on now.
+   */
+  model?: string | null;
+  /**
+   * The last this many minutes, when that's less than a day: the data comes by whole days, so
+   * the rest is left out here. Requests count for the part of them inside the period.
+   */
+  minutes?: number;
 }
+
+export type Bucket = 'minute' | 'hour' | 'day' | 'week';
 
 export interface Totals {
   hours: number;
@@ -50,7 +62,7 @@ export interface GroupHours {
 }
 
 export interface DayRow extends GroupHours {
-  /** ISO date of the bucket's first day (local time). */
+  /** The bucket's start: an ISO date (local time) for days and weeks, an ISO time for minutes and hours. */
   day: string;
   cost: number;
   tokens: number;
@@ -86,8 +98,8 @@ export interface Report {
   byGroup: GroupHours;
   costByGroup: GroupHours;
   byDay: DayRow[];
-  /** "day" or "week": long windows are bucketed by week so the bars stay readable. */
-  bucket: 'day' | 'week';
+  /** Long windows are bucketed by week and short ones by hour or minute, so the bars stay readable. */
+  bucket: Bucket;
   byProject: ProjectRow[];
   byModel: ModelRow[];
   stories: StoryRow[];
@@ -115,19 +127,28 @@ function localDay(ms: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-/** The bucket a time falls in: its day, or the Monday of its week. */
-function bucketOf(ms: number, bucket: 'day' | 'week'): string {
+/** The bucket a time falls in: its minute, hour or day, or the Monday of its week. */
+function bucketOf(ms: number, bucket: Bucket): string {
   if (bucket === 'day') return localDay(ms);
   const d = new Date(ms);
+  if (bucket === 'minute' || bucket === 'hour') {
+    if (bucket === 'hour') d.setMinutes(0, 0, 0);
+    else d.setSeconds(0, 0);
+    return d.toISOString();
+  }
   d.setHours(0, 0, 0, 0);
   d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
   return localDay(d.getTime());
 }
 
-function buckets(nowMs: number, days: number, bucket: 'day' | 'week'): string[] {
+const STEP_MS: Record<Bucket, number> = { minute: 60_000, hour: 3600_000, day: 86_400_000, week: 86_400_000 };
+
+/** Every bucket of the last `minutes`, oldest first. */
+function buckets(nowMs: number, minutes: number, bucket: Bucket): string[] {
   const out: string[] = [];
-  for (let i = days - 1; i >= 0; i--) {
-    const key = bucketOf(nowMs - i * 86_400_000, bucket);
+  const step = STEP_MS[bucket];
+  for (let i = Math.ceil((minutes * 60_000) / step) - 1; i >= 0; i--) {
+    const key = bucketOf(nowMs - i * step, bucket);
     if (out[out.length - 1] !== key) out.push(key);
   }
   return out;
@@ -161,13 +182,24 @@ function lookup(list: ReportingAgent[]) {
 
 export function buildReport(data: ReportingResponse, filters: Filters): Report {
   const nowMs = Date.parse(data.now);
-  const bucket: Report['bucket'] = data.days > 60 ? 'week' : 'day';
+  const minutes = Math.min(filters.minutes ?? Infinity, data.days * 1440);
+  /** Less than the data's whole days: what's before `since` is left out here. */
+  const clip = minutes < data.days * 1440;
+  const since = nowMs - minutes * 60_000;
+  const bucket: Bucket = minutes <= 60 ? 'minute' : minutes <= 1440 ? 'hour' : data.days > 60 ? 'week' : 'day';
   const { agents, root, projectOf } = lookup(data.agents);
   const sort = (agentId: string, declared: WorkType | null, texts: (string | null | undefined)[]) => {
     const r = root(agentId);
     return workType({ declared: declared ?? r?.workType ?? null, kind: r?.kind ?? 'other', texts: [...texts, r?.story] });
   };
   const keep = (agentId: string) => filters.project === null || projectOf(agentId) === filters.project;
+  const model = filters.model ?? null;
+  /** Session ids can carry a suffix the usage ids don't, such as "[1m]". */
+  const onModel = (agentId: string) => {
+    if (model === null) return true;
+    const own = agents.get(agentId)?.model ?? root(agentId)?.model ?? null;
+    return own !== null && own.replace(/\[.*\]$/, '') === model.replace(/\[.*\]$/, '');
+  };
 
   const totals = emptyTotals();
   const types = new Map<WorkType, TypeRow>();
@@ -178,7 +210,7 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
   };
   const byGroup = emptyGroups();
   const costByGroup = emptyGroups();
-  const days = new Map<string, DayRow>(buckets(nowMs, data.days, bucket).map((day) => [day, { day, ...emptyGroups(), cost: 0, tokens: 0 }]));
+  const days = new Map<string, DayRow>(buckets(nowMs, minutes, bucket).map((day) => [day, { day, ...emptyGroups(), cost: 0, tokens: 0 }]));
   const projects = new Map<string, ProjectRow>();
   const projectRow = (project: string) => {
     let row = projects.get(project);
@@ -199,10 +231,11 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
   };
 
   for (const t of data.turns) {
-    if (!keep(t.agentId)) continue;
-    const start = Date.parse(t.startedAt);
+    if (!keep(t.agentId) || !onModel(t.agentId)) continue;
     const agent = agents.get(t.agentId);
     const end = t.endedAt ? Date.parse(t.endedAt) : Math.min(nowMs, agent ? Date.parse(agent.lastSeen) : nowMs);
+    if (clip && end <= since) continue;
+    const start = clip ? Math.max(since, Date.parse(t.startedAt)) : Date.parse(t.startedAt);
     const hours = Math.min(Math.max(0, end - start), MAX_TURN_MS) / 3600_000;
     const { type, source } = sort(t.agentId, t.workType, [t.story, t.prompt]);
     const { group } = WORK_TYPE_INFO[type];
@@ -225,16 +258,20 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
 
   for (const u of data.usage) {
     if (!keep(u.agentId)) continue;
-    const { tokens, cost, unpriced } = usageCost(u.usage);
+    // The plan's limit is set against every model's cost, whatever the model filter.
+    if (Date.parse(u.at) > nowMs - 7 * 86_400_000) costLast7Days += usageCost(u.usage).cost;
+    if (clip && Date.parse(u.at) <= since) continue;
+    const used = model === null ? u.usage : u.usage.filter((m) => m.model === model);
+    if (used.length === 0) continue;
+    const { tokens, cost, unpriced } = usageCost(used);
     const { type, source } = sort(u.agentId, u.workType, [u.story]);
     const { group } = WORK_TYPE_INFO[type];
+    costByGroup[group] += cost;
     for (const row of [totals, typeRow(type)]) {
       row.tokens += tokens;
       row.cost += cost;
       row.unpricedTokens += unpriced;
     }
-    costByGroup[group] += cost;
-    if (Date.parse(u.at) > nowMs - 7 * 86_400_000) costLast7Days += cost;
     const day = days.get(bucketOf(Date.parse(u.at), bucket));
     if (day) {
       day.cost += cost;
@@ -246,7 +283,7 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
     const s = storyRow(u.agentId, u.story, type, source);
     s.cost += cost;
     s.tokens += tokens;
-    for (const m of u.usage) {
+    for (const m of used) {
       const row = models.get(m.model) ?? { model: m.model, tokens: 0, cost: 0 };
       row.tokens += totalTokens(m);
       const c = costOf(m);
@@ -256,7 +293,7 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
   }
 
   for (const r of data.results) {
-    if (!keep(r.agentId)) continue;
+    if (!keep(r.agentId) || !onModel(r.agentId) || (clip && Date.parse(r.at) <= since)) continue;
     const { type } = sort(r.agentId, r.workType, [r.title, r.story]);
     totals.results += 1;
     typeRow(type).results += 1;
