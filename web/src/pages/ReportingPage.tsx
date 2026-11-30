@@ -37,7 +37,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
-import { allowancePerDay, calibrate, DEFAULT_PLAN, type PlanSettings } from '../lib/plans';
+import { allowancePerDay, calibrate, DEFAULT_PLAN, MAX_20X_WEEKLY, weeklyAllowance, type PlanSettings } from '../lib/plans';
 import {
   buildRate,
   buildReport,
@@ -275,7 +275,23 @@ function RateStat({
  * The header: tokens in and out per minute, averaged over the page's period, for the page's
  * project and model.
  */
-function LiveRate({ rate, project, model, period }: { rate: Rate | null; project: string | null; model: string | null; period: Period }) {
+function LiveRate({
+  rate,
+  project,
+  model,
+  period,
+  planWeekly,
+}: {
+  rate: Rate | null;
+  project: string | null;
+  model: string | null;
+  period: Period;
+  /** In the Plan view, the API-equivalent dollars the plan allows a week; null in the API view. */
+  planWeekly: number | null;
+}) {
+  // In the Plan view the burn rate is the share of the weekly limit used per hour.
+  const perHour = rate && planWeekly ? (rate.costPerHour / planWeekly) * 100 : 0;
+  const lasts = rate && planWeekly && rate.costPerHour > 0 ? planWeekly / rate.costPerHour : null;
   const live = !!rate && rate.inPerMin + rate.outPerMin > 0;
   const fresh = rate ? rate.inPerMin - rate.cachedPerMin : 0;
   const count = (n: number) => (rate ? formatCount(n) : '–');
@@ -325,9 +341,15 @@ function LiveRate({ rate, project, model, period }: { rate: Rate | null; project
         <RateStat
           label="Burn rate"
           icon={<IconFlame size={16} />}
-          value={rate ? formatCost(rate.costPerHour) : '–'}
-          unit="/ hour"
-          note="at API list prices, at this rate"
+          value={!rate ? '–' : planWeekly ? `${perHour < 10 ? perHour.toFixed(1) : Math.round(perHour)}%` : formatCost(rate.costPerHour)}
+          unit={planWeekly ? 'of the weekly limit / hour' : '/ hour'}
+          note={
+            !planWeekly
+              ? 'at API list prices, at this rate'
+              : lasts === null
+                ? 'nothing used in this period'
+                : `a week's limit lasts ${lasts < 48 ? formatHours(lasts) : `${(lasts / 24).toFixed(lasts < 240 ? 1 : 0)} days`} at this rate`
+          }
           color="var(--mantine-color-text)"
         />
       </SimpleGrid>
@@ -764,7 +786,8 @@ function PlanControls({
         Set
       </Button>
       <Text size="xs" c="dimmed">
-        {settings.weekly > 0 ? `Plan allows about ${formatCost(settings.weekly)} a week at API prices.` : 'Not set yet.'}
+        Plan allows about {formatCost(weeklyAllowance(settings))} a week at API prices
+        {weeklyAllowance(settings) === MAX_20X_WEEKLY ? ' (an estimate for Claude Max 20x).' : '.'}
         {costLast7Days === null && ' Pick 7 days or more to set it.'}
       </Text>
       <Tooltip
@@ -853,7 +876,7 @@ export function ReportingPage() {
           style={{ maxWidth: '100%', overflowX: 'auto' }}
         />
       </PageHeader>
-      <LiveRate rate={rate} project={project} model={model} period={period} />
+      <LiveRate rate={rate} project={project} model={model} period={period} planWeekly={billing === 'plan' ? weeklyAllowance(settings) : null} />
       {billing === 'plan' && <PlanControls settings={settings} costLast7Days={days >= 7 ? (report?.costLast7Days ?? 0) : null} onChange={setSettings} />}
       {!report ? (
         error ? (
