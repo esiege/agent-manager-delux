@@ -1023,6 +1023,19 @@
     var(--mantine-color-body);
 }
 
+/* In and out side by side, with the burn rate in a column half their width. */
+.am-live-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--mantine-spacing-md);
+}
+
+@media (min-width: 36em) {
+  .am-live-grid {
+    grid-template-columns: 2fr 2fr 1fr;
+  }
+}
+
 .am-live-stat {
   min-width: 0;
 }
