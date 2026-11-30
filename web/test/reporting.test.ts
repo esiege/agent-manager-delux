@@ -59,9 +59,48 @@ describe('buildReport', () => {
     expect(r.projects).toEqual(['game', 'site']);
   });
 
+  it('keeps one model: its tokens, and the requests of agents on it', () => {
+    const mixed: ReportingResponse = {
+      ...data,
+      agents: [agent('s1', { model: 'claude-opus-5-5[1m]' }), agent('s2', { project: 'site', model: 'claude-haiku-5-5' })],
+      usage: [
+        { agentId: 's1', at: '2026-10-25T12:00:00.000Z', usage: [...tokens(1000), { ...tokens(50)[0]!, model: 'claude-haiku-5-5' }], story: null, workType: null },
+      ],
+    };
+    const r = buildReport(mixed, { project: null, model: 'claude-opus-5-5' });
+    expect(r.totals).toMatchObject({ hours: 2, requests: 1, results: 1, tokens: 1000 });
+    expect(r.byModel.map((m) => m.model)).toEqual(['claude-opus-5-5']);
+    expect(r.costLast7Days).toBeGreaterThan(r.totals.cost); // the plan's week counts every model
+  });
+
   it('keeps one project', () => {
     const r = buildReport(data, { project: 'site' });
     expect(r.totals).toMatchObject({ hours: 0.5, tokens: 0, results: 0 });
+  });
+
+  it('keeps the last hour of a day of data, with the part of each request inside it', () => {
+    const day: ReportingResponse = {
+      ...data,
+      days: 1,
+      turns: [
+        // Ended before the hour: left out.
+        { agentId: 's1', startedAt: '2026-10-26T09:00:00.000Z', endedAt: '2026-10-26T10:00:00.000Z', outcome: 'finished', prompt: null, story: null, workType: null },
+        // Started before it: only the half hour inside counts.
+        { agentId: 's1', startedAt: '2026-10-26T10:00:00.000Z', endedAt: '2026-10-26T11:30:00.000Z', outcome: 'finished', prompt: null, story: null, workType: null },
+      ],
+      usage: [
+        { agentId: 's1', at: '2026-10-26T10:00:00.000Z', usage: tokens(1000), story: null, workType: null },
+        { agentId: 's1', at: '2026-10-26T11:30:00.000Z', usage: tokens(200), story: null, workType: null },
+      ],
+      results: [],
+    };
+    const r = buildReport(day, { project: null, minutes: 60 });
+    expect(r.totals).toMatchObject({ hours: 0.5, requests: 1, tokens: 200 });
+    expect(r.bucket).toBe('minute');
+    expect(r.byDay).toHaveLength(60);
+    expect(r.byDay.reduce((sum, d) => sum + d.tokens, 0)).toBe(200);
+    expect(r.costLast7Days).toBeCloseTo(0.024); // all 1,200 tokens, whatever the period
+    expect(buildReport(day, { project: null, minutes: 1440 }).bucket).toBe('hour');
   });
 
   it('buckets long windows by week', () => {
