@@ -3,7 +3,7 @@
 
 import '@mantine/charts/styles.css';
 
-import { BarChart, DonutChart, Sparkline } from '@mantine/charts';
+import { BarChart, DonutChart } from '@mantine/charts';
 import {
   WORK_GROUP_LABEL,
   WORK_TYPE_INFO,
@@ -32,12 +32,23 @@ import { IconArrowDownRight, IconArrowUpRight, IconFlame, IconInfoCircle } from 
 import { useLocalStorage } from '@mantine/hooks';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { Area, AreaChart, ResponsiveContainer, Tooltip as ChartTooltip } from 'recharts';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
 import { allowancePerDay, calibrate, DEFAULT_PLAN, type PlanSettings } from '../lib/plans';
-import { buildRate, buildReport, formatCost, formatCount, formatHours, type GroupHours, type Report, type TypeRow } from '../lib/reporting';
+import {
+  buildRate,
+  buildReport,
+  formatCost,
+  formatCount,
+  formatHours,
+  type GroupHours,
+  type RateSlice,
+  type Report,
+  type TypeRow,
+} from '../lib/reporting';
 import { useUrlState } from '../lib/urlState';
 import { usePolling } from '../lib/usePolling';
 
@@ -155,6 +166,65 @@ function TypeLabel({ type, guessed }: { type: WorkType; guessed?: boolean }) {
   );
 }
 
+interface TrendPoint {
+  from: number;
+  to: number;
+  value: number;
+}
+
+/** A slice's time as the tooltip shows it: to the second on short slices, with the day on a 24-hour period. */
+function sliceTime(p: TrendPoint): string {
+  const span = p.to - p.from;
+  const time = (ms: number) =>
+    new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', ...(span < 60_000 ? { second: '2-digit' } : {}) });
+  const day = span > 10 * 60_000 ? `${new Date(p.from).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ` : '';
+  return `${day}${time(p.from)} to ${time(p.to)}`;
+}
+
+function TrendTip({ active, payload }: { active?: boolean; payload?: { payload: TrendPoint }[] }) {
+  const p = payload?.[0]?.payload;
+  if (!active || !p) return null;
+  return (
+    <div className="am-live-tip">
+      <b>{formatCount(p.value)} / min</b>
+      <span>{sliceTime(p)}</span>
+    </div>
+  );
+}
+
+/** The rate over the period. Pointing at it shows a slice's time and rate, with a line at the spot. */
+function Trend({ data, color }: { data: TrendPoint[]; color: string }) {
+  return (
+    <div className="am-live-trend">
+      <ResponsiveContainer width="100%" height={40}>
+        <AreaChart data={data} margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
+          <ChartTooltip
+            content={<TrendTip />}
+            cursor={{ stroke: 'var(--mantine-color-text)', strokeWidth: 1, strokeOpacity: 0.6 }}
+            isAnimationActive={false}
+            allowEscapeViewBox={{ x: false, y: true }}
+            position={{ y: -34 }}
+            wrapperStyle={{ zIndex: 5, outline: 'none' }}
+          />
+          <Area
+            type="monotone"
+            dataKey="value"
+            stroke={color}
+            strokeWidth={1.5}
+            fill={color}
+            fillOpacity={0.3}
+            isAnimationActive={false}
+            activeDot={{ r: 3, strokeWidth: 0 }}
+          />
+        </AreaChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+const trendOf = (series: RateSlice[] | undefined, key: 'in' | 'out'): TrendPoint[] | undefined =>
+  series?.map((s) => ({ from: s.from, to: s.to, value: s[key] }));
+
 function RateStat({
   label,
   icon,
@@ -170,7 +240,7 @@ function RateStat({
   unit: string;
   note: string;
   color: string;
-  trend?: number[];
+  trend?: TrendPoint[];
 }) {
   return (
     <div className="am-live-stat">
@@ -189,7 +259,7 @@ function RateStat({
       <Text size="xs" c="dimmed" mih={18}>
         {note}
       </Text>
-      {trend && <Sparkline h={36} mt={4} data={trend} color={color} curveType="monotone" fillOpacity={0.3} strokeWidth={1.5} aria-hidden />}
+      {trend && <Trend data={trend} color={color} />}
     </div>
   );
 }
@@ -259,7 +329,7 @@ function LiveRate({ project }: { project: string | null }) {
           unit="/ min"
           note={rate && rate.inPerMin > 0 ? `${formatCount(fresh)} fresh, ${formatCount(rate.cachedPerMin)} read from cache` : 'prompts, files and cache'}
           color="var(--am-series-technical)"
-          trend={rate?.series.map((s) => s.in)}
+          trend={trendOf(rate?.series, 'in')}
         />
         <RateStat
           label="Out"
@@ -268,7 +338,7 @@ function LiveRate({ project }: { project: string | null }) {
           unit="/ min"
           note="what the models wrote"
           color="var(--am-series-nontechnical)"
-          trend={rate?.series.map((s) => s.out)}
+          trend={trendOf(rate?.series, 'out')}
         />
         <RateStat
           label="Burn rate"
