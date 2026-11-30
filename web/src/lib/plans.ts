@@ -6,20 +6,32 @@
 // dividing them by a token allowance overstates usage several times over. This measures usage in
 // API-equivalent dollars instead.
 //
-// Anthropic doesn't publish what a plan allows, so the allowance comes from the owner: they read
-// the weekly percentage Claude shows (claude.ai Settings > Usage, or /usage in Claude Code) and
-// the page works out what 100% is from the last 7 days.
+// Anthropic doesn't publish what a plan allows, so the allowance starts as an estimate for
+// Claude Max 20x. The owner makes it exact: they read the weekly percentage Claude shows
+// (claude.ai Settings > Usage, or /usage in Claude Code) and the page works out what 100% is
+// from the last 7 days. What they set is kept in the browser.
 
 export interface PlanSettings {
-  /** API-equivalent dollars the plan allows per week; 0 until calibrated. */
+  /** API-equivalent dollars the plan allows per week; 0 or less means the default. */
   weekly: number;
 }
 
-export const DEFAULT_PLAN: PlanSettings = { weekly: 0 };
+/**
+ * Claude Max 20x, roughly: an estimate of a week's limit in API-equivalent dollars, not a
+ * published figure.
+ */
+export const MAX_20X_WEEKLY = 1500;
 
-/** Dollars the plan allows per day; 0 until calibrated. */
+export const DEFAULT_PLAN: PlanSettings = { weekly: MAX_20X_WEEKLY };
+
+/** The weekly allowance in use: what the owner set, or the Max 20x estimate. */
+export function weeklyAllowance(s: PlanSettings): number {
+  return s.weekly > 0 ? s.weekly : MAX_20X_WEEKLY;
+}
+
+/** Dollars the plan allows per day. */
 export function allowancePerDay(s: PlanSettings): number {
-  return s.weekly > 0 ? s.weekly / 7 : 0;
+  return weeklyAllowance(s) / 7;
 }
 
 /**

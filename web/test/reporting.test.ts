@@ -1,6 +1,6 @@
 import type { ReportingAgent, ReportingResponse } from '@agent-manager-delux/shared';
 import { describe, expect, it } from 'vitest';
-import { allowancePerDay, calibrate } from '../src/lib/plans';
+import { allowancePerDay, calibrate, MAX_20X_WEEKLY } from '../src/lib/plans';
 import { buildRate, buildReport, formatCost, formatHours, RATE_SLICES } from '../src/lib/reporting';
 
 const agent = (id: string, extra: Partial<ReportingAgent> = {}): ReportingAgent => ({
@@ -159,6 +159,7 @@ describe('plans', () => {
     expect(calibrate(0, 40)).toBeNull();
     expect(calibrate(120, 0)).toBeNull();
     expect(allowancePerDay({ weekly: 70 })).toBe(10);
-    expect(allowancePerDay({ weekly: 0 })).toBe(0);
+    // Nothing set: the Claude Max 20x estimate.
+    expect(allowancePerDay({ weekly: 0 })).toBe(MAX_20X_WEEKLY / 7);
   });
 });
