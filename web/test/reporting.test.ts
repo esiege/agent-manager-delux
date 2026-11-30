@@ -91,6 +91,8 @@ describe('buildRate', () => {
     expect(r.agents).toBe(3);
     expect(r.models).toEqual(['claude-haiku-5-5', 'claude-opus-5-5']);
     expect(r.series).toHaveLength(RATE_SLICES);
+    expect(r.series[0]).toMatchObject({ from: Date.parse('2026-10-26T11:45:00.000Z'), to: Date.parse('2026-10-26T11:45:30.000Z') });
+    expect(r.series.at(-1)!.to).toBe(Date.parse(live.now));
     // The slices average back to the rate.
     expect(r.series.reduce((sum, s) => sum + s.out, 0) / RATE_SLICES).toBeCloseTo(r.outPerMin);
   });

@@ -1021,11 +1021,34 @@
     radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--am-series-technical) 16%, transparent), transparent 60%),
     radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--am-series-nontechnical) 14%, transparent), transparent 60%),
     var(--mantine-color-body);
-  overflow: hidden;
 }
 
 .am-live-stat {
   min-width: 0;
+}
+
+.am-live-trend {
+  margin-top: 4px;
+  cursor: crosshair;
+}
+
+/* What pointing at the trend shows: the slice's rate and time. */
+.am-live-tip {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 2px 8px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-body);
+  box-shadow: var(--mantine-shadow-sm);
+  font-size: var(--mantine-font-size-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.am-live-tip > span {
+  color: var(--mantine-color-dimmed);
 }
 
 .am-live-dot {

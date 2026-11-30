@@ -289,6 +289,14 @@ export interface RateFilters {
   minutes: number;
 }
 
+export interface RateSlice {
+  /** When the slice starts and ends, ms. */
+  from: number;
+  to: number;
+  in: number;
+  out: number;
+}
+
 export interface Rate {
   /** Tokens sent to the models per minute: fresh input, cache writes and cache reads. */
   inPerMin: number;
@@ -298,7 +306,7 @@ export interface Rate {
   /** API-equivalent dollars per hour at this rate; models with no known price are left out. */
   costPerHour: number;
   /** The period in RATE_SLICES equal slices, oldest first, each in tokens per minute. */
-  series: { in: number; out: number }[];
+  series: RateSlice[];
   /** Agents (sub-agents included) that reported tokens in the period. */
   agents: number;
   /** Every model with tokens in the data, for the filter. */
@@ -317,7 +325,8 @@ export function buildRate(data: ReportingResponse, filters: RateFilters): Rate {
   const periodMs = filters.minutes * 60_000;
   const from = nowMs - periodMs;
   const sliceMinutes = filters.minutes / RATE_SLICES;
-  const series = Array.from({ length: RATE_SLICES }, () => ({ in: 0, out: 0 }));
+  const sliceMs = periodMs / RATE_SLICES;
+  const series: RateSlice[] = Array.from({ length: RATE_SLICES }, (_, i) => ({ from: from + i * sliceMs, to: from + (i + 1) * sliceMs, in: 0, out: 0 }));
   const models = new Set<string>();
   const agents = new Set<string>();
   let tokensIn = 0;
