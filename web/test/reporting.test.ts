@@ -1,7 +1,7 @@
 import type { ReportingAgent, ReportingResponse } from '@agent-manager-delux/shared';
 import { describe, expect, it } from 'vitest';
 import { allowancePerDay, calibrate } from '../src/lib/plans';
-import { buildReport, formatCost, formatHours } from '../src/lib/reporting';
+import { buildRate, buildReport, formatCost, formatHours, RATE_SLICES } from '../src/lib/reporting';
 
 const agent = (id: string, extra: Partial<ReportingAgent> = {}): ReportingAgent => ({
   id,
@@ -66,6 +66,42 @@ describe('buildReport', () => {
 
   it('buckets long windows by week', () => {
     expect(buildReport({ ...data, days: 365 }, { project: null }).bucket).toBe('week');
+  });
+});
+
+describe('buildRate', () => {
+  const use = (model: string, part: Partial<ReturnType<typeof tokens>[number]>) => [{ ...tokens(0)[0]!, model, ...part }];
+  const live: ReportingResponse = {
+    ...data,
+    days: 1,
+    usage: [
+      // Before the last 15 minutes: left out.
+      { agentId: 's1', at: '2026-10-26T11:00:00.000Z', usage: tokens(9_000_000), story: null, workType: null },
+      { agentId: 's1', at: '2026-10-26T11:50:00.000Z', usage: use('claude-opus-5-5', { input: 1000, cacheWrite: 1000, cacheRead: 8000, output: 500 }), story: null, workType: null },
+      { agentId: 's1/sub', at: '2026-10-26T11:58:00.000Z', usage: use('claude-haiku-5-5', { output: 300 }), story: null, workType: null },
+      { agentId: 's2', at: '2026-10-26T11:55:00.000Z', usage: tokens(1500), story: null, workType: null },
+    ],
+  };
+
+  it('averages tokens in and out per minute over the rolling period', () => {
+    const r = buildRate(live, { project: null, model: null, minutes: 15 });
+    expect(r.inPerMin).toBeCloseTo(10_000 / 15);
+    expect(r.cachedPerMin).toBeCloseTo(8000 / 15);
+    expect(r.outPerMin).toBeCloseTo(2300 / 15);
+    expect(r.agents).toBe(3);
+    expect(r.models).toEqual(['claude-haiku-5-5', 'claude-opus-5-5']);
+    expect(r.series).toHaveLength(RATE_SLICES);
+    // The slices average back to the rate.
+    expect(r.series.reduce((sum, s) => sum + s.out, 0) / RATE_SLICES).toBeCloseTo(r.outPerMin);
+  });
+
+  it('keeps one project (sub-agents go by their parent) or one model', () => {
+    expect(buildRate(live, { project: 'game', model: null, minutes: 15 }).outPerMin).toBeCloseTo(800 / 15);
+    const site = buildRate(live, { project: 'site', model: null, minutes: 15 });
+    expect(site.outPerMin).toBeCloseTo(100);
+    expect(site.costPerHour).toBeCloseTo(0.12); // 1,500 output tokens at $20 per million, four times an hour
+    const haiku = buildRate(live, { project: null, model: 'claude-haiku-5-5', minutes: 15 });
+    expect([haiku.inPerMin, haiku.outPerMin, haiku.agents]).toEqual([0, 20, 1]);
   });
 });
 
