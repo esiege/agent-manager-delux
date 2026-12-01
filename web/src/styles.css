@@ -1336,29 +1336,51 @@
 }
 
 /* A loop's share of the period, in its panel: a line of numbers over its status bar. */
-.am-loop-period {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: var(--mantine-spacing-sm);
-}
-
-.am-loop-period-toggle {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-  margin: -4px;
-  padding: 4px;
+/* The Runs tab: a row per run, its bar the ring unrolled; a row opens to its stretches. */
+.am-loop-run {
   border-radius: var(--mantine-radius-sm);
 }
 
-.am-loop-period-toggle:hover {
+.am-loop-run[data-open] {
   background: var(--mantine-color-default-hover);
 }
 
-.am-loop-period-details {
-  padding-top: var(--mantine-spacing-xs);
+.am-loop-run-row {
+  display: grid;
+  grid-template-columns: 14px 84px 56px minmax(80px, 1fr) minmax(0, 1.2fr);
+  gap: var(--mantine-spacing-sm);
+  align-items: center;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--mantine-radius-sm);
+}
+
+.am-loop-run-row:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.am-loop-run-when {
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .am-loop-run-row {
+    grid-template-columns: 14px 72px 48px minmax(0, 1fr);
+  }
+
+  .am-loop-run-note {
+    grid-column: 2 / -1;
+  }
+}
+
+.am-loop-run-detail {
+  padding: 4px 12px 12px 30px;
+}
+
+/* A stretch of a run, edged in its status's color. */
+.am-loop-section {
+  padding-left: var(--mantine-spacing-sm);
+  border-left: 3px solid var(--am-series-other);
 }
 
 /* Run time split by status: a run's (its length against the longest run's) or a day's. */

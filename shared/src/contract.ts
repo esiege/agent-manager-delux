@@ -154,6 +154,7 @@ export const LIMITS = {
   /** Days of totals kept on a loop, and the distinct statuses counted in one day. */
   loopDaysKept: 62,
   loopStatusesPerDay: 30,
+  loopSegmentsKept: 40,
   /** Permission prompts a session can be stopped on at once; a tool's name; a question dialog's questions and options. */
   permissionsKept: 8,
   permissionToolLength: 120,
@@ -1469,6 +1470,25 @@ export interface LoopRun {
   results: number;
   /** Seconds the run spent in each status it named (`agentctl loop status`). Missing on runs from before these were kept. */
   statusSeconds?: Record<string, number>;
+  /** Each stretch in a named status, in order: the first LIMITS.loopSegmentsKept. The one going now is the loop's `status`. */
+  segments?: LoopSegment[];
+}
+
+/** A stretch of a run in one status. */
+export interface LoopSegment {
+  name: string;
+  from: string;
+  to: string;
+}
+
+/** GET /api/v1/loops/run?loop=<id>&run=<runId>, as the owner: what the agent did during one run, oldest first. */
+export interface LoopRunDetailResponse {
+  now: string;
+  run: LoopRun;
+  /** The run agent's activity, finished work and other reports from the run's start to its end (or now). */
+  events: AgentEvent[];
+  /** True when there were more than one answer holds: these are the earliest. */
+  truncated: boolean;
 }
 
 /** A report of finished work sent during a run. */

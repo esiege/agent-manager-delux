@@ -4,6 +4,7 @@ import {
   type CreateKeyResponse,
   type Loop,
   type LoopCommentResponse,
+  type LoopRunDetailResponse,
   type LoopRunResponse,
   type LoopsResponse,
   type LoopView,
@@ -12,7 +13,7 @@ import {
 import { resetAuthState } from '../src/auth';
 import { report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { commentOnLoop, deleteLoop, endLoopRun, listLoops, replyLoopComment, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { commentOnLoop, deleteLoop, endLoopRun, listLoops, loopRunDetail, replyLoopComment, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { inbox } from '../src/handlers/messages';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -189,6 +190,40 @@ describe('loops', () => {
     const after = (await loops())[0]!;
     expect(after.days!['2026-11-30']).toMatchObject({ runs: 3, statusSeconds: { Tests: 360 + 1800 } });
     expect(after.runs.map((r) => r.statusSeconds)).toEqual([undefined, { Tests: 1800 }, { Locked: 600, Build: 300, Tests: 360 }]);
+    // Each stretch is kept in order, for the Runs tab.
+    expect(after.runs[2]!.segments!.map((s) => [s.name, s.from.slice(11, 16), s.to.slice(11, 16)])).toEqual([
+      ['Locked', '12:00', '12:10'],
+      ['Build', '12:10', '12:14'],
+      ['Tests', '12:14', '12:20'],
+      ['Build', '12:21', '12:22'],
+    ]);
+  });
+
+  it("answers with what the agent did during one run, and only that run", async () => {
+    await send({ activity: 'Before the run' });
+    tick(1);
+    const { stored, runId } = await run();
+    await send({ activity: 'Editing Ring.tsx', loop: stored.id });
+    tick(2);
+    await send({ activity: 'Running tests', result: { title: 'Ring by status', summary: 'Split by status.', commitUrl: 'https://example.test/c/1' }, loop: stored.id });
+    tick(1);
+    await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Done' } });
+    tick(1);
+    await send({ activity: 'After the run' });
+
+    const res = await call(loopRunDetail, 'GET', `/api/v1/loops/run?loop=${stored.id}&run=${runId}`, { owner: true });
+    expect(res.status).toBe(200);
+    const body = res.body as LoopRunDetailResponse;
+    expect(body.run.note).toBe('Done');
+    expect(body.events.map((e) => e.activity)).toEqual(expect.arrayContaining(['Editing Ring.tsx', 'Running tests']));
+    expect(body.events.map((e) => e.activity)).not.toContain('Before the run');
+    expect(body.events.map((e) => e.activity)).not.toContain('After the run');
+    expect(body.events.find((e) => e.result)?.result?.title).toBe('Ring by status');
+    // Oldest first.
+    expect(body.events[0]!.at <= body.events[body.events.length - 1]!.at).toBe(true);
+
+    expect((await call(loopRunDetail, 'GET', `/api/v1/loops/run?loop=${stored.id}&run=nope`, { owner: true })).status).toBe(404);
+    expect((await call(loopRunDetail, 'GET', `/api/v1/loops/run?loop=${stored.id}&run=${runId}`)).status).toBe(401);
   });
 
   it('refuses bad input and unknown loops, and deletes a loop', async () => {

@@ -1,11 +1,9 @@
 // The top of the Loops tab: a meter of what the runs were doing over a period (the statuses loops
-// name with `agentctl loop status`, "Locked" among them). Each loop's own share of it shows in its
-// panel (LoopPeriod), which opens to its details.
+// name with `agentctl loop status`, "Locked" among them), and the helpers that split one run by
+// status for each loop's ring, run columns and Runs tab.
 
-import type { LoopRun, LoopView } from '@agent-manager-delux/shared';
-import { Group, Paper, SegmentedControl, Stack, Table, Text, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconChevronDown, IconChevronRight } from '@tabler/icons-react';
-import { useState } from 'react';
+import type { AgentEvent, LoopRun, LoopView } from '@agent-manager-delux/shared';
+import { Paper, SegmentedControl, Text, Tooltip } from '@mantine/core';
 import { formatHours } from '../lib/reporting';
 
 export const METRIC_PERIODS = [
@@ -76,6 +74,49 @@ export function loopTotals(loop: LoopView, days: number, now: number): LoopTotal
     aliveSeconds: Math.max(0, (now - Math.max(since, Date.parse(loop.createdAt))) / 1000),
     medianRunSeconds: median(ended),
   };
+}
+
+export interface Section {
+  name: string;
+  from: number;
+  to: number;
+  lines: { key: string; text: string; link: string | null; finished: boolean; times: number }[];
+}
+
+/**
+ * A run cut into its stretches, in order: each named status it was in, and the time between them
+ * unnamed. What the agent did (its activity and finished work) goes under the stretch it happened in.
+ */
+export function runSections(loop: LoopView, run: LoopRun, events: AgentEvent[], now: number): Section[] {
+  const start = Date.parse(run.startedAt);
+  const end = run.endedAt ? Date.parse(run.endedAt) : now;
+  const segments = (run.segments ?? []).map((s) => ({ name: s.name, from: Date.parse(s.from), to: Date.parse(s.to) }));
+  if (!run.endedAt && run === loop.runs[0] && loop.status) segments.push({ name: loop.status.name, from: Date.parse(loop.status.since), to: end });
+  segments.sort((a, b) => a.from - b.from);
+  const sections: Section[] = [];
+  const rest = run.idle && segments.length === 0 ? NOTHING : UNNAMED;
+  let at = start;
+  for (const s of segments) {
+    if (s.from - at > 1000) sections.push({ name: rest, from: at, to: s.from, lines: [] });
+    sections.push({ ...s, from: Math.max(s.from, at), lines: [] });
+    at = Math.max(at, s.to);
+  }
+  if (end - at > 1000 || sections.length === 0) sections.push({ name: rest, from: at, to: end, lines: [] });
+  for (const e of events) {
+    const t = Date.parse(e.at);
+    const section = sections.find((s, i) => t < s.to || i === sections.length - 1) ?? sections[0]!;
+    const line = e.result
+      ? { key: e.id, text: e.result.title, link: e.result.commitUrl ?? e.link, finished: true, times: 1 }
+      : e.activity && e.type !== 'turn'
+        ? { key: e.id, text: e.activity, link: null, finished: false, times: 1 }
+        : null;
+    if (!line) continue;
+    const last = section.lines[section.lines.length - 1];
+    // The same activity again and again is one line.
+    if (last && !last.finished && !line.finished && last.text === line.text) last.times++;
+    else section.lines.push(line);
+  }
+  return sections;
 }
 
 interface Part {
@@ -172,130 +213,6 @@ export function loopsTotals(loops: LoopView[], days: number, now: number): Loops
     return PALETTE[hash % PALETTE.length]!;
   };
   return { days, totals, byStatus, names, colorOf, longest: Math.max(1, ...totals.map((t) => t.runSeconds)) };
-}
-
-/**
- * One loop's share of the period, in its panel: its time in runs and its runs, in one line. Click it
- * for the details: each status's share and hours, in the colors of the statuses at the top of the
- * tab, and the same numbers day by day.
- */
-export function LoopPeriod({ loop, all, now }: { loop: LoopView; all: LoopsTotals; now: number }) {
-  const [expanded, setExpanded] = useState(false);
-  const t = all.totals.find((x) => x.loop.id === loop.id);
-  const period = periodLabel(all.days);
-  if (!t) {
-    return (
-      <Text size="xs" c="dimmed" mt="sm">
-        No runs in the last {period}.
-      </Text>
-    );
-  }
-  const parts = Object.entries(t.statuses).sort((a, b) => (a[0] === UNNAMED ? 1 : b[0] === UNNAMED ? -1 : b[1] - a[1]));
-  const facts = [
-    `${formatHours(t.runSeconds / 3600)} in runs`,
-    `${t.runs} ${t.runs === 1 ? 'run' : 'runs'}`,
-    ...(t.idleRuns ? [`${t.idleRuns} with nothing to do`] : []),
-    ...(t.medianRunSeconds === null ? [] : [`median run ${formatHours(t.medianRunSeconds / 3600)}`]),
-  ];
-  const open = expanded;
-  const firstDay = new Date(now - (all.days - 1) * 86_400_000).toISOString().slice(0, 10);
-  // Its days in the period, newest first, each with the run time no status was named for.
-  const days = Object.entries(loop.days ?? {})
-    .filter(([day]) => day >= firstDay)
-    .sort((x, y) => y[0].localeCompare(x[0]))
-    .map(([day, d]) => {
-      const named = Object.values(d.statusSeconds).reduce((sum, v) => sum + v, 0);
-      const statuses = Object.entries(d.statusSeconds).sort((x, y) => y[1] - x[1]);
-      if (d.runSeconds - named > 1) statuses.push([UNNAMED, d.runSeconds - named]);
-      return { day, runs: d.runs, idleRuns: d.idleRuns, seconds: Math.max(d.runSeconds, named), statuses };
-    });
-  const busiestDay = Math.max(1, ...days.map((d) => d.seconds));
-  const dayLabel = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-  return (
-    <div className="am-loop-period">
-      <UnstyledButton className="am-loop-period-toggle" onClick={() => setExpanded((e) => !e)} aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} the details of ${loop.name} over the last ${period}`}>
-        <Group gap={4} wrap="nowrap" align="center">
-          {open ? <IconChevronDown size={14} aria-hidden /> : <IconChevronRight size={14} aria-hidden />}
-          <Text size="xs" c="dimmed" style={NUMERIC}>
-            Last {period}:{' '}
-            <Text span size="xs" fw={600} c="var(--mantine-color-text)">
-              {facts[0]}
-            </Text>
-            {facts.slice(1).map((x) => ` · ${x}`)}
-          </Text>
-        </Group>
-      </UnstyledButton>
-      {open && (
-        <Stack gap="sm" className="am-loop-period-details">
-          <div>
-            <Text size="xs" c="dimmed" mb={4}>
-              What its runs were doing
-            </Text>
-            <div className="am-share-legend">
-              {parts.map(([name, seconds]) => (
-                <div key={name} className="am-share-item">
-                  <span className="am-share-dot" style={{ background: all.colorOf(name) }} aria-hidden />
-                  <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
-                    {name}
-                  </Text>
-                  <Text size="sm" fw={600} style={NUMERIC}>
-                    {t.runSeconds > 0 ? ((seconds / t.runSeconds) * 100).toFixed(1) : '0.0'}%
-                  </Text>
-                  <Text size="sm" c="dimmed" style={NUMERIC}>
-                    {formatHours(seconds / 3600)}
-                  </Text>
-                </div>
-              ))}
-            </div>
-          </div>
-          {days.length > 0 && (
-            <div>
-              <Text size="xs" c="dimmed" mb={4}>
-                By day
-              </Text>
-              <Table.ScrollContainer minWidth={420} type="native">
-                <Table fz="sm" verticalSpacing={4} aria-label={`${loop.name} by day`}>
-                  <Table.Thead>
-                    <Table.Tr>
-                      <Table.Th>Day</Table.Th>
-                      <Table.Th ta="right">In runs</Table.Th>
-                      <Table.Th ta="right">Runs</Table.Th>
-                      <Table.Th ta="right">Nothing to do</Table.Th>
-                      <Table.Th w="40%">What they were doing</Table.Th>
-                    </Table.Tr>
-                  </Table.Thead>
-                  <Table.Tbody style={NUMERIC}>
-                    {days.map((d) => (
-                      <Table.Tr key={d.day}>
-                        <Table.Td style={{ whiteSpace: 'nowrap' }}>{dayLabel(d.day)}</Table.Td>
-                        <Table.Td ta="right">{formatHours(d.seconds / 3600)}</Table.Td>
-                        <Table.Td ta="right">{d.runs}</Table.Td>
-                        <Table.Td ta="right">{d.idleRuns || '–'}</Table.Td>
-                        <Table.Td>
-                          {d.seconds > 0 && (
-                            <div className="am-loop-statusbar" style={{ width: `${Math.max(2, (d.seconds / busiestDay) * 100)}%` }}>
-                              {d.statuses.map(([name, seconds]) => (
-                                <Tooltip key={name} label={`${name}: ${formatHours(seconds / 3600)}`} openDelay={100}>
-                                  <span style={{ flexGrow: seconds, background: all.colorOf(name) }} />
-                                </Tooltip>
-                              ))}
-                            </div>
-                          )}
-                        </Table.Td>
-                      </Table.Tr>
-                    ))}
-                  </Table.Tbody>
-                </Table>
-              </Table.ScrollContainer>
-              <Text size="xs" c="dimmed" mt={4}>
-                Days are UTC. A run still going isn't in its day yet.
-              </Text>
-            </div>
-          )}
-        </Stack>
-      )}
-    </div>
-  );
 }
 
 export function LoopMetrics({ all, onDays }: { all: LoopsTotals; onDays: (value: string) => void }) {

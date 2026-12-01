@@ -27,6 +27,7 @@ import {
   type LoopCommentResponse,
   type LoopDay,
   type LoopRun,
+  type LoopRunDetailResponse,
   type LoopRunResponse,
   type LoopView,
   type LoopsResponse,
@@ -34,8 +35,8 @@ import {
   type WorkResult,
   type WriteResponse,
 } from '@agent-manager-delux/shared';
-import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
-import { HttpError, fail, ok, publicOrigin, readJson, type Ctx, type Handler } from '../http';
+import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
+import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
 
 const MAX_LOOPS = 500;
@@ -110,7 +111,15 @@ function settleStatus(loop: Loop, at: string): Loop {
   if (run) {
     const own = run.statusSeconds ?? {};
     const name = status.name in own || Object.keys(own).length < LIMITS.loopStatusesPerDay ? status.name : LOOP_STATUS_OTHER;
-    runs = [{ ...run, statusSeconds: { ...own, [name]: (own[name] ?? 0) + spent } }, ...rest];
+    const segments = run.segments ?? [];
+    runs = [
+      {
+        ...run,
+        statusSeconds: { ...own, [name]: (own[name] ?? 0) + spent },
+        segments: segments.length < LIMITS.loopSegmentsKept ? [...segments, { name, from: status.since, to: at }] : segments,
+      },
+      ...rest,
+    ];
   }
   return countDay({ ...loop, runs, status: null }, at, (d) => {
     // A day takes so many statuses; past that, the rest count together.
@@ -301,6 +310,26 @@ export const listLoops: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
   const loops = (await ctx.store.listLoops(MAX_LOOPS)).sort((a, b) => (b.lastRunAt ?? b.createdAt).localeCompare(a.lastRunAt ?? a.createdAt));
   const body: LoopsResponse = { now: ctx.now().toISOString(), loops: await view(ctx, loops) };
+  return ok(body);
+};
+
+const MAX_RUN_EVENTS = 400;
+
+/** GET /api/v1/loops/run?loop=<id>&run=<runId>: what the agent did during one run, for its section of the Runs tab. */
+export const loopRunDetail: Handler = async (req, ctx) => {
+  requireOwner(req, ctx);
+  const params = query(req);
+  const id = params.get('loop') ?? '';
+  const runId = params.get('run') ?? '';
+  if (!LOOP_ID.test(id) || !runId) throw new HttpError(400, 'loop and run are required, for example /api/v1/loops/run?loop=<id>&run=<runId>');
+  const loop = await loopOr404(ctx, id);
+  const run = loop.runs.find((r) => r.id === runId);
+  if (!run) throw new HttpError(404, `No run ${runId} kept on this loop`);
+  const now = ctx.now().toISOString();
+  const found = await ctx.store.listEvents(run.agentId, MAX_RUN_EVENTS + 1, { from: run.startedAt, to: run.endedAt ?? now });
+  // Newest first from the store: keep the earliest, oldest first.
+  const events = found.reverse().filter((e) => e.activity || e.result || e.type === 'turn');
+  const body: LoopRunDetailResponse = { now, run, events: events.slice(0, MAX_RUN_EVENTS), truncated: found.length > MAX_RUN_EVENTS };
   return ok(body);
 };
 

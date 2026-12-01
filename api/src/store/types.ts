@@ -76,8 +76,8 @@ export interface Store {
   listChildren(parentId: string): Promise<Agent[]>;
 
   addEvents(events: AgentEvent[]): Promise<void>;
-  /** Newest first. */
-  listEvents(agentId: string, limit: number): Promise<AgentEvent[]>;
+  /** Newest first; with `range`, only those with `at` from `range.from` to `range.to`, both included. */
+  listEvents(agentId: string, limit: number, range?: { from: string; to: string }): Promise<AgentEvent[]>;
   /** Every agent's reporting events (isReportingEvent) at or after `since`, in no order. */
   listReportingEvents(since: string): Promise<AgentEvent[]>;
 

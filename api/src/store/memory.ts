@@ -165,10 +165,10 @@ export class MemoryStore implements Store {
     this.prune();
     this.save();
   }
-  async listEvents(agentId: string, limit: number) {
+  async listEvents(agentId: string, limit: number, range?: { from: string; to: string }) {
     return structuredClone(
       this.events
-        .filter((e) => e.agentId === agentId)
+        .filter((e) => e.agentId === agentId && (!range || (e.at >= range.from && e.at <= range.to)))
         .sort((a, b) => b.at.localeCompare(a.at))
         .slice(0, limit),
     );
