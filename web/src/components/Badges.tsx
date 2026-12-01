@@ -4,7 +4,7 @@ import { STATE_COLOR, STATE_LABEL } from '../lib/labels';
 
 export function StateBadge({ state }: { state: AgentState }) {
   return (
-    <Badge color={STATE_COLOR[state]} variant="light" radius="sm" tt="none" style={{ flexShrink: 0 }}>
+    <Badge color={STATE_COLOR[state]} variant="light" radius="sm" tt="none" style={{ flexShrink: 0, minWidth: 'max-content' }}>
       {STATE_LABEL[state]}
     </Badge>
   );
@@ -18,7 +18,7 @@ export function OldSetupBadge({ version }: { version: number | null }) {
       multiline
       maw={320}
     >
-      <Badge color="yellow" variant="outline" radius="sm" size="sm" tt="none" style={{ flexShrink: 0 }}>
+      <Badge color="yellow" variant="outline" radius="sm" size="sm" tt="none" style={{ flexShrink: 0, minWidth: 'max-content' }}>
         old version
       </Badge>
     </Tooltip>
