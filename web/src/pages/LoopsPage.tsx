@@ -1,6 +1,7 @@
-// Loops: work agents repeat on a schedule. Each loop is a card around its timer, a ring that fills
-// from one run to the next: is it running, waiting, working on something else, paused, or is its agent gone. The card
-// shows what the last runs did and cost, and opens to the loop's instructions (editable: the agent
+// Loops: work agents repeat on a schedule. Each loop is a card around its ring: the run going now
+// (or the last one), filling in the colors of the statuses it names, and beside it the runs before
+// as columns split the same way. The card shows what the last runs did, and opens to the loop's
+// instructions (editable: the agent
 // gets the latest at its next run), comments to the agent, its runs and its finished work.
 // Filters live in the URL, and ?id= opens on one loop.
 
@@ -16,11 +17,11 @@ import {
   type LoopsResponse,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, Title, Tooltip } from '@mantine/core';
+import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconExternalLink, IconPlayerPauseFilled, IconPlayerPlayFilled, IconTrash } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { DEFAULT_METRIC_PERIOD, LoopMetrics, LoopPeriod, loopsTotals, METRIC_PERIODS, type LoopsTotals } from '../components/LoopMetrics';
+import { DEFAULT_METRIC_PERIOD, LoopMetrics, LoopPeriod, loopsTotals, METRIC_PERIODS, runParts, runSecondsOf, type LoopsTotals } from '../components/LoopMetrics';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -42,13 +43,13 @@ const loadLoops = (signal: AbortSignal) => api.loops(signal);
 
 type LoopStatus = 'running' | 'waiting' | 'working' | 'paused' | 'stopped' | 'untimed';
 
-const STATUS: Record<LoopStatus, { label: string; color: string; ring: string; about: string }> = {
-  running: { label: 'Running', color: 'green', ring: 'var(--mantine-color-green-6)', about: 'A run is going now.' },
-  waiting: { label: 'Waiting', color: 'blue', ring: 'var(--am-series-technical)', about: 'Between runs: the ring fills until the next one is due.' },
-  working: { label: 'Working', color: 'blue', ring: 'var(--am-series-technical)', about: 'Its next run was due a while ago: the agent is likely busy with something else and will run it when it can.' },
-  paused: { label: 'Paused', color: 'gray', ring: 'var(--am-series-other)', about: 'You paused it: the agent does nothing at each run until you resume it.' },
-  stopped: { label: 'Agent gone', color: 'red', ring: 'var(--mantine-color-red-6)', about: 'The session that ran it has stopped or lost its connection, so nothing runs it.' },
-  untimed: { label: 'No cadence', color: 'gray', ring: 'var(--am-series-other)', about: "The agent hasn't said how often it runs, so there is no timer." },
+const STATUS: Record<LoopStatus, { label: string; color: string; about: string }> = {
+  running: { label: 'Running', color: 'green', about: 'A run is going now: the ring fills with what it is doing.' },
+  waiting: { label: 'Waiting', color: 'blue', about: 'Between runs. The ring shows what the last run was doing.' },
+  working: { label: 'Working', color: 'blue', about: 'Its next run was due a while ago: the agent is likely busy with something else and will run it when it can.' },
+  paused: { label: 'Paused', color: 'gray', about: 'You paused it: the agent does nothing at each run until you resume it.' },
+  stopped: { label: 'Agent gone', color: 'red', about: 'The session that ran it has stopped or lost its connection, so nothing runs it.' },
+  untimed: { label: 'No cadence', color: 'gray', about: "The agent hasn't said how often it runs." },
 };
 
 function statusOf(loop: LoopView, now: number): LoopStatus {
@@ -81,91 +82,143 @@ const STROKE = 6;
 const RADIUS = (RING - STROKE) / 2;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-/** The loop's timer: a ring that fills from the last run to when the next is due. */
-function Ring({ loop, status, now }: { loop: LoopView; status: LoopStatus; now: number }) {
-  const cadenceMs = (loop.cadenceSeconds ?? 0) * 1000;
-  const sinceRun = loop.lastRunAt ? now - Date.parse(loop.lastRunAt) : 0;
+type ColorOf = (name: string) => string;
+
+/** "Build 4m 10s, Tests 1m 02s". */
+const describeParts = (parts: [string, number][]) => parts.map(([name, seconds]) => `${name} ${span(seconds * 1000)}`).join(', ');
+
+/** Typical run length: the median of the finished runs kept. */
+function typicalRunSeconds(loop: LoopView, now: number): number | null {
+  const ended = loop.runs.filter((r) => r.endedAt).map((r) => runSecondsOf(r, now));
+  if (ended.length === 0) return null;
+  const sorted = ended.sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+/**
+ * The loop's ring: the run going now, or the last one, split by what it was doing. While a run goes
+ * the ring fills, in the colors of its statuses, against how long its runs usually take; once it
+ * ends the ring is full, and the next run starts a new one.
+ */
+function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStatus; now: number; colorOf: ColorOf }) {
   const run = loop.runs[0];
-  let fraction = cadenceMs ? Math.min(1, sinceRun / cadenceMs) : 0;
+  const going = status === 'running' && run && !run.endedAt;
+  const shown = going ? run : loop.runs.find((r) => r.endedAt);
+  const parts = shown ? runParts(loop, shown, now) : [];
+  const total = parts.reduce((sum, [, s]) => sum + s, 0);
+  let fraction = shown ? 1 : 0;
+  if (going) {
+    // It fills against a usual run, and stays short of full until the run says it's over.
+    const typical = typicalRunSeconds(loop, now) ?? 600;
+    fraction = Math.min(0.92, Math.max(0.03, total / typical));
+  }
+  const sinceRun = loop.lastRunAt ? now - Date.parse(loop.lastRunAt) : 0;
   let big = '–';
   let small = '';
-  if (status === 'running') {
-    big = span(run ? now - Date.parse(run.startedAt) : 0);
-    small = 'running';
-  } else if (status === 'waiting') {
-    big = span(cadenceMs - sinceRun);
-    small = 'to next run';
-  } else if (status === 'working') {
-    fraction = 1;
-    big = span(sinceRun);
-    small = 'since last run';
-  } else if (status === 'paused') {
-    big = 'Paused';
-    small = loop.lastRunAt ? `ran ${span(sinceRun)} ago` : '';
-  } else if (status === 'stopped') {
-    big = 'Stopped';
+  if (going) {
+    big = span(runSecondsOf(run, now) * 1000);
+    small = loop.status ? loop.status.name : 'running';
+  } else if (status === 'paused' || status === 'stopped') {
+    big = status === 'paused' ? 'Paused' : 'Stopped';
     small = loop.lastRunAt ? `ran ${span(sinceRun)} ago` : 'never ran';
+  } else if (shown) {
+    big = span(runSecondsOf(shown, now) * 1000);
+    small = `last run, ${span(sinceRun)} ago`;
   } else {
-    small = loop.lastRunAt ? `ran ${span(sinceRun)} ago` : 'never ran';
+    small = 'never ran';
   }
-  const spinning = status === 'running';
-  const arc = spinning ? 0.28 : fraction;
-  const label = `${STATUS[status].label}${small ? `: ${big} ${small}` : ''}`;
+  // Each status an arc of the ring, in turn, with a hairline between them.
+  const gap = parts.length > 1 ? 1.5 : 0;
+  let at = 0;
+  const arcs = parts.map(([name, seconds]) => {
+    const length = total > 0 ? (seconds / total) * fraction * CIRCUMFERENCE : 0;
+    const arc = { name, start: at, length: Math.max(0, length - gap) };
+    at += length;
+    return arc;
+  });
+  const label = `${STATUS[status].label}: ${big}${small ? ` ${small}` : ''}${parts.length ? `. ${going ? 'This run so far' : 'Last run'}: ${describeParts(parts)}` : ''}`;
   return (
-    <div className="am-loop-timer" role="img" aria-label={label}>
-      <div className="am-loop-ring">
-      <svg width={RING} height={RING} viewBox={`0 0 ${RING} ${RING}`} aria-hidden>
-        <circle cx={RING / 2} cy={RING / 2} r={RADIUS} fill="none" stroke="var(--mantine-color-default-border)" strokeWidth={STROKE} />
-        <circle
-          className={spinning ? 'am-loop-arc am-loop-spin' : 'am-loop-arc'}
-          cx={RING / 2}
-          cy={RING / 2}
-          r={RADIUS}
-          fill="none"
-          stroke={STATUS[status].ring}
-          strokeWidth={STROKE}
-          strokeLinecap="round"
-          strokeDasharray={CIRCUMFERENCE}
-          strokeDashoffset={CIRCUMFERENCE * (1 - arc)}
-        />
-      </svg>
-      <div className="am-loop-ring-text">
-        <Text fw={700} fz={big.length > 7 ? 10 : 12} lh={1.1} style={NUMERIC}>
-          {big}
-        </Text>
+    <Tooltip label={parts.length ? `${going ? 'This run so far' : 'Last run'}: ${describeParts(parts)}` : STATUS[status].about} multiline maw={300} openDelay={150}>
+      <div className="am-loop-timer" role="img" aria-label={label} data-dim={status === 'paused' || status === 'stopped' || undefined}>
+        <div className="am-loop-ring">
+          <svg width={RING} height={RING} viewBox={`0 0 ${RING} ${RING}`} aria-hidden>
+            <circle cx={RING / 2} cy={RING / 2} r={RADIUS} fill="none" stroke="var(--mantine-color-default-border)" strokeWidth={STROKE} />
+            {arcs.map((a) => (
+              <circle
+                key={a.name}
+                className="am-loop-arc"
+                cx={RING / 2}
+                cy={RING / 2}
+                r={RADIUS}
+                fill="none"
+                stroke={colorOf(a.name)}
+                strokeWidth={STROKE}
+                strokeDasharray={`${a.length} ${CIRCUMFERENCE}`}
+                strokeDashoffset={-a.start}
+              />
+            ))}
+          </svg>
+          <div className="am-loop-ring-text">
+            <Text fw={700} fz={big.length > 7 ? 10 : 12} lh={1.1} style={NUMERIC}>
+              {big}
+            </Text>
+          </div>
+        </div>
+        {small && (
+          <Text size="xs" c="dimmed" ta="center" lh={1.2} lineClamp={2} style={{ overflowWrap: 'anywhere' }}>
+            {small}
+          </Text>
+        )}
       </div>
-      </div>
-      {small && (
-        <Text size="xs" c="dimmed" ta="center" lh={1.2}>
-          {small}
-        </Text>
-      )}
+    </Tooltip>
+  );
+}
+
+/** One run as a bar split by what it was doing: the ring unrolled. */
+function RunBar({ loop, run, now, colorOf, longest }: { loop: LoopView; run: LoopRun; now: number; colorOf: ColorOf; longest: number }) {
+  const parts = runParts(loop, run, now);
+  const seconds = runSecondsOf(run, now);
+  if (seconds <= 0) return null;
+  return (
+    <div className="am-loop-statusbar" data-running={!run.endedAt || undefined} style={{ width: `${Math.max(3, (seconds / longest) * 100)}%` }} role="img" aria-label={describeParts(parts)}>
+      {parts.map(([name, s]) => (
+        <Tooltip key={name} label={`${name}: ${span(s * 1000)}`} openDelay={100}>
+          <span style={{ flexGrow: s, background: colorOf(name) }} />
+        </Tooltip>
+      ))}
     </div>
   );
 }
 
-/** The latest runs as bars, oldest on the left: how tall is how many tokens, grey is nothing to do. */
-function RunBars({ runs }: { runs: LoopRun[] }) {
-  const shown = runs.slice(0, 24).reverse();
-  const most = Math.max(1, ...shown.map((r) => tokensOf(r.usage)));
+/** The latest runs, oldest on the left, each a column split by what it was doing: how tall is how long it took. */
+function RunHistory({ loop, now, colorOf, onOpen }: { loop: LoopView; now: number; colorOf: ColorOf; onOpen: () => void }) {
+  const shown = loop.runs.slice(0, 24).reverse();
   if (shown.length === 0) return null;
+  const longest = Math.max(1, ...shown.map((r) => runSecondsOf(r, now)));
   return (
-    <div className="am-loop-bars" aria-label={`The last ${shown.length} runs`}>
+    <UnstyledButton className="am-loop-bars" onClick={onOpen} aria-label={`The last ${shown.length} runs: open the runs`}>
       {shown.map((r) => {
-        const tokens = tokensOf(r.usage);
+        const parts = runParts(loop, r, now);
+        const seconds = runSecondsOf(r, now);
         const what = r.idle ? 'Nothing to do' : (r.note ?? (r.endedAt ? 'No note' : 'Running'));
         return (
-          <Tooltip key={r.id} label={`${new Date(r.startedAt).toLocaleString()} · ${formatCount(tokens)} tokens · ${what}`} multiline maw={320} openDelay={150}>
-            <span
-              className="am-loop-bar"
-              data-idle={r.idle || undefined}
-              data-running={!r.endedAt || undefined}
-              style={{ height: `${Math.max(12, Math.round((tokens / most) * 100))}%` }}
-            />
+          <Tooltip
+            key={r.id}
+            label={`${new Date(r.startedAt).toLocaleString()} · ${span(seconds * 1000)}${parts.length ? ` (${describeParts(parts)})` : ''} · ${what}`}
+            multiline
+            maw={340}
+            openDelay={150}
+          >
+            <span className="am-loop-bar" data-running={!r.endedAt || undefined} style={{ height: `${Math.max(12, Math.round((seconds / longest) * 100))}%` }}>
+              {parts.map(([name, s]) => (
+                <span key={name} style={{ flexGrow: s, background: colorOf(name) }} />
+              ))}
+            </span>
           </Tooltip>
         );
       })}
-    </div>
+    </UnstyledButton>
   );
 }
 
@@ -373,7 +426,8 @@ function Comments({ loop, onSend }: { loop: LoopView; onSend: (text: string) => 
   );
 }
 
-function Runs({ loop, now }: { loop: LoopView; now: number }) {
+function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: ColorOf }) {
+  const longest = Math.max(1, ...loop.runs.map((r) => runSecondsOf(r, now)));
   if (loop.runs.length === 0) {
     return (
       <Text size="sm" c="dimmed">
@@ -388,6 +442,7 @@ function Runs({ loop, now }: { loop: LoopView; now: number }) {
           <Table.Tr>
             <Table.Th>Started</Table.Th>
             <Table.Th ta="right">Took</Table.Th>
+            <Table.Th w="22%">What it was doing</Table.Th>
             <Table.Th ta="right">Tokens</Table.Th>
             <Table.Th ta="right">API cost</Table.Th>
             <Table.Th>What it did</Table.Th>
@@ -400,7 +455,10 @@ function Runs({ loop, now }: { loop: LoopView; now: number }) {
                 <RelativeTime iso={r.startedAt} />
               </Table.Td>
               <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
-                {span((r.endedAt ? Date.parse(r.endedAt) : now) - Date.parse(r.startedAt))}
+                {span(runSecondsOf(r, now) * 1000)}
+              </Table.Td>
+              <Table.Td>
+                <RunBar loop={loop} run={r} now={now} colorOf={colorOf} longest={longest} />
               </Table.Td>
               <Table.Td ta="right">{r.usage.length ? formatCount(tokensOf(r.usage)) : '–'}</Table.Td>
               <Table.Td ta="right">{r.usage.length ? formatCost(costOfAll(r.usage)) : '–'}</Table.Td>
@@ -518,7 +576,7 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
   return (
     <Paper ref={ref} withBorder radius="md" p="md" className="am-loop" data-status={status} component="article" aria-label={`Loop ${loop.name}`}>
       <div className="am-loop-top">
-        <Ring loop={loop} status={status} now={now} />
+        <Ring loop={loop} status={status} now={now} colorOf={all.colorOf} />
         <Stack gap="xs" style={{ flex: 1, minWidth: 0 }}>
           <Group justify="space-between" gap="xs" wrap="nowrap" align="flex-start">
             <div style={{ minWidth: 0 }}>
@@ -590,7 +648,7 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
           <div className="am-loop-facts">
             <Fact label="Runs" value={String(loop.runCount)} note={loop.idleCount ? `${loop.idleCount} with nothing to do` : average !== null ? `about ${span(average)} each` : undefined} />
             <Fact label="Finished work" value={String(loop.resultCount)} />
-            <RunBars runs={loop.runs} />
+            <RunHistory loop={loop} now={now} colorOf={all.colorOf} onOpen={() => setTab('runs')} />
           </div>
         </Stack>
       </div>
@@ -622,7 +680,7 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
           <Comments loop={loop} onSend={comment} />
         </Tabs.Panel>
         <Tabs.Panel value="runs" pt="sm">
-          <Runs loop={loop} now={now} />
+          <Runs loop={loop} now={now} colorOf={all.colorOf} />
         </Tabs.Panel>
         <Tabs.Panel value="work" pt="sm">
           <FinishedWork loop={loop} />

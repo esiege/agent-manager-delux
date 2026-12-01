@@ -2,7 +2,7 @@
 // name with `agentctl loop status`, "Locked" among them). Each loop's own share of it shows in its
 // panel (LoopPeriod), which opens to its details.
 
-import type { LoopView } from '@agent-manager-delux/shared';
+import type { LoopRun, LoopView } from '@agent-manager-delux/shared';
 import { Group, Paper, SegmentedControl, Stack, Table, Text, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronRight } from '@tabler/icons-react';
 import { useState } from 'react';
@@ -16,7 +16,9 @@ export const METRIC_PERIODS = [
 export const DEFAULT_METRIC_PERIOD = '7';
 
 /** Run time no status was named for. */
-const UNNAMED = 'No status named';
+export const UNNAMED = 'No status named';
+/** A run that said there was nothing to do. */
+export const NOTHING = 'Nothing to do';
 
 /** Statuses take these in order of hours, most first, so the biggest keep the same colors day to day. */
 const PALETTE = ['#3987e5', '#e56a25', '#12a594', '#d4960a', '#e0548f', '#2fb344', '#9a7bf0', '#3fa9d9', '#c2553b', '#7c9a2e'];
@@ -82,6 +84,25 @@ interface Part {
   color: string;
 }
 
+/** How long a run took, or has taken so far. */
+export const runSecondsOf = (run: LoopRun, now: number) => Math.max(0, ((run.endedAt ? Date.parse(run.endedAt) : now) - Date.parse(run.startedAt)) / 1000);
+
+/**
+ * What one run was doing, in order of time spent: the statuses it named, the one it's in now when
+ * it's still going, and the rest of its time unnamed. A run with nothing to do is all that.
+ */
+export function runParts(loop: LoopView, run: LoopRun, now: number): [string, number][] {
+  const total = runSecondsOf(run, now);
+  const statuses: Record<string, number> = { ...run.statusSeconds };
+  if (!run.endedAt && run === loop.runs[0] && loop.status) {
+    statuses[loop.status.name] = (statuses[loop.status.name] ?? 0) + Math.max(0, (now - Date.parse(loop.status.since)) / 1000);
+  }
+  const named = Object.values(statuses).reduce((a, b) => a + b, 0);
+  const parts = Object.entries(statuses).sort((a, b) => b[1] - a[1]);
+  if (total - named > 1) parts.push([run.idle && named === 0 ? NOTHING : UNNAMED, total - named]);
+  return parts;
+}
+
 /** A bar of shares, with each share's hours listed under it. */
 function Shares({ parts, label }: { parts: Part[]; label: string }) {
   const total = parts.reduce((sum, p) => sum + p.seconds, 0);
@@ -141,15 +162,22 @@ export function loopsTotals(loops: LoopView[], days: number, now: number): Loops
   const names = Object.keys(byStatus)
     .filter((n) => n !== UNNAMED)
     .sort((a, b) => byStatus[b]! - byStatus[a]!);
-  const colorOf = (name: string) => (name === UNNAMED ? GREY : PALETTE[names.indexOf(name) % PALETTE.length]!);
+  const colorOf = (name: string) => {
+    if (name === UNNAMED || name === NOTHING) return GREY;
+    const at = names.indexOf(name);
+    if (at >= 0) return PALETTE[at % PALETTE.length]!;
+    // A status only an older run named: a steady color from its name.
+    let hash = 0;
+    for (const c of name) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+    return PALETTE[hash % PALETTE.length]!;
+  };
   return { days, totals, byStatus, names, colorOf, longest: Math.max(1, ...totals.map((t) => t.runSeconds)) };
 }
 
 /**
- * One loop's share of the period, in its panel: its time in runs, its runs, and a bar of what they
- * were doing. The bar's length is its time in runs against the busiest loop's, in the colors of the
- * statuses at the top of the tab. Click it for the details: each status's share and hours, and the
- * same numbers day by day.
+ * One loop's share of the period, in its panel: its time in runs and its runs, in one line. Click it
+ * for the details: each status's share and hours, in the colors of the statuses at the top of the
+ * tab, and the same numbers day by day.
  */
 export function LoopPeriod({ loop, all, now }: { loop: LoopView; all: LoopsTotals; now: number }) {
   const [expanded, setExpanded] = useState(false);
@@ -196,15 +224,6 @@ export function LoopPeriod({ loop, all, now }: { loop: LoopView; all: LoopsTotal
             {facts.slice(1).map((x) => ` · ${x}`)}
           </Text>
         </Group>
-        <div className="am-loop-statusbar-track" role="img" aria-label={`What its runs were doing: ${parts.map(([name, seconds]) => `${name} ${formatHours(seconds / 3600)}`).join(', ')}`}>
-          <div className="am-loop-statusbar" style={{ width: `${Math.max(2, (t.runSeconds / all.longest) * 100)}%` }}>
-            {parts.map(([name, seconds]) => (
-              <Tooltip key={name} label={`${name}: ${formatHours(seconds / 3600)}`} openDelay={100}>
-                <span style={{ flexGrow: seconds, background: all.colorOf(name) }} />
-              </Tooltip>
-            ))}
-          </div>
-        </div>
       </UnstyledButton>
       {open && (
         <Stack gap="sm" className="am-loop-period-details">

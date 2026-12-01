@@ -178,13 +178,17 @@ describe('loops', () => {
       statusSeconds: { Locked: 600, Build: 300, Tests: 360 },
       statusCounts: { Locked: 1, Build: 2, Tests: 1 },
     });
+    // The run keeps its own share too.
+    expect(loop!.runs[0]!.statusSeconds).toEqual({ Locked: 600, Build: 300, Tests: 360 });
 
-    // A status the loop never ended stops when its next run starts.
+    // A status the loop never ended stops when its next run starts, in the run it was said in.
     await run();
     await doing('Tests');
     tick(30);
     await run();
-    expect((await loops())[0]!.days!['2026-11-30']).toMatchObject({ runs: 3, statusSeconds: { Tests: 360 + 1800 } });
+    const after = (await loops())[0]!;
+    expect(after.days!['2026-11-30']).toMatchObject({ runs: 3, statusSeconds: { Tests: 360 + 1800 } });
+    expect(after.runs.map((r) => r.statusSeconds)).toEqual([undefined, { Tests: 1800 }, { Locked: 600, Build: 300, Tests: 360 }]);
   });
 
   it('refuses bad input and unknown loops, and deletes a loop', async () => {

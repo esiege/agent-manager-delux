@@ -1,6 +1,6 @@
 import type { LoopView } from '@agent-manager-delux/shared';
 import { describe, expect, it } from 'vitest';
-import { loopTotals } from '../src/components/LoopMetrics';
+import { loopTotals, runParts } from '../src/components/LoopMetrics';
 
 const NOW = Date.parse('2026-11-30T12:00:00Z');
 const day = (runs: number, runSeconds: number, statusSeconds: Record<string, number> = {}, idleRuns = 0) => ({ runs, idleRuns, runSeconds, statusSeconds, statusCounts: {} });
@@ -31,5 +31,23 @@ describe('loopTotals', () => {
     const t = loopTotals(loop, 1, NOW);
     expect(t).toMatchObject({ runs: 2, runSeconds: 1200, aliveSeconds: 12 * 3600, medianRunSeconds: 600 });
     expect(loopTotals(loop, 30, NOW).runs).toBe(13);
+  });
+});
+
+describe('runParts', () => {
+  it('splits the run going now by status, the one it is in now included, with the rest unnamed', () => {
+    const going = { ...loop.runs[0]!, statusSeconds: { Build: 120 } };
+    const l = { ...loop, runs: [going, ...loop.runs.slice(1)] } as LoopView;
+    expect(runParts(l, going, NOW)).toEqual([
+      ['Tests', 300],
+      ['Build', 120],
+      ['No status named', 180],
+    ]);
+  });
+
+  it('shows a finished run from before statuses were kept as unnamed, or as nothing to do', () => {
+    const old = loop.runs[1]!;
+    expect(runParts(loop, old, NOW)).toEqual([['No status named', 600]]);
+    expect(runParts(loop, { ...old, idle: true }, NOW)).toEqual([['Nothing to do', 600]]);
   });
 });
