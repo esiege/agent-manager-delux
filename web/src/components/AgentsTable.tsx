@@ -65,7 +65,7 @@ function NameCell({ row }: { row: Row<AgentRow> }) {
       </Anchor>
       {sessions > 0 ? (
         <Tooltip label={`${plural(agent.group!.running, 'session')} running. Open the row to see each one.`}>
-          <Badge variant="default" size="sm" radius="sm" tt="none" style={{ flexShrink: 0 }}>
+          <Badge variant="default" size="sm" radius="sm" tt="none" style={{ flexShrink: 0, minWidth: 'max-content' }}>
             {plural(sessions, 'session')}
           </Badge>
         </Tooltip>
