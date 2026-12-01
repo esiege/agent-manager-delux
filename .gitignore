@@ -19,3 +19,6 @@ LIVE-SITE.md
 # Upload packages the SWA CLI leaves in the repo root while deploying
 /*-api.zip
 /*-app.zip
+
+# Raw promo screenshots of the live site (real data); the README uses the curated set in Docs/screenshots
+promo-screenshots/

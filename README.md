@@ -19,6 +19,7 @@
 <p align="center">
   <a href="#get-started">Get started</a> ·
   <a href="#what-you-get">Features</a> ·
+  <a href="#a-tour-of-the-tabs">Tour</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#how-keys-work">Keys</a> ·
   <a href="#deploy-to-azure">Deploy</a> ·
@@ -51,6 +52,160 @@ If you run agents in several windows on more than one machine, you lose track of
 - **Messages to an idle session** from its page. The setup instructions turn them on; `agentctl install --no-messages` turns them off on a PC.
 - **Other agents and services** can report through the same API. Any agent sets itself up by reading the instructions page the site serves.
 - **Performance data from games and apps:** frame times and memory per machine, sent with a separate key that can do nothing else. See [below](#performance-data-from-games-and-apps).
+
+## A tour of the tabs
+
+One panel per tab in the app's header. Open one to see it.
+
+<details>
+<summary><b>Overview</b>: how many agents are working, idle, waiting on you, failed or lost, and the ones that need you.</summary>
+<br>
+
+![The Overview tab: a count for each state and a "Needs you" list.](Docs/screenshots/overview/overview.png)
+
+</details>
+
+<details>
+<summary><b>Dashboard</b>: one panel per agent, sized so they all fit on one screen, on a monitor or a phone.</summary>
+<br>
+
+Each panel shows the agent's state, the story it's working on, its current step and your latest prompt to it.
+
+![The Dashboard tab: four agent panels filling the screen.](Docs/screenshots/dashboard/dashboard.png)
+
+On a phone:
+
+<img src="Docs/screenshots/dashboard/dashboard-mobile.png" alt="The Dashboard on a phone." width="320">
+
+</details>
+
+<details>
+<summary><b>Feedback</b>: questions your agents want your view on, which you answer in place.</summary>
+<br>
+
+Requests waiting on you sit at the top. Once you answer, each one shows how far the agent has got: viewed, planning, implementing, done. New requests can also go to your email.
+
+![The Feedback tab: requests waiting on you, with status tabs and filters.](Docs/screenshots/feedback/feedback.png)
+
+One request, opened from its link:
+
+![One feedback request with its question and answer choices.](Docs/screenshots/feedback/feedback-one-request.png)
+
+</details>
+
+<details>
+<summary><b>Releases</b>: what your agents have shipped, with change notes and a link to each release.</summary>
+<br>
+
+The newest release of each project is marked Latest. You can add playtest notes to a release, and they go to the agent that shipped it as feedback.
+
+![The Releases tab: the latest release of each project with its change notes.](Docs/screenshots/releases/releases.png)
+
+</details>
+
+<details>
+<summary><b>Loops</b>: work your agents repeat on a schedule, each with a timer to its next run.</summary>
+<br>
+
+Each loop's card shows whether it's running or waiting, what its last runs did and what they cost. Open one to edit its instructions, leave a comment for the agent, or see its runs and finished work.
+
+![The Loops tab: where loop time goes, and a card per loop with its timer.](Docs/screenshots/loops/loops.png)
+
+</details>
+
+<details>
+<summary><b>Reporting</b>: where your agents' time and tokens go, by kind of work, project, day, model and story.</summary>
+<br>
+
+Tokens per minute and the burn rate at the top, then hours split into technical and non-technical work. Pick a period from 5 minutes to a year, and filter the whole page to one project or model.
+
+![The Reporting tab: tokens per minute, totals, and hours by kind of work.](Docs/screenshots/reporting/reporting.png)
+
+Per day, per project and per model:
+
+![Agent time and API cost per day, hours per project, and cost per model.](Docs/screenshots/reporting/reporting-per-day-projects-models.png)
+
+The stories that took the most time:
+
+![The Stories table: each story with its project, kind of work, hours, requests and cost.](Docs/screenshots/reporting/reporting-stories.png)
+
+The Plan view measures the same tokens against a subscription instead of API prices:
+
+![The Reporting tab in Plan view.](Docs/screenshots/reporting/reporting-plan-view.png)
+
+</details>
+
+<details>
+<summary><b>Game</b>: how the game or app your agents are building runs on each machine, and its crashes.</summary>
+<br>
+
+Sessions grouped by machine, game or build. More in [Performance data from games and apps](#performance-data-from-games-and-apps).
+
+![The Game tab: frame rate and frame times per machine, and the list of sessions.](Docs/screenshots/game/game-performance.png)
+
+One session, with its frame rate, frame time and memory over the run:
+
+![One game session with its charts.](Docs/screenshots/game/session.png)
+
+Crashes, and one crash report with what led up to it, the callstack and the end of the log:
+
+![The Crashes list.](Docs/screenshots/game/crashes.png)
+
+![One crash report.](Docs/screenshots/game/crash-report.png)
+
+</details>
+
+<details>
+<summary><b>Agents</b>: every live agent and those stopped in the last week, in a table you can search, filter and sort.</summary>
+<br>
+
+A project's sessions on one machine share a row.
+
+![The Agents tab: one row per project and machine.](Docs/screenshots/agents/agents.png)
+
+Open a row to see each session:
+
+![The Agents tab with one row opened to its sessions.](Docs/screenshots/agents/agents-sessions-expanded.png)
+
+One session's page: its story, a box to message it, and the work it finished with what to check.
+
+![One agent's page.](Docs/screenshots/agents/agent-detail.png)
+
+Further down, its timeline of events:
+
+![An agent's timeline.](Docs/screenshots/agents/agent-timeline.png)
+
+</details>
+
+<details>
+<summary><b>Instructions</b>: the sentence you send an agent so it sets itself up, and a button that updates every PC.</summary>
+<br>
+
+![The Instructions tab: the sentence to copy, and the update and performance options.](Docs/screenshots/instructions/instructions.png)
+
+</details>
+
+<details>
+<summary><b>Keys</b>: make and revoke the machine keys and game keys, and see when each was last used.</summary>
+<br>
+
+More in [How keys work](#how-keys-work).
+
+![The Keys tab: machine keys and game keys.](Docs/screenshots/keys/keys.png)
+
+</details>
+
+<details>
+<summary><b>Settings</b>: phone alerts, hidden agents, and which tabs the header shows.</summary>
+<br>
+
+![The Settings tab.](Docs/screenshots/settings/settings.png)
+
+A new phone alert: what to be told about, and for which projects.
+
+![The New alert dialog.](Docs/screenshots/settings/add-alert-dialog.png)
+
+</details>
 
 ## How it works
 
