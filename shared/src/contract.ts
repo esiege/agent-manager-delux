@@ -155,6 +155,7 @@ export const LIMITS = {
   loopDaysKept: 62,
   loopStatusesPerDay: 30,
   loopSegmentsKept: 40,
+  loopInstructionsKept: 30,
   /** Permission prompts a session can be stopped on at once; a tool's name; a question dialog's questions and options. */
   permissionsKept: 8,
   permissionToolLength: 120,
@@ -1474,6 +1475,14 @@ export interface LoopRun {
   segments?: LoopSegment[];
 }
 
+/** An earlier version of a loop's instructions. */
+export interface LoopInstructionsVersion {
+  rev: number;
+  text: string | null;
+  at: string | null;
+  by: 'agent' | 'owner' | null;
+}
+
 /** A stretch of a run in one status. */
 export interface LoopSegment {
   name: string;
@@ -1555,6 +1564,8 @@ export interface Loop {
   instructionsBy: 'agent' | 'owner' | null;
   /** The revision the agent got at its last run. */
   instructionsSeenRev: number;
+  /** The versions they replaced, newest first: the latest LIMITS.loopInstructionsKept. Missing on loops from before these were kept. */
+  instructionsHistory?: LoopInstructionsVersion[];
   /** How often it runs, as the agent last said. Null when it never said. */
   cadenceSeconds: number | null;
   /** The cadence the owner asked for; the agent reschedules at its next run, then confirms it. */

@@ -1341,6 +1341,37 @@
   border-radius: var(--mantine-radius-sm);
 }
 
+/* The instructions' earlier versions: a row each, opening to its text. */
+.am-loop-history + .am-loop-history {
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
+.am-loop-history-row {
+  display: flex;
+  gap: var(--mantine-spacing-sm);
+  align-items: baseline;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: var(--mantine-radius-sm);
+}
+
+.am-loop-history-row:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.am-loop-history-text {
+  max-height: 320px;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-default-hover);
+  font-family: var(--mantine-font-family-monospace);
+  font-size: var(--mantine-font-size-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* A thin line between runs; the current run's panel has its own edge. */
 .am-loop-run:not([data-current]) + .am-loop-run:not([data-current]) {
   border-top: 1px solid var(--mantine-color-default-border);
