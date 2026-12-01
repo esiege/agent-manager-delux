@@ -1357,8 +1357,23 @@
   background: var(--mantine-color-default-hover);
 }
 
+/* The hour a bar stands for: what the run didn't fill stays empty. */
+.am-loop-run-track {
+  overflow: hidden;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--am-series-other) 18%, transparent);
+}
+
 .am-loop-run-row .am-loop-statusbar {
   height: 10px;
+  border-radius: 5px 0 0 5px;
+}
+
+/* The run going now, in a panel of its own at the top. */
+.am-loop-run[data-current] {
+  margin-bottom: 6px;
+  border: 1px solid color-mix(in srgb, var(--mantine-color-green-6) 55%, var(--mantine-color-default-border));
+  background: color-mix(in srgb, var(--mantine-color-green-6) 6%, transparent);
 }
 
 .am-loop-run-detail {
