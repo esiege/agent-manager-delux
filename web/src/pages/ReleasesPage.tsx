@@ -1,13 +1,14 @@
 // Releases: what agents have shipped, newest release date first. Each one links to where the release
 // is, with its screenshots, change notes and what the agent has to say about it. The newest release
-// of each game is marked Latest, and "Latest only" hides the rest. Each release folds to a row: the
-// latest of each game start open and older ones folded, and Collapse all and Expand all fold or open
-// them all. Filters pick a game, type (game, website or artifact), agent or PC; they live in the URL,
-// and ?id= opens on one.
+// of each project is marked Latest, and "Latest only" hides the rest. A project's guide, site or
+// roadmap is a product of it, named after the project, with a Latest of its own. Each release folds
+// to a row: the latest ones start open and older ones folded, and Collapse all and Expand all fold or
+// open them all. Filters pick a project, type (game, website or artifact), agent or PC; they live in
+// the URL, and ?id= opens on one.
 // Playtest notes: any number of notes on a release. Saving sends each to the agent that released it
 // as a Feedback item, already answered, so it shows on the Feedback tab under In progress.
 
-import { FEEDBACK_STATUS_LABEL, LIMITS, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseTypeOf, type Feedback, type FeedbackListResponse, type FeedbackMedia, type Release, type ReleasesResponse } from '@agent-manager-delux/shared';
+import { FEEDBACK_STATUS_LABEL, LIMITS, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackListResponse, type FeedbackMedia, type Release, type ReleasesResponse } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, FileButton, Group, Paper, Select, Stack, Switch, Text, Textarea, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconPlus, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -33,7 +34,22 @@ const FOLD_LINES = 14;
 const loadReleases = (signal: AbortSignal) => api.releases(signal);
 const loadFeedback = (signal: AbortSignal) => api.feedback(signal);
 
-const gameOf = (r: Release) => r.project ?? r.agentName;
+const projectOf = (r: Release) => r.project ?? r.agentName;
+
+/** A release's project, then its product when it's a guide, site or the like of that project. */
+function ReleaseName({ release: r }: { release: Release }) {
+  return (
+    <>
+      {projectOf(r)}
+      {r.product && (
+        <Text span inherit c="dimmed" fw={500}>
+          {' · '}
+          {r.product}
+        </Text>
+      )}
+    </>
+  );
+}
 
 /** A date only: release dates are often given as a day, stored as midnight UTC. */
 const releaseDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -247,19 +263,19 @@ interface ReleaseCardProps {
   onNotesSaved: () => void;
 }
 
-/** A folded release: one row with its game, version, name and date. */
+/** A folded release: one row with its project, version, name and date. */
 function ReleaseRow({ release: r, latest, highlighted, onToggle, notes }: ReleaseCardProps) {
   const shots = r.screenshots?.length ?? 0;
   return (
     <Paper withBorder radius="md" px="sm" py={6} className="am-release" id={`release-${r.id}`} data-latest={latest || undefined} data-highlighted={highlighted || undefined}>
       <Group gap="xs" wrap="nowrap" align="flex-start">
-        <UnstyledButton onClick={onToggle} aria-expanded={false} aria-label={`Expand ${gameOf(r)} ${r.version}`} miw={0} style={{ flex: 1 }}>
+        <UnstyledButton onClick={onToggle} aria-expanded={false} aria-label={`Expand ${releaseNameOf(r)} ${r.version}`} miw={0} style={{ flex: 1 }}>
           <Group gap="xs" wrap="nowrap" miw={0} align="flex-start">
             <IconChevronRight size={16} aria-hidden style={{ flexShrink: 0, marginTop: 3 }} />
             {/* One row on a wide screen; on a narrow one the name gets a row to itself, in full. */}
             <div className="am-release-row">
               <Text fw={600} size="sm" className="am-release-row-name">
-                {gameOf(r)}
+                <ReleaseName release={r} />
               </Text>
               <Group gap="xs" wrap="wrap" miw={0}>
                 <Badge variant="light" tt="none" style={{ maxWidth: '100%' }}>
@@ -318,14 +334,14 @@ function ReleaseCard(props: ReleaseCardProps) {
         <Group justify="space-between" align="flex-start" wrap="nowrap" gap="sm">
           <Group gap={6} align="flex-start" wrap="nowrap" miw={0}>
             <Tooltip label="Fold to a row">
-              <ActionIcon variant="subtle" color="gray" size="md" mt={2} onClick={onToggle} aria-expanded aria-label={`Collapse ${gameOf(r)} ${r.version}`}>
+              <ActionIcon variant="subtle" color="gray" size="md" mt={2} onClick={onToggle} aria-expanded aria-label={`Collapse ${releaseNameOf(r)} ${r.version}`}>
                 <IconChevronDown size={16} />
               </ActionIcon>
             </Tooltip>
             <Stack gap={2} miw={0}>
               <Group gap="xs" align="center" wrap="wrap">
                 <Title order={2} size="h4" style={{ overflowWrap: 'anywhere' }}>
-                  {gameOf(r)}
+                  <ReleaseName release={r} />
                 </Title>
                 <Badge size="lg" variant="light" tt="none" style={{ maxWidth: '100%' }}>
                   {r.version}
@@ -448,7 +464,7 @@ export function ReleasesPage() {
     for (const list of by.values()) list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return by;
   }, [notesPoll.data]);
-  const games = useMemo(() => choices(everything, gameOf), [everything]);
+  const games = useMemo(() => choices(everything, projectOf), [everything]);
   // Only the types some release has, in their own order.
   const types = useMemo(() => {
     const present = new Set(everything.map(releaseTypeOf));
@@ -456,10 +472,10 @@ export function ReleasesPage() {
   }, [everything]);
   const agentNames = useMemo(() => choices(everything, (r) => r.agentName), [everything]);
   const machines = useMemo(() => choices(everything, (r) => r.machine), [everything]);
-  // The list is newest release first, so the first of each game is its latest.
+  // The list is newest release first, so the first of each project (and of each product of one) is its latest.
   const latestIds = useMemo(() => {
     const seen = new Map<string, string>();
-    for (const r of everything) if (!seen.has(gameOf(r))) seen.set(gameOf(r), r.id);
+    for (const r of everything) if (!seen.has(releaseNameOf(r))) seen.set(releaseNameOf(r), r.id);
     return new Set(seen.values());
   }, [everything]);
 
@@ -478,7 +494,7 @@ export function ReleasesPage() {
   const shown = everything.filter(
     (r) =>
       (!latestOnly || latestIds.has(r.id)) &&
-      (!game || gameOf(r) === game) &&
+      (!game || projectOf(r) === game) &&
       (!type || releaseTypeOf(r) === type) &&
       (!agentName || r.agentName === agentName) &&
       (!machine || r.machine === machine),
@@ -527,7 +543,7 @@ export function ReleasesPage() {
       ) : (
         <Stack gap="md" maw={960}>
           <FilterBar activeCount={activeCount}>
-            <Select label="Game" placeholder="All games" data={games} value={game} onChange={(v) => update({ game: v })} clearable searchable size="xs" w={200} />
+            <Select label="Project" placeholder="All projects" data={games} value={game} onChange={(v) => update({ game: v })} clearable searchable size="xs" w={200} />
             <Select label="Type" placeholder="All types" data={types} value={type} onChange={(v) => update({ type: v })} clearable size="xs" w={130} />
             <Select label="Agent" placeholder="All agents" data={agentNames} value={agentName} onChange={(v) => update({ agent: v })} clearable searchable size="xs" w={180} />
             <Select label="PC" placeholder="All PCs" data={machines} value={machine} onChange={(v) => update({ pc: v })} clearable searchable size="xs" w={150} />

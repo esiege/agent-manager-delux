@@ -1,8 +1,9 @@
 // Releases: agents announce what they've shipped (a link, change notes and their comments) with a
 // machine key. The Releases tab reads them as the owner, who can add playtest notes to one (each a
 // Feedback item for the agent that sent it); agents read them too.
-// Sending the same game and version again corrects that release instead of adding another: what's
-// left out stays as it was, so an agent can fix just the notes or the date.
+// Sending the same game, product and version again corrects that release instead of adding another:
+// what's left out stays as it was, so an agent can fix just the notes or the date.
+// A game is one name; a guide, site or roadmap that belongs to it is a product of that game.
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -15,6 +16,7 @@ import {
   type AgentEvent,
   type Release,
   type ReleaseCreateResponse,
+  type ReleaseMoveResponse,
   type ReleaseNotesResponse,
   type ReleaseScreenshot,
   type ReleasesResponse,
@@ -28,10 +30,24 @@ const MAX_RELEASES = 500;
 const DEFAULT_RELEASES = 200;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** One release per game (or agent, without one) and version, whatever their case. */
-export function releaseId(project: string | null, agentName: string, version: string): string {
-  const owner = (project ?? `agent:${agentName}`).trim().toLowerCase();
-  return createHash('sha256').update(`${owner}\n${version.trim().toLowerCase()}`).digest('hex').slice(0, 32);
+const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
+const ownerOf = (project: string | null, agentName: string) => fold(project ?? `agent:${agentName}`);
+
+/** One release per game (or agent, without one), product and version, whatever their case. */
+export function releaseId(project: string | null, agentName: string, version: string, product?: string | null): string {
+  const of = fold(product) ? `\nproduct:${fold(product)}` : '';
+  return createHash('sha256').update(`${ownerOf(project, agentName)}\n${fold(version)}${of}`).digest('hex').slice(0, 32);
+}
+
+/**
+ * The release with this game, product and version. Usually the one with their id; a release that
+ * was moved to another game or product kept its old id, so look through them all for it too.
+ */
+async function findRelease(ctx: Ctx, project: string | null, agentName: string, version: string, product: string | null): Promise<Release | null> {
+  const same = (r: Release) => ownerOf(r.project, r.agentName) === ownerOf(project, agentName) && fold(r.product) === fold(product) && fold(r.version) === fold(version);
+  const direct = await ctx.store.getRelease(releaseId(project, agentName, version, product));
+  if (direct && same(direct)) return direct;
+  return (await ctx.store.listReleases(MAX_RELEASES)).find(same) ?? null;
 }
 
 export function releasePage(origin: string, id: string): string {
@@ -69,8 +85,9 @@ export const createRelease: Handler = async (req, ctx) => {
   if (!agent) throw new HttpError(404, `No agent with id ${input.agentId}: report it first (POST /api/v1/report), then send the release`);
 
   const project = input.project ?? agent.project ?? null;
-  const id = releaseId(project, agent.name, input.version);
-  const existing = await ctx.store.getRelease(id);
+  const product = input.product ?? null;
+  const existing = await findRelease(ctx, project, agent.name, input.version, product);
+  const id = existing?.id ?? releaseId(project, agent.name, input.version, product);
   const url = input.url ?? existing?.url;
   if (!url) return fail(400, 'url is required: where the release is (its GitHub release, store page or download)');
   const at = ctx.now().toISOString();
@@ -83,6 +100,7 @@ export const createRelease: Handler = async (req, ctx) => {
     agentName: agent.name,
     kind: agent.kind,
     project,
+    ...(product ? { product: maskSecrets(product) } : {}),
     // A resend without a type keeps the one sent before.
     ...((input.type ?? existing?.type) ? { type: input.type ?? existing?.type } : {}),
     machine: agent.machine,
@@ -150,6 +168,48 @@ export const listReleases: Handler = async (req, ctx) => {
     releases: matching.slice(0, limit),
     truncated: matching.length > limit,
   };
+  return ok(body);
+};
+
+/**
+ * POST /api/v1/releases/move {"from","project"[,"product"][,"fromProduct"]}: puts the releases sent
+ * under one game name under another, with a product if given. For releases announced under the
+ * wrong name ("Vanworld Field Guide" as a game, instead of Vanworld's Field Guide).
+ */
+export const moveReleases: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const raw = readJson(req, 4096) as Record<string, unknown> | null;
+  const name = (key: string, required: boolean): string | null | undefined => {
+    const v = raw?.[key];
+    if (v === undefined && !required) return undefined;
+    if (v === null && !required) return null;
+    if (typeof v !== 'string' || v.trim().length > LIMITS.idLength || (required && !v.trim())) {
+      throw new HttpError(400, `${key} must be text of at most ${LIMITS.idLength} characters`);
+    }
+    return v.trim() || null;
+  };
+  const from = name('from', true)!;
+  const project = maskSecrets(name('project', true)!);
+  const fromProduct = name('fromProduct', false);
+  const toProduct = name('product', false);
+  const all = await ctx.store.listReleases(MAX_RELEASES);
+  const at = ctx.now().toISOString();
+  const taken = new Set(all.map((r) => `${ownerOf(r.project, r.agentName)}\n${fold(r.product)}\n${fold(r.version)}`));
+  const body: ReleaseMoveResponse = { ok: true, test: raw?.test === true, moved: [], skipped: [] };
+  for (const r of all) {
+    if (fold(r.project) !== fold(from) || (fromProduct !== undefined && fold(r.product) !== fold(fromProduct))) continue;
+    const product = toProduct === undefined ? (r.product ?? null) : toProduct ? maskSecrets(toProduct) : null;
+    if (fold(r.project) === fold(project) && fold(r.product) === fold(product)) continue;
+    const key = `${fold(project)}\n${fold(product)}\n${fold(r.version)}`;
+    if (taken.has(key)) {
+      body.skipped.push(r.version);
+      continue;
+    }
+    taken.add(key);
+    body.moved.push(r.version);
+    const { product: _, ...rest } = r;
+    if (!body.test) await ctx.store.putRelease({ ...rest, project, ...(product ? { product } : {}), updatedAt: at });
+  }
   return ok(body);
 };
 

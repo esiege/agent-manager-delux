@@ -19,6 +19,7 @@ import {
   type FeedbackInboxResponse,
   type FeedbackMedia,
   type ReleaseCreateResponse,
+  type ReleaseMoveResponse,
   type ReleasesResponse,
   type Loop,
   type LoopRunResponse,
@@ -28,6 +29,7 @@ import {
   formatCadence,
   parseCadence,
   releasedAtOf,
+  releaseNameOf,
   LIMITS,
   type ReportInput,
   type ReportResponse,
@@ -137,17 +139,23 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl release "<version>" --url <link> [--title "<name>"] [--notes "<Markdown>"]
                   [--notes-file <file>] [--comment "<text>"] [--link "<label>=<url>"]...
                   [--screenshot <file>]... [--date <YYYY-MM-DD>] [--game <name>]
-                  [--type <game|website|artifact>] [--json]
+                  [--product <name>] [--type <game|website|artifact>] [--json]
       Announces a release on the Releases tab: its version, where it is (--url: the GitHub
       release, store page or download), its change notes (Markdown; "-" reads them from stdin)
       and your comments (what to try first, what's known to be rough). --link adds more links,
       such as downloads; --screenshot attaches a picture (PNG, JPEG, WebP, GIF; up to 6).
-      --game defaults to this session's project. --type says what it is: a game build, a
+      --game defaults to this session's project: one name for everything that belongs to the
+      game. For a guide, a site or a roadmap of the game, keep --game and name the thing with
+      --product "Field Guide", on every send of it. --type says what it is: a game build, a
       website, or an artifact (a published page: a guide, a roadmap). Sending the same game and
       version again corrects that release: only what you give changes (--url isn't needed
       then), and an empty value clears one (--comment "", --link ""). --date is when it came out
       (default: now); give it when announcing an older release, or to correct one.
   agentctl release list [--game <name>] [--type <game|website|artifact>] [--limit <n>] [--json]
+  agentctl release move "<game name they have now>" --game <the game> [--product <name>]
+                  [--from-product <name>] [--dry-run]
+      Puts releases announced under the wrong game name under the right one, as a product of
+      it if --product is given. Their links, notes and screenshots stay.
       Lists releases sent so far, newest release date first.
   agentctl loop run "<name>" [--every <cadence>] [--instructions "<Markdown>"]
                   [--instructions-file <file>] [--game <name>] [--json]
@@ -839,6 +847,7 @@ async function loopCommand(args: ParsedArgs) {
 async function releaseCommand(args: ParsedArgs) {
   const { positional, flags, lists } = args;
   if (positional[0] === 'list') return releaseListCommand(flags);
+  if (positional[0] === 'move') return releaseMoveCommand(positional.slice(1).join(' ').trim(), flags);
   const usage = 'Usage: agentctl release "<version>" --url <link> [--title "<name>"] [--notes "<Markdown>"] [--comment "<text>"] [--date <YYYY-MM-DD>] (see agentctl help)';
   const version = positional.join(' ').trim();
   if (!version) throw new UsageError(usage);
@@ -863,6 +872,7 @@ async function releaseCommand(args: ParsedArgs) {
     }
   }
   if (flags.game?.trim()) body.project = flags.game.trim();
+  if (flags.product?.trim()) body.product = flags.product.trim();
   if (flags.type?.trim()) body.type = flags.type.trim().toLowerCase();
   if (flags.date?.trim()) body.releasedAt = flags.date.trim();
   // Screenshots given replace the ones sent before; --screenshot "" just removes them.
@@ -902,7 +912,7 @@ async function releaseCommand(args: ParsedArgs) {
     console.log(JSON.stringify({ id: res.stored.id, url: res.releaseUrl, updated: res.updated, attached, notAttached: missed }));
     return;
   }
-  const name = `${res.stored.project ?? s.name} ${res.stored.version}`;
+  const name = `${releaseNameOf({ ...res.stored, agentName: s.name })} ${res.stored.version}`;
   console.log(`${res.updated ? 'Updated' : 'Announced'} ${name}: ${res.releaseUrl}`);
   if (attached.length) console.log(`Screenshots: ${attached.join(', ')}`);
   for (const m of missed) console.log(`Screenshot not attached: ${m}`);
@@ -924,9 +934,26 @@ async function releaseListCommand(flags: Record<string, string>) {
   }
   for (const r of releases) {
     const title = r.title ? ` "${r.title}"` : '';
-    console.log(`${releasedAtOf(r).slice(0, 10)}  ${r.project ?? r.agentName} ${r.version}${title}  ${r.url}`);
+    console.log(`${releasedAtOf(r).slice(0, 10)}  ${releaseNameOf(r)} ${r.version}${title}  ${r.url}`);
   }
   if (truncated) console.log('(more releases exist; raise --limit or narrow with --game)');
+}
+
+async function releaseMoveCommand(from: string, flags: Record<string, string>) {
+  const project = flags.game?.trim();
+  if (!from || !project) throw new UsageError('Usage: agentctl release move "<game name they have now>" --game <the game> [--product <name>] [--from-product <name>] [--dry-run]');
+  const body: Record<string, unknown> = { from, project };
+  if (flags.product !== undefined) body.product = flags.product.trim() || null;
+  if (flags['from-product'] !== undefined) body.fromProduct = flags['from-product'].trim() || null;
+  if ('dry-run' in flags) body.test = true;
+  const res = await post<ReleaseMoveResponse>(loadConfig(), '/releases/move', body);
+  if ('json' in flags) {
+    console.log(JSON.stringify(res));
+    return;
+  }
+  const to = `${project}${typeof body.product === 'string' ? ` · ${body.product}` : ''}`;
+  console.log(`${res.test ? 'Would move' : 'Moved'} ${res.moved.length} release${res.moved.length === 1 ? '' : 's'} from ${from} to ${to}${res.moved.length ? `: ${res.moved.join(', ')}` : ''}`);
+  if (res.skipped.length) console.log(`Left alone (${to} already has that version): ${res.skipped.join(', ')}`);
 }
 
 // ---- install / uninstall ----

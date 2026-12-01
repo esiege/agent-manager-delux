@@ -724,6 +724,8 @@ export function validateRelease(body: unknown): Result<ReleaseInput> {
     text('comment', LIMITS.releaseCommentLength);
     const project = r.optionalString('project', LIMITS.idLength)?.trim();
     if (project) value.project = project;
+    const product = r.optionalString('product', LIMITS.idLength)?.trim();
+    if (product) value.product = product;
     const type = r.optionalString('type', 40)?.trim().toLowerCase();
     if (type) {
       if (!(RELEASE_TYPES as readonly string[]).includes(type)) throw new Invalid(`type must be one of ${RELEASE_TYPES.join(', ')}`);
