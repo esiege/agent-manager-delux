@@ -1540,8 +1540,24 @@ export interface LoopStatusNow {
   since: string;
 }
 
-/** Where a status goes once a day has LIMITS.loopStatusesPerDay of them. */
+/** Where a status goes once a day has LIMITS.loopStatusesPerDay of them, and where a status that's really a sentence is shown. */
 export const LOOP_STATUS_OTHER = 'Other';
+/** A status is a short category the loop reuses, such as "Build" or "Locked": this many words and characters at most. */
+export const LOOP_STATUS_MAX_WORDS = 3;
+export const LOOP_STATUS_MAX_CHARS = 24;
+
+/**
+ * The category in what a loop said it's doing: "Build: finger-post letters fix" is "Build". Null
+ * when it's a sentence rather than a category ("G5 removal and glint fix queued behind the lock").
+ */
+export function loopStatusName(raw: string): string | null {
+  const head = raw.split(/[:;,(—–]|\s-\s/)[0]!.trim().replace(/\s+/g, ' ');
+  if (!head || head.length > LOOP_STATUS_MAX_CHARS || head.split(' ').length > LOOP_STATUS_MAX_WORDS) return null;
+  return head;
+}
+
+/** How a status kept from before names were checked is shown: its category, or Other. */
+export const shownLoopStatus = (raw: string) => (raw === LOOP_STATUS_OTHER ? raw : (loopStatusName(raw) ?? LOOP_STATUS_OTHER));
 /** A status longer than this is counted as this long: the loop forgot to say it ended. */
 export const LOOP_STATUS_MAX_SECONDS = 12 * 3600;
 

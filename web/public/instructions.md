@@ -199,6 +199,8 @@ there, ask for another cadence, pause it and comment on it, so the loop works li
    ```
    A status is a short category you reuse, not a sentence: "Build", "Tests", "Playtest",
    "Imports", and "Locked" while you wait for something another loop has (an editor, a device).
+   Three words at most, with no details: the manager refuses a sentence, and cuts "Build: the
+   letters fix" to "Build". What the run did goes in the note of `loop end`.
    The tab adds up each loop's time in each status, so the person sees where the loops' hours go
    and how much of them is waiting. It lasts until the next status or the end of the run
    (`loop status --clear` ends it early). Use the same names across loops, so they add up.

@@ -10,6 +10,7 @@ import {
   cadenceFlag,
   costOf,
   formatCadence,
+  shownLoopStatus,
   totalTokens,
   type LoopComment,
   type LoopRun,
@@ -119,7 +120,7 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
   let small = '';
   if (going) {
     big = span(runSecondsOf(run, now) * 1000);
-    small = loop.status ? loop.status.name : 'running';
+    small = loop.status ? shownLoopStatus(loop.status.name) : 'running';
   } else if (status === 'paused' || status === 'stopped') {
     big = status === 'paused' ? 'Paused' : 'Stopped';
     small = loop.lastRunAt ? `ran ${span(sinceRun)} ago` : 'never ran';
@@ -817,7 +818,7 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
           {status === 'running' && loop.status && (
             <Group gap={6} wrap="nowrap">
               <Badge variant="dot" color="green" tt="none" size="sm" style={{ flexShrink: 0 }}>
-                {loop.status.name}
+                {shownLoopStatus(loop.status.name)}
               </Badge>
               <Text size="xs" c="dimmed" style={NUMERIC}>
                 for {span(now - Date.parse(loop.status.since))}
