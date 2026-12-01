@@ -42,6 +42,16 @@ export function UpdatePcs() {
 
   const machines = data.machines;
   const current = machines.filter((m) => m.upToDate).length;
+  // What the rest are doing, counted: "2 updating, 1 update failed". A PC waiting for its next
+  // heartbeat is on its way, so it counts as updating.
+  const others = new Map<string, number>();
+  for (const m of machines) {
+    if (m.upToDate) continue;
+    const label = machineStatus(m, data).label;
+    const what = label === 'Waiting' ? 'updating' : label.toLowerCase();
+    others.set(what, (others.get(what) ?? 0) + 1);
+  }
+  const rest = [...others].map(([what, count]) => `${count} ${what}`).join(', ');
   const requested = data.request && data.request.sha256 === data.latest ? data.request : null;
 
   const press = async () => {
@@ -79,6 +89,7 @@ export function UpdatePcs() {
         {machines.length > 0 && (
           <Anchor component="button" type="button" size="xs" onClick={() => setOpen((o) => !o)}>
             {current} of {machines.length} PC{machines.length === 1 ? '' : 's'} up to date
+            {rest ? `, ${rest}` : ''}
           </Anchor>
         )}
       </Group>

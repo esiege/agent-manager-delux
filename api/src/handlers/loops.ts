@@ -8,11 +8,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   LIMITS,
   LOOP_ID,
+  LOOP_STATUS_MAX_SECONDS,
+  LOOP_STATUS_OTHER,
   effectiveState,
   maskSecrets,
   mergeUsage,
   validateLoopComment,
   validateLoopEnd,
+  validateLoopStatus,
   validateLoopReply,
   validateLoopRun,
   validateLoopSet,
@@ -22,6 +25,7 @@ import {
   type Loop,
   type LoopComment,
   type LoopCommentResponse,
+  type LoopDay,
   type LoopRun,
   type LoopRunResponse,
   type LoopView,
@@ -70,13 +74,45 @@ function withInstructions(loop: Loop, text: string, by: 'agent' | 'owner', at: s
   return { ...loop, instructions, instructionsRev: loop.instructionsRev + 1, instructionsAt: at, instructionsBy: by };
 }
 
+const EMPTY_DAY: LoopDay = { runs: 0, idleRuns: 0, runSeconds: 0, statusSeconds: {}, statusCounts: {} };
+
+/** Adds to the loop's totals for the day `at` falls on (UTC), keeping the latest days. */
+function countDay(loop: Loop, at: string, add: (day: LoopDay) => LoopDay): Loop {
+  const key = at.slice(0, 10);
+  const days = { ...loop.days, [key]: add(loop.days?.[key] ?? EMPTY_DAY) };
+  const kept = Object.keys(days).sort().slice(-LIMITS.loopDaysKept);
+  return { ...loop, days: Object.fromEntries(kept.map((k) => [k, days[k]!])) };
+}
+
+const secondsBetween = (from: string, to: string) => Math.min(LOOP_STATUS_MAX_SECONDS, Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000)));
+
 /** Closes the run that's open, if one is. */
 function closeRun(loop: Loop, at: string, note?: string, idle?: boolean): Loop {
   const [latest, ...rest] = loop.runs;
   if (!latest) return loop;
   const wasIdle = latest.idle;
   const run: LoopRun = { ...latest, endedAt: latest.endedAt ?? at, note: note !== undefined ? maskSecrets(note) : latest.note, idle: idle ?? latest.idle };
-  return { ...loop, runs: [run, ...rest], idleCount: loop.idleCount + (run.idle && !wasIdle ? 1 : 0) - (!run.idle && wasIdle ? 1 : 0) };
+  const becameIdle = (run.idle && !wasIdle ? 1 : 0) - (!run.idle && wasIdle ? 1 : 0);
+  const ran = latest.endedAt ? 0 : secondsBetween(latest.startedAt, at);
+  // What it said it was doing ends with the run.
+  const next = settleStatus({ ...loop, runs: [run, ...rest], idleCount: loop.idleCount + becameIdle }, latest.endedAt ?? at);
+  return ran || becameIdle ? countDay(next, run.endedAt!, (d) => ({ ...d, runSeconds: d.runSeconds + ran, idleRuns: Math.max(0, d.idleRuns + becameIdle) })) : next;
+}
+
+/** Ends the status the loop is in, counting the time it spent in it. */
+function settleStatus(loop: Loop, at: string): Loop {
+  const status = loop.status;
+  if (!status) return loop;
+  const spent = secondsBetween(status.since, at);
+  return countDay({ ...loop, status: null }, at, (d) => {
+    // A day takes so many statuses; past that, the rest count together.
+    const name = status.name in d.statusSeconds || Object.keys(d.statusSeconds).length < LIMITS.loopStatusesPerDay ? status.name : LOOP_STATUS_OTHER;
+    return {
+      ...d,
+      statusSeconds: { ...d.statusSeconds, [name]: (d.statusSeconds[name] ?? 0) + spent },
+      statusCounts: { ...d.statusCounts, [name]: (d.statusCounts[name] ?? 0) + 1 },
+    };
+  });
 }
 
 async function view(ctx: Ctx, loops: Loop[]): Promise<LoopView[]> {
@@ -136,6 +172,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
   }
   // A run that never said it ended is over now.
   loop = closeRun(loop, at);
+  loop = countDay(loop, at, (d) => ({ ...d, runs: d.runs + 1 }));
   const run: LoopRun = { id: randomUUID(), agentId: agent.id, startedAt: at, endedAt: null, note: null, idle: false, usage: [], results: 0 };
   const waiting = loop.comments.filter((c) => !c.deliveredAt);
   const instructionsChanged = loop.instructionsRev !== loop.instructionsSeenRev && existing !== null;
@@ -204,6 +241,27 @@ export const setLoop: Handler = async (req, ctx) => {
   }
   if (input.cadenceSeconds !== undefined) {
     loop = { ...loop, cadenceSeconds: input.cadenceSeconds, wantedCadenceSeconds: loop.wantedCadenceSeconds === input.cadenceSeconds ? null : loop.wantedCadenceSeconds };
+  }
+  loop = { ...loop, updatedAt: at };
+  await ctx.store.putLoop(loop);
+  const body: WriteResponse<Loop> = { ok: true, test: false, stored: loop, warnings: result.warnings };
+  return ok(body);
+};
+
+/** POST /api/v1/loops/status: what the loop is doing now. The time in each status is added up for the Loops tab. */
+export const setLoopStatus: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const result = validateLoopStatus(readJson(req, MAX_BODY));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const found = await loopOr404(ctx, input.loop);
+  const at = ctx.now().toISOString();
+  const name = input.status ? maskSecrets(input.status) : null;
+  // Saying the same status again changes nothing: it's still in it.
+  let loop = found;
+  if (found.status?.name !== name) {
+    loop = settleStatus(found, at);
+    if (name) loop = { ...loop, status: { name, since: at } };
   }
   loop = { ...loop, updatedAt: at };
   await ctx.store.putLoop(loop);

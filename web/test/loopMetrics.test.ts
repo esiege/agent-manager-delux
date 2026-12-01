@@ -1,0 +1,35 @@
+import type { LoopView } from '@agent-manager-delux/shared';
+import { describe, expect, it } from 'vitest';
+import { loopTotals } from '../src/components/LoopMetrics';
+
+const NOW = Date.parse('2026-11-30T12:00:00Z');
+const day = (runs: number, runSeconds: number, statusSeconds: Record<string, number> = {}, idleRuns = 0) => ({ runs, idleRuns, runSeconds, statusSeconds, statusCounts: {} });
+const run = (startedAt: string, endedAt: string | null) => ({ id: startedAt, agentId: 'a', startedAt, endedAt, note: null, idle: false, usage: [], results: 0 });
+
+const loop = {
+  id: 'a'.repeat(32),
+  name: 'Balance pass',
+  createdAt: '2026-11-29T12:00:00.000Z',
+  days: {
+    '2026-11-20': day(9, 9000, { Build: 9000 }),
+    '2026-11-29': day(2, 1800, { Build: 600, Locked: 900 }, 1),
+    '2026-11-30': day(2, 600, { Build: 300 }),
+  },
+  runs: [run('2026-11-30T11:50:00Z', null), run('2026-11-30T10:00:00Z', '2026-11-30T10:10:00Z'), run('2026-11-29T20:00:00Z', '2026-11-29T20:20:00Z')],
+  status: { name: 'Tests', since: '2026-11-30T11:55:00.000Z' },
+} as unknown as LoopView;
+
+describe('loopTotals', () => {
+  it('adds up the days in the period, with the run and status going on now', () => {
+    const t = loopTotals(loop, 7, NOW);
+    expect(t).toMatchObject({ runs: 4, idleRuns: 1, runSeconds: 1800 + 600 + 600, aliveSeconds: 86_400, medianRunSeconds: 900 });
+    // What no status was named for is the rest of the run time.
+    expect(t.statuses).toEqual({ Build: 900, Locked: 900, Tests: 300, 'No status named': 900 });
+  });
+
+  it('keeps to the period', () => {
+    const t = loopTotals(loop, 1, NOW);
+    expect(t).toMatchObject({ runs: 2, runSeconds: 1200, aliveSeconds: 12 * 3600, medianRunSeconds: 600 });
+    expect(loopTotals(loop, 30, NOW).runs).toBe(13);
+  });
+});

@@ -24,6 +24,7 @@ import {
   type HeartbeatInput,
   type LoopCommentInput,
   type LoopEndInput,
+  type LoopStatusInput,
   type LoopReplyInput,
   type LoopRunInput,
   type LoopSetInput,
@@ -786,4 +787,14 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
 
 export function validateLoopComment(body: unknown): Result<LoopCommentInput> {
   return run(body, 'a comment on a loop', (r) => ({ id: loopId(r, 'id'), text: r.requiredString('text', LIMITS.loopCommentLength) }));
+}
+
+export function validateLoopStatus(body: unknown): Result<LoopStatusInput> {
+  return run(body, "what a loop is doing now", (r) => {
+    const value: LoopStatusInput = { loop: loopId(r, 'loop') };
+    const status = r.optionalString('status', LIMITS.loopStatusLength, { truncate: true })?.trim();
+    value.status = status || null;
+    ignoreExtra(r);
+    return value;
+  });
 }

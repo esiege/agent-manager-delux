@@ -1267,3 +1267,73 @@
   border-radius: var(--mantine-radius-sm);
   background: var(--mantine-color-default-hover);
 }
+
+/* The Loops tab's metrics: bars of shares, each with its hours listed under it. */
+.am-loop-metrics-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mantine-spacing-sm);
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--mantine-spacing-md);
+}
+
+.am-shares {
+  display: flex;
+  gap: 2px;
+  height: 36px;
+  overflow: hidden;
+  border-radius: var(--mantine-radius-sm);
+}
+
+.am-share {
+  display: flex;
+  flex-basis: 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 3px;
+  overflow: hidden;
+  color: #fff;
+  font-size: var(--mantine-font-size-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.am-share-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 6px var(--mantine-spacing-lg);
+  margin-top: var(--mantine-spacing-sm);
+}
+
+.am-share-item {
+  display: grid;
+  grid-template-columns: 12px 1fr auto 64px;
+  gap: var(--mantine-spacing-xs);
+  align-items: center;
+}
+
+.am-share-item > :last-child {
+  text-align: right;
+}
+
+.am-share-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+/* One loop's run time, split by status; its length is its hours against the busiest loop's. */
+.am-loop-statusbar {
+  display: flex;
+  gap: 1px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+
+.am-loop-statusbar > span {
+  flex-basis: 0;
+  min-width: 2px;
+}

@@ -4,7 +4,7 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 9;
+export const INSTRUCTIONS_VERSION = 10;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-11-30';
 
@@ -149,6 +149,11 @@ export const LIMITS = {
   loopRunsKept: 40,
   loopResultsKept: 40,
   loopCommentsKept: 60,
+  /** What a loop says it's doing now, a short category: "Build", "Tests", "Locked". */
+  loopStatusLength: 60,
+  /** Days of totals kept on a loop, and the distinct statuses counted in one day. */
+  loopDaysKept: 62,
+  loopStatusesPerDay: 30,
 } as const;
 
 /** Owner calls that change something must carry this header, which another site can't add (CSRF). */
@@ -1355,6 +1360,28 @@ export interface LoopComment {
   repliedAt: string | null;
 }
 
+/** One loop's totals for one day (UTC). Time is counted on the day it ended. */
+export interface LoopDay {
+  runs: number;
+  idleRuns: number;
+  /** Seconds spent in runs. */
+  runSeconds: number;
+  /** Seconds spent in each status the loop named, and how many times it entered each. */
+  statusSeconds: Record<string, number>;
+  statusCounts: Record<string, number>;
+}
+
+/** What the loop says it's doing now, and since when. */
+export interface LoopStatusNow {
+  name: string;
+  since: string;
+}
+
+/** Where a status goes once a day has LIMITS.loopStatusesPerDay of them. */
+export const LOOP_STATUS_OTHER = 'Other';
+/** A status longer than this is counted as this long: the loop forgot to say it ended. */
+export const LOOP_STATUS_MAX_SECONDS = 12 * 3600;
+
 export interface Loop {
   /** From the project and name, so the same loop keeps its history across sessions. */
   id: string;
@@ -1391,6 +1418,10 @@ export interface Loop {
   resultCount: number;
   /** Oldest first, the latest LIMITS.loopCommentsKept. */
   comments: LoopComment[];
+  /** Totals by UTC day ("2026-11-30"), the latest LIMITS.loopDaysKept. Missing on loops from before these were kept. */
+  days?: Record<string, LoopDay>;
+  /** What it says it's doing now, if it said. Ends with the run. */
+  status?: LoopStatusNow | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1439,6 +1470,18 @@ export interface LoopSetInput {
   project?: string;
   cadenceSeconds?: number;
   instructions?: string;
+}
+
+/**
+ * POST /api/v1/loops/status, with a machine key: what the loop is doing now, as a short category
+ * ("Build", "Tests", "Locked" while it waits for something another loop has). The Loops tab adds
+ * up the time in each. It lasts until the next status or the end of the run.
+ */
+export interface LoopStatusInput {
+  /** The loop's id. */
+  loop: string;
+  /** Null or left out ends the current status without starting another. */
+  status?: string | null;
 }
 
 /** POST /api/v1/loops/reply, with a machine key: the agent answers a comment. */
