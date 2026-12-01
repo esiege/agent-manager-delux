@@ -72,7 +72,11 @@ async function loopOr404(ctx: Ctx, id: string): Promise<Loop> {
 function withInstructions(loop: Loop, text: string, by: 'agent' | 'owner', at: string): Loop {
   const instructions = maskSecrets(text) || null;
   if (instructions === loop.instructions) return loop;
-  return { ...loop, instructions, instructionsRev: loop.instructionsRev + 1, instructionsAt: at, instructionsBy: by };
+  // The version being replaced goes into the history, so no edit loses what was there.
+  const history = loop.instructionsRev > 0
+    ? [{ rev: loop.instructionsRev, text: loop.instructions, at: loop.instructionsAt, by: loop.instructionsBy }, ...(loop.instructionsHistory ?? [])].slice(0, LIMITS.loopInstructionsKept)
+    : (loop.instructionsHistory ?? []);
+  return { ...loop, instructions, instructionsRev: loop.instructionsRev + 1, instructionsAt: at, instructionsBy: by, instructionsHistory: history };
 }
 
 const EMPTY_DAY: LoopDay = { runs: 0, idleRuns: 0, runSeconds: 0, statusSeconds: {}, statusCounts: {} };

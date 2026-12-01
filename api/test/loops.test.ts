@@ -199,6 +199,21 @@ describe('loops', () => {
     ]);
   });
 
+  it('keeps the instructions each change replaced, newest first', async () => {
+    const { stored } = await run({ instructions: 'First' });
+    tick(1);
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, instructions: 'Second' });
+    tick(1);
+    await call(setLoop, 'POST', '/api/v1/loops/set', { key, body: { agentId: SESSION, name: 'Balance pass', instructions: 'Third' } });
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, instructions: 'Third' }); // the same: no new revision
+    const [loop] = await loops();
+    expect(loop!.instructions).toBe('Third');
+    expect(loop!.instructionsHistory!.map((v) => [v.rev, v.text, v.by])).toEqual([
+      [2, 'Second', 'owner'],
+      [1, 'First', 'agent'],
+    ]);
+  });
+
   it("answers with what the agent did during one run, and only that run", async () => {
     await send({ activity: 'Before the run' });
     tick(1);

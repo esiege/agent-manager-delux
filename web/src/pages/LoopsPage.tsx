@@ -341,7 +341,68 @@ function Instructions({ loop, onSave }: { loop: LoopView; onSave: (text: string)
           </Button>
         </Group>
       </Group>
+      <InstructionsHistory loop={loop} onRestore={(text) => setDraft(text)} />
     </Stack>
+  );
+}
+
+/** The versions the instructions replaced, newest first. One opens to its text, and can be put back in the editor to save again. */
+function InstructionsHistory({ loop, onRestore }: { loop: LoopView; onRestore: (text: string) => void }) {
+  const [open, setOpen] = useState<number | null>(null);
+  const history = loop.instructionsHistory ?? [];
+  if (history.length === 0) {
+    return loop.instructionsRev > 1 ? (
+      <Text size="xs" c="dimmed">
+        Earlier versions from before history was kept aren't stored.
+      </Text>
+    ) : null;
+  }
+  return (
+    <div>
+      <Text size="xs" fw={600} mb={4}>
+        History
+      </Text>
+      <Stack gap={0}>
+        {history.map((v) => {
+          const expanded = open === v.rev;
+          return (
+            <div key={v.rev} className="am-loop-history">
+              <UnstyledButton className="am-loop-history-row" onClick={() => setOpen(expanded ? null : v.rev)} aria-expanded={expanded}>
+                <Text size="xs" style={NUMERIC}>
+                  Revision {v.rev}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  by {v.by === 'owner' ? 'you' : v.by === 'agent' ? 'the agent' : 'unknown'}
+                  {v.at ? (
+                    <>
+                      , <RelativeTime iso={v.at} size="xs" c="dimmed" />
+                    </>
+                  ) : null}
+                </Text>
+                <Text size="xs" c="dimmed" lineClamp={1} style={{ flex: 1, minWidth: 0 }}>
+                  {v.text ? v.text.split('\n').find((l) => l.trim()) : '(empty)'}
+                </Text>
+              </UnstyledButton>
+              {expanded && (
+                <Stack gap={6} pb="xs" px={8}>
+                  <Box component="pre" className="am-loop-history-text">
+                    {v.text ?? ''}
+                  </Box>
+                  <Group gap="xs">
+                    <Button size="xs" variant="default" onClick={() => onRestore(v.text ?? '')}>
+                      Put back in the editor
+                    </Button>
+                    <Text size="xs" c="dimmed">
+                      Then save to make it the instructions again.
+                    </Text>
+                  </Group>
+                </Stack>
+              )}
+            </div>
+          );
+        })}
+      </Stack>
+    </div>
   );
 }
 
