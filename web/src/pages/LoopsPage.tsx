@@ -20,7 +20,7 @@ import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, SegmentedControl,
 import { IconExternalLink, IconPlayerPauseFilled, IconPlayerPlayFilled, IconTrash } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { DEFAULT_METRIC_PERIOD, LoopMetrics, METRIC_PERIODS } from '../components/LoopMetrics';
+import { DEFAULT_METRIC_PERIOD, LoopMetrics, LoopPeriod, loopsTotals, METRIC_PERIODS, type LoopsTotals } from '../components/LoopMetrics';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -466,7 +466,7 @@ function FinishedWork({ loop }: { loop: LoopView }) {
   );
 }
 
-function LoopCard({ loop, now, open, onChanged }: { loop: LoopView; now: number; open: boolean; onChanged: () => void }) {
+function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: number; open: boolean; all: LoopsTotals; onChanged: () => void }) {
   const status = statusOf(loop, now);
   const [tab, setTab] = useState<string | null>(open ? 'instructions' : null);
   const [busy, setBusy] = useState(false);
@@ -596,6 +596,8 @@ function LoopCard({ loop, now, open, onChanged }: { loop: LoopView; now: number;
         </Stack>
       </div>
 
+      <LoopPeriod loop={loop} all={all} />
+
       <Tabs value={tab} onChange={setTab} allowTabDeactivation mt="sm" keepMounted={false}>
         <Tabs.List>
           <Tabs.Tab value="instructions">Instructions</Tabs.Tab>
@@ -644,6 +646,7 @@ export function LoopsPage() {
 
   const projects = useMemo(() => [...new Set((data?.loops ?? []).map((l) => l.project).filter((p): p is string => Boolean(p)))].sort((a, b) => a.localeCompare(b)), [data]);
   const loops = useMemo(() => (data?.loops ?? []).filter((l) => !project || l.project === project), [data, project]);
+  const all = loopsTotals(loops, metricDays, now);
   const counts: Partial<Record<LoopStatus, number>> = {};
   for (const l of loops) counts[statusOf(l, now)] = (counts[statusOf(l, now)] ?? 0) + 1;
 
@@ -683,10 +686,10 @@ export function LoopsPage() {
                 </Badge>
               ))}
           </Group>
-          <LoopMetrics loops={loops} now={now} days={metricDays} onDays={(value) => update({ days: value === DEFAULT_METRIC_PERIOD ? null : value })} />
+          <LoopMetrics all={all} onDays={(value) => update({ days: value === DEFAULT_METRIC_PERIOD ? null : value })} />
           <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md" style={{ alignItems: 'start' }}>
             {loops.map((l) => (
-              <LoopCard key={l.id} loop={l} now={now} open={l.id === openId} onChanged={refresh} />
+              <LoopCard key={l.id} loop={l} now={now} open={l.id === openId} all={all} onChanged={refresh} />
             ))}
           </SimpleGrid>
         </>
