@@ -11,6 +11,7 @@ import {
   LOOP_MAX_SECONDS,
   LOOP_MIN_SECONDS,
   PERF_ERROR_KINDS,
+  RELEASE_TYPES,
   PERF_RUN_KINDS,
   PERF_SESSION_ID,
   REPORTED_STATES,
@@ -39,6 +40,7 @@ import {
   type PermissionAsk,
   type PermissionQuestion,
   type ReleaseInput,
+  type ReleaseType,
   type ReleaseLink,
   type ReportedState,
   type ReportInput,
@@ -722,6 +724,11 @@ export function validateRelease(body: unknown): Result<ReleaseInput> {
     text('comment', LIMITS.releaseCommentLength);
     const project = r.optionalString('project', LIMITS.idLength)?.trim();
     if (project) value.project = project;
+    const type = r.optionalString('type', 40)?.trim().toLowerCase();
+    if (type) {
+      if (!(RELEASE_TYPES as readonly string[]).includes(type)) throw new Invalid(`type must be one of ${RELEASE_TYPES.join(', ')}`);
+      value.type = type as ReleaseType;
+    }
     const releasedAt = r.optionalTime('releasedAt');
     if (releasedAt) value.releasedAt = releasedAt;
     const links = r.get('links');

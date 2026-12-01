@@ -4,7 +4,7 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 11;
+export const INSTRUCTIONS_VERSION = 12;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-11-30';
 
@@ -1301,6 +1301,11 @@ export interface ReleaseLink {
   url: string;
 }
 
+/** What a release is: a game build, a website, or an artifact (a published page such as a guide or a roadmap). */
+export const RELEASE_TYPES = ['game', 'website', 'artifact'] as const;
+export type ReleaseType = (typeof RELEASE_TYPES)[number];
+export const RELEASE_TYPE_LABEL: Record<ReleaseType, string> = { game: 'Game', website: 'Website', artifact: 'Artifact' };
+
 /** POST /api/v1/releases, with a machine key. Sending the same game and version again corrects
  *  that release: fields left out keep what was sent before, and null (or "") clears one. */
 export interface ReleaseInput {
@@ -1318,6 +1323,8 @@ export interface ReleaseInput {
   links?: ReleaseLink[];
   /** The game or app released. Defaults to the agent's project. */
   project?: string | null;
+  /** What it is. Left out, it's worked out from the link: see releaseTypeOf(). */
+  type?: ReleaseType;
   /** When it was released (ISO 8601; a date such as "2025-03-14" will do). Defaults to now, so
    *  give it when announcing an older release. */
   releasedAt?: string | null;
@@ -1343,6 +1350,8 @@ export interface Release {
   kind: AgentKind;
   /** The game or app; null when neither the release nor the agent named one. */
   project: string | null;
+  /** What it is. Missing when the agent didn't say: read releaseTypeOf(). */
+  type?: ReleaseType;
   machine: string;
   version: string;
   title: string | null;
@@ -1362,6 +1371,12 @@ export interface Release {
 
 /** When a release came out: its release date, or when it was sent for one sent before dates existed. */
 export const releasedAtOf = (r: Pick<Release, 'createdAt'> & { releasedAt?: string | null }): string => r.releasedAt || r.createdAt;
+
+const CLAUDE_ARTIFACT = /^https:\/\/claude\.ai\/(?:[a-z]+\/)?artifacts?\//i;
+
+/** What a release is: what the agent said, or else an artifact when its link is a Claude artifact, and a game otherwise. */
+export const releaseTypeOf = (r: Pick<Release, 'url'> & { type?: ReleaseType | null }): ReleaseType =>
+  r.type ?? (CLAUDE_ARTIFACT.test(r.url) ? 'artifact' : 'game');
 
 /** POST /api/v1/releases/notes, as the owner: playtest notes on a release. Each becomes a Feedback
  *  item that's already answered, so it goes to the agent and shows as In progress. */

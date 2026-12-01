@@ -134,16 +134,18 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Your requests that aren't closed yet, and where each one is (--json: with answered/viewed).
   agentctl release "<version>" --url <link> [--title "<name>"] [--notes "<Markdown>"]
                   [--notes-file <file>] [--comment "<text>"] [--link "<label>=<url>"]...
-                  [--screenshot <file>]... [--date <YYYY-MM-DD>] [--game <name>] [--json]
+                  [--screenshot <file>]... [--date <YYYY-MM-DD>] [--game <name>]
+                  [--type <game|website|artifact>] [--json]
       Announces a release on the Releases tab: its version, where it is (--url: the GitHub
       release, store page or download), its change notes (Markdown; "-" reads them from stdin)
       and your comments (what to try first, what's known to be rough). --link adds more links,
       such as downloads; --screenshot attaches a picture (PNG, JPEG, WebP, GIF; up to 6).
-      --game defaults to this session's project. Sending the same game and
+      --game defaults to this session's project. --type says what it is: a game build, a
+      website, or an artifact (a published page: a guide, a roadmap). Sending the same game and
       version again corrects that release: only what you give changes (--url isn't needed
       then), and an empty value clears one (--comment "", --link ""). --date is when it came out
       (default: now); give it when announcing an older release, or to correct one.
-  agentctl release list [--game <name>] [--limit <n>] [--json]
+  agentctl release list [--game <name>] [--type <game|website|artifact>] [--limit <n>] [--json]
       Lists releases sent so far, newest release date first.
   agentctl loop run "<name>" [--every <cadence>] [--instructions "<Markdown>"]
                   [--instructions-file <file>] [--game <name>] [--json]
@@ -902,6 +904,7 @@ async function releaseCommand(args: ParsedArgs) {
     }
   }
   if (flags.game?.trim()) body.project = flags.game.trim();
+  if (flags.type?.trim()) body.type = flags.type.trim().toLowerCase();
   if (flags.date?.trim()) body.releasedAt = flags.date.trim();
   // Screenshots given replace the ones sent before; --screenshot "" just removes them.
   const shotPaths = (lists.screenshot ?? []).map((p) => p.trim()).filter(Boolean);
@@ -950,6 +953,7 @@ async function releaseCommand(args: ParsedArgs) {
 async function releaseListCommand(flags: Record<string, string>) {
   const params = new URLSearchParams({ limit: flags.limit ?? '20' });
   if (flags.game) params.set('game', flags.game);
+  if (flags.type) params.set('type', flags.type.trim().toLowerCase());
   const { releases, truncated } = await get<ReleasesResponse>(loadConfig(), `/releases?${params}`);
   if ('json' in flags) {
     console.log(JSON.stringify(releases, null, 2));
