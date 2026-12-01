@@ -76,8 +76,8 @@ function span(ms: number): string {
 const tokensOf = (usage: TokenUsage[]) => usage.reduce((sum, u) => sum + totalTokens(u), 0);
 const costOfAll = (usage: TokenUsage[]) => usage.reduce((sum, u) => sum + (costOf(u) ?? 0), 0);
 
-const RING = 148;
-const STROKE = 11;
+const RING = 74;
+const STROKE = 6;
 const RADIUS = (RING - STROKE) / 2;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
@@ -112,7 +112,8 @@ function Ring({ loop, status, now }: { loop: LoopView; status: LoopStatus; now: 
   const arc = spinning ? 0.28 : fraction;
   const label = `${STATUS[status].label}${small ? `: ${big} ${small}` : ''}`;
   return (
-    <div className="am-loop-ring" role="img" aria-label={label}>
+    <div className="am-loop-timer" role="img" aria-label={label}>
+      <div className="am-loop-ring">
       <svg width={RING} height={RING} viewBox={`0 0 ${RING} ${RING}`} aria-hidden>
         <circle cx={RING / 2} cy={RING / 2} r={RADIUS} fill="none" stroke="var(--mantine-color-default-border)" strokeWidth={STROKE} />
         <circle
@@ -129,15 +130,16 @@ function Ring({ loop, status, now }: { loop: LoopView; status: LoopStatus; now: 
         />
       </svg>
       <div className="am-loop-ring-text">
-        <Text fw={700} fz={big.length > 7 ? 18 : 22} lh={1.1} style={NUMERIC}>
+        <Text fw={700} fz={big.length > 7 ? 10 : 12} lh={1.1} style={NUMERIC}>
           {big}
         </Text>
-        {small && (
-          <Text size="xs" c="dimmed">
-            {small}
-          </Text>
-        )}
       </div>
+      </div>
+      {small && (
+        <Text size="xs" c="dimmed" ta="center" lh={1.2}>
+          {small}
+        </Text>
+      )}
     </div>
   );
 }
@@ -508,7 +510,6 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
     }
   };
 
-  const tokens = tokensOf(loop.usageTotals);
   const last = loop.runs.find((r) => r.note || r.idle);
   const unanswered = loop.comments.filter((c) => !c.reply).length;
   const ended = loop.runs.filter((r) => r.endedAt);
@@ -588,8 +589,6 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
 
           <div className="am-loop-facts">
             <Fact label="Runs" value={String(loop.runCount)} note={loop.idleCount ? `${loop.idleCount} with nothing to do` : average !== null ? `about ${span(average)} each` : undefined} />
-            <Fact label="Tokens" value={tokens ? formatCount(tokens) : '–'} note={loop.runCount && tokens ? `${formatCount(tokens / loop.runCount)} a run` : undefined} />
-            <Fact label="API cost" value={tokens ? formatCost(costOfAll(loop.usageTotals)) : '–'} note={tokens ? 'at list prices' : undefined} />
             <Fact label="Finished work" value={String(loop.resultCount)} />
             <RunBars runs={loop.runs} />
           </div>
