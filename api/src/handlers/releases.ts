@@ -158,10 +158,13 @@ export const deleteRelease: Handler = async (req, ctx) => {
   return ok({ ok: true });
 };
 
-/** POST /api/v1/releases/notes {"id","notes":["…"]}: the owner's playtest notes on a release. */
+/**
+ * POST /api/v1/releases/notes {"id","notes":["…"]}: the owner's playtest notes on a release.
+ * "draft": true keeps them open instead of sending them, so pictures can be attached first.
+ */
 export const addReleaseNotes: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
-  const raw = readJson(req, LIMITS.reportBytes) as { id?: unknown; notes?: unknown };
+  const raw = readJson(req, LIMITS.reportBytes) as { id?: unknown; notes?: unknown; draft?: unknown };
   const id = idParam(typeof raw?.id === 'string' ? raw.id : null);
   if (!Array.isArray(raw?.notes) || raw.notes.some((n) => typeof n !== 'string')) throw new HttpError(400, 'notes must be a list of text');
   const notes = (raw.notes as string[]).map((n) => n.trim()).filter(Boolean);
@@ -173,7 +176,7 @@ export const addReleaseNotes: Handler = async (req, ctx) => {
   if (!release) throw new HttpError(404, `No release with id ${id}`);
   const url = releasePage(publicOrigin(req, ctx.env), id);
   const feedback = [];
-  for (const note of notes) feedback.push(await playtestNote(ctx, release, owner.login, note, url));
+  for (const note of notes) feedback.push(await playtestNote(ctx, release, owner.login, note, url, raw.draft !== true));
   const body: ReleaseNotesResponse = { feedback };
   return ok(body, 201);
 };

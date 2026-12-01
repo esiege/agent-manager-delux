@@ -1281,6 +1281,11 @@ export const releasedAtOf = (r: Pick<Release, 'createdAt'> & { releasedAt?: stri
 export interface ReleaseNotesInput {
   id: string;
   notes: string[];
+  /**
+   * True keeps each note open, with its text as the draft, instead of sending it: the site
+   * attaches the note's pictures (POST /feedback/answer-media), then sends it (POST /feedback/respond).
+   */
+  draft?: boolean;
 }
 
 export interface ReleaseNotesResponse {

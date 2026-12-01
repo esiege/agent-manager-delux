@@ -6,10 +6,10 @@
 // Playtest notes: any number of notes on a release. Saving sends each to the agent that released it
 // as a Feedback item, already answered, so it shows on the Feedback tab under In progress.
 
-import { FEEDBACK_STATUS_LABEL, releasedAtOf, type Feedback, type FeedbackListResponse, type FeedbackMedia, type Release, type ReleasesResponse } from '@agent-manager-delux/shared';
-import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, Select, Stack, Switch, Text, Textarea, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
+import { FEEDBACK_STATUS_LABEL, LIMITS, releasedAtOf, type Feedback, type FeedbackListResponse, type FeedbackMedia, type Release, type ReleasesResponse } from '@agent-manager-delux/shared';
+import { ActionIcon, Anchor, Badge, Box, Button, FileButton, Group, Paper, Select, Stack, Switch, Text, Textarea, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconPlus, IconX } from '@tabler/icons-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
@@ -18,8 +18,9 @@ import { FilterBar } from '../components/FilterBar';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
-import { api, releaseScreenshotUrl } from '../lib/api';
+import { api, feedbackMediaUrl, releaseScreenshotUrl } from '../lib/api';
 import { agentPath } from '../lib/labels';
+import { mediaTypeOf, whyNotAttach } from '../lib/media';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
@@ -62,23 +63,72 @@ function Notes({ text }: { text: string }) {
   );
 }
 
-/** The notes sent on a release, and a form to write more. */
+interface NoteDraft {
+  text: string;
+  /** Pictures to send with the note, each with a local preview. */
+  pictures: { file: File; preview: string }[];
+}
+
+/** A note with only pictures still needs words for the agent. */
+const noteText = (d: NoteDraft) => d.text.trim() || (d.pictures.length ? (d.pictures.length === 1 ? 'See the picture.' : 'See the pictures.') : '');
+
+/** The notes sent on a release, and a form to write more, each with pictures if you like. */
 function PlaytestNotes({ release, sent, onSaved }: { release: Release; sent: Feedback[]; onSaved: () => void }) {
-  const [drafts, setDrafts] = useState<string[]>([]);
+  const [drafts, setDrafts] = useState<NoteDraft[]>([]);
   const [busy, setBusy] = useState(false);
-  const filled = drafts.map((d) => d.trim()).filter(Boolean);
-  const setDraft = (i: number, value: string) => setDrafts((prev) => prev.map((d, j) => (j === i ? value : d)));
+  const filled = drafts.filter((d) => noteText(d));
+  const change = (i: number, next: (d: NoteDraft) => NoteDraft) => setDrafts((prev) => prev.map((d, j) => (j === i ? next(d) : d)));
+  // Previews are object URLs: let them go with the card.
+  const previews = useRef(new Set<string>());
+  useEffect(() => () => previews.current.forEach((u) => URL.revokeObjectURL(u)), []);
+
+  const addPictures = (i: number, files: File[]) => {
+    const room = LIMITS.feedbackAnswerMedia - (drafts[i]?.pictures.length ?? 0);
+    const taken: NoteDraft['pictures'] = [];
+    for (const file of files) {
+      const type = mediaTypeOf(file);
+      const why = !type || !type.startsWith('image/') ? `${file.name}: attach a picture (PNG, JPEG, WebP or GIF)` : whyNotAttach(file);
+      if (why) {
+        notifyError(new Error(why), "Can't attach that file");
+        continue;
+      }
+      if (taken.length >= room) {
+        notifyError(new Error(`A note holds at most ${LIMITS.feedbackAnswerMedia} pictures`), "Can't attach more pictures");
+        break;
+      }
+      const preview = URL.createObjectURL(file);
+      previews.current.add(preview);
+      taken.push({ file, preview });
+    }
+    if (taken.length) change(i, (d) => ({ ...d, pictures: [...d.pictures, ...taken] }));
+  };
+
   const save = async () => {
     setBusy(true);
+    // Sent so far, so a failure part-way doesn't send those again on the next try.
+    const done = new Set<NoteDraft>();
     try {
-      await api.addReleaseNotes(release.id, filled);
+      const plain = filled.filter((d) => d.pictures.length === 0);
+      if (plain.length) {
+        await api.addReleaseNotes(release.id, plain.map(noteText));
+        plain.forEach((d) => done.add(d));
+      }
+      // A note with pictures is held open while they upload, then sent, so the agent is told about them.
+      for (const d of filled.filter((x) => x.pictures.length > 0)) {
+        const [held] = (await api.addReleaseNotes(release.id, [noteText(d)], true)).feedback;
+        if (!held) throw new Error("The note wasn't saved");
+        done.add(d);
+        for (const p of d.pictures) await api.addAnswerMedia(held.id, p.file, mediaTypeOf(p.file) ?? p.file.type);
+        await api.respondFeedback({ id: held.id, action: 'send', note: noteText(d) });
+      }
       notifySuccess(filled.length === 1 ? 'Note sent to the agent' : `${filled.length} notes sent to the agent`);
       setDrafts([]);
-      onSaved();
     } catch (err) {
-      notifyError(err, "Couldn't save the notes");
+      notifyError(err, done.size ? "Couldn't finish a note: it's waiting on the Feedback tab, where you can attach its pictures and send it" : "Couldn't save the notes");
+      setDrafts((prev) => prev.filter((d) => !done.has(d)));
     } finally {
       setBusy(false);
+      onSaved();
     }
   };
   return (
@@ -88,35 +138,77 @@ function PlaytestNotes({ release, sent, onSaved }: { release: Release; sent: Fee
       </Text>
       <Stack gap="xs">
         {sent.map((f) => (
-          <Group key={f.id} gap="xs" wrap="nowrap" align="flex-start">
-            <Badge size="xs" variant="light" color={f.status === 'closed' ? 'green' : 'blue'} tt="none" mt={3} style={{ flexShrink: 0 }}>
-              {FEEDBACK_STATUS_LABEL[f.status]}
-            </Badge>
-            <Anchor component={Link} to={`/feedback?id=${encodeURIComponent(f.id)}`} size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-              {f.response?.note ?? f.title}
-            </Anchor>
-          </Group>
+          <div key={f.id}>
+            <Group gap="xs" wrap="nowrap" align="flex-start">
+              <Badge size="xs" variant="light" color={f.status === 'closed' ? 'green' : 'blue'} tt="none" mt={3} style={{ flexShrink: 0 }}>
+                {FEEDBACK_STATUS_LABEL[f.status]}
+              </Badge>
+              <Anchor component={Link} to={`/feedback?id=${encodeURIComponent(f.id)}`} size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                {f.response?.note ?? f.draft?.note ?? f.title}
+              </Anchor>
+            </Group>
+            {(f.answerMedia ?? []).length > 0 && (
+              <Box mt={4}>
+                <MediaStrip items={f.answerMedia ?? []} mediaUrl={(mediaId) => feedbackMediaUrl(f.id, mediaId)} captions={{}} />
+              </Box>
+            )}
+          </div>
         ))}
         {drafts.map((d, i) => (
           <Group key={i} gap="xs" wrap="nowrap" align="flex-start">
-            <Textarea
-              value={d}
-              onChange={(e) => setDraft(i, e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            <Stack gap={6} style={{ flex: 1, minWidth: 0 }}>
+              <Textarea
+                value={d.text}
+                onChange={(e) => {
+                  const text = e.currentTarget.value;
+                  change(i, (x) => ({ ...x, text }));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    if (!busy && filled.length > 0) void save();
+                  }
+                }}
+                onPaste={(e) => {
+                  const files = [...e.clipboardData.files];
+                  if (files.length === 0 || busy) return;
                   e.preventDefault();
-                  if (!busy && filled.length > 0) void save();
-                }
-              }}
-              placeholder="What you noticed: a bug, a feel, an idea. Ctrl+Enter saves."
-              autosize
-              minRows={2}
-              maxLength={4000}
-              size="sm"
-              style={{ flex: 1 }}
-              autoFocus={i === drafts.length - 1}
-              aria-label={`Playtest note ${i + 1}`}
-            />
+                  addPictures(i, files);
+                }}
+                placeholder="What you noticed: a bug, a feel, an idea. Paste a screenshot to attach it. Ctrl+Enter saves."
+                autosize
+                minRows={2}
+                maxLength={4000}
+                size="sm"
+                autoFocus={i === drafts.length - 1}
+                aria-label={`Playtest note ${i + 1}`}
+              />
+              <Group gap="xs" wrap="wrap" align="center">
+                {d.pictures.map((p) => (
+                  <div key={p.preview} className="am-note-picture">
+                    <img src={p.preview} alt={p.file.name} />
+                    <ActionIcon
+                      size="xs"
+                      radius="xl"
+                      variant="filled"
+                      color="dark"
+                      disabled={busy}
+                      onClick={() => change(i, (x) => ({ ...x, pictures: x.pictures.filter((y) => y !== p) }))}
+                      aria-label={`Remove ${p.file.name}`}
+                    >
+                      <IconX size={10} />
+                    </ActionIcon>
+                  </div>
+                ))}
+                <FileButton onChange={(files) => addPictures(i, files)} accept="image/png,image/jpeg,image/webp,image/gif" multiple disabled={busy}>
+                  {(props) => (
+                    <Button {...props} variant="subtle" size="compact-xs" leftSection={<IconPhoto size={14} />}>
+                      Add pictures
+                    </Button>
+                  )}
+                </FileButton>
+              </Group>
+            </Stack>
             <Tooltip label="Remove this note">
               <ActionIcon variant="subtle" color="gray" mt={4} onClick={() => setDrafts((prev) => prev.filter((_, j) => j !== i))} aria-label={`Remove note ${i + 1}`}>
                 <IconX size={16} />
@@ -125,7 +217,7 @@ function PlaytestNotes({ release, sent, onSaved }: { release: Release; sent: Fee
           </Group>
         ))}
         <Group gap="xs">
-          <Button variant="default" size="xs" leftSection={<IconPlus size={14} />} onClick={() => setDrafts((prev) => [...prev, ''])} disabled={busy}>
+          <Button variant="default" size="xs" leftSection={<IconPlus size={14} />} onClick={() => setDrafts((prev) => [...prev, { text: '', pictures: [] }])} disabled={busy}>
             Add a note
           </Button>
           {drafts.length > 0 && (
@@ -136,7 +228,7 @@ function PlaytestNotes({ release, sent, onSaved }: { release: Release; sent: Fee
         </Group>
         {drafts.length > 0 && (
           <Text size="xs" c="dimmed">
-            Saving sends each note to {release.agentName} as feedback. They show on the Feedback tab under In progress.
+            Saving sends each note, with its pictures, to {release.agentName} as feedback. They show on the Feedback tab under In progress.
           </Text>
         )}
       </Stack>
@@ -159,26 +251,34 @@ function ReleaseRow({ release: r, latest, highlighted, onToggle, notes }: Releas
   const shots = r.screenshots?.length ?? 0;
   return (
     <Paper withBorder radius="md" px="sm" py={6} className="am-release" id={`release-${r.id}`} data-latest={latest || undefined} data-highlighted={highlighted || undefined}>
-      <Group gap="xs" wrap="nowrap">
+      <Group gap="xs" wrap="nowrap" align="flex-start">
         <UnstyledButton onClick={onToggle} aria-expanded={false} aria-label={`Expand ${gameOf(r)} ${r.version}`} miw={0} style={{ flex: 1 }}>
-          <Group gap="xs" wrap="nowrap" miw={0}>
-            <IconChevronRight size={16} aria-hidden style={{ flexShrink: 0 }} />
-            <Text fw={600} size="sm" truncate style={{ flexShrink: 0, maxWidth: '40%' }}>
-              {gameOf(r)}
-            </Text>
-            <Badge variant="light" tt="none" style={{ flexShrink: 0, maxWidth: '30%' }}>
-              {r.version}
-            </Badge>
-            {latest && (
-              <Badge size="xs" color="green" variant="filled" tt="none" style={{ flexShrink: 0 }}>
-                Latest
-              </Badge>
-            )}
-            {r.title && (
-              <Text size="sm" c="dimmed" truncate visibleFrom="sm" miw={0}>
-                {r.title}
+          <Group gap="xs" wrap="nowrap" miw={0} align="flex-start">
+            <IconChevronRight size={16} aria-hidden style={{ flexShrink: 0, marginTop: 3 }} />
+            {/* One row on a wide screen; on a narrow one the name gets a row to itself, in full. */}
+            <div className="am-release-row">
+              <Text fw={600} size="sm" className="am-release-row-name">
+                {gameOf(r)}
               </Text>
-            )}
+              <Group gap="xs" wrap="wrap" miw={0}>
+                <Badge variant="light" tt="none" style={{ maxWidth: '100%' }}>
+                  {r.version}
+                </Badge>
+                {latest && (
+                  <Badge size="xs" color="green" variant="filled" tt="none" style={{ flexShrink: 0 }}>
+                    Latest
+                  </Badge>
+                )}
+                {r.title && (
+                  <Text size="sm" c="dimmed" className="am-release-row-title">
+                    {r.title}
+                  </Text>
+                )}
+                <Text size="xs" c="dimmed" hiddenFrom="sm" style={{ whiteSpace: 'nowrap' }}>
+                  {releaseDate(releasedAtOf(r))}
+                </Text>
+              </Group>
+            </div>
           </Group>
         </UnstyledButton>
         {shots > 0 && (
@@ -194,7 +294,7 @@ function ReleaseRow({ release: r, latest, highlighted, onToggle, notes }: Releas
             {notes.length} note{notes.length === 1 ? '' : 's'}
           </Badge>
         )}
-        <Text size="xs" c="dimmed" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
+        <Text size="xs" c="dimmed" visibleFrom="sm" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
           {releaseDate(releasedAtOf(r))}
         </Text>
         <Tooltip label="Open release">

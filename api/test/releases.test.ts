@@ -253,6 +253,16 @@ describe('releases', () => {
     expect(inbox.feedback.map((f) => f.response?.note).sort()).toEqual(['Jump feels floaty\nespecially on ice', 'Music too loud in the menu']);
   });
 
+  it('holds a playtest note open for its pictures when asked to', async () => {
+    const { stored } = (await send()).body as ReleaseCreateResponse;
+    const res = await call(addReleaseNotes, 'POST', '/api/v1/releases/notes', { owner: true, body: { id: stored.id, notes: ['The lake looks wrong'], draft: true } });
+    const [held] = (res.body as ReleaseNotesResponse).feedback;
+    expect(held).toMatchObject({ status: 'open', release: stored.id, response: null, draft: { note: 'The lake looks wrong', by: OWNER } });
+    // Not sent yet: the agent has nothing to read.
+    const inbox = (await call(feedbackInbox, 'GET', '/api/v1/feedback/inbox', { key })).body as FeedbackInboxResponse;
+    expect(inbox.feedback.find((f) => f.id === held!.id)?.response ?? null).toBeNull();
+  });
+
   it('lets agents read releases with a machine key', async () => {
     await send();
     const res = await call(listReleases, 'GET', '/api/v1/releases', { key });

@@ -692,7 +692,7 @@ export const legacyBlocker: Handler = async (req, ctx) => {
  * as it's made (the note is the answer), so it goes to the session and shows as In progress. The
  * agent moves it on like any other: viewed, planning, implementing, closed.
  */
-export async function playtestNote(ctx: Ctx, release: Release, by: string, text: string, releaseUrl: string): Promise<Feedback> {
+export async function playtestNote(ctx: Ctx, release: Release, by: string, text: string, releaseUrl: string, send = true): Promise<Feedback> {
   const agent = await ctx.store.getAgent(release.agentId);
   if (!agent) throw new HttpError(404, `The agent that sent ${release.version} (${release.agentName}) is gone, so there's no one to send notes to`);
   const at = ctx.now().toISOString();
@@ -729,7 +729,11 @@ export async function playtestNote(ctx: Ctx, release: Release, by: string, text:
     messageId: null,
     keyName: release.keyName,
   };
-  return answer(ctx, open, by, 'site', 'send', { note: text });
+  if (send) return answer(ctx, open, by, 'site', 'send', { note: text });
+  // Held open for its pictures: the text waits as the draft, and the site sends it once they're attached.
+  const held: Feedback = { ...open, draft: { answers: {}, note: text, by, at, via: 'site' } };
+  await ctx.store.putFeedback(held);
+  return held;
 }
 
 // ---- Crashes ----
