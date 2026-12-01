@@ -199,6 +199,19 @@ describe('loops', () => {
     ]);
   });
 
+  it('takes a status as a short category: cuts the details off one, and refuses a sentence', async () => {
+    const { stored } = await run();
+    const doing = (status: string) => call(setLoopStatus, 'POST', '/api/v1/loops/status', { key, body: { loop: stored.id, status } });
+    const cut = await doing('Build: finger-post letters fix (1438)');
+    expect(cut.status).toBe(200);
+    expect((cut.body as WriteResponse<Loop>).warnings.join(' ')).toContain('"Build"');
+    expect((await loops())[0]!.status?.name).toBe('Build');
+    const refused = await doing('G5 removal and glint fix queued behind the lock');
+    expect(refused.status).toBe(400);
+    expect((refused.body as { error: string }).error).toContain('loop end');
+    expect((await loops())[0]!.status?.name).toBe('Build');
+  });
+
   it('keeps the instructions each change replaced, newest first', async () => {
     const { stored } = await run({ instructions: 'First' });
     tick(1);

@@ -167,7 +167,8 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Until the request ends, its tokens and finished work (agentctl done) count for the loop.
   agentctl loop status "<what it's doing now>"
       Says what the run is doing now, as a short category you reuse: "Build", "Tests",
-      "Playtest", "Locked" (waiting for something another loop has). The Loops tab adds up the
+      "Playtest", "Locked" (waiting for something another loop has). Three words at most, no
+      details: those go in the note of loop end. The Loops tab adds up the
       time in each. It lasts until the next status or the end of the run; --clear ends it.
   agentctl loop end "<what this run did>" [--idle]
       Ends the run with one line for the person. --idle says there was nothing to do.

@@ -7,6 +7,8 @@ import {
   ALERT_CHANNELS,
   ALERT_EVENTS,
   LIMITS,
+  LOOP_STATUS_MAX_WORDS,
+  loopStatusName,
   LOOP_ID,
   LOOP_MAX_SECONDS,
   LOOP_MIN_SECONDS,
@@ -851,7 +853,20 @@ export function validateLoopStatus(body: unknown): Result<LoopStatusInput> {
   return run(body, "what a loop is doing now", (r) => {
     const value: LoopStatusInput = { loop: loopId(r, 'loop') };
     const status = r.optionalString('status', LIMITS.loopStatusLength, { truncate: true })?.trim();
-    value.status = status || null;
+    if (status) {
+      const name = loopStatusName(status);
+      if (!name) {
+        throw new Invalid(
+          `status "${status}" is a sentence, not a status. A status is a short category you reuse across runs, ` +
+            `${LOOP_STATUS_MAX_WORDS} words at most, such as Build, Tests, Code, Commit, Feedback or Locked. ` +
+            'Say what the run did in the note of `loop end` instead.',
+        );
+      }
+      if (name !== status) r.warnings.push(`status was cut to its category "${name}": put the details in the note of \`loop end\`, not the status`);
+      value.status = name;
+    } else {
+      value.status = null;
+    }
     ignoreExtra(r);
     return value;
   });

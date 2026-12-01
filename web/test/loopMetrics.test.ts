@@ -52,6 +52,18 @@ describe('runParts', () => {
   });
 });
 
+describe('statuses kept from before names were checked', () => {
+  it('show as their category, or Other when they were a sentence', () => {
+    const l = {
+      ...loop,
+      days: { '2026-11-30': day(1, 900, { Build: 100, 'Build: finger-post letters fix': 200, 'G5 removal and glint fix queued behind the lock': 300 }) },
+      runs: [],
+      status: null,
+    } as unknown as LoopView;
+    expect(loopTotals(l, 1, NOW).statuses).toEqual({ Build: 300, Other: 300, 'No status named': 300 });
+  });
+});
+
 describe('runSections', () => {
   const ev = (at: string, activity: string, result?: { title: string; commitUrl: string | null }) =>
     ({ id: at + activity, agentId: 'a', type: 'report', at, receivedAt: at, state: null, activity, result: result ?? null, link: null, details: null }) as AgentEvent;

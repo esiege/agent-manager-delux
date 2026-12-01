@@ -2,7 +2,7 @@
 // name with `agentctl loop status`, "Locked" among them), and the helpers that split one run by
 // status for each loop's ring, run columns and Runs tab.
 
-import type { AgentEvent, LoopRun, LoopView } from '@agent-manager-delux/shared';
+import { shownLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
 import { Paper, SegmentedControl, Text, Tooltip } from '@mantine/core';
 import { formatHours } from '../lib/reporting';
 
@@ -56,12 +56,16 @@ export function loopTotals(loop: LoopView, days: number, now: number): LoopTotal
     runs += d.runs;
     idleRuns += d.idleRuns;
     runSeconds += d.runSeconds;
-    for (const [name, seconds] of Object.entries(d.statusSeconds)) statuses[name] = (statuses[name] ?? 0) + seconds;
+    for (const [raw, seconds] of Object.entries(d.statusSeconds)) {
+      const name = shownLoopStatus(raw);
+      statuses[name] = (statuses[name] ?? 0) + seconds;
+    }
   }
   // The run and status going on now aren't in the days yet.
   const open = loop.runs[0] && !loop.runs[0].endedAt ? loop.runs[0] : null;
   if (open) runSeconds += Math.max(0, (now - Date.parse(open.startedAt)) / 1000);
-  if (open && loop.status) statuses[loop.status.name] = (statuses[loop.status.name] ?? 0) + Math.max(0, (now - Date.parse(loop.status.since)) / 1000);
+  const live = loop.status ? shownLoopStatus(loop.status.name) : null;
+  if (open && live && loop.status) statuses[live] = (statuses[live] ?? 0) + Math.max(0, (now - Date.parse(loop.status.since)) / 1000);
   const named = Object.values(statuses).reduce((a, b) => a + b, 0);
   if (runSeconds - named > 1) statuses[UNNAMED] = runSeconds - named;
   const ended = loop.runs.filter((r) => r.endedAt && Date.parse(r.startedAt) >= since).map((r) => (Date.parse(r.endedAt!) - Date.parse(r.startedAt)) / 1000);
@@ -90,8 +94,8 @@ export interface Section {
 export function runSections(loop: LoopView, run: LoopRun, events: AgentEvent[], now: number): Section[] {
   const start = Date.parse(run.startedAt);
   const end = run.endedAt ? Date.parse(run.endedAt) : now;
-  const segments = (run.segments ?? []).map((s) => ({ name: s.name, from: Date.parse(s.from), to: Date.parse(s.to) }));
-  if (!run.endedAt && run === loop.runs[0] && loop.status) segments.push({ name: loop.status.name, from: Date.parse(loop.status.since), to: end });
+  const segments = (run.segments ?? []).map((s) => ({ name: shownLoopStatus(s.name), from: Date.parse(s.from), to: Date.parse(s.to) }));
+  if (!run.endedAt && run === loop.runs[0] && loop.status) segments.push({ name: shownLoopStatus(loop.status.name), from: Date.parse(loop.status.since), to: end });
   segments.sort((a, b) => a.from - b.from);
   const sections: Section[] = [];
   const rest = run.idle && segments.length === 0 ? NOTHING : UNNAMED;
@@ -134,9 +138,10 @@ export const runSecondsOf = (run: LoopRun, now: number) => Math.max(0, ((run.end
  */
 export function runParts(loop: LoopView, run: LoopRun, now: number): [string, number][] {
   const total = runSecondsOf(run, now);
-  const statuses: Record<string, number> = { ...run.statusSeconds };
+  const statuses: Record<string, number> = {};
+  for (const [raw, s] of Object.entries(run.statusSeconds ?? {})) statuses[shownLoopStatus(raw)] = (statuses[shownLoopStatus(raw)] ?? 0) + s;
   if (!run.endedAt && run === loop.runs[0] && loop.status) {
-    statuses[loop.status.name] = (statuses[loop.status.name] ?? 0) + Math.max(0, (now - Date.parse(loop.status.since)) / 1000);
+    statuses[shownLoopStatus(loop.status.name)] = (statuses[shownLoopStatus(loop.status.name)] ?? 0) + Math.max(0, (now - Date.parse(loop.status.since)) / 1000);
   }
   const named = Object.values(statuses).reduce((a, b) => a + b, 0);
   const parts = Object.entries(statuses).sort((a, b) => b[1] - a[1]);
