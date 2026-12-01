@@ -1345,13 +1345,11 @@
   background: var(--mantine-color-default-hover);
 }
 
+/* Just the bar: what it did shows when it's opened. */
 .am-loop-run-row {
-  display: grid;
-  grid-template-columns: 14px 84px 56px minmax(80px, 1fr) minmax(0, 1.2fr);
-  gap: var(--mantine-spacing-sm);
-  align-items: center;
+  display: block;
   width: 100%;
-  padding: 6px 8px;
+  padding: 5px 8px;
   border-radius: var(--mantine-radius-sm);
 }
 
@@ -1359,22 +1357,12 @@
   background: var(--mantine-color-default-hover);
 }
 
-.am-loop-run-when {
-  white-space: nowrap;
-}
-
-@media (max-width: 640px) {
-  .am-loop-run-row {
-    grid-template-columns: 14px 72px 48px minmax(0, 1fr);
-  }
-
-  .am-loop-run-note {
-    grid-column: 2 / -1;
-  }
+.am-loop-run-row .am-loop-statusbar {
+  height: 10px;
 }
 
 .am-loop-run-detail {
-  padding: 4px 12px 12px 30px;
+  padding: 4px 12px 12px;
 }
 
 /* A stretch of a run, edged in its status's color. */

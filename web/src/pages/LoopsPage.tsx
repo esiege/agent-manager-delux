@@ -19,7 +19,7 @@ import {
   type TokenUsage,
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, Title, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconChevronDown, IconChevronRight, IconExternalLink, IconPlayerPauseFilled, IconPlayerPlayFilled, IconTrash } from '@tabler/icons-react';
+import { IconExternalLink, IconPlayerPauseFilled, IconPlayerPlayFilled, IconTrash } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, NOTHING, runParts, runSecondsOf, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
@@ -177,17 +177,20 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
 }
 
 /** One run as a bar split by what it was doing: the ring unrolled. */
-function RunBar({ loop, run, now, colorOf, longest }: { loop: LoopView; run: LoopRun; now: number; colorOf: ColorOf; longest: number }) {
+function RunBar({ loop, run, now, colorOf, longest, plain }: { loop: LoopView; run: LoopRun; now: number; colorOf: ColorOf; longest: number; plain?: boolean }) {
   const parts = runParts(loop, run, now);
   const seconds = runSecondsOf(run, now);
-  if (seconds <= 0) return null;
   return (
     <div className="am-loop-statusbar" data-running={!run.endedAt || undefined} style={{ width: `${Math.max(3, (seconds / longest) * 100)}%` }} role="img" aria-label={describeParts(parts)}>
-      {parts.map(([name, s]) => (
-        <Tooltip key={name} label={`${name}: ${span(s * 1000)}`} openDelay={100}>
-          <span style={{ flexGrow: s, background: colorOf(name) }} />
-        </Tooltip>
-      ))}
+      {parts.map(([name, s]) =>
+        plain ? (
+          <span key={name} style={{ flexGrow: s, background: colorOf(name) }} />
+        ) : (
+          <Tooltip key={name} label={`${name}: ${span(s * 1000)}`} openDelay={100}>
+            <span style={{ flexGrow: s, background: colorOf(name) }} />
+          </Tooltip>
+        ),
+      )}
     </div>
   );
 }
@@ -583,21 +586,17 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
           const expanded = open === r.id;
           return (
             <div key={r.id} className="am-loop-run" data-open={expanded || undefined}>
-              <UnstyledButton className="am-loop-run-row" onClick={() => setOpen(expanded ? null : r.id)} aria-expanded={expanded} aria-label={`Run started ${new Date(r.startedAt).toLocaleString()}: ${expanded ? 'hide' : 'show'} what it did`}>
-                {expanded ? <IconChevronDown size={14} aria-hidden /> : <IconChevronRight size={14} aria-hidden />}
-                <Text size="xs" c="dimmed" className="am-loop-run-when" style={NUMERIC}>
-                  <RelativeTime iso={r.startedAt} size="xs" c="dimmed" />
-                </Text>
-                <Text size="xs" ta="right" className="am-loop-run-took" style={NUMERIC}>
-                  {span(runSecondsOf(r, now) * 1000)}
-                </Text>
-                <div className="am-loop-run-bar">
-                  <RunBar loop={loop} run={r} now={now} colorOf={colorOf} longest={longest} />
-                </div>
-                <Text size="xs" c={r.note ? undefined : 'dimmed'} lineClamp={1} className="am-loop-run-note">
-                  {!r.endedAt ? 'Running' : r.idle && !r.note ? 'Nothing to do' : (r.note ?? 'No note')}
-                </Text>
-              </UnstyledButton>
+              <Tooltip
+                label={`${new Date(r.startedAt).toLocaleString()} · ${span(runSecondsOf(r, now) * 1000)} · ${!r.endedAt ? 'Running' : r.idle && !r.note ? 'Nothing to do' : (r.note ?? 'No note')}`}
+                multiline
+                maw={360}
+                openDelay={300}
+                disabled={expanded}
+              >
+                <UnstyledButton className="am-loop-run-row" onClick={() => setOpen(expanded ? null : r.id)} aria-expanded={expanded} aria-label={`Run started ${new Date(r.startedAt).toLocaleString()}: ${expanded ? 'hide' : 'show'} what it did`}>
+                  <RunBar loop={loop} run={r} now={now} colorOf={colorOf} longest={longest} plain />
+                </UnstyledButton>
+              </Tooltip>
               {expanded && <RunDetail loop={loop} run={r} now={now} colorOf={colorOf} />}
             </div>
           );
