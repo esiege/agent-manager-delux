@@ -36,6 +36,8 @@ import {
   type PerfSampleInput,
   type PerfSamplesInput,
   type PerfSessionInput,
+  type PermissionAsk,
+  type PermissionQuestion,
   type ReleaseInput,
   type ReleaseLink,
   type ReportedState,
@@ -217,6 +219,49 @@ function readUsage(raw: unknown): TokenUsage[] {
   });
 }
 
+const PERMISSION_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
+function readPermission(raw: Record<string, unknown>): PermissionAsk {
+  const r = new Reader(raw, 'permission');
+  const id = r.requiredString('id', 64);
+  if (!PERMISSION_ID.test(id)) throw new Invalid('permission.id must be 8 to 64 letters, digits, - or _');
+  const value: PermissionAsk = {
+    id,
+    tool: r.requiredString('tool', LIMITS.permissionToolLength),
+    summary: (r.optionalString('summary', LIMITS.activityLength, { truncate: true }) ?? '').trim(),
+    at: r.optionalTime('at') ?? new Date().toISOString(),
+  };
+  const rawQuestions = r.get('questions');
+  if (rawQuestions !== undefined && rawQuestions !== null) {
+    if (!Array.isArray(rawQuestions) || rawQuestions.length > LIMITS.permissionQuestions) {
+      throw new Invalid(`permission.questions must be an array of at most ${LIMITS.permissionQuestions} questions`);
+    }
+    const questions = rawQuestions.map((q, i): PermissionQuestion => {
+      const what = `permission.questions[${i}]`;
+      if (!isObject(q)) throw new Invalid(`${what} must be a JSON object`);
+      const qr = new Reader(q, what);
+      const options = qr.get('options');
+      if (!Array.isArray(options) || options.length > LIMITS.permissionOptions) {
+        throw new Invalid(`${what}.options must be an array of at most ${LIMITS.permissionOptions} options`);
+      }
+      const header = qr.optionalString('header', LIMITS.feedbackOptionLength, { truncate: true });
+      return {
+        question: qr.requiredString('question', LIMITS.feedbackPromptLength),
+        ...(header ? { header } : {}),
+        ...(qr.optionalBool('multiSelect') ? { multiSelect: true } : {}),
+        options: options.map((o, j) => {
+          if (!isObject(o)) throw new Invalid(`${what}.options[${j}] must be a JSON object`);
+          const or = new Reader(o, `${what}.options[${j}]`);
+          const description = or.optionalString('description', LIMITS.feedbackOptionDetailLength, { truncate: true });
+          return { label: or.requiredString('label', LIMITS.feedbackOptionLength), ...(description ? { description } : {}) };
+        }),
+      };
+    });
+    if (questions.length) value.questions = questions;
+  }
+  return value;
+}
+
 const KIND_HINT = `kind must be one of ${AGENT_KINDS.join(', ')}`;
 
 export function validateReport(body: unknown): Result<ReportInput> {
@@ -247,6 +292,8 @@ export function validateReport(body: unknown): Result<ReportInput> {
     const rawUsage = r.get('usage');
     const usage = rawUsage === undefined || rawUsage === null ? undefined : readUsage(rawUsage);
     const link = r.optionalLink('link');
+    const rawPermission = r.optionalObject('permission');
+    const permission = rawPermission ? readPermission(rawPermission) : undefined;
     const details = { ...(r.optionalObject('details') ?? {}) };
     const lostAfterSeconds = r.optionalInt('lostAfterSeconds', 30, 7 * 24 * 3600);
     const instructionsVersion = r.optionalInt('instructionsVersion', 1, 10_000);
@@ -272,6 +319,7 @@ export function validateReport(body: unknown): Result<ReportInput> {
     if (loop !== undefined) value.loop = loop;
     if (usage?.length) value.usage = usage;
     if (link !== undefined) value.link = link;
+    if (permission !== undefined) value.permission = permission;
     if (lostAfterSeconds !== undefined) value.lostAfterSeconds = lostAfterSeconds;
     if (instructionsVersion !== undefined) value.instructionsVersion = instructionsVersion;
     if (at !== undefined) value.at = at;

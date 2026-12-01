@@ -148,7 +148,7 @@ export async function runDaemon(): Promise<void> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
-/** Waits for the next beat. With messages on, it checks for them every few seconds meanwhile. */
+/** Waits for the next beat. With messages or approvals on, it checks for them every few seconds meanwhile. */
 async function untilNextBeat() {
   const next = Date.now() + BEAT_MS;
   while (Date.now() < next) {
@@ -158,7 +158,7 @@ async function untilNextBeat() {
     } catch {
       // The beat logs a broken config.
     }
-    if (!config?.messages) return sleep(next - Date.now());
+    if (!config?.messages && !config?.approvals) return sleep(next - Date.now());
     await sleep(Math.min(INBOX_MS, next - Date.now()));
     await checkInbox(config).catch((e: Error) => logLine(`inbox: ${e.message}`));
   }

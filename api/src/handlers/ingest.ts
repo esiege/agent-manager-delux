@@ -10,6 +10,7 @@ import {
   validateReport,
   type Agent,
   type AgentEvent,
+  type AgentPermission,
   type AgentTurn,
   type ReportInput,
   type WorkResult,
@@ -48,6 +49,46 @@ export function nextTurn(
   return { turn: ended ?? current, ended };
 }
 
+/**
+ * A report this much later than a prompt, saying the session isn't waiting, means the prompt is
+ * over (answered on the PC). Reports from the same moment can arrive in either order.
+ */
+const PERMISSION_SETTLE_MS = 3000;
+
+/** The prompts the agent is stopped on after this report. */
+export function nextPermissions(
+  current: AgentPermission[] | undefined,
+  input: Pick<ReportInput, 'permission' | 'state'>,
+  newer: boolean,
+  at: string,
+): AgentPermission[] {
+  const list = current ?? [];
+  if (input.permission) {
+    const p = input.permission;
+    const asked: AgentPermission = {
+      // What the owner already decided stays, if agentctl sends the same prompt again.
+      ...list.find((x) => x.id === p.id),
+      ...p,
+      summary: maskSecrets(p.summary),
+      ...(p.questions
+        ? {
+            questions: p.questions.map((q) => ({
+              ...q,
+              question: maskSecrets(q.question),
+              options: q.options.map((o) => ({ ...o, label: maskSecrets(o.label), ...(o.description ? { description: maskSecrets(o.description) } : {}) })),
+            })),
+          }
+        : {}),
+    };
+    return [...list.filter((x) => x.id !== p.id), asked].slice(-LIMITS.permissionsKept);
+  }
+  if (newer && input.state && input.state !== 'waiting') {
+    const cutoff = Date.parse(at) - PERMISSION_SETTLE_MS;
+    return list.filter((x) => Date.parse(x.at) > cutoff);
+  }
+  return list;
+}
+
 export const report: Handler = async (req, ctx) => {
   const key = await requireKey(req, ctx);
   const result = validateReport(readJson(req, LIMITS.reportBytes));
@@ -82,6 +123,7 @@ export const report: Handler = async (req, ctx) => {
         at,
       }
     : null;
+  const permissions = nextPermissions(existing?.permissions, input, newer, at);
   const agent: Agent = {
     id: input.agentId,
     kind: input.kind,
@@ -101,6 +143,7 @@ export const report: Handler = async (req, ctx) => {
     // Which request a "connection lost" alert went out for (alerts.ts), so it isn't sent twice.
     lostAlertFor: existing?.lostAlertFor ?? null,
     hiddenAt: existing?.hiddenAt ?? null,
+    ...(permissions.length || existing?.permissions ? { permissions } : {}),
     link: pick(input.link, existing?.link ?? null),
     details: { ...existing?.details, ...input.details },
     ...(input.usage?.length || existing?.usageTotals ? { usageTotals: mergeUsage(existing?.usageTotals ?? [], input.usage ?? []) } : {}),

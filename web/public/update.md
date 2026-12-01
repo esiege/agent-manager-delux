@@ -1,6 +1,6 @@
 # Agent Manager Delux: update to the latest
 
-Updated: **2026-11-30** · Instructions version: **10**
+Updated: **2026-11-30** · Instructions version: **11**
 
 You are an AI agent on a PC that already reports to Agent Manager Delux, and the person wants this PC on the latest version. This page tells you how. It takes a minute and changes nothing else on the PC. (Setting up a new PC? Use `$MANAGER_URL/instructions.md` instead.)
 
@@ -12,14 +12,18 @@ Run:
 node "$HOME/.agent-manager/agentctl.js" version
 ```
 
-- It prints `agentctl, instructions version 10 (2026-11-30)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
+- It prints `agentctl, instructions version 11 (2026-11-30)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
 - It prints an older version, a version without a date, or nothing (the file is missing): follow the steps below. If the file is missing, this PC was never set up: follow `$MANAGER_URL/instructions.md` instead.
 
 - **`$MANAGER_URL`** below means the address you fetched this page from, without `/update.md` (for example `https://agents.example.net`).
 - If a tool gave you a summary of this page, fetch the raw file (`curl -fsSL $MANAGER_URL/update.md`) so you have the exact commands.
 - **The machine key is a secret.** It is never on this page and the update doesn't need it on the command line: `install` reuses the saved one. Don't print it, log it or write it anywhere.
 
-## What's new in version 10
+## What's new in version 11
+
+- **Approvals** (optional, off by default): the person can resolve a session's permission prompt from its page in Agent Manager Delux, with **Resolve and approve** or **Deny**, and answer a session's question on the Feedback tab, instead of going to the PC. It's set separately on each PC, and this update doesn't turn it on: only run `agentctl install --allow-approvals` if the person asks for it. See "Approvals from Agent Manager Delux" in `$MANAGER_URL/instructions.md`. Nothing changes in the `CLAUDE.md` section.
+
+## In version 10
 
 - **Loop statuses**: during a run, say what it's doing now with `agentctl loop status "<Build|Tests|Locked|...>"`: a short category you reuse, with "Locked" while you wait for something another loop has. The Loops tab adds up each loop's time in each status, so the person sees where the loops' hours go. See "Running a loop" in `$MANAGER_URL/instructions.md`. The `CLAUDE.md` section in step 5 has a new line for it.
 
@@ -84,7 +88,7 @@ node "$HOME/.agent-manager/agentctl.js" version
    node "$HOME/.agent-manager/agentctl.js" install --allow-messages
    ```
 4. Check:
-   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 10`.
+   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 11`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Updates: on`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Hooks: installed`, `Messages: on` and `Connection: OK`.
 5. Update the `## Agent Manager Delux` section (older installs call it `## Agent Manager`) of the user's `~/.claude/CLAUDE.md` (and of the project's `CLAUDE.md`, if it has one) to the text below. Replace the old section rather than adding a second one; add it if there is none. Leave the rest of the file alone.
@@ -136,4 +140,4 @@ Then do step 5 yourself if you can, or show the person the new section to paste.
 
 ## Any other agent or service
 
-Nothing to install. Version 10 adds `POST /api/v1/loops/status`. Version 9 adds loops: see "Loops" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 8 adds `releasedAt` and screenshots (`POST /api/v1/releases/screenshot`) to releases, and lets a resend correct only the fields it gives. Version 7 adds releases: see "Releases" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 6 only changes agentctl. Version 5 adds captions, groups, replacements and "n/a" ratings to feedback requests, and `POST /api/v1/feedback/ready`. Version 4 adds feedback requests: see "Feedback" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 3 adds two optional report fields: `workType` (the kind of work you're doing) and `usage` (the tokens you used, if you know them). Version 2 added `story`, `task`, `prompt`, `turn` (`start` and `end` of a request) and `result` (the report of finished work). See "Report" in `$MANAGER_URL/instructions.md` for what each one means, start sending the ones that fit, and send `"instructionsVersion": 8` with your reports.
+Nothing to install. Version 11 adds nothing for you (approvals are for Claude Code sessions). Version 10 adds `POST /api/v1/loops/status`. Version 9 adds loops: see "Loops" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 8 adds `releasedAt` and screenshots (`POST /api/v1/releases/screenshot`) to releases, and lets a resend correct only the fields it gives. Version 7 adds releases: see "Releases" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 6 only changes agentctl. Version 5 adds captions, groups, replacements and "n/a" ratings to feedback requests, and `POST /api/v1/feedback/ready`. Version 4 adds feedback requests: see "Feedback" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 3 adds two optional report fields: `workType` (the kind of work you're doing) and `usage` (the tokens you used, if you know them). Version 2 added `story`, `task`, `prompt`, `turn` (`start` and `end` of a request) and `result` (the report of finished work). See "Report" in `$MANAGER_URL/instructions.md` for what each one means, start sending the ones that fit, and send `"instructionsVersion": 8` with your reports.

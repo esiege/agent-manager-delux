@@ -1,6 +1,8 @@
 // Adds and removes agentctl's hooks in Claude Code's user settings (~/.claude/settings.json).
 // Pure functions over the parsed settings; agentctl.ts reads, backs up and writes the file.
 
+import { PERMIT_HOOK_TIMEOUT_S } from './permit';
+
 type Json = Record<string, unknown>;
 
 interface CommandHook {
@@ -35,6 +37,15 @@ export const ASYNC_EVENTS = [
  */
 export const SYNC_EVENTS = ['SessionEnd'] as const;
 
+/** Added only with approvals on (`agentctl install --allow-approvals`). */
+export const PERMIT_EVENT = 'PermissionRequest';
+
+/** True when the settings hold agentctl's hook for permission prompts. */
+export function hasPermitHook(settings: Json): boolean {
+  const groups = (settings.hooks as Record<string, MatcherGroup[]> | undefined)?.[PERMIT_EVENT] ?? [];
+  return groups.some((g) => Array.isArray(g.hooks) && g.hooks.some(isOurs));
+}
+
 /** An agentctl handler: it runs some agentctl.js with the "hook" command. */
 function isOurs(hook: Json): boolean {
   const parts = [hook.command, ...(Array.isArray(hook.args) ? hook.args : [])].filter((p): p is string => typeof p === 'string');
@@ -62,7 +73,7 @@ export function withoutAgentctlHooks(settings: Json): Json {
 }
 
 /** Settings with agentctl's hooks added (replacing any older ones), leaving every other hook alone. */
-export function withAgentctlHooks(settings: Json, nodePath: string, scriptPath: string): Json {
+export function withAgentctlHooks(settings: Json, nodePath: string, scriptPath: string, opts: { approvals?: boolean } = {}): Json {
   const clean = withoutAgentctlHooks(settings);
   const hooks: Record<string, MatcherGroup[]> = { ...((clean.hooks as Record<string, MatcherGroup[]>) ?? {}) };
   const handler = (async: boolean): CommandHook => ({
@@ -73,6 +84,12 @@ export function withAgentctlHooks(settings: Json, nodePath: string, scriptPath: 
   });
   for (const event of ASYNC_EVENTS) hooks[event] = [...(hooks[event] ?? []), { hooks: [handler(true) as unknown as Json] }];
   for (const event of SYNC_EVENTS) hooks[event] = [...(hooks[event] ?? []), { hooks: [handler(false) as unknown as Json] }];
+  if (opts.approvals) {
+    // In the foreground, and for a long time: it holds the prompt open for the owner's decision,
+    // while Claude Code shows its own prompt (permit.ts).
+    const permit: CommandHook = { ...handler(false), timeout: PERMIT_HOOK_TIMEOUT_S };
+    hooks[PERMIT_EVENT] = [...(hooks[PERMIT_EVENT] ?? []), { hooks: [permit as unknown as Json] }];
+  }
   return { ...clean, hooks };
 }
 

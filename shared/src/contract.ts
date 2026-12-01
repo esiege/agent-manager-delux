@@ -4,7 +4,7 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 10;
+export const INSTRUCTIONS_VERSION = 11;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-11-30';
 
@@ -154,6 +154,11 @@ export const LIMITS = {
   /** Days of totals kept on a loop, and the distinct statuses counted in one day. */
   loopDaysKept: 62,
   loopStatusesPerDay: 30,
+  /** Permission prompts a session can be stopped on at once; a tool's name; a question dialog's questions and options. */
+  permissionsKept: 8,
+  permissionToolLength: 120,
+  permissionQuestions: 4,
+  permissionOptions: 8,
 } as const;
 
 /** Owner calls that change something must carry this header, which another site can't add (CSRF). */
@@ -193,6 +198,8 @@ export interface ReportInput {
   /** Tokens used since the agent's last report that carried usage, one entry per model. */
   usage?: TokenUsage[];
   link?: string | null;
+  /** A permission prompt or question the session is stopped on now, which the owner can resolve from the UI. */
+  permission?: PermissionAsk;
   details?: Record<string, unknown>;
   /** How long silence means Lost. Agents that heartbeat rarely raise it. */
   lostAfterSeconds?: number;
@@ -323,6 +330,72 @@ export interface AgentTurn {
   reason: string | null;
 }
 
+// ---- Permission prompts resolved from the UI ----
+
+/** One question of a session's own question dialog (Claude Code's AskUserQuestion). */
+export interface PermissionQuestion {
+  question: string;
+  /** A short label for it. */
+  header?: string | null;
+  multiSelect?: boolean;
+  options: { label: string; description?: string | null }[];
+}
+
+/**
+ * A permission prompt, or a question, a Claude Code session is stopped on. agentctl sends it when
+ * approvals are on for its PC (`agentctl install --allow-approvals`), and holds the prompt open
+ * for the owner's decision. Only the tool's name and its own description leave the PC, never its
+ * input; a question's text and options do, since they are written for the person.
+ */
+export interface PermissionAsk {
+  /** Made by agentctl, one per prompt. */
+  id: string;
+  tool: string;
+  /** One line: what the tool call is for. */
+  summary: string;
+  at: string;
+  /** The questions, when the session is asking rather than asking permission. */
+  questions?: PermissionQuestion[];
+}
+
+/** A prompt as the manager keeps it on the agent, with what the owner decided. */
+export interface AgentPermission extends PermissionAsk {
+  /** Set once the owner decides, until the PC says what happened. */
+  decision?: 'allow' | 'deny';
+  decidedBy?: string;
+  decidedAt?: string;
+  /** The message that carries the decision to the PC. */
+  messageId?: string;
+  /** The feedback request made from its questions, where the owner answers them. */
+  feedbackId?: string;
+}
+
+/** What agentctl hands the waiting prompt; an AgentMessage carries it to the PC. */
+export interface PermissionDecision {
+  requestId: string;
+  behavior: 'allow' | 'deny';
+  /** Deny: what the session is told. */
+  message?: string;
+  /** Allow, for a question: the answer to each, by the question's text. */
+  answers?: Record<string, string>;
+}
+
+/**
+ * POST /api/v1/agents/permission, as the owner: approve or deny a prompt. Approving a question
+ * makes a feedback request from it instead, where the owner answers it.
+ */
+export interface ResolvePermissionInput {
+  agentId: string;
+  requestId: string;
+  action: 'approve' | 'deny';
+}
+
+export interface ResolvePermissionResponse {
+  agent: Agent;
+  /** The feedback request to answer, when the prompt is a question. */
+  feedbackId?: string;
+}
+
 export interface Agent {
   id: string;
   kind: AgentKind;
@@ -359,6 +432,8 @@ export interface Agent {
   lostAlertFor?: string | null;
   /** When the owner hid it. Hidden agents are left out of every list in the UI. */
   hiddenAt?: string | null;
+  /** Permission prompts and questions it is stopped on, oldest first. */
+  permissions?: AgentPermission[];
 }
 
 /** An agent as the UI sees it: with its derived state. */
@@ -472,6 +547,11 @@ export interface AgentMessage {
   reason: string | null;
   /** The feedback request whose answer it carries: delivering it marks the request viewed. */
   feedbackId?: string | null;
+  /**
+   * Set when this isn't text for the session but the owner's decision on a permission prompt:
+   * agentctl hands it to the waiting prompt instead of posting `text`.
+   */
+  decision?: PermissionDecision | null;
 }
 
 /** POST /api/v1/messages, as the owner. */
@@ -672,6 +752,8 @@ export interface Feedback {
   group?: string | null;
   /** The release a playtest note is about (its id), for notes the owner adds on the Releases tab. */
   release?: string | null;
+  /** The session's question prompt this request was made from: its answer goes into that prompt. */
+  permission?: { requestId: string } | null;
   /** Captions for attached files, by file name. */
   captions?: Record<string, string>;
   /** Files the owner attached to their answer. */

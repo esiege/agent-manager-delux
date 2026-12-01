@@ -28,8 +28,11 @@ import {
   readFeedbackCaptions,
   readFeedbackForm,
   readFeedbackNotes,
+  isRunning,
+  type Agent,
   type AgentEvent,
   type AgentMessage,
+  type PermissionDecision,
   type Feedback,
   type FeedbackAgentInfo,
   type FeedbackCreateResponse,
@@ -49,6 +52,7 @@ import { HttpError, ok, publicOrigin, query, readJson, type Ctx, type Handler, t
 import { readLink } from '../links';
 import type { MediaRange, MediaStore } from '../store/media';
 import { preview, queueMessage, whyNoMessages } from './messages';
+import { openPermission, queueDecision, questionAnswers } from './permissions';
 
 const MAX_BODY = 64 * 1024;
 const FILE_NAME_LENGTH = 120;
@@ -491,7 +495,17 @@ async function answer(ctx: Ctx, found: Feedback, by: string, via: 'site' | 'emai
 
   const agent = await ctx.store.getAgent(found.agentId);
   const refused = agent ? whyNoMessages(agent, now) : 'The agent is gone';
-  if (agent && !refused) {
+  // Made from a question the session is stopped on: the answer goes into that prompt.
+  const prompt = agent && found.permission && isRunning(effectiveState(agent, now.getTime())) ? openPermission(agent, found.permission.requestId, now) : null;
+  if (agent && prompt) {
+    const decision: PermissionDecision =
+      action === 'send'
+        ? { requestId: prompt.id, behavior: 'allow', answers: questionAnswers(next) }
+        : { requestId: prompt.id, behavior: 'deny', message: `${by} dismissed the question: no opinion. Go ahead with your default.` };
+    const verb = action === 'send' ? 'Question answered' : 'Question dismissed';
+    const message = await queueDecision(ctx, agent, decision, by, answerText(next, by), `${verb} by ${by}: ${preview(found.title)}`, found.id);
+    next = { ...next, messageId: message.id, delivery: `Sent into the session on ${found.machine}, as the answer to its question.` };
+  } else if (agent && !refused) {
     const verb = action === 'send' ? 'Feedback sent' : 'Feedback dismissed';
     const message = await queueMessage(ctx, agent, answerText(next, by), by, `${verb} by ${by}: ${preview(found.title)}`, found.id);
     next = { ...next, messageId: message.id, delivery: `Sent to the session as a message. It arrives if messages are on for ${found.machine}.` };
@@ -504,6 +518,35 @@ async function answer(ctx: Ctx, found: Feedback, by: string, via: 'site' | 'emai
     feedbackEvent(found.agentId, `Feedback ${action === 'send' ? 'sent' : 'dismissed'} by ${by}${via === 'email' ? ' (from an email)' : ''}: ${preview(found.title)}`, at),
   ]);
   return next;
+}
+
+/**
+ * Settles a request made from a session's question prompt (permissions.ts). With a note, the
+ * prompt is over (the session has the answer, or the owner decided it elsewhere): the request is
+ * closed, since the agent never knew of it and won't close it. Without one, the answer missed the
+ * prompt (answered on the PC first), so it goes to the session as a message instead.
+ */
+export async function settleQuestionFeedback(
+  ctx: Ctx,
+  id: string,
+  note: string | null,
+  at: string,
+  resend?: { agent: Agent; text: string; from: string },
+): Promise<void> {
+  const found = await ctx.store.getFeedback(id);
+  if (!found) return;
+  if (note !== null) {
+    if (!FEEDBACK_DONE_STATUSES.includes(found.status)) await ctx.store.putFeedback(step(found, 'closed', found.agentName, note, at));
+    return;
+  }
+  if (!resend) return;
+  const refused = whyNoMessages(resend.agent, ctx.now());
+  if (refused) {
+    await ctx.store.putFeedback({ ...found, messageId: null, delivery: 'The question was answered on the PC first. The agent sees your answer when it checks its feedback.' });
+    return;
+  }
+  const message = await queueMessage(ctx, resend.agent, resend.text, resend.from, `Answer sent as a message instead: ${preview(found.title)}`, found.id);
+  await ctx.store.putFeedback({ ...found, messageId: message.id, delivery: 'The question was answered on the PC first, so your answer went to the session as a message.' });
 }
 
 /**
