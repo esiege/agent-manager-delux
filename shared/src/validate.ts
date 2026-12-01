@@ -125,7 +125,8 @@ class Reader {
 
   optionalBool(key: string): boolean | undefined {
     const v = this.get(key);
-    if (v === undefined) return undefined;
+    // null means "not known", as for a report with no commit.
+    if (v === undefined || v === null) return undefined;
     if (typeof v !== 'boolean') throw new Invalid(`${this.label(key)} must be true or false`);
     return v;
   }
