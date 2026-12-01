@@ -1,5 +1,5 @@
 // Loops: work agents repeat on a schedule. Each loop is a card around its timer, a ring that fills
-// from one run to the next: is it running, waiting, late, paused, or is its agent gone. The card
+// from one run to the next: is it running, waiting, working on something else, paused, or is its agent gone. The card
 // shows what the last runs did and cost, and opens to the loop's instructions (editable: the agent
 // gets the latest at its next run), comments to the agent, its runs and its finished work.
 // Filters live in the URL, and ?id= opens on one loop.
@@ -33,19 +33,19 @@ import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
 
 const POLL_MS = 15_000;
-/** A loop is late once it's this far past when its next run was due. */
+/** A loop shows as Working (busy elsewhere) once it's this far past when its next run was due. */
 const LATE_FACTOR = 1.25;
 const LATE_GRACE_MS = 60_000;
 const NUMERIC = { fontVariantNumeric: 'tabular-nums' } as const;
 
 const loadLoops = (signal: AbortSignal) => api.loops(signal);
 
-type LoopStatus = 'running' | 'waiting' | 'late' | 'paused' | 'stopped' | 'untimed';
+type LoopStatus = 'running' | 'waiting' | 'working' | 'paused' | 'stopped' | 'untimed';
 
 const STATUS: Record<LoopStatus, { label: string; color: string; ring: string; about: string }> = {
   running: { label: 'Running', color: 'green', ring: 'var(--mantine-color-green-6)', about: 'A run is going now.' },
   waiting: { label: 'Waiting', color: 'blue', ring: 'var(--am-series-technical)', about: 'Between runs: the ring fills until the next one is due.' },
-  late: { label: 'Late', color: 'orange', ring: 'var(--am-series-nontechnical)', about: 'Its next run was due a while ago and has not started.' },
+  working: { label: 'Working', color: 'blue', ring: 'var(--am-series-technical)', about: 'Its next run was due a while ago: the agent is likely busy with something else and will run it when it can.' },
   paused: { label: 'Paused', color: 'gray', ring: 'var(--am-series-other)', about: 'You paused it: the agent does nothing at each run until you resume it.' },
   stopped: { label: 'Agent gone', color: 'red', ring: 'var(--mantine-color-red-6)', about: 'The session that ran it has stopped or lost its connection, so nothing runs it.' },
   untimed: { label: 'No cadence', color: 'gray', ring: 'var(--am-series-other)', about: "The agent hasn't said how often it runs, so there is no timer." },
@@ -59,7 +59,7 @@ function statusOf(loop: LoopView, now: number): LoopStatus {
   if (loop.paused) return 'paused';
   if (!loop.cadenceSeconds || !loop.lastRunAt) return 'untimed';
   const elapsed = now - Date.parse(loop.lastRunAt);
-  return elapsed > loop.cadenceSeconds * 1000 * LATE_FACTOR + LATE_GRACE_MS ? 'late' : 'waiting';
+  return elapsed > loop.cadenceSeconds * 1000 * LATE_FACTOR + LATE_GRACE_MS ? 'working' : 'waiting';
 }
 
 /** "42s", "12m 04s", "3h 12m", "2d 4h". */
@@ -95,10 +95,10 @@ function Ring({ loop, status, now }: { loop: LoopView; status: LoopStatus; now: 
   } else if (status === 'waiting') {
     big = span(cadenceMs - sinceRun);
     small = 'to next run';
-  } else if (status === 'late') {
+  } else if (status === 'working') {
     fraction = 1;
-    big = span(sinceRun - cadenceMs);
-    small = 'late';
+    big = span(sinceRun);
+    small = 'since last run';
   } else if (status === 'paused') {
     big = 'Paused';
     small = loop.lastRunAt ? `ran ${span(sinceRun)} ago` : '';
