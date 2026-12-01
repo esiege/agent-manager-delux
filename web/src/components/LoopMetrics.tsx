@@ -1,9 +1,9 @@
 // Where the loops' hours go, at the top of the Loops tab: what the runs were doing (the statuses
-// loops name with `agentctl loop status`, "Locked" among them), how much of the loops' time is
-// spent in runs at all, and the same per loop.
+// loops name with `agentctl loop status`, "Locked" among them) and how much of the loops' time is
+// spent in runs at all. Each loop's own share of it shows in its panel (LoopPeriod).
 
 import type { LoopView } from '@agent-manager-delux/shared';
-import { Paper, SegmentedControl, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
+import { Paper, SegmentedControl, Stack, Text, Title, Tooltip } from '@mantine/core';
 import { formatHours } from '../lib/reporting';
 
 export const METRIC_PERIODS = [
@@ -23,7 +23,7 @@ const PALETTE = ['#3987e5', '#e56a25', '#12a594', '#d4960a', '#e0548f', '#2fb344
 const GREY = 'var(--am-series-other)';
 const DIM = 'color-mix(in srgb, var(--am-series-other) 45%, transparent)';
 
-interface LoopTotals {
+export interface LoopTotals {
   loop: LoopView;
   runs: number;
   idleRuns: number;
@@ -134,22 +134,84 @@ function Heading({ title, children }: { title: string; children?: React.ReactNod
   );
 }
 
-export function LoopMetrics({ loops, now, days, onDays }: { loops: LoopView[]; now: number; days: number; onDays: (value: string) => void }) {
-  const totals = loops.map((l) => loopTotals(l, days, now)).filter((t) => t.runs > 0 || t.runSeconds > 0);
-  const period = METRIC_PERIODS.find((p) => p.value === String(days))?.label ?? `${days} days`;
+const periodLabel = (days: number) => METRIC_PERIODS.find((p) => p.value === String(days))?.label ?? `${days} days`;
 
-  // Every status across the loops, most hours first: that order gives each its color.
+export interface LoopsTotals {
+  days: number;
+  /** The loops that ran in the period. */
+  totals: LoopTotals[];
+  /** Seconds in each status, across the loops. */
+  byStatus: Record<string, number>;
+  /** The named statuses, most hours first: that order gives each its color. */
+  names: string[];
+  colorOf: (name: string) => string;
+  /** The busiest loop's seconds in runs. */
+  longest: number;
+}
+
+/** Every loop's totals over the period, and one color for each status across them all. */
+export function loopsTotals(loops: LoopView[], days: number, now: number): LoopsTotals {
+  const totals = loops.map((l) => loopTotals(l, days, now)).filter((t) => t.runs > 0 || t.runSeconds > 0);
   const byStatus: Record<string, number> = {};
   for (const t of totals) for (const [name, seconds] of Object.entries(t.statuses)) byStatus[name] = (byStatus[name] ?? 0) + seconds;
   const names = Object.keys(byStatus)
     .filter((n) => n !== UNNAMED)
     .sort((a, b) => byStatus[b]! - byStatus[a]!);
   const colorOf = (name: string) => (name === UNNAMED ? GREY : PALETTE[names.indexOf(name) % PALETTE.length]!);
+  return { days, totals, byStatus, names, colorOf, longest: Math.max(1, ...totals.map((t) => t.runSeconds)) };
+}
+
+/**
+ * One loop's share of the period, in its panel: its time in runs, its runs, and a bar of what they
+ * were doing. The bar's length is its time in runs against the busiest loop's, in the colors of the
+ * statuses at the top of the tab.
+ */
+export function LoopPeriod({ loop, all }: { loop: LoopView; all: LoopsTotals }) {
+  const t = all.totals.find((x) => x.loop.id === loop.id);
+  const period = periodLabel(all.days);
+  if (!t) {
+    return (
+      <Text size="xs" c="dimmed" mt="sm">
+        No runs in the last {period}.
+      </Text>
+    );
+  }
+  const parts = Object.entries(t.statuses).sort((a, b) => (a[0] === UNNAMED ? 1 : b[0] === UNNAMED ? -1 : b[1] - a[1]));
+  const facts = [
+    `${formatHours(t.runSeconds / 3600)} in runs`,
+    `${t.runs} ${t.runs === 1 ? 'run' : 'runs'}`,
+    ...(t.idleRuns ? [`${t.idleRuns} with nothing to do`] : []),
+    ...(t.medianRunSeconds === null ? [] : [`median run ${formatHours(t.medianRunSeconds / 3600)}`]),
+  ];
+  return (
+    <div className="am-loop-period">
+      <Text size="xs" c="dimmed" style={NUMERIC}>
+        Last {period}:{' '}
+        <Text span size="xs" fw={600} c="var(--mantine-color-text)">
+          {facts[0]}
+        </Text>
+        {facts.slice(1).map((f) => ` · ${f}`)}
+      </Text>
+      <div className="am-loop-statusbar-track" role="img" aria-label={`What its runs were doing: ${parts.map(([name, seconds]) => `${name} ${formatHours(seconds / 3600)}`).join(', ')}`}>
+        <div className="am-loop-statusbar" style={{ width: `${Math.max(2, (t.runSeconds / all.longest) * 100)}%` }}>
+          {parts.map(([name, seconds]) => (
+            <Tooltip key={name} label={`${name}: ${formatHours(seconds / 3600)}`} openDelay={100}>
+              <span style={{ flexGrow: seconds, background: all.colorOf(name) }} />
+            </Tooltip>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function LoopMetrics({ all, onDays }: { all: LoopsTotals; onDays: (value: string) => void }) {
+  const { days, totals, byStatus, names, colorOf } = all;
+  const period = periodLabel(days);
   const statusParts: Part[] = [...names, ...(byStatus[UNNAMED] ? [UNNAMED] : [])].map((name) => ({ name, seconds: byStatus[name]!, color: colorOf(name) }));
 
   const runSeconds = totals.reduce((sum, t) => sum + t.runSeconds, 0);
   const aliveSeconds = totals.reduce((sum, t) => sum + Math.max(t.aliveSeconds, t.runSeconds), 0);
-  const longest = Math.max(1, ...totals.map((t) => t.runSeconds));
 
   return (
     <Paper withBorder radius="md" p="md" mb="md" component="section" aria-label="Where the loops' hours go">
@@ -183,56 +245,6 @@ export function LoopMetrics({ loops, now, days, onDays }: { loops: LoopView[]; n
                 { name: BETWEEN, seconds: Math.max(0, aliveSeconds - runSeconds), color: DIM },
               ]}
             />
-          </div>
-          <div>
-            <Heading title="By loop" />
-            <Table.ScrollContainer minWidth={640} type="native">
-              <Table fz="sm" verticalSpacing={6} aria-label="Hours by loop">
-                <Table.Thead>
-                  <Table.Tr>
-                    <Table.Th>Loop</Table.Th>
-                    <Table.Th ta="right">In runs</Table.Th>
-                    <Table.Th ta="right">Runs</Table.Th>
-                    <Table.Th ta="right">Nothing to do</Table.Th>
-                    <Table.Th ta="right">Median run</Table.Th>
-                    <Table.Th w="42%">What its runs were doing</Table.Th>
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody style={NUMERIC}>
-                  {[...totals]
-                    .sort((a, b) => b.runSeconds - a.runSeconds)
-                    .map((t) => {
-                      const parts = Object.entries(t.statuses).sort((a, b) => (a[0] === UNNAMED ? 1 : b[0] === UNNAMED ? -1 : b[1] - a[1]));
-                      return (
-                        <Table.Tr key={t.loop.id}>
-                          <Table.Td>
-                            {t.loop.name}
-                            {t.loop.project && (
-                              <Text span size="xs" c="dimmed">
-                                {' '}
-                                · {t.loop.project}
-                              </Text>
-                            )}
-                          </Table.Td>
-                          <Table.Td ta="right">{formatHours(t.runSeconds / 3600)}</Table.Td>
-                          <Table.Td ta="right">{t.runs}</Table.Td>
-                          <Table.Td ta="right">{t.idleRuns || '–'}</Table.Td>
-                          <Table.Td ta="right">{t.medianRunSeconds === null ? '–' : formatHours(t.medianRunSeconds / 3600)}</Table.Td>
-                          <Table.Td>
-                            <div className="am-loop-statusbar" style={{ width: `${Math.max(2, (t.runSeconds / longest) * 100)}%` }}>
-                              {parts.map(([name, seconds]) => (
-                                <Tooltip key={name} label={`${name}: ${formatHours(seconds / 3600)}`} openDelay={100}>
-                                  <span style={{ flexGrow: seconds, background: colorOf(name) }} />
-                                </Tooltip>
-                              ))}
-                            </div>
-                          </Table.Td>
-                        </Table.Tr>
-                      );
-                    })}
-                </Table.Tbody>
-              </Table>
-            </Table.ScrollContainer>
           </div>
         </Stack>
       )}

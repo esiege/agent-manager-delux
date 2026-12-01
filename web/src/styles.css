@@ -1324,6 +1324,19 @@
   border-radius: 3px;
 }
 
+/* A loop's share of the period, in its panel: a line of numbers over its status bar. */
+.am-loop-period {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: var(--mantine-spacing-sm);
+}
+
+.am-loop-statusbar-track {
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--am-series-other) 18%, transparent);
+}
+
 /* One loop's run time, split by status; its length is its hours against the busiest loop's. */
 .am-loop-statusbar {
   display: flex;
