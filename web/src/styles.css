@@ -1182,33 +1182,17 @@
   transform: rotate(-90deg);
 }
 
-/* The arc follows the clock, a second at a time. */
+/* The arcs follow the clock, a second at a time. */
 .am-loop-arc {
   transition:
+    stroke-dasharray 1s linear,
     stroke-dashoffset 1s linear,
-    stroke 0.3s;
-}
-
-/* A run is going: the arc goes round. */
-.am-loop-spin {
-  transform-origin: center;
-  animation: am-loop-spin 1.6s linear infinite;
-  transition: none;
-}
-
-@keyframes am-loop-spin {
-  to {
-    transform: rotate(360deg);
-  }
+    opacity 0.3s;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .am-loop-arc {
     transition: none;
-  }
-
-  .am-loop-spin {
-    animation: none;
   }
 }
 
@@ -1234,7 +1218,12 @@
   align-items: flex-end;
 }
 
-/* The latest runs, oldest on the left: taller is more tokens. */
+/* A paused loop, or one whose agent is gone: its ring fades. */
+.am-loop-timer[data-dim] .am-loop-arc {
+  opacity: 0.4;
+}
+
+/* The latest runs, oldest on the left: taller took longer, split by what each was doing. */
 .am-loop-bars {
   display: flex;
   flex: 1;
@@ -1243,22 +1232,40 @@
   justify-content: flex-end;
   min-width: 120px;
   height: 44px;
+  border-radius: var(--mantine-radius-sm);
 }
 
 .am-loop-bar {
-  width: 7px;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 1px;
+  width: 8px;
   min-height: 5px;
+  overflow: hidden;
   border-radius: 2px;
-  background: var(--am-series-technical);
 }
 
-.am-loop-bar[data-idle] {
-  background: var(--am-series-other);
-  opacity: 0.55;
+.am-loop-bar > span {
+  flex-basis: 0;
+  min-height: 2px;
 }
 
-.am-loop-bar[data-running] {
-  background: var(--mantine-color-green-6);
+.am-loop-bar[data-running],
+.am-loop-statusbar[data-running] {
+  animation: am-loop-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes am-loop-pulse {
+  50% {
+    opacity: 0.6;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-loop-bar[data-running],
+  .am-loop-statusbar[data-running] {
+    animation: none;
+  }
 }
 
 .am-loop-comment {
@@ -1354,12 +1361,7 @@
   padding-top: var(--mantine-spacing-xs);
 }
 
-.am-loop-statusbar-track {
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--am-series-other) 18%, transparent);
-}
-
-/* One loop's run time, split by status; its length is its hours against the busiest loop's. */
+/* Run time split by status: a run's (its length against the longest run's) or a day's. */
 .am-loop-statusbar {
   display: flex;
   gap: 1px;

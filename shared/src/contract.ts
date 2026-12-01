@@ -1467,6 +1467,8 @@ export interface LoopRun {
   usage: TokenUsage[];
   /** Reports of finished work sent during the run. */
   results: number;
+  /** Seconds the run spent in each status it named (`agentctl loop status`). Missing on runs from before these were kept. */
+  statusSeconds?: Record<string, number>;
 }
 
 /** A report of finished work sent during a run. */

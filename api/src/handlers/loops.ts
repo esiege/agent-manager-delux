@@ -104,7 +104,15 @@ function settleStatus(loop: Loop, at: string): Loop {
   const status = loop.status;
   if (!status) return loop;
   const spent = secondsBetween(status.since, at);
-  return countDay({ ...loop, status: null }, at, (d) => {
+  // The run it was said in keeps its own share, for the ring and the run history.
+  const [run, ...rest] = loop.runs;
+  let runs = loop.runs;
+  if (run) {
+    const own = run.statusSeconds ?? {};
+    const name = status.name in own || Object.keys(own).length < LIMITS.loopStatusesPerDay ? status.name : LOOP_STATUS_OTHER;
+    runs = [{ ...run, statusSeconds: { ...own, [name]: (own[name] ?? 0) + spent } }, ...rest];
+  }
+  return countDay({ ...loop, runs, status: null }, at, (d) => {
     // A day takes so many statuses; past that, the rest count together.
     const name = status.name in d.statusSeconds || Object.keys(d.statusSeconds).length < LIMITS.loopStatusesPerDay ? status.name : LOOP_STATUS_OTHER;
     return {
