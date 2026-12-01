@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentModel, modelLabel } from '../src/lib/labels';
+import { agentModel, modelLabel, promptText } from '../src/lib/labels';
 
 describe('modelLabel', () => {
   it('names models the way people say them', () => {
@@ -22,5 +22,19 @@ describe('agentModel', () => {
     expect(agentModel({ details: { model: 'claude-opus-5-5' } })).toBe('claude-opus-5-5');
     expect(agentModel({ details: { model: null } })).toBeNull();
     expect(agentModel({ details: {} })).toBeNull();
+  });
+});
+
+describe('promptText', () => {
+  it('leaves what a person typed as it is', () => {
+    expect(promptText('fix the build')).toBe('fix the build');
+    expect(promptText(null)).toBeNull();
+  });
+
+  it('reads a background task notice as a sentence', () => {
+    const notice = '<task-notification>\n<task-id>abc</task-id>\n<status>completed</status>';
+    expect(promptText(`${notice}\n<summary>Tests passed</summary>\n</task-notification>`)).toBe('Tests passed');
+    expect(promptText(`${notice}…`)).toBe('A background task completed');
+    expect(promptText('<task-notification>\n<task-id>abc…')).toBe('A background task reported back');
   });
 });

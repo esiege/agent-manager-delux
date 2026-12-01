@@ -1,5 +1,5 @@
-// U-03: one agent: header (story, task, prompt), its latest finished work, resume commands (C-07),
-// sub-agents, timeline and details.
+// U-03: one agent: header (the way back into its session (C-07), story, task, prompt), its latest
+// finished work, sub-agents, timeline and details.
 
 import {
   costOf,
@@ -12,8 +12,8 @@ import {
   type AgentView,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { Alert, Anchor, Box, Group, Paper, SimpleGrid, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
-import { IconAlertTriangle, IconArrowLeft, IconExternalLink } from '@tabler/icons-react';
+import { Alert, Anchor, Box, Button, Divider, Group, Paper, SimpleGrid, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
+import { IconAlertTriangle, IconArrowLeft, IconBrandVscode, IconExternalLink } from '@tabler/icons-react';
 import {
   createColumnHelper,
   getCoreRowModel,
@@ -24,7 +24,7 @@ import { lazy, Suspense, useCallback, useMemo, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useAgentsTable } from '../components/AgentsTable';
 import { OldSetupBadge, StateBadge } from '../components/Badges';
-import { CopyField, CopyIcon } from '../components/Copy';
+import { CopyIcon, CopyTextButton } from '../components/Copy';
 import { DataTable, sortedRows } from '../components/DataTable';
 import { ExportMenu } from '../components/ExportMenu';
 import { JsonBlock } from '../components/JsonBlock';
@@ -37,7 +37,7 @@ import { useStateFlash } from '../hooks/useStateFlash';
 import { api } from '../lib/api';
 import { AGENT_CSV_COLUMNS } from '../lib/agents';
 import { jsonCell, type CsvColumn } from '../lib/csv';
-import { agentModel, agentPath, isOldSetup, kindLabel, modelLabel, plural, safeHref, stateRank } from '../lib/labels';
+import { agentModel, agentPath, isOldSetup, kindLabel, modelLabel, plural, promptText, safeHref, stateRank } from '../lib/labels';
 import { formatCost, formatCount } from '../lib/reporting';
 import { formatAbsolute, formatPrecise, syncServerClock } from '../lib/time';
 import { usePolling } from '../lib/usePolling';
@@ -61,37 +61,28 @@ function Meta({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function ResumeCommands({ agent }: { agent: AgentView }) {
+/** The way back into the session: a VS Code button first, the terminal command beside it (C-07). */
+function OpenSession({ agent }: { agent: AgentView }) {
   const sessionId = agent.details.sessionId;
   if (agent.kind !== 'claude-code' || typeof sessionId !== 'string' || !sessionId) return null;
   const resume = `claude --resume ${sessionId}`;
   const vscode = `vscode://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}`;
   return (
-    <Stack gap={6}>
-      <Text size="sm" fw={600}>
-        Open this session
-      </Text>
-      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
-        <div>
-          <Text size="xs" c="dimmed" mb={2}>
-            In a terminal, in the project&apos;s folder
-          </Text>
-          <CopyField value={resume} label="Copy resume command" />
-        </div>
-        <div>
-          <Group gap={6} mb={2}>
-            <Text size="xs" c="dimmed">
-              VS Code link
-            </Text>
-            <Anchor href={vscode} size="xs">
-              Open
-            </Anchor>
-          </Group>
-          <CopyField value={vscode} label="Copy VS Code link" />
-        </div>
-      </SimpleGrid>
+    <Stack gap={4} align="flex-end" style={{ flexShrink: 0 }}>
+      <Group gap="xs" wrap="nowrap">
+        <Button component="a" href={vscode} leftSection={<IconBrandVscode size={18} />}>
+          Open in VS Code
+        </Button>
+        <Tooltip label={`${resume}, run in the project's folder`}>
+          <span>
+            <CopyTextButton value={resume} variant="default">
+              Copy terminal command
+            </CopyTextButton>
+          </span>
+        </Tooltip>
+      </Group>
       <Text size="xs" c="dimmed">
-        These only work on {agent.machine}, where the session runs.
+        Works on {agent.machine}, where the session runs
       </Text>
     </Stack>
   );
@@ -102,59 +93,75 @@ function AgentHeader({ agent, flash, onChange }: { agent: AgentView; flash: bool
   return (
     <Paper withBorder p="md" radius="md" mb="lg" className={flash ? 'am-flash' : undefined}>
       <Stack gap="md">
-        <Group gap="sm" wrap="wrap">
-          <Title order={1} size="h2" style={{ overflowWrap: 'anywhere' }}>
-            {agent.name || agent.id}
-          </Title>
-          <StateBadge state={agent.effectiveState} />
-          {isOldSetup(agent) && <OldSetupBadge version={agent.instructionsVersion} />}
-        </Group>
-
-        <Group gap={4} wrap="nowrap" miw={0}>
-          <Text size="sm" ff="monospace" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
-            {agent.id}
-          </Text>
-          <CopyIcon value={agent.id} label="Copy agent id" />
+        <Group justify="space-between" align="flex-start" gap="md" wrap="wrap">
+          <Stack gap={2} miw={0} style={{ flex: '1 1 320px' }}>
+            <Group gap="sm" wrap="wrap">
+              <Title order={1} size="h2" style={{ overflowWrap: 'anywhere' }}>
+                {agent.name || agent.id}
+              </Title>
+              <StateBadge state={agent.effectiveState} />
+              {isOldSetup(agent) && <OldSetupBadge version={agent.instructionsVersion} />}
+            </Group>
+            <Group gap={4} wrap="nowrap" miw={0}>
+              <Text size="xs" ff="monospace" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+                {agent.id}
+              </Text>
+              <CopyIcon value={agent.id} label="Copy agent id" size="xs" />
+            </Group>
+          </Stack>
+          <OpenSession agent={agent} />
         </Group>
 
         <Unfinished agent={agent} />
         {!agent.parentId && <PermissionPrompts agent={agent} onChange={onChange} />}
 
-        <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md">
+        <SimpleGrid cols={{ base: 1, md: 3 }} spacing="lg">
           <Now label="Story" text={agent.story} empty="No story reported" />
-          <Now label="Task" text={agent.task} empty="No task reported" below={agent.activity !== agent.task ? agent.activity : null} />
-          <Now label="Prompt" text={agent.prompt} empty="No prompt reported" when={agent.promptAt} clamp={8} />
+          <Now
+            label="Task"
+            text={agent.task || agent.activity}
+            empty="No task reported"
+            below={agent.task && agent.activity !== agent.task ? agent.activity : null}
+          />
+          <Now label="Prompt" text={promptText(agent.prompt)} empty="No prompt reported" when={agent.promptAt} clamp={6} />
         </SimpleGrid>
 
-        <div>
-          {agent.link && (
-            <Group gap={4} mt={4} wrap="nowrap" miw={0}>
-              {link ? (
-                <Anchor href={link} target="_blank" rel="noopener noreferrer" size="sm" style={{ overflowWrap: 'anywhere' }}>
-                  {agent.link} <IconExternalLink size={12} style={{ verticalAlign: 'middle' }} />
-                </Anchor>
-              ) : (
-                <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
-                  {agent.link}
-                </Text>
-              )}
-              <CopyIcon value={agent.link} label="Copy link" />
-            </Group>
-          )}
-        </div>
+        {agent.link && (
+          <Group gap={4} wrap="nowrap" miw={0}>
+            {link ? (
+              <Anchor href={link} target="_blank" rel="noopener noreferrer" size="sm" style={{ overflowWrap: 'anywhere' }}>
+                {agent.link} <IconExternalLink size={12} style={{ verticalAlign: 'middle' }} />
+              </Anchor>
+            ) : (
+              <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
+                {agent.link}
+              </Text>
+            )}
+            <CopyIcon value={agent.link} label="Copy link" />
+          </Group>
+        )}
+
+        <Divider />
 
         <SimpleGrid cols={{ base: 2, sm: 3, lg: 6 }} spacing="sm">
           <Meta label="Kind">{kindLabel(agent.kind)}</Meta>
-          <Meta label="Machine">{agent.machine}</Meta>
+          <Meta label="Machine">
+            {agent.machine}
+            {agent.keyName && agent.keyName !== agent.machine && (
+              <Text span size="xs" c="dimmed">
+                {' '}
+                · key {agent.keyName}
+              </Text>
+            )}
+          </Meta>
           <Meta label="Model">{modelText(agent)}</Meta>
           <Meta label="Project">{agent.project || '–'}</Meta>
           <Meta label="First seen">
-            <RelativeTime iso={agent.firstSeen} /> <Text span size="xs" c="dimmed">({formatAbsolute(agent.firstSeen)})</Text>
+            <RelativeTime iso={agent.firstSeen} />
           </Meta>
           <Meta label="Last seen">
-            <RelativeTime iso={agent.lastSeen} /> <Text span size="xs" c="dimmed">({formatAbsolute(agent.lastSeen)})</Text>
+            <RelativeTime iso={agent.lastSeen} />
           </Meta>
-          <Meta label="Machine key">{agent.keyName || '–'}</Meta>
           {agent.parentId && (
             <Meta label="Parent">
               <Anchor component={Link} to={agentPath(agent.parentId)} size="sm" ff="monospace">
@@ -173,8 +180,6 @@ function AgentHeader({ agent, flash, onChange }: { agent: AgentView; flash: bool
             </Meta>
           )}
         </SimpleGrid>
-
-        <ResumeCommands agent={agent} />
       </Stack>
     </Paper>
   );
@@ -232,7 +237,7 @@ function Unfinished({ agent }: { agent: AgentView }) {
       </Text>
       {agent.kind === 'claude-code' && (
         <Text size="sm" mt={4}>
-          Open the session below to pick it up where it stopped.
+          Open the session to pick it up where it stopped.
         </Text>
       )}
     </Alert>

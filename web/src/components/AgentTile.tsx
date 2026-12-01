@@ -7,7 +7,7 @@ import { IconEyeOff } from '@tabler/icons-react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { AgentGroup } from '../lib/agents';
-import { agentModel, agentPath, modelLabel, plural, STATE_COLOR, STATE_LABEL } from '../lib/labels';
+import { agentModel, agentPath, modelLabel, plural, promptText, STATE_COLOR, STATE_LABEL } from '../lib/labels';
 import { RelativeTime } from './Time';
 
 function cx(...names: (string | false | null | undefined)[]): string {
@@ -94,7 +94,7 @@ export function AgentTile({ group, flashing, onHide }: AgentTileProps) {
             </div>
           )}
           {lead.prompt && (
-            <div className={cx('am-tile-prompt am-tile-clamp', (lead.story || doing) && 'am-tile-opt')}>You: {lead.prompt}</div>
+            <div className={cx('am-tile-prompt am-tile-clamp', (lead.story || doing) && 'am-tile-opt')}>{promptText(lead.prompt) === lead.prompt ? 'You: ' : ''}{promptText(lead.prompt)}</div>
           )}
           {nothingYet && <div className="am-tile-dim">Nothing reported yet</div>}
         </div>
