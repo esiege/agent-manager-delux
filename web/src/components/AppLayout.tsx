@@ -12,41 +12,15 @@ import {
   Text,
   Tooltip,
 } from '@mantine/core';
-import {
-  IconAdjustmentsHorizontal,
-  IconChartHistogram,
-  IconCompass,
-  IconGauge,
-  IconKey,
-  IconLayoutDashboard,
-  IconLogout,
-  IconMessageQuestion,
-  IconRadar2,
-  IconRepeat,
-  IconRobot,
-  IconRocket,
-} from '@tabler/icons-react';
+import { IconLogout } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { api, LOGOUT_URL } from '../lib/api';
+import { useNavTabs } from '../lib/navTabs';
 import { useSiteTheme } from '../lib/siteTheme';
 import { useMe } from './AuthGate';
 import { Logo } from './Logo';
 import { ThemeSwitch } from './ThemeSwitch';
-
-const TABS = [
-  { to: '/', label: 'Overview', icon: IconRadar2 },
-  { to: '/dashboard', label: 'Dashboard', icon: IconLayoutDashboard },
-  { to: '/feedback', label: 'Feedback', icon: IconMessageQuestion },
-  { to: '/releases', label: 'Releases', icon: IconRocket },
-  { to: '/loops', label: 'Loops', icon: IconRepeat },
-  { to: '/reporting', label: 'Reporting', icon: IconChartHistogram },
-  { to: '/performance', label: 'Game', icon: IconGauge },
-  { to: '/agents', label: 'Agents', icon: IconRobot },
-  { to: '/instructions', label: 'Instructions', icon: IconCompass },
-  { to: '/keys', label: 'Keys', icon: IconKey },
-  { to: '/settings', label: 'Settings', icon: IconAdjustmentsHorizontal },
-] as const;
 
 const FEEDBACK_COUNT_MS = 20_000;
 
@@ -82,6 +56,7 @@ export function AppLayout() {
   const { pathname } = useLocation();
   const openFeedback = useOpenFeedback(pathname);
   const { headerTone } = useSiteTheme();
+  const { visible } = useNavTabs();
 
   return (
     <AppShell header={{ height: 127 }} padding={{ base: 'sm', sm: 'md' }}>
@@ -113,7 +88,7 @@ export function AppLayout() {
             </Group>
           </Group>
           <nav className="am-nav" aria-label="Sections">
-            {TABS.map(({ to, label, icon: Icon }) => (
+            {visible.map(({ to, label, icon: Icon }) => (
               <NavLink key={to} to={to} end={to === '/'} className="am-nav-link">
                 <span className="am-nav-inner">
                   <Icon className="am-nav-icon" size={16} stroke={1.75} aria-hidden />

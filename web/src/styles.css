@@ -1376,3 +1376,37 @@
   flex-basis: 0;
   min-width: 2px;
 }
+
+/* Settings, "Header tabs": a row per tab, moved by its grip. */
+.am-tab-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px 6px 4px;
+}
+
+.am-tab-row[data-dragging] {
+  border-color: var(--mantine-primary-color-filled);
+  box-shadow: var(--mantine-shadow-sm);
+}
+
+.am-tab-grip {
+  display: flex;
+  flex: none;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--mantine-color-dimmed);
+  cursor: grab;
+  /* Dragging the grip moves the row, not the page. */
+  touch-action: none;
+}
+
+.am-tab-row[data-dragging] .am-tab-grip {
+  cursor: grabbing;
+}
+
+.am-tab-grip:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+}
