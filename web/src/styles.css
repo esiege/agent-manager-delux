@@ -1274,8 +1274,8 @@
   flex-wrap: wrap;
   gap: var(--mantine-spacing-sm);
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: var(--mantine-spacing-md);
+  justify-content: flex-end;
+  margin-bottom: var(--mantine-spacing-sm);
 }
 
 .am-shares {
@@ -1330,6 +1330,24 @@
   flex-direction: column;
   gap: 6px;
   margin-top: var(--mantine-spacing-sm);
+}
+
+.am-loop-period-toggle {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  margin: -4px;
+  padding: 4px;
+  border-radius: var(--mantine-radius-sm);
+}
+
+.am-loop-period-toggle:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.am-loop-period-details {
+  padding-top: var(--mantine-spacing-xs);
 }
 
 .am-loop-statusbar-track {
