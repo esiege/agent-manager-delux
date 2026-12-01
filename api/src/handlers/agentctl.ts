@@ -56,7 +56,11 @@ export const requestAgentctlUpdate: Handler = async (req, ctx) => {
 export async function agentctlForHeartbeat(req: Req, ctx: Ctx, input: HeartbeatInput): Promise<HeartbeatResponse['update']> {
   const state = input.agentctl;
   if (!state || input.test) return undefined;
-  await ctx.store.putMachine({ machine: input.machine, kind: input.kind, beatAt: ctx.now().toISOString(), agentctl: state });
+  const at = ctx.now().toISOString();
+  const before = (await ctx.store.listMachines()).find((m) => m.machine === input.machine && m.kind === input.kind);
+  // Kept while it runs the same agentctl, so the site can say since when.
+  const agentctlSince = before && before.agentctl.sha256 === state.sha256 ? before.agentctlSince : at;
+  await ctx.store.putMachine({ machine: input.machine, kind: input.kind, beatAt: at, agentctl: state, ...(agentctlSince ? { agentctlSince } : {}) });
 
   const latest = latestAgentctl(ctx);
   const request = await ctx.store.getUpdateRequest();

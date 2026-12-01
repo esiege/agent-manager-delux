@@ -129,6 +129,7 @@ export async function runDaemon(): Promise<void> {
   for (;;) {
     writeJsonFile(paths.daemon(), { pid: process.pid, beatAt: new Date().toISOString() } satisfies DaemonState);
     try {
+      if (runningSha) settleAttempt(runningSha);
       const live = await beat(loadConfig(), runningSha);
       idleSince = live > 0 ? null : (idleSince ?? Date.now());
     } catch (e) {

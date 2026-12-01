@@ -46,6 +46,7 @@ import {
 } from './feedback';
 import { releaseLinkArg } from './release';
 import { ConfigError, defaultMachineName, loadConfig, type Config } from './config';
+import { parseArgs, UsageError, type ParsedArgs } from './args';
 import { ensureDaemon, runDaemon } from './daemon';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
@@ -187,50 +188,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
 Exit codes: 0 done, 1 bad usage, 2 not set up, 3 session not found, 4 Agent Manager Delux refused or
 unreachable, 5 uncommitted changes (done), 6 the feedback request is still unanswered after --wait, 7 a file didn't attach to a feedback request.`;
 
-class UsageError extends Error {}
 class NotFoundError extends Error {}
-
-/** Flags that take no value. */
-const SWITCHES = new Set(['clear', 'uncommitted', 'allow-messages', 'no-messages', 'allow-approvals', 'no-approvals', 'json', 'screen', 'idle']);
-
-/** Flags that can be given more than once; every value is kept in `lists`. */
-const REPEATED = new Set(['check', 'screenshot', 'image', 'video', 'audio', 'question', 'choice', 'multi', 'rating', 'caption', 'link']);
-
-interface ParsedArgs {
-  positional: string[];
-  flags: Record<string, string>;
-  lists: Record<string, string[]>;
-  /** Every repeated flag, in the order given (questions keep their order across kinds). */
-  ordered: { name: string; value: string }[];
-}
-
-function parseArgs(argv: string[]): ParsedArgs {
-  const positional: string[] = [];
-  const flags: Record<string, string> = {};
-  const lists: Record<string, string[]> = {};
-  const ordered: ParsedArgs['ordered'] = [];
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]!;
-    if (a.startsWith('--')) {
-      const [name, inline] = a.slice(2).split('=', 2) as [string, string | undefined];
-      if (SWITCHES.has(name) && inline === undefined) {
-        flags[name] = 'true';
-        continue;
-      }
-      const value = inline ?? argv[i + 1];
-      if (value === undefined || (inline === undefined && value.startsWith('--'))) throw new UsageError(`--${name} needs a value`);
-      flags[name] = value;
-      if (REPEATED.has(name)) {
-        (lists[name] ??= []).push(value);
-        ordered.push({ name, value });
-      }
-      if (inline === undefined) i++;
-    } else {
-      positional.push(a);
-    }
-  }
-  return { positional, flags, lists, ordered };
-}
 
 function scriptPath(): string {
   return resolve(process.argv[1] ?? paths.script());

@@ -63,6 +63,15 @@ describe('selfUpdate', () => {
     expect(agentctlState(config, sha256(NEW))).toMatchObject({ sha256: sha256(NEW), autoUpdate: true, update: { status: 'updated' } });
   });
 
+  it('fails an update whose heartbeat still runs the old agentctl minutes later', async () => {
+    await selfUpdate(offer(), { restart: false });
+    settleAttempt(sha256(OLD));
+    expect(lastAttempt()?.status).toBe('updating');
+    writeFileSync(paths.update(), JSON.stringify({ ...lastAttempt(), at: new Date(Date.now() - 6 * 60_000).toISOString() }));
+    settleAttempt(sha256(OLD));
+    expect(lastAttempt()).toMatchObject({ status: 'failed', error: expect.stringContaining('still runs the old one') });
+  });
+
   it('refuses a download whose hash differs, and leaves agentctl alone', async () => {
     served = Buffer.from('console.log("agentctl, tampered")');
     const result = await selfUpdate(offer(), { restart: false });

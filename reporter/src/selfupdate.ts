@@ -7,7 +7,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { AgentctlState, AgentctlUpdateAttempt, HeartbeatResponse } from '@agent-manager-delux/shared';
 import type { Config } from './config';
 import { logLine, readJsonFile, writeJsonFile } from './files';
@@ -42,9 +42,13 @@ export function agentctlState(config: Config, runningSha: string): AgentctlState
   return { sha256: runningSha, autoUpdate: config.autoUpdate !== false, ...(update ? { update } : {}) };
 }
 
+/** How long an installed update may take to restart the heartbeat before it counts as failed. */
+const RESTART_MS = 5 * 60_000;
+
 /**
- * Called when a heartbeat starts: an update that got as far as restarting is done once the
- * heartbeat runs the agentctl it was updating to.
+ * Called when a heartbeat starts, and before every beat: an update that got as far as restarting
+ * is done once the heartbeat runs the agentctl it was updating to. One still running the old
+ * agentctl minutes later has failed: the restart never came.
  */
 export function settleAttempt(runningSha: string) {
   const a = lastAttempt();
@@ -52,8 +56,10 @@ export function settleAttempt(runningSha: string) {
   if (a.sha256 === runningSha) {
     record({ ...a, status: 'updated', at: new Date().toISOString() });
     logLine(`self-update: now running ${runningSha.slice(0, 12)}`);
-  } else if (Date.now() - Date.parse(a.at) > 10 * 60_000) {
-    record({ ...a, status: 'failed', at: new Date().toISOString(), error: 'The new agentctl was installed but the heartbeat still runs the old one' });
+  } else if (Date.now() - Date.parse(a.at) > RESTART_MS) {
+    const error = 'The new agentctl was installed but the heartbeat still runs the old one (see reporter.log). Press "Auto-update all PCs" again, or run agentctl install on that PC.';
+    record({ ...a, status: 'failed', at: new Date().toISOString(), error });
+    logLine(`self-update failed: ${error}`);
   }
 }
 
@@ -89,8 +95,16 @@ export async function selfUpdate(offer: UpdateOffer, opts: { restart?: boolean }
     renameSync(fresh, target);
     logLine(`self-update: installed ${offer.sha256.slice(0, 12)}; reinstalling hooks and restarting the heartbeat`);
     if (opts.restart !== false) {
-      // install stops this heartbeat (it's in daemon.json) and starts the new one.
-      spawn(process.execPath, [target, 'install', '--after-update'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      // install stops this heartbeat (it's in daemon.json) and starts the new one. What it prints
+      // goes to the log: if it fails, that's the only place it can say why.
+      let out: number | null = null;
+      try {
+        out = openSync(paths.log(), 'a');
+      } catch {
+        // No log: run it anyway.
+      }
+      spawn(process.execPath, [target, 'install', '--after-update'], { detached: true, stdio: ['ignore', out ?? 'ignore', out ?? 'ignore'], windowsHide: true }).unref();
+      if (out !== null) closeSync(out);
     }
     return lastAttempt() ?? { ...base, status: 'updating', at: new Date().toISOString() };
   } catch (e) {

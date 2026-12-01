@@ -64,6 +64,16 @@ describe('updating agentctl on every PC', () => {
     ]);
   });
 
+  it('keeps when a PC started running its agentctl, until it runs another', async () => {
+    await beat({ sha256: OLD, autoUpdate: true });
+    clock = new Date('2026-11-16T12:05:00Z');
+    await beat({ sha256: OLD, autoUpdate: true });
+    expect((await status()).machines[0]).toMatchObject({ beatAt: '2026-11-16T12:05:00.000Z', agentctlSince: '2026-11-16T12:00:00.000Z' });
+    clock = new Date('2026-11-16T12:06:00Z');
+    await beat({ sha256: LATEST, autoUpdate: true });
+    expect((await status()).machines[0]).toMatchObject({ upToDate: true, agentctlSince: '2026-11-16T12:06:00.000Z' });
+  });
+
   it('offers nothing until the owner asks', async () => {
     expect((await beat({ sha256: OLD, autoUpdate: true })).update).toBeUndefined();
   });

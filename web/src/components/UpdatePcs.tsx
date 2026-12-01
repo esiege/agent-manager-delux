@@ -1,28 +1,57 @@
 // "Auto-update all PCs": every PC with self-updates on installs the agentctl deployed now, at its next
-// heartbeat (about a minute). Lists each PC with where its agentctl stands.
+// heartbeat (about a minute). Lists each PC with where its agentctl stands, and since when.
 
 import type { AgentctlStatusResponse } from '@agent-manager-delux/shared';
 import { Anchor, Badge, Button, Collapse, Group, Stack, Text, Tooltip } from '@mantine/core';
 import { IconRefresh } from '@tabler/icons-react';
 import { useState } from 'react';
 import { api } from '../lib/api';
+import { useAgo } from '../lib/time';
 import { usePolling } from '../lib/usePolling';
 import { RelativeTime } from './Time';
 
 type Machine = AgentctlStatusResponse['machines'][number];
 
-function machineStatus(m: Machine, s: AgentctlStatusResponse): { label: string; color: string; tip?: string } {
-  if (m.upToDate) return { label: 'Up to date', color: 'teal' };
-  const request = s.request && s.request.sha256 === s.latest ? s.request : null;
+/** "3m ago" as plain text, for inside a tooltip. */
+function Ago({ iso }: { iso: string }) {
+  return <>{useAgo(iso)}</>;
+}
+
+/** A PC that hasn't sent a heartbeat for this long has no session open: it can't update until one opens. */
+const QUIET_MS = 5 * 60_000;
+
+interface Status {
+  label: string;
+  color: string;
+  tip?: string;
+  /** When it got to this status, where that's known. */
+  at?: string;
+}
+
+function machineStatus(m: Machine, s: AgentctlStatusResponse): Status {
   const attempt = m.agentctl.update;
+  if (m.upToDate) {
+    return { label: 'Up to date', color: 'teal', at: m.agentctlSince ?? (attempt?.status === 'updated' && attempt.sha256 === s.latest ? attempt.at : undefined) };
+  }
+  const request = s.request && s.request.sha256 === s.latest ? s.request : null;
   if (request && attempt?.requestedAt === request.requestedAt) {
-    if (attempt.status === 'failed') return { label: 'Update failed', color: 'red', tip: attempt.error ?? 'No reason given' };
-    if (attempt.status === 'updating') return { label: 'Updating', color: 'blue' };
+    if (attempt.status === 'failed') return { label: 'Update failed', color: 'red', tip: attempt.error ?? 'No reason given', at: attempt.at };
+    if (attempt.status === 'updating') {
+      return { label: 'Updating', color: 'blue', tip: 'It has the new agentctl and is restarting its reporting. That takes under a minute.', at: attempt.at };
+    }
   }
   if (!m.agentctl.autoUpdate) {
     return { label: 'Self-updates off', color: 'gray', tip: 'Turned off on that PC (agentctl install --no-auto-update). Send its agent the update sentence instead.' };
   }
-  if (request) return { label: 'Waiting', color: 'blue', tip: 'It updates at its next heartbeat, within about a minute while a session is open.' };
+  if (request) {
+    const quiet = Date.parse(s.now) - Date.parse(m.beatAt) > QUIET_MS;
+    return {
+      label: 'Waiting',
+      color: 'blue',
+      tip: quiet ? 'No session is open on that PC. It updates when one opens.' : 'It updates at its next heartbeat, within about a minute while a session is open.',
+      at: request.requestedAt,
+    };
+  }
   return { label: 'Out of date', color: 'yellow' };
 }
 
@@ -113,10 +142,23 @@ export function UpdatePcs() {
                   {m.machine}
                 </Text>
                 <Group gap={6} wrap="nowrap">
-                  <Text size="xs" c="dimmed">
-                    <RelativeTime iso={m.beatAt} c="dimmed" size="xs" />
-                  </Text>
-                  <Tooltip label={st.tip} disabled={!st.tip} multiline maw={300}>
+                  {st.at && (
+                    <Text size="xs" c="dimmed">
+                      <RelativeTime iso={st.at} c="dimmed" size="xs" />
+                    </Text>
+                  )}
+                  <Tooltip
+                    label={
+                      <>
+                        {st.tip && <div>{st.tip}</div>}
+                        <div>
+                          Last heard from <Ago iso={m.beatAt} />
+                        </div>
+                      </>
+                    }
+                    multiline
+                    maw={300}
+                  >
                     <Badge color={st.color} variant="light" radius="sm" tt="none" size="sm">
                       {st.label}
                     </Badge>
