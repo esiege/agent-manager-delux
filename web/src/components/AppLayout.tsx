@@ -22,6 +22,7 @@ import {
   IconLogout,
   IconMessageQuestion,
   IconRadar2,
+  IconRepeat,
   IconRobot,
   IconRocket,
 } from '@tabler/icons-react';
@@ -38,6 +39,7 @@ const TABS = [
   { to: '/dashboard', label: 'Dashboard', icon: IconLayoutDashboard },
   { to: '/feedback', label: 'Feedback', icon: IconMessageQuestion },
   { to: '/releases', label: 'Releases', icon: IconRocket },
+  { to: '/loops', label: 'Loops', icon: IconRepeat },
   { to: '/reporting', label: 'Reporting', icon: IconChartHistogram },
   { to: '/performance', label: 'Game', icon: IconGauge },
   { to: '/agents', label: 'Agents', icon: IconRobot },

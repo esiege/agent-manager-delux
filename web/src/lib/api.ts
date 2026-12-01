@@ -24,6 +24,10 @@ import {
   type CreateKeyResponse,
   type HideAgentsResponse,
   type KeysResponse,
+  type LoopCommentResponse,
+  type LoopUpdateInput,
+  type LoopView,
+  type LoopsResponse,
   type MachineKey,
   type KeyScope,
   type MeResponse,
@@ -151,6 +155,11 @@ export const api = {
   feedback: (signal?: AbortSignal) => request<FeedbackListResponse>('/feedback', { signal }),
   releases: (signal?: AbortSignal) => request<ReleasesResponse>('/releases?limit=500', { signal }),
   addReleaseNotes: (id: string, notes: string[]) => request<ReleaseNotesResponse>('/releases/notes', { method: 'POST', body: { id, notes } }),
+  loops: (signal?: AbortSignal) => request<LoopsResponse>('/loops', { signal }),
+  /** Edits a loop's instructions, asks for another cadence, or pauses it. Only what's given changes. */
+  updateLoop: (id: string, change: Omit<LoopUpdateInput, 'id'>) => request<{ loop: LoopView }>('/loops/update', { method: 'POST', body: { id, ...change } }),
+  commentOnLoop: (id: string, text: string) => request<LoopCommentResponse>('/loops/comment', { method: 'POST', body: { id, text } }),
+  deleteLoop: (id: string) => request<{ ok: true }>('/loops/delete', { method: 'POST', body: { id } }),
   respondFeedback: (input: RespondFeedbackInput) =>
     request<{ feedback: Feedback }>('/feedback/respond', { method: 'POST', body: input }),
   /** Attaches a file to your answer, while the request is open. */

@@ -1091,3 +1091,118 @@
     animation: none;
   }
 }
+
+/* The Loops tab. Each loop is a card around its timer ring. */
+.am-loop-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mantine-spacing-md);
+  align-items: flex-start;
+}
+
+.am-loop-ring {
+  position: relative;
+  flex: none;
+  width: 148px;
+  height: 148px;
+  margin-inline: auto;
+}
+
+.am-loop-ring svg {
+  display: block;
+  transform: rotate(-90deg);
+}
+
+/* The arc follows the clock, a second at a time. */
+.am-loop-arc {
+  transition:
+    stroke-dashoffset 1s linear,
+    stroke 0.3s;
+}
+
+/* A run is going: the arc goes round. */
+.am-loop-spin {
+  transform-origin: center;
+  animation: am-loop-spin 1.6s linear infinite;
+  transition: none;
+}
+
+@keyframes am-loop-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-loop-arc {
+    transition: none;
+  }
+
+  .am-loop-spin {
+    animation: none;
+  }
+}
+
+.am-loop-ring-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  text-align: center;
+}
+
+.am-loop[data-status='running'] {
+  border-color: color-mix(in srgb, var(--mantine-color-green-6) 55%, var(--mantine-color-default-border));
+}
+
+.am-loop[data-status='late'] {
+  border-color: color-mix(in srgb, var(--am-series-nontechnical) 55%, var(--mantine-color-default-border));
+}
+
+.am-loop-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mantine-spacing-sm) var(--mantine-spacing-lg);
+  align-items: flex-end;
+}
+
+/* The latest runs, oldest on the left: taller is more tokens. */
+.am-loop-bars {
+  display: flex;
+  flex: 1;
+  gap: 3px;
+  align-items: flex-end;
+  justify-content: flex-end;
+  min-width: 120px;
+  height: 44px;
+}
+
+.am-loop-bar {
+  width: 7px;
+  min-height: 5px;
+  border-radius: 2px;
+  background: var(--am-series-technical);
+}
+
+.am-loop-bar[data-idle] {
+  background: var(--am-series-other);
+  opacity: 0.55;
+}
+
+.am-loop-bar[data-running] {
+  background: var(--mantine-color-green-6);
+}
+
+.am-loop-comment {
+  padding-left: var(--mantine-spacing-sm);
+  border-left: 2px solid var(--mantine-color-default-border);
+}
+
+.am-loop-reply {
+  padding: 6px var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-default-hover);
+}
