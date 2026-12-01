@@ -596,7 +596,7 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
         </Stack>
       </div>
 
-      <LoopPeriod loop={loop} all={all} />
+      <LoopPeriod loop={loop} all={all} now={now} />
 
       <Tabs value={tab} onChange={setTab} allowTabDeactivation mt="sm" keepMounted={false}>
         <Tabs.List>
