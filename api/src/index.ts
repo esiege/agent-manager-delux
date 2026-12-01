@@ -14,6 +14,7 @@ import { crashDetail, listCrashes, machineNames, postCrash, setMachineName, unre
 import { ackMessage, inbox, sendMessage } from './handlers/messages';
 import { hideAgents } from './handlers/hide';
 import { reporting } from './handlers/reporting';
+import { commentOnLoop, deleteLoop, endLoopRun, listLoops, replyLoopComment, setLoop, startLoopRun, updateLoop } from './handlers/loops';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, createRelease, deleteRelease, listReleases, releaseScreenshot } from './handlers/releases';
 import {
@@ -93,6 +94,15 @@ register('deleteRelease', 'POST', 'v1/releases/delete', deleteRelease);
 register('addReleaseNotes', 'POST', 'v1/releases/notes', addReleaseNotes);
 register('addReleaseScreenshot', 'POST', 'v1/releases/screenshot', addReleaseScreenshot);
 register('releaseScreenshot', 'GET', 'v1/releases/screenshot', releaseScreenshot);
+
+register('listLoops', 'GET', 'v1/loops', listLoops);
+register('startLoopRun', 'POST', 'v1/loops/run', startLoopRun);
+register('endLoopRun', 'POST', 'v1/loops/end', endLoopRun);
+register('setLoop', 'POST', 'v1/loops/set', setLoop);
+register('replyLoopComment', 'POST', 'v1/loops/reply', replyLoopComment);
+register('updateLoop', 'POST', 'v1/loops/update', updateLoop);
+register('commentOnLoop', 'POST', 'v1/loops/comment', commentOnLoop);
+register('deleteLoop', 'POST', 'v1/loops/delete', deleteLoop);
 
 register('listKeys', 'GET', 'v1/keys', listKeys);
 register('createKey', 'POST', 'v1/keys', createKey);

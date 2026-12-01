@@ -19,6 +19,13 @@ import {
   type FeedbackMedia,
   type ReleaseCreateResponse,
   type ReleasesResponse,
+  type Loop,
+  type LoopRunResponse,
+  type LoopsResponse,
+  type WriteResponse,
+  cadenceFlag,
+  formatCadence,
+  parseCadence,
   releasedAtOf,
   LIMITS,
   type ReportInput,
@@ -129,6 +136,24 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       (default: now); give it when announcing an older release, or to correct one.
   agentctl release list [--game <name>] [--limit <n>] [--json]
       Lists releases sent so far, newest release date first.
+  agentctl loop run "<name>" [--every <cadence>] [--instructions "<Markdown>"]
+                  [--instructions-file <file>] [--game <name>] [--json]
+      Run it at the start of every run of a loop (work you repeat on a schedule). It makes the
+      loop on the Loops tab the first time, starts the run's timer, and prints what to follow:
+      the loop's instructions (the person can edit them there, so these are the ones in force),
+      their comments, a cadence they asked for, or that they paused it. --every is how often the
+      loop runs now: 5m, 30m, 1h, 1d. --instructions is kept only while the loop has none.
+      Until the request ends, its tokens and finished work (agentctl done) count for the loop.
+  agentctl loop end "<what this run did>" [--idle]
+      Ends the run with one line for the person. --idle says there was nothing to do.
+  agentctl loop set "<name>" [--every <cadence>] [--instructions "<Markdown>"]
+                  [--instructions-file <file>] [--game <name>]
+      Changes the loop's instructions, or says the cadence it runs at now (after rescheduling
+      it, such as when the person asked for another one).
+  agentctl loop reply "<name>" <comment id> "<answer>" [--game <name>]
+      Answers one of the person's comments on the loop.
+  agentctl loop list [--game <name>] [--json]
+      Lists the loops, with their cadence and last run.
   agentctl blocker ...        The old name for feedback ask (--details, --screenshot still work).
   agentctl perf [--game <name>] [--machine <name or nickname>] [--scene <scene>]
                [--status running|ended|crashed|lost] [--tests] [--days <n>] [--limit <n>] [--json]
@@ -151,7 +176,7 @@ class UsageError extends Error {}
 class NotFoundError extends Error {}
 
 /** Flags that take no value. */
-const SWITCHES = new Set(['clear', 'uncommitted', 'allow-messages', 'no-messages', 'json', 'screen']);
+const SWITCHES = new Set(['clear', 'uncommitted', 'allow-messages', 'no-messages', 'json', 'screen', 'idle']);
 
 /** Flags that can be given more than once; every value is kept in `lists`. */
 const REPEATED = new Set(['check', 'screenshot', 'image', 'video', 'audio', 'question', 'choice', 'multi', 'rating', 'caption', 'link']);
@@ -300,11 +325,12 @@ function findCallingSession() {
   return candidates[0];
 }
 
-type SessionFields = Pick<ReportInput, 'activity' | 'story' | 'task' | 'state' | 'result' | 'workType'>;
+type SessionFields = Pick<ReportInput, 'activity' | 'story' | 'task' | 'state' | 'result' | 'workType' | 'loop'>;
 
 /** Sends one report for the calling session, carrying just `fields`. */
 async function reportForSession(s: ReturnType<typeof findCallingSession>, fields: SessionFields): Promise<ReportResponse> {
   const config = loadConfig();
+  const loop = readContext(s.sessionId).loop?.id;
   const report: ReportInput = {
     agentId: s.agentId,
     kind: 'claude-code',
@@ -313,6 +339,8 @@ async function reportForSession(s: ReturnType<typeof findCallingSession>, fields
     project: s.project,
     instructionsVersion: INSTRUCTIONS_VERSION,
     at: new Date().toISOString(),
+    // During a run of a loop, what the session reports counts for the loop.
+    ...(loop ? { loop } : {}),
     ...fields,
   };
   const res = await post<ReportResponse>(config, '/report', report);
@@ -647,6 +675,138 @@ async function blockerCommand(args: ParsedArgs) {
   return askFeedback(args, true);
 }
 
+// ---- loops ----
+
+function cadenceArg(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const seconds = parseCadence(value);
+  if (seconds === null) throw new UsageError(`--every takes how often the loop runs, from a minute to a week: 5m, 30m, 1h, 1d. "${value}" isn't one`);
+  return seconds;
+}
+
+function instructionsArg(flags: Record<string, string>): string | undefined {
+  if (flags['instructions-file']) {
+    if (flags.instructions !== undefined) throw new UsageError('Give the instructions with --instructions or --instructions-file, not both');
+    const path = resolve(flags['instructions-file']);
+    if (!existsSync(path)) throw new UsageError(`No file at ${path}`);
+    return readFileSync(path, 'utf8').trim() || undefined;
+  }
+  return flags.instructions?.trim() || undefined;
+}
+
+const loopStamp = (iso: string) => iso.slice(0, 16).replace('T', ' ');
+
+async function loopCommand(args: ParsedArgs) {
+  const { positional, flags } = args;
+  const [verb, ...rest] = positional;
+  const project = flags.game?.trim() || undefined;
+  const usage = 'Usage: agentctl loop run "<name>" [--every 1h] | loop end "<what this run did>" [--idle] | loop set "<name>" ... | loop reply "<name>" <comment id> "<answer>" | loop list';
+
+  if (verb === 'list') {
+    const { loops } = await get<LoopsResponse>(loadConfig(), '/loops');
+    const mine = project ? loops.filter((l) => (l.project ?? '').toLowerCase() === project.toLowerCase()) : loops;
+    if ('json' in flags) return console.log(JSON.stringify(mine, null, 2));
+    if (mine.length === 0) return console.log(`No loops yet${project ? ` for ${project}` : ''}.`);
+    for (const l of mine) {
+      const cadence = l.cadenceSeconds ? `every ${formatCadence(l.cadenceSeconds)}` : 'no cadence given';
+      console.log(`${l.project ?? l.agentName}  "${l.name}"  ${cadence}${l.paused ? '  PAUSED' : ''}  ${l.runCount} runs, last ${l.lastRunAt ? loopStamp(l.lastRunAt) : 'never'}`);
+    }
+    return;
+  }
+
+  if (verb === 'run') {
+    const name = rest.join(' ').trim();
+    if (!name) throw new UsageError(usage);
+    const cadenceSeconds = cadenceArg(flags.every);
+    const instructions = instructionsArg(flags);
+    const s = findCallingSession();
+    const config = loadConfig();
+    const res = await post<LoopRunResponse>(config, '/loops/run', {
+      agentId: s.agentId,
+      name,
+      ...(project ? { project } : {}),
+      ...(cadenceSeconds !== undefined ? { cadenceSeconds } : {}),
+      ...(instructions ? { instructions } : {}),
+    });
+    const loop = res.stored;
+    writeContext(s.sessionId, { ...readContext(s.sessionId), loop: { id: loop.id, name: loop.name } });
+    if ('json' in flags) return console.log(JSON.stringify({ id: loop.id, runId: res.runId, url: res.loopUrl, paused: loop.paused, wantedCadenceSeconds: loop.wantedCadenceSeconds, instructions: loop.instructions, instructionsChanged: res.instructionsChanged, comments: res.comments }));
+    const quoted = `"${loop.name}"`;
+    console.log(`Loop ${quoted}, run ${loop.runCount}: ${res.loopUrl}`);
+    if (loop.paused) {
+      console.log(`\nPAUSED: the person paused this loop. Do nothing this run. End it with\n  agentctl loop end "Paused" --idle\nand stop. Keep its schedule, so it carries on when they resume it.`);
+    }
+    if (loop.wantedCadenceSeconds) {
+      const now = loop.cadenceSeconds ? `it runs every ${formatCadence(loop.cadenceSeconds)} now` : 'it gave no cadence so far';
+      console.log(`\nCadence: the person asked for every ${formatCadence(loop.wantedCadenceSeconds)} (${now}). Reschedule the loop, then confirm it:\n  agentctl loop set ${quoted} --every ${cadenceFlag(loop.wantedCadenceSeconds)}`);
+    } else if (!loop.cadenceSeconds) {
+      console.log(`\nCadence: not given yet, so the Loops tab can't show its timer. Say how often it runs:\n  agentctl loop set ${quoted} --every <5m|30m|1h|1d>`);
+    }
+    if (res.comments.length) {
+      console.log(`\nComments from the person. Act on each (change the instructions if it changes what the loop does), then answer it:\n  agentctl loop reply ${quoted} <id> "<answer>"`);
+      for (const c of res.comments) console.log(`\n[${c.id}] ${loopStamp(c.at)} ${c.from}:\n${c.text}`);
+    }
+    if (loop.instructions) {
+      const by = loop.instructionsBy === 'owner' ? 'the person' : 'an agent';
+      console.log(`\nInstructions (revision ${loop.instructionsRev}, last edited by ${by}${res.instructionsChanged ? '; CHANGED since your last run' : ''}). Follow these, not an older copy:\n----\n${loop.instructions}\n----`);
+    } else {
+      console.log(`\nNo instructions are saved for this loop. Save what you do each run, so the person can read and edit it:\n  agentctl loop set ${quoted} --instructions-file <file>`);
+    }
+    console.log(`\nWhen the run is done:\n  agentctl loop end "<one line: what this run did>"      (add --idle if there was nothing to do)`);
+    return;
+  }
+
+  if (verb === 'end') {
+    const s = findCallingSession();
+    const context = readContext(s.sessionId);
+    if (!context.loop) throw new UsageError('No run of a loop is open in this session: start one with agentctl loop run "<name>"');
+    const note = rest.join(' ').trim();
+    await post(loadConfig(), '/loops/end', { agentId: s.agentId, loop: context.loop.id, ...(note ? { note } : {}), ...('idle' in flags ? { idle: true } : {}) });
+    console.log(`Run of "${context.loop.name}" ended${'idle' in flags ? ' (nothing to do)' : ''}.`);
+    return;
+  }
+
+  if (verb === 'set') {
+    const name = rest.join(' ').trim();
+    const cadenceSeconds = cadenceArg(flags.every);
+    const instructions = instructionsArg(flags);
+    if (!name || (cadenceSeconds === undefined && !instructions)) throw new UsageError('Usage: agentctl loop set "<name>" [--every <cadence>] [--instructions "<Markdown>" | --instructions-file <file>]');
+    const s = findCallingSession();
+    const res = await post<WriteResponse<Loop>>(loadConfig(), '/loops/set', {
+      agentId: s.agentId,
+      name,
+      ...(project ? { project } : {}),
+      ...(cadenceSeconds !== undefined ? { cadenceSeconds } : {}),
+      ...(instructions ? { instructions } : {}),
+    });
+    const said = [instructions ? `instructions saved (revision ${res.stored.instructionsRev})` : '', cadenceSeconds !== undefined ? `runs every ${formatCadence(cadenceSeconds)}` : ''].filter(Boolean);
+    console.log(`Loop "${res.stored.name}": ${said.join(', ')}.`);
+    return;
+  }
+
+  if (verb === 'reply') {
+    const [name, comment, ...words] = rest;
+    const text = words.join(' ').trim();
+    if (!name || !comment || !text) throw new UsageError('Usage: agentctl loop reply "<name>" <comment id> "<answer>"');
+    const s = findCallingSession();
+    const config = loadConfig();
+    const context = readContext(s.sessionId);
+    let id = context.loop?.name.toLowerCase() === name.trim().toLowerCase() ? context.loop.id : undefined;
+    if (!id) {
+      const { loops } = await get<LoopsResponse>(config, '/loops');
+      const game = (project ?? s.project).toLowerCase();
+      const named = loops.filter((l) => l.name.toLowerCase() === name.trim().toLowerCase());
+      id = (named.find((l) => (l.project ?? '').toLowerCase() === game) ?? (named.length === 1 ? named[0] : undefined))?.id;
+      if (!id) throw new NotFoundError(`No loop named "${name}"${named.length > 1 ? ' in this project (pass --game <name>)' : ''}. agentctl loop list shows them.`);
+    }
+    await post(config, '/loops/reply', { loop: id, comment, text });
+    console.log(`Answered comment ${comment} on "${name}".`);
+    return;
+  }
+
+  throw new UsageError(usage);
+}
+
 // ---- releases ----
 
 async function releaseCommand(args: ParsedArgs) {
@@ -953,6 +1113,9 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       case 'release':
         await releaseCommand(args);
+        return 0;
+      case 'loop':
+        await loopCommand(args);
         return 0;
       case 'perf':
         await perfCommand(positional, flags);

@@ -1,0 +1,326 @@
+// Loops: work an agent repeats on a schedule. The agent says when each run starts and ends, with
+// a machine key; the Loops tab shows each loop's timer, runs, tokens and finished work, and lets
+// the owner edit its instructions, ask for another cadence, pause it and comment on it.
+// The manager holds the instructions: the agent gets the latest at the start of every run, along
+// with the comments it hasn't seen.
+
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  LIMITS,
+  LOOP_ID,
+  effectiveState,
+  maskSecrets,
+  mergeUsage,
+  validateLoopComment,
+  validateLoopEnd,
+  validateLoopReply,
+  validateLoopRun,
+  validateLoopSet,
+  validateLoopUpdate,
+  type Agent,
+  type AgentEvent,
+  type Loop,
+  type LoopComment,
+  type LoopCommentResponse,
+  type LoopRun,
+  type LoopRunResponse,
+  type LoopView,
+  type LoopsResponse,
+  type TokenUsage,
+  type WorkResult,
+  type WriteResponse,
+} from '@agent-manager-delux/shared';
+import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
+import { HttpError, fail, ok, publicOrigin, readJson, type Ctx, type Handler } from '../http';
+import { preview, queueMessage, whyNoMessages } from './messages';
+
+const MAX_LOOPS = 500;
+const MAX_BODY = 64 * 1024;
+
+/** One loop per project (or agent, without one) and name, whatever their case. */
+export function loopId(project: string | null, agentName: string, name: string): string {
+  const owner = (project ?? `agent:${agentName}`).trim().toLowerCase();
+  return createHash('sha256').update(`loop\n${owner}\n${name.trim().toLowerCase()}`).digest('hex').slice(0, 32);
+}
+
+export function loopPage(origin: string, id: string): string {
+  return `${origin}/loops?id=${encodeURIComponent(id)}`;
+}
+
+function loopEvent(agentId: string, activity: string, at: string, link: string | null, loop: string): AgentEvent {
+  return { id: randomUUID(), agentId, type: 'loop', at, receivedAt: at, state: null, activity: activity.slice(0, LIMITS.activityLength), loop, link, details: null };
+}
+
+async function agentFor(ctx: Ctx, agentId: string): Promise<Agent> {
+  const agent = await ctx.store.getAgent(agentId);
+  if (!agent) throw new HttpError(404, `No agent with id ${agentId}: report it first (POST /api/v1/report), then send the loop`);
+  return agent;
+}
+
+async function loopOr404(ctx: Ctx, id: string): Promise<Loop> {
+  const loop = await ctx.store.getLoop(id);
+  if (!loop) throw new HttpError(404, `No loop with id ${id}`);
+  return loop;
+}
+
+/** The loop with new instructions, counted as a new revision when they differ. */
+function withInstructions(loop: Loop, text: string, by: 'agent' | 'owner', at: string): Loop {
+  const instructions = maskSecrets(text) || null;
+  if (instructions === loop.instructions) return loop;
+  return { ...loop, instructions, instructionsRev: loop.instructionsRev + 1, instructionsAt: at, instructionsBy: by };
+}
+
+/** Closes the run that's open, if one is. */
+function closeRun(loop: Loop, at: string, note?: string, idle?: boolean): Loop {
+  const [latest, ...rest] = loop.runs;
+  if (!latest) return loop;
+  const wasIdle = latest.idle;
+  const run: LoopRun = { ...latest, endedAt: latest.endedAt ?? at, note: note !== undefined ? maskSecrets(note) : latest.note, idle: idle ?? latest.idle };
+  return { ...loop, runs: [run, ...rest], idleCount: loop.idleCount + (run.idle && !wasIdle ? 1 : 0) - (!run.idle && wasIdle ? 1 : 0) };
+}
+
+async function view(ctx: Ctx, loops: Loop[]): Promise<LoopView[]> {
+  const now = ctx.now().getTime();
+  const ids = [...new Set(loops.map((l) => l.agentId))];
+  const agents = new Map((await Promise.all(ids.map((id) => ctx.store.getAgent(id)))).map((a, i) => [ids[i]!, a]));
+  return loops.map((l) => {
+    const agent = agents.get(l.agentId);
+    return { ...l, agentState: agent ? effectiveState(agent, now) : null };
+  });
+}
+
+/** POST /api/v1/loops/run: a run starts. Makes the loop the first time, and answers with what the agent should know. */
+export const startLoopRun: Handler = async (req, ctx) => {
+  const key = await requireKey(req, ctx);
+  const result = validateLoopRun(readJson(req, MAX_BODY));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const agent = await agentFor(ctx, input.agentId);
+  const project = input.project ?? agent.project ?? null;
+  const id = loopId(project, agent.name, input.name);
+  const existing = await ctx.store.getLoop(id);
+  const at = ctx.now().toISOString();
+
+  let loop: Loop = existing ?? {
+    id,
+    name: maskSecrets(input.name),
+    project,
+    agentId: agent.id,
+    agentName: agent.name,
+    kind: agent.kind,
+    machine: agent.machine,
+    keyName: key.name,
+    instructions: null,
+    instructionsRev: 0,
+    instructionsAt: null,
+    instructionsBy: null,
+    instructionsSeenRev: 0,
+    cadenceSeconds: null,
+    wantedCadenceSeconds: null,
+    paused: false,
+    runs: [],
+    runCount: 0,
+    idleCount: 0,
+    lastRunAt: null,
+    usageTotals: [],
+    results: [],
+    resultCount: 0,
+    comments: [],
+    createdAt: at,
+    updatedAt: at,
+  };
+  // The agent's instructions are kept only until there are some: after that the manager's are the ones in force.
+  if (input.instructions && !loop.instructions) loop = withInstructions(loop, input.instructions, 'agent', at);
+  if (input.cadenceSeconds !== undefined) {
+    loop = { ...loop, cadenceSeconds: input.cadenceSeconds, wantedCadenceSeconds: loop.wantedCadenceSeconds === input.cadenceSeconds ? null : loop.wantedCadenceSeconds };
+  }
+  // A run that never said it ended is over now.
+  loop = closeRun(loop, at);
+  const run: LoopRun = { id: randomUUID(), agentId: agent.id, startedAt: at, endedAt: null, note: null, idle: false, usage: [], results: 0 };
+  const waiting = loop.comments.filter((c) => !c.deliveredAt);
+  const instructionsChanged = loop.instructionsRev !== loop.instructionsSeenRev && existing !== null;
+  loop = {
+    ...loop,
+    agentId: agent.id,
+    agentName: agent.name,
+    kind: agent.kind,
+    machine: agent.machine,
+    keyName: key.name,
+    runs: [run, ...loop.runs].slice(0, LIMITS.loopRunsKept),
+    runCount: loop.runCount + 1,
+    lastRunAt: at,
+    instructionsSeenRev: loop.instructionsRev,
+    comments: loop.comments.map((c) => (c.deliveredAt ? c : { ...c, deliveredAt: at })),
+    updatedAt: at,
+  };
+  const loopUrl = loopPage(publicOrigin(req, ctx.env), id);
+  const body: LoopRunResponse = {
+    ok: true,
+    test: Boolean(input.test),
+    stored: loop,
+    runId: run.id,
+    loopUrl,
+    instructionsChanged,
+    comments: waiting,
+    warnings: result.warnings,
+  };
+  if (input.test) return ok(body);
+  await ctx.store.putLoop(loop);
+  await ctx.store.addEvents([loopEvent(agent.id, `${existing ? 'Started a run of' : 'Started'} the loop ${loop.name}`, at, loopUrl, id)]);
+  return ok(body, existing ? 200 : 201);
+};
+
+/** POST /api/v1/loops/end: the run is over, with a line on what it did. */
+export const endLoopRun: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const result = validateLoopEnd(readJson(req, MAX_BODY));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const found = await loopOr404(ctx, input.loop);
+  if (found.runs.length === 0) throw new HttpError(409, 'The loop has no run to end: start one with POST /api/v1/loops/run');
+  const at = ctx.now().toISOString();
+  const loop = { ...closeRun(found, at, input.note, input.idle), updatedAt: at };
+  await ctx.store.putLoop(loop);
+  const body: WriteResponse<Loop> = { ok: true, test: false, stored: loop, warnings: result.warnings };
+  return ok(body);
+};
+
+/** POST /api/v1/loops/set: the agent changes its loop's instructions, or says the cadence it runs at now. */
+export const setLoop: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const result = validateLoopSet(readJson(req, MAX_BODY));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const agent = await agentFor(ctx, input.agentId);
+  const id = loopId(input.project ?? agent.project ?? null, agent.name, input.name);
+  const found = await ctx.store.getLoop(id);
+  if (!found) throw new HttpError(404, `No loop named "${input.name}" in this project yet: start a run of it first (POST /api/v1/loops/run)`);
+  const at = ctx.now().toISOString();
+  let loop = found;
+  if (input.instructions) {
+    loop = withInstructions(loop, input.instructions, 'agent', at);
+    // The agent wrote them, so it has them.
+    loop = { ...loop, instructionsSeenRev: loop.instructionsRev };
+  }
+  if (input.cadenceSeconds !== undefined) {
+    loop = { ...loop, cadenceSeconds: input.cadenceSeconds, wantedCadenceSeconds: loop.wantedCadenceSeconds === input.cadenceSeconds ? null : loop.wantedCadenceSeconds };
+  }
+  loop = { ...loop, updatedAt: at };
+  await ctx.store.putLoop(loop);
+  const body: WriteResponse<Loop> = { ok: true, test: false, stored: loop, warnings: result.warnings };
+  return ok(body);
+};
+
+/** POST /api/v1/loops/reply: the agent answers a comment. */
+export const replyLoopComment: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const result = validateLoopReply(readJson(req, MAX_BODY));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const found = await loopOr404(ctx, input.loop);
+  if (!found.comments.some((c) => c.id === input.comment)) throw new HttpError(404, `No comment with id ${input.comment} on this loop`);
+  const at = ctx.now().toISOString();
+  const loop: Loop = {
+    ...found,
+    comments: found.comments.map((c) => (c.id === input.comment ? { ...c, reply: maskSecrets(input.text), repliedAt: at, deliveredAt: c.deliveredAt ?? at } : c)),
+    updatedAt: at,
+  };
+  await ctx.store.putLoop(loop);
+  const body: WriteResponse<Loop> = { ok: true, test: false, stored: loop, warnings: result.warnings };
+  return ok(body);
+};
+
+/** GET /api/v1/loops: every loop, latest run first. */
+export const listLoops: Handler = async (req, ctx) => {
+  await requireOwnerOrKey(req, ctx);
+  const loops = (await ctx.store.listLoops(MAX_LOOPS)).sort((a, b) => (b.lastRunAt ?? b.createdAt).localeCompare(a.lastRunAt ?? a.createdAt));
+  const body: LoopsResponse = { now: ctx.now().toISOString(), loops: await view(ctx, loops) };
+  return ok(body);
+};
+
+/** POST /api/v1/loops/update: the owner edits the instructions, asks for another cadence, or pauses it. */
+export const updateLoop: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const result = validateLoopUpdate(readJson(req, MAX_BODY));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const found = await loopOr404(ctx, input.id);
+  const at = ctx.now().toISOString();
+  let loop = found;
+  if (input.instructions !== undefined) loop = withInstructions(loop, input.instructions, 'owner', at);
+  if (input.wantedCadenceSeconds !== undefined) {
+    loop = { ...loop, wantedCadenceSeconds: input.wantedCadenceSeconds === loop.cadenceSeconds ? null : input.wantedCadenceSeconds };
+  }
+  if (input.paused !== undefined) loop = { ...loop, paused: input.paused };
+  loop = { ...loop, updatedAt: at };
+  await ctx.store.putLoop(loop);
+  return ok({ loop: (await view(ctx, [loop]))[0]! });
+};
+
+/** POST /api/v1/loops/comment: the owner writes to the loop. Posted into the session now when it takes messages; handed over at the next run either way. */
+export const commentOnLoop: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const result = validateLoopComment(readJson(req, MAX_BODY));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const found = await loopOr404(ctx, input.id);
+  const now = ctx.now();
+  const at = now.toISOString();
+  const text = maskSecrets(input.text);
+  const comment: LoopComment = { id: randomUUID().slice(0, 8), text, from: owner.login, at, sentNow: false, deliveredAt: null, reply: null, repliedAt: null };
+  const agent = await ctx.store.getAgent(found.agentId);
+  const refused = agent ? whyNoMessages(agent, now) : 'The agent that ran it is gone';
+  let delivery = `The agent reads it at the loop's next run. (${refused})`;
+  if (agent && !refused) {
+    const message =
+      `A comment from ${owner.login} on your loop "${found.name}" (Agent Manager Delux, Loops tab):\n\n${text}\n\n` +
+      `Act on it now if it asks for something, and change the loop's instructions if it changes what the loop does ` +
+      `(agentctl loop set "${found.name}" --instructions-file <file>). Then answer it: agentctl loop reply "${found.name}" ${comment.id} "<your answer>"`;
+    await queueMessage(ctx, agent, message, owner.login, `Comment on the loop ${found.name} by ${owner.login}: ${preview(text)}`);
+    comment.sentNow = true;
+    delivery = `Sent to the session as a message. It arrives if messages are on for ${found.machine}; the loop's next run hands it over either way.`;
+  }
+  const loop: Loop = { ...found, comments: [...found.comments, comment].slice(-LIMITS.loopCommentsKept), updatedAt: at };
+  await ctx.store.putLoop(loop);
+  const body: LoopCommentResponse = { loop: (await view(ctx, [loop]))[0]!, comment, delivery };
+  return ok(body, 201);
+};
+
+/** POST /api/v1/loops/delete {"id"}: the owner removes a loop and its history. */
+export const deleteLoop: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const raw = readJson(req, 4096) as { id?: unknown };
+  if (typeof raw?.id !== 'string' || !LOOP_ID.test(raw.id)) throw new HttpError(400, 'id is required: the loop to delete');
+  await ctx.store.deleteLoop(raw.id);
+  return ok({ ok: true });
+};
+
+/**
+ * A report tagged with a loop adds to it: its tokens, its finished work, and the end of its run
+ * when the request ends. Best effort: a loop that's gone is skipped, and the report still counts.
+ */
+export async function countForLoop(
+  ctx: Ctx,
+  id: string,
+  agent: Agent,
+  what: { usage?: TokenUsage[]; result?: WorkResult | null; ended: boolean; at: string },
+): Promise<void> {
+  if (!what.usage?.length && !what.result && !what.ended) return;
+  const found = await ctx.store.getLoop(id);
+  if (!found) return;
+  let loop = found;
+  const [latest, ...rest] = loop.runs;
+  if (what.usage?.length) {
+    loop = { ...loop, usageTotals: mergeUsage(loop.usageTotals, what.usage) };
+    if (latest) loop = { ...loop, runs: [{ ...latest, usage: mergeUsage(latest.usage, what.usage) }, ...rest] };
+  }
+  if (what.result) {
+    const done = { at: what.at, agentId: agent.id, title: what.result.title, commitUrl: what.result.commitUrl };
+    loop = { ...loop, results: [done, ...loop.results].slice(0, LIMITS.loopResultsKept), resultCount: loop.resultCount + 1 };
+    const [run, ...others] = loop.runs;
+    if (run) loop = { ...loop, runs: [{ ...run, results: run.results + 1 }, ...others] };
+  }
+  // The request ended: so did the run, unless the agent already said so. Sub-agents finish inside a run.
+  if (what.ended && !agent.parentId) loop = closeRun(loop, what.at);
+  await ctx.store.putLoop({ ...loop, updatedAt: what.at });
+}

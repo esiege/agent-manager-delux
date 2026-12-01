@@ -16,6 +16,7 @@ import {
   type MachineRecord,
   type PerfSample,
   type PerfSession,
+  type Loop,
   type Release,
 } from '@agent-manager-delux/shared';
 import {
@@ -52,6 +53,8 @@ export interface Snapshot {
   updateRequest?: AgentctlUpdateRequest | null;
   /** Missing in files saved before releases existed. */
   releases?: Release[];
+  /** Missing in files saved before loops existed. */
+  loops?: Loop[];
   crashes?: CrashRecord[];
   machineNames?: Record<string, string>;
 }
@@ -68,6 +71,7 @@ export class MemoryStore implements Store {
   private machines = new Map<string, MachineRecord>();
   private updateRequest: AgentctlUpdateRequest | null = null;
   private releases = new Map<string, Release>();
+  private loops = new Map<string, Loop>();
   private crashes = new Map<string, CrashRecord>();
   private machineNames: Record<string, string> = {};
 
@@ -88,6 +92,7 @@ export class MemoryStore implements Store {
       for (const m of snap.machines ?? []) this.machines.set(machineKey(m), m);
       this.updateRequest = snap.updateRequest ?? null;
       for (const r of snap.releases ?? []) this.releases.set(r.id, r);
+      for (const l of snap.loops ?? []) this.loops.set(l.id, l);
       for (const c of snap.crashes ?? []) this.crashes.set(c.id, c);
       this.machineNames = snap.machineNames ?? {};
       this.prune();
@@ -120,6 +125,7 @@ export class MemoryStore implements Store {
       machines: [...this.machines.values()],
       updateRequest: this.updateRequest,
       releases: [...this.releases.values()],
+      loops: [...this.loops.values()],
       crashes: [...this.crashes.values()],
       machineNames: this.machineNames,
     };
@@ -263,6 +269,21 @@ export class MemoryStore implements Store {
         .sort((a, b) => a.t - b.t)
         .slice(-limit),
     );
+  }
+
+  async getLoop(id: string) {
+    return structuredClone(this.loops.get(id) ?? null);
+  }
+  async putLoop(loop: Loop) {
+    this.loops.set(loop.id, structuredClone(loop));
+    this.save();
+  }
+  async listLoops(limit: number) {
+    return structuredClone([...this.loops.values()].slice(0, limit));
+  }
+  async deleteLoop(id: string) {
+    this.loops.delete(id);
+    this.save();
   }
 
   async getRelease(id: string) {

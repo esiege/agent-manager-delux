@@ -11,6 +11,7 @@ import {
   type AlertSubscription,
   type Feedback,
   type KeyScope,
+  type Loop,
   type MachineKey,
   type MachineRecord,
   type MessageStatus,
@@ -112,6 +113,11 @@ export interface Store {
   /** Newest first (by when it was first sent). */
   listReleases(limit: number): Promise<Release[]>;
   deleteRelease(id: string): Promise<void>;
+
+  getLoop(id: string): Promise<Loop | null>;
+  putLoop(loop: Loop): Promise<void>;
+  listLoops(limit: number): Promise<Loop[]>;
+  deleteLoop(id: string): Promise<void>;
 
   /** Each PC's agentctl, from its latest heartbeat. One record per machine name and kind. */
   putMachine(record: MachineRecord): Promise<void>;

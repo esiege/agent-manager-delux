@@ -4,9 +4,9 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 8;
+export const INSTRUCTIONS_VERSION = 9;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
-export const INSTRUCTIONS_UPDATED = '2026-11-17';
+export const INSTRUCTIONS_UPDATED = '2026-11-30';
 
 export const AGENT_KINDS = ['claude-code', 'openclaw', 'service', 'other'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
@@ -140,6 +140,15 @@ export const LIMITS = {
   releaseScreenshots: 6,
   /** Playtest notes saved on a release at once. */
   releaseNotesPerSave: 20,
+  /** A loop: its name, its instructions (Markdown), a comment on it and the one-line note that ends a run. */
+  loopNameLength: 80,
+  loopInstructionsLength: 20000,
+  loopCommentLength: 4000,
+  loopNoteLength: 500,
+  /** The latest runs, finished work and comments kept on a loop; the counts carry on. */
+  loopRunsKept: 40,
+  loopResultsKept: 40,
+  loopCommentsKept: 60,
 } as const;
 
 /** Owner calls that change something must carry this header, which another site can't add (CSRF). */
@@ -172,6 +181,8 @@ export interface ReportInput {
   turn?: 'start' | 'end';
   /** The report of finished work (see WorkResult). */
   result?: WorkResultInput;
+  /** The loop (its id, from POST /api/v1/loops/run) this work is a run of: its tokens and finished work count for the loop. */
+  loop?: string;
   /** The kind of work the agent is doing, for the Reporting tab. */
   workType?: WorkType | null;
   /** Tokens used since the agent's last report that carried usage, one entry per model. */
@@ -352,7 +363,7 @@ export interface AgentView extends Agent {
 }
 
 /** "blocker" is on events from before feedback replaced blockers. */
-export type AgentEventType = 'report' | 'state' | 'action' | 'result' | 'turn' | 'message' | 'blocker' | 'feedback' | 'release';
+export type AgentEventType = 'report' | 'state' | 'action' | 'result' | 'turn' | 'message' | 'blocker' | 'feedback' | 'release' | 'loop';
 
 export interface AgentEvent {
   id: string;
@@ -371,6 +382,8 @@ export interface AgentEvent {
   workType?: WorkType | null;
   /** Tokens the report said were used. */
   usage?: TokenUsage[] | null;
+  /** The loop the report was a run of. */
+  loop?: string | null;
   link: string | null;
   details: Record<string, unknown> | null;
 }
@@ -1286,6 +1299,176 @@ export interface ReleasesResponse {
   releases: Release[];
   /** True when there are more than one answer holds: these are the newest. */
   truncated: boolean;
+}
+
+// ---- Loops: work an agent repeats on a schedule (web/public/instructions.md, "Loops") ----
+
+/** The shortest and longest cadence a loop can have. */
+export const LOOP_MIN_SECONDS = 60;
+export const LOOP_MAX_SECONDS = 7 * 86_400;
+/** The cadences the Loops tab offers. */
+export const LOOP_CADENCES = [300, 900, 1800, 3600, 7200, 21_600, 86_400] as const;
+export const LOOP_ID = /^[0-9a-f]{32}$/;
+
+/** One time round the loop. */
+export interface LoopRun {
+  id: string;
+  agentId: string;
+  startedAt: string;
+  /** Null while it runs. */
+  endedAt: string | null;
+  /** The agent's one line on what the run did. */
+  note: string | null;
+  /** True when the agent said there was nothing to do. */
+  idle: boolean;
+  /** Tokens the run used, per model. */
+  usage: TokenUsage[];
+  /** Reports of finished work sent during the run. */
+  results: number;
+}
+
+/** A report of finished work sent during a run. */
+export interface LoopResult {
+  at: string;
+  agentId: string;
+  title: string;
+  commitUrl: string | null;
+}
+
+/** What the owner wrote to a loop: a question, a nudge, an order. The agent reads it at its next run, or at once if the session takes messages. */
+export interface LoopComment {
+  id: string;
+  text: string;
+  /** The owner's login. */
+  from: string;
+  at: string;
+  /** True when it was also posted into the session as a message when it was written. */
+  sentNow: boolean;
+  /** When a run handed it to the agent. */
+  deliveredAt: string | null;
+  reply: string | null;
+  repliedAt: string | null;
+}
+
+export interface Loop {
+  /** From the project and name, so the same loop keeps its history across sessions. */
+  id: string;
+  name: string;
+  project: string | null;
+  /** The agent that ran it last. */
+  agentId: string;
+  agentName: string;
+  kind: AgentKind;
+  machine: string;
+  keyName: string;
+  /** What the agent does each run (Markdown). The owner can edit it; the agent gets the latest at each run. */
+  instructions: string | null;
+  /** Counts up with each change to the instructions. */
+  instructionsRev: number;
+  instructionsAt: string | null;
+  instructionsBy: 'agent' | 'owner' | null;
+  /** The revision the agent got at its last run. */
+  instructionsSeenRev: number;
+  /** How often it runs, as the agent last said. Null when it never said. */
+  cadenceSeconds: number | null;
+  /** The cadence the owner asked for; the agent reschedules at its next run, then confirms it. */
+  wantedCadenceSeconds: number | null;
+  /** The owner paused it: the agent is told to do nothing at each run until it's resumed. */
+  paused: boolean;
+  /** Newest first, the latest LIMITS.loopRunsKept. */
+  runs: LoopRun[];
+  runCount: number;
+  idleCount: number;
+  lastRunAt: string | null;
+  usageTotals: TokenUsage[];
+  /** Newest first, the latest LIMITS.loopResultsKept. */
+  results: LoopResult[];
+  resultCount: number;
+  /** Oldest first, the latest LIMITS.loopCommentsKept. */
+  comments: LoopComment[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A loop with how its agent is doing now. */
+export interface LoopView extends Loop {
+  /** Null when the agent is gone. */
+  agentState: AgentState | null;
+}
+
+/** POST /api/v1/loops/run, with a machine key: the start of a run. Makes the loop the first time. */
+export interface LoopRunInput {
+  agentId: string;
+  name: string;
+  /** Defaults to the agent's project. */
+  project?: string;
+  /** How often the loop runs, as scheduled now. */
+  cadenceSeconds?: number;
+  /** Kept only when the loop has no instructions yet: after that, change them with /loops/set. */
+  instructions?: string;
+  test?: boolean;
+}
+
+export interface LoopRunResponse extends WriteResponse<Loop> {
+  runId: string;
+  loopUrl: string;
+  /** True when the instructions changed since the agent's last run. */
+  instructionsChanged: boolean;
+  /** Comments the agent hasn't been handed yet, oldest first. This answer hands them over. */
+  comments: LoopComment[];
+}
+
+/** POST /api/v1/loops/end, with a machine key: the run is over. */
+export interface LoopEndInput {
+  agentId: string;
+  /** The loop's id. */
+  loop: string;
+  note?: string;
+  idle?: boolean;
+}
+
+/** POST /api/v1/loops/set, with a machine key: the agent changes its loop, or confirms a new cadence. */
+export interface LoopSetInput {
+  agentId: string;
+  name: string;
+  project?: string;
+  cadenceSeconds?: number;
+  instructions?: string;
+}
+
+/** POST /api/v1/loops/reply, with a machine key: the agent answers a comment. */
+export interface LoopReplyInput {
+  loop: string;
+  comment: string;
+  text: string;
+}
+
+/** POST /api/v1/loops/update, as the owner. Only what's given changes. */
+export interface LoopUpdateInput {
+  id: string;
+  instructions?: string;
+  /** Null takes the request back. */
+  wantedCadenceSeconds?: number | null;
+  paused?: boolean;
+}
+
+/** POST /api/v1/loops/comment, as the owner. */
+export interface LoopCommentInput {
+  id: string;
+  text: string;
+}
+
+export interface LoopCommentResponse {
+  loop: LoopView;
+  comment: LoopComment;
+  /** How the comment gets to the agent, in words. */
+  delivery: string;
+}
+
+/** GET /api/v1/loops, as the owner or with a machine key. Latest run first. */
+export interface LoopsResponse {
+  now: string;
+  loops: LoopView[];
 }
 
 export interface MeResponse {

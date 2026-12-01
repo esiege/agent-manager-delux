@@ -2,7 +2,7 @@
 // Containers: agents (/id), keys (/id), alerts (/id), events (/agentId, 30-day TTL),
 // messages (/machine, 1-day TTL), perfSessions (/id, 1-year TTL), perfSamples (/sessionId, 30-day TTL),
 // blockers (/id, 90-day TTL from the last change; feedback requests, named for the blockers they replaced),
-// releases (/id, kept until deleted).
+// releases (/id, kept until deleted), loops (/id, kept until deleted).
 // infra/main.bicep creates the same containers; ensure() creates them too when they're missing.
 
 import { createHash } from 'node:crypto';
@@ -19,6 +19,7 @@ import {
   type CrashRecord,
   type MachineRecord,
   type Feedback,
+  type Loop,
   type PerfSample,
   type PerfSession,
   type Release,
@@ -62,6 +63,8 @@ const CONTAINERS = {
   settings: { partitionKey: '/id' },
   // Releases agents announce. Small, and the history is the point: kept until the owner deletes one.
   releases: { partitionKey: '/id' },
+  // Loops agents run, with their instructions, latest runs and totals: kept until the owner deletes one.
+  loops: { partitionKey: '/id' },
   crashes: { partitionKey: '/id', defaultTtl: CRASH_RETENTION_SECONDS },
 } as const;
 
@@ -336,6 +339,23 @@ export class CosmosStore implements Store {
       sessionId,
     );
     return latest.reverse();
+  }
+
+  getLoop(id: string) {
+    return this.read<Loop>('loops', id, id);
+  }
+  async putLoop(loop: Loop) {
+    await (await this.c('loops')).items.upsert(loop);
+  }
+  listLoops(limit: number) {
+    return this.query<Loop>('loops', 'SELECT TOP @limit * FROM c', [{ name: '@limit', value: limit }]);
+  }
+  async deleteLoop(id: string) {
+    try {
+      await (await this.c('loops')).item(id, id).delete();
+    } catch (e) {
+      if ((e as { code?: number }).code !== 404) throw e; // already gone
+    }
   }
 
   getRelease(id: string) {

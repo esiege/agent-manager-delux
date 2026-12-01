@@ -45,6 +45,11 @@ export interface SessionContext {
   reported?: boolean;
   /** Set by `agentctl story --type`: the kind of work, for the Reporting tab. */
   workType?: WorkType;
+  /**
+   * The loop this request is a run of, set by `agentctl loop run` until the request ends: its
+   * tokens and finished work count for the loop.
+   */
+  loop?: { id: string; name: string };
   /** The transcript whose tokens are counted, and how far (bytes) they have been. */
   usagePath?: string;
   usageOffset?: number;
