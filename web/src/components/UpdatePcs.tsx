@@ -2,8 +2,8 @@
 // heartbeat (about a minute). Lists each PC with where its agentctl stands, and since when.
 
 import type { AgentctlStatusResponse } from '@agent-manager-delux/shared';
-import { Anchor, Badge, Button, Collapse, Group, Stack, Text, Tooltip } from '@mantine/core';
-import { IconRefresh } from '@tabler/icons-react';
+import { Anchor, Badge, Button, Collapse, CopyButton, Group, Stack, Text, Tooltip } from '@mantine/core';
+import { IconCheck, IconCopy, IconRefresh } from '@tabler/icons-react';
 import { useState } from 'react';
 import { api } from '../lib/api';
 import { useAgo } from '../lib/time';
@@ -24,6 +24,8 @@ interface Status {
   label: string;
   color: string;
   tip?: string;
+  /** Why the update failed: clicking the status copies it. */
+  error?: string;
   /** When it got to this status, where that's known. */
   at?: string;
 }
@@ -35,7 +37,10 @@ function machineStatus(m: Machine, s: AgentctlStatusResponse): Status {
   }
   const request = s.request && s.request.sha256 === s.latest ? s.request : null;
   if (request && attempt?.requestedAt === request.requestedAt) {
-    if (attempt.status === 'failed') return { label: 'Update failed', color: 'red', tip: attempt.error ?? 'No reason given', at: attempt.at };
+    if (attempt.status === 'failed') {
+      const error = attempt.error ?? 'No reason given';
+      return { label: 'Update failed', color: 'red', tip: error, error, at: attempt.at };
+    }
     if (attempt.status === 'updating') {
       return { label: 'Updating', color: 'blue', tip: 'It has the new agentctl and is restarting its reporting. That takes under a minute.', at: attempt.at };
     }
@@ -147,22 +152,45 @@ export function UpdatePcs() {
                       <RelativeTime iso={st.at} c="dimmed" size="xs" />
                     </Text>
                   )}
-                  <Tooltip
-                    label={
-                      <>
-                        {st.tip && <div>{st.tip}</div>}
-                        <div>
-                          Last heard from <Ago iso={m.beatAt} />
-                        </div>
-                      </>
-                    }
-                    multiline
-                    maw={300}
-                  >
-                    <Badge color={st.color} variant="light" radius="sm" tt="none" size="sm">
-                      {st.label}
-                    </Badge>
-                  </Tooltip>
+                  <CopyButton value={st.error ? `${m.machine}: ${st.error}` : ''} timeout={2000}>
+                    {({ copied, copy }) => (
+                      <Tooltip
+                        label={
+                          <>
+                            {st.tip && <div>{st.tip}</div>}
+                            <div>
+                              Last heard from <Ago iso={m.beatAt} />
+                            </div>
+                            {st.error && <div>{copied ? 'Copied' : 'Click to copy the error'}</div>}
+                          </>
+                        }
+                        multiline
+                        maw={300}
+                      >
+                        {st.error ? (
+                          <Badge
+                            component="button"
+                            type="button"
+                            onClick={copy}
+                            aria-label={`Copy the error from ${m.machine}`}
+                            color={copied ? 'teal' : st.color}
+                            variant="light"
+                            radius="sm"
+                            tt="none"
+                            size="sm"
+                            style={{ cursor: 'pointer' }}
+                            leftSection={copied ? <IconCheck size={11} /> : <IconCopy size={11} />}
+                          >
+                            {copied ? 'Copied' : st.label}
+                          </Badge>
+                        ) : (
+                          <Badge color={st.color} variant="light" radius="sm" tt="none" size="sm">
+                            {st.label}
+                          </Badge>
+                        )}
+                      </Tooltip>
+                    )}
+                  </CopyButton>
                 </Group>
               </Group>
             );
