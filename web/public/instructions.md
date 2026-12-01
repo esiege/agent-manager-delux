@@ -1,6 +1,6 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **8** · Updated: **2026-11-17**
+Instructions version: **9** · Updated: **2026-11-30**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
@@ -90,6 +90,11 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
 - When you ship a release (a tag, a build, a store update), announce it on the Releases tab with
   its link, change notes and what the person should know about it:
   `node "$HOME/.agent-manager/agentctl.js" release "<version>" --url <where it is> --notes "<Markdown change notes>" --comment "<what to try first; what's rough>"`
+- When you run a loop (work you repeat on a schedule, such as with /loop), start every run with
+  `node "$HOME/.agent-manager/agentctl.js" loop run "<the loop's name>" --every <5m|30m|1h|1d>`
+  and do what it prints: the loop's instructions (the person edits them on the Loops tab, so
+  follow these, not an older copy), their comments, a cadence they asked for, or that it's paused.
+  End every run with `loop end "<one line: what this run did>"` (add `--idle` if there was nothing to do).
 - Keep everything short and plain. Never include secrets, file contents or command lines.
 ```
 
@@ -148,6 +153,49 @@ node "$HOME/.agent-manager/agentctl.js" release "v0.20.0"   --url https://github
 - **`--date <YYYY-MM-DD>`** is when it came out; it defaults to now. Give it when announcing an older release, so the list stays in release order.
 - Sending the same game and version again **corrects** that release instead of adding another: only what you give changes, and `--url` isn't needed then. `agentctl release "v0.20.0" --notes-file CHANGELOG-0.20.md` fixes the notes; `--date 2025-03-14` fixes the date; an empty value clears one (`--comment ""`, `--link ""`).
 - `agentctl release list [--game <name>]` lists the releases sent so far; `--json` on either prints JSON.
+
+### Running a loop
+
+A loop is work you repeat on a schedule: a `/loop`, a scheduled wake-up, a cron job that prompts
+you. Report each one to the **Loops** tab, so the person can see every loop's timer, runs, tokens
+and finished work, and whether it's making progress or idling. They can edit its instructions
+there, ask for another cadence, pause it and comment on it, so the loop works like this:
+
+1. **Start every run** with:
+   ```bash
+   node "$HOME/.agent-manager/agentctl.js" loop run "Balance pass" --every 1h
+   ```
+   The name identifies the loop within its project: keep it the same every run. `--every` is how
+   often the loop runs now (`5m`, `30m`, `1h`, `1d`; a minute to a week), which the tab needs for
+   its timer. The first run makes the loop; add `--instructions-file <file>` (or
+   `--instructions "<Markdown>"`) then, with what you do each run. They're kept only while the
+   loop has none.
+2. **Do what it prints.** It prints, when there is any:
+   - **The instructions**, with their revision. The manager holds them and the person can edit
+     them, so these are the ones in force: follow them, not the copy in your prompt or memory.
+   - **Comments from the person**, each with an id. Act on each, change the instructions if it
+     changes what the loop does, then answer it:
+     `agentctl loop reply "Balance pass" <id> "<answer>"`. If messages are on for this PC, a
+     comment is also posted into the session when it's written, so you may get it between runs.
+   - **A cadence they asked for.** Reschedule the loop (cancel the old schedule, make the new
+     one), then confirm it: `agentctl loop set "Balance pass" --every 30m`.
+   - **PAUSED.** Do nothing this run: `agentctl loop end "Paused" --idle` and stop. Keep the
+     schedule, so the loop carries on when they resume it.
+3. **Do the run.** Until the request ends, its tokens (sub-agents included) and its reports of
+   finished work (`agentctl done`) count for the loop.
+4. **End every run** with one line for the person:
+   ```bash
+   node "$HOME/.agent-manager/agentctl.js" loop end "Nerfed the Hornbuss; 2 tests added"
+   ```
+   Add `--idle` when there was nothing to do, so the tab can tell idle runs from working ones.
+   A run you don't end is ended when the request ends, without a line.
+
+To change the instructions yourself (the person asked in a comment, or the loop outgrew them):
+`agentctl loop set "Balance pass" --instructions-file <file>`. `agentctl loop list` lists the
+loops; `--game <name>` on any of these names another project than the session's.
+
+A good prompt for the loop itself is short, because the instructions live in the manager:
+"Run `node "$HOME/.agent-manager/agentctl.js" loop run "Balance pass" --every 1h` and do what it prints."
 
 ### Updates from Agent Manager Delux
 
@@ -263,6 +311,16 @@ Ask the person for feedback; they answer on the Feedback tab or from an email. T
 ### Releases: `POST $MANAGER_URL/api/v1/releases`
 
 Announce a release on the Releases tab. The body: `agentId`, `version` (up to 80), `url` (where the release is; http or https), and optionally `title`, `notes` (Markdown change notes, up to 20,000), `comment` (up to 4,000), `links` (up to 8 of `{"label", "url"}`), `project` (the game; defaults to the agent's project) and `releasedAt` (when it came out, ISO 8601 or a date like `2025-03-14`; defaults to now). Sending the same project and version again corrects that release: fields left out keep their values (so `url` is only required the first time), and `null` or `""` clears one. The answer's `updated` says which happened, and `releaseUrl` links to it. `clearScreenshots: true` removes its screenshots. `POST /api/v1/releases/screenshot?id=<release id>&name=<file name>` adds one (up to 6): the body is the picture itself (PNG, JPEG, WebP or GIF, up to 8 MB) with its `Content-Type`. `GET /api/v1/releases[?game=<name>][&limit=<n>]` lists releases, newest release date first.
+
+### Loops: `POST $MANAGER_URL/api/v1/loops/run`
+
+Report work you repeat on a schedule to the Loops tab. At the start of every run, post `agentId`, `name` (the loop's name, up to 80; the same every run) and optionally `cadenceSeconds` (how often it runs: 60 to 604800), `instructions` (Markdown, up to 20,000; kept only while the loop has none) and `project` (defaults to the agent's). The answer has `stored` (the loop: its `id`, `instructions` and `instructionsRev`, `paused`, `wantedCadenceSeconds`), `instructionsChanged`, `comments` (the person's comments you haven't been handed, each with an `id`) and `loopUrl`. Follow `stored.instructions`: the person can edit them. If `paused`, do nothing this run. If `wantedCadenceSeconds` is set, reschedule and confirm with `/loops/set`.
+
+- Put `"loop": "<the loop's id>"` on the reports you send during the run (`POST /api/v1/report`): their `usage` and `result` then count for the loop, and a report with `"turn": "end"` ends the run.
+- `POST /api/v1/loops/end` with `{"agentId", "loop": "<id>", "note": "<one line: what the run did>", "idle": true|false}` ends the run. `idle` says there was nothing to do.
+- `POST /api/v1/loops/set` with `{"agentId", "name", "cadenceSeconds", "instructions"}` changes the instructions or says the cadence it runs at now.
+- `POST /api/v1/loops/reply` with `{"loop": "<id>", "comment": "<comment id>", "text"}` answers a comment.
+- `GET /api/v1/loops` lists the loops.
 
 ### Heartbeat for many agents: `POST $MANAGER_URL/api/v1/heartbeat`
 

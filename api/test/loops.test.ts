@@ -1,0 +1,169 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  OWNER_WRITE_HEADER,
+  type CreateKeyResponse,
+  type Loop,
+  type LoopCommentResponse,
+  type LoopRunResponse,
+  type LoopsResponse,
+  type LoopView,
+  type WriteResponse,
+} from '@agent-manager-delux/shared';
+import { resetAuthState } from '../src/auth';
+import { report } from '../src/handlers/ingest';
+import { createKey } from '../src/handlers/keys';
+import { commentOnLoop, deleteLoop, endLoopRun, listLoops, replyLoopComment, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { inbox } from '../src/handlers/messages';
+import { guarded, type Ctx, type Handler, type Req } from '../src/http';
+import { MemoryStore } from '../src/store/memory';
+
+const OWNER = 'owner@example.com';
+const SESSION = 'pc/claude/s1';
+
+let clock: Date;
+let ctx: Ctx;
+let key: string;
+
+function call(handler: Handler, method: string, path: string, opts: { body?: unknown; key?: string; owner?: boolean } = {}) {
+  const headers = new Headers({ host: 'manager.test', 'x-forwarded-proto': 'https' });
+  if (opts.key) headers.set('x-agent-manager-key', opts.key);
+  if (opts.owner) {
+    headers.set('x-ms-client-principal', Buffer.from(JSON.stringify({ identityProvider: 'github', userDetails: OWNER })).toString('base64'));
+    if (method === 'POST') headers.set(OWNER_WRITE_HEADER, '1');
+  }
+  const req: Req = { method, url: `https://manager.test${path}`, headers, body: opts.body === undefined ? '' : JSON.stringify(opts.body) };
+  return guarded(handler, () => {})(req, ctx);
+}
+
+const tick = (minutes: number) => (clock = new Date(clock.getTime() + minutes * 60_000));
+const tokens = (output: number) => [{ model: 'claude-opus-5-5', input: 0, output, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0 }];
+const send = (body: Record<string, unknown>) => call(report, 'POST', '/api/v1/report', { key, body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', ...body } });
+const run = async (body: Record<string, unknown> = {}) =>
+  (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass', ...body } })).body as LoopRunResponse;
+const owner = (handler: Handler, path: string, body: unknown) => call(handler, 'POST', path, { owner: true, body });
+const loops = async () => ((await call(listLoops, 'GET', '/api/v1/loops', { owner: true })).body as LoopsResponse).loops;
+
+beforeEach(async () => {
+  resetAuthState();
+  clock = new Date('2026-11-30T12:00:00Z');
+  ctx = { store: new MemoryStore(undefined, () => clock), now: () => clock, env: { OWNER_LOGINS: OWNER } };
+  key = ((await call(createKey, 'POST', '/api/v1/keys', { owner: true, body: { name: 'pc-studio' } })).body as CreateKeyResponse).secret;
+  await send({ name: 'Beaverlogger', project: 'Twisted Vanworld', state: 'working', turn: 'start' });
+});
+
+describe('loops', () => {
+  it('makes the loop at its first run, with the instructions and cadence the agent gave', async () => {
+    const res = await run({ cadenceSeconds: 3600, instructions: 'Play a round, note what feels off.' });
+    expect(res.stored).toMatchObject({
+      name: 'Balance pass',
+      project: 'Twisted Vanworld',
+      agentId: SESSION,
+      agentName: 'Beaverlogger',
+      cadenceSeconds: 3600,
+      instructions: 'Play a round, note what feels off.',
+      instructionsRev: 1,
+      instructionsBy: 'agent',
+      runCount: 1,
+      lastRunAt: '2026-11-30T12:00:00.000Z',
+    });
+    expect(res.loopUrl).toBe(`https://manager.test/loops?id=${res.stored.id}`);
+    expect(res.instructionsChanged).toBe(false);
+    const [listed] = await loops();
+    expect(listed).toMatchObject({ id: res.stored.id, agentState: 'working' });
+  });
+
+  it('counts the tokens and finished work of reports tagged with the loop, and ends the run with the request', async () => {
+    const { stored } = await run({ cadenceSeconds: 3600 });
+    tick(5);
+    await send({ loop: stored.id, parentId: SESSION, agentId: `${SESSION}/sub`, usage: tokens(100), state: 'stopped' });
+    await send({ loop: stored.id, result: { title: 'Nerfed the Hornbuss', summary: 'Less honk.', commitUrl: 'https://github.com/example/vanworld/commit/abc' } });
+    await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Nerfed the Hornbuss' } });
+    tick(1);
+    await send({ loop: stored.id, state: 'idle', turn: 'end', usage: tokens(900) });
+
+    const [loop] = await loops();
+    expect(loop!.usageTotals[0]).toMatchObject({ output: 1000 });
+    expect(loop!.resultCount).toBe(1);
+    expect(loop!.results[0]).toMatchObject({ title: 'Nerfed the Hornbuss', commitUrl: 'https://github.com/example/vanworld/commit/abc' });
+    // Ended when the agent said so; the tokens that came after still count for the run.
+    expect(loop!.runs[0]).toMatchObject({ endedAt: '2026-11-30T12:05:00.000Z', note: 'Nerfed the Hornbuss', idle: false, results: 1 });
+    expect(loop!.runs[0]!.usage[0]).toMatchObject({ output: 1000 });
+  });
+
+  it('ends a run the agent never ended when the request does, and counts idle runs', async () => {
+    const { stored } = await run();
+    tick(2);
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    expect((await loops())[0]!.runs[0]!.endedAt).toBe('2026-11-30T12:02:00.000Z');
+    tick(58);
+    await run();
+    await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Nothing to do', idle: true } });
+    const [loop] = await loops();
+    expect(loop).toMatchObject({ runCount: 2, idleCount: 1 });
+    expect(loop!.runs.map((r) => r.idle)).toEqual([true, false]);
+  });
+
+  it("hands the owner's edits to the agent at its next run", async () => {
+    const { stored } = await run({ cadenceSeconds: 3600, instructions: 'Old.' });
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, instructions: 'New: check the lake level too.', wantedCadenceSeconds: 1800, paused: true });
+    tick(60);
+    const next = await run({ instructions: 'An older copy the agent still has.' });
+    expect(next.instructionsChanged).toBe(true);
+    expect(next.stored).toMatchObject({
+      instructions: 'New: check the lake level too.',
+      instructionsRev: 2,
+      instructionsBy: 'owner',
+      instructionsSeenRev: 2,
+      wantedCadenceSeconds: 1800,
+      paused: true,
+    });
+    // The agent rescheduled and says so: nothing is asked for any more.
+    const set = await call(setLoop, 'POST', '/api/v1/loops/set', { key, body: { agentId: SESSION, name: 'balance PASS', cadenceSeconds: 1800 } });
+    expect((set.body as WriteResponse<Loop>).stored).toMatchObject({ cadenceSeconds: 1800, wantedCadenceSeconds: null });
+    expect((await run()).instructionsChanged).toBe(false);
+  });
+
+  it('sends a comment to the session now and hands it over at the next run, and takes a reply', async () => {
+    const { stored } = await run();
+    const res = await owner(commentOnLoop, '/api/v1/loops/comment', { id: stored.id, text: 'How did the last three runs go?' });
+    expect(res.status).toBe(201);
+    const { comment, delivery } = res.body as LoopCommentResponse;
+    expect(comment).toMatchObject({ from: OWNER, sentNow: true, deliveredAt: null });
+    expect(delivery).toContain('Sent to the session');
+    const waiting = (await call(inbox, 'POST', '/api/v1/inbox', { key, body: { machine: 'pc' } })).body as { messages: { text: string }[] };
+    expect(waiting.messages[0]!.text).toContain('How did the last three runs go?');
+    expect(waiting.messages[0]!.text).toContain(`agentctl loop reply "Balance pass" ${comment.id}`);
+
+    tick(30);
+    const next = await run();
+    expect(next.comments.map((c) => c.id)).toEqual([comment.id]);
+    expect((await run()).comments).toEqual([]);
+
+    await call(replyLoopComment, 'POST', '/api/v1/loops/reply', { key, body: { loop: stored.id, comment: comment.id, text: 'Two fixes, one idle.' } });
+    expect((await loops())[0]!.comments[0]).toMatchObject({ reply: 'Two fixes, one idle.', deliveredAt: '2026-11-30T12:30:00.000Z' });
+  });
+
+  it("keeps a comment for the next run when the session can't take messages", async () => {
+    const { stored } = await run();
+    await send({ state: 'stopped' });
+    const { comment, delivery } = (await owner(commentOnLoop, '/api/v1/loops/comment', { id: stored.id, text: 'Skip the lake.' })).body as LoopCommentResponse;
+    expect(comment.sentNow).toBe(false);
+    expect(delivery).toContain("next run");
+  });
+
+  it('refuses bad input and unknown loops, and deletes a loop', async () => {
+    expect((await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'x', cadenceSeconds: 5 } })).status).toBe(400);
+    expect((await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: 'nobody', name: 'x' } })).status).toBe(404);
+    expect((await call(startLoopRun, 'POST', '/api/v1/loops/run', { body: { agentId: SESSION, name: 'x' } })).status).toBe(401);
+    expect((await call(setLoop, 'POST', '/api/v1/loops/set', { key, body: { agentId: SESSION, name: 'Never run', cadenceSeconds: 600 } })).status).toBe(404);
+    expect((await owner(updateLoop, '/api/v1/loops/update', { id: 'f'.repeat(32), paused: true })).status).toBe(404);
+    // A report tagged with a loop that's gone still counts as a report.
+    expect((await send({ loop: 'f'.repeat(32), usage: tokens(1) })).status).toBe(200);
+
+    const { stored } = await run();
+    const view = ((await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, paused: true })).body as { loop: LoopView }).loop;
+    expect(view.paused).toBe(true);
+    await owner(deleteLoop, '/api/v1/loops/delete', { id: stored.id });
+    expect(await loops()).toEqual([]);
+  });
+});

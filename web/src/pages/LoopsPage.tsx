@@ -1,0 +1,683 @@
+// Loops: work agents repeat on a schedule. Each loop is a card around its timer, a ring that fills
+// from one run to the next: is it running, waiting, late, paused, or is its agent gone. The card
+// shows what the last runs did and cost, and opens to the loop's instructions (editable: the agent
+// gets the latest at its next run), comments to the agent, its runs and its finished work.
+// Filters live in the URL, and ?id= opens on one loop.
+
+import {
+  LOOP_CADENCES,
+  cadenceFlag,
+  costOf,
+  formatCadence,
+  totalTokens,
+  type LoopComment,
+  type LoopRun,
+  type LoopView,
+  type LoopsResponse,
+  type TokenUsage,
+} from '@agent-manager-delux/shared';
+import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, Title, Tooltip } from '@mantine/core';
+import { IconExternalLink, IconPlayerPauseFilled, IconPlayerPlayFilled, IconTrash } from '@tabler/icons-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router';
+import { PageHeader } from '../components/PageHeader';
+import { EmptyState, LoadError, TableSkeleton } from '../components/States';
+import { RelativeTime, UpdatedAgo } from '../components/Time';
+import { api } from '../lib/api';
+import { agentPath } from '../lib/labels';
+import { notifyError, notifySuccess } from '../lib/notify';
+import { formatCost, formatCount } from '../lib/reporting';
+import { useClientNow } from '../lib/time';
+import { usePolling } from '../lib/usePolling';
+import { useUrlState } from '../lib/urlState';
+
+const POLL_MS = 15_000;
+/** A loop is late once it's this far past when its next run was due. */
+const LATE_FACTOR = 1.25;
+const LATE_GRACE_MS = 60_000;
+const NUMERIC = { fontVariantNumeric: 'tabular-nums' } as const;
+
+const loadLoops = (signal: AbortSignal) => api.loops(signal);
+
+type LoopStatus = 'running' | 'waiting' | 'late' | 'paused' | 'stopped' | 'untimed';
+
+const STATUS: Record<LoopStatus, { label: string; color: string; ring: string; about: string }> = {
+  running: { label: 'Running', color: 'green', ring: 'var(--mantine-color-green-6)', about: 'A run is going now.' },
+  waiting: { label: 'Waiting', color: 'blue', ring: 'var(--am-series-technical)', about: 'Between runs: the ring fills until the next one is due.' },
+  late: { label: 'Late', color: 'orange', ring: 'var(--am-series-nontechnical)', about: 'Its next run was due a while ago and has not started.' },
+  paused: { label: 'Paused', color: 'gray', ring: 'var(--am-series-other)', about: 'You paused it: the agent does nothing at each run until you resume it.' },
+  stopped: { label: 'Agent gone', color: 'red', ring: 'var(--mantine-color-red-6)', about: 'The session that ran it has stopped or lost its connection, so nothing runs it.' },
+  untimed: { label: 'No cadence', color: 'gray', ring: 'var(--am-series-other)', about: "The agent hasn't said how often it runs, so there is no timer." },
+};
+
+function statusOf(loop: LoopView, now: number): LoopStatus {
+  const alive = loop.agentState === 'working' || loop.agentState === 'waiting' || loop.agentState === 'idle';
+  const run = loop.runs[0];
+  if (run && !run.endedAt && alive) return 'running';
+  if (!alive) return 'stopped';
+  if (loop.paused) return 'paused';
+  if (!loop.cadenceSeconds || !loop.lastRunAt) return 'untimed';
+  const elapsed = now - Date.parse(loop.lastRunAt);
+  return elapsed > loop.cadenceSeconds * 1000 * LATE_FACTOR + LATE_GRACE_MS ? 'late' : 'waiting';
+}
+
+/** "42s", "12m 04s", "3h 12m", "2d 4h". */
+function span(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${String(m % 60).padStart(2, '0')}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+const tokensOf = (usage: TokenUsage[]) => usage.reduce((sum, u) => sum + totalTokens(u), 0);
+const costOfAll = (usage: TokenUsage[]) => usage.reduce((sum, u) => sum + (costOf(u) ?? 0), 0);
+
+const RING = 148;
+const STROKE = 11;
+const RADIUS = (RING - STROKE) / 2;
+const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+
+/** The loop's timer: a ring that fills from the last run to when the next is due. */
+function Ring({ loop, status, now }: { loop: LoopView; status: LoopStatus; now: number }) {
+  const cadenceMs = (loop.cadenceSeconds ?? 0) * 1000;
+  const sinceRun = loop.lastRunAt ? now - Date.parse(loop.lastRunAt) : 0;
+  const run = loop.runs[0];
+  let fraction = cadenceMs ? Math.min(1, sinceRun / cadenceMs) : 0;
+  let big = '–';
+  let small = '';
+  if (status === 'running') {
+    big = span(run ? now - Date.parse(run.startedAt) : 0);
+    small = 'running';
+  } else if (status === 'waiting') {
+    big = span(cadenceMs - sinceRun);
+    small = 'to next run';
+  } else if (status === 'late') {
+    fraction = 1;
+    big = span(sinceRun - cadenceMs);
+    small = 'late';
+  } else if (status === 'paused') {
+    big = 'Paused';
+    small = loop.lastRunAt ? `ran ${span(sinceRun)} ago` : '';
+  } else if (status === 'stopped') {
+    big = 'Stopped';
+    small = loop.lastRunAt ? `ran ${span(sinceRun)} ago` : 'never ran';
+  } else {
+    small = loop.lastRunAt ? `ran ${span(sinceRun)} ago` : 'never ran';
+  }
+  const spinning = status === 'running';
+  const arc = spinning ? 0.28 : fraction;
+  const label = `${STATUS[status].label}${small ? `: ${big} ${small}` : ''}`;
+  return (
+    <div className="am-loop-ring" role="img" aria-label={label}>
+      <svg width={RING} height={RING} viewBox={`0 0 ${RING} ${RING}`} aria-hidden>
+        <circle cx={RING / 2} cy={RING / 2} r={RADIUS} fill="none" stroke="var(--mantine-color-default-border)" strokeWidth={STROKE} />
+        <circle
+          className={spinning ? 'am-loop-arc am-loop-spin' : 'am-loop-arc'}
+          cx={RING / 2}
+          cy={RING / 2}
+          r={RADIUS}
+          fill="none"
+          stroke={STATUS[status].ring}
+          strokeWidth={STROKE}
+          strokeLinecap="round"
+          strokeDasharray={CIRCUMFERENCE}
+          strokeDashoffset={CIRCUMFERENCE * (1 - arc)}
+        />
+      </svg>
+      <div className="am-loop-ring-text">
+        <Text fw={700} fz={big.length > 7 ? 18 : 22} lh={1.1} style={NUMERIC}>
+          {big}
+        </Text>
+        {small && (
+          <Text size="xs" c="dimmed">
+            {small}
+          </Text>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The latest runs as bars, oldest on the left: how tall is how many tokens, grey is nothing to do. */
+function RunBars({ runs }: { runs: LoopRun[] }) {
+  const shown = runs.slice(0, 24).reverse();
+  const most = Math.max(1, ...shown.map((r) => tokensOf(r.usage)));
+  if (shown.length === 0) return null;
+  return (
+    <div className="am-loop-bars" aria-label={`The last ${shown.length} runs`}>
+      {shown.map((r) => {
+        const tokens = tokensOf(r.usage);
+        const what = r.idle ? 'Nothing to do' : (r.note ?? (r.endedAt ? 'No note' : 'Running'));
+        return (
+          <Tooltip key={r.id} label={`${new Date(r.startedAt).toLocaleString()} · ${formatCount(tokens)} tokens · ${what}`} multiline maw={320} openDelay={150}>
+            <span
+              className="am-loop-bar"
+              data-idle={r.idle || undefined}
+              data-running={!r.endedAt || undefined}
+              style={{ height: `${Math.max(12, Math.round((tokens / most) * 100))}%` }}
+            />
+          </Tooltip>
+        );
+      })}
+    </div>
+  );
+}
+
+function Fact({ label, value, note }: { label: string; value: string; note?: string }) {
+  return (
+    <div>
+      <Text size="xs" c="dimmed">
+        {label}
+      </Text>
+      <Text fw={650} fz="lg" lh={1.2} style={NUMERIC}>
+        {value}
+      </Text>
+      {note && (
+        <Text size="xs" c="dimmed">
+          {note}
+        </Text>
+      )}
+    </div>
+  );
+}
+
+/** The cadence toggles. Picking one asks the agent for it: the agent reschedules at its next run. */
+function Cadence({ loop, busy, onPick }: { loop: LoopView; busy: boolean; onPick: (seconds: number | null) => void }) {
+  const current = loop.wantedCadenceSeconds ?? loop.cadenceSeconds;
+  const options = [...new Set([...LOOP_CADENCES, ...(current ? [current] : [])])].sort((a, b) => a - b);
+  return (
+    <Group gap="xs" wrap="wrap" align="center">
+      <Text size="xs" c="dimmed">
+        Every
+      </Text>
+      <SegmentedControl
+        aria-label="How often it runs"
+        size="xs"
+        disabled={busy}
+        data={options.map((s) => ({ value: String(s), label: cadenceFlag(s) }))}
+        value={current ? String(current) : ''}
+        onChange={(value) => onPick(Number(value) === loop.cadenceSeconds ? null : Number(value))}
+        style={{ maxWidth: '100%', overflowX: 'auto' }}
+      />
+      {loop.wantedCadenceSeconds ? (
+        <Text size="xs" c="dimmed">
+          Asked for {formatCadence(loop.wantedCadenceSeconds)}
+          {loop.cadenceSeconds ? ` (runs every ${formatCadence(loop.cadenceSeconds)} now)` : ''}: the agent switches at its next run.{' '}
+          <Anchor component="button" type="button" size="xs" onClick={() => onPick(null)}>
+            Undo
+          </Anchor>
+        </Text>
+      ) : (
+        !loop.cadenceSeconds && (
+          <Text size="xs" c="dimmed">
+            Not given by the agent yet. Pick one to ask for it.
+          </Text>
+        )
+      )}
+    </Group>
+  );
+}
+
+function Instructions({ loop, onSave }: { loop: LoopView; onSave: (text: string) => Promise<void> }) {
+  const saved = loop.instructions ?? '';
+  const [draft, setDraft] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const base = useRef(saved);
+  const dirty = draft !== base.current;
+  // A change from elsewhere (the agent, another tab) shows up unless you're mid-edit.
+  useEffect(() => {
+    if (saved === base.current) return;
+    if (draft === base.current) setDraft(saved);
+    base.current = saved;
+  }, [saved, draft]);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await onSave(draft);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const seen = loop.instructionsSeenRev >= loop.instructionsRev;
+  return (
+    <Stack gap="xs">
+      <Textarea
+        aria-label={`Instructions for ${loop.name}`}
+        value={draft}
+        onChange={(e) => setDraft(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && dirty && !busy) {
+            e.preventDefault();
+            void save();
+          }
+        }}
+        placeholder="What the agent does each run, in Markdown. The agent hasn't saved any yet: write them here and it gets them at its next run."
+        autosize
+        minRows={5}
+        maxRows={28}
+        maxLength={20_000}
+        styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)', fontSize: 'var(--mantine-font-size-sm)' } }}
+      />
+      <Group justify="space-between" gap="xs" wrap="wrap">
+        <Text size="xs" c="dimmed">
+          {loop.instructionsRev === 0 ? (
+            'No instructions saved yet.'
+          ) : (
+            <>
+              Revision {loop.instructionsRev}, edited by {loop.instructionsBy === 'owner' ? 'you' : 'the agent'} <RelativeTime iso={loop.instructionsAt} size="xs" c="dimmed" />.{' '}
+              {seen ? 'The agent has it.' : 'The agent gets it at its next run.'}
+            </>
+          )}
+        </Text>
+        <Group gap="xs">
+          <Button size="xs" variant="default" disabled={!dirty || busy} onClick={() => setDraft(base.current)}>
+            Discard changes
+          </Button>
+          <Button size="xs" disabled={!dirty} loading={busy} onClick={() => void save()}>
+            Save instructions
+          </Button>
+        </Group>
+      </Group>
+    </Stack>
+  );
+}
+
+function commentState(c: LoopComment): { label: string; color: string } {
+  if (c.reply) return { label: 'Answered', color: 'green' };
+  if (c.deliveredAt) return { label: 'Read at a run', color: 'blue' };
+  return c.sentNow ? { label: 'Sent to the session', color: 'blue' } : { label: 'Waits for the next run', color: 'gray' };
+}
+
+function Comments({ loop, onSend }: { loop: LoopView; onSend: (text: string) => Promise<void> }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    try {
+      await onSend(text.trim());
+      setText('');
+    } catch {
+      // onSend said why; the text stays to try again.
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Stack gap="sm">
+      {loop.comments.length === 0 && (
+        <Text size="sm" c="dimmed">
+          Nothing written yet. Ask how it's going, tell it what to change, or give it something to do: the agent gets it at once if its session takes messages, and at its next run either way.
+          It may change the loop's instructions because of it.
+        </Text>
+      )}
+      {loop.comments.map((c) => {
+        const state = commentState(c);
+        return (
+          <div key={c.id} className="am-loop-comment">
+            <Group gap="xs" wrap="wrap">
+              <Text size="xs" fw={600}>
+                {c.from}
+              </Text>
+              <RelativeTime iso={c.at} size="xs" c="dimmed" />
+              <Badge size="xs" variant="light" color={state.color} tt="none">
+                {state.label}
+              </Badge>
+            </Group>
+            <Text size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              {c.text}
+            </Text>
+            {c.reply && (
+              <Box className="am-loop-reply" mt={6}>
+                <Group gap="xs">
+                  <Text size="xs" fw={600}>
+                    {loop.agentName}
+                  </Text>
+                  <RelativeTime iso={c.repliedAt} size="xs" c="dimmed" />
+                </Group>
+                <Text size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                  {c.reply}
+                </Text>
+              </Box>
+            )}
+          </div>
+        );
+      })}
+      <Textarea
+        aria-label={`Comment on ${loop.name}`}
+        value={text}
+        onChange={(e) => setText(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+        placeholder="How did the last few runs go? · Skip the lake level from now on. · Ctrl+Enter sends."
+        autosize
+        minRows={2}
+        maxLength={4000}
+      />
+      <Group justify="flex-end">
+        <Button size="xs" disabled={!text.trim()} loading={busy} onClick={() => void send()}>
+          Send to the agent
+        </Button>
+      </Group>
+    </Stack>
+  );
+}
+
+function Runs({ loop, now }: { loop: LoopView; now: number }) {
+  if (loop.runs.length === 0) {
+    return (
+      <Text size="sm" c="dimmed">
+        No runs yet.
+      </Text>
+    );
+  }
+  return (
+    <Table.ScrollContainer minWidth={560} type="native">
+      <Table fz="sm" verticalSpacing={5} aria-label={`Runs of ${loop.name}`}>
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>Started</Table.Th>
+            <Table.Th ta="right">Took</Table.Th>
+            <Table.Th ta="right">Tokens</Table.Th>
+            <Table.Th ta="right">API cost</Table.Th>
+            <Table.Th>What it did</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody style={NUMERIC}>
+          {loop.runs.map((r) => (
+            <Table.Tr key={r.id}>
+              <Table.Td style={{ whiteSpace: 'nowrap' }}>
+                <RelativeTime iso={r.startedAt} />
+              </Table.Td>
+              <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
+                {span((r.endedAt ? Date.parse(r.endedAt) : now) - Date.parse(r.startedAt))}
+              </Table.Td>
+              <Table.Td ta="right">{r.usage.length ? formatCount(tokensOf(r.usage)) : '–'}</Table.Td>
+              <Table.Td ta="right">{r.usage.length ? formatCost(costOfAll(r.usage)) : '–'}</Table.Td>
+              <Table.Td>
+                <Group gap={6} wrap="nowrap" align="flex-start">
+                  {!r.endedAt && (
+                    <Badge size="xs" variant="light" color="green" tt="none" style={{ flexShrink: 0 }}>
+                      Running
+                    </Badge>
+                  )}
+                  {r.idle && (
+                    <Badge size="xs" variant="light" color="gray" tt="none" style={{ flexShrink: 0 }}>
+                      Nothing to do
+                    </Badge>
+                  )}
+                  <Text size="sm" c={r.note ? undefined : 'dimmed'} style={{ overflowWrap: 'anywhere' }}>
+                    {r.note ?? (r.endedAt && !r.idle ? 'No note' : '')}
+                    {r.results > 0 ? ` (${r.results} finished)` : ''}
+                  </Text>
+                </Group>
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+      {loop.runCount > loop.runs.length && (
+        <Text size="xs" c="dimmed" mt={4}>
+          The latest {loop.runs.length} of {loop.runCount} runs.
+        </Text>
+      )}
+    </Table.ScrollContainer>
+  );
+}
+
+function FinishedWork({ loop }: { loop: LoopView }) {
+  if (loop.results.length === 0) {
+    return (
+      <Text size="sm" c="dimmed">
+        Nothing reported yet. Work the agent reports during a run (a commit, or <code>agentctl done</code>) is listed here.
+      </Text>
+    );
+  }
+  return (
+    <Stack gap={6}>
+      {loop.results.map((r, i) => (
+        <Group key={`${r.at}-${i}`} gap="xs" wrap="nowrap" align="baseline">
+          <RelativeTime iso={r.at} size="xs" c="dimmed" style={{ flexShrink: 0, whiteSpace: 'nowrap' }} />
+          {r.commitUrl ? (
+            <Anchor href={r.commitUrl} target="_blank" rel="noreferrer" size="sm" style={{ overflowWrap: 'anywhere' }}>
+              {r.title} <IconExternalLink size={12} style={{ verticalAlign: 'middle' }} aria-hidden />
+            </Anchor>
+          ) : (
+            <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
+              {r.title}
+            </Text>
+          )}
+        </Group>
+      ))}
+      {loop.resultCount > loop.results.length && (
+        <Text size="xs" c="dimmed">
+          The latest {loop.results.length} of {loop.resultCount}.
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+function LoopCard({ loop, now, open, onChanged }: { loop: LoopView; now: number; open: boolean; onChanged: () => void }) {
+  const status = statusOf(loop, now);
+  const [tab, setTab] = useState<string | null>(open ? 'instructions' : null);
+  const [busy, setBusy] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) ref.current?.scrollIntoView({ block: 'start' });
+  }, [open]);
+
+  const change = async (what: Parameters<typeof api.updateLoop>[1], done: string, rethrow = false) => {
+    setBusy(true);
+    try {
+      await api.updateLoop(loop.id, what);
+      notifySuccess(done);
+      onChanged();
+    } catch (err) {
+      notifyError(err, "Couldn't change the loop");
+      if (rethrow) throw err;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    if (!window.confirm(`Delete the loop "${loop.name}" and its history? The agent makes it again if it keeps running it.`)) return;
+    try {
+      await api.deleteLoop(loop.id);
+      onChanged();
+    } catch (err) {
+      notifyError(err, "Couldn't delete the loop");
+    }
+  };
+  const comment = async (text: string) => {
+    try {
+      const res = await api.commentOnLoop(loop.id, text);
+      notifySuccess(res.delivery);
+      onChanged();
+    } catch (err) {
+      notifyError(err, "Couldn't send the comment");
+      throw err;
+    }
+  };
+
+  const tokens = tokensOf(loop.usageTotals);
+  const last = loop.runs.find((r) => r.note || r.idle);
+  const unanswered = loop.comments.filter((c) => !c.reply).length;
+  const ended = loop.runs.filter((r) => r.endedAt);
+  const average = ended.length ? ended.reduce((sum, r) => sum + (Date.parse(r.endedAt!) - Date.parse(r.startedAt)), 0) / ended.length : null;
+
+  return (
+    <Paper ref={ref} withBorder radius="md" p="md" className="am-loop" data-status={status} component="article" aria-label={`Loop ${loop.name}`}>
+      <div className="am-loop-top">
+        <Ring loop={loop} status={status} now={now} />
+        <Stack gap="xs" style={{ flex: 1, minWidth: 0 }}>
+          <Group justify="space-between" gap="xs" wrap="nowrap" align="flex-start">
+            <div style={{ minWidth: 0 }}>
+              <Group gap="xs" wrap="wrap">
+                <Title order={2} size="h4" style={{ overflowWrap: 'anywhere' }}>
+                  {loop.name}
+                </Title>
+                <Tooltip label={STATUS[status].about} multiline maw={280}>
+                  <Badge variant="light" color={STATUS[status].color} tt="none">
+                    {STATUS[status].label}
+                  </Badge>
+                </Tooltip>
+              </Group>
+              <Text size="xs" c="dimmed">
+                {loop.project ? `${loop.project} · ` : ''}
+                <Anchor component={Link} to={agentPath(loop.agentId)} size="xs">
+                  {loop.agentName}
+                </Anchor>{' '}
+                on {loop.machine}
+              </Text>
+            </div>
+            <Group gap={4} wrap="nowrap">
+              <Tooltip label={loop.paused ? 'Resume: the agent carries on at its next run' : 'Pause: the agent does nothing at each run until you resume it'} multiline maw={260}>
+                <ActionIcon
+                  variant={loop.paused ? 'filled' : 'default'}
+                  size="lg"
+                  disabled={busy}
+                  onClick={() => void change({ paused: !loop.paused }, loop.paused ? 'Resumed: it carries on at its next run' : 'Paused: the agent is told at its next run')}
+                  aria-label={loop.paused ? `Resume ${loop.name}` : `Pause ${loop.name}`}
+                >
+                  {loop.paused ? <IconPlayerPlayFilled size={16} /> : <IconPlayerPauseFilled size={16} />}
+                </ActionIcon>
+              </Tooltip>
+              <Tooltip label="Delete the loop and its history">
+                <ActionIcon variant="subtle" color="gray" size="lg" onClick={() => void remove()} aria-label={`Delete ${loop.name}`}>
+                  <IconTrash size={16} />
+                </ActionIcon>
+              </Tooltip>
+            </Group>
+          </Group>
+
+          <Text size="sm" lineClamp={2} c={last ? undefined : 'dimmed'}>
+            {last ? (
+              <>
+                <Text span c="dimmed" size="sm">
+                  Last run:{' '}
+                </Text>
+                {last.idle && !last.note ? 'Nothing to do' : last.note}
+              </>
+            ) : loop.runCount ? (
+              'No run has said what it did yet.'
+            ) : (
+              'No runs yet.'
+            )}
+          </Text>
+
+          <Cadence loop={loop} busy={busy} onPick={(seconds) => void change({ wantedCadenceSeconds: seconds }, seconds ? `Asked for every ${formatCadence(seconds)}: the agent switches at its next run` : 'Cadence request taken back')} />
+
+          <div className="am-loop-facts">
+            <Fact label="Runs" value={String(loop.runCount)} note={loop.idleCount ? `${loop.idleCount} with nothing to do` : average !== null ? `about ${span(average)} each` : undefined} />
+            <Fact label="Tokens" value={tokens ? formatCount(tokens) : '–'} note={loop.runCount && tokens ? `${formatCount(tokens / loop.runCount)} a run` : undefined} />
+            <Fact label="API cost" value={tokens ? formatCost(costOfAll(loop.usageTotals)) : '–'} note={tokens ? 'at list prices' : undefined} />
+            <Fact label="Finished work" value={String(loop.resultCount)} />
+            <RunBars runs={loop.runs} />
+          </div>
+        </Stack>
+      </div>
+
+      <Tabs value={tab} onChange={setTab} allowTabDeactivation mt="sm" keepMounted={false}>
+        <Tabs.List>
+          <Tabs.Tab value="instructions">Instructions</Tabs.Tab>
+          <Tabs.Tab
+            value="comments"
+            rightSection={
+              unanswered > 0 ? (
+                <Badge size="xs" variant="light" circle aria-label={`${unanswered} not answered`}>
+                  {unanswered}
+                </Badge>
+              ) : undefined
+            }
+          >
+            Comments
+          </Tabs.Tab>
+          <Tabs.Tab value="runs">Runs</Tabs.Tab>
+          <Tabs.Tab value="work">Finished work</Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel value="instructions" pt="sm">
+          <Instructions loop={loop} onSave={(text) => change({ instructions: text }, 'Instructions saved: the agent gets them at its next run', true).catch(() => {})} />
+        </Tabs.Panel>
+        <Tabs.Panel value="comments" pt="sm">
+          <Comments loop={loop} onSend={comment} />
+        </Tabs.Panel>
+        <Tabs.Panel value="runs" pt="sm">
+          <Runs loop={loop} now={now} />
+        </Tabs.Panel>
+        <Tabs.Panel value="work" pt="sm">
+          <FinishedWork loop={loop} />
+        </Tabs.Panel>
+      </Tabs>
+    </Paper>
+  );
+}
+
+export function LoopsPage() {
+  const { params, update } = useUrlState();
+  const project = params.get('project');
+  const openId = params.get('id');
+  const { data, error, updatedAt, refresh } = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: POLL_MS });
+  const clientNow = useClientNow();
+  // Timers count against the server's clock, so a PC whose clock is off still shows them right.
+  const offset = useMemo(() => (data && updatedAt ? Date.parse(data.now) - updatedAt : 0), [data, updatedAt]);
+  const now = clientNow + offset;
+
+  const projects = useMemo(() => [...new Set((data?.loops ?? []).map((l) => l.project).filter((p): p is string => Boolean(p)))].sort((a, b) => a.localeCompare(b)), [data]);
+  const loops = useMemo(() => (data?.loops ?? []).filter((l) => !project || l.project === project), [data, project]);
+  const counts: Partial<Record<LoopStatus, number>> = {};
+  for (const l of loops) counts[statusOf(l, now)] = (counts[statusOf(l, now)] ?? 0) + 1;
+
+  return (
+    <>
+      <PageHeader title="Loops">
+        <UpdatedAgo updatedAt={updatedAt} error={error} />
+        {projects.length > 1 && (
+          <Select aria-label="Project" placeholder="All projects" data={projects} value={project} onChange={(value) => update({ project: value })} clearable searchable w={200} />
+        )}
+      </PageHeader>
+      {!data ? (
+        error ? (
+          <LoadError message={error.message} onRetry={refresh} />
+        ) : (
+          <TableSkeleton rows={8} />
+        )
+      ) : loops.length === 0 ? (
+        <EmptyState title="No loops yet">
+          A loop is work an agent repeats on a schedule. An agent reports one by starting each run with <code>agentctl loop run "&lt;name&gt;" --every 1h</code>: see "Running a loop" on the{' '}
+          <Anchor component={Link} to="/instructions" size="sm">
+            Instructions
+          </Anchor>{' '}
+          tab. PCs need agentctl version 9: press Auto-update all PCs there first.
+        </EmptyState>
+      ) : (
+        <>
+          <Group gap="xs" mb="md" wrap="wrap">
+            <Text size="sm" c="dimmed">
+              {loops.length} {loops.length === 1 ? 'loop' : 'loops'}
+            </Text>
+            {(Object.keys(STATUS) as LoopStatus[])
+              .filter((s) => counts[s])
+              .map((s) => (
+                <Badge key={s} variant="light" color={STATUS[s].color} tt="none">
+                  {counts[s]} {STATUS[s].label.toLowerCase()}
+                </Badge>
+              ))}
+          </Group>
+          <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md" style={{ alignItems: 'start' }}>
+            {loops.map((l) => (
+              <LoopCard key={l.id} loop={l} now={now} open={l.id === openId} onChanged={refresh} />
+            ))}
+          </SimpleGrid>
+        </>
+      )}
+    </>
+  );
+}

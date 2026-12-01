@@ -9,7 +9,11 @@ import {
   maskDeep,
   maskSecrets,
   validateHeartbeat,
+  validateLoopRun,
   validateReport,
+  cadenceFlag,
+  formatCadence,
+  parseCadence,
   workType,
 } from '../src';
 
@@ -143,5 +147,24 @@ describe('mergeUsage', () => {
     const totals = [u('a', 1)];
     expect(mergeUsage(totals, [u('a', 1), u('b', 100)])).toEqual([u('b', 100), { model: 'a', input: 2, output: 2, cacheWrite: 4, cacheWrite1h: 2, cacheRead: 6 }]);
     expect(totals).toEqual([u('a', 1)]);
+  });
+});
+
+describe('loops', () => {
+  it('reads and writes cadences', () => {
+    expect(['5m', '1h', '1h30m', '2d', '300', ' 90 M '].map(parseCadence)).toEqual([300, 3600, 5400, 172_800, 300, 5400]);
+    // Not a cadence, under a minute, or over a week.
+    expect(['soon', '', '30s', '8d', '1.5h'].map(parseCadence)).toEqual([null, null, null, null, null]);
+    expect([300, 3600, 5400, 7200, 86_400].map(formatCadence)).toEqual(['5 min', '1 hour', '1 h 30 min', '2 hours', '1 day']);
+    expect([300, 5400, 7200, 86_400].map(cadenceFlag)).toEqual(['5m', '90m', '2h', '1d']);
+  });
+
+  it('checks the start of a run, and a loop id on a report', () => {
+    const run = validateLoopRun({ agentId: 'pc/claude/1', name: ' Balance pass ', cadenceSeconds: 3600, instructions: ' Play a round. ' });
+    expect(run.ok && run.value).toEqual({ agentId: 'pc/claude/1', name: 'Balance pass', cadenceSeconds: 3600, instructions: 'Play a round.' });
+    expect(validateLoopRun({ agentId: 'pc/claude/1', name: 'x', cadenceSeconds: 30 })).toMatchObject({ ok: false });
+    const base = { agentId: 'pc/claude/1', kind: 'claude-code', machine: 'pc' };
+    expect(validateReport({ ...base, loop: 'a'.repeat(32) })).toMatchObject({ ok: true, value: { loop: 'a'.repeat(32) } });
+    expect(validateReport({ ...base, loop: 'Balance pass' })).toMatchObject({ ok: false });
   });
 });

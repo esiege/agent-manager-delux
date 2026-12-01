@@ -70,6 +70,20 @@ describe('planHook', () => {
     ]);
   });
 
+  it('tags a run of a loop until the request ends, sub-agents included', () => {
+    const inLoop = { ...ctx, context: { loop: { id: 'a'.repeat(32), name: 'Balance pass' } }, usage: () => ({ usage: [], offset: 0 }) };
+    const tool = planHook(ev('PreToolUse', { tool_name: 'Read', tool_input: {} }), started(), [], inLoop);
+    expect(tool.reports[0]!.report.loop).toBe('a'.repeat(32));
+    expect(tool.context).toBeUndefined();
+    const sub = planHook(ev('SubagentStop', { agent_id: 'sub1', agent_type: 'Explore' }), started(), [], inLoop);
+    expect(sub.reports[0]!.report.loop).toBe('a'.repeat(32));
+    // The end of the request carries the loop (it carries the request's tokens), then drops it.
+    const stop = planHook(ev('Stop'), started(), [], inLoop);
+    expect(stop.reports[0]!.report.loop).toBe('a'.repeat(32));
+    expect(stop.context).toEqual({ loop: undefined });
+    expect(planHook(ev('Stop'), started(), [], ctx).reports[0]!.report).not.toHaveProperty('loop');
+  });
+
   it('sends the tool description but never the command', () => {
     const plan = planHook(
       ev('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'rm -rf secrets', description: 'Run screenshot tests' } }),

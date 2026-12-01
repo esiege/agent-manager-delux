@@ -26,7 +26,7 @@ import {
 } from '../store/types';
 
 /** The containers copied, in order. Messages are left out: they're only kept a day. */
-export const CONTAINERS = ['keys', 'alerts', 'agents', 'blockers', 'perfSessions', 'perfSamples', 'events', 'releases'] as const;
+export const CONTAINERS = ['keys', 'alerts', 'agents', 'blockers', 'perfSessions', 'perfSamples', 'events', 'releases', 'loops'] as const;
 export type DataContainer = (typeof CONTAINERS)[number];
 
 export interface CloudPlan {
@@ -69,6 +69,7 @@ export function toCloud(snap: Snapshot, now = new Date()): CloudPlan {
       withTtl(eventDoc(e), e.receivedAt, (isReportingEvent(e) ? REPORTING_RETENTION_DAYS : RETENTION_DAYS) * DAY),
     ),
     releases: (snap.releases ?? []).map((r) => ({ ...r })),
+    loops: (snap.loops ?? []).map((l) => ({ ...l })),
   };
   return { docs, expired };
 }
@@ -93,6 +94,7 @@ export function toLocal(docs: Record<DataContainer, Record<string, unknown>[]>):
     events: plain('events') as unknown as Snapshot['events'],
     messages: [],
     releases: plain('releases') as unknown as NonNullable<Snapshot['releases']>,
+    loops: plain('loops') as unknown as NonNullable<Snapshot['loops']>,
   };
 }
 

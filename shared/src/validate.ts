@@ -7,6 +7,9 @@ import {
   ALERT_CHANNELS,
   ALERT_EVENTS,
   LIMITS,
+  LOOP_ID,
+  LOOP_MAX_SECONDS,
+  LOOP_MIN_SECONDS,
   PERF_ERROR_KINDS,
   PERF_RUN_KINDS,
   PERF_SESSION_ID,
@@ -19,6 +22,12 @@ import {
   type AlertEvent,
   type AlertSubscriptionInput,
   type HeartbeatInput,
+  type LoopCommentInput,
+  type LoopEndInput,
+  type LoopReplyInput,
+  type LoopRunInput,
+  type LoopSetInput,
+  type LoopUpdateInput,
   type CrashInput,
   type PerfCrashInput,
   type PerfErrorEvent,
@@ -232,6 +241,8 @@ export function validateReport(body: unknown): Result<ReportInput> {
     const rawResult = r.optionalObject('result');
     const result = rawResult ? readResult(rawResult, r.warnings) : undefined;
     const workType = r.get('workType') === null ? null : r.oneOf<WorkType>('workType', WORK_TYPES, false);
+    const loop = r.optionalString('loop', 32) ?? undefined;
+    if (loop !== undefined && !LOOP_ID.test(loop)) throw new Invalid('loop must be a loop id, as POST /api/v1/loops/run returned it');
     const rawUsage = r.get('usage');
     const usage = rawUsage === undefined || rawUsage === null ? undefined : readUsage(rawUsage);
     const link = r.optionalLink('link');
@@ -257,6 +268,7 @@ export function validateReport(body: unknown): Result<ReportInput> {
     if (turn !== undefined) value.turn = turn;
     if (result !== undefined) value.result = result;
     if (workType !== undefined) value.workType = workType;
+    if (loop !== undefined) value.loop = loop;
     if (usage?.length) value.usage = usage;
     if (link !== undefined) value.link = link;
     if (lostAfterSeconds !== undefined) value.lostAfterSeconds = lostAfterSeconds;
@@ -677,4 +689,101 @@ export function validateRelease(body: unknown): Result<ReleaseInput> {
     if (extra.length) r.warnings.push(`Unknown field(s) ${extra.join(', ')} were ignored`);
     return value;
   });
+}
+
+// ---- Loops ----
+
+function cadence(r: Reader, key: string): number | undefined {
+  const v = r.get(key);
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < LOOP_MIN_SECONDS || v > LOOP_MAX_SECONDS) {
+    throw new Invalid(`${key} must be a whole number of seconds from ${LOOP_MIN_SECONDS} (a minute) to ${LOOP_MAX_SECONDS} (a week)`);
+  }
+  return v;
+}
+
+function loopId(r: Reader, key: string): string {
+  const v = r.requiredString(key, 32);
+  if (!LOOP_ID.test(v)) throw new Invalid(`${key} must be a loop id, as POST /api/v1/loops/run returned it`);
+  return v;
+}
+
+function ignoreExtra(r: Reader) {
+  const extra = r.unknownKeys();
+  if (extra.length) r.warnings.push(`Unknown field(s) ${extra.join(', ')} were ignored`);
+}
+
+/** POST /api/v1/loops/run and /loops/set share a shape: who, which loop, and what to set on it. */
+function loopFields(r: Reader): LoopSetInput {
+  const value: LoopSetInput = { agentId: r.requiredString('agentId', LIMITS.idLength), name: r.requiredString('name', LIMITS.loopNameLength) };
+  const project = r.optionalString('project', LIMITS.idLength)?.trim();
+  if (project) value.project = project;
+  const cadenceSeconds = cadence(r, 'cadenceSeconds');
+  if (cadenceSeconds !== undefined) value.cadenceSeconds = cadenceSeconds;
+  const instructions = r.optionalString('instructions', LIMITS.loopInstructionsLength)?.trim();
+  if (instructions) value.instructions = instructions;
+  return value;
+}
+
+export function validateLoopRun(body: unknown): Result<LoopRunInput> {
+  return run(body, 'the start of a loop run', (r) => {
+    const value: LoopRunInput = loopFields(r);
+    const test = r.optionalBool('test');
+    if (test !== undefined) value.test = test;
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+export function validateLoopSet(body: unknown): Result<LoopSetInput> {
+  return run(body, 'a change to a loop', (r) => {
+    const value = loopFields(r);
+    if (value.cadenceSeconds === undefined && value.instructions === undefined) throw new Invalid('Give cadenceSeconds, instructions or both');
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+export function validateLoopEnd(body: unknown): Result<LoopEndInput> {
+  return run(body, 'the end of a loop run', (r) => {
+    const value: LoopEndInput = { agentId: r.requiredString('agentId', LIMITS.idLength), loop: loopId(r, 'loop') };
+    const note = r.optionalString('note', LIMITS.loopNoteLength, { truncate: true })?.trim();
+    if (note) value.note = note;
+    const idle = r.optionalBool('idle');
+    if (idle !== undefined) value.idle = idle;
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+export function validateLoopReply(body: unknown): Result<LoopReplyInput> {
+  return run(body, 'a reply to a loop comment', (r) => {
+    const value: LoopReplyInput = { loop: loopId(r, 'loop'), comment: r.requiredString('comment', 64), text: r.requiredString('text', LIMITS.loopCommentLength) };
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+/** As the owner. */
+export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
+  return run(body, 'a change to a loop', (r) => {
+    const value: LoopUpdateInput = { id: loopId(r, 'id') };
+    const instructions = r.optionalString('instructions', LIMITS.loopInstructionsLength);
+    if (typeof instructions === 'string') value.instructions = instructions.trim();
+    if (r.get('wantedCadenceSeconds') === null) value.wantedCadenceSeconds = null;
+    else {
+      const wanted = cadence(r, 'wantedCadenceSeconds');
+      if (wanted !== undefined) value.wantedCadenceSeconds = wanted;
+    }
+    const paused = r.optionalBool('paused');
+    if (paused !== undefined) value.paused = paused;
+    if (value.instructions === undefined && value.wantedCadenceSeconds === undefined && paused === undefined) {
+      throw new Invalid('Give instructions, wantedCadenceSeconds or paused');
+    }
+    return value;
+  });
+}
+
+export function validateLoopComment(body: unknown): Result<LoopCommentInput> {
+  return run(body, 'a comment on a loop', (r) => ({ id: loopId(r, 'id'), text: r.requiredString('text', LIMITS.loopCommentLength) }));
 }

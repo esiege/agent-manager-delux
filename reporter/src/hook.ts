@@ -88,6 +88,9 @@ const IDLE_NOTIFICATIONS = new Set(['idle_prompt']);
  */
 const USAGE_EVENTS = new Set(['Stop', 'UserPromptSubmit', 'SessionEnd']);
 
+/** Events that end a run of a loop: the request is over, or another began. */
+const LOOP_END_EVENTS = new Set(['Stop', 'UserPromptSubmit', 'SessionEnd']);
+
 const END_REASONS: Record<string, string> = {
   clear: 'Session cleared',
   resume: 'Switched to another session',
@@ -168,7 +171,14 @@ export function planHook(
   const main = !input.agent_id;
   let context = ctx.context;
   let modelChanged = false;
-  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage'> = {};
+  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'loop'> = {};
+  // A run of a loop (agentctl loop run): what this request uses and finishes counts for the loop.
+  // The event that ends the request still carries it, since it carries the request's tokens.
+  const loop = ctx.context.loop?.id;
+  if (main && loop) {
+    what.loop = loop;
+    if (LOOP_END_EVENTS.has(event)) context = { ...context, loop: undefined };
+  }
   if (main && input.transcript_path) {
     // The count starts where the last one ended, in this transcript. A (re)started session starts
     // counting from now; a compacted one carries on.
@@ -309,6 +319,7 @@ export function planHook(
         const stopped = subReport(input.agent_id, input.agent_type, 'stopped', 'Finished');
         const read = ctx.usage(input.agent_transcript_path, 0, true);
         if (read?.usage.length) stopped.report.usage = read.usage;
+        if (loop) stopped.report.loop = loop;
         if (read?.model) stopped.report.details = { model: read.model };
         plan.reports.push(stopped);
       }

@@ -20,6 +20,7 @@ import { notify, sweepLost } from '../alerts';
 import { agentctlForHeartbeat } from './agentctl';
 import { requireKey } from '../auth';
 import { fail, ok, publicOrigin, readJson, type Handler } from '../http';
+import { countForLoop } from './loops';
 
 // A heartbeat doesn't rewrite an agent that reported this recently; it's already fresh.
 const FRESH_MS = 20_000;
@@ -126,6 +127,7 @@ export const report: Handler = async (req, ctx) => {
     result: workResult,
     ...(input.workType !== undefined ? { workType: input.workType } : {}),
     ...(input.usage ? { usage: input.usage } : {}),
+    ...(input.loop ? { loop: input.loop } : {}),
     link: input.link ?? null,
     details: input.details && Object.keys(input.details).length ? input.details : null,
   };
@@ -135,6 +137,7 @@ export const report: Handler = async (req, ctx) => {
   if (!input.test) {
     await ctx.store.putAgent(agent);
     await ctx.store.addEvents(events);
+    if (input.loop) await countForLoop(ctx, input.loop, agent, { usage: input.usage, result: workResult, ended: Boolean(ended) || input.turn === 'end', at });
     await notify(ctx, existing, agent, publicOrigin(req, ctx.env));
   }
   const body: ReportResponse = {
