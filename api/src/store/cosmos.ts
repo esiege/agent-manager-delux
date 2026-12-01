@@ -190,13 +190,19 @@ export class CosmosStore implements Store {
     const container = await this.c('events');
     await Promise.all(events.map((e) => container.items.create(eventDoc(e))));
   }
-  listEvents(agentId: string, limit: number) {
+  listEvents(agentId: string, limit: number, range?: { from: string; to: string }) {
     return this.query<AgentEvent>(
       'events',
-      'SELECT TOP @limit * FROM c WHERE c.agentId = @agentId ORDER BY c.at DESC',
+      `SELECT TOP @limit * FROM c WHERE c.agentId = @agentId${range ? ' AND c.at >= @from AND c.at <= @to' : ''} ORDER BY c.at DESC`,
       [
         { name: '@limit', value: limit },
         { name: '@agentId', value: agentId },
+        ...(range
+          ? [
+              { name: '@from', value: range.from },
+              { name: '@to', value: range.to },
+            ]
+          : []),
       ],
       agentId,
     );

@@ -1,6 +1,6 @@
-import type { LoopView } from '@agent-manager-delux/shared';
+import type { AgentEvent, LoopView } from '@agent-manager-delux/shared';
 import { describe, expect, it } from 'vitest';
-import { loopTotals, runParts } from '../src/components/LoopMetrics';
+import { loopTotals, runParts, runSections } from '../src/components/LoopMetrics';
 
 const NOW = Date.parse('2026-11-30T12:00:00Z');
 const day = (runs: number, runSeconds: number, statusSeconds: Record<string, number> = {}, idleRuns = 0) => ({ runs, idleRuns, runSeconds, statusSeconds, statusCounts: {} });
@@ -49,5 +49,39 @@ describe('runParts', () => {
     const old = loop.runs[1]!;
     expect(runParts(loop, old, NOW)).toEqual([['No status named', 600]]);
     expect(runParts(loop, { ...old, idle: true }, NOW)).toEqual([['Nothing to do', 600]]);
+  });
+});
+
+describe('runSections', () => {
+  const ev = (at: string, activity: string, result?: { title: string; commitUrl: string | null }) =>
+    ({ id: at + activity, agentId: 'a', type: 'report', at, receivedAt: at, state: null, activity, result: result ?? null, link: null, details: null }) as AgentEvent;
+
+  it('cuts a run into its stretches in order, with the gaps unnamed and each report under its stretch', () => {
+    const r = {
+      ...run('2026-11-30T10:00:00Z', '2026-11-30T10:10:00Z'),
+      segments: [
+        { name: 'Build', from: '2026-11-30T10:01:00Z', to: '2026-11-30T10:04:00Z' },
+        { name: 'Tests', from: '2026-11-30T10:04:00Z', to: '2026-11-30T10:08:00Z' },
+      ],
+    };
+    const sections = runSections(loop, r, [
+      ev('2026-11-30T10:00:30Z', 'Reading the instructions'),
+      ev('2026-11-30T10:02:00Z', 'Editing Ring.tsx'),
+      ev('2026-11-30T10:02:10Z', 'Editing Ring.tsx'),
+      ev('2026-11-30T10:03:00Z', 'Committing', { title: 'Ring by status', commitUrl: 'https://x.test/c' }),
+      ev('2026-11-30T10:05:00Z', 'Running tests'),
+      ev('2026-11-30T10:09:00Z', 'Reporting'),
+    ], NOW);
+    expect(sections.map((s) => [s.name, (s.to - s.from) / 60_000])).toEqual([
+      ['No status named', 1],
+      ['Build', 3],
+      ['Tests', 4],
+      ['No status named', 2],
+    ]);
+    expect(sections[1]!.lines.map((l) => [l.text, l.times, l.finished])).toEqual([
+      ['Editing Ring.tsx', 2, false],
+      ['Ring by status', 1, true],
+    ]);
+    expect(sections[3]!.lines.map((l) => l.text)).toEqual(['Reporting']);
   });
 });

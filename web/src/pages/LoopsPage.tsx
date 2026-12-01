@@ -13,15 +13,16 @@ import {
   totalTokens,
   type LoopComment,
   type LoopRun,
+  type LoopRunDetailResponse,
   type LoopView,
   type LoopsResponse,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, Title, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconExternalLink, IconPlayerPauseFilled, IconPlayerPlayFilled, IconTrash } from '@tabler/icons-react';
+import { IconChevronDown, IconChevronRight, IconExternalLink, IconPlayerPauseFilled, IconPlayerPlayFilled, IconTrash } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { DEFAULT_METRIC_PERIOD, LoopMetrics, LoopPeriod, loopsTotals, METRIC_PERIODS, runParts, runSecondsOf, type LoopsTotals } from '../components/LoopMetrics';
+import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, NOTHING, runParts, runSecondsOf, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -426,8 +427,133 @@ function Comments({ loop, onSend }: { loop: LoopView; onSend: (text: string) => 
   );
 }
 
+const LINES_SHOWN = 8;
+
+function SectionLines({ section }: { section: Section }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? section.lines : section.lines.slice(0, LINES_SHOWN);
+  if (section.lines.length === 0) {
+    return (
+      <Text size="xs" c="dimmed">
+        Nothing reported in this stretch.
+      </Text>
+    );
+  }
+  return (
+    <Stack gap={2}>
+      {shown.map((l) => (
+        <Group key={l.key} gap={6} wrap="nowrap" align="baseline">
+          {l.finished && (
+            <Badge size="xs" variant="light" color="teal" tt="none" style={{ flexShrink: 0 }}>
+              Finished
+            </Badge>
+          )}
+          {l.link ? (
+            <Anchor href={l.link} target="_blank" rel="noreferrer" size="sm" style={{ overflowWrap: 'anywhere' }}>
+              {l.text} <IconExternalLink size={12} style={{ verticalAlign: 'middle' }} aria-hidden />
+            </Anchor>
+          ) : (
+            <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
+              {l.text}
+              {l.times > 1 && (
+                <Text span size="xs" c="dimmed">
+                  {' '}
+                  ×{l.times}
+                </Text>
+              )}
+            </Text>
+          )}
+        </Group>
+      ))}
+      {section.lines.length > LINES_SHOWN && (
+        <Anchor component="button" type="button" size="xs" onClick={() => setAll((a) => !a)} style={{ alignSelf: 'flex-start' }}>
+          {all ? 'Show fewer' : `Show all ${section.lines.length}`}
+        </Anchor>
+      )}
+    </Stack>
+  );
+}
+
+/** One run opened: its stretches in order, each with what the agent did in it. */
+function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; now: number; colorOf: ColorOf }) {
+  const [detail, setDetail] = useState<LoopRunDetailResponse | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const going = !run.endedAt;
+  useEffect(() => {
+    const ctl = new AbortController();
+    const load = () =>
+      api
+        .loopRun(loop.id, run.id, ctl.signal)
+        .then((d) => {
+          setDetail(d);
+          setFailed(null);
+        })
+        .catch((err: Error) => {
+          if (!ctl.signal.aborted) setFailed(err.message);
+        });
+    void load();
+    // A run still going keeps adding to itself.
+    const timer = going ? window.setInterval(load, POLL_MS) : undefined;
+    return () => {
+      ctl.abort();
+      window.clearInterval(timer);
+    };
+  }, [loop.id, run.id, going]);
+  const sections = runSections(loop, run, detail?.events ?? [], now);
+  const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return (
+    <Stack gap="sm" className="am-loop-run-detail">
+      <Group gap="lg" wrap="wrap">
+        <Text size="xs" c="dimmed" style={NUMERIC}>
+          {new Date(run.startedAt).toLocaleString()} · {span(runSecondsOf(run, now) * 1000)}
+          {run.usage.length ? ` · ${formatCount(tokensOf(run.usage))} tokens · ${formatCost(costOfAll(run.usage))}` : ''}
+          {run.results ? ` · ${run.results} finished` : ''}
+        </Text>
+      </Group>
+      {run.note && <Text size="sm">{run.note}</Text>}
+      {failed && (
+        <Text size="xs" c="red">
+          Couldn't load what it did: {failed}
+        </Text>
+      )}
+      {sections.map((s, i) => (
+        <div key={`${s.name}-${s.from}-${i}`} className="am-loop-section" style={{ borderLeftColor: colorOf(s.name) }}>
+          <Group gap="xs" wrap="wrap" mb={4}>
+            <Text size="sm" fw={600}>
+              {s.name}
+            </Text>
+            <Text size="xs" c="dimmed" style={NUMERIC}>
+              {clock(s.from)}–{clock(s.to)} · {span(s.to - s.from)}
+            </Text>
+          </Group>
+          {detail ? (
+            <SectionLines section={s} />
+          ) : (
+            !failed && (
+              <Text size="xs" c="dimmed">
+                Loading…
+              </Text>
+            )
+          )}
+        </div>
+      ))}
+      {!run.segments && run.statusSeconds && (
+        <Text size="xs" c="dimmed">
+          This run is from before the order of its statuses was kept, so it shows as one stretch.
+        </Text>
+      )}
+      {detail?.truncated && (
+        <Text size="xs" c="dimmed">
+          Only the first {detail.events.length} reports of this run are shown.
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+/** The runs, newest first: each a bar split by what it was doing, opening to what it did in each stretch. */
 function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: ColorOf }) {
-  const longest = Math.max(1, ...loop.runs.map((r) => runSecondsOf(r, now)));
+  const [open, setOpen] = useState<string | null>(null);
   if (loop.runs.length === 0) {
     return (
       <Text size="sm" c="dimmed">
@@ -435,61 +561,54 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
       </Text>
     );
   }
+  const longest = Math.max(1, ...loop.runs.map((r) => runSecondsOf(r, now)));
+  const totals: Record<string, number> = {};
+  for (const r of loop.runs) for (const [name, s] of runParts(loop, r, now)) totals[name] = (totals[name] ?? 0) + s;
+  const legend = Object.entries(totals).sort((a, b) => (a[0] === UNNAMED || a[0] === NOTHING ? 1 : b[0] === UNNAMED || b[0] === NOTHING ? -1 : b[1] - a[1]));
   return (
-    <Table.ScrollContainer minWidth={560} type="native">
-      <Table fz="sm" verticalSpacing={5} aria-label={`Runs of ${loop.name}`}>
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>Started</Table.Th>
-            <Table.Th ta="right">Took</Table.Th>
-            <Table.Th w="22%">What it was doing</Table.Th>
-            <Table.Th ta="right">Tokens</Table.Th>
-            <Table.Th ta="right">API cost</Table.Th>
-            <Table.Th>What it did</Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody style={NUMERIC}>
-          {loop.runs.map((r) => (
-            <Table.Tr key={r.id}>
-              <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                <RelativeTime iso={r.startedAt} />
-              </Table.Td>
-              <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
-                {span(runSecondsOf(r, now) * 1000)}
-              </Table.Td>
-              <Table.Td>
-                <RunBar loop={loop} run={r} now={now} colorOf={colorOf} longest={longest} />
-              </Table.Td>
-              <Table.Td ta="right">{r.usage.length ? formatCount(tokensOf(r.usage)) : '–'}</Table.Td>
-              <Table.Td ta="right">{r.usage.length ? formatCost(costOfAll(r.usage)) : '–'}</Table.Td>
-              <Table.Td>
-                <Group gap={6} wrap="nowrap" align="flex-start">
-                  {!r.endedAt && (
-                    <Badge size="xs" variant="light" color="green" tt="none" style={{ flexShrink: 0 }}>
-                      Running
-                    </Badge>
-                  )}
-                  {r.idle && (
-                    <Badge size="xs" variant="light" color="gray" tt="none" style={{ flexShrink: 0 }}>
-                      Nothing to do
-                    </Badge>
-                  )}
-                  <Text size="sm" c={r.note ? undefined : 'dimmed'} style={{ overflowWrap: 'anywhere' }}>
-                    {r.note ?? (r.endedAt && !r.idle ? 'No note' : '')}
-                    {r.results > 0 ? ` (${r.results} finished)` : ''}
-                  </Text>
-                </Group>
-              </Table.Td>
-            </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
+    <Stack gap="sm">
+      <Group gap="md" wrap="wrap" aria-label="What the colors mean">
+        {legend.map(([name, s]) => (
+          <Group key={name} gap={6} wrap="nowrap">
+            <span className="am-share-dot" style={{ background: colorOf(name) }} aria-hidden />
+            <Text size="xs">{name}</Text>
+            <Text size="xs" c="dimmed" style={NUMERIC}>
+              {span(s * 1000)}
+            </Text>
+          </Group>
+        ))}
+      </Group>
+      <Stack gap={2}>
+        {loop.runs.map((r) => {
+          const expanded = open === r.id;
+          return (
+            <div key={r.id} className="am-loop-run" data-open={expanded || undefined}>
+              <UnstyledButton className="am-loop-run-row" onClick={() => setOpen(expanded ? null : r.id)} aria-expanded={expanded} aria-label={`Run started ${new Date(r.startedAt).toLocaleString()}: ${expanded ? 'hide' : 'show'} what it did`}>
+                {expanded ? <IconChevronDown size={14} aria-hidden /> : <IconChevronRight size={14} aria-hidden />}
+                <Text size="xs" c="dimmed" className="am-loop-run-when" style={NUMERIC}>
+                  <RelativeTime iso={r.startedAt} size="xs" c="dimmed" />
+                </Text>
+                <Text size="xs" ta="right" className="am-loop-run-took" style={NUMERIC}>
+                  {span(runSecondsOf(r, now) * 1000)}
+                </Text>
+                <div className="am-loop-run-bar">
+                  <RunBar loop={loop} run={r} now={now} colorOf={colorOf} longest={longest} />
+                </div>
+                <Text size="xs" c={r.note ? undefined : 'dimmed'} lineClamp={1} className="am-loop-run-note">
+                  {!r.endedAt ? 'Running' : r.idle && !r.note ? 'Nothing to do' : (r.note ?? 'No note')}
+                </Text>
+              </UnstyledButton>
+              {expanded && <RunDetail loop={loop} run={r} now={now} colorOf={colorOf} />}
+            </div>
+          );
+        })}
+      </Stack>
       {loop.runCount > loop.runs.length && (
-        <Text size="xs" c="dimmed" mt={4}>
+        <Text size="xs" c="dimmed">
           The latest {loop.runs.length} of {loop.runCount} runs.
         </Text>
       )}
-    </Table.ScrollContainer>
+    </Stack>
   );
 }
 
@@ -652,8 +771,6 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
           </div>
         </Stack>
       </div>
-
-      <LoopPeriod loop={loop} all={all} now={now} />
 
       <Tabs value={tab} onChange={setTab} allowTabDeactivation mt="sm" keepMounted={false}>
         <Tabs.List>

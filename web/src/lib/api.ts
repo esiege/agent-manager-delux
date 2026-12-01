@@ -25,6 +25,7 @@ import {
   type HideAgentsResponse,
   type KeysResponse,
   type LoopCommentResponse,
+  type LoopRunDetailResponse,
   type LoopUpdateInput,
   type LoopView,
   type LoopsResponse,
@@ -162,6 +163,9 @@ export const api = {
   addReleaseNotes: (id: string, notes: string[], draft = false) =>
     request<ReleaseNotesResponse>('/releases/notes', { method: 'POST', body: { id, notes, ...(draft ? { draft: true } : {}) } }),
   loops: (signal?: AbortSignal) => request<LoopsResponse>('/loops', { signal }),
+  /** What the agent did during one run of a loop. */
+  loopRun: (loop: string, run: string, signal?: AbortSignal) =>
+    request<LoopRunDetailResponse>(`/loops/run?loop=${encodeURIComponent(loop)}&run=${encodeURIComponent(run)}`, { signal }),
   /** Edits a loop's instructions, asks for another cadence, or pauses it. Only what's given changes. */
   updateLoop: (id: string, change: Omit<LoopUpdateInput, 'id'>) => request<{ loop: LoopView }>('/loops/update', { method: 'POST', body: { id, ...change } }),
   commentOnLoop: (id: string, text: string) => request<LoopCommentResponse>('/loops/comment', { method: 'POST', body: { id, text } }),
