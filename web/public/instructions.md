@@ -1,6 +1,6 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **10** · Updated: **2026-11-30**
+Instructions version: **11** · Updated: **2026-11-30**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
@@ -233,6 +233,20 @@ If a message stays at "Waiting for the PC" for more than a few seconds, agentctl
 - `Messages: off`: run the install command above, then send the session a prompt.
 - `Messages: on; 0 of N open sessions can take one`: send that session a prompt so its hook saves its inbox, then send the message again.
 - Messages are on and the session can take one, but nothing arrives: the PC may have an old `agentctl.js` (download it again as in step 2), or its background daemon may not be running. Look for `inbox:` lines in `~/.agent-manager/reporter.log`.
+
+### Approvals from Agent Manager Delux
+
+Optional, and off unless the person asks for it. With approvals on, a session that stops on a permission prompt shows it on its page in Agent Manager Delux, where the person can press **Resolve and approve** or **Deny** instead of going to the PC. A question the session asks (its own question dialog) can be sent to the Feedback tab from there; the answer goes straight into the question. The prompt in the session stays open the whole time: whichever is answered first wins.
+
+Turn it on, separately on each PC, with:
+
+```bash
+node "$HOME/.agent-manager/agentctl.js" install --allow-approvals
+```
+
+(`--no-approvals` turns it off again.) Tell the person what it means before you turn it on: anyone signed in to their Agent Manager Delux as the owner can then approve what this PC's sessions ask to do, and the page shows only the tool's name and its own one-line description, not the command or the file. Nothing else about the tool call leaves the PC. A question's text and options do, since they are written for the person.
+
+How it works: agentctl is added as Claude Code's `PermissionRequest` hook. When a prompt comes up it tells the manager, then waits (up to 4 hours) for a decision, which the heartbeat collects within about 5 seconds. Sessions that skip permission prompts, and headless runs, are left alone. `agentctl doctor` shows whether it's on and how many prompts are waiting. If a decision "wasn't used", the prompt had been answered on the PC already.
 
 ## OpenClaw
 

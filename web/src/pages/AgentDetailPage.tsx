@@ -28,6 +28,7 @@ import { CopyField, CopyIcon } from '../components/Copy';
 import { DataTable, sortedRows } from '../components/DataTable';
 import { ExportMenu } from '../components/ExportMenu';
 import { JsonBlock } from '../components/JsonBlock';
+import { PermissionPrompts } from '../components/PermissionPrompts';
 import { SendMessage } from '../components/SendMessage';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -96,7 +97,7 @@ function ResumeCommands({ agent }: { agent: AgentView }) {
   );
 }
 
-function AgentHeader({ agent, flash }: { agent: AgentView; flash: boolean }) {
+function AgentHeader({ agent, flash, onChange }: { agent: AgentView; flash: boolean; onChange: () => void }) {
   const link = safeHref(agent.link);
   return (
     <Paper withBorder p="md" radius="md" mb="lg" className={flash ? 'am-flash' : undefined}>
@@ -117,6 +118,7 @@ function AgentHeader({ agent, flash }: { agent: AgentView; flash: boolean }) {
         </Group>
 
         <Unfinished agent={agent} />
+        {!agent.parentId && <PermissionPrompts agent={agent} onChange={onChange} />}
 
         <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md">
           <Now label="Story" text={agent.story} empty="No story reported" />
@@ -549,7 +551,7 @@ export function AgentDetailPage() {
         )
       ) : (
         <>
-          <AgentHeader agent={data.agent} flash={flashing.has(data.agent.id)} />
+          <AgentHeader agent={data.agent} flash={flashing.has(data.agent.id)} onChange={refresh} />
           {data.agent.kind === 'claude-code' && !data.agent.parentId && (
             <Section title="Message this session">
               <SendMessage agent={data.agent} messages={data.messages ?? []} onSent={refresh} />

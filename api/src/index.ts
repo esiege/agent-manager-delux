@@ -13,6 +13,7 @@ import { agentctlStatus, requestAgentctlUpdate } from './handlers/agentctl';
 import { crashDetail, listCrashes, machineNames, postCrash, setMachineName, unrealCrash } from './handlers/crashes';
 import { ackMessage, inbox, sendMessage } from './handlers/messages';
 import { hideAgents } from './handlers/hide';
+import { resolvePermission } from './handlers/permissions';
 import { reporting } from './handlers/reporting';
 import { commentOnLoop, deleteLoop, endLoopRun, listLoops, replyLoopComment, setLoopStatus, setLoop, startLoopRun, updateLoop } from './handlers/loops';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
@@ -75,6 +76,7 @@ register('me', 'GET', 'v1/me', me);
 register('agents', 'GET', 'v1/agents', agents);
 register('agent', 'GET', 'v1/agent', agent);
 register('hideAgents', 'POST', 'v1/agents/hide', hideAgents);
+register('resolvePermission', 'POST', 'v1/agents/permission', resolvePermission);
 register('reporting', 'GET', 'v1/reporting', reporting);
 
 register('perfSession', 'POST', 'v1/perf/session', perfSession);

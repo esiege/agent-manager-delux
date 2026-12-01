@@ -17,6 +17,12 @@ export interface Config {
    */
   messages?: boolean;
   /**
+   * True after `agentctl install --allow-approvals`: the owner can approve or deny this PC's
+   * permission prompts, and answer its sessions' questions, from Agent Manager Delux (permit.ts).
+   * Off unless turned on here; the server can't turn it on.
+   */
+  approvals?: boolean;
+  /**
    * False after `agentctl install --no-auto-update`: this PC ignores the owner's "Auto-update all PCs".
    * On unless turned off.
    */
@@ -42,6 +48,7 @@ export function loadConfig(): Config {
     machine: saved.machine || defaultMachineName(),
     ...(saved.prompts === false ? { prompts: false } : {}),
     ...(saved.messages === true ? { messages: true } : {}),
+    ...(saved.approvals === true ? { approvals: true } : {}),
     ...(saved.autoUpdate === false ? { autoUpdate: false } : {}),
   };
 }

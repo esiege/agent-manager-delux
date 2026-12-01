@@ -4,8 +4,10 @@
 //   sessions/<sessionId>/send-<key>.json    coalescing state for one agent's activity reports
 //   sessions/<sessionId>/context.json       the story and task pinned by agentctl, and the current todo
 //   sessions/<sessionId>/inbox.json         the session's inbox address and token, only while messages are on
+//   sessions/<sessionId>/permit-<id>.json   a prompt a hook holds open for the owner's decision, only while approvals are on
+//   sessions/<sessionId>/decision-<id>.json the owner's decision on it, until the hook takes it
 
-import type { WorkType } from '@agent-manager-delux/shared';
+import type { PermissionDecision, WorkType } from '@agent-manager-delux/shared';
 import { existsSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { readJsonFile, writeJsonFile } from './files';
@@ -144,6 +146,61 @@ export function removeInbox(sessionId: string) {
   } catch {
     // Already gone.
   }
+}
+
+/** A prompt a hook is holding open for the owner's decision (permit.ts). */
+export interface PermitRecord {
+  id: string;
+  /** The waiting hook: when it's gone, so is the chance to decide from Agent Manager Delux. */
+  pid: number;
+  at: string;
+  tool: string;
+}
+
+const permitFile = (sessionId: string, id: string) => join(dirOf(sessionId), `permit-${safe(id)}.json`);
+const decisionFile = (sessionId: string, id: string) => join(dirOf(sessionId), `decision-${safe(id)}.json`);
+
+function unlinkQuietly(file: string) {
+  try {
+    unlinkSync(file);
+  } catch {
+    // Already gone.
+  }
+}
+
+export function readPermit(sessionId: string, id: string): PermitRecord | null {
+  return readJsonFile<PermitRecord>(permitFile(sessionId, id));
+}
+
+export function writePermit(sessionId: string, permit: PermitRecord) {
+  writeJsonFile(permitFile(sessionId, permit.id), permit);
+}
+
+/** Forgets a prompt, and any decision written for it. */
+export function removePermit(sessionId: string, id: string) {
+  unlinkQuietly(permitFile(sessionId, id));
+  unlinkQuietly(decisionFile(sessionId, id));
+}
+
+export function listPermits(sessionId: string): PermitRecord[] {
+  const dir = dirOf(sessionId);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((f) => f.startsWith('permit-') && f.endsWith('.json'))
+    .map((f) => readJsonFile<PermitRecord>(join(dir, f)))
+    .filter((p): p is PermitRecord => p !== null);
+}
+
+export function readDecision(sessionId: string, id: string): PermissionDecision | null {
+  return readJsonFile<PermissionDecision>(decisionFile(sessionId, id));
+}
+
+export function writeDecision(sessionId: string, id: string, decision: PermissionDecision) {
+  writeJsonFile(decisionFile(sessionId, id), decision);
+}
+
+export function removeDecision(sessionId: string, id: string) {
+  unlinkQuietly(decisionFile(sessionId, id));
 }
 
 export function readSendState(sessionId: string, agentId: string): SendState {

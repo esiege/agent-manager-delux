@@ -14,8 +14,10 @@ import {
   type AgentEvent,
   type AgentMessage,
   type InboxResponse,
+  type PermissionDecision,
   type SendMessageResponse,
 } from '@agent-manager-delux/shared';
+import { settleDecision } from './permissions';
 import { requireKey, requireOwnerWrite } from '../auth';
 import { HttpError, ok, readJson, type Ctx, type Handler } from '../http';
 import { markViewed } from './feedback';
@@ -36,7 +38,7 @@ function stringField(body: unknown, name: string, max: number): string {
   return v.trim();
 }
 
-function messageEvent(agentId: string, activity: string, at: string): AgentEvent {
+export function messageEvent(agentId: string, activity: string, at: string): AgentEvent {
   return { id: randomUUID(), agentId, type: 'message', at, receivedAt: at, state: null, activity, link: null, details: null };
 }
 
@@ -85,6 +87,7 @@ export async function queueMessage(
   from: string,
   activity: string,
   feedbackId: string | null = null,
+  decision: PermissionDecision | null = null,
 ): Promise<AgentMessage> {
   const now = ctx.now();
   const at = now.toISOString();
@@ -101,6 +104,7 @@ export async function queueMessage(
     doneAt: null,
     reason: null,
     ...(feedbackId ? { feedbackId } : {}),
+    ...(decision ? { decision } : {}),
   };
   await ctx.store.putMessage(message);
   await ctx.store.addEvents([messageEvent(agent.id, activity, at)]);
@@ -140,9 +144,14 @@ export const ackMessage: Handler = async (req, ctx) => {
   const at = ctx.now().toISOString();
   const done: AgentMessage = { ...message, status, doneAt: at, reason: status === 'failed' ? (reason ?? 'Not delivered') : null };
   await ctx.store.putMessage(done);
-  const activity = status === 'delivered' ? "Message posted to the session's inbox" : `Message not delivered: ${done.reason}`;
-  await ctx.store.addEvents([messageEvent(message.agentId, activity, at)]);
   // The answer to a feedback request is in the session now: the agent has seen it.
   if (status === 'delivered' && message.feedbackId) await markViewed(ctx, message.feedbackId, at);
+  if (message.decision) {
+    // A decision on a permission prompt, not text for the session.
+    await settleDecision(ctx, done, at);
+    return ok({ message: done });
+  }
+  const activity = status === 'delivered' ? "Message posted to the session's inbox" : `Message not delivered: ${done.reason}`;
+  await ctx.store.addEvents([messageEvent(message.agentId, activity, at)]);
   return ok({ message: done });
 };

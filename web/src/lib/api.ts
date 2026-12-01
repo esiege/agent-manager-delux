@@ -35,6 +35,8 @@ import {
   type PerfSessionsResponse,
   type ReleasesResponse,
   type ReportingResponse,
+  type ResolvePermissionInput,
+  type ResolvePermissionResponse,
 } from '@agent-manager-delux/shared';
 
 /** A failed request. `status` is 0 when the server couldn't be reached. */
@@ -148,6 +150,8 @@ export const api = {
   testAlert: (id: string) => request<{ subscription: AlertSubscription }>('/alerts/test', { method: 'POST', body: { id } }),
   hideAgents: (agentIds: string[], hidden: boolean) =>
     request<HideAgentsResponse>('/agents/hide', { method: 'POST', body: { agentIds, hidden } }),
+  /** Approves or denies a prompt a session is stopped on; a question comes back as a feedback request to answer. */
+  resolvePermission: (input: ResolvePermissionInput) => request<ResolvePermissionResponse>('/agents/permission', { method: 'POST', body: input }),
   agentctl: (signal?: AbortSignal) => request<AgentctlStatusResponse>('/agentctl', { signal }),
   /** "Auto-update all PCs": each PC with self-updates on moves to the agentctl deployed now. */
   updateAllPcs: () => request<AgentctlUpdateResponse>('/agentctl/update', { method: 'POST', body: {} }),

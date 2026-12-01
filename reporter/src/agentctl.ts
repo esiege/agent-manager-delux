@@ -2,6 +2,7 @@
 // One file, Node built-ins only. See `agentctl help`.
 
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import {
@@ -57,8 +58,12 @@ import { get, getFile, post, postFile, SendError } from './send';
 import { crashesCommand, perfCommand, PerfUsageError } from './perfcmd';
 import {
   addSubagent,
+  listPermits,
   listSessions,
   listSubagents,
+  removePermit,
+  writePermit,
+  type SessionRecord,
   readContext,
   readInbox,
   readSendState,
@@ -69,7 +74,8 @@ import {
   writeSession,
   type SessionContext,
 } from './sessions';
-import { hasAgentctlHooks, withAgentctlHooks, withoutAgentctlHooks } from './settings';
+import { PERMIT_EVENT, hasAgentctlHooks, hasPermitHook, withAgentctlHooks, withoutAgentctlHooks } from './settings';
+import { clearPermits, decisionOutput, permissionAsk, waitForDecision } from './permit';
 import { splitChecks } from './result';
 import { readTranscript, readUsage } from './transcript';
 
@@ -81,6 +87,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Run again after downloading a new agentctl.js to update: the URL and key are kept.
       --allow-messages lets you send messages to this PC's sessions from their page in Agent
       Manager; --no-messages turns that off again. Off by default; the choice is kept on update.
+      --allow-approvals lets you approve or deny this PC's permission prompts, and answer its
+      sessions' questions, from Agent Manager Delux; --no-approvals turns that off again. Off by
+      default; the choice is kept on update.
   agentctl uninstall          Removes the hooks (the config stays).
   agentctl status "<text>" [--state working|waiting|idle]
       Sets this session's one-line activity. Run it from a Claude Code shell.
@@ -180,7 +189,7 @@ class UsageError extends Error {}
 class NotFoundError extends Error {}
 
 /** Flags that take no value. */
-const SWITCHES = new Set(['clear', 'uncommitted', 'allow-messages', 'no-messages', 'json', 'screen', 'idle']);
+const SWITCHES = new Set(['clear', 'uncommitted', 'allow-messages', 'no-messages', 'allow-approvals', 'no-approvals', 'json', 'screen', 'idle']);
 
 /** Flags that can be given more than once; every value is kept in `lists`. */
 const REPEATED = new Set(['check', 'screenshot', 'image', 'video', 'audio', 'question', 'choice', 'multi', 'rating', 'caption', 'link']);
@@ -265,6 +274,11 @@ async function hookCommand() {
   }
   const config = loadConfig();
   const existing = readSession(input.session_id);
+  if (input.hook_event_name === PERMIT_EVENT) {
+    await permitCommand(input, config, existing);
+    return;
+  }
+  clearPermits(input.session_id, input.hook_event_name);
   const plan = planHook(input, existing, input.hook_event_name === 'SessionEnd' ? listSubagents(input.session_id) : [], {
     machine: config.machine,
     now: new Date(),
@@ -305,6 +319,43 @@ async function hookCommand() {
   const results = await Promise.allSettled(plan.reports.map((r) => deliver(config, input.session_id, r, timeoutMs)));
   for (const r of results) {
     if (r.status === 'rejected') logLine(`hook ${input.hook_event_name}: ${(r.reason as Error).message}`);
+  }
+}
+
+/**
+ * The PermissionRequest hook (permit.ts): tells the manager what the session is asking, then holds
+ * on for the owner's decision and prints it. Printing nothing leaves it to Claude Code's own prompt.
+ */
+async function permitCommand(input: HookInput, config: Config, session: SessionRecord | null) {
+  if (!config.approvals || !session || session.endedAt) return;
+  // A session that skips prompts has none to resolve; a headless run would stall waiting here.
+  if (input.permission_mode === 'bypassPermissions' || process.env.CLAUDE_CODE_ENTRYPOINT?.startsWith('sdk')) return;
+  const sid = input.session_id;
+  const at = new Date().toISOString();
+  const ask = permissionAsk(input, randomUUID(), at);
+  writePermit(sid, { id: ask.id, pid: process.pid, at, tool: ask.tool });
+  try {
+    ensureDaemon(scriptPath());
+    const report: ReportInput = {
+      agentId: session.agentId,
+      kind: 'claude-code',
+      machine: config.machine,
+      name: session.name,
+      project: session.project,
+      instructionsVersion: INSTRUCTIONS_VERSION,
+      at,
+      state: 'waiting',
+      activity: ask.questions ? 'Asking you a question' : `Needs your permission: ${ask.summary}`,
+      permission: ask,
+    };
+    await post(config, '/report', report);
+    writeSendState(sid, session.agentId, { lastSentAt: Date.now(), pendingSeq: '' });
+    const decision = await waitForDecision(sid, ask.id, { parentPid: process.ppid || null });
+    if (!decision) return;
+    logLine(`permit: ${ask.tool} ${decision.behavior === 'allow' ? 'approved' : 'denied'} from Agent Manager Delux`);
+    await new Promise<void>((done) => process.stdout.write(`${JSON.stringify(decisionOutput(input, decision))}\n`, () => done()));
+  } finally {
+    removePermit(sid, ask.id);
   }
 }
 
@@ -962,6 +1013,8 @@ async function installCommand(flags: Record<string, string>) {
   if (!key) throw new UsageError('No machine key: make one on the Keys tab, then set AGENT_MANAGER_KEY or pass --key');
   if ('allow-messages' in flags && 'no-messages' in flags) throw new UsageError('Pass --allow-messages or --no-messages, not both');
   const messages = 'allow-messages' in flags ? true : 'no-messages' in flags ? false : saved?.messages === true;
+  if ('allow-approvals' in flags && 'no-approvals' in flags) throw new UsageError('Pass --allow-approvals or --no-approvals, not both');
+  const approvals = 'allow-approvals' in flags ? true : 'no-approvals' in flags ? false : saved?.approvals === true;
   if ('auto-update' in flags && 'no-auto-update' in flags) throw new UsageError('Pass --auto-update or --no-auto-update, not both');
   const autoUpdate = 'auto-update' in flags ? true : 'no-auto-update' in flags ? false : saved?.autoUpdate !== false;
   const config: Config = {
@@ -970,6 +1023,7 @@ async function installCommand(flags: Record<string, string>) {
     machine,
     ...(saved?.prompts === false ? { prompts: false } : {}),
     ...(messages ? { messages: true } : {}),
+    ...(approvals ? { approvals: true } : {}),
     ...(autoUpdate ? {} : { autoUpdate: false }),
   };
 
@@ -987,7 +1041,7 @@ async function installCommand(flags: Record<string, string>) {
   writeJsonFile(paths.config(), config);
   if (!messages) removeAllInboxes();
 
-  const backup = writeSettings(withAgentctlHooks(readSettings(), process.execPath, paths.script()));
+  const backup = writeSettings(withAgentctlHooks(readSettings(), process.execPath, paths.script(), { approvals }));
   // A heartbeat still running the old agentctl stops; the next hook event starts the new one.
   const daemon = readJsonFile<{ pid: number }>(paths.daemon());
   if (daemon && isAlive(daemon.pid)) process.kill(daemon.pid);
@@ -1002,7 +1056,8 @@ async function installCommand(flags: Record<string, string>) {
   agentctl:  ${paths.script()}
   Hooks:     ${paths.claudeSettings()}${backup ? `\n  Backup:    ${backup}` : ''}
   Messages:  ${messages ? 'on: you can send messages to these sessions from Agent Manager Delux' : 'off (--allow-messages turns them on)'}
-  Updates:   ${autoUpdate ? 'on: "Auto-update all PCs" in Agent Manager Delux updates agentctl here (--no-auto-update turns it off)' : 'off: update with the update sentence (--auto-update turns them on)'}
+  Approvals: ${approvals ? 'on: you can resolve these sessions’ permission prompts and questions from Agent Manager Delux' : 'off (--allow-approvals turns them on)'}
+  Updates:  ${autoUpdate ? 'on: "Auto-update all PCs" in Agent Manager Delux updates agentctl here (--no-auto-update turns it off)' : 'off: update with the update sentence (--auto-update turns them on)'}
 New Claude Code sessions on this PC now appear at ${url}/agents within a few seconds.
 Sessions that are already open start reporting once Claude Code reloads its settings.`);
 }
@@ -1065,6 +1120,13 @@ async function doctorCommand() {
     lines.push(`Messages:   on; ${ready} of ${live.length} open sessions can take one (the rest after their next hook event)`);
   } else {
     lines.push('Messages:   off (agentctl install --allow-messages turns them on)');
+  }
+  if (config?.approvals) {
+    const hooked = settings ? hasPermitHook(settings) : false;
+    const waiting = live.reduce((n, s) => n + listPermits(s.sessionId).filter((p) => isAlive(p.pid)).length, 0);
+    lines.push(`Approvals:  on; ${hooked ? `${waiting} prompt${waiting === 1 ? '' : 's'} waiting for a decision now` : 'but its hook is missing (run agentctl install --allow-approvals)'}`);
+  } else {
+    lines.push('Approvals:  off (agentctl install --allow-approvals turns them on)');
   }
   const attempt = lastAttempt();
   lines.push(
