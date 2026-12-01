@@ -259,6 +259,8 @@ export interface MachineRecord {
   kind: AgentKind;
   beatAt: string;
   agentctl: AgentctlState;
+  /** When the manager first heard it run this agentctl. Missing on PCs last heard from before this was kept. */
+  agentctlSince?: string;
 }
 
 /** GET /api/v1/agentctl, as the owner: the deployed agentctl, the update request, and every PC. */
