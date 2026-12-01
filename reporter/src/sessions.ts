@@ -35,6 +35,8 @@ export interface SubagentRecord {
 
 /** What the session is on beyond what each hook event says (see context.ts). */
 export interface SessionContext {
+  /** The `at` of the update note this session was shown (notice.ts). */
+  noticeSeen?: string;
   /** Set by `agentctl story`; wins over the story worked out from the branch and title. */
   story?: string;
   /** Set by `agentctl task`; wins until the person's next prompt. */
