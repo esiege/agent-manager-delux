@@ -9,6 +9,8 @@ import {
   LIMITS,
   maskSecrets,
   releasedAtOf,
+  releaseTypeOf,
+  RELEASE_TYPES,
   validateRelease,
   type AgentEvent,
   type Release,
@@ -81,6 +83,8 @@ export const createRelease: Handler = async (req, ctx) => {
     agentName: agent.name,
     kind: agent.kind,
     project,
+    // A resend without a type keeps the one sent before.
+    ...((input.type ?? existing?.type) ? { type: input.type ?? existing?.type } : {}),
     machine: agent.machine,
     version: maskSecrets(input.version),
     title: input.title !== undefined ? mask(input.title) : (existing?.title ?? null),
@@ -123,11 +127,13 @@ export const createRelease: Handler = async (req, ctx) => {
   return ok(body, existing ? 200 : 201);
 };
 
-/** GET /api/v1/releases[?game=<name>][&limit=<n>]: newest release date first. */
+/** GET /api/v1/releases[?game=<name>][&type=<game|website|artifact>][&limit=<n>]: newest release date first. */
 export const listReleases: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
   const params = query(req);
   const game = params.get('game')?.trim().toLowerCase();
+  const type = params.get('type')?.trim().toLowerCase();
+  if (type && !(RELEASE_TYPES as readonly string[]).includes(type)) throw new HttpError(400, `type must be one of ${RELEASE_TYPES.join(', ')}`);
   const limitParam = params.get('limit');
   const limit = limitParam === null ? DEFAULT_RELEASES : Number(limitParam);
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_RELEASES) {
@@ -136,9 +142,9 @@ export const listReleases: Handler = async (req, ctx) => {
   // Read them all, then filter and order by release date here: there are few releases, a game's
   // may be old, and an old one announced today belongs further down. Older ones lack a date.
   const found = (await ctx.store.listReleases(MAX_RELEASES)).map((r) => ({ ...r, releasedAt: releasedAtOf(r), screenshots: r.screenshots ?? [] }));
-  const matching = (game ? found.filter((r) => (r.project ?? '').toLowerCase() === game) : found).sort(
-    (a, b) => b.releasedAt.localeCompare(a.releasedAt) || b.createdAt.localeCompare(a.createdAt),
-  );
+  const matching = found
+    .filter((r) => (!game || (r.project ?? '').toLowerCase() === game) && (!type || releaseTypeOf(r) === type))
+    .sort((a, b) => b.releasedAt.localeCompare(a.releasedAt) || b.createdAt.localeCompare(a.createdAt));
   const body: ReleasesResponse = {
     now: ctx.now().toISOString(),
     releases: matching.slice(0, limit),

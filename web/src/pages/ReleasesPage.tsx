@@ -2,11 +2,12 @@
 // is, with its screenshots, change notes and what the agent has to say about it. The newest release
 // of each game is marked Latest, and "Latest only" hides the rest. Each release folds to a row: the
 // latest of each game start open and older ones folded, and Collapse all and Expand all fold or open
-// them all. Filters pick a game, agent or PC; they live in the URL, and ?id= opens on one.
+// them all. Filters pick a game, type (game, website or artifact), agent or PC; they live in the URL,
+// and ?id= opens on one.
 // Playtest notes: any number of notes on a release. Saving sends each to the agent that released it
 // as a Feedback item, already answered, so it shows on the Feedback tab under In progress.
 
-import { FEEDBACK_STATUS_LABEL, LIMITS, releasedAtOf, type Feedback, type FeedbackListResponse, type FeedbackMedia, type Release, type ReleasesResponse } from '@agent-manager-delux/shared';
+import { FEEDBACK_STATUS_LABEL, LIMITS, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseTypeOf, type Feedback, type FeedbackListResponse, type FeedbackMedia, type Release, type ReleasesResponse } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, FileButton, Group, Paper, Select, Stack, Switch, Text, Textarea, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconPlus, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -334,6 +335,9 @@ function ReleaseCard(props: ReleaseCardProps) {
                     Latest
                   </Badge>
                 )}
+                <Badge size="sm" color="gray" variant="outline" tt="none">
+                  {RELEASE_TYPE_LABEL[releaseTypeOf(r)]}
+                </Badge>
               </Group>
               {r.title && (
                 <Text fw={500} style={{ overflowWrap: 'anywhere' }}>
@@ -445,6 +449,11 @@ export function ReleasesPage() {
     return by;
   }, [notesPoll.data]);
   const games = useMemo(() => choices(everything, gameOf), [everything]);
+  // Only the types some release has, in their own order.
+  const types = useMemo(() => {
+    const present = new Set(everything.map(releaseTypeOf));
+    return RELEASE_TYPES.filter((t) => present.has(t)).map((t) => ({ value: t as string, label: RELEASE_TYPE_LABEL[t] }));
+  }, [everything]);
   const agentNames = useMemo(() => choices(everything, (r) => r.agentName), [everything]);
   const machines = useMemo(() => choices(everything, (r) => r.machine), [everything]);
   // The list is newest release first, so the first of each game is its latest.
@@ -459,11 +468,20 @@ export function ReleasesPage() {
     return v && list.includes(v) ? v : null;
   };
   const game = pickIn('game', games);
+  const type = pickIn(
+    'type',
+    types.map((t) => t.value),
+  );
   const agentName = pickIn('agent', agentNames);
   const machine = pickIn('pc', machines);
-  const activeCount = [game, agentName, machine].filter(Boolean).length;
+  const activeCount = [game, type, agentName, machine].filter(Boolean).length;
   const shown = everything.filter(
-    (r) => (!latestOnly || latestIds.has(r.id)) && (!game || gameOf(r) === game) && (!agentName || r.agentName === agentName) && (!machine || r.machine === machine),
+    (r) =>
+      (!latestOnly || latestIds.has(r.id)) &&
+      (!game || gameOf(r) === game) &&
+      (!type || releaseTypeOf(r) === type) &&
+      (!agentName || r.agentName === agentName) &&
+      (!machine || r.machine === machine),
   );
   const olderCount = everything.length - latestIds.size;
   // A linked release always opens.
@@ -477,7 +495,7 @@ export function ReleasesPage() {
   const focusFound = Boolean(focusId && everything.some((r) => r.id === focusId));
   useEffect(() => {
     if (!focusFound || !focusId) return;
-    update({ game: null, agent: null, pc: null, show: null });
+    update({ game: null, type: null, agent: null, pc: null, show: null });
     requestAnimationFrame(() => document.getElementById(`release-${focusId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     // Only when the link's release first appears.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -510,10 +528,11 @@ export function ReleasesPage() {
         <Stack gap="md" maw={960}>
           <FilterBar activeCount={activeCount}>
             <Select label="Game" placeholder="All games" data={games} value={game} onChange={(v) => update({ game: v })} clearable searchable size="xs" w={200} />
+            <Select label="Type" placeholder="All types" data={types} value={type} onChange={(v) => update({ type: v })} clearable size="xs" w={130} />
             <Select label="Agent" placeholder="All agents" data={agentNames} value={agentName} onChange={(v) => update({ agent: v })} clearable searchable size="xs" w={180} />
             <Select label="PC" placeholder="All PCs" data={machines} value={machine} onChange={(v) => update({ pc: v })} clearable searchable size="xs" w={150} />
             {activeCount > 0 && (
-              <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ game: null, agent: null, pc: null })}>
+              <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ game: null, type: null, agent: null, pc: null })}>
                 Clear filters
               </Button>
             )}

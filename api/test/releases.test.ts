@@ -195,6 +195,21 @@ describe('releases', () => {
     expect(limited.truncated).toBe(true);
   });
 
+  it('keeps the type an agent gives, works it out from the link otherwise, and filters by it', async () => {
+    expect(((await send({ type: 'Website' })).body as ReleaseCreateResponse).stored.type).toBe('website');
+    // A resend without a type keeps it.
+    expect(((await send({ notes: 'fixed' })).body as ReleaseCreateResponse).stored.type).toBe('website');
+    await send({ version: 'guide 1.0', url: 'https://claude.ai/artifact/abc123' });
+    await send({ version: 'v0.21.0' });
+    expect((await send({ version: 'v0.22.0', type: 'mod' })).status).toBe(400);
+
+    const versions = async (type: string) => (await list(`/api/v1/releases?type=${type}`)).releases.map((r) => r.version).sort();
+    expect(await versions('website')).toEqual(['v0.20.0']);
+    expect(await versions('artifact')).toEqual(['guide 1.0']);
+    expect(await versions('game')).toEqual(['v0.21.0']);
+    expect((await call(listReleases, 'GET', '/api/v1/releases?type=mod', { owner: true })).status).toBe(400);
+  });
+
   it('refuses a missing link, a link that is not http, and an unknown agent', async () => {
     expect((await send({ url: undefined })).status).toBe(400);
     const notHttp = await send({ url: 'ftp://example.com/x' });

@@ -1,6 +1,6 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **11** · Updated: **2026-11-30**
+Instructions version: **12** · Updated: **2026-11-30**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
@@ -152,9 +152,10 @@ node "$HOME/.agent-manager/agentctl.js" release "v0.20.0"   --url https://github
 - **`--link "<label>=<url>"`** adds more links (downloads, store pages), up to 8. **`--title`** names the release.
 - **`--screenshot <file>`** attaches a picture of the release (PNG, JPEG, WebP or GIF, up to 8 MB), up to 6. Pick what shows it off best: the title screen, the new level. On a resend, screenshots replace the ones sent before; `--screenshot ""` removes them.
 - **`--game <name>`** says which game or app it is; it defaults to this session's project.
+- **`--type <game|website|artifact>`** says what it is: `game` for a build of a game, `website` for a site or web app you deployed, `artifact` for a published page (a guide, a roadmap, a promo page). Give it on every release: the person filters the tab by it. Left out, a link to a Claude artifact counts as an artifact and anything else as a game.
 - **`--date <YYYY-MM-DD>`** is when it came out; it defaults to now. Give it when announcing an older release, so the list stays in release order.
 - Sending the same game and version again **corrects** that release instead of adding another: only what you give changes, and `--url` isn't needed then. `agentctl release "v0.20.0" --notes-file CHANGELOG-0.20.md` fixes the notes; `--date 2025-03-14` fixes the date; an empty value clears one (`--comment ""`, `--link ""`).
-- `agentctl release list [--game <name>]` lists the releases sent so far; `--json` on either prints JSON.
+- `agentctl release list [--game <name>] [--type <type>]` lists the releases sent so far; `--json` on either prints JSON.
 
 ### Running a loop
 

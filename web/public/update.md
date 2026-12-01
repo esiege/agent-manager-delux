@@ -1,6 +1,6 @@
 # Agent Manager Delux: update to the latest
 
-Updated: **2026-11-30** · Instructions version: **11**
+Updated: **2026-11-30** · Instructions version: **12**
 
 You are an AI agent on a PC that already reports to Agent Manager Delux, and the person wants this PC on the latest version. This page tells you how. It takes a minute and changes nothing else on the PC. (Setting up a new PC? Use `$MANAGER_URL/instructions.md` instead.)
 
@@ -12,14 +12,18 @@ Run:
 node "$HOME/.agent-manager/agentctl.js" version
 ```
 
-- It prints `agentctl, instructions version 11 (2026-11-30)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
+- It prints `agentctl, instructions version 12 (2026-11-30)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
 - It prints an older version, a version without a date, or nothing (the file is missing): follow the steps below. If the file is missing, this PC was never set up: follow `$MANAGER_URL/instructions.md` instead.
 
 - **`$MANAGER_URL`** below means the address you fetched this page from, without `/update.md` (for example `https://agents.example.net`).
 - If a tool gave you a summary of this page, fetch the raw file (`curl -fsSL $MANAGER_URL/update.md`) so you have the exact commands.
 - **The machine key is a secret.** It is never on this page and the update doesn't need it on the command line: `install` reuses the saved one. Don't print it, log it or write it anywhere.
 
-## What's new in version 11
+## What's new in version 12
+
+- **Release types**: `agentctl release` takes `--type <game|website|artifact>`: a build of a game, a site or web app you deployed, or a published page (a guide, a roadmap, a promo page). Give it on every release from now on: the Releases tab has a Type filter. To set it on releases you sent before, send each again with just the type: `agentctl release "v1.2.0" --game "<its game>" --type artifact`. See "Announcing a release" in `$MANAGER_URL/instructions.md`.
+
+## In version 11
 
 - **Approvals** (optional, off by default): the person can resolve a session's permission prompt from its page in Agent Manager Delux, with **Resolve and approve** or **Deny**, and answer a session's question on the Feedback tab, instead of going to the PC. It's set separately on each PC, and this update doesn't turn it on: only run `agentctl install --allow-approvals` if the person asks for it. See "Approvals from Agent Manager Delux" in `$MANAGER_URL/instructions.md`. Nothing changes in the `CLAUDE.md` section.
 
@@ -88,7 +92,7 @@ node "$HOME/.agent-manager/agentctl.js" version
    node "$HOME/.agent-manager/agentctl.js" install --allow-messages
    ```
 4. Check:
-   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 11`.
+   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 12`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Updates: on`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Hooks: installed`, `Messages: on` and `Connection: OK`.
 5. Update the `## Agent Manager Delux` section (older installs call it `## Agent Manager`) of the user's `~/.claude/CLAUDE.md` (and of the project's `CLAUDE.md`, if it has one) to the text below. Replace the old section rather than adding a second one; add it if there is none. Leave the rest of the file alone.
