@@ -154,7 +154,9 @@ export const api = {
   sendMessage: (input: SendMessageInput) => request<SendMessageResponse>('/messages', { method: 'POST', body: input }),
   feedback: (signal?: AbortSignal) => request<FeedbackListResponse>('/feedback', { signal }),
   releases: (signal?: AbortSignal) => request<ReleasesResponse>('/releases?limit=500', { signal }),
-  addReleaseNotes: (id: string, notes: string[]) => request<ReleaseNotesResponse>('/releases/notes', { method: 'POST', body: { id, notes } }),
+  /** Playtest notes on a release. `draft` keeps them open, to attach pictures to before sending each (respondFeedback). */
+  addReleaseNotes: (id: string, notes: string[], draft = false) =>
+    request<ReleaseNotesResponse>('/releases/notes', { method: 'POST', body: { id, notes, ...(draft ? { draft: true } : {}) } }),
   loops: (signal?: AbortSignal) => request<LoopsResponse>('/loops', { signal }),
   /** Edits a loop's instructions, asks for another cadence, or pauses it. Only what's given changes. */
   updateLoop: (id: string, change: Omit<LoopUpdateInput, 'id'>) => request<{ loop: LoopView }>('/loops/update', { method: 'POST', body: { id, ...change } }),
