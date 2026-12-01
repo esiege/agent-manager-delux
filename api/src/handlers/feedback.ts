@@ -24,6 +24,7 @@ import {
   effectiveState,
   feedbackNextSteps,
   maskSecrets,
+  releaseNameOf,
   readFeedbackAnswers,
   readFeedbackCaptions,
   readFeedbackForm,
@@ -739,7 +740,7 @@ export async function playtestNote(ctx: Ctx, release: Release, by: string, text:
   const agent = await ctx.store.getAgent(release.agentId);
   if (!agent) throw new HttpError(404, `The agent that sent ${release.version} (${release.agentName}) is gone, so there's no one to send notes to`);
   const at = ctx.now().toISOString();
-  const game = release.project ?? release.agentName;
+  const game = releaseNameOf(release);
   const firstLine = text.split(/\r?\n/).find((l) => l.trim())?.trim() ?? text;
   const short = firstLine.length > 100 ? `${firstLine.slice(0, 99)}…` : firstLine;
   const open: Feedback = {

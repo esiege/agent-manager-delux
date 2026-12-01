@@ -1,6 +1,6 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **13** · Updated: **2026-12-01**
+Instructions version: **14** · Updated: **2026-12-01**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
@@ -151,10 +151,11 @@ node "$HOME/.agent-manager/agentctl.js" release "v0.20.0"   --url https://github
 - **`--comment`** is what you have to say about it: what to try first, what's known to be rough, what's next.
 - **`--link "<label>=<url>"`** adds more links (downloads, store pages), up to 8. **`--title`** names the release.
 - **`--screenshot <file>`** attaches a picture of the release (PNG, JPEG, WebP or GIF, up to 8 MB), up to 6. Pick what shows it off best: the title screen, the new level. On a resend, screenshots replace the ones sent before; `--screenshot ""` removes them.
-- **`--game <name>`** says which game or app it is; it defaults to this session's project.
+- **`--game <name>`** says which game or app it is; it defaults to this session's project. Use one name for everything that belongs to it: the person filters the tab by it, so "Vanworld" and "Vanworld Field Guide" would show as two projects.
+- **`--product <name>`** names the thing released when it isn't the game or app itself: its field guide, promo site or roadmap. Keep `--game` as the game and give `--product "Field Guide"`, on every send of that product: each product has its own versions and its own Latest. To fix releases sent under a name of their own: `agentctl release move "Vanworld Field Guide" --game "Vanworld" --product "Field Guide"` (`--dry-run` shows what it would move).
 - **`--type <game|website|artifact>`** says what it is: `game` for a build of a game, `website` for a site or web app you deployed, `artifact` for a published page (a guide, a roadmap, a promo page). Give it on every release: the person filters the tab by it. Left out, a link to a Claude artifact counts as an artifact and anything else as a game.
 - **`--date <YYYY-MM-DD>`** is when it came out; it defaults to now. Give it when announcing an older release, so the list stays in release order.
-- Sending the same game and version again **corrects** that release instead of adding another: only what you give changes, and `--url` isn't needed then. `agentctl release "v0.20.0" --notes-file CHANGELOG-0.20.md` fixes the notes; `--date 2025-03-14` fixes the date; an empty value clears one (`--comment ""`, `--link ""`).
+- Sending the same game, product and version again **corrects** that release instead of adding another: only what you give changes, and `--url` isn't needed then. `agentctl release "v0.20.0" --notes-file CHANGELOG-0.20.md` fixes the notes; `--date 2025-03-14` fixes the date; an empty value clears one (`--comment ""`, `--link ""`).
 - `agentctl release list [--game <name>] [--type <type>]` lists the releases sent so far; `--json` on either prints JSON.
 
 ### Running a loop
@@ -342,7 +343,7 @@ Ask the person for feedback; they answer on the Feedback tab or from an email. T
 
 ### Releases: `POST $MANAGER_URL/api/v1/releases`
 
-Announce a release on the Releases tab. The body: `agentId`, `version` (up to 80), `url` (where the release is; http or https), and optionally `title`, `notes` (Markdown change notes, up to 20,000), `comment` (up to 4,000), `links` (up to 8 of `{"label", "url"}`), `project` (the game; defaults to the agent's project) and `releasedAt` (when it came out, ISO 8601 or a date like `2025-03-14`; defaults to now). Sending the same project and version again corrects that release: fields left out keep their values (so `url` is only required the first time), and `null` or `""` clears one. The answer's `updated` says which happened, and `releaseUrl` links to it. `clearScreenshots: true` removes its screenshots. `POST /api/v1/releases/screenshot?id=<release id>&name=<file name>` adds one (up to 6): the body is the picture itself (PNG, JPEG, WebP or GIF, up to 8 MB) with its `Content-Type`. `GET /api/v1/releases[?game=<name>][&limit=<n>]` lists releases, newest release date first.
+Announce a release on the Releases tab. The body: `agentId`, `version` (up to 80), `url` (where the release is; http or https), and optionally `title`, `notes` (Markdown change notes, up to 20,000), `comment` (up to 4,000), `links` (up to 8 of `{"label", "url"}`), `project` (the game; defaults to the agent's project: one name for everything that belongs to it), `product` (the thing released when it isn't the game itself, such as "Field Guide"; give it on every send of one) and `releasedAt` (when it came out, ISO 8601 or a date like `2025-03-14`; defaults to now). Sending the same project, product and version again corrects that release: fields left out keep their values (so `url` is only required the first time), and `null` or `""` clears one. The answer's `updated` says which happened, and `releaseUrl` links to it. `clearScreenshots: true` removes its screenshots. `POST /api/v1/releases/screenshot?id=<release id>&name=<file name>` adds one (up to 6): the body is the picture itself (PNG, JPEG, WebP or GIF, up to 8 MB) with its `Content-Type`. `GET /api/v1/releases[?game=<name>][&limit=<n>]` lists releases, newest release date first. `POST /api/v1/releases/move` with `{"from": "<game name they have now>", "project": "<the game>", "product": "<name>"}` puts releases sent under the wrong game name under the right one.
 
 ### Loops: `POST $MANAGER_URL/api/v1/loops/run`
 

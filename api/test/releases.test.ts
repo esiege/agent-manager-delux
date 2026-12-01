@@ -6,6 +6,7 @@ import {
   type FeedbackInboxResponse,
   type FeedbackListResponse,
   type ReleaseCreateResponse,
+  type ReleaseMoveResponse,
   type ReleaseNotesResponse,
   type ReleasesResponse,
 } from '@agent-manager-delux/shared';
@@ -14,7 +15,7 @@ import { report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { agent } from '../src/handlers/read';
 import { feedbackInbox, feedbackList } from '../src/handlers/feedback';
-import { addReleaseNotes, addReleaseScreenshot, createRelease, deleteRelease, listReleases, releaseScreenshot } from '../src/handlers/releases';
+import { addReleaseNotes, addReleaseScreenshot, createRelease, deleteRelease, listReleases, moveReleases, releaseScreenshot } from '../src/handlers/releases';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
 import { MemoryStore } from '../src/store/memory';
@@ -112,6 +113,43 @@ describe('releases', () => {
     expect(second.stored.updatedAt).toBe('2026-11-16T13:00:00.000Z');
     expect(second.stored.comment).toBeNull();
     expect((await list()).releases).toHaveLength(1);
+  });
+
+  it('keeps a product of a game apart from the game: its own versions, under the same game', async () => {
+    const game = (await send({ version: 'v1.0.0' })).body as ReleaseCreateResponse;
+    const guide = (await send({ version: 'v1.0.0', product: 'Field Guide', url: 'https://claude.ai/artifact/abc' })).body as ReleaseCreateResponse;
+    expect(guide.updated).toBe(false);
+    expect(guide.stored.id).not.toBe(game.stored.id);
+    expect(guide.stored).toMatchObject({ project: 'Twisted Vanworld', product: 'Field Guide' });
+    const again = (await send({ version: 'V1.0.0', product: 'field guide', notes: '- More bugs' })).body as ReleaseCreateResponse;
+    expect(again.updated).toBe(true);
+    expect(again.stored.id).toBe(guide.stored.id);
+    expect((await list('/api/v1/releases?game=twisted%20vanworld')).releases).toHaveLength(2);
+  });
+
+  it('moves releases sent under a name of their own to their game, as a product of it', async () => {
+    const guide = (await send({ project: 'Twisted Vanworld Field Guide', version: 'v1.0.0' })).body as ReleaseCreateResponse;
+    await send({ project: 'Twisted Vanworld Field Guide', version: 'v1.1.0' });
+    await send({ product: 'Field Guide', version: 'v1.1.0' });
+    await send({ version: 'v0.20.0' });
+    const move = (body: Record<string, unknown>, withKey = key) => call(moveReleases, 'POST', '/api/v1/releases/move', { key: withKey, body });
+    expect((await move({ from: 'Twisted Vanworld Field Guide', project: 'Twisted Vanworld' }, '')).status).toBe(401);
+    expect((await move({ from: 'Twisted Vanworld Field Guide' })).status).toBe(400);
+    const dry = (await move({ from: 'twisted vanworld field guide', project: 'Twisted Vanworld', product: 'Field Guide', test: true })).body as ReleaseMoveResponse;
+    expect(dry).toMatchObject({ test: true, moved: ['v1.0.0'], skipped: ['v1.1.0'] });
+    expect((await list('/api/v1/releases?game=Twisted%20Vanworld%20Field%20Guide')).releases).toHaveLength(2);
+
+    const done = (await move({ from: 'twisted vanworld field guide', project: 'Twisted Vanworld', product: 'Field Guide' })).body as ReleaseMoveResponse;
+    expect(done).toMatchObject({ test: false, moved: ['v1.0.0'], skipped: ['v1.1.0'] });
+    const moved = (await list()).releases.find((r) => r.id === guide.stored.id)!;
+    expect(moved).toMatchObject({ project: 'Twisted Vanworld', product: 'Field Guide', version: 'v1.0.0' });
+
+    // A resend finds the moved release, though its id came from the old name.
+    const again = (await send({ product: 'Field Guide', version: 'v1.0.0', comment: 'Moved.' })).body as ReleaseCreateResponse;
+    expect(again.updated).toBe(true);
+    expect(again.stored.id).toBe(guide.stored.id);
+    // The old name is free again.
+    expect(((await send({ project: 'Twisted Vanworld Field Guide', version: 'v1.0.0' })).body as ReleaseCreateResponse).updated).toBe(false);
   });
 
   it('corrects only what a resend gives, without needing the link again', async () => {

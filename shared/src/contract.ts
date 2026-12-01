@@ -4,7 +4,7 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 13;
+export const INSTRUCTIONS_VERSION = 14;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-01';
 
@@ -1323,8 +1323,11 @@ export interface ReleaseInput {
   /** What the agent has to say about it: what to try first, what's known to be rough. */
   comment?: string | null;
   links?: ReleaseLink[];
-  /** The game or app released. Defaults to the agent's project. */
+  /** The game or app released: one name for everything that belongs to it. Defaults to the agent's project. */
   project?: string | null;
+  /** The thing released, when it isn't the game or app itself: "Field Guide", "Promo Site". Part of
+   *  which release this is, so give it on every send of one. */
+  product?: string | null;
   /** What it is. Left out, it's worked out from the link: see releaseTypeOf(). */
   type?: ReleaseType;
   /** When it was released (ISO 8601; a date such as "2025-03-14" will do). Defaults to now, so
@@ -1345,13 +1348,15 @@ export interface ReleaseScreenshot {
 }
 
 export interface Release {
-  /** From the game and version, so sending them again updates this release. */
+  /** From the game, product and version when first sent; it stays when the release is moved. */
   id: string;
   agentId: string;
   agentName: string;
   kind: AgentKind;
   /** The game or app; null when neither the release nor the agent named one. */
   project: string | null;
+  /** The thing released, when it isn't the game or app itself ("Field Guide"). Missing or null: the game itself. */
+  product?: string | null;
   /** What it is. Missing when the agent didn't say: read releaseTypeOf(). */
   type?: ReleaseType;
   machine: string;
@@ -1379,6 +1384,34 @@ const CLAUDE_ARTIFACT = /^https:\/\/claude\.ai\/(?:[a-z]+\/)?artifacts?\//i;
 /** What a release is: what the agent said, or else an artifact when its link is a Claude artifact, and a game otherwise. */
 export const releaseTypeOf = (r: Pick<Release, 'url'> & { type?: ReleaseType | null }): ReleaseType =>
   r.type ?? (CLAUDE_ARTIFACT.test(r.url) ? 'artifact' : 'game');
+
+/** What a release is of: its game, with its product when it has one ("Vanworld · Field Guide"). */
+export const releaseNameOf = (r: Pick<Release, 'project' | 'agentName'> & { product?: string | null }): string =>
+  `${r.project ?? r.agentName}${r.product ? ` · ${r.product}` : ''}`;
+
+/** POST /api/v1/releases/move, with a machine key: puts every release sent under one game name
+ *  under another, to fix releases announced under the wrong name. Their ids, and so their links,
+ *  notes and screenshots, stay. */
+export interface ReleaseMoveInput {
+  /** The game name they have now. */
+  from: string;
+  /** Only the ones with this product; null or "" for the ones without. Left out: all of them. */
+  fromProduct?: string | null;
+  /** The game they belong to. */
+  project: string;
+  /** The product to give them; null or "" for none. Left out: each keeps its own. */
+  product?: string | null;
+  test?: boolean;
+}
+
+export interface ReleaseMoveResponse {
+  ok: true;
+  test: boolean;
+  /** The versions moved. */
+  moved: string[];
+  /** The versions left alone: the game already has that product and version. */
+  skipped: string[];
+}
 
 /** POST /api/v1/releases/notes, as the owner: playtest notes on a release. Each becomes a Feedback
  *  item that's already answered, so it goes to the agent and shows as In progress. */

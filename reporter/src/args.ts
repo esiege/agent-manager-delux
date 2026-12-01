@@ -21,6 +21,7 @@ export const SWITCHES = new Set([
   'screen',
   'idle',
   'tests',
+  'dry-run',
 ]);
 
 /** Flags that can be given more than once; every value is kept in `lists`. */
