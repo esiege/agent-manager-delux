@@ -1,0 +1,158 @@
+// The header's tabs, and this browser's order for them and which ones it hides (Settings, "Header tabs").
+
+import {
+  IconAdjustmentsHorizontal,
+  IconChartHistogram,
+  IconCompass,
+  IconGauge,
+  IconKey,
+  IconLayoutDashboard,
+  IconMessageQuestion,
+  IconRadar2,
+  IconRepeat,
+  IconRobot,
+  IconRocket,
+  type Icon,
+} from '@tabler/icons-react';
+import { useMemo, useSyncExternalStore } from 'react';
+
+export interface NavTab {
+  to: string;
+  label: string;
+  icon: Icon;
+}
+
+/** The built-in order. */
+export const TABS: readonly NavTab[] = [
+  { to: '/', label: 'Overview', icon: IconRadar2 },
+  { to: '/dashboard', label: 'Dashboard', icon: IconLayoutDashboard },
+  { to: '/feedback', label: 'Feedback', icon: IconMessageQuestion },
+  { to: '/releases', label: 'Releases', icon: IconRocket },
+  { to: '/loops', label: 'Loops', icon: IconRepeat },
+  { to: '/reporting', label: 'Reporting', icon: IconChartHistogram },
+  { to: '/performance', label: 'Game', icon: IconGauge },
+  { to: '/agents', label: 'Agents', icon: IconRobot },
+  { to: '/instructions', label: 'Instructions', icon: IconCompass },
+  { to: '/keys', label: 'Keys', icon: IconKey },
+  { to: '/settings', label: 'Settings', icon: IconAdjustmentsHorizontal },
+];
+
+/** Settings always shows: it's the way back to the hidden ones. */
+export const ALWAYS_SHOWN = '/settings';
+
+const KEY = 'am:navTabs';
+
+interface Saved {
+  /** Tab paths, in the order picked. A tab added since then sits where the built-in order puts it. */
+  order: string[];
+  hidden: string[];
+}
+
+const EMPTY: Saved = { order: [], hidden: [] };
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+function load(): Saved {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? 'null');
+    if (raw && typeof raw === 'object') {
+      const saved = raw as Record<string, unknown>;
+      return { order: strings(saved.order), hidden: strings(saved.hidden) };
+    }
+  } catch {
+    // No storage, or something else's value under the key: the built-in tabs.
+  }
+  return EMPTY;
+}
+
+let state = load();
+const listeners = new Set<() => void>();
+
+function commit(next: Saved): void {
+  state = next;
+  try {
+    if (next.order.length === 0 && next.hidden.length === 0) localStorage.removeItem(KEY);
+    else localStorage.setItem(KEY, JSON.stringify(next));
+  } catch {
+    // Private mode or a full disk: the change lasts for this page only.
+  }
+  listeners.forEach((listener) => listener());
+}
+
+if (typeof window !== 'undefined') {
+  // Another browser tab changed them.
+  window.addEventListener('storage', (event) => {
+    if (event.key !== null && event.key !== KEY) return;
+    state = load();
+    listeners.forEach((listener) => listener());
+  });
+}
+
+/** Every tab in the picked order. A tab the saved order doesn't know goes after its built-in neighbor. */
+function ordered(saved: Saved): NavTab[] {
+  const known = new Map(TABS.map((tab) => [tab.to, tab]));
+  const result: NavTab[] = [];
+  for (const to of saved.order) {
+    const tab = known.get(to);
+    if (tab && !result.includes(tab)) result.push(tab);
+  }
+  TABS.forEach((tab, index) => {
+    if (result.includes(tab)) return;
+    const before = index > 0 ? result.indexOf(TABS[index - 1]!) : -1;
+    result.splice(before + 1, 0, tab);
+  });
+  return result;
+}
+
+/** Puts a tab at a place in the list (0 is first). */
+export function moveTab(to: string, index: number): void {
+  const order = ordered(state).map((tab) => tab.to);
+  const from = order.indexOf(to);
+  const target = Math.min(order.length - 1, Math.max(0, index));
+  if (from < 0 || from === target) return;
+  order.splice(from, 1);
+  order.splice(target, 0, to);
+  commit({ ...state, order });
+}
+
+export function setTabHidden(to: string, hidden: boolean): void {
+  if (to === ALWAYS_SHOWN) return;
+  const rest = state.hidden.filter((path) => path !== to);
+  commit({ ...state, hidden: hidden ? [...rest, to] : rest });
+}
+
+/** Back to the built-in order, with every tab showing. */
+export function resetTabs(): void {
+  commit(EMPTY);
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export interface NavTabsState {
+  /** Every tab, in the picked order. */
+  tabs: NavTab[];
+  /** The ones the header shows. */
+  visible: NavTab[];
+  isHidden: (to: string) => boolean;
+  /** Whether anything differs from the built-in tabs. */
+  changed: boolean;
+}
+
+export function useNavTabs(): NavTabsState {
+  const saved = useSyncExternalStore(subscribe, () => state);
+  return useMemo(() => {
+    const tabs = ordered(saved);
+    const isHidden = (to: string) => to !== ALWAYS_SHOWN && saved.hidden.includes(to);
+    return {
+      tabs,
+      visible: tabs.filter((tab) => !isHidden(tab.to)),
+      isHidden,
+      changed: tabs.some((tab, index) => tab !== TABS[index] || isHidden(tab.to)),
+    };
+  }, [saved]);
+}
