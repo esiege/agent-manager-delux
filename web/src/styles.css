@@ -1227,10 +1227,6 @@
   border-color: color-mix(in srgb, var(--mantine-color-green-6) 55%, var(--mantine-color-default-border));
 }
 
-.am-loop[data-status='late'] {
-  border-color: color-mix(in srgb, var(--am-series-nontechnical) 55%, var(--mantine-color-default-border));
-}
-
 .am-loop-facts {
   display: flex;
   flex-wrap: wrap;
