@@ -70,7 +70,21 @@ export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-const MODEL_FAMILIES = ['opus', 'sonnet', 'haiku', 'fable', 'mythos'];
+/**
+ * A prompt as a person would read it. Claude Code hands a session its background tasks' results
+ * as a block of tags, which isn't something anyone typed: that reads "A background task completed".
+ */
+export function promptText(prompt: string | null | undefined): string | null {
+  if (!prompt) return null;
+  if (!/^\s*<task-notification>/.test(prompt)) return prompt;
+  const tag = (name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(prompt)?.[1]?.trim() || null;
+  const summary = tag('summary');
+  if (summary) return summary;
+  const status = tag('status');
+  return status ? `A background task ${status}` : 'A background task reported back';
+}
+
+const MODEL_FAMILIES =['opus', 'sonnet', 'haiku', 'fable', 'mythos'];
 
 /**
  * A model id as people say it: "claude-opus-5-5" is "Opus 5.5", "claude-sonnet-4-5-20250929" is

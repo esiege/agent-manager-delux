@@ -3,7 +3,7 @@
 // PC holds the prompt open for the decision (approvals must be on there).
 
 import { MESSAGE_TTL_SECONDS, isRunning, type AgentPermission, type AgentView } from '@agent-manager-delux/shared';
-import { Alert, Anchor, Button, Group, List, Loader, Stack, Text } from '@mantine/core';
+import { Alert, Anchor, Button, Code, Group, List, Loader, Stack, Text } from '@mantine/core';
 import { IconCheck, IconHandStop, IconMessageQuestion, IconX } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -125,11 +125,11 @@ export function PermissionPrompts({ agent, onChange }: { agent: AgentView; onCha
     // Stopped on something this page wasn't told about: approvals are off on its PC, or it's an old agentctl.
     return (
       <Text size="sm" c="dimmed">
-        To resolve prompts like this from here, turn on approvals on {agent.machine}:{' '}
-        <Text span ff="monospace" size="sm">
-          agentctl install --allow-approvals
-        </Text>
-        . Until then, open the session below. <Anchor href="/instructions.md" target="_blank" size="sm">How it works</Anchor>
+        Open the session to answer its prompt. To answer prompts like this from here, turn on approvals on {agent.machine}:{' '}
+        <Code>agentctl install --allow-approvals</Code>{' '}
+        <Anchor href="/instructions.md" target="_blank" size="sm">
+          How it works
+        </Anchor>
       </Text>
     );
   }

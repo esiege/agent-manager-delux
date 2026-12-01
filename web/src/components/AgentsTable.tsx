@@ -19,7 +19,7 @@ import {
 } from '@tanstack/react-table';
 import { Link } from 'react-router';
 import type { AgentRow } from '../lib/agents';
-import { agentModel, agentPath, isOldSetup, kindLabel, modelLabel, plural, stateRank } from '../lib/labels';
+import { agentModel, agentPath, isOldSetup, kindLabel, modelLabel, plural, promptText, stateRank } from '../lib/labels';
 import { OldSetupBadge, StateBadge } from './Badges';
 import { CopyIcon } from './Copy';
 import { RelativeTime } from './Time';
@@ -200,7 +200,7 @@ export const AGENT_COLUMNS = [
     id: 'prompt',
     header: 'Prompt',
     sortingFn: 'text',
-    cell: ({ row }) => (row.original.prompt ? <Clamp text={row.original.prompt} /> : <Dash />),
+    cell: ({ row }) => (row.original.prompt ? <Clamp text={promptText(row.original.prompt) ?? ''} /> : <Dash />),
   }),
   col.accessor('runningChildren', {
     id: 'threads',
