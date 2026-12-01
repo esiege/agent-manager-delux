@@ -554,7 +554,14 @@ function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; 
   );
 }
 
-/** The runs, newest first: each a bar split by what it was doing, opening to what it did in each stretch. */
+/** How long a run bar is, unless the run went longer. */
+const BAR_SECONDS = 3600;
+
+/**
+ * The runs, newest first: each a bar of an hour (or the whole run, if longer), filled from the left
+ * by what it was doing and empty for the rest. The run going now sits in a panel at the top. A bar
+ * opens to what the run did in each stretch.
+ */
 function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: ColorOf }) {
   const [open, setOpen] = useState<string | null>(null);
   if (loop.runs.length === 0) {
@@ -564,7 +571,6 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
       </Text>
     );
   }
-  const longest = Math.max(1, ...loop.runs.map((r) => runSecondsOf(r, now)));
   const totals: Record<string, number> = {};
   for (const r of loop.runs) for (const [name, s] of runParts(loop, r, now)) totals[name] = (totals[name] ?? 0) + s;
   const legend = Object.entries(totals).sort((a, b) => (a[0] === UNNAMED || a[0] === NOTHING ? 1 : b[0] === UNNAMED || b[0] === NOTHING ? -1 : b[1] - a[1]));
@@ -584,8 +590,17 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
       <Stack gap={2}>
         {loop.runs.map((r) => {
           const expanded = open === r.id;
+          const current = !r.endedAt;
+          const seconds = runSecondsOf(r, now);
+          // A bar is an hour, or the whole run when it went longer; the run going now always has room left.
+          const scale = Math.max(BAR_SECONDS, current ? seconds * 1.15 : seconds);
           return (
-            <div key={r.id} className="am-loop-run" data-open={expanded || undefined}>
+            <div key={r.id} className="am-loop-run" data-open={expanded || undefined} data-current={current || undefined}>
+              {current && (
+                <Text size="xs" c="dimmed" px={8} pt={4}>
+                  Current run · {span(seconds * 1000)} so far
+                </Text>
+              )}
               <Tooltip
                 label={`${new Date(r.startedAt).toLocaleString()} · ${span(runSecondsOf(r, now) * 1000)} · ${!r.endedAt ? 'Running' : r.idle && !r.note ? 'Nothing to do' : (r.note ?? 'No note')}`}
                 multiline
@@ -594,7 +609,9 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
                 disabled={expanded}
               >
                 <UnstyledButton className="am-loop-run-row" onClick={() => setOpen(expanded ? null : r.id)} aria-expanded={expanded} aria-label={`Run started ${new Date(r.startedAt).toLocaleString()}: ${expanded ? 'hide' : 'show'} what it did`}>
-                  <RunBar loop={loop} run={r} now={now} colorOf={colorOf} longest={longest} plain />
+                  <div className="am-loop-run-track">
+                    <RunBar loop={loop} run={r} now={now} colorOf={colorOf} longest={scale} plain />
+                  </div>
                 </UnstyledButton>
               </Tooltip>
               {expanded && <RunDetail loop={loop} run={r} now={now} colorOf={colorOf} />}
