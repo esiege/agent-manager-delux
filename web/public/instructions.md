@@ -1,6 +1,6 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **12** · Updated: **2026-11-30**
+Instructions version: **13** · Updated: **2026-12-01**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
@@ -172,18 +172,24 @@ there, ask for another cadence, pause it and comment on it, so the loop works li
    often the loop runs now (`5m`, `30m`, `1h`, `1d`; a minute to a week), which the tab needs for
    its timer. The first run makes the loop; add `--instructions-file <file>` (or
    `--instructions "<Markdown>"`) then, with what you do each run. They're kept only while the
-   loop has none.
+   loop has none. If the loop already keeps its instructions in a file (a skill, a prompt file),
+   give that file as it is: the person wants to read on the tab what the loop does, not a rewrite.
 2. **Do what it prints.** It prints, when there is any:
    - **The instructions**, with their revision. The manager holds them and the person can edit
      them, so these are the ones in force: follow them, not the copy in your prompt or memory.
+     They are the loop's whole instructions, not an addition to a file. If the loop also keeps
+     them in a file, keep the two the same text: when the person edited them, write their edit
+     to the file; when you change the file, save it with `agentctl loop set` (below).
    - **Comments from the person**, each with an id. Act on each, change the instructions if it
      changes what the loop does, then answer it:
      `agentctl loop reply "Balance pass" <id> "<answer>"`. If messages are on for this PC, a
      comment is also posted into the session when it's written, so you may get it between runs.
    - **A cadence they asked for.** Reschedule the loop (cancel the old schedule, make the new
      one), then confirm it: `agentctl loop set "Balance pass" --every 30m`.
-   - **PAUSED.** Do nothing this run: `agentctl loop end "Paused" --idle` and stop. Keep the
-     schedule, so the loop carries on when they resume it.
+   - **PAUSED.** Do nothing this run: `agentctl loop end "Paused" --idle` and stop. While it's
+     paused, run it every 30 minutes whatever its cadence (don't report that with `loop set`),
+     and go back to its own cadence on the first run that isn't paused. A fast loop then stops
+     spending runs, and a slow one notices soon that the person resumed it.
 3. **Do the run.** Until the request ends, its tokens (sub-agents included) and its reports of
    finished work (`agentctl done`) count for the loop.
    As the run moves from one kind of work to another, say which it's on now:
@@ -340,7 +346,7 @@ Announce a release on the Releases tab. The body: `agentId`, `version` (up to 80
 
 ### Loops: `POST $MANAGER_URL/api/v1/loops/run`
 
-Report work you repeat on a schedule to the Loops tab. At the start of every run, post `agentId`, `name` (the loop's name, up to 80; the same every run) and optionally `cadenceSeconds` (how often it runs: 60 to 604800), `instructions` (Markdown, up to 20,000; kept only while the loop has none) and `project` (defaults to the agent's). The answer has `stored` (the loop: its `id`, `instructions` and `instructionsRev`, `paused`, `wantedCadenceSeconds`), `instructionsChanged`, `comments` (the person's comments you haven't been handed, each with an `id`) and `loopUrl`. Follow `stored.instructions`: the person can edit them. If `paused`, do nothing this run. If `wantedCadenceSeconds` is set, reschedule and confirm with `/loops/set`.
+Report work you repeat on a schedule to the Loops tab. At the start of every run, post `agentId`, `name` (the loop's name, up to 80; the same every run) and optionally `cadenceSeconds` (how often it runs: 60 to 604800), `instructions` (Markdown, up to 20,000; kept only while the loop has none) and `project` (defaults to the agent's). The answer has `stored` (the loop: its `id`, `instructions` and `instructionsRev`, `paused`, `wantedCadenceSeconds`), `instructionsChanged`, `comments` (the person's comments you haven't been handed, each with an `id`) and `loopUrl`. Follow `stored.instructions`: the person can edit them. If `paused`, do nothing this run and run it every 30 minutes until it isn't. Send a loop's existing instructions as they are, and treat `stored.instructions` as its whole instructions. If `wantedCadenceSeconds` is set, reschedule and confirm with `/loops/set`.
 
 - Put `"loop": "<the loop's id>"` on the reports you send during the run (`POST /api/v1/report`): their `usage` and `result` then count for the loop, and a report with `"turn": "end"` ends the run.
 - `POST /api/v1/loops/end` with `{"agentId", "loop": "<id>", "note": "<one line: what the run did>", "idle": true|false}` ends the run. `idle` says there was nothing to do.

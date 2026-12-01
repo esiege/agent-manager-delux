@@ -13,6 +13,8 @@ export const paths = {
   daemon: () => join(home(), 'daemon.json'),
   /** The last self-update agentctl tried (selfupdate.ts). */
   update: () => join(home(), 'update.json'),
+  /** What a self-update leaves for this PC's sessions to read (notice.ts). */
+  notice: () => join(home(), 'notice.json'),
   log: () => join(home(), 'reporter.log'),
   claudeSettings: () => process.env.CLAUDE_SETTINGS_PATH || join(homedir(), '.claude', 'settings.json'),
 };

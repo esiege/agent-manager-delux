@@ -47,6 +47,7 @@ import {
 import { releaseLinkArg } from './release';
 import { ConfigError, defaultMachineName, loadConfig, type Config } from './config';
 import { parseArgs, UsageError, type ParsedArgs } from './args';
+import { noticeAfterUpdate, noticeDue, noticeText, readNotice, versionOf, writeNotice } from './notice';
 import { ensureDaemon, runDaemon } from './daemon';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
@@ -749,7 +750,7 @@ async function loopCommand(args: ParsedArgs) {
     const quoted = `"${loop.name}"`;
     console.log(`Loop ${quoted}, run ${loop.runCount}: ${res.loopUrl}`);
     if (loop.paused) {
-      console.log(`\nPAUSED: the person paused this loop. Do nothing this run. End it with\n  agentctl loop end "Paused" --idle\nand stop. Keep its schedule, so it carries on when they resume it.`);
+      console.log(`\nPAUSED: the person paused this loop. Do nothing this run. End it with\n  agentctl loop end "Paused" --idle\nand stop. While it's paused, run it every 30 minutes whatever its cadence, and go back to its own cadence on the first run that isn't paused.`);
     }
     if (loop.wantedCadenceSeconds) {
       const now = loop.cadenceSeconds ? `it runs every ${formatCadence(loop.cadenceSeconds)} now` : 'it gave no cadence so far';
@@ -763,9 +764,9 @@ async function loopCommand(args: ParsedArgs) {
     }
     if (loop.instructions) {
       const by = loop.instructionsBy === 'owner' ? 'the person' : 'an agent';
-      console.log(`\nInstructions (revision ${loop.instructionsRev}, last edited by ${by}${res.instructionsChanged ? '; CHANGED since your last run' : ''}). Follow these, not an older copy:\n----\n${loop.instructions}\n----`);
+      console.log(`\nInstructions (revision ${loop.instructionsRev}, last edited by ${by}${res.instructionsChanged ? '; CHANGED since your last run' : ''}). These are the loop's whole instructions: follow them, not an older copy. If the loop keeps them in a file too, keep the file the same text.\n----\n${loop.instructions}\n----`);
     } else {
-      console.log(`\nNo instructions are saved for this loop. Save what you do each run, so the person can read and edit it:\n  agentctl loop set ${quoted} --instructions-file <file>`);
+      console.log(`\nNo instructions are saved for this loop. Save what the loop follows each run, as it is (its skill or prompt file, unchanged), so the person can read and edit it on the Loops tab:\n  agentctl loop set ${quoted} --instructions-file <file>`);
     }
     console.log(`\nWhen the run is done:\n  agentctl loop end "<one line: what this run did>"      (add --idle if there was nothing to do)`);
     return;
@@ -1012,6 +1013,9 @@ async function installCommand(flags: Record<string, string>) {
     // Wait for the old one to let go of its lock, so the new one doesn't think it's still beating.
     for (let i = 0; i < 50 && daemon && isAlive(daemon.pid); i++) await new Promise((r) => setTimeout(r, 100));
     ensureDaemon(paths.script(), { force: true });
+    // Nobody read update.md for this update: leave the sessions here a note about it.
+    const notice = noticeAfterUpdate(versionOf(`${paths.script()}.bak`), INSTRUCTIONS_VERSION, readNotice(), new Date());
+    if (notice) writeNotice(notice);
   }
   console.log(`Agent Manager Delux reporting is set up for ${machine} (instructions version ${INSTRUCTIONS_VERSION}, ${INSTRUCTIONS_UPDATED}).
   Config:    ${paths.config()}
@@ -1110,6 +1114,25 @@ async function doctorCommand() {
   console.log(lines.join('\n'));
 }
 
+/**
+ * After a self-update, tells the calling session once what happened and where to read what's new.
+ * Never fails the command it follows; JSON output stays JSON.
+ */
+function showUpdateNotice(flags: Record<string, string>) {
+  if ('json' in flags) return;
+  try {
+    const notice = readNotice();
+    if (!notice) return;
+    const s = findCallingSession();
+    const context = readContext(s.sessionId);
+    if (!noticeDue(notice, context.noticeSeen, new Date())) return;
+    console.log(noticeText(notice, loadConfig().url));
+    writeContext(s.sessionId, { ...readContext(s.sessionId), noticeSeen: notice.at });
+  } catch {
+    // No session to tell.
+  }
+}
+
 // ---- main ----
 
 async function main(argv: string[]): Promise<number> {
@@ -1140,9 +1163,11 @@ async function main(argv: string[]): Promise<number> {
       case 'story':
       case 'task':
         await pinCommand(command, positional, flags);
+        showUpdateNotice(flags);
         return 0;
       case 'done':
         await doneCommand(positional, flags, lists);
+        showUpdateNotice(flags);
         return 0;
       case 'feedback':
         await feedbackCommand(args);
@@ -1155,6 +1180,7 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       case 'loop':
         await loopCommand(args);
+        showUpdateNotice(flags);
         return 0;
       case 'perf':
         await perfCommand(positional, flags);

@@ -1,6 +1,6 @@
 # Agent Manager Delux: update to the latest
 
-Updated: **2026-11-30** · Instructions version: **12**
+Updated: **2026-12-01** · Instructions version: **13**
 
 You are an AI agent on a PC that already reports to Agent Manager Delux, and the person wants this PC on the latest version. This page tells you how. It takes a minute and changes nothing else on the PC. (Setting up a new PC? Use `$MANAGER_URL/instructions.md` instead.)
 
@@ -12,14 +12,21 @@ Run:
 node "$HOME/.agent-manager/agentctl.js" version
 ```
 
-- It prints `agentctl, instructions version 12 (2026-11-30)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
+- It prints `agentctl, instructions version 13 (2026-12-01)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
 - It prints an older version, a version without a date, or nothing (the file is missing): follow the steps below. If the file is missing, this PC was never set up: follow `$MANAGER_URL/instructions.md` instead.
 
 - **`$MANAGER_URL`** below means the address you fetched this page from, without `/update.md` (for example `https://agents.example.net`).
 - If a tool gave you a summary of this page, fetch the raw file (`curl -fsSL $MANAGER_URL/update.md`) so you have the exact commands.
 - **The machine key is a secret.** It is never on this page and the update doesn't need it on the command line: `install` reuses the saved one. Don't print it, log it or write it anywhere.
 
-## What's new in version 12
+## What's new in version 13
+
+- **A loop's instructions show on the Loops tab as they are.** If a loop already keeps its instructions in a file (a skill, a prompt file), save that file to the tab unchanged on its first run (`agentctl loop run "<name>" --every <cadence> --instructions-file <file>`): the person wants to read there what the loop does, not a rewrite of it. From then on the tab's copy and the file are the same text: when the person edits the tab, write their edit to the file; when you change the file, save it with `agentctl loop set "<name>" --instructions-file <file>`. A loop that treats the tab as an add-on to its file should move to this.
+- **A paused loop checks back every 30 minutes**, whatever its cadence: end the run as idle, then run again in 30 minutes, and go back to the loop's own cadence when it's no longer paused. A fast loop stops spending runs while paused, and a slow one notices soon that it was resumed.
+- **If this project runs loops that don't report yet**: change each one so every run starts with `agentctl loop run` and ends with `agentctl loop end`. See "Running a loop" in `$MANAGER_URL/instructions.md`.
+- **After "Auto-update all PCs"**, agentctl now tells each session once that the PC was updated and to read this page. Nothing to do for it. Nothing changes in the `CLAUDE.md` section.
+
+## In version 12
 
 - **Release types**: `agentctl release` takes `--type <game|website|artifact>`: a build of a game, a site or web app you deployed, or a published page (a guide, a roadmap, a promo page). Give it on every release from now on: the Releases tab has a Type filter. To set it on releases you sent before, send each again with just the type: `agentctl release "v1.2.0" --game "<its game>" --type artifact`. See "Announcing a release" in `$MANAGER_URL/instructions.md`.
 
@@ -92,7 +99,7 @@ node "$HOME/.agent-manager/agentctl.js" version
    node "$HOME/.agent-manager/agentctl.js" install --allow-messages
    ```
 4. Check:
-   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 12`.
+   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 13`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Updates: on`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Hooks: installed`, `Messages: on` and `Connection: OK`.
 5. Update the `## Agent Manager Delux` section (older installs call it `## Agent Manager`) of the user's `~/.claude/CLAUDE.md` (and of the project's `CLAUDE.md`, if it has one) to the text below. Replace the old section rather than adding a second one; add it if there is none. Leave the rest of the file alone.
@@ -144,4 +151,4 @@ Then do step 5 yourself if you can, or show the person the new section to paste.
 
 ## Any other agent or service
 
-Nothing to install. Version 11 adds nothing for you (approvals are for Claude Code sessions). Version 10 adds `POST /api/v1/loops/status`. Version 9 adds loops: see "Loops" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 8 adds `releasedAt` and screenshots (`POST /api/v1/releases/screenshot`) to releases, and lets a resend correct only the fields it gives. Version 7 adds releases: see "Releases" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 6 only changes agentctl. Version 5 adds captions, groups, replacements and "n/a" ratings to feedback requests, and `POST /api/v1/feedback/ready`. Version 4 adds feedback requests: see "Feedback" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 3 adds two optional report fields: `workType` (the kind of work you're doing) and `usage` (the tokens you used, if you know them). Version 2 added `story`, `task`, `prompt`, `turn` (`start` and `end` of a request) and `result` (the report of finished work). See "Report" in `$MANAGER_URL/instructions.md` for what each one means, start sending the ones that fit, and send `"instructionsVersion": 8` with your reports.
+Nothing to install. Version 13 changes two loop rules: send a loop's existing instructions as they are, and while a loop is `paused` run it every 30 minutes. Version 12 adds an optional `type` (`game`, `website`, `artifact`) to releases. Version 11 adds nothing for you (approvals are for Claude Code sessions). Version 10 adds `POST /api/v1/loops/status`. Version 9 adds loops: see "Loops" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 8 adds `releasedAt` and screenshots (`POST /api/v1/releases/screenshot`) to releases, and lets a resend correct only the fields it gives. Version 7 adds releases: see "Releases" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 6 only changes agentctl. Version 5 adds captions, groups, replacements and "n/a" ratings to feedback requests, and `POST /api/v1/feedback/ready`. Version 4 adds feedback requests: see "Feedback" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 3 adds two optional report fields: `workType` (the kind of work you're doing) and `usage` (the tokens you used, if you know them). Version 2 added `story`, `task`, `prompt`, `turn` (`start` and `end` of a request) and `result` (the report of finished work). See "Report" in `$MANAGER_URL/instructions.md` for what each one means, start sending the ones that fit, and send `"instructionsVersion": 8` with your reports.
