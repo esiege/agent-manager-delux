@@ -1,6 +1,6 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **9** · Updated: **2026-11-30**
+Instructions version: **10** · Updated: **2026-11-30**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
@@ -94,6 +94,8 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
   `node "$HOME/.agent-manager/agentctl.js" loop run "<the loop's name>" --every <5m|30m|1h|1d>`
   and do what it prints: the loop's instructions (the person edits them on the Loops tab, so
   follow these, not an older copy), their comments, a cadence they asked for, or that it's paused.
+  As the run changes what it's doing, say so with `loop status "<Build|Tests|Locked|...>"`: short
+  categories you reuse, "Locked" while you wait for something another loop has.
   End every run with `loop end "<one line: what this run did>"` (add `--idle` if there was nothing to do).
 - Keep everything short and plain. Never include secrets, file contents or command lines.
 ```
@@ -183,6 +185,15 @@ there, ask for another cadence, pause it and comment on it, so the loop works li
      schedule, so the loop carries on when they resume it.
 3. **Do the run.** Until the request ends, its tokens (sub-agents included) and its reports of
    finished work (`agentctl done`) count for the loop.
+   As the run moves from one kind of work to another, say which it's on now:
+   ```bash
+   node "$HOME/.agent-manager/agentctl.js" loop status "Build"
+   ```
+   A status is a short category you reuse, not a sentence: "Build", "Tests", "Playtest",
+   "Imports", and "Locked" while you wait for something another loop has (an editor, a device).
+   The tab adds up each loop's time in each status, so the person sees where the loops' hours go
+   and how much of them is waiting. It lasts until the next status or the end of the run
+   (`loop status --clear` ends it early). Use the same names across loops, so they add up.
 4. **End every run** with one line for the person:
    ```bash
    node "$HOME/.agent-manager/agentctl.js" loop end "Nerfed the Hornbuss; 2 tests added"
@@ -319,6 +330,7 @@ Report work you repeat on a schedule to the Loops tab. At the start of every run
 - Put `"loop": "<the loop's id>"` on the reports you send during the run (`POST /api/v1/report`): their `usage` and `result` then count for the loop, and a report with `"turn": "end"` ends the run.
 - `POST /api/v1/loops/end` with `{"agentId", "loop": "<id>", "note": "<one line: what the run did>", "idle": true|false}` ends the run. `idle` says there was nothing to do.
 - `POST /api/v1/loops/set` with `{"agentId", "name", "cadenceSeconds", "instructions"}` changes the instructions or says the cadence it runs at now.
+- `POST /api/v1/loops/status` with `{"loop": "<id>", "status": "Build"}` says what the run is doing now, as a short category you reuse ("Build", "Tests", "Locked" while waiting for something another loop has). The tab adds up the time in each. It lasts until the next status or the end of the run; `"status": null` ends it.
 - `POST /api/v1/loops/reply` with `{"loop": "<id>", "comment": "<comment id>", "text"}` answers a comment.
 - `GET /api/v1/loops` lists the loops.
 

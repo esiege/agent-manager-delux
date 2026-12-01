@@ -20,6 +20,7 @@ import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, SegmentedControl,
 import { IconExternalLink, IconPlayerPauseFilled, IconPlayerPlayFilled, IconTrash } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { DEFAULT_METRIC_PERIOD, LoopMetrics, METRIC_PERIODS } from '../components/LoopMetrics';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -558,6 +559,16 @@ function LoopCard({ loop, now, open, onChanged }: { loop: LoopView; now: number;
             </Group>
           </Group>
 
+          {status === 'running' && loop.status && (
+            <Group gap={6} wrap="nowrap">
+              <Badge variant="dot" color="green" tt="none" size="sm" style={{ flexShrink: 0 }}>
+                {loop.status.name}
+              </Badge>
+              <Text size="xs" c="dimmed" style={NUMERIC}>
+                for {span(now - Date.parse(loop.status.since))}
+              </Text>
+            </Group>
+          )}
           <Text size="sm" lineClamp={2} c={last ? undefined : 'dimmed'}>
             {last ? (
               <>
@@ -624,6 +635,7 @@ export function LoopsPage() {
   const { params, update } = useUrlState();
   const project = params.get('project');
   const openId = params.get('id');
+  const metricDays = Number(METRIC_PERIODS.find((p) => p.value === params.get('days'))?.value ?? DEFAULT_METRIC_PERIOD);
   const { data, error, updatedAt, refresh } = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: POLL_MS });
   const clientNow = useClientNow();
   // Timers count against the server's clock, so a PC whose clock is off still shows them right.
@@ -671,6 +683,7 @@ export function LoopsPage() {
                 </Badge>
               ))}
           </Group>
+          <LoopMetrics loops={loops} now={now} days={metricDays} onDays={(value) => update({ days: value === DEFAULT_METRIC_PERIOD ? null : value })} />
           <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md" style={{ alignItems: 'start' }}>
             {loops.map((l) => (
               <LoopCard key={l.id} loop={l} now={now} open={l.id === openId} onChanged={refresh} />

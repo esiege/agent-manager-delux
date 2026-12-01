@@ -12,7 +12,7 @@ import {
 import { resetAuthState } from '../src/auth';
 import { report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { commentOnLoop, deleteLoop, endLoopRun, listLoops, replyLoopComment, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { commentOnLoop, deleteLoop, endLoopRun, listLoops, replyLoopComment, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { inbox } from '../src/handlers/messages';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -149,6 +149,42 @@ describe('loops', () => {
     const { comment, delivery } = (await owner(commentOnLoop, '/api/v1/loops/comment', { id: stored.id, text: 'Skip the lake.' })).body as LoopCommentResponse;
     expect(comment.sentNow).toBe(false);
     expect(delivery).toContain("next run");
+  });
+
+  it('adds up the time a loop spends in each status it names, until the run ends', async () => {
+    const { stored } = await run();
+    const doing = (status: string | null) => call(setLoopStatus, 'POST', '/api/v1/loops/status', { key, body: { loop: stored.id, status } });
+    await doing('Locked');
+    expect((await loops())[0]!.status).toEqual({ name: 'Locked', since: '2026-11-30T12:00:00.000Z' });
+    tick(10);
+    await doing('Build');
+    tick(2);
+    await doing('Build'); // said again: still the same stretch
+    tick(2);
+    await doing('Tests');
+    tick(6);
+    await doing(null);
+    tick(1);
+    await doing('Build');
+    tick(1);
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+
+    const [loop] = await loops();
+    expect(loop!.status).toBeNull();
+    expect(loop!.days!['2026-11-30']).toEqual({
+      runs: 1,
+      idleRuns: 0,
+      runSeconds: 22 * 60,
+      statusSeconds: { Locked: 600, Build: 300, Tests: 360 },
+      statusCounts: { Locked: 1, Build: 2, Tests: 1 },
+    });
+
+    // A status the loop never ended stops when its next run starts.
+    await run();
+    await doing('Tests');
+    tick(30);
+    await run();
+    expect((await loops())[0]!.days!['2026-11-30']).toMatchObject({ runs: 3, statusSeconds: { Tests: 360 + 1800 } });
   });
 
   it('refuses bad input and unknown loops, and deletes a loop', async () => {

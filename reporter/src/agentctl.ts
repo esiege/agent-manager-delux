@@ -144,6 +144,10 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       their comments, a cadence they asked for, or that they paused it. --every is how often the
       loop runs now: 5m, 30m, 1h, 1d. --instructions is kept only while the loop has none.
       Until the request ends, its tokens and finished work (agentctl done) count for the loop.
+  agentctl loop status "<what it's doing now>"
+      Says what the run is doing now, as a short category you reuse: "Build", "Tests",
+      "Playtest", "Locked" (waiting for something another loop has). The Loops tab adds up the
+      time in each. It lasts until the next status or the end of the run; --clear ends it.
   agentctl loop end "<what this run did>" [--idle]
       Ends the run with one line for the person. --idle says there was nothing to do.
   agentctl loop set "<name>" [--every <cadence>] [--instructions "<Markdown>"]
@@ -700,7 +704,7 @@ async function loopCommand(args: ParsedArgs) {
   const { positional, flags } = args;
   const [verb, ...rest] = positional;
   const project = flags.game?.trim() || undefined;
-  const usage = 'Usage: agentctl loop run "<name>" [--every 1h] | loop end "<what this run did>" [--idle] | loop set "<name>" ... | loop reply "<name>" <comment id> "<answer>" | loop list';
+  const usage = 'Usage: agentctl loop run "<name>" [--every 1h] | loop status "<what it\'s doing now>" | loop end "<what this run did>" [--idle] | loop set "<name>" ... | loop reply "<name>" <comment id> "<answer>" | loop list';
 
   if (verb === 'list') {
     const { loops } = await get<LoopsResponse>(loadConfig(), '/loops');
@@ -753,6 +757,17 @@ async function loopCommand(args: ParsedArgs) {
       console.log(`\nNo instructions are saved for this loop. Save what you do each run, so the person can read and edit it:\n  agentctl loop set ${quoted} --instructions-file <file>`);
     }
     console.log(`\nWhen the run is done:\n  agentctl loop end "<one line: what this run did>"      (add --idle if there was nothing to do)`);
+    return;
+  }
+
+  if (verb === 'status') {
+    const status = rest.join(' ').trim();
+    if (!status && !('clear' in flags)) throw new UsageError('Usage: agentctl loop status "<what it\'s doing now: Build, Tests, Locked>" | agentctl loop status --clear');
+    const s = findCallingSession();
+    const context = readContext(s.sessionId);
+    if (!context.loop) throw new UsageError('No run of a loop is open in this session: start one with agentctl loop run "<name>"');
+    await post(loadConfig(), '/loops/status', { loop: context.loop.id, status: status || null });
+    console.log(status ? `"${context.loop.name}" is now: ${status}` : `Status cleared for "${context.loop.name}".`);
     return;
   }
 
