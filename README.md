@@ -83,7 +83,7 @@ On a phone:
 <summary><picture><img src="Docs/assets/tab-feedback.svg" alt="Feedback: Questions your agents want your view on, answered in place." width="880" align="top"></picture></summary>
 <br>
 
-Requests waiting on you sit at the top. Once you answer, each one shows how far the agent has got: viewed, planning, implementing, done. New requests can also go to your email. Auto-close clears out many at once: ones older than a time you pick, this page, everything the filters show, or all of them. Before anything closes it shows how many will go, broken down by status, game and agent.
+Requests waiting on you sit at the top. Once you answer, each one shows how far the agent has got: viewed, planning, implementing, done. New requests can also go to your email. Auto-close clears out many at once, for one project or all: ones older than a time you pick, this page, everything the filters show, or all of them, with a reason saved on each. Before anything closes it shows how many will go, broken down by status, game and agent.
 
 ![The Feedback tab: requests waiting on you, with status tabs and filters.](Docs/screenshots/feedback/feedback.png)
 

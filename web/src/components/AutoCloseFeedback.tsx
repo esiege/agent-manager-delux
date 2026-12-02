@@ -6,7 +6,7 @@
 import { FEEDBACK_DONE_STATUSES, FEEDBACK_STATUS_LABEL, LIMITS, type Feedback, type FeedbackStatus } from '@agent-manager-delux/shared';
 import { Alert, Badge, Button, Checkbox, Group, Modal, NumberInput, Paper, Radio, Select, SimpleGrid, Stack, Text, Textarea } from '@mantine/core';
 import { IconAlertTriangle } from '@tabler/icons-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api';
 import { plural } from '../lib/labels';
 import { notifyError, notifySuccess } from '../lib/notify';
@@ -60,6 +60,8 @@ export function AutoCloseFeedback({
   shown,
   onPage,
   filtered,
+  projects,
+  initialProject,
   now,
   onClosed,
 }: {
@@ -73,6 +75,9 @@ export function AutoCloseFeedback({
   onPage: readonly Feedback[];
   /** Whether a tab or filter narrows `shown`. */
   filtered: boolean;
+  /** The games to pick from, and the one the page is filtered to. */
+  projects: readonly string[];
+  initialProject: string | null;
   now: string;
   onClosed: (closed: Feedback[]) => void;
 }) {
@@ -84,13 +89,19 @@ export function AutoCloseFeedback({
   const [progress, setProgress] = useState(true);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [project, setProject] = useState<string | null>(initialProject);
+  // Opening it again starts on the page's game filter.
+  useEffect(() => {
+    if (opened) setProject(initialProject);
+  }, [opened, initialProject]);
 
   const notDone = (f: Feedback) => !FEEDBACK_DONE_STATUSES.includes(f.status);
   const kindOk = (f: Feedback) => (f.status === 'open' ? waiting : progress);
 
   const picked = useMemo(() => {
-    const base = scope === 'all' ? everything : scope === 'page' ? onPage : shown;
-    let list = base.filter((f) => notDone(f) && kindOk(f));
+    // Older than and All look at every request; This page and Everything shown follow the tab and filters.
+    const base = scope === 'all' || scope === 'older' ? everything : scope === 'page' ? onPage : shown;
+    let list = base.filter((f) => notDone(f) && kindOk(f) && (!project || f.project === project));
     if (scope === 'older') {
       const cutoff = new Date(new Date(now).getTime() - Math.max(0, amount || 0) * UNIT_MS[unit]).toISOString();
       list = list.filter((f) => (ageBy === 'updated' ? f.updatedAt : f.createdAt) < cutoff);
@@ -98,7 +109,7 @@ export function AutoCloseFeedback({
     return [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     // kindOk and notDone read waiting/progress, listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scope, amount, unit, ageBy, waiting, progress, everything, shown, onPage, now]);
+  }, [scope, amount, unit, ageBy, waiting, progress, project, everything, shown, onPage, now]);
 
   const byStatus = tally(picked, (f) => f.status);
   const byGame = tally(picked, (f) => f.project || 'No game');
@@ -130,7 +141,7 @@ export function AutoCloseFeedback({
   }
 
   const scopeHint: Record<Scope, string> = {
-    older: filtered ? 'Within the current tab and filters.' : 'Across every request on the tab.',
+    older: 'Across all open feedback, whatever the tab and filters.',
     page: "Only the cards and rows on screen now, on each section's current page.",
     shown: filtered ? 'Every page of what the current tab and filters show.' : 'Every page of the tab (no filters are set).',
     all: 'Ignores the tabs and filters.',
@@ -180,6 +191,17 @@ export function AutoCloseFeedback({
             </Text>
           </Stack>
         </Radio.Group>
+
+        <Select
+          label="Project"
+          placeholder="All projects"
+          data={[...projects]}
+          value={project}
+          onChange={setProject}
+          clearable
+          searchable
+          w={260}
+        />
 
         <Group gap="lg">
           <Checkbox label="Waiting on you" checked={waiting} onChange={(e) => setWaiting(e.currentTarget.checked)} />
