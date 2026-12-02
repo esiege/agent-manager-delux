@@ -1,6 +1,6 @@
 import type { AgentEvent, LoopView } from '@agent-manager-delux/shared';
 import { describe, expect, it } from 'vitest';
-import { loopTotals, runParts, runSections } from '../src/components/LoopMetrics';
+import { loopTotals, runGoing, runParts, runSections, runSpanSeconds } from '../src/components/LoopMetrics';
 
 const NOW = Date.parse('2026-11-30T12:00:00Z');
 const day = (runs: number, runSeconds: number, statusSeconds: Record<string, number> = {}, idleRuns = 0) => ({ runs, idleRuns, runSeconds, statusSeconds, statusCounts: {} });
@@ -49,6 +49,25 @@ describe('runParts', () => {
     const old = loop.runs[1]!;
     expect(runParts(loop, old, NOW)).toEqual([['No status named', 600]]);
     expect(runParts(loop, { ...old, idle: true }, NOW)).toEqual([['Nothing to do', 600]]);
+  });
+});
+
+describe('jobs', () => {
+  it('add their time to the run that queued them, past its end, and keep it going until they end', () => {
+    const r = { ...run('2026-11-30T11:00:00Z', '2026-11-30T11:05:00Z'), statusSeconds: { Code: 300 }, segments: [{ name: 'Code', from: '2026-11-30T11:00:00Z', to: '2026-11-30T11:05:00Z' }] };
+    const job = { id: 'j', runId: r.id, name: 'Build', state: 'running' as const, queuedAt: '2026-11-30T11:04:00Z', startedAt: '2026-11-30T11:50:00Z', endedAt: null };
+    const l = { ...loop, runs: [r], jobs: [job], status: null } as unknown as LoopView;
+    expect(runParts(l, r, NOW)).toEqual([
+      ['Locked', 45 * 60],
+      ['Build', 10 * 60],
+      ['Code', 300],
+    ]);
+    expect(runGoing(l, r, NOW)).toBe(true);
+    expect(runSpanSeconds(l, r, NOW)).toBe(3600);
+    expect(runSections(l, r, [], NOW).map((s) => s.name)).toEqual(['Code', 'Locked', 'Build']);
+    const done = { ...l, jobs: [{ ...job, state: 'done', endedAt: '2026-11-30T11:55:00Z' }] } as unknown as LoopView;
+    expect(runGoing(done, r, NOW)).toBe(false);
+    expect(runSpanSeconds(done, r, NOW)).toBe(55 * 60);
   });
 });
 

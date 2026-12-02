@@ -15,7 +15,7 @@ import { ackMessage, inbox, sendMessage } from './handlers/messages';
 import { hideAgents } from './handlers/hide';
 import { resolvePermission } from './handlers/permissions';
 import { reporting } from './handlers/reporting';
-import { commentOnLoop, deleteLoop, endLoopRun, listLoops, loopRunDetail, replyLoopComment, setLoopStatus, setLoop, startLoopRun, updateLoop } from './handlers/loops';
+import { commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, setLoopStatus, setLoop, startLoopRun, updateLoop } from './handlers/loops';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, createRelease, deleteRelease, listReleases, moveReleases, releaseScreenshot } from './handlers/releases';
 import {
@@ -105,6 +105,7 @@ register('endLoopRun', 'POST', 'v1/loops/end', endLoopRun);
 register('setLoop', 'POST', 'v1/loops/set', setLoop);
 register('replyLoopComment', 'POST', 'v1/loops/reply', replyLoopComment);
 register('setLoopStatus', 'POST', 'v1/loops/status', setLoopStatus);
+register('loopJob', 'POST', 'v1/loops/job', loopJob);
 register('updateLoop', 'POST', 'v1/loops/update', updateLoop);
 register('commentOnLoop', 'POST', 'v1/loops/comment', commentOnLoop);
 register('deleteLoop', 'POST', 'v1/loops/delete', deleteLoop);

@@ -5,6 +5,7 @@ import {
   type Loop,
   type LoopCommentResponse,
   type LoopRunDetailResponse,
+  type LoopJob,
   type LoopRunResponse,
   type LoopsResponse,
   type LoopView,
@@ -13,7 +14,7 @@ import {
 import { resetAuthState } from '../src/auth';
 import { report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { commentOnLoop, deleteLoop, endLoopRun, listLoops, loopRunDetail, replyLoopComment, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { inbox } from '../src/handlers/messages';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -303,6 +304,60 @@ describe('loops', () => {
     await send({ loop: stored.id, state: 'idle', turn: 'end' });
     tick(50);
     expect((await run()).stored.runCount).toBe(3);
+  });
+
+  it("counts a queued job's time on the run that queued it: queued as Locked, running as its name", async () => {
+    const job = (body: Record<string, unknown>) => call(loopJob, 'POST', '/api/v1/loops/job', { key, body });
+    const { stored, runId } = await run({ cadenceSeconds: 3600, status: 'Code' });
+    tick(2);
+    const queued = await job({ loop: stored.id, name: 'Build: the lip fix', state: 'queued' });
+    expect(queued.status).toBe(201);
+    const id = (queued.body as { stored: LoopJob }).stored.id;
+    expect(id).toMatch(new RegExp(`^${stored.id}-[0-9a-f]{8}$`));
+    expect((queued.body as { stored: LoopJob }).stored).toMatchObject({ runId, name: 'Build', state: 'queued' });
+    tick(1);
+    await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Queued the build' } });
+    tick(10);
+    expect((await job({ job: id, state: 'running' })).status).toBe(200);
+    tick(5);
+    await job({ job: id, state: 'done' });
+    // Saying it again changes nothing.
+    tick(1);
+    await job({ job: id, state: 'failed' });
+
+    const [loop] = await loops();
+    expect(loop!.jobs![0]).toMatchObject({ state: 'done', startedAt: '2026-11-30T12:13:00.000Z', endedAt: '2026-11-30T12:18:00.000Z' });
+    expect(loop!.runs[0]!.jobSeconds).toEqual({ Locked: 600, Build: 300 });
+    expect(loop!.days!['2026-11-30']).toMatchObject({ runSeconds: 180 + 900, statusSeconds: { Code: 180, Locked: 600, Build: 300 } });
+
+    expect((await job({ job: `${stored.id}-00000000`, state: 'done' })).status).toBe(404);
+    expect((await job({ loop: stored.id, state: 'queued' })).status).toBe(400);
+    expect((await job({ loop: stored.id, name: 'Build', state: 'done' })).status).toBe(400);
+  });
+
+  it("shows a job instead of Waiting while the agent is away from its run", async () => {
+    const job = (body: Record<string, unknown>) => call(loopJob, 'POST', '/api/v1/loops/job', { key, body });
+    const { stored } = await run({ cadenceSeconds: 3600, status: 'Code' });
+    tick(1);
+    const id = ((await job({ loop: stored.id, name: 'Build', state: 'queued' })).body as { stored: LoopJob }).stored.id;
+    tick(1);
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    tick(3);
+    await job({ job: id, state: 'running' });
+    tick(5);
+    await job({ job: id, state: 'done' });
+    tick(2);
+    await send({ state: 'working', turn: 'start' });
+    await run();
+    tick(1);
+    await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Built' } });
+    const [loop] = await loops();
+    const r = loop!.runs[0]!;
+    expect(loop!.runs).toHaveLength(1);
+    // Away 12:02–12:12: queued till 12:05, building till 12:10, and only the rest Waiting.
+    expect(r.statusSeconds).toEqual({ Code: 120, Waiting: 120 });
+    expect(r.jobSeconds).toEqual({ Locked: 180, Build: 300 });
+    expect(loop!.days!['2026-11-30']).toMatchObject({ runSeconds: 13 * 60, statusSeconds: { Code: 120, Waiting: 120, Locked: 180, Build: 300 } });
   });
 
   it('counts a run from the start of the request it was started in', async () => {

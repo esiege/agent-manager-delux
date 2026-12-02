@@ -2,7 +2,7 @@
 // name with `agentctl loop status`, "Locked" among them), and the helpers that split one run by
 // status for each loop's ring, run columns and Runs tab.
 
-import { LOOP_STATUS_WAITING, shownLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
+import { LOOP_STATUS_WAITING, loopJobEnd, loopJobStretches, shownLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
 import { Paper, SegmentedControl, Text, Tooltip } from '@mantine/core';
 import { formatHours } from '../lib/reporting';
 
@@ -98,16 +98,21 @@ export function runSections(loop: LoopView, run: LoopRun, events: AgentEvent[], 
   const end = run.endedAt ? Date.parse(run.endedAt) : now;
   const segments = (run.segments ?? []).map((s) => ({ name: shownLoopStatus(s.name), from: Date.parse(s.from), to: Date.parse(s.to) }));
   if (!run.endedAt && run === loop.runs[0] && loop.status) segments.push({ name: shownLoopStatus(loop.status.name), from: Date.parse(loop.status.since), to: end });
+  const named = segments.length;
+  // Its jobs' time, outside the agent's own: during its time away, and after it ended.
+  for (const s of loopJobStretches(run, loop.jobs, now)) segments.push({ name: s.name, from: Date.parse(s.from), to: Date.parse(s.to) });
   segments.sort((a, b) => a.from - b.from);
   const sections: Section[] = [];
-  const rest = run.idle && segments.length === 0 ? NOTHING : UNNAMED;
+  const rest = run.idle && named === 0 ? NOTHING : UNNAMED;
   let at = start;
   for (const s of segments) {
-    if (s.from - at > 1000) sections.push({ name: rest, from: at, to: s.from, lines: [] });
+    // Time nothing covers is unnamed only while the agent was in the run.
+    const gapEnd = Math.min(s.from, end);
+    if (gapEnd - at > 1000) sections.push({ name: rest, from: at, to: gapEnd, lines: [] });
     sections.push({ ...s, from: Math.max(s.from, at), lines: [] });
     at = Math.max(at, s.to);
   }
-  if (end - at > 1000 || sections.length === 0) sections.push({ name: rest, from: at, to: end, lines: [] });
+  if (end - at > 1000 || sections.length === 0) sections.push({ name: rest, from: at, to: Math.max(at, end), lines: [] });
   for (const e of events) {
     const t = Date.parse(e.at);
     const section = sections.find((s, i) => t < s.to || i === sections.length - 1) ?? sections[0]!;
@@ -131,8 +136,26 @@ interface Part {
   color: string;
 }
 
-/** How long a run took, or has taken so far. */
+/** How long the agent's run took, or has taken so far. */
 export const runSecondsOf = (run: LoopRun, now: number) => Math.max(0, ((run.endedAt ? Date.parse(run.endedAt) : now) - Date.parse(run.startedAt)) / 1000);
+
+const runJobs = (loop: LoopView, run: LoopRun) => (loop.jobs ?? []).filter((j) => j.runId === run.id);
+
+/** True while the run or a job it queued is still going. */
+export const runGoing = (loop: LoopView, run: LoopRun, now: number) => !run.endedAt || runJobs(loop, run).some((j) => loopJobEnd(j, now) === null);
+
+/** How long a run took with its jobs: from its start to the end of it or its last job, whichever is later. */
+export function runSpanSeconds(loop: LoopView, run: LoopRun, now: number): number {
+  let end = run.endedAt ? Date.parse(run.endedAt) : now;
+  for (const j of runJobs(loop, run)) end = Math.max(end, loopJobEnd(j, now) ?? now);
+  return Math.max(0, (end - Date.parse(run.startedAt)) / 1000);
+}
+
+/** What a run's jobs are doing now, when the agent is done with it: "Build", or Locked while queued. */
+export function jobNow(loop: LoopView, run: LoopRun, now: number): string | null {
+  const last = loopJobStretches(run, loop.jobs, now).at(-1);
+  return last && Date.parse(last.to) >= now - 1000 ? last.name : null;
+}
 
 /**
  * What one run was doing, in order of time spent: the statuses it named, the one it's in now when
@@ -146,8 +169,19 @@ export function runParts(loop: LoopView, run: LoopRun, now: number): [string, nu
     statuses[shownLoopStatus(loop.status.name)] = (statuses[shownLoopStatus(loop.status.name)] ?? 0) + Math.max(0, (now - Date.parse(loop.status.since)) / 1000);
   }
   const named = Object.values(statuses).reduce((a, b) => a + b, 0);
+  // Its jobs' time: what falls inside the run (while the agent was away) isn't unnamed.
+  const start = Date.parse(run.startedAt);
+  const end = run.endedAt ? Date.parse(run.endedAt) : now;
+  let inside = 0;
+  for (const s of loopJobStretches(run, loop.jobs, now)) {
+    const from = Date.parse(s.from);
+    const to = Date.parse(s.to);
+    statuses[s.name] = (statuses[s.name] ?? 0) + (to - from) / 1000;
+    inside += Math.max(0, Math.min(to, end) - Math.max(from, start)) / 1000;
+  }
   const parts = Object.entries(statuses).sort((a, b) => b[1] - a[1]);
-  if (total - named > 1) parts.push([run.idle && named === 0 ? NOTHING : UNNAMED, total - named]);
+  const unnamed = total - named - inside;
+  if (unnamed > 1) parts.push([run.idle && named === 0 ? NOTHING : UNNAMED, unnamed]);
   return parts;
 }
 

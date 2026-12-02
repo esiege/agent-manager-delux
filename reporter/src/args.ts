@@ -20,6 +20,8 @@ export const SWITCHES = new Set([
   'json',
   'screen',
   'idle',
+  'running',
+  'failed',
   'tests',
   'dry-run',
 ]);

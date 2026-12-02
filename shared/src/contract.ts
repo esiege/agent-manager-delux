@@ -4,9 +4,9 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 15;
+export const INSTRUCTIONS_VERSION = 16;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
-export const INSTRUCTIONS_UPDATED = '2026-12-01';
+export const INSTRUCTIONS_UPDATED = '2026-12-02';
 
 export const AGENT_KINDS = ['claude-code', 'openclaw', 'service', 'other'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
@@ -155,6 +155,7 @@ export const LIMITS = {
   loopDaysKept: 62,
   loopStatusesPerDay: 30,
   loopSegmentsKept: 40,
+  loopJobsKept: 60,
   loopInstructionsKept: 30,
   /** Permission prompts a session can be stopped on at once; a tool's name; a question dialog's questions and options. */
   permissionsKept: 8,
@@ -1480,10 +1481,94 @@ export interface LoopRun {
   endedByTurn?: boolean;
   /** When the run was carried on after its request ended: its time up to then is already counted in its day. */
   resumedAt?: string;
+  /** The stretches between its requests, when the agent had ended its turn and came back (a run carried on). */
+  away?: { from: string; to: string }[];
+  /** Seconds of its jobs' time (outside the agent's own) already counted in the days, by status. */
+  jobSeconds?: Record<string, number>;
 }
 
 /** What a run waits in between its requests: the agent ended its turn, and comes back when a job is done. */
 export const LOOP_STATUS_WAITING = 'Waiting';
+/** A job's time in the queue before it runs: waiting for the lock. */
+export const LOOP_STATUS_LOCKED = 'Locked';
+
+export const LOOP_JOB_STATES = ['queued', 'running', 'done', 'failed'] as const;
+export type LoopJobState = (typeof LOOP_JOB_STATES)[number];
+
+/**
+ * Work a run handed to a queue (a build, a test run, a tour under a lock), reported by the queue as it
+ * goes: queued, running, done. Its time shows on the run that queued it, past the agent's own: queued
+ * as Locked, running as its name.
+ */
+export interface LoopJob {
+  /** The loop's id, a dash, and 8 hex characters. */
+  id: string;
+  /** The run that queued it: the loop's latest run then. */
+  runId: string | null;
+  /** A short category, like a status: "Build", "Tests", "Tour". */
+  name: string;
+  state: LoopJobState;
+  queuedAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
+}
+
+/** A job that never said it ended is counted as ended this long after it was queued. */
+export const LOOP_JOB_MAX_SECONDS = 6 * 3600;
+
+/** When a job ended, or counts as ended; null while it's still going. */
+export function loopJobEnd(job: LoopJob, now: number): number | null {
+  if (job.endedAt) return Date.parse(job.endedAt);
+  const cap = Date.parse(job.queuedAt) + LOOP_JOB_MAX_SECONDS * 1000;
+  return now >= cap ? cap : null;
+}
+
+/**
+ * A run's time in its jobs, outside the agent's own: in order, not overlapping. The agent's own is
+ * the run from its start to its end, less the stretches it was away between requests. A running job
+ * comes before a queued one; queued shows as Locked.
+ */
+export function loopJobStretches(run: LoopRun, jobs: LoopJob[] | undefined, now: number): LoopSegment[] {
+  const mine = (jobs ?? []).filter((j) => j.runId === run.id);
+  if (mine.length === 0) return [];
+  const start = Date.parse(run.startedAt);
+  const end = run.endedAt ? Date.parse(run.endedAt) : now;
+  const away = (run.away ?? []).map((a) => [Date.parse(a.from), Date.parse(a.to)] as const);
+  const spans: { from: number; to: number; name: string; rank: number }[] = [];
+  for (const j of mine) {
+    const queued = Date.parse(j.queuedAt);
+    const ended = loopJobEnd(j, now) ?? now;
+    const began = j.startedAt ? Math.min(Date.parse(j.startedAt), ended) : ended;
+    if (began > queued) spans.push({ from: queued, to: began, name: LOOP_STATUS_LOCKED, rank: 1 });
+    if (j.startedAt && ended > began) spans.push({ from: began, to: ended, name: j.name, rank: 2 });
+  }
+  const points = [...new Set([start, end, ...away.flat(), ...spans.flatMap((s) => [s.from, s.to])])].sort((a, b) => a - b);
+  const out: { name: string; from: number; to: number }[] = [];
+  for (let i = 0; i + 1 < points.length; i++) {
+    const a = points[i]!;
+    const b = points[i + 1]!;
+    const mid = (a + b) / 2;
+    const agent = mid >= start && mid < end && !away.some(([f, t]) => mid >= f && mid < t);
+    if (agent) continue;
+    let best: (typeof spans)[number] | null = null;
+    for (const s of spans) if (s.from <= mid && mid < s.to && (!best || s.rank > best.rank || (s.rank === best.rank && s.from < best.from))) best = s;
+    if (!best) continue;
+    const last = out[out.length - 1];
+    if (last && last.name === best.name && last.to === a) last.to = b;
+    else out.push({ name: best.name, from: a, to: b });
+  }
+  return out.map((s) => ({ name: s.name, from: new Date(s.from).toISOString(), to: new Date(s.to).toISOString() }));
+}
+
+/** POST /api/v1/loops/job, with a machine key: a job queued (with `loop` and `name`), or one changing state (with `job`). */
+export interface LoopJobInput {
+  /** The loop's id: needed to queue a job. */
+  loop?: string;
+  /** The job's id, from when it was queued: to change its state. */
+  job?: string;
+  name?: string;
+  state: LoopJobState;
+}
 
 /** An earlier version of a loop's instructions. */
 export interface LoopInstructionsVersion {
@@ -1613,6 +1698,8 @@ export interface Loop {
   days?: Record<string, LoopDay>;
   /** What it says it's doing now, if it said. Ends with the run. */
   status?: LoopStatusNow | null;
+  /** Work its runs handed to a queue, newest first: the latest LIMITS.loopJobsKept. */
+  jobs?: LoopJob[];
   createdAt: string;
   updatedAt: string;
 }

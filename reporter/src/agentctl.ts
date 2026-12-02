@@ -22,6 +22,7 @@ import {
   type ReleaseMoveResponse,
   type ReleasesResponse,
   type Loop,
+  type LoopJob,
   type LoopRunResponse,
   type LoopsResponse,
   type WriteResponse,
@@ -177,6 +178,15 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Ends the run with one line for the person. --idle says there was nothing to do.
       --status names the run's time no status covered. A run that did something and named
       no status can't end without it.
+  agentctl loop job queue "<Build|Tests|Tour>" [--running] [--loop <loop id or name>] [--game <name>]
+  agentctl loop job start <job id>
+  agentctl loop job done <job id> [--failed]
+      Work a run hands to a queue (a build, a test run, a tour waiting for a lock): queue prints
+      the job's id (and only that, so a script can keep it); the queue says start when the job
+      gets the lock and runs, and done when it's over. The Loops tab shows its time on the run
+      that queued it: queued as Locked, running as its name. In a run, the loop is the open one;
+      a queue script outside the session gives --loop (or AGENT_MANAGER_LOOP), and can take the
+      job id from AGENT_MANAGER_JOB.
   agentctl loop set "<name>" [--every <cadence>] [--instructions "<Markdown>"]
                   [--instructions-file <file>] [--game <name>]
       Changes the loop's instructions, or says the cadence it runs at now (after rescheduling
@@ -707,6 +717,34 @@ async function blockerCommand(args: ParsedArgs) {
 
 // ---- loops ----
 
+/**
+ * The loop a job is for: an id or name given (a queue script outside any session gives one), or else
+ * the run open in the calling session.
+ */
+async function jobLoop(config: Config, given: string | undefined, project: string | undefined): Promise<string> {
+  const wanted = given?.trim();
+  if (wanted && /^[0-9a-f]{32}$/.test(wanted)) return wanted;
+  if (wanted) {
+    const { loops } = await get<LoopsResponse>(config, '/loops');
+    const named = loops.filter((l) => l.name.toLowerCase() === wanted.toLowerCase() && (!project || (l.project ?? '').toLowerCase() === project.toLowerCase()));
+    // The same name in one project on several PCs or agents: the one that ran last.
+    named.sort((a, b) => (b.lastRunAt ?? '').localeCompare(a.lastRunAt ?? ''));
+    if (named.length === 0) throw new UsageError(`No loop named "${wanted}"${project ? ` in ${project}` : ''}: see agentctl loop list`);
+    const projects = new Set(named.map((l) => l.project ?? ''));
+    if (projects.size > 1) throw new UsageError(`Loops named "${wanted}" are in ${[...projects].join(', ')}: add --game <name>, or give the loop id`);
+    return named[0]!.id;
+  }
+  let session: ReturnType<typeof findCallingSession> | null = null;
+  try {
+    session = findCallingSession();
+  } catch {
+    session = null;
+  }
+  const open = session ? readContext(session.sessionId).loop : undefined;
+  if (!open) throw new UsageError('No run of a loop is open here: give the loop with --loop "<loop name>" (and --game <name>) or --loop <loop id>, or set AGENT_MANAGER_LOOP');
+  return open.id;
+}
+
 /** The statuses a loop named over its kept days, most time first, so its runs reuse them. */
 function loopStatusesUsed(loop: Loop): string[] {
   const seconds: Record<string, number> = {};
@@ -805,6 +843,11 @@ async function loopCommand(args: ParsedArgs) {
           `A status is a short category, ${used.length ? `the same ones each run. This loop used: ${used.join(', ')}` : 'such as Build, Tests, Code, Commit, Feedback or Locked'}. ` +
           `${loop.status ? `It's "${loop.status.name}" now. ` : ''}A run that names none can't end without --status.`,
       );
+      console.log(
+        `\nJobs: when the run hands work to a queue (a build, tests or a tour waiting for the lock), report it so its time shows on this run:\n` +
+          `  agentctl loop job queue Build      (prints the job id; loop id for scripts: ${loop.id})\n` +
+          `then, from the queue: agentctl loop job start <job id> when it runs, agentctl loop job done <job id> [--failed] when it's over.`,
+      );
     }
     console.log(`\nWhen the run is done:\n  agentctl loop end "<one line: what this run did>"      (add --idle if there was nothing to do)`);
     return;
@@ -838,6 +881,34 @@ async function loopCommand(args: ParsedArgs) {
     for (const w of res.warnings) console.log(`Note: ${w}`);
     console.log(`Run of "${context.loop.name}" ended${'idle' in flags ? ' (nothing to do)' : ''}.`);
     return;
+  }
+
+  if (verb === 'job') {
+    const [action, ...args] = rest;
+    const jobUsage =
+      'Usage: agentctl loop job queue "<Build|Tests|Tour>" [--running] [--loop <loop id or name>] [--game <name>]  (prints the job id)\n' +
+      '       agentctl loop job start <job id>\n' +
+      '       agentctl loop job done <job id> [--failed]';
+    const config = loadConfig();
+    if (action === 'queue') {
+      const name = args.join(' ').trim();
+      if (!name) throw new UsageError(jobUsage);
+      const loop = await jobLoop(config, flags.loop ?? process.env.AGENT_MANAGER_LOOP, project);
+      const res = await post<WriteResponse<LoopJob>>(config, '/loops/job', { loop, name, state: 'running' in flags ? 'running' : 'queued' });
+      for (const w of res.warnings) console.error(`Note: ${w}`);
+      // Only the id on stdout, so a script can keep it: id=$(agentctl loop job queue Build)
+      console.log(res.stored.id);
+      return;
+    }
+    if (action === 'start' || action === 'done') {
+      const job = (args[0] ?? process.env.AGENT_MANAGER_JOB ?? '').trim();
+      if (!job) throw new UsageError(jobUsage);
+      const state = action === 'start' ? 'running' : 'failed' in flags ? 'failed' : 'done';
+      const res = await post<WriteResponse<LoopJob>>(config, '/loops/job', { job, state });
+      console.log(`Job ${res.stored.name} (${job}): ${res.stored.state}.`);
+      return;
+    }
+    throw new UsageError(jobUsage);
   }
 
   if (verb === 'set') {

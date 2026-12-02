@@ -1,6 +1,6 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **15** · Updated: **2026-12-01**
+Instructions version: **16** · Updated: **2026-12-02**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
@@ -210,6 +210,24 @@ there, ask for another cadence, pause it and comment on it, so the loop works li
    The tab adds up each loop's time in each status, so the person sees where the loops' hours go
    and how much of them is waiting. It lasts until the next status or the end of the run
    (`loop status --clear` ends it early). Use the same names across loops, so they add up.
+   **Report the jobs it hands to a queue.** When the run starts work that waits for a lock or
+   runs on its own (a build, tests, a tour, a profile), report it, so the tab shows that time on
+   the run instead of an empty bar: queued as "Locked", running as the job's name.
+   ```bash
+   job=$(node "$HOME/.agent-manager/agentctl.js" loop job queue Build)   # prints only the job id
+   ```
+   Then whatever runs the job (the lock or queue script) says when it gets the lock and starts,
+   and when it's over:
+   ```bash
+   node "$HOME/.agent-manager/agentctl.js" loop job start "$job"
+   node "$HOME/.agent-manager/agentctl.js" loop job done "$job"      # add --failed if it failed
+   ```
+   Hand the id to the script (an argument, or `AGENT_MANAGER_JOB` in its environment, which
+   `start` and `done` read when no id is given). A script that queues jobs itself, outside the
+   session, names the loop: `loop job queue Build --loop "<loop name>" --game <name>`, or
+   `--loop <loop id>` (`loop run` prints it), or `AGENT_MANAGER_LOOP`. If the project has a
+   shared lock or job queue, wire these three calls into it once, so every loop's jobs report.
+   A job that never says it's done counts as over 6 hours after it was queued.
 4. **End every run** with one line for the person:
    ```bash
    node "$HOME/.agent-manager/agentctl.js" loop end "Nerfed the Hornbuss; 2 tests added"
@@ -362,6 +380,7 @@ Report work you repeat on a schedule to the Loops tab. At the start of every run
 
 - Put `"loop": "<the loop's id>"` on the reports you send during the run (`POST /api/v1/report`): their `usage` and `result` then count for the loop, and a report with `"turn": "end"` ends the run. Coming back to it in the same cycle (another `/loops/run` within 80% of the cadence of its start, after waiting on a job) carries the same run on, and the time between counts as "Waiting". A run counts from the start of the request it was started in.
 - `POST /api/v1/loops/end` with `{"agentId", "loop": "<id>", "note": "<one line: what the run did>", "idle": true|false, "status": "Build"}` ends the run. `idle` says there was nothing to do. `status` names the run's time no status covered: a run that isn't idle and named no status is refused (409) without it. `/loops/run` also takes `status`: the status the run starts in.
+- `POST /api/v1/loops/job` with `{"loop": "<id>", "name": "Build", "state": "queued"|"running"}` reports a job the run handed to a queue; the answer's `stored.id` is the job's id. Then `{"job": "<id>", "state": "running"}` when it starts and `{"job": "<id>", "state": "done"|"failed"}` when it's over. Its time shows on the loop's latest run when it was queued: queued as Locked, running as its name.
 - `POST /api/v1/loops/set` with `{"agentId", "name", "cadenceSeconds", "instructions"}` changes the instructions or says the cadence it runs at now.
 - `POST /api/v1/loops/status` with `{"loop": "<id>", "status": "Build"}` (required: name one as each kind of work starts) says what the run is doing now, as a short category you reuse ("Build", "Tests", "Locked" while waiting for something another loop has). The tab adds up the time in each. It lasts until the next status or the end of the run; `"status": null` ends it.
 - `POST /api/v1/loops/reply` with `{"loop": "<id>", "comment": "<comment id>", "text"}` answers a comment.

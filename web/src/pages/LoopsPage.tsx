@@ -23,7 +23,7 @@ import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, SegmentedControl,
 import { IconExternalLink, IconPlayerPauseFilled, IconPlayerPlayFilled, IconTrash } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, NOTHING, runParts, runSecondsOf, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
+import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow, NOTHING, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -57,7 +57,7 @@ const STATUS: Record<LoopStatus, { label: string; color: string; about: string }
 function statusOf(loop: LoopView, now: number): LoopStatus {
   const alive = loop.agentState === 'working' || loop.agentState === 'waiting' || loop.agentState === 'idle';
   const run = loop.runs[0];
-  if (run && !run.endedAt && alive) return 'running';
+  if (run && ((!run.endedAt && alive) || (run.endedAt && runGoing(loop, run, now)))) return 'running';
   if (!alive) return 'stopped';
   if (loop.paused) return 'paused';
   if (!loop.cadenceSeconds || !loop.lastRunAt) return 'untimed';
@@ -91,7 +91,7 @@ const describeParts = (parts: [string, number][]) => parts.map(([name, seconds])
 
 /** Typical run length: the median of the finished runs kept. */
 function typicalRunSeconds(loop: LoopView, now: number): number | null {
-  const ended = loop.runs.filter((r) => r.endedAt).map((r) => runSecondsOf(r, now));
+  const ended = loop.runs.filter((r) => !runGoing(loop, r, now)).map((r) => runSpanSeconds(loop, r, now));
   if (ended.length === 0) return null;
   const sorted = ended.sort((a, b) => a - b);
   const mid = sorted.length >> 1;
@@ -105,8 +105,8 @@ function typicalRunSeconds(loop: LoopView, now: number): number | null {
  */
 function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStatus; now: number; colorOf: ColorOf }) {
   const run = loop.runs[0];
-  const going = status === 'running' && run && !run.endedAt;
-  const shown = going ? run : loop.runs.find((r) => r.endedAt);
+  const going = status === 'running' && run && runGoing(loop, run, now);
+  const shown = going ? run : loop.runs.find((r) => !runGoing(loop, r, now));
   const parts = shown ? runParts(loop, shown, now) : [];
   const total = parts.reduce((sum, [, s]) => sum + s, 0);
   let fraction = shown ? 1 : 0;
@@ -119,13 +119,13 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
   let big = '–';
   let small = '';
   if (going) {
-    big = span(runSecondsOf(run, now) * 1000);
-    small = loop.status ? shownLoopStatus(loop.status.name) : 'running';
+    big = span(runSpanSeconds(loop, run, now) * 1000);
+    small = !run.endedAt && loop.status ? shownLoopStatus(loop.status.name) : (jobNow(loop, run, now) ?? 'running');
   } else if (status === 'paused' || status === 'stopped') {
     big = status === 'paused' ? 'Paused' : 'Stopped';
     small = loop.lastRunAt ? `ran ${span(sinceRun)} ago` : 'never ran';
   } else if (shown) {
-    big = span(runSecondsOf(shown, now) * 1000);
+    big = span(runSpanSeconds(loop, shown, now) * 1000);
     small = `last run, ${span(sinceRun)} ago`;
   } else {
     small = 'never ran';
@@ -180,9 +180,9 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
 /** One run as a bar split by what it was doing: the ring unrolled. */
 function RunBar({ loop, run, now, colorOf, longest, plain }: { loop: LoopView; run: LoopRun; now: number; colorOf: ColorOf; longest: number; plain?: boolean }) {
   const parts = runParts(loop, run, now);
-  const seconds = runSecondsOf(run, now);
+  const seconds = runSpanSeconds(loop, run, now);
   return (
-    <div className="am-loop-statusbar" data-running={!run.endedAt || undefined} style={{ width: `${Math.max(3, (seconds / longest) * 100)}%` }} role="img" aria-label={describeParts(parts)}>
+    <div className="am-loop-statusbar" data-running={runGoing(loop, run, now) || undefined} style={{ width: `${Math.max(3, (seconds / longest) * 100)}%` }} role="img" aria-label={describeParts(parts)}>
       {parts.map(([name, s]) =>
         plain ? (
           <span key={name} style={{ flexGrow: s, background: colorOf(name) }} />
@@ -200,13 +200,14 @@ function RunBar({ loop, run, now, colorOf, longest, plain }: { loop: LoopView; r
 function RunHistory({ loop, now, colorOf, onOpen }: { loop: LoopView; now: number; colorOf: ColorOf; onOpen: () => void }) {
   const shown = loop.runs.slice(0, 24).reverse();
   if (shown.length === 0) return null;
-  const longest = Math.max(1, ...shown.map((r) => runSecondsOf(r, now)));
+  const longest = Math.max(1, ...shown.map((r) => runSpanSeconds(loop, r, now)));
   return (
     <UnstyledButton className="am-loop-bars" onClick={onOpen} aria-label={`The last ${shown.length} runs: open the runs`}>
       {shown.map((r) => {
         const parts = runParts(loop, r, now);
-        const seconds = runSecondsOf(r, now);
-        const what = r.idle ? 'Nothing to do' : (r.note ?? (r.endedAt ? 'No note' : 'Running'));
+        const seconds = runSpanSeconds(loop, r, now);
+        const going = runGoing(loop, r, now);
+        const what = r.idle ? 'Nothing to do' : (r.note ?? (going ? 'Running' : 'No note'));
         return (
           <Tooltip
             key={r.id}
@@ -215,7 +216,7 @@ function RunHistory({ loop, now, colorOf, onOpen }: { loop: LoopView; now: numbe
             maw={340}
             openDelay={150}
           >
-            <span className="am-loop-bar" data-running={!r.endedAt || undefined} style={{ height: `${Math.max(12, Math.round((seconds / longest) * 100))}%` }}>
+            <span className="am-loop-bar" data-running={going || undefined} style={{ height: `${Math.max(12, Math.round((seconds / longest) * 100))}%` }}>
               {parts.map(([name, s]) => (
                 <span key={name} style={{ flexGrow: s, background: colorOf(name) }} />
               ))}
@@ -543,7 +544,7 @@ function SectionLines({ section }: { section: Section }) {
 function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; now: number; colorOf: ColorOf }) {
   const [detail, setDetail] = useState<LoopRunDetailResponse | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const going = !run.endedAt;
+  const going = runGoing(loop, run, now);
   useEffect(() => {
     const ctl = new AbortController();
     const load = () =>
@@ -570,7 +571,7 @@ function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; 
     <Stack gap="sm" className="am-loop-run-detail">
       <Group gap="lg" wrap="wrap">
         <Text size="xs" c="dimmed" style={NUMERIC}>
-          {new Date(run.startedAt).toLocaleString()} · {span(runSecondsOf(run, now) * 1000)}
+          {new Date(run.startedAt).toLocaleString()} · {span(runSpanSeconds(loop, run, now) * 1000)}
           {run.usage.length ? ` · ${formatCount(tokensOf(run.usage))} tokens · ${formatCost(costOfAll(run.usage))}` : ''}
           {run.results ? ` · ${run.results} finished` : ''}
         </Text>
@@ -652,10 +653,11 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
       <Stack gap={2}>
         {loop.runs.map((r) => {
           const expanded = open === r.id;
-          const current = !r.endedAt;
-          const seconds = runSecondsOf(r, now);
+          const going = runGoing(loop, r, now);
+          const current = going && r === loop.runs[0];
+          const seconds = runSpanSeconds(loop, r, now);
           // A bar is an hour, or the whole run when it went longer; the run going now always has room left.
-          const scale = Math.max(BAR_SECONDS, current ? seconds * 1.15 : seconds);
+          const scale = Math.max(BAR_SECONDS, going ? seconds * 1.15 : seconds);
           return (
             <div key={r.id} className="am-loop-run" data-open={expanded || undefined} data-current={current || undefined}>
               {current && (
@@ -664,7 +666,7 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
                 </Text>
               )}
               <Tooltip
-                label={`${new Date(r.startedAt).toLocaleString()} · ${span(runSecondsOf(r, now) * 1000)} · ${!r.endedAt ? 'Running' : r.idle && !r.note ? 'Nothing to do' : (r.note ?? 'No note')}`}
+                label={`${new Date(r.startedAt).toLocaleString()} · ${span(seconds * 1000)} · ${going ? 'Running' : r.idle && !r.note ? 'Nothing to do' : (r.note ?? 'No note')}`}
                 multiline
                 maw={360}
                 openDelay={300}
