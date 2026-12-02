@@ -1473,7 +1473,17 @@ export interface LoopRun {
   statusSeconds?: Record<string, number>;
   /** Each stretch in a named status, in order: the first LIMITS.loopSegmentsKept. The one going now is the loop's `status`. */
   segments?: LoopSegment[];
+  /**
+   * True when the agent's request ended the run, not the agent (`loop end`). The agent can come back
+   * to it in the same cycle (after a build it waited on): its next `loop run` then carries it on.
+   */
+  endedByTurn?: boolean;
+  /** When the run was carried on after its request ended: its time up to then is already counted in its day. */
+  resumedAt?: string;
 }
+
+/** What a run waits in between its requests: the agent ended its turn, and comes back when a job is done. */
+export const LOOP_STATUS_WAITING = 'Waiting';
 
 /** An earlier version of a loop's instructions. */
 export interface LoopInstructionsVersion {
