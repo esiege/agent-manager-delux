@@ -1700,7 +1700,15 @@ export interface LoopDay {
 export interface LoopStatusNow {
   name: string;
   since: string;
+  /**
+   * The status a run starts in when it names none (LOOP_STATUS_DEFAULT). The first status the run
+   * names replaces it, from the run's start; it counts only when the run is over without naming one.
+   */
+  auto?: boolean;
 }
+
+/** What a run is in until it names a status: it counts only if the run never names one. */
+export const LOOP_STATUS_DEFAULT = 'Orient';
 
 /** Where a status goes once a day has LIMITS.loopStatusesPerDay of them, and where a status that's really a sentence is shown. */
 export const LOOP_STATUS_OTHER = 'Other';

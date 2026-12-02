@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   LIMITS,
   LOOP_ID,
+  LOOP_STATUS_DEFAULT,
   LOOP_STATUS_MAX_SECONDS,
   LOOP_STATUS_OTHER,
   LOOP_STATUS_WAITING,
@@ -199,6 +200,29 @@ function followRuns(loop: Loop): Loop {
   return { ...loop, wantedCadenceSeconds: close ? null : fit };
 }
 
+/** The loop with the status a run started in by default taken away, uncounted: the run named one, or had nothing to do. */
+const dropAuto = (loop: Loop): Loop => (loop.status?.auto ? { ...loop, status: null } : loop);
+
+/**
+ * When a run that never ended stopped: its agent's last report before the request it's in now
+ * began (`cutoff`), or `at` when there's nothing to go on or the agent never stopped working. A
+ * run left open by a session that died then doesn't count the hours until the next run as its own.
+ */
+async function lastActive(ctx: Ctx, loop: Loop, run: LoopRun, cutoff: string | null, at: string): Promise<string> {
+  const from = run.resumedAt ?? run.startedAt;
+  const to = cutoff && cutoff < at ? cutoff : at;
+  if (to <= from) return at;
+  const events = await ctx.store.listEvents(run.agentId, 50, { from, to }); // newest first
+  // The agent's own reports: not what the manager logged for it, such as the run starting.
+  const last = events.find((e) => e.at < to && e.type !== 'loop');
+  if (!last) return at;
+  // Never before what the run already said it was doing.
+  let end = last.at;
+  for (const s of run.segments ?? []) if (s.to > end) end = s.to;
+  if (loop.status && loop.status.since > end) end = loop.status.since;
+  return end < at ? end : at;
+}
+
 /** Ends the status the loop is in, counting the time it spent in it. */
 function settleStatus(loop: Loop, at: string): Loop {
   const status = loop.status;
@@ -316,8 +340,13 @@ export const startLoopRun: Handler = async (req, ctx) => {
     }
     runs = loop.runs;
   } else {
-    // A run that never said it ended is over now.
-    loop = closeRun(loop, at);
+    // A run that never said it ended is over: at its agent's last report before this request.
+    const open = last && !last.endedAt ? last : null;
+    if (open) {
+      const cutoff =
+        open.agentId !== agent.id ? null : agent.turn?.outcome === 'running' ? agent.turn.startedAt : await workStart(ctx, agent.id, at, cycleMs, open.resumedAt ?? open.startedAt);
+      loop = closeRun(loop, await lastActive(ctx, loop, open, cutoff, at));
+    } else loop = closeRun(loop, at);
     loop = countDay(loop, at, (d) => ({ ...d, runs: d.runs + 1 }));
     // The work started with the request: count from there when it began after the last run. A
     // request that came without a start (a scheduled wake-up) starts at the agent's first report
@@ -330,11 +359,16 @@ export const startLoopRun: Handler = async (req, ctx) => {
   }
   // The status it starts in; a run carried on keeps the one it's in unless it names another.
   const startStatus = input.status ? maskSecrets(input.status) : null;
-  if (startStatus && loop.status && loop.status.name !== startStatus) {
-    loop = settleStatus(loop, at);
+  if (startStatus && loop.status && (loop.status.name !== startStatus || loop.status.auto)) {
+    loop = settleStatus(dropAuto(loop), at);
     runs = loop.runs;
   }
-  const status = startStatus ? (loop.status?.name === startStatus ? loop.status : { name: startStatus, since: statusSince({ ...loop, runs }, at) }) : (loop.status ?? null);
+  // Named none, it starts in the default, which the first status it names replaces.
+  const status = startStatus
+    ? loop.status?.name === startStatus
+      ? loop.status
+      : { name: startStatus, since: statusSince({ ...loop, runs }, at) }
+    : (loop.status ?? { name: LOOP_STATUS_DEFAULT, since: run.resumedAt ?? run.startedAt, auto: true });
   const waiting = loop.comments.filter((c) => !c.deliveredAt);
   const instructionsChanged = loop.instructionsRev !== loop.instructionsSeenRev && existing !== null;
   loop = {
@@ -383,8 +417,10 @@ export const endLoopRun: Handler = async (req, ctx) => {
   const open = found.runs[0]!.endedAt ? null : found.runs[0]!;
   const warnings = [...result.warnings];
   let named = found;
+  // A run with nothing to do shows as that, not as the status it started in by default.
+  if (open && (input.idle ?? open.idle)) named = dropAuto(found);
   if (open && !(input.idle ?? open.idle)) {
-    const said = Object.keys(open.statusSeconds ?? {}).length > 0 || Boolean(found.status);
+    const said = Object.keys(open.statusSeconds ?? {}).length > 0 || Boolean(found.status && !found.status.auto);
     if (!said && !input.status) {
       throw new HttpError(
         409,
@@ -393,7 +429,7 @@ export const endLoopRun: Handler = async (req, ctx) => {
           'Next run, name one as you start each kind of work with `agentctl loop status <name>`, or start in one with `loop run ... --status <name>`.',
       );
     }
-    if (input.status) named = nameUnnamed(found, maskSecrets(input.status), at);
+    if (input.status) named = nameUnnamed(dropAuto(found), maskSecrets(input.status), at);
     else {
       const unnamed = unnamedSeconds(settleStatus(found, at).runs[0]!, at);
       const total = secondsBetween(open.startedAt, at);
@@ -503,8 +539,8 @@ export const setLoopStatus: Handler = async (req, ctx) => {
   const name = input.status ? maskSecrets(input.status) : null;
   // Saying the same status again changes nothing: it's still in it.
   let loop = found;
-  if (found.status?.name !== name) {
-    loop = settleStatus(found, at);
+  if (found.status?.name !== name || found.status?.auto) {
+    loop = settleStatus(dropAuto(found), at);
     if (name) loop = { ...loop, status: { name, since: statusSince(loop, at) } };
   }
   loop = { ...loop, updatedAt: at };
