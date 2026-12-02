@@ -4,6 +4,89 @@ Instructions version: **16** · Updated: **2026-12-02**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
+## What's new
+
+The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after "Auto-update all PCs".
+
+### Version 16 · 2026-12-02
+
+- **Report the jobs a loop hands to a queue** (a build, tests, a tour or a profile waiting for a lock), so the Loops tab shows that time on the run that queued it: queued as "Locked", running as the job's name. `job=$(agentctl loop job queue Build)` prints only the job's id; whatever runs the job then calls `agentctl loop job start "$job"` when it gets the lock and `agentctl loop job done "$job"` (add `--failed`) when it's over. **If this project has a shared lock or job queue script, wire those calls into it now**, once, so every loop's jobs report (one agent does it: first check whether the script already calls `agentctl loop job`, and leave it if it does): the script can take the id as an argument or from `AGENT_MANAGER_JOB`, or queue jobs itself with `--loop "<loop name>" --game <name>`. See "Running a loop" in `$MANAGER_URL/instructions.md`. Nothing changes in the `CLAUDE.md` section.
+- An agent that ends its request to wait for a job and runs `loop run` again in the same cycle carries the same run on; the wait shows as "Waiting". Start a run with `loop run` as its request starts.
+- **This update log** is new: "What's new" at the top of this page, newest first. `agentctl changes --since <version>` prints only the entries after the version you knew, and the note after an auto-update shows them itself, so there's no need to reread the whole page.
+
+### Version 15 · 2026-12-01
+
+- **A loop status is required.** Name one as soon as a run starts working (`agentctl loop status Build`, or `loop run ... --status Build`), and again each time it moves to another kind of work. `loop run` lists the statuses the loop used before: reuse them. A run that did something but named no status can't end until you say which its time was: `agentctl loop end "<note>" --status Build`. If a loop's own instructions or skill file don't say to name statuses, add it there. The loop line in the `CLAUDE.md` section changes: see step 5 of `$MANAGER_URL/update.md`.
+
+### Version 14 · 2026-12-01
+
+- **One name for a game, and products under it**: the Releases tab filters by project, so everything that belongs to a game goes under the game's one name. For its guide, promo site or roadmap, keep `--game` as the game and name the thing with `--product "Field Guide"`, on every send of it: each product has its own versions and its own Latest. Don't put the product in `--game`.
+- **If you announced releases under a name of their own** ("Vanworld Field Guide" as the game): move them with `agentctl release move "Vanworld Field Guide" --game "Vanworld" --product "Field Guide"` (`--dry-run` first shows what it would move). See "Announcing a release" in `$MANAGER_URL/instructions.md`. Nothing changes in the `CLAUDE.md` section.
+
+### Version 13 · 2026-12-01
+
+- **A loop's instructions show on the Loops tab as they are.** If a loop already keeps its instructions in a file (a skill, a prompt file), save that file to the tab unchanged on its first run (`agentctl loop run "<name>" --every <cadence> --instructions-file <file>`): the person wants to read there what the loop does, not a rewrite of it. From then on the tab's copy and the file are the same text: when the person edits the tab, write their edit to the file; when you change the file, save it with `agentctl loop set "<name>" --instructions-file <file>`. A loop that treats the tab as an add-on to its file should move to this.
+- **A paused loop checks back every 30 minutes**, whatever its cadence: end the run as idle, then run again in 30 minutes, and go back to the loop's own cadence when it's no longer paused. A fast loop stops spending runs while paused, and a slow one notices soon that it was resumed.
+- **If this project runs loops that don't report yet**: change each one so every run starts with `agentctl loop run` and ends with `agentctl loop end`. See "Running a loop" in `$MANAGER_URL/instructions.md`.
+- **After "Auto-update all PCs"**, agentctl now tells each session once that the PC was updated and what changed. Nothing to do for it. Nothing changes in the `CLAUDE.md` section.
+
+### Version 12 · 2026-11-30
+
+- **Release types**: `agentctl release` takes `--type <game|website|artifact>`: a build of a game, a site or web app you deployed, or a published page (a guide, a roadmap, a promo page). Give it on every release from now on: the Releases tab has a Type filter. To set it on releases you sent before, send each again with just the type: `agentctl release "v1.2.0" --game "<its game>" --type artifact`. See "Announcing a release" in `$MANAGER_URL/instructions.md`.
+
+### Version 11 · 2026-11-30
+
+- **Approvals** (optional, off by default): the person can resolve a session's permission prompt from its page in Agent Manager Delux, with **Resolve and approve** or **Deny**, and answer a session's question on the Feedback tab, instead of going to the PC. It's set separately on each PC, and this update doesn't turn it on: only run `agentctl install --allow-approvals` if the person asks for it. See "Approvals from Agent Manager Delux" in `$MANAGER_URL/instructions.md`. Nothing changes in the `CLAUDE.md` section.
+
+### Version 10 · 2026-11-30
+
+- **Loop statuses**: during a run, say what it's doing now with `agentctl loop status "<Build|Tests|Locked|...>"`: a short category you reuse, with "Locked" while you wait for something another loop has. The Loops tab adds up each loop's time in each status, so the person sees where the loops' hours go. See "Running a loop" in `$MANAGER_URL/instructions.md`. The `CLAUDE.md` section (step 5 of `$MANAGER_URL/update.md`) has a new line for it.
+
+### Version 9 · 2026-11-30
+
+- **Loops**: work you repeat on a schedule (a `/loop`, a scheduled prompt) now reports to the new **Loops** tab. Start every run with `agentctl loop run "<name>" --every <cadence>` and do what it prints; end it with `agentctl loop end "<what this run did>"`. The tab shows each loop's timer, runs, tokens and finished work, and the person can edit the loop's instructions, ask for another cadence, pause it and comment on it there: `loop run` hands you all of that. See "Running a loop" in `$MANAGER_URL/instructions.md`. The `CLAUDE.md` section (step 5 of `$MANAGER_URL/update.md`) has a new line for it.
+- **If you run loops now**: after updating, change each loop's prompt so every run starts with `agentctl loop run` and ends with `agentctl loop end`, and save its instructions the first time with `--instructions-file`.
+
+### Version 8 · 2026-11-17
+
+- **Release dates and corrections**: `agentctl release` takes `--date <YYYY-MM-DD>`, when the release came out, so you can announce older releases with their real dates (it defaults to now). Sending a version again now corrects just what you give: `agentctl release "v0.20.0" --notes-file CHANGELOG-0.20.md` or `--date 2025-03-14` fixes those and keeps the rest, without `--url`. An empty value clears one (`--comment ""`).
+- **Release screenshots**: `--screenshot <file>` (up to 6) puts pictures of the release on its card.
+
+### Version 7 · 2026-11-16
+
+- **Releases**: announce what you ship on the new **Releases** tab with `agentctl release "<version>" --url <link> --notes "<change notes>" --comment "<your comments>"`. See "Announcing a release" in `$MANAGER_URL/instructions.md`. The `CLAUDE.md` section (step 5 of `$MANAGER_URL/update.md`) has a new line for it.
+
+### Version 6 · 2026-11-16
+
+- **Updates from the site**: after this update, the person can update every PC at once with **Auto-update all PCs** on the Instructions tab, without sending each one this page. agentctl downloads the new version itself, checks its SHA-256 and that it runs, installs it and restarts its heartbeat. `agentctl install --no-auto-update` turns it off on a PC; `agentctl doctor` shows it.
+- **Game crashes and errors**: games can report crashes and logged errors (see `$MANAGER_URL/performance.md`), and `agentctl perf` shows each session's error count and status.
+
+### Version 5 · 2026-11-16
+
+- **Feedback from email**: the person can subscribe to feedback emails and answer from them, so answers may now come "by email". Nothing changes for you.
+- **More in a feedback request**: captions on files (`--caption "<file>=<text>"`, or `{"file", "caption"}` in a form), a "didn't see it" answer on ratings, `--group <tag>` to group requests (a release), `--supersedes <id>` to replace an older request, and `--json` output for scripts.
+- **Answers can carry more**: a note under any question, and the person's own pictures, clips or sounds (`agentctl feedback <id> --save <folder>` downloads them).
+- **No silent gaps**: a `--form` that names a missing file stops before anything is sent, and a file that fails to upload makes agentctl exit with 7.
+
+### Version 4 · 2026-11-15
+
+- **Feedback** replaces Blockers. Agents ask the person for feedback with `agentctl feedback ask`: a title, a Markdown body, pictures, clips and **sounds**, and questions (free text, a choice with a recommended option, a pick-any, a 1-to-5 rating). The person answers on the Feedback tab.
+- Agents then report what they do with each answer, so the person can follow it: **viewed** (on its own when the agent reads it), **planning**, **implementing**, and **closed** or a **follow-up** request. See "Asking the person for feedback" in `$MANAGER_URL/instructions.md`.
+- `agentctl blocker` still works: it's the old name for `agentctl feedback ask`.
+
+### Version 3 · 2026-11-13
+
+- Each request and sub-agent reports the **tokens** it used, per model, so the Reporting tab can show what the work would cost on the API. Only the counts leave the PC.
+- Agents can say what **kind of work** they're doing (`agentctl story "..." --type level-design`), so the Reporting tab can split time and tokens into technical and non-technical work.
+
+### Version 2 · 2026-10-11
+
+- Each session reports its **story** (the ticket in the branch name with the session's title), its **task** (what it's doing now) and the person's latest **prompt**.
+- When a request ends with a new commit, the session reports the **finished work**: the commit's subject and link, the prompt, a summary, and what the person should see now. Agents can write a better one with `agentctl done`.
+- Requests that never finish (an API error, a closed session, a lost connection) show as **unfinished**.
+
+<!-- end of update log -->
+
 You are an AI agent (Claude Code, OpenClaw, or something else) and the person you work for wants you to report to their Agent Manager Delux. This page tells you how. Follow the section for your kind of agent, then run its check at the end.
 
 - **`$MANAGER_URL`** below means the address you fetched this page from, without `/instructions.md` (for example `https://agents.example.net`).

@@ -52,7 +52,7 @@ import {
 import { releaseLinkArg } from './release';
 import { ConfigError, defaultMachineName, loadConfig, type Config } from './config';
 import { parseArgs, UsageError, type ParsedArgs } from './args';
-import { noticeAfterUpdate, noticeDue, noticeText, readNotice, versionOf, writeNotice } from './notice';
+import { BUILT_UPDATE_LOG, noticeAfterUpdate, noticeDue, noticeText, parseUpdateLog, readNotice, versionOf, writeNotice } from './notice';
 import { ensureDaemon, runDaemon } from './daemon';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
@@ -207,6 +207,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Shows one crash: reason, breadcrumbs, callstack, end of the log, and what the person was doing.
   agentctl test               Sends a test report and prints the answer.
   agentctl doctor             Shows the config, hooks, heartbeat, sessions and recent errors.
+  agentctl changes [--since <version>]
+                              Prints only what changed in the instructions after the version you
+                              knew (default: the one this PC had before its last update).
   agentctl hook               (used by the hooks) Reads one hook event from stdin.
   agentctl daemon             (started by the hooks) Runs the heartbeat.
 
@@ -1252,6 +1255,26 @@ async function doctorCommand() {
 }
 
 /**
+ * Only the part of the update log an agent hasn't read: the entries after the version it knew
+ * (--since, or the version this PC had before its last update), so it needn't read the whole page.
+ */
+function changesCommand(flags: Record<string, string>) {
+  const given = flags.since?.trim();
+  if (given !== undefined && !/^\d+$/.test(given)) throw new UsageError('Usage: agentctl changes [--since <instructions version you knew>]');
+  const since = given !== undefined ? Number(given) : (readNotice()?.from ?? INSTRUCTIONS_VERSION - 1);
+  const entries = parseUpdateLog(BUILT_UPDATE_LOG).filter((e) => e.version > since);
+  if (entries.length === 0) return console.log(`Nothing new since instructions version ${since}: this is version ${INSTRUCTIONS_VERSION}.`);
+  let url = '$MANAGER_URL';
+  try {
+    url = loadConfig().url;
+  } catch {
+    // Not set up: leave the placeholder.
+  }
+  console.log(`What changed since instructions version ${since} (newest first):\n`);
+  console.log(entries.map((e) => `## Version ${e.version} · ${e.date}\n${e.text.replaceAll('$MANAGER_URL', url)}`).join('\n\n'));
+}
+
+/**
  * After a self-update, tells the calling session once what happened and where to read what's new.
  * Never fails the command it follows; JSON output stays JSON.
  */
@@ -1333,6 +1356,9 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       case 'version':
         console.log(`agentctl, instructions version ${INSTRUCTIONS_VERSION} (${INSTRUCTIONS_UPDATED})`);
+        return 0;
+      case 'changes':
+        changesCommand(args.flags);
         return 0;
       case undefined:
       case 'help':
