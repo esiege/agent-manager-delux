@@ -111,6 +111,10 @@ Each loop's card shows whether it's running or waiting, what its last runs did a
 
 ![The Loops tab: where loop time goes, and a card per loop with its timer.](Docs/screenshots/loops/loops.png)
 
+A loop's Runs tab: each run as a bar, coloured by what the agent was doing.
+
+![Two loop cards opened to their Runs tab.](Docs/screenshots/loops/loop-runs.png)
+
 </details>
 
 <details>
