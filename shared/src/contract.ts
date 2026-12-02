@@ -1614,8 +1614,10 @@ export interface LoopResult {
 export interface LoopComment {
   id: string;
   text: string;
-  /** The owner's login. */
+  /** The owner's login, or the agent's name when `byAgent`. */
   from: string;
+  /** Left by an agent (agentctl loop comment), not the person. */
+  byAgent?: boolean;
   at: string;
   /** True when it was also posted into the session as a message when it was written. */
   sentNow: boolean;

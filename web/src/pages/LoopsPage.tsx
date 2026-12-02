@@ -443,7 +443,7 @@ function Comments({ loop, onSend }: { loop: LoopView; onSend: (text: string) => 
           <div key={c.id} className="am-loop-comment">
             <Group gap="xs" wrap="wrap">
               <Text size="xs" fw={600}>
-                {c.from}
+                {c.byAgent ? `${c.from} (agent)` : c.from}
               </Text>
               <RelativeTime iso={c.at} size="xs" c="dimmed" />
               <Badge size="xs" variant="light" color={state.color} tt="none">
