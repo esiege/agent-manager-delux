@@ -1,6 +1,6 @@
 # Agent Manager Delux: update to the latest
 
-Updated: **2026-12-01** · Instructions version: **15**
+Updated: **2026-12-02** · Instructions version: **16**
 
 You are an AI agent on a PC that already reports to Agent Manager Delux, and the person wants this PC on the latest version. This page tells you how. It takes a minute and changes nothing else on the PC. (Setting up a new PC? Use `$MANAGER_URL/instructions.md` instead.)
 
@@ -12,14 +12,19 @@ Run:
 node "$HOME/.agent-manager/agentctl.js" version
 ```
 
-- It prints `agentctl, instructions version 15 (2026-12-01)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
+- It prints `agentctl, instructions version 16 (2026-12-02)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
 - It prints an older version, a version without a date, or nothing (the file is missing): follow the steps below. If the file is missing, this PC was never set up: follow `$MANAGER_URL/instructions.md` instead.
 
 - **`$MANAGER_URL`** below means the address you fetched this page from, without `/update.md` (for example `https://agents.example.net`).
 - If a tool gave you a summary of this page, fetch the raw file (`curl -fsSL $MANAGER_URL/update.md`) so you have the exact commands.
 - **The machine key is a secret.** It is never on this page and the update doesn't need it on the command line: `install` reuses the saved one. Don't print it, log it or write it anywhere.
 
-## What's new in version 15
+## What's new in version 16
+
+- **Report the jobs a loop hands to a queue** (a build, tests, a tour or a profile waiting for a lock), so the Loops tab shows that time on the run that queued it: queued as "Locked", running as the job's name. `job=$(agentctl loop job queue Build)` prints only the job's id; whatever runs the job then calls `agentctl loop job start "$job"` when it gets the lock and `agentctl loop job done "$job"` (add `--failed`) when it's over. **If this project has a shared lock or job queue script, wire those calls into it now**, once, so every loop's jobs report: the script can take the id as an argument or from `AGENT_MANAGER_JOB`, or queue jobs itself with `--loop "<loop name>" --game <name>`. See "Running a loop" in `$MANAGER_URL/instructions.md`. Nothing changes in the `CLAUDE.md` section.
+- An agent that ends its request to wait for a job and runs `loop run` again in the same cycle carries the same run on; the wait shows as "Waiting". Start a run with `loop run` as its request starts.
+
+## In version 15
 
 - **A loop status is required.** Name one as soon as a run starts working (`agentctl loop status Build`, or `loop run ... --status Build`), and again each time it moves to another kind of work. `loop run` lists the statuses the loop used before: reuse them. A run that did something but named no status can't end until you say which its time was: `agentctl loop end "<note>" --status Build`. If a loop's own instructions or skill file don't say to name statuses, add it there. The loop line in the `CLAUDE.md` section changes: see step 5.
 
@@ -108,7 +113,7 @@ node "$HOME/.agent-manager/agentctl.js" version
    node "$HOME/.agent-manager/agentctl.js" install --allow-messages
    ```
 4. Check:
-   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 15`.
+   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 16`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Updates: on`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Hooks: installed`, `Messages: on` and `Connection: OK`.
 5. Update the `## Agent Manager Delux` section (older installs call it `## Agent Manager`) of the user's `~/.claude/CLAUDE.md` (and of the project's `CLAUDE.md`, if it has one) to the text below. Replace the old section rather than adding a second one; add it if there is none. Leave the rest of the file alone.

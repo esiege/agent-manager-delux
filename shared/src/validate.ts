@@ -8,6 +8,9 @@ import {
   ALERT_EVENTS,
   LIMITS,
   LOOP_STATUS_MAX_WORDS,
+  LOOP_JOB_STATES,
+  type LoopJobInput,
+  type LoopJobState,
   loopStatusName,
   LOOP_ID,
   LOOP_MAX_SECONDS,
@@ -863,17 +866,41 @@ export function validateLoopStatus(body: unknown): Result<LoopStatusInput> {
 }
 
 /** A loop status, cut to its category; a sentence is refused. */
-function statusField(r: Reader): string | undefined {
-  const status = r.optionalString('status', LIMITS.loopStatusLength, { truncate: true })?.trim();
+function statusField(r: Reader, field = 'status'): string | undefined {
+  const status = r.optionalString(field, LIMITS.loopStatusLength, { truncate: true })?.trim();
   if (!status) return undefined;
   const name = loopStatusName(status);
   if (!name) {
     throw new Invalid(
-      `status "${status}" is a sentence, not a status. A status is a short category you reuse across runs, ` +
+      `${field} "${status}" is a sentence, not a status. A status is a short category you reuse across runs, ` +
         `${LOOP_STATUS_MAX_WORDS} words at most, such as Build, Tests, Code, Commit, Feedback or Locked. ` +
         'Say what the run did in the note of `loop end` instead.',
     );
   }
-  if (name !== status) r.warnings.push(`status was cut to its category "${name}": put the details in the note of \`loop end\`, not the status`);
+  if (name !== status) r.warnings.push(`${field} was cut to its category "${name}": put the details in the note of \`loop end\`, not the ${field}`);
   return name;
+}
+
+/** A loop job's id: the loop's id, a dash, 8 hex characters. */
+export const LOOP_JOB_ID = /^[0-9a-f]{32}-[0-9a-f]{8}$/;
+
+export function validateLoopJob(body: unknown): Result<LoopJobInput> {
+  return run(body, 'a loop job', (r) => {
+    const state = r.requiredString('state', 16) as LoopJobState;
+    if (!LOOP_JOB_STATES.includes(state)) throw new Invalid(`state must be one of ${LOOP_JOB_STATES.join(', ')}`);
+    const value: LoopJobInput = { state };
+    const job = r.optionalString('job', 64)?.trim();
+    if (job) {
+      if (!LOOP_JOB_ID.test(job)) throw new Invalid('job is the id you got when it was queued');
+      value.job = job;
+    } else {
+      value.loop = loopId(r, 'loop');
+      const name = statusField(r, 'name');
+      if (!name) throw new Invalid('name is required to queue a job: what it does, as a short category ("Build", "Tests", "Tour")');
+      value.name = name;
+      if (state === 'done' || state === 'failed') throw new Invalid('queue a job as queued or running; say it ended with its id');
+    }
+    ignoreExtra(r);
+    return value;
+  });
 }

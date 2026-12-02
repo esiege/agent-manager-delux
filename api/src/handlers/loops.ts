@@ -12,6 +12,10 @@ import {
   LOOP_STATUS_OTHER,
   LOOP_STATUS_WAITING,
   effectiveState,
+  loopJobEnd,
+  loopJobStretches,
+  validateLoopJob,
+  type LoopJob,
   maskSecrets,
   mergeUsage,
   validateLoopComment,
@@ -109,7 +113,62 @@ function closeRun(loop: Loop, at: string, note?: string, idle?: boolean, byTurn 
   const ran = latest.endedAt ? 0 : secondsBetween(latest.resumedAt ?? latest.startedAt, at);
   // What it said it was doing ends with the run.
   const next = settleStatus({ ...loop, runs: [run, ...rest], idleCount: loop.idleCount + becameIdle }, latest.endedAt ?? at);
-  return ran || becameIdle ? countDay(next, run.endedAt!, (d) => ({ ...d, runSeconds: d.runSeconds + ran, idleRuns: Math.max(0, d.idleRuns + becameIdle) })) : next;
+  const counted = ran || becameIdle ? countDay(next, run.endedAt!, (d) => ({ ...d, runSeconds: d.runSeconds + ran, idleRuns: Math.max(0, d.idleRuns + becameIdle) })) : next;
+  return countJobs(counted, at);
+}
+
+/** A day with `seconds` more in a status; past LIMITS.loopStatusesPerDay of them, the rest count as Other. */
+function addDayStatus(d: LoopDay, status: string, seconds: number, times: number): LoopDay {
+  const name = status in d.statusSeconds || Object.keys(d.statusSeconds).length < LIMITS.loopStatusesPerDay ? status : LOOP_STATUS_OTHER;
+  return {
+    ...d,
+    statusSeconds: { ...d.statusSeconds, [name]: Math.max(0, (d.statusSeconds[name] ?? 0) + seconds) },
+    statusCounts: { ...d.statusCounts, [name]: (d.statusCounts[name] ?? 0) + times },
+  };
+}
+
+/** The parts of [from, to] that none of `cuts` covers. */
+function without([from, to]: readonly [number, number], cuts: (readonly [number, number])[]): [number, number][] {
+  let pieces: [number, number][] = [[from, to]];
+  for (const [cf, ct] of cuts) {
+    pieces = pieces.flatMap(([f, t]): [number, number][] => (ct <= f || cf >= t ? [[f, t]] : [...(cf > f ? [[f, cf] as [number, number]] : []), ...(ct < t ? [[ct, t] as [number, number]] : [])]));
+  }
+  return pieces;
+}
+
+/**
+ * Counts the time of each ended run's jobs outside the agent's own into the days, once all of that
+ * run's jobs are over. A run carried on and given more jobs adds only what's new.
+ */
+function countJobs(loop: Loop, at: string): Loop {
+  const jobs = loop.jobs ?? [];
+  if (jobs.length === 0) return loop;
+  const now = Date.parse(at);
+  const added: Record<string, number> = {};
+  const runs = loop.runs.map((run) => {
+    if (!run.endedAt) return run;
+    const mine = jobs.filter((j) => j.runId === run.id);
+    if (mine.length === 0 || mine.some((j) => loopJobEnd(j, now) === null)) return run;
+    const totals: Record<string, number> = {};
+    for (const s of loopJobStretches(run, mine, now)) totals[s.name] = (totals[s.name] ?? 0) + secondsBetween(s.from, s.to);
+    const before = run.jobSeconds ?? {};
+    let changed = false;
+    for (const name of new Set([...Object.keys(totals), ...Object.keys(before)])) {
+      const delta = (totals[name] ?? 0) - (before[name] ?? 0);
+      if (delta !== 0) {
+        added[name] = (added[name] ?? 0) + delta;
+        changed = true;
+      }
+    }
+    return changed ? { ...run, jobSeconds: totals } : run;
+  });
+  if (Object.keys(added).length === 0) return loop;
+  return countDay({ ...loop, runs }, at, (d) => {
+    let day = d;
+    for (const [name, seconds] of Object.entries(added)) day = addDayStatus(day, name, seconds, seconds > 0 ? 1 : 0);
+    const total = Object.values(added).reduce((a, b) => a + b, 0);
+    return { ...day, runSeconds: Math.max(0, day.runSeconds + total) };
+  });
 }
 
 /** Ends the status the loop is in, counting the time it spent in it. */
@@ -211,10 +270,21 @@ export const startLoopRun: Handler = async (req, ctx) => {
     run = { ...loop.runs[0]!, endedAt: null };
     delete run.endedByTurn;
     if (last.endedAt) {
-      run.resumedAt = last.endedAt;
-      loop = { ...loop, runs: [run, ...loop.runs.slice(1)], status: { name: LOOP_STATUS_WAITING, since: last.endedAt } };
-      loop = settleStatus(loop, at);
-      run = loop.runs[0]!;
+      // Its time away is Waiting, except where its jobs were queued or running: those show as themselves.
+      const away = { from: last.endedAt, to: at };
+      run = { ...run, resumedAt: at, away: [...(run.away ?? []), away] };
+      const jobs = loopJobStretches(run, loop.jobs, Date.parse(at)).map((s) => [Date.parse(s.from), Date.parse(s.to)] as const);
+      const pieces = without([Date.parse(away.from), Date.parse(away.to)], jobs).filter(([f, t]) => t - f >= 1000);
+      const own = run.statusSeconds ?? {};
+      const spent = pieces.reduce((sum, [f, t]) => sum + Math.round((t - f) / 1000), 0);
+      const segments = [...(run.segments ?? []), ...pieces.map(([f, t]) => ({ name: LOOP_STATUS_WAITING, from: new Date(f).toISOString(), to: new Date(t).toISOString() }))];
+      if (spent > 0) {
+        run = { ...run, statusSeconds: { ...own, [LOOP_STATUS_WAITING]: (own[LOOP_STATUS_WAITING] ?? 0) + spent }, segments: segments.slice(0, LIMITS.loopSegmentsKept) };
+      }
+      loop = { ...loop, runs: [run, ...loop.runs.slice(1)] };
+      if (spent > 0) loop = countDay(loop, at, (d) => ({ ...addDayStatus(d, LOOP_STATUS_WAITING, spent, 1), runSeconds: d.runSeconds + spent }));
+    } else {
+      loop = { ...loop, runs: [run, ...loop.runs.slice(1)] };
     }
     runs = loop.runs;
   } else {
@@ -391,6 +461,45 @@ export const setLoopStatus: Handler = async (req, ctx) => {
   await ctx.store.putLoop(loop);
   const body: WriteResponse<Loop> = { ok: true, test: false, stored: loop, warnings: result.warnings };
   return ok(body);
+};
+
+/**
+ * POST /api/v1/loops/job: work a run handed to a queue. Queued (with the loop and a name) it belongs
+ * to the loop's latest run; after that the queue says when it runs and when it's done, by its id.
+ */
+export const loopJob: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const result = validateLoopJob(readJson(req, MAX_BODY));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const found = await loopOr404(ctx, input.job ? input.job.slice(0, 32) : input.loop!);
+  const at = ctx.now().toISOString();
+  const jobs = found.jobs ?? [];
+  let job: LoopJob;
+  if (input.job) {
+    const had = jobs.find((j) => j.id === input.job);
+    if (!had) throw new HttpError(404, `No job ${input.job} on this loop: it may be one of the oldest, past the ${LIMITS.loopJobsKept} kept`);
+    job = { ...had };
+    if (!had.endedAt) {
+      if (input.state === 'running') job = { ...job, state: 'running', startedAt: had.startedAt ?? at };
+      if (input.state === 'done' || input.state === 'failed') job = { ...job, state: input.state, endedAt: at };
+    }
+  } else {
+    job = {
+      id: `${found.id}-${randomUUID().replace(/-/g, '').slice(0, 8)}`,
+      runId: found.runs[0]?.id ?? null,
+      name: maskSecrets(input.name!),
+      state: input.state,
+      queuedAt: at,
+      startedAt: input.state === 'running' ? at : null,
+      endedAt: null,
+    };
+  }
+  let loop: Loop = { ...found, jobs: [job, ...jobs.filter((j) => j.id !== job.id)].slice(0, LIMITS.loopJobsKept), updatedAt: at };
+  loop = countJobs(loop, at);
+  await ctx.store.putLoop(loop);
+  const body: WriteResponse<LoopJob> = { ok: true, test: false, stored: job, warnings: result.warnings };
+  return ok(body, input.job ? 200 : 201);
 };
 
 /** POST /api/v1/loops/reply: the agent answers a comment. */
