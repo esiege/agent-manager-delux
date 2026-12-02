@@ -1,0 +1,477 @@
+// Reviewing a loop from Agent Manager Delux: the owner asks for a review, and the heartbeat on the
+// PC that ran the loop starts a reviewer for it: a fresh Claude Code session in the loop's folder
+// that can only read (Read, Grep, Glob), with no window. Only with messages on (`agentctl install
+// --allow-messages`): the same trust as Resume. The reviewer gets the manager's questions and
+// numbers, and evidence only this PC has: what the loop's session did in its latest runs, tool by
+// tool (from its transcript), and the project's recent commits. Its answer goes back as JSON.
+
+import { spawn } from 'node:child_process';
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import type { LoopReviewAnswer, LoopReviewAnswerInput, LoopReviewJob, LoopReviewLaunchInput, LoopReviewOrder, WriteResponse } from '@agent-manager-delux/shared';
+import type { Config } from './config';
+import { logLine } from './files';
+import { findRepoRoot, repoSummary } from './git';
+import { paths } from './paths';
+import { get, post, SendError } from './send';
+import { listSessions, readContext } from './sessions';
+
+// ---- The heartbeat's side: start a reviewer for each order ----
+
+type Start = (args: string[], cwd: string) => Promise<void>;
+
+/** Acts on the heartbeat's review orders: starts a reviewer for each, and says how that went. */
+export async function reviewLoops(config: Config, orders: LoopReviewOrder[] | undefined, start: Start = startReviewer): Promise<void> {
+  for (const order of orders ?? []) {
+    const ack = (status: LoopReviewLaunchInput['status'], reason?: string) => {
+      if (reason) logLine(`review: ${order.name}: ${reason}`);
+      return post(config, '/loops/review-launch', { loop: order.loop, review: order.review, machine: config.machine, status, ...(reason ? { reason } : {}) } satisfies LoopReviewLaunchInput).catch(
+        (e: Error) => logLine(`review: could not report on ${order.name}: ${e.message}`),
+      );
+    };
+    if (!config.messages) {
+      await ack('failed', `Messages are off on ${config.machine}: run agentctl install --allow-messages there to let a review start its own session`);
+      continue;
+    }
+    const sessions = listSessions();
+    // The loop's own session; one of the same project will do for the folder.
+    const own = sessions.find((s) => s.agentId === order.agentId);
+    const session = own ?? sessions.filter((s) => order.project && s.project === order.project).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+    if (!session || !existsSync(session.cwd)) {
+      await ack('failed', session ? `The loop's folder is gone: ${session.cwd}` : `${config.machine} no longer has a record of a session in this project`);
+      continue;
+    }
+    try {
+      await start(['loop', 'review-run', order.loop, order.review, '--cwd', session.cwd, ...(own ? ['--session', own.sessionId] : [])], session.cwd);
+    } catch (e) {
+      await ack('failed', `Couldn't start the reviewer: ${(e as Error).message}`);
+      continue;
+    }
+    logLine(`review: started a reviewer for ${order.name}`);
+    await ack('started');
+  }
+}
+
+function startReviewer(args: string[], cwd: string): Promise<void> {
+  return new Promise((done, fail) => {
+    const child = spawn(process.execPath, [process.argv[1] ?? paths.script(), ...args], { cwd, detached: true, stdio: 'ignore', windowsHide: true });
+    child.once('error', fail);
+    child.once('spawn', () => {
+      child.unref();
+      done();
+    });
+  });
+}
+
+// ---- The loop session's transcript, as evidence ----
+
+/** Only this much of the end of a transcript is read: the latest runs are there. */
+const DIGEST_BYTES = 48 * 1024 * 1024;
+const DIGEST_RUNS = 8;
+const DIGEST_MAX_CHARS = 14_000;
+
+export interface RunWindow {
+  startedAt: string;
+  endedAt: string | null;
+  idle: boolean;
+  note: string | null;
+}
+
+type Block = { type?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: boolean };
+type DigestLine = {
+  type?: string;
+  isSidechain?: boolean;
+  timestamp?: string;
+  message?: { id?: string; content?: unknown; usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } };
+};
+
+interface Call {
+  tool: string;
+  what: string;
+  at: number;
+  seconds: number | null;
+  failed: boolean;
+}
+
+interface RunDigest {
+  window: RunWindow;
+  calls: Call[];
+  output: number;
+  /** The context the last message of the run was sent with. */
+  context: number;
+}
+
+const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const span = (s: number) => (s < 90 ? `${Math.round(s)}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(1)}h`);
+
+/** What a tool call was, in a few words: the command, the file, the pattern. */
+function describe(tool: string, input: Record<string, unknown> | undefined, cwd: string): string {
+  const str = (k: string) => (typeof input?.[k] === 'string' ? (input[k] as string) : '');
+  const rel = (p: string) => {
+    const a = p.replace(/\\/g, '/');
+    const root = cwd.replace(/\\/g, '/').replace(/\/$/, '');
+    return a.toLowerCase().startsWith(`${root.toLowerCase()}/`) ? a.slice(root.length + 1) : a;
+  };
+  if (tool === 'Bash' || tool === 'PowerShell') return short(str('command').replace(/\s+/g, ' ').trim(), 110);
+  if (tool === 'Read' || tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit') return rel(str('file_path'));
+  if (tool === 'Grep' || tool === 'Glob') return short(`${str('pattern')}${str('path') ? ` in ${rel(str('path'))}` : ''}`, 110);
+  if (tool === 'Agent' || tool === 'Task') return short(str('description') || str('subagent_type'), 110);
+  if (tool === 'Skill') return str('skill');
+  return '';
+}
+
+function readTail(file: string, bytes: number): string {
+  const fd = openSync(file, 'r');
+  try {
+    const size = fstatSync(fd).size;
+    const start = Math.max(0, size - bytes);
+    const buf = Buffer.alloc(size - start);
+    readSync(fd, buf, 0, buf.length, start);
+    const text = buf.toString('utf8');
+    return start > 0 ? text.slice(text.indexOf('\n') + 1) : text;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The transcript of a session: the one its tokens are counted from, else by its id under Claude Code's projects. */
+export function transcriptOf(sessionId: string): string | null {
+  const known = readContext(sessionId).usagePath;
+  if (known && existsSync(known)) return known;
+  const root = join(homedir(), '.claude', 'projects');
+  try {
+    for (const dir of readdirSync(root)) {
+      const file = join(root, dir, `${sessionId}.jsonl`);
+      if (existsSync(file)) return file;
+    }
+  } catch {
+    // No projects folder.
+  }
+  return null;
+}
+
+/** The tool calls and tokens of each run, from transcript text. Best effort: the format is Claude Code's own. */
+export function digestRuns(text: string, windows: RunWindow[], cwd: string, now = Date.now()): RunDigest[] {
+  const runs: RunDigest[] = windows.map((window) => ({ window, calls: [], output: 0, context: 0 }));
+  const bounds = windows.map((w) => [Date.parse(w.startedAt), w.endedAt ? Date.parse(w.endedAt) : now] as const);
+  const first = Math.min(...bounds.map(([from]) => from));
+  const runAt = (t: number) => runs[bounds.findIndex(([from, to]) => t >= from && t <= to)];
+  const open = new Map<string, Call>();
+  const counted = new Set<string>();
+  for (const raw of text.split('\n')) {
+    if (!raw.includes('"tool_use"') && !raw.includes('"tool_result"') && !raw.includes('"usage"')) continue;
+    let line: DigestLine;
+    try {
+      line = JSON.parse(raw) as DigestLine;
+    } catch {
+      continue;
+    }
+    if (line.isSidechain || !line.timestamp) continue;
+    const at = Date.parse(line.timestamp);
+    if (!(at >= first)) continue;
+    const content = Array.isArray(line.message?.content) ? (line.message!.content as Block[]) : [];
+    if (line.type === 'assistant') {
+      const run = runAt(at);
+      const u = line.message?.usage;
+      if (run && u) {
+        // One line a content block, each repeating its message's usage: output counts once a message.
+        const id = line.message?.id ?? raw.length.toString();
+        if (!counted.has(id)) {
+          counted.add(id);
+          run.output += u.output_tokens ?? 0;
+        }
+        run.context = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+      }
+      for (const b of content) {
+        if (b?.type !== 'tool_use' || !b.id || !b.name) continue;
+        const call: Call = { tool: b.name, what: describe(b.name, b.input, cwd), at, seconds: null, failed: false };
+        open.set(b.id, call);
+        run?.calls.push(call);
+      }
+    } else if (line.type === 'user') {
+      for (const b of content) {
+        if (b?.type !== 'tool_result' || !b.tool_use_id) continue;
+        const call = open.get(b.tool_use_id);
+        if (!call) continue;
+        call.seconds = Math.max(0, (at - call.at) / 1000);
+        call.failed = b.is_error === true;
+        open.delete(b.tool_use_id);
+      }
+    }
+  }
+  return runs;
+}
+
+/** The digest as text for the reviewer: each run's shape, then what repeats from run to run. */
+export function digestText(runs: RunDigest[]): string {
+  const withCalls = runs.filter((r) => r.calls.length > 0);
+  if (withCalls.length === 0) return 'Nothing of these runs is in the part of the transcript that was read.';
+  const lines: string[] = [];
+  for (const r of withCalls) {
+    const w = r.window;
+    const took = w.endedAt ? (Date.parse(w.endedAt) - Date.parse(w.startedAt)) / 1000 : null;
+    const byTool = new Map<string, { n: number; s: number }>();
+    for (const c of r.calls) {
+      const t = byTool.get(c.tool) ?? { n: 0, s: 0 };
+      t.n++;
+      t.s += c.seconds ?? 0;
+      byTool.set(c.tool, t);
+    }
+    const tools = [...byTool.entries()].sort((a, b) => b[1].s - a[1].s).map(([name, t]) => `${name} ×${t.n} (${span(t.s)})`);
+    const failed = r.calls.filter((c) => c.failed).length;
+    lines.push(
+      `Run ${w.startedAt.slice(5, 16).replace('T', ' ')} UTC${took !== null ? `, ${span(took)}` : ', still going'}${w.idle ? ', nothing to do' : ''}: ${r.calls.length} tool calls` +
+        `${failed ? `, ${failed} failed` : ''}; ${Math.round(r.output / 1000)}k tokens written; context ${Math.round(r.context / 1000)}k at its end.${w.note ? ` Note: ${short(w.note, 160)}` : ''}`,
+    );
+    lines.push(`  By tool: ${tools.join(', ')}`);
+    const slow = [...r.calls].filter((c) => (c.seconds ?? 0) >= 5).sort((a, b) => (b.seconds ?? 0) - (a.seconds ?? 0)).slice(0, 5);
+    for (const c of slow) lines.push(`  ${span(c.seconds ?? 0)}  ${c.tool}: ${c.what}${c.failed ? '  (failed)' : ''}`);
+  }
+  // What comes back in most runs: the same files read, the same commands run.
+  const n = withCalls.length;
+  if (n >= 3) {
+    const tally = (pick: (c: Call) => string | null) => {
+      const seen = new Map<string, { runs: number; times: number; seconds: number }>();
+      for (const r of withCalls) {
+        const inRun = new Set<string>();
+        for (const c of r.calls) {
+          const key = pick(c);
+          if (!key) continue;
+          const t = seen.get(key) ?? { runs: 0, times: 0, seconds: 0 };
+          t.times++;
+          t.seconds += c.seconds ?? 0;
+          if (!inRun.has(key)) t.runs++;
+          inRun.add(key);
+          seen.set(key, t);
+        }
+      }
+      return [...seen.entries()].filter(([, t]) => t.runs >= Math.max(3, Math.ceil(n * 0.6))).sort((a, b) => b[1].seconds - a[1].seconds || b[1].times - a[1].times);
+    };
+    const reads = tally((c) => (c.tool === 'Read' && c.what ? c.what : null)).slice(0, 15);
+    if (reads.length) {
+      lines.push(`Files read in most of these ${n} runs:`);
+      for (const [file, t] of reads) lines.push(`  ${file}: in ${t.runs} runs, ${t.times} times`);
+    }
+    const commands = tally((c) => ((c.tool === 'Bash' || c.tool === 'PowerShell') && c.what ? short(c.what, 70) : null)).slice(0, 15);
+    if (commands.length) {
+      lines.push(`Commands run in most of these ${n} runs:`);
+      for (const [command, t] of commands) lines.push(`  ${command}: in ${t.runs} runs, ${t.times} times, ${span(t.seconds / t.times)} each`);
+    }
+    const [oldest, newest] = [withCalls[withCalls.length - 1]!, withCalls[0]!];
+    if (oldest.context && newest.context) lines.push(`Context carried: ${Math.round(oldest.context / 1000)}k at the oldest of these runs, ${Math.round(newest.context / 1000)}k at the newest.`);
+  }
+  const text = lines.join('\n');
+  return text.length > DIGEST_MAX_CHARS ? `${text.slice(0, DIGEST_MAX_CHARS)}\n(cut)` : text;
+}
+
+/** The evidence this PC adds to a review: the loop session's latest runs, and the project's recent commits. */
+export function reviewEvidence(job: LoopReviewJob, cwd: string, sessionId: string | undefined, log: string | null): string {
+  const parts: string[] = [];
+  // The runs the loop's own session made, newest first.
+  const windows = job.loop.runs.filter((r) => r.agentId === job.loop.agentId).slice(0, DIGEST_RUNS);
+  const file = sessionId ? transcriptOf(sessionId) : null;
+  if (file && windows.length) {
+    try {
+      parts.push(`## What the loop's session did in its latest runs (from its transcript on this PC; times are how long each tool call took)\n${digestText(digestRuns(readTail(file, DIGEST_BYTES), windows, cwd))}`);
+    } catch (e) {
+      parts.push(`## The loop's session\nIts transcript could not be read: ${(e as Error).message}`);
+    }
+  } else parts.push("## The loop's session\nIts transcript is not on this PC any more, so there is no record of what its runs did tool by tool.");
+  if (log) parts.push(`## The project's latest commits (hash, month-day time, subject)\n${log}`);
+  return parts.join('\n\n');
+}
+
+// ---- The reviewer itself ----
+
+/** How long the reviewer may take. */
+const REVIEW_TIMEOUT_MS = 30 * 60_000;
+
+interface ClaudeResult {
+  text: string;
+  sessionId: string | null;
+  usd: number | null;
+  failed: string | null;
+}
+
+/**
+ * Where Claude Code is on this PC: on the PATH, where its own installer puts it, or inside the
+ * VS Code extension (the newest one), which brings its own and puts nothing on the PATH.
+ */
+export function findClaude(env: NodeJS.ProcessEnv = process.env, home = homedir()): string | null {
+  const win = process.platform === 'win32';
+  const names = win ? ['claude.exe', 'claude.cmd'] : ['claude'];
+  const inDir = (dir: string) => names.map((n) => join(dir, n)).find((p) => existsSync(p)) ?? null;
+  if (env.AGENT_MANAGER_CLAUDE && existsSync(env.AGENT_MANAGER_CLAUDE)) return env.AGENT_MANAGER_CLAUDE;
+  const dirs = [...(env.PATH ?? env.Path ?? '').split(win ? ';' : ':').filter(Boolean), join(home, '.local', 'bin'), join(home, '.claude', 'local')];
+  for (const dir of dirs) {
+    const found = inDir(dir);
+    if (found) return found;
+  }
+  for (const editor of ['.vscode', '.vscode-insiders', '.cursor', '.windsurf']) {
+    const root = join(home, editor, 'extensions');
+    let extensions: string[];
+    try {
+      extensions = readdirSync(root).filter((d) => d.startsWith('anthropic.claude-code-'));
+    } catch {
+      continue;
+    }
+    // Newest version first: "2.1.334" over "2.1.99".
+    const version = (d: string) => (/(\d+)\.(\d+)\.(\d+)/.exec(d) ?? []).slice(1).map(Number);
+    extensions.sort((a, b) => {
+      const [x, y] = [version(a), version(b)];
+      return (y[0] ?? 0) - (x[0] ?? 0) || (y[1] ?? 0) - (x[1] ?? 0) || (y[2] ?? 0) - (x[2] ?? 0);
+    });
+    for (const ext of extensions) {
+      const found = inDir(join(root, ext, 'resources', 'native-binary'));
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/** Runs Claude Code once with no window, read-only, the prompt on its input. */
+export function runClaude(prompt: string, cwd: string, resume?: string, timeoutMs = REVIEW_TIMEOUT_MS): Promise<ClaudeResult> {
+  return new Promise((done) => {
+    // The heartbeat was started from inside a session: without these gone, Claude Code takes the
+    // reviewer for a session nested in that one and refuses to start.
+    // AGENT_MANAGER_QUIET: the reviewer is not an agent to show on the Agents tab (agentctl's hooks say nothing).
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^CLAUDE(CODE|_CODE_\w+)$/.test(name))), AGENT_MANAGER_QUIET: '1' };
+    const args = ['-p', '--output-format', 'json', '--allowedTools', 'Read,Grep,Glob', ...(resume && /^[A-Za-z0-9-]{8,64}$/.test(resume) ? ['--resume', resume] : [])];
+    const claude = findClaude();
+    if (!claude) return done({ text: '', sessionId: null, usd: null, failed: 'Claude Code was not found on this PC: not on the PATH, and not in a VS Code extension' });
+    // A claude.cmd (an npm install) needs the shell; the arguments have nothing to quote.
+    const viaShell = /\.cmd$/i.test(claude);
+    const child = viaShell
+      ? spawn(`"${claude}" ${args.join(' ')}`, { cwd, env, shell: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+      : spawn(claude, args, { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    let over = false;
+    const finish = (r: ClaudeResult) => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      done(r);
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      finish({ text: '', sessionId: null, usd: null, failed: `The reviewer took longer than ${timeoutMs / 60_000} minutes and was stopped` });
+    }, timeoutMs);
+    child.stdout.on('data', (d: Buffer) => (out += d.toString('utf8')));
+    child.stderr.on('data', (d: Buffer) => (err += d.toString('utf8')));
+    child.once('error', (e) => finish({ text: '', sessionId: null, usd: null, failed: `Claude Code could not be started: ${e.message}` }));
+    child.once('close', (code) => {
+      type Output = { result?: unknown; session_id?: unknown; total_cost_usd?: unknown; is_error?: unknown };
+      const parsed = ((): Output | null => {
+        try {
+          const v = JSON.parse(out.trim()) as unknown;
+          return v && typeof v === 'object' ? (v as Output) : null;
+        } catch {
+          // Not the JSON it was asked for: an error message, most likely.
+          return null;
+        }
+      })();
+      const text = typeof parsed?.result === 'string' ? parsed.result : out;
+      const failed = code !== 0 || parsed?.is_error === true ? `Claude Code ended with code ${code}: ${short((text || err).trim().replace(/\s+/g, ' '), 400) || 'it said nothing'}` : null;
+      finish({ text, sessionId: typeof parsed?.session_id === 'string' ? parsed.session_id : null, usd: typeof parsed?.total_cost_usd === 'number' ? parsed.total_cost_usd : null, failed });
+    });
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(prompt);
+  });
+}
+
+/** The JSON object in a reply that should have been nothing else: fenced, or with words around it. */
+export function extractJson(text: string): Record<string, unknown> | null {
+  const tries = [text.trim(), ...[...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map((m) => m[1]!.trim()).reverse()];
+  const from = text.indexOf('{');
+  const to = text.lastIndexOf('}');
+  if (from >= 0 && to > from) tries.push(text.slice(from, to + 1));
+  for (const t of tries) {
+    try {
+      const v = JSON.parse(t) as unknown;
+      if (v && typeof v === 'object' && !Array.isArray(v)) return v as Record<string, unknown>;
+    } catch {
+      // The next one.
+    }
+  }
+  return null;
+}
+
+/** Leaves out the references that are not files in the project, and says how many there were. */
+export function checkRefs(answer: Record<string, unknown>, cwd: string): number {
+  let dropped = 0;
+  const real = (ref: unknown) => {
+    if (typeof ref !== 'string') return false;
+    const path = ref.trim().replace(/:[\d,\s-]+$/, '');
+    const ok = path !== '' && existsSync(resolve(cwd, path));
+    if (!ok) dropped++;
+    return ok;
+  };
+  for (const key of ['working', 'notWorking', 'issues', 'suggestions', 'answers']) {
+    const list = answer[key];
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (item && typeof item === 'object' && Array.isArray((item as { refs?: unknown }).refs)) {
+        (item as { refs: unknown[] }).refs = (item as { refs: unknown[] }).refs.filter(real);
+      }
+    }
+  }
+  return dropped;
+}
+
+/**
+ * `agentctl loop review-run <loop> <review> --cwd <folder> [--session <id>]`, started by the
+ * heartbeat: gets the review's job, adds this PC's evidence, runs the reviewer and sends its
+ * answer, or why there is none.
+ */
+export async function runReview(config: Config, loop: string, review: string, cwd: string, sessionId: string | undefined, ask = runClaude): Promise<void> {
+  const started = Date.now();
+  const send = (body: Omit<LoopReviewAnswerInput, 'loop' | 'review'>) => post<WriteResponse<unknown>>(config, '/loops/review-answer', { loop, review, ...body }, 20_000);
+  const fail = async (reason: string) => {
+    logLine(`review ${review}: ${reason}`);
+    await send({ failed: reason }).catch((e: Error) => logLine(`review ${review}: could not report: ${e.message}`));
+  };
+  let job: LoopReviewJob;
+  try {
+    job = await get<LoopReviewJob>(config, `/loops/review-job?loop=${encodeURIComponent(loop)}&review=${encodeURIComponent(review)}`);
+  } catch (e) {
+    return fail(`Couldn't get the review from the manager: ${(e as Error).message}`);
+  }
+  if (job.review.answer || job.review.failed) return;
+  const root = findRepoRoot(cwd);
+  const repo = root ? repoSummary(root) : { sha: null, fileBase: null, log: null };
+  const prompt =
+    `${job.prompt}\n\n${reviewEvidence(job, cwd, sessionId, repo.log)}\n\n` +
+    `You have no shell here and report to no one: ignore any standing instruction to run commands, commit or report. ` +
+    `Now do the review. Your whole reply is the JSON object.`;
+  let run = await ask(prompt, cwd);
+  if (run.failed) return fail(run.failed);
+  let usd = run.usd;
+  for (let attempt = 0; ; attempt++) {
+    const answer = extractJson(run.text);
+    let problem: string;
+    if (!answer) problem = 'Your reply was not a JSON object.';
+    else {
+      const refsDropped = checkRefs(answer, cwd);
+      try {
+        await send({
+          answer: answer as unknown as LoopReviewAnswer,
+          ...(repo.sha ? { source: { sha: repo.sha, fileBase: repo.fileBase } } : {}),
+          cost: { usd, seconds: Math.round((Date.now() - started) / 1000) },
+          ...(refsDropped ? { refsDropped } : {}),
+        });
+        logLine(`review ${review}: answered`);
+        return;
+      } catch (e) {
+        if (!(e instanceof SendError) || e.status !== 400) return fail(`Couldn't send the answer: ${(e as Error).message}`);
+        problem = `The answer was refused: ${e.message}`;
+      }
+    }
+    // One more go, in the same session, with what was wrong.
+    if (attempt >= 1 || !run.sessionId) return fail(`The reviewer's answer couldn't be used. ${problem}`);
+    run = await ask(`${problem} Reply again with the corrected JSON object and nothing else.`, cwd, run.sessionId);
+    if (run.failed) return fail(run.failed);
+    if (run.usd !== null) usd = (usd ?? 0) + run.usd;
+  }
+}

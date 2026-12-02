@@ -156,7 +156,9 @@ export const LIMITS = {
   /** One point, summary or answer in a review. */
   loopReviewTextLength: 3000,
   /** Points in each part of a review. */
-  loopReviewItems: 20,
+  loopReviewItems: 8,
+  /** Suggestions in a review: the ones most worth doing. */
+  loopReviewSuggestions: 7,
   /** File references on one point. */
   loopReviewRefs: 10,
   loopReviewRefLength: 300,
@@ -932,6 +934,8 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   update?: { requestedAt: string; sha256: string; url: string };
   /** Loops the owner asked to resume whose last session was on this PC (agentctl acts on them only with messages on). */
   resume?: LoopResumeOrder[];
+  /** Reviews the owner asked for of loops whose session was on this PC: agentctl starts a reviewer for each (only with messages on). */
+  reviews?: LoopReviewOrder[];
 }
 
 /** One loop to resume: agentctl reopens the session that ran it, in its own folder, and asks it to carry on. */
@@ -1939,27 +1943,84 @@ export const CADENCE_STEP_LABEL: Record<CadenceStepName, string> = {
 };
 
 /**
- * A loop review: the owner asks the loop's agent a set of questions about the loop, sent with the
- * manager's numbers on it. The agent answers from the project itself, pointing at the code.
+ * A loop review: one turn of making a loop better. The manager names what its own numbers show
+ * (findings), a reviewer explains them from the project (a fresh, read-only session in the loop's
+ * folder; the loop's own agent when that can't be started), its suggestions are done or skipped one
+ * by one, and the runs since are set against the numbers from before.
  */
 export const LOOP_REVIEW_QUESTIONS = [
-  { id: 'goal', title: 'Goal and instructions', text: 'Is the loop doing what its instructions say, and are the instructions still right for the project as it is now?' },
-  { id: 'time', title: 'Where the time goes', text: 'Where does a run spend its time, and what could be faster, cached, batched or skipped?' },
+  { id: 'goal', title: 'Goal and instructions', text: 'Is the loop doing what its instructions say? Which instructions are unclear, contradictory, never followed or out of date for the project as it is now?' },
+  { id: 'time', title: 'Where the time goes', text: 'Where does a run spend its time, step by step, and what could be faster, cached, batched or skipped?' },
+  { id: 'startup', title: 'Startup each run', text: 'What does every run redo before it gets to work (files read, checks, commands), and which of that rarely changes?' },
+  { id: 'cost', title: 'Tokens and cost', text: 'What makes a run cost what it does (context it carries, files it rereads, output it writes, sub-agents), and where could it use less?' },
   { id: 'failures', title: 'Failures and retries', text: 'What fails, gets retried or gives up (builds, tests, locks, tools), and what is the cause in the code or scripts?' },
   { id: 'code', title: 'Code it relies on', text: 'Which code, scripts and config does the loop rely on? Are any fragile, slow, duplicated or out of date?' },
-  { id: 'cadence', title: 'Cadence and idle runs', text: 'Is the cadence right? How often does a run find nothing to do, and could it tell sooner or be triggered instead?' },
-  { id: 'overlap', title: 'Other loops', text: 'Does it wait on, block or redo the work of other loops (locks, shared files, the same checks)?' },
-  { id: 'results', title: 'What it delivers', text: 'What has the loop actually delivered lately, and is that worth its time and cost?' },
+  { id: 'cadence', title: 'Cadence and idle runs', text: 'Is the cadence right? How does a run find out there is nothing to do, and could it tell sooner, run less often or be triggered instead?' },
+  { id: 'overlap', title: 'Other loops', text: 'Does it wait on, block or redo the work of the other loops in the project (locks, shared files, the same checks)?' },
+  { id: 'results', title: 'What it delivers', text: 'What has the loop actually delivered lately, and is that worth its time and cost? What should it stop doing?' },
 ] as const;
 
 export type LoopReviewQuestionId = (typeof LOOP_REVIEW_QUESTIONS)[number]['id'];
+
+export type LoopReviewSeverity = 'high' | 'medium' | 'low';
+
+/** Something the manager's own numbers show about a loop, with the question it raises for the reviewer. */
+export interface LoopFinding {
+  id: string;
+  severity: LoopReviewSeverity;
+  title: string;
+  detail: string;
+  question: string;
+}
+
+/** A loop's numbers over a set of its runs: the baseline a review is measured against. Null where there's nothing to go on. */
+export interface LoopReviewMetrics {
+  /** Ended runs counted. */
+  runs: number;
+  workRuns: number;
+  /** A run with work, start to end, on average. */
+  runSeconds: number | null;
+  /** The share of runs with nothing to do, 0 to 1. */
+  idleShare: number | null;
+  /** Shares of the runs' time, 0 to 1. */
+  lockedShare: number | null;
+  waitingShare: number | null;
+  orientShare: number | null;
+  tokensPerRun: number | null;
+  /** US dollars, where the models' prices are known. */
+  costPerRun: number | null;
+  resultsPerRun: number | null;
+  /** How far apart runs start (median). */
+  gapSeconds: number | null;
+}
 
 /** One point in a review: what it is, and where in the project ("path/to/file.ts:42" or ":40-60"). */
 export interface LoopReviewItem {
   text: string;
   refs?: string[];
   /** Issues only. */
-  severity?: 'high' | 'medium' | 'low';
+  severity?: LoopReviewSeverity;
+}
+
+export const LOOP_REVIEW_EFFORTS = ['small', 'medium', 'large'] as const;
+export const LOOP_REVIEW_KINDS = ['instructions', 'code', 'cadence', 'other-loop', 'other'] as const;
+
+/** A change the review suggests, most worth doing first. */
+export interface LoopReviewSuggestion {
+  text: string;
+  /** The evidence for it. */
+  why?: string;
+  /** What it would save or fix, with a number where there is one: "about 4 min a run". */
+  saves?: string;
+  effort?: (typeof LOOP_REVIEW_EFFORTS)[number];
+  /** What would change. */
+  kind?: (typeof LOOP_REVIEW_KINDS)[number];
+  refs?: string[];
+  /** What the owner did with it: asked the loop's agent to do it (a comment on the loop), or skipped it. */
+  state?: 'asked' | 'skipped';
+  stateAt?: string;
+  /** The comment that asked for it; its reply says it's done. */
+  commentId?: string;
 }
 
 export interface LoopReviewAnswer {
@@ -1967,31 +2028,54 @@ export interface LoopReviewAnswer {
   working: LoopReviewItem[];
   notWorking: LoopReviewItem[];
   issues: LoopReviewItem[];
-  suggestions: LoopReviewItem[];
+  suggestions: LoopReviewSuggestion[];
   /** Each question asked, answered. */
   answers: { question: string; answer: string; refs?: string[] }[];
-  /** The loop's instructions as the agent would rewrite them, when it suggests a change. */
+  /** The loop's instructions as the reviewer would rewrite them, when it suggests a change. */
   instructions?: string | null;
-  /** The cadence the agent suggests, when it suggests a change. */
+  /** The cadence the reviewer suggests, when it suggests a change. */
   cadenceSeconds?: number | null;
+}
+
+/** Where the reviewed code is, so references can link to it. */
+export interface LoopReviewSource {
+  sha: string;
+  /** The web address of a file at that commit, less the path: "https://github.com/o/r/blob/<sha>/". */
+  fileBase: string | null;
 }
 
 export interface LoopReview {
   id: string;
   by: string;
   askedAt: string;
-  /** The questions asked, as their text. */
+  /** Who reviews: a fresh read-only session on the loop's PC, or the loop's own agent. */
+  reviewer: 'session' | 'loop';
+  /** The questions asked, as their text: the findings' first, then the standing ones picked, then the owner's own. */
   questions: string[];
-  /** The manager's numbers on the loop, sent with the questions. */
+  /** What the manager's numbers showed when it was asked. */
+  findings: LoopFinding[];
+  /** The loop's numbers when it was asked. */
+  metrics: LoopReviewMetrics;
+  /** The manager's numbers on the loop as text, sent with the questions. Empty in lists (GET /loops). */
   facts: string;
-  /** Posted into the session when asked (messages on), or not. */
+  /** For a fresh session: when its PC's heartbeat took the order, and how starting it went. */
+  launch?: { sentAt: string | null; status: 'started' | 'failed' | null; reason: string | null } | null;
+  /** For the loop's own agent: posted into the session when asked (messages on), or not. */
   sentNow: boolean;
-  /** When a run of the loop handed it over. */
+  /** For the loop's own agent: when a run of the loop handed it over. */
   deliveredAt: string | null;
-  /** When the agent began on it (`agentctl loop review start`). */
+  /** When the reviewer began on it. */
   startedAt?: string | null;
+  /** The reviewer gave up, and why. */
+  failed?: string | null;
   answeredAt: string | null;
+  /** Null until answered, and in lists (GET /loops): GET /loops/reviews has it. */
   answer: LoopReviewAnswer | null;
+  source?: LoopReviewSource | null;
+  /** What the review itself took, when a fresh session did it. */
+  cost?: { usd: number | null; seconds: number | null } | null;
+  /** References the reviewer gave that are not files in the project: left out. */
+  refsDropped?: number;
 }
 
 /** POST /api/v1/loops/review, as the owner. */
@@ -2000,13 +2084,53 @@ export interface LoopReviewAskInput {
   questions: LoopReviewQuestionId[];
   /** More to ask, in the owner's words. */
   extra?: string;
+  /** Ask the loop's own agent, not a fresh session. */
+  byLoopAgent?: boolean;
 }
 
-/** POST /api/v1/loops/review-answer, with a machine key. Without `answer`, says the agent began on it. */
+/** POST /api/v1/loops/review-answer, with a machine key. With none of answer and failed, says the reviewer began on it. */
 export interface LoopReviewAnswerInput {
   loop: string;
   review: string;
   answer?: LoopReviewAnswer;
+  failed?: string;
+  source?: LoopReviewSource;
+  cost?: { usd: number | null; seconds: number | null };
+  refsDropped?: number;
+}
+
+/** A review for a PC's heartbeat to start a reviewer for: in the folder of the session that ran the loop. */
+export interface LoopReviewOrder {
+  loop: string;
+  review: string;
+  agentId: string;
+  name: string;
+  /** A session of the same project will do for the folder when the loop's own is forgotten. */
+  project: string | null;
+}
+
+/** POST /api/v1/loops/review-launch, with a machine key: whether the PC started the reviewer. */
+export interface LoopReviewLaunchInput {
+  loop: string;
+  review: string;
+  machine: string;
+  status: 'started' | 'failed';
+  reason?: string;
+}
+
+/** GET /api/v1/loops/review-job?loop=&review=, with a machine key: what a reviewer needs. */
+export interface LoopReviewJob {
+  review: LoopReview;
+  prompt: string;
+  loop: { id: string; name: string; agentId: string; runs: { agentId: string; startedAt: string; endedAt: string | null; idle: boolean; note: string | null }[] };
+}
+
+/** POST /api/v1/loops/review-suggestion, as the owner: ask the loop's agent to do a suggestion, skip it, or take that back. */
+export interface LoopReviewSuggestionInput {
+  id: string;
+  review: string;
+  index: number;
+  action: 'do' | 'skip' | 'reset';
 }
 
 /** How far apart runs may come and still be on a cadence: half again, and two minutes for the run itself. */

@@ -56,6 +56,7 @@ import { ConfigError, defaultMachineName, loadConfig, type Config } from './conf
 import { parseArgs, UsageError, type ParsedArgs } from './args';
 import { BUILT_UPDATE_LOG, noticeAfterUpdate, noticeDue, noticeText, parseUpdateLog, readNotice, versionOf, writeNotice } from './notice';
 import { ensureDaemon, runDaemon } from './daemon';
+import { runReview } from './review';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
 import { commitInfo, findRepoRoot, hasUncommittedChanges, projectName, readBranch, readHead } from './git';
@@ -256,6 +257,8 @@ async function deliver(config: Config, sessionId: string, planned: PlannedReport
 }
 
 async function hookCommand() {
+  // A session agentctl started itself (a loop's reviewer) is not an agent to show: its hooks say nothing.
+  if (process.env.AGENT_MANAGER_QUIET === '1') return;
   const raw = await readStdin();
   let input: HookInput;
   try {
@@ -794,6 +797,14 @@ async function loopCommand(args: ParsedArgs) {
   const [verb, ...rest] = positional;
   const project = flags.game?.trim() || undefined;
   const usage = 'Usage: agentctl loop run "<name>" [--every 1h] [--status <name>] | loop status "<what it\'s doing now>" | loop end "<what this run did>" [--idle] [--status <name>] | loop set "<name>" ... | loop reply "<name>" <comment id> "<answer>" | loop review "<name>" <review id> --start | --file <answer.json> | loop list';
+
+  // Started by the heartbeat for a review the person asked for: no session is calling.
+  if (verb === 'review-run') {
+    const [loop, review] = rest;
+    if (!loop || !review || !flags.cwd) throw new UsageError('Usage: agentctl loop review-run <loop id> <review id> --cwd <folder> [--session <id>]');
+    await runReview(loadConfig(), loop, review, flags.cwd, flags.session);
+    return;
+  }
 
   if (verb === 'list') {
     const { loops } = await get<LoopsResponse>(loadConfig(), '/loops');

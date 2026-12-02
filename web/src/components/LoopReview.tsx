@@ -1,31 +1,70 @@
-// A loop review: the owner picks from canned questions (and adds their own), and the loop's agent
-// answers from the project itself, with the manager's numbers on the loop to go on. The answer
-// comes back in parts (what works, what doesn't, issues found, suggestions), each pointing at the
-// code, and with any instructions or cadence it suggests ready to apply.
+// A loop review: one turn of making a loop better.
+//   1. What the manager's own numbers show, with no one asked: the findings, there as soon as the
+//      modal opens.
+//   2. A reviewer explains them from the project: a fresh, read-only session in the loop's folder
+//      on its PC (the loop's own agent when that can't be started), with the loop session's latest
+//      runs tool by tool as evidence.
+//   3. Its suggestions, the one that saves most first, each done (the loop's agent is asked, and
+//      its reply says so) or skipped.
+//   4. The runs since, set against the numbers from before.
 
-import { LOOP_REVIEW_QUESTIONS, cadenceFlag, formatCadence, type LoopReview, type LoopReviewItem, type LoopReviewQuestionId, type LoopView } from '@agent-manager-delux/shared';
-import { Accordion, Alert, Badge, Button, Checkbox, Code, Group, Modal, Paper, ScrollArea, Select, SimpleGrid, Stack, Text, Textarea, ThemeIcon, Tooltip } from '@mantine/core';
+import {
+  LOOP_REVIEW_QUESTIONS,
+  cadenceFlag,
+  dollars,
+  formatCadence,
+  loopFindings,
+  loopReviewMetrics,
+  percent,
+  shortSpan,
+  type LoopFinding,
+  type LoopReview,
+  type LoopReviewItem,
+  type LoopReviewMetrics,
+  type LoopReviewQuestionId,
+  type LoopReviewSource,
+  type LoopReviewSuggestion,
+  type LoopView,
+} from '@agent-manager-delux/shared';
+import { Accordion, Alert, Anchor, Badge, Button, Checkbox, Code, Group, Loader, Modal, Paper, ScrollArea, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, ThemeIcon, Tooltip } from '@mantine/core';
 import { IconAlertTriangle, IconBug, IconBulb, IconCircleCheck, IconClipboardCheck } from '@tabler/icons-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
+import { diffLines, foldDiff } from '../lib/diff';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { RelativeTime } from './Time';
 
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
 const SEVERITY_COLOR = { high: 'red', medium: 'orange', low: 'gray' } as const;
+const EFFORT_LABEL = { small: 'Small', medium: 'Medium', large: 'Large' } as const;
+const KIND_LABEL = { instructions: 'Instructions', code: 'Code', cadence: 'Cadence', 'other-loop': 'Another loop', other: 'Other' } as const;
+/** The standing questions ticked to start with: the ones about a run's time and cost. */
+const DEFAULT_QUESTIONS: LoopReviewQuestionId[] = ['goal', 'time', 'startup', 'cost'];
+/** Runs since a review before the numbers are set against it. */
+const RUNS_TO_COMPARE = 3;
+
+const reviewOpen = (r: LoopReview) => !r.answeredAt && !r.failed;
 
 /** The Review button on a loop's card, and the modal it opens. */
-export function LoopReviewButton({ loop, onChanged }: { loop: LoopView; onChanged: () => void }) {
+export function LoopReviewButton({ loop, loops, onChanged }: { loop: LoopView; loops: LoopView[]; onChanged: () => void }) {
   const [opened, setOpened] = useState(false);
-  const latest = loop.reviews?.[0];
-  const waiting = latest && !latest.answer;
+  const waiting = (loop.reviews ?? []).some(reviewOpen);
+  const findings = useMemo(() => loopFindings(loop, loops), [loop, loops]);
+  const worst = findings[0]?.severity;
   return (
     <>
-      <Tooltip label={waiting ? 'A review is waiting on the agent' : 'Review: ask the agent how the loop is doing, from its code'} multiline maw={260}>
+      <Tooltip label={waiting ? 'A review is under way' : findings.length ? `Review: ${findings.length} thing${findings.length === 1 ? '' : 's'} in its numbers to look at` : 'Review: how the loop is doing, and what would make it better'} multiline maw={260}>
         <Button
           variant={waiting ? 'light' : 'default'}
           size="compact-sm"
           leftSection={<IconClipboardCheck size={14} />}
+          rightSection={
+            findings.length > 0 && !waiting ? (
+              <Badge size="xs" circle color={SEVERITY_COLOR[worst ?? 'low']}>
+                {findings.length}
+              </Badge>
+            ) : undefined
+          }
           onClick={() => setOpened(true)}
           aria-label={`Review ${loop.name}`}
           className={waiting ? 'am-review-waiting' : undefined}
@@ -34,111 +73,209 @@ export function LoopReviewButton({ loop, onChanged }: { loop: LoopView; onChange
         </Button>
       </Tooltip>
       <Modal opened={opened} onClose={() => setOpened(false)} title={`Review: ${loop.title ?? loop.name}`} size="xl" scrollAreaComponent={ScrollArea.Autosize}>
-        {opened && <LoopReviewPanel loop={loop} onChanged={onChanged} />}
+        {opened && <LoopReviewPanel loop={loop} findings={findings} onChanged={onChanged} />}
       </Modal>
     </>
   );
 }
 
-function LoopReviewPanel({ loop, onChanged }: { loop: LoopView; onChanged: () => void }) {
-  const reviews = loop.reviews ?? [];
-  const answered = reviews.filter((r) => r.answer);
-  const pending = reviews[0] && !reviews[0].answer ? reviews[0] : null;
-  const [shown, setShown] = useState<string | null>(answered[0]?.id ?? null);
-  const [asking, setAsking] = useState(reviews.length === 0);
-  // A newly answered review comes into view.
-  const newest = answered[0]?.id;
+function LoopReviewPanel({ loop, findings, onChanged }: { loop: LoopView; findings: LoopFinding[]; onChanged: () => void }) {
+  // The list every tab polls leaves the reviews' bodies out: they're read here, again when one changes.
+  const [full, setFull] = useState<LoopReview[] | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const stamp = (loop.reviews ?? []).map((r) => `${r.id}:${r.answeredAt}:${r.failed}:${r.startedAt}:${r.launch?.status}:${r.reviewer}`).join('|');
   useEffect(() => {
-    if (newest) setShown(newest);
-  }, [newest]);
+    const ctl = new AbortController();
+    api
+      .loopReviews(loop.id, ctl.signal)
+      .then((res) => (setFull(res.reviews), setFailed(null)))
+      .catch((err: Error) => !ctl.signal.aborted && setFailed(err.message));
+    return () => ctl.abort();
+  }, [loop.id, stamp]);
+
+  const reviews = full ?? loop.reviews ?? [];
+  const answered = reviews.filter((r) => r.answer);
+  const pending = reviews.find(reviewOpen) ?? null;
+  const broken = !pending && reviews[0]?.failed ? reviews[0] : null;
+  const [shown, setShown] = useState<string | null>(null);
   const review = answered.find((r) => r.id === shown) ?? answered[0];
+  const [tab, setTab] = useState<string | null>(null);
+  const active = tab ?? (review && !pending ? 'review' : 'now');
+
+  const remove = async (r: LoopReview, done: string) => {
+    try {
+      await api.cancelLoopReview(loop.id, r.id);
+      notifySuccess(done);
+      onChanged();
+    } catch (err) {
+      notifyError(err, "Couldn't take the review off");
+    }
+  };
+
   return (
-    <Stack gap="md">
-      {pending && <Pending loop={loop} review={pending} />}
-      {asking ? (
-        <AskForm loop={loop} onCancel={reviews.length ? () => setAsking(false) : undefined} onAsked={() => (setAsking(false), onChanged())} />
-      ) : (
-        !pending && (
-          <Group justify="flex-end">
-            <Button size="xs" variant="light" leftSection={<IconClipboardCheck size={14} />} onClick={() => setAsking(true)}>
-              Ask for a new review
-            </Button>
-          </Group>
-        )
-      )}
-      {review && (
-        <>
-          {answered.length > 1 && (
-            <Select
-              size="xs"
-              label="Review"
-              value={review.id}
-              onChange={setShown}
-              data={answered.map((r) => ({ value: r.id, label: `${new Date(r.answeredAt!).toLocaleString()} · asked by ${r.by}` }))}
-              allowDeselect={false}
-              maw={360}
-            />
+    <Tabs value={active} onChange={setTab}>
+      <Tabs.List mb="md">
+        <Tabs.Tab value="now">
+          The numbers now
+          {findings.length > 0 && (
+            <Badge size="xs" ml={6} circle color={SEVERITY_COLOR[findings[0]!.severity]}>
+              {findings.length}
+            </Badge>
           )}
-          <Answer loop={loop} review={review} onChanged={onChanged} />
-        </>
-      )}
-    </Stack>
-  );
-}
+        </Tabs.Tab>
+        <Tabs.Tab value="review" disabled={!review}>
+          {review ? 'The review' : 'No review yet'}
+        </Tabs.Tab>
+      </Tabs.List>
 
-/** Where a review asked and not answered has got to. */
-function Pending({ loop, review }: { loop: LoopView; review: LoopReview }) {
-  const steps: { label: string; at: string | null | undefined }[] = [
-    { label: review.sentNow ? 'Asked, sent to the session' : 'Asked', at: review.askedAt },
-    { label: 'Handed over at a run', at: review.deliveredAt },
-    { label: 'Agent began', at: review.startedAt },
-    { label: 'Answered', at: review.answeredAt },
-  ];
-  const stopped = loop.agentState === 'stopped';
-  return (
-    <Stack gap="xs">
-      <div className="am-feedback-steps" role="list" aria-label="Review progress">
-        {steps.map((s, i) =>
-          s.at ? (
-            <div key={s.label} className="am-feedback-step" role="listitem" data-tone={i === 0 ? undefined : 'violet'}>
-              <Text size="xs" fw={600} c="inherit">
-                {s.label}
-              </Text>
-              <RelativeTime iso={s.at} size="xs" c="inherit" style={{ opacity: 0.8 }} />
-            </div>
+      <Tabs.Panel value="now">
+        <Stack gap="md">
+          <Numbers metrics={loopReviewMetrics(loop)} />
+          <Findings findings={findings} />
+          {pending ? (
+            <Pending loop={loop} review={pending} onCancel={() => void remove(pending, 'Review called off')} />
           ) : (
-            <div key={s.label} className="am-feedback-step" role="listitem" data-next>
-              <Text size="xs" fw={500} c="inherit">
-                {s.label}
-              </Text>
-            </div>
-          ),
+            <>
+              {broken && (
+                <Alert color="red" variant="light" title="The last review got no answer" p="sm">
+                  <Text size="sm">{broken.failed}</Text>
+                  <Anchor component="button" type="button" size="xs" mt={4} onClick={() => void remove(broken, 'Removed')}>
+                    Remove it
+                  </Anchor>
+                </Alert>
+              )}
+              <AskForm loop={loop} findings={findings} again={answered.length > 0} onAsked={onChanged} />
+            </>
+          )}
+        </Stack>
+      </Tabs.Panel>
+
+      <Tabs.Panel value="review">
+        {failed && !full && (
+          <Text size="xs" c="red">
+            Couldn't load the review: {failed}
+          </Text>
         )}
-      </div>
-      {stopped && !review.startedAt && (
-        <Alert color="orange" variant="light" p="xs">
-          <Text size="xs">Its session is stopped: the agent gets this when the loop runs again. Resume the loop on its card to start it now.</Text>
-        </Alert>
-      )}
-      <Text size="xs" c="dimmed">
-        Asked: {review.questions.length} question{review.questions.length === 1 ? '' : 's'}. The answer shows here when the agent sends it.
-      </Text>
-    </Stack>
+        {review && !review.answer && <Loader size="sm" />}
+        {review?.answer && (
+          <Stack gap="md">
+            {answered.length > 1 && (
+              <Select
+                size="xs"
+                value={review.id}
+                onChange={setShown}
+                data={answered.map((r) => ({ value: r.id, label: `${new Date(r.answeredAt!).toLocaleString()} · asked by ${r.by}` }))}
+                allowDeselect={false}
+                maw={360}
+                aria-label="Which review"
+              />
+            )}
+            <Answer loop={loop} review={review} onChanged={onChanged} onReviews={setFull} />
+          </Stack>
+        )}
+      </Tabs.Panel>
+    </Tabs>
   );
 }
 
-function AskForm({ loop, onAsked, onCancel }: { loop: LoopView; onAsked: () => void; onCancel?: () => void }) {
-  const [picked, setPicked] = useState<string[]>(LOOP_REVIEW_QUESTIONS.map((q) => q.id));
+// ---- The numbers, and what they show ----
+
+function Tile({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <Tooltip label={hint} disabled={!hint} multiline maw={240}>
+      <div className="am-review-tile">
+        <Text size="xs" c="dimmed">
+          {label}
+        </Text>
+        <Text fw={600} style={{ fontVariantNumeric: 'tabular-nums' }}>
+          {value}
+        </Text>
+      </div>
+    </Tooltip>
+  );
+}
+
+const show = {
+  span: (v: number | null) => (v === null ? '–' : shortSpan(v)),
+  share: (v: number | null) => (v === null ? '–' : percent(v)),
+  usd: (v: number | null) => (v === null ? '–' : dollars(v)),
+  count: (v: number | null) => (v === null ? '–' : v.toFixed(2)),
+};
+
+function Numbers({ metrics: m }: { metrics: LoopReviewMetrics }) {
+  if (m.runs === 0) {
+    return (
+      <Text size="sm" c="dimmed">
+        No run of this loop has ended yet, so there are no numbers to go on.
+      </Text>
+    );
+  }
+  return (
+    <div>
+      <Text size="xs" c="dimmed" mb={6}>
+        Over its last {m.runs} runs ({m.workRuns} with work)
+      </Text>
+      <SimpleGrid cols={{ base: 2, sm: 3, md: 6 }} spacing="xs">
+        <Tile label="A run takes" value={show.span(m.runSeconds)} hint="A run with work, start to end, on average" />
+        <Tile label="Nothing to do" value={show.share(m.idleShare)} hint="The share of runs that found nothing to do" />
+        <Tile label="A run costs" value={show.usd(m.costPerRun)} hint="Tokens at list prices, averaged over runs that reported them" />
+        <Tile label="Locked" value={show.share(m.lockedShare)} hint="The share of its time spent waiting for a lock" />
+        <Tile label="Startup" value={show.share(m.orientShare)} hint="The share of its time in Orient: before a run names what it's doing" />
+        <Tile label="Finished a run" value={show.count(m.resultsPerRun)} hint="Reports of finished work per run" />
+      </SimpleGrid>
+    </div>
+  );
+}
+
+function Findings({ findings }: { findings: LoopFinding[] }) {
+  return (
+    <div>
+      <Text fw={600} size="sm" mb={6}>
+        What the numbers show
+      </Text>
+      {findings.length === 0 ? (
+        <Text size="sm" c="dimmed">
+          Nothing stands out in its numbers. A review can still look at how it does its work.
+        </Text>
+      ) : (
+        <Stack gap={8}>
+          {findings.map((f) => (
+            <Group key={f.id} gap="xs" wrap="nowrap" align="flex-start">
+              <Badge size="xs" color={SEVERITY_COLOR[f.severity]} variant="filled" style={{ flexShrink: 0, marginTop: 3 }}>
+                {f.severity}
+              </Badge>
+              <div>
+                <Text size="sm" fw={500}>
+                  {f.title}
+                </Text>
+                <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+                  {f.detail}
+                </Text>
+              </div>
+            </Group>
+          ))}
+        </Stack>
+      )}
+    </div>
+  );
+}
+
+// ---- Asking, and waiting ----
+
+function AskForm({ loop, findings, again, onAsked }: { loop: LoopView; findings: LoopFinding[]; again: boolean; onAsked: () => void }) {
+  const [picked, setPicked] = useState<string[]>(DEFAULT_QUESTIONS);
   const [extra, setExtra] = useState('');
+  const [byLoopAgent, setByLoopAgent] = useState(false);
   const [busy, setBusy] = useState(false);
+  const fresh = loop.kind === 'claude-code' && !byLoopAgent;
   const ask = async () => {
     setBusy(true);
     try {
-      const res = await api.askLoopReview({ id: loop.id, questions: picked as LoopReviewQuestionId[], ...(extra.trim() ? { extra: extra.trim() } : {}) });
+      const res = await api.askLoopReview({ id: loop.id, questions: picked as LoopReviewQuestionId[], ...(extra.trim() ? { extra: extra.trim() } : {}), ...(byLoopAgent ? { byLoopAgent: true } : {}) });
       notifySuccess(res.delivery);
       onAsked();
     } catch (err) {
-      notifyError(err, "Couldn't ask for the review");
+      notifyError(err, "Couldn't start the review");
     } finally {
       setBusy(false);
     }
@@ -146,26 +283,46 @@ function AskForm({ loop, onAsked, onCancel }: { loop: LoopView; onAsked: () => v
   return (
     <Paper withBorder p="sm" radius="md">
       <Stack gap="sm">
-        <Text size="sm">
-          {loop.agentName} reviews the loop from the project itself (its code, scripts, logs and history) and points to what it finds. It gets the manager's numbers on
-          the loop too: run times, idle runs, where the time goes and the latest notes. It only answers: nothing is changed until you apply it.
+        <Text fw={600} size="sm">
+          {again ? 'Review it again' : 'Have it reviewed'}
         </Text>
-        <Checkbox.Group value={picked} onChange={setPicked} label="Questions">
-          <Stack gap={6} mt={6}>
-            {LOOP_REVIEW_QUESTIONS.map((q) => (
-              <Checkbox key={q.id} value={q.id} label={q.title} description={q.text} />
-            ))}
-          </Stack>
-        </Checkbox.Group>
+        <Text size="sm">
+          {fresh
+            ? `A fresh Claude Code session on ${loop.machine} reviews the loop from the project's folder. It can only read: it changes nothing. It gets these numbers, what the loop's session did in its latest runs tool by tool, and the project's recent commits, and explains the causes in the code.`
+            : `${loop.agentName}, the loop's own agent, reviews it in its session: at once if messages are on for ${loop.machine}, at the loop's next run otherwise.`}
+          {findings.length > 0 ? ` It is asked about each of the ${findings.length} thing${findings.length === 1 ? '' : 's'} above.` : ''}
+        </Text>
+        <Accordion variant="contained" chevronPosition="left">
+          <Accordion.Item value="questions">
+            <Accordion.Control>
+              <Text size="sm">Standing questions ({picked.length} of {LOOP_REVIEW_QUESTIONS.length})</Text>
+            </Accordion.Control>
+            <Accordion.Panel>
+              <Checkbox.Group value={picked} onChange={setPicked}>
+                <Stack gap={6}>
+                  {LOOP_REVIEW_QUESTIONS.map((q) => (
+                    <Checkbox key={q.id} value={q.id} label={q.title} description={q.text} />
+                  ))}
+                </Stack>
+              </Checkbox.Group>
+            </Accordion.Panel>
+          </Accordion.Item>
+        </Accordion>
         <Textarea label="Anything else to ask" placeholder="Why did the tour runs get slower this week?" autosize minRows={2} maxRows={6} value={extra} onChange={(e) => setExtra(e.currentTarget.value)} />
-        <Group justify="flex-end" gap="xs">
-          {onCancel && (
-            <Button variant="default" size="xs" onClick={onCancel}>
-              Cancel
-            </Button>
+        <Group justify="space-between" gap="xs" wrap="wrap">
+          {loop.kind === 'claude-code' ? (
+            <Checkbox
+              size="xs"
+              checked={byLoopAgent}
+              onChange={(e) => setByLoopAgent(e.currentTarget.checked)}
+              label="Ask the loop's own agent instead"
+              description="It remembers why it did things, but grades its own work, and the review stays in its context"
+            />
+          ) : (
+            <span />
           )}
-          <Button size="xs" loading={busy} disabled={picked.length === 0 && !extra.trim()} onClick={() => void ask()}>
-            Ask {loop.agentName}
+          <Button size="xs" loading={busy} leftSection={<IconClipboardCheck size={14} />} onClick={() => void ask()}>
+            Start the review
           </Button>
         </Group>
       </Stack>
@@ -173,28 +330,111 @@ function AskForm({ loop, onAsked, onCancel }: { loop: LoopView; onAsked: () => v
   );
 }
 
-function Refs({ refs }: { refs?: string[] }) {
+/** Where a review asked and not answered has got to. */
+function Pending({ loop, review, onCancel }: { loop: LoopView; review: LoopReview; onCancel: () => void }) {
+  const fresh = review.reviewer === 'session';
+  const steps: { label: string; at: string | null | undefined }[] = fresh
+    ? [
+        { label: 'Asked', at: review.askedAt },
+        { label: `${loop.machine} took it`, at: review.launch?.sentAt },
+        { label: 'Reviewer started', at: review.startedAt },
+        { label: 'Answered', at: review.answeredAt },
+      ]
+    : [
+        { label: review.sentNow ? 'Asked, sent to the session' : 'Asked', at: review.askedAt },
+        { label: 'Handed over at a run', at: review.deliveredAt },
+        { label: 'Agent began', at: review.startedAt },
+        { label: 'Answered', at: review.answeredAt },
+      ];
+  const stopped = loop.agentState === 'stopped';
+  return (
+    <Paper withBorder p="sm" radius="md">
+      <Stack gap="xs">
+        <Group justify="space-between" wrap="nowrap">
+          <Text fw={600} size="sm">
+            A review is under way
+          </Text>
+          <Button size="compact-xs" variant="default" onClick={onCancel}>
+            Call it off
+          </Button>
+        </Group>
+        <div className="am-feedback-steps" role="list" aria-label="Review progress">
+          {steps.map((s, i) =>
+            s.at ? (
+              <div key={s.label} className="am-feedback-step" role="listitem" data-tone={i === 0 ? undefined : 'violet'}>
+                <Text size="xs" fw={600} c="inherit">
+                  {s.label}
+                </Text>
+                <RelativeTime iso={s.at} size="xs" c="inherit" style={{ opacity: 0.8 }} />
+              </div>
+            ) : (
+              <div key={s.label} className="am-feedback-step" role="listitem" data-next>
+                <Text size="xs" fw={500} c="inherit">
+                  {s.label}
+                </Text>
+              </div>
+            ),
+          )}
+        </div>
+        {review.launch?.status === 'failed' && (
+          <Alert color="orange" variant="light" p="xs">
+            <Text size="xs">
+              A fresh session couldn't be started on {loop.machine}: {review.launch.reason ?? 'no reason given'}. The loop's own agent was asked instead.
+            </Text>
+          </Alert>
+        )}
+        {!fresh && stopped && !review.startedAt && (
+          <Alert color="orange" variant="light" p="xs">
+            <Text size="xs">Its session is stopped: the agent gets this when the loop runs again. Resume the loop on its card to start it now.</Text>
+          </Alert>
+        )}
+        <Text size="xs" c="dimmed">
+          {fresh
+            ? review.startedAt
+              ? 'The reviewer is reading the project. A review takes a few minutes; this page shows it when it arrives.'
+              : `Waiting for ${loop.machine} to check in, which it does every minute while a session is open there.`
+            : 'The answer shows here when the agent sends it.'}
+        </Text>
+      </Stack>
+    </Paper>
+  );
+}
+
+// ---- The answer ----
+
+/** A reference as a link to the file at the reviewed commit, or text to copy when the repo isn't on a known host. */
+function Refs({ refs, source }: { refs?: string[]; source?: LoopReviewSource | null }) {
   if (!refs?.length) return null;
   return (
     <Group gap={4} mt={4} wrap="wrap">
-      {refs.map((r) => (
-        <Tooltip key={r} label="Copy">
-          <Code
-            className="am-review-ref"
-            onClick={() => {
-              void navigator.clipboard?.writeText(r);
-              notifySuccess(`Copied ${r}`);
-            }}
-          >
+      {refs.map((r) => {
+        const m = /^(.*?)(?::(\d+)(?:-(\d+))?)?$/.exec(r);
+        const path = m?.[1] ?? r;
+        const href = source?.fileBase ? `${source.fileBase}${path.split('/').map(encodeURIComponent).join('/')}${m?.[2] ? `#L${m[2]}${m[3] ? `-L${m[3]}` : ''}` : ''}` : null;
+        return href ? (
+          <Code key={r} className="am-review-ref" component="a" {...{ href, target: '_blank', rel: 'noreferrer' }}>
             {r}
           </Code>
-        </Tooltip>
-      ))}
+        ) : (
+          <Tooltip key={r} label="Copy">
+            <Code
+              className="am-review-ref"
+              style={{ cursor: 'copy' }}
+              onClick={() => {
+                void navigator.clipboard?.writeText(r);
+                notifySuccess(`Copied ${r}`);
+              }}
+            >
+              {r}
+            </Code>
+          </Tooltip>
+        );
+      })}
     </Group>
   );
 }
 
-function Part({ title, color, icon, items, empty }: { title: string; color: string; icon: ReactNode; items: LoopReviewItem[]; empty: string }) {
+function Part({ title, color, icon, items, empty, source }: { title: string; color: string; icon: ReactNode; items: LoopReviewItem[]; empty: string; source?: LoopReviewSource | null }) {
   return (
     <Paper withBorder radius="md" p="sm" className="am-review-part" style={{ borderTopColor: `var(--mantine-color-${color}-6)` }}>
       <Group gap="xs" mb="xs">
@@ -226,7 +466,7 @@ function Part({ title, color, icon, items, empty }: { title: string; color: stri
                   {item.text}
                 </Text>
               </Group>
-              <Refs refs={item.refs} />
+              <Refs refs={item.refs} source={source} />
             </div>
           ))}
         </Stack>
@@ -235,84 +475,293 @@ function Part({ title, color, icon, items, empty }: { title: string; color: stri
   );
 }
 
-function Answer({ loop, review, onChanged }: { loop: LoopView; review: LoopReview; onChanged: () => void }) {
-  const a = review.answer!;
-  const [busy, setBusy] = useState<'instructions' | 'cadence' | null>(null);
-  const issues = [...a.issues].sort((x, y) => SEVERITY_ORDER[x.severity ?? 'low'] - SEVERITY_ORDER[y.severity ?? 'low']);
-  const apply = async (what: 'instructions' | 'cadence') => {
-    if (what === 'instructions' && !window.confirm('Replace the loop\'s instructions with the ones this review suggests? The agent gets them at its next run.')) return;
-    setBusy(what);
+/** The loop's numbers when the review was asked, against its runs since the answer. */
+function Since({ loop, review }: { loop: LoopView; review: LoopReview }) {
+  const before = review.metrics;
+  const after = loopReviewMetrics(loop, review.answeredAt);
+  if (after.runs < RUNS_TO_COMPARE) {
+    return (
+      <Text size="xs" c="dimmed">
+        Once {RUNS_TO_COMPARE} runs have ended since this review, their numbers are set against the ones from before ({after.runs} so far).
+      </Text>
+    );
+  }
+  // Lower is better for all but the last.
+  const rows: { label: string; a: number | null; b: number | null; fmt: (v: number | null) => string; lowerIsBetter: boolean }[] = [
+    { label: 'A run takes', a: before.runSeconds, b: after.runSeconds, fmt: show.span, lowerIsBetter: true },
+    { label: 'A run costs', a: before.costPerRun, b: after.costPerRun, fmt: show.usd, lowerIsBetter: true },
+    { label: 'Runs with nothing to do', a: before.idleShare, b: after.idleShare, fmt: show.share, lowerIsBetter: true },
+    { label: 'Locked', a: before.lockedShare, b: after.lockedShare, fmt: show.share, lowerIsBetter: true },
+    { label: 'Startup', a: before.orientShare, b: after.orientShare, fmt: show.share, lowerIsBetter: true },
+    { label: 'Finished work a run', a: before.resultsPerRun, b: after.resultsPerRun, fmt: show.count, lowerIsBetter: false },
+  ];
+  return (
+    <Paper withBorder radius="md" p="sm">
+      <Text fw={600} size="sm" mb={4}>
+        Since this review
+      </Text>
+      <Table withRowBorders={false} verticalSpacing={2} fz="sm" style={{ fontVariantNumeric: 'tabular-nums' }}>
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th />
+            <Table.Th>Before ({before.runs} runs)</Table.Th>
+            <Table.Th>Since ({after.runs} runs)</Table.Th>
+            <Table.Th />
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {rows
+            .filter((r) => r.a !== null && r.b !== null)
+            .map((r) => {
+              const change = r.a! > 0 ? (r.b! - r.a!) / r.a! : r.b! > 0 ? 1 : 0;
+              const moved = Math.abs(change) >= 0.1 && Math.abs(r.b! - r.a!) > 1e-9;
+              const better = moved && (change < 0) === r.lowerIsBetter;
+              return (
+                <Table.Tr key={r.label}>
+                  <Table.Td>{r.label}</Table.Td>
+                  <Table.Td>{r.fmt(r.a)}</Table.Td>
+                  <Table.Td>{r.fmt(r.b)}</Table.Td>
+                  <Table.Td>
+                    {moved ? (
+                      <Text span size="sm" c={better ? 'teal' : 'red'}>
+                        {change > 0 ? '+' : '−'}
+                        {Math.round(Math.abs(change) * 100)}% · {better ? 'better' : 'worse'}
+                      </Text>
+                    ) : (
+                      <Text span size="sm" c="dimmed">
+                        about the same
+                      </Text>
+                    )}
+                  </Table.Td>
+                </Table.Tr>
+              );
+            })}
+        </Table.Tbody>
+      </Table>
+      <Text size="xs" c="dimmed" mt={4}>
+        Few runs move a lot by chance: read it as a direction, not a result.
+      </Text>
+    </Paper>
+  );
+}
+
+function Suggestion({ loop, review, index, s, onReviews, onChanged }: { loop: LoopView; review: LoopReview; index: number; s: LoopReviewSuggestion; onReviews: (r: LoopReview[]) => void; onChanged: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const act = async (action: 'do' | 'skip' | 'reset') => {
+    setBusy(action);
     try {
-      await api.updateLoop(loop.id, what === 'instructions' ? { instructions: a.instructions! } : { wantedCadenceSeconds: a.cadenceSeconds! });
-      notifySuccess(what === 'instructions' ? 'Instructions replaced: the agent gets them at its next run' : `Asked for every ${formatCadence(a.cadenceSeconds!)}`);
+      const res = await api.reviewSuggestion({ id: loop.id, review: review.id, index, action });
+      if (action === 'do') notifySuccess(`Asked the loop's agent to do it. ${res.delivery}`);
+      onReviews(res.reviews);
       onChanged();
     } catch (err) {
-      notifyError(err, "Couldn't change the loop");
+      notifyError(err, "Couldn't do that");
     } finally {
       setBusy(null);
     }
   };
-  const sameInstructions = a.instructions && a.instructions.trim() === (loop.instructions ?? '').trim();
-  const sameCadence = a.cadenceSeconds && (a.cadenceSeconds === (loop.wantedCadenceSeconds ?? loop.cadenceSeconds));
+  const comment = s.commentId ? loop.comments.find((c) => c.id === s.commentId) : undefined;
+  const done = s.state === 'asked' && comment?.reply;
+  return (
+    <div className="am-review-suggestion" data-state={done ? 'done' : s.state}>
+      <Group gap="sm" wrap="nowrap" align="flex-start">
+        <Text fw={700} c="dimmed" style={{ flexShrink: 0, width: 18 }}>
+          {index + 1}
+        </Text>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <Text size="sm" fw={500} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            {s.text}
+          </Text>
+          {s.why && (
+            <Text size="xs" c="dimmed" mt={2} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              {s.why}
+            </Text>
+          )}
+          <Group gap={6} mt={6} wrap="wrap">
+            {s.saves && (
+              <Badge size="sm" variant="light" color="teal" tt="none">
+                Saves {s.saves.replace(/^saves\s+/i, '')}
+              </Badge>
+            )}
+            {s.effort && (
+              <Badge size="sm" variant="default" tt="none">
+                {EFFORT_LABEL[s.effort]} effort
+              </Badge>
+            )}
+            {s.kind && (
+              <Badge size="sm" variant="default" tt="none">
+                {KIND_LABEL[s.kind]}
+              </Badge>
+            )}
+          </Group>
+          <Refs refs={s.refs} source={review.source} />
+          {s.state === 'asked' && (
+            <Text size="xs" mt={6} c={done ? 'teal' : 'violet'} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              {done ? `Done. The agent: ${comment!.reply}` : `The loop's agent was asked to do it${comment ? '' : ' (its comment is no longer kept)'}. Its answer shows here.`}
+            </Text>
+          )}
+        </div>
+        <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>
+          {!s.state && (
+            <>
+              <Tooltip label="Asks the loop's agent to do it: a comment on the loop, which it answers when it's done" multiline maw={240}>
+                <Button size="compact-xs" loading={busy === 'do'} onClick={() => void act('do')}>
+                  Do it
+                </Button>
+              </Tooltip>
+              <Button size="compact-xs" variant="default" loading={busy === 'skip'} onClick={() => void act('skip')}>
+                Skip
+              </Button>
+            </>
+          )}
+          {s.state === 'skipped' && (
+            <Button size="compact-xs" variant="subtle" loading={busy === 'reset'} onClick={() => void act('reset')}>
+              Skipped · undo
+            </Button>
+          )}
+        </Group>
+      </Group>
+    </div>
+  );
+}
+
+function InstructionsChange({ loop, suggested, onChanged }: { loop: LoopView; suggested: string; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const current = loop.instructions ?? '';
+  const same = suggested.trim() === current.trim();
+  const lines = useMemo(() => foldDiff(diffLines(current, suggested)), [current, suggested]);
+  const added = lines.filter((l) => l.type === 'add').length;
+  const removed = lines.filter((l) => l.type === 'del').length;
+  const apply = async () => {
+    if (!window.confirm("Replace the loop's instructions with these? The agent gets them at its next run. The ones in use now stay in the instructions' history.")) return;
+    setBusy(true);
+    try {
+      await api.updateLoop(loop.id, { instructions: suggested });
+      notifySuccess('Instructions replaced: the agent gets them at its next run');
+      onChanged();
+    } catch (err) {
+      notifyError(err, "Couldn't change the instructions");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Accordion variant="contained" chevronPosition="left">
+      <Accordion.Item value="instructions">
+        <Accordion.Control>
+          <Text size="sm">
+            New instructions{' '}
+            <Text span size="xs" c="dimmed">
+              {same ? 'in use' : `${added} line${added === 1 ? '' : 's'} added, ${removed} taken out`}
+            </Text>
+          </Text>
+        </Accordion.Control>
+        <Accordion.Panel>
+          <Stack gap="xs">
+            <div className="am-review-diff">
+              {lines.map((l, i) =>
+                l.type === 'fold' ? (
+                  <div key={i} data-type="fold">
+                    {l.count} line{l.count === 1 ? '' : 's'} the same
+                  </div>
+                ) : (
+                  <div key={i} data-type={l.type}>
+                    <span aria-hidden>{l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '}</span>
+                    {l.text || ' '}
+                  </div>
+                ),
+              )}
+            </div>
+            <Group justify="flex-end">
+              <Button size="xs" variant="light" disabled={same} loading={busy} onClick={() => void apply()}>
+                {same ? 'In use' : 'Use these instructions'}
+              </Button>
+            </Group>
+          </Stack>
+        </Accordion.Panel>
+      </Accordion.Item>
+    </Accordion>
+  );
+}
+
+function Answer({ loop, review, onChanged, onReviews }: { loop: LoopView; review: LoopReview; onChanged: () => void; onReviews: (r: LoopReview[]) => void }) {
+  const a = review.answer!;
+  const [busy, setBusy] = useState(false);
+  const issues = [...a.issues].sort((x, y) => SEVERITY_ORDER[x.severity ?? 'low'] - SEVERITY_ORDER[y.severity ?? 'low']);
+  const askCadence = async () => {
+    setBusy(true);
+    try {
+      await api.updateLoop(loop.id, { wantedCadenceSeconds: a.cadenceSeconds! });
+      notifySuccess(`Asked for every ${formatCadence(a.cadenceSeconds!)}`);
+      onChanged();
+    } catch (err) {
+      notifyError(err, "Couldn't change the cadence");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const sameCadence = a.cadenceSeconds && a.cadenceSeconds === (loop.wantedCadenceSeconds ?? loop.cadenceSeconds);
+  const by = review.reviewer === 'session' ? `a fresh session on ${loop.machine}` : `${loop.agentName}, the loop's own agent`;
   return (
     <Stack gap="md">
       <Paper radius="md" p="sm" className="am-review-summary">
-        <Group gap="xs" mb={4}>
-          <Text size="xs" c="dimmed">
-            Answered <RelativeTime iso={review.answeredAt!} size="xs" c="dimmed" /> · asked by {review.by}
-          </Text>
-        </Group>
+        <Text size="xs" c="dimmed" mb={4}>
+          Answered <RelativeTime iso={review.answeredAt!} size="xs" c="dimmed" /> by {by}
+          {review.cost?.seconds ? ` · took ${shortSpan(review.cost.seconds)}` : ''}
+          {review.cost?.usd ? ` · cost ${dollars(review.cost.usd)}` : ''}
+          {review.refsDropped ? ` · ${review.refsDropped} reference${review.refsDropped === 1 ? '' : 's'} left out (not files in the project)` : ''}
+        </Text>
         <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
           {a.summary}
         </Text>
       </Paper>
-      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
-        <Part title="What's working" color="teal" icon={<IconCircleCheck size={14} />} items={a.working} empty="Nothing named." />
-        <Part title="What's not working" color="orange" icon={<IconAlertTriangle size={14} />} items={a.notWorking} empty="Nothing named." />
-        <Part title="Issues found" color="red" icon={<IconBug size={14} />} items={issues} empty="None found." />
-        <Part title="Suggestions" color="blue" icon={<IconBulb size={14} />} items={a.suggestions} empty="None." />
-      </SimpleGrid>
-      {(a.instructions || a.cadenceSeconds) && (
-        <Paper withBorder radius="md" p="sm">
-          <Text fw={600} size="sm" mb="xs">
-            Changes it suggests
+
+      <Since loop={loop} review={review} />
+
+      <div>
+        <Group gap="xs" mb="xs">
+          <ThemeIcon variant="light" color="blue" size="sm">
+            <IconBulb size={14} />
+          </ThemeIcon>
+          <Text fw={600} size="sm">
+            What to change, most worth doing first
           </Text>
-          <Stack gap="sm">
+        </Group>
+        {a.suggestions.length === 0 ? (
+          <Text size="xs" c="dimmed">
+            It suggests no change.
+          </Text>
+        ) : (
+          <Stack gap={0}>
+            {a.suggestions.map((s, i) => (
+              <Suggestion key={i} loop={loop} review={review} index={i} s={s} onReviews={onReviews} onChanged={onChanged} />
+            ))}
+          </Stack>
+        )}
+        {(a.instructions || a.cadenceSeconds) && (
+          <Stack gap="xs" mt="sm">
             {a.cadenceSeconds && (
               <Group justify="space-between" wrap="wrap">
                 <Text size="sm">
-                  Run every {formatCadence(a.cadenceSeconds)}
+                  It suggests running every {formatCadence(a.cadenceSeconds)}
                   {loop.cadenceSeconds ? ` (now ${formatCadence(loop.cadenceSeconds)})` : ''}
                 </Text>
-                <Button size="xs" variant="light" disabled={Boolean(sameCadence)} loading={busy === 'cadence'} onClick={() => void apply('cadence')}>
+                <Button size="xs" variant="light" disabled={Boolean(sameCadence)} loading={busy} onClick={() => void askCadence()}>
                   {sameCadence ? 'Already asked' : `Ask for ${cadenceFlag(a.cadenceSeconds)}`}
                 </Button>
               </Group>
             )}
-            {a.instructions && (
-              <Accordion variant="contained" chevronPosition="left">
-                <Accordion.Item value="instructions">
-                  <Accordion.Control>
-                    <Text size="sm">New instructions</Text>
-                  </Accordion.Control>
-                  <Accordion.Panel>
-                    <Stack gap="xs">
-                      <Code block style={{ whiteSpace: 'pre-wrap', maxHeight: 360, overflow: 'auto' }}>
-                        {a.instructions}
-                      </Code>
-                      <Group justify="flex-end">
-                        <Button size="xs" variant="light" disabled={Boolean(sameInstructions)} loading={busy === 'instructions'} onClick={() => void apply('instructions')}>
-                          {sameInstructions ? 'In use' : 'Use these instructions'}
-                        </Button>
-                      </Group>
-                    </Stack>
-                  </Accordion.Panel>
-                </Accordion.Item>
-              </Accordion>
-            )}
+            {a.instructions && <InstructionsChange loop={loop} suggested={a.instructions} onChanged={onChanged} />}
           </Stack>
-        </Paper>
-      )}
+        )}
+      </div>
+
+      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+        <Part title="Issues found" color="red" icon={<IconBug size={14} />} items={issues} empty="None found." source={review.source} />
+        <Part title="What's not working" color="orange" icon={<IconAlertTriangle size={14} />} items={a.notWorking} empty="Nothing named." source={review.source} />
+      </SimpleGrid>
+      <Part title="What's working: keep it" color="teal" icon={<IconCircleCheck size={14} />} items={a.working} empty="Nothing named." source={review.source} />
+
       <Accordion variant="separated" multiple>
         {a.answers.length > 0 && (
           <Accordion.Item value="answers">
@@ -331,7 +780,7 @@ function Answer({ loop, review, onChanged }: { loop: LoopView; review: LoopRevie
                     <Text size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                       {x.answer}
                     </Text>
-                    <Refs refs={x.refs} />
+                    <Refs refs={x.refs} source={review.source} />
                   </div>
                 ))}
               </Stack>
@@ -341,13 +790,21 @@ function Answer({ loop, review, onChanged }: { loop: LoopView; review: LoopRevie
         <Accordion.Item value="facts">
           <Accordion.Control>
             <Text size="sm" fw={600}>
-              What the manager sent with it
+              What the reviewer was given
             </Text>
           </Accordion.Control>
           <Accordion.Panel>
-            <Code block style={{ whiteSpace: 'pre-wrap' }}>
-              {review.facts}
-            </Code>
+            <Stack gap="xs">
+              {review.findings.length > 0 && <Findings findings={review.findings} />}
+              <Code block style={{ whiteSpace: 'pre-wrap' }}>
+                {review.facts}
+              </Code>
+              {review.reviewer === 'session' && (
+                <Text size="xs" c="dimmed">
+                  It also had what the loop's session did in its latest runs, tool by tool, and the project's recent commits. Those stay on {loop.machine}.
+                </Text>
+              )}
+            </Stack>
           </Accordion.Panel>
         </Accordion.Item>
       </Accordion>

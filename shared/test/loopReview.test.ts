@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { loopFindings, loopReviewMetrics, type Loop, type LoopRun } from '../src';
+
+const T0 = Date.parse('2026-12-01T00:00:00Z');
+const iso = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
+const usage = (output: number) => [{ model: 'claude-opus-5-5', input: 0, output, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0 }];
+
+/** A run that started `start` minutes in and took `took` minutes, its time in the statuses given (minutes). */
+function run(start: number, took: number, extra: Partial<LoopRun> & { status?: Record<string, number> } = {}): LoopRun {
+  const { status, ...rest } = extra;
+  return {
+    id: `r${start}`,
+    agentId: 'pc/claude/s1',
+    startedAt: iso(start),
+    endedAt: iso(start + took),
+    note: 'Did things',
+    idle: false,
+    usage: [],
+    results: 1,
+    statusSeconds: Object.fromEntries(Object.entries(status ?? { Build: took }).map(([k, v]) => [k, v * 60])),
+    ...rest,
+  };
+}
+
+/** Newest first, as a loop keeps them. */
+const loop = (runs: LoopRun[], extra: Partial<Loop> = {}): Loop =>
+  ({ id: 'a'.repeat(32), name: 'Dev loop', project: 'Game', machine: 'pc', cadenceSeconds: 1800, instructions: 'Do it.', runs: [...runs].reverse(), comments: [], runCount: runs.length, idleCount: 0, ...extra }) as Loop;
+
+const ids = (l: Loop, others: Loop[] = []) => loopFindings(l, others).map((f) => f.id);
+
+describe('loop review', () => {
+  it('measures a loop over its ended runs, or those since a time', () => {
+    const l = loop([run(0, 10, { usage: usage(1_000_000) }), run(30, 2, { idle: true, results: 0, status: {} }), run(60, 20, { status: { Build: 10, Locked: 10 } }), { ...run(90, 5), endedAt: null }]);
+    const m = loopReviewMetrics(l);
+    expect(m).toMatchObject({ runs: 3, workRuns: 2, runSeconds: 900, idleShare: 1 / 3, lockedShare: 1 / 3, gapSeconds: 1800 });
+    expect(m.costPerRun).toBeGreaterThan(0);
+    expect(m.resultsPerRun).toBeCloseTo(2 / 3);
+    expect(loopReviewMetrics(l, iso(45))).toMatchObject({ runs: 1, workRuns: 1, runSeconds: 1200 });
+    expect(loopReviewMetrics(loop([]))).toMatchObject({ runs: 0, runSeconds: null, idleShare: null });
+  });
+
+  it('finds nothing in a loop that runs as it says', () => {
+    expect(ids(loop(Array.from({ length: 10 }, (_, i) => run(i * 30, 10))))).toEqual([]);
+  });
+
+  it('names what the numbers show, worst first, each with a question', () => {
+    // Mostly idle, and Locked for most of the time it works.
+    const runs = Array.from({ length: 10 }, (_, i) => (i % 5 === 0 ? run(i * 30, 20, { status: { Build: 5, Locked: 15 } }) : run(i * 30, 1, { idle: true, results: 0, status: {} })));
+    const sibling = loop([], { id: 'b'.repeat(32), name: 'Boss loop' });
+    const found = loopFindings(loop(runs), [sibling]);
+    expect(found.map((f) => f.id)).toEqual(['idle', 'locked']);
+    expect(found[0]).toMatchObject({ severity: 'high', title: '8 of the last 10 runs had nothing to do' });
+    expect(found[1]!.detail).toContain('Boss loop');
+    expect(found.every((f) => f.question.endsWith('?'))).toBe(true);
+  });
+
+  it('sees runs getting longer, startup taking over, late runs and missing instructions', () => {
+    const slower = Array.from({ length: 10 }, (_, i) => run(i * 60, i < 5 ? 5 : 15));
+    expect(ids(loop(slower))).toContain('slower');
+    const orient = Array.from({ length: 6 }, (_, i) => run(i * 30, 10, { status: { Orient: 5, Build: 5 } }));
+    expect(ids(loop(orient))).toContain('orient');
+    // Every 30 minutes on the card, two hours apart in fact.
+    const late = Array.from({ length: 8 }, (_, i) => run(i * 120, 10));
+    expect(ids(loop(late))).toContain('gap');
+    expect(ids(loop(late, { cadenceChange: { seconds: 300, fromSeconds: 1800, by: 'owner', steps: [{ step: 'late', at: iso(0), note: 'The next run came 31m after' }] } }))).toContain('late');
+    expect(ids(loop([run(0, 5)], { instructions: null }))).toEqual(['no-instructions']);
+    const silent = Array.from({ length: 8 }, (_, i) => run(i * 30, 10, { results: 0 }));
+    expect(ids(loop(silent))).toContain('no-results');
+  });
+});

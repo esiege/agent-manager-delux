@@ -15,7 +15,7 @@ import { ackMessage, inbox, sendMessage } from './handlers/messages';
 import { hideAgents } from './handlers/hide';
 import { resolvePermission } from './handlers/permissions';
 import { reporting } from './handlers/reporting';
-import { agentCommentOnLoop, answerLoopReview, askLoopReview, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, startLoopRun, updateLoop } from './handlers/loops';
+import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, cancelLoopReview, loopReviewJob, loopReviews, reviewLaunchAck, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, startLoopRun, updateLoop } from './handlers/loops';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, createRelease, deleteRelease, listReleases, moveReleases, releaseScreenshot } from './handlers/releases';
 import {
@@ -115,6 +115,11 @@ register('resumeLoop', 'POST', 'v1/loops/resume', resumeLoop);
 register('resumeLoopAck', 'POST', 'v1/loops/resume-ack', resumeLoopAck);
 register('askLoopReview', 'POST', 'v1/loops/review', askLoopReview);
 register('answerLoopReview', 'POST', 'v1/loops/review-answer', answerLoopReview);
+register('reviewLaunchAck', 'POST', 'v1/loops/review-launch', reviewLaunchAck);
+register('loopReviewJob', 'GET', 'v1/loops/review-job', loopReviewJob);
+register('loopReviews', 'GET', 'v1/loops/reviews', loopReviews);
+register('cancelLoopReview', 'POST', 'v1/loops/review-cancel', cancelLoopReview);
+register('actOnReviewSuggestion', 'POST', 'v1/loops/review-suggestion', actOnReviewSuggestion);
 
 register('listKeys', 'GET', 'v1/keys', listKeys);
 register('createKey', 'POST', 'v1/keys', createKey);

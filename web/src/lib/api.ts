@@ -29,6 +29,7 @@ import {
   type LoopCommentResponse,
   type LoopReview,
   type LoopReviewAskInput,
+  type LoopReviewSuggestionInput,
   type LoopRunDetailResponse,
   type LoopUpdateInput,
   type LoopView,
@@ -176,6 +177,10 @@ export const api = {
   updateLoop: (id: string, change: Omit<LoopUpdateInput, 'id'>) => request<{ loop: LoopView }>('/loops/update', { method: 'POST', body: { id, ...change } }),
   commentOnLoop: (id: string, text: string) => request<LoopCommentResponse>('/loops/comment', { method: 'POST', body: { id, text } }),
   askLoopReview: (input: LoopReviewAskInput) => request<{ loop: LoopView; review: LoopReview; delivery: string }>('/loops/review', { method: 'POST', body: input }),
+  loopReviews: (id: string, signal?: AbortSignal) => request<{ reviews: LoopReview[] }>(`/loops/reviews?id=${encodeURIComponent(id)}`, { signal }),
+  cancelLoopReview: (id: string, review: string) => request<{ loop: LoopView }>('/loops/review-cancel', { method: 'POST', body: { id, review } }),
+  reviewSuggestion: (input: LoopReviewSuggestionInput) =>
+    request<{ loop: LoopView; reviews: LoopReview[]; delivery: string }>('/loops/review-suggestion', { method: 'POST', body: input }),
   resumeLoop: (id: string, cancel = false) => request<{ loop: LoopView }>('/loops/resume', { method: 'POST', body: { id, ...(cancel ? { cancel } : {}) } }),
   deleteLoop: (id: string) => request<{ ok: true }>('/loops/delete', { method: 'POST', body: { id } }),
   respondFeedback: (input: RespondFeedbackInput) =>

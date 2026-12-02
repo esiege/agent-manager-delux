@@ -17,6 +17,11 @@ import {
   LOOP_MAX_SECONDS,
   LOOP_MIN_SECONDS,
   LOOP_REVIEW_QUESTIONS,
+  LOOP_REVIEW_EFFORTS,
+  LOOP_REVIEW_KINDS,
+  type LoopReviewLaunchInput,
+  type LoopReviewSuggestion,
+  type LoopReviewSuggestionInput,
   type LoopReviewAnswer,
   type LoopReviewAnswerInput,
   type LoopReviewAskInput,
@@ -870,71 +875,101 @@ export function validateLoopComment(body: unknown): Result<LoopCommentInput> {
   return run(body, 'a comment on a loop', (r) => ({ id: loopId(r, 'id'), text: r.requiredString('text', LIMITS.loopCommentLength) }));
 }
 
-/** As the owner: the questions to ask the loop's agent. */
+/** As the owner: the standing questions to add to what the loop's numbers already ask. */
 export function validateLoopReviewAsk(body: unknown): Result<LoopReviewAskInput> {
   return run(body, 'a loop review', (r) => {
     const known = LOOP_REVIEW_QUESTIONS.map((q) => q.id) as string[];
-    const questions = r.array('questions');
+    const questions = r.get('questions') === undefined ? [] : r.array('questions');
     for (const q of questions) {
       if (typeof q !== 'string' || !known.includes(q)) throw new Invalid(`questions must be from: ${known.join(', ')}`);
     }
     const extra = r.optionalString('extra', LIMITS.loopCommentLength)?.trim();
-    if (questions.length === 0 && !extra) throw new Invalid('Pick a question to ask, or write one');
     const value: LoopReviewAskInput = { id: loopId(r, 'id'), questions: [...new Set(questions as LoopReviewQuestionId[])] };
     if (extra) value.extra = extra;
+    if (r.optionalBool('byLoopAgent')) value.byLoopAgent = true;
     return value;
   });
 }
 
-function reviewRefs(raw: unknown, at: string): string[] | undefined {
+// A review's answer is read leniently where nothing is lost that matters: a reviewer that wrote one
+// point too many, or a word the form doesn't know, is cut and told, not sent back to start over.
+
+function reviewRefs(raw: unknown, at: string, warnings: string[]): string[] | undefined {
   if (raw === undefined || raw === null) return undefined;
-  if (!Array.isArray(raw) || raw.some((x) => typeof x !== 'string')) throw new Invalid(`${at}.refs must be a list of "path/file.ext:line" strings`);
-  if (raw.length > LIMITS.loopReviewRefs) throw new Invalid(`${at}.refs has more than ${LIMITS.loopReviewRefs} references`);
-  const refs = (raw as string[]).map((s) => s.trim()).filter(Boolean);
-  if (refs.some((s) => s.length > LIMITS.loopReviewRefLength)) throw new Invalid(`${at}.refs has a reference longer than ${LIMITS.loopReviewRefLength} characters`);
-  return refs.length ? refs : undefined;
+  if (!Array.isArray(raw)) throw new Invalid(`${at}.refs must be a list of "path/file.ext:line" strings`);
+  const refs = raw.filter((x): x is string => typeof x === 'string').map((s) => s.trim().replace(/\\/g, '/')).filter((s) => s && s.length <= LIMITS.loopReviewRefLength);
+  if (refs.length > LIMITS.loopReviewRefs) warnings.push(`${at}.refs was cut to ${LIMITS.loopReviewRefs} references`);
+  return refs.length ? refs.slice(0, LIMITS.loopReviewRefs) : undefined;
 }
 
-function reviewText(raw: unknown, at: string, required = true): string {
-  if (typeof raw !== 'string' || (required && !raw.trim())) throw new Invalid(`${at} is required and must be text`);
-  if (raw.length > LIMITS.loopReviewTextLength) throw new Invalid(`${at} is longer than ${LIMITS.loopReviewTextLength} characters`);
+function reviewText(raw: unknown, at: string, warnings: string[]): string {
+  if (typeof raw !== 'string' || !raw.trim()) throw new Invalid(`${at} is required and must be text`);
+  if (raw.length > LIMITS.loopReviewTextLength) {
+    warnings.push(`${at} was cut to ${LIMITS.loopReviewTextLength} characters`);
+    return raw.slice(0, LIMITS.loopReviewTextLength).trim();
+  }
   return raw.trim();
 }
 
-function reviewItems(raw: unknown, key: string, issues = false): LoopReviewItem[] {
+function optionalReviewText(raw: unknown, at: string, warnings: string[]): string | undefined {
+  return typeof raw === 'string' && raw.trim() ? reviewText(raw, at, warnings) : undefined;
+}
+
+function reviewList(raw: unknown, key: string, max: number, warnings: string[]): Record<string, unknown>[] {
   if (raw === undefined || raw === null) return [];
-  if (!Array.isArray(raw)) throw new Invalid(`answer.${key} must be a list of {"text", "refs"}`);
-  if (raw.length > LIMITS.loopReviewItems) throw new Invalid(`answer.${key} has more than ${LIMITS.loopReviewItems} points: keep the ones that matter`);
-  return raw.map((item, i) => {
-    const at = `answer.${key}[${i}]`;
+  if (!Array.isArray(raw)) throw new Invalid(`answer.${key} must be a list`);
+  if (raw.length > max) warnings.push(`answer.${key} was cut to its first ${max}: keep the ones that matter most first`);
+  return raw.slice(0, max).map((item, i) => {
     const obj = typeof item === 'string' ? { text: item } : item;
-    if (!isObject(obj)) throw new Invalid(`${at} must be {"text", "refs"}`);
-    const out: LoopReviewItem = { text: reviewText(obj.text, `${at}.text`) };
-    const refs = reviewRefs(obj.refs, at);
+    if (!isObject(obj)) throw new Invalid(`answer.${key}[${i}] must be an object with "text"`);
+    return obj;
+  });
+}
+
+const oneOfOr = <T extends string>(raw: unknown, allowed: readonly T[]): T | undefined =>
+  typeof raw === 'string' && (allowed as readonly string[]).includes(raw.trim().toLowerCase()) ? (raw.trim().toLowerCase() as T) : undefined;
+
+function reviewItems(raw: unknown, key: string, warnings: string[], issues = false): LoopReviewItem[] {
+  return reviewList(raw, key, LIMITS.loopReviewItems, warnings).map((obj, i) => {
+    const at = `answer.${key}[${i}]`;
+    const out: LoopReviewItem = { text: reviewText(obj.text, `${at}.text`, warnings) };
+    const refs = reviewRefs(obj.refs, at, warnings);
     if (refs) out.refs = refs;
-    if (issues && obj.severity !== undefined) {
-      if (obj.severity !== 'high' && obj.severity !== 'medium' && obj.severity !== 'low') throw new Invalid(`${at}.severity must be high, medium or low`);
-      out.severity = obj.severity;
-    }
+    const severity = issues ? oneOfOr(obj.severity, ['high', 'medium', 'low'] as const) : undefined;
+    if (severity) out.severity = severity;
     return out;
   });
 }
 
-function reviewAnswer(raw: Record<string, unknown>): LoopReviewAnswer {
-  const answers = raw.answers === undefined ? [] : raw.answers;
-  if (!Array.isArray(answers)) throw new Invalid('answer.answers must be a list of {"question", "answer", "refs"}');
-  if (answers.length > LIMITS.loopReviewItems) throw new Invalid(`answer.answers has more than ${LIMITS.loopReviewItems} entries`);
+function reviewSuggestions(raw: unknown, warnings: string[]): LoopReviewSuggestion[] {
+  return reviewList(raw, 'suggestions', LIMITS.loopReviewSuggestions, warnings).map((obj, i) => {
+    const at = `answer.suggestions[${i}]`;
+    const out: LoopReviewSuggestion = { text: reviewText(obj.text, `${at}.text`, warnings) };
+    const why = optionalReviewText(obj.why, `${at}.why`, warnings);
+    if (why) out.why = why;
+    const saves = optionalReviewText(obj.saves, `${at}.saves`, warnings);
+    if (saves) out.saves = saves.slice(0, 200);
+    const effort = oneOfOr(obj.effort, LOOP_REVIEW_EFFORTS);
+    if (effort) out.effort = effort;
+    const kind = oneOfOr(obj.kind, LOOP_REVIEW_KINDS);
+    if (kind) out.kind = kind;
+    const refs = reviewRefs(obj.refs, at, warnings);
+    if (refs) out.refs = refs;
+    return out;
+  });
+}
+
+function reviewAnswer(raw: Record<string, unknown>, warnings: string[]): LoopReviewAnswer {
   const value: LoopReviewAnswer = {
-    summary: reviewText(raw.summary, 'answer.summary'),
-    working: reviewItems(raw.working, 'working'),
-    notWorking: reviewItems(raw.notWorking, 'notWorking'),
-    issues: reviewItems(raw.issues, 'issues', true),
-    suggestions: reviewItems(raw.suggestions, 'suggestions'),
-    answers: answers.map((a, i) => {
+    summary: reviewText(raw.summary, 'answer.summary', warnings),
+    working: reviewItems(raw.working, 'working', warnings),
+    notWorking: reviewItems(raw.notWorking, 'notWorking', warnings),
+    issues: reviewItems(raw.issues, 'issues', warnings, true),
+    suggestions: reviewSuggestions(raw.suggestions, warnings),
+    answers: reviewList(raw.answers, 'answers', 30, warnings).map((a, i) => {
       const at = `answer.answers[${i}]`;
-      if (!isObject(a)) throw new Invalid(`${at} must be {"question", "answer", "refs"}`);
-      const out: LoopReviewAnswer['answers'][number] = { question: reviewText(a.question, `${at}.question`), answer: reviewText(a.answer, `${at}.answer`) };
-      const refs = reviewRefs(a.refs, at);
+      const out: LoopReviewAnswer['answers'][number] = { question: reviewText(a.question, `${at}.question`, warnings), answer: reviewText(a.answer, `${at}.answer`, warnings) };
+      const refs = reviewRefs(a.refs, at, warnings);
       if (refs) out.refs = refs;
       return out;
     }),
@@ -943,25 +978,60 @@ function reviewAnswer(raw: Record<string, unknown>): LoopReviewAnswer {
     if (raw.instructions.length > LIMITS.loopInstructionsLength) throw new Invalid(`answer.instructions is longer than ${LIMITS.loopInstructionsLength} characters`);
     value.instructions = raw.instructions.trim();
   }
-  if (raw.cadenceSeconds !== undefined && raw.cadenceSeconds !== null) {
-    const c = raw.cadenceSeconds;
-    if (typeof c !== 'number' || !Number.isInteger(c) || c < LOOP_MIN_SECONDS || c > LOOP_MAX_SECONDS) {
-      throw new Invalid(`answer.cadenceSeconds must be a whole number of seconds from ${LOOP_MIN_SECONDS} to ${LOOP_MAX_SECONDS}`);
-    }
-    value.cadenceSeconds = c;
-  }
+  const c = raw.cadenceSeconds;
+  if (typeof c === 'number' && Number.isInteger(c) && c >= LOOP_MIN_SECONDS && c <= LOOP_MAX_SECONDS) value.cadenceSeconds = c;
+  else if (c !== undefined && c !== null) warnings.push(`answer.cadenceSeconds was left out: it must be a whole number of seconds from ${LOOP_MIN_SECONDS} to ${LOOP_MAX_SECONDS}`);
   return value;
 }
 
-/** With a machine key: the agent began on a review, or answers it. */
+/** With a machine key: the reviewer began on a review, answers it, or gave up. */
 export function validateLoopReviewAnswer(body: unknown): Result<LoopReviewAnswerInput> {
   return run(body, 'the answer to a loop review', (r) => {
     const value: LoopReviewAnswerInput = { loop: loopId(r, 'loop'), review: r.requiredString('review', 64) };
     const answer = r.optionalObject('answer');
-    if (answer) value.answer = reviewAnswer(answer);
+    if (answer) value.answer = reviewAnswer(answer, r.warnings);
+    const failed = r.optionalString('failed', 2000, { truncate: true })?.trim();
+    if (failed) value.failed = failed;
+    const source = r.optionalObject('source');
+    if (source && typeof source.sha === 'string' && /^[0-9a-f]{7,64}$/.test(source.sha)) {
+      const base = typeof source.fileBase === 'string' && /^https:\/\/[^\s"<>]{1,400}\/$/.test(source.fileBase) ? source.fileBase : null;
+      value.source = { sha: source.sha, fileBase: base };
+    }
+    const cost = r.optionalObject('cost');
+    if (cost) {
+      const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e7 ? v : null);
+      value.cost = { usd: num(cost.usd), seconds: num(cost.seconds) };
+    }
+    const dropped = r.optionalInt('refsDropped', 0, 10000);
+    if (dropped) value.refsDropped = dropped;
     ignoreExtra(r);
     return value;
   });
+}
+
+/** With a machine key: whether a PC started the reviewer. */
+export function validateLoopReviewLaunch(body: unknown): Result<LoopReviewLaunchInput> {
+  return run(body, 'the start of a loop review', (r) => {
+    const value: LoopReviewLaunchInput = {
+      loop: loopId(r, 'loop'),
+      review: r.requiredString('review', 64),
+      machine: r.requiredString('machine', LIMITS.idLength),
+      status: r.oneOf('status', ['started', 'failed'] as const, true)!,
+    };
+    const reason = r.optionalString('reason', 500, { truncate: true })?.trim();
+    if (reason) value.reason = reason;
+    return value;
+  });
+}
+
+/** As the owner: what to do with one suggestion of a review. */
+export function validateLoopReviewSuggestion(body: unknown): Result<LoopReviewSuggestionInput> {
+  return run(body, 'a review suggestion', (r) => ({
+    id: loopId(r, 'id'),
+    review: r.requiredString('review', 64),
+    index: r.optionalInt('index', 0, LIMITS.loopReviewSuggestions - 1) ?? 0,
+    action: r.oneOf('action', ['do', 'skip', 'reset'] as const, true)!,
+  }));
 }
 
 export function validateLoopStatus(body: unknown): Result<LoopStatusInput> {

@@ -1057,13 +1057,83 @@
 }
 
 .am-review-ref {
-  cursor: copy;
   font-size: 11px;
   overflow-wrap: anywhere;
 }
 
 .am-review-ref:hover {
   outline: 1px solid var(--mantine-color-blue-light-color);
+}
+
+.am-review-tile {
+  padding: 6px 10px;
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-default-hover);
+}
+
+/* A suggestion: a row with its rank; done ones go green, skipped ones fade. */
+.am-review-suggestion {
+  padding: 10px 8px;
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
+.am-review-suggestion:first-child {
+  border-top: 0;
+}
+
+.am-review-suggestion[data-state='skipped'] {
+  opacity: 0.55;
+}
+
+.am-review-suggestion[data-state='done'] {
+  background: var(--mantine-color-teal-light);
+  border-radius: var(--mantine-radius-sm);
+}
+
+a.am-review-ref {
+  cursor: pointer;
+  color: var(--mantine-color-anchor);
+  text-decoration: none;
+}
+
+/* Suggested instructions against the ones in use. */
+.am-review-diff {
+  max-height: 380px;
+  overflow: auto;
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+}
+
+.am-review-diff > div {
+  padding: 0 8px;
+}
+
+.am-review-diff > div > span {
+  display: inline-block;
+  width: 14px;
+  opacity: 0.7;
+  user-select: none;
+}
+
+.am-review-diff > div[data-type='add'] {
+  background: var(--mantine-color-teal-light);
+}
+
+.am-review-diff > div[data-type='del'] {
+  background: var(--mantine-color-red-light);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+}
+
+.am-review-diff > div[data-type='fold'] {
+  color: var(--mantine-color-dimmed);
+  font-style: italic;
+  padding: 2px 8px;
 }
 
 /* Waiting on the agent: the button breathes. */
