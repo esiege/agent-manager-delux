@@ -13,6 +13,9 @@ import {
   LOOP_STATUS_OTHER,
   LOOP_STATUS_WAITING,
   autoCadenceSeconds,
+  cadenceAllowedGapSeconds,
+  type CadenceChange,
+  type CadenceStep,
   LOOP_RESUME_WAIT_MS,
   type LoopResumeAckInput,
   type LoopResumeOrder,
@@ -191,13 +194,67 @@ function statusSince(loop: Loop, at: string): string {
  * A loop on auto asks for the cadence its runs take, when that's far enough from the one it runs at
  * (a quarter off, and at least a minute) to be worth the agent rescheduling.
  */
-function followRuns(loop: Loop): Loop {
+function followRuns(loop: Loop, at: string): Loop {
   if (!loop.autoCadence) return loop;
   const fit = autoCadenceSeconds(loop.runs);
   if (fit === null) return loop;
   const now = loop.cadenceSeconds;
   const close = now !== null && Math.abs(fit - now) < Math.max(60, now * 0.25);
-  return { ...loop, wantedCadenceSeconds: close ? null : fit };
+  return askCadence(loop, { ...loop, wantedCadenceSeconds: close ? null : fit }, at, 'auto');
+}
+
+const lastCadenceStep = (c: CadenceChange) => c.steps[c.steps.length - 1]!.step;
+
+function withCadenceStep(loop: Loop, step: CadenceStep): Loop {
+  const c = loop.cadenceChange!;
+  return { ...loop, cadenceChange: { ...c, steps: [...c.steps, step].slice(-LIMITS.loopCadenceStepsKept) } };
+}
+
+/** A cadence newly asked for starts its steps; one taken back before the agent rescheduled drops them. */
+function askCadence(before: Loop, loop: Loop, at: string, by: CadenceChange['by']): Loop {
+  const want = loop.wantedCadenceSeconds;
+  if (want === before.wantedCadenceSeconds) return loop;
+  if (!want) {
+    const c = loop.cadenceChange;
+    return c && !c.steps.some((s) => s.step === 'rescheduled') ? { ...loop, cadenceChange: null } : loop;
+  }
+  return { ...loop, cadenceChange: { seconds: want, fromSeconds: loop.cadenceSeconds, by, steps: [{ step: 'asked', at }] } };
+}
+
+/**
+ * The agent says the cadence it runs at: the change asked for is rescheduled when that's the one.
+ * After a late run only `loop set` counts (`afterLate`): a run repeats its --every each time, fixed or not.
+ */
+function confirmCadence(loop: Loop, at: string, afterLate = false): Loop {
+  const c = loop.cadenceChange;
+  if (!c || loop.cadenceSeconds !== c.seconds) return loop;
+  const last = lastCadenceStep(c);
+  return last === 'asked' || last === 'seen' || (afterLate && last === 'late') ? withCadenceStep(loop, { step: 'rescheduled', at }) : loop;
+}
+
+const gapText = (seconds: number) => (seconds < 120 ? `${seconds}s` : seconds < 7200 ? `${Math.round(seconds / 60)}m` : `${Math.round(seconds / 360) / 10}h`);
+
+/**
+ * A new run after the agent rescheduled: on time when it came within the cadence (from the end of
+ * the run before, or the rescheduling if later), late otherwise. Late is checked again each run.
+ */
+function checkCadence(loop: Loop, prev: LoopRun | undefined, startedAt: string): { loop: Loop; late?: { seconds: number; gapSeconds: number } } {
+  const c = loop.cadenceChange;
+  if (!c || !prev || loop.paused) return { loop };
+  const last = lastCadenceStep(c);
+  if (last !== 'rescheduled' && last !== 'late') return { loop };
+  const rescheduled = [...c.steps].reverse().find((s) => s.step === 'rescheduled')!.at;
+  const prevEnd = prev.endedAt ?? prev.startedAt;
+  const from = prevEnd > rescheduled ? prevEnd : rescheduled;
+  if (startedAt <= from) return { loop };
+  const gap = Math.round((Date.parse(startedAt) - Date.parse(from)) / 1000);
+  const note = `The next run came ${gapText(gap)} after`;
+  if (gap <= cadenceAllowedGapSeconds(c.seconds)) return { loop: withCadenceStep(loop, { step: 'onTime', at: startedAt, note }) };
+  const late = { seconds: c.seconds, gapSeconds: gap };
+  const step: CadenceStep = { step: 'late', at: startedAt, note: `${note}, not ${gapText(c.seconds)}: its schedule didn't change` };
+  // Late again: the one step says so, with the latest gap.
+  if (last === 'late') return { loop: { ...loop, cadenceChange: { ...c, steps: [...c.steps.slice(0, -1), step] } }, late };
+  return { loop: withCadenceStep(loop, step), late };
 }
 
 /** The loop with the status a run started in by default taken away, uncounted: the run named one, or had nothing to do. */
@@ -307,9 +364,15 @@ export const startLoopRun: Handler = async (req, ctx) => {
   };
   // The agent's instructions are kept only until there are some: after that the manager's are the ones in force.
   if (input.instructions && !loop.instructions) loop = withInstructions(loop, input.instructions, 'agent', at);
+  // A cadence asked for is handed over with this run's answer.
+  if (loop.cadenceChange && loop.wantedCadenceSeconds === loop.cadenceChange.seconds && lastCadenceStep(loop.cadenceChange) === 'asked') {
+    loop = withCadenceStep(loop, { step: 'seen', at });
+  }
   if (input.cadenceSeconds !== undefined) {
     loop = { ...loop, cadenceSeconds: input.cadenceSeconds, wantedCadenceSeconds: loop.wantedCadenceSeconds === input.cadenceSeconds ? null : loop.wantedCadenceSeconds };
+    loop = confirmCadence(loop, at);
   }
+  let cadenceLate: LoopRunResponse['cadenceLate'];
   // Within this much of a run's start, its agent coming back is the same run, and its turn started in it.
   const cycleMs = (loop.cadenceSeconds ?? DEFAULT_CYCLE_SECONDS) * 1000 * 0.8;
   const last = loop.runs[0];
@@ -355,6 +418,9 @@ export const startLoopRun: Handler = async (req, ctx) => {
     const turn = agent.turn?.outcome === 'running' ? agent.turn.startedAt : await workStart(ctx, agent.id, at, cycleMs, prevEnd);
     const startedAt = turn && turn < at && Date.parse(at) - Date.parse(turn) < cycleMs ? (turn > prevEnd ? turn : prevEnd < at ? prevEnd : at) : at;
     run = { id: randomUUID(), agentId: agent.id, startedAt, endedAt: null, note: null, idle: false, usage: [], results: 0 };
+    const checked = checkCadence(loop, loop.runs[0], startedAt);
+    loop = checked.loop;
+    cadenceLate = checked.late;
     runs = [run, ...loop.runs].slice(0, LIMITS.loopRunsKept);
   }
   // The status it starts in; a run carried on keeps the one it's in unless it names another.
@@ -397,6 +463,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
     loopUrl,
     instructionsChanged,
     comments: waiting,
+    ...(cadenceLate ? { cadenceLate } : {}),
     warnings: result.warnings,
   };
   if (input.test) return ok(body);
@@ -440,7 +507,7 @@ export const endLoopRun: Handler = async (req, ctx) => {
       }
     }
   }
-  const loop = followRuns({ ...closeRun(named, at, input.note, input.idle), updatedAt: at });
+  const loop = followRuns({ ...closeRun(named, at, input.note, input.idle), updatedAt: at }, at);
   await ctx.store.putLoop(loop);
   const body: WriteResponse<Loop> = { ok: true, test: false, stored: loop, warnings };
   return ok(body);
@@ -521,6 +588,7 @@ export const setLoop: Handler = async (req, ctx) => {
   }
   if (input.cadenceSeconds !== undefined) {
     loop = { ...loop, cadenceSeconds: input.cadenceSeconds, wantedCadenceSeconds: loop.wantedCadenceSeconds === input.cadenceSeconds ? null : loop.wantedCadenceSeconds };
+    loop = confirmCadence(loop, at, true);
   }
   loop = { ...loop, updatedAt: at };
   await ctx.store.putLoop(loop);
@@ -647,9 +715,10 @@ export const updateLoop: Handler = async (req, ctx) => {
   if (input.instructions !== undefined) loop = withInstructions(loop, input.instructions, 'owner', at);
   if (input.wantedCadenceSeconds !== undefined) {
     // Picking a cadence (or taking a request back) ends auto.
-    loop = { ...loop, autoCadence: false, wantedCadenceSeconds: input.wantedCadenceSeconds === loop.cadenceSeconds ? null : input.wantedCadenceSeconds };
+    const asked = { ...loop, autoCadence: false, wantedCadenceSeconds: input.wantedCadenceSeconds === loop.cadenceSeconds ? null : input.wantedCadenceSeconds };
+    loop = askCadence(loop, asked, at, 'owner');
   }
-  if (input.autoCadence !== undefined) loop = input.autoCadence ? followRuns({ ...loop, autoCadence: true }) : { ...loop, autoCadence: false };
+  if (input.autoCadence !== undefined) loop = input.autoCadence ? followRuns({ ...loop, autoCadence: true }, at) : { ...loop, autoCadence: false };
   if (input.paused !== undefined) loop = { ...loop, paused: input.paused };
   if (input.title !== undefined) loop = { ...loop, title: input.title && input.title !== loop.name ? maskSecrets(input.title) : null };
   loop = { ...loop, updatedAt: at };

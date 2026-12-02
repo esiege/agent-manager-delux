@@ -149,6 +149,8 @@ export const LIMITS = {
   loopNoteLength: 500,
   /** The latest runs, finished work and comments kept on a loop; the counts carry on. */
   loopRunsKept: 40,
+  /** Steps kept on a loop's latest cadence change. */
+  loopCadenceStepsKept: 8,
   loopResultsKept: 40,
   loopCommentsKept: 60,
   /** What a loop says it's doing now, a short category: "Build", "Tests", "Locked". */
@@ -1825,6 +1827,8 @@ export interface Loop {
   autoCadence?: boolean;
   /** The owner asked to resume it: its PC's heartbeat reopens the session that ran it. */
   resume?: LoopResume | null;
+  /** The latest cadence asked for, and how far the agent got with it. */
+  cadenceChange?: CadenceChange | null;
   /** Newest first, the latest LIMITS.loopRunsKept. */
   runs: LoopRun[];
   runCount: number;
@@ -1889,6 +1893,41 @@ export interface LoopRunResponse extends WriteResponse<Loop> {
   instructionsChanged: boolean;
   /** Comments the agent hasn't been handed yet, oldest first. This answer hands them over. */
   comments: LoopComment[];
+  /** Its runs come further apart than the cadence it confirmed: its schedule didn't change. */
+  cadenceLate?: { seconds: number; gapSeconds: number };
+}
+
+/**
+ * Where a cadence change has got to: asked (by the owner, or by auto), seen by the agent at a run,
+ * rescheduled (the agent confirmed it), then on time or late, from the gap before the next run.
+ */
+export type CadenceStepName = 'asked' | 'seen' | 'rescheduled' | 'onTime' | 'late';
+
+export interface CadenceStep {
+  step: CadenceStepName;
+  at: string;
+  note?: string;
+}
+
+export interface CadenceChange {
+  seconds: number;
+  /** From seconds before it, when it had one. */
+  fromSeconds: number | null;
+  by: 'owner' | 'auto';
+  steps: CadenceStep[];
+}
+
+export const CADENCE_STEP_LABEL: Record<CadenceStepName, string> = {
+  asked: 'Asked',
+  seen: 'Agent saw it',
+  rescheduled: 'Rescheduled',
+  onTime: 'On time',
+  late: 'Late',
+};
+
+/** How far apart runs may come and still be on a cadence: half again, and two minutes for the run itself. */
+export function cadenceAllowedGapSeconds(seconds: number): number {
+  return Math.round(seconds * 1.5) + 120;
 }
 
 /** POST /api/v1/loops/end, with a machine key: the run is over. */

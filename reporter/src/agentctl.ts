@@ -829,7 +829,14 @@ async function loopCommand(args: ParsedArgs) {
     }
     if (loop.wantedCadenceSeconds) {
       const now = loop.cadenceSeconds ? `it runs every ${formatCadence(loop.cadenceSeconds)} now` : 'it gave no cadence so far';
-      console.log(`\nCadence: the person asked for every ${formatCadence(loop.wantedCadenceSeconds)} (${now}). Reschedule the loop, then confirm it:\n  agentctl loop set ${quoted} --every ${cadenceFlag(loop.wantedCadenceSeconds)}`);
+      console.log(
+        `\nCadence: the person asked for every ${formatCadence(loop.wantedCadenceSeconds)} (${now}). Reschedule the loop for real (cancel the schedule that wakes this session now and make one for the new cadence), then confirm it:\n  agentctl loop set ${quoted} --every ${cadenceFlag(loop.wantedCadenceSeconds)}\nThe Loops tab checks the gap before the next run against it.`,
+      );
+    } else if (res.cadenceLate) {
+      const { seconds, gapSeconds } = res.cadenceLate;
+      console.log(
+        `\nCadence: LATE. This run came ${formatCadence(Math.max(60, gapSeconds))} after the last one, but the loop says it runs every ${formatCadence(seconds)}: the schedule that wakes this session didn't change. Cancel it and make one for every ${formatCadence(seconds)} now (a fixed interval, not a wait you pick), then confirm:\n  agentctl loop set ${quoted} --every ${cadenceFlag(seconds)}`,
+      );
     } else if (!loop.cadenceSeconds) {
       console.log(`\nCadence: not given yet, so the Loops tab can't show its timer. Say how often it runs:\n  agentctl loop set ${quoted} --every <5m|30m|1h|1d>`);
     }

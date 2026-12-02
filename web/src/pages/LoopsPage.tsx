@@ -6,9 +6,13 @@
 // Filters live in the URL, and ?id= opens on one loop.
 
 import {
+  CADENCE_STEP_LABEL,
   LOOP_CADENCES,
   LOOP_TITLE_LENGTH,
   autoCadenceSeconds,
+  cadenceAllowedGapSeconds,
+  type CadenceStep,
+  type CadenceStepName,
   cadenceFlag,
   costOf,
   formatCadence,
@@ -223,14 +227,46 @@ function idleAfter(loop: LoopView, run: LoopRun, now: number): { from: number; t
   return to - from > 1000 ? { from, to } : null;
 }
 
+/** Runs' activity loaded for their bars' callouts: an ended run's stays; a run going is loaded again on each hover. */
+const runDetails = new Map<string, Promise<LoopRunDetailResponse>>();
+
+function loadRunDetail(loop: LoopView, run: LoopRun, going: boolean): Promise<LoopRunDetailResponse> {
+  const key = `${loop.id}/${run.id}`;
+  const known = runDetails.get(key);
+  if (known && !going) return known;
+  const load = api.loopRun(loop.id, run.id);
+  runDetails.set(key, load);
+  load.catch(() => runDetails.delete(key));
+  return load;
+}
+
+/** Lines of a stretch shown in its callout. */
+const CALLOUT_LINES = 3;
+
 /**
  * One run as its stretches in order of time. Hovering a stretch grows it, so even a sliver can be
- * read, and a callout above says what it was and when.
+ * read, and a callout above says what it was, when, and what the agent did in it.
  */
 function RunTimeline({ loop, run, now, colorOf, longest, showIdle }: { loop: LoopView; run: LoopRun; now: number; colorOf: ColorOf; longest: number; showIdle: boolean }) {
   const [hover, setHover] = useState<number | 'idle' | null>(null);
+  const [detail, setDetail] = useState<LoopRunDetailResponse | null>(null);
+  const [detailFailed, setDetailFailed] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const sections = runSections(loop, run, [], now).filter((s) => s.to > s.from);
+  const hovering = hover !== null;
+  const runIsGoing = runGoing(loop, run, now);
+  // What it did is loaded on the first hover, not for every bar on the page.
+  useEffect(() => {
+    if (!hovering) return;
+    let live = true;
+    loadRunDetail(loop, run, runIsGoing)
+      .then((d) => live && (setDetail(d), setDetailFailed(false)))
+      .catch(() => live && setDetailFailed(true));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hovering, loop.id, run.id]);
+  const sections = runSections(loop, run, detail?.events ?? [], now).filter((s) => s.to > s.from);
   const seconds = runSpanSeconds(loop, run, now);
   const width = Math.max(3, Math.min(100, (seconds / longest) * 100));
   const idle = showIdle ? idleAfter(loop, run, now) : null;
@@ -270,7 +306,11 @@ function RunTimeline({ loop, run, now, colorOf, longest, showIdle }: { loop: Loo
               {span(shown.to - shown.from)} · {clock(shown.from)}–{clock(shown.to)}
             </span>
           </div>
-          <div className="am-run-callout-note">{shown.name === IDLE ? (loop.runs.indexOf(run) > 0 ? 'Until the next run' : 'Since this run, so far') : about}</div>
+          {shown.name === IDLE ? (
+            <div className="am-run-callout-note">{loop.runs.indexOf(run) > 0 ? 'Until the next run' : 'Since this run, so far'}</div>
+          ) : (
+            <CalloutLines lines={'lines' in shown ? shown.lines : []} loaded={detail !== null} failed={detailFailed} fallback={run.note ?? (going ? 'Running' : run.idle ? 'Nothing to do' : null)} />
+          )}
         </div>
       )}
       <div className="am-loop-run-track am-run-track">
@@ -281,6 +321,24 @@ function RunTimeline({ loop, run, now, colorOf, longest, showIdle }: { loop: Loo
         </div>
         {idle && <div className="am-run-idle" data-hover={hover === 'idle' || undefined} onMouseEnter={() => setHover('idle')} style={{ width: `${idleWidth}%` }} aria-label={`Idle ${span(idle.to - idle.from)} after it`} />}
       </div>
+    </div>
+  );
+}
+
+/** What the agent did in a hovered stretch: its first lines, and how many more the opened run shows. */
+function CalloutLines({ lines, loaded, failed, fallback }: { lines: Section['lines']; loaded: boolean; failed: boolean; fallback: string | null }) {
+  if (!loaded) return <div className="am-run-callout-note">{failed ? (fallback ?? "Couldn't load what it did") : 'Loading what it did…'}</div>;
+  if (lines.length === 0) return <div className="am-run-callout-note">{fallback ?? 'Nothing reported in this stretch'}</div>;
+  const more = lines.length - CALLOUT_LINES;
+  return (
+    <div className="am-run-callout-note">
+      {lines.slice(0, CALLOUT_LINES).map((l) => (
+        <div key={l.key} className="am-run-callout-line">
+          {l.text}
+          {l.times > 1 ? ` ×${l.times}` : ''}
+        </div>
+      ))}
+      {more > 0 && <div className="am-run-callout-more">and {more} more: click the bar to see them</div>}
     </div>
   );
 }
@@ -501,7 +559,75 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
           </Text>
         )
       )}
+      <CadenceProgress loop={loop} />
     </Group>
+  );
+}
+
+/** A cadence change on time stays shown this long, then goes. */
+const CADENCE_DONE_SHOWN_MS = 2 * 3600_000;
+
+const CADENCE_TONE: Record<CadenceStepName, string | undefined> = { asked: undefined, seen: undefined, rescheduled: 'violet', onTime: 'teal', late: 'red' };
+
+const CADENCE_NEXT: Partial<Record<CadenceStepName, CadenceStepName>> = { asked: 'seen', seen: 'rescheduled', rescheduled: 'onTime', late: 'rescheduled' };
+
+/**
+ * Where the latest cadence change has got to, as the feedback steps show: asked, seen by the agent
+ * at a run, rescheduled, then on time or late from the gap before the next run. With no run long
+ * after rescheduling, the step expected next says it's overdue.
+ */
+function CadenceProgress({ loop }: { loop: LoopView }) {
+  const now = useClientNow();
+  const seen = useRef<Set<string> | null>(null);
+  const change = loop.cadenceChange;
+  const steps = change?.steps ?? [];
+  const keyOf = (s: CadenceStep) => `${s.step}@${s.at}`;
+  if (seen.current === null) seen.current = new Set(steps.map(keyOf));
+  useEffect(() => {
+    for (const s of steps) seen.current!.add(keyOf(s));
+  });
+  if (!change || steps.length === 0) return null;
+  const last = steps[steps.length - 1]!;
+  if (last.step === 'onTime' && now - Date.parse(last.at) > CADENCE_DONE_SHOWN_MS) return null;
+  const next = CADENCE_NEXT[last.step];
+  // After rescheduling, a run is due within the cadence: past that, it's overdue now.
+  let overdue: number | null = null;
+  if (last.step === 'rescheduled' && !loop.paused) {
+    const latest = loop.runs[0];
+    const ran = latest && !latest.endedAt;
+    const from = Math.max(Date.parse(last.at), latest?.endedAt ? Date.parse(latest.endedAt) : 0);
+    const waited = now - from;
+    if (!ran && waited > cadenceAllowedGapSeconds(change.seconds) * 1000) overdue = waited;
+  }
+  const label = (s: CadenceStep) => (s.step === 'asked' ? `Asked for ${cadenceFlag(change.seconds)}${change.by === 'auto' ? ' (auto)' : ''}` : CADENCE_STEP_LABEL[s.step]);
+  return (
+    <div className="am-feedback-steps" role="list" aria-label="Cadence change" style={{ flexBasis: '100%' }}>
+      {steps.map((s) => (
+        <div key={keyOf(s)} className="am-feedback-step" role="listitem" data-tone={CADENCE_TONE[s.step]} data-new={!seen.current!.has(keyOf(s)) || undefined}>
+          <Tooltip label={new Date(s.at).toLocaleString()}>
+            <Text size="xs" fw={600} c="inherit">
+              {label(s)}
+            </Text>
+          </Tooltip>
+          <RelativeTime iso={s.at} size="xs" c="inherit" style={{ opacity: 0.8 }} />
+          {s.note && (
+            <Text size="xs" c="inherit" lineClamp={3} style={{ overflowWrap: 'anywhere' }}>
+              {s.note}
+            </Text>
+          )}
+        </div>
+      ))}
+      {next && (
+        <div className="am-feedback-step" role="listitem" data-next data-tone={overdue !== null ? 'red' : undefined}>
+          <Text size="xs" fw={500} c="inherit">
+            {overdue !== null ? `No run for ${span(overdue)}` : CADENCE_STEP_LABEL[next]}
+          </Text>
+          <Text size="xs" c="inherit">
+            {overdue !== null ? `due every ${cadenceFlag(change.seconds)}: its schedule may not have changed` : last.step === 'late' ? 'it was told at its run' : 'next'}
+          </Text>
+        </div>
+      )}
+    </div>
   );
 }
 
