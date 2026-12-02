@@ -5,7 +5,9 @@
 // folder and the command are this PC's own (the session's record), and the prompt is built here.
 
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { paths } from './paths';
 import { cadenceFlag, type LoopResumeAckInput, type LoopResumeOrder } from '@agent-manager-delux/shared';
 import type { Config } from './config';
 import { logLine } from './files';
@@ -30,25 +32,53 @@ export function resumePrompt(order: Pick<LoopResumeOrder, 'name' | 'cadenceSecon
 /** A session id as Claude Code makes them: nothing else goes on the command line. */
 const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
 
-/** The command that opens a new window running the session. Windows only, for now. */
-export function resumeCommand(session: Pick<SessionRecord, 'sessionId' | 'cwd'>, prompt: string, platform = process.platform): { file: string; args: string[] } | null {
-  if (platform !== 'win32' || !SESSION_ID.test(session.sessionId)) return null;
-  // `start` opens a console of its own; the title comes first, quoted. The prompt has no quotes or %.
-  const line = `/d /c start "Loop" /D "${session.cwd.replace(/"/g, '')}" claude --resume ${session.sessionId} "${prompt.replace(/["%^]/g, '')}"`;
-  return { file: process.env.ComSpec ?? 'cmd.exe', args: [line] };
+/**
+ * The batch file that runs the session in its window. The heartbeat was started from inside a
+ * session, so it carries that session's CLAUDECODE and CLAUDE_CODE_* variables: Claude Code would
+ * take the new one for a session nested in it and refuse to start. Those are cleared first. When
+ * Claude Code ends, it writes its exit code to `done`, and a failure keeps the window open.
+ */
+export function resumeScript(session: Pick<SessionRecord, 'sessionId' | 'cwd'>, prompt: string, done: string, inherited: string[]): string | null {
+  if (!SESSION_ID.test(session.sessionId)) return null;
+  const clean = (s: string) => s.replace(/["%^&|<>\r\n]/g, '');
+  return [
+    '@echo off',
+    ...inherited.filter((n) => /^CLAUDE(CODE|_CODE_\w+)$/.test(n)).map((n) => `set ${n}=`),
+    `title Loop: ${clean(prompt).slice(0, 60)}`,
+    `cd /d "${clean(session.cwd)}"`,
+    // `call`, so a claude.cmd (an npm install) comes back here when it ends.
+    `call claude --resume ${session.sessionId} "${clean(prompt)}"`,
+    `set CODE=%ERRORLEVEL%`,
+    // The redirect first: "echo 3> file" would redirect stream 3.
+    `> "${clean(done)}" echo %CODE%`,
+    'if not "%CODE%"=="0" (echo. & echo Claude Code ended with code %CODE%. & pause)',
+    '',
+  ].join('\r\n');
 }
+
+/** The command that opens a new window running the script. Windows only, for now. */
+export function resumeCommand(script: string, platform = process.platform): { file: string; args: string[] } | null {
+  if (platform !== 'win32') return null;
+  // `start` opens a console of its own; the title comes first, quoted.
+  return { file: process.env.ComSpec ?? 'cmd.exe', args: [`/d /c start "Loop" "${script.replace(/"/g, '')}"`] };
+}
+
+/** How long a reopened session must last for Resume to count as working. */
+const SETTLE_MS = 20_000;
 
 async function ack(config: Config, input: LoopResumeAckInput) {
   await post(config, '/loops/resume-ack', input).catch((e: Error) => logLine(`resume: could not report on ${input.loop}: ${e.message}`));
 }
 
 /** Acts on the heartbeat's resume orders: reopens each loop's session, and says how it went. */
-export async function resumeLoops(config: Config, orders: LoopResumeOrder[] | undefined, open = spawnWindow): Promise<void> {
+export async function resumeLoops(config: Config, orders: LoopResumeOrder[] | undefined, open = spawnWindow, settleMs = SETTLE_MS): Promise<void> {
+  const fails = (order: LoopResumeOrder) => (reason: string) => {
+    logLine(`resume: ${order.name}: ${reason}`);
+    return ack(config, { loop: order.loop, machine: config.machine, status: 'failed', reason });
+  };
+  const opened: { order: LoopResumeOrder; done: string; sessionId: string }[] = [];
   for (const order of orders ?? []) {
-    const fail = (reason: string) => {
-      logLine(`resume: ${order.name}: ${reason}`);
-      return ack(config, { loop: order.loop, machine: config.machine, status: 'failed', reason });
-    };
+    const fail = fails(order);
     if (!config.messages) {
       await fail(`Messages are off on ${config.machine}: run agentctl install --allow-messages there to let Resume reopen sessions`);
       continue;
@@ -66,21 +96,51 @@ export async function resumeLoops(config: Config, orders: LoopResumeOrder[] | un
       await fail(`Its folder is gone: ${session.cwd}`);
       continue;
     }
-    const command = resumeCommand(session, resumePrompt(order));
-    if (!command) {
+    if (process.platform !== 'win32') {
       await fail(`Resume opens sessions on Windows only for now, not on ${process.platform}`);
       continue;
     }
+    const dir = join(dirname(paths.config()), 'resume');
+    mkdirSync(dir, { recursive: true });
+    const done = join(dir, `${order.loop}.exit`);
+    const file = join(dir, `${order.loop}.cmd`);
+    rmSync(done, { force: true });
+    const script = resumeScript(session, resumePrompt(order), done, Object.keys(process.env));
+    const command = script ? resumeCommand(file) : null;
+    if (!script || !command) {
+      await fail('Its session id is not one agentctl can pass on');
+      continue;
+    }
     try {
-      open(command, session.cwd);
-      logLine(`resume: reopened ${session.sessionId} for ${order.name}`);
-      await ack(config, { loop: order.loop, machine: config.machine, status: 'opened' });
+      writeFileSync(file, script);
+      await open(command, session.cwd);
     } catch (e) {
       await fail(`Couldn't open it: ${(e as Error).message}`);
+      continue;
     }
+    opened.push({ order, done, sessionId: session.sessionId });
+  }
+  if (opened.length === 0) return;
+  // A session that ends at once didn't start: say so, rather than that it opened.
+  await new Promise((r) => setTimeout(r, settleMs));
+  for (const { order, done, sessionId } of opened) {
+    const code = existsSync(done) ? readFileSync(done, 'utf8').trim() : null;
+    if (code !== null) {
+      await fails(order)(`Claude Code started but ended at once (exit code ${code || '?'}); its window on ${config.machine} shows what it said`);
+      continue;
+    }
+    logLine(`resume: reopened ${sessionId} for ${order.name}`);
+    await ack(config, { loop: order.loop, machine: config.machine, status: 'opened' });
   }
 }
 
-function spawnWindow(command: { file: string; args: string[] }, cwd: string) {
-  spawn(command.file, command.args, { cwd, detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref();
+function spawnWindow(command: { file: string; args: string[] }, cwd: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command.file, command.args, { cwd, detached: true, stdio: 'ignore', windowsVerbatimArguments: true });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
 }
