@@ -10,6 +10,7 @@ import {
   LOOP_ID,
   LOOP_STATUS_MAX_SECONDS,
   LOOP_STATUS_OTHER,
+  LOOP_STATUS_WAITING,
   effectiveState,
   maskSecrets,
   mergeUsage,
@@ -79,6 +80,9 @@ function withInstructions(loop: Loop, text: string, by: 'agent' | 'owner', at: s
   return { ...loop, instructions, instructionsRev: loop.instructionsRev + 1, instructionsAt: at, instructionsBy: by, instructionsHistory: history };
 }
 
+/** The cycle of a loop that gave no cadence. */
+const DEFAULT_CYCLE_SECONDS = 1800;
+
 const EMPTY_DAY: LoopDay = { runs: 0, idleRuns: 0, runSeconds: 0, statusSeconds: {}, statusCounts: {} };
 
 /** Adds to the loop's totals for the day `at` falls on (UTC), keeping the latest days. */
@@ -92,13 +96,17 @@ function countDay(loop: Loop, at: string, add: (day: LoopDay) => LoopDay): Loop 
 const secondsBetween = (from: string, to: string) => Math.min(LOOP_STATUS_MAX_SECONDS, Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000)));
 
 /** Closes the run that's open, if one is. */
-function closeRun(loop: Loop, at: string, note?: string, idle?: boolean): Loop {
+function closeRun(loop: Loop, at: string, note?: string, idle?: boolean, byTurn = false): Loop {
   const [latest, ...rest] = loop.runs;
   if (!latest) return loop;
   const wasIdle = latest.idle;
   const run: LoopRun = { ...latest, endedAt: latest.endedAt ?? at, note: note !== undefined ? maskSecrets(note) : latest.note, idle: idle ?? latest.idle };
+  // The agent saying it's done settles it; a request that ended leaves the run open to its next request.
+  const endedByTurn = latest.endedAt ? Boolean(latest.endedByTurn) && byTurn : byTurn;
+  if (endedByTurn) run.endedByTurn = true;
+  else delete run.endedByTurn;
   const becameIdle = (run.idle && !wasIdle ? 1 : 0) - (!run.idle && wasIdle ? 1 : 0);
-  const ran = latest.endedAt ? 0 : secondsBetween(latest.startedAt, at);
+  const ran = latest.endedAt ? 0 : secondsBetween(latest.resumedAt ?? latest.startedAt, at);
   // What it said it was doing ends with the run.
   const next = settleStatus({ ...loop, runs: [run, ...rest], idleCount: loop.idleCount + becameIdle }, latest.endedAt ?? at);
   return ran || becameIdle ? countDay(next, run.endedAt!, (d) => ({ ...d, runSeconds: d.runSeconds + ran, idleRuns: Math.max(0, d.idleRuns + becameIdle) })) : next;
@@ -191,10 +199,42 @@ export const startLoopRun: Handler = async (req, ctx) => {
   if (input.cadenceSeconds !== undefined) {
     loop = { ...loop, cadenceSeconds: input.cadenceSeconds, wantedCadenceSeconds: loop.wantedCadenceSeconds === input.cadenceSeconds ? null : loop.wantedCadenceSeconds };
   }
-  // A run that never said it ended is over now.
-  loop = closeRun(loop, at);
-  loop = countDay(loop, at, (d) => ({ ...d, runs: d.runs + 1 }));
-  const run: LoopRun = { id: randomUUID(), agentId: agent.id, startedAt: at, endedAt: null, note: null, idle: false, usage: [], results: 0 };
+  // Within this much of a run's start, its agent coming back is the same run, and its turn started in it.
+  const cycleMs = (loop.cadenceSeconds ?? DEFAULT_CYCLE_SECONDS) * 1000 * 0.8;
+  const last = loop.runs[0];
+  const carried =
+    last && last.agentId === agent.id && !last.idle && (!last.endedAt || last.endedByTurn) && Date.parse(at) - Date.parse(last.startedAt) < cycleMs;
+  let run: LoopRun;
+  let runs: LoopRun[];
+  if (carried) {
+    // The agent ended its request to wait for a job and came back: the same run carries on, the wait counted.
+    run = { ...loop.runs[0]!, endedAt: null };
+    delete run.endedByTurn;
+    if (last.endedAt) {
+      run.resumedAt = last.endedAt;
+      loop = { ...loop, runs: [run, ...loop.runs.slice(1)], status: { name: LOOP_STATUS_WAITING, since: last.endedAt } };
+      loop = settleStatus(loop, at);
+      run = loop.runs[0]!;
+    }
+    runs = loop.runs;
+  } else {
+    // A run that never said it ended is over now.
+    loop = closeRun(loop, at);
+    loop = countDay(loop, at, (d) => ({ ...d, runs: d.runs + 1 }));
+    // The work started with the request: count from there when it began after the last run.
+    const turn = agent.turn?.outcome === 'running' ? agent.turn.startedAt : null;
+    const prevEnd = loop.runs[0]?.endedAt ?? '';
+    const startedAt = turn && turn < at && Date.parse(at) - Date.parse(turn) < cycleMs ? (turn > prevEnd ? turn : prevEnd < at ? prevEnd : at) : at;
+    run = { id: randomUUID(), agentId: agent.id, startedAt, endedAt: null, note: null, idle: false, usage: [], results: 0 };
+    runs = [run, ...loop.runs].slice(0, LIMITS.loopRunsKept);
+  }
+  // The status it starts in; a run carried on keeps the one it's in unless it names another.
+  const startStatus = input.status ? maskSecrets(input.status) : null;
+  if (startStatus && loop.status && loop.status.name !== startStatus) {
+    loop = settleStatus(loop, at);
+    runs = loop.runs;
+  }
+  const status = startStatus ? (loop.status?.name === startStatus ? loop.status : { name: startStatus, since: at }) : (loop.status ?? null);
   const waiting = loop.comments.filter((c) => !c.deliveredAt);
   const instructionsChanged = loop.instructionsRev !== loop.instructionsSeenRev && existing !== null;
   loop = {
@@ -204,12 +244,12 @@ export const startLoopRun: Handler = async (req, ctx) => {
     kind: agent.kind,
     machine: agent.machine,
     keyName: key.name,
-    runs: [run, ...loop.runs].slice(0, LIMITS.loopRunsKept),
-    runCount: loop.runCount + 1,
+    runs,
+    runCount: loop.runCount + (carried ? 0 : 1),
     lastRunAt: at,
     instructionsSeenRev: loop.instructionsRev,
     comments: loop.comments.map((c) => (c.deliveredAt ? c : { ...c, deliveredAt: at })),
-    status: input.status ? { name: maskSecrets(input.status), since: at } : null,
+    status,
     updatedAt: at,
   };
   const loopUrl = loopPage(publicOrigin(req, ctx.env), id);
@@ -225,7 +265,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
   };
   if (input.test) return ok(body);
   await ctx.store.putLoop(loop);
-  await ctx.store.addEvents([loopEvent(agent.id, `${existing ? 'Started a run of' : 'Started'} the loop ${loop.name}`, at, loopUrl, id)]);
+  await ctx.store.addEvents([loopEvent(agent.id, `${carried ? 'Carried on its run of' : existing ? 'Started a run of' : 'Started'} the loop ${loop.name}`, at, loopUrl, id)]);
   return ok(body, existing ? 200 : 201);
 };
 
@@ -483,6 +523,6 @@ export async function countForLoop(
     if (run) loop = { ...loop, runs: [{ ...run, results: run.results + 1 }, ...others] };
   }
   // The request ended: so did the run, unless the agent already said so. Sub-agents finish inside a run.
-  if (what.ended && !agent.parentId) loop = closeRun(loop, what.at);
+  if (what.ended && !agent.parentId) loop = closeRun(loop, what.at, undefined, undefined, true);
   await ctx.store.putLoop({ ...loop, updatedAt: what.at });
 }

@@ -215,7 +215,10 @@ there, ask for another cadence, pause it and comment on it, so the loop works li
    node "$HOME/.agent-manager/agentctl.js" loop end "Nerfed the Hornbuss; 2 tests added"
    ```
    Add `--idle` when there was nothing to do, so the tab can tell idle runs from working ones.
-   A run you don't end is ended when the request ends, without a line.
+   A run you don't end is ended when the request ends, without a line. If you end the request to
+   wait for a job (a build, a queue) and come back to the work later, run `loop run` again: within
+   the same cycle that carries on the same run, and the wait shows as "Waiting". Start the run
+   with `loop run` as the request starts, not just before `loop end`.
 
 To change the instructions yourself (the person asked in a comment, or the loop outgrew them):
 `agentctl loop set "Balance pass" --instructions-file <file>`. `agentctl loop list` lists the
@@ -357,7 +360,7 @@ Announce a release on the Releases tab. The body: `agentId`, `version` (up to 80
 
 Report work you repeat on a schedule to the Loops tab. At the start of every run, post `agentId`, `name` (the loop's name, up to 80; the same every run) and optionally `cadenceSeconds` (how often it runs: 60 to 604800), `instructions` (Markdown, up to 20,000; kept only while the loop has none) and `project` (defaults to the agent's). The answer has `stored` (the loop: its `id`, `instructions` and `instructionsRev`, `paused`, `wantedCadenceSeconds`), `instructionsChanged`, `comments` (the person's comments you haven't been handed, each with an `id`) and `loopUrl`. Follow `stored.instructions`: the person can edit them. If `paused`, do nothing this run and run it every 30 minutes until it isn't. Send a loop's existing instructions as they are, and treat `stored.instructions` as its whole instructions. If `wantedCadenceSeconds` is set, reschedule and confirm with `/loops/set`.
 
-- Put `"loop": "<the loop's id>"` on the reports you send during the run (`POST /api/v1/report`): their `usage` and `result` then count for the loop, and a report with `"turn": "end"` ends the run.
+- Put `"loop": "<the loop's id>"` on the reports you send during the run (`POST /api/v1/report`): their `usage` and `result` then count for the loop, and a report with `"turn": "end"` ends the run. Coming back to it in the same cycle (another `/loops/run` within 80% of the cadence of its start, after waiting on a job) carries the same run on, and the time between counts as "Waiting". A run counts from the start of the request it was started in.
 - `POST /api/v1/loops/end` with `{"agentId", "loop": "<id>", "note": "<one line: what the run did>", "idle": true|false, "status": "Build"}` ends the run. `idle` says there was nothing to do. `status` names the run's time no status covered: a run that isn't idle and named no status is refused (409) without it. `/loops/run` also takes `status`: the status the run starts in.
 - `POST /api/v1/loops/set` with `{"agentId", "name", "cadenceSeconds", "instructions"}` changes the instructions or says the cadence it runs at now.
 - `POST /api/v1/loops/status` with `{"loop": "<id>", "status": "Build"}` (required: name one as each kind of work starts) says what the run is doing now, as a short category you reuse ("Build", "Tests", "Locked" while waiting for something another loop has). The tab adds up the time in each. It lasts until the next status or the end of the run; `"status": null` ends it.

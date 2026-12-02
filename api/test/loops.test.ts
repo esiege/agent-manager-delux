@@ -183,6 +183,7 @@ describe('loops', () => {
     expect(loop!.runs[0]!.statusSeconds).toEqual({ Locked: 600, Build: 300, Tests: 360 });
 
     // A status the loop never ended stops when its next run starts, in the run it was said in.
+    tick(10);
     await run();
     await doing('Tests');
     tick(30);
@@ -229,7 +230,10 @@ describe('loops', () => {
 
   it("answers with what the agent did during one run, and only that run", async () => {
     await send({ activity: 'Before the run' });
+    await send({ state: 'idle', turn: 'end' });
     tick(1);
+    // The run counts from the start of its request.
+    await send({ state: 'working', turn: 'start', activity: 'Starting the run' });
     const { stored, runId } = await run({ status: 'Build' });
     await send({ activity: 'Editing Ring.tsx', loop: stored.id });
     tick(2);
@@ -275,6 +279,45 @@ describe('loops', () => {
     expect((await end({ loop: stored.id, idle: true })).status).toBe(200);
   });
 
+  it('carries a run on when its agent comes back in the same cycle, the wait counted as Waiting', async () => {
+    const { stored, runId } = await run({ cadenceSeconds: 3600, status: 'Build' });
+    tick(4);
+    // The request ends while a build runs elsewhere.
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    tick(20);
+    await send({ state: 'working', turn: 'start' });
+    const back = await run({ status: 'Tests' });
+    expect(back.runId).toBe(runId);
+    expect(back.stored.runCount).toBe(1);
+    tick(2);
+    await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Built and tested' } });
+    const [loop] = await loops();
+    expect(loop!.runs).toHaveLength(1);
+    expect(loop!.runs[0]).toMatchObject({ startedAt: '2026-11-30T12:00:00.000Z', endedAt: '2026-11-30T12:26:00.000Z', note: 'Built and tested' });
+    expect(loop!.runs[0]!.statusSeconds).toEqual({ Build: 240, Waiting: 1200, Tests: 120 });
+    expect(loop!.days!['2026-11-30']).toMatchObject({ runs: 1, runSeconds: 26 * 60 });
+
+    // A run the agent ended itself, or one past the cycle, isn't carried on.
+    tick(10);
+    expect((await run()).stored.runCount).toBe(2);
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    tick(50);
+    expect((await run()).stored.runCount).toBe(3);
+  });
+
+  it('counts a run from the start of the request it was started in', async () => {
+    tick(30);
+    await send({ state: 'working', turn: 'start' });
+    tick(5);
+    const { stored } = await run({ cadenceSeconds: 1800, status: 'Code' });
+    expect(stored.runs[0]!.startedAt).toBe('2026-11-30T12:30:00.000Z');
+    tick(1);
+    await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Done', status: 'Orient' } });
+    const r = (await loops())[0]!.runs[0]!;
+    expect(r.statusSeconds).toEqual({ Code: 60, Orient: 300 });
+    expect((await loops())[0]!.days!['2026-11-30']!.runSeconds).toBe(360);
+  });
+
   it('fills only the gaps the statuses left, and warns when most of a run had none', async () => {
     const end = (body: Record<string, unknown>) => call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, note: 'Done', ...body } });
     const { stored } = await run();
@@ -301,7 +344,7 @@ describe('loops', () => {
     tick(9);
     const ended = await end({ loop: stored.id });
     expect(ended.status).toBe(200);
-    expect((ended.body as { warnings: string[] }).warnings.join(' ')).toContain('9 of this run');
+    expect((ended.body as { warnings: string[] }).warnings.join(' ')).toContain('10 of this run');
   });
 
   it('refuses bad input and unknown loops, and deletes a loop', async () => {
