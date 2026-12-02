@@ -151,6 +151,15 @@ export const LIMITS = {
   loopRunsKept: 40,
   /** Steps kept on a loop's latest cadence change. */
   loopCadenceStepsKept: 8,
+  /** Reviews kept on a loop, answered or not. */
+  loopReviewsKept: 5,
+  /** One point, summary or answer in a review. */
+  loopReviewTextLength: 3000,
+  /** Points in each part of a review. */
+  loopReviewItems: 20,
+  /** File references on one point. */
+  loopReviewRefs: 10,
+  loopReviewRefLength: 300,
   loopResultsKept: 40,
   loopCommentsKept: 60,
   /** What a loop says it's doing now, a short category: "Build", "Tests", "Locked". */
@@ -1829,6 +1838,8 @@ export interface Loop {
   resume?: LoopResume | null;
   /** The latest cadence asked for, and how far the agent got with it. */
   cadenceChange?: CadenceChange | null;
+  /** Reviews asked of its agent, newest first: the latest LIMITS.loopReviewsKept. */
+  reviews?: LoopReview[];
   /** Newest first, the latest LIMITS.loopRunsKept. */
   runs: LoopRun[];
   runCount: number;
@@ -1895,6 +1906,8 @@ export interface LoopRunResponse extends WriteResponse<Loop> {
   comments: LoopComment[];
   /** Its runs come further apart than the cadence it confirmed: its schedule didn't change. */
   cadenceLate?: { seconds: number; gapSeconds: number };
+  /** Reviews asked and not handed over yet, oldest first, each with what to do. */
+  reviews?: { id: string; prompt: string }[];
 }
 
 /**
@@ -1924,6 +1937,77 @@ export const CADENCE_STEP_LABEL: Record<CadenceStepName, string> = {
   onTime: 'On time',
   late: 'Late',
 };
+
+/**
+ * A loop review: the owner asks the loop's agent a set of questions about the loop, sent with the
+ * manager's numbers on it. The agent answers from the project itself, pointing at the code.
+ */
+export const LOOP_REVIEW_QUESTIONS = [
+  { id: 'goal', title: 'Goal and instructions', text: 'Is the loop doing what its instructions say, and are the instructions still right for the project as it is now?' },
+  { id: 'time', title: 'Where the time goes', text: 'Where does a run spend its time, and what could be faster, cached, batched or skipped?' },
+  { id: 'failures', title: 'Failures and retries', text: 'What fails, gets retried or gives up (builds, tests, locks, tools), and what is the cause in the code or scripts?' },
+  { id: 'code', title: 'Code it relies on', text: 'Which code, scripts and config does the loop rely on? Are any fragile, slow, duplicated or out of date?' },
+  { id: 'cadence', title: 'Cadence and idle runs', text: 'Is the cadence right? How often does a run find nothing to do, and could it tell sooner or be triggered instead?' },
+  { id: 'overlap', title: 'Other loops', text: 'Does it wait on, block or redo the work of other loops (locks, shared files, the same checks)?' },
+  { id: 'results', title: 'What it delivers', text: 'What has the loop actually delivered lately, and is that worth its time and cost?' },
+] as const;
+
+export type LoopReviewQuestionId = (typeof LOOP_REVIEW_QUESTIONS)[number]['id'];
+
+/** One point in a review: what it is, and where in the project ("path/to/file.ts:42" or ":40-60"). */
+export interface LoopReviewItem {
+  text: string;
+  refs?: string[];
+  /** Issues only. */
+  severity?: 'high' | 'medium' | 'low';
+}
+
+export interface LoopReviewAnswer {
+  summary: string;
+  working: LoopReviewItem[];
+  notWorking: LoopReviewItem[];
+  issues: LoopReviewItem[];
+  suggestions: LoopReviewItem[];
+  /** Each question asked, answered. */
+  answers: { question: string; answer: string; refs?: string[] }[];
+  /** The loop's instructions as the agent would rewrite them, when it suggests a change. */
+  instructions?: string | null;
+  /** The cadence the agent suggests, when it suggests a change. */
+  cadenceSeconds?: number | null;
+}
+
+export interface LoopReview {
+  id: string;
+  by: string;
+  askedAt: string;
+  /** The questions asked, as their text. */
+  questions: string[];
+  /** The manager's numbers on the loop, sent with the questions. */
+  facts: string;
+  /** Posted into the session when asked (messages on), or not. */
+  sentNow: boolean;
+  /** When a run of the loop handed it over. */
+  deliveredAt: string | null;
+  /** When the agent began on it (`agentctl loop review start`). */
+  startedAt?: string | null;
+  answeredAt: string | null;
+  answer: LoopReviewAnswer | null;
+}
+
+/** POST /api/v1/loops/review, as the owner. */
+export interface LoopReviewAskInput {
+  id: string;
+  questions: LoopReviewQuestionId[];
+  /** More to ask, in the owner's words. */
+  extra?: string;
+}
+
+/** POST /api/v1/loops/review-answer, with a machine key. Without `answer`, says the agent began on it. */
+export interface LoopReviewAnswerInput {
+  loop: string;
+  review: string;
+  answer?: LoopReviewAnswer;
+}
 
 /** How far apart runs may come and still be on a cadence: half again, and two minutes for the run itself. */
 export function cadenceAllowedGapSeconds(seconds: number): number {

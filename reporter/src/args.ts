@@ -24,6 +24,8 @@ export const SWITCHES = new Set([
   'failed',
   'tests',
   'dry-run',
+  // loop review <name> <id> --start
+  'start',
 ]);
 
 /** Flags that can be given more than once; every value is kept in `lists`. */
