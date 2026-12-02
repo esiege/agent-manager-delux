@@ -8,6 +8,7 @@ import {
   type LoopRunDetailResponse,
   type LoopComment,
   type LoopJob,
+  type LoopReview,
   type LoopRunResponse,
   type LoopsResponse,
   type LoopView,
@@ -17,7 +18,7 @@ import {
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { agentCommentOnLoop, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { agentCommentOnLoop, answerLoopReview, askLoopReview, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { inbox } from '../src/handlers/messages';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -126,6 +127,49 @@ describe('loops', () => {
     const set = await call(setLoop, 'POST', '/api/v1/loops/set', { key, body: { agentId: SESSION, name: 'balance PASS', cadenceSeconds: 1800 } });
     expect((set.body as WriteResponse<Loop>).stored).toMatchObject({ cadenceSeconds: 1800, wantedCadenceSeconds: null });
     expect((await run()).instructionsChanged).toBe(false);
+  });
+
+  it('asks the agent for a review, hands it over at a run, and keeps its answer', async () => {
+    const { stored } = await run({ cadenceSeconds: 1800 });
+    tick(4);
+    await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Tuned the Hornbuss', status: 'Build' } });
+    expect((await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: [] })).status).toBe(400);
+    expect((await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: ['nope'] })).status).toBe(400);
+    const asked = await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: ['time', 'failures'], extra: 'Why so slow?' });
+    expect(asked.status).toBe(201);
+    const { review } = asked.body as { review: LoopReview };
+    expect(review.questions).toHaveLength(3);
+    expect(review.questions[2]).toBe('Why so slow?');
+    expect(review.facts).toContain('Time by status: Build');
+    expect(review.facts).toContain('Tuned the Hornbuss');
+    tick(30);
+    const next = await run();
+    expect(next.reviews?.map((r) => r.id)).toEqual([review.id]);
+    expect(next.reviews![0]!.prompt).toContain(`agentctl loop review "Balance pass" ${review.id} --file`);
+    // Handed over once.
+    tick(1);
+    expect((await run()).reviews).toBeUndefined();
+    const answer = (body: unknown) => call(answerLoopReview, 'POST', '/api/v1/loops/review-answer', { key, body });
+    expect((await answer({ loop: stored.id, review: review.id })).status).toBe(200);
+    expect((await answer({ loop: stored.id, review: review.id, answer: { working: [] } })).status).toBe(400);
+    expect((await answer({ loop: stored.id, review: 'missing', answer: { summary: 'x' } })).status).toBe(404);
+    const done = await answer({
+      loop: stored.id,
+      review: review.id,
+      answer: {
+        summary: 'Builds dominate.',
+        working: ['The lock'],
+        issues: [{ text: 'Full rebuild each run', severity: 'high', refs: ['tools/build.ps1:12-30'] }],
+        suggestions: [{ text: 'Build only what changed' }],
+        answers: [{ question: 'Why so slow?', answer: 'The rebuild.' }],
+        cadenceSeconds: 900,
+      },
+    });
+    expect(done.status).toBe(200);
+    const kept = (await loops())[0]!.reviews![0]!;
+    expect(kept).toMatchObject({ id: review.id, answer: { summary: 'Builds dominate.', working: [{ text: 'The lock' }], notWorking: [], cadenceSeconds: 900 } });
+    expect(kept.answer!.issues[0]).toMatchObject({ severity: 'high', refs: ['tools/build.ps1:12-30'] });
+    expect(kept.startedAt).toBeTruthy();
   });
 
   it('follows a cadence change: asked, seen, rescheduled, then late or on time from the gap before the next run', async () => {

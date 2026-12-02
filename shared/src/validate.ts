@@ -16,6 +16,12 @@ import {
   LOOP_TITLE_LENGTH,
   LOOP_MAX_SECONDS,
   LOOP_MIN_SECONDS,
+  LOOP_REVIEW_QUESTIONS,
+  type LoopReviewAnswer,
+  type LoopReviewAnswerInput,
+  type LoopReviewAskInput,
+  type LoopReviewItem,
+  type LoopReviewQuestionId,
   PERF_ERROR_KINDS,
   RELEASE_TYPES,
   PERF_RUN_KINDS,
@@ -862,6 +868,100 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
 
 export function validateLoopComment(body: unknown): Result<LoopCommentInput> {
   return run(body, 'a comment on a loop', (r) => ({ id: loopId(r, 'id'), text: r.requiredString('text', LIMITS.loopCommentLength) }));
+}
+
+/** As the owner: the questions to ask the loop's agent. */
+export function validateLoopReviewAsk(body: unknown): Result<LoopReviewAskInput> {
+  return run(body, 'a loop review', (r) => {
+    const known = LOOP_REVIEW_QUESTIONS.map((q) => q.id) as string[];
+    const questions = r.array('questions');
+    for (const q of questions) {
+      if (typeof q !== 'string' || !known.includes(q)) throw new Invalid(`questions must be from: ${known.join(', ')}`);
+    }
+    const extra = r.optionalString('extra', LIMITS.loopCommentLength)?.trim();
+    if (questions.length === 0 && !extra) throw new Invalid('Pick a question to ask, or write one');
+    const value: LoopReviewAskInput = { id: loopId(r, 'id'), questions: [...new Set(questions as LoopReviewQuestionId[])] };
+    if (extra) value.extra = extra;
+    return value;
+  });
+}
+
+function reviewRefs(raw: unknown, at: string): string[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw) || raw.some((x) => typeof x !== 'string')) throw new Invalid(`${at}.refs must be a list of "path/file.ext:line" strings`);
+  if (raw.length > LIMITS.loopReviewRefs) throw new Invalid(`${at}.refs has more than ${LIMITS.loopReviewRefs} references`);
+  const refs = (raw as string[]).map((s) => s.trim()).filter(Boolean);
+  if (refs.some((s) => s.length > LIMITS.loopReviewRefLength)) throw new Invalid(`${at}.refs has a reference longer than ${LIMITS.loopReviewRefLength} characters`);
+  return refs.length ? refs : undefined;
+}
+
+function reviewText(raw: unknown, at: string, required = true): string {
+  if (typeof raw !== 'string' || (required && !raw.trim())) throw new Invalid(`${at} is required and must be text`);
+  if (raw.length > LIMITS.loopReviewTextLength) throw new Invalid(`${at} is longer than ${LIMITS.loopReviewTextLength} characters`);
+  return raw.trim();
+}
+
+function reviewItems(raw: unknown, key: string, issues = false): LoopReviewItem[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw new Invalid(`answer.${key} must be a list of {"text", "refs"}`);
+  if (raw.length > LIMITS.loopReviewItems) throw new Invalid(`answer.${key} has more than ${LIMITS.loopReviewItems} points: keep the ones that matter`);
+  return raw.map((item, i) => {
+    const at = `answer.${key}[${i}]`;
+    const obj = typeof item === 'string' ? { text: item } : item;
+    if (!isObject(obj)) throw new Invalid(`${at} must be {"text", "refs"}`);
+    const out: LoopReviewItem = { text: reviewText(obj.text, `${at}.text`) };
+    const refs = reviewRefs(obj.refs, at);
+    if (refs) out.refs = refs;
+    if (issues && obj.severity !== undefined) {
+      if (obj.severity !== 'high' && obj.severity !== 'medium' && obj.severity !== 'low') throw new Invalid(`${at}.severity must be high, medium or low`);
+      out.severity = obj.severity;
+    }
+    return out;
+  });
+}
+
+function reviewAnswer(raw: Record<string, unknown>): LoopReviewAnswer {
+  const answers = raw.answers === undefined ? [] : raw.answers;
+  if (!Array.isArray(answers)) throw new Invalid('answer.answers must be a list of {"question", "answer", "refs"}');
+  if (answers.length > LIMITS.loopReviewItems) throw new Invalid(`answer.answers has more than ${LIMITS.loopReviewItems} entries`);
+  const value: LoopReviewAnswer = {
+    summary: reviewText(raw.summary, 'answer.summary'),
+    working: reviewItems(raw.working, 'working'),
+    notWorking: reviewItems(raw.notWorking, 'notWorking'),
+    issues: reviewItems(raw.issues, 'issues', true),
+    suggestions: reviewItems(raw.suggestions, 'suggestions'),
+    answers: answers.map((a, i) => {
+      const at = `answer.answers[${i}]`;
+      if (!isObject(a)) throw new Invalid(`${at} must be {"question", "answer", "refs"}`);
+      const out: LoopReviewAnswer['answers'][number] = { question: reviewText(a.question, `${at}.question`), answer: reviewText(a.answer, `${at}.answer`) };
+      const refs = reviewRefs(a.refs, at);
+      if (refs) out.refs = refs;
+      return out;
+    }),
+  };
+  if (typeof raw.instructions === 'string' && raw.instructions.trim()) {
+    if (raw.instructions.length > LIMITS.loopInstructionsLength) throw new Invalid(`answer.instructions is longer than ${LIMITS.loopInstructionsLength} characters`);
+    value.instructions = raw.instructions.trim();
+  }
+  if (raw.cadenceSeconds !== undefined && raw.cadenceSeconds !== null) {
+    const c = raw.cadenceSeconds;
+    if (typeof c !== 'number' || !Number.isInteger(c) || c < LOOP_MIN_SECONDS || c > LOOP_MAX_SECONDS) {
+      throw new Invalid(`answer.cadenceSeconds must be a whole number of seconds from ${LOOP_MIN_SECONDS} to ${LOOP_MAX_SECONDS}`);
+    }
+    value.cadenceSeconds = c;
+  }
+  return value;
+}
+
+/** With a machine key: the agent began on a review, or answers it. */
+export function validateLoopReviewAnswer(body: unknown): Result<LoopReviewAnswerInput> {
+  return run(body, 'the answer to a loop review', (r) => {
+    const value: LoopReviewAnswerInput = { loop: loopId(r, 'loop'), review: r.requiredString('review', 64) };
+    const answer = r.optionalObject('answer');
+    if (answer) value.answer = reviewAnswer(answer);
+    ignoreExtra(r);
+    return value;
+  });
 }
 
 export function validateLoopStatus(body: unknown): Result<LoopStatusInput> {

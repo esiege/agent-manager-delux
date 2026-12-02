@@ -30,6 +30,7 @@ import { IconCopy, IconExternalLink, IconPencil, IconPlayerPauseFilled, IconPlay
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow, NOTHING, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
+import { LoopReviewButton } from '../components/LoopReview';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -1169,6 +1170,8 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
                 on {loop.machine}
               </Text>
             </div>
+            <Group gap="xs" wrap="nowrap" align="flex-start">
+            <LoopReviewButton loop={loop} onChanged={onChanged} />
             {/* With its agent gone, a new session in the project picks it up by its name, history and all. */}
             {status === 'stopped' && !loop.paused && <RestartLoop loop={loop} onChanged={onChanged} />}
             {/* With its agent gone nothing runs it, so there's nothing to pause; a paused loop can still be resumed. */}
@@ -1185,6 +1188,7 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
                 </ActionIcon>
               </Tooltip>
             )}
+            </Group>
           </Group>
 
           {status === 'running' && loop.status && (

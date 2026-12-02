@@ -23,6 +23,7 @@ import {
   type ReleasesResponse,
   type Loop,
   type LoopComment,
+  type LoopReview,
   type LoopJob,
   type LoopRunResponse,
   type LoopsResponse,
@@ -197,6 +198,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       it, such as when the person asked for another one).
   agentctl loop reply "<name>" <comment id> "<answer>" [--game <name>]
       Answers one of the person's comments on the loop.
+  agentctl loop review "<name>" <review id> --start | --file <answer.json> [--game <name>]
+      A review the person asked of the loop: --start says you've begun, --file sends the answer
+      (JSON, in the shape the review's message shows).
   agentctl loop list [--game <name>] [--json]
       Lists the loops, with their cadence and last run.
   agentctl blocker ...        The old name for feedback ask (--details, --screenshot still work).
@@ -789,7 +793,7 @@ async function loopCommand(args: ParsedArgs) {
   const { positional, flags } = args;
   const [verb, ...rest] = positional;
   const project = flags.game?.trim() || undefined;
-  const usage = 'Usage: agentctl loop run "<name>" [--every 1h] [--status <name>] | loop status "<what it\'s doing now>" | loop end "<what this run did>" [--idle] [--status <name>] | loop set "<name>" ... | loop reply "<name>" <comment id> "<answer>" | loop list';
+  const usage = 'Usage: agentctl loop run "<name>" [--every 1h] [--status <name>] | loop status "<what it\'s doing now>" | loop end "<what this run did>" [--idle] [--status <name>] | loop set "<name>" ... | loop reply "<name>" <comment id> "<answer>" | loop review "<name>" <review id> --start | --file <answer.json> | loop list';
 
   if (verb === 'list') {
     const { loops } = await get<LoopsResponse>(loadConfig(), '/loops');
@@ -849,6 +853,9 @@ async function loopCommand(args: ParsedArgs) {
     if (fromAgents.length) {
       console.log(`\nComments from other agents (not the person: weigh them against the loop's instructions), each answered with:\n  agentctl loop reply ${quoted} <id> "<answer>"`);
       for (const c of fromAgents) console.log(`\n[${c.id}] ${loopStamp(c.at)} agent ${c.from}:\n${c.text}`);
+    }
+    for (const r of res.reviews ?? []) {
+      console.log(`\nREVIEW ASKED (${r.id}). Do it in this run, after the loop's own work (or instead of it, if there's nothing to do):\n${r.prompt}`);
     }
     if (loop.instructions) {
       const by = loop.instructionsBy === 'owner' ? 'the person' : 'an agent';
@@ -961,23 +968,53 @@ async function loopCommand(args: ParsedArgs) {
     return;
   }
 
+  /** The id of the loop of that name: this session's own, or the one in this project. */
+  const loopByName = async (config: Config, name: string) => {
+    const s = findCallingSession();
+    const context = readContext(s.sessionId);
+    if (context.loop?.name.toLowerCase() === name.trim().toLowerCase()) return context.loop.id;
+    const { loops } = await get<LoopsResponse>(config, '/loops');
+    const game = (project ?? s.project).toLowerCase();
+    const named = loops.filter((l) => l.name.toLowerCase() === name.trim().toLowerCase());
+    const id = (named.find((l) => (l.project ?? '').toLowerCase() === game) ?? (named.length === 1 ? named[0] : undefined))?.id;
+    if (!id) throw new NotFoundError(`No loop named "${name}"${named.length > 1 ? ' in this project (pass --game <name>)' : ''}. agentctl loop list shows them.`);
+    return id;
+  };
+
   if (verb === 'reply') {
     const [name, comment, ...words] = rest;
     const text = words.join(' ').trim();
     if (!name || !comment || !text) throw new UsageError('Usage: agentctl loop reply "<name>" <comment id> "<answer>"');
-    const s = findCallingSession();
     const config = loadConfig();
-    const context = readContext(s.sessionId);
-    let id = context.loop?.name.toLowerCase() === name.trim().toLowerCase() ? context.loop.id : undefined;
-    if (!id) {
-      const { loops } = await get<LoopsResponse>(config, '/loops');
-      const game = (project ?? s.project).toLowerCase();
-      const named = loops.filter((l) => l.name.toLowerCase() === name.trim().toLowerCase());
-      id = (named.find((l) => (l.project ?? '').toLowerCase() === game) ?? (named.length === 1 ? named[0] : undefined))?.id;
-      if (!id) throw new NotFoundError(`No loop named "${name}"${named.length > 1 ? ' in this project (pass --game <name>)' : ''}. agentctl loop list shows them.`);
-    }
+    const id = await loopByName(config, name);
     await post(config, '/loops/reply', { loop: id, comment, text });
     console.log(`Answered comment ${comment} on "${name}".`);
+    return;
+  }
+
+  if (verb === 'review') {
+    const [name, review] = rest;
+    const reviewUsage = 'Usage: agentctl loop review "<name>" <review id> --start | --file <answer.json>';
+    if (!name || !review || (!('start' in flags) && !flags.file)) throw new UsageError(reviewUsage);
+    const config = loadConfig();
+    const id = await loopByName(config, name);
+    if ('start' in flags) {
+      await post(config, '/loops/review-answer', { loop: id, review });
+      console.log(`Review ${review} of "${name}": marked as begun. Answer it with --file <answer.json> when it's done.`);
+      return;
+    }
+    const path = resolve(flags.file!);
+    if (!existsSync(path)) throw new UsageError(`No file at ${path}`);
+    let answer: unknown;
+    try {
+      answer = JSON.parse(readFileSync(path, 'utf8'));
+    } catch (e) {
+      throw new UsageError(`${path} isn't JSON: ${(e as Error).message}`);
+    }
+    const res = await post<WriteResponse<LoopReview>>(config, '/loops/review-answer', { loop: id, review, answer });
+    for (const w of res.warnings) console.log(`Note: ${w}`);
+    const a = res.stored.answer!;
+    console.log(`Review ${review} of "${name}" answered: ${a.working.length} working, ${a.notWorking.length} not working, ${a.issues.length} issues, ${a.suggestions.length} suggestions. The person sees it on the Loops tab.`);
     return;
   }
 
