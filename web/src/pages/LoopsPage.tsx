@@ -617,13 +617,13 @@ function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; 
   );
 }
 
-/** How long a run bar is, unless the run went longer. */
+/** How long a run bar is for a loop with no cadence, unless the run went longer. */
 const BAR_SECONDS = 3600;
 /** Runs on one page of the Runs tab, newest first. */
 const RUNS_PER_PAGE = 10;
 
 /**
- * The runs, newest first: each a bar of an hour (or the whole run, if longer), filled from the left
+ * The runs, newest first: each a bar of the loop's cadence (an hour without one; the whole run, if longer), filled from the left
  * by what it was doing and empty for the rest. The run going now sits in a panel at the top. A bar
  * opens to what the run did in each stretch.
  */
@@ -662,8 +662,8 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
           const going = runGoing(loop, r, now);
           const current = going && r === loop.runs[0];
           const seconds = runSpanSeconds(loop, r, now);
-          // A bar is an hour, or the whole run when it went longer; the run going now always has room left.
-          const scale = Math.max(BAR_SECONDS, going ? seconds * 1.15 : seconds);
+          // A bar is the loop's cycle (an hour without a cadence), or the whole run when it went longer; the run going now always has room left.
+          const scale = Math.max(loop.cadenceSeconds ?? BAR_SECONDS, going ? seconds * 1.15 : seconds);
           return (
             <div key={r.id} className="am-loop-run" data-open={expanded || undefined} data-current={current || undefined}>
               {current && (
