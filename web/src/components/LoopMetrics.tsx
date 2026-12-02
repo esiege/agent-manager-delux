@@ -2,7 +2,7 @@
 // name with `agentctl loop status`, "Locked" among them), and the helpers that split one run by
 // status for each loop's ring, run columns and Runs tab.
 
-import { LOOP_STATUS_WAITING, loopJobEnd, loopJobStretches, shownLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
+import { LOOP_STATUS_LOCKED, LOOP_STATUS_WAITING, loopJobEnd, loopJobStretches, shownLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
 import { Paper, SegmentedControl, Text, Tooltip } from '@mantine/core';
 import { formatHours } from '../lib/reporting';
 
@@ -19,7 +19,9 @@ export const UNNAMED = 'No status named';
 export const NOTHING = 'Nothing to do';
 
 /** Statuses take these in order of hours, most first, so the biggest keep the same colors day to day. */
-const PALETTE = ['#3987e5', '#e56a25', '#12a594', '#d4960a', '#e0548f', '#2fb344', '#9a7bf0', '#3fa9d9', '#c2553b', '#7c9a2e'];
+const PALETTE = ['#3987e5', '#e56a25', '#12a594', '#e0548f', '#2fb344', '#9a7bf0', '#3fa9d9', '#7c9a2e', '#5f9ea0', '#b07cc6'];
+/** Waiting for the lock (a queued job, or a loop saying Locked): always this, so lock time stands out. */
+const LOCKED = '#e8b007';
 const GREY = 'var(--am-series-other)';
 /** Time between a run's requests, waiting on a job: muted, so the work stands out. */
 const WAITING = '#5f7590';
@@ -244,10 +246,11 @@ export function loopsTotals(loops: LoopView[], days: number, now: number): Loops
   const names = Object.keys(byStatus)
     .filter((n) => n !== UNNAMED)
     .sort((a, b) => byStatus[b]! - byStatus[a]!);
-  const working = names.filter((n) => n !== LOOP_STATUS_WAITING);
+  const working = names.filter((n) => n !== LOOP_STATUS_WAITING && n !== LOOP_STATUS_LOCKED);
   const colorOf = (name: string) => {
     if (name === UNNAMED || name === NOTHING) return GREY;
     if (name === LOOP_STATUS_WAITING) return WAITING;
+    if (name === LOOP_STATUS_LOCKED) return LOCKED;
     const at = working.indexOf(name);
     if (at >= 0) return PALETTE[at % PALETTE.length]!;
     // A status only an older run named: a steady color from its name.
