@@ -1,4 +1,5 @@
 import { execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
@@ -36,6 +37,8 @@ function buildCommit(): string {
 export default defineConfig({
   plugins: [react(), answerPage()],
   define: {
+    // The release version (web/package.json), as announced on the Releases tab.
+    __APP_VERSION__: JSON.stringify((JSON.parse(readFileSync(page('package.json'), 'utf8')) as { version?: string }).version ?? '0.0.0'),
     __BUILD_COMMIT__: JSON.stringify(buildCommit()),
     __BUILD_DATE__: JSON.stringify(new Date().toISOString()),
   },

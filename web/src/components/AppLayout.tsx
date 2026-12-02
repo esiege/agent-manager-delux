@@ -118,13 +118,25 @@ export function AppLayout() {
   );
 }
 
-/** The instructions version and the build, small in the bottom corner; it opens the update log. */
+/** The release version, small in the bottom corner, as on the Releases tab; it opens this site's releases. */
 function VersionTag() {
   const built = new Date(__BUILD_DATE__).toLocaleString();
   return (
-    <Tooltip label={`Instructions version ${INSTRUCTIONS_VERSION} (${INSTRUCTIONS_UPDATED}) · build ${__BUILD_COMMIT__}, ${built}. Opens what's new.`} openDelay={300} position="top-end">
-      <Anchor href="/instructions.md" target="_blank" rel="noreferrer" className="am-version-tag" underline="never" aria-label={`Version ${INSTRUCTIONS_VERSION}, build ${__BUILD_COMMIT__}: what's new`}>
-        v{INSTRUCTIONS_VERSION} · {__BUILD_COMMIT__}
+    <Tooltip
+      label={`Agent Manager Delux v${__APP_VERSION__} · build ${__BUILD_COMMIT__}, ${built} · agent instructions version ${INSTRUCTIONS_VERSION} (${INSTRUCTIONS_UPDATED}). Opens its releases.`}
+      openDelay={300}
+      position="top-end"
+      multiline
+      maw={320}
+    >
+      <Anchor
+        component={Link}
+        to={`/releases?game=${encodeURIComponent('Agent Manager Delux')}`}
+        className="am-version-tag"
+        underline="never"
+        aria-label={`Version ${__APP_VERSION__}: see its releases`}
+      >
+        v{__APP_VERSION__}
       </Anchor>
     </Tooltip>
   );
