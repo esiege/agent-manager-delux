@@ -27,7 +27,7 @@ Note the version `agentctl version` printed before you update. Once updated, see
 node "$HOME/.agent-manager/agentctl.js" changes --since <the version it printed>
 ```
 
-Don't read all of `$MANAGER_URL/instructions.md` for this: `changes` prints just the new entries of its update log ("What's new" at its top). After "Auto-update all PCs", agentctl prints them in each session once by itself.
+Don't read all of `$MANAGER_URL/instructions.md` for this: `changes` prints just the new entries of its update log ("What's new" at its top). After a self-update ("Update all PCs" or Auto-update), agentctl prints them in each session once by itself.
 
 ## Claude Code
 

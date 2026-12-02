@@ -1,8 +1,8 @@
-// "Auto-update all PCs": every PC with self-updates on installs the agentctl deployed now, at its next
-// heartbeat (about a minute). Lists each PC with where its agentctl stands, and since when.
+// "Update all PCs": every PC with self-updates on installs the agentctl deployed now, at its next
+// heartbeat (about a minute); Auto-update does that for every deploy. Lists each PC with where its agentctl stands, and since when.
 
 import type { AgentctlStatusResponse } from '@agent-manager-delux/shared';
-import { Anchor, Badge, Button, Collapse, CopyButton, Group, Stack, Text, Tooltip } from '@mantine/core';
+import { Anchor, Badge, Button, Checkbox, Collapse, CopyButton, Group, Stack, Text, Tooltip } from '@mantine/core';
 import { IconCheck, IconCopy, IconRefresh } from '@tabler/icons-react';
 import { useState } from 'react';
 import { api } from '../lib/api';
@@ -35,7 +35,7 @@ function machineStatus(m: Machine, s: AgentctlStatusResponse): Status {
   if (m.upToDate) {
     return { label: 'Up to date', color: 'teal', at: m.agentctlSince ?? (attempt?.status === 'updated' && attempt.sha256 === s.latest ? attempt.at : undefined) };
   }
-  const request = s.request && s.request.sha256 === s.latest ? s.request : null;
+  const request = s.request && (s.request.sha256 === s.latest || s.request.auto) ? s.request : null;
   if (request && attempt?.requestedAt === request.requestedAt) {
     if (attempt.status === 'failed') {
       const error = attempt.error ?? 'No reason given';
@@ -86,15 +86,16 @@ export function UpdatePcs() {
     others.set(what, (others.get(what) ?? 0) + 1);
   }
   const rest = [...others].map(([what, count]) => `${count} ${what}`).join(', ');
-  const requested = data.request && data.request.sha256 === data.latest ? data.request : null;
+  const auto = Boolean(data.request?.auto);
+  const requested = data.request && (data.request.sha256 === data.latest || auto) ? data.request : null;
 
-  const press = async () => {
+  const press = async (setAuto?: boolean) => {
     setBusy(true);
     setFailure(null);
     try {
-      await api.updateAllPcs();
+      await api.updateAllPcs(setAuto);
       refresh();
-      setOpen(true);
+      if (setAuto !== false) setOpen(true);
     } catch (e) {
       setFailure((e as Error).message);
     } finally {
@@ -113,11 +114,11 @@ export function UpdatePcs() {
           <Button
             size="xs"
             leftSection={<IconRefresh size={14} />}
-            onClick={press}
+            onClick={() => press()}
             loading={busy}
             disabled={!data.latest || (machines.length > 0 && current === machines.length)}
           >
-            Auto-update all PCs
+            Update all PCs
           </Button>
         </Tooltip>
         {machines.length > 0 && (
@@ -127,12 +128,20 @@ export function UpdatePcs() {
           </Anchor>
         )}
       </Group>
+      <Checkbox
+        size="xs"
+        label="Auto-update"
+        description="Every PC moves to each new agentctl as soon as it's deployed, without pressing Update."
+        checked={auto}
+        disabled={busy || !data.latest}
+        onChange={(e) => void press(e.currentTarget.checked)}
+      />
       {failure && (
         <Text size="xs" c="red">
           {failure}
         </Text>
       )}
-      {requested && (
+      {requested && !auto && (
         <Text size="xs" c="dimmed">
           Requested <RelativeTime iso={requested.requestedAt} c="dimmed" size="xs" /> by {requested.by}
         </Text>

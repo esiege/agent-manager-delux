@@ -1,4 +1,4 @@
-// After a self-update ("Auto-update all PCs"), nobody has read update.md on this PC: the agents
+// After a self-update ("Update all PCs" (or Auto-update)), nobody has read update.md on this PC: the agents
 // here don't know what changed. So the update leaves a note, and agentctl prints it once in each
 // session, with the next thing that session reports, for a week.
 

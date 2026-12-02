@@ -108,6 +108,24 @@ describe('updating agentctl on every PC', () => {
     expect((await beat({ sha256: OLD, autoUpdate: true })).update).toBeUndefined();
   });
 
+  it('with auto-update on, offers each newer deploy without another press, until it is turned off', async () => {
+    const on = await call(requestAgentctlUpdate, 'POST', '/api/v1/agentctl/update', { owner: true, body: { auto: true } });
+    expect((on.body as AgentctlUpdateResponse).request).toMatchObject({ sha256: LATEST, auto: true });
+    expect((await beat({ sha256: OLD, autoUpdate: true })).update?.sha256).toBe(LATEST);
+    // A new deploy: offered at once.
+    const NEWER = 'c'.repeat(64);
+    ctx.env.AGENTCTL_SHA256 = NEWER;
+    expect((await beat({ sha256: LATEST, autoUpdate: true })).update).toMatchObject({ sha256: NEWER });
+    // Pressing the button keeps it on.
+    await pressUpdate();
+    expect((await status()).request?.auto).toBe(true);
+
+    await call(requestAgentctlUpdate, 'POST', '/api/v1/agentctl/update', { owner: true, body: { auto: false } });
+    ctx.env.AGENTCTL_SHA256 = 'd'.repeat(64);
+    expect((await beat({ sha256: NEWER, autoUpdate: true })).update).toBeUndefined();
+    expect((await call(requestAgentctlUpdate, 'POST', '/api/v1/agentctl/update', { owner: true, body: { auto: 'yes' } })).status).toBe(400);
+  });
+
   it('needs the owner, and a build with an agentctl', async () => {
     expect((await call(requestAgentctlUpdate, 'POST', '/api/v1/agentctl/update', { key })).status).toBe(401);
     delete ctx.env.AGENTCTL_SHA256;

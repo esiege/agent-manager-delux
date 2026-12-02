@@ -254,6 +254,13 @@ export interface AgentctlUpdateRequest {
   /** The deployed agentctl.js the PCs should run. */
   sha256: string;
   by: string;
+  /** Auto-update: the PCs move to every agentctl deployed after this too, without another press. */
+  auto?: boolean;
+}
+
+/** POST /api/v1/agentctl/update, as the owner: update now; `auto` turns auto-update on or off (on also updates now). */
+export interface AgentctlUpdateInput {
+  auto?: boolean;
 }
 
 /** What the manager knows about one PC's agentctl, from its heartbeats. */

@@ -154,8 +154,8 @@ export const api = {
   /** Approves or denies a prompt a session is stopped on; a question comes back as a feedback request to answer. */
   resolvePermission: (input: ResolvePermissionInput) => request<ResolvePermissionResponse>('/agents/permission', { method: 'POST', body: input }),
   agentctl: (signal?: AbortSignal) => request<AgentctlStatusResponse>('/agentctl', { signal }),
-  /** "Auto-update all PCs": each PC with self-updates on moves to the agentctl deployed now. */
-  updateAllPcs: () => request<AgentctlUpdateResponse>('/agentctl/update', { method: 'POST', body: {} }),
+  /** "Update all PCs": each PC with self-updates on moves to the agentctl deployed now. `auto` turns auto-update on or off. */
+  updateAllPcs: (auto?: boolean) => request<AgentctlUpdateResponse>('/agentctl/update', { method: 'POST', body: auto === undefined ? {} : { auto } }),
   sendMessage: (input: SendMessageInput) => request<SendMessageResponse>('/messages', { method: 'POST', body: input }),
   feedback: (signal?: AbortSignal) => request<FeedbackListResponse>('/feedback', { signal }),
   releases: (signal?: AbortSignal) => request<ReleasesResponse>('/releases?limit=500', { signal }),

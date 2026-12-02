@@ -5,13 +5,14 @@
 
 import type {
   AgentctlStatusResponse,
+  AgentctlUpdateInput,
   AgentctlUpdateRequest,
   AgentctlUpdateResponse,
   HeartbeatInput,
   HeartbeatResponse,
 } from '@agent-manager-delux/shared';
 import { requireOwner, requireOwnerWrite } from '../auth';
-import { HttpError, ok, publicOrigin, type Ctx, type Handler, type Req } from '../http';
+import { HttpError, ok, publicOrigin, readJson, type Ctx, type Handler, type Req } from '../http';
 
 declare const __AGENTCTL_SHA256__: string | undefined;
 
@@ -37,12 +38,21 @@ export const agentctlStatus: Handler = async (req, ctx) => {
   return ok(body);
 };
 
-/** POST /api/v1/agentctl/update: every PC with self-updates on moves to the deployed agentctl. */
+/**
+ * POST /api/v1/agentctl/update: every PC with self-updates on moves to the deployed agentctl.
+ * With `auto`, turns auto-update on (updating now too) or off; without it, auto-update stays as it was.
+ */
 export const requestAgentctlUpdate: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const latest = latestAgentctl(ctx);
   if (!latest) throw new HttpError(409, 'This build of Agent Manager Delux has no agentctl to offer: deploy it with scripts/deploy.ps1');
-  const request: AgentctlUpdateRequest = { requestedAt: ctx.now().toISOString(), sha256: latest, by: owner.login };
+  const raw = (req.body.trim() ? readJson(req, 1024) : null) as AgentctlUpdateInput | null;
+  if (raw?.auto !== undefined && typeof raw.auto !== 'boolean') throw new HttpError(400, 'auto must be true or false');
+  const before = await ctx.store.getUpdateRequest();
+  const auto = raw?.auto ?? before?.auto ?? false;
+  // Turning auto-update off asks nothing new of the PCs.
+  const request: AgentctlUpdateRequest =
+    raw?.auto === false && before ? { ...before, auto: false } : { requestedAt: ctx.now().toISOString(), sha256: latest, by: owner.login, ...(auto ? { auto: true } : {}) };
   await ctx.store.putUpdateRequest(request);
   const body: AgentctlUpdateResponse = { ok: true, request };
   return ok(body);
@@ -64,7 +74,8 @@ export async function agentctlForHeartbeat(req: Req, ctx: Ctx, input: HeartbeatI
 
   const latest = latestAgentctl(ctx);
   const request = await ctx.store.getUpdateRequest();
-  if (!latest || !request || request.sha256 !== latest) return undefined;
+  // With auto-update on, the press stands for whatever agentctl is deployed now.
+  if (!latest || !request || (request.sha256 !== latest && !request.auto)) return undefined;
   if (!state.autoUpdate || state.sha256 === latest) return undefined;
   if (state.update?.requestedAt === request.requestedAt && state.update.sha256 === latest) return undefined;
   return { requestedAt: request.requestedAt, sha256: latest, url: `${publicOrigin(req, ctx.env)}/agentctl.js` };
