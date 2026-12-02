@@ -1,0 +1,264 @@
+// What the manager's own numbers say about a loop, with no agent asked: its metrics over a set of
+// runs (the baseline a review is measured against), and its findings: the things worth explaining,
+// each with the question it raises. The Loops tab shows them as they are; a review sends them to the
+// reviewer, whose job is the causes.
+
+import {
+  LOOP_STATUS_DEFAULT,
+  LOOP_STATUS_LOCKED,
+  LOOP_STATUS_WAITING,
+  cadenceAllowedGapSeconds,
+  type Loop,
+  type LoopFinding,
+  type LoopReviewMetrics,
+  type LoopRun,
+} from './contract';
+import { formatCadence } from './loops';
+import { costOf, totalTokens } from './pricing';
+
+const seconds = (run: LoopRun) => Math.max(0, (Date.parse(run.endedAt!) - Date.parse(run.startedAt)) / 1000);
+const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]! : null);
+
+/** "45s", "6m", "1.5h": short, for a sentence. */
+export function shortSpan(s: number): string {
+  if (s < 90) return `${Math.round(s)}s`;
+  if (s < 5400) return `${Math.round(s / 60)}m`;
+  return `${(s / 3600).toFixed(1)}h`;
+}
+
+export const percent = (share: number) => `${Math.round(share * 100)}%`;
+export const dollars = (usd: number) => (usd < 0.995 ? `${Math.round(usd * 100)}¢` : `$${usd.toFixed(2)}`);
+
+/** A run's time by status: what the agent named, and its jobs' time outside its own. */
+function statusTime(run: LoopRun): Record<string, number> {
+  const out: Record<string, number> = { ...(run.statusSeconds ?? {}) };
+  for (const [name, s] of Object.entries(run.jobSeconds ?? {})) out[name] = (out[name] ?? 0) + s;
+  return out;
+}
+
+/** A loop's time by status over its ended runs, largest first. */
+export function loopStatusTotals(runs: LoopRun[]): [string, number][] {
+  const totals: Record<string, number> = {};
+  for (const r of runs) for (const [name, s] of Object.entries(statusTime(r))) totals[name] = (totals[name] ?? 0) + s;
+  return Object.entries(totals).sort((a, b) => b[1] - a[1]);
+}
+
+function runCost(run: LoopRun): number | null {
+  if (run.usage.length === 0) return null;
+  let usd = 0;
+  for (const u of run.usage) {
+    const c = costOf(u);
+    if (c === null) return null;
+    usd += c;
+  }
+  return usd;
+}
+
+const runTokens = (run: LoopRun) => run.usage.reduce((sum, u) => sum + totalTokens(u), 0);
+
+/** The loop's numbers over its ended runs, or over those that started after `since`. */
+export function loopReviewMetrics(loop: Pick<Loop, 'runs'>, since?: string | null): LoopReviewMetrics {
+  const runs = loop.runs.filter((r) => r.endedAt && (!since || r.startedAt > since));
+  const work = runs.filter((r) => !r.idle);
+  const totals = loopStatusTotals(runs);
+  const all = totals.reduce((sum, [, s]) => sum + s, 0);
+  const share = (name: string) => (all > 0 ? (totals.find(([n]) => n === name)?.[1] ?? 0) / all : null);
+  const withUsage = runs.filter((r) => r.usage.length > 0);
+  const costs = withUsage.map(runCost);
+  const starts = runs.map((r) => Date.parse(r.startedAt)).sort((a, b) => a - b);
+  return {
+    runs: runs.length,
+    workRuns: work.length,
+    runSeconds: mean(work.map(seconds)),
+    idleShare: runs.length ? (runs.length - work.length) / runs.length : null,
+    lockedShare: share(LOOP_STATUS_LOCKED),
+    waitingShare: share(LOOP_STATUS_WAITING),
+    orientShare: share(LOOP_STATUS_DEFAULT),
+    tokensPerRun: mean(withUsage.map(runTokens)),
+    costPerRun: costs.length && costs.every((c) => c !== null) ? mean(costs as number[]) : null,
+    resultsPerRun: runs.length ? runs.reduce((sum, r) => sum + r.results, 0) / runs.length : null,
+    gapSeconds: median(starts.slice(1).map((s, i) => (s - starts[i]!) / 1000)),
+  };
+}
+
+/** Runs it takes before a share of them says anything. */
+const ENOUGH_RUNS = 6;
+
+/**
+ * What the loop's numbers show that's worth explaining, worst first. `others` are the other loops
+ * (any project): those in its project are named where they may be the cause.
+ */
+export function loopFindings(loop: Loop, others: Loop[] = []): LoopFinding[] {
+  const out: LoopFinding[] = [];
+  const add = (f: LoopFinding) => out.push(f);
+  const runs = loop.runs.filter((r) => r.endedAt);
+  const work = runs.filter((r) => !r.idle);
+  const m = loopReviewMetrics(loop);
+  const totals = loopStatusTotals(runs);
+  const timeIn = (name: string) => totals.find(([n]) => n === name)?.[1] ?? 0;
+  const siblings = others.filter((o) => o.id !== loop.id && o.project && o.project === loop.project && !o.paused);
+
+  // Runs that come later than the cadence it says it keeps.
+  const change = loop.cadenceChange;
+  const lastStep = change?.steps[change.steps.length - 1];
+  if (change && lastStep?.step === 'late') {
+    add({
+      id: 'late',
+      severity: 'high',
+      title: `Runs come later than every ${formatCadence(change.seconds)}`,
+      detail: `${lastStep.note ?? 'The agent confirmed the cadence, but the gap between runs did not change'}.`,
+      question: `The loop confirmed a cadence of ${formatCadence(change.seconds)} but its runs come further apart. What schedules the runs (a /loop interval, a cron, a wait it picks itself), and why did it not change?`,
+    });
+  } else if (loop.cadenceSeconds && m.gapSeconds !== null && runs.length >= ENOUGH_RUNS && m.gapSeconds > cadenceAllowedGapSeconds(loop.cadenceSeconds)) {
+    add({
+      id: 'gap',
+      severity: 'medium',
+      title: `Runs start ${shortSpan(m.gapSeconds)} apart, not every ${formatCadence(loop.cadenceSeconds)}`,
+      detail: 'The cadence on the card is what the agent said, and its runs do not keep it.',
+      question: `Runs start about ${shortSpan(m.gapSeconds)} apart though the loop says every ${formatCadence(loop.cadenceSeconds)}. What schedules the runs, and what makes them late (long runs, waits, a schedule that was never changed)?`,
+    });
+  }
+
+  if (runs.length >= ENOUGH_RUNS && m.idleShare !== null && m.idleShare >= 0.4) {
+    const idle = runs.filter((r) => r.idle);
+    const idleCost = mean(idle.map(runCost).filter((c): c is number => c !== null));
+    const idleTime = mean(idle.map(seconds));
+    add({
+      id: 'idle',
+      severity: m.idleShare >= 0.7 ? 'high' : 'medium',
+      title: `${idle.length} of the last ${runs.length} runs had nothing to do`,
+      detail: `An idle run takes ${idleTime !== null ? shortSpan(idleTime) : 'a while'}${idleCost !== null ? ` and costs about ${dollars(idleCost)}` : ''}.`,
+      question: `${percent(m.idleShare)} of runs find nothing to do. How does a run decide that, how much does it do first, and could it check sooner, run less often, or be started by the thing it waits for?`,
+    });
+  }
+
+  if (m.lockedShare !== null && m.lockedShare >= 0.15 && timeIn(LOOP_STATUS_LOCKED) >= 300) {
+    add({
+      id: 'locked',
+      severity: m.lockedShare >= 0.35 ? 'high' : 'medium',
+      title: `Locked is ${percent(m.lockedShare)} of its time (${shortSpan(timeIn(LOOP_STATUS_LOCKED))})`,
+      detail: siblings.length ? `It waits for something another loop has. Others in ${loop.project}: ${siblings.map((s) => s.name).join(', ')}.` : 'It waits for a lock something else holds.',
+      question: `The loop spends ${percent(m.lockedShare)} of its time Locked. Which lock is it, what holds it and for how long, and could the loop do other work meanwhile, hold it for less, or not need it?`,
+    });
+  }
+
+  if (m.waitingShare !== null && m.waitingShare >= 0.25 && timeIn(LOOP_STATUS_WAITING) >= 300) {
+    add({
+      id: 'waiting',
+      severity: 'medium',
+      title: `Waiting is ${percent(m.waitingShare)} of its time (${shortSpan(timeIn(LOOP_STATUS_WAITING))})`,
+      detail: 'The agent ends its turn and comes back when something is done.',
+      question: `The loop spends ${percent(m.waitingShare)} of its time Waiting between its requests. What does it wait for, and could that be faster or run alongside its other work?`,
+    });
+  }
+
+  const orientPerRun = work.length ? timeIn(LOOP_STATUS_DEFAULT) / work.length : 0;
+  if (m.orientShare !== null && m.orientShare >= 0.2 && orientPerRun >= 45 && work.length >= 3) {
+    add({
+      id: 'orient',
+      severity: m.orientShare >= 0.4 ? 'high' : 'medium',
+      title: `Orient (startup) is ${percent(m.orientShare)} of its time: ${shortSpan(orientPerRun)} a run`,
+      detail: 'The time before a run names what it is doing: reading its instructions, checking state, deciding.',
+      question: `Each run spends about ${shortSpan(orientPerRun)} before it gets to work. What does it read and run in that time, and which of it could be cached, shortened or skipped when nothing changed?`,
+    });
+  }
+
+  // Runs getting longer, or dearer: the newer half against the older.
+  if (work.length >= 8) {
+    const half = Math.floor(work.length / 2);
+    const newer = work.slice(0, half);
+    const older = work.slice(half);
+    const [tNew, tOld] = [mean(newer.map(seconds))!, mean(older.map(seconds))!];
+    if (tOld > 0 && tNew >= tOld * 1.5 && tNew - tOld >= 60) {
+      add({
+        id: 'slower',
+        severity: 'medium',
+        title: `Runs are getting longer: ${shortSpan(tOld)} before, ${shortSpan(tNew)} now`,
+        detail: `The newer ${newer.length} runs with work against the ${older.length} before them.`,
+        question: `Runs with work went from about ${shortSpan(tOld)} to ${shortSpan(tNew)}. What changed (the work, the project's size, the instructions, the tools), and is the extra time needed?`,
+      });
+    }
+    const cNew = mean(newer.map(runCost).filter((c): c is number => c !== null));
+    const cOld = mean(older.map(runCost).filter((c): c is number => c !== null));
+    if (cNew !== null && cOld !== null && cOld > 0 && cNew >= cOld * 1.5 && cNew - cOld >= 0.05) {
+      add({
+        id: 'dearer',
+        severity: 'medium',
+        title: `Runs cost more: ${dollars(cOld)} before, ${dollars(cNew)} now`,
+        detail: 'A session that keeps growing carries more context into every run.',
+        question: `A run's cost went from about ${dollars(cOld)} to ${dollars(cNew)}. Is the session's context growing from run to run, and what could each run stop carrying or rereading?`,
+      });
+    }
+  }
+
+  const longest = work.length >= 5 ? [...work].sort((a, b) => seconds(b) - seconds(a))[0]! : null;
+  const typical = median(work.map(seconds));
+  if (longest && typical !== null && seconds(longest) >= typical * 4 && seconds(longest) >= 900) {
+    add({
+      id: 'outlier',
+      severity: 'low',
+      title: `One run took ${shortSpan(seconds(longest))}; a usual one takes ${shortSpan(typical)}`,
+      detail: longest.note ? `Its note: ${longest.note}` : 'It left no note.',
+      question: `The run started ${longest.startedAt.slice(0, 16).replace('T', ' ')} UTC took ${shortSpan(seconds(longest))} against a usual ${shortSpan(typical)}${longest.note ? ` ("${longest.note}")` : ''}. What made it long, and can that happen again?`,
+    });
+  }
+
+  if (work.length >= 8 && work.every((r) => r.results === 0)) {
+    add({
+      id: 'no-results',
+      severity: 'medium',
+      title: `No finished work reported in the last ${work.length} runs with work`,
+      detail: 'Either the loop delivers nothing, or it does not report what it finishes.',
+      question: `The loop reported no finished work in its last ${work.length} runs with work. What did those runs change (commits, files), and should the loop report it or do something else?`,
+    });
+  }
+
+  const failed = (loop.jobs ?? []).filter((j) => j.state === 'failed');
+  if (failed.length >= 2) {
+    add({
+      id: 'jobs-failed',
+      severity: 'medium',
+      title: `${failed.length} of its queued jobs failed`,
+      detail: `Jobs: ${[...new Set(failed.map((j) => j.name))].join(', ')}.`,
+      question: `${failed.length} of the loop's queued jobs (${[...new Set(failed.map((j) => j.name))].join(', ')}) failed. What fails, and is it the loop's change or the job itself?`,
+    });
+  }
+
+  const dropped = runs.filter((r) => r.endedByTurn).length;
+  if (runs.length >= ENOUGH_RUNS && dropped / runs.length >= 0.3) {
+    add({
+      id: 'no-end',
+      severity: 'low',
+      title: `${dropped} of the last ${runs.length} runs never said they ended`,
+      detail: 'Their request ended without loop end, so they have no note and their time is a guess.',
+      question: `${dropped} of the last ${runs.length} runs ended without the loop saying so. What cuts them short (an error, a limit, a step that stops the turn)?`,
+    });
+  }
+
+  // Time no status covers: the run's length less what it named.
+  const named = totals.reduce((sum, [, s]) => sum + s, 0);
+  const whole = work.reduce((sum, r) => sum + seconds(r), 0);
+  if (work.length >= 5 && whole > 600 && named < whole * 0.6) {
+    add({
+      id: 'unnamed',
+      severity: 'low',
+      title: `${percent(1 - named / whole)} of its time has no status`,
+      detail: 'Where that time goes cannot be seen from here.',
+      question: `About ${percent(1 - named / whole)} of the loop's run time is in no named status. What is it doing then, and at which steps should it name a status?`,
+    });
+  }
+
+  if (!loop.instructions) {
+    add({
+      id: 'no-instructions',
+      severity: 'medium',
+      title: 'No instructions are saved for it',
+      detail: 'What it follows each run lives only in its session or a file, so it cannot be read or edited here.',
+      question: 'No instructions are saved for the loop. Where is what it follows each run (a skill, a prompt file, the first message), and what does it say?',
+    });
+  }
+
+  const order = { high: 0, medium: 1, low: 2 } as const;
+  return out.sort((a, b) => order[a.severity] - order[b.severity]);
+}

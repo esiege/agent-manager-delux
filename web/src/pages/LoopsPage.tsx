@@ -1107,7 +1107,7 @@ function FinishedWork({ loop }: { loop: LoopView }) {
   );
 }
 
-function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: number; open: boolean; all: LoopsTotals; onChanged: () => void }) {
+function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; loops: LoopView[]; now: number; open: boolean; all: LoopsTotals; onChanged: () => void }) {
   const status = statusOf(loop, now);
   const [tab, setTab] = useState<string | null>(open ? 'instructions' : null);
   const [busy, setBusy] = useState(false);
@@ -1171,7 +1171,7 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
               </Text>
             </div>
             <Group gap="xs" wrap="nowrap" align="flex-start">
-            <LoopReviewButton loop={loop} onChanged={onChanged} />
+            <LoopReviewButton loop={loop} loops={loops} onChanged={onChanged} />
             {/* With its agent gone, a new session in the project picks it up by its name, history and all. */}
             {status === 'stopped' && !loop.paused && <RestartLoop loop={loop} onChanged={onChanged} />}
             {/* With its agent gone nothing runs it, so there's nothing to pause; a paused loop can still be resumed. */}
@@ -1318,7 +1318,7 @@ export function LoopsPage() {
           <LoopMetrics all={all} onDays={(value) => update({ days: value === DEFAULT_METRIC_PERIOD ? null : value })} />
           <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md" style={{ alignItems: 'start' }}>
             {loops.map((l) => (
-              <LoopCard key={l.id} loop={l} now={now} open={l.id === openId} all={all} onChanged={refresh} />
+              <LoopCard key={l.id} loop={l} loops={data?.loops ?? loops} now={now} open={l.id === openId} all={all} onChanged={refresh} />
             ))}
           </SimpleGrid>
         </>

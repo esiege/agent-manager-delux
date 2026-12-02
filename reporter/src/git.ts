@@ -101,6 +101,35 @@ export function commitWebUrl(remote: string, sha: string): string | null {
   return null;
 }
 
+/** The web address of a file at a commit, less its path, on GitHub, GitLab or Bitbucket: add "path#L12-L30". */
+export function fileWebBase(remote: string, sha: string): string | null {
+  const m = /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/git@|git@)([^/:]+)[/:](.+?)(?:\.git)?\/?$/.exec(remote.trim());
+  if (!m) return null;
+  const [, host, path] = m as unknown as [string, string, string];
+  if (host === 'github.com') return `https://github.com/${path}/blob/${sha}/`;
+  if (host.includes('gitlab')) return `https://${host}/${path}/-/blob/${sha}/`;
+  if (host === 'bitbucket.org') return `https://bitbucket.org/${path}/src/${sha}/`;
+  return null;
+}
+
+/** The repo's HEAD, where its files are on the web, and its latest commits one a line. Nulls when git isn't there. */
+export function repoSummary(repoRoot: string, commits = 30): { sha: string | null; fileBase: string | null; log: string | null } {
+  const sha = readHead(repoRoot);
+  let fileBase: string | null = null;
+  let log: string | null = null;
+  try {
+    if (sha) fileBase = fileWebBase(git(repoRoot, ['remote', 'get-url', 'origin']), sha);
+  } catch {
+    // No origin remote.
+  }
+  try {
+    log = git(repoRoot, ['log', `-n${commits}`, '--date=format:%m-%d %H:%M', '--format=%h %ad %s']) || null;
+  } catch {
+    // No git, or no commits.
+  }
+  return { sha, fileBase, log };
+}
+
 /** What a report of finished work says about a commit. Null when git isn't there or fails. */
 export function commitInfo(repoRoot: string, sha: string): CommitInfo | null {
   try {

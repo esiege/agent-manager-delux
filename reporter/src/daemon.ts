@@ -14,6 +14,7 @@ import { paths } from './paths';
 import { agentctlState, fileSha256, selfUpdate, settleAttempt, shouldUpdate } from './selfupdate';
 import { isAlive } from './proc';
 import { resumeLoops } from './resume';
+import { reviewLoops } from './review';
 import { post } from './send';
 import { listSessions, listSubagents, pruneSessions, removeSubagent, writeSession, type SessionRecord } from './sessions';
 
@@ -114,6 +115,8 @@ export async function beat(config: Config, runningSha: string | null = null): Pr
   }
   // The owner pressed Resume on a loop whose session was here.
   if (res.resume?.length) await resumeLoops(config, res.resume);
+  // The owner asked for a review of a loop whose session was here: a reviewer starts for it.
+  if (res.reviews?.length) await reviewLoops(config, res.reviews);
   // The owner asked every PC to update: install the new agentctl, which restarts this heartbeat.
   if (runningSha && shouldUpdate(config, res.update, runningSha)) await selfUpdate(res.update);
   return live.length;

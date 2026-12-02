@@ -9,6 +9,7 @@ import {
   type LoopComment,
   type LoopJob,
   type LoopReview,
+  type LoopReviewJob,
   type LoopRunResponse,
   type LoopsResponse,
   type LoopView,
@@ -18,7 +19,7 @@ import {
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { agentCommentOnLoop, answerLoopReview, askLoopReview, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { inbox } from '../src/handlers/messages';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -129,47 +130,120 @@ describe('loops', () => {
     expect((await run()).instructionsChanged).toBe(false);
   });
 
-  it('asks the agent for a review, hands it over at a run, and keeps its answer', async () => {
+  it('reviews a loop: a reviewer is ordered on its PC, its answer is kept out of the list, and its suggestions are done or skipped', async () => {
+    const end = (id: string, extra: Record<string, unknown> = {}) => call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: id, note: 'Tuned the Hornbuss', status: 'Build', ...extra } });
+    const beat = async () => ((await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [] } })).body as HeartbeatResponse).reviews;
+    const answer = (body: unknown) => call(answerLoopReview, 'POST', '/api/v1/loops/review-answer', { key, body });
     const { stored } = await run({ cadenceSeconds: 1800 });
     tick(4);
-    await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Tuned the Hornbuss', status: 'Build' } });
-    expect((await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: [] })).status).toBe(400);
+    await end(stored.id);
+    // Seven runs with nothing to do: the numbers say so before anyone is asked.
+    for (let i = 0; i < 7; i++) {
+      tick(30);
+      await run();
+      tick(1);
+      await end(stored.id, { idle: true, note: 'Nothing to do' });
+    }
     expect((await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: ['nope'] })).status).toBe(400);
-    const asked = await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: ['time', 'failures'], extra: 'Why so slow?' });
+    const asked = await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: ['time'], extra: 'Why so slow?' });
     expect(asked.status).toBe(201);
     const { review } = asked.body as { review: LoopReview };
-    expect(review.questions).toHaveLength(3);
-    expect(review.questions[2]).toBe('Why so slow?');
+    expect(review).toMatchObject({ reviewer: 'session', launch: { sentAt: null, status: null } });
+    expect(review.findings.map((f) => f.id)).toContain('idle');
+    // The findings' questions come first, then the standing one picked, then the owner's own.
+    expect(review.questions[0]).toContain('find nothing to do');
+    expect(review.questions.at(-1)).toBe('Why so slow?');
+    expect(review.metrics).toMatchObject({ runs: 8, workRuns: 1, idleShare: 7 / 8, runSeconds: 240 });
     expect(review.facts).toContain('Time by status: Build');
-    expect(review.facts).toContain('Tuned the Hornbuss');
-    tick(30);
-    const next = await run();
-    expect(next.reviews?.map((r) => r.id)).toEqual([review.id]);
-    expect(next.reviews![0]!.prompt).toContain(`agentctl loop review "Balance pass" ${review.id} --file`);
-    // Handed over once.
-    tick(1);
-    expect((await run()).reviews).toBeUndefined();
-    const answer = (body: unknown) => call(answerLoopReview, 'POST', '/api/v1/loops/review-answer', { key, body });
-    expect((await answer({ loop: stored.id, review: review.id })).status).toBe(200);
+    // One at a time.
+    expect((await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: [] })).status).toBe(409);
+
+    // Its PC's heartbeat gets the order, once; it says the reviewer started, and the reviewer gets its job.
+    expect(await beat()).toEqual([{ loop: stored.id, review: review.id, agentId: SESSION, name: 'Balance pass', project: 'Twisted Vanworld' }]);
+    expect(await beat()).toBeUndefined();
+    const launch = (body: Record<string, unknown>) => call(reviewLaunchAck, 'POST', '/api/v1/loops/review-launch', { key, body: { loop: stored.id, review: review.id, machine: 'pc', ...body } });
+    expect((await launch({ status: 'started' })).status).toBe(200);
+    const job = (await call(loopReviewJob, 'GET', `/api/v1/loops/review-job?loop=${stored.id}&review=${review.id}`, { key })).body as LoopReviewJob;
+    expect(job.prompt).toContain('Your whole reply must be one JSON object');
+    expect(job.prompt).toContain('7 of the last 8 runs had nothing to do');
+    expect(job.loop.runs).toHaveLength(8);
+
     expect((await answer({ loop: stored.id, review: review.id, answer: { working: [] } })).status).toBe(400);
     expect((await answer({ loop: stored.id, review: 'missing', answer: { summary: 'x' } })).status).toBe(404);
     const done = await answer({
       loop: stored.id,
       review: review.id,
       answer: {
-        summary: 'Builds dominate.',
+        summary: 'It checks too much before finding nothing.',
         working: ['The lock'],
-        issues: [{ text: 'Full rebuild each run', severity: 'high', refs: ['tools/build.ps1:12-30'] }],
-        suggestions: [{ text: 'Build only what changed' }],
+        issues: [{ text: 'Full rebuild before the check', severity: 'High', refs: ['tools\\build.ps1:12-30'] }],
+        suggestions: [
+          { text: 'Check the queue first', why: 'Seven idle runs built first', saves: 'about 1 min a run', effort: 'small', kind: 'code', refs: ['tools/check.ps1:3'] },
+          { text: 'Run hourly', effort: 'tiny', kind: 'cadence' },
+          ...Array.from({ length: 8 }, (_, i) => ({ text: `More ${i}` })),
+        ],
         answers: [{ question: 'Why so slow?', answer: 'The rebuild.' }],
-        cadenceSeconds: 900,
+        cadenceSeconds: 3600,
       },
+      source: { sha: 'abc1234', fileBase: 'https://github.com/o/r/blob/abc1234/' },
+      cost: { usd: 1.25, seconds: 200 },
+      refsDropped: 2,
     });
     expect(done.status).toBe(200);
-    const kept = (await loops())[0]!.reviews![0]!;
-    expect(kept).toMatchObject({ id: review.id, answer: { summary: 'Builds dominate.', working: [{ text: 'The lock' }], notWorking: [], cadenceSeconds: 900 } });
+    expect((done.body as WriteResponse<LoopReview>).warnings.join(' ')).toContain('suggestions was cut');
+
+    // The list every tab polls has the review without its body; the reviews call has it whole.
+    expect((await loops())[0]!.reviews![0]).toMatchObject({ id: review.id, answer: null, facts: '' });
+    const full = async () => ((await call(loopReviews, 'GET', `/api/v1/loops/reviews?id=${stored.id}`, { owner: true })).body as { reviews: LoopReview[] }).reviews[0]!;
+    const kept = await full();
+    expect(kept).toMatchObject({ refsDropped: 2, cost: { usd: 1.25 }, source: { sha: 'abc1234' }, answer: { summary: 'It checks too much before finding nothing.', cadenceSeconds: 3600 } });
     expect(kept.answer!.issues[0]).toMatchObject({ severity: 'high', refs: ['tools/build.ps1:12-30'] });
-    expect(kept.startedAt).toBeTruthy();
+    expect(kept.answer!.suggestions).toHaveLength(7);
+    expect(kept.answer!.suggestions[0]).toMatchObject({ saves: 'about 1 min a run', effort: 'small', kind: 'code' });
+    // A word the form doesn't know is left out, not refused.
+    expect(kept.answer!.suggestions[1]).toEqual({ text: 'Run hourly', kind: 'cadence' });
+
+    // Do it: the loop's agent is asked with a comment. Skip, and take that back.
+    const act = (index: number, action: string) => owner(actOnReviewSuggestion, '/api/v1/loops/review-suggestion', { id: stored.id, review: review.id, index, action });
+    expect((await act(0, 'do')).status).toBe(200);
+    expect((await act(0, 'do')).status).toBe(409);
+    const [listed] = await loops();
+    const comment = listed!.comments.at(-1)!;
+    expect(comment.text).toContain('Check the queue first');
+    expect(comment.text).toContain('tools/check.ps1:3');
+    expect((await full()).answer!.suggestions[0]).toMatchObject({ state: 'asked', commentId: comment.id });
+    await act(1, 'skip');
+    expect((await full()).answer!.suggestions[1]).toMatchObject({ state: 'skipped' });
+    await act(1, 'reset');
+    expect((await full()).answer!.suggestions[1]!.state).toBeUndefined();
+    expect((await act(9, 'do')).status).toBe(400);
+  });
+
+  it("falls to the loop's own agent when its PC can't start a reviewer, and lets a review be called off", async () => {
+    const { stored } = await run({ cadenceSeconds: 1800 });
+    const asked = (await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: ['time'] })).body as { review: LoopReview };
+    const launch = await call(reviewLaunchAck, 'POST', '/api/v1/loops/review-launch', {
+      key,
+      body: { loop: stored.id, review: asked.review.id, machine: 'pc', status: 'failed', reason: 'Messages are off on pc' },
+    });
+    expect(launch.status).toBe(200);
+    expect((await loops())[0]!.reviews![0]).toMatchObject({ reviewer: 'loop', launch: { status: 'failed', reason: 'Messages are off on pc' } });
+    // The next run of the loop hands it over, once, with how to answer.
+    tick(30);
+    const next = await run();
+    expect(next.reviews?.map((r) => r.id)).toEqual([asked.review.id]);
+    expect(next.reviews![0]!.prompt).toContain(`agentctl loop review "Balance pass" ${asked.review.id} --file`);
+    tick(1);
+    expect((await run()).reviews).toBeUndefined();
+    expect((await owner(cancelLoopReview, '/api/v1/loops/review-cancel', { id: stored.id, review: asked.review.id })).status).toBe(200);
+    expect((await loops())[0]!.reviews).toEqual([]);
+    // Asked of the loop's own agent from the start, and a reviewer that gives up says why.
+    const own = (await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: [], byLoopAgent: true })).body as { review: LoopReview };
+    expect(own.review).toMatchObject({ reviewer: 'loop', launch: null });
+    await call(answerLoopReview, 'POST', '/api/v1/loops/review-answer', { key, body: { loop: stored.id, review: own.review.id, failed: 'Claude Code was not found' } });
+    expect((await loops())[0]!.reviews![0]).toMatchObject({ failed: 'Claude Code was not found', answeredAt: null });
+    // A failed one doesn't block the next.
+    expect((await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: [] })).status).toBe(201);
   });
 
   it('follows a cadence change: asked, seen, rescheduled, then late or on time from the gap before the next run', async () => {

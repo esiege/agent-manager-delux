@@ -22,6 +22,18 @@ import {
   type LoopReviewItem,
   validateLoopReviewAnswer,
   validateLoopReviewAsk,
+  validateLoopReviewLaunch,
+  validateLoopReviewSuggestion,
+  loopFindings,
+  loopReviewMetrics,
+  loopStatusTotals,
+  shortSpan,
+  percent,
+  dollars,
+  formatCadence,
+  type LoopReviewJob,
+  type LoopReviewOrder,
+  type LoopReviewSuggestion,
   type LoopResumeAckInput,
   type LoopResumeOrder,
   effectiveState,
@@ -325,7 +337,9 @@ async function view(ctx: Ctx, loops: Loop[]): Promise<LoopView[]> {
   const agents = new Map((await Promise.all(ids.map((id) => ctx.store.getAgent(id)))).map((a, i) => [ids[i]!, a]));
   return loops.map((l) => {
     const agent = agents.get(l.agentId);
-    return { ...l, agentState: agent ? effectiveState(agent, now) : null };
+    // A review's body stays out of the list every tab polls: GET /loops/reviews has it.
+    const reviews = l.reviews?.map((r) => ({ ...r, facts: '', answer: null }));
+    return { ...l, ...(reviews ? { reviews } : {}), agentState: agent ? effectiveState(agent, now) : null };
   });
 }
 
@@ -444,8 +458,9 @@ export const startLoopRun: Handler = async (req, ctx) => {
     : (loop.status ?? { name: LOOP_STATUS_DEFAULT, since: run.resumedAt ?? run.startedAt, auto: true });
   const waiting = loop.comments.filter((c) => !c.deliveredAt);
   // Reviews not handed over yet, oldest first: this run hands them over.
-  const reviewsWaiting = (loop.reviews ?? []).filter((r) => !r.deliveredAt && !r.answer).reverse();
-  if (reviewsWaiting.length) loop = { ...loop, reviews: (loop.reviews ?? []).map((r) => (!r.deliveredAt && !r.answer ? { ...r, deliveredAt: at } : r)) };
+  const handOver = (r: LoopReview) => r.reviewer === 'loop' && !r.deliveredAt && !r.answer && !r.failed;
+  const reviewsWaiting = (loop.reviews ?? []).filter(handOver).reverse();
+  if (reviewsWaiting.length) loop = { ...loop, reviews: (loop.reviews ?? []).map((r) => (handOver(r) ? { ...r, deliveredAt: at } : r)) };
   const instructionsChanged = loop.instructionsRev !== loop.instructionsSeenRev && existing !== null;
   loop = {
     ...loop,
@@ -737,30 +752,33 @@ export const updateLoop: Handler = async (req, ctx) => {
   return ok({ loop: (await view(ctx, [loop]))[0]! });
 };
 
-/** POST /api/v1/loops/comment: the owner writes to the loop. Posted into the session now when it takes messages; handed over at the next run either way. */
-export const commentOnLoop: Handler = async (req, ctx) => {
-  const owner = requireOwnerWrite(req, ctx);
-  const result = validateLoopComment(readJson(req, MAX_BODY));
-  if (!result.ok) return fail(400, result.error);
-  const input = result.value;
-  const found = await loopOr404(ctx, input.id);
-  const now = ctx.now();
+/** A comment from the owner on a loop: posted into the session now when it takes messages; handed over at the next run either way. Not saved here. */
+async function postOwnerComment(ctx: Ctx, found: Loop, login: string, raw: string, now: Date): Promise<{ loop: Loop; comment: LoopComment; delivery: string }> {
   const at = now.toISOString();
-  const text = maskSecrets(input.text);
-  const comment: LoopComment = { id: randomUUID().slice(0, 8), text, from: owner.login, at, sentNow: false, deliveredAt: null, reply: null, repliedAt: null };
+  const text = maskSecrets(raw);
+  const comment: LoopComment = { id: randomUUID().slice(0, 8), text, from: login, at, sentNow: false, deliveredAt: null, reply: null, repliedAt: null };
   const agent = await ctx.store.getAgent(found.agentId);
   const refused = agent ? whyNoMessages(agent, now) : 'The agent that ran it is gone';
   let delivery = `The agent reads it at the loop's next run. (${refused})`;
   if (agent && !refused) {
     const message =
-      `A comment from ${owner.login} on your loop "${found.name}" (Agent Manager Delux, Loops tab):\n\n${text}\n\n` +
+      `A comment from ${login} on your loop "${found.name}" (Agent Manager Delux, Loops tab):\n\n${text}\n\n` +
       `Act on it now if it asks for something, and change the loop's instructions if it changes what the loop does ` +
       `(agentctl loop set "${found.name}" --instructions-file <file>). Then answer it: agentctl loop reply "${found.name}" ${comment.id} "<your answer>"`;
-    await queueMessage(ctx, agent, message, owner.login, `Comment on the loop ${found.name} by ${owner.login}: ${preview(text)}`);
+    await queueMessage(ctx, agent, message, login, `Comment on the loop ${found.name} by ${login}: ${preview(text)}`);
     comment.sentNow = true;
     delivery = `Sent to the session as a message. It arrives if messages are on for ${found.machine}; the loop's next run hands it over either way.`;
   }
-  const loop: Loop = { ...found, comments: [...found.comments, comment].slice(-LIMITS.loopCommentsKept), updatedAt: at };
+  return { loop: { ...found, comments: [...found.comments, comment].slice(-LIMITS.loopCommentsKept), updatedAt: at }, comment, delivery };
+}
+
+/** POST /api/v1/loops/comment: the owner writes to the loop. Posted into the session now when it takes messages; handed over at the next run either way. */
+export const commentOnLoop: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const result = validateLoopComment(readJson(req, MAX_BODY));
+  if (!result.ok) return fail(400, result.error);
+  const found = await loopOr404(ctx, result.value.id);
+  const { loop, comment, delivery } = await postOwnerComment(ctx, found, owner.login, result.value.text, ctx.now());
   await ctx.store.putLoop(loop);
   const body: LoopCommentResponse = { loop: (await view(ctx, [loop]))[0]!, comment, delivery };
   return ok(body, 201);
@@ -798,150 +816,373 @@ export const agentCommentOnLoop: Handler = async (req, ctx) => {
   return ok(body, 201);
 };
 
-const minutes = (seconds: number) => (seconds < 90 ? `${Math.round(seconds)}s` : seconds < 5400 ? `${Math.round(seconds / 60)}m` : `${(seconds / 3600).toFixed(1)}h`);
+// ---- Reviews ----
 
-/** The manager's numbers on a loop, for its agent to review it with: what the runs it kept show. */
-export function reviewFacts(loop: Loop, now: Date): string {
+/** A reviewer session not started within this long of being ordered falls to the loop's own agent. */
+const REVIEW_LAUNCH_WAIT_MS = 10 * 60_000;
+/** A reviewer that started and hasn't answered within this long has failed. */
+const REVIEW_ANSWER_WAIT_MS = 45 * 60_000;
+
+/** The manager's numbers on a loop, for its reviewer: what the runs it kept show. */
+export function reviewFacts(loop: Loop, others: Loop[], now: Date): string {
   const at = now.getTime();
   const runs = loop.runs.filter((r) => r.endedAt);
+  const m = loopReviewMetrics(loop);
   const lines: string[] = [];
-  const cadence = loop.cadenceSeconds ? `every ${minutes(loop.cadenceSeconds)}${loop.autoCadence ? ' (auto: follows its run times)' : ''}` : 'no cadence given';
+  const cadence = loop.cadenceSeconds ? `every ${formatCadence(loop.cadenceSeconds)}${loop.autoCadence ? ' (auto: follows its run times)' : ''}` : 'no cadence given';
   lines.push(`Loop "${loop.name}"${loop.project ? ` in ${loop.project}` : ''} on ${loop.machine}: ${cadence}${loop.paused ? ', PAUSED' : ''}. ${loop.runCount} runs in all, ${loop.idleCount} with nothing to do.`);
   if (runs.length) {
-    const took = runs.map((r) => (Date.parse(r.endedAt!) - Date.parse(r.startedAt)) / 1000);
-    const work = runs.filter((r) => !r.idle);
-    const avg = took.reduce((a, b) => a + b, 0) / took.length;
-    const starts = runs.map((r) => Date.parse(r.startedAt)).sort((a, b) => a - b);
-    const gaps = starts.slice(1).map((s, i) => (s - starts[i]!) / 1000).sort((a, b) => a - b);
-    const median = gaps.length ? gaps[Math.floor(gaps.length / 2)]! : null;
+    const longest = Math.max(...runs.map((r) => (Date.parse(r.endedAt!) - Date.parse(r.startedAt)) / 1000));
     lines.push(
-      `The last ${runs.length} runs (from ${runs[runs.length - 1]!.startedAt.slice(0, 16).replace('T', ' ')} UTC): ${work.length} with work, ${runs.length - work.length} idle. ` +
-        `A run takes ${minutes(avg)} on average, ${minutes(Math.max(...took))} at the longest.${median !== null ? ` Runs start ${minutes(median)} apart (median).` : ''}`,
+      `The last ${runs.length} runs (from ${runs[runs.length - 1]!.startedAt.slice(0, 16).replace('T', ' ')} UTC): ${m.workRuns} with work, ${runs.length - m.workRuns} idle. ` +
+        `A run with work takes ${m.runSeconds !== null ? shortSpan(m.runSeconds) : '?'} on average, ${shortSpan(longest)} at the longest.` +
+        `${m.gapSeconds !== null ? ` Runs start ${shortSpan(m.gapSeconds)} apart (median).` : ''}`,
     );
-    const totals: Record<string, number> = {};
-    for (const r of runs) for (const [name, s] of Object.entries(r.statusSeconds ?? {})) totals[name] = (totals[name] ?? 0) + s;
-    const all = Object.values(totals).reduce((a, b) => a + b, 0);
-    if (all > 0) {
-      const top = Object.entries(totals).sort((a, b) => b[1] - a[1]).slice(0, 8);
-      lines.push(`Time by status: ${top.map(([n, s]) => `${n} ${Math.round((s / all) * 100)}% (${minutes(s)})`).join(', ')}.`);
+    const totals = loopStatusTotals(runs);
+    const all = totals.reduce((sum, [, s]) => sum + s, 0);
+    if (all > 0) lines.push(`Time by status: ${totals.slice(0, 10).map(([n, s]) => `${n} ${percent(s / all)} (${shortSpan(s)})`).join(', ')}.`);
+    if (m.tokensPerRun !== null) {
+      lines.push(
+        `A run uses ${Math.round(m.tokensPerRun / 1000)}k tokens on average${m.costPerRun !== null ? `, about ${dollars(m.costPerRun)}` : ''}.` +
+          `${m.resultsPerRun !== null ? ` It reports ${m.resultsPerRun.toFixed(2)} finished pieces of work a run.` : ''}`,
+      );
     }
   }
-  const change = loop.cadenceChange;
-  const last = change?.steps[change.steps.length - 1];
-  if (change && last?.step === 'late') lines.push(`Cadence: ${minutes(change.seconds)} was asked for and confirmed, but runs come late: ${last.note ?? ''}.`);
-  const notes = loop.runs.filter((r) => r.note).slice(0, 12);
+  const jobs = loop.jobs ?? [];
+  if (jobs.length) {
+    const byName: Record<string, { n: number; failed: number }> = {};
+    for (const j of jobs) {
+      const b = (byName[j.name] ??= { n: 0, failed: 0 });
+      b.n++;
+      if (j.state === 'failed') b.failed++;
+    }
+    lines.push(`Queued jobs kept: ${Object.entries(byName).map(([n, b]) => `${n} ×${b.n}${b.failed ? ` (${b.failed} failed)` : ''}`).join(', ')}.`);
+  }
+  if (loop.instructionsAt) lines.push(`Instructions: revision ${loop.instructionsRev}, last edited ${loop.instructionsAt.slice(0, 16).replace('T', ' ')} UTC by ${loop.instructionsBy === 'owner' ? 'the person' : 'an agent'}.`);
+  const siblings = others.filter((o) => o.id !== loop.id && o.project && o.project === loop.project);
+  if (siblings.length) {
+    lines.push(`Other loops in ${loop.project}:`);
+    for (const s of siblings) {
+      const sm = loopReviewMetrics(s);
+      lines.push(
+        `- "${s.name}" on ${s.machine}: ${s.cadenceSeconds ? `every ${formatCadence(s.cadenceSeconds)}` : 'no cadence'}${s.paused ? ', paused' : ''}` +
+          `${sm.runSeconds !== null ? `, runs take ${shortSpan(sm.runSeconds)}` : ''}${sm.lockedShare ? `, Locked ${percent(sm.lockedShare)} of its time` : ''}` +
+          `${s.runs[0]?.note ? `. Latest: ${s.runs[0].note.slice(0, 160)}` : ''}`,
+      );
+    }
+  }
+  const notes = loop.runs.filter((r) => r.note || r.idle).slice(0, 15);
   if (notes.length) {
-    lines.push('Latest run notes, newest first:');
+    lines.push('Latest runs, newest first:');
     for (const r of notes) {
       const took = (r.endedAt ? Date.parse(r.endedAt) : at) - Date.parse(r.startedAt);
-      lines.push(`- ${r.startedAt.slice(5, 16).replace('T', ' ')} (${minutes(took / 1000)}${r.idle ? ', idle' : ''}): ${r.note}`);
+      const top = Object.entries(r.statusSeconds ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n, s]) => `${n} ${shortSpan(s)}`).join(', ');
+      lines.push(`- ${r.startedAt.slice(5, 16).replace('T', ' ')} (${shortSpan(took / 1000)}${r.idle ? ', idle' : ''}${top ? `; ${top}` : ''}): ${r.note ?? 'nothing to do'}`);
     }
   }
-  const open = loop.comments.filter((c) => !c.reply).length;
-  if (open) lines.push(`${open} comment(s) on the loop have no answer yet.`);
+  const open = loop.comments.filter((c) => !c.reply && !c.byAgent);
+  if (open.length) lines.push(`The person's comments with no answer yet: ${open.map((c) => `"${c.text.slice(0, 200)}"`).join('; ')}`);
   return lines.join('\n');
 }
 
-/** What the agent is asked to do for a review: the questions, the numbers, and how to answer. */
+const REVIEW_SHAPE = JSON.stringify(
+  {
+    summary: 'Three or four sentences: how the loop is doing, and the one or two changes that matter most.',
+    working: [{ text: 'What works well and should be kept, and why.', refs: ['tools/build.ps1:12'] }],
+    notWorking: [{ text: "What doesn't work, as the person would see it.", refs: [] }],
+    issues: [{ text: 'A concrete problem and its cause in the code, scripts or instructions.', severity: 'high', refs: ['src/loop/check.ts:40-58'] }],
+    suggestions: [
+      {
+        text: 'The change to make, specific enough to do.',
+        why: 'The evidence: what you read or the number that shows it.',
+        saves: 'about 4 min a run',
+        effort: 'small',
+        kind: 'code',
+        refs: ['tools/build.ps1:12-30'],
+      },
+    ],
+    answers: [{ question: 'The question, as asked', answer: 'Your answer.', refs: [] }],
+    instructions: 'Only when you suggest a change: the whole instructions as they should read.',
+    cadenceSeconds: 900,
+  },
+  null,
+  2,
+);
+
+const REVIEW_RULES =
+  `- Every point rests on something you read or a number given here. Where you could not check, say so in the text; never guess.\n` +
+  `- refs are files you opened, as paths from the project root with a line or range: "tools/build.ps1:12-30". No ref is better than a wrong one.\n` +
+  `- At most 5 points each in working and notWorking, 8 issues (severity high, medium or low), and 7 suggestions.\n` +
+  `- Suggestions are ranked: the one that saves the most first. Each says what it saves, with a number where you can estimate one (minutes a run, runs avoided, tokens), ` +
+  `its effort (small: minutes, an edit; medium: an hour or two; large: more), and its kind (instructions, code, cadence, other-loop, other). ` +
+  `Three suggestions that would change the numbers beat seven that tidy.\n` +
+  `- Explain each thing the numbers show (below) by its cause, and answer each question in answers, with the question as asked.\n` +
+  `- instructions: only when the wording itself should change. Give the whole text, keep every rule that still applies, and change no more than you can justify. ` +
+  `cadenceSeconds: only when you suggest another cadence.\n` +
+  `- Write plainly, for the person who owns the project: no filler, no praise for its own sake.`;
+
+/** What a reviewer is asked to do: the loop's instructions, the numbers, what they show, the questions, and the shape of the answer. */
 export function reviewPrompt(loop: Loop, review: LoopReview): string {
   const quoted = `"${loop.name}"`;
-  const example = JSON.stringify(
-    {
-      summary: 'Two or three sentences: how the loop is doing overall.',
-      working: [{ text: 'What works well, and why.', refs: ['tools/build.ps1:12'] }],
-      notWorking: [{ text: "What doesn't, as the person would see it.", refs: [] }],
-      issues: [{ text: 'A concrete problem found in the code or scripts.', severity: 'high', refs: ['src/loop/check.ts:40-58'] }],
-      suggestions: [{ text: 'A change to make, and what it would save or fix.', refs: ['docs/loop.md:3'] }],
-      answers: [{ question: 'The question, as asked', answer: 'Your answer.', refs: [] }],
-      instructions: 'Optional: the whole loop instructions as you would rewrite them; leave out if no change.',
-      cadenceSeconds: 900,
-    },
-    null,
-    2,
-  );
+  const body =
+    `## The loop's instructions${loop.instructions ? ` (revision ${loop.instructionsRev})` : ''}\n${loop.instructions ?? '(None saved with the manager. Find what the loop follows in the project: a skill, a prompt file.)'}\n\n` +
+    `## What the manager has on the loop\n${review.facts}\n\n` +
+    `## What the numbers show\n${review.findings.length ? review.findings.map((f, i) => `${i + 1}. [${f.severity}] ${f.title}. ${f.detail}`).join('\n') : 'Nothing stands out.'}\n\n` +
+    `## Questions\n${review.questions.length ? review.questions.map((q, i) => `${i + 1}. ${q}`).join('\n') : 'None beyond the review itself.'}\n\n` +
+    `## Rules\n${REVIEW_RULES}\n\n## The answer's shape (every list may be empty)\n${REVIEW_SHAPE}`;
+  if (review.reviewer === 'session') {
+    return (
+      `You are reviewing a loop: work an AI agent repeats on a schedule in this project. The loop is ${quoted}. You are not the agent that runs it, ` +
+      `and you change nothing: you can only read (Read, Grep, Glob). The goal is a loop that is faster, cheaper and more useful, so look for what a run ` +
+      `wastes and what it gets wrong, not for things to praise.\n\n` +
+      `How to do it: read the instructions below, then find and read what each run really uses in this project (the scripts, skills, config and code the ` +
+      `instructions name, and what those call). After the manager's numbers comes evidence from this PC: what the loop's session did in its latest runs, ` +
+      `tool by tool, and the project's recent commits. Set what the loop is told to do against what it did and what it cost.\n\n` +
+      `Your whole reply must be one JSON object in the shape shown at the end, and nothing else: no words before or after it.\n\n${body}`
+    );
+  }
   return (
-    `${review.by} asks for a review of your loop ${quoted} (Agent Manager Delux, Loops tab, review ${review.id}).\n\n` +
-    `Questions:\n${review.questions.map((q, i) => `${i + 1}. ${q}`).join('\n')}\n\n` +
-    `What the manager has on the loop:\n${review.facts}\n\n` +
-    `How to do it: first say you've begun (agentctl loop review ${quoted} ${review.id} --start). Then look at the project itself: the loop's ` +
-    `instructions, the code, scripts and config each run uses, its logs and recent commits. Base every point on what you find there and point to it: ` +
-    `refs are paths from the project root with a line or range ("src/build.ts:40-58"). Be specific and plain; leave out what you couldn't check. ` +
-    `Don't change the loop or the code for this: only answer. Write the answer as JSON to a file, in this shape (every list may be empty; ` +
-    `instructions and cadenceSeconds only when you suggest a change):\n${example}\n\n` +
-    `Then send it: agentctl loop review ${quoted} ${review.id} --file <file>`
+    `${review.by} asks for a review of your loop ${quoted} (Agent Manager Delux, Loops tab, review ${review.id}). The goal is a loop that is faster, ` +
+    `cheaper and more useful: be critical of your own runs, and look for what they waste.\n\n` +
+    `How to do it: first say you've begun (agentctl loop review ${quoted} ${review.id} --start), and name the status Review. Then read what each run ` +
+    `really uses in the project (the scripts, skills, config and code the instructions name, its logs and recent commits) and set what the loop is told ` +
+    `to do against what your runs did. Don't change the loop or the code for this: only answer. Write the answer as JSON to a file in the shape shown at ` +
+    `the end, then send it: agentctl loop review ${quoted} ${review.id} --file <file>\n\n${body}`
   );
 }
 
-/** POST /api/v1/loops/review {"id","questions","extra"}: the owner asks the loop's agent for a review. Posted into the session now when it takes messages; handed over at the next run either way. */
+/** Hands a review to the loop's own agent: into its session now when it takes messages; a run of the loop hands it over either way. */
+async function reviewByLoopAgent(ctx: Ctx, loop: Loop, review: LoopReview, now: Date): Promise<{ review: LoopReview; delivery: string }> {
+  const mine: LoopReview = { ...review, reviewer: 'loop' };
+  const agent = await ctx.store.getAgent(loop.agentId);
+  const refused = agent ? whyNoMessages(agent, now) : 'The agent that ran it is gone';
+  if (agent && !refused) {
+    await queueMessage(ctx, agent, reviewPrompt(loop, mine), review.by, `Review of the loop ${loop.name} asked by ${review.by}`);
+    return { review: { ...mine, sentNow: true }, delivery: `Sent to the loop's session. It arrives if messages are on for ${loop.machine}; the loop's next run hands it over either way.` };
+  }
+  return { review: mine, delivery: `The loop's agent gets it at the loop's next run. (${refused})` };
+}
+
+const reviewOpen = (r: LoopReview) => !r.answer && !r.failed;
+
+/** POST /api/v1/loops/review {"id","questions","extra","byLoopAgent"}: the owner asks for a review of the loop. */
 export const askLoopReview: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const result = validateLoopReviewAsk(readJson(req, MAX_BODY));
   if (!result.ok) return fail(400, result.error);
   const input = result.value;
   const found = await loopOr404(ctx, input.id);
+  if ((found.reviews ?? []).some(reviewOpen)) throw new HttpError(409, 'A review of this loop is still waiting: cancel it first, or wait for its answer');
   const now = ctx.now();
   const at = now.toISOString();
-  const questions = [...LOOP_REVIEW_QUESTIONS.filter((q) => input.questions.includes(q.id)).map((q) => q.text), ...(input.extra ? [maskSecrets(input.extra)] : [])];
-  const review: LoopReview = {
+  const others = await ctx.store.listLoops(MAX_LOOPS);
+  const findings = loopFindings(found, others);
+  const questions = [
+    ...findings.map((f) => f.question),
+    ...LOOP_REVIEW_QUESTIONS.filter((q) => input.questions.includes(q.id)).map((q) => q.text),
+    ...(input.extra ? [maskSecrets(input.extra)] : []),
+  ];
+  let review: LoopReview = {
     id: randomUUID().slice(0, 8),
     by: owner.login,
     askedAt: at,
+    reviewer: input.byLoopAgent || found.kind !== 'claude-code' ? 'loop' : 'session',
     questions,
-    facts: maskSecrets(reviewFacts(found, now)),
+    findings,
+    metrics: loopReviewMetrics(found),
+    facts: maskSecrets(reviewFacts(found, others, now)),
+    launch: null,
     sentNow: false,
     deliveredAt: null,
     startedAt: null,
+    failed: null,
     answeredAt: null,
     answer: null,
   };
-  const agent = await ctx.store.getAgent(found.agentId);
-  const refused = agent ? whyNoMessages(agent, now) : 'The agent that ran it is gone';
-  let delivery = `The agent gets it at the loop's next run. (${refused})`;
-  if (agent && !refused) {
-    await queueMessage(ctx, agent, reviewPrompt(found, review), owner.login, `Review of the loop ${found.name} asked by ${owner.login}`);
-    review.sentNow = true;
-    delivery = `Sent to the session. It arrives if messages are on for ${found.machine}; the loop's next run hands it over either way.`;
-  }
+  let delivery = `A fresh session on ${found.machine} reviews it from the project's folder, read-only. It starts within a minute, when that PC next checks in.`;
+  if (review.reviewer === 'session') review = { ...review, launch: { sentAt: null, status: null, reason: null } };
+  else ({ review, delivery } = await reviewByLoopAgent(ctx, found, review, now));
   const loop: Loop = { ...found, reviews: [review, ...(found.reviews ?? [])].slice(0, LIMITS.loopReviewsKept), updatedAt: at };
   await ctx.store.putLoop(loop);
   return ok({ loop: (await view(ctx, [loop]))[0]!, review, delivery }, 201);
 };
 
-/** POST /api/v1/loops/review-answer {"loop","review","answer"?}, with a machine key: the agent began on a review, or answers it. */
+const withReview = (loop: Loop, review: LoopReview, at: string): Loop => ({ ...loop, reviews: (loop.reviews ?? []).map((r) => (r.id === review.id ? review : r)), updatedAt: at });
+
+function reviewOr404(loop: Loop, id: string): LoopReview {
+  const review = (loop.reviews ?? []).find((r) => r.id === id);
+  if (!review) throw new HttpError(404, `No review ${id} on the loop "${loop.name}"`);
+  return review;
+}
+
+/**
+ * The reviews waiting for a PC's heartbeat to start a reviewer for; each is marked sent. One the PC
+ * never started falls to the loop's own agent, and one that started and never answered has failed.
+ */
+export async function reviewOrdersFor(ctx: Ctx, machine: string, test: boolean): Promise<LoopReviewOrder[]> {
+  const now = ctx.now();
+  const at = now.toISOString();
+  const orders: LoopReviewOrder[] = [];
+  for (const loop of await ctx.store.listLoops(MAX_LOOPS)) {
+    if (loop.machine !== machine) continue;
+    const review = (loop.reviews ?? []).find((r) => reviewOpen(r) && r.reviewer === 'session' && r.launch);
+    if (!review?.launch) continue;
+    const launch = review.launch;
+    if (launch.status === 'started') {
+      if (now.getTime() - Date.parse(review.startedAt ?? launch.sentAt ?? review.askedAt) > REVIEW_ANSWER_WAIT_MS && !test) {
+        await ctx.store.putLoop(withReview(loop, { ...review, failed: `The reviewer on ${machine} started and gave no answer in ${REVIEW_ANSWER_WAIT_MS / 60_000} minutes` }, at));
+      }
+      continue;
+    }
+    if (launch.status !== null) continue;
+    if (now.getTime() - Date.parse(review.askedAt) > REVIEW_LAUNCH_WAIT_MS) {
+      if (test) continue;
+      const fallen = await reviewByLoopAgent(ctx, loop, { ...review, launch: { ...launch, status: 'failed', reason: `${machine} didn't start a reviewer in ${REVIEW_LAUNCH_WAIT_MS / 60_000} minutes` } }, now);
+      await ctx.store.putLoop(withReview(loop, fallen.review, at));
+      continue;
+    }
+    // Sent and not answered within a couple of beats: send it again.
+    if (launch.sentAt && now.getTime() - Date.parse(launch.sentAt) < 3 * 60_000) continue;
+    orders.push({ loop: loop.id, review: review.id, agentId: loop.agentId, name: loop.name, project: loop.project });
+    if (!test) await ctx.store.putLoop(withReview(loop, { ...review, launch: { ...launch, sentAt: at } }, at));
+  }
+  return orders;
+}
+
+/** POST /api/v1/loops/review-launch, with a machine key: the PC started the reviewer, or couldn't (the loop's own agent is asked then). */
+export const reviewLaunchAck: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const result = validateLoopReviewLaunch(readJson(req, 4096));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const found = await loopOr404(ctx, input.loop);
+  const review = reviewOr404(found, input.review);
+  if (!reviewOpen(review) || review.reviewer !== 'session' || !review.launch) throw new HttpError(409, 'This review is not waiting for a reviewer to start');
+  const now = ctx.now();
+  const at = now.toISOString();
+  const launch = { ...review.launch, status: input.status, reason: input.reason ? maskSecrets(input.reason) : null };
+  const next = input.status === 'started' ? { ...review, launch, startedAt: at } : (await reviewByLoopAgent(ctx, found, { ...review, launch }, now)).review;
+  await ctx.store.putLoop(withReview(found, next, at));
+  return ok({ ok: true });
+};
+
+/** GET /api/v1/loops/review-job?loop=&review=, with a machine key: what the reviewer on the PC needs. */
+export const loopReviewJob: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const params = query(req);
+  const id = params.get('loop') ?? '';
+  if (!LOOP_ID.test(id)) throw new HttpError(400, 'loop and review are required');
+  const loop = await loopOr404(ctx, id);
+  const review = reviewOr404(loop, params.get('review') ?? '');
+  const body: LoopReviewJob = {
+    review,
+    prompt: reviewPrompt(loop, review),
+    loop: { id: loop.id, name: loop.name, agentId: loop.agentId, runs: loop.runs.map((r) => ({ agentId: r.agentId, startedAt: r.startedAt, endedAt: r.endedAt, idle: r.idle, note: r.note })) },
+  };
+  return ok(body);
+};
+
+/** GET /api/v1/loops/reviews?id=<loop>: the loop's reviews in full (GET /loops leaves their answers out). */
+export const loopReviews: Handler = async (req, ctx) => {
+  requireOwner(req, ctx);
+  const id = query(req).get('id') ?? '';
+  if (!LOOP_ID.test(id)) throw new HttpError(400, 'id is required: the loop');
+  const loop = await loopOr404(ctx, id);
+  return ok({ reviews: loop.reviews ?? [] });
+};
+
+/** POST /api/v1/loops/review-cancel {"id","review"}: the owner takes a review off the loop (one still waiting, or an old one). */
+export const cancelLoopReview: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const raw = readJson(req, 4096) as { id?: unknown; review?: unknown };
+  if (typeof raw?.id !== 'string' || !LOOP_ID.test(raw.id) || typeof raw.review !== 'string') throw new HttpError(400, 'id and review are required');
+  const found = await loopOr404(ctx, raw.id);
+  reviewOr404(found, raw.review);
+  const loop: Loop = { ...found, reviews: (found.reviews ?? []).filter((r) => r.id !== raw.review), updatedAt: ctx.now().toISOString() };
+  await ctx.store.putLoop(loop);
+  return ok({ loop: (await view(ctx, [loop]))[0]! });
+};
+
+/** POST /api/v1/loops/review-answer, with a machine key: the reviewer began on a review, answers it, or gave up. */
 export const answerLoopReview: Handler = async (req, ctx) => {
   await requireKey(req, ctx);
   const result = validateLoopReviewAnswer(readJson(req, LOOP_REVIEW_MAX_BODY));
   if (!result.ok) return fail(400, result.error);
   const input = result.value;
   const found = await loopOr404(ctx, input.loop);
-  const review = (found.reviews ?? []).find((r) => r.id === input.review);
-  if (!review) throw new HttpError(404, `No review ${input.review} on the loop "${found.name}"`);
+  const review = reviewOr404(found, input.review);
   const at = ctx.now().toISOString();
-  const mask = (item: LoopReviewItem): LoopReviewItem => ({ ...item, text: maskSecrets(item.text), ...(item.refs ? { refs: item.refs.map(maskSecrets) } : {}) });
+  const refs = (item: { refs?: string[] }) => (item.refs ? { refs: item.refs.map(maskSecrets) } : {});
+  const mask = (item: LoopReviewItem): LoopReviewItem => ({ ...item, text: maskSecrets(item.text), ...refs(item) });
   const a = input.answer;
-  const answered: LoopReview = a
-    ? {
-        ...review,
-        deliveredAt: review.deliveredAt ?? at,
-        startedAt: review.startedAt ?? at,
-        answeredAt: at,
-        answer: {
-          ...a,
-          summary: maskSecrets(a.summary),
-          working: a.working.map(mask),
-          notWorking: a.notWorking.map(mask),
-          issues: a.issues.map(mask),
-          suggestions: a.suggestions.map(mask),
-          answers: a.answers.map((x) => ({ ...x, question: maskSecrets(x.question), answer: maskSecrets(x.answer), ...(x.refs ? { refs: x.refs.map(maskSecrets) } : {}) })),
-          ...(a.instructions ? { instructions: maskSecrets(a.instructions) } : {}),
-        },
-      }
-    : { ...review, deliveredAt: review.deliveredAt ?? at, startedAt: review.startedAt ?? at };
-  const loop: Loop = { ...found, reviews: (found.reviews ?? []).map((r) => (r.id === review.id ? answered : r)), updatedAt: at };
-  await ctx.store.putLoop(loop);
-  if (a) await ctx.store.addEvents([loopEvent(found.agentId, `Answered a review of the loop ${found.name}`, at, loopPage(publicOrigin(req, ctx.env), found.id), found.id)]);
-  const body: WriteResponse<LoopReview> = { ok: true, test: false, stored: answered, warnings: result.warnings };
+  let next: LoopReview = { ...review, deliveredAt: review.deliveredAt ?? (review.reviewer === 'loop' ? at : null), startedAt: review.startedAt ?? at };
+  if (input.source) next.source = input.source;
+  if (input.cost) next.cost = input.cost;
+  if (input.refsDropped) next.refsDropped = input.refsDropped;
+  if (a) {
+    next = {
+      ...next,
+      failed: null,
+      answeredAt: at,
+      answer: {
+        ...a,
+        summary: maskSecrets(a.summary),
+        working: a.working.map(mask),
+        notWorking: a.notWorking.map(mask),
+        issues: a.issues.map(mask),
+        suggestions: a.suggestions.map((s) => ({ ...s, text: maskSecrets(s.text), ...(s.why ? { why: maskSecrets(s.why) } : {}), ...(s.saves ? { saves: maskSecrets(s.saves) } : {}), ...refs(s) })),
+        answers: a.answers.map((x) => ({ ...x, question: maskSecrets(x.question), answer: maskSecrets(x.answer), ...refs(x) })),
+        ...(a.instructions ? { instructions: maskSecrets(a.instructions) } : {}),
+      },
+    };
+  } else if (input.failed) next = { ...next, failed: maskSecrets(input.failed) };
+  await ctx.store.putLoop(withReview(found, next, at));
+  if (a) await ctx.store.addEvents([loopEvent(found.agentId, `A review of the loop ${found.name} was answered`, at, loopPage(publicOrigin(req, ctx.env), found.id), found.id)]);
+  const body: WriteResponse<LoopReview> = { ok: true, test: false, stored: next, warnings: result.warnings };
   return ok(body);
+};
+
+/**
+ * POST /api/v1/loops/review-suggestion {"id","review","index","action"}: the owner asks the loop's
+ * agent to do a suggestion (a comment on the loop, whose reply says it's done), skips it, or takes
+ * that back.
+ */
+export const actOnReviewSuggestion: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const result = validateLoopReviewSuggestion(readJson(req, 4096));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const found = await loopOr404(ctx, input.id);
+  const review = reviewOr404(found, input.review);
+  const suggestion = review.answer?.suggestions[input.index];
+  if (!review.answer || !suggestion) throw new HttpError(404, 'No such suggestion on this review');
+  const now = ctx.now();
+  const at = now.toISOString();
+  let loop = found;
+  let delivery = '';
+  let changed: LoopReviewSuggestion;
+  if (input.action === 'do') {
+    if (suggestion.state === 'asked') throw new HttpError(409, 'The agent was already asked to do this one');
+    const text =
+      `From the review of ${review.answeredAt?.slice(0, 10) ?? 'this loop'}, please do this:\n\n${suggestion.text}` +
+      `${suggestion.why ? `\n\nWhy: ${suggestion.why}` : ''}${suggestion.saves ? `\nIt should save: ${suggestion.saves}` : ''}` +
+      `${suggestion.refs?.length ? `\nWhere: ${suggestion.refs.join(', ')}` : ''}` +
+      `\n\nCheck it against the code first; if it turns out wrong or not worth it, say why instead. When it's done, answer with what changed.`;
+    const posted = await postOwnerComment(ctx, found, owner.login, text.slice(0, LIMITS.loopCommentLength), now);
+    loop = posted.loop;
+    delivery = posted.delivery;
+    changed = { ...suggestion, state: 'asked', stateAt: at, commentId: posted.comment.id };
+  } else if (input.action === 'skip') changed = { ...suggestion, state: 'skipped', stateAt: at };
+  else {
+    changed = { ...suggestion };
+    delete changed.state;
+    delete changed.stateAt;
+    delete changed.commentId;
+  }
+  const answer = { ...review.answer, suggestions: review.answer.suggestions.map((s, i) => (i === input.index ? changed : s)) };
+  loop = withReview(loop, { ...review, answer }, at);
+  await ctx.store.putLoop(loop);
+  return ok({ loop: (await view(ctx, [loop]))[0]!, reviews: loop.reviews ?? [], delivery });
 };
 
 /** POST /api/v1/loops/delete {"id"}: the owner removes a loop and its history. */
