@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
@@ -23,8 +24,21 @@ function answerPage(): Plugin {
 // In development the API runs locally under Azure Functions Core Tools (`npm run dev:api`).
 // Two pages: the app (index.html), and the answer page feedback emails link to (answer.html),
 // which works without signing in.
+/** The commit this build is from, shown in the corner of the site; "dev" when git can't say. */
+function buildCommit(): string {
+  try {
+    return execSync('git rev-parse --short HEAD', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || 'dev';
+  } catch {
+    return 'dev';
+  }
+}
+
 export default defineConfig({
   plugins: [react(), answerPage()],
+  define: {
+    __BUILD_COMMIT__: JSON.stringify(buildCommit()),
+    __BUILD_DATE__: JSON.stringify(new Date().toISOString()),
+  },
   server: {
     proxy: {
       '/api': 'http://localhost:7071',
