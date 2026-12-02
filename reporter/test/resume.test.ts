@@ -1,5 +1,11 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { resumeCommand, resumePrompt, safeLoopName } from '../src/resume';
+import { resumeCommand, resumePrompt, resumeScript, safeLoopName } from '../src/resume';
+
+const SID = '91439573-c024-4665-8b04-85ac233e290c';
 
 describe('resume', () => {
   it('builds the prompt from a safe loop name', () => {
@@ -9,10 +15,33 @@ describe('resume', () => {
     expect(prompt).not.toMatch(/["%^&|<>]/);
   });
 
-  it('opens the session in its own folder on Windows, and nothing for an odd session id', () => {
-    const c = resumeCommand({ sessionId: '91439573-c024-4665-8b04-85ac233e290c', cwd: 'C:\\repos\\game' }, '/loop 30m go', 'win32');
-    expect(c?.args[0]).toBe('/d /c start "Loop" /D "C:\\repos\\game" claude --resume 91439573-c024-4665-8b04-85ac233e290c "/loop 30m go"');
-    expect(resumeCommand({ sessionId: 'x & calc', cwd: 'C:\\' }, 'p', 'win32')).toBeNull();
-    expect(resumeCommand({ sessionId: '91439573-c024', cwd: '/home' }, 'p', 'linux')).toBeNull();
+  it('clears the session variables it inherited, and opens a window only on Windows', () => {
+    const script = resumeScript({ sessionId: SID, cwd: 'C:\\repos\\game' }, '/loop 30m go', 'C:\\x\\done', ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'PATH', 'CLAUDE_SETTINGS_PATH'])!;
+    expect(script).toContain('set CLAUDECODE=\r\n');
+    expect(script).toContain('set CLAUDE_CODE_SESSION_ID=\r\n');
+    expect(script).not.toContain('set PATH=');
+    expect(script).not.toContain('set CLAUDE_SETTINGS_PATH=');
+    expect(script).toContain(`call claude --resume ${SID} "/loop 30m go"`);
+    expect(resumeScript({ sessionId: 'x & calc', cwd: 'C:\\' }, 'p', 'd', [])).toBeNull();
+    expect(resumeCommand('C:\\a\\b.cmd', 'win32')?.args[0]).toBe('/d /c start "Loop" "C:\\a\\b.cmd"');
+    expect(resumeCommand('/a/b', 'linux')).toBeNull();
+  });
+
+  // The script run for real, with a stand-in claude that records what it got.
+  it.runIf(process.platform === 'win32')('runs claude without the parent session markers and records its exit code', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'am-resume-'));
+    writeFileSync(join(dir, 'claude.cmd'), `@echo off\r\n(set CLAUDE & echo ARGS %*) > "${dir}\\seen.txt" 2>&1\r\nexit /b 3\r\n`);
+    const done = join(dir, 'done.txt');
+    const script = resumeScript({ sessionId: SID, cwd: dir }, '/loop 30m go', done, ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID'])!;
+    // Without the pause, so the test doesn't wait on a key.
+    writeFileSync(join(dir, 'r.cmd'), script.replace(/^if not .*$/m, ''));
+    spawnSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', join(dir, 'r.cmd')], {
+      env: { ...process.env, PATH: `${dir};${process.env.PATH}`, CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'parent' },
+    });
+    const seen = readFileSync(join(dir, 'seen.txt'), 'utf8');
+    expect(seen).not.toContain('CLAUDECODE=');
+    expect(seen).not.toContain('CLAUDE_CODE_SESSION_ID=');
+    expect(seen).toContain(`ARGS --resume ${SID} "/loop 30m go"`);
+    expect(existsSync(done) && readFileSync(done, 'utf8').trim()).toBe('3');
   });
 });
