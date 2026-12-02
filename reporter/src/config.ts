@@ -23,7 +23,7 @@ export interface Config {
    */
   approvals?: boolean;
   /**
-   * False after `agentctl install --no-auto-update`: this PC ignores the owner's "Auto-update all PCs".
+   * False after `agentctl install --no-auto-update`: this PC ignores the owner's "Update all PCs" (or Auto-update).
    * On unless turned off.
    */
   autoUpdate?: boolean;

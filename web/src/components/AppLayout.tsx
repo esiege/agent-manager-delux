@@ -12,6 +12,7 @@ import {
   Text,
   Tooltip,
 } from '@mantine/core';
+import { INSTRUCTIONS_UPDATED, INSTRUCTIONS_VERSION } from '@agent-manager-delux/shared';
 import { IconLogout } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
@@ -112,6 +113,19 @@ export function AppLayout() {
           <Outlet />
         </Container>
       </AppShell.Main>
+      <VersionTag />
     </AppShell>
+  );
+}
+
+/** The instructions version and the build, small in the bottom corner; it opens the update log. */
+function VersionTag() {
+  const built = new Date(__BUILD_DATE__).toLocaleString();
+  return (
+    <Tooltip label={`Instructions version ${INSTRUCTIONS_VERSION} (${INSTRUCTIONS_UPDATED}) · build ${__BUILD_COMMIT__}, ${built}. Opens what's new.`} openDelay={300} position="top-end">
+      <Anchor href="/instructions.md" target="_blank" rel="noreferrer" className="am-version-tag" underline="never" aria-label={`Version ${INSTRUCTIONS_VERSION}, build ${__BUILD_COMMIT__}: what's new`}>
+        v{INSTRUCTIONS_VERSION} · {__BUILD_COMMIT__}
+      </Anchor>
+    </Tooltip>
   );
 }

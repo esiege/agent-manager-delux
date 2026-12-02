@@ -6,7 +6,7 @@ Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks wh
 
 ## What's new
 
-The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after "Auto-update all PCs".
+The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
 
 ### Version 16 · 2026-12-02
 
@@ -330,7 +330,7 @@ A good prompt for the loop itself is short, because the instructions live in the
 
 ### Updates from Agent Manager Delux
 
-Once this PC is set up, the person can update it from the site: **Auto-update all PCs** on the Instructions tab. At its next heartbeat (about a minute, while a session is open), agentctl downloads the new `agentctl.js` from the same site, checks that its SHA-256 matches what the site says it deployed and that it runs, keeps the old one as `agentctl.js.bak`, installs the new one and restarts its heartbeat. Nothing for you to do. To turn this off on a PC:
+Once this PC is set up, the person can update it from the site: **Update all PCs** on the Instructions tab, or **Auto-update** there to move every PC to each new version as it's deployed. At its next heartbeat (about a minute, while a session is open), agentctl downloads the new `agentctl.js` from the same site, checks that its SHA-256 matches what the site says it deployed and that it runs, keeps the old one as `agentctl.js.bak`, installs the new one and restarts its heartbeat. Nothing for you to do. To turn this off on a PC:
 
 ```bash
 node "$HOME/.agent-manager/agentctl.js" install --no-auto-update

@@ -924,7 +924,7 @@ export function LoopsPage() {
           <Anchor component={Link} to="/instructions" size="sm">
             Instructions
           </Anchor>{' '}
-          tab. PCs need agentctl version 9: press Auto-update all PCs there first.
+          tab. PCs need agentctl version 9: press Update all PCs there first.
         </EmptyState>
       ) : (
         <>
