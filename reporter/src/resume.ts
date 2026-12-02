@@ -56,11 +56,47 @@ export function resumeScript(session: Pick<SessionRecord, 'sessionId' | 'cwd'>, 
   ].join('\r\n');
 }
 
-/** The command that opens a new window running the script. Windows only, for now. */
-export function resumeCommand(script: string, platform = process.platform): { file: string; args: string[] } | null {
+/** The Claude Code extension's link that reopens a session in VS Code, with a prompt for it. */
+export function vscodeLink(sessionId: string, prompt: string): string {
+  return `vscode://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}&prompt=${encodeURIComponent(prompt)}`;
+}
+
+/**
+ * The batch file for a session that ran in VS Code: it brings up (or opens) the window for the
+ * session's folder, then hands VS Code the extension's link, so the session comes back in its
+ * editor tab rather than in a console. Only a failure to reach VS Code writes to `done`.
+ */
+export function vscodeResumeScript(session: Pick<SessionRecord, 'sessionId' | 'cwd'>, prompt: string, done: string, inherited: string[]): string | null {
+  if (!SESSION_ID.test(session.sessionId)) return null;
+  const clean = (s: string) => s.replace(/["%^&|<>\r\n]/g, '');
+  // In a batch file a % must be doubled; the link is quoted, so its & stays literal.
+  const link = vscodeLink(session.sessionId, clean(prompt)).replace(/%/g, '%%');
+  return [
+    '@echo off',
+    ...inherited.filter((n) => /^CLAUDE(CODE|_CODE_\w+)$/.test(n)).map((n) => `set ${n}=`),
+    `cd /d "${clean(session.cwd)}"`,
+    // `call`, so code.cmd comes back here; it focuses the folder's window, or opens one.
+    `call code "${clean(session.cwd)}"`,
+    `set CODE=%ERRORLEVEL%`,
+    `if not "%CODE%"=="0" (> "${clean(done)}" echo %CODE% & exit /b %CODE%)`,
+    // Give the window a moment to be the one the link goes to.
+    'ping -n 4 127.0.0.1 > nul',
+    `start "" "${link}"`,
+    '',
+  ].join('\r\n');
+}
+
+/**
+ * The command that runs the script. A console session gets a new window of its own; a VS Code
+ * session's script runs hidden, since VS Code is its window. Windows only, for now.
+ */
+export function resumeCommand(script: string, platform = process.platform, hidden = false): { file: string; args: string[]; hidden?: boolean } | null {
   if (platform !== 'win32') return null;
+  const file = process.env.ComSpec ?? 'cmd.exe';
+  const quoted = `"${script.replace(/"/g, '')}"`;
+  if (hidden) return { file, args: [`/d /c ${quoted}`], hidden: true };
   // `start` opens a console of its own; the title comes first, quoted.
-  return { file: process.env.ComSpec ?? 'cmd.exe', args: [`/d /c start "Loop" "${script.replace(/"/g, '')}"`] };
+  return { file, args: [`/d /c start "Loop" ${quoted}`] };
 }
 
 /** How long a reopened session must last for Resume to count as working. */
@@ -76,7 +112,7 @@ export async function resumeLoops(config: Config, orders: LoopResumeOrder[] | un
     logLine(`resume: ${order.name}: ${reason}`);
     return ack(config, { loop: order.loop, machine: config.machine, status: 'failed', reason });
   };
-  const opened: { order: LoopResumeOrder; done: string; sessionId: string }[] = [];
+  const opened: { order: LoopResumeOrder; done: string; sessionId: string; inVscode: boolean }[] = [];
   for (const order of orders ?? []) {
     const fail = fails(order);
     if (!config.messages) {
@@ -105,8 +141,11 @@ export async function resumeLoops(config: Config, orders: LoopResumeOrder[] | un
     const done = join(dir, `${order.loop}.exit`);
     const file = join(dir, `${order.loop}.cmd`);
     rmSync(done, { force: true });
-    const script = resumeScript(session, resumePrompt(order), done, Object.keys(process.env));
-    const command = script ? resumeCommand(file) : null;
+    // A session that ran in VS Code comes back there, through the extension; others in a console.
+    const inVscode = session.details.surface === 'vscode';
+    const build = inVscode ? vscodeResumeScript : resumeScript;
+    const script = build(session, resumePrompt(order), done, Object.keys(process.env));
+    const command = script ? resumeCommand(file, process.platform, inVscode) : null;
     if (!script || !command) {
       await fail('Its session id is not one agentctl can pass on');
       continue;
@@ -118,25 +157,29 @@ export async function resumeLoops(config: Config, orders: LoopResumeOrder[] | un
       await fail(`Couldn't open it: ${(e as Error).message}`);
       continue;
     }
-    opened.push({ order, done, sessionId: session.sessionId });
+    opened.push({ order, done, sessionId: session.sessionId, inVscode });
   }
   if (opened.length === 0) return;
   // A session that ends at once didn't start: say so, rather than that it opened.
   await new Promise((r) => setTimeout(r, settleMs));
-  for (const { order, done, sessionId } of opened) {
+  for (const { order, done, sessionId, inVscode } of opened) {
     const code = existsSync(done) ? readFileSync(done, 'utf8').trim() : null;
+    if (code !== null && inVscode) {
+      await fails(order)(`Couldn't reach VS Code on ${config.machine} (the code command ended with ${code || '?'}): is it on the PATH?`);
+      continue;
+    }
     if (code !== null) {
       await fails(order)(`Claude Code started but ended at once (exit code ${code || '?'}); its window on ${config.machine} shows what it said`);
       continue;
     }
-    logLine(`resume: reopened ${sessionId} for ${order.name}`);
+    logLine(`resume: reopened ${sessionId} for ${order.name}${inVscode ? ' in VS Code' : ''}`);
     await ack(config, { loop: order.loop, machine: config.machine, status: 'opened' });
   }
 }
 
-function spawnWindow(command: { file: string; args: string[] }, cwd: string): Promise<void> {
+function spawnWindow(command: { file: string; args: string[]; hidden?: boolean }, cwd: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command.file, command.args, { cwd, detached: true, stdio: 'ignore', windowsVerbatimArguments: true });
+    const child = spawn(command.file, command.args, { cwd, detached: true, stdio: 'ignore', windowsVerbatimArguments: true, windowsHide: !!command.hidden });
     child.once('error', reject);
     child.once('spawn', () => {
       child.unref();

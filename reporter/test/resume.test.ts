@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { resumeCommand, resumePrompt, resumeScript, safeLoopName } from '../src/resume';
+import { resumeCommand, resumePrompt, resumeScript, safeLoopName, vscodeLink, vscodeResumeScript } from '../src/resume';
 
 const SID = '91439573-c024-4665-8b04-85ac233e290c';
 
@@ -25,6 +25,18 @@ describe('resume', () => {
     expect(resumeScript({ sessionId: 'x & calc', cwd: 'C:\\' }, 'p', 'd', [])).toBeNull();
     expect(resumeCommand('C:\\a\\b.cmd', 'win32')?.args[0]).toBe('/d /c start "Loop" "C:\\a\\b.cmd"');
     expect(resumeCommand('/a/b', 'linux')).toBeNull();
+  });
+
+  it('reopens a VS Code session through the extension link, in a hidden script', () => {
+    expect(vscodeLink(SID, '/loop 30m go on')).toBe(`vscode://anthropic.claude-code/open?session=${SID}&prompt=%2Floop%2030m%20go%20on`);
+    const script = vscodeResumeScript({ sessionId: SID, cwd: 'C:\\repos\\game' }, '/loop 30m go', 'C:\\x\\done', ['CLAUDECODE'])!;
+    expect(script).toContain('set CLAUDECODE=\r\n');
+    expect(script).toContain('call code "C:\\repos\\game"');
+    // Percent signs doubled for the batch file.
+    expect(script).toContain(`start "" "vscode://anthropic.claude-code/open?session=${SID}&prompt=%%2Floop%%2030m%%20go"`);
+    expect(script).not.toContain('claude --resume');
+    expect(vscodeResumeScript({ sessionId: 'x & calc', cwd: 'C:\\' }, 'p', 'd', [])).toBeNull();
+    expect(resumeCommand('C:\\a\\b.cmd', 'win32', true)).toMatchObject({ args: ['/d /c "C:\\a\\b.cmd"'], hidden: true });
   });
 
   // The script run for real, with a stand-in claude that records what it got.
