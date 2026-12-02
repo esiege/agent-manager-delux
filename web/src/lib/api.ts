@@ -169,6 +169,7 @@ export const api = {
   /** Edits a loop's instructions, asks for another cadence, or pauses it. Only what's given changes. */
   updateLoop: (id: string, change: Omit<LoopUpdateInput, 'id'>) => request<{ loop: LoopView }>('/loops/update', { method: 'POST', body: { id, ...change } }),
   commentOnLoop: (id: string, text: string) => request<LoopCommentResponse>('/loops/comment', { method: 'POST', body: { id, text } }),
+  resumeLoop: (id: string, cancel = false) => request<{ loop: LoopView }>('/loops/resume', { method: 'POST', body: { id, ...(cancel ? { cancel } : {}) } }),
   deleteLoop: (id: string) => request<{ ok: true }>('/loops/delete', { method: 'POST', body: { id } }),
   respondFeedback: (input: RespondFeedbackInput) =>
     request<{ feedback: Feedback }>('/feedback/respond', { method: 'POST', body: input }),

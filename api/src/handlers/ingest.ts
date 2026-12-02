@@ -21,7 +21,7 @@ import { notify, sweepLost } from '../alerts';
 import { agentctlForHeartbeat } from './agentctl';
 import { requireKey } from '../auth';
 import { fail, ok, publicOrigin, readJson, type Handler } from '../http';
-import { countForLoop } from './loops';
+import { countForLoop, resumeOrdersFor } from './loops';
 
 // A heartbeat doesn't rewrite an agent that reported this recently; it's already fresh.
 const FRESH_MS = 20_000;
@@ -264,12 +264,14 @@ export const heartbeat: Handler = async (req, ctx) => {
     await sweepLost(ctx, publicOrigin(req, ctx.env));
   }
   const update = await agentctlForHeartbeat(req, ctx, input);
+  const resume = await resumeOrdersFor(ctx, input.machine, Boolean(input.test));
   const body: HeartbeatResponse = {
     ok: true,
     test: Boolean(input.test),
     stored: { alive: input.agentIds.length - unknown.length, stopped, unknown },
     warnings: result.warnings,
     ...(update ? { update } : {}),
+    ...(resume.length ? { resume } : {}),
   };
   return ok(body);
 };

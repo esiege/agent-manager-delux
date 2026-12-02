@@ -1,6 +1,6 @@
 # Agent Manager Delux: update to the latest
 
-Updated: **2026-12-02** · Instructions version: **16**
+Updated: **2026-12-02** · Instructions version: **17**
 
 You are an AI agent on a PC that already reports to Agent Manager Delux, and the person wants this PC on the latest version. This page tells you how. It takes a minute and changes nothing else on the PC. (Setting up a new PC? Use `$MANAGER_URL/instructions.md` instead.)
 
@@ -12,7 +12,7 @@ Run:
 node "$HOME/.agent-manager/agentctl.js" version
 ```
 
-- It prints `agentctl, instructions version 16 (2026-12-02)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
+- It prints `agentctl, instructions version 17 (2026-12-02)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
 - It prints an older version, a version without a date, or nothing (the file is missing): follow the steps below. If the file is missing, this PC was never set up: follow `$MANAGER_URL/instructions.md` instead.
 
 - **`$MANAGER_URL`** below means the address you fetched this page from, without `/update.md` (for example `https://agents.example.net`).

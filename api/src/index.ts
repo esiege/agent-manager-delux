@@ -15,7 +15,7 @@ import { ackMessage, inbox, sendMessage } from './handlers/messages';
 import { hideAgents } from './handlers/hide';
 import { resolvePermission } from './handlers/permissions';
 import { reporting } from './handlers/reporting';
-import { agentCommentOnLoop, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, setLoopStatus, setLoop, startLoopRun, updateLoop } from './handlers/loops';
+import { agentCommentOnLoop, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, startLoopRun, updateLoop } from './handlers/loops';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, createRelease, deleteRelease, listReleases, moveReleases, releaseScreenshot } from './handlers/releases';
 import {
@@ -110,6 +110,8 @@ register('agentCommentOnLoop', 'POST', 'v1/loops/agent-comment', agentCommentOnL
 register('updateLoop', 'POST', 'v1/loops/update', updateLoop);
 register('commentOnLoop', 'POST', 'v1/loops/comment', commentOnLoop);
 register('deleteLoop', 'POST', 'v1/loops/delete', deleteLoop);
+register('resumeLoop', 'POST', 'v1/loops/resume', resumeLoop);
+register('resumeLoopAck', 'POST', 'v1/loops/resume-ack', resumeLoopAck);
 
 register('listKeys', 'GET', 'v1/keys', listKeys);
 register('createKey', 'POST', 'v1/keys', createKey);

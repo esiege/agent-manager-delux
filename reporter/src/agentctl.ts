@@ -34,7 +34,8 @@ import {
   releaseNameOf,
   LIMITS,
   LOOP_STATUS_OTHER,
-  loopStatusName,
+  standardLoopStatus,
+  LOOP_STATUSES,
   type ReportInput,
   type ReportResponse,
   type ReportedState,
@@ -757,7 +758,7 @@ function loopStatusesUsed(loop: Loop): string[] {
   const seconds: Record<string, number> = {};
   for (const d of Object.values(loop.days ?? {})) {
     for (const [raw, s] of Object.entries(d.statusSeconds)) {
-      const name = loopStatusName(raw);
+      const name = standardLoopStatus(raw);
       if (name && name !== LOOP_STATUS_OTHER) seconds[name] = (seconds[name] ?? 0) + s;
     }
   }
@@ -853,7 +854,7 @@ async function loopCommand(args: ParsedArgs) {
       const used = loopStatusesUsed(loop);
       console.log(
         `\nStatus (required): name what the run is doing now, and again each time that changes, so the person sees where its time went:\n  agentctl loop status <name>\n` +
-          `A status is a short category, ${used.length ? `the same ones each run. This loop used: ${used.join(', ')}` : 'such as Build, Tests, Code, Commit, Feedback or Locked'}. ` +
+          `It must be one of: ${LOOP_STATUSES.join(', ')}${used.length ? ` (this loop mostly uses ${used.join(', ')})` : ''}. Details and numbers go in the note of loop end, never the status. ` +
           `${loop.status ? `It's "${loop.status.name}" now. ` : ''}A run that names none can't end without --status.`,
       );
       console.log(

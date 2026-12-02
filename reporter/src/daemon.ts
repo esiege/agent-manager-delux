@@ -13,6 +13,7 @@ import { checkInbox } from './inbox';
 import { paths } from './paths';
 import { agentctlState, fileSha256, selfUpdate, settleAttempt, shouldUpdate } from './selfupdate';
 import { isAlive } from './proc';
+import { resumeLoops } from './resume';
 import { post } from './send';
 import { listSessions, listSubagents, pruneSessions, removeSubagent, writeSession, type SessionRecord } from './sessions';
 
@@ -111,6 +112,8 @@ export async function beat(config: Config, runningSha: string | null = null): Pr
     const s = live.find((x) => x.agentId === id);
     if (s) await post(config, '/report', fullReport(config, s, 'idle', 'Reconnected')).catch((e: Error) => logLine(`heartbeat: ${e.message}`));
   }
+  // The owner pressed Resume on a loop whose session was here.
+  if (res.resume?.length) await resumeLoops(config, res.resume);
   // The owner asked every PC to update: install the new agentctl, which restarts this heartbeat.
   if (runningSha && shouldUpdate(config, res.update, runningSha)) await selfUpdate(res.update);
   return live.length;

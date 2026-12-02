@@ -12,6 +12,9 @@ import {
   LOOP_STATUS_OTHER,
   LOOP_STATUS_WAITING,
   autoCadenceSeconds,
+  LOOP_RESUME_WAIT_MS,
+  type LoopResumeAckInput,
+  type LoopResumeOrder,
   effectiveState,
   loopJobEnd,
   loopJobStretches,
@@ -345,6 +348,8 @@ export const startLoopRun: Handler = async (req, ctx) => {
     runCount: loop.runCount + (carried ? 0 : 1),
     lastRunAt: at,
     instructionsSeenRev: loop.instructionsRev,
+    // Running again is what resuming was for.
+    resume: null,
     comments: loop.comments.map((c) => (c.deliveredAt ? c : { ...c, deliveredAt: at })),
     status,
     updatedAt: at,
@@ -678,6 +683,63 @@ export const agentCommentOnLoop: Handler = async (req, ctx) => {
 };
 
 /** POST /api/v1/loops/delete {"id"}: the owner removes a loop and its history. */
+/**
+ * POST /api/v1/loops/resume: the owner asks to resume a loop whose session is gone. Its PC's
+ * heartbeat reopens that session, in its own folder, and asks it to carry on the loop.
+ */
+export const resumeLoop: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = readJson(req, 4096) as { id?: unknown; cancel?: unknown };
+  if (typeof raw?.id !== 'string' || !LOOP_ID.test(raw.id)) throw new HttpError(400, 'id is required: the loop to resume');
+  const found = await loopOr404(ctx, raw.id);
+  const at = ctx.now().toISOString();
+  let loop: Loop;
+  if (raw.cancel === true) loop = { ...found, resume: null, updatedAt: at };
+  else {
+    const agent = await ctx.store.getAgent(found.agentId);
+    if (agent && agent.state !== 'stopped') throw new HttpError(409, 'Its session is still open: comment on the loop instead, and it reads that at its next run');
+    if (found.kind !== 'claude-code') throw new HttpError(409, 'Only loops run by Claude Code sessions can be resumed from here');
+    loop = { ...found, paused: false, resume: { at, by: owner.login, machine: found.machine, agentId: found.agentId, sentAt: null, status: null, reason: null }, updatedAt: at };
+  }
+  await ctx.store.putLoop(loop);
+  return ok({ loop: (await view(ctx, [loop]))[0]! });
+};
+
+/** POST /api/v1/loops/resume-ack, with a machine key: the PC says whether it reopened the session. */
+export const resumeLoopAck: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const raw = readJson(req, 4096) as Partial<LoopResumeAckInput> | null;
+  if (typeof raw?.loop !== 'string' || !LOOP_ID.test(raw.loop) || typeof raw.machine !== 'string' || (raw.status !== 'opened' && raw.status !== 'failed')) {
+    throw new HttpError(400, 'Give loop, machine and status (opened or failed)');
+  }
+  const found = await loopOr404(ctx, raw.loop);
+  if (!found.resume || found.resume.machine !== raw.machine) throw new HttpError(409, 'No resume of this loop is waiting for this PC');
+  const reason = typeof raw.reason === 'string' ? maskSecrets(raw.reason.slice(0, 300)) : null;
+  const at = ctx.now().toISOString();
+  const loop: Loop = { ...found, resume: { ...found.resume, status: raw.status, reason }, updatedAt: at };
+  await ctx.store.putLoop(loop);
+  return ok({ ok: true });
+};
+
+/** The resume orders waiting for a PC's heartbeat; each is marked sent. Orders past LOOP_RESUME_WAIT_MS are given up. */
+export async function resumeOrdersFor(ctx: Ctx, machine: string, test: boolean): Promise<LoopResumeOrder[]> {
+  const now = ctx.now();
+  const orders: LoopResumeOrder[] = [];
+  for (const loop of await ctx.store.listLoops(MAX_LOOPS)) {
+    const r = loop.resume;
+    if (!r || r.machine !== machine || r.status !== null) continue;
+    // Sent and not answered within a couple of beats: send it again, until it's given up.
+    if (r.sentAt && now.getTime() - Date.parse(r.sentAt) < 3 * 60_000) continue;
+    if (now.getTime() - Date.parse(r.at) > LOOP_RESUME_WAIT_MS) {
+      if (!test) await ctx.store.putLoop({ ...loop, resume: { ...r, status: 'failed', reason: `${machine} didn't take it within ${LOOP_RESUME_WAIT_MS / 60_000} minutes: is a session open there, and agentctl up to date?` } });
+      continue;
+    }
+    orders.push({ loop: loop.id, agentId: r.agentId, name: loop.name, cadenceSeconds: loop.wantedCadenceSeconds ?? loop.cadenceSeconds });
+    if (!test) await ctx.store.putLoop({ ...loop, resume: { ...r, sentAt: now.toISOString() } });
+  }
+  return orders;
+}
+
 export const deleteLoop: Handler = async (req, ctx) => {
   requireOwnerWrite(req, ctx);
   const raw = readJson(req, 4096) as { id?: unknown };

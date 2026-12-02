@@ -1,12 +1,17 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **16** · Updated: **2026-12-02**
+Instructions version: **17** · Updated: **2026-12-02**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 17 · 2026-12-02
+
+- **Loop statuses are a fixed list now**: Orient, Plan, Code, Build, Tests, Debug, Profile, Review, Commit, Release, Docs, Design, Art, Feedback, Cleanup, Locked, Waiting. Anything else (numbers, item names) is refused; common other words are taken as one of them. Put details in the note of `loop end`. If this project's loop instructions name other statuses, change them to these (`agentctl loop set`).
+- **Resume**: the person can resume a loop whose session is gone from the Loops tab. With messages on, agentctl reopens that session in a window of its own and asks it to carry on the loop.
 
 ### Version 16 · 2026-12-02
 
@@ -286,10 +291,12 @@ there, ask for another cadence, pause it and comment on it, so the loop works li
    used before: reuse them. Time no status covers shows as "No status named", and a run that did
    something but named no status can't end until you say which its time was:
    `loop end "<note>" --status Build`.
-   A status is a short category you reuse, not a sentence: "Build", "Tests", "Playtest",
-   "Imports", and "Locked" while you wait for something another loop has (an editor, a device).
-   Three words at most, with no details: the manager refuses a sentence, and cuts "Build: the
-   letters fix" to "Build". What the run did goes in the note of `loop end`.
+   A status is one of these, and nothing else: Orient, Plan, Code, Build, Tests, Debug, Profile,
+   Review, Commit, Release, Docs, Design, Art, Feedback, Cleanup, Locked (while you wait for
+   something another loop has: an editor, a device, the lock) and Waiting. The manager takes
+   common other words as them ("testing" is Tests, "deploy" is Release, "Build: the letters fix"
+   is Build) and refuses anything else, such as numbers or item names. What the run did, which
+   item and any numbers go in the note of `loop end`.
    The tab adds up each loop's time in each status, so the person sees where the loops' hours go
    and how much of them is waiting. It lasts until the next status or the end of the run
    (`loop status --clear` ends it early). Use the same names across loops, so they add up.

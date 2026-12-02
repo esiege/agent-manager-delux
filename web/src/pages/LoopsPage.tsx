@@ -22,7 +22,7 @@ import {
   type TokenUsage,
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, Checkbox, Group, Pagination, Paper, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconExternalLink, IconPencil, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
+import { IconCopy, IconExternalLink, IconPencil, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow, NOTHING, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
@@ -204,6 +204,9 @@ function RunBar({ loop, run, now, colorOf, longest, plain }: { loop: LoopView; r
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+/** How wide a run bar's callout is (styles.css .am-run-callout). */
+const CALLOUT_WIDTH = 300;
+
 /** The legend's name for the time between runs. */
 const IDLE = 'Idle';
 const IDLE_COLOR = '#000000';
@@ -226,6 +229,7 @@ function idleAfter(loop: LoopView, run: LoopRun, now: number): { from: number; t
  */
 function RunTimeline({ loop, run, now, colorOf, longest, showIdle }: { loop: LoopView; run: LoopRun; now: number; colorOf: ColorOf; longest: number; showIdle: boolean }) {
   const [hover, setHover] = useState<number | 'idle' | null>(null);
+  const box = useRef<HTMLDivElement>(null);
   const sections = runSections(loop, run, [], now).filter((s) => s.to > s.from);
   const seconds = runSpanSeconds(loop, run, now);
   const width = Math.max(3, Math.min(100, (seconds / longest) * 100));
@@ -246,10 +250,19 @@ function RunTimeline({ loop, run, now, colorOf, longest, showIdle }: { loop: Loo
   const shade = (name: string) => (name === IDLE ? '#6b6b6b' : colorOf(name));
   const going = runGoing(loop, run, now);
   const about = going ? 'Running' : run.idle && !run.note ? 'Nothing to do' : (run.note ?? 'No note');
+  // The callout stays inside the row; its pointer moves to stay over the stretch.
+  const rowWidth = box.current?.offsetWidth ?? 0;
+  const at = (center / 100) * rowWidth;
+  const half = CALLOUT_WIDTH / 2;
+  const left = rowWidth > CALLOUT_WIDTH ? Math.min(Math.max(at, half), rowWidth - half) : at;
   return (
-    <div className="am-run-timeline" onMouseLeave={() => setHover(null)}>
+    <div className="am-run-timeline" ref={box} onMouseLeave={() => setHover(null)}>
       {shown && (
-        <div className="am-run-callout" style={{ left: `clamp(110px, ${center}%, calc(100% - 110px))`, ['--am-callout-color' as string]: shade(shown.name) }} role="status">
+        <div
+          className="am-run-callout"
+          style={{ left: rowWidth ? `${left}px` : `${center}%`, ['--am-callout-color' as string]: shade(shown.name), ['--am-pointer-dx' as string]: `${at - left}px` }}
+          role="status"
+        >
           <div className="am-run-callout-head">
             <span className="am-share-dot" style={{ background: shown.name === IDLE ? IDLE_COLOR : colorOf(shown.name) }} aria-hidden />
             <strong>{shown.name}</strong>
@@ -327,7 +340,8 @@ function Fact({ label, value, note }: { label: string; value: string; note?: str
  * The loop is the project's and its name's, so that session carries on with its instructions,
  * comments and history.
  */
-function RestartLoop({ loop }: { loop: LoopView }) {
+function RestartLoop({ loop, onChanged }: { loop: LoopView; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
   const cadence = cadenceFlag(loop.wantedCadenceSeconds ?? loop.cadenceSeconds ?? 1800);
   const prompt =
     `/loop ${cadence} Carry on the Agent Manager loop "${loop.name}": start each run with ` +
@@ -335,17 +349,59 @@ function RestartLoop({ loop }: { loop: LoopView }) {
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(prompt);
-      notifySuccess(`Copied. Paste it into a new Claude Code session in ${loop.project ?? 'the project'}${loop.machine ? ` on ${loop.machine}` : ''}: it carries on this loop, history and all.`);
+      notifySuccess(`Copied. Paste it into a Claude Code session in ${loop.project ?? 'the project'}: it carries on this loop, history and all.`);
     } catch (err) {
       notifyError(err, "Couldn't copy");
     }
   };
+  const resume = async (cancel = false) => {
+    setBusy(true);
+    try {
+      await api.resumeLoop(loop.id, cancel);
+      notifySuccess(cancel ? 'Resume called off' : `Asked ${loop.machine} to reopen the session: it opens in a window there within a minute or so`);
+      onChanged();
+    } catch (err) {
+      notifyError(err, "Couldn't resume it");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const r = loop.resume;
+  const waiting = r && r.status === null;
+  const state = !r
+    ? null
+    : r.status === 'opened'
+      ? `Reopened on ${r.machine}: it shows as running at its first run.`
+      : r.status === 'failed'
+        ? `Couldn't resume: ${r.reason ?? 'no reason given'}`
+        : r.sentAt
+          ? `${r.machine} is reopening it…`
+          : `Waiting for ${r.machine} to pick it up…`;
   return (
-    <Tooltip label={`Copies a /loop prompt for a new session in ${loop.project ?? 'the project'}. It picks this loop up by its name.`} multiline maw={280}>
-      <Button size="xs" variant="light" leftSection={<IconPlayerPlayFilled size={14} />} onClick={() => void copy()}>
-        Restart
-      </Button>
-    </Tooltip>
+    <Stack gap={2} align="flex-end" maw={300}>
+      <Group gap={4} wrap="nowrap">
+        <Tooltip label={`Reopens the session that ran it on ${loop.machine}, in a window of its own, and asks it to carry on. Needs messages on there (agentctl install --allow-messages).`} multiline maw={280}>
+          <Button size="xs" variant="light" loading={busy || Boolean(waiting)} leftSection={<IconPlayerPlayFilled size={14} />} onClick={() => void resume()}>
+            Resume
+          </Button>
+        </Tooltip>
+        <Tooltip label="Copy a /loop prompt to paste into a session yourself">
+          <ActionIcon size="lg" variant="default" onClick={() => void copy()} aria-label="Copy a /loop prompt">
+            <IconCopy size={14} />
+          </ActionIcon>
+        </Tooltip>
+      </Group>
+      {state && (
+        <Text size="xs" c={r?.status === 'failed' ? 'red' : 'dimmed'} ta="right">
+          {state}{' '}
+          {waiting && (
+            <Anchor component="button" type="button" size="xs" onClick={() => void resume(true)}>
+              Call off
+            </Anchor>
+          )}
+        </Text>
+      )}
+    </Stack>
   );
 }
 
@@ -988,7 +1044,7 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
               </Text>
             </div>
             {/* With its agent gone, a new session in the project picks it up by its name, history and all. */}
-            {status === 'stopped' && !loop.paused && <RestartLoop loop={loop} />}
+            {status === 'stopped' && !loop.paused && <RestartLoop loop={loop} onChanged={onChanged} />}
             {/* With its agent gone nothing runs it, so there's nothing to pause; a paused loop can still be resumed. */}
             {(loop.paused || status !== 'stopped') && (
               <Tooltip label={loop.paused ? 'Resume: the agent carries on at its next run' : 'Pause: the agent does nothing at each run until you resume it'} multiline maw={260}>

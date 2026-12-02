@@ -4,7 +4,7 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 16;
+export const INSTRUCTIONS_VERSION = 17;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-02';
 
@@ -902,6 +902,25 @@ export interface ReportResponse extends WriteResponse<Agent> {
 export interface HeartbeatResponse extends WriteResponse<{ alive: number; stopped: string[]; unknown: string[] }> {
   /** Present when the owner asked every PC to update and this one runs a different agentctl. */
   update?: { requestedAt: string; sha256: string; url: string };
+  /** Loops the owner asked to resume whose last session was on this PC (agentctl acts on them only with messages on). */
+  resume?: LoopResumeOrder[];
+}
+
+/** One loop to resume: agentctl reopens the session that ran it, in its own folder, and asks it to carry on. */
+export interface LoopResumeOrder {
+  loop: string;
+  /** The session that ran it last: agentctl looks up its folder and session id on this PC. */
+  agentId: string;
+  name: string;
+  cadenceSeconds: number | null;
+}
+
+/** POST /api/v1/loops/resume-ack, with a machine key: what agentctl did with a resume order. */
+export interface LoopResumeAckInput {
+  loop: string;
+  machine: string;
+  status: 'opened' | 'failed';
+  reason?: string;
 }
 
 export interface AgentsResponse {
@@ -1682,8 +1701,69 @@ export function loopStatusName(raw: string): string | null {
   return head;
 }
 
-/** How a status kept from before names were checked is shown: its category, or Other. */
-export const shownLoopStatus = (raw: string) => (raw === LOOP_STATUS_OTHER ? raw : (loopStatusName(raw) ?? LOOP_STATUS_OTHER));
+/**
+ * The statuses a loop can name, so every loop's time adds up the same way. Agents pick one of
+ * these; common other words for them (LOOP_STATUS_ALIASES) are taken as them.
+ */
+export const LOOP_STATUSES = [
+  'Orient',
+  'Plan',
+  'Code',
+  'Build',
+  'Tests',
+  'Debug',
+  'Profile',
+  'Review',
+  'Commit',
+  'Release',
+  'Docs',
+  'Design',
+  'Art',
+  'Feedback',
+  'Cleanup',
+  'Locked',
+  'Waiting',
+] as const;
+
+/** Other words agents use for the statuses, lower case. */
+export const LOOP_STATUS_ALIASES: Record<string, (typeof LOOP_STATUSES)[number]> = {
+  orienting: 'Orient', read: 'Orient', reading: 'Orient', setup: 'Orient', start: 'Orient', starting: 'Orient', triage: 'Orient', research: 'Orient',
+  planning: 'Plan', scope: 'Plan', scoping: 'Plan',
+  coding: 'Code', implement: 'Code', implementing: 'Code', fix: 'Code', fixing: 'Code', edit: 'Code', editing: 'Code', refactor: 'Code', refactoring: 'Code', dev: 'Code', work: 'Code', working: 'Code',
+  building: 'Build', compile: 'Build', compiling: 'Build', bake: 'Build', baking: 'Build',
+  test: 'Tests', testing: 'Tests', verify: 'Tests', verifying: 'Tests', check: 'Tests', checks: 'Tests', checking: 'Tests', qa: 'Tests',
+  debugging: 'Debug', investigate: 'Debug', investigating: 'Debug', diagnose: 'Debug',
+  perf: 'Profile', profiling: 'Profile', optimize: 'Profile', optimizing: 'Profile', benchmark: 'Profile', benchmarking: 'Profile',
+  reviewing: 'Review', audit: 'Review',
+  committing: 'Commit', push: 'Commit', pushing: 'Commit', merge: 'Commit', merging: 'Commit',
+  deploy: 'Release', deploying: 'Release', ship: 'Release', shipping: 'Release', releasing: 'Release', upload: 'Release', uploading: 'Release', publish: 'Release', publishing: 'Release',
+  doc: 'Docs', documentation: 'Docs', writing: 'Docs',
+  designing: 'Design',
+  asking: 'Feedback',
+  cleaning: 'Cleanup', clean: 'Cleanup', prune: 'Cleanup', pruning: 'Cleanup', tidy: 'Cleanup',
+  lock: 'Locked', queued: 'Locked', queue: 'Locked', blocked: 'Locked',
+  wait: 'Waiting', idle: 'Waiting', sleeping: 'Waiting',
+};
+
+/**
+ * The standard status in what a loop said: "Build: finger-post letters fix" and "building" are
+ * Build. Null when it's none of LOOP_STATUSES or their other words ("1543", "1403 round d").
+ */
+export function standardLoopStatus(raw: string): (typeof LOOP_STATUSES)[number] | null {
+  const head = loopStatusName(raw);
+  if (!head) return null;
+  const key = head.toLowerCase();
+  const first = key.split(' ')[0]!;
+  for (const k of [key, first]) {
+    const exact = LOOP_STATUSES.find((s) => s.toLowerCase() === k);
+    if (exact) return exact;
+    if (LOOP_STATUS_ALIASES[k]) return LOOP_STATUS_ALIASES[k]!;
+  }
+  return null;
+}
+
+/** How a status is shown: its standard name, or Other for one kept from before they were checked. */
+export const shownLoopStatus = (raw: string) => (raw === LOOP_STATUS_OTHER ? raw : (standardLoopStatus(raw) ?? LOOP_STATUS_OTHER));
 /** A status longer than this is counted as this long: the loop forgot to say it ended. */
 export const LOOP_STATUS_MAX_SECONDS = 12 * 3600;
 
@@ -1718,6 +1798,8 @@ export interface Loop {
   title?: string | null;
   /** The owner set its cadence to follow its runs: after each run it's asked for autoCadenceSeconds(runs). */
   autoCadence?: boolean;
+  /** The owner asked to resume it: its PC's heartbeat reopens the session that ran it. */
+  resume?: LoopResume | null;
   /** Newest first, the latest LIMITS.loopRunsKept. */
   runs: LoopRun[];
   runCount: number;
@@ -1738,6 +1820,21 @@ export interface Loop {
   createdAt: string;
   updatedAt: string;
 }
+
+export interface LoopResume {
+  at: string;
+  by: string;
+  machine: string;
+  agentId: string;
+  /** When the PC's heartbeat took the order; null until then. */
+  sentAt: string | null;
+  /** What the PC did: null until it says. */
+  status: 'opened' | 'failed' | null;
+  reason: string | null;
+}
+
+/** How long a resume order waits for its PC before it's given up. */
+export const LOOP_RESUME_WAIT_MS = 15 * 60_000;
 
 /** A loop with how its agent is doing now. */
 export interface LoopView extends Loop {

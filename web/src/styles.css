@@ -1442,8 +1442,8 @@
   bottom: calc(100% + 8px);
   z-index: 5;
   transform: translateX(-50%);
-  min-width: 200px;
-  max-width: 340px;
+  box-sizing: border-box;
+  width: 300px;
   padding: 6px 10px;
   border: 1px solid color-mix(in srgb, var(--am-callout-color) 60%, var(--mantine-color-default-border));
   border-radius: var(--mantine-radius-md);
@@ -1461,7 +1461,7 @@
   content: '';
   position: absolute;
   top: 100%;
-  left: 50%;
+  left: calc(50% + var(--am-pointer-dx, 0px));
   width: 8px;
   height: 8px;
   border-right: inherit;

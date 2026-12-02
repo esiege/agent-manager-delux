@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   OWNER_WRITE_HEADER,
   type CreateKeyResponse,
+  type HeartbeatResponse,
   type Loop,
   type LoopCommentResponse,
   type LoopRunDetailResponse,
@@ -14,9 +15,9 @@ import {
   autoCadenceSeconds,
 } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
-import { report } from '../src/handlers/ingest';
+import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { agentCommentOnLoop, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { agentCommentOnLoop, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { inbox } from '../src/handlers/messages';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -449,6 +450,35 @@ describe('loops', () => {
     // Picking a cadence ends auto; an empty name goes back to its own.
     const picked = ((await owner(updateLoop, '/api/v1/loops/update', { id, wantedCadenceSeconds: 900, title: '' })).body as { loop: LoopView }).loop;
     expect(picked).toMatchObject({ title: null, autoCadence: false, wantedCadenceSeconds: 900 });
+  });
+
+  it('takes only the standard statuses, and their other words', async () => {
+    const { stored } = await run();
+    const status = (s: string) => call(setLoopStatus, 'POST', '/api/v1/loops/status', { key, body: { loop: stored.id, status: s } });
+    expect((await status('1543')).status).toBe(400);
+    expect((await status('1403 round d')).status).toBe(400);
+    const taken = await status('testing');
+    expect((taken.body as WriteResponse<Loop>).stored.status).toMatchObject({ name: 'Tests' });
+    expect((taken.body as WriteResponse<Loop>).warnings.join(' ')).toContain('taken as "Tests"');
+    expect(((await status('Build: sky glow')).body as WriteResponse<Loop>).stored.status).toMatchObject({ name: 'Build' });
+  });
+
+  it('resumes a loop whose session is gone through its PC\'s heartbeat', async () => {
+    const { stored } = await run();
+    // Still open: nothing to resume.
+    expect((await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id })).status).toBe(409);
+    await send({ state: 'stopped' });
+    expect((await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id })).status).toBe(200);
+    const beat = async () =>
+      ((await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [] } })).body as HeartbeatResponse).resume;
+    expect(await beat()).toEqual([{ loop: stored.id, agentId: SESSION, name: 'Balance pass', cadenceSeconds: null }]);
+    // Sent once; not again on the next beat.
+    expect(await beat()).toBeUndefined();
+    expect((await call(resumeLoopAck, 'POST', '/api/v1/loops/resume-ack', { key, body: { loop: stored.id, machine: 'pc', status: 'opened' } })).status).toBe(200);
+    expect((await loops())[0]!.resume).toMatchObject({ status: 'opened' });
+    // Its next run clears it.
+    await run();
+    expect((await loops())[0]!.resume).toBeNull();
   });
 
   it('refuses bad input and unknown loops, and deletes a loop', async () => {
