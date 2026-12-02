@@ -225,19 +225,29 @@ export const machineNames: Handler = async (req, ctx) => {
   return ok(body);
 };
 
-/** POST /api/v1/machine-names {machine, name}: the owner names a machine; an empty name clears it. */
+const MAX_MACHINES_AT_ONCE = 200;
+
+/**
+ * POST /api/v1/machine-names {machine | machines, name}: the owner names a machine, or several at
+ * once; an empty name clears it. Machines that share a name are counted as one machine (a game that
+ * made a new id for the same PC, merged).
+ */
 export const setMachineName: Handler = async (req, ctx) => {
   requireOwnerWrite(req, ctx);
-  const raw = readJson(req, 4096) as Record<string, unknown> | null;
-  const machine = raw?.machine;
+  const raw = readJson(req, 64 * 1024) as Record<string, unknown> | null;
+  const list = Array.isArray(raw?.machines) ? (raw.machines as unknown[]) : [raw?.machine];
+  const valid = (m: unknown): m is string => typeof m === 'string' && !!m.trim() && m.length <= LIMITS.nameLength;
+  if (list.length === 0 || !list.every(valid)) throw new HttpError(400, 'machine (or machines, a list) is required: the machine as games and agents report it');
+  if (list.length > MAX_MACHINES_AT_ONCE) throw new HttpError(400, `at most ${MAX_MACHINES_AT_ONCE} machines at once`);
   const name = raw?.name;
-  if (typeof machine !== 'string' || !machine.trim() || machine.length > LIMITS.nameLength) throw new HttpError(400, 'machine is required: the machine as games and agents report it');
   if (name !== null && name !== undefined && typeof name !== 'string') throw new HttpError(400, 'name must be a string, or null to clear it');
   const nickname = typeof name === 'string' ? maskSecrets(name.trim()) : '';
   if (nickname.length > LIMITS.machineNameLength) throw new HttpError(400, `name is longer than ${LIMITS.machineNameLength} characters`);
   const names = await ctx.store.getMachineNames();
-  if (nickname) names[machine.trim()] = nickname;
-  else delete names[machine.trim()];
+  for (const machine of list.map((m) => m.trim())) {
+    if (nickname) names[machine] = nickname;
+    else delete names[machine];
+  }
   await ctx.store.putMachineNames(names);
   const body: MachineNamesResponse = { names };
   return ok(body);

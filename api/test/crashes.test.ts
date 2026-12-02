@@ -203,6 +203,17 @@ describe('machine nicknames', () => {
     expect((await owner<MachineNamesResponse>(machineNames, '/api/v1/machine-names')).names).toEqual({});
   });
 
+  it('names several machines at once, so ids a game made for the same PC merge', async () => {
+    const set = await call(setMachineName, 'POST', '/api/v1/machine-names', {
+      owner: true,
+      body: { machines: ['pc-f841cdea40e2', 'pc-8fbe08734e44'], name: 'laptop' },
+    });
+    expect((set.body as MachineNamesResponse).names).toEqual({ 'pc-f841cdea40e2': 'laptop', 'pc-8fbe08734e44': 'laptop' });
+    const cleared = await call(setMachineName, 'POST', '/api/v1/machine-names', { owner: true, body: { machines: ['pc-f841cdea40e2'], name: '' } });
+    expect((cleared.body as MachineNamesResponse).names).toEqual({ 'pc-8fbe08734e44': 'laptop' });
+    expect((await call(setMachineName, 'POST', '/api/v1/machine-names', { owner: true, body: { machines: [], name: 'x' } })).status).toBe(400);
+  });
+
   it('only the owner can name machines', async () => {
     expect((await call(setMachineName, 'POST', '/api/v1/machine-names', { key, body: { machine: 'x', name: 'y' } })).status).toBe(401);
   });

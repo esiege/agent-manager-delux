@@ -17,11 +17,12 @@ import {
 import { Alert, Anchor, Badge, Button, Group, Paper, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, Title, Tooltip } from '@mantine/core';
 import { IconInfoCircle, IconKey } from '@tabler/icons-react';
 import { createColumnHelper, getCoreRowModel, getSortedRowModel, useReactTable } from '@tanstack/react-table';
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { DataTable } from '../components/DataTable';
 import { GameSections } from '../components/GameSections';
 import { machineLabel } from '../components/MachineName';
+import { MergeMachines } from '../components/MergeMachines';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -136,12 +137,11 @@ function Tiles({ sessions, stats }: { sessions: Row[]; stats: PerfStats }) {
 
 const TOP_GROUPS = 12;
 
-function Compare({ rows, by, onBy, names }: { rows: GroupRow[]; by: GroupBy; onBy: (by: GroupBy) => void; names: Record<string, string> | undefined }) {
-  // Machines show their nicknames.
-  const label = (name: string) => (by === 'machine' ? machineLabel(name, names) : name);
+function Compare({ rows, by, onBy, merge }: { rows: GroupRow[]; by: GroupBy; onBy: (by: GroupBy) => void; merge: ReactNode }) {
+  // Sessions arrive with machines already named (see PerformancePage), so ids that share a name are one row.
   const charted = rows.filter((r) => r.stats.avgFps !== null).slice(0, TOP_GROUPS);
   const data = charted.map((r) => ({
-    name: label(r.name),
+    name: r.name,
     fps: Number((r.stats.avgFps ?? 0).toFixed(1)),
   }));
   return (
@@ -149,14 +149,16 @@ function Compare({ rows, by, onBy, names }: { rows: GroupRow[]; by: GroupBy; onB
       title={`By ${GROUP_LABEL[by].toLowerCase()}`}
       description={`Average FPS, slowest first${rows.length > charted.length ? ` (the chart shows ${charted.length} of ${rows.length})` : ''}. The table has the rest of the numbers.`}
     >
-      <SegmentedControl
-        aria-label="Compare by"
-        size="xs"
-        mb="sm"
-        data={GROUP_BY.map((g) => ({ value: g, label: GROUP_LABEL[g] }))}
-        value={by}
-        onChange={(v) => onBy(v as GroupBy)}
-      />
+      <Group gap="sm" mb="sm">
+        <SegmentedControl
+          aria-label="Compare by"
+          size="xs"
+          data={GROUP_BY.map((g) => ({ value: g, label: GROUP_LABEL[g] }))}
+          value={by}
+          onChange={(v) => onBy(v as GroupBy)}
+        />
+        {by === 'machine' && merge}
+      </Group>
       {data.length > 0 && (
         <BarChart
           h={Math.max(120, data.length * 34 + 30)}
@@ -194,7 +196,7 @@ function Compare({ rows, by, onBy, names }: { rows: GroupRow[]; by: GroupBy; onB
           <Table.Tbody style={NUMERIC}>
             {rows.map((r) => (
               <Table.Tr key={r.name}>
-                <Table.Td>{label(r.name)}</Table.Td>
+                <Table.Td>{r.name}</Table.Td>
                 <Table.Td ta="right">{r.sessions}</Table.Td>
                 {by !== 'machine' && <Table.Td ta="right">{r.machines}</Table.Td>}
                 <Table.Td ta="right" c={r.crashes ? 'red' : undefined}>
@@ -366,26 +368,35 @@ export function PerformancePage() {
     intervalMs: 30_000,
   });
 
+  // Renames from the Merge dialog show at once, before the next poll brings them.
+  const [renamed, setRenamed] = useState<Record<string, string> | undefined>();
+  useEffect(() => setRenamed(undefined), [data?.machineNames]);
+  const names = renamed ?? data?.machineNames;
+  // A machine id with a name in the URL (an older link) filters by that name.
+  const machineFilter = machine ? machineLabel(machine, names) : null;
+
   const view = useMemo(() => {
     if (!data) return null;
     const nowMs = Date.parse(data.now);
-    const sessions = filterSessions(data.sessions, { game, machine, build });
+    // Machines by their names: ids that share a name (one PC a game gave several ids) count as one machine.
+    const named = data.sessions.map((s) => ({ ...s, machine: machineLabel(s.machine, names) }));
+    const sessions = filterSessions(named, { game, machine: machineFilter, build });
     const rows: Row[] = sessions.map((s) => ({
       ...s,
       stats: perfStats(s.totals),
       status: perfSessionStatus(s, nowMs),
-      machineName: machineLabel(s.machine, data.machineNames),
+      machineName: s.machine,
     }));
     // Each filter lists what the other two leave, so a choice never leads to nothing.
     return {
       rows,
       groups: groupSessions(sessions, by),
       total: sessions.length ? perfStats(mergePerfTotals(sessions.map((s) => s.totals))) : null,
-      games: distinct(filterSessions(data.sessions, { game: null, machine, build }), 'game'),
-      machines: distinct(filterSessions(data.sessions, { game, machine: null, build }), 'machine'),
-      builds: distinct(filterSessions(data.sessions, { game, machine, build: null }), 'build'),
+      games: distinct(filterSessions(named, { game: null, machine: machineFilter, build }), 'game'),
+      machines: distinct(filterSessions(named, { game, machine: null, build }), 'machine'),
+      builds: distinct(filterSessions(named, { game, machine: machineFilter, build: null }), 'build'),
     };
-  }, [data, game, machine, build, by]);
+  }, [data, names, game, machineFilter, build, by]);
 
   const filter = (label: string, key: 'game' | 'machine' | 'build', options: string[], value: string | null) => (
     <Select
@@ -393,7 +404,7 @@ export function PerformancePage() {
       placeholder={`All ${label.toLowerCase()}s`}
       data={(value && !options.includes(value) ? [value, ...options] : options).map((o) => ({
         value: o,
-        label: key === 'machine' ? machineLabel(o, data?.machineNames) : o,
+        label: o,
       }))}
       value={value}
       onChange={(v) => update({ [key]: v })}
@@ -412,7 +423,7 @@ export function PerformancePage() {
         </Button>
         <UpdatedAgo updatedAt={updatedAt} error={error} />
         {filter('Game', 'game', view?.games ?? [], game)}
-        {filter('Machine', 'machine', view?.machines ?? [], machine)}
+        {filter('Machine', 'machine', view?.machines ?? [], machineFilter)}
         {filter('Build', 'build', view?.builds ?? [], build)}
         <Switch label="Show test runs" checked={tests} onChange={(e) => update({ tests: e.currentTarget.checked ? '1' : null })} />
         <SegmentedControl aria-label="Time window" data={WINDOWS} value={String(days)} onChange={(value) => update({ days: value === '30' ? null : value })} />
@@ -439,7 +450,12 @@ export function PerformancePage() {
           )}
           <div>
             <Tiles sessions={view.rows} stats={view.total} />
-            <Compare rows={view.groups} by={by} names={data.machineNames} onBy={(v) => update({ by: v === 'machine' ? null : v })} />
+            <Compare
+              rows={view.groups}
+              by={by}
+              onBy={(v) => update({ by: v === 'machine' ? null : v })}
+              merge={<MergeMachines sessions={data.sessions} names={names} onSaved={setRenamed} />}
+            />
           </div>
           <Sessions rows={view.rows} />
         </Stack>

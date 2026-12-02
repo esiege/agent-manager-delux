@@ -141,6 +141,8 @@ export const api = {
   crash: (id: string, signal?: AbortSignal) => request<CrashDetailResponse>(`/perf/crash?${new URLSearchParams({ id }).toString()}`, { signal }),
   /** Names a machine ("gaming rig"); an empty name clears it. */
   setMachineName: (machine: string, name: string) => request<MachineNamesResponse>('/machine-names', { method: 'POST', body: { machine, name } }),
+  /** Gives several machines one name, so they count as one machine. */
+  nameMachines: (machines: string[], name: string) => request<MachineNamesResponse>('/machine-names', { method: 'POST', body: { machines, name } }),
   perfSession: (id: string, signal?: AbortSignal) =>
     request<PerfSessionDetailResponse>(`/perf/session?${new URLSearchParams({ id }).toString()}`, { signal }),
   keys: (signal?: AbortSignal) => request<KeysResponse>('/keys', { signal }),
