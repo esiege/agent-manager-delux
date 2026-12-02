@@ -617,6 +617,38 @@ export const commentOnLoop: Handler = async (req, ctx) => {
   return ok(body, 201);
 };
 
+/**
+ * POST /api/v1/loops/agent-comment {"agentId","loop","text"}, with a machine key: an agent leaves a
+ * comment on a loop (another loop's work, or something the person asked it to pass on). It's marked
+ * as from that agent, not the person, and handed over at the loop's next run.
+ */
+export const agentCommentOnLoop: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const raw = readJson(req, MAX_BODY) as { agentId?: unknown; loop?: unknown; text?: unknown };
+  if (typeof raw?.loop !== 'string' || !LOOP_ID.test(raw.loop)) throw new HttpError(400, 'loop is required: the loop id');
+  if (typeof raw.text !== 'string' || !raw.text.trim()) throw new HttpError(400, 'text is required');
+  if (raw.text.length > LIMITS.loopCommentLength) throw new HttpError(400, `text is longer than ${LIMITS.loopCommentLength} characters`);
+  if (typeof raw.agentId !== 'string' || !raw.agentId) throw new HttpError(400, 'agentId is required');
+  const agent = await agentFor(ctx, raw.agentId);
+  const found = await loopOr404(ctx, raw.loop);
+  const at = ctx.now().toISOString();
+  const comment: LoopComment = {
+    id: randomUUID().slice(0, 8),
+    text: maskSecrets(raw.text.trim()),
+    from: agent.name,
+    byAgent: true,
+    at,
+    sentNow: false,
+    deliveredAt: null,
+    reply: null,
+    repliedAt: null,
+  };
+  const loop: Loop = { ...found, comments: [...found.comments, comment].slice(-LIMITS.loopCommentsKept), updatedAt: at };
+  await ctx.store.putLoop(loop);
+  const body: WriteResponse<LoopComment> = { ok: true, test: false, stored: comment, warnings: [] };
+  return ok(body, 201);
+};
+
 /** POST /api/v1/loops/delete {"id"}: the owner removes a loop and its history. */
 export const deleteLoop: Handler = async (req, ctx) => {
   requireOwnerWrite(req, ctx);

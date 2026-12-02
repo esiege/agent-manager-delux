@@ -22,6 +22,7 @@ import {
   type ReleaseMoveResponse,
   type ReleasesResponse,
   type Loop,
+  type LoopComment,
   type LoopJob,
   type LoopRunResponse,
   type LoopsResponse,
@@ -187,6 +188,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       that queued it: queued as Locked, running as its name. In a run, the loop is the open one;
       a queue script outside the session gives --loop (or AGENT_MANAGER_LOOP), and can take the
       job id from AGENT_MANAGER_JOB.
+  agentctl loop comment "<loop name or id>" "<text>" [--game <name>]
+      Leaves a comment on another loop, marked as from you (not the person). Its agent gets it
+      at the loop's next run and answers with loop reply.
   agentctl loop set "<name>" [--every <cadence>] [--instructions "<Markdown>"]
                   [--instructions-file <file>] [--game <name>]
       Changes the loop's instructions, or says the cadence it runs at now (after rescheduling
@@ -829,9 +833,15 @@ async function loopCommand(args: ParsedArgs) {
     } else if (!loop.cadenceSeconds) {
       console.log(`\nCadence: not given yet, so the Loops tab can't show its timer. Say how often it runs:\n  agentctl loop set ${quoted} --every <5m|30m|1h|1d>`);
     }
-    if (res.comments.length) {
+    const fromPerson = res.comments.filter((c) => !c.byAgent);
+    const fromAgents = res.comments.filter((c) => c.byAgent);
+    if (fromPerson.length) {
       console.log(`\nComments from the person. Act on each (change the instructions if it changes what the loop does), then answer it:\n  agentctl loop reply ${quoted} <id> "<answer>"`);
-      for (const c of res.comments) console.log(`\n[${c.id}] ${loopStamp(c.at)} ${c.from}:\n${c.text}`);
+      for (const c of fromPerson) console.log(`\n[${c.id}] ${loopStamp(c.at)} ${c.from}:\n${c.text}`);
+    }
+    if (fromAgents.length) {
+      console.log(`\nComments from other agents (not the person: weigh them against the loop's instructions), each answered with:\n  agentctl loop reply ${quoted} <id> "<answer>"`);
+      for (const c of fromAgents) console.log(`\n[${c.id}] ${loopStamp(c.at)} agent ${c.from}:\n${c.text}`);
     }
     if (loop.instructions) {
       const by = loop.instructionsBy === 'owner' ? 'the person' : 'an agent';
@@ -883,6 +893,18 @@ async function loopCommand(args: ParsedArgs) {
     });
     for (const w of res.warnings) console.log(`Note: ${w}`);
     console.log(`Run of "${context.loop.name}" ended${'idle' in flags ? ' (nothing to do)' : ''}.`);
+    return;
+  }
+
+  if (verb === 'comment') {
+    const [name, ...words] = rest;
+    const text = words.join(' ').trim();
+    if (!name || !text) throw new UsageError('Usage: agentctl loop comment "<loop name or id>" "<text>" [--game <name>]');
+    const config = loadConfig();
+    const s = findCallingSession();
+    const loop = await jobLoop(config, name, project);
+    const res = await post<WriteResponse<LoopComment>>(config, '/loops/agent-comment', { agentId: s.agentId, loop, text });
+    console.log(`Comment ${res.stored.id} left on the loop, marked as from you (${res.stored.from}). It's handed over at the loop's next run.`);
     return;
   }
 

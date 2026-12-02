@@ -5,6 +5,7 @@ import {
   type Loop,
   type LoopCommentResponse,
   type LoopRunDetailResponse,
+  type LoopComment,
   type LoopJob,
   type LoopRunResponse,
   type LoopsResponse,
@@ -14,7 +15,7 @@ import {
 import { resetAuthState } from '../src/auth';
 import { report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { agentCommentOnLoop, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { inbox } from '../src/handlers/messages';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -371,6 +372,18 @@ describe('loops', () => {
     tick(1);
     const { stored } = await run({ cadenceSeconds: 1800, status: 'Planning' });
     expect(stored.runs[0]!.startedAt).toBe('2026-11-30T12:10:00.000Z');
+  });
+
+  it("takes an agent's comment on a loop, marked as from that agent, and hands it over at the next run", async () => {
+    const { stored } = await run({ cadenceSeconds: 1800 });
+    const res = await call(agentCommentOnLoop, 'POST', '/api/v1/loops/agent-comment', { key, body: { agentId: SESSION, loop: stored.id, text: 'Wire job reporting into the lock script.' } });
+    expect(res.status).toBe(201);
+    expect((res.body as { stored: LoopComment }).stored).toMatchObject({ from: 'Beaverlogger', byAgent: true, deliveredAt: null });
+    tick(31);
+    const next = await run();
+    expect(next.comments.map((c) => [c.text, c.byAgent])).toEqual([['Wire job reporting into the lock script.', true]]);
+    expect((await call(agentCommentOnLoop, 'POST', '/api/v1/loops/agent-comment', { body: { agentId: SESSION, loop: stored.id, text: 'x' } })).status).toBe(401);
+    expect((await call(agentCommentOnLoop, 'POST', '/api/v1/loops/agent-comment', { key, body: { agentId: SESSION, loop: stored.id, text: ' ' } })).status).toBe(400);
   });
 
   it('counts a run from the start of the request it was started in', async () => {
