@@ -291,9 +291,11 @@ export const startLoopRun: Handler = async (req, ctx) => {
     // A run that never said it ended is over now.
     loop = closeRun(loop, at);
     loop = countDay(loop, at, (d) => ({ ...d, runs: d.runs + 1 }));
-    // The work started with the request: count from there when it began after the last run.
-    const turn = agent.turn?.outcome === 'running' ? agent.turn.startedAt : null;
+    // The work started with the request: count from there when it began after the last run. A
+    // request that came without a start (a scheduled wake-up) starts at the agent's first report
+    // since it was last idle.
     const prevEnd = loop.runs[0]?.endedAt ?? '';
+    const turn = agent.turn?.outcome === 'running' ? agent.turn.startedAt : await workStart(ctx, agent.id, at, cycleMs, prevEnd);
     const startedAt = turn && turn < at && Date.parse(at) - Date.parse(turn) < cycleMs ? (turn > prevEnd ? turn : prevEnd < at ? prevEnd : at) : at;
     run = { id: randomUUID(), agentId: agent.id, startedAt, endedAt: null, note: null, idle: false, usage: [], results: 0 };
     runs = [run, ...loop.runs].slice(0, LIMITS.loopRunsKept);
@@ -377,6 +379,24 @@ export const endLoopRun: Handler = async (req, ctx) => {
   const body: WriteResponse<Loop> = { ok: true, test: false, stored: loop, warnings };
   return ok(body);
 };
+
+/**
+ * When the agent started working, from its reports: the first one since its last idle moment (a
+ * request ended, or it went idle), within the last `withinMs` and after `after`. Null when it was
+ * idle just now, or there's nothing to go on.
+ */
+async function workStart(ctx: Ctx, agentId: string, at: string, withinMs: number, after: string): Promise<string | null> {
+  const lower = new Date(Date.parse(at) - withinMs).toISOString();
+  const from = after > lower ? after : lower;
+  if (from >= at) return null;
+  const events = await ctx.store.listEvents(agentId, 200, { from, to: at }); // newest first
+  let start: string | null = null;
+  for (const e of events) {
+    if (e.type === 'turn' || e.state === 'idle' || e.state === 'stopped') break;
+    start = e.at;
+  }
+  return start && start < at ? start : null;
+}
 
 /** The stretches of an open run, up to `at`, that no status covers. */
 function unnamedStretches(run: LoopRun, at: string): { from: string; to: string }[] {

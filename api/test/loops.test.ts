@@ -360,6 +360,19 @@ describe('loops', () => {
     expect(loop!.days!['2026-11-30']).toMatchObject({ runSeconds: 13 * 60, statusSeconds: { Code: 120, Waiting: 120, Locked: 180, Build: 300 } });
   });
 
+  it('counts a run from the first report since the agent was idle, when its request came without a start', async () => {
+    tick(1);
+    await send({ state: 'idle', turn: 'end' });
+    tick(9);
+    // A scheduled wake-up: no turn start, just work.
+    await send({ state: 'working', activity: 'Checking the queue' });
+    tick(4);
+    await send({ state: 'working', activity: 'Logging an idea' });
+    tick(1);
+    const { stored } = await run({ cadenceSeconds: 1800, status: 'Planning' });
+    expect(stored.runs[0]!.startedAt).toBe('2026-11-30T12:10:00.000Z');
+  });
+
   it('counts a run from the start of the request it was started in', async () => {
     tick(30);
     await send({ state: 'working', turn: 'start' });
