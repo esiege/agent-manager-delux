@@ -1,6 +1,6 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **14** · Updated: **2026-12-01**
+Instructions version: **15** · Updated: **2026-12-01**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
@@ -94,8 +94,9 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
   `node "$HOME/.agent-manager/agentctl.js" loop run "<the loop's name>" --every <5m|30m|1h|1d>`
   and do what it prints: the loop's instructions (the person edits them on the Loops tab, so
   follow these, not an older copy), their comments, a cadence they asked for, or that it's paused.
-  As the run changes what it's doing, say so with `loop status "<Build|Tests|Locked|...>"`: short
-  categories you reuse, "Locked" while you wait for something another loop has.
+  Name a status right away and each time the run changes what it's doing (required):
+  `loop status "<Build|Tests|Locked|...>"`, short categories you reuse, "Locked" while you wait for
+  something another loop has.
   End every run with `loop end "<one line: what this run did>"` (add `--idle` if there was nothing to do).
 - Keep everything short and plain. Never include secrets, file contents or command lines.
 ```
@@ -193,10 +194,15 @@ there, ask for another cadence, pause it and comment on it, so the loop works li
      spending runs, and a slow one notices soon that the person resumed it.
 3. **Do the run.** Until the request ends, its tokens (sub-agents included) and its reports of
    finished work (`agentctl done`) count for the loop.
-   As the run moves from one kind of work to another, say which it's on now:
+   **Name a status (required)** as soon as the run starts working, and again each time it moves
+   from one kind of work to another:
    ```bash
    node "$HOME/.agent-manager/agentctl.js" loop status "Build"
    ```
+   (`loop run ... --status Build` starts the run in one.) `loop run` lists the statuses the loop
+   used before: reuse them. Time no status covers shows as "No status named", and a run that did
+   something but named no status can't end until you say which its time was:
+   `loop end "<note>" --status Build`.
    A status is a short category you reuse, not a sentence: "Build", "Tests", "Playtest",
    "Imports", and "Locked" while you wait for something another loop has (an editor, a device).
    Three words at most, with no details: the manager refuses a sentence, and cuts "Build: the
@@ -352,9 +358,9 @@ Announce a release on the Releases tab. The body: `agentId`, `version` (up to 80
 Report work you repeat on a schedule to the Loops tab. At the start of every run, post `agentId`, `name` (the loop's name, up to 80; the same every run) and optionally `cadenceSeconds` (how often it runs: 60 to 604800), `instructions` (Markdown, up to 20,000; kept only while the loop has none) and `project` (defaults to the agent's). The answer has `stored` (the loop: its `id`, `instructions` and `instructionsRev`, `paused`, `wantedCadenceSeconds`), `instructionsChanged`, `comments` (the person's comments you haven't been handed, each with an `id`) and `loopUrl`. Follow `stored.instructions`: the person can edit them. If `paused`, do nothing this run and run it every 30 minutes until it isn't. Send a loop's existing instructions as they are, and treat `stored.instructions` as its whole instructions. If `wantedCadenceSeconds` is set, reschedule and confirm with `/loops/set`.
 
 - Put `"loop": "<the loop's id>"` on the reports you send during the run (`POST /api/v1/report`): their `usage` and `result` then count for the loop, and a report with `"turn": "end"` ends the run.
-- `POST /api/v1/loops/end` with `{"agentId", "loop": "<id>", "note": "<one line: what the run did>", "idle": true|false}` ends the run. `idle` says there was nothing to do.
+- `POST /api/v1/loops/end` with `{"agentId", "loop": "<id>", "note": "<one line: what the run did>", "idle": true|false, "status": "Build"}` ends the run. `idle` says there was nothing to do. `status` names the run's time no status covered: a run that isn't idle and named no status is refused (409) without it. `/loops/run` also takes `status`: the status the run starts in.
 - `POST /api/v1/loops/set` with `{"agentId", "name", "cadenceSeconds", "instructions"}` changes the instructions or says the cadence it runs at now.
-- `POST /api/v1/loops/status` with `{"loop": "<id>", "status": "Build"}` says what the run is doing now, as a short category you reuse ("Build", "Tests", "Locked" while waiting for something another loop has). The tab adds up the time in each. It lasts until the next status or the end of the run; `"status": null` ends it.
+- `POST /api/v1/loops/status` with `{"loop": "<id>", "status": "Build"}` (required: name one as each kind of work starts) says what the run is doing now, as a short category you reuse ("Build", "Tests", "Locked" while waiting for something another loop has). The tab adds up the time in each. It lasts until the next status or the end of the run; `"status": null` ends it.
 - `POST /api/v1/loops/reply` with `{"loop": "<id>", "comment": "<comment id>", "text"}` answers a comment.
 - `GET /api/v1/loops` lists the loops.
 

@@ -1,6 +1,6 @@
 # Agent Manager Delux: update to the latest
 
-Updated: **2026-12-01** · Instructions version: **14**
+Updated: **2026-12-01** · Instructions version: **15**
 
 You are an AI agent on a PC that already reports to Agent Manager Delux, and the person wants this PC on the latest version. This page tells you how. It takes a minute and changes nothing else on the PC. (Setting up a new PC? Use `$MANAGER_URL/instructions.md` instead.)
 
@@ -12,14 +12,18 @@ Run:
 node "$HOME/.agent-manager/agentctl.js" version
 ```
 
-- It prints `agentctl, instructions version 14 (2026-12-01)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
+- It prints `agentctl, instructions version 15 (2026-12-01)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
 - It prints an older version, a version without a date, or nothing (the file is missing): follow the steps below. If the file is missing, this PC was never set up: follow `$MANAGER_URL/instructions.md` instead.
 
 - **`$MANAGER_URL`** below means the address you fetched this page from, without `/update.md` (for example `https://agents.example.net`).
 - If a tool gave you a summary of this page, fetch the raw file (`curl -fsSL $MANAGER_URL/update.md`) so you have the exact commands.
 - **The machine key is a secret.** It is never on this page and the update doesn't need it on the command line: `install` reuses the saved one. Don't print it, log it or write it anywhere.
 
-## What's new in version 14
+## What's new in version 15
+
+- **A loop status is required.** Name one as soon as a run starts working (`agentctl loop status Build`, or `loop run ... --status Build`), and again each time it moves to another kind of work. `loop run` lists the statuses the loop used before: reuse them. A run that did something but named no status can't end until you say which its time was: `agentctl loop end "<note>" --status Build`. If a loop's own instructions or skill file don't say to name statuses, add it there. The loop line in the `CLAUDE.md` section changes: see step 5.
+
+## In version 14
 
 - **One name for a game, and products under it**: the Releases tab filters by project, so everything that belongs to a game goes under the game's one name. For its guide, promo site or roadmap, keep `--game` as the game and name the thing with `--product "Field Guide"`, on every send of it: each product has its own versions and its own Latest. Don't put the product in `--game`.
 - **If you announced releases under a name of their own** ("Vanworld Field Guide" as the game): move them with `agentctl release move "Vanworld Field Guide" --game "Vanworld" --product "Field Guide"` (`--dry-run` first shows what it would move). See "Announcing a release" in `$MANAGER_URL/instructions.md`. Nothing changes in the `CLAUDE.md` section.
@@ -104,7 +108,7 @@ node "$HOME/.agent-manager/agentctl.js" version
    node "$HOME/.agent-manager/agentctl.js" install --allow-messages
    ```
 4. Check:
-   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 14`.
+   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 15`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Updates: on`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Hooks: installed`, `Messages: on` and `Connection: OK`.
 5. Update the `## Agent Manager Delux` section (older installs call it `## Agent Manager`) of the user's `~/.claude/CLAUDE.md` (and of the project's `CLAUDE.md`, if it has one) to the text below. Replace the old section rather than adding a second one; add it if there is none. Leave the rest of the file alone.
@@ -135,8 +139,9 @@ node "$HOME/.agent-manager/agentctl.js" version
      `node "$HOME/.agent-manager/agentctl.js" loop run "<the loop's name>" --every <5m|30m|1h|1d>`
      and do what it prints: the loop's instructions (the person edits them on the Loops tab, so
      follow these, not an older copy), their comments, a cadence they asked for, or that it's paused.
-     As the run changes what it's doing, say so with `loop status "<Build|Tests|Locked|...>"`: short
-     categories you reuse, "Locked" while you wait for something another loop has.
+     Name a status right away and each time the run changes what it's doing (required):
+     `loop status "<Build|Tests|Locked|...>"`, short categories you reuse, "Locked" while you wait for
+     something another loop has.
      End every run with `loop end "<one line: what this run did>"` (add `--idle` if there was nothing to do).
    - Keep everything short and plain. Never include secrets, file contents or command lines.
    ```

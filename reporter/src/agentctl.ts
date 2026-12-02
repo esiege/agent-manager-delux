@@ -31,6 +31,8 @@ import {
   releasedAtOf,
   releaseNameOf,
   LIMITS,
+  LOOP_STATUS_OTHER,
+  loopStatusName,
   type ReportInput,
   type ReportResponse,
   type ReportedState,
@@ -157,21 +159,24 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Puts releases announced under the wrong game name under the right one, as a product of
       it if --product is given. Their links, notes and screenshots stay.
       Lists releases sent so far, newest release date first.
-  agentctl loop run "<name>" [--every <cadence>] [--instructions "<Markdown>"]
+  agentctl loop run "<name>" [--every <cadence>] [--status <name>] [--instructions "<Markdown>"]
                   [--instructions-file <file>] [--game <name>] [--json]
       Run it at the start of every run of a loop (work you repeat on a schedule). It makes the
       loop on the Loops tab the first time, starts the run's timer, and prints what to follow:
       the loop's instructions (the person can edit them there, so these are the ones in force),
       their comments, a cadence they asked for, or that they paused it. --every is how often the
       loop runs now: 5m, 30m, 1h, 1d. --instructions is kept only while the loop has none.
+      --status starts the run in that status (see loop status).
       Until the request ends, its tokens and finished work (agentctl done) count for the loop.
   agentctl loop status "<what it's doing now>"
-      Says what the run is doing now, as a short category you reuse: "Build", "Tests",
+      Required: says what the run is doing now, as a short category you reuse: "Build", "Tests",
       "Playtest", "Locked" (waiting for something another loop has). Three words at most, no
       details: those go in the note of loop end. The Loops tab adds up the
       time in each. It lasts until the next status or the end of the run; --clear ends it.
-  agentctl loop end "<what this run did>" [--idle]
+  agentctl loop end "<what this run did>" [--idle] [--status <name>]
       Ends the run with one line for the person. --idle says there was nothing to do.
+      --status names the run's time no status covered. A run that did something and named
+      no status can't end without it.
   agentctl loop set "<name>" [--every <cadence>] [--instructions "<Markdown>"]
                   [--instructions-file <file>] [--game <name>]
       Changes the loop's instructions, or says the cadence it runs at now (after rescheduling
@@ -702,6 +707,20 @@ async function blockerCommand(args: ParsedArgs) {
 
 // ---- loops ----
 
+/** The statuses a loop named over its kept days, most time first, so its runs reuse them. */
+function loopStatusesUsed(loop: Loop): string[] {
+  const seconds: Record<string, number> = {};
+  for (const d of Object.values(loop.days ?? {})) {
+    for (const [raw, s] of Object.entries(d.statusSeconds)) {
+      const name = loopStatusName(raw);
+      if (name && name !== LOOP_STATUS_OTHER) seconds[name] = (seconds[name] ?? 0) + s;
+    }
+  }
+  return Object.keys(seconds)
+    .sort((a, b) => seconds[b]! - seconds[a]!)
+    .slice(0, 8);
+}
+
 function cadenceArg(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   const seconds = parseCadence(value);
@@ -725,7 +744,7 @@ async function loopCommand(args: ParsedArgs) {
   const { positional, flags } = args;
   const [verb, ...rest] = positional;
   const project = flags.game?.trim() || undefined;
-  const usage = 'Usage: agentctl loop run "<name>" [--every 1h] | loop status "<what it\'s doing now>" | loop end "<what this run did>" [--idle] | loop set "<name>" ... | loop reply "<name>" <comment id> "<answer>" | loop list';
+  const usage = 'Usage: agentctl loop run "<name>" [--every 1h] [--status <name>] | loop status "<what it\'s doing now>" | loop end "<what this run did>" [--idle] [--status <name>] | loop set "<name>" ... | loop reply "<name>" <comment id> "<answer>" | loop list';
 
   if (verb === 'list') {
     const { loops } = await get<LoopsResponse>(loadConfig(), '/loops');
@@ -752,8 +771,10 @@ async function loopCommand(args: ParsedArgs) {
       ...(project ? { project } : {}),
       ...(cadenceSeconds !== undefined ? { cadenceSeconds } : {}),
       ...(instructions ? { instructions } : {}),
+      ...(flags.status?.trim() ? { status: flags.status.trim() } : {}),
     });
     const loop = res.stored;
+    for (const w of res.warnings) console.log(`Note: ${w}`);
     writeContext(s.sessionId, { ...readContext(s.sessionId), loop: { id: loop.id, name: loop.name } });
     if ('json' in flags) return console.log(JSON.stringify({ id: loop.id, runId: res.runId, url: res.loopUrl, paused: loop.paused, wantedCadenceSeconds: loop.wantedCadenceSeconds, instructions: loop.instructions, instructionsChanged: res.instructionsChanged, comments: res.comments }));
     const quoted = `"${loop.name}"`;
@@ -777,6 +798,14 @@ async function loopCommand(args: ParsedArgs) {
     } else {
       console.log(`\nNo instructions are saved for this loop. Save what the loop follows each run, as it is (its skill or prompt file, unchanged), so the person can read and edit it on the Loops tab:\n  agentctl loop set ${quoted} --instructions-file <file>`);
     }
+    if (!loop.paused) {
+      const used = loopStatusesUsed(loop);
+      console.log(
+        `\nStatus (required): name what the run is doing now, and again each time that changes, so the person sees where its time went:\n  agentctl loop status <name>\n` +
+          `A status is a short category, ${used.length ? `the same ones each run. This loop used: ${used.join(', ')}` : 'such as Build, Tests, Code, Commit, Feedback or Locked'}. ` +
+          `${loop.status ? `It's "${loop.status.name}" now. ` : ''}A run that names none can't end without --status.`,
+      );
+    }
     console.log(`\nWhen the run is done:\n  agentctl loop end "<one line: what this run did>"      (add --idle if there was nothing to do)`);
     return;
   }
@@ -787,7 +816,8 @@ async function loopCommand(args: ParsedArgs) {
     const s = findCallingSession();
     const context = readContext(s.sessionId);
     if (!context.loop) throw new UsageError('No run of a loop is open in this session: start one with agentctl loop run "<name>"');
-    await post(loadConfig(), '/loops/status', { loop: context.loop.id, status: status || null });
+    const res = await post<WriteResponse<Loop>>(loadConfig(), '/loops/status', { loop: context.loop.id, status: status || null });
+    for (const w of res.warnings) console.log(`Note: ${w}`);
     console.log(status ? `"${context.loop.name}" is now: ${status}` : `Status cleared for "${context.loop.name}".`);
     return;
   }
@@ -797,7 +827,15 @@ async function loopCommand(args: ParsedArgs) {
     const context = readContext(s.sessionId);
     if (!context.loop) throw new UsageError('No run of a loop is open in this session: start one with agentctl loop run "<name>"');
     const note = rest.join(' ').trim();
-    await post(loadConfig(), '/loops/end', { agentId: s.agentId, loop: context.loop.id, ...(note ? { note } : {}), ...('idle' in flags ? { idle: true } : {}) });
+    const status = flags.status?.trim();
+    const res = await post<WriteResponse<Loop>>(loadConfig(), '/loops/end', {
+      agentId: s.agentId,
+      loop: context.loop.id,
+      ...(note ? { note } : {}),
+      ...('idle' in flags ? { idle: true } : {}),
+      ...(status ? { status } : {}),
+    });
+    for (const w of res.warnings) console.log(`Note: ${w}`);
     console.log(`Run of "${context.loop.name}" ended${'idle' in flags ? ' (nothing to do)' : ''}.`);
     return;
   }

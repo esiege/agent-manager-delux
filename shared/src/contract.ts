@@ -4,7 +4,7 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 14;
+export const INSTRUCTIONS_VERSION = 15;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-01';
 
@@ -1623,6 +1623,8 @@ export interface LoopRunInput {
   cadenceSeconds?: number;
   /** Kept only when the loop has no instructions yet: after that, change them with /loops/set. */
   instructions?: string;
+  /** The status the run starts in, as `/loops/status` takes it. */
+  status?: string;
   test?: boolean;
 }
 
@@ -1642,6 +1644,11 @@ export interface LoopEndInput {
   loop: string;
   note?: string;
   idle?: boolean;
+  /**
+   * The status for the run's time no status was named for. A run that did something must name at
+   * least one: one that named none (with /loops/status) can't end without this.
+   */
+  status?: string;
 }
 
 /** POST /api/v1/loops/set, with a machine key: the agent changes its loop, or confirms a new cadence. */
