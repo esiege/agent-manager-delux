@@ -108,6 +108,9 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
   const going = status === 'running' && run && runGoing(loop, run, now);
   const shown = going ? run : loop.runs.find((r) => !runGoing(loop, r, now));
   const parts = shown ? runParts(loop, shown, now) : [];
+  // Between runs, the ring goes on in black for the time it's been idle since the last one.
+  const idle = !going && shown && status !== 'paused' && status !== 'stopped' ? idleAfter(loop, shown, now) : null;
+  if (idle) parts.push([IDLE, (idle.to - idle.from) / 1000]);
   const total = parts.reduce((sum, [, s]) => sum + s, 0);
   let fraction = shown ? 1 : 0;
   if (going) {
@@ -125,8 +128,9 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
     big = status === 'paused' ? 'Paused' : 'Stopped';
     small = loop.lastRunAt ? `ran ${span(sinceRun)} ago` : 'never ran';
   } else if (shown) {
-    big = span(runSpanSeconds(loop, shown, now) * 1000);
-    small = `last run, ${span(sinceRun)} ago`;
+    const ran = span(runSpanSeconds(loop, shown, now) * 1000);
+    big = idle ? span(idle.to - idle.from) : ran;
+    small = idle ? `idle · last run took ${ran}` : `last run, ${span(sinceRun)} ago`;
   } else {
     small = 'never ran';
   }
@@ -154,7 +158,7 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
                 cy={RING / 2}
                 r={RADIUS}
                 fill="none"
-                stroke={colorOf(a.name)}
+                stroke={a.name === IDLE ? IDLE_COLOR : colorOf(a.name)}
                 strokeWidth={STROKE}
                 strokeDasharray={`${a.length} ${CIRCUMFERENCE}`}
                 strokeDashoffset={-a.start}
@@ -198,47 +202,69 @@ function RunBar({ loop, run, now, colorOf, longest, plain }: { loop: LoopView; r
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+/** The legend's name for the time between runs. */
+const IDLE = 'Idle';
+const IDLE_COLOR = '#000000';
+
+/**
+ * The agent's time idle after a run: from the end of the run and its jobs to the start of the next
+ * run, or to now after the latest one. None while the run is going.
+ */
+function idleAfter(loop: LoopView, run: LoopRun, now: number): { from: number; to: number } | null {
+  if (runGoing(loop, run, now)) return null;
+  const from = Date.parse(run.startedAt) + runSpanSeconds(loop, run, now) * 1000;
+  const i = loop.runs.indexOf(run);
+  const to = i > 0 ? Date.parse(loop.runs[i - 1]!.startedAt) : now;
+  return to - from > 1000 ? { from, to } : null;
+}
+
 /**
  * One run as its stretches in order of time. Hovering a stretch grows it, so even a sliver can be
  * read, and a callout above says what it was and when.
  */
-function RunTimeline({ loop, run, now, colorOf, longest }: { loop: LoopView; run: LoopRun; now: number; colorOf: ColorOf; longest: number }) {
-  const [hover, setHover] = useState<number | null>(null);
+function RunTimeline({ loop, run, now, colorOf, longest, showIdle }: { loop: LoopView; run: LoopRun; now: number; colorOf: ColorOf; longest: number; showIdle: boolean }) {
+  const [hover, setHover] = useState<number | 'idle' | null>(null);
   const sections = runSections(loop, run, [], now).filter((s) => s.to > s.from);
   const seconds = runSpanSeconds(loop, run, now);
   const width = Math.max(3, Math.min(100, (seconds / longest) * 100));
+  const idle = showIdle ? idleAfter(loop, run, now) : null;
+  // The idle line runs on to the next run, as far as the bar goes.
+  const idleWidth = idle ? Math.max(0.5, Math.min(100 - width, ((idle.to - idle.from) / 1000 / longest) * 100)) : 0;
   const total = sections.reduce((sum, s) => sum + (s.to - s.from), 0) || 1;
   // The hovered stretch takes at least a fifth of the bar.
   const grow = (i: number, s: Section) => Math.max(s.to - s.from, hover === i ? total * 0.2 : 0);
   const grown = sections.reduce((sum, s, i) => sum + grow(i, s), 0) || 1;
   let center = 0;
-  if (hover !== null) {
+  if (hover === 'idle') center = width + idleWidth / 2;
+  else if (hover !== null) {
     const before = sections.slice(0, hover).reduce((sum, s, i) => sum + grow(i, s), 0);
     center = ((before + grow(hover, sections[hover]!) / 2) / grown) * width;
   }
-  const shown = hover !== null ? sections[hover] : null;
+  const shown = hover === 'idle' && idle ? { name: IDLE, ...idle } : hover !== null && hover !== 'idle' ? sections[hover] : null;
+  const shade = (name: string) => (name === IDLE ? '#6b6b6b' : colorOf(name));
   const going = runGoing(loop, run, now);
   const about = going ? 'Running' : run.idle && !run.note ? 'Nothing to do' : (run.note ?? 'No note');
   return (
     <div className="am-run-timeline" onMouseLeave={() => setHover(null)}>
       {shown && (
-        <div className="am-run-callout" style={{ left: `clamp(110px, ${center}%, calc(100% - 110px))`, ['--am-callout-color' as string]: colorOf(shown.name) }} role="status">
+        <div className="am-run-callout" style={{ left: `clamp(110px, ${center}%, calc(100% - 110px))`, ['--am-callout-color' as string]: shade(shown.name) }} role="status">
           <div className="am-run-callout-head">
-            <span className="am-share-dot" style={{ background: colorOf(shown.name) }} aria-hidden />
+            <span className="am-share-dot" style={{ background: shown.name === IDLE ? IDLE_COLOR : colorOf(shown.name) }} aria-hidden />
             <strong>{shown.name}</strong>
             <span className="am-run-callout-time">
               {span(shown.to - shown.from)} · {clock(shown.from)}–{clock(shown.to)}
             </span>
           </div>
-          <div className="am-run-callout-note">{about}</div>
+          <div className="am-run-callout-note">{shown.name === IDLE ? (loop.runs.indexOf(run) > 0 ? 'Until the next run' : 'Since this run, so far') : about}</div>
         </div>
       )}
-      <div className="am-loop-run-track">
+      <div className="am-loop-run-track am-run-track">
         <div className="am-loop-statusbar am-run-segments" data-running={going || undefined} style={{ width: `${width}%` }} role="img" aria-label={`${new Date(run.startedAt).toLocaleString()}, ${span(seconds * 1000)}: ${describeParts(runParts(loop, run, now))}. ${about}`}>
           {sections.map((s, i) => (
             <span key={`${s.name}-${s.from}`} data-hover={hover === i || undefined} onMouseEnter={() => setHover(i)} style={{ flexGrow: grow(i, s), background: colorOf(s.name) }} />
           ))}
         </div>
+        {idle && <div className="am-run-idle" data-hover={hover === 'idle' || undefined} onMouseEnter={() => setHover('idle')} style={{ width: `${idleWidth}%` }} aria-label={`Idle ${span(idle.to - idle.from)} after it`} />}
       </div>
     </div>
   );
@@ -614,7 +640,8 @@ function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; 
     };
   }, [loop.id, run.id, going]);
   const sections = runSections(loop, run, detail?.events ?? [], now);
-  const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const idle = idleAfter(loop, run, now);
+  const clock =(ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   return (
     <Stack gap="sm" className="am-loop-run-detail">
       <Group gap="lg" wrap="wrap">
@@ -651,6 +678,18 @@ function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; 
           )}
         </div>
       ))}
+      {idle && (
+        <div className="am-loop-section" style={{ borderLeftColor: IDLE_COLOR }}>
+          <Group gap="xs" wrap="wrap">
+            <Text size="sm" fw={600}>
+              {IDLE}
+            </Text>
+            <Text size="xs" c="dimmed" style={NUMERIC}>
+              {clock(idle.from)}–{clock(idle.to)} · {span(idle.to - idle.from)} · {loop.runs.indexOf(run) > 0 ? 'until the next run' : 'so far'}
+            </Text>
+          </Group>
+        </div>
+      )}
       {!run.segments && run.statusSeconds && (
         <Text size="xs" c="dimmed">
           This run is from before the order of its statuses was kept, so it shows as one stretch.
@@ -694,12 +733,18 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
   const totals: Record<string, number> = {};
   for (const r of loop.runs) for (const [name, s] of runParts(loop, r, now)) totals[name] = (totals[name] ?? 0) + s;
   const legend = Object.entries(totals).sort((a, b) => (a[0] === UNNAMED || a[0] === NOTHING ? 1 : b[0] === UNNAMED || b[0] === NOTHING ? -1 : b[1] - a[1]));
+  // The time between runs, last: the black line after each bar.
+  const idleSeconds = loop.runs.reduce((sum, r) => {
+    const idle = idleAfter(loop, r, now);
+    return sum + (idle ? (idle.to - idle.from) / 1000 : 0);
+  }, 0);
+  if (!hideIdle && idleSeconds > 0) legend.push([IDLE, idleSeconds]);
   return (
     <Stack gap="sm">
       <Group gap="md" wrap="wrap" aria-label="What the colors mean">
         {legend.map(([name, s]) => (
           <Group key={name} gap={6} wrap="nowrap">
-            <span className="am-share-dot" style={{ background: colorOf(name) }} aria-hidden />
+            <span className="am-share-dot" data-idle={name === IDLE || undefined} style={{ background: name === IDLE ? IDLE_COLOR : colorOf(name) }} aria-hidden />
             <Text size="xs">{name}</Text>
             <Text size="xs" c="dimmed" style={NUMERIC}>
               {span(s * 1000)}
@@ -722,20 +767,22 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
         {loop.runs.slice((shownPage - 1) * RUNS_PER_PAGE, shownPage * RUNS_PER_PAGE).map((r) => {
           const expanded = open === r.id;
           const going = runGoing(loop, r, now);
-          const current = going && r === loop.runs[0];
+          // The newest run always sits in the panel at the top, going or idle since.
+          const current = r === loop.runs[0];
           const seconds = runSpanSeconds(loop, r, now);
+          const idle = current ? idleAfter(loop, r, now) : null;
           // A bar is the loop's cycle (an hour without a cadence), or the whole run when it went longer; the run going now always has room left.
           // With idle hidden, the run fills its bar.
           const scale = Math.max(hideIdle ? 0 : (loop.cadenceSeconds ?? BAR_SECONDS), going ? seconds * 1.15 : seconds, 1);
           return (
-            <div key={r.id} className="am-loop-run" data-open={expanded || undefined} data-current={current || undefined}>
+            <div key={r.id} className="am-loop-run" data-open={expanded || undefined} data-current={current ? (going ? 'going' : 'idle') : undefined}>
               {current && (
-                <Text size="xs" c="dimmed" px={8} pt={4}>
-                  Current run · {span(seconds * 1000)} so far
+                <Text size="xs" c="dimmed" px={8} pt={4} style={NUMERIC}>
+                  {going ? `Current run · ${span(seconds * 1000)} so far` : `Current run · took ${span(seconds * 1000)}${idle ? ` · idle for ${span(idle.to - idle.from)}` : ''}`}
                 </Text>
               )}
               <UnstyledButton className="am-loop-run-row" onClick={() => setOpen(expanded ? null : r.id)} aria-expanded={expanded} aria-label={`Run started ${new Date(r.startedAt).toLocaleString()}: ${expanded ? 'hide' : 'show'} what it did`}>
-                <RunTimeline loop={loop} run={r} now={now} colorOf={colorOf} longest={scale} />
+                <RunTimeline loop={loop} run={r} now={now} colorOf={colorOf} longest={scale} showIdle={!hideIdle} />
               </UnstyledButton>
               {expanded && <RunDetail loop={loop} run={r} now={now} colorOf={colorOf} />}
             </div>

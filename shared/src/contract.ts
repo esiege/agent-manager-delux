@@ -1459,7 +1459,7 @@ export interface ReleasesResponse {
 export const LOOP_MIN_SECONDS = 60;
 export const LOOP_MAX_SECONDS = 7 * 86_400;
 /** The cadences the Loops tab offers. */
-export const LOOP_CADENCES = [300, 900, 1800, 3600, 7200, 21_600, 86_400] as const;
+export const LOOP_CADENCES = [60, 300, 900, 1800, 3600, 7200, 21_600, 86_400] as const;
 export const LOOP_ID = /^[0-9a-f]{32}$/;
 
 /** One time round the loop. */
