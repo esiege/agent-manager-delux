@@ -789,6 +789,8 @@ function loopFields(r: Reader): LoopSetInput {
 export function validateLoopRun(body: unknown): Result<LoopRunInput> {
   return run(body, 'the start of a loop run', (r) => {
     const value: LoopRunInput = loopFields(r);
+    const status = statusField(r);
+    if (status) value.status = status;
     const test = r.optionalBool('test');
     if (test !== undefined) value.test = test;
     ignoreExtra(r);
@@ -812,6 +814,8 @@ export function validateLoopEnd(body: unknown): Result<LoopEndInput> {
     if (note) value.note = note;
     const idle = r.optionalBool('idle');
     if (idle !== undefined) value.idle = idle;
+    const status = statusField(r);
+    if (status) value.status = status;
     ignoreExtra(r);
     return value;
   });
@@ -852,22 +856,24 @@ export function validateLoopComment(body: unknown): Result<LoopCommentInput> {
 export function validateLoopStatus(body: unknown): Result<LoopStatusInput> {
   return run(body, "what a loop is doing now", (r) => {
     const value: LoopStatusInput = { loop: loopId(r, 'loop') };
-    const status = r.optionalString('status', LIMITS.loopStatusLength, { truncate: true })?.trim();
-    if (status) {
-      const name = loopStatusName(status);
-      if (!name) {
-        throw new Invalid(
-          `status "${status}" is a sentence, not a status. A status is a short category you reuse across runs, ` +
-            `${LOOP_STATUS_MAX_WORDS} words at most, such as Build, Tests, Code, Commit, Feedback or Locked. ` +
-            'Say what the run did in the note of `loop end` instead.',
-        );
-      }
-      if (name !== status) r.warnings.push(`status was cut to its category "${name}": put the details in the note of \`loop end\`, not the status`);
-      value.status = name;
-    } else {
-      value.status = null;
-    }
+    value.status = statusField(r) ?? null;
     ignoreExtra(r);
     return value;
   });
+}
+
+/** A loop status, cut to its category; a sentence is refused. */
+function statusField(r: Reader): string | undefined {
+  const status = r.optionalString('status', LIMITS.loopStatusLength, { truncate: true })?.trim();
+  if (!status) return undefined;
+  const name = loopStatusName(status);
+  if (!name) {
+    throw new Invalid(
+      `status "${status}" is a sentence, not a status. A status is a short category you reuse across runs, ` +
+        `${LOOP_STATUS_MAX_WORDS} words at most, such as Build, Tests, Code, Commit, Feedback or Locked. ` +
+        'Say what the run did in the note of `loop end` instead.',
+    );
+  }
+  if (name !== status) r.warnings.push(`status was cut to its category "${name}": put the details in the note of \`loop end\`, not the status`);
+  return name;
 }

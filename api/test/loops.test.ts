@@ -78,7 +78,7 @@ describe('loops', () => {
     tick(5);
     await send({ loop: stored.id, parentId: SESSION, agentId: `${SESSION}/sub`, usage: tokens(100), state: 'stopped' });
     await send({ loop: stored.id, result: { title: 'Nerfed the Hornbuss', summary: 'Less honk.', commitUrl: 'https://github.com/example/vanworld/commit/abc' } });
-    await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Nerfed the Hornbuss' } });
+    await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Nerfed the Hornbuss', status: 'Build' } });
     tick(1);
     await send({ loop: stored.id, state: 'idle', turn: 'end', usage: tokens(900) });
 
@@ -230,7 +230,7 @@ describe('loops', () => {
   it("answers with what the agent did during one run, and only that run", async () => {
     await send({ activity: 'Before the run' });
     tick(1);
-    const { stored, runId } = await run();
+    const { stored, runId } = await run({ status: 'Build' });
     await send({ activity: 'Editing Ring.tsx', loop: stored.id });
     tick(2);
     await send({ activity: 'Running tests', result: { title: 'Ring by status', summary: 'Split by status.', commitUrl: 'https://example.test/c/1' }, loop: stored.id });
@@ -252,6 +252,56 @@ describe('loops', () => {
 
     expect((await call(loopRunDetail, 'GET', `/api/v1/loops/run?loop=${stored.id}&run=nope`, { owner: true })).status).toBe(404);
     expect((await call(loopRunDetail, 'GET', `/api/v1/loops/run?loop=${stored.id}&run=${runId}`)).status).toBe(401);
+  });
+
+  it('requires a status: a run that named none ends only once it says which its time was', async () => {
+    const end = (body: Record<string, unknown>) => call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, note: 'Done', ...body } });
+    const { stored } = await run();
+    tick(10);
+    const refused = await end({ loop: stored.id });
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.body)).toContain('--status');
+    expect((await loops())[0]!.runs[0]!.endedAt).toBeNull();
+    // A sentence is refused there too.
+    expect((await end({ loop: stored.id, status: 'Fixed the ring and ran all the tests' })).status).toBe(400);
+
+    expect((await end({ loop: stored.id, status: 'Build' })).status).toBe(200);
+    const r = (await loops())[0]!.runs[0]!;
+    expect(r).toMatchObject({ endedAt: '2026-11-30T12:10:00.000Z', statusSeconds: { Build: 600 } });
+    expect(r.segments).toEqual([{ name: 'Build', from: '2026-11-30T12:00:00.000Z', to: '2026-11-30T12:10:00.000Z' }]);
+
+    // An idle run needs none.
+    await run();
+    expect((await end({ loop: stored.id, idle: true })).status).toBe(200);
+  });
+
+  it('fills only the gaps the statuses left, and warns when most of a run had none', async () => {
+    const end = (body: Record<string, unknown>) => call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, note: 'Done', ...body } });
+    const { stored } = await run();
+    tick(2);
+    await call(setLoopStatus, 'POST', '/api/v1/loops/status', { key, body: { loop: stored.id, status: 'Tests' } });
+    tick(3);
+    await call(setLoopStatus, 'POST', '/api/v1/loops/status', { key, body: { loop: stored.id, status: null } });
+    tick(5);
+    expect((await end({ loop: stored.id, status: 'Build' })).status).toBe(200);
+    const r = (await loops())[0]!.runs[0]!;
+    expect(r.statusSeconds).toEqual({ Tests: 180, Build: 420 });
+    expect(r.segments!.map((s) => [s.name, s.from.slice(11, 16), s.to.slice(11, 16)])).toEqual([
+      ['Build', '12:00', '12:02'],
+      ['Tests', '12:02', '12:05'],
+      ['Build', '12:05', '12:10'],
+    ]);
+
+    // Started in a status, the run can end without one, with a warning when most of it went unnamed.
+    tick(1);
+    const second = await run({ status: 'Code' });
+    expect(second.stored.status).toMatchObject({ name: 'Code' });
+    tick(1);
+    await call(setLoopStatus, 'POST', '/api/v1/loops/status', { key, body: { loop: stored.id, status: null } });
+    tick(9);
+    const ended = await end({ loop: stored.id });
+    expect(ended.status).toBe(200);
+    expect((ended.body as { warnings: string[] }).warnings.join(' ')).toContain('9 of this run');
   });
 
   it('refuses bad input and unknown loops, and deletes a loop', async () => {

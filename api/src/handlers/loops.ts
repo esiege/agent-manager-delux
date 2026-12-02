@@ -209,6 +209,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
     lastRunAt: at,
     instructionsSeenRev: loop.instructionsRev,
     comments: loop.comments.map((c) => (c.deliveredAt ? c : { ...c, deliveredAt: at })),
+    status: input.status ? { name: maskSecrets(input.status), since: at } : null,
     updatedAt: at,
   };
   const loopUrl = loopPage(publicOrigin(req, ctx.env), id);
@@ -237,11 +238,73 @@ export const endLoopRun: Handler = async (req, ctx) => {
   const found = await loopOr404(ctx, input.loop);
   if (found.runs.length === 0) throw new HttpError(409, 'The loop has no run to end: start one with POST /api/v1/loops/run');
   const at = ctx.now().toISOString();
-  const loop = { ...closeRun(found, at, input.note, input.idle), updatedAt: at };
+  const open = found.runs[0]!.endedAt ? null : found.runs[0]!;
+  const warnings = [...result.warnings];
+  let named = found;
+  if (open && !(input.idle ?? open.idle)) {
+    const said = Object.keys(open.statusSeconds ?? {}).length > 0 || Boolean(found.status);
+    if (!said && !input.status) {
+      throw new HttpError(
+        409,
+        'This run named no status, so the Loops tab can\'t show what it did. Say which status its time was, then end it: ' +
+          '`agentctl loop end "<note>" --status <Build|Tests|...>` (POST /api/v1/loops/end with "status"). ' +
+          'Next run, name one as you start each kind of work with `agentctl loop status <name>`, or start in one with `loop run ... --status <name>`.',
+      );
+    }
+    if (input.status) named = nameUnnamed(found, maskSecrets(input.status), at);
+    else {
+      const unnamed = unnamedSeconds(settleStatus(found, at).runs[0]!, at);
+      const total = secondsBetween(open.startedAt, at);
+      if (unnamed > 120 && unnamed > total / 2) {
+        warnings.push(
+          `${Math.round(unnamed / 60)} of this run's ${Math.round(total / 60)} minutes had no status. Name one as you start each kind of work (\`agentctl loop status <name>\`), or give \`--status <name>\` to loop end for the time left unnamed.`,
+        );
+      }
+    }
+  }
+  const loop = { ...closeRun(named, at, input.note, input.idle), updatedAt: at };
   await ctx.store.putLoop(loop);
-  const body: WriteResponse<Loop> = { ok: true, test: false, stored: loop, warnings: result.warnings };
+  const body: WriteResponse<Loop> = { ok: true, test: false, stored: loop, warnings };
   return ok(body);
 };
+
+/** The stretches of an open run, up to `at`, that no status covers. */
+function unnamedStretches(run: LoopRun, at: string): { from: string; to: string }[] {
+  const stretches: { from: string; to: string }[] = [];
+  let from = run.startedAt;
+  for (const s of [...(run.segments ?? [])].sort((a, b) => a.from.localeCompare(b.from))) {
+    if (Date.parse(s.from) - Date.parse(from) > 1000) stretches.push({ from, to: s.from });
+    if (s.to > from) from = s.to;
+  }
+  if (Date.parse(at) - Date.parse(from) > 1000) stretches.push({ from, to: at });
+  return stretches;
+}
+
+const unnamedSeconds = (run: LoopRun, at: string) => unnamedStretches(run, at).reduce((sum, s) => sum + secondsBetween(s.from, s.to), 0);
+
+/** Gives the open run's time that no status covered to `name`, as if the run had said it then. */
+function nameUnnamed(loop: Loop, name: string, at: string): Loop {
+  const settled = settleStatus(loop, at);
+  const [run, ...rest] = settled.runs;
+  if (!run) return settled;
+  const stretches = unnamedStretches(run, at);
+  if (stretches.length === 0) return settled;
+  const spent = stretches.reduce((sum, s) => sum + secondsBetween(s.from, s.to), 0);
+  const own = run.statusSeconds ?? {};
+  const key = name in own || Object.keys(own).length < LIMITS.loopStatusesPerDay ? name : LOOP_STATUS_OTHER;
+  const segments = [...(run.segments ?? []), ...stretches.map((s) => ({ name: key, ...s }))]
+    .sort((a, b) => a.from.localeCompare(b.from))
+    .slice(0, LIMITS.loopSegmentsKept);
+  const next = { ...settled, runs: [{ ...run, statusSeconds: { ...own, [key]: (own[key] ?? 0) + spent }, segments }, ...rest] };
+  return countDay(next, at, (d) => {
+    const dayKey = name in d.statusSeconds || Object.keys(d.statusSeconds).length < LIMITS.loopStatusesPerDay ? name : LOOP_STATUS_OTHER;
+    return {
+      ...d,
+      statusSeconds: { ...d.statusSeconds, [dayKey]: (d.statusSeconds[dayKey] ?? 0) + spent },
+      statusCounts: { ...d.statusCounts, [dayKey]: (d.statusCounts[dayKey] ?? 0) + 1 },
+    };
+  });
+}
 
 /** POST /api/v1/loops/set: the agent changes its loop's instructions, or says the cadence it runs at now. */
 export const setLoop: Handler = async (req, ctx) => {
