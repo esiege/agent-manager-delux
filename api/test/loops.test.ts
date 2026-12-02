@@ -395,7 +395,8 @@ describe('loops', () => {
     tick(1);
     await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Done', status: 'Orient' } });
     const r = (await loops())[0]!.runs[0]!;
-    expect(r.statusSeconds).toEqual({ Code: 60, Orient: 300 });
+    // The status it started in covers the run from the request's start.
+    expect(r.statusSeconds).toEqual({ Code: 360 });
     expect((await loops())[0]!.days!['2026-11-30']!.runSeconds).toBe(360);
   });
 
@@ -409,10 +410,10 @@ describe('loops', () => {
     tick(5);
     expect((await end({ loop: stored.id, status: 'Build' })).status).toBe(200);
     const r = (await loops())[0]!.runs[0]!;
-    expect(r.statusSeconds).toEqual({ Tests: 180, Build: 420 });
+    // The first status named covers the run from its start: the agent was at it before it said so.
+    expect(r.statusSeconds).toEqual({ Tests: 300, Build: 300 });
     expect(r.segments!.map((s) => [s.name, s.from.slice(11, 16), s.to.slice(11, 16)])).toEqual([
-      ['Build', '12:00', '12:02'],
-      ['Tests', '12:02', '12:05'],
+      ['Tests', '12:00', '12:05'],
       ['Build', '12:05', '12:10'],
     ]);
 
@@ -425,7 +426,7 @@ describe('loops', () => {
     tick(9);
     const ended = await end({ loop: stored.id });
     expect(ended.status).toBe(200);
-    expect((ended.body as { warnings: string[] }).warnings.join(' ')).toContain('10 of this run');
+    expect((ended.body as { warnings: string[] }).warnings.join(' ')).toContain('9 of this run');
   });
 
   it('refuses bad input and unknown loops, and deletes a loop', async () => {

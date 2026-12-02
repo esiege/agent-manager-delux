@@ -171,6 +171,17 @@ function countJobs(loop: Loop, at: string): Loop {
   });
 }
 
+/**
+ * When a status named now starts: the first one an open run names covers the run from its start
+ * (the agent was already at it before it said so); any other starts now.
+ */
+function statusSince(loop: Loop, at: string): string {
+  const run = loop.runs[0];
+  if (!run || run.endedAt || loop.status || (run.segments ?? []).length > 0 || Object.keys(run.statusSeconds ?? {}).length > 0) return at;
+  const from = run.resumedAt ?? run.startedAt;
+  return from < at ? from : at;
+}
+
 /** Ends the status the loop is in, counting the time it spent in it. */
 function settleStatus(loop: Loop, at: string): Loop {
   const status = loop.status;
@@ -306,7 +317,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
     loop = settleStatus(loop, at);
     runs = loop.runs;
   }
-  const status = startStatus ? (loop.status?.name === startStatus ? loop.status : { name: startStatus, since: at }) : (loop.status ?? null);
+  const status = startStatus ? (loop.status?.name === startStatus ? loop.status : { name: startStatus, since: statusSince({ ...loop, runs }, at) }) : (loop.status ?? null);
   const waiting = loop.comments.filter((c) => !c.deliveredAt);
   const instructionsChanged = loop.instructionsRev !== loop.instructionsSeenRev && existing !== null;
   loop = {
@@ -475,7 +486,7 @@ export const setLoopStatus: Handler = async (req, ctx) => {
   let loop = found;
   if (found.status?.name !== name) {
     loop = settleStatus(found, at);
-    if (name) loop = { ...loop, status: { name, since: at } };
+    if (name) loop = { ...loop, status: { name, since: statusSince(loop, at) } };
   }
   loop = { ...loop, updatedAt: at };
   await ctx.store.putLoop(loop);
