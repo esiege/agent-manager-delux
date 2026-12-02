@@ -33,7 +33,6 @@ import {
   releasedAtOf,
   releaseNameOf,
   LIMITS,
-  LOOP_STATUS_OTHER,
   standardLoopStatus,
   LOOP_STATUSES,
   type ReportInput,
@@ -759,7 +758,7 @@ function loopStatusesUsed(loop: Loop): string[] {
   for (const d of Object.values(loop.days ?? {})) {
     for (const [raw, s] of Object.entries(d.statusSeconds)) {
       const name = standardLoopStatus(raw);
-      if (name && name !== LOOP_STATUS_OTHER) seconds[name] = (seconds[name] ?? 0) + s;
+      if (name) seconds[name] = (seconds[name] ?? 0) + s;
     }
   }
   return Object.keys(seconds)
@@ -855,7 +854,7 @@ async function loopCommand(args: ParsedArgs) {
       console.log(
         `\nStatus (required): name what the run is doing now, and again each time that changes, so the person sees where its time went:\n  agentctl loop status <name>\n` +
           `It must be one of: ${LOOP_STATUSES.join(', ')}${used.length ? ` (this loop mostly uses ${used.join(', ')})` : ''}. Details and numbers go in the note of loop end, never the status. ` +
-          `${loop.status ? `It's "${loop.status.name}" now. ` : ''}A run that names none can't end without --status.`,
+          `${loop.status?.auto ? `It's in "${loop.status.name}" until you name one; the first you name covers the run from its start. ` : loop.status ? `It's "${loop.status.name}" now. ` : ''}A run that names none can't end without --status.`,
       );
       console.log(
         `\nJobs: when the run hands work to a queue (a build, tests or a tour waiting for the lock), report it so its time shows on this run:\n` +
