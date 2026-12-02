@@ -7,11 +7,11 @@ import {
   ALERT_CHANNELS,
   ALERT_EVENTS,
   LIMITS,
-  LOOP_STATUS_MAX_WORDS,
+  LOOP_STATUSES,
+  standardLoopStatus,
   LOOP_JOB_STATES,
   type LoopJobInput,
   type LoopJobState,
-  loopStatusName,
   LOOP_ID,
   LOOP_TITLE_LENGTH,
   LOOP_MAX_SECONDS,
@@ -877,15 +877,14 @@ export function validateLoopStatus(body: unknown): Result<LoopStatusInput> {
 function statusField(r: Reader, field = 'status'): string | undefined {
   const status = r.optionalString(field, LIMITS.loopStatusLength, { truncate: true })?.trim();
   if (!status) return undefined;
-  const name = loopStatusName(status);
+  const name = standardLoopStatus(status);
   if (!name) {
     throw new Invalid(
-      `${field} "${status}" is a sentence, not a status. A status is a short category you reuse across runs, ` +
-        `${LOOP_STATUS_MAX_WORDS} words at most, such as Build, Tests, Code, Commit, Feedback or Locked. ` +
-        'Say what the run did in the note of `loop end` instead.',
+      `${field} "${status}" isn't one of the statuses. Use one of: ${LOOP_STATUSES.join(', ')}. ` +
+        'Put the details (what, which item, numbers) in the note of `loop end` instead.',
     );
   }
-  if (name !== status) r.warnings.push(`${field} was cut to its category "${name}": put the details in the note of \`loop end\`, not the ${field}`);
+  if (name !== status) r.warnings.push(`${field} "${status}" was taken as "${name}": next time say ${name}, and put details in the note of \`loop end\``);
   return name;
 }
 
