@@ -604,6 +604,38 @@ export const respondFeedback: Handler = async (req, ctx) => {
   return ok({ feedback: await answer(ctx, found, owner.login, 'site', action, body) });
 };
 
+/** POST /api/v1/feedback/close-many: the owner closes many requests at once (Auto-close on the tab). */
+export const closeManyFeedback: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const body = readJson(req, MAX_BODY);
+  const ids = field(body, 'ids');
+  if (!Array.isArray(ids) || ids.length === 0) throw new HttpError(400, 'ids must be a list of request ids');
+  if (ids.length > LIMITS.feedbackCloseMany) throw new HttpError(400, `Close at most ${LIMITS.feedbackCloseMany} requests at once`);
+  const unique = [...new Set(ids.map((id) => feedbackId(id)))];
+  const note = optionalText(body, 'note', LIMITS.feedbackAnswerLength) ?? `Auto-closed by ${owner.login}`;
+  const at = ctx.now().toISOString();
+  const closed: Feedback[] = [];
+  const skipped: { id: string; reason: string }[] = [];
+  for (const id of unique) {
+    const found = await ctx.store.getFeedback(id);
+    if (!found) {
+      skipped.push({ id, reason: 'gone' });
+      continue;
+    }
+    if (FEEDBACK_DONE_STATUSES.includes(found.status)) {
+      skipped.push({ id, reason: `${FEEDBACK_STATUS_LABEL[found.status].toLowerCase()} already` });
+      continue;
+    }
+    const done = step(found, 'closed', owner.login, note, at);
+    await ctx.store.putFeedback(done);
+    closed.push(done);
+  }
+  if (closed.length) {
+    await ctx.store.addEvents(closed.map((f) => feedbackEvent(f.agentId, `Feedback auto-closed by ${owner.login}: ${preview(f.title)}`, at)));
+  }
+  return ok({ closed, skipped });
+};
+
 /** Adds a file to the answer of an open request. */
 async function attachToAnswer(req: Req, ctx: Ctx, found: Feedback): Promise<FeedbackMedia> {
   mustBeOpen(found);

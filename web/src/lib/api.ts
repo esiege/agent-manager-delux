@@ -16,6 +16,8 @@ import {
   type AlertSubscription,
   type AlertSubscriptionInput,
   type ApiError,
+  type CloseManyFeedbackInput,
+  type CloseManyFeedbackResponse,
   type Feedback,
   type FeedbackListResponse,
   type FeedbackMedia,
@@ -174,6 +176,9 @@ export const api = {
   respondFeedback: (input: RespondFeedbackInput) =>
     request<{ feedback: Feedback }>('/feedback/respond', { method: 'POST', body: input }),
   /** Attaches a file to your answer, while the request is open. */
+  /** Closes many requests at once (Auto-close). Done or gone ones come back as skipped. */
+  closeManyFeedback: (input: CloseManyFeedbackInput) =>
+    request<CloseManyFeedbackResponse>('/feedback/close-many', { method: 'POST', body: input }),
   addAnswerMedia: (feedbackId: string, file: File, contentType: string) =>
     request<{ stored: FeedbackMedia }>(
       `/feedback/answer-media?${new URLSearchParams({ id: feedbackId, name: file.name }).toString()}`,

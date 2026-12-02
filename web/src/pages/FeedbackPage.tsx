@@ -13,9 +13,10 @@ import {
   type FeedbackListResponse,
 } from '@agent-manager-delux/shared';
 import { Anchor, Badge, Button, Group, Pagination, Paper, Select, SimpleGrid, Stack, Tabs, Text, Title, Tooltip } from '@mantine/core';
-import { IconX } from '@tabler/icons-react';
+import { IconClockX, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
+import { AutoCloseFeedback } from '../components/AutoCloseFeedback';
 import { EmailSubscriptions } from '../components/EmailSubscriptions';
 import { FilterBar } from '../components/FilterBar';
 import {
@@ -184,6 +185,7 @@ export function FeedbackPage() {
   const focusId = params.get('id');
   // Answered or closed here but not yet reloaded: hidden so the panel goes as soon as you act.
   const [handled, setHandled] = useState<ReadonlyMap<string, string>>(new Map());
+  const [autoClose, setAutoClose] = useState(false);
 
   const everything = useMemo(() => data?.feedback ?? [], [data]);
   const byId = new Map(everything.map((f) => [f.id, f]));
@@ -219,6 +221,9 @@ export function FeedbackPage() {
   const openPage = usePage(open, PAGE_SIZE.waiting, resetKey, focusId);
   const progressPage = usePage(progress, PAGE_SIZE.progress, resetKey, focusId);
   const donePage = usePage(done, PAGE_SIZE.done, resetKey, focusId);
+  // For Auto-close: what the tab and filters show, and what's on screen now (done ones never close).
+  const shownOpen = [...(show('waiting') ? open : []), ...(show('progress') ? progress : [])];
+  const onPage = [...(show('waiting') ? openPage.items : []), ...(show('progress') ? progressPage.items : [])];
   const messages = new Map((data?.messages ?? []).map((m) => [m.id, m]));
 
   // A link from an alert opens the page on that request: show it whatever the filters say.
@@ -286,7 +291,31 @@ export function FeedbackPage() {
     <>
       <PageHeader title="Feedback">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
+        {data && (
+          <Button variant="default" size="xs" leftSection={<IconClockX size={14} />} onClick={() => setAutoClose(true)}>
+            Auto-close
+          </Button>
+        )}
       </PageHeader>
+      {data && (
+        <AutoCloseFeedback
+          opened={autoClose}
+          onClose={() => setAutoClose(false)}
+          everything={everything.filter(shown)}
+          shown={shownOpen}
+          onPage={onPage}
+          filtered={activeCount > 0 || tab !== 'all'}
+          now={data.now}
+          onClosed={(closed) => {
+            setHandled((m) => {
+              const next = new Map(m);
+              for (const f of closed) next.set(f.id, byId.get(f.id)?.status ?? 'open');
+              return next;
+            });
+            refresh();
+          }}
+        />
+      )}
       {!data ? (
         error ? (
           <LoadError message={error.message} onRetry={refresh} />
