@@ -305,6 +305,8 @@ export function FeedbackPage() {
           shown={shownOpen}
           onPage={onPage}
           filtered={activeCount > 0 || tab !== 'all'}
+          projects={projects}
+          initialProject={game}
           now={data.now}
           onClosed={(closed) => {
             setHandled((m) => {
