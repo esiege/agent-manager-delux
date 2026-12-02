@@ -11,6 +11,7 @@ import {
   type LoopsResponse,
   type LoopView,
   type WriteResponse,
+  autoCadenceSeconds,
 } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
 import { report } from '../src/handlers/ingest';
@@ -427,6 +428,27 @@ describe('loops', () => {
     const ended = await end({ loop: stored.id });
     expect(ended.status).toBe(200);
     expect((ended.body as { warnings: string[] }).warnings.join(' ')).toContain('9 of this run');
+  });
+
+  it('takes a name from the owner, and on auto asks for the cadence its runs take, outliers left out', async () => {
+    const end = (id: string) => call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: id, note: 'Done', status: 'Code' } });
+    let id = '';
+    // Runs of 2, 3, 3 and 60 minutes, at a 30 minute cadence: the hour is an outlier.
+    for (const minutes of [2, 3, 3, 60]) {
+      tick(40);
+      const { stored } = await run({ cadenceSeconds: 1800 });
+      id = stored.id;
+      tick(minutes);
+      await end(id);
+    }
+    expect(autoCadenceSeconds((await loops())[0]!.runs)).toBe(180);
+    const renamed = ((await owner(updateLoop, '/api/v1/loops/update', { id, title: 'Balance', autoCadence: true })).body as { loop: LoopView }).loop;
+    expect(renamed).toMatchObject({ title: 'Balance', name: 'Balance pass', autoCadence: true, wantedCadenceSeconds: 180 });
+    // The agent still runs it by its own name.
+    expect((await run()).stored.id).toBe(id);
+    // Picking a cadence ends auto; an empty name goes back to its own.
+    const picked = ((await owner(updateLoop, '/api/v1/loops/update', { id, wantedCadenceSeconds: 900, title: '' })).body as { loop: LoopView }).loop;
+    expect(picked).toMatchObject({ title: null, autoCadence: false, wantedCadenceSeconds: 900 });
   });
 
   it('refuses bad input and unknown loops, and deletes a loop', async () => {

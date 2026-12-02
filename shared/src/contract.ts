@@ -1461,6 +1461,28 @@ export const LOOP_MAX_SECONDS = 7 * 86_400;
 /** The cadences the Loops tab offers. */
 export const LOOP_CADENCES = [60, 300, 900, 1800, 3600, 7200, 21_600, 86_400] as const;
 export const LOOP_ID = /^[0-9a-f]{32}$/;
+/** The longest name the owner can give a loop. */
+export const LOOP_TITLE_LENGTH = 80;
+
+/**
+ * The cadence that fits a loop's runs: the average length of its latest runs with work to do,
+ * leaving out outliers (past 1.5 times the spread of the middle half), rounded up to the minute.
+ * Null with fewer than 3 such runs.
+ */
+export function autoCadenceSeconds(runs: readonly { startedAt: string; endedAt: string | null; idle: boolean }[]): number | null {
+  const lengths = runs
+    .filter((r) => r.endedAt && !r.idle)
+    .slice(0, 20)
+    .map((r) => (Date.parse(r.endedAt!) - Date.parse(r.startedAt)) / 1000)
+    .filter((s) => s > 0)
+    .sort((a, b) => a - b);
+  if (lengths.length < 3) return null;
+  const at = (q: number) => lengths[Math.min(lengths.length - 1, Math.floor(q * (lengths.length - 1)))]!;
+  const spread = at(0.75) - at(0.25);
+  const kept = lengths.filter((s) => s >= at(0.25) - 1.5 * spread && s <= at(0.75) + 1.5 * spread);
+  const average = kept.reduce((a, b) => a + b, 0) / kept.length;
+  return Math.min(LOOP_MAX_SECONDS, Math.max(LOOP_MIN_SECONDS, Math.ceil(average / 60) * 60));
+}
 
 /** One time round the loop. */
 export interface LoopRun {
@@ -1692,6 +1714,10 @@ export interface Loop {
   wantedCadenceSeconds: number | null;
   /** The owner paused it: the agent is told to do nothing at each run until it's resumed. */
   paused: boolean;
+  /** The owner's name for it, shown in place of `name`. The agent still runs it by `name`. */
+  title?: string | null;
+  /** The owner set its cadence to follow its runs: after each run it's asked for autoCadenceSeconds(runs). */
+  autoCadence?: boolean;
   /** Newest first, the latest LIMITS.loopRunsKept. */
   runs: LoopRun[];
   runCount: number;
@@ -1792,6 +1818,10 @@ export interface LoopUpdateInput {
   /** Null takes the request back. */
   wantedCadenceSeconds?: number | null;
   paused?: boolean;
+  /** The owner's name for the loop; null or empty goes back to its own name. */
+  title?: string | null;
+  /** True asks for the cadence its runs take (autoCadenceSeconds), and keeps it there; a wantedCadenceSeconds turns it off. */
+  autoCadence?: boolean;
 }
 
 /** POST /api/v1/loops/comment, as the owner. */

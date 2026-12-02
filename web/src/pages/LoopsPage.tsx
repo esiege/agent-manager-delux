@@ -7,6 +7,8 @@
 
 import {
   LOOP_CADENCES,
+  LOOP_TITLE_LENGTH,
+  autoCadenceSeconds,
   cadenceFlag,
   costOf,
   formatCadence,
@@ -19,8 +21,8 @@ import {
   type LoopsResponse,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Anchor, Badge, Box, Button, Checkbox, Group, Pagination, Paper, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, Title, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconExternalLink, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
+import { ActionIcon, Anchor, Badge, Box, Button, Checkbox, Group, Pagination, Paper, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { IconExternalLink, IconPencil, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow, NOTHING, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
@@ -320,10 +322,89 @@ function Fact({ label, value, note }: { label: string; value: string; note?: str
   );
 }
 
+/**
+ * A loop whose agent is gone: copies what to type into a new Claude Code session in the project.
+ * The loop is the project's and its name's, so that session carries on with its instructions,
+ * comments and history.
+ */
+function RestartLoop({ loop }: { loop: LoopView }) {
+  const cadence = cadenceFlag(loop.wantedCadenceSeconds ?? loop.cadenceSeconds ?? 1800);
+  const prompt =
+    `/loop ${cadence} Carry on the Agent Manager loop "${loop.name}": start each run with ` +
+    `agentctl loop run "${loop.name}" --every ${cadence} and do what it prints (its instructions, comments and status steps).`;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      notifySuccess(`Copied. Paste it into a new Claude Code session in ${loop.project ?? 'the project'}${loop.machine ? ` on ${loop.machine}` : ''}: it carries on this loop, history and all.`);
+    } catch (err) {
+      notifyError(err, "Couldn't copy");
+    }
+  };
+  return (
+    <Tooltip label={`Copies a /loop prompt for a new session in ${loop.project ?? 'the project'}. It picks this loop up by its name.`} multiline maw={280}>
+      <Button size="xs" variant="light" leftSection={<IconPlayerPlayFilled size={14} />} onClick={() => void copy()}>
+        Restart
+      </Button>
+    </Tooltip>
+  );
+}
+
+/** The loop's name, which the owner can change: the agent still runs it by its own name. */
+function LoopTitle({ loop, busy, onRename }: { loop: LoopView; busy: boolean; onRename: (title: string | null) => Promise<void> }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = loop.title ?? loop.name;
+  const save = async () => {
+    if (draft === null) return;
+    const next = draft.trim();
+    if (next === shown) return setDraft(null);
+    try {
+      await onRename(next && next !== loop.name ? next : null);
+      setDraft(null);
+    } catch {
+      // The error's shown; the edit stays open to try again.
+    }
+  };
+  if (draft !== null) {
+    return (
+      <TextInput
+        size="xs"
+        autoFocus
+        value={draft}
+        maxLength={LOOP_TITLE_LENGTH}
+        disabled={busy}
+        onChange={(e) => setDraft(e.currentTarget.value)}
+        onBlur={() => void save()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') void save();
+          if (e.key === 'Escape') setDraft(null);
+        }}
+        placeholder={loop.name}
+        aria-label="The loop's name"
+        description={`Empty goes back to "${loop.name}". The agent still runs it by that name.`}
+        styles={{ input: { fontWeight: 700, fontSize: 16 } }}
+      />
+    );
+  }
+  return (
+    <Group gap={4} wrap="nowrap" className="am-loop-title">
+      <Title order={2} size="h4" style={{ overflowWrap: 'anywhere' }}>
+        {shown}
+      </Title>
+      <Tooltip label={loop.title ? `Rename (the agent runs it as "${loop.name}")` : 'Rename'}>
+        <ActionIcon variant="subtle" size="sm" color="gray" onClick={() => setDraft(shown)} aria-label={`Rename ${shown}`}>
+          <IconPencil size={14} />
+        </ActionIcon>
+      </Tooltip>
+    </Group>
+  );
+}
+
 /** The cadence toggles. Picking one asks the agent for it: the agent reschedules at its next run. */
-function Cadence({ loop, busy, onPick }: { loop: LoopView; busy: boolean; onPick: (seconds: number | null) => void }) {
+function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean; onPick: (seconds: number | null) => void; onAuto: () => void }) {
   const current = loop.wantedCadenceSeconds ?? loop.cadenceSeconds;
-  const options = [...new Set([...LOOP_CADENCES, ...(current ? [current] : [])])].sort((a, b) => a - b);
+  // On auto, the cadence it follows shows among the others, as Auto stands for it.
+  const options = loop.autoCadence ? [...LOOP_CADENCES] : [...new Set([...LOOP_CADENCES, ...(current ? [current] : [])])].sort((a, b) => a - b);
+  const fit = autoCadenceSeconds(loop.runs);
   return (
     <Group gap="xs" wrap="wrap" align="center">
       <Text size="xs" c="dimmed">
@@ -333,9 +414,20 @@ function Cadence({ loop, busy, onPick }: { loop: LoopView; busy: boolean; onPick
         aria-label="How often it runs"
         size="xs"
         disabled={busy}
-        data={options.map((s) => ({ value: String(s), label: cadenceFlag(s) }))}
-        value={current ? String(current) : ''}
-        onChange={(value) => onPick(Number(value) === loop.cadenceSeconds ? null : Number(value))}
+        data={[
+          ...options.map((s) => ({ value: String(s), label: cadenceFlag(s) })),
+          {
+            value: 'auto',
+            disabled: fit === null && !loop.autoCadence,
+            label: (
+              <Tooltip label={fit === null ? 'Needs 3 runs with work to go on' : `As long as its runs take: about ${formatCadence(fit)} now, outliers left out. It follows as runs change.`} multiline maw={260}>
+                <span>{loop.autoCadence && current ? `Auto · ${cadenceFlag(current)}` : 'Auto'}</span>
+              </Tooltip>
+            ),
+          },
+        ]}
+        value={loop.autoCadence ? 'auto' : current ? String(current) : ''}
+        onChange={(value) => (value === 'auto' ? onAuto() : onPick(Number(value) === loop.cadenceSeconds && !loop.autoCadence ? null : Number(value)))}
         style={{ maxWidth: '100%', overflowX: 'auto' }}
       />
       {loop.wantedCadenceSeconds ? (
@@ -880,9 +972,7 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
           <Group justify="space-between" gap="xs" wrap="nowrap" align="flex-start">
             <div style={{ minWidth: 0 }}>
               <Group gap="xs" wrap="wrap">
-                <Title order={2} size="h4" style={{ overflowWrap: 'anywhere' }}>
-                  {loop.name}
-                </Title>
+                <LoopTitle loop={loop} busy={busy} onRename={(title) => change({ title }, title ? `Renamed to ${title}` : `Back to ${loop.name}`, true)} />
                 <Tooltip label={STATUS[status].about} multiline maw={280}>
                   <Badge variant="light" color={STATUS[status].color} tt="none">
                     {STATUS[status].label}
@@ -897,6 +987,8 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
                 on {loop.machine}
               </Text>
             </div>
+            {/* With its agent gone, a new session in the project picks it up by its name, history and all. */}
+            {status === 'stopped' && !loop.paused && <RestartLoop loop={loop} />}
             {/* With its agent gone nothing runs it, so there's nothing to pause; a paused loop can still be resumed. */}
             {(loop.paused || status !== 'stopped') && (
               <Tooltip label={loop.paused ? 'Resume: the agent carries on at its next run' : 'Pause: the agent does nothing at each run until you resume it'} multiline maw={260}>
@@ -938,7 +1030,7 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
             )}
           </Text>
 
-          <Cadence loop={loop} busy={busy} onPick={(seconds) => void change({ wantedCadenceSeconds: seconds }, seconds ? `Asked for every ${formatCadence(seconds)}: the agent switches at its next run` : 'Cadence request taken back')} />
+          <Cadence loop={loop} busy={busy} onAuto={() => void change({ autoCadence: true }, 'Auto: it runs as often as its runs take, and follows them as they change')} onPick={(seconds) => void change({ wantedCadenceSeconds: seconds }, seconds ? `Asked for every ${formatCadence(seconds)}: the agent switches at its next run` : 'Cadence request taken back')} />
 
           <div className="am-loop-facts">
             <Fact label="Runs" value={String(loop.runCount)} note={loop.idleCount ? `${loop.idleCount} with nothing to do` : undefined} />

@@ -13,6 +13,7 @@ import {
   type LoopJobState,
   loopStatusName,
   LOOP_ID,
+  LOOP_TITLE_LENGTH,
   LOOP_MAX_SECONDS,
   LOOP_MIN_SECONDS,
   PERF_ERROR_KINDS,
@@ -845,8 +846,15 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
     }
     const paused = r.optionalBool('paused');
     if (paused !== undefined) value.paused = paused;
-    if (value.instructions === undefined && value.wantedCadenceSeconds === undefined && paused === undefined) {
-      throw new Invalid('Give instructions, wantedCadenceSeconds or paused');
+    if (r.get('title') === null) value.title = null;
+    else {
+      const title = r.optionalString('title', LOOP_TITLE_LENGTH);
+      if (typeof title === 'string') value.title = title.trim() || null;
+    }
+    const auto = r.optionalBool('autoCadence');
+    if (auto !== undefined) value.autoCadence = auto;
+    if (value.instructions === undefined && value.wantedCadenceSeconds === undefined && paused === undefined && value.title === undefined && auto === undefined) {
+      throw new Invalid('Give instructions, wantedCadenceSeconds, paused, title or autoCadence');
     }
     return value;
   });
