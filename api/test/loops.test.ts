@@ -128,6 +128,42 @@ describe('loops', () => {
     expect((await run()).instructionsChanged).toBe(false);
   });
 
+  it('follows a cadence change: asked, seen, rescheduled, then late or on time from the gap before the next run', async () => {
+    const end = (id: string) => call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: id, note: 'Done', status: 'Build' } });
+    const confirm = () => call(setLoop, 'POST', '/api/v1/loops/set', { key, body: { agentId: SESSION, name: 'Balance pass', cadenceSeconds: 300 } });
+    const steps = async () => (await loops())[0]!.cadenceChange?.steps.map((s) => s.step);
+    const { stored } = await run({ cadenceSeconds: 1800 });
+    await end(stored.id);
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, wantedCadenceSeconds: 300 });
+    expect((await loops())[0]!.cadenceChange).toMatchObject({ seconds: 300, fromSeconds: 1800, by: 'owner' });
+    tick(30);
+    expect((await run({ cadenceSeconds: 1800 })).cadenceLate).toBeUndefined();
+    expect(await steps()).toEqual(['asked', 'seen']);
+    await confirm();
+    await end(stored.id);
+    expect(await steps()).toEqual(['asked', 'seen', 'rescheduled']);
+    // It said 5m, but the session still wakes every 30m.
+    tick(30);
+    const late = await run({ cadenceSeconds: 300 });
+    expect(late.cadenceLate).toMatchObject({ seconds: 300 });
+    expect(await steps()).toEqual(['asked', 'seen', 'rescheduled', 'late']);
+    await end(stored.id);
+    // Its --every on a run is no proof; loop set is.
+    tick(30);
+    await run({ cadenceSeconds: 300 });
+    expect(await steps()).toEqual(['asked', 'seen', 'rescheduled', 'late']);
+    await confirm();
+    await end(stored.id);
+    tick(5);
+    expect((await run({ cadenceSeconds: 300 })).cadenceLate).toBeUndefined();
+    expect(await steps()).toEqual(['asked', 'seen', 'rescheduled', 'late', 'rescheduled', 'onTime']);
+    // Asking again starts over; taking it back before it's rescheduled drops it.
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, wantedCadenceSeconds: 600 });
+    expect(await steps()).toEqual(['asked']);
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, wantedCadenceSeconds: null });
+    expect((await loops())[0]!.cadenceChange).toBeNull();
+  });
+
   it('sends a comment to the session now and hands it over at the next run, and takes a reply', async () => {
     const { stored } = await run();
     const res = await owner(commentOnLoop, '/api/v1/loops/comment', { id: stored.id, text: 'How did the last three runs go?' });

@@ -6,9 +6,13 @@
 // Filters live in the URL, and ?id= opens on one loop.
 
 import {
+  CADENCE_STEP_LABEL,
   LOOP_CADENCES,
   LOOP_TITLE_LENGTH,
   autoCadenceSeconds,
+  cadenceAllowedGapSeconds,
+  type CadenceStep,
+  type CadenceStepName,
   cadenceFlag,
   costOf,
   formatCadence,
@@ -555,7 +559,75 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
           </Text>
         )
       )}
+      <CadenceProgress loop={loop} />
     </Group>
+  );
+}
+
+/** A cadence change on time stays shown this long, then goes. */
+const CADENCE_DONE_SHOWN_MS = 2 * 3600_000;
+
+const CADENCE_TONE: Record<CadenceStepName, string | undefined> = { asked: undefined, seen: undefined, rescheduled: 'violet', onTime: 'teal', late: 'red' };
+
+const CADENCE_NEXT: Partial<Record<CadenceStepName, CadenceStepName>> = { asked: 'seen', seen: 'rescheduled', rescheduled: 'onTime', late: 'rescheduled' };
+
+/**
+ * Where the latest cadence change has got to, as the feedback steps show: asked, seen by the agent
+ * at a run, rescheduled, then on time or late from the gap before the next run. With no run long
+ * after rescheduling, the step expected next says it's overdue.
+ */
+function CadenceProgress({ loop }: { loop: LoopView }) {
+  const now = useClientNow();
+  const seen = useRef<Set<string> | null>(null);
+  const change = loop.cadenceChange;
+  const steps = change?.steps ?? [];
+  const keyOf = (s: CadenceStep) => `${s.step}@${s.at}`;
+  if (seen.current === null) seen.current = new Set(steps.map(keyOf));
+  useEffect(() => {
+    for (const s of steps) seen.current!.add(keyOf(s));
+  });
+  if (!change || steps.length === 0) return null;
+  const last = steps[steps.length - 1]!;
+  if (last.step === 'onTime' && now - Date.parse(last.at) > CADENCE_DONE_SHOWN_MS) return null;
+  const next = CADENCE_NEXT[last.step];
+  // After rescheduling, a run is due within the cadence: past that, it's overdue now.
+  let overdue: number | null = null;
+  if (last.step === 'rescheduled' && !loop.paused) {
+    const latest = loop.runs[0];
+    const ran = latest && !latest.endedAt;
+    const from = Math.max(Date.parse(last.at), latest?.endedAt ? Date.parse(latest.endedAt) : 0);
+    const waited = now - from;
+    if (!ran && waited > cadenceAllowedGapSeconds(change.seconds) * 1000) overdue = waited;
+  }
+  const label = (s: CadenceStep) => (s.step === 'asked' ? `Asked for ${cadenceFlag(change.seconds)}${change.by === 'auto' ? ' (auto)' : ''}` : CADENCE_STEP_LABEL[s.step]);
+  return (
+    <div className="am-feedback-steps" role="list" aria-label="Cadence change" style={{ flexBasis: '100%' }}>
+      {steps.map((s) => (
+        <div key={keyOf(s)} className="am-feedback-step" role="listitem" data-tone={CADENCE_TONE[s.step]} data-new={!seen.current!.has(keyOf(s)) || undefined}>
+          <Tooltip label={new Date(s.at).toLocaleString()}>
+            <Text size="xs" fw={600} c="inherit">
+              {label(s)}
+            </Text>
+          </Tooltip>
+          <RelativeTime iso={s.at} size="xs" c="inherit" style={{ opacity: 0.8 }} />
+          {s.note && (
+            <Text size="xs" c="inherit" lineClamp={3} style={{ overflowWrap: 'anywhere' }}>
+              {s.note}
+            </Text>
+          )}
+        </div>
+      ))}
+      {next && (
+        <div className="am-feedback-step" role="listitem" data-next data-tone={overdue !== null ? 'red' : undefined}>
+          <Text size="xs" fw={500} c="inherit">
+            {overdue !== null ? `No run for ${span(overdue)}` : CADENCE_STEP_LABEL[next]}
+          </Text>
+          <Text size="xs" c="inherit">
+            {overdue !== null ? `due every ${cadenceFlag(change.seconds)}: its schedule may not have changed` : last.step === 'late' ? 'it was told at its run' : 'next'}
+          </Text>
+        </div>
+      )}
+    </div>
   );
 }
 
