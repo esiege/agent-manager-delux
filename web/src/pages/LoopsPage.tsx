@@ -19,7 +19,7 @@ import {
   type LoopsResponse,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Anchor, Badge, Box, Button, Group, Pagination, Paper, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { ActionIcon, Anchor, Badge, Box, Button, Checkbox, Group, Pagination, Paper, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconExternalLink, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -192,6 +192,54 @@ function RunBar({ loop, run, now, colorOf, longest, plain }: { loop: LoopView; r
           </Tooltip>
         ),
       )}
+    </div>
+  );
+}
+
+const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/**
+ * One run as its stretches in order of time. Hovering a stretch grows it, so even a sliver can be
+ * read, and a callout above says what it was and when.
+ */
+function RunTimeline({ loop, run, now, colorOf, longest }: { loop: LoopView; run: LoopRun; now: number; colorOf: ColorOf; longest: number }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const sections = runSections(loop, run, [], now).filter((s) => s.to > s.from);
+  const seconds = runSpanSeconds(loop, run, now);
+  const width = Math.max(3, Math.min(100, (seconds / longest) * 100));
+  const total = sections.reduce((sum, s) => sum + (s.to - s.from), 0) || 1;
+  // The hovered stretch takes at least a fifth of the bar.
+  const grow = (i: number, s: Section) => Math.max(s.to - s.from, hover === i ? total * 0.2 : 0);
+  const grown = sections.reduce((sum, s, i) => sum + grow(i, s), 0) || 1;
+  let center = 0;
+  if (hover !== null) {
+    const before = sections.slice(0, hover).reduce((sum, s, i) => sum + grow(i, s), 0);
+    center = ((before + grow(hover, sections[hover]!) / 2) / grown) * width;
+  }
+  const shown = hover !== null ? sections[hover] : null;
+  const going = runGoing(loop, run, now);
+  const about = going ? 'Running' : run.idle && !run.note ? 'Nothing to do' : (run.note ?? 'No note');
+  return (
+    <div className="am-run-timeline" onMouseLeave={() => setHover(null)}>
+      {shown && (
+        <div className="am-run-callout" style={{ left: `clamp(110px, ${center}%, calc(100% - 110px))`, ['--am-callout-color' as string]: colorOf(shown.name) }} role="status">
+          <div className="am-run-callout-head">
+            <span className="am-share-dot" style={{ background: colorOf(shown.name) }} aria-hidden />
+            <strong>{shown.name}</strong>
+            <span className="am-run-callout-time">
+              {span(shown.to - shown.from)} · {clock(shown.from)}–{clock(shown.to)}
+            </span>
+          </div>
+          <div className="am-run-callout-note">{about}</div>
+        </div>
+      )}
+      <div className="am-loop-run-track">
+        <div className="am-loop-statusbar am-run-segments" data-running={going || undefined} style={{ width: `${width}%` }} role="img" aria-label={`${new Date(run.startedAt).toLocaleString()}, ${span(seconds * 1000)}: ${describeParts(runParts(loop, run, now))}. ${about}`}>
+          {sections.map((s, i) => (
+            <span key={`${s.name}-${s.from}`} data-hover={hover === i || undefined} onMouseEnter={() => setHover(i)} style={{ flexGrow: grow(i, s), background: colorOf(s.name) }} />
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
@@ -621,6 +669,8 @@ function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; 
 const BAR_SECONDS = 3600;
 /** Runs on one page of the Runs tab, newest first. */
 const RUNS_PER_PAGE = 10;
+/** Where the Runs tab keeps its "Hide idle" tick, across loops and visits. */
+const HIDE_IDLE_KEY = 'am-loop-runs-hide-idle';
 
 /**
  * The runs, newest first: each a bar of the loop's cadence (an hour without one; the whole run, if longer), filled from the left
@@ -630,6 +680,7 @@ const RUNS_PER_PAGE = 10;
 function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: ColorOf }) {
   const [open, setOpen] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+  const [hideIdle, setHideIdle] = useState(() => localStorage.getItem(HIDE_IDLE_KEY) === '1');
   if (loop.runs.length === 0) {
     return (
       <Text size="sm" c="dimmed">
@@ -656,6 +707,17 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
           </Group>
         ))}
       </Group>
+      <Checkbox
+        size="xs"
+        label="Hide idle"
+        description="Each bar is just its run, stretched to fill it, without the rest of the cycle"
+        checked={hideIdle}
+        onChange={(e) => {
+          const on = e.currentTarget.checked;
+          setHideIdle(on);
+          localStorage.setItem(HIDE_IDLE_KEY, on ? '1' : '0');
+        }}
+      />
       <Stack gap={2}>
         {loop.runs.slice((shownPage - 1) * RUNS_PER_PAGE, shownPage * RUNS_PER_PAGE).map((r) => {
           const expanded = open === r.id;
@@ -663,7 +725,8 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
           const current = going && r === loop.runs[0];
           const seconds = runSpanSeconds(loop, r, now);
           // A bar is the loop's cycle (an hour without a cadence), or the whole run when it went longer; the run going now always has room left.
-          const scale = Math.max(loop.cadenceSeconds ?? BAR_SECONDS, going ? seconds * 1.15 : seconds);
+          // With idle hidden, the run fills its bar.
+          const scale = Math.max(hideIdle ? 0 : (loop.cadenceSeconds ?? BAR_SECONDS), going ? seconds * 1.15 : seconds, 1);
           return (
             <div key={r.id} className="am-loop-run" data-open={expanded || undefined} data-current={current || undefined}>
               {current && (
@@ -671,19 +734,9 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
                   Current run · {span(seconds * 1000)} so far
                 </Text>
               )}
-              <Tooltip
-                label={`${new Date(r.startedAt).toLocaleString()} · ${span(seconds * 1000)} · ${going ? 'Running' : r.idle && !r.note ? 'Nothing to do' : (r.note ?? 'No note')}`}
-                multiline
-                maw={360}
-                openDelay={300}
-                disabled={expanded}
-              >
-                <UnstyledButton className="am-loop-run-row" onClick={() => setOpen(expanded ? null : r.id)} aria-expanded={expanded} aria-label={`Run started ${new Date(r.startedAt).toLocaleString()}: ${expanded ? 'hide' : 'show'} what it did`}>
-                  <div className="am-loop-run-track">
-                    <RunBar loop={loop} run={r} now={now} colorOf={colorOf} longest={scale} plain />
-                  </div>
-                </UnstyledButton>
-              </Tooltip>
+              <UnstyledButton className="am-loop-run-row" onClick={() => setOpen(expanded ? null : r.id)} aria-expanded={expanded} aria-label={`Run started ${new Date(r.startedAt).toLocaleString()}: ${expanded ? 'hide' : 'show'} what it did`}>
+                <RunTimeline loop={loop} run={r} now={now} colorOf={colorOf} longest={scale} />
+              </UnstyledButton>
               {expanded && <RunDetail loop={loop} run={r} now={now} colorOf={colorOf} />}
             </div>
           );
@@ -767,8 +820,10 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
 
   const last = loop.runs.find((r) => r.note || r.idle);
   const unanswered = loop.comments.filter((c) => !c.reply).length;
-  const ended = loop.runs.filter((r) => r.endedAt);
-  const average = ended.length ? ended.reduce((sum, r) => sum + (Date.parse(r.endedAt!) - Date.parse(r.startedAt)), 0) / ended.length : null;
+  // How long a run with work to do takes, with its jobs: on average, and the longest.
+  const lengths = loop.runs.filter((r) => !r.idle && !runGoing(loop, r, now)).map((r) => runSpanSeconds(loop, r, now) * 1000);
+  const average = lengths.length ? lengths.reduce((a, b) => a + b, 0) / lengths.length : null;
+  const longest = lengths.length ? Math.max(...lengths) : null;
 
   return (
     <Paper ref={ref} withBorder radius="md" p="md" className="am-loop" data-status={status} component="article" aria-label={`Loop ${loop.name}`}>
@@ -839,8 +894,9 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
           <Cadence loop={loop} busy={busy} onPick={(seconds) => void change({ wantedCadenceSeconds: seconds }, seconds ? `Asked for every ${formatCadence(seconds)}: the agent switches at its next run` : 'Cadence request taken back')} />
 
           <div className="am-loop-facts">
-            <Fact label="Runs" value={String(loop.runCount)} note={loop.idleCount ? `${loop.idleCount} with nothing to do` : average !== null ? `about ${span(average)} each` : undefined} />
+            <Fact label="Runs" value={String(loop.runCount)} note={loop.idleCount ? `${loop.idleCount} with nothing to do` : undefined} />
             <Fact label="Finished work" value={String(loop.resultCount)} />
+            {average !== null && longest !== null && <Fact label="Time per run" value={span(average)} note={`longest ${span(longest)}`} />}
             <RunHistory loop={loop} now={now} colorOf={all.colorOf} onOpen={() => setTab('runs')} />
           </div>
         </Stack>

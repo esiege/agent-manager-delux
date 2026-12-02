@@ -1406,6 +1406,110 @@
   border-radius: 5px 0 0 5px;
 }
 
+/* A run's stretches in time order: the hovered one grows, with a callout above it. */
+.am-run-timeline {
+  position: relative;
+}
+
+.am-run-segments span {
+  transition:
+    flex-grow 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    filter 220ms;
+}
+
+.am-run-timeline:hover .am-run-segments span:not([data-hover]) {
+  filter: saturate(0.6) brightness(0.8);
+}
+
+.am-run-segments span[data-hover] {
+  transform: scaleY(1.6);
+  filter: brightness(1.15);
+  box-shadow: 0 0 0 1px color-mix(in srgb, white 35%, transparent);
+}
+
+.am-loop-run-row:has(.am-run-segments span[data-hover]) .am-loop-run-track,
+.am-run-segments:has(span[data-hover]) {
+  overflow: visible;
+}
+
+.am-run-segments span[data-hover] {
+  border-radius: 2px;
+}
+
+.am-run-callout {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  z-index: 5;
+  transform: translateX(-50%);
+  min-width: 200px;
+  max-width: 340px;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--am-callout-color) 60%, var(--mantine-color-default-border));
+  border-radius: var(--mantine-radius-md);
+  background: color-mix(in srgb, var(--am-callout-color) 10%, var(--mantine-color-body));
+  box-shadow:
+    0 6px 18px rgb(0 0 0 / 35%),
+    0 0 0 3px color-mix(in srgb, var(--am-callout-color) 15%, transparent);
+  font-size: var(--mantine-font-size-xs);
+  pointer-events: none;
+  animation: am-callout-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: left 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.am-run-callout::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border-right: inherit;
+  border-bottom: inherit;
+  background: inherit;
+  transform: translate(-50%, -4px) rotate(45deg);
+}
+
+.am-run-callout-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.am-run-callout-time {
+  margin-left: auto;
+  color: var(--mantine-color-dimmed);
+  font-variant-numeric: tabular-nums;
+}
+
+.am-run-callout-note {
+  margin-top: 2px;
+  color: var(--mantine-color-dimmed);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes am-callout-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-run-segments span,
+  .am-run-callout {
+    transition: none;
+    animation: none;
+  }
+}
+
 /* The run going now, in a panel of its own at the top. */
 .am-loop-run[data-current] {
   margin-bottom: 6px;
