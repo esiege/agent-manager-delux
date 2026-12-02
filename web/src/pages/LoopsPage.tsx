@@ -19,7 +19,7 @@ import {
   type LoopsResponse,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { ActionIcon, Anchor, Badge, Box, Button, Group, Pagination, Paper, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconExternalLink, IconPlayerPauseFilled, IconPlayerPlayFilled, IconTrash } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -619,6 +619,8 @@ function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; 
 
 /** How long a run bar is, unless the run went longer. */
 const BAR_SECONDS = 3600;
+/** Runs on one page of the Runs tab, newest first. */
+const RUNS_PER_PAGE = 10;
 
 /**
  * The runs, newest first: each a bar of an hour (or the whole run, if longer), filled from the left
@@ -627,6 +629,7 @@ const BAR_SECONDS = 3600;
  */
 function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: ColorOf }) {
   const [open, setOpen] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
   if (loop.runs.length === 0) {
     return (
       <Text size="sm" c="dimmed">
@@ -634,6 +637,9 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
       </Text>
     );
   }
+  const pages = Math.ceil(loop.runs.length / RUNS_PER_PAGE);
+  // A new run can shorten nothing, but a loop's runs can drop out: stay on a page that exists.
+  const shownPage = Math.min(page, pages);
   const totals: Record<string, number> = {};
   for (const r of loop.runs) for (const [name, s] of runParts(loop, r, now)) totals[name] = (totals[name] ?? 0) + s;
   const legend = Object.entries(totals).sort((a, b) => (a[0] === UNNAMED || a[0] === NOTHING ? 1 : b[0] === UNNAMED || b[0] === NOTHING ? -1 : b[1] - a[1]));
@@ -651,7 +657,7 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
         ))}
       </Group>
       <Stack gap={2}>
-        {loop.runs.map((r) => {
+        {loop.runs.slice((shownPage - 1) * RUNS_PER_PAGE, shownPage * RUNS_PER_PAGE).map((r) => {
           const expanded = open === r.id;
           const going = runGoing(loop, r, now);
           const current = going && r === loop.runs[0];
@@ -683,6 +689,7 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
           );
         })}
       </Stack>
+      {pages > 1 && <Pagination size="sm" total={pages} value={shownPage} onChange={setPage} aria-label="Pages of runs" />}
       {loop.runCount > loop.runs.length && (
         <Text size="xs" c="dimmed">
           The latest {loop.runs.length} of {loop.runCount} runs.
