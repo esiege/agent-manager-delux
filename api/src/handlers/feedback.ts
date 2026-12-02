@@ -386,20 +386,31 @@ export const feedbackStatus: Handler = async (req, ctx) => {
 /** GET /api/v1/feedback: everything not done, then what finished recently, with the messages that carried answers. */
 export const feedbackList: Handler = async (req, ctx) => {
   requireOwner(req, ctx);
+  // Every open Feedback or Releases tab polls this, and one read is a few seconds of database work:
+  // calls that arrive while a read is running share it, so tabs don't stack up past the 45 s limit.
+  let shared = feedbackListInFlight.get(ctx.store);
+  if (!shared) {
+    shared = readFeedbackList(ctx).finally(() => feedbackListInFlight.delete(ctx.store));
+    feedbackListInFlight.set(ctx.store, shared);
+  }
+  return ok(await shared);
+};
+
+const feedbackListInFlight = new WeakMap<Ctx['store'], Promise<FeedbackListResponse>>();
+
+async function readFeedbackList(ctx: Ctx): Promise<FeedbackListResponse> {
   const now = ctx.now();
   const since = new Date(now.getTime() - FEEDBACK_RECENT_DAYS * 86_400_000).toISOString();
   const list = await ctx.store.listFeedback(since);
-  const messages = (
-    await Promise.all(list.filter((f) => f.messageId).map((f) => ctx.store.getMessage(f.machine, f.messageId!).catch(() => null)))
-  ).filter((m): m is AgentMessage => m !== null);
+  const ids = [...new Set(list.flatMap((f) => (f.messageId ? [f.messageId] : [])))];
+  const messages = await ctx.store.getMessages(ids).catch((): AgentMessage[] => []);
   const agents: Record<string, FeedbackAgentInfo> = {};
   const agentIds = [...new Set(list.filter((f) => !FEEDBACK_DONE_STATUSES.includes(f.status)).map((f) => f.agentId))];
   for (const a of await Promise.all(agentIds.map((id) => ctx.store.getAgent(id)))) {
     if (a) agents[a.id] = { state: effectiveState(a, now.getTime()), noMessages: whyNoMessages(a, now) };
   }
-  const res: FeedbackListResponse = { now: now.toISOString(), feedback: list, messages, agents };
-  return ok(res);
-};
+  return { now: now.toISOString(), feedback: list, messages, agents };
+}
 
 export function parseRange(header: string | null, size: number): MediaRange | null {
   const m = /^bytes=(\d*)-(\d*)$/.exec(header?.trim() ?? '');

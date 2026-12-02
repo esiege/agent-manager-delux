@@ -87,6 +87,8 @@ export interface Store {
   deleteAlert(id: string): Promise<void>;
 
   getMessage(machine: string, id: string): Promise<AgentMessage | null>;
+  /** Several messages by id in one read; ids that aren't found are left out. */
+  getMessages(ids: string[]): Promise<AgentMessage[]>;
   putMessage(message: AgentMessage): Promise<void>;
   /** The messages for agents on one machine, newest first. */
   listMessages(machine: string, filter: MessageFilter): Promise<AgentMessage[]>;

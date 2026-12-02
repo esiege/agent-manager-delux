@@ -196,6 +196,10 @@ export class MemoryStore implements Store {
   async getMessage(machine: string, id: string) {
     return structuredClone(this.messages.find((m) => m.machine === machine && m.id === id) ?? null);
   }
+  async getMessages(ids: string[]) {
+    const want = new Set(ids);
+    return structuredClone(this.messages.filter((m) => want.has(m.id)));
+  }
   async putMessage(message: AgentMessage) {
     this.messages = [...this.messages.filter((m) => m.id !== message.id), structuredClone(message)];
     this.prune();

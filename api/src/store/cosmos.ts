@@ -248,6 +248,10 @@ export class CosmosStore implements Store {
   getMessage(machine: string, id: string) {
     return this.read<AgentMessage>('messages', id, machine);
   }
+  async getMessages(ids: string[]) {
+    if (ids.length === 0) return [];
+    return this.query<AgentMessage>('messages', 'SELECT * FROM c WHERE ARRAY_CONTAINS(@ids, c.id)', [{ name: '@ids', value: ids }]);
+  }
   async putMessage(message: AgentMessage) {
     await (await this.c('messages')).items.upsert(message);
   }
