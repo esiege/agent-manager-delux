@@ -4,7 +4,7 @@
 // by status, game and agent, with the oldest and newest, and lists the first few titles.
 
 import { FEEDBACK_DONE_STATUSES, FEEDBACK_STATUS_LABEL, LIMITS, type Feedback, type FeedbackStatus } from '@agent-manager-delux/shared';
-import { Alert, Badge, Button, Checkbox, Group, Modal, NumberInput, Paper, Radio, Select, SimpleGrid, Stack, Text } from '@mantine/core';
+import { Alert, Badge, Button, Checkbox, Group, Modal, NumberInput, Paper, Radio, Select, SimpleGrid, Stack, Text, Textarea } from '@mantine/core';
 import { IconAlertTriangle } from '@tabler/icons-react';
 import { useMemo, useState } from 'react';
 import { api } from '../lib/api';
@@ -83,6 +83,7 @@ export function AutoCloseFeedback({
   const [waiting, setWaiting] = useState(true);
   const [progress, setProgress] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
 
   const notDone = (f: Feedback) => !FEEDBACK_DONE_STATUSES.includes(f.status);
   const kindOk = (f: Feedback) => (f.status === 'open' ? waiting : progress);
@@ -112,12 +113,13 @@ export function AutoCloseFeedback({
     try {
       // The API takes a few hundred at once.
       for (let i = 0; i < picked.length; i += LIMITS.feedbackCloseMany) {
-        const res = await api.closeManyFeedback({ ids: picked.slice(i, i + LIMITS.feedbackCloseMany).map((f) => f.id) });
+        const res = await api.closeManyFeedback({ ids: picked.slice(i, i + LIMITS.feedbackCloseMany).map((f) => f.id), note: note.trim() || null });
         closed.push(...res.closed);
         skipped += res.skipped.length;
       }
       notifySuccess(`Closed ${plural(closed.length, 'request')}${skipped ? ` (${skipped} were done or gone already)` : ''}`);
       onClosed(closed);
+      setNote('');
       onClose();
     } catch (e) {
       if (closed.length) onClosed(closed);
@@ -183,6 +185,18 @@ export function AutoCloseFeedback({
           <Checkbox label="Waiting on you" checked={waiting} onChange={(e) => setWaiting(e.currentTarget.checked)} />
           <Checkbox label="In progress" checked={progress} onChange={(e) => setProgress(e.currentTarget.checked)} />
         </Group>
+
+        <Textarea
+          label="Why you're closing them"
+          description="Saved on each request as its closing note, and shown under it in Done."
+          placeholder="Auto-closed by you"
+          value={note}
+          onChange={(e) => setNote(e.currentTarget.value)}
+          maxLength={LIMITS.feedbackAnswerLength}
+          autosize
+          minRows={2}
+          maxRows={5}
+        />
 
         <Paper withBorder p="md" radius="md">
           {!oldest || !newest ? (

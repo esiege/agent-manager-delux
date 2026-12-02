@@ -450,6 +450,12 @@ describe('auto-close', () => {
     expect((await read(waiting)).status).toBe('closed');
   });
 
+  it('keeps the reason given as the closing note', async () => {
+    const one = await askId({ title: 'Old' });
+    const res = await closeMany({ ids: [one], note: 'Stale, superseded by the new HUD' });
+    expect((res.body as CloseManyFeedbackResponse).closed[0]!.history.at(-1)!.note).toBe('Stale, superseded by the new HUD');
+  });
+
   it('needs ids, at most the limit, and the owner', async () => {
     expect((await closeMany({ ids: [] })).status).toBe(400);
     expect((await closeMany({ ids: Array.from({ length: 501 }, () => '00000000-0000-0000-0000-000000000000') })).status).toBe(400);
