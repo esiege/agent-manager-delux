@@ -55,10 +55,10 @@ If you run agents in several windows on more than one machine, you lose track of
 
 ## A tour of the tabs
 
-One panel per tab in the app's header. Open one to see it.
+One panel per tab in the app's header. Click one to see its screenshots.
 
 <details>
-<summary><b>Overview</b>: how many agents are working, idle, waiting on you, failed or lost, and the ones that need you.</summary>
+<summary><picture><img src="Docs/assets/tab-overview.svg" alt="Overview: Counts by state, and the agents that need you." width="880" align="top"></picture></summary>
 <br>
 
 ![The Overview tab: a count for each state and a "Needs you" list.](Docs/screenshots/overview/overview.png)
@@ -66,7 +66,7 @@ One panel per tab in the app's header. Open one to see it.
 </details>
 
 <details>
-<summary><b>Dashboard</b>: one panel per agent, sized so they all fit on one screen, on a monitor or a phone.</summary>
+<summary><picture><img src="Docs/assets/tab-dashboard.svg" alt="Dashboard: One panel per agent, all on one screen, monitor or phone." width="880" align="top"></picture></summary>
 <br>
 
 Each panel shows the agent's state, the story it's working on, its current step and your latest prompt to it.
@@ -80,7 +80,7 @@ On a phone:
 </details>
 
 <details>
-<summary><b>Feedback</b>: questions your agents want your view on, which you answer in place.</summary>
+<summary><picture><img src="Docs/assets/tab-feedback.svg" alt="Feedback: Questions your agents want your view on, answered in place." width="880" align="top"></picture></summary>
 <br>
 
 Requests waiting on you sit at the top. Once you answer, each one shows how far the agent has got: viewed, planning, implementing, done. New requests can also go to your email. Auto-close clears out many at once: ones older than a time you pick, this page, everything the filters show, or all of them. Before anything closes it shows how many will go, broken down by status, game and agent.
@@ -94,7 +94,7 @@ One request, opened from its link:
 </details>
 
 <details>
-<summary><b>Releases</b>: what your agents have shipped, with change notes and a link to each release.</summary>
+<summary><picture><img src="Docs/assets/tab-releases.svg" alt="Releases: What your agents shipped, with change notes and links." width="880" align="top"></picture></summary>
 <br>
 
 The newest release of each project is marked Latest. You can add playtest notes to a release, and they go to the agent that shipped it as feedback.
@@ -104,7 +104,7 @@ The newest release of each project is marked Latest. You can add playtest notes 
 </details>
 
 <details>
-<summary><b>Loops</b>: work your agents repeat on a schedule, each with a timer to its next run.</summary>
+<summary><picture><img src="Docs/assets/tab-loops.svg" alt="Loops: Work your agents repeat on a schedule, with a timer to the next run." width="880" align="top"></picture></summary>
 <br>
 
 Each loop's card shows whether it's running or waiting, what its last runs did and what they cost. Open one to edit its instructions, leave a comment for the agent, or see its runs and finished work.
@@ -118,7 +118,7 @@ A loop's Runs tab: each run as a bar, coloured by what the agent was doing.
 </details>
 
 <details>
-<summary><b>Reporting</b>: where your agents' time and tokens go, by kind of work, project, day, model and story.</summary>
+<summary><picture><img src="Docs/assets/tab-reporting.svg" alt="Reporting: Where time and tokens go, by kind of work, project, day and model." width="880" align="top"></picture></summary>
 <br>
 
 Tokens per minute and the burn rate at the top, then hours split into technical and non-technical work. Pick a period from 5 minutes to a year, and filter the whole page to one project or model.
@@ -140,7 +140,7 @@ The Plan view measures the same tokens against a subscription instead of API pri
 </details>
 
 <details>
-<summary><b>Game</b>: how the game or app your agents are building runs on each machine, and its crashes.</summary>
+<summary><picture><img src="Docs/assets/tab-game.svg" alt="Game: How the game your agents are building runs on each machine." width="880" align="top"></picture></summary>
 <br>
 
 Sessions grouped by machine, game or build. More in [Performance data from games and apps](#performance-data-from-games-and-apps).
@@ -160,7 +160,7 @@ Crashes, and one crash report with what led up to it, the callstack and the end 
 </details>
 
 <details>
-<summary><b>Agents</b>: every live agent and those stopped in the last week, in a table you can search, filter and sort.</summary>
+<summary><picture><img src="Docs/assets/tab-agents.svg" alt="Agents: Every live and recently stopped agent, in a table you can search." width="880" align="top"></picture></summary>
 <br>
 
 A project's sessions on one machine share a row.
@@ -182,7 +182,7 @@ Further down, its timeline of events:
 </details>
 
 <details>
-<summary><b>Instructions</b>: the sentence you send an agent so it sets itself up, and a button that updates every PC.</summary>
+<summary><picture><img src="Docs/assets/tab-instructions.svg" alt="Instructions: The sentence that sets an agent up, and a button to update every PC." width="880" align="top"></picture></summary>
 <br>
 
 ![The Instructions tab: the sentence to copy, and the update and performance options.](Docs/screenshots/instructions/instructions.png)
@@ -190,7 +190,7 @@ Further down, its timeline of events:
 </details>
 
 <details>
-<summary><b>Keys</b>: make and revoke the machine keys and game keys, and see when each was last used.</summary>
+<summary><picture><img src="Docs/assets/tab-keys.svg" alt="Keys: Make and revoke machine keys and game keys." width="880" align="top"></picture></summary>
 <br>
 
 More in [How keys work](#how-keys-work).
@@ -200,7 +200,7 @@ More in [How keys work](#how-keys-work).
 </details>
 
 <details>
-<summary><b>Settings</b>: phone alerts, hidden agents, and which tabs the header shows.</summary>
+<summary><picture><img src="Docs/assets/tab-settings.svg" alt="Settings: Phone alerts, hidden agents, and which tabs the header shows." width="880" align="top"></picture></summary>
 <br>
 
 ![The Settings tab.](Docs/screenshots/settings/settings.png)
