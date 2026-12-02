@@ -20,7 +20,7 @@ import {
   type TokenUsage,
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, Group, Pagination, Paper, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, Title, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconExternalLink, IconPlayerPauseFilled, IconPlayerPlayFilled, IconTrash } from '@tabler/icons-react';
+import { IconExternalLink, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow, NOTHING, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
@@ -754,15 +754,6 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
       setBusy(false);
     }
   };
-  const remove = async () => {
-    if (!window.confirm(`Delete the loop "${loop.name}" and its history? The agent makes it again if it keeps running it.`)) return;
-    try {
-      await api.deleteLoop(loop.id);
-      onChanged();
-    } catch (err) {
-      notifyError(err, "Couldn't delete the loop");
-    }
-  };
   const comment = async (text: string) => {
     try {
       const res = await api.commentOnLoop(loop.id, text);
@@ -804,7 +795,8 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
                 on {loop.machine}
               </Text>
             </div>
-            <Group gap={4} wrap="nowrap">
+            {/* With its agent gone nothing runs it, so there's nothing to pause; a paused loop can still be resumed. */}
+            {(loop.paused || status !== 'stopped') && (
               <Tooltip label={loop.paused ? 'Resume: the agent carries on at its next run' : 'Pause: the agent does nothing at each run until you resume it'} multiline maw={260}>
                 <ActionIcon
                   variant={loop.paused ? 'filled' : 'default'}
@@ -816,12 +808,7 @@ function LoopCard({ loop, now, open, all, onChanged }: { loop: LoopView; now: nu
                   {loop.paused ? <IconPlayerPlayFilled size={16} /> : <IconPlayerPauseFilled size={16} />}
                 </ActionIcon>
               </Tooltip>
-              <Tooltip label="Delete the loop and its history">
-                <ActionIcon variant="subtle" color="gray" size="lg" onClick={() => void remove()} aria-label={`Delete ${loop.name}`}>
-                  <IconTrash size={16} />
-                </ActionIcon>
-              </Tooltip>
-            </Group>
+            )}
           </Group>
 
           {status === 'running' && loop.status && (
