@@ -1510,8 +1510,46 @@
   }
 }
 
+/* The time after a run until the next: a thin black line. */
+.am-run-track {
+  display: flex;
+  align-items: center;
+  height: 10px;
+  overflow: visible;
+  background: transparent;
+}
+
+.am-run-track > .am-loop-statusbar {
+  flex-shrink: 0;
+}
+
+.am-run-idle {
+  flex-shrink: 0;
+  height: 3px;
+  min-width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: #000;
+  transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.am-run-idle[data-hover] {
+  transform: scaleY(2);
+  box-shadow: 0 0 0 1px color-mix(in srgb, white 35%, transparent);
+}
+
+.am-share-dot[data-idle] {
+  box-shadow: 0 0 0 1px var(--mantine-color-default-border);
+}
+
+/* The newest run, in a panel of its own at the top: green while it's going. */
+.am-loop-run[data-current='idle'] {
+  margin-bottom: 6px;
+  border: 1px solid var(--mantine-color-default-border);
+  background: var(--mantine-color-default-hover);
+}
+
 /* The run going now, in a panel of its own at the top. */
-.am-loop-run[data-current] {
+.am-loop-run[data-current='going'] {
   margin-bottom: 6px;
   border: 1px solid color-mix(in srgb, var(--mantine-color-green-6) 55%, var(--mantine-color-default-border));
   background: color-mix(in srgb, var(--mantine-color-green-6) 6%, transparent);
