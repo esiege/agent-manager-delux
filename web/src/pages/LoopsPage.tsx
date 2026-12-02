@@ -223,14 +223,46 @@ function idleAfter(loop: LoopView, run: LoopRun, now: number): { from: number; t
   return to - from > 1000 ? { from, to } : null;
 }
 
+/** Runs' activity loaded for their bars' callouts: an ended run's stays; a run going is loaded again on each hover. */
+const runDetails = new Map<string, Promise<LoopRunDetailResponse>>();
+
+function loadRunDetail(loop: LoopView, run: LoopRun, going: boolean): Promise<LoopRunDetailResponse> {
+  const key = `${loop.id}/${run.id}`;
+  const known = runDetails.get(key);
+  if (known && !going) return known;
+  const load = api.loopRun(loop.id, run.id);
+  runDetails.set(key, load);
+  load.catch(() => runDetails.delete(key));
+  return load;
+}
+
+/** Lines of a stretch shown in its callout. */
+const CALLOUT_LINES = 3;
+
 /**
  * One run as its stretches in order of time. Hovering a stretch grows it, so even a sliver can be
- * read, and a callout above says what it was and when.
+ * read, and a callout above says what it was, when, and what the agent did in it.
  */
 function RunTimeline({ loop, run, now, colorOf, longest, showIdle }: { loop: LoopView; run: LoopRun; now: number; colorOf: ColorOf; longest: number; showIdle: boolean }) {
   const [hover, setHover] = useState<number | 'idle' | null>(null);
+  const [detail, setDetail] = useState<LoopRunDetailResponse | null>(null);
+  const [detailFailed, setDetailFailed] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const sections = runSections(loop, run, [], now).filter((s) => s.to > s.from);
+  const hovering = hover !== null;
+  const runIsGoing = runGoing(loop, run, now);
+  // What it did is loaded on the first hover, not for every bar on the page.
+  useEffect(() => {
+    if (!hovering) return;
+    let live = true;
+    loadRunDetail(loop, run, runIsGoing)
+      .then((d) => live && (setDetail(d), setDetailFailed(false)))
+      .catch(() => live && setDetailFailed(true));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hovering, loop.id, run.id]);
+  const sections = runSections(loop, run, detail?.events ?? [], now).filter((s) => s.to > s.from);
   const seconds = runSpanSeconds(loop, run, now);
   const width = Math.max(3, Math.min(100, (seconds / longest) * 100));
   const idle = showIdle ? idleAfter(loop, run, now) : null;
@@ -270,7 +302,11 @@ function RunTimeline({ loop, run, now, colorOf, longest, showIdle }: { loop: Loo
               {span(shown.to - shown.from)} · {clock(shown.from)}–{clock(shown.to)}
             </span>
           </div>
-          <div className="am-run-callout-note">{shown.name === IDLE ? (loop.runs.indexOf(run) > 0 ? 'Until the next run' : 'Since this run, so far') : about}</div>
+          {shown.name === IDLE ? (
+            <div className="am-run-callout-note">{loop.runs.indexOf(run) > 0 ? 'Until the next run' : 'Since this run, so far'}</div>
+          ) : (
+            <CalloutLines lines={'lines' in shown ? shown.lines : []} loaded={detail !== null} failed={detailFailed} fallback={run.note ?? (going ? 'Running' : run.idle ? 'Nothing to do' : null)} />
+          )}
         </div>
       )}
       <div className="am-loop-run-track am-run-track">
@@ -281,6 +317,24 @@ function RunTimeline({ loop, run, now, colorOf, longest, showIdle }: { loop: Loo
         </div>
         {idle && <div className="am-run-idle" data-hover={hover === 'idle' || undefined} onMouseEnter={() => setHover('idle')} style={{ width: `${idleWidth}%` }} aria-label={`Idle ${span(idle.to - idle.from)} after it`} />}
       </div>
+    </div>
+  );
+}
+
+/** What the agent did in a hovered stretch: its first lines, and how many more the opened run shows. */
+function CalloutLines({ lines, loaded, failed, fallback }: { lines: Section['lines']; loaded: boolean; failed: boolean; fallback: string | null }) {
+  if (!loaded) return <div className="am-run-callout-note">{failed ? (fallback ?? "Couldn't load what it did") : 'Loading what it did…'}</div>;
+  if (lines.length === 0) return <div className="am-run-callout-note">{fallback ?? 'Nothing reported in this stretch'}</div>;
+  const more = lines.length - CALLOUT_LINES;
+  return (
+    <div className="am-run-callout-note">
+      {lines.slice(0, CALLOUT_LINES).map((l) => (
+        <div key={l.key} className="am-run-callout-line">
+          {l.text}
+          {l.times > 1 ? ` ×${l.times}` : ''}
+        </div>
+      ))}
+      {more > 0 && <div className="am-run-callout-more">and {more} more: click the bar to see them</div>}
     </div>
   );
 }

@@ -1491,6 +1491,18 @@
   white-space: nowrap;
 }
 
+.am-run-callout-line {
+  color: var(--mantine-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.am-run-callout-more {
+  margin-top: 2px;
+  font-size: 11px;
+}
+
 @keyframes am-callout-in {
   from {
     opacity: 0;
