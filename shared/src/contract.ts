@@ -115,6 +115,8 @@ export const LIMITS = {
   feedbackAnswerLength: 4000,
   /** A note the agent sends with a status. */
   feedbackStatusNoteLength: 1000,
+  /** Requests closed in one go from the Feedback tab's Auto-close. */
+  feedbackCloseMany: 500,
   /** Pictures, clips and sounds on one request. */
   feedbackMedia: 12,
   feedbackImageBytes: 8 * 1024 * 1024,
@@ -820,6 +822,21 @@ export interface RespondFeedbackInput {
   /** Notes under questions, by question id. */
   notes?: Record<string, string>;
   note?: string | null;
+}
+
+/**
+ * POST /api/v1/feedback/close-many, as the owner: closes many requests at once (the Feedback tab's
+ * Auto-close). Done ones and ones that are gone are skipped, not refused. The agents aren't told,
+ * as with closing one.
+ */
+export interface CloseManyFeedbackInput {
+  ids: string[];
+  note?: string | null;
+}
+
+export interface CloseManyFeedbackResponse {
+  closed: Feedback[];
+  skipped: { id: string; reason: string }[];
 }
 
 /**

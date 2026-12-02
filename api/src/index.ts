@@ -36,6 +36,7 @@ import {
   feedbackStatus,
   legacyBlocker,
   respondFeedback,
+  closeManyFeedback,
 } from './handlers/feedback';
 
 function register(name: string, method: 'GET' | 'POST', route: string, handler: Handler) {
@@ -131,6 +132,7 @@ register('feedbackInbox', 'GET', 'v1/feedback/inbox', feedbackInbox);
 register('feedbackMedia', 'GET', 'v1/feedback/media', feedbackMedia);
 register('feedbackStatus', 'POST', 'v1/feedback/status', feedbackStatus);
 register('respondFeedback', 'POST', 'v1/feedback/respond', respondFeedback);
+register('closeManyFeedback', 'POST', 'v1/feedback/close-many', closeManyFeedback);
 register('feedbackReady', 'POST', 'v1/feedback/ready', feedbackReady);
 register('addAnswerMedia', 'POST', 'v1/feedback/answer-media', addAnswerMedia);
 register('removeAnswerMedia', 'POST', 'v1/feedback/answer-media/remove', removeAnswerMedia);

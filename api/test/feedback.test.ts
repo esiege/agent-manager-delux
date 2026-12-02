@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   OWNER_WRITE_HEADER,
   describeFeedback,
+  type CloseManyFeedbackResponse,
   type CreateKeyResponse,
   type Feedback,
   type FeedbackCreateResponse,
@@ -21,6 +22,7 @@ import {
   feedbackMedia,
   feedbackStatus,
   legacyBlocker,
+  closeManyFeedback,
   respondFeedback,
 } from '../src/handlers/feedback';
 import { report } from '../src/handlers/ingest';
@@ -426,6 +428,32 @@ describe('the agent moving it on', () => {
     expect((await list()).feedback).toHaveLength(2);
     clock = new Date(clock.getTime() + 8 * 86_400_000);
     expect((await list()).feedback.map((f) => f.id)).toEqual([other]);
+  });
+});
+
+describe('auto-close', () => {
+  const closeMany = (body: unknown, owner = true) => call(closeManyFeedback, 'POST', '/api/v1/feedback/close-many', { owner, body });
+
+  it('closes open and answered requests, and skips done and missing ones', async () => {
+    const gone = '00000000-0000-0000-0000-000000000000';
+    const waiting = await askId({ title: 'Waiting' });
+    const answered = await askId({ title: 'Answered' });
+    const done = await askId({ title: 'Done' });
+    await respond(answered);
+    await respond(done);
+    await setStatus(done, 'closed');
+    const res = await closeMany({ ids: [waiting, answered, done, gone, waiting] });
+    const body = res.body as CloseManyFeedbackResponse;
+    expect(body.closed.map((f) => f.id).sort()).toEqual([waiting, answered].sort());
+    expect(body.closed[0]!.history.at(-1)).toMatchObject({ status: 'closed', by: OWNER, note: `Auto-closed by ${OWNER}` });
+    expect(body.skipped.map((s) => s.id).sort()).toEqual([done, gone].sort());
+    expect((await read(waiting)).status).toBe('closed');
+  });
+
+  it('needs ids, at most the limit, and the owner', async () => {
+    expect((await closeMany({ ids: [] })).status).toBe(400);
+    expect((await closeMany({ ids: Array.from({ length: 501 }, () => '00000000-0000-0000-0000-000000000000') })).status).toBe(400);
+    expect((await closeMany({ ids: ['x'] }, false)).status).toBe(401);
   });
 });
 
