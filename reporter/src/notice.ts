@@ -48,15 +48,62 @@ export function noticeDue(notice: UpdateNotice, seen: string | undefined, now: D
   return seen !== notice.at && now.getTime() - Date.parse(notice.at) < NOTICE_MS;
 }
 
-export function noticeText(notice: UpdateNotice, url: string): string {
+/** The update log at the top of instructions.md, built into agentctl (build.mjs). */
+declare const __UPDATE_LOG__: string | undefined;
+export const BUILT_UPDATE_LOG = typeof __UPDATE_LOG__ === 'string' ? __UPDATE_LOG__ : '';
+
+export interface UpdateEntry {
+  version: number;
+  date: string;
+  /** Its lines, as Markdown. */
+  text: string;
+}
+
+/** The entries of the update log ("### Version 16 · 2026-12-02" and its lines), newest first as written. */
+export function parseUpdateLog(markdown: string): UpdateEntry[] {
+  const entries: UpdateEntry[] = [];
+  let current: { version: number; date: string; lines: string[] } | null = null;
+  const flush = () => {
+    if (current) entries.push({ version: current.version, date: current.date, text: current.lines.join('\n').trim() });
+  };
+  for (const line of markdown.split(/\r?\n/)) {
+    const head = /^### Version (\d+)\s*·\s*(\S+)/.exec(line);
+    if (head) {
+      flush();
+      current = { version: Number(head[1]), date: head[2]!, lines: [] };
+    } else if (line.startsWith('<!-- end of update log') || /^## /.test(line)) {
+      if (current) break;
+    } else if (current) {
+      current.lines.push(line);
+    }
+  }
+  flush();
+  return entries;
+}
+
+/** The note shows this many versions' entries at most; older ones are in the log. */
+const NOTICE_ENTRIES = 4;
+
+export function noticeText(notice: UpdateNotice, url: string, log = BUILT_UPDATE_LOG): string {
   const since = notice.from === null ? 'an older version' : `version ${notice.from}`;
-  return `
-Note from Agent Manager Delux: agentctl on this PC was updated on ${notice.at.slice(0, 10)}, from instructions ${since} to version ${notice.to}.
-What you know about reporting to it is out of date. Before your next piece of work, reread the instructions:
-  - fetch ${url}/update.md and read what's new since ${since}, and the parts of ${url}/instructions.md it points to;
-  - do what applies to this project: if it runs loops that don't report to the Loops tab yet, make them ("Running a loop");
-  - make the Agent Manager Delux section of CLAUDE.md match step 5 of update.md.
+  const fresh = parseUpdateLog(log).filter((e) => e.version <= notice.to && (notice.from === null || e.version > notice.from));
+  const head = `
+Note from Agent Manager Delux: agentctl on this PC was updated on ${notice.at.slice(0, 10)}, from instructions ${since} to version ${notice.to}.`;
+  const tail = `Then make the Agent Manager Delux section of CLAUDE.md match step 5 of ${url}/update.md.
 This note shows once in each session.`;
+  if (fresh.length === 0) {
+    return `${head}
+What you know about reporting to it is out of date. Before your next piece of work, read "What's new" at the top of ${url}/instructions.md, from the top down to ${since}, and do what applies to this project.
+${tail}`;
+  }
+  const shown = fresh.slice(0, NOTICE_ENTRIES);
+  const body = shown.map((e) => `## Version ${e.version} · ${e.date}\n${e.text.replaceAll('$MANAGER_URL', url)}`).join('\n\n');
+  const more = fresh.length > shown.length ? `\n\nOlder changes since ${since} are under "What's new" at the top of ${url}/instructions.md.` : '';
+  return `${head} What changed (newest first). Before your next piece of work, do what applies to this project:
+
+${body}${more}
+
+${tail}`;
 }
 
 export function readNotice(): UpdateNotice | null {
