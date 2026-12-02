@@ -11,6 +11,7 @@ import {
   LOOP_STATUS_MAX_SECONDS,
   LOOP_STATUS_OTHER,
   LOOP_STATUS_WAITING,
+  autoCadenceSeconds,
   effectiveState,
   loopJobEnd,
   loopJobStretches,
@@ -180,6 +181,19 @@ function statusSince(loop: Loop, at: string): string {
   if (!run || run.endedAt || loop.status || (run.segments ?? []).length > 0 || Object.keys(run.statusSeconds ?? {}).length > 0) return at;
   const from = run.resumedAt ?? run.startedAt;
   return from < at ? from : at;
+}
+
+/**
+ * A loop on auto asks for the cadence its runs take, when that's far enough from the one it runs at
+ * (a quarter off, and at least a minute) to be worth the agent rescheduling.
+ */
+function followRuns(loop: Loop): Loop {
+  if (!loop.autoCadence) return loop;
+  const fit = autoCadenceSeconds(loop.runs);
+  if (fit === null) return loop;
+  const now = loop.cadenceSeconds;
+  const close = now !== null && Math.abs(fit - now) < Math.max(60, now * 0.25);
+  return { ...loop, wantedCadenceSeconds: close ? null : fit };
 }
 
 /** Ends the status the loop is in, counting the time it spent in it. */
@@ -385,7 +399,7 @@ export const endLoopRun: Handler = async (req, ctx) => {
       }
     }
   }
-  const loop = { ...closeRun(named, at, input.note, input.idle), updatedAt: at };
+  const loop = followRuns({ ...closeRun(named, at, input.note, input.idle), updatedAt: at });
   await ctx.store.putLoop(loop);
   const body: WriteResponse<Loop> = { ok: true, test: false, stored: loop, warnings };
   return ok(body);
@@ -591,9 +605,12 @@ export const updateLoop: Handler = async (req, ctx) => {
   let loop = found;
   if (input.instructions !== undefined) loop = withInstructions(loop, input.instructions, 'owner', at);
   if (input.wantedCadenceSeconds !== undefined) {
-    loop = { ...loop, wantedCadenceSeconds: input.wantedCadenceSeconds === loop.cadenceSeconds ? null : input.wantedCadenceSeconds };
+    // Picking a cadence (or taking a request back) ends auto.
+    loop = { ...loop, autoCadence: false, wantedCadenceSeconds: input.wantedCadenceSeconds === loop.cadenceSeconds ? null : input.wantedCadenceSeconds };
   }
+  if (input.autoCadence !== undefined) loop = input.autoCadence ? followRuns({ ...loop, autoCadence: true }) : { ...loop, autoCadence: false };
   if (input.paused !== undefined) loop = { ...loop, paused: input.paused };
+  if (input.title !== undefined) loop = { ...loop, title: input.title && input.title !== loop.name ? maskSecrets(input.title) : null };
   loop = { ...loop, updatedAt: at };
   await ctx.store.putLoop(loop);
   return ok({ loop: (await view(ctx, [loop]))[0]! });
