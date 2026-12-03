@@ -772,6 +772,29 @@ function Answer({ loop, review, until, onChanged, onReviews }: { loop: LoopView;
     }
   };
   const sameCadence = a.cadenceSeconds && a.cadenceSeconds === (loop.wantedCadenceSeconds ?? loop.cadenceSeconds);
+  const open = a.suggestions.map((s, i) => [s, i] as const).filter(([s]) => !s.state);
+  const cadenceToAsk = Boolean(a.cadenceSeconds && !sameCadence);
+  const [doingAll, setDoingAll] = useState(false);
+  const doAll = async () => {
+    setDoingAll(true);
+    let asked = 0;
+    try {
+      // One at a time: each answer carries the reviews as they are after it.
+      for (const [, index] of open) {
+        const res = await api.reviewSuggestion({ id: loop.id, review: review.id, index, action: 'do' });
+        onReviews(res.reviews);
+        asked++;
+      }
+      if (cadenceToAsk) await api.updateLoop(loop.id, { wantedCadenceSeconds: a.cadenceSeconds! });
+      const parts = [asked && `${asked} suggestion${asked === 1 ? '' : 's'}`, cadenceToAsk && `every ${formatCadence(a.cadenceSeconds!)}`].filter(Boolean);
+      notifySuccess(`Asked the loop's agent for ${parts.join(' and ')}`);
+    } catch (err) {
+      notifyError(err, asked ? `Asked for ${asked} of ${open.length}, then couldn't go on` : "Couldn't ask for them");
+    } finally {
+      setDoingAll(false);
+      onChanged();
+    }
+  };
   const by = review.reviewer === 'session' ? `a fresh session on ${loop.machine}` : `${loop.agentName}, the loop's own agent`;
   return (
     <Stack gap="md">
@@ -794,9 +817,20 @@ function Answer({ loop, review, until, onChanged, onReviews }: { loop: LoopView;
           <ThemeIcon variant="light" color="blue" size="sm">
             <IconBulb size={14} />
           </ThemeIcon>
-          <Text fw={600} size="sm">
+          <Text fw={600} size="sm" style={{ flex: 1 }}>
             What to change, most worth doing first
           </Text>
+          {(open.length > 0 || cadenceToAsk) && (
+            <Tooltip
+              label={`Asks the loop's agent to do ${open.length ? `the ${open.length} suggestion${open.length === 1 ? '' : 's'} not acted on yet` : ''}${open.length && cadenceToAsk ? ', and ' : ''}${cadenceToAsk ? `to run every ${formatCadence(a.cadenceSeconds!)}` : ''}. The new instructions below stay yours to use or not.`}
+              multiline
+              maw={280}
+            >
+              <Button size="compact-sm" loading={doingAll} onClick={() => void doAll()}>
+                Do all{open.length ? ` (${open.length}${cadenceToAsk ? ' + cadence' : ''})` : ': cadence'}
+              </Button>
+            </Tooltip>
+          )}
         </Group>
         {a.suggestions.length === 0 ? (
           <Text size="xs" c="dimmed">
