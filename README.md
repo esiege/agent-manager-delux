@@ -72,12 +72,12 @@ One list of everything that needs you: questions waiting for an answer, agents t
 </details>
 
 <details>
-<summary><picture><img src="Docs/assets/tab-dashboard.svg" alt="Dashboard: One panel per agent, all on one screen, monitor or phone." width="880" align="top"></picture></summary>
+<summary><picture><img src="Docs/assets/tab-dashboard.svg" alt="Dashboard: One panel per agent on one screen: what it does, asks and loops." width="880" align="top"></picture></summary>
 <br>
 
-Each panel shows the agent's state, the story it's working on, its current step and your latest prompt to it.
+Each panel shows the agent's state and how long it has been in it, the story it's working on, its current step and your latest prompt to it. A prompt the session is stopped on, or a question it asked you on the Feedback tab, is flagged at the top of its panel. The loops it runs sit along the bottom, with what each says it's doing now, and the footer has its machine, sessions, sub-agents and what it has cost so far. The chips along the top count each kind (Needs you, Unfinished, Working, Idle, Lost, Done); click one to show only those.
 
-![The Dashboard tab: four agent panels filling the screen.](Docs/screenshots/dashboard/dashboard.png)
+![The Dashboard tab: five agent panels, one asking to run a command and with a question waiting, one running its optimize loop.](Docs/screenshots/dashboard/dashboard.png)
 
 On a phone:
 

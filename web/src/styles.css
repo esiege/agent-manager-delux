@@ -435,18 +435,51 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  padding: 8px 12px 8px;
+  position: relative;
+  padding: 12px 14px 10px;
   border: 1px solid var(--mantine-color-default-border);
-  border-top: 6px solid var(--am-tile-color);
-  border-radius: var(--mantine-radius-md);
-  background-color: var(--mantine-color-body);
+  border-radius: var(--mantine-radius-lg);
+  background:
+    linear-gradient(to bottom, color-mix(in srgb, var(--am-tile-color) 9%, transparent), transparent 90px),
+    var(--mantine-color-body);
   color: var(--mantine-color-text);
   text-decoration: none;
   transition: box-shadow 120ms ease;
 }
 
 .am-tile-tinted {
-  background-color: var(--am-tile-tint);
+  background: var(--am-tile-tint);
+  border-color: color-mix(in srgb, var(--am-tile-color) 45%, var(--mantine-color-default-border));
+}
+
+/* The state's color along the top edge; it runs while the agent works. */
+.am-tile::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: var(--am-tile-color);
+}
+
+.am-tile[data-state='working']:not([data-between])::before {
+  background: linear-gradient(90deg, var(--am-tile-color) 0 35%, color-mix(in srgb, var(--am-tile-color) 35%, transparent) 50%, var(--am-tile-color) 65% 100%);
+  background-size: 300% 100%;
+  animation: am-tile-run 2.4s linear infinite;
+}
+
+@keyframes am-tile-run {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-tile[data-state='working']::before {
+    animation: none;
+  }
 }
 
 /* The grid cell: the tile fills it, with the hide button over its top-right corner. */
@@ -496,7 +529,7 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -511,16 +544,190 @@
   white-space: nowrap;
 }
 
-.am-tile-state {
+.am-tile-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* State, and how long it has been in it. */
+.am-tile-pill {
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 9px 1px 7px;
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--am-tile-color) 16%, transparent);
+  color: var(--am-tile-text);
+  font-size: clamp(0.75rem, 4.4cqmin, 1rem);
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.am-tile-span {
+  font-weight: 500;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Things that wait on the owner: a prompt the session is stopped on, open questions. */
+.am-tile-asks {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.am-tile-ask {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: var(--mantine-radius-sm);
+  background-color: var(--mantine-color-yellow-light);
+  color: var(--mantine-color-yellow-text);
+  font-size: clamp(0.72rem, 3.8cqmin, 0.9rem);
+  font-weight: 600;
+}
+
+.am-tile-ask-q {
+  background-color: var(--mantine-color-red-light);
+  color: var(--mantine-color-red-text);
+}
+
+.am-tile-ask > svg {
+  flex: none;
+}
+
+.am-tile-ask-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The loops it runs, one line each, above the foot. */
+.am-tile-loops {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--mantine-color-default-border);
+  font-size: clamp(0.72rem, 3.8cqmin, 0.9rem);
+}
+
+.am-tile-loop {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  color: var(--mantine-color-dimmed);
+  white-space: nowrap;
+}
+
+.am-tile-loop-name {
   overflow: hidden;
+  color: var(--mantine-color-text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.am-tile-loop-live > svg {
+  color: var(--mantine-color-blue-text);
+  animation: am-spin 3s linear infinite;
+}
+
+@keyframes am-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-tile-loop-live > svg {
+    animation: none;
+  }
+}
+
+.am-tile-loop-status {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background-color: var(--mantine-color-blue-light);
+  color: var(--mantine-color-blue-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.am-tile-loop-next {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.am-tile-caret {
   color: var(--am-tile-text);
-  font-size: clamp(0.8rem, 5cqmin, 1.1rem);
-  font-weight: 700;
-  line-height: 1.3;
+}
+
+/* The Dashboard's filter chips: a count per kind of agent. */
+.am-dash-chips {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.am-dash-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 999px;
+  color: var(--mantine-color-dimmed);
+  font-size: var(--mantine-font-size-sm);
+  white-space: nowrap;
+}
+
+.am-dash-chip b {
+  color: var(--mantine-color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.am-dash-chip[data-alert] b {
+  color: var(--am-chip-color);
+}
+
+.am-dash-chip[data-active] {
+  border-color: var(--am-chip-color, var(--mantine-primary-color-filled));
+  background-color: color-mix(in srgb, var(--am-chip-color, var(--mantine-primary-color-filled)) 14%, transparent);
+  color: var(--mantine-color-text);
+}
+
+@media (hover: hover) {
+  .am-dash-chip:hover {
+    color: var(--mantine-color-text);
+  }
+}
+
+.am-dash-chip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--am-chip-color);
+}
+
+.am-dash-loops {
+  flex: none;
+  padding-left: 4px;
   white-space: nowrap;
 }
 
@@ -544,7 +751,7 @@
   }
 }
 
-.am-tile[data-state='working'] .am-tile-dot {
+.am-tile[data-state='working']:not([data-between]) .am-tile-dot {
   animation: am-pulse 1.6s ease-in-out infinite;
 }
 
@@ -617,6 +824,8 @@
 }
 
 .am-tile-prompt {
+  padding-left: 8px;
+  border-left: 2px solid var(--mantine-color-default-border);
   color: var(--mantine-color-dimmed);
 }
 
@@ -643,9 +852,11 @@
   min-width: 0;
 }
 
-/* The machine name gives way first. */
 .am-tile-model {
-  flex: none;
+  overflow: hidden;
+  color: var(--mantine-color-dimmed);
+  font-size: var(--mantine-font-size-xs);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -656,6 +867,21 @@
 
 .am-tile-foot > :last-child {
   flex: none;
+}
+
+/* Small tiles keep the story: one loop line, and no extras beside the state. */
+@container am-tile (max-height: 259px) {
+  .am-tile-loop:not(:first-child),
+  .am-tile-loop-more {
+    display: none;
+  }
+}
+
+@container am-tile (max-width: 259px) {
+  .am-tile-loop-next,
+  .am-tile-model {
+    display: none;
+  }
 }
 
 @container am-tile (min-height: 180px) {
