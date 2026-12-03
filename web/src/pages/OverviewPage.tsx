@@ -399,7 +399,7 @@ function useCards(agents: AgentView[], feeds: Feeds, now: number): Record<string
               {l.title || l.name}
               <Text span c="dimmed" size="sm">
                 {' '}
-                · {running ? (l.status?.name ?? 'Running') : (l.runs[0]?.note ?? (l.paused ? 'Paused' : 'No run yet'))}
+                · {running ? (l.status?.name ?? 'Running') : l.paused ? 'Paused' : l.runs[0] ? (l.runs[0].note ?? (l.runs[0].idle ? 'Nothing to do' : 'Run ended')) : l.lastRunAt ? plural(l.runCount, 'run') : 'No run yet'}
               </Text>
             </>
           ),
