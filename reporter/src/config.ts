@@ -1,5 +1,7 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { readJsonFile } from './files';
+import { dirname } from 'node:path';
+import { logLine, readJsonFile } from './files';
 import { paths } from './paths';
 
 export interface Config {
@@ -35,6 +37,27 @@ export interface Config {
 }
 
 export class ConfigError extends Error {}
+
+/**
+ * Keeps ~/.agent-manager/machine-name holding this PC's name, so a game running here reports under the
+ * same name as the Agents tab, from every build (performance.md). config.json holds the machine key, so
+ * games must not read it; this file holds only the name. Written only when it changes; never throws.
+ */
+export function writeMachineName(machine: string): void {
+  const file = paths.machineName();
+  try {
+    if (readFileSync(file, 'utf8').trim() === machine) return;
+  } catch {
+    // Not there yet.
+  }
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `${machine}
+`);
+  } catch (e) {
+    logLine(`machine-name: ${(e as Error).message}`);
+  }
+}
 
 export function defaultMachineName(): string {
   return hostname().toLowerCase();

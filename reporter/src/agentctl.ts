@@ -52,7 +52,7 @@ import {
   type QuestionFlag,
 } from './feedback';
 import { releaseLinkArg } from './release';
-import { ConfigError, defaultMachineName, loadConfig, type Config } from './config';
+import { ConfigError, defaultMachineName, loadConfig, writeMachineName, type Config } from './config';
 import { parseArgs, UsageError, type ParsedArgs } from './args';
 import { BUILT_UPDATE_LOG, noticeAfterUpdate, noticeDue, noticeText, parseUpdateLog, readNotice, versionOf, writeNotice } from './notice';
 import { ensureDaemon, runDaemon } from './daemon';
@@ -1223,6 +1223,7 @@ async function installCommand(flags: Record<string, string>) {
   mkdirSync(dirname(paths.script()), { recursive: true });
   if (resolve(scriptPath()) !== resolve(paths.script())) copyFileSync(scriptPath(), paths.script());
   writeJsonFile(paths.config(), config);
+  writeMachineName(machine);
   if (!messages) removeAllInboxes();
 
   const backup = writeSettings(withAgentctlHooks(readSettings(), process.execPath, paths.script(), { approvals }));

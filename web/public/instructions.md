@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **17** · Updated: **2026-12-02**
+Instructions version: **18** · Updated: **2026-12-02**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 18 · 2026-12-02
+
+- **One machine name per PC in performance reports**: a game sending performance must name its machine the same on every build and launch. On a PC set up with agentctl it sends the text of `~/.agent-manager/machine-name` (which agentctl now keeps), so it shows under the PC's own name; elsewhere a hash of the computer name. **If this project sends performance sessions, change how it picks `machine` now**, as "The machine name" in `$MANAGER_URL/performance.md` describes, and drop any random or saved id. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 17 · 2026-12-02
 
