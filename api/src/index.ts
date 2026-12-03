@@ -16,6 +16,7 @@ import { hideAgents } from './handlers/hide';
 import { resolvePermission } from './handlers/permissions';
 import { reporting } from './handlers/reporting';
 import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, cancelLoopReview, loopReviewJob, loopReviews, reviewLaunchAck, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, startLoopRun, updateLoop } from './handlers/loops';
+import { listProjectSettings, saveProjectSettings } from './handlers/projects';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, createRelease, deleteRelease, listReleases, moveReleases, releaseScreenshot } from './handlers/releases';
 import {
@@ -118,6 +119,8 @@ register('answerLoopReview', 'POST', 'v1/loops/review-answer', answerLoopReview)
 register('reviewLaunchAck', 'POST', 'v1/loops/review-launch', reviewLaunchAck);
 register('loopReviewJob', 'GET', 'v1/loops/review-job', loopReviewJob);
 register('loopReviews', 'GET', 'v1/loops/reviews', loopReviews);
+register('listProjectSettings', 'GET', 'v1/projects/settings', listProjectSettings);
+register('saveProjectSettings', 'POST', 'v1/projects/settings', saveProjectSettings);
 register('cancelLoopReview', 'POST', 'v1/loops/review-cancel', cancelLoopReview);
 register('actOnReviewSuggestion', 'POST', 'v1/loops/review-suggestion', actOnReviewSuggestion);
 

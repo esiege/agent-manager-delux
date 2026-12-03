@@ -18,6 +18,7 @@ import {
   type AgentctlUpdateRequest,
   type CrashRecord,
   type MachineRecord,
+  type ProjectSettingsRecord,
   type Feedback,
   type Loop,
   type PerfSample,
@@ -424,8 +425,16 @@ export class CosmosStore implements Store {
   async putMachineNames(names: Record<string, string>) {
     await (await this.c('settings')).items.upsert({ id: MACHINE_NAMES_ID, names });
   }
+  async getProjectSettings() {
+    const doc = await this.read<{ id: string; records: ProjectSettingsRecord[] }>('settings', PROJECT_SETTINGS_ID, PROJECT_SETTINGS_ID);
+    return doc?.records ?? [];
+  }
+  async putProjectSettings(records: ProjectSettingsRecord[]) {
+    await (await this.c('settings')).items.upsert({ id: PROJECT_SETTINGS_ID, records });
+  }
 }
 
 const UPDATE_REQUEST_ID = 'agentctl-update-request';
 const MACHINE_NAMES_ID = 'machine-names';
+const PROJECT_SETTINGS_ID = 'project-settings';
 

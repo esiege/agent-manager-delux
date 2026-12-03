@@ -14,6 +14,7 @@ import {
   type Loop,
   type MachineKey,
   type MachineRecord,
+  type ProjectSettingsRecord,
   type MessageStatus,
   type PerfSample,
   type PerfSession,
@@ -137,4 +138,8 @@ export interface Store {
   /** Nicknames by machine name. */
   getMachineNames(): Promise<Record<string, string>>;
   putMachineNames(names: Record<string, string>): Promise<void>;
+
+  /** Claude Code settings by project (projectSettings.ts). */
+  getProjectSettings(): Promise<ProjectSettingsRecord[]>;
+  putProjectSettings(records: ProjectSettingsRecord[]): Promise<void>;
 }

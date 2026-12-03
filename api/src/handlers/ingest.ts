@@ -22,6 +22,7 @@ import { agentctlForHeartbeat } from './agentctl';
 import { requireKey } from '../auth';
 import { fail, ok, publicOrigin, readJson, type Handler } from '../http';
 import { countForLoop, resumeOrdersFor, reviewOrdersFor } from './loops';
+import { projectSettingsFor } from './projects';
 
 // A heartbeat doesn't rewrite an agent that reported this recently; it's already fresh.
 const FRESH_MS = 20_000;
@@ -266,6 +267,7 @@ export const heartbeat: Handler = async (req, ctx) => {
   const update = await agentctlForHeartbeat(req, ctx, input);
   const resume = await resumeOrdersFor(ctx, input.machine, Boolean(input.test));
   const reviews = await reviewOrdersFor(ctx, input.machine, Boolean(input.test));
+  const projectSettings = await projectSettingsFor(ctx, input.machine, input.agentIds, input.projectSettings, Boolean(input.test));
   const body: HeartbeatResponse = {
     ok: true,
     test: Boolean(input.test),
@@ -274,6 +276,7 @@ export const heartbeat: Handler = async (req, ctx) => {
     ...(update ? { update } : {}),
     ...(resume.length ? { resume } : {}),
     ...(reviews.length ? { reviews } : {}),
+    ...(projectSettings.length ? { projectSettings } : {}),
   };
   return ok(body);
 };

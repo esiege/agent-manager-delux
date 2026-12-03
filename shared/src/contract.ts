@@ -236,6 +236,8 @@ export interface HeartbeatInput {
   at?: string;
   /** Sent by agentctl 6 and later: which agentctl is running, and how its last self-update went. */
   agentctl?: AgentctlState;
+  /** What this PC did with the project settings it was sent (projectSettings.ts). */
+  projectSettings?: import('./projectSettings').ProjectSettingsAck[];
   test?: boolean;
 }
 
@@ -936,6 +938,8 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   resume?: LoopResumeOrder[];
   /** Reviews the owner asked for of loops whose session was on this PC: agentctl starts a reviewer for each (only with messages on). */
   reviews?: LoopReviewOrder[];
+  /** Settings for the projects of this PC's sessions: agentctl writes them into each project's .claude/settings.local.json. */
+  projectSettings?: import('./projectSettings').ProjectSettingsOrder[];
 }
 
 /** One loop to resume: agentctl reopens the session that ran it, in its own folder, and asks it to carry on. */

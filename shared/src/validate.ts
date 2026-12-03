@@ -1,6 +1,7 @@
 // Validation for what agents send. Errors are one line an agent can act on (R-05).
 // Small mistakes that lose nothing important (too long, unknown fields) are warnings.
 
+import type { ProjectSettingsAck } from './projectSettings';
 import {
   AGENTCTL_UPDATE_STATUSES,
   AGENT_KINDS,
@@ -363,14 +364,30 @@ export function validateHeartbeat(body: unknown): Result<HeartbeatInput> {
     const at = r.optionalTime('at');
     const agentctl = readAgentctlState(r.optionalObject('agentctl'));
     const test = r.optionalBool('test');
+    const projectSettings = readProjectSettingsAcks(r.get('projectSettings'));
     const extra = r.unknownKeys();
     if (extra.length) r.warnings.push(`Unknown field(s) ${extra.join(', ')} were ignored`);
     const value: HeartbeatInput = { machine, kind, agentIds: [...new Set(agentIds)] };
+    if (projectSettings.length) value.projectSettings = projectSettings;
     if (at !== undefined) value.at = at;
     if (agentctl) value.agentctl = agentctl;
     if (test !== undefined) value.test = test;
     return value;
   });
+}
+
+/** A heartbeat's project settings acks; ones that don't read are left out. */
+function readProjectSettingsAcks(raw: unknown): ProjectSettingsAck[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ProjectSettingsAck[] = [];
+  for (const a of raw.slice(0, 50)) {
+    if (!a || typeof a !== 'object') continue;
+    const { project, rev, folders, error } = a as Record<string, unknown>;
+    if (typeof project !== 'string' || !project || project.length > LIMITS.nameLength) continue;
+    if (typeof rev !== 'string' || rev.length > 40) continue;
+    out.push({ project, rev, folders: typeof folders === 'number' && folders >= 0 ? Math.floor(folders) : 0, error: typeof error === 'string' ? error.slice(0, 300) : null });
+  }
+  return out;
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;

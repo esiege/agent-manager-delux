@@ -8,3 +8,4 @@ export * from './perf';
 export * from './feedback';
 export * from './loops';
 export * from './loopReview';
+export * from './projectSettings';

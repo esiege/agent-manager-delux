@@ -1785,3 +1785,13 @@ button.am-review-row:hover {
   opacity: 1;
   color: var(--mantine-color-text);
 }
+
+.am-project-setting {
+  padding: 6px 8px;
+  margin: 0 -8px;
+  border-radius: var(--mantine-radius-sm);
+}
+
+.am-project-setting[data-changed] {
+  background: var(--mantine-color-yellow-light);
+}
