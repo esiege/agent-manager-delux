@@ -29,7 +29,7 @@ export interface ProjectSettingSpec {
 
 export const PROJECT_SETTING_GROUPS: { id: ProjectSettingGroup; label: string; description: string }[] = [
   { id: 'context', label: 'Context and compaction', description: 'How much a session carries from run to run. A loop that never resets reloads its whole conversation on every run.' },
-  { id: 'cost', label: 'Model and cost', description: 'What each request costs: the model, how hard it thinks, and how much goes into every request.' },
+  { id: 'cost', label: 'Model and tokens', description: 'What each request uses: the model, how hard it thinks, and how much goes into every request.' },
   { id: 'behaviour', label: 'Behaviour', description: 'Memory, usage limits and messages between sessions.' },
 ];
 
@@ -144,7 +144,7 @@ export const PROJECT_SETTINGS: ProjectSettingSpec[] = [
     group: 'cost',
     kind: 'boolean',
     description:
-      'Costs more: twice the price per token (Opus 5.5: $8 / $40 per million tokens instead of $4 / $20) for up to 2.5 times faster output. On a model without fast mode it switches the session to Opus, so a project set to a cheaper model would cost more again. Rarely worth it for a loop, which nobody watches as it runs.',
+      'Each token counts twice against your limits, for up to 2.5 times faster output. On a model without fast mode it switches the session to Opus, so a project set to a smaller model would use more again. Rarely worth it for a loop, which nobody watches as it runs.',
     defaultText: 'off',
     docs: CLAUDE_SETTINGS_DOCS,
   },

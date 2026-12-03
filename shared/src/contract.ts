@@ -1986,12 +1986,12 @@ export const LOOP_REVIEW_QUESTIONS = [
   { id: 'goal', title: 'Goal and instructions', text: 'Is the loop doing what its instructions say? Which instructions are unclear, contradictory, never followed or out of date for the project as it is now?' },
   { id: 'time', title: 'Where the time goes', text: 'Where does a run spend its time, step by step, and what could be faster, cached, batched or skipped?' },
   { id: 'startup', title: 'Startup each run', text: 'What does every run redo before it gets to work (files read, checks, commands), and which of that rarely changes?' },
-  { id: 'cost', title: 'Tokens and cost', text: 'What makes a run cost what it does (context it carries, files it rereads, output it writes, sub-agents), and where could it use less?' },
+  { id: 'cost', title: 'Tokens', text: 'What makes a run use the tokens it does (context it carries, files it rereads, output it writes, sub-agents), and where could it use fewer?' },
   { id: 'failures', title: 'Failures and retries', text: 'What fails, gets retried or gives up (builds, tests, locks, tools), and what is the cause in the code or scripts?' },
   { id: 'code', title: 'Code it relies on', text: 'Which code, scripts and config does the loop rely on? Are any fragile, slow, duplicated or out of date?' },
   { id: 'cadence', title: 'Cadence and idle runs', text: 'Is the cadence right? How does a run find out there is nothing to do, and could it tell sooner, run less often or be triggered instead?' },
   { id: 'overlap', title: 'Other loops', text: 'Does it wait on, block or redo the work of the other loops in the project (locks, shared files, the same checks)?' },
-  { id: 'results', title: 'What it delivers', text: 'What has the loop actually delivered lately, and is that worth its time and cost? What should it stop doing?' },
+  { id: 'results', title: 'What it delivers', text: 'What has the loop actually delivered lately, and is that worth its time and tokens? What should it stop doing?' },
 ] as const;
 
 export type LoopReviewQuestionId = (typeof LOOP_REVIEW_QUESTIONS)[number]['id'];

@@ -4,7 +4,7 @@
 // close to what it would cost on the API: a cache read costs a tenth of fresh input or less, and
 // a Fable token costs several times an Opus one. Raw token counts are mostly cache reads, so
 // dividing them by a token allowance overstates usage several times over. This measures usage in
-// API-equivalent dollars instead.
+// tokens weighted by API list prices instead. Only the share of the limit is shown, never money.
 //
 // Anthropic doesn't publish what a plan allows, so the allowance starts as an estimate for
 // Claude Max 20x. The owner makes it exact: they read the weekly percentage Claude shows

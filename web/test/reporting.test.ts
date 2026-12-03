@@ -1,7 +1,7 @@
 import type { ReportingAgent, ReportingResponse } from '@agent-manager-delux/shared';
 import { describe, expect, it } from 'vitest';
 import { allowancePerDay, calibrate, MAX_20X_WEEKLY } from '../src/lib/plans';
-import { buildRate, buildReport, formatCost, formatHours, RATE_SLICES } from '../src/lib/reporting';
+import { buildRate, buildReport, formatCount, formatHours, RATE_SLICES } from '../src/lib/reporting';
 
 const agent = (id: string, extra: Partial<ReportingAgent> = {}): ReportingAgent => ({
   id,
@@ -149,7 +149,7 @@ describe('buildRate', () => {
 describe('formatting', () => {
   it('reads well at every size', () => {
     expect([0.25, 2.5, 140].map(formatHours)).toEqual(['15 min', '2.5 h', '140 h']);
-    expect([0, 4.2, 1234, 25_000].map(formatCost)).toEqual(['$0', '$4.20', '$1,234', '$25.0K']);
+    expect([0, 4_200, 25_000, 1_500_000, 2_000_000_000].map(formatCount)).toEqual(['0', '4.2K', '25K', '1.5M', '2.0B']);
   });
 });
 

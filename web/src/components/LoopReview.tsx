@@ -11,7 +11,6 @@
 import {
   LOOP_REVIEW_QUESTIONS,
   cadenceFlag,
-  dollars,
   tokenCount,
   formatCadence,
   loopFindings,
@@ -26,6 +25,8 @@ import {
   type LoopReviewSource,
   type LoopReviewSuggestion,
   type LoopView,
+  withoutMoney,
+  withoutMoneyDeep,
 } from '@agent-manager-delux/shared';
 import { Accordion, Alert, Anchor, Badge, Button, Checkbox, Code, Group, Loader, Modal, Paper, ScrollArea, SimpleGrid, Stack, Table, Tabs, Text, Textarea, ThemeIcon, Tooltip } from '@mantine/core';
 import { IconAlertTriangle, IconBug, IconBulb, IconCircleCheck, IconClipboardCheck } from '@tabler/icons-react';
@@ -670,7 +671,7 @@ function Suggestion({ loop, review, index, s, until, onReviews, onChanged }: { l
           <Refs refs={s.refs} source={review.source} />
           {s.state === 'asked' && (
             <Text size="xs" mt={6} c={done ? 'teal' : 'violet'} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-              {done ? `Done. The agent: ${comment!.reply}` : `The loop's agent was asked to do it${comment ? '' : ' (its comment is no longer kept)'}. Its answer shows here.`}
+              {done ? `Done. The agent: ${withoutMoney(comment!.reply!)}` : `The loop's agent was asked to do it${comment ? '' : ' (its comment is no longer kept)'}. Its answer shows here.`}
             </Text>
           )}
           {done && comment!.repliedAt && <Effect loop={loop} review={review} doneAt={comment!.repliedAt} until={until} />}
@@ -759,7 +760,7 @@ function InstructionsChange({ loop, suggested, onChanged }: { loop: LoopView; su
 }
 
 function Answer({ loop, review, until, onChanged, onReviews }: { loop: LoopView; review: LoopReview; until: string | null; onChanged: () => void; onReviews: (r: LoopReview[]) => void }) {
-  const a = review.answer!;
+  const a = useMemo(() => withoutMoneyDeep(review.answer!), [review.answer]);
   const [busy, setBusy] = useState(false);
   const issues = [...a.issues].sort((x, y) => SEVERITY_ORDER[x.severity ?? 'low'] - SEVERITY_ORDER[y.severity ?? 'low']);
   const askCadence = async () => {
@@ -805,7 +806,6 @@ function Answer({ loop, review, until, onChanged, onReviews }: { loop: LoopView;
         <Text size="xs" c="dimmed" mb={4}>
           Answered <RelativeTime iso={review.answeredAt!} size="xs" c="dimmed" /> by {by}
           {review.cost?.seconds ? ` · took ${shortSpan(review.cost.seconds)}` : ''}
-          {review.cost?.usd ? ` · cost ${dollars(review.cost.usd)}` : ''}
           {review.refsDropped ? ` · ${review.refsDropped} reference${review.refsDropped === 1 ? '' : 's'} left out (not files in the project)` : ''}
         </Text>
         <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>

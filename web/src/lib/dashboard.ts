@@ -1,6 +1,6 @@
 // The Dashboard's sorting and sums, without React so they can be tested.
 
-import { costOf, isRunning, unfinishedReason, type AgentPermission, type AgentView, type Feedback, type LoopView } from '@agent-manager-delux/shared';
+import { isRunning, totalTokens, unfinishedReason, type AgentPermission, type AgentView, type Feedback, type LoopView } from '@agent-manager-delux/shared';
 import { groupAgents, type AgentGroup } from './agents';
 
 /** Stopped agents stay on the Dashboard this long after their last report of finished work. */
@@ -108,20 +108,11 @@ export function loopsByAgentId(loops: readonly LoopView[]): Map<string, LoopView
   return byAgent;
 }
 
-/** What its sessions have cost so far at API prices; null when nothing is priced. */
-export function groupCost(g: AgentGroup): number | null {
-  let cost = 0;
-  let priced = false;
-  for (const i of g.instances) {
-    for (const u of i.usageTotals ?? []) {
-      const c = costOf(u);
-      if (c !== null) {
-        cost += c;
-        priced = true;
-      }
-    }
-  }
-  return priced ? cost : null;
+/** Every token its sessions have used so far, cache reads included. */
+export function groupTokens(g: AgentGroup): number {
+  let tokens = 0;
+  for (const i of g.instances) for (const u of i.usageTotals ?? []) tokens += totalTokens(u);
+  return tokens;
 }
 
 /** "14m", "2h 5m", "3d": how long, for a state pill. */

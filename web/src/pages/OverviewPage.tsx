@@ -31,7 +31,7 @@ import { agentPath, isOldSetup, plural, STATE_COLOR, STATE_LABEL } from '../lib/
 import { useNavTabs, type NavTab } from '../lib/navTabs';
 import { summarizeFeedback, summarizeLoops, summarizeReleases, summarizeRuntime } from '../lib/overview';
 import { formatDuration } from '../lib/perf';
-import { buildReport, formatCost, formatHours } from '../lib/reporting';
+import { buildReport, formatCount, formatHours } from '../lib/reporting';
 import { usePolling, type Polled } from '../lib/usePolling';
 
 /** The window the cards count over, in days. */
@@ -415,7 +415,7 @@ function useCards(agents: AgentView[], feeds: Feeds, now: number): Record<string
       statLabel: `of agent work in ${WEEK} days`,
       facts: report
         ? [
-            report.totals.cost > 0 && `${formatCost(report.totals.cost)} API-equivalent`,
+            report.totals.tokens > 0 && `${formatCount(report.totals.tokens)} tokens`,
             plural(report.totals.requests, 'request'),
             plural(report.totals.results, 'finished report'),
             report.byProject.length > 0 && `most on ${report.byProject[0]!.project}`,
