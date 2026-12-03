@@ -42,7 +42,7 @@ and set yourself up to report to Agent Manager Delux.</rp></code></pre></div>
 
 If you run agents in several windows on more than one machine, you lose track of them. You find out a session was waiting for approval an hour after it asked, or you can't remember which one fixed what. Agent Manager Delux gives you one page that's never more than a few seconds behind.
 
-It also gives your agents a way to ask you things without stopping. When one wants your view (a design pick, "does this look right?", a sound check), it puts the question on the Feedback tab with its screenshots or clip and a few choices, then carries on with its default. You answer when you get to it, from your desk or your phone, and watch it go from planning to done. What they ship lands on Releases with change notes, and your playtest notes go back to the agent that shipped it.
+It also gives your agents a way to ask you things without stopping. When one wants your view (a design pick, "does this look right?", a sound check), it puts the question on the Feedback tab with its screenshots or clip and a few choices, then carries on with its default. You answer when you get to it, from your desk or your phone, and watch it go from planning to done. What they ship lands on Releases with change notes, versioned and released on the cadence you set, and your playtest notes go back to the agent that shipped it.
 
 And you can see where it all went. Reporting splits the hours and tokens by kind of work, project, day and model, priced at API rates or against your plan. Loops shows the work your agents repeat on a schedule and what each run cost, and your phone buzzes when an agent finishes, gets stuck or needs you.
 
@@ -112,6 +112,10 @@ The newest release of each project is marked Latest. You can add playtest notes 
 Collapse all folds every release to one line, so you can run down a project's whole history: version, title and date, newest first. Click one to open its notes again.
 
 ![The Releases tab with every release folded: version after version of Agent Manager Delux, with TwistedVanworld among them.](Docs/screenshots/releases/releases-collapsed.png)
+
+Release settings set when each project releases and how its version goes up. Release when you say, on a schedule (8:00 on weekdays, say), or once a number of stories are finished. Critical fixes can go out at any time as a patch. Versions are MAJOR.MINOR.PATCH: the first number is yours alone, MINOR goes up once enough stories are done (15 by default), and anything smaller is a PATCH. Agents run `agentctl release plan` before they ship, which tells them the next version and whether a release is due. You can set rules once for every project, and give any project its own.
+
+![Release settings for TwistedVanworld: release after 15 finished stories, the Versioning panel, and the next version, v0.25.1, with 9 stories done since v0.25.0.](Docs/screenshots/releases/release-settings.png)
 
 </details>
 

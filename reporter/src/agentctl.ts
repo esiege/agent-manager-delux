@@ -1139,7 +1139,7 @@ async function releasePlanCommand(flags: Record<string, string>) {
       : s.cadence === 'scheduled'
         ? `on ${s.days.map((d) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(', ')} at ${s.time} (${s.timeZone})`
         : 'when the person says so';
-  const from = plan.source === 'game' ? 'its own' : plan.source === 'default' ? 'the default for every game' : 'the built-in';
+  const from = plan.source === 'game' ? 'its own' : plan.source === 'default' ? 'the default for every project' : 'the built-in';
   console.log(`Release plan for ${name} (${from} release settings, set on the Releases tab):`);
   console.log(`  Last release: ${plan.last ? `${plan.last.version} on ${plan.last.releasedAt.slice(0, 10)}` : 'none yet'}`);
   console.log(`  Stories finished since: ${plan.storiesSince}${plan.stories.length ? ` (${plan.stories.slice(0, 5).map((x) => x.story).join('; ')}${plan.storiesSince > 5 ? '; …' : ''})` : ''}`);
