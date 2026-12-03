@@ -2,7 +2,7 @@
 // without files or a network; agentctl.ts does the reading, writing and sending.
 
 import { INSTRUCTIONS_VERSION, type ReportInput, type ReportedState } from '@agent-manager-delux/shared';
-import { promptText, storyFrom, taskFromTool } from './context';
+import { mayCommit, promptText, storyFrom, taskFromTool } from './context';
 import { describeTool } from './describe';
 import type { CommitInfo } from './git';
 import { resultFrom } from './result';
@@ -198,6 +198,10 @@ export function planHook(
       }
     }
   }
+  // A command of this request (or a sub-agent's) that may commit: only then is a new HEAD its work.
+  if (event === 'PreToolUse' && !context.committing && mayCommit(input.tool_name ?? '', input.tool_input)) {
+    context = { ...context, committing: true };
+  }
   if (main && !PLAIN_EVENTS.has(event)) {
     let transcript: TranscriptInfo | null = null;
     const read = () => (transcript ??= ctx.transcript(input.transcript_path));
@@ -205,19 +209,20 @@ export function planHook(
     if (event === 'UserPromptSubmit') {
       // A new prompt starts a new request and task: drop the task agentctl pinned for the last,
       // and note HEAD, so Stop can tell whether this request made a commit.
-      context = { ...context, task: undefined, headAtPrompt: ctx.head(cwd) ?? undefined, reported: undefined };
+      context = { ...context, task: undefined, headAtPrompt: ctx.head(cwd) ?? undefined, reported: undefined, committing: undefined };
       if (ctx.sendPrompts) what.prompt = promptText(input.prompt);
       what.task = context.todo ?? null;
       what.turn = 'start';
     }
     if (event === 'Stop') {
       what.turn = 'end';
-      // Committed but didn't send a report with agentctl done: build one from the commit.
+      // Committed but didn't send a report with agentctl done: build one from the commit. HEAD
+      // moving isn't enough: in a checkout shared with other agents, it's often their commit.
       const head = context.headAtPrompt !== undefined && !context.reported ? ctx.head(cwd) : null;
       if (head && head !== context.headAtPrompt) {
-        const commit = ctx.commit(cwd, head);
+        const commit = context.committing ? ctx.commit(cwd, head) : null;
         if (commit) what.result = resultFrom(commit, input.last_assistant_message);
-        context = { ...context, headAtPrompt: head, reported: true };
+        context = { ...context, headAtPrompt: head, reported: true, committing: undefined };
       }
     }
     if (event === 'PreToolUse') {

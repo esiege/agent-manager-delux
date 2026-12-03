@@ -45,6 +45,11 @@ export interface SessionContext {
   todo?: string;
   /** HEAD when the current request started. */
   headAtPrompt?: string;
+  /**
+   * True once this request (or one of its sub-agents) ran a command that may commit. Without it, a
+   * HEAD that moved is another agent's commit in a shared checkout, not this request's work.
+   */
+  committing?: boolean;
   /** True once this request's finished work was reported. */
   reported?: boolean;
   /** Set by `agentctl story --type`: the kind of work, for the Reporting tab. */

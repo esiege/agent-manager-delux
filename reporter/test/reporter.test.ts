@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { promptText, storyFrom, taskFromTool, ticketFromBranch } from '../src/context';
+import { mayCommit, promptText, storyFrom, taskFromTool, ticketFromBranch } from '../src/context';
 import { describeTool } from '../src/describe';
 import { commitWebUrl } from '../src/git';
 import { splitChecks } from '../src/result';
@@ -295,9 +295,15 @@ describe('report of finished work', () => {
     const prompt = planHook(ev('UserPromptSubmit', { prompt: 'Group them' }), started(), [], { ...ctx, head: () => 'old' });
     expect(prompt.context).toMatchObject({ headAtPrompt: 'old' });
 
-    const stop = planHook(ev('Stop', { last_assistant_message: final }), started(), [], {
+    const commitCall = planHook(ev('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'git add -A && git commit -m "Group"' } }), started(), [], {
       ...ctx,
       context: prompt.context!,
+    });
+    expect(commitCall.context).toMatchObject({ committing: true });
+
+    const stop = planHook(ev('Stop', { last_assistant_message: final }), started(), [], {
+      ...ctx,
+      context: commitCall.context!,
       head: () => 'abc1234def',
       commit: () => commit,
     });
@@ -319,6 +325,24 @@ describe('report of finished work', () => {
     expect(same.reports[0]?.report).not.toHaveProperty('result');
     const done = planHook(ev('Stop'), started(), [], { ...ctx, context: { headAtPrompt: 'h', reported: true }, head: () => 'new', commit: () => commit });
     expect(done.reports[0]?.report).not.toHaveProperty('result');
+  });
+
+  it("doesn't claim a commit another agent made in a shared checkout", () => {
+    // HEAD moved, but nothing this request ran could commit: another loop committed to the checkout.
+    const read = planHook(ev('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'git log -1' } }), started(), [], { ...ctx, context: { headAtPrompt: 'h' } });
+    expect(read.context?.committing).toBeUndefined();
+    const stop = planHook(ev('Stop'), started(), [], { ...ctx, context: { headAtPrompt: 'h' }, head: () => 'theirs', commit: () => commit });
+    expect(stop.reports[0]?.report).not.toHaveProperty('result');
+    expect(stop.context).toMatchObject({ headAtPrompt: 'theirs' });
+  });
+
+  it('counts a sub-agent commit, or a script that lands one, as the request committing', () => {
+    expect(mayCommit('Bash', { command: 'git -C ../wt merge --ff-only task-1586' })).toBe(true);
+    expect(mayCommit('PowerShell', { command: './Tools/land.ps1 1586' })).toBe(true);
+    expect(mayCommit('Bash', { command: 'git status && git diff' })).toBe(false);
+    expect(mayCommit('Read', { command: 'git commit' })).toBe(false);
+    const sub = planHook(ev('PreToolUse', { agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'git commit -m x' } }), started(), [], { ...ctx, context: { headAtPrompt: 'h' } });
+    expect(sub.context).toMatchObject({ committing: true });
   });
 
   it('splits acceptance steps out of a message', () => {
