@@ -6,7 +6,7 @@
 import { spawn } from 'node:child_process';
 import { closeSync, openSync, unlinkSync, writeSync } from 'node:fs';
 import { INSTRUCTIONS_VERSION, type HeartbeatResponse, type ReportInput } from '@agent-manager-delux/shared';
-import { loadConfig, type Config } from './config';
+import { loadConfig, writeMachineName, type Config } from './config';
 import { logLine, readJsonFile, writeJsonFile } from './files';
 import { subagentAgentId } from './hook';
 import { checkInbox } from './inbox';
@@ -137,7 +137,9 @@ export async function runDaemon(): Promise<void> {
     writeJsonFile(paths.daemon(), { pid: process.pid, beatAt: new Date().toISOString() } satisfies DaemonState);
     try {
       if (runningSha) settleAttempt(runningSha);
-      const live = await beat(loadConfig(), runningSha);
+      const config = loadConfig();
+      writeMachineName(config.machine);
+      const live = await beat(config, runningSha);
       idleSince = live > 0 ? null : (idleSince ?? Date.now());
     } catch (e) {
       logLine(`heartbeat: ${(e as Error).message}`);

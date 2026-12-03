@@ -5,7 +5,7 @@ You are adding performance reporting to a game or app, so its frame rate, frame 
 - **`$MANAGER_URL`** below means the address you fetched this page from, without `/performance.md`.
 - **The key** goes in the `X-Agent-Manager-Key` header of every call (not `Authorization`, which the host replaces). Use a **game key**: see "If there's no game key" below. A game key can only make the two calls on this page, so it is safe to put in a build that goes to other people's machines. Never put a machine key (the one in `AGENT_MANAGER_KEY`) in a build. The game key **must be packaged into the build**, so every copy of the game reports, on every player's machine. Keep it out of the repository all the same: see "If there's no game key" below.
 - Every call is a `POST` with a JSON body, and answers JSON. A refused call returns 4xx with `{"error": "<one line saying what to fix>"}`. Add `"test": true` to check a call without storing anything.
-- Send nothing personal: no player names, account ids, IP addresses or file paths. A machine name is enough to tell machines apart; for players' machines, use a random id the game makes once and keeps (see **The machine name** below: where it is kept matters).
+- Send nothing personal: no player names, account ids, IP addresses or file paths. A machine name is enough to tell machines apart; on players' machines, send a hash of it (see **The machine name** below).
 
 ## If there's no game key
 
@@ -23,12 +23,12 @@ Then carry on, and check each call with `"test": true` before the game sends rea
 
 ## The machine name
 
-Every new `machine` value shows as a new machine, so one PC must send the same one every time: from every build, install folder, editor or packaged game.
+Every new `machine` value shows as a new machine, so one PC must send the same one every time: from every build, install folder, editor or packaged game, and every launch. Work it out once at startup, in this order:
 
-- **On your own PCs** (the developer's, the team's), send the host name: `FPlatformProcess::ComputerName()` in Unreal, `SystemInfo.deviceName` in Unity, `OS.get_environment("COMPUTERNAME")` (or `HOSTNAME`) in Godot.
-- **On anyone else's**, make a random id once (`pc-` and 12 hex digits) and keep it **in the user's folder, not the game's**: `%LOCALAPPDATA%\<Studio>\machine-id` on Windows, `~/Library/Application Support/<Studio>/machine-id` on macOS, `~/.local/share/<Studio>/machine-id` on Linux. Read it at startup and make it only if it isn't there.
-- **Never keep it in the game's own folder** (Unreal's `Saved/` next to the game, Unity's data folder in a portable build, the working directory): a new build in a new folder makes a new id, and one PC shows as dozens of machines.
-- Every game from the same studio can read and write the same file, so a PC is one machine across all of them.
+1. **A PC set up with `agentctl`** (the developer's, the team's) has a file `.agent-manager/machine-name` in the user's home folder: `%USERPROFILE%\.agent-manager\machine-name` on Windows, `~/.agent-manager/machine-name` elsewhere. It holds the name the PC was given when it was set up, and nothing else. If it's there and not empty, send its text, trimmed. The PC then shows under the same name as on the Agents tab. Read only that file: never `config.json` beside it, which holds the machine key.
+2. **Anyone else's PC**: send a hash of the computer's name, so it is the same on every build and launch without saving anything, and doesn't give the name away: `pc-` and the first 12 hex digits of SHA-256 of `<studio>:<computer name>` (the computer name lowercased; the studio a fixed string, the same in every game the studio makes, so a PC is one machine across all of them). The computer name is `FPlatformProcess::ComputerName()` in Unreal, `SystemInfo.deviceName` in Unity, `OS.get_environment("COMPUTERNAME")` (or `HOSTNAME`) in Godot.
+
+Don't send the plain computer name from players' PCs (it is often a person's name), and don't make a random id: one saved in the game's folder (Unreal's `Saved/` next to the game) is lost with every new build, and one not saved at all is new on every launch. Either way one PC shows as dozens of machines.
 
 If a PC already shows under several ids, the person can merge them on the Game tab (**Merge machines**): ids that share a name count as one machine.
 

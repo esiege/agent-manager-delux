@@ -8,6 +8,8 @@ export function home(): string {
 
 export const paths = {
   config: () => join(home(), 'config.json'),
+  /** This PC's name alone, with no secret, for games to read as their `machine` (performance.md). */
+  machineName: () => join(home(), 'machine-name'),
   script: () => join(home(), 'agentctl.js'),
   sessions: () => join(home(), 'sessions'),
   daemon: () => join(home(), 'daemon.json'),
