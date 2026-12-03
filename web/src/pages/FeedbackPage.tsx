@@ -1,7 +1,7 @@
 // Feedback: what agents want your view on. Requests waiting on you are panels you answer in place;
 // ones you've answered show how far the agent has got (viewed, planning, implementing); finished
 // ones from the last week are listed underneath. Tabs at the top pick a status; the filters pick a
-// game, agent, PC or group (a release, say), and the sort order. They live in the URL, so a view can
+// game, agent, PC or group (a release, say), a search, and the sort order. They live in the URL, so a view can
 // be bookmarked. Each section shows a page at a time, so a long list doesn't load every picture at
 // once. At the bottom you choose which email addresses get each new request.
 
@@ -13,10 +13,11 @@ import {
   type FeedbackListResponse,
 } from '@agent-manager-delux/shared';
 import { Anchor, Badge, Button, Group, Pagination, Paper, Select, SimpleGrid, Stack, Tabs, Text, Title, Tooltip } from '@mantine/core';
-import { IconClockX, IconX } from '@tabler/icons-react';
+import { IconClockX, IconSearch, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { AutoCloseFeedback } from '../components/AutoCloseFeedback';
+import { DebouncedTextInput } from '../components/DebouncedTextInput';
 import { EmailSubscriptions } from '../components/EmailSubscriptions';
 import { FilterBar } from '../components/FilterBar';
 import {
@@ -44,6 +45,37 @@ const POLL_MS = 5000;
 const loadFeedback = (signal: AbortSignal) => api.feedback(signal);
 
 const isDone = (f: Feedback) => FEEDBACK_DONE_STATUSES.includes(f.status);
+
+/** Everything a search looks through: the request, its questions, your answer and the notes on its steps. */
+function searchText(f: Feedback): string {
+  const answer = f.response ?? f.draft;
+  return [
+    f.id,
+    f.title,
+    f.body,
+    f.agentName,
+    f.project,
+    f.machine,
+    f.group,
+    FEEDBACK_STATUS_LABEL[f.status],
+    ...f.questions.flatMap((q) => [q.prompt, ...(q.type === 'choice' ? q.options.map((o) => o.label) : [])]),
+    answer?.note,
+    ...Object.values(answer?.notes ?? {}),
+    ...Object.values(answer?.answers ?? {}).filter((v): v is string => typeof v === 'string'),
+    ...f.history.map((h) => h.note),
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+}
+
+/** Every word of the search appears somewhere in the request. */
+function matchesSearch(f: Feedback, q: string): boolean {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const text = searchText(f);
+  return words.every((w) => text.includes(w));
+}
 
 /** The status tabs: which sections show. */
 const STATUS_TABS = [
@@ -205,10 +237,11 @@ export function FeedbackPage() {
   const agentName = pickIn('agent', agentNames);
   const machine = pickIn('pc', machines);
   const group = pickIn('group', groups);
-  const activeCount = [game, agentName, machine, group].filter(Boolean).length;
+  const q = params.get('q') ?? '';
+  const activeCount = [game, agentName, machine, group, q.trim()].filter(Boolean).length;
 
   const matching = everything
-    .filter((f) => (!game || f.project === game) && (!agentName || f.agentName === agentName) && (!machine || f.machine === machine) && (!group || f.group === group))
+    .filter((f) => (!game || f.project === game) && (!agentName || f.agentName === agentName) && (!machine || f.machine === machine) && (!group || f.group === group) && matchesSearch(f, q))
     .sort(COMPARE[sort]);
   // Hidden only while the list still shows the status it had when you acted.
   const shown = (f: Feedback) => handled.get(f.id) !== f.status;
@@ -217,7 +250,7 @@ export function FeedbackPage() {
   const done = matching.filter(isDone);
   const counts: Record<StatusTab, number> = { all: open.length + progress.length + done.length, waiting: open.length, progress: progress.length, done: done.length };
   const show = (section: Exclude<StatusTab, 'all'>) => tab === 'all' || tab === section;
-  const resetKey = [tab, sort, game, agentName, machine, group].join('|');
+  const resetKey = [tab, sort, game, agentName, machine, group, q].join('|');
   const openPage = usePage(open, PAGE_SIZE.waiting, resetKey, focusId);
   const progressPage = usePage(progress, PAGE_SIZE.progress, resetKey, focusId);
   const donePage = usePage(done, PAGE_SIZE.done, resetKey, focusId);
@@ -229,7 +262,7 @@ export function FeedbackPage() {
   // A link from an alert opens the page on that request: show it whatever the filters say.
   const focusFound = Boolean(focusId && byId.has(focusId));
   useEffect(() => {
-    if (focusFound) update({ status: null, game: null, agent: null, pc: null, group: null });
+    if (focusFound) update({ status: null, game: null, agent: null, pc: null, group: null, q: null });
     // Only when the link's request first appears.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusFound]);
@@ -370,6 +403,15 @@ export function FeedbackPage() {
               </Tabs.List>
             </Tabs>
             <FilterBar activeCount={activeCount}>
+              <DebouncedTextInput
+                label="Search"
+                placeholder="Title, question, answer, agent"
+                leftSection={<IconSearch size={16} />}
+                value={q}
+                onCommit={(v) => update({ q: v.trim() ? v : null })}
+                size="xs"
+                w={{ base: '100%', sm: 240 }}
+              />
               <Select label="Game" placeholder="All games" data={projects} value={game} onChange={(v) => update({ game: v })} clearable searchable size="xs" w={180} />
               <Select label="Agent" placeholder="All agents" data={agentNames} value={agentName} onChange={(v) => update({ agent: v })} clearable searchable size="xs" w={180} />
               <Select label="PC" placeholder="All PCs" data={machines} value={machine} onChange={(v) => update({ pc: v })} clearable searchable size="xs" w={150} />
@@ -386,7 +428,7 @@ export function FeedbackPage() {
                 w={170}
               />
               {activeCount > 0 && (
-                <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ game: null, agent: null, pc: null, group: null })}>
+                <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ game: null, agent: null, pc: null, group: null, q: null })}>
                   Clear filters
                 </Button>
               )}
