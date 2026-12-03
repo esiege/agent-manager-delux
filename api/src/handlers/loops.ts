@@ -199,17 +199,6 @@ function countJobs(loop: Loop, at: string): Loop {
 }
 
 /**
- * When a status named now starts: the first one an open run names covers the run from its start
- * (the agent was already at it before it said so); any other starts now.
- */
-function statusSince(loop: Loop, at: string): string {
-  const run = loop.runs[0];
-  if (!run || run.endedAt || loop.status || (run.segments ?? []).length > 0 || Object.keys(run.statusSeconds ?? {}).length > 0) return at;
-  const from = run.resumedAt ?? run.startedAt;
-  return from < at ? from : at;
-}
-
-/**
  * A loop on auto asks for the cadence its runs take, when that's far enough from the one it runs at
  * (a quarter off, and at least a minute) to be worth the agent rescheduling.
  */
@@ -276,9 +265,6 @@ function checkCadence(loop: Loop, prev: LoopRun | undefined, startedAt: string):
   return { loop: withCadenceStep(loop, step), late };
 }
 
-/** The loop with the status a run started in by default taken away, uncounted: the run named one, or had nothing to do. */
-const dropAuto = (loop: Loop): Loop => (loop.status?.auto ? { ...loop, status: null } : loop);
-
 /**
  * When a run that never ended stopped: its agent's last report before the request it's in now
  * began (`cutoff`), or `at` when there's nothing to go on or the agent never stopped working. A
@@ -303,6 +289,9 @@ async function lastActive(ctx: Ctx, loop: Loop, run: LoopRun, cutoff: string | n
 function settleStatus(loop: Loop, at: string): Loop {
   const status = loop.status;
   if (!status) return loop;
+  // The default isn't something the run said: its time stays unnamed, for the next status it names
+  // (or loop end --status) to take. Counted as Orient it read as startup, when it was mostly work.
+  if (status.auto) return { ...loop, status: null };
   const spent = secondsBetween(status.since, at);
   // The run it was said in keeps its own share, for the ring and the run history.
   const [run, ...rest] = loop.runs;
@@ -444,18 +433,15 @@ export const startLoopRun: Handler = async (req, ctx) => {
     cadenceLate = checked.late;
     runs = [run, ...loop.runs].slice(0, LIMITS.loopRunsKept);
   }
-  // The status it starts in; a run carried on keeps the one it's in unless it names another.
+  // The status it starts in; a run carried on goes back to the one it was in unless it names another.
+  loop = { ...loop, runs };
   const startStatus = input.status ? maskSecrets(input.status) : null;
-  if (startStatus && loop.status && (loop.status.name !== startStatus || loop.status.auto)) {
-    loop = settleStatus(dropAuto(loop), at);
-    runs = loop.runs;
-  }
+  const resumeIn = carried && !startStatus && !loop.status ? lastNamed(run) : null;
+  if (startStatus && !(loop.status?.name === startStatus && !loop.status.auto)) loop = enterStatus(settleStatus(loop, at), startStatus, at);
+  else if (resumeIn) loop = { ...loop, status: { name: resumeIn, since: run.resumedAt ?? at } };
+  runs = loop.runs;
   // Named none, it starts in the default, which the first status it names replaces.
-  const status = startStatus
-    ? loop.status?.name === startStatus
-      ? loop.status
-      : { name: startStatus, since: statusSince({ ...loop, runs }, at) }
-    : (loop.status ?? { name: LOOP_STATUS_DEFAULT, since: run.resumedAt ?? run.startedAt, auto: true });
+  const status = loop.status ?? { name: LOOP_STATUS_DEFAULT, since: run.resumedAt ?? run.startedAt, auto: true };
   const waiting = loop.comments.filter((c) => !c.deliveredAt);
   // Reviews not handed over yet, oldest first: this run hands them over.
   const handOver = (r: LoopReview) => r.reviewer === 'loop' && !r.deliveredAt && !r.answer && !r.failed;
@@ -509,11 +495,11 @@ export const endLoopRun: Handler = async (req, ctx) => {
   const at = ctx.now().toISOString();
   const open = found.runs[0]!.endedAt ? null : found.runs[0]!;
   const warnings = [...result.warnings];
+  // A run with nothing to do shows as that: the status it started in by default is never counted.
   let named = found;
-  // A run with nothing to do shows as that, not as the status it started in by default.
-  if (open && (input.idle ?? open.idle)) named = dropAuto(found);
   if (open && !(input.idle ?? open.idle)) {
-    const said = Object.keys(open.statusSeconds ?? {}).length > 0 || Boolean(found.status && !found.status.auto);
+    // Waiting is the manager's word for its time away, not something the run said.
+    const said = Object.keys(open.statusSeconds ?? {}).some((s) => s !== LOOP_STATUS_WAITING) || Boolean(found.status && !found.status.auto);
     if (!said && !input.status) {
       throw new HttpError(
         409,
@@ -522,7 +508,7 @@ export const endLoopRun: Handler = async (req, ctx) => {
           'Next run, name one as you start each kind of work with `agentctl loop status <name>`, or start in one with `loop run ... --status <name>`.',
       );
     }
-    if (input.status) named = nameUnnamed(dropAuto(found), maskSecrets(input.status), at);
+    if (input.status) named = nameUnnamed(found,maskSecrets(input.status), at);
     else {
       const unnamed = unnamedSeconds(settleStatus(found, at).runs[0]!, at);
       const total = secondsBetween(open.startedAt, at);
@@ -557,11 +543,15 @@ async function workStart(ctx: Ctx, agentId: string, at: string, withinMs: number
   return start && start < at ? start : null;
 }
 
-/** The stretches of an open run, up to `at`, that no status covers. */
+/**
+ * The stretches of an open run, up to `at`, that no status covers. Its time away (between its
+ * requests) isn't among them: that's Waiting, or its jobs.
+ */
 function unnamedStretches(run: LoopRun, at: string): { from: string; to: string }[] {
+  const covered = [...(run.segments ?? []), ...(run.away ?? [])].sort((a, b) => a.from.localeCompare(b.from));
   const stretches: { from: string; to: string }[] = [];
   let from = run.startedAt;
-  for (const s of [...(run.segments ?? [])].sort((a, b) => a.from.localeCompare(b.from))) {
+  for (const s of covered) {
     if (Date.parse(s.from) - Date.parse(from) > 1000) stretches.push({ from, to: s.from });
     if (s.to > from) from = s.to;
   }
@@ -574,10 +564,32 @@ const unnamedSeconds = (run: LoopRun, at: string) => unnamedStretches(run, at).r
 /** Gives the open run's time that no status covered to `name`, as if the run had said it then. */
 function nameUnnamed(loop: Loop, name: string, at: string): Loop {
   const settled = settleStatus(loop, at);
-  const [run, ...rest] = settled.runs;
-  if (!run) return settled;
+  const run = settled.runs[0];
+  return run ? nameStretches(settled, name, unnamedStretches(run, at), at) : settled;
+}
+
+/**
+ * The loop in status `name` from `at`, which also takes the open run's time no status covered: the
+ * run was at it before it said so (its start, or a stretch before its request ended unnamed).
+ */
+function enterStatus(loop: Loop, name: string, at: string): Loop {
+  const run = loop.runs[0];
+  if (!run || run.endedAt) return { ...loop, status: { name, since: at } };
   const stretches = unnamedStretches(run, at);
-  if (stretches.length === 0) return settled;
+  const tail = stretches.length && stretches[stretches.length - 1]!.to === at ? stretches[stretches.length - 1]! : null;
+  const named = nameStretches(loop, name, tail ? stretches.slice(0, -1) : stretches, at);
+  return { ...named, status: { name, since: tail ? tail.from : at } };
+}
+
+/** The status a run carried on goes back to: the last it named before its request ended, if any. */
+function lastNamed(run: LoopRun): string | null {
+  const said = (run.segments ?? []).filter((s) => s.name !== LOOP_STATUS_WAITING);
+  return said.length ? [...said].sort((a, b) => a.to.localeCompare(b.to))[said.length - 1]!.name : null;
+}
+
+function nameStretches(settled: Loop, name: string, stretches: { from: string; to: string }[], at: string): Loop {
+  const [run, ...rest] = settled.runs;
+  if (!run || stretches.length === 0) return settled;
   const spent = stretches.reduce((sum, s) => sum + secondsBetween(s.from, s.to), 0);
   const own = run.statusSeconds ?? {};
   const key = name in own || Object.keys(own).length < LIMITS.loopStatusesPerDay ? name : LOOP_STATUS_OTHER;
@@ -634,8 +646,9 @@ export const setLoopStatus: Handler = async (req, ctx) => {
   // Saying the same status again changes nothing: it's still in it.
   let loop = found;
   if (found.status?.name !== name || found.status?.auto) {
-    loop = settleStatus(dropAuto(found), at);
-    if (name) loop = { ...loop, status: { name, since: statusSince(loop, at) } };
+    loop = settleStatus(found, at);
+    // Out of the default it takes the time before; after a --clear, that gap stays the run's own.
+    if (name) loop = found.status?.auto ? enterStatus(loop, name, at) : { ...loop, status: { name, since: at } };
   }
   loop = { ...loop, updatedAt: at };
   await ctx.store.putLoop(loop);

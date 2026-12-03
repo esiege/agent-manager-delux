@@ -208,7 +208,7 @@ function Numbers({ metrics: m }: { metrics: LoopReviewMetrics }) {
         <Tile label="Nothing to do" value={show.share(m.idleShare)} hint="The share of runs that found nothing to do" />
         <Tile label="A run costs" value={show.usd(m.costPerRun)} hint="Tokens at list prices, averaged over runs that reported them" />
         <Tile label="Locked" value={show.share(m.lockedShare)} hint="The share of its time spent waiting for a lock" />
-        <Tile label="Startup" value={show.share(m.orientShare)} hint="The share of its time in Orient: before a run names what it's doing" />
+        <Tile label="Startup" value={show.share(m.orientShare)} hint="The share of its time in Orient: reading and deciding before it starts work. Runs from before Dec 3, 2026 also count work they never named a status for." />
         <Tile label="Finished a run" value={show.count(m.resultsPerRun)} hint="Reports of finished work per run" />
       </SimpleGrid>
     </div>
