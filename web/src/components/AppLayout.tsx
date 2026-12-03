@@ -16,6 +16,7 @@ import { INSTRUCTIONS_UPDATED, INSTRUCTIONS_VERSION } from '@agent-manager-delux
 import { IconLogout } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
+import { useRememberedFilters } from '../lib/urlState';
 import { api, LOGOUT_URL } from '../lib/api';
 import { useNavTabs } from '../lib/navTabs';
 import { useSiteTheme } from '../lib/siteTheme';
@@ -58,6 +59,7 @@ export function AppLayout() {
   const openFeedback = useOpenFeedback(pathname);
   const { headerTone } = useSiteTheme();
   const { visible } = useNavTabs();
+  useRememberedFilters();
 
   return (
     <AppShell header={{ height: 127 }} padding={{ base: 'sm', sm: 'md' }}>
