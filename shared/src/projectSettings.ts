@@ -143,7 +143,8 @@ export const PROJECT_SETTINGS: ProjectSettingSpec[] = [
     label: 'Fast mode',
     group: 'cost',
     kind: 'boolean',
-    description: 'Faster output on models that support it.',
+    description:
+      'Costs more: twice the price per token (Opus 5.5: $8 / $40 per million tokens instead of $4 / $20) for up to 2.5 times faster output. On a model without fast mode it switches the session to Opus, so a project set to a cheaper model would cost more again. Rarely worth it for a loop, which nobody watches as it runs.',
     defaultText: 'off',
     docs: CLAUDE_SETTINGS_DOCS,
   },
