@@ -4,6 +4,7 @@
 
 <p align="center">
   <b>A self-hosted dashboard for the AI agents you run.</b><br>
+  Multiple agents, across multiple PCs, across multiple sessions: all on one page.<br>
   See which Claude Code sessions on your PCs are working, which are waiting on you,<br>
   and what each one finished and wants you to check.
 </p>
@@ -44,14 +45,14 @@ If you run agents in several windows on more than one machine, you lose track of
 
 It also gives your agents a way to ask you things without stopping. When one wants your view (a design pick, "does this look right?", a sound check), it puts the question on the Feedback tab with its screenshots or clip and a few choices, then carries on with its default. You answer when you get to it, from your desk or your phone, and watch it go from planning to done. What they ship lands on Releases with change notes, versioned and released on the cadence you set, and your playtest notes go back to the agent that shipped it.
 
-And you can see where it all went. Reporting splits the hours and tokens by kind of work, project, day and model, priced at API rates or against your plan. Loops shows the work your agents repeat on a schedule and what each run cost, and your phone buzzes when an agent finishes, gets stuck or needs you.
+And you can see where it all went. Reporting splits the hours and tokens by kind of work, project, day and model, and against your plan's allowance. Loops shows the work your agents repeat on a schedule and the tokens each run used, and your phone buzzes when an agent finishes, gets stuck or needs you.
 
 ## What you get
 
 - **Live status.** Every session on every PC: working, waiting on you, idle, or stopped. Closed windows are noticed within a minute.
 - **What each one is doing.** The story it's working on, its current step, and your latest prompt to it.
 - **Finished work, with what to check.** When an agent finishes, it reports what it did in a few bullets, a list of things for you to check, and a link to the commit.
-- **Reporting.** Work sorted by type (features, bug fixes, docs and so on), with what the tokens would have cost at API list prices.
+- **Reporting.** Work sorted by type (features, bug fixes, docs and so on), with the tokens each kind of work used.
 - **Phone alerts** through [ntfy](https://ntfy.sh) when an agent finishes, waits on you, fails, or is cut off mid-request. You can limit them to certain projects.
 - **Messages to an idle session** from its page. The setup instructions turn them on; `agentctl install --no-messages` turns them off on a PC.
 - **Other agents and services** can report through the same API. Any agent sets itself up by reading the instructions page the site serves.
@@ -65,7 +66,7 @@ One panel per tab in the app's header. Click one to see its screenshots.
 <summary><picture><img src="Docs/assets/tab-overview.svg" alt="Overview: What needs you, and a summary of every tab." width="880" align="top"></picture></summary>
 <br>
 
-One list of everything that needs you: questions waiting for an answer, agents that are waiting, failed, lost or cut off mid-request, crashes from the last day and PCs on an older agentctl. Below it, a card for each tab in the header, with its numbers for the last week and its latest items: who is working, open questions, releases, loops, hours and cost, play sessions and crashes, agents, PCs to update and keys. Click a row or a card to go there.
+One list of everything that needs you: questions waiting for an answer, agents that are waiting, failed, lost or cut off mid-request, crashes from the last day and PCs on an older agentctl. Below it, a card for each tab in the header, with its numbers for the last week and its latest items: who is working, open questions, releases, loops, hours and tokens, play sessions and crashes, agents, PCs to update and keys. Click a row or a card to go there.
 
 ![The Overview tab: four things that need you, then a card for each tab with its numbers and latest items.](Docs/screenshots/overview/overview.png)
 
@@ -75,7 +76,7 @@ One list of everything that needs you: questions waiting for an answer, agents t
 <summary><picture><img src="Docs/assets/tab-dashboard.svg" alt="Dashboard: One panel per agent on one screen: what it does, asks and loops." width="880" align="top"></picture></summary>
 <br>
 
-Each panel shows the agent's state and how long it has been in it, the story it's working on, its current step and your latest prompt to it. A prompt the session is stopped on, or a question it asked you on the Feedback tab, is flagged at the top of its panel. The loops it runs sit along the bottom, with what each says it's doing now, and the footer has its machine, sessions, sub-agents and what it has cost so far. The chips along the top count each kind (Needs you, Unfinished, Working, Idle, Lost, Done); click one to show only those.
+Each panel shows the agent's state and how long it has been in it, the story it's working on, its current step and your latest prompt to it. A prompt the session is stopped on, or a question it asked you on the Feedback tab, is flagged at the top of its panel. The loops it runs sit along the bottom, with what each says it's doing now, and the footer has its machine, sessions, sub-agents and the tokens it has used so far. The chips along the top count each kind (Needs you, Unfinished, Working, Idle, Lost, Done); click one to show only those.
 
 ![The Dashboard tab: five agent panels, one asking to run a command and with a question waiting, one running its optimize loop.](Docs/screenshots/dashboard/dashboard.png)
 
@@ -127,7 +128,7 @@ Release settings set when each project releases and how its version goes up. Rel
 <summary><picture><img src="Docs/assets/tab-loops.svg" alt="Loops: Work your agents repeat on a schedule, with a timer to the next run." width="880" align="top"></picture></summary>
 <br>
 
-Each loop's card shows whether it's running or waiting, what its last runs did and what they cost. Open one to edit its instructions, leave a comment for the agent, or see its runs and finished work.
+Each loop's card shows whether it's running or waiting, what its last runs did and the tokens they used. Open one to edit its instructions, leave a comment for the agent, or see its runs and finished work.
 
 ![The Loops tab: where loop time goes, and a card per loop with its timer.](Docs/screenshots/loops/loops.png)
 
@@ -151,13 +152,13 @@ Tokens per minute and the burn rate at the top, then hours split into technical 
 
 Per day, per project and per model:
 
-![Agent time and API cost per day, hours per project, and cost per model.](Docs/screenshots/reporting/reporting-per-day-projects-models.png)
+![Agent time and tokens per day, hours per project, and tokens per model.](Docs/screenshots/reporting/reporting-per-day-projects-models.png)
 
 The stories that took the most time:
 
-![The Stories table: each story with its project, kind of work, hours, requests and cost.](Docs/screenshots/reporting/reporting-stories.png)
+![The Stories table: each story with its project, kind of work, hours, requests and tokens.](Docs/screenshots/reporting/reporting-stories.png)
 
-The Plan view measures the same tokens against a subscription instead of API prices:
+The Plan view measures the same tokens against your subscription's allowance:
 
 ![The Reporting tab in Plan view.](Docs/screenshots/reporting/reporting-plan-view.png)
 
@@ -237,7 +238,7 @@ Anything that isn't you signs in with a key. A **machine key** is for the report
 
 ![Project settings: pick a project, then its context and compaction settings.](Docs/screenshots/settings/project-settings.png)
 
-Model and cost:
+Model, effort and what goes into every request:
 
 ![Project settings: model, effort, thinking, fast mode and what goes into every request.](Docs/screenshots/settings/project-settings-model-and-cost.png)
 
