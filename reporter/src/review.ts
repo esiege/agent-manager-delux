@@ -269,11 +269,15 @@ export function digestText(runs: RunDigest[]): string {
 export function reviewEvidence(job: LoopReviewJob, cwd: string, sessionId: string | undefined, log: string | null): string {
   const parts: string[] = [];
   // The runs the loop's own session made, newest first.
-  const windows = job.loop.runs.filter((r) => r.agentId === job.loop.agentId).slice(0, DIGEST_RUNS);
+  const own = job.loop.runs.filter((r) => r.agentId === job.loop.agentId);
+  const windows = own.slice(0, DIGEST_RUNS);
+  // A run a question names by its start (the outlier finding does) is digested too, though older.
+  const asked = job.review.questions.join('\n');
+  for (const r of own.slice(DIGEST_RUNS)) if (asked.includes(`${r.startedAt.slice(0, 16).replace('T', ' ')} UTC`)) windows.push(r);
   const file = sessionId ? transcriptOf(sessionId) : null;
   if (file && windows.length) {
     try {
-      parts.push(`## What the loop's session did in its latest runs (from its transcript on this PC; times are how long each tool call took)\n${digestText(digestRuns(readTail(file, DIGEST_BYTES), windows, cwd))}`);
+      parts.push(`## What the loop's session did in its latest runs, and any run a question names (from its transcript on this PC; times are how long each tool call took)\n${digestText(digestRuns(readTail(file, DIGEST_BYTES), windows, cwd))}`);
     } catch (e) {
       parts.push(`## The loop's session\nIts transcript could not be read: ${(e as Error).message}`);
     }
