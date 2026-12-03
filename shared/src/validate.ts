@@ -402,6 +402,8 @@ function readAgentctlState(raw: Record<string, unknown> | undefined): AgentctlSt
   if (!raw) return undefined;
   const r = new Reader(raw, 'agentctl');
   const state: AgentctlState = { sha256: readSha(r, 'sha256'), autoUpdate: r.optionalBool('autoUpdate') ?? true };
+  const messages = r.optionalBool('messages');
+  if (messages !== undefined) state.messages = messages;
   const u = r.optionalObject('update');
   if (u) {
     const ur = new Reader(u, 'agentctl.update');

@@ -66,6 +66,7 @@ import {
   type WriteResponse,
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
+import { takeLoopDraft } from './loopDrafts';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
 
@@ -372,6 +373,11 @@ export const startLoopRun: Handler = async (req, ctx) => {
     createdAt: at,
     updatedAt: at,
   };
+  // A loop made on the Loops tab: its first run takes the instructions written there.
+  if (!existing) {
+    const draft = await takeLoopDraft(ctx, project, input.name, id, at);
+    if (draft) loop = withInstructions(loop, draft.instructions, 'owner', at);
+  }
   // The agent's instructions are kept only until there are some: after that the manager's are the ones in force.
   if (input.instructions && !loop.instructions) loop = withInstructions(loop, input.instructions, 'agent', at);
   // A cadence asked for is handed over with this run's answer.

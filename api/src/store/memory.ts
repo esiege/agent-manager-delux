@@ -15,6 +15,7 @@ import {
   type Feedback,
   type MachineRecord,
   type ProjectSettingsRecord,
+  type LoopDraft,
   type PerfSample,
   type PerfSession,
   type Loop,
@@ -59,6 +60,7 @@ export interface Snapshot {
   crashes?: CrashRecord[];
   machineNames?: Record<string, string>;
   projectSettings?: ProjectSettingsRecord[];
+  loopDrafts?: LoopDraft[];
 }
 
 export class MemoryStore implements Store {
@@ -77,6 +79,7 @@ export class MemoryStore implements Store {
   private crashes = new Map<string, CrashRecord>();
   private machineNames: Record<string, string> = {};
   private projectSettings: ProjectSettingsRecord[] = [];
+  private loopDrafts: LoopDraft[] = [];
 
   constructor(
     private readonly file?: string,
@@ -99,6 +102,7 @@ export class MemoryStore implements Store {
       for (const c of snap.crashes ?? []) this.crashes.set(c.id, c);
       this.machineNames = snap.machineNames ?? {};
       this.projectSettings = snap.projectSettings ?? [];
+      this.loopDrafts = snap.loopDrafts ?? [];
       this.prune();
     }
   }
@@ -133,6 +137,7 @@ export class MemoryStore implements Store {
       crashes: [...this.crashes.values()],
       machineNames: this.machineNames,
       projectSettings: this.projectSettings,
+      loopDrafts: this.loopDrafts,
     };
     writeFileSync(this.file, JSON.stringify(snap));
   }
@@ -354,6 +359,13 @@ export class MemoryStore implements Store {
   }
   async putProjectSettings(records: ProjectSettingsRecord[]) {
     this.projectSettings = structuredClone(records);
+    this.save();
+  }
+  async getLoopDrafts() {
+    return structuredClone(this.loopDrafts);
+  }
+  async putLoopDrafts(drafts: LoopDraft[]) {
+    this.loopDrafts = structuredClone(drafts);
     this.save();
   }
 }

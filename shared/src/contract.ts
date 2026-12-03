@@ -247,6 +247,8 @@ export interface AgentctlState {
   sha256: string;
   /** False when the person turned self-updates off on this PC (agentctl install --no-auto-update). */
   autoUpdate: boolean;
+  /** True when messages are on (agentctl install --allow-messages): it may open sessions the owner asks for. Missing from older agentctl. */
+  messages?: boolean;
   /** The last self-update it tried, if any. */
   update?: AgentctlUpdateAttempt;
 }
@@ -940,6 +942,8 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   reviews?: LoopReviewOrder[];
   /** Settings for the projects of this PC's sessions: agentctl writes them into each project's .claude/settings.local.json. */
   projectSettings?: import('./projectSettings').ProjectSettingsOrder[];
+  /** New loops the owner asked this PC to start: agentctl opens a session for each (only with messages on). */
+  newLoops?: import('./loopDraft').LoopStartOrder[];
 }
 
 /** One loop to resume: agentctl reopens the session that ran it, in its own folder, and asks it to carry on. */
