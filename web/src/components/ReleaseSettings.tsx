@@ -12,7 +12,8 @@ import {
   type ReleaseSettingsRecord,
   type ReleaseSettingsValues,
 } from '@agent-manager-delux/shared';
-import { Alert, Anchor, Badge, Button, Chip, Divider, Group, Modal, NumberInput, SegmentedControl, Select, Stack, Switch, Table, Text, TextInput } from '@mantine/core';
+import { Alert, Anchor, Badge, Button, Chip, Divider, Group, Modal, NumberInput, Paper, SegmentedControl, Select, Stack, Switch, Table, Text, TextInput } from '@mantine/core';
+import { useMediaQuery } from '@mantine/hooks';
 import { IconInfoCircle } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api';
@@ -34,7 +35,12 @@ function example(plan: ReleasePlan | null) {
 }
 
 function Preview({ plan, loading }: { plan: ReleasePlan | null; loading: boolean }) {
-  if (loading && !plan) return <Text size="xs" c="dimmed">Working out the next release…</Text>;
+  if (loading && !plan)
+    return (
+      <Text size="xs" c="dimmed">
+        Working out the next release…
+      </Text>
+    );
   if (!plan) return null;
   return (
     <Alert variant="light" color={plan.due ? 'green' : 'blue'} icon={<IconInfoCircle size={16} />} title={plan.due ? 'A release is due' : 'Next release (as saved)'}>
@@ -65,6 +71,8 @@ export function ReleaseSettings({ opened, onClose, games, initialGame }: { opene
   const [plan, setPlan] = useState<ReleasePlan | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  // On a phone: full screen, and the cadence choices one under another.
+  const narrow = useMediaQuery('(max-width: 36em)') ?? false;
 
   useEffect(() => {
     if (!opened) return;
@@ -84,7 +92,11 @@ export function ReleaseSettings({ opened, onClose, games, initialGame }: { opene
   // The form starts from what the game goes by: its own, else the default, else the built-in.
   useEffect(() => {
     if (!records) return;
-    const start = own?.values ?? fallback?.values ?? { ...DEFAULT_RELEASE_SETTINGS, timeZone: localZone() };
+    const start = own?.values ??
+      fallback?.values ?? {
+        ...DEFAULT_RELEASE_SETTINGS,
+        timeZone: localZone(),
+      };
     setDraft(start);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [records, game]);
@@ -106,7 +118,7 @@ export function ReleaseSettings({ opened, onClose, games, initialGame }: { opene
 
   const gameChoices = useMemo(() => {
     const named = new Set([...games, ...(records ?? []).map((r) => r.game).filter(Boolean)]);
-    return [{ value: EVERY_GAME, label: 'Every game (the default)' }, ...[...named].sort((a, b) => a.localeCompare(b)).map((g) => ({ value: g, label: g }))];
+    return [{ value: EVERY_GAME, label: 'Every project (the default)' }, ...[...named].sort((a, b) => a.localeCompare(b)).map((g) => ({ value: g, label: g }))];
   }, [games, records]);
 
   const set = (patch: Partial<ReleaseSettingsValues>) => setDraft((d) => ({ ...d, ...patch }));
@@ -116,7 +128,7 @@ export function ReleaseSettings({ opened, onClose, games, initialGame }: { opene
       await api.saveReleaseSettings({ game, values });
       const fresh = await api.releaseSettings();
       setRecords(fresh.settings);
-      notifySuccess(values ? `Release settings saved for ${game || 'every game'}` : `${game} goes by the default again`);
+      notifySuccess(values ? `Release settings saved for ${game || 'every project'}` : `${game} goes by the default again`);
     } catch (e) {
       notifyError(e, "Couldn't save the release settings");
     } finally {
@@ -127,13 +139,22 @@ export function ReleaseSettings({ opened, onClose, games, initialGame }: { opene
   const v = example(plan);
   const parts = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(v);
   const [maj, min, pat] = parts ? [Number(parts[1]), Number(parts[2]), Number(parts[3] ?? 0)] : [1, 4, 2];
-  const goesBy = own ? 'its own settings' : fallback ? 'the default for every game' : 'the built-in settings';
+  const goesBy = own ? 'its own settings' : fallback ? 'the default for every project' : 'the built-in settings';
 
   return (
-    <Modal opened={opened} onClose={onClose} title={<Text fw={600}>Release settings</Text>} size="lg">
+    <Modal opened={opened} onClose={onClose} title={<Text fw={600}>Release settings</Text>} size="lg" fullScreen={narrow}>
       <Stack gap="md">
         <div>
-          <Select label="For" data={gameChoices} value={game} onChange={(g) => setGame(g ?? EVERY_GAME)} allowDeselect={false} searchable size="sm" comboboxProps={{ withinPortal: true }} />
+          <Select
+            label="For"
+            data={gameChoices}
+            value={game}
+            onChange={(g) => setGame(g ?? EVERY_GAME)}
+            allowDeselect={false}
+            searchable
+            size="sm"
+            comboboxProps={{ withinPortal: true }}
+          />
           {game && (
             <Text size="xs" c="dimmed" mt={4}>
               {game} goes by {goesBy}.{!own && ' Saving gives it settings of its own.'}
@@ -144,6 +165,7 @@ export function ReleaseSettings({ opened, onClose, games, initialGame }: { opene
         <Divider label="Cadence: when to release" labelPosition="left" />
         <SegmentedControl
           fullWidth
+          orientation={narrow ? 'vertical' : 'horizontal'}
           size="sm"
           data={(Object.keys(RELEASE_CADENCE_LABEL) as ReleaseCadence[]).map((c) => ({ value: c, label: RELEASE_CADENCE_LABEL[c] }))}
           value={draft.cadence}
@@ -183,7 +205,11 @@ export function ReleaseSettings({ opened, onClose, games, initialGame }: { opene
             min={1}
             max={STORIES_MAX}
             value={draft.progressStories}
-            onChange={(n) => set({ progressStories: typeof n === 'number' ? n : Number(n) || 1 })}
+            onChange={(n) =>
+              set({
+                progressStories: typeof n === 'number' ? n : Number(n) || 1,
+              })
+            }
           />
         )}
         <Switch
@@ -194,66 +220,90 @@ export function ReleaseSettings({ opened, onClose, games, initialGame }: { opene
           description="A fix that can't wait goes out as a patch release, between the ones the cadence sets."
         />
 
-        <Divider label="Versioning: MAJOR.MINOR.PATCH" labelPosition="left" />
-        <Text size="xs" c="dimmed" mt={-8}>
-          The three numbers of{' '}
-          <Anchor href={SEMVER_DOCS} target="_blank" rel="noopener noreferrer" size="xs">
-            Semantic Versioning
-          </Anchor>
-          , as agents use them here:
-        </Text>
-        <Table withRowBorders={false} verticalSpacing={6} horizontalSpacing="xs">
-          <Table.Tbody>
-            <Table.Tr>
-              <Table.Td w={90}>
-                <Badge variant="light" tt="none">
-                  MAJOR
-                </Badge>
-              </Table.Td>
-              <Table.Td>
-                <Text size="sm">
-                  Yours alone: agents never raise it. {maj}.{min}.{pat} → {maj + 1}.0.0 when you say.
-                </Text>
-              </Table.Td>
-            </Table.Tr>
-            <Table.Tr>
-              <Table.Td>
-                <Badge variant="light" tt="none">
-                  MINOR
-                </Badge>
-              </Table.Td>
-              <Table.Td>
-                <Group gap={6} wrap="wrap" align="center">
-                  <Text size="sm">A release with at least</Text>
-                  <NumberInput
-                    size="xs"
-                    w={80}
-                    min={1}
-                    max={STORIES_MAX}
-                    value={draft.minorStories}
-                    onChange={(n) => set({ minorStories: typeof n === 'number' ? n : Number(n) || 1 })}
-                    aria-label="Stories a minor release needs"
-                  />
-                  <Text size="sm">
-                    stories finished since the last one. {maj}.{min}.{pat} → {maj}.{min + 1}.0
-                  </Text>
-                </Group>
-              </Table.Td>
-            </Table.Tr>
-            <Table.Tr>
-              <Table.Td>
-                <Badge variant="light" tt="none">
-                  PATCH
-                </Badge>
-              </Table.Td>
-              <Table.Td>
-                <Text size="sm">
-                  Any smaller release, such as a critical fix. {maj}.{min}.{pat} → {maj}.{min}.{pat + 1}
-                </Text>
-              </Table.Td>
-            </Table.Tr>
-          </Table.Tbody>
-        </Table>
+        <Paper withBorder radius="md" p="sm">
+          <Stack gap="xs">
+            <Group gap="xs" align="baseline">
+              <Text fw={600} size="sm">
+                Versioning
+              </Text>
+              <Text ff="monospace" size="sm" c="dimmed">
+                MAJOR.MINOR.PATCH
+              </Text>
+            </Group>
+            <Text size="xs" c="dimmed">
+              The three numbers of{' '}
+              <Anchor href={SEMVER_DOCS} target="_blank" rel="noopener noreferrer" size="xs">
+                Semantic Versioning
+              </Anchor>
+              , as agents use them here:
+            </Text>
+            <Table withRowBorders={false} verticalSpacing={6} horizontalSpacing="xs">
+              <Table.Tbody>
+                <Table.Tr>
+                  <Table.Td w={90}>
+                    <Badge variant="light" tt="none">
+                      MAJOR
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="sm">
+                      Yours alone: agents never raise it.
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {maj}.{min}.{pat} → {maj + 1}.0.0, when you say
+                    </Text>
+                  </Table.Td>
+                </Table.Tr>
+                <Table.Tr>
+                  <Table.Td>
+                    <Badge variant="light" tt="none">
+                      MINOR
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td>
+                    <Group gap={6} wrap="wrap" align="center">
+                      <Text size="sm">A release with at least</Text>
+                      <NumberInput
+                        size="xs"
+                        w={80}
+                        min={1}
+                        max={STORIES_MAX}
+                        value={draft.minorStories}
+                        onChange={(n) =>
+                          set({
+                            minorStories: typeof n === 'number' ? n : Number(n) || 1,
+                          })
+                        }
+                        aria-label="Stories a minor release needs"
+                      />
+                      <Text size="sm">
+                        stories finished since the last one.
+                      </Text>
+                    </Group>
+                    <Text size="xs" c="dimmed">
+                      {maj}.{min}.{pat} → {maj}.{min + 1}.0
+                    </Text>
+                  </Table.Td>
+                </Table.Tr>
+                <Table.Tr>
+                  <Table.Td>
+                    <Badge variant="light" tt="none">
+                      PATCH
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="sm">
+                      Any smaller release, such as a critical fix.
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {maj}.{min}.{pat} → {maj}.{min}.{pat + 1}
+                    </Text>
+                  </Table.Td>
+                </Table.Tr>
+              </Table.Tbody>
+            </Table>
+          </Stack>
+        </Paper>
 
         {game && <Preview plan={plan} loading={planLoading} />}
         <Text size="xs" c="dimmed">

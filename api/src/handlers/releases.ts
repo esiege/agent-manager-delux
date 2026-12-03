@@ -327,7 +327,7 @@ export const saveReleaseSettings: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const raw = readJson(req, 8 * 1024) as { game?: unknown; values?: unknown } | null;
   const game = typeof raw?.game === 'string' ? raw.game.trim() : null;
-  if (game === null || game.length > LIMITS.idLength) throw new HttpError(400, 'game is required: the game, or "" for every game');
+  if (game === null || game.length > LIMITS.idLength) throw new HttpError(400, 'game is required: the project, or "" for every project');
   const all = await ctx.store.getReleaseSettings();
   const others = all.filter((r) => fold(r.game) !== fold(game));
   if (raw?.values === null) {

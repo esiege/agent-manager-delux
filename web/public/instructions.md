@@ -10,7 +10,7 @@ The update log, newest first. After an update, read from the top down to the ver
 
 ### Version 19 · 2026-12-03
 
-- **Release settings**: the person sets each game's release cadence (when they say, on a schedule, or after a number of finished stories) and versioning on the Releases tab. Versions are MAJOR.MINOR.PATCH: MAJOR is the person's alone, MINOR goes up for a release with enough finished stories since the last one (15 unless they say otherwise), PATCH for anything smaller, such as a critical fix. **Before you ship a release, run `agentctl release plan`**: it gives the version to use and whether a release is due. A release that raises MAJOR, or MINOR too early, gets a warning back. If this project's own instructions (its `CLAUDE.md`, a release script or skill) set versioning rules of their own, point them at `agentctl release plan` instead. The release line in the `CLAUDE.md` section changes: see step 5 of `$MANAGER_URL/update.md`.
+- **Release settings**: the person sets each project's release cadence (or one for every project) (when they say, on a schedule, or after a number of finished stories) and versioning on the Releases tab. Versions are MAJOR.MINOR.PATCH: MAJOR is the person's alone, MINOR goes up for a release with enough finished stories since the last one (15 unless they say otherwise), PATCH for anything smaller, such as a critical fix. **Before you ship a release, run `agentctl release plan`**: it gives the version to use and whether a release is due. A release that raises MAJOR, or MINOR too early, gets a warning back. If this project's own instructions (its `CLAUDE.md`, a release script or skill) set versioning rules of their own, point them at `agentctl release plan` instead. The release line in the `CLAUDE.md` section changes: see step 5 of `$MANAGER_URL/update.md`.
 
 ### Version 18 · 2026-12-02
 
@@ -257,7 +257,7 @@ node "$HOME/.agent-manager/agentctl.js" release "v0.20.0"   --url https://github
 - Sending the same game, product and version again **corrects** that release instead of adding another: only what you give changes, and `--url` isn't needed then. `agentctl release "v0.20.0" --notes-file CHANGELOG-0.20.md` fixes the notes; `--date 2025-03-14` fixes the date; an empty value clears one (`--comment ""`, `--link ""`).
 - `agentctl release list [--game <name>] [--type <type>]` lists the releases sent so far; `--json` on either prints JSON.
 
-**Which version, and when.** The person sets each game's release settings on the Releases tab (or one set for every game). Before you ship, run `agentctl release plan` (`--game`, `--product` as above; `--json` for scripts). It prints:
+**Which version, and when.** The person sets each project's release settings on the Releases tab (or one set for every project). Before you ship, run `agentctl release plan` (`--game`, `--product` as above; `--json` for scripts). It prints:
 
 - **The cadence** and whether a release is **due**: *when the person says* (never due by itself), *on a schedule* (days and a time in a time zone: due once a scheduled time passed since the last release and something was finished since), or *after finished stories* (due once that many are finished since the last release).
 - **The next version**, by Semantic Versioning's MAJOR.MINOR.PATCH: MAJOR is the person's, so never raise it; MINOR goes up (PATCH back to 0) when enough stories are finished since the last release; anything smaller raises PATCH. A finished story is one you named with `agentctl story` and reported with `agentctl done`; a `done` without a story counts as one.
