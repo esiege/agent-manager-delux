@@ -35,7 +35,7 @@ import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api, feedbackMediaUrl } from '../lib/api';
 import { mediaTypeOf } from '../lib/media';
 import { agentPath, plural } from '../lib/labels';
-import { notifyError, notifySuccess } from '../lib/notify';
+import { notifyError, notifySuccess, notifyUndo } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
 
@@ -242,7 +242,10 @@ export function FeedbackPage() {
       await api.respondFeedback({ id: f.id, action, answers, notes, note: note || null });
       // A saved answer stays where it is, to finish later.
       if (action === 'save') notifySuccess(`Saved your answer to "${f.title}"`);
-      else setHandled((m) => new Map(m).set(f.id, f.status));
+      else {
+        setHandled((m) => new Map(m).set(f.id, f.status));
+        notifyUndo(`${action === 'dismiss' ? 'Dismissed' : 'Sent'} "${f.title}"`, () => void undo([f]));
+      }
       refresh();
       return true;
     } catch (e) {
@@ -250,6 +253,26 @@ export function FeedbackPage() {
       refresh();
       return false;
     }
+  }
+
+  /** Takes back what you just did: each request goes back to Waiting on you, with its answer to change. */
+  async function undo(list: Feedback[]) {
+    let failed = 0;
+    for (const f of list) {
+      try {
+        await api.respondFeedback({ id: f.id, action: 'reopen' });
+      } catch {
+        failed++;
+      }
+    }
+    setHandled((m) => {
+      const next = new Map(m);
+      for (const f of list) next.delete(f.id);
+      return next;
+    });
+    if (failed) notifyError(new Error(`${failed} of ${list.length} couldn't be taken back`), "Couldn't undo it all");
+    else notifySuccess(list.length === 1 ? `"${list[0]!.title}" is waiting on you again` : `${list.length} requests are waiting on you again`);
+    refresh();
   }
 
   async function onReopen(f: Feedback): Promise<boolean> {
@@ -270,6 +293,7 @@ export function FeedbackPage() {
     try {
       await api.respondFeedback({ id: f.id, action: 'close' });
       setHandled((m) => new Map(m).set(f.id, f.status));
+      notifyUndo(`Closed "${f.title}"`, () => void undo([f]));
       refresh();
       return true;
     } catch (e) {
@@ -308,12 +332,13 @@ export function FeedbackPage() {
           projects={projects}
           initialProject={game}
           now={data.now}
-          onClosed={(closed) => {
+          onClosed={(closed, message) => {
             setHandled((m) => {
               const next = new Map(m);
               for (const f of closed) next.set(f.id, byId.get(f.id)?.status ?? 'open');
               return next;
             });
+            if (closed.length) notifyUndo(message, () => void undo(closed));
             refresh();
           }}
         />
