@@ -44,6 +44,11 @@ export function useAgo(iso: string | null | undefined): string {
   return useSyncExternalStore(subscribe, () => (iso ? formatAgo(clientNow + serverOffsetMs - Date.parse(iso)) : ''));
 }
 
+/** How long since a server timestamp, in the given format, re-rendering only when the text changes. */
+export function useSince(iso: string | null | undefined, format: (ms: number) => string): string {
+  return useSyncExternalStore(subscribe, () => (iso ? format(clientNow + serverOffsetMs - Date.parse(iso)) : ''));
+}
+
 // ---- Formatting ----
 
 export function formatAgo(ms: number): string {

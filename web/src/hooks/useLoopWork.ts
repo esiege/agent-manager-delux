@@ -33,5 +33,5 @@ export function useLoopWork() {
   const loops = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: LOOPS_POLL_MS });
   const loopsByAgent = useMemo(() => activeLoopsByAgent(loops.data?.loops ?? []), [loops.data]);
   const activeLoops = useMemo(() => [...loopsByAgent.values()].reduce((a, b) => a + b, 0), [loopsByAgent]);
-  return { loopsByAgent, activeLoops };
+  return { loopsByAgent, activeLoops, loops: loops.data?.loops };
 }
