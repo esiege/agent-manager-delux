@@ -99,6 +99,10 @@ Scroll down and you answer right on the card: pick an option, give a rating, add
 
 ![Three open requests with their answer choices, ratings and notes.](Docs/screenshots/feedback/feedback-one-request.png)
 
+In progress: your answer, and how far the agent has got with it (sent, viewed, planning, implementing), with the next step outlined.
+
+![The In progress tab: answered requests with their progress steps.](Docs/screenshots/feedback/feedback-in-progress.png)
+
 </details>
 
 <details>
