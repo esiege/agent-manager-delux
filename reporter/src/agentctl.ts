@@ -20,6 +20,7 @@ import {
   type FeedbackMedia,
   type ReleaseCreateResponse,
   type ReleaseMoveResponse,
+  type ReleasePlan,
   type ReleasesResponse,
   type Loop,
   type LoopComment,
@@ -158,11 +159,16 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       then), and an empty value clears one (--comment "", --link ""). --date is when it came out
       (default: now); give it when announcing an older release, or to correct one.
   agentctl release list [--game <name>] [--type <game|website|artifact>] [--limit <n>] [--json]
+      Lists releases sent so far, newest release date first.
   agentctl release move "<game name they have now>" --game <the game> [--product <name>]
                   [--from-product <name>] [--dry-run]
       Puts releases announced under the wrong game name under the right one, as a product of
       it if --product is given. Their links, notes and screenshots stay.
-      Lists releases sent so far, newest release date first.
+  agentctl release plan [--game <name>] [--product <name>] [--json]
+      The version to give the next release and whether one is due, from the release settings
+      the person sets on the Releases tab: the cadence (when they say, on a schedule, or after a
+      number of finished stories) and the versioning (MAJOR.MINOR.PATCH: MAJOR is theirs, MINOR
+      goes up after enough finished stories, PATCH for anything smaller, such as a critical fix).
   agentctl loop run "<name>" [--every <cadence>] [--status <name>] [--instructions "<Markdown>"]
                   [--instructions-file <file>] [--game <name>] [--json]
       Run it at the start of every run of a loop (work you repeat on a schedule). It makes the
@@ -1041,6 +1047,7 @@ async function loopCommand(args: ParsedArgs) {
 async function releaseCommand(args: ParsedArgs) {
   const { positional, flags, lists } = args;
   if (positional[0] === 'list') return releaseListCommand(flags);
+  if (positional[0] === 'plan') return releasePlanCommand(flags);
   if (positional[0] === 'move') return releaseMoveCommand(positional.slice(1).join(' ').trim(), flags);
   const usage = 'Usage: agentctl release "<version>" --url <link> [--title "<name>"] [--notes "<Markdown>"] [--comment "<text>"] [--date <YYYY-MM-DD>] (see agentctl help)';
   const version = positional.join(' ').trim();
@@ -1111,6 +1118,36 @@ async function releaseCommand(args: ParsedArgs) {
   if (attached.length) console.log(`Screenshots: ${attached.join(', ')}`);
   for (const m of missed) console.log(`Screenshot not attached: ${m}`);
   for (const w of res.warnings) console.log(`Note: ${w}`);
+}
+
+/** `agentctl release plan`: the version to give the next release, and whether one is due. */
+async function releasePlanCommand(flags: Record<string, string>) {
+  const params = new URLSearchParams();
+  if (flags.game?.trim()) params.set('game', flags.game.trim());
+  else params.set('agentId', findCallingSession().agentId);
+  if (flags.product?.trim()) params.set('product', flags.product.trim());
+  const plan = await get<ReleasePlan>(loadConfig(), `/releases/plan?${params}`);
+  if ('json' in flags) {
+    console.log(JSON.stringify(plan, null, 2));
+    return;
+  }
+  const s = plan.settings;
+  const name = plan.product ? `${plan.game} · ${plan.product}` : plan.game;
+  const cadence =
+    s.cadence === 'progress'
+      ? `after every ${s.progressStories} finished stories`
+      : s.cadence === 'scheduled'
+        ? `on ${s.days.map((d) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(', ')} at ${s.time} (${s.timeZone})`
+        : 'when the person says so';
+  const from = plan.source === 'game' ? 'its own' : plan.source === 'default' ? 'the default for every game' : 'the built-in';
+  console.log(`Release plan for ${name} (${from} release settings, set on the Releases tab):`);
+  console.log(`  Last release: ${plan.last ? `${plan.last.version} on ${plan.last.releasedAt.slice(0, 10)}` : 'none yet'}`);
+  console.log(`  Stories finished since: ${plan.storiesSince}${plan.stories.length ? ` (${plan.stories.slice(0, 5).map((x) => x.story).join('; ')}${plan.storiesSince > 5 ? '; …' : ''})` : ''}`);
+  console.log(`  Cadence: release ${cadence}. ${plan.due ? 'A release is DUE now.' : 'No release is due.'}`);
+  console.log(`  ${plan.why}`);
+  if (plan.next) console.log(`  Next version: ${plan.next} (${plan.bump}: ${plan.bump === 'minor' ? `${plan.storiesSince} stories, ${s.minorStories} needed` : `fewer than the ${s.minorStories} stories a minor release needs`})`);
+  if (plan.hotfix) console.log(`  A critical fix can go out any time as ${plan.hotfix}.`);
+  console.log('  Never raise the major version (the first number): only the person does.');
 }
 
 async function releaseListCommand(flags: Record<string, string>) {

@@ -15,6 +15,7 @@ import {
   type MachineKey,
   type MachineRecord,
   type ProjectSettingsRecord,
+  type ReleaseSettingsRecord,
   type LoopDraft,
   type MessageStatus,
   type PerfSample,
@@ -143,6 +144,10 @@ export interface Store {
   /** Claude Code settings by project (projectSettings.ts). */
   getProjectSettings(): Promise<ProjectSettingsRecord[]>;
   putProjectSettings(records: ProjectSettingsRecord[]): Promise<void>;
+
+  /** Release cadence and versioning by game (releaseSettings.ts). */
+  getReleaseSettings(): Promise<ReleaseSettingsRecord[]>;
+  putReleaseSettings(records: ReleaseSettingsRecord[]): Promise<void>;
 
   /** New loops made on the Loops tab, newest first (loopDraft.ts). */
   getLoopDrafts(): Promise<LoopDraft[]>;

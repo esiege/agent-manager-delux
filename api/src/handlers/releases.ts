@@ -13,7 +13,16 @@ import {
   releaseTypeOf,
   RELEASE_TYPES,
   validateRelease,
+  checkReleaseSettings,
+  planRelease,
+  releaseSettingsFor,
+  versionBump,
+  type Agent,
   type AgentEvent,
+  type PlanStory,
+  type ReleasePlan,
+  type ReleaseSettingsRecord,
+  type ReleaseSettingsResponse,
   type Release,
   type ReleaseCreateResponse,
   type ReleaseMoveResponse,
@@ -21,7 +30,7 @@ import {
   type ReleaseScreenshot,
   type ReleasesResponse,
 } from '@agent-manager-delux/shared';
-import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
+import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import type { MediaStore } from '../store/media';
 import { fileName, looksLike, parseRange, playtestNote } from './feedback';
@@ -118,13 +127,14 @@ export const createRelease: Handler = async (req, ctx) => {
     keyName: key.name,
   };
   const releaseUrl = releasePage(publicOrigin(req, ctx.env), id);
+  const versionNotes = existing ? [] : await versionWarnings(ctx, release).catch(() => []);
   const body: ReleaseCreateResponse = {
     ok: true,
     test: Boolean(input.test),
     stored: release,
     updated: Boolean(existing),
     releaseUrl,
-    warnings: result.warnings,
+    warnings: [...result.warnings, ...versionNotes],
   };
   if (input.test) return ok(body);
 
@@ -299,3 +309,110 @@ export const releaseScreenshot: Handler = async (req, ctx) => {
   if (range) headers['content-range'] = `bytes ${range.start}-${range.start + file.bytes.length - 1}/${file.size}`;
   return { status: range ? 206 : 200, body: null, bytes: file.bytes, headers };
 };
+
+// ---- Release settings and the plan ----
+
+/** Before a game's first release, stories this far back count. */
+const FIRST_RELEASE_DAYS = 90;
+
+/** GET /api/v1/releases/settings, as the owner: every game's release settings, and the default (game ""). */
+export const listReleaseSettings: Handler = async (req, ctx) => {
+  requireOwner(req, ctx);
+  const body: ReleaseSettingsResponse = { settings: await ctx.store.getReleaseSettings() };
+  return ok(body);
+};
+
+/** POST /api/v1/releases/settings {"game","values"}, as the owner. game "" is the default; values null drops a game's own. */
+export const saveReleaseSettings: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = readJson(req, 8 * 1024) as { game?: unknown; values?: unknown } | null;
+  const game = typeof raw?.game === 'string' ? raw.game.trim() : null;
+  if (game === null || game.length > LIMITS.idLength) throw new HttpError(400, 'game is required: the game, or "" for every game');
+  const all = await ctx.store.getReleaseSettings();
+  const others = all.filter((r) => fold(r.game) !== fold(game));
+  if (raw?.values === null) {
+    await ctx.store.putReleaseSettings(others);
+    return ok({ settings: null });
+  }
+  const checked = checkReleaseSettings(raw?.values);
+  if (!checked.ok) throw new HttpError(400, checked.error);
+  const record: ReleaseSettingsRecord = { game, values: checked.values, updatedAt: ctx.now().toISOString(), updatedBy: owner.login };
+  await ctx.store.putReleaseSettings([...others, record]);
+  return ok({ settings: record });
+};
+
+/**
+ * Stories finished on a game since a time: `agentctl done` reports by agents in the game's project,
+ * or in a project whose agents released it. One per story; a report without a story counts alone.
+ */
+async function storiesSince(ctx: Ctx, game: string, releases: readonly Release[], since: string): Promise<PlanStory[]> {
+  const agents = new Map<string, Agent | null>();
+  const agentOf = async (id: string): Promise<Agent | null> => {
+    if (!agents.has(id)) agents.set(id, await ctx.store.getAgent(id));
+    return agents.get(id) ?? null;
+  };
+  const projects = new Set([fold(game)]);
+  for (const r of releases) {
+    if (fold(r.project) !== fold(game)) continue;
+    const a = await agentOf(r.agentId);
+    if (a?.project) projects.add(fold(a.project));
+  }
+  const stories = new Map<string, PlanStory>();
+  for (const e of await ctx.store.listReportingEvents(since)) {
+    if (e.type !== 'result' || !e.result || e.at <= since) continue;
+    let a = await agentOf(e.agentId);
+    if (a?.parentId && !a.project) a = await agentOf(a.parentId);
+    if (!a || !projects.has(fold(a.project))) continue;
+    const story = e.story?.trim() || e.result.title;
+    const key = e.story?.trim() ? `story:${fold(e.story)}` : `result:${e.id}`;
+    const seen = stories.get(key);
+    if (!seen || seen.at < e.at) stories.set(key, { story, at: e.at });
+  }
+  return [...stories.values()];
+}
+
+export async function planFor(ctx: Ctx, game: string, product: string | null): Promise<ReleasePlan> {
+  const releases = (await ctx.store.listReleases(MAX_RELEASES)).map((r) => ({ ...r, releasedAt: releasedAtOf(r) }));
+  const last = releases
+    .filter((r) => fold(r.project) === fold(game) && fold(r.product) === fold(product))
+    .sort((a, b) => b.releasedAt.localeCompare(a.releasedAt) || b.createdAt.localeCompare(a.createdAt))[0];
+  const now = ctx.now();
+  const since = last?.releasedAt ?? new Date(now.getTime() - FIRST_RELEASE_DAYS * DAY_MS).toISOString();
+  const { values, source } = releaseSettingsFor(await ctx.store.getReleaseSettings(), game);
+  return planRelease({
+    game,
+    product,
+    settings: values,
+    source,
+    last: last ? { version: last.version, releasedAt: last.releasedAt, id: last.id } : null,
+    stories: await storiesSince(ctx, game, releases, since),
+    now,
+  });
+}
+
+/**
+ * GET /api/v1/releases/plan?game=<name>[&product=<name>] (or &agentId=<id>, for its project), as the
+ * owner or with a key: the next version and whether a release is due.
+ */
+export const releasePlan: Handler = async (req, ctx) => {
+  await requireOwnerOrKey(req, ctx);
+  const params = query(req);
+  let game = params.get('game')?.trim() || null;
+  const agentId = params.get('agentId');
+  if (!game && agentId) game = (await ctx.store.getAgent(agentId))?.project ?? null;
+  if (!game || game.length > LIMITS.idLength) throw new HttpError(400, 'game is required: the game or app to plan the next release of');
+  return ok(await planFor(ctx, game, params.get('product')?.trim() || null));
+};
+
+/** Warnings for a new release whose version goes against the release settings. */
+async function versionWarnings(ctx: Ctx, release: Release): Promise<string[]> {
+  if (!release.project) return [];
+  const plan = await planFor(ctx, release.project, release.product ?? null);
+  if (!plan.last) return [];
+  const bump = versionBump(plan.last.version, release.version);
+  if (bump === 'major') return [`${release.version} raises the major version, which only the person does (release settings on the Releases tab); the plan was ${plan.next ?? 'a minor or patch release'}.`];
+  if (bump === 'minor' && plan.storiesSince < plan.settings.minorStories) {
+    return [`${release.version} is a minor release, but only ${plan.storiesSince} of the ${plan.settings.minorStories} stories a minor release needs are finished since ${plan.last.version}; the plan was ${plan.next}.`];
+  }
+  return [];
+}

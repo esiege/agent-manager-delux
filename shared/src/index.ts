@@ -10,4 +10,5 @@ export * from './loops';
 export * from './loopRunSettings';
 export * from './loopReview';
 export * from './projectSettings';
+export * from './releaseSettings';
 export * from './loopDraft';

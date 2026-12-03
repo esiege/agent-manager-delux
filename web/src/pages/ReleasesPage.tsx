@@ -7,10 +7,11 @@
 // the URL, and ?id= opens on one.
 // Playtest notes: any number of notes on a release. Saving sends each to the agent that released it
 // as a Feedback item, already answered, so it shows on the Feedback tab under In progress.
+// Release settings (the header button): each game's cadence and versioning rules (ReleaseSettings.tsx).
 
 import { FEEDBACK_STATUS_LABEL, LIMITS, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackListResponse, type FeedbackMedia, type Release, type ReleasesResponse } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, FileButton, Group, Paper, Select, Stack, Switch, Text, Textarea, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
-import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconPlus, IconX } from '@tabler/icons-react';
+import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconPlus, IconSettings, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
@@ -18,6 +19,7 @@ import remarkGfm from 'remark-gfm';
 import { MediaStrip } from '../components/FeedbackCard';
 import { FilterBar } from '../components/FilterBar';
 import { PageHeader } from '../components/PageHeader';
+import { ReleaseSettings } from '../components/ReleaseSettings';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api, feedbackMediaUrl, releaseScreenshotUrl } from '../lib/api';
@@ -443,6 +445,7 @@ export function ReleasesPage() {
   // all; and the ones folded or opened one at a time since.
   const [fold, setFold] = useState<'older' | 'all' | 'none'>('older');
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const foldAll = (value: boolean) => {
     setFold(value ? 'all' : 'none');
@@ -521,7 +524,11 @@ export function ReleasesPage() {
     <>
       <PageHeader title="Releases">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
+        <Button variant="default" size="xs" leftSection={<IconSettings size={14} />} onClick={() => setSettingsOpen(true)}>
+          Release settings
+        </Button>
       </PageHeader>
+      <ReleaseSettings opened={settingsOpen} onClose={() => setSettingsOpen(false)} games={games} initialGame={game} />
       {!data ? (
         error ? (
           <LoadError message={error.message} onRetry={refresh} />

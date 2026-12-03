@@ -8,14 +8,17 @@ import {
   type ReleaseCreateResponse,
   type ReleaseMoveResponse,
   type ReleaseNotesResponse,
+  type ReleasePlan,
+  type ReleaseSettingsResponse,
   type ReleasesResponse,
+  DEFAULT_RELEASE_SETTINGS,
 } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
 import { report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { agent } from '../src/handlers/read';
 import { feedbackInbox, feedbackList } from '../src/handlers/feedback';
-import { addReleaseNotes, addReleaseScreenshot, createRelease, deleteRelease, listReleases, moveReleases, releaseScreenshot } from '../src/handlers/releases';
+import { addReleaseNotes, addReleaseScreenshot, createRelease, deleteRelease, listReleases, listReleaseSettings, moveReleases, releasePlan, releaseScreenshot, saveReleaseSettings } from '../src/handlers/releases';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
 import { MemoryStore } from '../src/store/memory';
@@ -321,5 +324,51 @@ describe('releases', () => {
     const res = await call(listReleases, 'GET', '/api/v1/releases', { key });
     expect(res.status).toBe(200);
     expect((res.body as ReleasesResponse).releases).toHaveLength(1);
+  });
+});
+
+describe('release settings and the plan', () => {
+  const done = (story: string, title = 'Work') =>
+    call(report, 'POST', '/api/v1/report', {
+      key,
+      body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', name: 'Beaverlogger', project: 'Twisted Vanworld', state: 'idle', story, result: { title, summary: '- did it' } },
+    });
+  const plan = async (q = 'game=Twisted%20Vanworld', withKey = false) =>
+    (await call(releasePlan, 'GET', `/api/v1/releases/plan?${q}`, withKey ? { key } : { owner: true })).body as ReleasePlan;
+
+  it('saves settings per game and a default, only as the owner', async () => {
+    const values = { ...DEFAULT_RELEASE_SETTINGS, minorStories: 3 };
+    expect((await call(saveReleaseSettings, 'POST', '/api/v1/releases/settings', { key, body: { game: '', values } })).status).toBe(401);
+    expect((await call(saveReleaseSettings, 'POST', '/api/v1/releases/settings', { owner: true, body: { game: '', values: { ...values, time: '25:00' } } })).status).toBe(400);
+    expect((await call(saveReleaseSettings, 'POST', '/api/v1/releases/settings', { owner: true, body: { game: '', values } })).status).toBe(200);
+    await call(saveReleaseSettings, 'POST', '/api/v1/releases/settings', { owner: true, body: { game: 'Twisted Vanworld', values: { ...values, minorStories: 2 } } });
+    let got = (await call(listReleaseSettings, 'GET', '/api/v1/releases/settings', { owner: true })).body as ReleaseSettingsResponse;
+    expect(got.settings.map((r) => [r.game, r.values.minorStories])).toEqual([['', 3], ['Twisted Vanworld', 2]]);
+    await call(saveReleaseSettings, 'POST', '/api/v1/releases/settings', { owner: true, body: { game: 'Twisted Vanworld', values: null } });
+    got = (await call(listReleaseSettings, 'GET', '/api/v1/releases/settings', { owner: true })).body as ReleaseSettingsResponse;
+    expect(got.settings.map((r) => r.game)).toEqual(['']);
+  });
+
+  it('counts stories finished since the last release and gives the next version', async () => {
+    await call(saveReleaseSettings, 'POST', '/api/v1/releases/settings', { owner: true, body: { game: 'Twisted Vanworld', values: { ...DEFAULT_RELEASE_SETTINGS, minorStories: 2 } } });
+    await done('VW-1: old work');
+    clock = new Date('2026-11-17T12:00:00Z');
+    await send({ version: 'v0.20.0' });
+    clock = new Date('2026-11-18T12:00:00Z');
+    await done('VW-2: snow');
+    await done('VW-2: snow', 'More snow');
+    expect(await plan()).toMatchObject({ storiesSince: 1, next: 'v0.20.1', bump: 'patch', source: 'game', last: { version: 'v0.20.0' } });
+    await done('VW-3: ice');
+    expect(await plan('agentId=pc%2Fclaude%2Fs1', true)).toMatchObject({ storiesSince: 2, next: 'v0.21.0', bump: 'minor' });
+  });
+
+  it('warns about a new release that raises the major version, or a minor one too early', async () => {
+    await send({ version: 'v0.20.0' });
+    clock = new Date('2026-11-17T12:00:00Z');
+    expect(((await send({ version: 'v1.0.0' })).body as ReleaseCreateResponse).warnings.join(' ')).toMatch(/major version/);
+    clock = new Date('2026-11-18T12:00:00Z');
+    expect(((await send({ version: 'v1.1.0' })).body as ReleaseCreateResponse).warnings.join(' ')).toMatch(/minor release/);
+    clock = new Date('2026-11-19T12:00:00Z');
+    expect(((await send({ version: 'v1.1.1' })).body as ReleaseCreateResponse).warnings).toEqual([]);
   });
 });
