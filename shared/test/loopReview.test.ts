@@ -36,6 +36,8 @@ describe('loop review', () => {
     expect(m.costPerRun).toBeGreaterThan(0);
     expect(m.resultsPerRun).toBeCloseTo(2 / 3);
     expect(loopReviewMetrics(l, iso(45))).toMatchObject({ runs: 1, workRuns: 1, runSeconds: 1200 });
+    // Between one review and the next.
+    expect(loopReviewMetrics(l, iso(-1), iso(45))).toMatchObject({ runs: 2, workRuns: 1, runSeconds: 600 });
     expect(loopReviewMetrics(loop([]))).toMatchObject({ runs: 0, runSeconds: null, idleShare: null });
   });
 

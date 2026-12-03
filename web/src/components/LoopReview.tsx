@@ -26,7 +26,7 @@ import {
   type LoopReviewSuggestion,
   type LoopView,
 } from '@agent-manager-delux/shared';
-import { Accordion, Alert, Anchor, Badge, Button, Checkbox, Code, Group, Loader, Modal, Paper, ScrollArea, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, ThemeIcon, Tooltip } from '@mantine/core';
+import { Accordion, Alert, Anchor, Badge, Button, Checkbox, Code, Group, Loader, Modal, Paper, ScrollArea, SimpleGrid, Stack, Table, Tabs, Text, Textarea, ThemeIcon, Tooltip } from '@mantine/core';
 import { IconAlertTriangle, IconBug, IconBulb, IconCircleCheck, IconClipboardCheck } from '@tabler/icons-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
@@ -57,7 +57,7 @@ export function LoopReviewButton({ loop, loops, onChanged }: { loop: LoopView; l
         <Button
           variant={waiting ? 'light' : 'default'}
           size="compact-sm"
-          leftSection={<IconClipboardCheck size={14} />}
+          leftSection={waiting ? <Loader size={12} /> : <IconClipboardCheck size={14} />}
           rightSection={
             findings.length > 0 && !waiting ? (
               <Badge size="xs" circle color={SEVERITY_COLOR[worst ?? 'low']}>
@@ -123,8 +123,8 @@ function LoopReviewPanel({ loop, findings, onChanged }: { loop: LoopView; findin
             </Badge>
           )}
         </Tabs.Tab>
-        <Tabs.Tab value="review" disabled={!review}>
-          {review ? 'The review' : 'No review yet'}
+        <Tabs.Tab value="review" disabled={!reviews.length}>
+          {reviews.length ? `Reviews (${reviews.length})` : 'No review yet'}
         </Tabs.Tab>
       </Tabs.List>
 
@@ -156,23 +156,11 @@ function LoopReviewPanel({ loop, findings, onChanged }: { loop: LoopView; findin
             Couldn't load the review: {failed}
           </Text>
         )}
-        {review && !review.answer && <Loader size="sm" />}
-        {review?.answer && (
-          <Stack gap="md">
-            {answered.length > 1 && (
-              <Select
-                size="xs"
-                value={review.id}
-                onChange={setShown}
-                data={answered.map((r) => ({ value: r.id, label: `${new Date(r.answeredAt!).toLocaleString()} · asked by ${r.by}` }))}
-                allowDeselect={false}
-                maw={360}
-                aria-label="Which review"
-              />
-            )}
-            <Answer loop={loop} review={review} onChanged={onChanged} onReviews={setFull} />
-          </Stack>
-        )}
+        <Stack gap="md">
+          <ReviewList loop={loop} reviews={reviews} shown={review?.id ?? null} onShow={setShown} />
+          {review && !review.answer && <Loader size="sm" />}
+          {review?.answer && <Answer loop={loop} review={review} until={nextAsked(reviews, review)} onChanged={onChanged} onReviews={setFull} />}
+        </Stack>
       </Tabs.Panel>
     </Tabs>
   );
@@ -475,14 +463,97 @@ function Part({ title, color, icon, items, empty, source }: { title: string; col
   );
 }
 
+/** When the review after this one was asked: the end of the runs this one is measured by. */
+function nextAsked(reviews: LoopReview[], review: LoopReview): string | null {
+  const later = reviews.filter((r) => r.askedAt > review.askedAt && !r.failed).map((r) => r.askedAt).sort();
+  return later[0] ?? null;
+}
+
+const stamp = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+/** What became of a review's suggestions, in a few words. */
+function suggestionTally(loop: LoopView, review: LoopReview): string {
+  const all = review.answer?.suggestions ?? [];
+  if (!all.length) return 'no suggestions';
+  let done = 0;
+  let waiting = 0;
+  let skipped = 0;
+  for (const s of all) {
+    if (s.state === 'skipped') skipped++;
+    else if (s.state === 'asked') loop.comments.find((c) => c.id === s.commentId)?.reply ? done++ : waiting++;
+  }
+  const open = all.length - done - waiting - skipped;
+  const parts = [done && `${done} done`, waiting && `${waiting} with the agent`, skipped && `${skipped} skipped`, open && `${open} not acted on`].filter(Boolean);
+  return `${all.length} suggestion${all.length === 1 ? '' : 's'}: ${parts.join(', ')}`;
+}
+
+/** Every review the loop keeps, newest first: when, by whom, what came of it. The one picked opens below. */
+function ReviewList({ loop, reviews, shown, onShow }: { loop: LoopView; reviews: LoopReview[]; shown: string | null; onShow: (id: string) => void }) {
+  const sorted = [...reviews].sort((a, b) => b.askedAt.localeCompare(a.askedAt));
+  return (
+    <Stack gap={4}>
+      {sorted.map((r) => {
+        const who = r.reviewer === 'session' ? 'fresh session' : "loop's agent";
+        let what: ReactNode;
+        if (r.failed) {
+          what = <Text span size="xs" c="dimmed">No answer: {r.failed}</Text>;
+        } else if (!r.answer) {
+          what = (
+            <Group gap={6} wrap="nowrap">
+              <Loader size={10} />
+              <Text span size="xs" c="dimmed">Under way</Text>
+            </Group>
+          );
+        } else {
+          const after = loopReviewMetrics(loop, r.answeredAt, nextAsked(reviews, r));
+          const moves =
+            after.runs >= RUNS_TO_COMPARE
+              ? [
+                  r.metrics.costPerRun !== null && after.costPerRun !== null && `a run ${show.usd(r.metrics.costPerRun)} → ${show.usd(after.costPerRun)}`,
+                  r.metrics.idleShare !== null && after.idleShare !== null && `idle ${show.share(r.metrics.idleShare)} → ${show.share(after.idleShare)}`,
+                ].filter(Boolean)
+              : [`${after.runs} run${after.runs === 1 ? '' : 's'} since, too few to compare`];
+          what = <Text span size="xs" c="dimmed">{[suggestionTally(loop, r), ...moves].join(' · ')}</Text>;
+        }
+        const picked = r.id === shown;
+        return (
+          <Paper
+            key={r.id}
+            withBorder
+            radius="sm"
+            px="sm"
+            py={6}
+            component={r.answer ? 'button' : 'div'}
+            onClick={r.answer ? () => onShow(r.id) : undefined}
+            className={`am-review-row${picked ? ' am-review-row-picked' : ''}${r.failed ? ' am-review-row-failed' : ''}`}
+            aria-pressed={r.answer ? picked : undefined}
+          >
+            <Group gap="xs" wrap="nowrap" align="baseline">
+              <Text span size="sm" fw={picked ? 700 : 500} style={{ whiteSpace: 'nowrap' }}>
+                {stamp(r.answeredAt ?? r.askedAt)}
+              </Text>
+              <Text span size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+                {who}
+              </Text>
+              {what}
+            </Group>
+          </Paper>
+        );
+      })}
+    </Stack>
+  );
+}
+
 /** The loop's numbers when the review was asked, against its runs since the answer. */
-function Since({ loop, review }: { loop: LoopView; review: LoopReview }) {
+function Since({ loop, review, until }: { loop: LoopView; review: LoopReview; until: string | null }) {
   const before = review.metrics;
-  const after = loopReviewMetrics(loop, review.answeredAt);
+  const after = loopReviewMetrics(loop, review.answeredAt, until);
   if (after.runs < RUNS_TO_COMPARE) {
     return (
       <Text size="xs" c="dimmed">
-        Once {RUNS_TO_COMPARE} runs have ended since this review, their numbers are set against the ones from before ({after.runs} so far).
+        {until
+          ? `Only ${after.runs} run${after.runs === 1 ? '' : 's'} ended between this review and the next, too few to set against the numbers from before.`
+          : `Once ${RUNS_TO_COMPARE} runs have ended since this review, their numbers are set against the ones from before (${after.runs} so far).`}
       </Text>
     );
   }
@@ -498,7 +569,7 @@ function Since({ loop, review }: { loop: LoopView; review: LoopReview }) {
   return (
     <Paper withBorder radius="md" p="sm">
       <Text fw={600} size="sm" mb={4}>
-        Since this review
+        {until ? 'Between this review and the next' : 'Since this review'}
       </Text>
       <Table withRowBorders={false} verticalSpacing={2} fz="sm" style={{ fontVariantNumeric: 'tabular-nums' }}>
         <Table.Thead>
@@ -684,7 +755,7 @@ function InstructionsChange({ loop, suggested, onChanged }: { loop: LoopView; su
   );
 }
 
-function Answer({ loop, review, onChanged, onReviews }: { loop: LoopView; review: LoopReview; onChanged: () => void; onReviews: (r: LoopReview[]) => void }) {
+function Answer({ loop, review, until, onChanged, onReviews }: { loop: LoopView; review: LoopReview; until: string | null; onChanged: () => void; onReviews: (r: LoopReview[]) => void }) {
   const a = review.answer!;
   const [busy, setBusy] = useState(false);
   const issues = [...a.issues].sort((x, y) => SEVERITY_ORDER[x.severity ?? 'low'] - SEVERITY_ORDER[y.severity ?? 'low']);
@@ -716,7 +787,7 @@ function Answer({ loop, review, onChanged, onReviews }: { loop: LoopView; review
         </Text>
       </Paper>
 
-      <Since loop={loop} review={review} />
+      <Since loop={loop} review={review} until={until} />
 
       <div>
         <Group gap="xs" mb="xs">

@@ -1141,6 +1141,31 @@ a.am-review-ref {
   animation: am-review-breathe 2.4s ease-in-out infinite;
 }
 
+.am-review-row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+button.am-review-row {
+  cursor: pointer;
+}
+
+button.am-review-row:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.am-review-row-picked {
+  border-color: var(--mantine-primary-color-filled);
+  background: var(--mantine-primary-color-light);
+}
+
+.am-review-row-failed {
+  opacity: 0.6;
+}
+
 @keyframes am-review-breathe {
   50% {
     opacity: 0.6;

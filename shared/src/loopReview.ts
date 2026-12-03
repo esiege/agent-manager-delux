@@ -57,9 +57,9 @@ function runCost(run: LoopRun): number | null {
 
 const runTokens = (run: LoopRun) => run.usage.reduce((sum, u) => sum + totalTokens(u), 0);
 
-/** The loop's numbers over its ended runs, or over those that started after `since`. */
-export function loopReviewMetrics(loop: Pick<Loop, 'runs'>, since?: string | null): LoopReviewMetrics {
-  const runs = loop.runs.filter((r) => r.endedAt && (!since || r.startedAt > since));
+/** The loop's numbers over its ended runs, or over those that started after `since` (and by `until`). */
+export function loopReviewMetrics(loop: Pick<Loop, 'runs'>, since?: string | null, until?: string | null): LoopReviewMetrics {
+  const runs = loop.runs.filter((r) => r.endedAt && (!since || r.startedAt > since) && (!until || r.startedAt <= until));
   const work = runs.filter((r) => !r.idle);
   const totals = loopStatusTotals(runs);
   const all = totals.reduce((sum, [, s]) => sum + s, 0);
