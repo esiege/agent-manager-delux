@@ -90,6 +90,9 @@ const RING = 74;
 const STROKE = 6;
 const RADIUS = (RING - STROKE) / 2;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+/** A cadence's clock hand: from just outside the time in the middle to a little past the ring. */
+const HAND_FROM = RADIUS - STROKE / 2 - 8;
+const HAND_OUT = 4;
 
 type ColorOf = (name: string) => string;
 
@@ -150,42 +153,92 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
     at += length;
     return arc;
   });
-  const label = `${STATUS[status].label}: ${big}${small ? ` ${small}` : ''}${parts.length ? `. ${going ? 'This run so far' : 'Last run'}: ${describeParts(parts)}` : ''}`;
+  const meters = cadenceMeters(loop, status, sinceRun);
+  const label = `${STATUS[status].label}: ${big}${small ? ` ${small}` : ''}${parts.length ? `. ${going ? 'This run so far' : 'Last run'}: ${describeParts(parts)}` : ''}${meters.map((m) => `. ${m.about}`).join('')}`;
   return (
-    <Tooltip label={parts.length ? `${going ? 'This run so far' : 'Last run'}: ${describeParts(parts)}` : STATUS[status].about} multiline maw={300} openDelay={150}>
-      <div className="am-loop-timer" role="img" aria-label={label} data-dim={status === 'paused' || status === 'stopped' || undefined}>
-        <div className="am-loop-ring">
-          <svg width={RING} height={RING} viewBox={`0 0 ${RING} ${RING}`} aria-hidden>
-            <circle cx={RING / 2} cy={RING / 2} r={RADIUS} fill="none" stroke="var(--mantine-color-default-border)" strokeWidth={STROKE} />
-            {arcs.map((a) => (
-              <circle
-                key={a.name}
-                className="am-loop-arc"
-                cx={RING / 2}
-                cy={RING / 2}
-                r={RADIUS}
-                fill="none"
-                stroke={a.name === IDLE ? IDLE_COLOR : colorOf(a.name)}
-                strokeWidth={STROKE}
-                strokeDasharray={`${a.length} ${CIRCUMFERENCE}`}
-                strokeDashoffset={-a.start}
-              />
-            ))}
-          </svg>
-          <div className="am-loop-ring-text">
-            <Text fw={700} fz={big.length > 7 ? 10 : 12} lh={1.1} style={NUMERIC}>
-              {big}
-            </Text>
+    <div className="am-loop-timer" role="img" aria-label={label} data-dim={status === 'paused' || status === 'stopped' || undefined}>
+      <Tooltip label={parts.length ? `${going ? 'This run so far' : 'Last run'}: ${describeParts(parts)}` : STATUS[status].about} multiline maw={300} openDelay={150}>
+        <div className="am-loop-timer-main">
+          <div className="am-loop-ring">
+            <svg width={RING} height={RING} viewBox={`0 0 ${RING} ${RING}`} aria-hidden>
+              <circle cx={RING / 2} cy={RING / 2} r={RADIUS} fill="none" stroke="var(--mantine-color-default-border)" strokeWidth={STROKE} />
+              {arcs.map((a) => (
+                <circle
+                  key={a.name}
+                  className="am-loop-arc"
+                  cx={RING / 2}
+                  cy={RING / 2}
+                  r={RADIUS}
+                  fill="none"
+                  stroke={a.name === IDLE ? IDLE_COLOR : colorOf(a.name)}
+                  strokeWidth={STROKE}
+                  strokeDasharray={`${a.length} ${CIRCUMFERENCE}`}
+                  strokeDashoffset={-a.start}
+                />
+              ))}
+              {meters.map((m) => (
+                // A clock hand from inside the ring out past it: where the loop is in that cadence now.
+                <g key={m.kind} className="am-loop-hand" data-kind={m.kind} data-over={m.over || undefined} style={{ transform: `rotate(${m.fraction * 360}deg)`, transformOrigin: `${RING / 2}px ${RING / 2}px` }}>
+                  <line x1={RING / 2 + HAND_FROM} y1={RING / 2} x2={RING / 2 + RADIUS + STROKE / 2 + HAND_OUT} y2={RING / 2} strokeWidth={2} strokeLinecap="round" />
+                </g>
+              ))}
+            </svg>
+            <div className="am-loop-ring-text">
+              <Text fw={700} fz={big.length > 7 ? 10 : 12} lh={1.1} style={NUMERIC}>
+                {big}
+              </Text>
+            </div>
           </div>
+          {small && (
+            <Text size="xs" c="dimmed" ta="center" lh={1.2} lineClamp={2} style={{ overflowWrap: 'anywhere' }}>
+              {small}
+            </Text>
+          )}
         </div>
-        {small && (
-          <Text size="xs" c="dimmed" ta="center" lh={1.2} lineClamp={2} style={{ overflowWrap: 'anywhere' }}>
-            {small}
-          </Text>
-        )}
-      </div>
-    </Tooltip>
+      </Tooltip>
+      {meters.map((m) => (
+        <Tooltip key={m.kind} label={m.about} multiline maw={280} openDelay={150}>
+          <div className="am-loop-meter" data-kind={m.kind} data-over={m.over || undefined} aria-hidden>
+            <div className="am-loop-meter-text">
+              <span>{m.name}</span>
+              <span style={NUMERIC}>{m.value}</span>
+            </div>
+            <div className="am-loop-meter-track">
+              <div className="am-loop-meter-fill" style={{ width: `${Math.round(m.fraction * 1000) / 10}%` }} />
+            </div>
+          </div>
+        </Tooltip>
+      ))}
+    </div>
   );
+}
+
+type CadenceMeter = { kind: 'actual' | 'asked'; name: string; value: string; fraction: number; over: boolean; about: string };
+
+/**
+ * Under the ring, the time since the last run started against how often the loop runs: the cadence
+ * the agent runs on now, and, while one is pending, the cadence the person asked for. The agent only
+ * takes up a new cadence at its next run, so the two can differ for a whole run.
+ */
+function cadenceMeters(loop: LoopView, status: LoopStatus, sinceRun: number): CadenceMeter[] {
+  if (status === 'paused' || status === 'stopped' || !loop.lastRunAt) return [];
+  const meter = (kind: CadenceMeter['kind'], seconds: number): CadenceMeter => {
+    const left = seconds * 1000 - sinceRun;
+    const over = left < 0;
+    const every = formatCadence(seconds);
+    const value = over ? `+${span(-left)}` : span(left);
+    const about =
+      kind === 'actual'
+        ? over
+          ? `Runs every ${every} now: its next run is ${span(-left)} past due.`
+          : `Runs every ${every} now: next run in about ${span(left)}.`
+        : `Asked for every ${every}: the agent switches at its next run${over ? `, so this gap is ${span(-left)} longer than asked` : ''}.`;
+    return { kind, name: kind === 'actual' ? cadenceFlag(seconds) : `asked ${cadenceFlag(seconds)}`, value, fraction: Math.min(1, Math.max(0, sinceRun / (seconds * 1000))), over, about };
+  };
+  const meters: CadenceMeter[] = [];
+  if (loop.cadenceSeconds) meters.push(meter('actual', loop.cadenceSeconds));
+  if (loop.wantedCadenceSeconds && loop.wantedCadenceSeconds !== loop.cadenceSeconds) meters.push(meter('asked', loop.wantedCadenceSeconds));
+  return meters;
 }
 
 /** One run as a bar split by what it was doing: the ring unrolled. */

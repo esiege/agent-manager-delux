@@ -1320,7 +1320,22 @@ button.am-review-row:hover {
 
 .am-loop-ring svg {
   display: block;
+  overflow: visible;
   transform: rotate(-90deg);
+}
+
+/* A cadence's clock hand on the ring: blue for the cadence it runs on, yellow for the one asked for. */
+.am-loop-hand {
+  stroke: var(--mantine-color-blue-4);
+  transition: transform 1s linear;
+}
+
+.am-loop-hand[data-kind='asked'] {
+  stroke: var(--mantine-color-yellow-4);
+}
+
+.am-loop-hand[data-over] {
+  stroke: var(--mantine-color-orange-5);
 }
 
 /* The arcs follow the clock, a second at a time. */
@@ -1346,6 +1361,59 @@ button.am-review-row:hover {
   justify-content: center;
   padding: 8px;
   text-align: center;
+}
+
+.am-loop-timer-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+  width: 100%;
+}
+
+/* Under the ring: time since the last run against the cadence it runs on, and the one asked for. */
+.am-loop-meter {
+  width: 100%;
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--mantine-color-dimmed);
+}
+
+.am-loop-meter-text {
+  display: flex;
+  gap: 4px;
+  justify-content: space-between;
+  white-space: nowrap;
+}
+
+.am-loop-meter-track {
+  height: 3px;
+  margin-top: 2px;
+  overflow: hidden;
+  background: var(--mantine-color-default-border);
+  border-radius: 2px;
+}
+
+.am-loop-meter-fill {
+  height: 100%;
+  background: var(--mantine-color-blue-5);
+  border-radius: 2px;
+  transition: width 1s linear;
+}
+
+.am-loop-meter[data-kind='asked'] .am-loop-meter-fill {
+  background: var(--mantine-color-yellow-5);
+}
+
+.am-loop-meter[data-over] .am-loop-meter-text span:last-child {
+  color: var(--mantine-color-orange-5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-loop-meter-fill,
+  .am-loop-hand {
+    transition: none;
+  }
 }
 
 .am-loop[data-status='running'] {
