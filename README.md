@@ -87,6 +87,8 @@ On a phone:
 <summary><picture><img src="Docs/assets/tab-feedback.svg" alt="Feedback: Questions your agents want your view on, answered in place." width="880" align="top"></picture></summary>
 <br>
 
+The setup instructions tell your agents to ask here whenever they want your view, rather than guessing or stopping to ask in chat: which of two designs, whether a level feels right, how a sound lands. Each request is a short questionnaire: pick one (with the agent's recommendation already picked), pick any, a 1-to-5 rating or free text, and options can be pictures for an A/B pick. Agents attach screenshots, video clips and sounds, so you judge the real thing. They're told not to wait: each says what default it's building, keeps going, and picks up your answer when it comes (posted straight into the session, if messages are on for that PC). You can attach your own pictures, clips or sounds to an answer, and an agent with more to ask sends a follow-up round instead of a new thread.
+
 Requests waiting on you sit at the top. Once you answer, each one shows how far the agent has got: viewed, planning, implementing, done. New requests can also go to your email. Auto-close clears out many at once, for one project or all: ones older than a time you pick, this page, everything the filters show, or all of them, with a reason saved on each. Before anything closes it shows how many will go, broken down by status, game and agent.
 
 ![The Feedback tab: three requests waiting on you, each with its pictures or clip.](Docs/screenshots/feedback/feedback.png)
