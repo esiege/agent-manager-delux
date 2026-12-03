@@ -35,11 +35,13 @@ export function currentResult(lead: AgentView): AgentView['result'] {
 interface AgentTileProps {
   group: AgentGroup;
   flashing: boolean;
+  /** Active loops its sessions run. */
+  loops?: number;
   /** Hides the agent's sessions. */
   onHide?: () => void;
 }
 
-export function AgentTile({ group, flashing, onHide }: AgentTileProps) {
+export function AgentTile({ group, flashing, loops = 0, onHide }: AgentTileProps) {
   const { lead } = group;
   const state = lead.effectiveState;
   const color = STATE_COLOR[state];
@@ -109,6 +111,7 @@ export function AgentTile({ group, flashing, onHide }: AgentTileProps) {
           <FootExtra>{lead.machine}</FootExtra>
           {group.instances.length > 1 && <FootExtra>{plural(group.instances.length, 'session')}</FootExtra>}
           {threads > 0 && <FootExtra>{plural(threads, 'thread')}</FootExtra>}
+          {loops > 0 && <FootExtra>{plural(loops, 'loop')}</FootExtra>}
           <RelativeTime iso={lastActive} size="xs" c="dimmed" />
         </div>
       </Link>
