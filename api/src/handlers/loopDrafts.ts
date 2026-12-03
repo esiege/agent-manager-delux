@@ -7,6 +7,7 @@ import {
   LIMITS,
   LOOP_DRAFT_CADENCES,
   LOOP_DRAFT_NAME,
+  checkLoopRunSettings,
   newLoopPrompt,
   type LoopDraft,
   type LoopDraftResponse,
@@ -90,6 +91,8 @@ export const saveLoopDraft: Handler = async (req, ctx) => {
   if (typeof cadenceSeconds !== 'number' || !(LOOP_DRAFT_CADENCES as readonly number[]).includes(cadenceSeconds)) throw new HttpError(400, 'Pick how often it runs');
   const goal = typeof raw.goal === 'string' && raw.goal.trim() ? raw.goal.trim().slice(0, 300) : null;
   const machine = typeof raw.machine === 'string' && raw.machine.trim() ? raw.machine.trim() : null;
+  const settings = checkLoopRunSettings(raw.runSettings);
+  if (!settings.ok) throw new HttpError(400, settings.error);
 
   const id = loopId(project, '', name);
   if (await ctx.store.getLoop(id)) throw new HttpError(409, `There's already a loop named ${name} in ${project}: pick another name`);
@@ -102,6 +105,7 @@ export const saveLoopDraft: Handler = async (req, ctx) => {
     goal,
     instructions,
     cadenceSeconds,
+    runSettings: settings.value,
     by: owner.login,
     createdAt: at,
     start: machine ? { machine, askedAt: at, sentAt: null, status: 'asked', reason: null, at: null } : null,
@@ -120,7 +124,7 @@ export async function loopStartOrdersFor(ctx: Ctx, machine: string, test: boolea
   const now = ctx.now();
   let { drafts, changed } = settle(await ctx.store.getLoopDrafts(), now);
   const due = (d: LoopDraft) => d.start?.machine === machine && d.start.status === 'asked' && (!d.start.sentAt || now.getTime() - Date.parse(d.start.sentAt) >= RESEND_MS);
-  const orders = drafts.filter(due).map((d) => ({ draft: d.id, project: d.project, name: d.name, cadenceSeconds: d.cadenceSeconds }));
+  const orders = drafts.filter(due).map((d) => ({ draft: d.id, project: d.project, name: d.name, cadenceSeconds: d.cadenceSeconds, runSettings: d.runSettings ?? null }));
   if (orders.length && !test) {
     drafts = drafts.map((d) => (due(d) ? { ...d, start: { ...d.start!, sentAt: now.toISOString() } } : d));
     changed = true;

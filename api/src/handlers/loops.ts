@@ -377,7 +377,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
   // A loop made on the Loops tab: its first run takes the instructions written there.
   if (!existing) {
     const draft = await takeLoopDraft(ctx, project, input.name, id, at);
-    if (draft) loop = { ...withInstructions(loop, draft.instructions, 'owner', at), summary: draft.goal ? maskSecrets(draft.goal.slice(0, LOOP_SUMMARY_LENGTH)) : (loop.summary ?? null) };
+    if (draft) loop = { ...withInstructions(loop, draft.instructions, 'owner', at), summary: draft.goal ? maskSecrets(draft.goal.slice(0, LOOP_SUMMARY_LENGTH)) : (loop.summary ?? null), runSettings: draft.runSettings ?? loop.runSettings ?? null };
   }
   // The agent's instructions are kept only until there are some: after that the manager's are the ones in force.
   if (input.instructions && !loop.instructions) loop = withInstructions(loop, input.instructions, 'agent', at);
@@ -768,6 +768,7 @@ export const updateLoop: Handler = async (req, ctx) => {
   if (input.paused !== undefined) loop = { ...loop, paused: input.paused };
   if (input.title !== undefined) loop = { ...loop, title: input.title && input.title !== loop.name ? maskSecrets(input.title) : null };
   if (input.summary !== undefined) loop = { ...loop, summary: input.summary ? maskSecrets(input.summary) : null };
+  if (input.runSettings !== undefined) loop = { ...loop, runSettings: input.runSettings };
   loop = { ...loop, updatedAt: at };
   await ctx.store.putLoop(loop);
   return ok({ loop: (await view(ctx, [loop]))[0]! });
@@ -1258,7 +1259,7 @@ export async function resumeOrdersFor(ctx: Ctx, machine: string, test: boolean):
       if (!test) await ctx.store.putLoop({ ...loop, resume: { ...r, status: 'failed', reason: `${machine} didn't take it within ${LOOP_RESUME_WAIT_MS / 60_000} minutes: is a session open there, and agentctl up to date?` } });
       continue;
     }
-    orders.push({ loop: loop.id, agentId: r.agentId, name: loop.name, cadenceSeconds: loop.wantedCadenceSeconds ?? loop.cadenceSeconds });
+    orders.push({ loop: loop.id, agentId: r.agentId, name: loop.name, cadenceSeconds: loop.wantedCadenceSeconds ?? loop.cadenceSeconds, runSettings: loop.runSettings ?? null });
     if (!test) await ctx.store.putLoop({ ...loop, resume: { ...r, sentAt: now.toISOString() } });
   }
   return orders;

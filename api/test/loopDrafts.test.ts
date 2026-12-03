@@ -68,7 +68,7 @@ describe('new loops', () => {
   it('hands a start to the PC, again after a while, and records what it says', async () => {
     await beat(true);
     const { draft } = (await make({ machine: 'pc' })).body as LoopDraftResponse;
-    expect((await beat(true)).newLoops).toEqual([{ draft: draft.id, project: 'Game', name: 'Boss loop', cadenceSeconds: 1200 }]);
+    expect((await beat(true)).newLoops).toEqual([{ draft: draft.id, project: 'Game', name: 'Boss loop', cadenceSeconds: 1200, runSettings: null }]);
     expect((await beat(true)).newLoops).toBeUndefined();
     tick(4);
     expect((await beat(true)).newLoops).toHaveLength(1);

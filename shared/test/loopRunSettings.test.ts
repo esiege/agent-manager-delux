@@ -1,0 +1,22 @@
+import { describe, expect, it } from 'vitest';
+import { checkLoopRunSettings, describeLoopRunSettings, loopLaunchArgs, loopSettingsFile } from '../src/loopRunSettings';
+
+describe('loop run settings', () => {
+  it('keeps what is set and drops what is not', () => {
+    expect(checkLoopRunSettings({ model: 'sonnet', effort: null, fastMode: false, compactAt: 200_000 })).toEqual({ ok: true, value: { model: 'sonnet', fastMode: false, compactAt: 200_000 } });
+    expect(checkLoopRunSettings({ model: '', effort: null })).toEqual({ ok: true, value: null });
+  });
+  it('refuses what a command line or Claude Code would not take', () => {
+    expect(checkLoopRunSettings({ model: 'opus & del' }).ok).toBe(false);
+    expect(checkLoopRunSettings({ effort: 'huge' }).ok).toBe(false);
+    expect(checkLoopRunSettings({ compactAt: 50_000 }).ok).toBe(false);
+    expect(checkLoopRunSettings({ hooks: {} }).ok).toBe(false);
+  });
+  it('gives the flags, with fast mode and compact-at in the settings file', () => {
+    const s = { model: 'claude-sonnet-5-5', effort: 'low' as const, fastMode: true, compactAt: 300_000 };
+    expect(loopSettingsFile(s)).toEqual({ fastMode: true, autoCompactWindow: 300_000 });
+    expect(loopLaunchArgs(s, 'C:/a/x.settings.json')).toEqual(['--model', 'claude-sonnet-5-5', '--effort', 'low', '--settings', '"C:/a/x.settings.json"']);
+    expect(loopLaunchArgs({ model: 'opus' }, null)).toEqual(['--model', 'opus']);
+    expect(describeLoopRunSettings(s)).toBe('Sonnet 5.5 · low effort · fast · compacts at 300K');
+  });
+});

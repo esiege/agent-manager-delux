@@ -2,6 +2,7 @@
 // Small mistakes that lose nothing important (too long, unknown fields) are warnings.
 
 import type { ProjectSettingsAck } from './projectSettings';
+import { checkLoopRunSettings } from './loopRunSettings';
 import {
   AGENTCTL_UPDATE_STATUSES,
   AGENT_KINDS,
@@ -942,10 +943,15 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
       const summary = r.optionalString('summary', LOOP_SUMMARY_LENGTH);
       if (typeof summary === 'string') value.summary = summary.trim().replace(/\s+/g, ' ') || null;
     }
+    if (r.get('runSettings') !== undefined) {
+      const checked = checkLoopRunSettings(r.get('runSettings'));
+      if (!checked.ok) throw new Invalid(checked.error);
+      value.runSettings = checked.value;
+    }
     const auto = r.optionalBool('autoCadence');
     if (auto !== undefined) value.autoCadence = auto;
-    if (value.instructions === undefined && value.wantedCadenceSeconds === undefined && paused === undefined && value.title === undefined && value.summary === undefined && auto === undefined) {
-      throw new Invalid('Give instructions, wantedCadenceSeconds, paused, title, summary or autoCadence');
+    if (value.instructions === undefined && value.wantedCadenceSeconds === undefined && paused === undefined && value.title === undefined && value.summary === undefined && value.runSettings === undefined && auto === undefined) {
+      throw new Invalid('Give instructions, wantedCadenceSeconds, paused, title, summary, runSettings or autoCadence');
     }
     return value;
   });

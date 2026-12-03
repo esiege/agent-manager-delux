@@ -9,6 +9,7 @@ import {
   formatCadence,
   loopInstructionsTemplate,
   type LoopDraft,
+  type LoopRunSettings,
   type LoopDraftResponse,
   type LoopDraftsResponse,
 } from '@agent-manager-delux/shared';
@@ -18,6 +19,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { notifyError } from '../lib/notify';
 import { CopyField, CopyTextButton } from './Copy';
+import { LoopRunSettingsFields } from './LoopRunSettings';
 
 const CADENCE_HINT: Record<number, string> = {
   300: 'For work that arrives all the time and should be picked up at once. Every run reloads the session, so idle runs add up fast.',
@@ -53,6 +55,7 @@ function NewLoopWizard({ initialProject, onStarted, onClose }: { initialProject:
   const [goal, setGoal] = useState('');
   const [instructions, setInstructions] = useState('');
   const [cadence, setCadence] = useState(1200);
+  const [runSettings, setRunSettings] = useState<LoopRunSettings>({});
   const [saved, setSaved] = useState<LoopDraftResponse | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -92,7 +95,7 @@ function NewLoopWizard({ initialProject, onStarted, onClose }: { initialProject:
     setBusy(machine ?? 'save');
     setSaveError(null);
     try {
-      const res = await api.saveLoopDraft({ name: cleanName, project: chosenProject!, goal: goal.trim() || null, instructions: instructions.trim(), cadenceSeconds: cadence, machine });
+      const res = await api.saveLoopDraft({ name: cleanName, project: chosenProject!, goal: goal.trim() || null, instructions: instructions.trim(), cadenceSeconds: cadence, runSettings: Object.values(runSettings).some((v) => v !== null && v !== undefined) ? runSettings : null, machine });
       setSaved(res);
       await load();
       return true;
@@ -196,6 +199,15 @@ function NewLoopWizard({ initialProject, onStarted, onClose }: { initialProject:
                 ))}
               </Stack>
             </Radio.Group>
+            <Paper withBorder p="sm" radius="md">
+              <Text size="sm" fw={600} mb={4}>
+                Model and effort
+              </Text>
+              <Text size="xs" c="dimmed" mb="xs">
+                The loop's own, given to its session when a PC starts it from here. Defaults follow the project's settings; you can change them later on its card.
+              </Text>
+              <LoopRunSettingsFields value={runSettings} onChange={setRunSettings} />
+            </Paper>
             {saveError && (
               <Alert color="red" variant="light" p="sm">
                 {saveError}
