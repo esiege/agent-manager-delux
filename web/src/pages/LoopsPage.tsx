@@ -629,6 +629,13 @@ function Cadence({ loop, busy, onPick, onAuto, compact }: { loop: LoopView; busy
         ]}
         value={selected}
         onChange={pick}
+        // Clicking the cadence it runs on, still selected while another is asked for, takes the
+        // request back (a selected segment fires no change).
+        onClickCapture={(e) => {
+          if (!wanted || busy || !selected) return;
+          const input = (e.target as HTMLElement).closest('.mantine-SegmentedControl-control')?.querySelector('input');
+          if (input?.value === selected) onPick(null);
+        }}
         style={{ maxWidth: '100%', overflowX: 'auto' }}
       />
       {loop.wantedCadenceSeconds ? (
