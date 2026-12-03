@@ -62,10 +62,12 @@ And you can see where it all went. Reporting splits the hours and tokens by kind
 One panel per tab in the app's header. Click one to see its screenshots.
 
 <details>
-<summary><picture><img src="Docs/assets/tab-overview.svg" alt="Overview: Counts by state, and the agents that need you." width="880" align="top"></picture></summary>
+<summary><picture><img src="Docs/assets/tab-overview.svg" alt="Overview: What needs you, and a summary of every tab." width="880" align="top"></picture></summary>
 <br>
 
-![The Overview tab: a count for each state and a "Needs you" list.](Docs/screenshots/overview/overview.png)
+One list of everything that needs you: questions waiting for an answer, agents that are waiting, failed, lost or cut off mid-request, crashes from the last day and PCs on an older agentctl. Below it, a card for each tab in the header, with its numbers for the last week and its latest items: who is working, open questions, releases, loops, hours and cost, play sessions and crashes, agents, PCs to update and keys. Click a row or a card to go there.
+
+![The Overview tab: four things that need you, then a card for each tab with its numbers and latest items.](Docs/screenshots/overview/overview.png)
 
 </details>
 
