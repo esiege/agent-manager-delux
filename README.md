@@ -93,7 +93,7 @@ Requests waiting on you sit at the top. Once you answer, each one shows how far 
 
 ![The Feedback tab: three requests waiting on you, each with its pictures or clip.](Docs/screenshots/feedback/feedback.png)
 
-Further down each request: pick an answer, rate it, add a note or attach files, then Save or Close.
+Scroll down and you answer right on the card: pick an option, give a rating, add a note under any question, or write whatever you like in the comment box. To show the agent something, paste a screenshot straight onto the card, drop files on it, or attach pictures, clips and sounds. Save keeps a half-finished answer for later (the agent doesn't see it yet), and Close (or Ctrl+Enter) sends it. Close with nothing filled in, and the agent goes ahead with its default.
 
 ![Three open requests with their answer choices, ratings and notes.](Docs/screenshots/feedback/feedback-one-request.png)
 
