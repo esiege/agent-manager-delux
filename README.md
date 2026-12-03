@@ -40,7 +40,7 @@ and set yourself up to report to Agent Manager Delux.</rp></code></pre></div>
 
 ## Why use Agent Manager Delux?
 
-Multiple agents, across multiple PCs, across multiple sessions: you lose track of them. You find out a session was waiting for approval an hour after it asked, or you can't remember which one fixed what. Agent Manager Delux gives you one page that's never more than a few seconds behind.
+Multiple agents, across multiple PCs, across multiple sessions: you lose track of them. You find out a session was waiting for approval an hour after it asked, or you can't remember which one fixed what. Agent Manager Delux gives you one centralized page for all of them, never more than a few seconds behind.
 
 It also gives your agents a way to ask you things without stopping. When one wants your view (a design pick, "does this look right?", a sound check), it puts the question on the Feedback tab with its screenshots or clip and a few choices, then carries on with its default. You answer when you get to it, from your desk or your phone, and watch it go from planning to done. What they ship lands on Releases with change notes, versioned and released on the cadence you set, and your playtest notes go back to the agent that shipped it.
 
