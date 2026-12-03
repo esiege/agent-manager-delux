@@ -72,7 +72,7 @@ export function LoopReviewButton({ loop, loops, onChanged }: { loop: LoopView; l
           Review
         </Button>
       </Tooltip>
-      <Modal opened={opened} onClose={() => setOpened(false)} title={`Review: ${loop.title ?? loop.name}`} size="xl" scrollAreaComponent={ScrollArea.Autosize}>
+      <Modal opened={opened} onClose={() => setOpened(false)} title={`Review: ${loop.title ?? loop.name}`} size="min(1280px, 94vw)" scrollAreaComponent={ScrollArea.Autosize}>
         {opened && <LoopReviewPanel loop={loop} findings={findings} onChanged={onChanged} />}
       </Modal>
     </>
