@@ -29,6 +29,9 @@ export function shortSpan(s: number): string {
 
 export const percent = (share: number) => `${Math.round(share * 100)}%`;
 export const dollars = (usd: number) => (usd < 0.995 ? `${Math.round(usd * 100)}¢` : `$${usd.toFixed(2)}`);
+/** "850 tokens", "340K tokens", "1.2M tokens". */
+export const tokenCount = (n: number) =>
+  n < 1000 ? `${Math.round(n)} tokens` : n < 999_500 ? `${Math.round(n / 1000)}K tokens` : `${(n / 1_000_000).toFixed(1)}M tokens`;
 
 /** A run's time by status: what the agent named, and its jobs' time outside its own. */
 function statusTime(run: LoopRun): Record<string, number> {
@@ -122,13 +125,13 @@ export function loopFindings(loop: Loop, others: Loop[] = []): LoopFinding[] {
 
   if (runs.length >= ENOUGH_RUNS && m.idleShare !== null && m.idleShare >= 0.4) {
     const idle = runs.filter((r) => r.idle);
-    const idleCost = mean(idle.map(runCost).filter((c): c is number => c !== null));
+    const idleTokens = mean(idle.filter((r) => r.usage.length > 0).map(runTokens));
     const idleTime = mean(idle.map(seconds));
     add({
       id: 'idle',
       severity: m.idleShare >= 0.7 ? 'high' : 'medium',
       title: `${idle.length} of the last ${runs.length} runs had nothing to do`,
-      detail: `An idle run takes ${idleTime !== null ? shortSpan(idleTime) : 'a while'}${idleCost !== null ? ` and costs about ${dollars(idleCost)}` : ''}.`,
+      detail: `An idle run takes ${idleTime !== null ? shortSpan(idleTime) : 'a while'}${idleTokens !== null ? ` and uses about ${tokenCount(idleTokens)}` : ''}.`,
       question: `${percent(m.idleShare)} of runs find nothing to do. How does a run decide that, how much does it do first, and could it check sooner, run less often, or be started by the thing it waits for?`,
     });
   }
@@ -179,15 +182,15 @@ export function loopFindings(loop: Loop, others: Loop[] = []): LoopFinding[] {
         question: `Runs with work went from about ${shortSpan(tOld)} to ${shortSpan(tNew)}. What changed (the work, the project's size, the instructions, the tools), and is the extra time needed?`,
       });
     }
-    const cNew = mean(newer.map(runCost).filter((c): c is number => c !== null));
-    const cOld = mean(older.map(runCost).filter((c): c is number => c !== null));
-    if (cNew !== null && cOld !== null && cOld > 0 && cNew >= cOld * 1.5 && cNew - cOld >= 0.05) {
+    const cNew = mean(newer.filter((r) => r.usage.length > 0).map(runTokens));
+    const cOld = mean(older.filter((r) => r.usage.length > 0).map(runTokens));
+    if (cNew !== null && cOld !== null && cOld > 0 && cNew >= cOld * 1.5 && cNew - cOld >= 20_000) {
       add({
         id: 'dearer',
         severity: 'medium',
-        title: `Runs cost more: ${dollars(cOld)} before, ${dollars(cNew)} now`,
+        title: `Runs use more tokens: ${tokenCount(cOld)} before, ${tokenCount(cNew)} now`,
         detail: 'A session that keeps growing carries more context into every run.',
-        question: `A run's cost went from about ${dollars(cOld)} to ${dollars(cNew)}. Is the session's context growing from run to run, and what could each run stop carrying or rereading?`,
+        question: `A run's tokens went from about ${tokenCount(cOld)} to ${tokenCount(cNew)}. Is the session's context growing from run to run, and what could each run stop carrying or rereading?`,
       });
     }
   }

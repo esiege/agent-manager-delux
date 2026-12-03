@@ -29,7 +29,7 @@ import {
   loopStatusTotals,
   shortSpan,
   percent,
-  dollars,
+  tokenCount,
   formatCadence,
   type LoopReviewJob,
   type LoopReviewOrder,
@@ -856,7 +856,7 @@ export function reviewFacts(loop: Loop, others: Loop[], now: Date): string {
     if (all > 0) lines.push(`Time by status: ${totals.slice(0, 10).map(([n, s]) => `${n} ${percent(s / all)} (${shortSpan(s)})`).join(', ')}.`);
     if (m.tokensPerRun !== null) {
       lines.push(
-        `A run uses ${Math.round(m.tokensPerRun / 1000)}k tokens on average${m.costPerRun !== null ? `, about ${dollars(m.costPerRun)}` : ''}.` +
+        `A run uses ${tokenCount(m.tokensPerRun)} on average.` +
           `${m.resultsPerRun !== null ? ` It reports ${m.resultsPerRun.toFixed(2)} finished pieces of work a run.` : ''}`,
       );
     }
