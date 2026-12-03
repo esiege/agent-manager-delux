@@ -68,7 +68,7 @@ export interface PlanContext {
    * About a commit, from git (slow: only used when a request ends with a new commit). The commit
    * the transcript's own git output printed wins over `sha` (HEAD may be another agent's).
    */
-  commit: (cwd: string, sha: string, transcriptPath?: string) => CommitInfo | null;
+  commit: (cwd: string, sha: string, transcriptPath?: string, since?: string) => CommitInfo | null;
   /** What the transcript says; read at most once per event. */
   transcript: (path: string | undefined) => TranscriptInfo;
   /** The tokens used in a transcript from a byte offset on (transcript.ts readUsage). */
@@ -223,7 +223,7 @@ export function planHook(
       // moving isn't enough: in a checkout shared with other agents, it's often their commit.
       const head = context.headAtPrompt !== undefined && !context.reported ? ctx.head(cwd) : null;
       if (head && head !== context.headAtPrompt) {
-        const commit = context.committing ? ctx.commit(cwd, head, input.transcript_path) : null;
+        const commit = context.committing ? ctx.commit(cwd, head, input.transcript_path, context.headAtPrompt) : null;
         if (commit) what.result = resultFrom(commit, input.last_assistant_message);
         context = { ...context, headAtPrompt: head, reported: true, committing: undefined };
       }

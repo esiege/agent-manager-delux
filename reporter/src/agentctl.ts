@@ -292,9 +292,9 @@ async function hookCommand() {
       const root = findRepoRoot(cwd);
       return root ? readHead(root) : null;
     },
-    commit: (cwd, sha, transcriptPath) => {
+    commit: (cwd, sha, transcriptPath, since) => {
       const root = findRepoRoot(cwd);
-      return root ? commitInfo(root, resolveOwnCommit(root, readCommitsMade(transcriptPath)) ?? sha) : null;
+      return root ? commitInfo(root, resolveOwnCommit(root, readCommitsMade(transcriptPath), since) ?? sha) : null;
     },
     transcript: readTranscript,
     usage: readUsage,
@@ -465,7 +465,7 @@ async function doneCommand(positional: string[], flags: Record<string, string>, 
   const madeNow = head !== null && head !== context.headAtPrompt && Boolean(context.committing);
   // And HEAD may be another agent's commit made after this one: the commit this request's own
   // git printed wins.
-  const own = root && madeNow ? resolveOwnCommit(root, readCommitsMade(context.usagePath)) : null;
+  const own = root && madeNow ? resolveOwnCommit(root, readCommitsMade(context.usagePath), context.headAtPrompt) : null;
   const commit = root && head && madeNow ? commitInfo(root, own ?? head) : null;
   const title = flags.title?.trim() || commit?.subject;
   if (!title) throw new UsageError('No commit since the prompt to take a title from: commit first, or pass --title "<name>"');
