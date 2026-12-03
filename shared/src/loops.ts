@@ -35,3 +35,29 @@ export function cadenceFlag(seconds: number): string {
   if (seconds % 60 === 0) return `${seconds / 60}m`;
   return `${seconds}s`;
 }
+
+/**
+ * One line on what a loop does, for under its name: the owner's own, else the instructions' goal
+ * ("Goal: ..."), else their first line of prose. Null with neither.
+ */
+export function loopSummary(loop: { summary?: string | null; instructions: string | null }): string | null {
+  if (loop.summary) return loop.summary;
+  // Front matter (a skill's name: and description:) isn't what it does.
+  const lines = (loop.instructions ?? '')
+    .replace(/^\s*---\r?\n[\s\S]*?\r?\n---\s*(\r?\n|$)/, '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const goal = lines.find((l) => /^(\*\*)?(goal|purpose|what it does)(\*\*)?\s*[:-]/i.test(l));
+  const prose = lines.find((l) => !/^(#|```|\||-{3,}|>)/.test(l) && !/:$/.test(l));
+  const line = goal ? goal.replace(/^(\*\*)?[^:-]+(\*\*)?\s*[:-]\s*(\*\*)?/, '') : prose;
+  if (!line) return null;
+  const plain = line
+    .replace(/^([-*+]|\d+[.)])\s+/, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[*_`]+/g, '')
+    .trim();
+  if (!plain) return null;
+  const sentence = plain.match(/^.+?[.!?](?=\s|$)/)?.[0] ?? plain;
+  return sentence.length <= 140 ? sentence : `${sentence.slice(0, 139).replace(/\s+\S*$/, '')}…`;
+}

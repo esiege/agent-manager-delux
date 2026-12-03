@@ -1540,6 +1540,8 @@ export const LOOP_CADENCES = [60, 300, 900, 1800, 3600, 7200, 21_600, 86_400] as
 export const LOOP_ID = /^[0-9a-f]{32}$/;
 /** The longest name the owner can give a loop. */
 export const LOOP_TITLE_LENGTH = 80;
+/** The longest one-line summary of what a loop does. */
+export const LOOP_SUMMARY_LENGTH = 160;
 
 /**
  * The cadence that fits a loop's runs: the average length of its latest runs with work to do,
@@ -1862,6 +1864,8 @@ export interface Loop {
   paused: boolean;
   /** The owner's name for it, shown in place of `name`. The agent still runs it by `name`. */
   title?: string | null;
+  /** The owner's one line on what it does, shown under its name. Unset, the card takes one from the instructions (loopSummary). */
+  summary?: string | null;
   /** The owner set its cadence to follow its runs: after each run it's asked for autoCadenceSeconds(runs). */
   autoCadence?: boolean;
   /** The owner asked to resume it: its PC's heartbeat reopens the session that ran it. */
@@ -2215,6 +2219,8 @@ export interface LoopUpdateInput {
   paused?: boolean;
   /** The owner's name for the loop; null or empty goes back to its own name. */
   title?: string | null;
+  /** One line on what it does; null or empty goes back to the one taken from the instructions. */
+  summary?: string | null;
   /** True asks for the cadence its runs take (autoCadenceSeconds), and keeps it there; a wantedCadenceSeconds turns it off. */
   autoCadence?: boolean;
 }
