@@ -17,7 +17,7 @@ import { IconLogout } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { useRememberedFilters } from '../lib/urlState';
-import { api, LOGOUT_URL } from '../lib/api';
+import { api, FEEDBACK_CHANGED_EVENT, LOGOUT_URL } from '../lib/api';
 import { useNavTabs } from '../lib/navTabs';
 import { useSiteTheme } from '../lib/siteTheme';
 import { useMe } from './AuthGate';
@@ -28,26 +28,33 @@ const FEEDBACK_COUNT_MS = 20_000;
 
 /**
  * How many feedback requests wait on you, for the tab's badge. Quiet on errors: the pages say when the API
- * is unreachable. Reloads on navigation, so answering one updates the badge.
+ * is unreachable. Reloads on navigation and as soon as you answer, close or reopen a request.
  */
 function useOpenFeedback(pathname: string): number {
   const [count, setCount] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
+    // Only the latest load counts: an older poll that lands after an answer must not bring the old number back.
+    let latest = 0;
     const load = () => {
       if (document.visibilityState !== 'visible') return;
+      const mine = ++latest;
       api
         .feedback(controller.signal)
-        .then((r) => setCount(r.feedback.filter((f) => f.status === 'open').length))
+        .then((r) => {
+          if (mine === latest) setCount(r.feedback.filter((f) => f.status === 'open').length);
+        })
         .catch(() => {});
     };
     load();
     const timer = setInterval(load, FEEDBACK_COUNT_MS);
     document.addEventListener('visibilitychange', load);
+    window.addEventListener(FEEDBACK_CHANGED_EVENT, load);
     return () => {
       controller.abort();
       clearInterval(timer);
       document.removeEventListener('visibilitychange', load);
+      window.removeEventListener(FEEDBACK_CHANGED_EVENT, load);
     };
   }, [pathname]);
   return count;
