@@ -544,19 +544,20 @@ function ReviewList({ loop, reviews, shown, onShow }: { loop: LoopView; reviews:
   );
 }
 
-/** The loop's numbers when the review was asked, against its runs since the answer. */
-function Since({ loop, review, until }: { loop: LoopView; review: LoopReview; until: string | null }) {
+/** One suggestion's effect: the loop's numbers when the review was asked, against its runs since the agent said it was done. */
+function Effect({ loop, review, doneAt, until }: { loop: LoopView; review: LoopReview; doneAt: string; until: string | null }) {
   const before = review.metrics;
-  const after = loopReviewMetrics(loop, review.answeredAt, until);
+  const after = loopReviewMetrics(loop, doneAt, until);
   if (after.runs < RUNS_TO_COMPARE) {
     return (
-      <Text size="xs" c="dimmed">
+      <Text size="xs" c="dimmed" mt={6}>
         {until
-          ? `Only ${after.runs} run${after.runs === 1 ? '' : 's'} ended between this review and the next, too few to set against the numbers from before.`
-          : `Once ${RUNS_TO_COMPARE} runs have ended since this review, their numbers are set against the ones from before (${after.runs} so far).`}
+          ? `Only ${after.runs} run${after.runs === 1 ? '' : 's'} ended between this being done and the next review, too few to show its effect.`
+          : `Its effect shows once ${RUNS_TO_COMPARE} runs have ended since it was done (${after.runs} so far).`}
       </Text>
     );
   }
+
   // Lower is better for all but the last.
   const rows: { label: string; a: number | null; b: number | null; fmt: (v: number | null) => string; lowerIsBetter: boolean }[] = [
     { label: 'A run takes', a: before.runSeconds, b: after.runSeconds, fmt: show.span, lowerIsBetter: true },
@@ -567,16 +568,16 @@ function Since({ loop, review, until }: { loop: LoopView; review: LoopReview; un
     { label: 'Finished work a run', a: before.resultsPerRun, b: after.resultsPerRun, fmt: show.count, lowerIsBetter: false },
   ];
   return (
-    <Paper withBorder radius="md" p="sm">
-      <Text fw={600} size="sm" mb={4}>
-        {until ? 'Between this review and the next' : 'Since this review'}
+    <Paper withBorder radius="md" p="xs" mt={6}>
+      <Text fw={600} size="xs" mb={2}>
+        {until ? 'Effect, from done to the next review' : 'Effect since it was done'}
       </Text>
-      <Table withRowBorders={false} verticalSpacing={2} fz="sm" style={{ fontVariantNumeric: 'tabular-nums' }}>
+      <Table withRowBorders={false} verticalSpacing={2} fz="xs" style={{ fontVariantNumeric: 'tabular-nums' }}>
         <Table.Thead>
           <Table.Tr>
             <Table.Th />
             <Table.Th>Before ({before.runs} runs)</Table.Th>
-            <Table.Th>Since ({after.runs} runs)</Table.Th>
+            <Table.Th>After ({after.runs} runs)</Table.Th>
             <Table.Th />
           </Table.Tr>
         </Table.Thead>
@@ -594,12 +595,12 @@ function Since({ loop, review, until }: { loop: LoopView; review: LoopReview; un
                   <Table.Td>{r.fmt(r.b)}</Table.Td>
                   <Table.Td>
                     {moved ? (
-                      <Text span size="sm" c={better ? 'teal' : 'red'}>
+                      <Text span size="xs" c={better ? 'teal' : 'red'}>
                         {change > 0 ? '+' : '−'}
                         {Math.round(Math.abs(change) * 100)}% · {better ? 'better' : 'worse'}
                       </Text>
                     ) : (
-                      <Text span size="sm" c="dimmed">
+                      <Text span size="xs" c="dimmed">
                         about the same
                       </Text>
                     )}
@@ -610,13 +611,13 @@ function Since({ loop, review, until }: { loop: LoopView; review: LoopReview; un
         </Table.Tbody>
       </Table>
       <Text size="xs" c="dimmed" mt={4}>
-        Few runs move a lot by chance: read it as a direction, not a result.
+        Few runs move a lot by chance, and other changes made at the same time count here too: read it as a direction, not a result.
       </Text>
     </Paper>
   );
 }
 
-function Suggestion({ loop, review, index, s, onReviews, onChanged }: { loop: LoopView; review: LoopReview; index: number; s: LoopReviewSuggestion; onReviews: (r: LoopReview[]) => void; onChanged: () => void }) {
+function Suggestion({ loop, review, index, s, until, onReviews, onChanged }: { loop: LoopView; review: LoopReview; index: number; s: LoopReviewSuggestion; until: string | null; onReviews: (r: LoopReview[]) => void; onChanged: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const act = async (action: 'do' | 'skip' | 'reset') => {
     setBusy(action);
@@ -671,6 +672,7 @@ function Suggestion({ loop, review, index, s, onReviews, onChanged }: { loop: Lo
               {done ? `Done. The agent: ${comment!.reply}` : `The loop's agent was asked to do it${comment ? '' : ' (its comment is no longer kept)'}. Its answer shows here.`}
             </Text>
           )}
+          {done && comment!.repliedAt && <Effect loop={loop} review={review} doneAt={comment!.repliedAt} until={until} />}
         </div>
         <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>
           {!s.state && (
@@ -810,8 +812,6 @@ function Answer({ loop, review, until, onChanged, onReviews }: { loop: LoopView;
         </Text>
       </Paper>
 
-      <Since loop={loop} review={review} until={until} />
-
       <div>
         <Group gap="xs" mb="xs">
           <ThemeIcon variant="light" color="blue" size="sm">
@@ -839,7 +839,7 @@ function Answer({ loop, review, until, onChanged, onReviews }: { loop: LoopView;
         ) : (
           <Stack gap={0}>
             {a.suggestions.map((s, i) => (
-              <Suggestion key={i} loop={loop} review={review} index={i} s={s} onReviews={onReviews} onChanged={onChanged} />
+              <Suggestion key={i} loop={loop} review={review} index={i} s={s} until={until} onReviews={onReviews} onChanged={onChanged} />
             ))}
           </Stack>
         )}
