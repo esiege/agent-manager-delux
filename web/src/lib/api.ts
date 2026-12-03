@@ -201,11 +201,11 @@ export const api = {
   resumeLoop: (id: string, cancel = false) => request<{ loop: LoopView }>('/loops/resume', { method: 'POST', body: { id, ...(cancel ? { cancel } : {}) } }),
   deleteLoop: (id: string) => request<{ ok: true }>('/loops/delete', { method: 'POST', body: { id } }),
   respondFeedback: (input: RespondFeedbackInput) =>
-    request<{ feedback: Feedback }>('/feedback/respond', { method: 'POST', body: input }),
+    request<{ feedback: Feedback }>('/feedback/respond', { method: 'POST', body: input }).then(feedbackChanged),
   /** Attaches a file to your answer, while the request is open. */
   /** Closes many requests at once (Auto-close). Done or gone ones come back as skipped. */
   closeManyFeedback: (input: CloseManyFeedbackInput) =>
-    request<CloseManyFeedbackResponse>('/feedback/close-many', { method: 'POST', body: input }),
+    request<CloseManyFeedbackResponse>('/feedback/close-many', { method: 'POST', body: input }).then(feedbackChanged),
   addAnswerMedia: (feedbackId: string, file: File, contentType: string) =>
     request<{ stored: FeedbackMedia }>(
       `/feedback/answer-media?${new URLSearchParams({ id: feedbackId, name: file.name }).toString()}`,
@@ -215,6 +215,14 @@ export const api = {
   removeAnswerMedia: (feedbackId: string, mediaId: string) =>
     request<{ feedback: Feedback }>('/feedback/answer-media/remove', { method: 'POST', body: { id: feedbackId, media: mediaId } }),
 };
+
+/** Fired on window when you answer, close or reopen feedback, so the tab's badge counts again at once. */
+export const FEEDBACK_CHANGED_EVENT = 'agent-manager:feedback-changed';
+
+function feedbackChanged<T>(result: T): T {
+  window.dispatchEvent(new Event(FEEDBACK_CHANGED_EVENT));
+  return result;
+}
 
 /** A request's picture, clip or sound, for <img>, <video> or <audio> (same origin, so the sign-in cookie goes along). */
 export function feedbackMediaUrl(feedbackId: string, mediaId: string): string {
