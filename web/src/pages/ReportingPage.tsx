@@ -15,6 +15,7 @@ import {
   Alert,
   Anchor,
   Badge,
+  Box,
   Button,
   Group,
   NumberInput,
@@ -33,6 +34,7 @@ import { useLocalStorage } from '@mantine/hooks';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Area, AreaChart, ResponsiveContainer, Tooltip as ChartTooltip } from 'recharts';
+import { ComputerUsage } from '../components/ComputerUsage';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
@@ -906,6 +908,11 @@ export function ReportingPage() {
           </Stack>
         </>
       )}
+      <Box mt="md">
+        <Section title="Computer usage" description="Each PC's CPU, memory, GPU and disks, measured every minute while a Claude Code session is open on it.">
+          <ComputerUsage />
+        </Section>
+      </Box>
     </>
   );
 }

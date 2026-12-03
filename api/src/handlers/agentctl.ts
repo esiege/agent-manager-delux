@@ -34,6 +34,7 @@ export const agentctlStatus: Handler = async (req, ctx) => {
     latest,
     request: await ctx.store.getUpdateRequest(),
     machines,
+    machineNames: await ctx.store.getMachineNames(),
   };
   return ok(body);
 };
@@ -70,7 +71,14 @@ export async function agentctlForHeartbeat(req: Req, ctx: Ctx, input: HeartbeatI
   const before = (await ctx.store.listMachines()).find((m) => m.machine === input.machine && m.kind === input.kind);
   // Kept while it runs the same agentctl, so the site can say since when.
   const agentctlSince = before && before.agentctl.sha256 === state.sha256 ? before.agentctlSince : at;
-  await ctx.store.putMachine({ machine: input.machine, kind: input.kind, beatAt: at, agentctl: state, ...(agentctlSince ? { agentctlSince } : {}) });
+  await ctx.store.putMachine({
+    machine: input.machine,
+    kind: input.kind,
+    beatAt: at,
+    agentctl: state,
+    ...(agentctlSince ? { agentctlSince } : {}),
+    ...(input.system ? { system: input.system } : {}),
+  });
 
   const latest = latestAgentctl(ctx);
   const request = await ctx.store.getUpdateRequest();

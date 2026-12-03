@@ -238,7 +238,21 @@ export interface HeartbeatInput {
   agentctl?: AgentctlState;
   /** What this PC did with the project settings it was sent (projectSettings.ts). */
   projectSettings?: import('./projectSettings').ProjectSettingsAck[];
+  /** How busy the PC is now: CPU, memory, GPU and disks. Missing from older agentctl. */
+  system?: SystemUsage;
   test?: boolean;
+}
+
+/** A PC's CPU, memory, GPU and disk use, measured by its heartbeat (reporter/src/system.ts). */
+export interface SystemUsage {
+  /** When it was measured, ISO 8601. */
+  at: string;
+  cpu: { percent: number; cores: number; model: string };
+  memory: { usedBytes: number; totalBytes: number };
+  /** The busiest GPU engine, as Task Manager shows it; null when it couldn't be read. Missing with no GPU found. */
+  gpu?: { percent: number | null; names: string[]; memUsedBytes?: number; memTotalBytes?: number };
+  /** Its fixed drives. */
+  disks: { name: string; usedBytes: number; totalBytes: number }[];
 }
 
 /** The agentctl a PC runs, as its heartbeat tells it. */
@@ -290,6 +304,8 @@ export interface MachineRecord {
   agentctl: AgentctlState;
   /** When the manager first heard it run this agentctl. Missing on PCs last heard from before this was kept. */
   agentctlSince?: string;
+  /** Its CPU, memory, GPU and disk use at its last heartbeat. Missing from older agentctl. */
+  system?: SystemUsage;
 }
 
 /** GET /api/v1/agentctl, as the owner: the deployed agentctl, the update request, and every PC. */
@@ -299,6 +315,8 @@ export interface AgentctlStatusResponse {
   latest: string | null;
   request: AgentctlUpdateRequest | null;
   machines: (MachineRecord & { upToDate: boolean })[];
+  /** Nicknames for machines, as on GET /api/v1/machine-names. */
+  machineNames: Record<string, string>;
 }
 
 /** POST /api/v1/agentctl/update, as the owner. */

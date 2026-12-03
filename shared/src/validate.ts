@@ -35,6 +35,7 @@ import {
   REPORTED_STATES,
   WORK_TYPES,
   type AgentctlState,
+  type SystemUsage,
   type AgentctlUpdateAttempt,
   type AgentKind,
   type AlertChannel,
@@ -365,15 +366,68 @@ export function validateHeartbeat(body: unknown): Result<HeartbeatInput> {
     const agentctl = readAgentctlState(r.optionalObject('agentctl'));
     const test = r.optionalBool('test');
     const projectSettings = readProjectSettingsAcks(r.get('projectSettings'));
+    const system = readSystemUsage(r.get('system'));
+    if (r.get('system') !== undefined && !system) r.warnings.push('system was ignored: it did not read as CPU, memory, GPU and disk use');
     const extra = r.unknownKeys();
     if (extra.length) r.warnings.push(`Unknown field(s) ${extra.join(', ')} were ignored`);
     const value: HeartbeatInput = { machine, kind, agentIds: [...new Set(agentIds)] };
     if (projectSettings.length) value.projectSettings = projectSettings;
     if (at !== undefined) value.at = at;
     if (agentctl) value.agentctl = agentctl;
+    if (system) value.system = system;
     if (test !== undefined) value.test = test;
     return value;
   });
+}
+
+const num = (v: unknown, max = Number.MAX_SAFE_INTEGER): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max ? v : null);
+const pct = (v: unknown): number | null => {
+  const n = num(v, 1000);
+  return n === null ? null : Math.min(100, Math.round(n * 10) / 10);
+};
+const text = (v: unknown, max = 120): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+
+/** A heartbeat's CPU, memory, GPU and disk use; undefined when it doesn't read. Lenient: a bad GPU or disk is left out. */
+export function readSystemUsage(raw: unknown): SystemUsage | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const { at, cpu, memory, gpu, disks } = raw as Record<string, unknown>;
+  if (typeof at !== 'string' || Number.isNaN(Date.parse(at))) return undefined;
+  if (!cpu || typeof cpu !== 'object' || !memory || typeof memory !== 'object') return undefined;
+  const c = cpu as Record<string, unknown>;
+  const m = memory as Record<string, unknown>;
+  const cpuPercent = pct(c.percent);
+  const usedBytes = num(m.usedBytes);
+  const totalBytes = num(m.totalBytes);
+  if (cpuPercent === null || usedBytes === null || totalBytes === null) return undefined;
+  const out: SystemUsage = {
+    at: new Date(at).toISOString(),
+    cpu: { percent: cpuPercent, cores: Math.floor(num(c.cores, 4096) ?? 0), model: text(c.model) },
+    memory: { usedBytes, totalBytes },
+    disks: [],
+  };
+  if (gpu && typeof gpu === 'object' && !Array.isArray(gpu)) {
+    const g = gpu as Record<string, unknown>;
+    const names = Array.isArray(g.names) ? g.names.slice(0, 8).map((n) => text(n)).filter(Boolean) : [];
+    const one: NonNullable<SystemUsage['gpu']> = { percent: pct(g.percent), names };
+    const used = num(g.memUsedBytes);
+    const total = num(g.memTotalBytes);
+    if (used !== null && total) {
+      one.memUsedBytes = used;
+      one.memTotalBytes = total;
+    }
+    out.gpu = one;
+  }
+  if (Array.isArray(disks)) {
+    for (const d of disks.slice(0, 26)) {
+      if (!d || typeof d !== 'object') continue;
+      const { name, usedBytes: u, totalBytes: t } = d as Record<string, unknown>;
+      const used = num(u);
+      const total = num(t);
+      if (!text(name, 60) || used === null || !total) continue;
+      out.disks.push({ name: text(name, 60), usedBytes: Math.min(used, total), totalBytes: total });
+    }
+  }
+  return out;
 }
 
 /** A heartbeat's project settings acks; ones that don't read are left out. */

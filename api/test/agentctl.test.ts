@@ -132,6 +132,40 @@ describe('updating agentctl on every PC', () => {
     expect((await pressUpdate()).status).toBe(409);
   });
 
+  it("keeps each PC's latest CPU, memory, GPU and disk use", async () => {
+    const system = {
+      at: '2026-11-16T12:00:00Z',
+      cpu: { percent: 42.25, cores: 16, model: 'Some CPU' },
+      memory: { usedBytes: 8e9, totalBytes: 32e9 },
+      gpu: { percent: 120, names: ['Some GPU'], memUsedBytes: 1e9, memTotalBytes: 8e9 },
+      disks: [
+        { name: 'C:', usedBytes: 600e9, totalBytes: 1000e9 },
+        { name: 'D:', usedBytes: 'lots', totalBytes: 2e12 },
+      ],
+    };
+    const res = await call(heartbeat, 'POST', '/api/v1/heartbeat', {
+      key,
+      body: { machine: 'pc-studio', kind: 'claude-code', agentIds: [], agentctl: { sha256: OLD, autoUpdate: true }, system },
+    });
+    expect(res.status).toBe(200);
+    const s = await status();
+    expect(s.machineNames).toEqual({});
+    expect(s.machines[0]?.system).toEqual({
+      at: '2026-11-16T12:00:00.000Z',
+      cpu: { percent: 42.3, cores: 16, model: 'Some CPU' },
+      memory: { usedBytes: 8e9, totalBytes: 32e9 },
+      gpu: { percent: 100, names: ['Some GPU'], memUsedBytes: 1e9, memTotalBytes: 8e9 },
+      disks: [{ name: 'C:', usedBytes: 600e9, totalBytes: 1000e9 }],
+    });
+    // A reading that doesn't make sense is dropped with a warning; the heartbeat still counts.
+    const bad = await call(heartbeat, 'POST', '/api/v1/heartbeat', {
+      key,
+      body: { machine: 'pc-studio', kind: 'claude-code', agentIds: [], agentctl: { sha256: OLD, autoUpdate: true }, system: { cpu: 5 } },
+    });
+    expect(bad.status).toBe(200);
+    expect((bad.body as HeartbeatResponse).warnings.join(' ')).toMatch(/system was ignored/);
+  });
+
   it('refuses a malformed agentctl state', async () => {
     const res = await call(heartbeat, 'POST', '/api/v1/heartbeat', {
       key,

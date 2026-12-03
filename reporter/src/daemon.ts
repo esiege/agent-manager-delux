@@ -5,7 +5,7 @@
 
 import { spawn } from 'node:child_process';
 import { closeSync, openSync, unlinkSync, writeSync } from 'node:fs';
-import { INSTRUCTIONS_VERSION, type HeartbeatResponse, type ReportInput } from '@agent-manager-delux/shared';
+import { INSTRUCTIONS_VERSION, type HeartbeatResponse, type ReportInput, type SystemUsage } from '@agent-manager-delux/shared';
 import { loadConfig, writeMachineName, type Config } from './config';
 import { logLine, readJsonFile, writeJsonFile } from './files';
 import { subagentAgentId } from './hook';
@@ -17,6 +17,7 @@ import { resumeLoops, startLoops } from './resume';
 import { applyProjectSettings, clearProjectSettingsAcks, pendingProjectSettingsAcks } from './projectSettings';
 import { reviewLoops } from './review';
 import { post } from './send';
+import { measureSystem } from './system';
 import { listSessions, listSubagents, pruneSessions, removeSubagent, writeSession, type SessionRecord } from './sessions';
 
 const BEAT_MS = 60_000;
@@ -82,8 +83,8 @@ function fullReport(config: Config, s: SessionRecord, state: ReportInput['state'
   };
 }
 
-/** One beat: notice closed windows, then send the list of live sessions. */
-export async function beat(config: Config, runningSha: string | null = null): Promise<number> {
+/** One beat: notice closed windows, then send the list of live sessions, and how busy the PC is. */
+export async function beat(config: Config, runningSha: string | null = null, system?: SystemUsage): Promise<number> {
   const now = new Date().toISOString();
   const live: SessionRecord[] = [];
   for (const s of listSessions()) {
@@ -106,6 +107,7 @@ export async function beat(config: Config, runningSha: string | null = null): Pr
     kind: 'claude-code',
     agentIds,
     ...(runningSha ? { agentctl: agentctlState(config, runningSha) } : {}),
+    ...(system ? { system } : {}),
   });
 
   // Sessions the manager has never heard of (its first report failed, or it started before
@@ -141,7 +143,11 @@ export async function runDaemon(): Promise<void> {
       if (runningSha) settleAttempt(runningSha);
       const config = loadConfig();
       writeMachineName(config.machine);
-      const live = await beat(config, runningSha);
+      const system = await measureSystem().catch((e: Error) => {
+        logLine(`heartbeat: could not measure this PC: ${e.message}`);
+        return undefined;
+      });
+      const live = await beat(config, runningSha, system);
       idleSince = live > 0 ? null : (idleSince ?? Date.now());
     } catch (e) {
       logLine(`heartbeat: ${(e as Error).message}`);
