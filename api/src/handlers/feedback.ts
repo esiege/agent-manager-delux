@@ -578,7 +578,9 @@ async function reopen(ctx: Ctx, found: Feedback, by: string): Promise<Feedback> 
   };
   const agent = await ctx.store.getAgent(found.agentId);
   if (agent && !whyNoMessages(agent, now)) {
-    const text = `${by} reopened your feedback request "${found.title}" (${found.id}) to change their answer. Their earlier answer is withdrawn: hold off acting on it, and wait for the new one (${AGENTCTL} feedback ${found.id}).`;
+    const text = found.response
+      ? `${by} reopened your feedback request "${found.title}" (${found.id}) to change their answer. Their earlier answer is withdrawn: hold off acting on it, and wait for the new one (${AGENTCTL} feedback ${found.id}).`
+      : `${by} reopened your feedback request "${found.title}" (${found.id}): it was closed without an answer, and is waiting on them again. Wait for their answer (${AGENTCTL} feedback ${found.id}).`;
     await queueMessage(ctx, agent, text, by, `Feedback reopened by ${by}: ${preview(found.title)}`, found.id);
   }
   await ctx.store.putFeedback(next);

@@ -79,7 +79,8 @@ export function AutoCloseFeedback({
   projects: readonly string[];
   initialProject: string | null;
   now: string;
-  onClosed: (closed: Feedback[]) => void;
+  /** What was closed, and a line saying so (shown with an Undo). */
+  onClosed: (closed: Feedback[], message: string) => void;
 }) {
   const [scope, setScope] = useState<Scope>('older');
   const [amount, setAmount] = useState<number>(7);
@@ -128,12 +129,13 @@ export function AutoCloseFeedback({
         closed.push(...res.closed);
         skipped += res.skipped.length;
       }
-      notifySuccess(`Closed ${plural(closed.length, 'request')}${skipped ? ` (${skipped} were done or gone already)` : ''}`);
-      onClosed(closed);
+      const message = `Closed ${plural(closed.length, 'request')}${skipped ? ` (${skipped} were done or gone already)` : ''}`;
+      if (closed.length) onClosed(closed, message);
+      else notifySuccess(message);
       setNote('');
       onClose();
     } catch (e) {
-      if (closed.length) onClosed(closed);
+      if (closed.length) onClosed(closed, `Closed ${plural(closed.length, 'request')}`);
       notifyError(e, closed.length ? `Closed ${closed.length}, then couldn't close the rest` : "Couldn't close the requests");
     } finally {
       setBusy(false);

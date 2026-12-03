@@ -343,6 +343,13 @@ describe('answering', () => {
     expect((await list()).feedback.find((f) => f.id === id)!.status).toBe('open');
   });
 
+  it('reopens one closed without an answer, telling the session it waits on an answer', async () => {
+    await respond(id, { action: 'close', note: null });
+    expect(((await respond(id, { action: 'reopen' })).body as { feedback: Feedback }).feedback.status).toBe('open');
+    const { messages } = (await call(inbox, 'POST', '/api/v1/inbox', { key, body: { machine: 'pc' } })).body as InboxResponse;
+    expect(messages.at(-1)!.text).toMatch(/closed without an answer, and is waiting on them again/);
+  });
+
   it('needs the owner and the site header', async () => {
     const res = await call(respondFeedback, 'POST', '/api/v1/feedback/respond', { key, body: { id, action: 'send', note: 'x' } });
     expect(res.status).toBe(401);
