@@ -1,47 +1,25 @@
 // The Dashboard: one panel per agent, sized so they all fit on one screen (phone or desktop).
 
-import { isRunning, unfinishedReason, type AgentView, type LoopView, type LoopsResponse } from '@agent-manager-delux/shared';
+import { unfinishedReason, type AgentView } from '@agent-manager-delux/shared';
 import { Anchor, Group, Text } from '@mantine/core';
 import { useElementSize } from '@mantine/hooks';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { AgentTile } from '../components/AgentTile';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
 import { useAgentsFeed } from '../hooks/useAgentsFeed';
+import { useLoopWork, withLoopWork } from '../hooks/useLoopWork';
 import { api, toRequestError } from '../lib/api';
 import { groupAgents, type AgentGroup } from '../lib/agents';
 import { fitGrid } from '../lib/fitGrid';
 import { plural } from '../lib/labels';
-import { usePolling } from '../lib/usePolling';
 
 /** Stopped agents stay on the Dashboard this long after their last report of finished work. */
 const RECENT_RESULT_MS = 12 * 60 * 60 * 1000;
 /** Below this the grid scrolls. Phones go smaller, so a dozen agents still fit without scrolling. */
 const MIN_TILE = 150;
 const MIN_TILE_PHONE = 104;
-/** Loops change slower than agents: the Loops tab polls them this often too. */
-const LOOPS_POLL_MS = 15_000;
-
-const loadLoops = (signal: AbortSignal) => api.loops(signal);
-
-/** A loop that goes on: its session is still there and nobody paused it. */
-function isActiveLoop(loop: LoopView): boolean {
-  return !loop.paused && loop.agentState !== null && isRunning(loop.agentState);
-}
-
-/** How many active loops each agent (session) runs. */
-function activeLoopsByAgent(loops: readonly LoopView[]): Map<string, number> {
-  const byAgent = new Map<string, number>();
-  for (const l of loops) if (isActiveLoop(l)) byAgent.set(l.agentId, (byAgent.get(l.agentId) ?? 0) + 1);
-  return byAgent;
-}
-
-/** An agent between runs of its loops is still at work: Idle shows as Working while it has an active loop. */
-function withLoopWork(agents: AgentView[], loopsByAgent: ReadonlyMap<string, number>): AgentView[] {
-  if (loopsByAgent.size === 0) return agents;
-  return agents.map((a) => (a.effectiveState === 'idle' && loopsByAgent.has(a.id) ? { ...a, effectiveState: 'working' } : a));
-}
 
 type Bucket = 'waiting' | 'unfinished' | 'working' | 'idle' | 'lost' | 'done';
 const BUCKET_ORDER: Bucket[] = ['waiting', 'unfinished', 'working', 'idle', 'lost', 'done'];
@@ -133,9 +111,7 @@ function TileGrid({ groups, loopsByAgent, flashing, onHide }: TileGridProps) {
 export function DashboardPage() {
   const { data, error, updatedAt, refresh, flashing } = useAgentsFeed();
   const [hideError, setHideError] = useState<string | null>(null);
-  const loops = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: LOOPS_POLL_MS });
-  const loopsByAgent = useMemo(() => activeLoopsByAgent(loops.data?.loops ?? []), [loops.data]);
-  const activeLoops = [...loopsByAgent.values()].reduce((a, b) => a + b, 0);
+  const { loopsByAgent, activeLoops } = useLoopWork();
   const groups = data ? dashboardGroups(withLoopWork(data.agents, loopsByAgent), Date.parse(data.now)) : [];
 
   // Hides the sessions it has now; a later session in the same project shows up as usual.

@@ -16,6 +16,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
 import { useAgentsFeed } from '../hooks/useAgentsFeed';
+import { useLoopWork, withLoopWork } from '../hooks/useLoopWork';
 import {
   AGENT_CSV_COLUMNS,
   buildAgentTree,
@@ -60,7 +61,8 @@ export function AgentsPage() {
     (filters.showStopped ? 0 : 1);
   const clearFilters = () => update({ q: null, kind: null, machine: null, state: null, stopped: null });
 
-  const agents = data?.agents ?? NO_AGENTS;
+  const { loopsByAgent } = useLoopWork();
+  const agents = useMemo(() => (data ? withLoopWork(data.agents, loopsByAgent) : NO_AGENTS), [data, loopsByAgent]);
   const tree = useMemo(() => buildAgentTree(agents, (a) => matchesFilters(a, filters)), [agents, filters]);
   const rows = useMemo(() => groupRows(tree.roots), [tree.roots]);
   const machineOptions = useMemo(
