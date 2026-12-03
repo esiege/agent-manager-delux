@@ -27,6 +27,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, Checkbox, Group, Pagination, Paper, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconCopy, IconExternalLink, IconPencil, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
+import { useMediaQuery } from '@mantine/hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow, NOTHING, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
@@ -84,6 +85,16 @@ function span(ms: number): string {
 }
 
 const tokensOf = (usage: TokenUsage[]) => usage.reduce((sum, u) => sum + totalTokens(u), 0);
+const cachedOf = (usage: TokenUsage[]) => usage.reduce((sum, u) => sum + u.cacheRead, 0);
+/**
+ * A run's tokens, and how many were its conversation read again from the cache: an agent resends
+ * all of it at every step, so a short run with a long history counts a lot of them, cheaply.
+ */
+function tokenLine(usage: TokenUsage[]): string {
+  const total = tokensOf(usage);
+  const cached = cachedOf(usage);
+  return cached >= total * 0.5 ? `${formatCount(total)} tokens (${formatCount(cached)} re-read from cache)` : `${formatCount(total)} tokens`;
+}
 const costOfAll = (usage: TokenUsage[]) => usage.reduce((sum, u) => sum + (costOf(u) ?? 0), 0);
 
 const RING = 74;
@@ -113,7 +124,7 @@ function typicalRunSeconds(loop: LoopView, now: number): number | null {
  * the ring fills, in the colors of its statuses, against how long its runs usually take; once it
  * ends the ring is full, and the next run starts a new one.
  */
-function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStatus; now: number; colorOf: ColorOf }) {
+function Ring({ loop, status, now, colorOf, compact }: { loop: LoopView; status: LoopStatus; now: number; colorOf: ColorOf; compact?: boolean }) {
   const run = loop.runs[0];
   const going = status === 'running' && run && runGoing(loop, run, now);
   const shown = going ? run : loop.runs.find((r) => !runGoing(loop, r, now));
@@ -188,7 +199,7 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
             </Text>
           </div>
         </div>
-        {small && (
+        {small && !compact && (
           <Text size="xs" c="dimmed" ta="center" lh={1.2} lineClamp={2} style={{ overflowWrap: 'anywhere' }}>
             {small}
           </Text>
@@ -294,10 +305,14 @@ function RunTimeline({ loop, run, now, colorOf, longest, showIdle }: { loop: Loo
   }, [hovering, loop.id, run.id]);
   const sections = runSections(loop, run, detail?.events ?? [], now).filter((s) => s.to > s.from);
   const seconds = runSpanSeconds(loop, run, now);
-  const width = Math.max(3, Math.min(100, (seconds / longest) * 100));
   const idle = showIdle ? idleAfter(loop, run, now) : null;
-  // The idle line runs on to the next run, as far as the bar goes.
-  const idleWidth = idle ? Math.max(0.5, Math.min(100 - width, ((idle.to - idle.from) / 1000 / longest) * 100)) : 0;
+  // Beside its idle time a run is drawn on a square-root scale, so a minute's work in an hour's
+  // cycle still shows what it did; longer runs still draw longer. Alone, it's to scale.
+  const share = Math.min(1, seconds / longest);
+  const width = showIdle ? Math.max(12, Math.min(100, Math.sqrt(share) * 100)) : Math.max(3, share * 100);
+  // The idle line runs on to the next run, in the room the bar has left.
+  const idleShare = idle ? (idle.to - idle.from) / 1000 / longest : 0;
+  const idleWidth = idle ? Math.max(0.5, Math.min(100 - width, (idleShare / Math.max(1e-6, 1 - share)) * (100 - width))) : 0;
   const total = sections.reduce((sum, s) => sum + (s.to - s.from), 0) || 1;
   // The hovered stretch takes at least a fifth of the bar.
   const grow = (i: number, s: Section) => Math.max(s.to - s.from, hover === i ? total * 0.2 : 0);
@@ -370,12 +385,12 @@ function CalloutLines({ lines, loaded, failed, fallback }: { lines: Section['lin
 }
 
 /** The latest runs, oldest on the left, each a column split by what it was doing: how tall is how long it took. */
-function RunHistory({ loop, now, colorOf, onOpen }: { loop: LoopView; now: number; colorOf: ColorOf; onOpen: () => void }) {
+function RunHistory({ loop, now, colorOf, onOpen, compact }: { loop: LoopView; now: number; colorOf: ColorOf; onOpen: () => void; compact?: boolean }) {
   const shown = loop.runs.slice(0, 24).reverse();
   if (shown.length === 0) return null;
   const longest = Math.max(1, ...shown.map((r) => runSpanSeconds(loop, r, now)));
   return (
-    <UnstyledButton className="am-loop-bars" onClick={onOpen} aria-label={`The last ${shown.length} runs: open the runs`}>
+    <UnstyledButton className="am-loop-bars" data-compact={compact || undefined} onClick={onOpen} aria-label={`The last ${shown.length} runs: open the runs`}>
       {shown.map((r) => {
         const parts = runParts(loop, r, now);
         const seconds = runSpanSeconds(loop, r, now);
@@ -540,7 +555,7 @@ function LoopTitle({ loop, busy, onRename }: { loop: LoopView; busy: boolean; on
 }
 
 /** The cadence toggles. Picking one asks the agent for it: the agent reschedules at its next run. */
-function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean; onPick: (seconds: number | null) => void; onAuto: () => void }) {
+function Cadence({ loop, busy, onPick, onAuto, compact }: { loop: LoopView; busy: boolean; onPick: (seconds: number | null) => void; onAuto: () => void; compact?: boolean }) {
   const actual = loop.cadenceSeconds;
   const wanted = loop.wantedCadenceSeconds;
   // Two marks: the cadence it runs on stays selected, and one asked for but not taken up yet turns
@@ -559,6 +574,37 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
     ) : (
       text
     );
+  const pick = (value: string | null) => {
+    if (!value || value === requested) return; // Already asked for.
+    if (value === 'auto') onAuto();
+    else onPick(Number(value) === actual && !loop.autoCadence ? null : Number(value));
+  };
+  if (compact) {
+    // On a phone: one small picker, with the cadence asked for beside it until the agent takes it up.
+    return (
+      <Group gap={6} wrap="nowrap" align="center">
+        <Select
+          aria-label="How often it runs"
+          size="xs"
+          w={96}
+          disabled={busy}
+          allowDeselect={false}
+          comboboxProps={{ withinPortal: true }}
+          leftSection={<Text size="xs" c="dimmed">Every</Text>}
+          leftSectionWidth={44}
+          placeholder="–"
+          data={[...options.map((s) => ({ value: String(s), label: cadenceFlag(s) })), { value: 'auto', label: 'Auto', disabled: fit === null && !loop.autoCadence }]}
+          value={selected || null}
+          onChange={pick}
+        />
+        {wanted ? (
+          <Anchor component="button" type="button" size="xs" c="green" onClick={() => onPick(null)} aria-label={`Asked for ${formatCadence(wanted)}: undo`}>
+            asked {cadenceFlag(wanted)} · undo
+          </Anchor>
+        ) : null}
+      </Group>
+    );
+  }
   return (
     <Group gap="xs" wrap="wrap" align="center">
       <Text size="xs" c="dimmed">
@@ -581,11 +627,7 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
           },
         ]}
         value={selected}
-        onChange={(value) => {
-          if (value === requested) return; // Already asked for.
-          if (value === 'auto') onAuto();
-          else onPick(Number(value) === actual && !loop.autoCadence ? null : Number(value));
-        }}
+        onChange={pick}
         style={{ maxWidth: '100%', overflowX: 'auto' }}
       />
       {loop.wantedCadenceSeconds ? (
@@ -965,7 +1007,7 @@ function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; 
       <Group gap="lg" wrap="wrap">
         <Text size="xs" c="dimmed" style={NUMERIC}>
           {new Date(run.startedAt).toLocaleString()} · {span(runSpanSeconds(loop, run, now) * 1000)}
-          {run.usage.length ? ` · ${formatCount(tokensOf(run.usage))} tokens · ${formatCost(costOfAll(run.usage))}` : ''}
+          {run.usage.length ? ` · ${tokenLine(run.usage)} · ${formatCost(costOfAll(run.usage))}` : ''}
           {run.results ? ` · ${run.results} finished` : ''}
         </Text>
       </Group>
@@ -1152,6 +1194,8 @@ function FinishedWork({ loop }: { loop: LoopView }) {
 
 function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; loops: LoopView[]; now: number; open: boolean; all: LoopsTotals; onChanged: () => void }) {
   const status = statusOf(loop, now);
+  // On a phone the card packs down: a small ring, one line of facts, a picker for the cadence.
+  const compact = useMediaQuery('(max-width: 36em)', false, { getInitialValueInEffect: false });
   const [tab, setTab] = useState<string | null>(open ? 'instructions' : null);
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -1191,11 +1235,11 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
   const longest = lengths.length ? Math.max(...lengths) : null;
 
   return (
-    <Paper ref={ref} withBorder radius="md" p="md" className="am-loop" data-status={status} component="article" aria-label={`Loop ${loop.name}`}>
+    <Paper ref={ref} withBorder radius="md" p={compact ? 'sm' : 'md'} className="am-loop" data-compact={compact || undefined} data-status={status} component="article" aria-label={`Loop ${loop.name}`}>
       <div className="am-loop-top">
-        <Ring loop={loop} status={status} now={now} colorOf={all.colorOf} />
-        <Stack gap="xs" style={{ flex: 1, minWidth: 0 }}>
-          <Group justify="space-between" gap="xs" wrap="nowrap" align="flex-start">
+        <Ring loop={loop} status={status} now={now} colorOf={all.colorOf} compact={compact} />
+        <Stack gap={compact ? 6 : 'xs'} style={{ flex: 1, minWidth: 0 }}>
+          <Group justify="space-between" gap="xs" wrap={compact ? 'wrap' : 'nowrap'} align="flex-start">
             <div style={{ minWidth: 0 }}>
               <Group gap="xs" wrap="wrap">
                 <LoopTitle loop={loop} busy={busy} onRename={(title) => change({ title }, title ? `Renamed to ${title}` : `Back to ${loop.name}`, true)} />
@@ -1205,7 +1249,7 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
                   </Badge>
                 </Tooltip>
               </Group>
-              <Text size="xs" c="dimmed">
+              <Text size="xs" c="dimmed" lineClamp={compact ? 1 : undefined}>
                 {loop.project ? `${loop.project} · ` : ''}
                 <Anchor component={Link} to={agentPath(loop.agentId)} size="xs">
                   {loop.agentName}
@@ -1244,7 +1288,7 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
               </Text>
             </Group>
           )}
-          <Text size="sm" lineClamp={2} c={last ? undefined : 'dimmed'}>
+          <Text size="sm" lineClamp={compact ? 1 : 2} c={last ? undefined : 'dimmed'}>
             {last ? (
               <>
                 <Text span c="dimmed" size="sm">
@@ -1259,6 +1303,20 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
             )}
           </Text>
 
+          {compact ? (
+            <>
+              <Group gap="sm" wrap="nowrap" align="center" justify="space-between">
+                <Cadence compact loop={loop} busy={busy} onAuto={() => void change({ autoCadence: true }, 'Auto: it runs as often as its runs take, and follows them as they change')} onPick={(seconds) => void change({ wantedCadenceSeconds: seconds }, seconds ? `Asked for every ${formatCadence(seconds)}: the agent switches at its next run` : 'Cadence request taken back')} />
+                <Text size="xs" c="dimmed" ta="right" style={NUMERIC}>
+                  <Text span size="xs" fw={700} c="var(--mantine-color-text)">{loop.runCount}</Text> runs
+                  {loop.idleCount ? ` (${loop.idleCount} idle)` : ''} · <Text span size="xs" fw={700} c="var(--mantine-color-text)">{loop.resultCount}</Text> done
+                  {average !== null ? ` · ${span(average)}/run` : ''}
+                </Text>
+              </Group>
+              <RunHistory compact loop={loop} now={now} colorOf={all.colorOf} onOpen={() => setTab('runs')} />
+            </>
+          ) : (
+          <>
           <Cadence loop={loop} busy={busy} onAuto={() => void change({ autoCadence: true }, 'Auto: it runs as often as its runs take, and follows them as they change')} onPick={(seconds) => void change({ wantedCadenceSeconds: seconds }, seconds ? `Asked for every ${formatCadence(seconds)}: the agent switches at its next run` : 'Cadence request taken back')} />
 
           <div className="am-loop-facts">
@@ -1267,11 +1325,13 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
             {average !== null && longest !== null && <Fact label="Time per run" value={span(average)} note={`longest ${span(longest)}`} />}
             <RunHistory loop={loop} now={now} colorOf={all.colorOf} onOpen={() => setTab('runs')} />
           </div>
+          </>
+          )}
         </Stack>
       </div>
 
-      <Tabs value={tab} onChange={setTab} allowTabDeactivation mt="sm" keepMounted={false}>
-        <Tabs.List>
+      <Tabs value={tab} onChange={setTab} allowTabDeactivation mt={compact ? 6 : 'sm'} keepMounted={false}>
+        <Tabs.List className="am-loop-tabs">
           <Tabs.Tab value="instructions">Instructions</Tabs.Tab>
           <Tabs.Tab
             value="comments"
