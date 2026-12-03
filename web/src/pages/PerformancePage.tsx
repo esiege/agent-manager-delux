@@ -1,4 +1,4 @@
-// The Game tab: how the games we build ran, on every machine that sent data.
+// The Runtime tab: how the games we build ran, on every machine that sent data.
 // Sessions compared by machine, build or GPU, then every session; a row opens its charts.
 
 import '@mantine/charts/styles.css';

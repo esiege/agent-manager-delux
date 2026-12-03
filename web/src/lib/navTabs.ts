@@ -30,7 +30,7 @@ export const TABS: readonly NavTab[] = [
   { to: '/releases', label: 'Releases', icon: IconRocket },
   { to: '/loops', label: 'Loops', icon: IconRepeat },
   { to: '/reporting', label: 'Reporting', icon: IconChartHistogram },
-  { to: '/performance', label: 'Game', icon: IconGauge },
+  { to: '/performance', label: 'Runtime', icon: IconGauge },
   { to: '/agents', label: 'Agents', icon: IconRobot },
   { to: '/instructions', label: 'Instructions', icon: IconCompass },
   { to: '/keys', label: 'Keys', icon: IconKey },

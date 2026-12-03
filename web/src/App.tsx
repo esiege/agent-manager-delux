@@ -12,7 +12,7 @@ import { OverviewPage } from './pages/OverviewPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 // The Markdown renderer is only needed on the Instructions, Feedback and Releases tabs.
-// The charts are only needed on the Reporting and Game tabs.
+// The charts are only needed on the Reporting and Runtime tabs.
 const ReportingPage = lazy(() => import('./pages/ReportingPage').then((m) => ({ default: m.ReportingPage })));
 const PerformancePage = lazy(() => import('./pages/PerformancePage').then((m) => ({ default: m.PerformancePage })));
 const PerfSessionPage = lazy(() => import('./pages/PerfSessionPage').then((m) => ({ default: m.PerfSessionPage })));
@@ -24,7 +24,7 @@ const LoopsPage = lazy(() => import('./pages/LoopsPage').then((m) => ({ default:
 const InstructionsPage = lazy(() => import('./pages/InstructionsPage').then((m) => ({ default: m.InstructionsPage })));
 
 /** The Feedback tab was Blockers: old alert links (/blockers?id=…) land on the same request. */
-/** Crashes moved under the Game tab: /crashes and /crashes/crash?id=… land in the same place. */
+/** Crashes moved under the Runtime tab: /crashes and /crashes/crash?id=… land in the same place. */
 function CrashesRedirect() {
   const { pathname, search } = useLocation();
   return <Navigate to={`${pathname.endsWith('/crash') ? '/performance/crash' : '/performance/crashes'}${search}`} replace />;

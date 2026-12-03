@@ -206,7 +206,7 @@ export function InstructionsPage() {
           </SideItem>
           <SideItem
             title="Building a game?"
-            description="Adds performance reporting to the game, so its frame rate, frame times and memory show up on the Game tab for every machine it runs on, and you can compare builds and GPUs. Most importantly, it lets your agent read the metrics!"
+            description="Adds performance reporting to the game, so its frame rate, frame times and memory show up on the Runtime tab for every machine it runs on, and you can compare builds and GPUs. Most importantly, it lets your agent read the metrics!"
             sentence={performanceSentence}
             copyLabel="Copy performance sentence"
             link={{ href: PERFORMANCE_PATH, label: 'Open performance page' }}

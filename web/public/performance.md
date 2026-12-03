@@ -30,7 +30,7 @@ Every new `machine` value shows as a new machine, so one PC must send the same o
 
 Don't send the plain computer name from players' PCs (it is often a person's name), and don't make a random id: one saved in the game's folder (Unreal's `Saved/` next to the game) is lost with every new build, and one not saved at all is new on every launch. Either way one PC shows as dozens of machines.
 
-If a PC already shows under several ids, the person can merge them on the Game tab (**Merge machines**): ids that share a name count as one machine.
+If a PC already shows under several ids, the person can merge them on the Runtime tab (**Merge machines**): ids that share a name count as one machine.
 
 ## How it fits together
 
@@ -58,7 +58,7 @@ Call it again with the same `sessionId` to add to what is known or to end the se
 | `loadSeconds` | no | How long the game took to start, up to its first playable frame. Send it once it's known. |
 | `details` | no | Any other JSON worth comparing runs by: quality preset, graphics API, GPU driver, window mode, screen percentage. Unknown top-level fields are kept here too. |
 | `ended` | no | `true` when the run is over. |
-| `kind` | no | `test` for automated or development runs (a headless test, an agent's check). They're hidden on the Game tab and from `agentctl perf` unless asked for, and their crashes don't ask the person anything. Leave it out for real play. |
+| `kind` | no | `test` for automated or development runs (a headless test, an agent's check). They're hidden on the Runtime tab and from `agentctl perf` unless asked for, and their crashes don't ask the person anything. Leave it out for real play. |
 | `crash` | no | The run crashed: `{"reason": "...", "callstack": "...", "t": 312.5, "scene": "forest"}`. Only `reason` is required. See "Errors and crashes". |
 
 The answer includes `sessionUrl`, the session's page in Agent Manager Delux.
