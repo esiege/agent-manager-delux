@@ -69,12 +69,12 @@ export function AppLayout() {
   useRememberedFilters();
 
   return (
-    <AppShell header={{ height: { base: 127, sm: 133 } }} padding={{ base: 'sm', sm: 'md' }}>
+    <AppShell header={{ height: 127 }} padding={{ base: 'sm', sm: 'md' }}>
       <AppShell.Header withBorder={false} className="am-header" data-tone={headerTone}>
         <Box h="100%" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-          {/* The logo sits as far from the top as from the left; the rest of the row stays centered. */}
-          <Group h={{ base: 82, sm: 88 }} px={{ base: 'sm', sm: 'md' }} justify="space-between" wrap="nowrap" gap="sm">
-            <Anchor component={Link} to="/" underline="never" c="inherit" aria-label="Agent Manager Delux" pt={{ base: 'sm', sm: 'md' }} style={{ flexShrink: 0, alignSelf: 'flex-start', lineHeight: 0 }}>
+          {/* The logo sits close to the corner, as far from the top as from the left; the rest of the row stays centered. */}
+          <Group h={82} pl={{ base: 6, sm: 8 }} pr={{ base: 'sm', sm: 'md' }} justify="space-between" wrap="nowrap" gap="sm">
+            <Anchor component={Link} to="/" underline="never" c="inherit" aria-label="Agent Manager Delux" pt={{ base: 6, sm: 8 }} style={{ flexShrink: 0, alignSelf: 'flex-start', lineHeight: 0 }}>
               <Logo height={72} />
             </Anchor>
             <Group gap="xs" wrap="nowrap" miw={0}>
