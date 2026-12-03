@@ -2301,3 +2301,11 @@ button.am-review-row:hover {
 .am-loop-summary:hover {
   background: var(--mantine-color-default-hover);
 }
+
+/* A loop with something wrong: an error (nothing will run it) or a warning (it waits on something). */
+.am-loop[data-problem='error'] {
+  border-color: color-mix(in srgb, var(--mantine-color-red-6) 70%, var(--mantine-color-default-border));
+}
+.am-loop[data-problem='warning'] {
+  border-color: color-mix(in srgb, var(--mantine-color-orange-6) 60%, var(--mantine-color-default-border));
+}

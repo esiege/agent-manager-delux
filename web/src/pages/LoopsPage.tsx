@@ -7,6 +7,7 @@
 
 import {
   CADENCE_STEP_LABEL,
+  LIMITS,
   LOOP_CADENCES,
   LOOP_TITLE_LENGTH,
   LOOP_SUMMARY_LENGTH,
@@ -16,8 +17,8 @@ import {
   type CadenceStep,
   type CadenceStepName,
   cadenceFlag,
-  costOf,
   formatCadence,
+  loopJobEnd,
   shownLoopStatus,
   totalTokens,
   type LoopComment,
@@ -27,8 +28,8 @@ import {
   type LoopsResponse,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Anchor, Badge, Box, Button, Checkbox, Group, Pagination, Paper, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconCircleCheck, IconCopy, IconExternalLink, IconFileText, IconHistory, IconMessage, IconPencil, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
+import { ActionIcon, Alert, Anchor, Badge, Box, Button, Checkbox, Group, Pagination, Paper, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { IconAlertOctagon, IconAlertTriangle, IconCircleCheck, IconCopy, IconExternalLink, IconFileText, IconHistory, IconMessage, IconPencil, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { useMediaQuery } from '@mantine/hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -43,7 +44,7 @@ import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
 import { agentPath } from '../lib/labels';
 import { notifyError, notifySuccess } from '../lib/notify';
-import { formatCost, formatCount } from '../lib/reporting';
+import { formatCount } from '../lib/reporting';
 import { useClientNow } from '../lib/time';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
@@ -78,6 +79,76 @@ function statusOf(loop: LoopView, now: number): LoopStatus {
   return elapsed > loop.cadenceSeconds * 1000 * LATE_FACTOR + LATE_GRACE_MS ? 'working' : 'waiting';
 }
 
+/**
+ * A loop far behind its cadence (or whose agent is gone) has something wrong that won't clear by
+ * itself: it goes to the top of the page with what's wrong and, from its agent's state and its last
+ * run, the manager's guess at why. Errors: nothing will start its next run. Warnings: it runs once
+ * something else clears. The guess is a way in: Ask why has a session look into it.
+ */
+interface LoopProblem {
+  level: 'error' | 'warning';
+  title: string;
+  /** What's wrong, then why: the first line says what, the rest are the guess. */
+  why: string[];
+}
+
+/** Behind this many cadences, and at least this long past due, a loop is checked for a cause. */
+const STALL_CADENCES = 3;
+const STALL_MIN_MS = 60 * 60_000;
+
+function loopProblem(loop: LoopView, status: LoopStatus, now: number): LoopProblem | null {
+  if (loop.paused || status === 'running') return null;
+  const run = loop.runs[0];
+  const sinceRun = loop.lastRunAt ? now - Date.parse(loop.lastRunAt) : null;
+  if (status === 'stopped') {
+    const why =
+      loop.agentState === 'failed'
+        ? "Its session's last request failed (an API error or a crash) and nothing has started it again."
+        : loop.agentState === 'stopped'
+          ? 'Its session ended (closed, or the loop was stopped in it), so nothing starts its runs.'
+          : 'Its session stopped reporting (its window closed, or the PC is off or asleep), so nothing starts its runs.';
+    return { level: 'error', title: 'Agent gone', why: [why, ...lastRunWhy(loop, run, now)] };
+  }
+  if (!loop.cadenceSeconds || sinceRun === null) return null;
+  const due = loop.cadenceSeconds * 1000;
+  if (sinceRun < due * STALL_CADENCES || sinceRun - due < STALL_MIN_MS) return null;
+  const behind = `No run for ${span(sinceRun)}: it runs every ${formatCadence(loop.cadenceSeconds)}, so about ${Math.floor(sinceRun / due)} runs were missed.`;
+  const pending =
+    loop.wantedCadenceSeconds && loop.wantedCadenceSeconds !== loop.cadenceSeconds
+      ? [`The every ${formatCadence(loop.wantedCadenceSeconds)} cadence asked for can't help yet: the agent only picks it up at its next run.`]
+      : [];
+  if (loop.agentState === 'waiting')
+    return { level: 'warning', title: 'Waiting on you', why: [behind, 'Its session is stopped at a permission prompt or a question: it carries on once that is answered.', ...pending] };
+  if (loop.agentState === 'working')
+    return { level: 'warning', title: 'Busy elsewhere', why: [behind, 'Its session is busy with other work: the next run comes when that request ends.', ...pending] };
+  return {
+    level: 'error',
+    title: 'Stalled',
+    why: [behind, `Its session is open but idle, and has been since its last run ${span(sinceRun)} ago: nothing is going to wake it, so its schedule has stopped.`, ...lastRunWhy(loop, run, now), ...pending],
+  };
+}
+
+/** What the last run says about why nothing came after it. */
+function lastRunWhy(loop: LoopView, run: LoopRun | undefined, now: number): string[] {
+  if (!run) return [];
+  const doing = run.segments?.at(-1)?.name;
+  const at = `${clock(Date.parse(run.startedAt))}${doing ? `, in ${shownLoopStatus(doing)}` : ''}`;
+  const job = (loop.jobs ?? []).filter((j) => j.runId === run.id).at(-1);
+  const out: string[] = [];
+  if (run.endedByTurn && !run.note) out.push(`Its last run (${at}) never reached loop end: its request ended mid-run, so it most likely never set up its next run.`);
+  if (job) {
+    const end = loopJobEnd(job, now);
+    out.push(
+      job.state === 'failed'
+        ? `It was waiting on a ${job.name} job that failed${end ? ` ${span(now - end)} ago` : ''}, and nothing brought it back after.`
+        : end
+          ? `It was waiting on a ${job.name} job that ended ${span(now - end)} ago${job.endedAt ? '' : ' (it never said it was done)'}, and nothing brought it back after.`
+          : `It is waiting on a ${job.name} job that is still ${job.state === 'queued' ? 'queued for the lock' : 'running'}.`,
+    );
+  }
+  return out;
+}
+
 /** "42s", "12m 04s", "3h 12m", "2d 4h". */
 function span(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -100,7 +171,6 @@ function tokenLine(usage: TokenUsage[]): string {
   const cached = cachedOf(usage);
   return cached >= total * 0.5 ? `${formatCount(total)} tokens (${formatCount(cached)} re-read from cache)` : `${formatCount(total)} tokens`;
 }
-const costOfAll = (usage: TokenUsage[]) => usage.reduce((sum, u) => sum + (costOf(u) ?? 0), 0);
 
 const RING = 74;
 const STROKE = 6;
@@ -1014,7 +1084,7 @@ function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; 
       <Group gap="lg" wrap="wrap">
         <Text size="xs" c="dimmed" style={NUMERIC}>
           {new Date(run.startedAt).toLocaleString()} · {span(runSpanSeconds(loop, run, now) * 1000)}
-          {run.usage.length ? ` · ${tokenLine(run.usage)} · ${formatCost(costOfAll(run.usage))}` : ''}
+          {run.usage.length ? ` · ${tokenLine(run.usage)}` : ''}
           {run.results ? ` · ${run.results} finished` : ''}
         </Text>
       </Group>
@@ -1199,8 +1269,67 @@ function FinishedWork({ loop }: { loop: LoopView }) {
   );
 }
 
+const PROBLEM_COLOR = { error: 'red', warning: 'orange' } as const;
+
+/**
+ * What's wrong with a loop and the manager's guess at why, from its numbers. The guess is a way in:
+ * Ask why has a fresh session look into it from the project, starting from that guess.
+ */
+function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: LoopProblem; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const reviewWaiting = (loop.reviews ?? []).some((r) => !r.answer && !r.failed);
+  const ask = async () => {
+    setBusy(true);
+    try {
+      const extra =
+        `The Loops tab flags this loop as "${problem.title}". What it sees: ${problem.why.join(' ')} ` +
+        'Find out what really happened (its session, its last run, its schedule and what it waited on), whether that guess is right, and what would stop it happening again.';
+      const res = await api.askLoopReview({ id: loop.id, questions: [], extra: extra.slice(0, LIMITS.loopCommentLength) });
+      notifySuccess(res.delivery);
+      onChanged();
+    } catch (err) {
+      notifyError(err, "Couldn't ask");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Alert
+      color={PROBLEM_COLOR[problem.level]}
+      variant="light"
+      radius="sm"
+      mb="sm"
+      icon={problem.level === 'error' ? <IconAlertOctagon size={18} /> : <IconAlertTriangle size={18} />}
+      title={problem.title}
+    >
+      <Stack gap={4}>
+        {problem.why.map((line) => (
+          <Text key={line} size="sm">
+            {line}
+          </Text>
+        ))}
+        <Group gap="xs" mt={4} wrap="nowrap">
+          <Tooltip
+            label={reviewWaiting ? 'A review of this loop is already waiting: its answer comes under Review.' : 'A fresh, read-only session looks into it from the project, starting from this guess. Its answer comes under Review.'}
+            multiline
+            maw={280}
+          >
+            <Button size="compact-xs" variant="default" loading={busy} disabled={reviewWaiting} onClick={() => void ask()} style={{ flexShrink: 0 }}>
+              Ask why
+            </Button>
+          </Tooltip>
+          <Text size="xs" c="dimmed">
+            The manager's guess from the loop's numbers.
+          </Text>
+        </Group>
+      </Stack>
+    </Alert>
+  );
+}
+
 function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; loops: LoopView[]; now: number; open: boolean; all: LoopsTotals; onChanged: () => void }) {
   const status = statusOf(loop, now);
+  const problem = loopProblem(loop, status, now);
   // On a phone the card's padding is smaller; the layout itself follows the card's width (styles.css).
   const compact = useMediaQuery('(max-width: 36em)', false, { getInitialValueInEffect: false });
   const [tab, setTab] = useState<string | null>(open ? 'instructions' : null);
@@ -1258,7 +1387,7 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
   );
 
   return (
-    <Paper ref={ref} withBorder radius="md" p={compact ? 'sm' : 'md'} className="am-loop" data-status={status} component="article" aria-label={`Loop ${loop.name}`}>
+    <Paper ref={ref} withBorder radius="md" p={compact ? 'sm' : 'md'} className="am-loop" data-status={status} data-problem={problem?.level} component="article" aria-label={`Loop ${loop.name}`}>
       <div className="am-loop-head">
         <div className="am-loop-head-ring">
           <Ring loop={loop} status={status} now={now} colorOf={all.colorOf} />
@@ -1266,9 +1395,9 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
         <div className="am-loop-ident">
           <Group gap={6} wrap="nowrap" align="center" className="am-loop-name-row">
             <LoopTitle loop={loop} busy={busy} onRename={(title) => change({ title }, title ? `Renamed to ${title}` : `Back to ${loop.name}`, true)} />
-            <Tooltip label={STATUS[status].about} multiline maw={280}>
-              <Badge variant="light" color={STATUS[status].color} tt="none" style={{ flexShrink: 0 }}>
-                {STATUS[status].label}
+            <Tooltip label={problem ? (problem.why[1] ?? problem.why[0]) : STATUS[status].about} multiline maw={280}>
+              <Badge variant="light" color={problem ? PROBLEM_COLOR[problem.level] : STATUS[status].color} tt="none" style={{ flexShrink: 0 }}>
+                {problem ? problem.title : STATUS[status].label}
               </Badge>
             </Tooltip>
           </Group>
@@ -1302,6 +1431,8 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
           )}
         </div>
       </div>
+
+      {problem && <ProblemAlert loop={loop} problem={problem} onChanged={onChanged} />}
 
       <div className="am-loop-activity">
         {status === 'running' && loop.status && (
@@ -1398,6 +1529,12 @@ export function LoopsPage() {
   const all = loopsTotals(loops, metricDays, now);
   const counts: Partial<Record<LoopStatus, number>> = {};
   for (const l of loops) counts[statusOf(l, now)] = (counts[statusOf(l, now)] ?? 0) + 1;
+  // Loops with something wrong come first, errors before warnings; the rest keep their order.
+  const problems = new Map(loops.map((l) => [l.id, loopProblem(l, statusOf(l, now), now)?.level]));
+  const rank = (l: LoopView) => (problems.get(l.id) === 'error' ? 0 : problems.get(l.id) === 'warning' ? 1 : 2);
+  const shownLoops = [...loops].sort((a, b) => rank(a) - rank(b));
+  const errors = [...problems.values()].filter((p) => p === 'error').length;
+  const warnings = [...problems.values()].filter((p) => p === 'warning').length;
 
   return (
     <>
@@ -1428,6 +1565,16 @@ export function LoopsPage() {
             <Text size="sm" c="dimmed">
               {loops.length} {loops.length === 1 ? 'loop' : 'loops'}
             </Text>
+            {errors > 0 && (
+              <Badge variant="filled" color={PROBLEM_COLOR.error} tt="none">
+                {errors} {errors === 1 ? 'needs' : 'need'} you
+              </Badge>
+            )}
+            {warnings > 0 && (
+              <Badge variant="filled" color={PROBLEM_COLOR.warning} tt="none">
+                {warnings} held up
+              </Badge>
+            )}
             {(Object.keys(STATUS) as LoopStatus[])
               .filter((s) => counts[s])
               .map((s) => (
@@ -1438,7 +1585,7 @@ export function LoopsPage() {
           </Group>
           <LoopMetrics all={all} onDays={(value) => update({ days: value === DEFAULT_METRIC_PERIOD ? null : value })} />
           <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md" style={{ alignItems: 'start' }}>
-            {loops.map((l) => (
+            {shownLoops.map((l) => (
               <LoopCard key={l.id} loop={l} loops={data?.loops ?? loops} now={now} open={l.id === openId} all={all} onChanged={refresh} />
             ))}
           </SimpleGrid>
