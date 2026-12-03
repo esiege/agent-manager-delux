@@ -3,7 +3,8 @@
 // status for each loop's ring, run columns and Runs tab.
 
 import { LOOP_STATUS_LOCKED, LOOP_STATUS_WAITING, loopJobEnd, loopJobStretches, shownLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
-import { Paper, SegmentedControl, Text, Tooltip } from '@mantine/core';
+import { Paper, SegmentedControl, Text, Tooltip, UnstyledButton } from '@mantine/core';
+import { useState } from 'react';
 import { formatHours } from '../lib/reporting';
 
 export const METRIC_PERIODS = [
@@ -187,11 +188,18 @@ export function runParts(loop: LoopView, run: LoopRun, now: number): [string, nu
   return parts;
 }
 
-/** A bar of shares, with each share's hours listed under it. */
+/** Statuses under this share of the time fold into "more" under the bar. */
+const SMALL_SHARE = 2;
+
+/** A bar of shares, with a chip for each under it: its share, and its hours on hover. */
 function Shares({ parts, label }: { parts: Part[]; label: string }) {
+  const [all, setAll] = useState(false);
   const total = parts.reduce((sum, p) => sum + p.seconds, 0);
   if (total <= 0) return null;
   const percent = (p: Part) => (p.seconds / total) * 100;
+  const big = parts.filter((p) => percent(p) >= SMALL_SHARE || p.name === UNNAMED);
+  const small = parts.length - big.length;
+  const shown = all || small <= 1 ? parts : big;
   return (
     <div>
       <div className="am-shares" role="img" aria-label={`${label}: ${parts.map((p) => `${p.name} ${Math.round(percent(p))}%`).join(', ')}`}>
@@ -204,20 +212,20 @@ function Shares({ parts, label }: { parts: Part[]; label: string }) {
         ))}
       </div>
       <div className="am-share-legend">
-        {parts.map((p) => (
-          <div key={p.name} className="am-share-item">
-            <span className="am-share-dot" style={{ background: p.color }} aria-hidden />
-            <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
-              {p.name}
-            </Text>
-            <Text size="sm" fw={600} style={NUMERIC}>
-              {percent(p).toFixed(1)}%
-            </Text>
-            <Text size="sm" c="dimmed" style={NUMERIC}>
-              {formatHours(p.seconds / 3600)}
-            </Text>
-          </div>
+        {shown.map((p) => (
+          <Tooltip key={p.name} label={formatHours(p.seconds / 3600)} openDelay={100}>
+            <span className="am-share-item">
+              <span className="am-share-dot" style={{ background: p.color }} aria-hidden />
+              <span>{p.name}</span>
+              <span className="am-share-pct">{percent(p) < 1 ? '<1' : Math.round(percent(p))}%</span>
+            </span>
+          </Tooltip>
         ))}
+        {small > 1 && (
+          <UnstyledButton className="am-share-item am-share-more" onClick={() => setAll((a) => !a)} aria-expanded={all}>
+            {all ? 'Fewer' : `+${small} more`}
+          </UnstyledButton>
+        )}
       </div>
     </div>
   );
