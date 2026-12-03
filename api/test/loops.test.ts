@@ -520,10 +520,10 @@ describe('loops', () => {
     const r = loop!.runs[0]!;
     expect(loop!.runs).toHaveLength(1);
     // Away 12:02–12:12: queued till 12:05, building till 12:10, and only the rest Waiting. Back, it
-    // named nothing: that minute is the default status.
-    expect(r.statusSeconds).toEqual({ Code: 120, Waiting: 120, Orient: 60 });
+    // named nothing: it carries on in the status it was in.
+    expect(r.statusSeconds).toEqual({ Code: 180, Waiting: 120 });
     expect(r.jobSeconds).toEqual({ Locked: 180, Build: 300 });
-    expect(loop!.days!['2026-11-30']).toMatchObject({ runSeconds: 13 * 60, statusSeconds: { Code: 120, Waiting: 120, Orient: 60, Locked: 180, Build: 300 } });
+    expect(loop!.days!['2026-11-30']).toMatchObject({ runSeconds: 13 * 60, statusSeconds: { Code: 180, Waiting: 120, Locked: 180, Build: 300 } });
   });
 
   it('starts a run in Orient until it names a status, which replaces it from the start', async () => {
@@ -535,12 +535,12 @@ describe('loops', () => {
     await send({ loop: stored.id, state: 'idle', turn: 'end' });
     expect((await loops())[0]!.runs[0]!.statusSeconds).toEqual({ Code: 300 });
 
-    // A run that names none and ends with its request counts as Orient, not as no status.
+    // A run that names none and ends with its request has no status: Orient would pass its work off as startup.
     tick(40);
     await run();
     tick(4);
     await send({ loop: stored.id, state: 'idle', turn: 'end' });
-    expect((await loops())[0]!.runs[0]!.statusSeconds).toEqual({ Orient: 240 });
+    expect((await loops())[0]!.runs[0]!.statusSeconds ?? {}).toEqual({});
 
     // loop end still asks for a status, and one with nothing to do shows as that.
     tick(40);
@@ -550,7 +550,27 @@ describe('loops', () => {
     await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Nothing to do', idle: true } });
     const [loop] = await loops();
     expect(loop!.runs[0]!.statusSeconds ?? {}).toEqual({});
-    expect(loop!.days!['2026-11-30']!.statusSeconds).toEqual({ Code: 300, Orient: 240 });
+    expect(loop!.days!['2026-11-30']!.statusSeconds).toEqual({ Code: 300 });
+  });
+
+  it('gives the time a request ended in unnamed to the status the run names when it comes back', async () => {
+    const end = (body: Record<string, unknown>) => call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Done', ...body } });
+    const { stored, runId } = await run({ cadenceSeconds: 3600 });
+    tick(5);
+    // It worked without naming a status, then ended its request to wait for a build.
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    tick(10);
+    await send({ state: 'working', turn: 'start' });
+    expect((await run()).runId).toBe(runId);
+    tick(1);
+    // Its wait is not a status it said: loop end still asks for one.
+    expect((await end({})).status).toBe(409);
+    await call(setLoopStatus, 'POST', '/api/v1/loops/status', { key, body: { loop: stored.id, status: 'Code' } });
+    tick(2);
+    expect((await end({})).status).toBe(200);
+    const [loop] = await loops();
+    expect(loop!.runs[0]!.statusSeconds).toEqual({ Code: 480, Waiting: 600 });
+    expect(loop!.days!['2026-11-30']!.statusSeconds).toEqual({ Code: 480, Waiting: 600 });
   });
 
   it("ends a run its session dropped at the agent's last report, not when the next run starts", async () => {

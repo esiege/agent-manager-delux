@@ -288,8 +288,11 @@ there, ask for another cadence, pause it and comment on it, so the loop works li
    node "$HOME/.agent-manager/agentctl.js" loop status "Build"
    ```
    (`loop run ... --status Build` starts the run in one.) `loop run` lists the statuses the loop
-   used before: reuse them. A run that names none is in Orient until it does, and the first status
-   it names covers the run from its start. A run that did something but named no status can't end
+   used before: reuse them. A run that names none is in Orient until it does, and the status it
+   names then covers the run from its start (and any stretch it left unnamed before its request
+   ended); a run carried on goes back to the status it was in. Orient time a run never names a
+   status for isn't counted as Orient: it shows as "No status named". So name a status early, and
+   use Orient yourself only for real startup. A run that did something but named no status can't end
    until you say which its time was: `loop end "<note>" --status Build`. Time no status covers
    shows as "No status named".
    A status is one of these, and nothing else: Orient, Plan, Code, Build, Tests, Debug, Profile,
