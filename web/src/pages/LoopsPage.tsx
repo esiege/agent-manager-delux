@@ -9,6 +9,8 @@ import {
   CADENCE_STEP_LABEL,
   LOOP_CADENCES,
   LOOP_TITLE_LENGTH,
+  LOOP_SUMMARY_LENGTH,
+  loopSummary,
   autoCadenceSeconds,
   cadenceAllowedGapSeconds,
   type CadenceStep,
@@ -552,6 +554,52 @@ function LoopTitle({ loop, busy, onRename }: { loop: LoopView; busy: boolean; on
         </ActionIcon>
       </Tooltip>
     </Group>
+  );
+}
+
+/** One line on what the loop does, under its name: the owner's own, or one taken from the instructions. Click to change it. */
+function LoopSummary({ loop, busy, compact, onSave }: { loop: LoopView; busy: boolean; compact?: boolean; onSave: (summary: string | null) => Promise<void> }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = loopSummary(loop);
+  const save = async () => {
+    if (draft === null) return;
+    const next = draft.trim().replace(/\s+/g, ' ');
+    if (next === (shown ?? '')) return setDraft(null);
+    try {
+      await onSave(next || null);
+      setDraft(null);
+    } catch {
+      // The error's shown; the edit stays open to try again.
+    }
+  };
+  if (draft !== null) {
+    return (
+      <TextInput
+        size="xs"
+        autoFocus
+        value={draft}
+        maxLength={LOOP_SUMMARY_LENGTH}
+        disabled={busy}
+        onChange={(e) => setDraft(e.currentTarget.value)}
+        onBlur={() => void save()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') void save();
+          if (e.key === 'Escape') setDraft(null);
+        }}
+        placeholder="One line on what it does"
+        aria-label="What the loop does, in one line"
+        description={loop.summary ? 'Empty goes back to a line from its instructions.' : 'Enter to keep it; Escape to leave it.'}
+      />
+    );
+  }
+  return (
+    <Tooltip label={loop.summary ? 'What it does: click to change' : shown ? 'Taken from its instructions: click to write your own' : 'Click to say what it does'} openDelay={400}>
+      <UnstyledButton className="am-loop-summary" onClick={() => setDraft(shown ?? '')} disabled={busy} aria-label={shown ? `What it does: ${shown}. Change it` : 'Say what it does'}>
+        <Text size="sm" c={shown ? undefined : 'dimmed'} fs={shown ? undefined : 'italic'} lineClamp={compact ? 2 : 1}>
+          {shown ?? 'Add a line on what it does'}
+        </Text>
+      </UnstyledButton>
+    </Tooltip>
   );
 }
 
@@ -1257,6 +1305,7 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
                   </Badge>
                 </Tooltip>
               </Group>
+              <LoopSummary loop={loop} busy={busy} compact={compact} onSave={(summary) => change({ summary }, summary ? 'Saved what it does' : 'Back to a line from its instructions', true)} />
               <Text size="xs" c="dimmed" lineClamp={compact ? 1 : undefined}>
                 {loop.project ? `${loop.project} · ` : ''}
                 <Anchor component={Link} to={agentPath(loop.agentId)} size="xs">

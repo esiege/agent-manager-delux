@@ -1938,3 +1938,14 @@ button.am-review-row:hover {
   font-size: var(--mantine-font-size-xs);
   white-space: nowrap;
 }
+
+/* A loop's one line on what it does, under its name: click to change it. */
+.am-loop-summary {
+  display: block;
+  max-width: 100%;
+  border-radius: 4px;
+  margin: 1px 0 2px;
+}
+.am-loop-summary:hover {
+  background: var(--mantine-color-default-hover);
+}
