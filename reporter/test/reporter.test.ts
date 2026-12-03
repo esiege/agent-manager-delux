@@ -9,7 +9,7 @@ import { hasAgentctlHooks, withAgentctlHooks, withoutAgentctlHooks } from '../sr
 import { mkdtempSync, writeFileSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { firstLine, NO_TRANSCRIPT, parseTranscript, parseUsage, readUsage } from '../src/transcript';
+import { firstLine, NO_TRANSCRIPT, parseCommitsMade, parseTranscript, parseUsage, readUsage } from '../src/transcript';
 
 const ctx: PlanContext = {
   machine: 'pc-studio',
@@ -284,6 +284,28 @@ describe('parseTranscript', () => {
   it('turns Markdown into one plain line', () => {
     expect(firstLine('\n\n- [Link](http://x) and *more*', 100)).toBe('Link and *more*');
     expect(firstLine('a'.repeat(50), 10)).toBe('aaaaaaaaa…');
+  });
+});
+
+describe('parseCommitsMade', () => {
+  const line = (o: unknown) => JSON.stringify(o);
+  const user = (text: string) => line({ type: 'user', message: { content: text } });
+  const result = (text: string) => line({ type: 'user', message: { content: [{ type: 'tool_result', content: text }] } });
+
+  it("finds the commits this request's own git printed, newest first, not earlier requests'", () => {
+    const text = [
+      user('Earlier request'),
+      result('[main 0000aaa] Old work\n 1 file changed'),
+      user('Fix the bots'),
+      result('[main (root-commit) 1111bbb] First'),
+      result('Already up to date.'),
+      result('[feature/x-1 2222ccc] Bots: far swaps\n 2 files changed'),
+    ].join('\n');
+    expect(parseCommitsMade(text)).toEqual(['2222ccc', '1111bbb']);
+  });
+
+  it('finds none when the request made no commit', () => {
+    expect(parseCommitsMade([user('Look'), result('a [link] here')].join('\n'))).toEqual([]);
   });
 });
 

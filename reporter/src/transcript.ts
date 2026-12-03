@@ -105,6 +105,40 @@ export function parseTranscript(text: string): TranscriptInfo {
   return { title: customTitle ?? aiTitle, narration };
 }
 
+/** The first line git prints for a commit: "[main 1a2b3c4] Subject", "[main (root-commit) 1a2b3c4] ...". */
+const COMMIT_LINE = /\[(?:detached HEAD|[\w./-]+)(?: \(root-commit\))? ([0-9a-f]{7,40})\] /g;
+
+/**
+ * The commits this request made, newest first: the short ids its own `git commit` output printed
+ * (its tool results, sub-agents' too). In a checkout shared with other agents, HEAD is often
+ * another agent's commit; this is the session's own.
+ */
+export function readCommitsMade(file: string | undefined): string[] {
+  if (!file) return [];
+  try {
+    return parseCommitsMade(readTail(file, TAIL_BYTES));
+  } catch {
+    return [];
+  }
+}
+
+export function parseCommitsMade(text: string): string[] {
+  const lines = text.split('\n');
+  const found: string[] = [];
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const raw = lines[i]!;
+    if (!raw || !raw.includes('"user"')) continue;
+    if (raw.includes('"tool_result"')) {
+      const ids = [...raw.matchAll(COMMIT_LINE)].map((m) => m[1]!);
+      for (const id of ids.reverse()) if (!found.includes(id)) found.push(id);
+      continue;
+    }
+    const line = parse(raw);
+    if (line && isPrompt(line)) break;
+  }
+  return found;
+}
+
 /** The first non-empty line of Markdown as plain text, cut to `max` characters. */
 export function firstLine(text: string, max: number): string | null {
   for (const raw of text.split('\n')) {

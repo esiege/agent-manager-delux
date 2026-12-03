@@ -59,7 +59,7 @@ import { ensureDaemon, runDaemon } from './daemon';
 import { runReview } from './review';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
-import { commitInfo, findRepoRoot, hasUncommittedChanges, projectName, readBranch, readHead } from './git';
+import { commitInfo, findRepoRoot, hasUncommittedChanges, projectName, readBranch, readHead, resolveOwnCommit } from './git';
 import { planHook, type HookInput, type PlannedReport } from './hook';
 import { removeAllInboxes, syncInbox } from './inbox';
 import { paths } from './paths';
@@ -87,7 +87,7 @@ import {
 import { PERMIT_EVENT, hasAgentctlHooks, hasPermitHook, withAgentctlHooks, withoutAgentctlHooks } from './settings';
 import { clearPermits, decisionOutput, permissionAsk, waitForDecision } from './permit';
 import { splitChecks } from './result';
-import { readTranscript, readUsage } from './transcript';
+import { readCommitsMade, readTranscript, readUsage } from './transcript';
 
 const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Manager Delux.
 
@@ -292,9 +292,9 @@ async function hookCommand() {
       const root = findRepoRoot(cwd);
       return root ? readHead(root) : null;
     },
-    commit: (cwd, sha) => {
+    commit: (cwd, sha, transcriptPath) => {
       const root = findRepoRoot(cwd);
-      return root ? commitInfo(root, sha) : null;
+      return root ? commitInfo(root, resolveOwnCommit(root, readCommitsMade(transcriptPath)) ?? sha) : null;
     },
     transcript: readTranscript,
     usage: readUsage,
@@ -463,7 +463,10 @@ async function doneCommand(positional: string[], flags: Record<string, string>, 
   // Only a commit made during this request belongs to this report: HEAD moved, and this request ran
   // a command that may commit (in a checkout shared with other agents, HEAD moves for theirs too).
   const madeNow = head !== null && head !== context.headAtPrompt && Boolean(context.committing);
-  const commit = root && head && madeNow ? commitInfo(root, head) : null;
+  // And HEAD may be another agent's commit made after this one: the commit this request's own
+  // git printed wins.
+  const own = root && madeNow ? resolveOwnCommit(root, readCommitsMade(context.usagePath)) : null;
+  const commit = root && head && madeNow ? commitInfo(root, own ?? head) : null;
   const title = flags.title?.trim() || commit?.subject;
   if (!title) throw new UsageError('No commit since the prompt to take a title from: commit first, or pass --title "<name>"');
 
