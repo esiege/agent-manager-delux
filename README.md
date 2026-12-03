@@ -85,11 +85,11 @@ On a phone:
 
 Requests waiting on you sit at the top. Once you answer, each one shows how far the agent has got: viewed, planning, implementing, done. New requests can also go to your email. Auto-close clears out many at once, for one project or all: ones older than a time you pick, this page, everything the filters show, or all of them, with a reason saved on each. Before anything closes it shows how many will go, broken down by status, game and agent.
 
-![The Feedback tab: requests waiting on you, with status tabs and filters.](Docs/screenshots/feedback/feedback.png)
+![The Feedback tab: three requests waiting on you, each with its pictures or clip.](Docs/screenshots/feedback/feedback.png)
 
-One request, opened from its link:
+Further down each request: pick an answer, rate it, add a note or attach files, then Save or Close.
 
-![One feedback request with its question and answer choices.](Docs/screenshots/feedback/feedback-one-request.png)
+![Three open requests with their answer choices, ratings and notes.](Docs/screenshots/feedback/feedback-one-request.png)
 
 </details>
 
@@ -185,6 +185,8 @@ Further down, its timeline of events:
 <summary><picture><img src="Docs/assets/tab-instructions.svg" alt="Instructions: The sentence that sets an agent up, and a button to update every PC." width="880" align="top"></picture></summary>
 <br>
 
+Send an agent the sentence and it sets itself up. When you deploy a new version, **Auto-update all PCs** moves every connected PC to it: each PC downloads the new `agentctl` at its next heartbeat (about a minute, while a session is open), checks its SHA-256 against what the site deployed, and installs it. No need to visit each machine. `agentctl install --no-auto-update` turns it off on a PC.
+
 ![The Instructions tab: the sentence to copy, and the update and performance options.](Docs/screenshots/instructions/instructions.png)
 
 </details>
@@ -193,17 +195,27 @@ Further down, its timeline of events:
 <summary><picture><img src="Docs/assets/tab-keys.svg" alt="Keys: Make and revoke machine keys and game keys." width="880" align="top"></picture></summary>
 <br>
 
-More in [How keys work](#how-keys-work).
+Anything that isn't you signs in with a key. A **machine key** is for the reporter on one PC; a **game key** can only send performance data, so it's safe in a build. Each key is shown once, and you can revoke one without touching the others. More in [How keys work](#how-keys-work).
 
 ![The Keys tab: machine keys and game keys.](Docs/screenshots/keys/keys.png)
 
 </details>
 
 <details>
-<summary><picture><img src="Docs/assets/tab-settings.svg" alt="Settings: Phone alerts, hidden agents, and which tabs the header shows." width="880" align="top"></picture></summary>
+<summary><picture><img src="Docs/assets/tab-settings.svg" alt="Settings: Claude Code settings per project, phone alerts, and the header's tabs." width="880" align="top"></picture></summary>
 <br>
 
-![The Settings tab.](Docs/screenshots/settings/settings.png)
+**Project settings** sets Claude Code's settings for every session in a project, loops included: when conversations compact, the model and effort, thinking, fast mode, memory, and more. Each PC with a session in the project writes them into the project's `.claude/settings.local.json` and leaves the rest of that file alone. A setting left on Default isn't written.
+
+![Project settings: pick a project, then its context and compaction settings.](Docs/screenshots/settings/project-settings.png)
+
+Model and cost:
+
+![Project settings: model, effort, thinking, fast mode and what goes into every request.](Docs/screenshots/settings/project-settings-model-and-cost.png)
+
+Phone alerts, hidden agents, and which tabs the header shows:
+
+![The Settings tab: alerts, hidden agents and header tabs.](Docs/screenshots/settings/settings.png)
 
 A new phone alert: what to be told about, and for which projects.
 
