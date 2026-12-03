@@ -191,6 +191,35 @@ export function runParts(loop: LoopView, run: LoopRun, now: number): [string, nu
 /** Statuses under this share of the time fold into "more" under the bar. */
 const SMALL_SHARE = 2;
 
+/** The bar's gap between stretches, and a stretch's least width (styles.css .am-shares, .am-share). */
+const SHARE_GAP = 2;
+const SHARE_MIN = 3;
+
+/**
+ * Where stretch i's middle ends up in a bar this wide, as flex lays it out once it has grown: the
+ * gaps and the smallest stretches' least width put it off from its share of the time.
+ */
+function stretchMiddle(grows: number[], i: number, width: number): number {
+  const widths = grows.map(() => 0);
+  const fixed = new Set<number>();
+  for (;;) {
+    const free = width - SHARE_GAP * (grows.length - 1) - fixed.size * SHARE_MIN;
+    const sum = grows.reduce((t, g, j) => (fixed.has(j) ? t : t + g), 0) || 1;
+    let more = false;
+    grows.forEach((g, j) => {
+      if (fixed.has(j)) return;
+      widths[j] = (free * g) / sum;
+      if (widths[j]! < SHARE_MIN) {
+        fixed.add(j);
+        more = true;
+      }
+    });
+    if (!more) break;
+  }
+  fixed.forEach((j) => (widths[j] = SHARE_MIN));
+  return widths.slice(0, i).reduce((t, w) => t + w + SHARE_GAP, 0) + widths[i]! / 2;
+}
+
 /** How wide the bar's callout is (styles.css .am-share-callout). */
 const SHARE_CALLOUT_WIDTH = 240;
 
@@ -215,7 +244,7 @@ function Shares({ parts, label, note }: { parts: Part[]; label: string; note?: s
   // The callout stays inside the bar; its pointer moves to stay over the stretch.
   const center = hovered ? ((parts.slice(0, i).reduce((sum, p) => sum + grow(p), 0) + grow(hovered) / 2) / grown) * 100 : 0;
   const rowWidth = box.current?.offsetWidth ?? 0;
-  const at = (center / 100) * rowWidth;
+  const at = hovered && rowWidth ? stretchMiddle(parts.map(grow), i, rowWidth) : (center / 100) * rowWidth;
   const half = SHARE_CALLOUT_WIDTH / 2;
   const left = rowWidth > SHARE_CALLOUT_WIDTH ? Math.min(Math.max(at, half), rowWidth - half) : at;
   return (
@@ -224,7 +253,7 @@ function Shares({ parts, label, note }: { parts: Part[]; label: string; note?: s
         {hovered && (
           <div
             className="am-run-callout am-share-callout"
-            style={{ left: rowWidth ? `${left}px` : `${center}%`, ['--am-callout-color' as string]: hovered.color, ['--am-pointer-dx' as string]: `${at - left}px` }}
+            style={{ width: SHARE_CALLOUT_WIDTH, left: rowWidth ? `${left}px` : `${center}%`, ['--am-callout-color' as string]: hovered.color, ['--am-pointer-dx' as string]: `${at - left}px` }}
             role="status"
           >
             <div className="am-run-callout-head">
