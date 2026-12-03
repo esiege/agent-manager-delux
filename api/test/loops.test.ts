@@ -416,6 +416,14 @@ describe('loops', () => {
     expect((await call(loopRunDetail, 'GET', `/api/v1/loops/run?loop=${stored.id}&run=${runId}`)).status).toBe(401);
   });
 
+  it("starts the run (and makes the loop) even when its status isn't one of the list, with a warning", async () => {
+    const res = await run({ status: 'Tasks pass for 1612' });
+    expect(res.stored.name).toBe('Balance pass');
+    expect(res.warnings.join(' ')).toContain("isn't one of the statuses");
+    expect((await loops())[0]!.runs).toHaveLength(1);
+    expect((await loops())[0]!.status?.name).toBe('Orient');
+  });
+
   it('requires a status: a run that named none ends only once it says which its time was', async () => {
     const end = (body: Record<string, unknown>) => call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, note: 'Done', ...body } });
     const { stored } = await run();

@@ -804,7 +804,8 @@ function loopFields(r: Reader): LoopSetInput {
 export function validateLoopRun(body: unknown): Result<LoopRunInput> {
   return run(body, 'the start of a loop run', (r) => {
     const value: LoopRunInput = loopFields(r);
-    const status = statusField(r);
+    // A status that isn't one of the list mustn't stop the run (and the loop) from starting.
+    const status = statusField(r, 'status', true);
     if (status) value.status = status;
     const test = r.optionalBool('test');
     if (test !== undefined) value.test = test;
@@ -1043,11 +1044,18 @@ export function validateLoopStatus(body: unknown): Result<LoopStatusInput> {
   });
 }
 
-/** A loop status, cut to its category; a sentence is refused. */
-function statusField(r: Reader, field = 'status'): string | undefined {
+/** A loop status, cut to its category; a sentence is refused, or with `lenient` dropped with a warning. */
+function statusField(r: Reader, field = 'status', lenient = false): string | undefined {
   const status = r.optionalString(field, LIMITS.loopStatusLength, { truncate: true })?.trim();
   if (!status) return undefined;
   const name = standardLoopStatus(status);
+  if (!name && lenient) {
+    r.warnings.push(
+      `${field} "${status}" isn't one of the statuses, so the run started without one. Name one now with \`agentctl loop status\`: ${LOOP_STATUSES.join(', ')}. ` +
+        'Put the details (what, which item, numbers) in the note of `loop end` instead.',
+    );
+    return undefined;
+  }
   if (!name) {
     throw new Invalid(
       `${field} "${status}" isn't one of the statuses. Use one of: ${LOOP_STATUSES.join(', ')}. ` +
