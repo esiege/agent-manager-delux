@@ -26,6 +26,9 @@ import {
   type CreateKeyResponse,
   type HideAgentsResponse,
   type KeysResponse,
+  type ProjectSettingsInput,
+  type ProjectSettingsRecord,
+  type ProjectSettingsResponse,
   type LoopCommentResponse,
   type LoopReview,
   type LoopReviewAskInput,
@@ -148,6 +151,8 @@ export const api = {
   nameMachines: (machines: string[], name: string) => request<MachineNamesResponse>('/machine-names', { method: 'POST', body: { machines, name } }),
   perfSession: (id: string, signal?: AbortSignal) =>
     request<PerfSessionDetailResponse>(`/perf/session?${new URLSearchParams({ id }).toString()}`, { signal }),
+  projectSettings: (signal?: AbortSignal) => request<ProjectSettingsResponse>('/projects/settings', { signal }),
+  saveProjectSettings: (input: ProjectSettingsInput) => request<{ settings: ProjectSettingsRecord }>('/projects/settings', { method: 'POST', body: input }),
   keys: (signal?: AbortSignal) => request<KeysResponse>('/keys', { signal }),
   createKey: (name: string, scope: KeyScope = 'all') => request<CreateKeyResponse>('/keys', { method: 'POST', body: { name, scope } }),
   revokeKey: (id: string) => request<{ key: MachineKey }>('/keys/revoke', { method: 'POST', body: { id } }),

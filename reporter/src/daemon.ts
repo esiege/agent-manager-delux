@@ -14,6 +14,7 @@ import { paths } from './paths';
 import { agentctlState, fileSha256, selfUpdate, settleAttempt, shouldUpdate } from './selfupdate';
 import { isAlive } from './proc';
 import { resumeLoops } from './resume';
+import { applyProjectSettings, clearProjectSettingsAcks, pendingProjectSettingsAcks } from './projectSettings';
 import { reviewLoops } from './review';
 import { post } from './send';
 import { listSessions, listSubagents, pruneSessions, removeSubagent, writeSession, type SessionRecord } from './sessions';

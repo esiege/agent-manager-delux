@@ -27,6 +27,11 @@ export interface Config {
    * On unless turned off.
    */
   autoUpdate?: boolean;
+  /**
+   * False in the config file: this PC doesn't write the owner's project settings into its projects'
+   * .claude/settings.local.json (projectSettings.ts). On unless turned off.
+   */
+  projectSettings?: boolean;
 }
 
 export class ConfigError extends Error {}
@@ -50,5 +55,6 @@ export function loadConfig(): Config {
     ...(saved.messages === true ? { messages: true } : {}),
     ...(saved.approvals === true ? { approvals: true } : {}),
     ...(saved.autoUpdate === false ? { autoUpdate: false } : {}),
+    ...(saved.projectSettings === false ? { projectSettings: false } : {}),
   };
 }
