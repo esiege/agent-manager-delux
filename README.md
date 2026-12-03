@@ -146,12 +146,12 @@ The Plan view measures the same tokens against a subscription instead of API pri
 </details>
 
 <details>
-<summary><picture><img src="Docs/assets/tab-game.svg" alt="Game: How the game your agents are building runs on each machine." width="880" align="top"></picture></summary>
+<summary><picture><img src="Docs/assets/tab-game.svg" alt="Runtime: How what your agents build runs on each machine: frame times, memory and crashes." width="880" align="top"></picture></summary>
 <br>
 
 Sessions grouped by machine, game or build. More in [Performance data from games and apps](#performance-data-from-games-and-apps).
 
-![The Game tab: frame rate and frame times per machine, and the list of sessions.](Docs/screenshots/game/game-performance.png)
+![The Runtime tab: frame rate and frame times per machine, and the list of sessions.](Docs/screenshots/game/game-performance.png)
 
 One session, with its frame rate, frame time and memory over the run:
 
@@ -251,7 +251,7 @@ The reporter sends:
 
 ## Performance data from games and apps
 
-If your agents are building a game or an interactive app, the **Performance** tab shows how it runs on each machine. Each run of the game is a session, and during the run the game sends a sample every few seconds:
+If your agents are building a game or an interactive app, the **Runtime** tab shows how it runs on each machine. Each run of the game is a session, and during the run the game sends a sample every few seconds:
 
 - **Frame times:** FPS, the 50th, 95th and 99th percentile frame times, the slowest frame, and hitch counts. The 99th percentile shows stutter that an average hides.
 - **Where the time goes:** game-thread, render-thread and GPU time, so you can see which one each frame waited on.

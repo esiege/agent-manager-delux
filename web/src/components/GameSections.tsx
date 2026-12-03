@@ -1,4 +1,4 @@
-// The Game tab's two sections: how runs went (Sessions) and how they ended badly (Crashes).
+// The Runtime tab's two sections: how runs went (Sessions) and how they ended badly (Crashes).
 
 import { Tabs } from '@mantine/core';
 import { IconBug, IconGauge } from '@tabler/icons-react';

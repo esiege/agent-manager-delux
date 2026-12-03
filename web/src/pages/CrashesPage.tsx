@@ -1,4 +1,4 @@
-// Crashes, under the Game tab: every crash the games we build reported, newest first, and one crash's page
+// Crashes, under the Runtime tab: every crash the games we build reported, newest first, and one crash's page
 // with what's needed to fix it in readable sections: what crashed, what you were doing, what led
 // up to it, the callstack and the end of the log.
 
