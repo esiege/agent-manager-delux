@@ -20,10 +20,14 @@ export function notifyUndo(message: string, onUndo: () => void): void {
     autoClose: 10000,
     message: (
       <Group justify="space-between" wrap="nowrap" gap="sm">
-        <Text size="sm">{message}</Text>
+        <Text size="sm" style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+          {message}
+        </Text>
+        {/* Never squeezed by a long message: the message wraps instead. */}
         <Button
           size="compact-xs"
           variant="light"
+          style={{ flexShrink: 0 }}
           onClick={() => {
             notifications.hide(id);
             onUndo();
