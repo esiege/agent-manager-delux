@@ -42,6 +42,18 @@ const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : nul
  * The step a task-list tool call puts the agent on: a string, null when the list is done,
  * or undefined when the call says nothing about it.
  */
+/**
+ * Whether a tool call may make a commit: a shell command running a git verb that commits, or
+ * naming a commit or a landing (a script that commits for the agent). Read on this PC only.
+ * Several agents can share one checkout, so a moved HEAD alone doesn't say this session moved it.
+ */
+export function mayCommit(toolName: string, input: unknown): boolean {
+  if (toolName !== 'Bash' && toolName !== 'PowerShell') return false;
+  const command = (input as { command?: unknown } | null)?.command;
+  if (typeof command !== 'string') return false;
+  return /\bgit\b[\s\S]*?\b(commit|merge|cherry-pick|rebase|pull|revert|am)\b|\bcommit|\bland/i.test(command);
+}
+
 export function taskFromTool(toolName: string, input: unknown): string | null | undefined {
   if (toolName === 'TodoWrite') {
     const todos = (input as { todos?: unknown } | null)?.todos;

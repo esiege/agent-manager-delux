@@ -460,8 +460,9 @@ async function doneCommand(positional: string[], flags: Record<string, string>, 
     throw new UncommittedError('There are uncommitted changes. Commit the work first (the report links to the commit), or pass --uncommitted.');
   }
   const head = root ? readHead(root) : null;
-  // Only a commit made during this request belongs to this report.
-  const madeNow = head !== null && head !== context.headAtPrompt;
+  // Only a commit made during this request belongs to this report: HEAD moved, and this request ran
+  // a command that may commit (in a checkout shared with other agents, HEAD moves for theirs too).
+  const madeNow = head !== null && head !== context.headAtPrompt && Boolean(context.committing);
   const commit = root && head && madeNow ? commitInfo(root, head) : null;
   const title = flags.title?.trim() || commit?.subject;
   if (!title) throw new UsageError('No commit since the prompt to take a title from: commit first, or pass --title "<name>"');
@@ -480,7 +481,7 @@ async function doneCommand(positional: string[], flags: Record<string, string>, 
       pushed: commit ? commit.pushed : null,
     },
   });
-  writeContext(s.sessionId, { ...context, ...(head ? { headAtPrompt: head } : {}), reported: true });
+  writeContext(s.sessionId, { ...readContext(s.sessionId), ...(head ? { headAtPrompt: head } : {}), reported: true, committing: undefined });
   console.log(`Reported "${title}" for ${s.name}: ${res.agentUrl}`);
   if (commit && !commit.pushed) console.log('The commit is not pushed yet: its link works once it is.');
   if (!commit && !('uncommitted' in flags)) console.log('No commit was made during this request, so the report has no commit link.');
