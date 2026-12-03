@@ -137,7 +137,7 @@ A loop's Runs tab: each run as a bar, coloured by what the agent was doing.
 
 Review makes a loop better. The manager first flags what its own numbers show, such as a slow start, runs with nothing to do, or time spent waiting on another loop's lock. A fresh, read-only session in the loop's folder then explains why, from the project and the loop's latest runs, and suggests changes, the one that saves most first. Each suggestion has Do it, which asks the loop's agent to make the change, and Skip. Once a few runs have ended, each done suggestion shows its effect: run time, tokens, idle runs and finished work, before and after.
 
-![A review of the Graphics loop: the reviewer's summary, then its suggestions, each done by the loop's agent with its effect on the runs since.](Docs/screenshots/loops/loop-review.png)
+![A review of the Optimize loop: the reviewer's summary, then its suggestions, each done by the loop's agent. Since then a run takes 62 seconds instead of 2 minutes and finishes more work.](Docs/screenshots/loops/loop-review.png)
 
 </details>
 
@@ -160,6 +160,10 @@ The stories that took the most time:
 The Plan view measures the same tokens against a subscription instead of API prices:
 
 ![The Reporting tab in Plan view.](Docs/screenshots/reporting/reporting-plan-view.png)
+
+Computer usage, at the bottom of the page: each PC's CPU, memory, GPU and disks, measured every minute while a Claude Code session is open on it.
+
+![Computer usage: one row per PC with bars for CPU, memory, GPU and each disk.](Docs/screenshots/reporting/computer-usage.png)
 
 </details>
 
