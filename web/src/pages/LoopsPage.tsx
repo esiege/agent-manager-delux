@@ -34,6 +34,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow, NOTHING, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
 import { LoopReviewButton } from '../components/LoopReview';
+import { LoopRunSettingsButton } from '../components/LoopRunSettings';
 import { NewLoopButton } from '../components/NewLoop';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
@@ -1315,6 +1316,7 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
               </Text>
             </div>
             <Group gap="xs" wrap="nowrap" align="flex-start">
+            <LoopRunSettingsButton loop={loop} busy={busy} onSave={(runSettings) => change({ runSettings }, runSettings ? 'Saved: its session gets them the next time the manager starts or resumes it' : 'Back to the defaults', true)} />
             <LoopReviewButton loop={loop} loops={loops} onChanged={onChanged} />
             {/* With its agent gone, a new session in the project picks it up by its name, history and all. */}
             {status === 'stopped' && !loop.paused && <RestartLoop loop={loop} onChanged={onChanged} />}

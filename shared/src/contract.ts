@@ -971,6 +971,8 @@ export interface LoopResumeOrder {
   agentId: string;
   name: string;
   cadenceSeconds: number | null;
+  /** The loop's model, effort and so on: the session is reopened with them. */
+  runSettings?: import('./loopRunSettings').LoopRunSettings | null;
 }
 
 /** POST /api/v1/loops/resume-ack, with a machine key: what agentctl did with a resume order. */
@@ -1866,6 +1868,8 @@ export interface Loop {
   title?: string | null;
   /** The owner's one line on what it does, shown under its name. Unset, the card takes one from the instructions (loopSummary). */
   summary?: string | null;
+  /** What its session runs with (model, effort, fast mode, compact at), given when the manager starts or resumes it. */
+  runSettings?: import('./loopRunSettings').LoopRunSettings | null;
   /** The owner set its cadence to follow its runs: after each run it's asked for autoCadenceSeconds(runs). */
   autoCadence?: boolean;
   /** The owner asked to resume it: its PC's heartbeat reopens the session that ran it. */
@@ -2221,6 +2225,8 @@ export interface LoopUpdateInput {
   title?: string | null;
   /** One line on what it does; null or empty goes back to the one taken from the instructions. */
   summary?: string | null;
+  /** Null goes back to the project's settings. */
+  runSettings?: import('./loopRunSettings').LoopRunSettings | null;
   /** True asks for the cadence its runs take (autoCadenceSeconds), and keeps it there; a wantedCadenceSeconds turns it off. */
   autoCadence?: boolean;
 }

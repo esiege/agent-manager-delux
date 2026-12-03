@@ -7,6 +7,7 @@ export * from './pricing';
 export * from './perf';
 export * from './feedback';
 export * from './loops';
+export * from './loopRunSettings';
 export * from './loopReview';
 export * from './projectSettings';
 export * from './loopDraft';

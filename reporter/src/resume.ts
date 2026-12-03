@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { paths } from './paths';
-import { cadenceFlag, newLoopPrompt, type LoopResumeAckInput, type LoopResumeOrder, type LoopStartAckInput, type LoopStartOrder } from '@agent-manager-delux/shared';
+import { cadenceFlag, loopLaunchArgs, loopSettingsFile, newLoopPrompt, type LoopRunSettings, type LoopResumeAckInput, type LoopResumeOrder, type LoopStartAckInput, type LoopStartOrder } from '@agent-manager-delux/shared';
 import { findRepoRoot } from './git';
 import type { Config } from './config';
 import { logLine } from './files';
@@ -39,7 +39,7 @@ const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
  * take the new one for a session nested in it and refuse to start. Those are cleared first. When
  * Claude Code ends, it writes its exit code to `done`, and a failure keeps the window open.
  */
-export function resumeScript(session: Pick<SessionRecord, 'sessionId' | 'cwd'>, prompt: string, done: string, inherited: string[]): string | null {
+export function resumeScript(session: Pick<SessionRecord, 'sessionId' | 'cwd'>, prompt: string, done: string, inherited: string[], flags: string[] = []): string | null {
   if (!SESSION_ID.test(session.sessionId)) return null;
   const clean = (s: string) => s.replace(/["%^&|<>\r\n]/g, '');
   return [
@@ -48,7 +48,7 @@ export function resumeScript(session: Pick<SessionRecord, 'sessionId' | 'cwd'>, 
     `title Loop: ${clean(prompt).slice(0, 60)}`,
     `cd /d "${clean(session.cwd)}"`,
     // `call`, so a claude.cmd (an npm install) comes back here when it ends.
-    `call claude --resume ${session.sessionId} "${clean(prompt)}"`,
+    `call claude --resume ${session.sessionId}${flags.map((f) => ` ${f}`).join('')} "${clean(prompt)}"`,
     `set CODE=%ERRORLEVEL%`,
     // The redirect first: "echo 3> file" would redirect stream 3.
     `> "${clean(done)}" echo %CODE%`,
@@ -100,6 +100,18 @@ export function resumeCommand(script: string, platform = process.platform, hidde
   return { file, args: [`/d /c start "Loop" ${quoted}`] };
 }
 
+/**
+ * The flags that give a session the loop's own model, effort and so on. Fast mode and compact-at
+ * have no flag of their own, so they go in a settings file beside the script, for --settings.
+ */
+export function launchFlags(dir: string, key: string, settings: LoopRunSettings | null | undefined): string[] {
+  const content = loopSettingsFile(settings);
+  const file = content ? join(dir, `${key}.settings.json`) : null;
+  if (file && content) writeFileSync(file, `${JSON.stringify(content, null, 2)}
+`);
+  return loopLaunchArgs(settings, file);
+}
+
 /** How long a reopened session must last for Resume to count as working. */
 const SETTLE_MS = 20_000;
 
@@ -143,9 +155,10 @@ export async function resumeLoops(config: Config, orders: LoopResumeOrder[] | un
     const file = join(dir, `${order.loop}.cmd`);
     rmSync(done, { force: true });
     // A session that ran in VS Code comes back there, through the extension; others in a console.
-    const inVscode = session.details.surface === 'vscode';
-    const build = inVscode ? vscodeResumeScript : resumeScript;
-    const script = build(session, resumePrompt(order), done, Object.keys(process.env));
+    // The extension's link takes no flags, so a loop with its own model and so on opens in a console.
+    const flags = launchFlags(dir, order.loop, order.runSettings);
+    const inVscode = session.details.surface === 'vscode' && flags.length === 0;
+    const script = inVscode ? vscodeResumeScript(session, resumePrompt(order), done, Object.keys(process.env)) : resumeScript(session, resumePrompt(order), done, Object.keys(process.env), flags);
     const command = script ? resumeCommand(file, process.platform, inVscode) : null;
     if (!script || !command) {
       await fail('Its session id is not one agentctl can pass on');
@@ -192,14 +205,14 @@ function spawnWindow(command: { file: string; args: string[]; hidden?: boolean }
 // ---- New loops: a fresh session in the project's folder ----
 
 /** The batch file that starts a new session with the loop's prompt, in a console of its own. */
-export function newLoopScript(cwd: string, prompt: string, done: string, inherited: string[]): string {
+export function newLoopScript(cwd: string, prompt: string, done: string, inherited: string[], flags: string[] = []): string {
   const clean = (s: string) => s.replace(/["%^&|<>\r\n]/g, '');
   return [
     '@echo off',
     ...inherited.filter((n) => /^CLAUDE(CODE|_CODE_\w+)$/.test(n)).map((n) => `set ${n}=`),
     `title Loop: ${clean(prompt).slice(0, 60)}`,
     `cd /d "${clean(cwd)}"`,
-    `call claude "${clean(prompt)}"`,
+    `call claude${flags.map((f) => ` ${f}`).join('')} "${clean(prompt)}"`,
     `set CODE=%ERRORLEVEL%`,
     `> "${clean(done)}" echo %CODE%`,
     'if not "%CODE%"=="0" (echo. & echo Claude Code ended with code %CODE%. & pause)',
@@ -249,7 +262,7 @@ export async function startLoops(config: Config, orders: LoopStartOrder[] | unde
     rmSync(done, { force: true });
     const prompt = newLoopPrompt(safeLoopName(order.name), order.cadenceSeconds);
     try {
-      writeFileSync(file, newLoopScript(folder, prompt, done, Object.keys(process.env)));
+      writeFileSync(file, newLoopScript(folder, prompt, done, Object.keys(process.env), launchFlags(dir, `new-${order.draft}`, order.runSettings)));
       const command = resumeCommand(file);
       if (!command) throw new Error('no way to open a window here');
       await open(command, folder);

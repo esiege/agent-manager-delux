@@ -23,6 +23,8 @@ describe('resume', () => {
     expect(script).not.toContain('set CLAUDE_SETTINGS_PATH=');
     expect(script).toContain(`call claude --resume ${SID} "/loop 30m go"`);
     expect(resumeScript({ sessionId: 'x & calc', cwd: 'C:\\' }, 'p', 'd', [])).toBeNull();
+    // The loop's own model and so on go on the command line.
+    expect(resumeScript({ sessionId: SID, cwd: 'C:\\r' }, 'go', 'd', [], ['--model', 'sonnet', '--effort', 'low'])).toContain(`call claude --resume ${SID} --model sonnet --effort low "go"`);
     expect(resumeCommand('C:\\a\\b.cmd', 'win32')?.args[0]).toBe('/d /c start "Loop" "C:\\a\\b.cmd"');
     expect(resumeCommand('/a/b', 'linux')).toBeNull();
   });

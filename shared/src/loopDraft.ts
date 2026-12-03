@@ -4,6 +4,7 @@
 // project takes its instructions from it.
 
 import { cadenceFlag } from './loops';
+import type { LoopRunSettings } from './loopRunSettings';
 
 /** Names a loop can have: they go into a prompt and a command line, so no quotes or shell specials. */
 export const LOOP_DRAFT_NAME = /^[\p{L}\p{N} ()._,:'-]{1,80}$/u;
@@ -31,6 +32,8 @@ export interface LoopDraft {
   goal: string | null;
   instructions: string;
   cadenceSeconds: number;
+  /** What its session runs with: the PC starts it with these, and the loop keeps them. */
+  runSettings?: LoopRunSettings | null;
   by: string;
   createdAt: string;
   /** Set when the owner asked a PC to start it. */
@@ -47,6 +50,7 @@ export interface LoopDraftInput {
   goal?: string | null;
   instructions: string;
   cadenceSeconds: number;
+  runSettings?: LoopRunSettings | null;
   machine?: string | null;
 }
 
@@ -67,6 +71,7 @@ export interface LoopStartOrder {
   project: string;
   name: string;
   cadenceSeconds: number;
+  runSettings?: LoopRunSettings | null;
 }
 
 /** POST /api/v1/loops/new-ack, with a machine key: how starting it went. */
