@@ -152,6 +152,48 @@ export function commitInfo(repoRoot: string, sha: string): CommitInfo | null {
   }
 }
 
+/**
+ * The full id of the newest of `ids` (short commit ids, newest first) this repo has. One since
+ * rebased onto HEAD's line (a pull) is found there by its subject. A commit already there at
+ * `since` (HEAD when the request began) is older work merely shown, and skipped. Null when none is.
+ */
+export function resolveOwnCommit(repoRoot: string, ids: string[], since?: string): string | null {
+  for (const id of ids) {
+    let sha: string;
+    try {
+      sha = git(repoRoot, ['rev-parse', '--verify', '--quiet', `${id}^{commit}`]);
+    } catch {
+      continue;
+    }
+    if (!sha) continue;
+    if (since) {
+      try {
+        git(repoRoot, ['merge-base', '--is-ancestor', sha, since]);
+        continue;
+      } catch {
+        // Made since the request began.
+      }
+    }
+    try {
+      git(repoRoot, ['merge-base', '--is-ancestor', sha, 'HEAD']);
+      return sha;
+    } catch {
+      // Not on HEAD's line: rebased, or on another branch.
+    }
+    try {
+      const subject = git(repoRoot, ['log', '-1', '--format=%s', sha]);
+      const copy = git(repoRoot, ['log', '-n200', '--format=%H%x09%s', 'HEAD'])
+        .split('\n')
+        .find((l) => l.slice(l.indexOf('\t') + 1) === subject);
+      if (copy) return copy.slice(0, copy.indexOf('\t'));
+    } catch {
+      // Keep the commit as printed.
+    }
+    return sha;
+  }
+  return null;
+}
+
 /** True when the working tree has changes that aren't committed. Null when git can't tell. */
 export function hasUncommittedChanges(repoRoot: string): boolean | null {
   try {
