@@ -19,7 +19,7 @@ import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopRev
 import { listProjectSettings, saveProjectSettings } from './handlers/projects';
 import { listLoopDrafts, loopStartAck, saveLoopDraft } from './handlers/loopDrafts';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
-import { addReleaseNotes, addReleaseScreenshot, createRelease, deleteRelease, listReleases, moveReleases, releaseScreenshot } from './handlers/releases';
+import { addReleaseNotes, addReleaseScreenshot, createRelease, deleteRelease, listReleases, listReleaseSettings, moveReleases, releasePlan, releaseScreenshot, saveReleaseSettings } from './handlers/releases';
 import {
   addAnswerMedia,
   addFeedbackMedia,
@@ -97,6 +97,9 @@ register('createRelease', 'POST', 'v1/releases', createRelease);
 register('listReleases', 'GET', 'v1/releases', listReleases);
 register('deleteRelease', 'POST', 'v1/releases/delete', deleteRelease);
 register('moveReleases', 'POST', 'v1/releases/move', moveReleases);
+register('releaseSettings', 'GET', 'v1/releases/settings', listReleaseSettings);
+register('saveReleaseSettings', 'POST', 'v1/releases/settings', saveReleaseSettings);
+register('releasePlan', 'GET', 'v1/releases/plan', releasePlan);
 register('addReleaseNotes', 'POST', 'v1/releases/notes', addReleaseNotes);
 register('addReleaseScreenshot', 'POST', 'v1/releases/screenshot', addReleaseScreenshot);
 register('releaseScreenshot', 'GET', 'v1/releases/screenshot', releaseScreenshot);

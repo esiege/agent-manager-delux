@@ -1,6 +1,6 @@
 # Agent Manager Delux: update to the latest
 
-Updated: **2026-12-02** · Instructions version: **18**
+Updated: **2026-12-03** · Instructions version: **19**
 
 You are an AI agent on a PC that already reports to Agent Manager Delux, and the person wants this PC on the latest version. This page tells you how. It takes a minute and changes nothing else on the PC. (Setting up a new PC? Use `$MANAGER_URL/instructions.md` instead.)
 
@@ -12,7 +12,7 @@ Run:
 node "$HOME/.agent-manager/agentctl.js" version
 ```
 
-- It prints `agentctl, instructions version 18 (2026-12-02)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
+- It prints `agentctl, instructions version 19 (2026-12-03)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
 - It prints an older version, a version without a date, or nothing (the file is missing): follow the steps below. If the file is missing, this PC was never set up: follow `$MANAGER_URL/instructions.md` instead.
 
 - **`$MANAGER_URL`** below means the address you fetched this page from, without `/update.md` (for example `https://agents.example.net`).
@@ -47,7 +47,7 @@ Don't read all of `$MANAGER_URL/instructions.md` for this: `changes` prints just
    node "$HOME/.agent-manager/agentctl.js" install --allow-messages
    ```
 4. Check:
-   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 16`.
+   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 19`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Updates: on`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Hooks: installed`, `Messages: on` and `Connection: OK`.
 5. Update the `## Agent Manager Delux` section (older installs call it `## Agent Manager`) of the user's `~/.claude/CLAUDE.md` (and of the project's `CLAUDE.md`, if it has one) to the text below. Replace the old section rather than adding a second one; add it if there is none. Leave the rest of the file alone.
@@ -71,8 +71,10 @@ Don't read all of `$MANAGER_URL/instructions.md` for this: `changes` prints just
      work: `feedback status <id> planning`, then `implementing`, then
      `closed --note "<what you did, in their words>"`. If you have more questions, ask them with
      `feedback ask ... --follows <id>` instead.
-   - When you ship a release (a tag, a build, a store update), announce it on the Releases tab with
-     its link, change notes and what the person should know about it:
+   - Before you ship a release, run `node "$HOME/.agent-manager/agentctl.js" release plan` and follow it:
+     the version to give it and whether one is due (the person sets the cadence and versioning on the
+     Releases tab; never raise the first number). When you ship one (a tag, a build, a store update),
+     announce it on the Releases tab with its link, change notes and what the person should know about it:
      `node "$HOME/.agent-manager/agentctl.js" release "<version>" --url <where it is> --notes "<Markdown change notes>" --comment "<what to try first; what's rough>"`
    - When you run a loop (work you repeat on a schedule, such as with /loop), start every run with
      `node "$HOME/.agent-manager/agentctl.js" loop run "<the loop's name>" --every <5m|30m|1h|1d>`

@@ -19,6 +19,7 @@ import {
   type CrashRecord,
   type MachineRecord,
   type ProjectSettingsRecord,
+  type ReleaseSettingsRecord,
   type LoopDraft,
   type Feedback,
   type Loop,
@@ -433,6 +434,13 @@ export class CosmosStore implements Store {
   async putProjectSettings(records: ProjectSettingsRecord[]) {
     await (await this.c('settings')).items.upsert({ id: PROJECT_SETTINGS_ID, records });
   }
+  async getReleaseSettings() {
+    const doc = await this.read<{ id: string; records: ReleaseSettingsRecord[] }>('settings', RELEASE_SETTINGS_ID, RELEASE_SETTINGS_ID);
+    return doc?.records ?? [];
+  }
+  async putReleaseSettings(records: ReleaseSettingsRecord[]) {
+    await (await this.c('settings')).items.upsert({ id: RELEASE_SETTINGS_ID, records });
+  }
   async getLoopDrafts() {
     const doc = await this.read<{ id: string; drafts: LoopDraft[] }>('settings', LOOP_DRAFTS_ID, LOOP_DRAFTS_ID);
     return doc?.drafts ?? [];
@@ -446,4 +454,5 @@ const UPDATE_REQUEST_ID = 'agentctl-update-request';
 const MACHINE_NAMES_ID = 'machine-names';
 const PROJECT_SETTINGS_ID = 'project-settings';
 const LOOP_DRAFTS_ID = 'loop-drafts';
+const RELEASE_SETTINGS_ID = 'release-settings';
 

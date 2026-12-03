@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **18** · Updated: **2026-12-02**
+Instructions version: **19** · Updated: **2026-12-03**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 19 · 2026-12-03
+
+- **Release settings**: the person sets each game's release cadence (when they say, on a schedule, or after a number of finished stories) and versioning on the Releases tab. Versions are MAJOR.MINOR.PATCH: MAJOR is the person's alone, MINOR goes up for a release with enough finished stories since the last one (15 unless they say otherwise), PATCH for anything smaller, such as a critical fix. **Before you ship a release, run `agentctl release plan`**: it gives the version to use and whether a release is due. A release that raises MAJOR, or MINOR too early, gets a warning back. If this project's own instructions (its `CLAUDE.md`, a release script or skill) set versioning rules of their own, point them at `agentctl release plan` instead. The release line in the `CLAUDE.md` section changes: see step 5 of `$MANAGER_URL/update.md`.
 
 ### Version 18 · 2026-12-02
 
@@ -179,8 +183,10 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
   work: `feedback status <id> planning`, then `implementing`, then
   `closed --note "<what you did, in their words>"`. If you have more questions, ask them with
   `feedback ask ... --follows <id>` instead.
-- When you ship a release (a tag, a build, a store update), announce it on the Releases tab with
-  its link, change notes and what the person should know about it:
+- Before you ship a release, run `node "$HOME/.agent-manager/agentctl.js" release plan` and follow it:
+  the version to give it and whether one is due (the person sets the cadence and versioning on the
+  Releases tab; never raise the first number). When you ship one (a tag, a build, a store update),
+  announce it on the Releases tab with its link, change notes and what the person should know about it:
   `node "$HOME/.agent-manager/agentctl.js" release "<version>" --url <where it is> --notes "<Markdown change notes>" --comment "<what to try first; what's rough>"`
 - When you run a loop (work you repeat on a schedule, such as with /loop), start every run with
   `node "$HOME/.agent-manager/agentctl.js" loop run "<the loop's name>" --every <5m|30m|1h|1d>`
@@ -250,6 +256,14 @@ node "$HOME/.agent-manager/agentctl.js" release "v0.20.0"   --url https://github
 - **`--date <YYYY-MM-DD>`** is when it came out; it defaults to now. Give it when announcing an older release, so the list stays in release order.
 - Sending the same game, product and version again **corrects** that release instead of adding another: only what you give changes, and `--url` isn't needed then. `agentctl release "v0.20.0" --notes-file CHANGELOG-0.20.md` fixes the notes; `--date 2025-03-14` fixes the date; an empty value clears one (`--comment ""`, `--link ""`).
 - `agentctl release list [--game <name>] [--type <type>]` lists the releases sent so far; `--json` on either prints JSON.
+
+**Which version, and when.** The person sets each game's release settings on the Releases tab (or one set for every game). Before you ship, run `agentctl release plan` (`--game`, `--product` as above; `--json` for scripts). It prints:
+
+- **The cadence** and whether a release is **due**: *when the person says* (never due by itself), *on a schedule* (days and a time in a time zone: due once a scheduled time passed since the last release and something was finished since), or *after finished stories* (due once that many are finished since the last release).
+- **The next version**, by Semantic Versioning's MAJOR.MINOR.PATCH: MAJOR is the person's, so never raise it; MINOR goes up (PATCH back to 0) when enough stories are finished since the last release; anything smaller raises PATCH. A finished story is one you named with `agentctl story` and reported with `agentctl done`; a `done` without a story counts as one.
+- **A critical fix's version**, when the person allows fixes between scheduled releases: ship it as that patch.
+
+A new release whose version raises MAJOR, or MINOR with too few stories, is still announced, with a warning back: say why in `--comment` if it was meant.
 
 ### Running a loop
 
