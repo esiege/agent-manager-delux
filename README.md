@@ -107,6 +107,10 @@ The newest release of each project is marked Latest. You can add playtest notes 
 
 ![The Releases tab: the latest release of each project with its change notes.](Docs/screenshots/releases/releases.png)
 
+Collapse all folds every release to one line, so you can run down a project's whole history: version, title and date, newest first. Click one to open its notes again.
+
+![The Releases tab with every release folded: sixteen versions across four projects.](Docs/screenshots/releases/releases-collapsed.png)
+
 </details>
 
 <details>
@@ -120,6 +124,10 @@ Each loop's card shows whether it's running or waiting, what its last runs did a
 A loop's Runs tab: each run as a bar, coloured by what the agent was doing.
 
 ![Two loop cards opened to their Runs tab.](Docs/screenshots/loops/loop-runs.png)
+
+Review makes a loop better. The manager first flags what its own numbers show, such as a slow start, runs with nothing to do, or time spent waiting on another loop's lock. A fresh, read-only session in the loop's folder then explains why, from the project and the loop's latest runs, and suggests changes, the one that saves most first. Each suggestion has Do it, which asks the loop's agent to make the change, and Skip. Once a few runs have ended, each done suggestion shows its effect: run time, tokens, idle runs and finished work, before and after.
+
+![A loop review: five suggestions, two done with their effect, one with the agent and two skipped, then the issues found and what the numbers showed.](Docs/screenshots/loops/loop-review.png)
 
 </details>
 
