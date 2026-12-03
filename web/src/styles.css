@@ -1458,12 +1458,70 @@ button.am-review-row:hover {
   margin-bottom: var(--mantine-spacing-sm);
 }
 
+.am-shares-wrap {
+  position: relative;
+}
+
 .am-shares {
   display: flex;
   gap: 2px;
   height: 36px;
   overflow: hidden;
   border-radius: var(--mantine-radius-sm);
+}
+
+/* Hovered, a stretch grows (at least a fifth of the bar) and the others dim, as on the Runs tab. */
+.am-shares .am-share {
+  cursor: default;
+  transition:
+    flex-grow 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    filter 220ms;
+}
+
+.am-shares[data-hovering] {
+  overflow: visible;
+}
+
+.am-shares[data-hovering] .am-share:first-child {
+  border-radius: var(--mantine-radius-sm) 0 0 var(--mantine-radius-sm);
+}
+
+.am-shares[data-hovering] .am-share:last-child {
+  border-radius: 0 var(--mantine-radius-sm) var(--mantine-radius-sm) 0;
+}
+
+.am-shares[data-hovering] .am-share:not([data-hover]) {
+  filter: saturate(0.6) brightness(0.8);
+}
+
+.am-shares .am-share[data-hover] {
+  position: relative;
+  z-index: 1;
+  border-radius: 3px;
+  transform: scaleY(1.18);
+  filter: brightness(1.15);
+  box-shadow: 0 0 0 1px color-mix(in srgb, white 35%, transparent);
+}
+
+.am-share-callout {
+  width: 240px;
+}
+
+.am-share-item {
+  cursor: default;
+  transition: border-color 150ms, background-color 150ms;
+}
+
+.am-share-item[data-hover] {
+  border-color: var(--mantine-color-dimmed);
+  background: var(--mantine-color-default-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-shares .am-share {
+    transition: none;
+  }
 }
 
 .am-share {

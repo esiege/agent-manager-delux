@@ -3,8 +3,8 @@
 // status for each loop's ring, run columns and Runs tab.
 
 import { LOOP_STATUS_LOCKED, LOOP_STATUS_WAITING, loopJobEnd, loopJobStretches, shownLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
-import { Paper, SegmentedControl, Text, Tooltip, UnstyledButton } from '@mantine/core';
-import { useState } from 'react';
+import { Paper, SegmentedControl, Text, UnstyledButton } from '@mantine/core';
+import { useRef, useState } from 'react';
 import { formatHours } from '../lib/reporting';
 
 export const METRIC_PERIODS = [
@@ -191,35 +191,67 @@ export function runParts(loop: LoopView, run: LoopRun, now: number): [string, nu
 /** Statuses under this share of the time fold into "more" under the bar. */
 const SMALL_SHARE = 2;
 
-/** A bar of shares, with a chip for each under it: its share, and its hours on hover. */
-function Shares({ parts, label }: { parts: Part[]; label: string }) {
+/** How wide the bar's callout is (styles.css .am-share-callout). */
+const SHARE_CALLOUT_WIDTH = 240;
+
+/**
+ * A bar of shares, with a chip for each under it. Hovering a stretch, or its chip, grows it to at
+ * least a fifth of the bar and shows a callout above it, as a run's bar does on the Runs tab.
+ */
+function Shares({ parts, label, note }: { parts: Part[]; label: string; note?: string }) {
   const [all, setAll] = useState(false);
+  const [hover, setHover] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
   const total = parts.reduce((sum, p) => sum + p.seconds, 0);
   if (total <= 0) return null;
   const percent = (p: Part) => (p.seconds / total) * 100;
   const big = parts.filter((p) => percent(p) >= SMALL_SHARE || p.name === UNNAMED);
   const small = parts.length - big.length;
   const shown = all || small <= 1 ? parts : big;
+  const grow = (p: Part) => Math.max(p.seconds, p.name === hover ? total * 0.2 : 0);
+  const grown = parts.reduce((sum, p) => sum + grow(p), 0);
+  const i = parts.findIndex((p) => p.name === hover);
+  const hovered = i >= 0 ? parts[i]! : null;
+  // The callout stays inside the bar; its pointer moves to stay over the stretch.
+  const center = hovered ? ((parts.slice(0, i).reduce((sum, p) => sum + grow(p), 0) + grow(hovered) / 2) / grown) * 100 : 0;
+  const rowWidth = box.current?.offsetWidth ?? 0;
+  const at = (center / 100) * rowWidth;
+  const half = SHARE_CALLOUT_WIDTH / 2;
+  const left = rowWidth > SHARE_CALLOUT_WIDTH ? Math.min(Math.max(at, half), rowWidth - half) : at;
   return (
     <div>
-      <div className="am-shares" role="img" aria-label={`${label}: ${parts.map((p) => `${p.name} ${Math.round(percent(p))}%`).join(', ')}`}>
-        {parts.map((p) => (
-          <Tooltip key={p.name} label={`${p.name}: ${percent(p).toFixed(1)}%, ${formatHours(p.seconds / 3600)}`} openDelay={100}>
-            <span className="am-share" style={{ flexGrow: p.seconds, background: p.color }}>
-              {percent(p) >= 4 ? `${Math.round(percent(p))}%` : ''}
+      <div className="am-shares-wrap" ref={box} onMouseLeave={() => setHover(null)}>
+        {hovered && (
+          <div
+            className="am-run-callout am-share-callout"
+            style={{ left: rowWidth ? `${left}px` : `${center}%`, ['--am-callout-color' as string]: hovered.color, ['--am-pointer-dx' as string]: `${at - left}px` }}
+            role="status"
+          >
+            <div className="am-run-callout-head">
+              <span className="am-share-dot" style={{ background: hovered.color }} aria-hidden />
+              <strong>{hovered.name}</strong>
+              <span className="am-run-callout-time">
+                {percent(hovered).toFixed(1)}% · {formatHours(hovered.seconds / 3600)}
+              </span>
+            </div>
+            {note && <div className="am-run-callout-note">{note}</div>}
+          </div>
+        )}
+        <div className="am-shares" data-hovering={hovered ? true : undefined} role="img" aria-label={`${label}: ${parts.map((p) => `${p.name} ${Math.round(percent(p))}%`).join(', ')}`}>
+          {parts.map((p) => (
+            <span key={p.name} className="am-share" data-hover={p.name === hover || undefined} onMouseEnter={() => setHover(p.name)} style={{ flexGrow: grow(p), background: p.color }}>
+              {percent(p) >= 4 || p.name === hover ? `${Math.round(percent(p))}%` : ''}
             </span>
-          </Tooltip>
-        ))}
+          ))}
+        </div>
       </div>
       <div className="am-share-legend">
         {shown.map((p) => (
-          <Tooltip key={p.name} label={formatHours(p.seconds / 3600)} openDelay={100}>
-            <span className="am-share-item">
-              <span className="am-share-dot" style={{ background: p.color }} aria-hidden />
-              <span>{p.name}</span>
-              <span className="am-share-pct">{percent(p) < 1 ? '<1' : Math.round(percent(p))}%</span>
-            </span>
-          </Tooltip>
+          <span key={p.name} className="am-share-item" data-hover={p.name === hover || undefined} onMouseEnter={() => setHover(p.name)} onMouseLeave={() => setHover(null)}>
+            <span className="am-share-dot" style={{ background: p.color }} aria-hidden />
+            <span>{p.name}</span>
+            <span className="am-share-pct">{percent(p) < 1 ? '<1' : Math.round(percent(p))}%</span>
+          </span>
         ))}
         {small > 1 && (
           <UnstyledButton className="am-share-item am-share-more" onClick={() => setAll((a) => !a)} aria-expanded={all}>
@@ -283,7 +315,7 @@ export function LoopMetrics({ all, onDays }: { all: LoopsTotals; onDays: (value:
           No runs in the last {periodLabel(days)}.
         </Text>
       ) : (
-        <Shares parts={statusParts} label="What the runs were doing" />
+        <Shares parts={statusParts} label="What the runs were doing" note={`Of all loops' run time in the last ${periodLabel(days)}`} />
       )}
     </Paper>
   );
