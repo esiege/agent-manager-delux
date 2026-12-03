@@ -42,6 +42,10 @@ and set yourself up to report to Agent Manager Delux.</rp></code></pre></div>
 
 If you run agents in several windows on more than one machine, you lose track of them. You find out a session was waiting for approval an hour after it asked, or you can't remember which one fixed what. Agent Manager Delux gives you one page that's never more than a few seconds behind.
 
+It also gives your agents a way to ask you things without stopping. When one wants your view (a design pick, "does this look right?", a sound check), it puts the question on the Feedback tab with its screenshots or clip and a few choices, then carries on with its default. You answer when you get to it, from your desk or your phone, and watch it go from planning to done. What they ship lands on Releases with change notes, and your playtest notes go back to the agent that shipped it.
+
+And you can see where it all went. Reporting splits the hours and tokens by kind of work, project, day and model, priced at API rates or against your plan. Loops shows the work your agents repeat on a schedule and what each run cost, and your phone buzzes when an agent finishes, gets stuck or needs you.
+
 ## What you get
 
 - **Live status.** Every session on every PC: working, waiting on you, idle, or stopped. Closed windows are noticed within a minute.
