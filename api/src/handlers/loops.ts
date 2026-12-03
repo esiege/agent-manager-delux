@@ -941,6 +941,7 @@ const REVIEW_RULES =
   `- Explain each thing the numbers show (below) by its cause, and answer each question in answers, with the question as asked.\n` +
   `- instructions: only when the wording itself should change. Give the whole text, keep every rule that still applies, and change no more than you can justify. ` +
   `cadenceSeconds: only when you suggest another cadence.\n` +
+  `- Measure what a run uses in tokens and time. Never write dollar or cent amounts or prices: your answer is shown as is, and the manager shows tokens, not money.\n` +
   `- Write plainly, for the person who owns the project: no filler, no praise for its own sake.`;
 
 /** What a reviewer is asked to do: the loop's instructions, the numbers, what they show, the questions, and the shape of the answer. */
@@ -955,17 +956,17 @@ export function reviewPrompt(loop: Loop, review: LoopReview): string {
   if (review.reviewer === 'session') {
     return (
       `You are reviewing a loop: work an AI agent repeats on a schedule in this project. The loop is ${quoted}. You are not the agent that runs it, ` +
-      `and you change nothing: you can only read (Read, Grep, Glob). The goal is a loop that is faster, cheaper and more useful, so look for what a run ` +
+      `and you change nothing: you can only read (Read, Grep, Glob). The goal is a loop that is faster, uses fewer tokens and is more useful, so look for what a run ` +
       `wastes and what it gets wrong, not for things to praise.\n\n` +
       `How to do it: read the instructions below, then find and read what each run really uses in this project (the scripts, skills, config and code the ` +
       `instructions name, and what those call). After the manager's numbers comes evidence from this PC: what the loop's session did in its latest runs, ` +
-      `tool by tool, and the project's recent commits. Set what the loop is told to do against what it did and what it cost.\n\n` +
+      `tool by tool, and the project's recent commits. Set what the loop is told to do against what it did and the tokens it used.\n\n` +
       `Your whole reply must be one JSON object in the shape shown at the end, and nothing else: no words before or after it.\n\n${body}`
     );
   }
   return (
     `${review.by} asks for a review of your loop ${quoted} (Agent Manager Delux, Loops tab, review ${review.id}). The goal is a loop that is faster, ` +
-    `cheaper and more useful: be critical of your own runs, and look for what they waste.\n\n` +
+    `uses fewer tokens and is more useful: be critical of your own runs, and look for what they waste.\n\n` +
     `How to do it: first say you've begun (agentctl loop review ${quoted} ${review.id} --start), and name the status Review. Then read what each run ` +
     `really uses in the project (the scripts, skills, config and code the instructions name, its logs and recent commits) and set what the loop is told ` +
     `to do against what your runs did. Don't change the loop or the code for this: only answer. Write the answer as JSON to a file in the shape shown at ` +

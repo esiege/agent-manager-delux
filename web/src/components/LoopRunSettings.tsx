@@ -71,7 +71,7 @@ export function LoopRunSettingsFields({ value, onChange, disabled }: { value: Lo
           onChange={(v) => set({ fastMode: v === 'on' ? true : v === 'off' ? false : null })}
         />
         <Text size="xs" c={value.fastMode ? 'orange' : 'dimmed'} mt={2}>
-          Costs more: twice the price per token for up to 2.5 times faster output, and a model without it switches to Opus. Rarely worth it for a loop nobody watches.
+          Each token counts twice against your limits, for up to 2.5 times faster output, and a model without it switches to Opus. Rarely worth it for a loop nobody watches.
         </Text>
       </div>
       <Select

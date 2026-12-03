@@ -43,7 +43,6 @@ import { allowancePerDay, calibrate, DEFAULT_PLAN, MAX_20X_WEEKLY, weeklyAllowan
 import {
   buildRate,
   buildReport,
-  formatCost,
   formatCount,
   formatHours,
   type Bucket,
@@ -74,11 +73,11 @@ const DEFAULT_PERIOD = '43200';
 const SHORT_POLL_MS = 30_000;
 const LONG_POLL_MS = 5 * 60_000;
 
-/** Plan view: usage as a share of the plan's limit, measured in API-equivalent dollars (lib/plans). */
+/** Plan view: usage as a share of the plan's limit, tokens weighted by model and cache use (lib/plans). Only shares are shown. */
 interface PlanView {
-  /** API-equivalent dollars the plan allows over the whole window; 0 until calibrated. */
+  /** Weighted tokens the plan allows over the whole window; 0 until calibrated. */
   allowance: number;
-  /** Dollars the plan allows per bar of the chart over time. */
+  /** Weighted tokens the plan allows per bar of the chart over time. */
   perBucket: number;
   /** The period in words, as in "in the last 7 days". */
   period: string;
@@ -288,7 +287,7 @@ function LiveRate({
   project: string | null;
   model: string | null;
   period: Period;
-  /** In the Plan view, the API-equivalent dollars the plan allows a week; null in the API view. */
+  /** In the Plan view, the weighted tokens the plan allows a week; null in the Tokens view. */
   planWeekly: number | null;
 }) {
   // In the Plan view the burn rate is the share of the weekly limit used per hour.
@@ -297,6 +296,7 @@ function LiveRate({
   const live = !!rate && rate.inPerMin + rate.outPerMin > 0;
   const fresh = rate ? rate.inPerMin - rate.cachedPerMin : 0;
   const count = (n: number) => (rate ? formatCount(n) : '–');
+  const perHourTokens = rate ? (rate.inPerMin + rate.outPerMin) * 60 : 0;
 
   return (
     <Paper withBorder radius="md" p="md" mb="md" className="am-live" component="section" aria-label="Tokens per minute">
@@ -343,11 +343,11 @@ function LiveRate({
         <RateStat
           label="Burn rate"
           icon={<IconFlame size={16} />}
-          value={!rate ? '–' : planWeekly ? `${perHour < 10 ? perHour.toFixed(1) : Math.round(perHour)}%` : formatCost(rate.costPerHour)}
-          unit={planWeekly ? 'of the weekly limit / hour' : '/ hour'}
+          value={!rate ? '–' : planWeekly ? `${perHour < 10 ? perHour.toFixed(1) : Math.round(perHour)}%` : formatCount(perHourTokens)}
+          unit={planWeekly ? 'of the weekly limit / hour' : 'tokens / hour'}
           note={
             !planWeekly
-              ? 'at API list prices, at this rate'
+              ? 'in and out, at this rate'
               : lasts === null
                 ? 'nothing used in this period'
                 : `a week's limit lasts ${lasts < 48 ? formatHours(lasts) : `${(lasts / 24).toFixed(lasts < 240 ? 1 : 0)} days`} at this rate`
@@ -365,7 +365,7 @@ function Tiles({ report, plan }: { report: Report; plan: PlanView | null }) {
   const nonTech = report.byGroup['non-technical'];
   const finishRate = t.ended ? Math.round((t.finished / t.ended) * 100) : null;
   return (
-    <SimpleGrid cols={{ base: 2, sm: 3, lg: 5 }} spacing="sm" mb="md">
+    <SimpleGrid cols={{ base: 2, sm: plan ? 3 : 2, lg: plan ? 5 : 4 }} spacing="sm" mb="md">
       <Stat
         label="Agent time"
         value={formatHours(t.hours)}
@@ -374,25 +374,11 @@ function Tiles({ report, plan }: { report: Report; plan: PlanView | null }) {
       <Stat label="Requests" value={formatCount(t.requests)} note={finishRate !== null ? `${finishRate}% finished` : undefined} />
       <Stat label="Finished work" value={formatCount(t.results)} note="reports of finished work" />
       <Stat label="Tokens" value={formatCount(t.tokens)} note={t.tokens ? 'incl. cache reads and writes' : 'none counted yet'} />
-      {plan ? (
+      {plan && (
         <Stat
           label="Plan usage"
           value={ofPlan(t.cost, plan)}
-          note={
-            plan.allowance
-              ? `${formatCost(t.cost)} of ${formatCost(plan.allowance)} API-equivalent in the last ${plan.period}`
-              : 'set the weekly % Claude shows, above'
-          }
-        />
-      ) : (
-        <Stat
-          label="API cost"
-          value={formatCost(t.cost)}
-          note={
-            <Tooltip label="What these tokens would cost at Anthropic's API list prices. On a Claude subscription they aren't billed per token." multiline maw={300}>
-              <span style={{ textDecoration: 'underline dotted', cursor: 'help' }}>at API list prices</span>
-            </Tooltip>
-          }
+          note={plan.allowance ? `of what the plan allows in the last ${plan.period}` : 'set the weekly % Claude shows, above'}
         />
       )}
     </SimpleGrid>
@@ -471,7 +457,7 @@ function TimeOverTime({ report, plan }: { report: Report; plan: PlanView | null 
     technical: Number(d.technical.toFixed(4)),
     'non-technical': Number(d['non-technical'].toFixed(4)),
     other: Number(d.other.toFixed(4)),
-    cost: Number(d.cost.toFixed(4)),
+    plan: plan && plan.perBucket > 0 ? Number(((d.cost / plan.perBucket) * 100).toFixed(1)) : 0,
     tokens: d.tokens,
   }));
   return (
@@ -491,11 +477,11 @@ function TimeOverTime({ report, plan }: { report: Report; plan: PlanView | null 
         />
       </Section>
       <Section
-        title={`${plan ? 'Plan usage' : 'API cost'} per ${report.bucket}`}
+        title={`${plan ? 'Plan usage' : 'Tokens'} per ${report.bucket}`}
         description={
           plan
-            ? `Tokens at API list prices, against what the plan allows per ${report.bucket}.`
-            : 'Tokens at API list prices, when they were reported.'
+            ? `Share of what the plan allows per ${report.bucket}, tokens weighted by model and cache use.`
+            : 'Tokens, when they were reported.'
         }
       >
         {report.noUsage ? (
@@ -505,11 +491,11 @@ function TimeOverTime({ report, plan }: { report: Report; plan: PlanView | null 
             h={240}
             data={data}
             dataKey="day"
-            series={[{ name: 'cost', label: 'API-equivalent', color: 'var(--am-series-technical)' }]}
-            valueFormatter={formatCost}
+            series={[{ name: 'plan', label: 'Of plan', color: 'var(--am-series-technical)' }]}
+            valueFormatter={(v: number) => `${v < 10 ? v.toFixed(1) : Math.round(v)}%`}
             gridAxis="y"
-            referenceLines={plan.perBucket > 0 ? [{ y: plan.perBucket, label: `Plan: ${formatCost(plan.perBucket)}`, color: 'red.6' }] : undefined}
-            yAxisProps={{ domain: [0, (max: number) => Math.max(max, plan.perBucket)] }}
+            referenceLines={plan.perBucket > 0 ? [{ y: 100, label: 'Plan: 100%', color: 'red.6' }] : undefined}
+            yAxisProps={{ domain: [0, (max: number) => Math.max(max, 100)] }}
             {...BAR_LOOK}
             barProps={{ radius: [4, 4, 0, 0] }}
           />
@@ -518,8 +504,8 @@ function TimeOverTime({ report, plan }: { report: Report; plan: PlanView | null 
             h={240}
             data={data}
             dataKey="day"
-            series={[{ name: 'cost', label: 'API cost', color: 'var(--am-series-technical)' }]}
-            valueFormatter={formatCost}
+            series={[{ name: 'tokens', label: 'Tokens', color: 'var(--am-series-technical)' }]}
+            valueFormatter={formatCount}
             gridAxis="y"
             {...BAR_LOOK}
             barProps={{ radius: [4, 4, 0, 0] }}
@@ -532,7 +518,7 @@ function TimeOverTime({ report, plan }: { report: Report; plan: PlanView | null 
 
 const TOP_PROJECTS = 10;
 
-function Projects({ report, plan }: { report: Report; plan: PlanView | null }) {
+function Projects({ report }: { report: Report }) {
   const rows = report.byProject.slice(0, TOP_PROJECTS);
   const data = rows.map((p) => ({
     project: p.project,
@@ -557,12 +543,12 @@ function Projects({ report, plan }: { report: Report; plan: PlanView | null }) {
         yAxisProps={{ width: 150 }}
         {...BAR_LOOK}
       />
-      <Table mt="sm" fz="sm" verticalSpacing={4} aria-label={`Hours and ${plan ? 'tokens' : 'cost'} per project`}>
+      <Table mt="sm" fz="sm" verticalSpacing={4} aria-label="Hours and tokens per project">
         <Table.Thead>
           <Table.Tr>
             <Table.Th>Project</Table.Th>
             <Table.Th ta="right">Hours</Table.Th>
-            <Table.Th ta="right">{plan ? 'Tokens' : 'API cost'}</Table.Th>
+            <Table.Th ta="right">Tokens</Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -570,7 +556,7 @@ function Projects({ report, plan }: { report: Report; plan: PlanView | null }) {
             <Table.Tr key={p.project}>
               <Table.Td>{p.project}</Table.Td>
               <Table.Td ta="right">{formatHours(p.hours)}</Table.Td>
-              <Table.Td ta="right">{report.noUsage ? '–' : plan ? formatCount(p.tokens) : formatCost(p.cost)}</Table.Td>
+              <Table.Td ta="right">{report.noUsage ? '–' : formatCount(p.tokens)}</Table.Td>
             </Table.Tr>
           ))}
         </Table.Tbody>
@@ -579,35 +565,34 @@ function Projects({ report, plan }: { report: Report; plan: PlanView | null }) {
   );
 }
 
-function Models({ report, plan }: { report: Report; plan: PlanView | null }) {
+function Models({ report }: { report: Report }) {
   if (report.noUsage) {
     return (
-      <Section title="Models" description={plan ? 'Tokens per model.' : 'Tokens and cost per model.'}>
+      <Section title="Models" description="Tokens per model.">
         <NoUsageYet />
       </Section>
     );
   }
-  const data = report.byModel.map((m) => ({ model: m.model, cost: Number((m.cost ?? 0).toFixed(2)), tokens: m.tokens }));
+  const data = report.byModel.map((m) => ({ model: m.model, tokens: m.tokens }));
   return (
-    <Section title="Models" description={plan ? 'Tokens per model.' : 'API cost per model, with all its tokens.'}>
+    <Section title="Models" description="Tokens per model.">
       <BarChart
         h={Math.max(120, data.length * 34 + 30)}
         data={data}
         dataKey="model"
         orientation="vertical"
-        series={[plan ? { name: 'tokens', label: 'Tokens', color: 'var(--am-series-technical)' } : { name: 'cost', label: 'API cost', color: 'var(--am-series-technical)' }]}
-        valueFormatter={plan ? formatCount : formatCost}
+        series={[{ name: 'tokens', label: 'Tokens', color: 'var(--am-series-technical)' }]}
+        valueFormatter={formatCount}
         gridAxis="x"
         yAxisProps={{ width: 150 }}
         {...BAR_LOOK}
         barProps={{ radius: [0, 4, 4, 0] }}
       />
-      <Table mt="sm" fz="sm" verticalSpacing={4} aria-label="Tokens and cost per model">
+      <Table mt="sm" fz="sm" verticalSpacing={4} aria-label="Tokens per model">
         <Table.Thead>
           <Table.Tr>
             <Table.Th>Model</Table.Th>
             <Table.Th ta="right">Tokens</Table.Th>
-            {!plan && <Table.Th ta="right">API cost</Table.Th>}
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -615,7 +600,6 @@ function Models({ report, plan }: { report: Report; plan: PlanView | null }) {
             <Table.Tr key={m.model}>
               <Table.Td>{m.model}</Table.Td>
               <Table.Td ta="right">{formatCount(m.tokens)}</Table.Td>
-              {!plan && <Table.Td ta="right">{m.cost === null ? 'no price known' : formatCost(m.cost)}</Table.Td>}
             </Table.Tr>
           ))}
         </Table.Tbody>
@@ -641,7 +625,7 @@ function Breakdown({ report, plan }: { report: Report; plan: PlanView | null }) 
               <Table.Th ta="right">Finished</Table.Th>
               <Table.Th ta="right">Finished work</Table.Th>
               <Table.Th ta="right">Tokens</Table.Th>
-              <Table.Th ta="right">{plan ? 'Of plan' : 'API cost'}</Table.Th>
+              {plan && <Table.Th ta="right">Of plan</Table.Th>}
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -657,7 +641,7 @@ function Breakdown({ report, plan }: { report: Report; plan: PlanView | null }) 
                 <Table.Td ta="right">{r.ended ? `${Math.round((r.finished / r.ended) * 100)}%` : '–'}</Table.Td>
                 <Table.Td ta="right">{r.results}</Table.Td>
                 <Table.Td ta="right">{r.tokens ? formatCount(r.tokens) : '–'}</Table.Td>
-                <Table.Td ta="right">{!r.tokens ? '–' : !plan ? formatCost(r.cost) : ofPlan(r.cost, plan)}</Table.Td>
+                {plan && <Table.Td ta="right">{r.tokens ? ofPlan(r.cost, plan) : '–'}</Table.Td>}
               </Table.Tr>
             ))}
           </Table.Tbody>
@@ -669,7 +653,7 @@ function Breakdown({ report, plan }: { report: Report; plan: PlanView | null }) 
 
 const TOP_STORIES = 20;
 
-function Stories({ report, plan }: { report: Report; plan: PlanView | null }) {
+function Stories({ report }: { report: Report }) {
   const rows = report.stories.slice(0, TOP_STORIES);
   return (
     <Section title="Stories" description={`Where the most time went${report.stories.length > TOP_STORIES ? `: top ${TOP_STORIES} of ${report.stories.length}` : ''}.`}>
@@ -682,7 +666,7 @@ function Stories({ report, plan }: { report: Report; plan: PlanView | null }) {
               <Table.Th>Kind of work</Table.Th>
               <Table.Th ta="right">Hours</Table.Th>
               <Table.Th ta="right">Requests</Table.Th>
-              <Table.Th ta="right">{plan ? 'Tokens' : 'API cost'}</Table.Th>
+              <Table.Th ta="right">Tokens</Table.Th>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -699,7 +683,7 @@ function Stories({ report, plan }: { report: Report; plan: PlanView | null }) {
                 </Table.Td>
                 <Table.Td ta="right">{formatHours(s.hours)}</Table.Td>
                 <Table.Td ta="right">{s.requests}</Table.Td>
-                <Table.Td ta="right">{plan ? (s.tokens ? formatCount(s.tokens) : '–') : s.cost ? formatCost(s.cost) : '–'}</Table.Td>
+                <Table.Td ta="right">{s.tokens ? formatCount(s.tokens) : '–'}</Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>
@@ -727,12 +711,12 @@ function Notes({ report, plan }: { report: Report; plan: PlanView | null }) {
     notes.push(
       <>
         <b>No token counts yet.</b> Each PC starts sending them once it's on agentctl version 3: ask an agent on each PC to follow{' '}
-        <code>update.md</code> (the Instructions tab has the link). Costs then fill in from that point on.
+        <code>update.md</code> (the Instructions tab has the link). Token counts then fill in from that point on.
       </>,
     );
   }
-  if (!plan && report.totals.unpricedTokens > 0) {
-    notes.push(<>{formatCount(report.totals.unpricedTokens)} tokens are from models with no known price and are left out of the cost.</>);
+  if (plan && report.totals.unpricedTokens > 0) {
+    notes.push(<>{formatCount(report.totals.unpricedTokens)} tokens are from models the plan math doesn't know yet and are left out of plan usage.</>);
   }
   if (notes.length === 0) return null;
   return (
@@ -788,12 +772,11 @@ function PlanControls({
         Set
       </Button>
       <Text size="xs" c="dimmed">
-        Plan allows about {formatCost(weeklyAllowance(settings))} a week at API prices
-        {weeklyAllowance(settings) === MAX_20X_WEEKLY ? ' (an estimate for Claude Max 20x).' : '.'}
+        {weeklyAllowance(settings) === MAX_20X_WEEKLY ? 'The weekly limit is an estimate for Claude Max 20x.' : 'The weekly limit is set from what Claude showed.'}
         {costLast7Days === null && ' Pick 7 days or more to set it.'}
       </Text>
       <Tooltip
-        label="Plan limits follow compute, roughly API prices, not raw tokens: most tokens are cache reads, which cost a tenth of fresh input or less. Anthropic doesn't publish the limits, so read the weekly % from claude.ai Settings > Usage (or /usage in Claude Code) and this works out what 100% is from the last 7 days. Their week resets at a fixed time, so it's closest just before the reset."
+        label="Plan limits follow compute, not raw tokens: most tokens are cache reads, which count for a tenth of fresh input or less, and bigger models count for more. Anthropic doesn't publish the limits, so read the weekly % from claude.ai Settings > Usage (or /usage in Claude Code) and this works out what 100% is from the last 7 days. Their week resets at a fixed time, so it's closest just before the reset."
         multiline
         maw={340}
       >
@@ -824,7 +807,7 @@ export function ReportingPage() {
 
   // Plan or API is how this browser's owner pays, not a filter of the view: kept in the browser.
   const [billing, setBilling] = useLocalStorage<'api' | 'plan'>({ key: 'am-reporting-billing', defaultValue: 'api', getInitialValueInEffect: false });
-  // v2: the allowance is API-equivalent dollars now, not tokens; the old token settings don't carry over.
+  // v2: the allowance is weighted tokens now, not raw tokens; the old settings don't carry over.
   const [settings, setSettings] = useLocalStorage<PlanSettings>({ key: 'am-reporting-plan-v2', defaultValue: DEFAULT_PLAN, getInitialValueInEffect: false });
   const plan: PlanView | null =
     billing === 'plan' && report
@@ -846,7 +829,7 @@ export function ReportingPage() {
           w={200}
         />
         <Tooltip
-          label="Tokens and cost are known per model. Agent time, requests and finished work go by the model the agent is on now."
+          label="Tokens are known per model. Agent time, requests and finished work go by the model the agent is on now."
           multiline
           maw={300}
           openDelay={400}
@@ -864,7 +847,7 @@ export function ReportingPage() {
         <SegmentedControl
           aria-label="Billing"
           data={[
-            { value: 'api', label: 'API' },
+            { value: 'api', label: 'Tokens' },
             { value: 'plan', label: 'Plan' },
           ]}
           value={billing}
@@ -899,12 +882,12 @@ export function ReportingPage() {
           <TimeByType report={report} />
           <TimeOverTime report={report} plan={plan} />
           <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md" mb="md">
-            <Projects report={report} plan={plan} />
-            <Models report={report} plan={plan} />
+            <Projects report={report} />
+            <Models report={report} />
           </SimpleGrid>
           <Stack gap="md">
             <Breakdown report={report} plan={plan} />
-            <Stories report={report} plan={plan} />
+            <Stories report={report} />
           </Stack>
         </>
       )}

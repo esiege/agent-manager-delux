@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loopFindings, loopReviewMetrics, type Loop, type LoopRun } from '../src';
+import { loopFindings, loopReviewMetrics, withoutMoney, withoutMoneyDeep, type Loop, type LoopRun } from '../src';
 
 const T0 = Date.parse('2026-12-01T00:00:00Z');
 const iso = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
@@ -68,5 +68,26 @@ describe('loop review', () => {
     expect(ids(loop([run(0, 5)], { instructions: null }))).toEqual(['no-instructions']);
     const silent = Array.from({ length: 8 }, (_, i) => run(i * 30, 10, { results: 0 }));
     expect(ids(loop(silent))).toContain('no-results');
+  });
+});
+
+describe('withoutMoney', () => {
+  it.each([
+    ['A run uses 1.4M tokens ($2.24), even when idle.', 'A run uses 1.4M tokens, even when idle.'],
+    ['It used 2M tokens (87¢) for 0.3 finished.', 'It used 2M tokens for 0.3 finished.'],
+    ['2M tokens a run (about 40¢ of 87¢).', '2M tokens a run.'],
+    ['At about 59¢ a run, those runs replay the context.', 'At about … a run, those runs replay the context.'],
+    ['roughly 20–35¢ a waiting run', 'roughly … a waiting run'],
+    ['roughly $5–8 a day', 'roughly … a day'],
+    ['Nearly all of the $0.45-1.02 per run', 'Nearly all of the … per run'],
+    ['roughly $1 a run, $20+ a day', 'roughly … a run, … a day'],
+    ['Cost per run went from 41¢ to $1.12.', 'Cost per run went from … to ….'],
+    ['1.3M tokens, 62s, 48% better', '1.3M tokens, 62s, 48% better'],
+  ])('%s', (input, expected) => {
+    expect(withoutMoney(input)).toBe(expected);
+  });
+
+  it('cleans every string in an answer', () => {
+    expect(withoutMoneyDeep({ summary: 'about 21¢ each', n: 3, items: [{ why: '($1.49)' }] })).toEqual({ summary: 'about … each', n: 3, items: [{ why: '' }] });
   });
 });

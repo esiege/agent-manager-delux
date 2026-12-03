@@ -2,7 +2,6 @@
 // finished work, sub-agents, timeline and details.
 
 import {
-  costOf,
   isRunning,
   mergeUsage,
   totalTokens,
@@ -38,7 +37,7 @@ import { api } from '../lib/api';
 import { AGENT_CSV_COLUMNS } from '../lib/agents';
 import { jsonCell, type CsvColumn } from '../lib/csv';
 import { agentModel, agentPath, isOldSetup, kindLabel, modelLabel, plural, promptText, safeHref, stateRank } from '../lib/labels';
-import { formatCost, formatCount } from '../lib/reporting';
+import { formatCount } from '../lib/reporting';
 import { formatAbsolute, formatPrecise, syncServerClock } from '../lib/time';
 import { usePolling } from '../lib/usePolling';
 import { useSortParam } from '../lib/urlState';
@@ -384,13 +383,11 @@ function modelText(agent: AgentView): ReactNode {
 
 // ---- Tokens by model ----
 
-/** Every token the session and its sub-agents used, per model, with what it'd cost on the API. */
+/** Every token the session and its sub-agents used, per model. */
 function TokensByModel({ agent, subAgents }: { agent: AgentView; subAgents: AgentView[] }) {
   const rows = [agent, ...subAgents].reduce<TokenUsage[]>((sum, a) => mergeUsage(sum, a.usageTotals ?? []), []);
   if (rows.length === 0) return null;
-  const costs = rows.map(costOf);
   const sum = (f: (u: TokenUsage) => number) => rows.reduce((n, u) => n + f(u), 0);
-  const priced = costs.filter((c): c is number => c !== null);
   const num = { ta: 'right' as const, style: { whiteSpace: 'nowrap' as const } };
   return (
     <Section
@@ -407,15 +404,10 @@ function TokensByModel({ agent, subAgents }: { agent: AgentView; subAgents: Agen
               <Table.Th {...num}>Cache write</Table.Th>
               <Table.Th {...num}>Cache read</Table.Th>
               <Table.Th {...num}>Total</Table.Th>
-              <Table.Th {...num}>
-                <Tooltip label="What these tokens would cost at API list prices" withArrow>
-                  <span>API cost</span>
-                </Tooltip>
-              </Table.Th>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
-            {rows.map((u, i) => (
+            {rows.map((u) => (
               <Table.Tr key={u.model}>
                 <Table.Td title={u.model}>{modelLabel(u.model)}</Table.Td>
                 <Table.Td {...num}>{formatCount(u.input)}</Table.Td>
@@ -423,7 +415,6 @@ function TokensByModel({ agent, subAgents }: { agent: AgentView; subAgents: Agen
                 <Table.Td {...num}>{formatCount(u.cacheWrite)}</Table.Td>
                 <Table.Td {...num}>{formatCount(u.cacheRead)}</Table.Td>
                 <Table.Td {...num} fw={600}>{formatCount(totalTokens(u))}</Table.Td>
-                <Table.Td {...num}>{costs[i] === null ? '–' : formatCost(costs[i]!)}</Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>
@@ -436,7 +427,6 @@ function TokensByModel({ agent, subAgents }: { agent: AgentView; subAgents: Agen
                 <Table.Td {...num}>{formatCount(sum((u) => u.cacheWrite))}</Table.Td>
                 <Table.Td {...num}>{formatCount(sum((u) => u.cacheRead))}</Table.Td>
                 <Table.Td {...num}>{formatCount(sum(totalTokens))}</Table.Td>
-                <Table.Td {...num}>{priced.length ? formatCost(priced.reduce((n, c) => n + c, 0)) : '–'}</Table.Td>
               </Table.Tr>
             </Table.Tfoot>
           )}

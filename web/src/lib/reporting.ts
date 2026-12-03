@@ -1,5 +1,7 @@
 // Adds up what GET /api/v1/reporting returns for the Reporting tab: hours of requests, finished
-// work and token cost, by kind of work, project, day, model and story. Pure, so it's testable.
+// work and tokens, by kind of work, project, day, model and story. Pure, so it's testable.
+// cost is tokens weighted by API list prices: only the Plan view uses it, as a share of the
+// plan's limit. The app never shows it as money.
 
 import {
   costOf,
@@ -23,7 +25,7 @@ export interface Filters {
   /** null for every project. */
   project: string | null;
   /**
-   * null or left out for every model. Tokens and cost are known per model; requests and finished
+   * null or left out for every model. Tokens are known per model; requests and finished
    * work go by the model their agent is on now.
    */
   model?: string | null;
@@ -106,7 +108,7 @@ export interface Report {
   projects: string[];
   /** True when no usage arrived at all: the PCs haven't updated agentctl yet. */
   noUsage: boolean;
-  /** API-equivalent cost of the last 7 days, whatever the window: what a plan's weekly limit is set against. */
+  /** Price-weighted tokens of the last 7 days, whatever the window: what a plan's weekly limit is set against. */
   costLast7Days: number;
 }
 
@@ -301,14 +303,14 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
 
   return {
     totals,
-    byType: [...types.values()].sort((a, b) => b.hours - a.hours || b.cost - a.cost),
+    byType: [...types.values()].sort((a, b) => b.hours - a.hours || b.tokens - a.tokens),
     byGroup,
     costByGroup,
     byDay: [...days.values()],
     bucket,
-    byProject: [...projects.values()].sort((a, b) => b.hours - a.hours || b.cost - a.cost),
+    byProject: [...projects.values()].sort((a, b) => b.hours - a.hours || b.tokens - a.tokens),
     byModel: [...models.values()].sort((a, b) => b.tokens - a.tokens),
-    stories: [...stories.values()].sort((a, b) => b.hours - a.hours || b.cost - a.cost),
+    stories: [...stories.values()].sort((a, b) => b.hours - a.hours || b.tokens - a.tokens),
     projects: [...new Set(data.agents.map((a) => projectOf(a.id)))].sort((a, b) => a.localeCompare(b)),
     noUsage: data.usage.length === 0,
     costLast7Days,
@@ -340,7 +342,7 @@ export interface Rate {
   /** The part of inPerMin read from the cache. */
   cachedPerMin: number;
   outPerMin: number;
-  /** API-equivalent dollars per hour at this rate; models with no known price are left out. */
+  /** Price-weighted tokens per hour at this rate, for the Plan view's burn rate; models with no known price are left out. */
   costPerHour: number;
   /** The period in RATE_SLICES equal slices, oldest first, each in tokens per minute. */
   series: RateSlice[];
@@ -407,13 +409,6 @@ export function formatHours(h: number): string {
   if (h === 0) return '0 h';
   if (h < 1) return `${Math.round(h * 60)} min`;
   return `${h < 10 ? h.toFixed(1) : Math.round(h).toLocaleString()} h`;
-}
-
-export function formatCost(dollars: number): string {
-  if (dollars === 0) return '$0';
-  if (dollars < 10) return `$${dollars.toFixed(2)}`;
-  if (dollars < 10_000) return `$${Math.round(dollars).toLocaleString()}`;
-  return `$${(dollars / 1000).toFixed(1)}K`;
 }
 
 export function formatCount(n: number): string {

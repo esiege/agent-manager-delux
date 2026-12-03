@@ -28,7 +28,6 @@ export function shortSpan(s: number): string {
 }
 
 export const percent = (share: number) => `${Math.round(share * 100)}%`;
-export const dollars = (usd: number) => (usd < 0.995 ? `${Math.round(usd * 100)}¢` : `$${usd.toFixed(2)}`);
 /** "850 tokens", "340K tokens", "1.2M tokens". */
 export const tokenCount = (n: number) =>
   n < 1000 ? `${Math.round(n)} tokens` : n < 999_500 ? `${Math.round(n / 1000)}K tokens` : `${(n / 1_000_000).toFixed(1)}M tokens`;
@@ -264,4 +263,25 @@ export function loopFindings(loop: Loop, others: Loop[] = []): LoopFinding[] {
 
   const order = { high: 0, medium: 1, low: 2 } as const;
   return out.sort((a, b) => order[a.severity] - order[b.severity]);
+}
+
+// The manager shows tokens, never money. Reviews and replies written before that rule can still
+// carry dollar or cent amounts in their text: these mask them on screen (the saved text is kept).
+const MONEY = String.raw`(?:~\s?)?(?:\$\s?\d[\d,]*(?:\.\d+)?\+?(?:\s?[–-]\s?\$?\d[\d,]*(?:\.\d+)?)?|\d[\d,]*(?:\.\d+)?(?:\s?[–-]\s?\d[\d,]*(?:\.\d+)?)?\s?¢)`;
+const MONEY_IN_BRACKETS = new RegExp(String.raw`\s*\((?:(?:about|roughly|around|~)\s)?${MONEY}(?:\s(?:a|per|each)\s\w+)?(?:\s(?:of|or)\s${MONEY})?\)`, 'g');
+const MONEY_ANYWHERE = new RegExp(MONEY, 'g');
+
+/** Text with any dollar or cent amount taken out: in brackets dropped, elsewhere shown as "…". */
+export function withoutMoney(text: string): string {
+  return text.replace(MONEY_IN_BRACKETS, '').replace(MONEY_ANYWHERE, '…');
+}
+
+/** A copy of a value with withoutMoney applied to every string in it. */
+export function withoutMoneyDeep<T>(value: T): T {
+  if (typeof value === 'string') return withoutMoney(value) as T;
+  if (Array.isArray(value)) return value.map(withoutMoneyDeep) as T;
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutMoneyDeep(v)])) as T;
+  }
+  return value;
 }

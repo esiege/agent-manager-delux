@@ -8,9 +8,9 @@ import { IconEyeOff, IconHandStop, IconMessageQuestion, IconRepeat } from '@tabl
 import type { CSSProperties, ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { AgentGroup } from '../lib/agents';
-import { formatSpan, groupCost, pendingPermissions, stateSince } from '../lib/dashboard';
+import { formatSpan, groupTokens, pendingPermissions, stateSince } from '../lib/dashboard';
 import { agentModel, agentPath, modelLabel, plural, promptText, STATE_COLOR, STATE_LABEL } from '../lib/labels';
-import { formatCost } from '../lib/reporting';
+import { formatCount } from '../lib/reporting';
 import { useSince } from '../lib/time';
 import { RelativeTime } from './Time';
 
@@ -18,7 +18,7 @@ function cx(...names: (string | false | null | undefined)[]): string {
   return names.filter(Boolean).join(' ');
 }
 
-/** Machine, sessions, threads, cost: shown only on larger tiles, each followed by a separator. */
+/** Machine, sessions, threads, tokens: shown only on larger tiles, each followed by a separator. */
 function FootExtra({ children }: { children: ReactNode }) {
   return (
     <span className="am-tile-extra">
@@ -86,7 +86,7 @@ export function AgentTile({ group, flashing, loops = [], questions = 0, onHide }
   // The task, or failing that the low-level activity, dimmed.
   const doing = lead.task || lead.activity;
   const model = agentModel(lead);
-  const cost = groupCost(group);
+  const tokens = groupTokens(group);
   const prompt = promptText(lead.prompt);
   const nothingYet = !lead.story && !doing && !prompt && !result && !unfinished && loops.length === 0;
   const tint = state === 'waiting' || prompts.length > 0 ? 'yellow' : state === 'failed' ? 'red' : 'orange';
@@ -179,7 +179,7 @@ export function AgentTile({ group, flashing, loops = [], questions = 0, onHide }
           <FootExtra>{lead.machine}</FootExtra>
           {group.instances.length > 1 && <FootExtra>{plural(group.instances.length, 'session')}</FootExtra>}
           {threads > 0 && <FootExtra>{plural(threads, 'sub-agent')}</FootExtra>}
-          {cost !== null && cost >= 0.01 && <FootExtra>{formatCost(cost)}</FootExtra>}
+          {tokens > 0 && <FootExtra>{formatCount(tokens)} tokens</FootExtra>}
           <RelativeTime iso={lastActive} size="xs" c="dimmed" />
         </div>
       </Link>
