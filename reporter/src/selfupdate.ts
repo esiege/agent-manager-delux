@@ -39,7 +39,7 @@ function record(attempt: AgentctlUpdateAttempt) {
 /** What the heartbeat tells the manager about this agentctl. */
 export function agentctlState(config: Config, runningSha: string): AgentctlState {
   const update = lastAttempt();
-  return { sha256: runningSha, autoUpdate: config.autoUpdate !== false, ...(update ? { update } : {}) };
+  return { sha256: runningSha, autoUpdate: config.autoUpdate !== false, messages: config.messages === true, ...(update ? { update } : {}) };
 }
 
 /** How long an installed update may take to restart the heartbeat before it counts as failed. */

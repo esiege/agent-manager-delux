@@ -8,7 +8,8 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { paths } from './paths';
-import { cadenceFlag, type LoopResumeAckInput, type LoopResumeOrder } from '@agent-manager-delux/shared';
+import { cadenceFlag, newLoopPrompt, type LoopResumeAckInput, type LoopResumeOrder, type LoopStartAckInput, type LoopStartOrder } from '@agent-manager-delux/shared';
+import { findRepoRoot } from './git';
 import type { Config } from './config';
 import { logLine } from './files';
 import { listSessions, type SessionRecord } from './sessions';
@@ -186,4 +187,87 @@ function spawnWindow(command: { file: string; args: string[]; hidden?: boolean }
       resolve();
     });
   });
+}
+
+// ---- New loops: a fresh session in the project's folder ----
+
+/** The batch file that starts a new session with the loop's prompt, in a console of its own. */
+export function newLoopScript(cwd: string, prompt: string, done: string, inherited: string[]): string {
+  const clean = (s: string) => s.replace(/["%^&|<>\r\n]/g, '');
+  return [
+    '@echo off',
+    ...inherited.filter((n) => /^CLAUDE(CODE|_CODE_\w+)$/.test(n)).map((n) => `set ${n}=`),
+    `title Loop: ${clean(prompt).slice(0, 60)}`,
+    `cd /d "${clean(cwd)}"`,
+    `call claude "${clean(prompt)}"`,
+    `set CODE=%ERRORLEVEL%`,
+    `> "${clean(done)}" echo %CODE%`,
+    'if not "%CODE%"=="0" (echo. & echo Claude Code ended with code %CODE%. & pause)',
+    '',
+  ].join('\r\n');
+}
+
+/** The folder a project's sessions ran in on this PC: the latest one's repo root, if it's still there. */
+export function projectFolder(project: string, sessions: SessionRecord[] = listSessions()): string | null {
+  const latest = sessions.filter((s) => s.project === project).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  for (const s of latest) {
+    const folder = findRepoRoot(s.cwd) ?? s.cwd;
+    if (existsSync(folder)) return folder;
+  }
+  return null;
+}
+
+async function startAck(config: Config, input: LoopStartAckInput) {
+  await post(config, '/loops/new-ack', input).catch((e: Error) => logLine(`new loop: could not report on ${input.draft}: ${e.message}`));
+}
+
+/** Acts on the heartbeat's new-loop orders: opens a session for each in its project's folder, and says how it went. */
+export async function startLoops(config: Config, orders: LoopStartOrder[] | undefined, open = spawnWindow, settleMs = SETTLE_MS, sessions?: SessionRecord[]): Promise<void> {
+  const fail = (order: LoopStartOrder, reason: string) => {
+    logLine(`new loop: ${order.name}: ${reason}`);
+    return startAck(config, { draft: order.draft, machine: config.machine, status: 'failed', reason });
+  };
+  const opened: { order: LoopStartOrder; done: string }[] = [];
+  for (const order of orders ?? []) {
+    if (!config.messages) {
+      await fail(order, `Messages are off on ${config.machine}: run agentctl install --allow-messages there to let the manager start sessions`);
+      continue;
+    }
+    if (process.platform !== 'win32') {
+      await fail(order, `Starting sessions works on Windows only for now, not on ${process.platform}`);
+      continue;
+    }
+    const folder = projectFolder(order.project, sessions);
+    if (!folder) {
+      await fail(order, `${config.machine} has no session in ${order.project} on record, so it doesn't know the project's folder: open one there first`);
+      continue;
+    }
+    const dir = join(dirname(paths.config()), 'resume');
+    mkdirSync(dir, { recursive: true });
+    const done = join(dir, `new-${order.draft}.exit`);
+    const file = join(dir, `new-${order.draft}.cmd`);
+    rmSync(done, { force: true });
+    const prompt = newLoopPrompt(safeLoopName(order.name), order.cadenceSeconds);
+    try {
+      writeFileSync(file, newLoopScript(folder, prompt, done, Object.keys(process.env)));
+      const command = resumeCommand(file);
+      if (!command) throw new Error('no way to open a window here');
+      await open(command, folder);
+    } catch (e) {
+      await fail(order, `Couldn't open it: ${(e as Error).message}`);
+      continue;
+    }
+    opened.push({ order, done });
+  }
+  if (opened.length === 0) return;
+  await new Promise((r) => setTimeout(r, settleMs));
+  for (const { order, done } of opened) {
+    const code = existsSync(done) ? readFileSync(done, 'utf8').trim() : null;
+    if (code !== null) {
+      await fail(order, `Claude Code started but ended at once (exit code ${code || '?'}); its window on ${config.machine} shows what it said`);
+      continue;
+    }
+    logLine(`new loop: opened a session for ${order.name}`);
+    await startAck(config, { draft: order.draft, machine: config.machine, status: 'opened' });
+  }
 }

@@ -1,0 +1,166 @@
+// New loops made on the Loops tab (shared/src/loopDraft.ts). The owner's draft waits here; a PC
+// asked to start it gets the order with its heartbeat and opens a session in the project's folder;
+// the loop's first run takes the draft's instructions.
+
+import { randomUUID } from 'node:crypto';
+import {
+  LIMITS,
+  LOOP_DRAFT_CADENCES,
+  LOOP_DRAFT_NAME,
+  newLoopPrompt,
+  type LoopDraft,
+  type LoopDraftResponse,
+  type LoopDraftsResponse,
+  type LoopStartOrder,
+} from '@agent-manager-delux/shared';
+import { requireKey, requireOwner, requireOwnerWrite } from '../auth';
+import { HttpError, ok, readJson, type Ctx, type Handler } from '../http';
+import { loopId } from './loops';
+
+/** Drafts kept, newest first. */
+const DRAFTS_KEPT = 40;
+/** An order the PC hasn't acted on goes again after this. */
+const RESEND_MS = 3 * 60_000;
+/** Past this with no word from the PC, starting it has failed. */
+const START_WAIT_MS = 10 * 60_000;
+/** A PC heard from this recently is on. */
+const ONLINE_MS = 3 * 60_000;
+/** Projects with an agent seen this recently are offered. */
+const PROJECTS_SINCE_MS = 30 * 86_400_000;
+
+/** Starts that waited too long are failed. */
+function settle(drafts: LoopDraft[], now: Date): { drafts: LoopDraft[]; changed: boolean } {
+  let changed = false;
+  const out = drafts.map((d) => {
+    if (d.start?.status !== 'asked' || now.getTime() - Date.parse(d.start.askedAt) < START_WAIT_MS) return d;
+    changed = true;
+    const reason = d.start.sentAt
+      ? `${d.start.machine} was handed it but never said it opened a session: is agentctl there up to date, with messages on?`
+      : `${d.start.machine} didn't pick it up within 10 minutes: is it on, with a session open so its heartbeat runs?`;
+    return { ...d, start: { ...d.start, status: 'failed' as const, reason, at: now.toISOString() } };
+  });
+  return { drafts: out, changed };
+}
+
+/** GET /api/v1/loops/new, as the owner. */
+export const listLoopDrafts: Handler = async (req, ctx) => {
+  requireOwner(req, ctx);
+  const now = ctx.now();
+  const settled = settle(await ctx.store.getLoopDrafts(), now);
+  if (settled.changed) await ctx.store.putLoopDrafts(settled.drafts);
+  const machines = new Map((await ctx.store.listMachines()).map((m) => [m.machine, m]));
+  const byProject = new Map<string, Set<string>>();
+  const since = new Date(now.getTime() - PROJECTS_SINCE_MS).toISOString();
+  for (const a of await ctx.store.listAgentsSeenSince(since)) {
+    if (a.kind !== 'claude-code' || a.parentId || !a.project) continue;
+    const set = byProject.get(a.project) ?? new Set<string>();
+    set.add(a.machine);
+    byProject.set(a.project, set);
+  }
+  const projects = [...byProject]
+    .map(([project, set]) => ({
+      project,
+      machines: [...set].sort().map((machine) => {
+        const m = machines.get(machine);
+        let why: string | null = null;
+        if (!m) why = `${machine} hasn't sent a heartbeat yet`;
+        else if (m.agentctl.messages === undefined) why = `${machine} runs an older agentctl: update it (Keys tab, Update all PCs)`;
+        else if (!m.agentctl.messages) why = `Messages are off on ${machine}: run agentctl install --allow-messages there`;
+        else if (now.getTime() - Date.parse(m.beatAt) > ONLINE_MS) why = `${machine} hasn't been heard from since ${m.beatAt.slice(0, 16).replace('T', ' ')} UTC: it needs a session open for its heartbeat to run`;
+        return { machine, canStart: why === null, why };
+      }),
+    }))
+    .sort((a, b) => a.project.localeCompare(b.project));
+  const body: LoopDraftsResponse = { drafts: settled.drafts.slice(0, 20), projects };
+  return ok(body);
+};
+
+/** POST /api/v1/loops/new, as the owner: saves the new loop, and asks a PC to start it when one is named. */
+export const saveLoopDraft: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, 64 * 1024) ?? {}) as Record<string, unknown>;
+  const name = typeof raw.name === 'string' ? raw.name.trim().replace(/\s+/g, ' ') : '';
+  if (!LOOP_DRAFT_NAME.test(name)) throw new HttpError(400, "The name needs 1 to 80 letters, numbers, spaces or ( ) . _ , : ' -");
+  const project = typeof raw.project === 'string' ? raw.project.trim() : '';
+  if (!project || project.length > LIMITS.nameLength) throw new HttpError(400, 'Pick a project');
+  const instructions = typeof raw.instructions === 'string' ? raw.instructions.trim() : '';
+  if (!instructions) throw new HttpError(400, 'Write the instructions');
+  if (instructions.length > LIMITS.loopInstructionsLength) throw new HttpError(400, `The instructions are longer than ${LIMITS.loopInstructionsLength} characters`);
+  const cadenceSeconds = raw.cadenceSeconds;
+  if (typeof cadenceSeconds !== 'number' || !(LOOP_DRAFT_CADENCES as readonly number[]).includes(cadenceSeconds)) throw new HttpError(400, 'Pick how often it runs');
+  const goal = typeof raw.goal === 'string' && raw.goal.trim() ? raw.goal.trim().slice(0, 300) : null;
+  const machine = typeof raw.machine === 'string' && raw.machine.trim() ? raw.machine.trim() : null;
+
+  const id = loopId(project, '', name);
+  if (await ctx.store.getLoop(id)) throw new HttpError(409, `There's already a loop named ${name} in ${project}: pick another name`);
+
+  const at = ctx.now().toISOString();
+  const draft: LoopDraft = {
+    id: randomUUID().slice(0, 12),
+    name,
+    project,
+    goal,
+    instructions,
+    cadenceSeconds,
+    by: owner.login,
+    createdAt: at,
+    start: machine ? { machine, askedAt: at, sentAt: null, status: 'asked', reason: null, at: null } : null,
+    usedAt: null,
+    loopId: null,
+  };
+  // A draft for the same loop that never ran is replaced.
+  const others = (await ctx.store.getLoopDrafts()).filter((d) => d.usedAt || d.project !== project || d.name.toLowerCase() !== name.toLowerCase());
+  await ctx.store.putLoopDrafts([draft, ...others].slice(0, DRAFTS_KEPT));
+  const body: LoopDraftResponse = { draft, prompt: newLoopPrompt(name, cadenceSeconds) };
+  return ok(body);
+};
+
+/** For a heartbeat: the new loops this PC was asked to start (each sent again after a few minutes until it answers). */
+export async function loopStartOrdersFor(ctx: Ctx, machine: string, test: boolean): Promise<LoopStartOrder[]> {
+  const now = ctx.now();
+  let { drafts, changed } = settle(await ctx.store.getLoopDrafts(), now);
+  const due = (d: LoopDraft) => d.start?.machine === machine && d.start.status === 'asked' && (!d.start.sentAt || now.getTime() - Date.parse(d.start.sentAt) >= RESEND_MS);
+  const orders = drafts.filter(due).map((d) => ({ draft: d.id, project: d.project, name: d.name, cadenceSeconds: d.cadenceSeconds }));
+  if (orders.length && !test) {
+    drafts = drafts.map((d) => (due(d) ? { ...d, start: { ...d.start!, sentAt: now.toISOString() } } : d));
+    changed = true;
+  }
+  if (changed && !test) await ctx.store.putLoopDrafts(drafts);
+  return test ? [] : orders;
+}
+
+/** POST /api/v1/loops/new-ack, with a machine key: how starting the session went. */
+export const loopStartAck: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
+  const draftId = typeof raw.draft === 'string' ? raw.draft : '';
+  const machine = typeof raw.machine === 'string' ? raw.machine : '';
+  const status: 'opened' | 'failed' | null = raw.status === 'opened' || raw.status === 'failed' ? raw.status : null;
+  if (!draftId || !machine || !status) throw new HttpError(400, 'draft, machine and status (opened or failed) are required');
+  const reason = typeof raw.reason === 'string' ? raw.reason.slice(0, 300) : null;
+  const drafts = await ctx.store.getLoopDrafts();
+  const draft = drafts.find((d) => d.id === draftId);
+  if (!draft?.start || draft.start.machine !== machine) throw new HttpError(404, 'No such loop to start on this PC');
+  const at = ctx.now().toISOString();
+  // A run that already came in says more than the ack.
+  const next: LoopDraft = { ...draft, start: { ...draft.start, status, reason, at } };
+  await ctx.store.putLoopDrafts(drafts.map((d) => (d.id === draftId ? next : d)));
+  return ok({ ok: true });
+};
+
+/** For a loop's first run: the draft made for it on the Loops tab, marked as used. */
+export async function takeLoopDraft(ctx: Ctx, project: string | null, name: string, loop: string, at: string): Promise<LoopDraft | null> {
+  if (!project) return null;
+  const drafts = await ctx.store.getLoopDrafts();
+  const draft = drafts.find((d) => !d.usedAt && d.project === project && d.name.toLowerCase() === name.trim().toLowerCase());
+  if (!draft) return null;
+  const used: LoopDraft = {
+    ...draft,
+    usedAt: at,
+    loopId: loop,
+    // The loop running is the proof the session opened.
+    ...(draft.start && draft.start.status !== 'opened' ? { start: { ...draft.start, status: 'opened' as const, reason: null, at } } : {}),
+  };
+  await ctx.store.putLoopDrafts(drafts.map((d) => (d.id === draft.id ? used : d)));
+  return used;
+}

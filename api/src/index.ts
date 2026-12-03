@@ -17,6 +17,7 @@ import { resolvePermission } from './handlers/permissions';
 import { reporting } from './handlers/reporting';
 import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, cancelLoopReview, loopReviewJob, loopReviews, reviewLaunchAck, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, startLoopRun, updateLoop } from './handlers/loops';
 import { listProjectSettings, saveProjectSettings } from './handlers/projects';
+import { listLoopDrafts, loopStartAck, saveLoopDraft } from './handlers/loopDrafts';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, createRelease, deleteRelease, listReleases, moveReleases, releaseScreenshot } from './handlers/releases';
 import {
@@ -119,6 +120,9 @@ register('answerLoopReview', 'POST', 'v1/loops/review-answer', answerLoopReview)
 register('reviewLaunchAck', 'POST', 'v1/loops/review-launch', reviewLaunchAck);
 register('loopReviewJob', 'GET', 'v1/loops/review-job', loopReviewJob);
 register('loopReviews', 'GET', 'v1/loops/reviews', loopReviews);
+register('listLoopDrafts', 'GET', 'v1/loops/new', listLoopDrafts);
+register('saveLoopDraft', 'POST', 'v1/loops/new', saveLoopDraft);
+register('loopStartAck', 'POST', 'v1/loops/new-ack', loopStartAck);
 register('listProjectSettings', 'GET', 'v1/projects/settings', listProjectSettings);
 register('saveProjectSettings', 'POST', 'v1/projects/settings', saveProjectSettings);
 register('cancelLoopReview', 'POST', 'v1/loops/review-cancel', cancelLoopReview);

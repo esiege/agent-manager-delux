@@ -32,6 +32,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow, NOTHING, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
 import { LoopReviewButton } from '../components/LoopReview';
+import { NewLoopButton } from '../components/NewLoop';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -1386,6 +1387,7 @@ export function LoopsPage() {
     <>
       <PageHeader title="Loops">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
+        <NewLoopButton project={project} onStarted={refresh} />
         {projects.length > 1 && (
           <Select aria-label="Project" placeholder="All projects" data={projects} value={project} onChange={(value) => update({ project: value })} clearable searchable w={200} />
         )}

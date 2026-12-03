@@ -27,6 +27,9 @@ import {
   type HideAgentsResponse,
   type KeysResponse,
   type ProjectSettingsInput,
+  type LoopDraftInput,
+  type LoopDraftResponse,
+  type LoopDraftsResponse,
   type ProjectSettingsRecord,
   type ProjectSettingsResponse,
   type LoopCommentResponse,
@@ -181,6 +184,8 @@ export const api = {
   /** Edits a loop's instructions, asks for another cadence, or pauses it. Only what's given changes. */
   updateLoop: (id: string, change: Omit<LoopUpdateInput, 'id'>) => request<{ loop: LoopView }>('/loops/update', { method: 'POST', body: { id, ...change } }),
   commentOnLoop: (id: string, text: string) => request<LoopCommentResponse>('/loops/comment', { method: 'POST', body: { id, text } }),
+  loopDrafts: (signal?: AbortSignal) => request<LoopDraftsResponse>('/loops/new', { signal }),
+  saveLoopDraft: (input: LoopDraftInput) => request<LoopDraftResponse>('/loops/new', { method: 'POST', body: input }),
   askLoopReview: (input: LoopReviewAskInput) => request<{ loop: LoopView; review: LoopReview; delivery: string }>('/loops/review', { method: 'POST', body: input }),
   loopReviews: (id: string, signal?: AbortSignal) => request<{ reviews: LoopReview[] }>(`/loops/reviews?id=${encodeURIComponent(id)}`, { signal }),
   cancelLoopReview: (id: string, review: string) => request<{ loop: LoopView }>('/loops/review-cancel', { method: 'POST', body: { id, review } }),
