@@ -333,7 +333,8 @@ async function view(ctx: Ctx, loops: Loop[]): Promise<LoopView[]> {
   return loops.map((l) => {
     const agent = agents.get(l.agentId);
     // A review's body stays out of the list every tab polls: GET /loops/reviews has it.
-    const reviews = l.reviews?.map((r) => ({ ...r, facts: '', answer: null }));
+    // It keeps how many of its suggestions still wait on a decision, for the Review button's count.
+    const reviews = l.reviews?.map((r) => ({ ...r, facts: '', answer: null, undecided: r.answer?.suggestions.filter((s) => !s.state).length ?? 0 }));
     return { ...l, ...(reviews ? { reviews } : {}), agentState: agent ? effectiveState(agent, now) : null };
   });
 }
