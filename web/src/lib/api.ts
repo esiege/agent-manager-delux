@@ -55,6 +55,8 @@ import {
   type ResolvePermissionInput,
   type ResolvePermissionResponse,
   type TaskDetailResponse,
+  type TaskCommentInput,
+  type TaskCommentResponse,
   type TaskInput,
   type TasksResponse,
   type TaskWriteResponse,
@@ -215,6 +217,8 @@ export const api = {
   /** Adds a task, or changes the one with this project and key. Only what's given changes. */
   saveTask: (input: TaskInput) => request<TaskWriteResponse>('/tasks', { method: 'POST', body: input }),
   deleteTask: (id: string) => request<{ ok: true }>('/tasks/delete', { method: 'POST', body: { id } }),
+  /** Your comment on a task: posted into an agent's session (`to`, or the one on the task). */
+  commentOnTask: (input: TaskCommentInput) => request<TaskCommentResponse>('/tasks/comment', { method: 'POST', body: input }),
   respondFeedback: (input: RespondFeedbackInput) =>
     request<{ feedback: Feedback }>('/feedback/respond', { method: 'POST', body: input }).then(feedbackChanged),
   /** Attaches a file to your answer, while the request is open. */

@@ -2,15 +2,16 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   OWNER_WRITE_HEADER,
   type CreateKeyResponse,
+  type TaskCommentResponse,
   type TaskDetailResponse,
   type TaskImportResponse,
   type TasksResponse,
   type TaskWriteResponse,
 } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
-import { report } from '../src/handlers/ingest';
+import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { deleteTask, importTasks, listTasks, saveTask, taskItem } from '../src/handlers/tasks';
+import { commentOnTask, deleteTask, importTasks, listTasks, saveTask, taskItem } from '../src/handlers/tasks';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
 
@@ -155,5 +156,77 @@ describe('tasks', () => {
     expect(denied.status).toBe(401);
     expect((await call(deleteTask, 'POST', '/api/v1/tasks/delete', { owner: true, body: { id: added.id } })).status).toBe(200);
     expect((await list()).tasks).toHaveLength(0);
+  });
+});
+
+describe('comments on tasks', () => {
+  const comment = (body: Record<string, unknown>, as: 'owner' | 'agent' = 'owner') =>
+    as === 'owner'
+      ? call(commentOnTask, 'POST', '/api/v1/tasks/comment', { owner: true, body })
+      : call(commentOnTask, 'POST', '/api/v1/tasks/comment', { key, body: { agentId: SESSION, ...body } });
+  const messagesOn = (on: boolean) =>
+    call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION], agentctl: { sha256: 'a'.repeat(64), autoUpdate: true, messages: on } } });
+  const pending = () => ctx.store.listMessages('pc', { status: 'pending', limit: 50 });
+
+  it("posts the person's comment into the session on the task, and the agent's reply answers it", async () => {
+    await messagesOn(true);
+    await save({ key: 'O-8', title: 'One call for AnalyzeVision' });
+    await story('O-8: one call');
+    const res = await comment({ project: 'twisted vanworld', key: 'o-8', text: 'Can it batch the frames too?' });
+    expect(res.status).toBe(201);
+    const sent = res.body as TaskCommentResponse;
+    expect(sent.delivery).toBe('Sent to Beaverlogger on pc');
+    expect(sent.comment).toMatchObject({ from: OWNER, byAgent: false, sentTo: SESSION, deliveredAt: '2026-12-04T12:00:00.000Z', answeredAt: null });
+    expect(sent.task).toMatchObject({ commentCount: 1, openComments: 1 });
+    const [message] = await pending();
+    expect(message!.agentId).toBe(SESSION);
+    expect(message!.text).toContain('Can it batch the frames too?');
+    expect(message!.text).toContain('agentctl tasks reply O-8 "<your answer>" --game "Twisted Vanworld"');
+
+    const summary = (await list()).tasks[0]!;
+    expect(summary).toMatchObject({ commentCount: 1, openComments: 1 });
+    expect(summary).not.toHaveProperty('comments');
+
+    clock = new Date('2026-12-04T12:05:00Z');
+    const reply = (await comment({ key: 'O-8', text: 'Yes: batched in groups of 8.' }, 'agent')).body as TaskCommentResponse;
+    expect(reply.delivery).toBe("Answered the person's comment");
+    expect(reply.task).toMatchObject({ commentCount: 2, openComments: 0 });
+    expect(reply.task.comments!.map((c) => [c.from, c.byAgent, c.answeredBy])).toEqual([
+      [OWNER, false, 'Beaverlogger'],
+      ['Beaverlogger', true, null],
+    ]);
+  });
+
+  it('keeps a comment no session can take, and hands it over when a session starts on the task', async () => {
+    await messagesOn(false);
+    await save({ key: 'O-9', title: 'Snow on the roofs' });
+    const waits = (await comment({ project: 'Twisted Vanworld', key: 'O-9', text: 'Make it wetter' })).body as TaskCommentResponse;
+    expect(waits.delivery).toMatch(/^Waits for an agent \(Beaverlogger: pc doesn't take messages/);
+    expect(waits.comment.deliveredAt).toBeNull();
+    expect(await pending()).toHaveLength(0);
+    // Picking that session yourself says why it can't.
+    expect((await comment({ project: 'Twisted Vanworld', key: 'O-9', text: 'Now?', to: SESSION })).status).toBe(409);
+
+    // Edits and imports keep the comments.
+    await save({ key: 'O-9', title: 'Snow on every roof' });
+    await call(importTasks, 'POST', '/api/v1/tasks/import', { key, body: { agentId: SESSION, project: 'Twisted Vanworld', tasks: [{ key: 'O-9', title: 'Snow on every roof', status: 'doing' }] } });
+    expect((await item('Twisted Vanworld', 'O-9')).comments).toHaveLength(1);
+
+    await messagesOn(true);
+    clock = new Date('2026-12-04T13:00:00Z');
+    await story('O-9: wetter snow');
+    const [message] = await pending();
+    expect(message!.text).toContain('Make it wetter');
+    expect((await item('Twisted Vanworld', 'O-9')).comments![0]).toMatchObject({ sentTo: SESSION, sentToName: 'Beaverlogger', deliveredAt: '2026-12-04T13:00:00.000Z' });
+    // Handed over once.
+    await story('O-9 again');
+    expect(await pending()).toHaveLength(1);
+  });
+
+  it('refuses an empty comment, a missing task, and a machine key posting as the person', async () => {
+    await save({ key: 'O-10', title: 'Gold teeth' });
+    expect((await comment({ project: 'Twisted Vanworld', key: 'O-10', text: '  ' })).status).toBe(400);
+    expect((await comment({ project: 'Twisted Vanworld', key: 'O-11', text: 'Hi' })).status).toBe(404);
+    expect((await comment({ key: 'O-10', text: 'Hi', to: SESSION }, 'agent')).body).toMatchObject({ delivery: 'Added to the task' });
   });
 });

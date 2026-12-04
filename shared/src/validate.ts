@@ -76,7 +76,7 @@ import {
   type WorkResultInput,
   type WorkType,
 } from './contract';
-import { TASK_KEY, TASK_LIMITS, TASK_STATUSES, normalizeTaskKey, taskStatusOf, type TaskImportInput, type TaskInput } from './tasks';
+import { TASK_KEY, TASK_LIMITS, TASK_STATUSES, normalizeTaskKey, taskStatusOf, type TaskCommentInput, type TaskImportInput, type TaskInput } from './tasks';
 
 export type Result<T> = { ok: true; value: T; warnings: string[] } | { ok: false; error: string };
 
@@ -1352,6 +1352,33 @@ export function validateTaskImport(body: unknown): Result<TaskImportInput> {
     if (agentId) value.agentId = agentId;
     const test = r.optionalBool('test');
     if (test !== undefined) value.test = test;
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+export function validateTaskComment(body: unknown): Result<TaskCommentInput> {
+  return run(body, 'a comment on a task', (r) => {
+    const text = r.requiredString('text', TASK_LIMITS.commentLength).trim();
+    if (!text) throw new Invalid('text is required: the comment');
+    const value: TaskCommentInput = { text };
+    const id = r.optionalString('id', 32)?.trim();
+    if (id) {
+      if (!/^[0-9a-f]{32}$/.test(id)) throw new Invalid(`${r.where('id')} must be a task's id`);
+      value.id = id;
+    }
+    const project = taskProject(r, false);
+    if (project) value.project = project;
+    const key = r.optionalString('key', TASK_LIMITS.keyLength)?.trim();
+    if (key) {
+      if (!TASK_KEY.test(key)) throw new Invalid(`${r.where('key')} must look like O-008 or KEY-123: letters, a dash, then a number`);
+      value.key = normalizeTaskKey(key);
+    }
+    if (!value.id && !value.key) throw new Invalid('Give the task: id, or key (and project, unless the agent names it)');
+    for (const field of ['to', 'agentId'] as const) {
+      const v = r.optionalString(field, LIMITS.idLength)?.trim();
+      if (v) value[field] = v;
+    }
     ignoreExtra(r);
     return value;
   });

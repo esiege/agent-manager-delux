@@ -186,7 +186,7 @@ export const report: Handler = async (req, ctx) => {
     await ctx.store.putAgent(agent);
     await ctx.store.addEvents(events);
     // A story that starts with a task's key ("O-008: ...") puts that task In progress.
-    if (agent.story && agent.story !== existing?.story) await startTaskForStory(ctx, agent, at);
+    if (agent.story && agent.story !== existing?.story) await startTaskForStory(ctx, agent, at, publicOrigin(req, ctx.env));
     if (input.loop) await countForLoop(ctx, input.loop, agent, { usage: input.usage, engine: input.engine, result: workResult, ended: Boolean(ended) || input.turn === 'end', at });
     await notify(ctx, existing, agent, publicOrigin(req, ctx.env));
   }

@@ -73,6 +73,9 @@ export const TASK_LIMITS = {
   importTasks: 500,
   /** Tasks the Tasks tab lists, every project together. */
   listed: 5000,
+  commentLength: 4000,
+  /** Comments kept on a task; the oldest drop off. */
+  commentsKept: 100,
 } as const;
 
 /** "O-008", "AC-01", "KEY-123", "T-7": letters and digits, a dash, then a number. */
@@ -102,6 +105,31 @@ export interface TaskStep {
   status: TaskStatus;
   by: string;
   note?: string | null;
+}
+
+/**
+ * A comment on a task: the person's (posted into an agent's session, which answers it) or an agent's
+ * (its answer, or something it has to say about the task).
+ */
+export interface TaskComment {
+  id: string;
+  text: string;
+  /** The person's login, or the agent's name. */
+  from: string;
+  byAgent: boolean;
+  /** The agent's session, on an agent's comment. */
+  agentId: string | null;
+  at: string;
+  /**
+   * The person's: the session it went to (posted in as a message, or handed over when that session
+   * started on the task), and when. Both null while it waits for one.
+   */
+  sentTo: string | null;
+  sentToName: string | null;
+  deliveredAt: string | null;
+  /** The person's: when an agent answered it, and which. */
+  answeredAt: string | null;
+  answeredBy: string | null;
 }
 
 export interface Task {
@@ -136,10 +164,41 @@ export interface Task {
   history: TaskStep[];
   /** The machine key that added it, or null when the owner did. */
   keyName: string | null;
+  /** Comments, oldest first; the latest TASK_LIMITS.commentsKept. Missing on tasks from before comments. */
+  comments?: TaskComment[];
+  /** How many comments it has, and how many of the person's no agent has answered yet (for lists). */
+  commentCount?: number;
+  openComments?: number;
 }
 
-/** A task as lists carry it: without its body and history. */
-export type TaskSummary = Omit<Task, 'body' | 'history'>;
+/** A task as lists carry it: without its body, history and comments. */
+export type TaskSummary = Omit<Task, 'body' | 'history' | 'comments'>;
+
+/** The person's comments no agent has answered yet. */
+export const openTaskComments = (comments: readonly TaskComment[] | undefined): TaskComment[] => (comments ?? []).filter((c) => !c.byAgent && !c.answeredAt);
+
+/**
+ * POST /api/v1/tasks/comment: a comment on a task, found by id or by project and key. The owner's is
+ * posted into an agent's session (`to`, or the one on the task); an agent's (with a machine key)
+ * answers the person's open comments.
+ */
+export interface TaskCommentInput {
+  id?: string;
+  project?: string;
+  key?: string;
+  text: string;
+  /** The owner's: the session to send it to. Left out, the one on the task (see the handler). */
+  to?: string;
+  /** An agent's: its session. */
+  agentId?: string;
+}
+
+export interface TaskCommentResponse {
+  task: Task;
+  comment: TaskComment;
+  /** Where it went, in a sentence: "Sent to Task loop", "Waits for an agent: ...". */
+  delivery: string;
+}
 
 /**
  * POST /api/v1/tasks, with a machine key or as the owner: adds a task, or changes the one with this
