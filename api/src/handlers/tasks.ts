@@ -176,7 +176,8 @@ export const importTasks: Handler = async (req, ctx) => {
   const project = known[0]?.project ?? input.project;
   const byKey = new Map(known.map((t) => [fold(t.key), t]));
   const bySource = new Map(known.filter((t) => t.source).map((t) => [t.source!, t]));
-  const taken = new Set(known.map((t) => t.key));
+  // Keys the import names are taken too, so a task without one never gets a key a later one has.
+  const taken = new Set([...known.map((t) => t.key), ...input.tasks.flatMap((t) => (t.key ? [t.key] : []))]);
   const response: TaskImportResponse = { ok: true, test: Boolean(input.test), project, created: [], updated: [], unchanged: [], warnings: result.warnings };
   const seen = new Set<string>();
 

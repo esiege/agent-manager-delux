@@ -1,18 +1,21 @@
 // Tasks: a project's backlog, kept by Agent Manager Delux instead of task files in folders.
 // Agents add and move them with agentctl tasks (or POST /api/v1/tasks); the Tasks tab shows each
 // project's board (New, In progress, Done) and lets the owner move, edit and add them too.
-// A task has a key unique in its project ("O-008", "AC-01", or T-<n> when none is given). A session
-// whose story starts with that key ("O-008: one call for AnalyzeVision") is shown on the task, and
-// starting such a story moves a New task to In progress.
+// A task has a key unique in its project ("O-008", "AC-01", or T-<n> when none is given; a task
+// numbered 1763 on disk is T-1763). A session whose story starts with that key ("O-008: one call for
+// AnalyzeVision", or "Task 1763: ...") is shown on the task, and starting such a story moves a New
+// task to In progress.
 
 import type { WorkType } from './contract';
 
-export const TASK_STATUSES = ['new', 'doing', 'done', 'dropped'] as const;
+/** Blocked tasks show in the In progress column, marked; dropped ones only when asked for. */
+export const TASK_STATUSES = ['new', 'doing', 'blocked', 'done', 'dropped'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   new: 'New',
   doing: 'In progress',
+  blocked: 'Blocked',
   done: 'Done',
   dropped: 'Dropped',
 };
@@ -31,6 +34,11 @@ const STATUS_WORDS: Record<string, TaskStatus> = {
   started: 'doing',
   start: 'doing',
   active: 'doing',
+  blocked: 'blocked',
+  waiting: 'blocked',
+  'on-hold': 'blocked',
+  onhold: 'blocked',
+  stuck: 'blocked',
   done: 'done',
   finished: 'done',
   complete: 'done',
@@ -76,11 +84,16 @@ export const normalizeTaskKey = (key: string): string => key.trim().toUpperCase(
 /** The prefix of keys given when a task is added without one: T-1, T-2... */
 export const AUTO_TASK_PREFIX = 'T';
 
-/** The task key a story starts with ("O-008: one call for AnalyzeVision" → "O-008"), or null. */
+/** The key of a task known by its number alone ("task 1763" → "T-1763"). */
+export const numberedTaskKey = (n: number | string): string => `${AUTO_TASK_PREFIX}-${Number(n)}`;
+
+/** The task key a story starts with ("O-008: one call for AnalyzeVision" → "O-008", "Task 1763: ..." → "T-1763"), or null. */
 export function taskKeyOf(story: string | null | undefined): string | null {
   if (!story) return null;
   const m = /^\s*\[?([A-Za-z][A-Za-z0-9]{0,15}-\d{1,6})\]?(?=$|[\s:.,;)\]—–-])/.exec(story);
-  return m ? normalizeTaskKey(m[1]!) : null;
+  if (m) return normalizeTaskKey(m[1]!);
+  const numbered = /^\s*task\s*#?\s*(\d{1,6})(?=$|[\s:.,;)\]—–-])/i.exec(story);
+  return numbered ? numberedTaskKey(numbered[1]!) : null;
 }
 
 /** One change of status, with who made it: an agent's name, or "you" for the owner. */
@@ -198,7 +211,7 @@ export interface TaskDetailResponse {
 
 /** The tasks of each project, counted by status. */
 export function countTasks(tasks: readonly Pick<TaskSummary, 'status'>[]): Record<TaskStatus, number> {
-  const counts: Record<TaskStatus, number> = { new: 0, doing: 0, done: 0, dropped: 0 };
+  const counts: Record<TaskStatus, number> = { new: 0, doing: 0, blocked: 0, done: 0, dropped: 0 };
   for (const t of tasks) counts[t.status]++;
   return counts;
 }

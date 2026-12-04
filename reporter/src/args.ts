@@ -28,10 +28,12 @@ export const SWITCHES = new Set([
   'start',
   // loop set <name> --every 1h --asked
   'asked',
+  // tasks list --all
+  'all',
 ]);
 
 /** Flags that can be given more than once; every value is kept in `lists`. */
-export const REPEATED = new Set(['check', 'screenshot', 'image', 'video', 'audio', 'question', 'choice', 'multi', 'rating', 'caption', 'link']);
+export const REPEATED = new Set(['check', 'screenshot', 'image', 'video', 'audio', 'question', 'choice', 'multi', 'rating', 'caption', 'link', 'skip']);
 
 export interface ParsedArgs {
   positional: string[];

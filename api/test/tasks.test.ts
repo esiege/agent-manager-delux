@@ -124,6 +124,16 @@ describe('tasks', () => {
     expect((await list('/api/v1/tasks?project=gma&status=done')).tasks.map((t) => t.key).sort()).toEqual(['T-1', 'T-2']);
   });
 
+  it('gives a task without a key one no later task in the import names', async () => {
+    const res = (await call(importTasks, 'POST', '/api/v1/tasks/import', {
+      key,
+      body: { project: 'TwistedVanworld', tasks: [{ source: 'Tasks/notes.md', title: 'No number' }, { key: 'T-1', title: 'Task one' }, { key: 'T-2', title: 'Task two', status: 'blocked' }] },
+    })).body as TaskImportResponse;
+    expect(res.created).toEqual(['T-3', 'T-1', 'T-2']);
+    expect(res.warnings).toEqual([]);
+    expect((await item('TwistedVanworld', 'T-2')).status).toBe('blocked');
+  });
+
   it('puts a New task In progress when a session starts a story with its key', async () => {
     await save({ key: 'O-008', title: 'AnalyzeVision in one call' });
     await save({ key: 'O-009', title: 'Cache the story files', status: 'done' });
