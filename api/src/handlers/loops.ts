@@ -21,6 +21,7 @@ import {
   type LoopReview,
   type LoopReviewAskInput,
   type LoopReviewProblem,
+  type RunEngine,
   type LoopReviewItem,
   validateLoopReviewAnswer,
   validateLoopReviewAsk,
@@ -1338,9 +1339,9 @@ export async function countForLoop(
   ctx: Ctx,
   id: string,
   agent: Agent,
-  what: { usage?: TokenUsage[]; result?: WorkResult | null; ended: boolean; at: string },
+  what: { usage?: TokenUsage[]; engine?: RunEngine; result?: WorkResult | null; ended: boolean; at: string },
 ): Promise<void> {
-  if (!what.usage?.length && !what.result && !what.ended) return;
+  if (!what.usage?.length && !what.engine && !what.result && !what.ended) return;
   const found = await ctx.store.getLoop(id);
   if (!found) return;
   let loop = found;
@@ -1348,6 +1349,12 @@ export async function countForLoop(
   if (what.usage?.length) {
     loop = { ...loop, usageTotals: mergeUsage(loop.usageTotals, what.usage) };
     if (latest) loop = { ...loop, runs: [{ ...latest, usage: mergeUsage(latest.usage, what.usage) }, ...rest] };
+  }
+  // What the run's replies ran at: each model and effort once, in the order seen.
+  const engine = what.engine;
+  const [open, ...others] = loop.runs;
+  if (engine && open && !(open.engines ?? []).some((e) => e.model === engine.model && e.effort === engine.effort)) {
+    loop = { ...loop, runs: [{ ...open, engines: [...(open.engines ?? []), engine].slice(-6) }, ...others] };
   }
   if (what.result) {
     const done = { at: what.at, agentId: agent.id, title: what.result.title, commitUrl: what.result.commitUrl };

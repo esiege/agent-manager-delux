@@ -163,6 +163,8 @@ export interface UsageRead {
   usage: TokenUsage[];
   /** The model of the last assistant message in the lines read: the one in use now. */
   model?: string;
+  /** The effort that message was made with (low to max), as Claude Code wrote it. */
+  effort?: string;
   /** Where the next read starts: just past the last whole line. */
   offset: number;
 }
@@ -189,8 +191,8 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
     readSync(fd, buf, 0, buf.length, offset);
     // A line still being written is left for the next read.
     const end = buf.lastIndexOf(0x0a) + 1;
-    const { usage, model } = scanUsage(buf.subarray(0, end).toString('utf8'), subagent);
-    return { usage, offset: offset + end, ...(model ? { model } : {}) };
+    const { usage, model, effort } = scanUsage(buf.subarray(0, end).toString('utf8'), subagent);
+    return { usage, offset: offset + end, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
   } catch {
     return null;
   } finally {
@@ -201,6 +203,9 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
 type UsageLine = {
   type?: string;
   isSidechain?: boolean;
+  /** The session's effort, and the one this turn ran at when set for it alone. */
+  effort?: string;
+  perTurnEffort?: string;
   message?: {
     id?: string;
     model?: string;
@@ -227,10 +232,11 @@ export function parseUsage(text: string, subagent = false): TokenUsage[] {
 }
 
 /** parseUsage, plus the model of the last assistant message: the one the session uses now. */
-export function scanUsage(text: string, subagent = false): { usage: TokenUsage[]; model?: string } {
+export function scanUsage(text: string, subagent = false): { usage: TokenUsage[]; model?: string; effort?: string } {
   const messages = new Map<string, TokenUsage>();
   let unnamed = 0;
   let model: string | undefined;
+  let effort: string | undefined;
   for (const raw of text.split('\n')) {
     if (!raw.includes('"usage"') || !raw.includes('"assistant"')) continue;
     const line = parse(raw) as UsageLine | null;
@@ -238,6 +244,8 @@ export function scanUsage(text: string, subagent = false): { usage: TokenUsage[]
     if (!line || line.type !== 'assistant' || (line.isSidechain && !subagent) || !m?.usage || !m.model || m.model.startsWith('<')) continue;
     const u = m.usage;
     model = m.model;
+    const said = line.perTurnEffort ?? line.effort;
+    if (typeof said === 'string' && /^[a-z]{2,10}$/.test(said)) effort = said;
     const next: TokenUsage = {
       model: m.model,
       input: count(u.input_tokens),
@@ -255,7 +263,7 @@ export function scanUsage(text: string, subagent = false): { usage: TokenUsage[]
     const total = byModel.get(u.model);
     byModel.set(u.model, total ? addUsage(total, u) : { ...u });
   }
-  return { usage: [...byModel.values()].filter((u) => u.input + u.output + u.cacheWrite + u.cacheRead > 0), ...(model ? { model } : {}) };
+  return { usage: [...byModel.values()].filter((u) => u.input + u.output + u.cacheWrite + u.cacheRead > 0), ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }
 
 const FIELDS = ['input', 'output', 'cacheWrite', 'cacheWrite1h', 'cacheRead'] as const;

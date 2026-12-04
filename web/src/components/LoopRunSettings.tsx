@@ -18,6 +18,9 @@ const EFFORT_ABOUT: Record<string, string> = {
 
 /** The models its latest runs used, as the usage reports them. */
 function modelsUsed(loop: LoopView): string[] {
+  // The model and effort its replies ran at, where the run kept them; else the models its tokens name.
+  const withEngines = loop.runs.find((r) => r.engines?.length);
+  if (withEngines) return withEngines.engines!.map((e) => `${LOOP_MODELS.find((m) => m.value === e.model)?.label ?? e.model}${e.effort ? ` at ${e.effort} effort` : ''}`);
   const run = loop.runs.find((r) => r.usage.length > 0);
   return run ? [...new Set(run.usage.map((u) => u.model))] : [];
 }
@@ -106,10 +109,12 @@ export function runSettingsPending(loop: LoopView): boolean {
   const at = loop.runSettingsAt;
   if (!at || (loop.runSettingsAppliedAt && loop.runSettingsAppliedAt >= at)) return false;
   const s = loop.runSettings;
-  const onlyModel = s?.model && s.effort == null && s.fastMode == null && s.compactAt == null;
-  if (onlyModel) {
-    const since = loop.runs.find((r) => r.startedAt > at && r.usage.length > 0);
-    if (since && since.usage.every((u) => sameModel(s.model!, u.model))) return false;
+  // A run since, seen on the model and effort set, shows they're in: fast mode and compact-at can't be seen.
+  const seeable = s && (s.model || s.effort) && s.fastMode == null && s.compactAt == null;
+  if (seeable) {
+    const since = loop.runs.find((r) => r.startedAt > at && (r.engines?.length || r.usage.length));
+    const engines = since?.engines?.length ? since.engines : since?.usage.map((u) => ({ model: u.model, effort: null as string | null })) ?? [];
+    if (engines.length && engines.every((e) => (!s.model || sameModel(s.model, e.model)) && (!s.effort || e.effort === s.effort))) return false;
   }
   return true;
 }
@@ -121,7 +126,7 @@ export function LoopRunSettingsButton({ loop, busy, onSave }: { loop: LoopView; 
   const saved = describeLoopRunSettings(loop.runSettings);
   const used = modelsUsed(loop);
   const pending = runSettingsPending(loop);
-  const pendingText = `Not applied yet: saved ${loop.runSettingsAt ? new Date(loop.runSettingsAt).toLocaleString() : ''}. Its session still runs with what it started with; they apply when the manager next starts or resumes it (end its session, then Resume).`;
+  const pendingText = `Not applied yet: saved ${loop.runSettingsAt ? new Date(loop.runSettingsAt).toLocaleString() : ''}. Its session still runs with what it started with; they apply when the manager next starts or resumes it (end its session, then Resume). In a session open in VS Code, /model and /effort there switch it now.`;
   const start = () => {
     setDraft({ ...(loop.runSettings ?? {}) });
     setOpen(true);

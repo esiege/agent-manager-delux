@@ -23,6 +23,8 @@ import {
   totalTokens,
   type LoopComment,
   type LoopRun,
+  type RunEngine,
+  LOOP_MODELS,
   type LoopRunDetailResponse,
   type LoopView,
   type LoopsResponse,
@@ -170,6 +172,70 @@ function tokenLine(usage: TokenUsage[]): string {
   const total = tokensOf(usage);
   const cached = cachedOf(usage);
   return cached >= total * 0.5 ? `${formatCount(total)} tokens (${formatCount(cached)} re-read from cache)` : `${formatCount(total)} tokens`;
+}
+
+/** "Opus 5.5 · max": a run's model and effort, as its replies really ran. */
+function engineText(e: RunEngine): string {
+  const model = LOOP_MODELS.find((m) => m.value === e.model)?.label ?? e.model.replace(/^claude-/, '');
+  return e.effort ? `${model} · ${e.effort}` : model;
+}
+
+const enginesText = (run: LoopRun) => (run.engines?.length ? run.engines.map(engineText).join(', ') : null);
+
+/** Order of efforts, for sorting the comparison. */
+const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/**
+ * The loop's ended runs grouped by the model and effort they ran at (runs that switched mid-way are
+ * left out), so a change of effort can be weighed: how long a run with work took, and its tokens.
+ */
+function EngineComparison({ loop, now }: { loop: LoopView; now: number }) {
+  const groups = new Map<string, { engine: RunEngine; runs: number; idle: number; seconds: number; worked: number; tokens: number }>();
+  for (const r of loop.runs) {
+    if (r.engines?.length !== 1 || runGoing(loop, r, now)) continue;
+    const e = r.engines[0]!;
+    const key = `${e.model}|${e.effort ?? ''}`;
+    const g = groups.get(key) ?? { engine: e, runs: 0, idle: 0, seconds: 0, worked: 0, tokens: 0 };
+    g.runs++;
+    g.tokens += tokensOf(r.usage);
+    if (r.idle) g.idle++;
+    else {
+      g.worked++;
+      g.seconds += runSpanSeconds(loop, r, now);
+    }
+    groups.set(key, g);
+  }
+  if (groups.size === 0) return null;
+  const rows = [...groups.values()].sort((a, b) => a.engine.model.localeCompare(b.engine.model) || EFFORT_ORDER.indexOf(a.engine.effort ?? '') - EFFORT_ORDER.indexOf(b.engine.effort ?? ''));
+  return (
+    <Paper withBorder radius="sm" p="xs">
+      <Text size="xs" fw={600} mb={4}>
+        By model and effort, as its runs really ran (the last {loop.runs.length} runs kept)
+      </Text>
+      <Table fz="xs" verticalSpacing={2} horizontalSpacing="sm" style={NUMERIC}>
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>Ran on</Table.Th>
+            <Table.Th>Runs</Table.Th>
+            <Table.Th>With work</Table.Th>
+            <Table.Th>Run with work, on average</Table.Th>
+            <Table.Th>Tokens a run, on average</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {rows.map((g) => (
+            <Table.Tr key={`${g.engine.model}|${g.engine.effort}`}>
+              <Table.Td>{engineText(g.engine)}</Table.Td>
+              <Table.Td>{g.runs}</Table.Td>
+              <Table.Td>{g.worked}</Table.Td>
+              <Table.Td>{g.worked ? span((g.seconds / g.worked) * 1000) : '–'}</Table.Td>
+              <Table.Td>{formatCount(Math.round(g.tokens / g.runs))}</Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Paper>
+  );
 }
 
 const RING = 74;
@@ -514,7 +580,7 @@ function RunHistory({ loop, now, colorOf, onOpen }: { loop: LoopView; now: numbe
         return (
           <Tooltip
             key={r.id}
-            label={`${new Date(r.startedAt).toLocaleString()} · ${span(seconds * 1000)}${parts.length ? ` (${describeParts(parts)})` : ''} · ${what}`}
+            label={`${new Date(r.startedAt).toLocaleString()} · ${span(seconds * 1000)}${parts.length ? ` (${describeParts(parts)})` : ''}${enginesText(r) ? ` · ${enginesText(r)}` : ''} · ${what}`}
             multiline
             maw={340}
             openDelay={150}
@@ -1128,6 +1194,7 @@ function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; 
       <Group gap="lg" wrap="wrap">
         <Text size="xs" c="dimmed" style={NUMERIC}>
           {new Date(run.startedAt).toLocaleString()} · {span(runSpanSeconds(loop, run, now) * 1000)}
+          {enginesText(run) ? ` · ${enginesText(run)}` : ''}
           {run.usage.length ? ` · ${tokenLine(run.usage)}` : ''}
           {run.results ? ` · ${run.results} finished` : ''}
         </Text>
@@ -1233,6 +1300,7 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
           </Group>
         ))}
       </Group>
+      <EngineComparison loop={loop} now={now} />
       <Checkbox
         size="xs"
         label="Hide idle"

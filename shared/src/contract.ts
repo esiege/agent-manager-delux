@@ -215,6 +215,8 @@ export interface ReportInput {
   workType?: WorkType | null;
   /** Tokens used since the agent's last report that carried usage, one entry per model. */
   usage?: TokenUsage[];
+  /** The model and effort its latest reply ran at, read from the transcript with the usage. */
+  engine?: RunEngine;
   link?: string | null;
   /** A permission prompt or question the session is stopped on now, which the owner can resolve from the UI. */
   permission?: PermissionAsk;
@@ -1566,6 +1568,12 @@ export function autoCadenceSeconds(runs: readonly { startedAt: string; endedAt: 
 }
 
 /** One time round the loop. */
+/** What a reply ran on: its model, and its effort (low, medium, high, xhigh or max) when known. */
+export interface RunEngine {
+  model: string;
+  effort: string | null;
+}
+
 export interface LoopRun {
   id: string;
   agentId: string;
@@ -1578,6 +1586,8 @@ export interface LoopRun {
   idle: boolean;
   /** Tokens the run used, per model. */
   usage: TokenUsage[];
+  /** The model and effort its replies actually ran at, in the order first seen. Missing on runs from before these were kept. */
+  engines?: RunEngine[];
   /** Reports of finished work sent during the run. */
   results: number;
   /** Seconds the run spent in each status it named (`agentctl loop status`). Missing on runs from before these were kept. */
