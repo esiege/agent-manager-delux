@@ -1036,6 +1036,11 @@ export interface LoopResumeOrder {
   cadenceSeconds: number | null;
   /** The loop's model, effort and so on: the session is reopened with them. */
   runSettings?: import('./loopRunSettings').LoopRunSettings | null;
+  /**
+   * Its session is still open: the owner asked for its settings to apply now. agentctl ends the
+   * session's Claude Code process at a quiet moment between runs, then reopens it as a resume does.
+   */
+  restart?: boolean;
 }
 
 /** POST /api/v1/loops/resume-ack, with a machine key: what agentctl did with a resume order. */
@@ -2000,10 +2005,14 @@ export interface LoopResume {
   /** What the PC did: null until it says. */
   status: 'opened' | 'failed' | null;
   reason: string | null;
+  /** Its session was open: the PC ends it between runs first, so it reopens with the loop's settings. */
+  restart?: boolean;
 }
 
 /** How long a resume order waits for its PC before it's given up. */
 export const LOOP_RESUME_WAIT_MS = 15 * 60_000;
+/** A restart also waits for a quiet moment between the loop's runs: longer. */
+export const LOOP_RESTART_WAIT_MS = 90 * 60_000;
 
 /** A loop with how its agent is doing now. */
 export interface LoopView extends Loop {

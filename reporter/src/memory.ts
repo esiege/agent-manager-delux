@@ -38,7 +38,7 @@ export function programName(name: string): string {
  * The process a session's hooks ran under is Claude Code (claude.exe, or node with an npm install).
  * A PID that now belongs to anything else was reused after the window closed.
  */
-const looksLikeClaude = (name: string) => /^(claude|node)$/i.test(programName(name));
+export const looksLikeClaude = (name: string) => /^(claude|node)$/i.test(programName(name));
 
 interface Sum {
   processes: number;

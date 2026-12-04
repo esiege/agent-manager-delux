@@ -1,11 +1,94 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { resumeCommand, resumePrompt, resumeScript, safeLoopName, vscodeLink, vscodeResumeScript } from '../src/resume';
+import type { LoopResumeOrder } from '@agent-manager-delux/shared';
+import type { Config } from '../src/config';
+import { endClaude, resumeCommand, resumeLoops, resumePrompt, resumeScript, safeLoopName, sessionBusy, vscodeLink, vscodeResumeScript, type EndDeps } from '../src/resume';
+import { readSession, writeSession, type SessionRecord } from '../src/sessions';
 
 const SID = '91439573-c024-4665-8b04-85ac233e290c';
+
+describe('restart', () => {
+  it('waits for a quiet moment between runs', () => {
+    expect(sessionBusy({ runGoing: false, helpers: 0, transcriptStillMs: 5 * 60_000 })).toBeNull();
+    expect(sessionBusy({ runGoing: false, helpers: 0, transcriptStillMs: null })).toBeNull();
+    expect(sessionBusy({ runGoing: true, helpers: 0, transcriptStillMs: 5 * 60_000 })).toMatch(/run is going/);
+    expect(sessionBusy({ runGoing: false, helpers: 1, transcriptStillMs: 5 * 60_000 })).toMatch(/helper/);
+    expect(sessionBusy({ runGoing: false, helpers: 0, transcriptStillMs: 30_000 })).toMatch(/transcript/);
+  });
+
+  const deps = (procs: Record<number, string>, opts: { dies?: boolean } = {}) => {
+    const alive = new Set(Object.keys(procs).map(Number));
+    const killed: number[] = [];
+    const d: EndDeps = {
+      table: () => new Map(Object.entries(procs).map(([pid, name]) => [Number(pid), { pid: Number(pid), ppid: 1, name }])),
+      alive: (pid) => alive.has(pid),
+      kill: (pid) => {
+        killed.push(pid);
+        if (opts.dies !== false) alive.delete(pid);
+      },
+      wait: async () => undefined,
+      self: 99,
+    };
+    return { d, killed };
+  };
+
+  it("ends only the session's Claude Code process", async () => {
+    const { d, killed } = deps({ 10: 'claude.exe', 11: 'node.exe', 12: 'Code.exe', 99: 'node.exe' });
+    expect(await endClaude(10, d)).toBeNull();
+    expect(await endClaude(11, d)).toBeNull();
+    expect(killed).toEqual([10, 11]);
+    // A PID that's been reused by something else, or is this heartbeat, is left alone.
+    expect(await endClaude(12, d)).toMatch(/isn't Claude Code/);
+    expect(await endClaude(99, d)).toMatch(/isn't Claude Code/);
+    expect(killed).toEqual([10, 11]);
+    // Already gone: nothing to do. No PID on record: can't.
+    expect(await endClaude(10, d)).toBeNull();
+    expect(await endClaude(null, d)).toMatch(/no process on record/);
+  });
+
+  it("says so when the process won't end", async () => {
+    const { d } = deps({ 10: 'claude.exe' }, { dies: false });
+    expect(await endClaude(10, d)).toMatch(/didn't end/);
+  });
+
+  // The whole order, on a PC with messages on: nothing reaches the network but the acks, which fail quietly.
+  it.runIf(process.platform === 'win32')('ends an open session only when asked to restart it and it is quiet, then reopens it with the settings', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentctl-restart-'));
+    process.env.AGENT_MANAGER_HOME = home;
+    try {
+      const session: SessionRecord = { sessionId: SID, agentId: `pc/claude/${SID}`, name: 'Level loop', project: 'game', cwd: home, pid: 4242, startedAt: '2026-12-04T10:00:00.000Z', endedAt: null, details: { surface: 'vscode' } };
+      writeSession(session);
+      const config: Config = { url: 'http://127.0.0.1:9', key: 'k', machine: 'pc', messages: true };
+      const order: LoopResumeOrder = { loop: 'l1', agentId: session.agentId, name: 'Level loop', cadenceSeconds: 1200, runSettings: { model: 'claude-opus-5-5', effort: 'max' } };
+      const opened: string[] = [];
+      const open = async (command: { args: string[] }) => void opened.push(command.args.join(' '));
+      const ended: (number | null)[] = [];
+      const end = async (pid: number | null) => (ended.push(pid), null);
+      const quiet = () => ({ runGoing: false, helpers: 0, transcriptStillMs: 10 * 60_000 });
+
+      // A plain resume of an open session: refused, nothing ended.
+      await resumeLoops(config, [order], open, 0, end, quiet);
+      // A restart mid-run: it waits, and nothing is ended.
+      await resumeLoops(config, [{ ...order, restart: true }], open, 0, end, () => ({ ...quiet(), runGoing: true }));
+      expect(ended).toEqual([]);
+      expect(opened).toEqual([]);
+
+      // Quiet: its process is ended, the session marked so, and it reopens in a console with the loop's model and effort.
+      await resumeLoops(config, [{ ...order, restart: true }], open, 0, end, quiet);
+      expect(ended).toEqual([4242]);
+      expect(readSession(SID)?.endedAt).toEqual(expect.any(String));
+      expect(opened).toHaveLength(1);
+      expect(opened[0]).toContain('start "Loop"');
+      expect(readFileSync(join(home, 'resume', 'l1.cmd'), 'utf8')).toContain(`call claude --resume ${SID} --model claude-opus-5-5 --effort max "/loop 20m`);
+    } finally {
+      delete process.env.AGENT_MANAGER_HOME;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('resume', () => {
   it('builds the prompt from a safe loop name', () => {

@@ -1,7 +1,7 @@
-// The loop's own model, effort, fast mode and compact-at, picked on its card. The manager starts
-// and resumes the loop's session with them (--model, --effort, --settings).
+// The loop's own model, effort, fast mode and compact-at, picked on its card. The manager starts,
+// resumes and restarts the loop's session with them (--model, --effort, --settings).
 
-import { Button, Group, Indicator, Modal, SegmentedControl, Select, Stack, Text, ThemeIcon, Tooltip } from '@mantine/core';
+import { Anchor, Button, Group, Indicator, Modal, SegmentedControl, Select, Stack, Text, ThemeIcon, Tooltip } from '@mantine/core';
 import { IconCpu, IconInfoCircle } from '@tabler/icons-react';
 import { useState } from 'react';
 import { LOOP_COMPACT_AT, LOOP_EFFORTS, LOOP_MODELS, describeLoopRunSettings, type LoopRunSettings, type LoopView } from '@agent-manager-delux/shared';
@@ -99,48 +99,102 @@ export function LoopRunSettingsFields({ value, onChange, disabled }: { value: Lo
 }
 
 /** Whether a model a run used is the one set: an alias such as opus matches its full ids. */
-const sameModel = (setting: string, used: string) => used === setting || used.includes(`-${setting}`) || used.startsWith(`${setting}-`);
+const sameModel = (setting: string, used: string) => {
+  const s = setting.replace(/\[.*\]$/, '');
+  return used === s || used.includes(`-${s}`) || used.startsWith(`${s}-`);
+};
+
+/** The model and effort of the latest run that kept them, or null when no run did. */
+function lastEngines(loop: LoopView) {
+  return loop.runs.find((r) => r.engines?.length)?.engines ?? null;
+}
 
 /**
- * Settings saved but not yet in the session: the manager hasn't started or resumed it with them
- * since. A run since then on the model set counts, when the model is all that's set.
+ * Settings not in the loop's session: its latest run ran on another model or effort than the ones
+ * set, whenever they were saved. What a run can't show (fast mode, compact-at, or no run yet) goes
+ * by when they were saved and when the manager last started or resumed the session with them.
  */
 export function runSettingsPending(loop: LoopView): boolean {
   const at = loop.runSettingsAt;
-  if (!at || (loop.runSettingsAppliedAt && loop.runSettingsAppliedAt >= at)) return false;
+  const stamped = Boolean(at && !(loop.runSettingsAppliedAt && loop.runSettingsAppliedAt >= at));
   const s = loop.runSettings;
-  // A run since, seen on the model and effort set, shows they're in: fast mode and compact-at can't be seen.
-  const seeable = s && (s.model || s.effort) && s.fastMode == null && s.compactAt == null;
-  if (seeable) {
-    const since = loop.runs.find((r) => r.startedAt > at && (r.engines?.length || r.usage.length));
-    const engines = since?.engines?.length ? since.engines : since?.usage.map((u) => ({ model: u.model, effort: null as string | null })) ?? [];
-    if (engines.length && engines.every((e) => (!s.model || sameModel(s.model, e.model)) && (!s.effort || e.effort === s.effort))) return false;
+  const engines = lastEngines(loop);
+  if (s && (s.model || s.effort) && engines) {
+    if (!engines.every((e) => (!s.model || sameModel(s.model, e.model)) && (!s.effort || e.effort === s.effort))) return true;
+    if (s.fastMode == null && s.compactAt == null) return false;
   }
-  return true;
+  return stamped;
+}
+
+/** Whether the loop's session can be restarted (or resumed) from here: a Claude Code session the manager knows. */
+const canRestart = (loop: LoopView) => loop.kind === 'claude-code' && loop.agentState !== null;
+const sessionOpen = (loop: LoopView) => loop.agentState !== null && loop.agentState !== 'stopped';
+
+/** Where a restart (or resume) asked from here has got to, or null when none is. */
+function restartState(loop: LoopView): { text: string; color: string; waiting: boolean } | null {
+  const r = loop.resume;
+  if (!r) return null;
+  const verb = r.restart ? 'restart' : 'resume';
+  if (r.status === 'failed') return { text: `Couldn't ${verb} it: ${r.reason ?? 'no reason given'}`, color: 'red', waiting: false };
+  if (r.status === 'opened') return { text: `${r.restart ? 'Restarted' : 'Reopened'} on ${r.machine}: its next run shows what it runs on.`, color: 'dimmed', waiting: false };
+  if (r.restart) return { text: `Waiting for a quiet moment between its runs: then ${r.machine} ends its session and reopens it with these, in a console window.`, color: 'blue', waiting: true };
+  return { text: r.sentAt ? `${r.machine} is reopening it…` : `Waiting for ${r.machine} to pick it up…`, color: 'dimmed', waiting: true };
 }
 
 /** The button on the card: what the loop runs with, and a popover to change it. */
-export function LoopRunSettingsButton({ loop, busy, onSave }: { loop: LoopView; busy: boolean; onSave: (settings: LoopRunSettings | null) => Promise<void> }) {
+export function LoopRunSettingsButton({
+  loop,
+  busy,
+  onSave,
+  onRestart,
+}: {
+  loop: LoopView;
+  busy: boolean;
+  onSave: (settings: LoopRunSettings | null) => Promise<void>;
+  /** Restarts its session with the settings saved (resumes a stopped one); cancel calls it off. */
+  onRestart: (cancel?: boolean) => Promise<void>;
+}) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<LoopRunSettings>({});
+  const [restarting, setRestarting] = useState(false);
   const saved = describeLoopRunSettings(loop.runSettings);
   const used = modelsUsed(loop);
   const pending = runSettingsPending(loop);
-  const pendingText = `Not applied yet: saved ${loop.runSettingsAt ? new Date(loop.runSettingsAt).toLocaleString() : ''}. Its session still runs with what it started with; they apply when the manager next starts or resumes it (end its session, then Resume). In a session open in VS Code, /model and /effort there switch it now.`;
+  const restart = restartState(loop);
+  const openNow = sessionOpen(loop);
+  const pendingText = `Not in its session yet${used.length ? `: its last run used ${used.join(', ')}` : ''}. A session keeps the model and effort it started with, so ${
+    canRestart(loop) ? `Save and ${openNow ? 'restart' : 'resume'} puts these in` : 'they apply when the manager next starts or resumes it'
+  }. In a session open in VS Code, /model and /effort there switch it now.`;
   const start = () => {
     setDraft({ ...(loop.runSettings ?? {}) });
     setOpen(true);
   };
-  const save = async () => {
+  const cleaned = () => {
     const next = Object.fromEntries(Object.entries(draft).filter(([, v]) => v !== null && v !== undefined)) as LoopRunSettings;
+    return Object.keys(next).length ? next : null;
+  };
+  const save = async () => {
     try {
-      await onSave(Object.keys(next).length ? next : null);
+      await onSave(cleaned());
       setOpen(false);
     } catch {
       // The error's shown; the popover stays open to try again.
     }
   };
-  const info = `These are the loop's own, not the project's. They take effect when the manager next starts or resumes its session (Resume, or Start on a PC in New loop), which opens it in a console with these settings. A prompt you copy into a session yourself doesn't carry them. A session already running keeps what it started with: end it and Resume it to switch.${used.length ? ` Its last run used ${used.join(', ')}.` : ''}`;
+  const saveAndRestart = async () => {
+    setRestarting(true);
+    try {
+      const next = cleaned();
+      if (JSON.stringify(next) !== JSON.stringify(loop.runSettings ?? null)) await onSave(next);
+      await onRestart();
+      setOpen(false);
+    } catch {
+      // The error's shown; the popover stays open to try again.
+    } finally {
+      setRestarting(false);
+    }
+  };
+  const info = `These are the loop's own, not the project's. They take effect when the manager starts, resumes or restarts its session, which opens it in a console with these settings. A session already running keeps what it started with: Save and restart ends it at a quiet moment between runs and reopens it with these (it needs messages on, on ${loop.machine}). A prompt you copy into a session yourself doesn't carry them.${used.length ? ` Its last run used ${used.join(', ')}.` : ''}`;
   return (
     <>
       <Tooltip
@@ -181,19 +235,45 @@ export function LoopRunSettingsButton({ loop, busy, onSave }: { loop: LoopView; 
         }
       >
         <Stack gap="md">
-          {pending && (
-            <Text size="xs" c="orange">
-              {pendingText}
+          {restart ? (
+            <Text size="xs" c={restart.color}>
+              {restart.text}{' '}
+              {restart.waiting && (
+                <Anchor component="button" type="button" size="xs" onClick={() => void onRestart(true).catch(() => undefined)}>
+                  Call off
+                </Anchor>
+              )}
             </Text>
+          ) : (
+            pending && (
+              <Text size="xs" c="orange">
+                {pendingText}
+              </Text>
+            )
           )}
-          <LoopRunSettingsFields value={draft} onChange={setDraft} disabled={busy} />
+          <LoopRunSettingsFields value={draft} onChange={setDraft} disabled={busy || restarting} />
           <Group justify="flex-end" gap="xs">
-            <Button size="xs" variant="subtle" color="gray" onClick={() => setDraft({})} disabled={busy}>
+            <Button size="xs" variant="subtle" color="gray" onClick={() => setDraft({})} disabled={busy || restarting}>
               All to default
             </Button>
-            <Button size="xs" onClick={() => void save()} loading={busy}>
+            <Button size="xs" variant={canRestart(loop) ? 'default' : 'filled'} onClick={() => void save()} loading={busy && !restarting} disabled={restarting}>
               Save
             </Button>
+            {canRestart(loop) && (
+              <Tooltip
+                label={
+                  openNow
+                    ? `Saves these, then at a quiet moment between its runs ${loop.machine} ends its session and reopens it with them, in a console window. It carries on the loop, history and all.`
+                    : `Saves these, then ${loop.machine} reopens its session with them, in a console window, and it carries on the loop.`
+                }
+                multiline
+                maw={300}
+              >
+                <Button size="xs" onClick={() => void saveAndRestart()} loading={restarting} disabled={busy && !restarting}>
+                  {openNow ? 'Save and restart' : 'Save and resume'}
+                </Button>
+              </Tooltip>
+            )}
           </Group>
         </Stack>
       </Modal>
