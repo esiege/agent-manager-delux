@@ -28,7 +28,7 @@ import {
   type LoopsResponse,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Alert, Anchor, Badge, Box, Button, Checkbox, Group, Loader, Pagination, Paper, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { ActionIcon, Alert, Anchor, Badge, Box, Button, Checkbox, Group, Indicator, Loader, Pagination, Paper, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAlertOctagon, IconAlertTriangle, IconCircleCheck, IconCopy, IconExternalLink, IconFileText, IconHistory, IconMessage, IconPencil, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { useMediaQuery } from '@mantine/hooks';
@@ -715,7 +715,7 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
   const actual = loop.cadenceSeconds;
   const wanted = loop.wantedCadenceSeconds;
   // The cadence it runs on stays selected; one asked for but not taken up yet shows under it in
-  // green, until the agent switches at its next run.
+  // orange with a dot on the picker, until the agent switches at its next run.
   const requested = wanted ? (loop.autoCadence ? 'auto' : String(wanted)) : null;
   const selected = wanted ? (actual ? String(actual) : '') : loop.autoCadence ? 'auto' : actual ? String(actual) : '';
   // Cadences off the list show among the others; on auto, Auto stands for the one it asked for.
@@ -732,7 +732,7 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
   if (wanted) {
     note = (
       <Tooltip label={`Asked for every ${formatCadence(wanted)}${actual ? `; it runs every ${formatCadence(actual)} until the agent reschedules` : ''}. Click to take it back.`} multiline maw={260}>
-        <Anchor component="button" type="button" size="xs" c="green" onClick={() => onPick(null)} aria-label={`Asked for ${formatCadence(wanted)}: undo`}>
+        <Anchor component="button" type="button" size="xs" c="orange" onClick={() => onPick(null)} aria-label={`Asked for ${formatCadence(wanted)}, not taken up yet: undo`}>
           asked {cadenceFlag(wanted)}
           {loop.autoCadence ? ' (auto)' : ''} · undo
         </Anchor>
@@ -753,6 +753,8 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
   }
   return (
     <Stat label="Every" note={note}>
+      {/* Orange dot: a cadence asked for that the agent hasn't switched to yet, as on the Model button. */}
+      <Indicator color="orange" size={9} offset={3} processing disabled={!wanted} style={{ display: 'inline-block' }}>
       <Select
         aria-label="How often it runs"
         size="xs"
@@ -768,6 +770,7 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
         value={selected || null}
         onChange={pick}
       />
+      </Indicator>
     </Stat>
   );
 }
