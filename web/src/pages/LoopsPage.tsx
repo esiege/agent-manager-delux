@@ -714,10 +714,10 @@ function LoopSummary({ loop, busy, compact, onSave }: { loop: LoopView; busy: bo
 function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean; onPick: (seconds: number | null) => void; onAuto: () => void }) {
   const actual = loop.cadenceSeconds;
   const wanted = loop.wantedCadenceSeconds;
-  // The cadence it runs on stays selected; one asked for but not taken up yet shows under it in
-  // orange with a dot on the picker, until the agent switches at its next run.
+  // One asked for but not taken up yet shows selected, with an orange dot on the picker, until the
+  // agent switches; picking the one it runs on takes the request back.
   const requested = wanted ? (loop.autoCadence ? 'auto' : String(wanted)) : null;
-  const selected = wanted ? (actual ? String(actual) : '') : loop.autoCadence ? 'auto' : actual ? String(actual) : '';
+  const selected = requested ?? (loop.autoCadence ? 'auto' : actual ? String(actual) : '');
   // Cadences off the list show among the others; on auto, Auto stands for the one it asked for.
   const extra = [actual, loop.autoCadence ? null : wanted].filter((s): s is number => !!s);
   const options = [...new Set([...LOOP_CADENCES, ...extra])].sort((a, b) => a - b);
@@ -730,14 +730,8 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
   const autoLabel = loop.autoCadence && actual ? `Auto · ${cadenceFlag(actual)}` : 'Auto';
   let note: ReactNode = null;
   if (wanted) {
-    note = (
-      <Tooltip label={`Asked for every ${formatCadence(wanted)}${actual ? `; it runs every ${formatCadence(actual)} until the agent reschedules` : ''}. Click to take it back.`} multiline maw={260}>
-        <Anchor component="button" type="button" size="xs" c="orange" onClick={() => onPick(null)} aria-label={`Asked for ${formatCadence(wanted)}, not taken up yet: undo`}>
-          asked {cadenceFlag(wanted)}
-          {loop.autoCadence ? ' (auto)' : ''} · undo
-        </Anchor>
-      </Tooltip>
-    );
+    // The picker shows the one asked for, with the orange dot; picking the old one takes it back.
+    note = null;
   } else if (!actual) {
     note = (
       <Text size="xs" c="dimmed">
@@ -754,6 +748,7 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
   return (
     <Stat label="Every" note={note}>
       {/* Orange dot: a cadence asked for that the agent hasn't switched to yet, as on the Model button. */}
+      <Tooltip disabled={!wanted} label={wanted ? `Asked for every ${formatCadence(wanted)}${actual ? `: it runs every ${formatCadence(actual)} until the agent switches. Pick ${cadenceFlag(actual)} to take it back.` : ''}` : ''} multiline maw={260}>
       <Indicator color="orange" size={9} offset={3} processing disabled={!wanted} style={{ display: 'inline-block' }}>
       <Select
         aria-label="How often it runs"
@@ -771,6 +766,7 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
         onChange={pick}
       />
       </Indicator>
+      </Tooltip>
     </Stat>
   );
 }
