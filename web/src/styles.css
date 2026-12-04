@@ -2064,6 +2064,13 @@ button.am-review-row:hover {
   background: color-mix(in srgb, var(--mantine-color-green-6) 6%, transparent);
 }
 
+/* A run still open that its session went on without: orange, as its card's "Not reporting". */
+.am-loop-run[data-current='lost'] {
+  margin-bottom: 6px;
+  border: 1px solid color-mix(in srgb, var(--mantine-color-orange-6) 55%, var(--mantine-color-default-border));
+  background: color-mix(in srgb, var(--mantine-color-orange-6) 6%, transparent);
+}
+
 .am-loop-run-detail {
   padding: 4px 12px 12px;
 }

@@ -1513,7 +1513,7 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
           // With idle hidden, the run fills its bar.
           const scale = Math.max(hideIdle ? 0 : (loop.cadenceSeconds ?? BAR_SECONDS), going ? seconds * 1.15 : seconds, 1);
           return (
-            <div key={r.id} className="am-loop-run" data-open={expanded || undefined} data-current={current ? (going ? 'going' : 'idle') : undefined}>
+            <div key={r.id} className="am-loop-run" data-open={expanded || undefined} data-current={current ? (lost ? 'lost' : going ? 'going' : 'idle') : undefined}>
               {current && (
                 <Text size="xs" c={lost ? 'orange' : 'dimmed'} px={8} pt={4} style={NUMERIC}>
                   {going
