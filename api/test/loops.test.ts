@@ -19,7 +19,7 @@ import {
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { inbox } from '../src/handlers/messages';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -300,6 +300,24 @@ describe('loops', () => {
 
     await call(replyLoopComment, 'POST', '/api/v1/loops/reply', { key, body: { loop: stored.id, comment: comment.id, text: 'Two fixes, one idle.' } });
     expect((await loops())[0]!.comments[0]).toMatchObject({ reply: 'Two fixes, one idle.', deliveredAt: '2026-11-30T12:30:00.000Z' });
+  });
+
+  it('asks why of the loop agent, and of a fresh session when its session is gone, tagged with the problem', async () => {
+    const { stored } = await run();
+    const problem = { key: 'Stalled|r1', title: 'Stalled' };
+    const res = await owner(askWhy, '/api/v1/loops/ask-why', { id: stored.id, problem, question: 'Why did it stop?' });
+    expect(res.status).toBe(201);
+    expect((res.body as { via: string }).via).toBe('agent');
+    const asked = (await loops())[0]!.comments.at(-1)!;
+    expect(asked).toMatchObject({ text: 'Why did it stop?', sentNow: true, problem });
+    await call(replyLoopComment, 'POST', '/api/v1/loops/reply', { key, body: { loop: stored.id, comment: asked.id, text: 'Its wake-up was cancelled.' } });
+    expect((await loops())[0]!.comments.at(-1)).toMatchObject({ reply: 'Its wake-up was cancelled.', problem });
+
+    await send({ state: 'stopped' });
+    const again = await owner(askWhy, '/api/v1/loops/ask-why', { id: stored.id, problem: { key: 'Stalled|r2', title: 'Stalled' }, question: 'And now?' });
+    expect((again.body as { via: string }).via).toBe('session');
+    expect((await loops())[0]!.reviews![0]).toMatchObject({ reviewer: 'session', problem: { key: 'Stalled|r2' } });
+    expect((await owner(askWhy, '/api/v1/loops/ask-why', { id: stored.id, question: 'x' })).status).toBe(400);
   });
 
   it("keeps a comment for the next run when the session can't take messages", async () => {

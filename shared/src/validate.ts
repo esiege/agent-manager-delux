@@ -973,6 +973,14 @@ export function validateLoopReviewAsk(body: unknown): Result<LoopReviewAskInput>
     const value: LoopReviewAskInput = { id: loopId(r, 'id'), questions: [...new Set(questions as LoopReviewQuestionId[])] };
     if (extra) value.extra = extra;
     if (r.optionalBool('byLoopAgent')) value.byLoopAgent = true;
+    const problem = r.get('problem');
+    if (problem !== undefined && problem !== null) {
+      const p = problem as Record<string, unknown>;
+      if (typeof p !== 'object' || typeof p.key !== 'string' || typeof p.title !== 'string' || !p.key.trim() || p.key.length > 200 || !p.title.trim() || p.title.length > 120) {
+        throw new Invalid('problem must be { key, title }: short strings');
+      }
+      value.problem = { key: p.key.trim(), title: p.title.trim() };
+    }
     return value;
   });
 }

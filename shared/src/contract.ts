@@ -1728,6 +1728,8 @@ export interface LoopComment {
   deliveredAt: string | null;
   reply: string | null;
   repliedAt: string | null;
+  /** Asked with Ask why on a problem the Loops tab flagged: its reply shows on that problem. */
+  problem?: LoopReviewProblem | null;
 }
 
 /** One loop's totals for one day (UTC). Time is counted on the day it ended. */
@@ -2110,6 +2112,14 @@ export interface LoopReview {
   cost?: { usd: number | null; seconds: number | null } | null;
   /** References the reviewer gave that are not files in the project: left out. */
   refsDropped?: number;
+  /** Asked with Ask why on a problem the Loops tab flagged: its answer shows on that problem. */
+  problem?: LoopReviewProblem | null;
+}
+
+/** The problem an Ask why was about: `key` names that one instance of it (its title and the run it follows). */
+export interface LoopReviewProblem {
+  key: string;
+  title: string;
 }
 
 /** POST /api/v1/loops/review, as the owner. */
@@ -2120,6 +2130,8 @@ export interface LoopReviewAskInput {
   extra?: string;
   /** Ask the loop's own agent, not a fresh session. */
   byLoopAgent?: boolean;
+  /** Asked with Ask why on a flagged problem. */
+  problem?: LoopReviewProblem;
 }
 
 /** POST /api/v1/loops/review-answer, with a machine key. With none of answer and failed, says the reviewer began on it. */
