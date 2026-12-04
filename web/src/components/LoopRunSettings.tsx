@@ -1,7 +1,7 @@
 // The loop's own model, effort, fast mode and compact-at, picked on its card. The manager starts
 // and resumes the loop's session with them (--model, --effort, --settings).
 
-import { Button, Group, Modal, SegmentedControl, Select, Stack, Text, ThemeIcon, Tooltip } from '@mantine/core';
+import { Button, Group, Indicator, Modal, SegmentedControl, Select, Stack, Text, ThemeIcon, Tooltip } from '@mantine/core';
 import { IconCpu, IconInfoCircle } from '@tabler/icons-react';
 import { useState } from 'react';
 import { LOOP_COMPACT_AT, LOOP_EFFORTS, LOOP_MODELS, describeLoopRunSettings, type LoopRunSettings, type LoopView } from '@agent-manager-delux/shared';
@@ -95,12 +95,33 @@ export function LoopRunSettingsFields({ value, onChange, disabled }: { value: Lo
   );
 }
 
+/** Whether a model a run used is the one set: an alias such as opus matches its full ids. */
+const sameModel = (setting: string, used: string) => used === setting || used.includes(`-${setting}`) || used.startsWith(`${setting}-`);
+
+/**
+ * Settings saved but not yet in the session: the manager hasn't started or resumed it with them
+ * since. A run since then on the model set counts, when the model is all that's set.
+ */
+export function runSettingsPending(loop: LoopView): boolean {
+  const at = loop.runSettingsAt;
+  if (!at || (loop.runSettingsAppliedAt && loop.runSettingsAppliedAt >= at)) return false;
+  const s = loop.runSettings;
+  const onlyModel = s?.model && s.effort == null && s.fastMode == null && s.compactAt == null;
+  if (onlyModel) {
+    const since = loop.runs.find((r) => r.startedAt > at && r.usage.length > 0);
+    if (since && since.usage.every((u) => sameModel(s.model!, u.model))) return false;
+  }
+  return true;
+}
+
 /** The button on the card: what the loop runs with, and a popover to change it. */
 export function LoopRunSettingsButton({ loop, busy, onSave }: { loop: LoopView; busy: boolean; onSave: (settings: LoopRunSettings | null) => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<LoopRunSettings>({});
   const saved = describeLoopRunSettings(loop.runSettings);
   const used = modelsUsed(loop);
+  const pending = runSettingsPending(loop);
+  const pendingText = `Not applied yet: saved ${loop.runSettingsAt ? new Date(loop.runSettingsAt).toLocaleString() : ''}. Its session still runs with what it started with; they apply when the manager next starts or resumes it (end its session, then Resume).`;
   const start = () => {
     setDraft({ ...(loop.runSettings ?? {}) });
     setOpen(true);
@@ -118,23 +139,25 @@ export function LoopRunSettingsButton({ loop, busy, onSave }: { loop: LoopView; 
   return (
     <>
       <Tooltip
-        label={`${saved ? `Runs with: ${saved}` : 'Model, effort, fast mode and compact-at: the defaults'}${used.length ? `. Its last run used ${used.join(', ')}` : ''}`}
+        label={`${pending ? `${pendingText} ` : ''}${saved ? `Set: ${saved}` : 'Model, effort, fast mode and compact-at: the defaults'}${used.length ? `. Its last run used ${used.join(', ')}` : ''}`}
         multiline
         maw={300}
         openDelay={300}
       >
-        <Button
-          size="xs"
-          maw={220}
-          styles={{ label: { overflow: 'hidden', textOverflow: 'ellipsis' } }}
-          variant={saved ? 'light' : 'default'}
-          leftSection={<IconCpu size={14} />}
-          onClick={start}
-          disabled={busy}
-          aria-label="The loop's model and effort"
-        >
-          {saved ?? 'Model'}
-        </Button>
+        <Indicator color="orange" size={9} offset={3} processing disabled={!pending} label={undefined}>
+          <Button
+            size="xs"
+            maw={220}
+            styles={{ label: { overflow: 'hidden', textOverflow: 'ellipsis' } }}
+            variant={saved ? 'light' : 'default'}
+            leftSection={<IconCpu size={14} />}
+            onClick={start}
+            disabled={busy}
+            aria-label={pending ? "The loop's model and effort: saved, not applied yet" : "The loop's model and effort"}
+          >
+            {saved ?? 'Model'}
+          </Button>
+        </Indicator>
       </Tooltip>
       <Modal
         opened={open}
@@ -153,6 +176,11 @@ export function LoopRunSettingsButton({ loop, busy, onSave }: { loop: LoopView; 
         }
       >
         <Stack gap="md">
+          {pending && (
+            <Text size="xs" c="orange">
+              {pendingText}
+            </Text>
+          )}
           <LoopRunSettingsFields value={draft} onChange={setDraft} disabled={busy} />
           <Group justify="flex-end" gap="xs">
             <Button size="xs" variant="subtle" color="gray" onClick={() => setDraft({})} disabled={busy}>

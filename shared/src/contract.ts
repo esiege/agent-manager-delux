@@ -1872,6 +1872,10 @@ export interface Loop {
   summary?: string | null;
   /** What its session runs with (model, effort, fast mode, compact at), given when the manager starts or resumes it. */
   runSettings?: import('./loopRunSettings').LoopRunSettings | null;
+  /** When the owner last changed runSettings. */
+  runSettingsAt?: string | null;
+  /** When the manager last started or resumed its session with them: older than runSettingsAt, they're not applied yet. */
+  runSettingsAppliedAt?: string | null;
   /** The owner set its cadence to follow its runs: after each run it's asked for autoCadenceSeconds(runs). */
   autoCadence?: boolean;
   /** The owner asked to resume it: its PC's heartbeat reopens the session that ran it. */
