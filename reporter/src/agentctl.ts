@@ -61,7 +61,7 @@ import { runReview } from './review';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
 import { commitInfo, findRepoRoot, hasUncommittedChanges, projectName, readBranch, readHead, resolveOwnCommit } from './git';
-import { planHook, type HookInput, type PlannedReport } from './hook';
+import { compactLoopReminder, planHook, type HookInput, type PlannedReport } from './hook';
 import { removeAllInboxes, syncInbox } from './inbox';
 import { paths } from './paths';
 import { ancestors, isAlive } from './proc';
@@ -318,6 +318,11 @@ async function hookCommand() {
     appendFileSync(process.env.CLAUDE_ENV_FILE, `export AGENT_MANAGER_SESSION=${input.session_id}\n`);
   }
   if (plan.ensureDaemon) ensureDaemon(scriptPath());
+  // What a SessionStart hook prints goes into the session's context: after a compaction, a loop's
+  // session is reminded of the step summaries tend to drop.
+  const reminder = input.hook_event_name === 'SessionStart' && input.source === 'compact' ? compactLoopReminder(readContext(input.session_id), new Date()) : null;
+  if (reminder) process.stdout.write(`${reminder}
+`);
 
   // SessionEnd runs in the foreground with a short budget; the heartbeat catches a missed one.
   const timeoutMs = input.hook_event_name === 'SessionEnd' ? 1500 : 5000;
@@ -845,7 +850,7 @@ async function loopCommand(args: ParsedArgs) {
     });
     const loop = res.stored;
     for (const w of res.warnings) console.log(`Note: ${w}`);
-    writeContext(s.sessionId, { ...readContext(s.sessionId), loop: { id: loop.id, name: loop.name } });
+    writeContext(s.sessionId, { ...readContext(s.sessionId), loop: { id: loop.id, name: loop.name }, loopRan: { name: loop.name, every: flags.every?.trim() || null, at: new Date().toISOString() } });
     if ('json' in flags) return console.log(JSON.stringify({ id: loop.id, runId: res.runId, url: res.loopUrl, paused: loop.paused, wantedCadenceSeconds: loop.wantedCadenceSeconds, instructions: loop.instructions, instructionsChanged: res.instructionsChanged, comments: res.comments }));
     const quoted = `"${loop.name}"`;
     console.log(`Loop ${quoted}, run ${loop.runCount}: ${res.loopUrl}`);

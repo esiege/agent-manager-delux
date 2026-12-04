@@ -59,6 +59,11 @@ export interface SessionContext {
    * tokens and finished work count for the loop.
    */
   loop?: { id: string; name: string };
+  /**
+   * The loop this session last ran, kept after the request ends: when its conversation is
+   * summarised (compacted), the session is reminded to keep reporting each run of it.
+   */
+  loopRan?: { name: string; every: string | null; at: string };
   /** The transcript whose tokens are counted, and how far (bytes) they have been. */
   usagePath?: string;
   usageOffset?: number;
