@@ -124,9 +124,9 @@ function settleWanted(loop: Loop): Loop {
 /** The owner's cadence (or auto's) is the one in force: an agent's --every doesn't change it. */
 const cadenceHeld = (loop: Loop) => loop.cadenceBy === 'owner' || loop.cadenceBy === 'auto';
 
-/** Who set the cadence, for the agent: "the person set it on the Loops tab". */
+/** Who set the cadence, for the agent: "the person set it" (on the Loops tab, or by asking an agent). */
 function cadenceSetText(loop: Loop): string {
-  return loop.cadenceBy === 'auto' ? 'the Loops tab set it to follow how long its runs take (auto)' : 'the person set it on the Loops tab';
+  return loop.cadenceBy === 'auto' ? 'the Loops tab set it to follow how long its runs take (auto)' : 'the person set it';
 }
 
 /** The loop with new instructions, counted as a new revision when they differ. */
@@ -741,11 +741,14 @@ export const setLoop: Handler = async (req, ctx) => {
     loop = { ...loop, instructionsSeenRev: loop.instructionsRev };
   }
   if (input.cadenceSeconds !== undefined) {
-    if (cadenceHeld(loop) && loop.cadenceSeconds !== null && input.cadenceSeconds !== loop.cadenceSeconds) {
-      // The owner's cadence is theirs to change.
+    if (input.asked) {
+      loop = await askedCadence(ctx, loop, input.cadenceSeconds, agent, at);
+    } else if (cadenceHeld(loop) && loop.cadenceSeconds !== null && input.cadenceSeconds !== loop.cadenceSeconds) {
+      // The person's cadence is theirs to change: on the Loops tab, or by asking an agent (--asked).
       warnings.push(
-        `Not changed: the loop's cadence is every ${formatCadence(loop.cadenceSeconds)}, and ${cadenceSetText(loop)}, so an agent can't change it. ` +
-          `Run it every ${formatCadence(loop.cadenceSeconds)}; if that's wrong, ask the person (agentctl feedback ask) to change it there.`,
+        `Not changed: the loop's cadence is every ${formatCadence(loop.cadenceSeconds)}, and ${cadenceSetText(loop)}, so an agent's --every can't change it. ` +
+          `If the person asked you for every ${formatCadence(input.cadenceSeconds)}, in their own words (not the interval in a loop's prompt, skill or schedule), run the same loop set with --asked: it becomes their cadence. ` +
+          `Otherwise run it every ${formatCadence(loop.cadenceSeconds)}.`,
       );
     } else {
       loop = { ...loop, cadenceSeconds: input.cadenceSeconds, cadenceBy: cadenceHeld(loop) ? loop.cadenceBy : 'agent' };
@@ -885,6 +888,20 @@ async function ownerCadence(ctx: Ctx, found: Loop, seconds: number | null, login
   return c && c !== found.cadenceChange && lastCadenceStep(c) === 'asked' ? sendCadenceNow(ctx, loop, login, ctx.now()) : loop;
 }
 
+/**
+ * The person asked an agent for this cadence in a session (loop set --asked): it's theirs, as if
+ * they set it on the Loops tab. When the loop's own session set it, that session has it; another
+ * session's goes to the loop's session now, as one set on the tab does.
+ */
+async function askedCadence(ctx: Ctx, found: Loop, seconds: number, agent: Agent, at: string): Promise<Loop> {
+  const loop = setCadence({ ...found, autoCadence: false }, seconds, 'owner', at);
+  const c = loop.cadenceChange;
+  if (!c || c === found.cadenceChange || lastCadenceStep(c) !== 'asked') return loop;
+  if (agent.id !== loop.agentId) return sendCadenceNow(ctx, loop, agent.name, ctx.now(), true);
+  const [asked, ...rest] = c.steps;
+  return confirmCadence({ ...loop, cadenceChange: { ...c, steps: [{ ...asked!, note: `Asked for in ${agent.name}'s session` }, ...rest] } }, at, true);
+}
+
 /** POST /api/v1/loops/update: the owner edits the instructions, sets the cadence, or pauses it. */
 export const updateLoop: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
@@ -931,25 +948,29 @@ export const setProjectCadence: Handler = async (req, ctx) => {
 /**
  * Posts a cadence the owner set into the loop's session now, when it takes messages, so the agent
  * reschedules without waiting for its next run. The first step says where it went either way.
+ * `from` is the owner's login, or with `inSession` the session the person asked for it.
  */
-async function sendCadenceNow(ctx: Ctx, loop: Loop, login: string, now: Date): Promise<Loop> {
+async function sendCadenceNow(ctx: Ctx, loop: Loop, from: string, now: Date, inSession = false): Promise<Loop> {
   const c = loop.cadenceChange!;
   const agent = await ctx.store.getAgent(loop.agentId);
   const refused = agent ? whyNoMessages(agent, now) : 'The agent that ran it is gone';
   let note = `Waiting for its next run, where it's told (${refused})`;
   if (agent && !refused) {
     const every = cadenceFlag(c.seconds);
+    const was = c.fromSeconds ? ` (it was every ${formatCadence(c.fromSeconds)})` : '';
     const message =
-      `${login} set your loop "${loop.name}" to run every ${formatCadence(c.seconds)}${c.fromSeconds ? ` (it was every ${formatCadence(c.fromSeconds)})` : ''} on the Loops tab (Agent Manager Delux). ` +
+      (inSession
+        ? `The person asked ${from}, in another session, to set your loop "${loop.name}" to run every ${formatCadence(c.seconds)}${was} (Agent Manager Delux). `
+        : `${from} set your loop "${loop.name}" to run every ${formatCadence(c.seconds)}${was} on the Loops tab (Agent Manager Delux). `) +
       `That's its cadence now, over any interval in the loop's own prompt, skill or schedule.\n\n` +
       `Reschedule it now: cancel the schedule that wakes this session for the loop and make one for every ${formatCadence(c.seconds)}, ` +
       `and change --every to ${every} (or drop it) wherever the loop's runs start it. Each loop run prints the cadence in force. Then confirm it:\n` +
       `  agentctl loop set "${loop.name}" --every ${every}`;
-    await queueMessage(ctx, agent, message, login, `Cadence for the loop ${loop.name}: every ${every}, set by ${login}`);
+    await queueMessage(ctx, agent, message, from, `Cadence for the loop ${loop.name}: every ${every}, ${inSession ? `asked for in ${from}'s session` : `set by ${from}`}`);
     note = 'Sent to the session now';
   }
   const [asked, ...rest] = c.steps;
-  return { ...loop, cadenceChange: { ...c, steps: [{ ...asked!, note }, ...rest] } };
+  return { ...loop, cadenceChange: { ...c, steps: [{ ...asked!, note: inSession ? `Asked for in ${from}'s session. ${note}` : note }, ...rest] } };
 }
 
 /** A comment from the owner on a loop: posted into the session now when it takes messages; handed over at the next run either way. Not saved here. */
@@ -1029,7 +1050,7 @@ export function reviewFacts(loop: Loop, others: Loop[], now: Date): string {
   const runs = loop.runs.filter((r) => r.endedAt);
   const m = loopReviewMetrics(loop);
   const lines: string[] = [];
-  const cadence = loop.cadenceSeconds ? `every ${formatCadence(loop.cadenceSeconds)}${loop.autoCadence ? ' (auto: follows its run times)' : loop.cadenceBy === 'owner' ? ' (set by the person on the Loops tab)' : ''}` : 'no cadence given';
+  const cadence = loop.cadenceSeconds ? `every ${formatCadence(loop.cadenceSeconds)}${loop.autoCadence ? ' (auto: follows its run times)' : loop.cadenceBy === 'owner' ? ' (set by the person)' : ''}` : 'no cadence given';
   lines.push(`Loop "${loop.name}"${loop.project ? ` in ${loop.project}` : ''} on ${loop.machine}: ${cadence}${loop.paused ? ', PAUSED' : ''}. ${loop.runCount} runs in all, ${loop.idleCount} with nothing to do.`);
   if (runs.length) {
     const longest = Math.max(...runs.map((r) => (Date.parse(r.endedAt!) - Date.parse(r.startedAt)) / 1000));

@@ -276,7 +276,7 @@ describe('loops', () => {
     // Nor can loop set change the owner's cadence.
     const refused = (await confirm(900)).body as WriteResponse<Loop>;
     expect(refused.stored.cadenceSeconds).toBe(300);
-    expect(refused.warnings.join(' ')).toContain("an agent can't change it");
+    expect(refused.warnings.join(' ')).toContain("an agent's --every can't change it");
     await end(stored.id);
     // The session still wakes every 30m: late from the run that saw it, confirmed or not, and counted.
     tick(30);
@@ -340,6 +340,41 @@ describe('loops', () => {
     expect(((await owner(setProjectCadence, '/api/v1/loops/cadence', { project: 'Twisted Vanworld', cadenceSeconds: 1200 })).body as LoopCadenceAllResponse).changed).toBe(0);
     expect((await owner(setProjectCadence, '/api/v1/loops/cadence', { project: 'Nowhere', cadenceSeconds: 1200 })).status).toBe(404);
     expect((await owner(setProjectCadence, '/api/v1/loops/cadence', { project: 'Twisted Vanworld', cadenceSeconds: 5 })).status).toBe(400);
+  });
+
+  it("takes a cadence the person asked an agent for (asked) as theirs, from the loop's own session or another", async () => {
+    const set = (body: Record<string, unknown>, agentId = SESSION) => call(setLoop, 'POST', '/api/v1/loops/set', { key, body: { agentId, name: 'Balance pass', ...body } });
+    const messages = async () => ((await call(inbox, 'POST', '/api/v1/inbox', { key, body: { machine: 'pc' } })).body as { messages: { text: string }[] }).messages.map((m) => m.text);
+    const { stored } = await run({ cadenceSeconds: 1800 });
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, cadenceSeconds: 3600 });
+    await messages();
+    // Without asked, an agent can't change the person's cadence: it's told what to do when they asked for it.
+    const refused = (await set({ cadenceSeconds: 900 })).body as WriteResponse<Loop>;
+    expect(refused.stored.cadenceSeconds).toBe(3600);
+    expect(refused.warnings.join(' ')).toContain('If the person asked you for every 15 min, in their own words');
+    expect(refused.warnings.join(' ')).toContain('run the same loop set with --asked');
+    // Asked in the loop's own session: the person's now, and that session has it.
+    const own = (await set({ cadenceSeconds: 900, asked: true })).body as WriteResponse<Loop>;
+    expect(own.warnings).toEqual([]);
+    expect(own.stored).toMatchObject({ cadenceSeconds: 900, cadenceBy: 'owner', autoCadence: false, cadenceChange: { seconds: 900, fromSeconds: 3600, by: 'owner' } });
+    expect(own.stored.cadenceChange!.steps).toEqual([
+      { step: 'asked', at: '2026-11-30T12:00:00.000Z', note: "Asked for in Beaverlogger's session" },
+      { step: 'rescheduled', at: '2026-11-30T12:00:00.000Z' },
+    ]);
+    // Its run's own --every can't change it back.
+    tick(15);
+    const next = await run({ cadenceSeconds: 1800 });
+    expect(next.stored.cadenceSeconds).toBe(900);
+    expect(next.warnings.join(' ')).toContain('the person set it, so --every 30m is ignored');
+    // Asked in another session: the loop's own session is sent it now.
+    await send({ state: 'working' });
+    await call(report, 'POST', '/api/v1/report', { key, body: { agentId: 'pc/claude/s2', kind: 'claude-code', machine: 'pc', name: 'Otter', project: 'Twisted Vanworld', state: 'working' } });
+    const other = (await set({ cadenceSeconds: 1200, asked: true }, 'pc/claude/s2')).body as WriteResponse<Loop>;
+    expect(other.stored).toMatchObject({ cadenceSeconds: 1200, cadenceBy: 'owner', agentId: SESSION });
+    expect(other.stored.cadenceChange!.steps).toEqual([{ step: 'asked', at: '2026-11-30T12:15:00.000Z', note: "Asked for in Otter's session. Sent to the session now" }]);
+    expect((await messages()).join(' ')).toContain('The person asked Otter, in another session, to set your loop "Balance pass" to run every 20 min (it was every 15 min)');
+    // asked goes with a cadence.
+    expect((await set({ instructions: 'Balance one unit a run.', asked: true })).status).toBe(400);
   });
 
   it('sends a comment to the session now and hands it over at the next run, and takes a reply', async () => {

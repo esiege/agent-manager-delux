@@ -176,9 +176,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       loop on the Loops tab the first time, starts the run's timer, and prints what to follow:
       the loop's instructions (the person can edit them there, so these are the ones in force),
       their comments, the cadence in force (schedule the next run by it), or that they paused it.
-      --every is how often the loop runs: 5m, 30m, 1h, 1d. Once the person sets a cadence on the
-      Loops tab, theirs is in force and --every doesn't change it. --instructions is kept only
-      while the loop has none.
+      --every is how often the loop runs: 5m, 30m, 1h, 1d. Once the person sets a cadence (on the
+      Loops tab, or by asking you: see loop set --asked), theirs is in force and --every doesn't
+      change it. --instructions is kept only while the loop has none.
       --status starts the run in that status (see loop status).
       Until the request ends, its tokens and finished work (agentctl done) count for the loop.
   agentctl loop status "<what it's doing now>"
@@ -202,11 +202,14 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl loop comment "<loop name or id>" "<text>" [--game <name>]
       Leaves a comment on another loop, marked as from you (not the person). Its agent gets it
       at the loop's next run and answers with loop reply.
-  agentctl loop set "<name>" [--every <cadence>] [--instructions "<Markdown>"]
+  agentctl loop set "<name>" [--every <cadence> [--asked]] [--instructions "<Markdown>"]
                   [--instructions-file <file>] [--game <name>]
       Changes the loop's instructions, or says the cadence it runs at now (after rescheduling
-      it, such as when the person set another one). A cadence the person set on the Loops tab
-      stays theirs: --every confirms it, and any other value is refused.
+      it, such as when the person set another one). A cadence the person set stays theirs:
+      --every confirms it, and any other value is refused.
+      --asked: the person asked you for this cadence, in their own words. It becomes theirs, as
+      if they set it on the Loops tab, and the loop's own session is told to reschedule. Never
+      for the interval in a loop's own prompt, skill or schedule.
   agentctl loop reply "<name>" <comment id> "<answer>" [--game <name>]
       Answers one of the person's comments on the loop.
   agentctl loop review "<name>" <review id> --start | --file <answer.json> [--game <name>]
@@ -831,7 +834,7 @@ async function loopCommand(args: ParsedArgs) {
     if ('json' in flags) return console.log(JSON.stringify(mine, null, 2));
     if (mine.length === 0) return console.log(`No loops yet${project ? ` for ${project}` : ''}.`);
     for (const l of mine) {
-      const by = l.cadenceBy === 'owner' ? ' (set on the Loops tab)' : l.cadenceBy === 'auto' ? ' (auto)' : '';
+      const by = l.cadenceBy === 'owner' ? ' (set by the person)' : l.cadenceBy === 'auto' ? ' (auto)' : '';
       const cadence = l.cadenceSeconds ? `every ${formatCadence(l.cadenceSeconds)}${by}` : 'no cadence given';
       console.log(`${l.project ?? l.agentName}  "${l.name}"  ${cadence}${l.paused ? '  PAUSED' : ''}  ${l.runCount} runs, last ${l.lastRunAt ? loopStamp(l.lastRunAt) : 'never'}`);
     }
@@ -997,7 +1000,9 @@ async function loopCommand(args: ParsedArgs) {
     const name = rest.join(' ').trim();
     const cadenceSeconds = cadenceArg(flags.every);
     const instructions = instructionsArg(flags);
-    if (!name || (cadenceSeconds === undefined && !instructions)) throw new UsageError('Usage: agentctl loop set "<name>" [--every <cadence>] [--instructions "<Markdown>" | --instructions-file <file>]');
+    const asked = 'asked' in flags;
+    if (!name || (cadenceSeconds === undefined && !instructions)) throw new UsageError('Usage: agentctl loop set "<name>" [--every <cadence> [--asked]] [--instructions "<Markdown>" | --instructions-file <file>]');
+    if (asked && cadenceSeconds === undefined) throw new UsageError('--asked goes with --every: the cadence the person asked you for');
     const s = findCallingSession();
     const res = await post<WriteResponse<Loop>>(loadConfig(), '/loops/set', {
       agentId: s.agentId,
@@ -1005,12 +1010,23 @@ async function loopCommand(args: ParsedArgs) {
       ...(project ? { project } : {}),
       ...(cadenceSeconds !== undefined ? { cadenceSeconds } : {}),
       ...(instructions ? { instructions } : {}),
+      ...(asked ? { asked: true } : {}),
     });
     for (const w of res.warnings) console.log(`Note: ${w}`);
     const kept = res.stored.cadenceSeconds;
-    const cadence = cadenceSeconds === undefined ? '' : kept === cadenceSeconds ? `runs every ${formatCadence(cadenceSeconds)}` : `cadence unchanged: every ${kept ? formatCadence(kept) : 'none'}`;
+    const theirs = asked && kept === cadenceSeconds ? ", the person's cadence now (as if they set it on the Loops tab), so no --every changes it" : '';
+    const cadence = cadenceSeconds === undefined ? '' : kept === cadenceSeconds ? `runs every ${formatCadence(cadenceSeconds)}${theirs}` : `cadence unchanged: every ${kept ? formatCadence(kept) : 'none'}`;
     const said = [instructions ? `instructions saved (revision ${res.stored.instructionsRev})` : '', cadence].filter(Boolean);
     console.log(`Loop "${res.stored.name}": ${said.join(', ')}.`);
+    if (theirs) {
+      const flag = cadenceFlag(cadenceSeconds!);
+      const change = res.stored.cadenceChange;
+      const first = change?.steps[0];
+      if (res.stored.agentId === s.agentId) console.log(`If you haven't yet: reschedule its runs to every ${formatCadence(cadenceSeconds!)}, and change --every to ${flag} (or drop it) where they start.`);
+      // A change just made from another session: say whether the loop's own session has it yet.
+      else if (change && change.seconds === cadenceSeconds && change.steps.length === 1 && first?.step === 'asked')
+        console.log(first.note?.includes('Sent to the session now') ? 'Its own session was sent it now, to reschedule.' : "Its own session is told at the loop's next run.");
+    }
     return;
   }
 

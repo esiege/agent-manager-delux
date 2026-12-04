@@ -6,7 +6,7 @@ const at = '2026-12-03T10:00:00.000Z';
 describe('cadenceNotice', () => {
   it("prints the person's cadence at every run, as the one to schedule by", () => {
     const text = cadenceNotice({ name: 'Weapon', cadenceSeconds: 1200, cadenceBy: 'owner', cadenceChange: null });
-    expect(text).toContain('Cadence: every 20 min (1200 s), set by the person on the Loops tab');
+    expect(text).toContain('Cadence: every 20 min (1200 s), set by the person. It overrides');
     expect(text).toContain('schedule the next run 20 min after this one');
     expect(text).not.toContain('LATE');
   });
