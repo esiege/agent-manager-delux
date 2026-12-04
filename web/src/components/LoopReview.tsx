@@ -41,7 +41,18 @@ const SEVERITY_COLOR = { high: 'red', medium: 'orange', low: 'gray' } as const;
 const EFFORT_LABEL = { small: 'Small', medium: 'Medium', large: 'Large' } as const;
 const KIND_LABEL = { instructions: 'Instructions', code: 'Code', cadence: 'Cadence', 'other-loop': 'Another loop', other: 'Other' } as const;
 /** The standing questions ticked to start with: the ones about a run's time and cost. */
-const DEFAULT_QUESTIONS: LoopReviewQuestionId[] = ['goal', 'time', 'startup', 'cost'];
+/** The standing questions picked, kept in this browser once changed; all of them until then. */
+const PICKED_KEY = 'am-loop-review-questions';
+function savedQuestions(): string[] {
+  const known = LOOP_REVIEW_QUESTIONS.map((q) => q.id as string);
+  try {
+    const raw = JSON.parse(localStorage.getItem(PICKED_KEY) ?? 'null') as unknown;
+    if (Array.isArray(raw)) return raw.filter((id): id is string => typeof id === 'string' && known.includes(id));
+  } catch {
+    // Unreadable: start from all of them.
+  }
+  return known;
+}
 /** Runs since a review before the numbers are set against it. */
 const RUNS_TO_COMPARE = 3;
 
@@ -253,7 +264,15 @@ function Findings({ findings }: { findings: LoopFinding[] }) {
 // ---- Asking, and waiting ----
 
 function AskForm({ loop, findings, again, onAsked }: { loop: LoopView; findings: LoopFinding[]; again: boolean; onAsked: () => void }) {
-  const [picked, setPicked] = useState<string[]>(DEFAULT_QUESTIONS);
+  const [picked, setPickedState] = useState<string[]>(savedQuestions);
+  const setPicked = (next: string[]) => {
+    setPickedState(next);
+    try {
+      localStorage.setItem(PICKED_KEY, JSON.stringify(next));
+    } catch {
+      // Storage full or off: the pick still holds for now.
+    }
+  };
   const [extra, setExtra] = useState('');
   const [byLoopAgent, setByLoopAgent] = useState(false);
   const [busy, setBusy] = useState(false);
