@@ -319,6 +319,46 @@ async function lastActive(ctx: Ctx, loop: Loop, run: LoopRun, cutoff: string | n
   return end < at ? end : at;
 }
 
+/** Reports looked through for the end of a lost run's request. */
+const REQUEST_END_EVENTS = 500;
+/** A request's end counts only this long after the run (re)started in it: the PC's clock and the manager's can differ. */
+const REQUEST_END_SLACK_MS = 10_000;
+
+/**
+ * When the request an open run was (re)started in ended, if it did before `until`: its agent's first
+ * request end, or going idle, since. A session that knows its run ends it then, so a run still open
+ * after that was lost by its session. Null when its request never ended.
+ */
+async function requestEnded(ctx: Ctx, run: LoopRun, until: string): Promise<string | null> {
+  const from = new Date(Date.parse(run.resumedAt ?? run.startedAt) + REQUEST_END_SLACK_MS).toISOString();
+  if (until <= from) return null;
+  const events = await ctx.store.listEvents(run.agentId, REQUEST_END_EVENTS, { from, to: until }); // newest first
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.type === 'turn' || e.state === 'idle' || e.state === 'stopped') return e.at;
+  }
+  return null;
+}
+
+/** The open run marked as lost at `at`: the status it was in ends there, and the rest of it stays unnamed. */
+function loseRun(loop: Loop, at: string): Loop {
+  const since = loop.status && !loop.status.auto ? loop.status.since : null;
+  const settled = settleStatus(loop, since && since > at ? since : at);
+  const [run, ...rest] = settled.runs;
+  return run ? { ...settled, runs: [{ ...run, lostAt: at }, ...rest] } : settled;
+}
+
+const utcTime = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
+
+/** What a run that started while the agent's last one was still open is told about it. */
+function unendedRunWarning(open: LoopRun, lostAt: string | null): string {
+  const started = utcTime(open.resumedAt ?? open.startedAt);
+  const lost = lostAt
+    ? ` Its request ended at ${utcTime(lostAt)}, but this session never reported against it after that, so its tokens, finished work and statuses since aren't on the Loops tab: the session hadn't noted the run, which happens when \`loop run\`'s output is cut short (piped into Select-Object -First or head).`
+    : '';
+  return `The run before this one (from ${started}) never ended.${lost} Start each request of the loop's work with \`loop run\` and read all it prints, name a status as each kind of work starts, and end the run with \`loop end\`.`;
+}
+
 /** Ends the status the loop is in, counting the time it spent in it. */
 function settleStatus(loop: Loop, at: string): Loop {
   const status = loop.status;
@@ -368,7 +408,9 @@ async function view(ctx: Ctx, loops: Loop[]): Promise<LoopView[]> {
     const asked = new Map<string, string>();
     for (const r of l.reviews ?? []) for (const s of r.answer?.suggestions ?? []) if (s.commentId) asked.set(s.commentId, r.id);
     const comments = asked.size ? l.comments.map((c) => (c.review || !asked.has(c.id) ? c : { ...c, review: asked.get(c.id)! })) : l.comments;
-    return { ...l, comments, ...(reviews ? { reviews } : {}), agentState: agent ? effectiveState(agent, now) : null };
+    // When its agent last went idle and began a request: they tell a run still going from one its session lost (lostLoopRun).
+    const timing = agent ? { agentIdleAt: agent.idleAt ?? null, agentTurnStartedAt: agent.turn?.startedAt ?? null } : {};
+    return { ...l, comments, ...(reviews ? { reviews } : {}), agentState: agent ? effectiveState(agent, now) : null, ...timing };
   });
 }
 
@@ -480,7 +522,12 @@ export const startLoopRun: Handler = async (req, ctx) => {
     if (open) {
       const cutoff =
         open.agentId !== agent.id ? null : agent.turn?.outcome === 'running' ? agent.turn.startedAt : await workStart(ctx, agent.id, at, cycleMs, open.resumedAt ?? open.startedAt);
-      loop = closeRun(loop, await lastActive(ctx, loop, open, cutoff, at));
+      const ended = await lastActive(ctx, loop, open, cutoff, at);
+      // Its request ended without it: its session had lost the run, so the status it named ends there.
+      const lostAt = await requestEnded(ctx, open, ended);
+      if (lostAt) loop = loseRun(loop, lostAt);
+      loop = closeRun(loop, ended);
+      if (open.agentId === agent.id) warnings.push(unendedRunWarning(open, lostAt));
     } else loop = closeRun(loop, at);
     loop = countDay(loop, at, (d) => ({ ...d, runs: d.runs + 1 }));
     // The work started with the request: count from there when it began after the last run. A

@@ -2,7 +2,7 @@
 // doing and the loop it runs. How much it shows depends on its size, through the container
 // queries in styles.css.
 
-import { unfinishedReason, type AgentView, type LoopView } from '@agent-manager-delux/shared';
+import { lostLoopRun, shownLoopStatus, unfinishedReason, type AgentView, type LoopView } from '@agent-manager-delux/shared';
 import { ActionIcon, Tooltip } from '@mantine/core';
 import { IconEyeOff, IconHandStop, IconMessageQuestion, IconRepeat } from '@tabler/icons-react';
 import type { CSSProperties, ReactNode } from 'react';
@@ -39,15 +39,19 @@ export function currentResult(lead: AgentView): AgentView['result'] {
 /** The loop it runs, and what that loop says it's doing now. */
 function LoopLine({ loop }: { loop: LoopView }) {
   const run = loop.runs[0];
-  const inRun = run !== undefined && run.endedAt === null;
-  const since = useSince(inRun ? (loop.status?.since ?? run.startedAt) : loop.lastRunAt, formatSpan);
+  // A run its session lost isn't going on, whatever it last said: it shows how long nothing came in for it.
+  const lost = lostLoopRun(loop, Date.now());
+  const inRun = run !== undefined && run.endedAt === null && !lost;
+  const since = useSince(lost ? lost.lastWord : inRun ? (loop.status?.since ?? run.startedAt) : loop.lastRunAt, formatSpan);
   return (
     <div className={cx('am-tile-loop', inRun && 'am-tile-loop-live')}>
       <IconRepeat size="1em" aria-hidden="true" style={{ flex: 'none' }} />
       <span className="am-tile-loop-name">{loop.title || loop.name}</span>
-      {inRun ? (
+      {lost ? (
+        <span className="am-tile-loop-next">not reporting{since && since !== 'now' ? ` · ${since}` : ''}</span>
+      ) : inRun ? (
         <span className="am-tile-loop-status">
-          {loop.status?.name ?? 'Running'} · {since}
+          {loop.status ? shownLoopStatus(loop.status.name) : 'Running'} · {since}
         </span>
       ) : (
         <span className="am-tile-loop-next">between runs{since && since !== 'now' ? ` · last ${since} ago` : ''}</span>

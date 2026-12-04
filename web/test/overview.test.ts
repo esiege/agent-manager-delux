@@ -47,6 +47,13 @@ describe('summarizeLoops', () => {
     expect(s.idleLastDay).toBe(1);
     expect(s.recent[0]!.id).toBe('running');
   });
+
+  it("doesn't count a run its session lost as one going on", () => {
+    const open = run(5, { endedAt: null, agentId: 'a' });
+    const s = summarizeLoops([loop('lost', { agentId: 'a', agentState: 'working', runs: [open], lastRunAt: ago(5), agentIdleAt: ago(4.5) })], NOW);
+    expect(s.runningNow).toEqual([]);
+    expect(s.active).toBe(1);
+  });
 });
 
 describe('summarizeReleases', () => {

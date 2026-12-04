@@ -139,7 +139,7 @@ When a loop stops running on time, its card says so and why. The manager works i
 
 ![Two stalled loops: runs missed, the session open but idle, and a last run that never set up the next one.](Docs/screenshots/loops/loop-problems.png)
 
-The other kinds: Agent gone, when the loop's session has ended, with Resume to start it again, and Busy elsewhere, when the session is tied up with other work. Ask why has a fresh, read-only session find out what really happened.
+The other kinds: Agent gone, when the loop's session has ended, with Resume to start it again; Busy elsewhere, when the session is tied up with other work; and Not reporting, when a run is still open but its session has gone on without it, so what it does isn't counted for the run. Ask why has a fresh, read-only session find out what really happened.
 
 ![A loop whose session ended, and one whose session is busy with other work.](Docs/screenshots/loops/loop-problem-kinds.png)
 

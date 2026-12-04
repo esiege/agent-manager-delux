@@ -21,6 +21,7 @@ import {
   cadenceFlag,
   formatCadence,
   loopJobEnd,
+  lostLoopRun,
   shownLoopStatus,
   totalTokens,
   type LoopComment,
@@ -62,10 +63,15 @@ const NUMERIC = { fontVariantNumeric: 'tabular-nums' } as const;
 
 const loadLoops = (signal: AbortSignal) => api.loops(signal);
 
-type LoopStatus = 'running' | 'waiting' | 'working' | 'paused' | 'stopped' | 'untimed';
+type LoopStatus = 'running' | 'lost' | 'waiting' | 'working' | 'paused' | 'stopped' | 'untimed';
 
 const STATUS: Record<LoopStatus, { label: string; color: string; about: string }> = {
   running: { label: 'Running', color: 'green', about: 'A run is going now: the ring fills with what it is doing.' },
+  lost: {
+    label: 'Not reporting',
+    color: 'orange',
+    about: "A run is open, but its session went on without it: what it does now isn't counted for the run. The run ends at the loop's next run.",
+  },
   waiting: { label: 'Waiting', color: 'blue', about: 'Between runs. The ring shows what the last run was doing.' },
   working: { label: 'Working', color: 'blue', about: 'Its next run was due a while ago: the agent is likely busy with something else and will run it when it can.' },
   paused: { label: 'Paused', color: 'gray', about: 'You paused it: the agent does nothing at each run until you resume it.' },
@@ -76,6 +82,8 @@ const STATUS: Record<LoopStatus, { label: string; color: string; about: string }
 function statusOf(loop: LoopView, now: number): LoopStatus {
   const alive = loop.agentState === 'working' || loop.agentState === 'waiting' || loop.agentState === 'idle';
   const run = loop.runs[0];
+  // Open, but its session finished requests since without it: not running, whatever it last said.
+  if (alive && lostLoopRun(loop, now)) return 'lost';
   if (run && ((!run.endedAt && alive) || (run.endedAt && runGoing(loop, run, now)))) return 'running';
   if (!alive) return 'stopped';
   if (loop.paused) return 'paused';
@@ -116,6 +124,19 @@ function loopProblem(loop: LoopView, status: LoopStatus, now: number): LoopProbl
   if (loop.paused || status === 'running') return null;
   const run = loop.runs[0];
   const sinceRun = loop.lastRunAt ? now - Date.parse(loop.lastRunAt) : null;
+  const lost = status === 'lost' ? lostLoopRun(loop, now) : null;
+  if (lost) {
+    const word = Date.parse(lost.lastWord);
+    const named = loop.status && !loop.status.auto ? shownLoopStatus(loop.status.name) : null;
+    return {
+      level: 'warning',
+      title: 'Not reporting',
+      why: [
+        `Its run from ${clock(Date.parse(lost.run.startedAt))} is still open, but nothing has come in for it since ${clock(word)} (${span(now - word)} ago): its session has finished requests since without ending it, so what it does now (its tokens, finished work and statuses) isn't counted for the loop.`,
+        `Its session most likely never noted the run: loop run's output was cut short (piped into Select-Object -First 1 or head) before agentctl could note it (agentctl now notes it before printing anything).${named ? ` The ${named} it named says only how the run began.` : ''} The run ends at the loop's next run.`,
+      ],
+    };
+  }
   if (status === 'stopped') {
     const why =
       loop.agentState === 'failed'
@@ -296,10 +317,12 @@ function typicalRunSeconds(loop: LoopView, now: number): number | null {
 function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStatus; now: number; colorOf: ColorOf }) {
   const run = loop.runs[0];
   const going = status === 'running' && run && runGoing(loop, run, now);
-  const shown = going ? run : loop.runs.find((r) => !runGoing(loop, r, now));
+  // A run its session lost is still the one shown: open, with its time since unnamed.
+  const lost = status === 'lost' && run ? run : null;
+  const shown = going || lost ? run : loop.runs.find((r) => !runGoing(loop, r, now));
   const parts = shown ? runParts(loop, shown, now) : [];
   // Between runs, the ring goes on in black for the time it's been idle since the last one.
-  const idle = !going && shown && status !== 'paused' && status !== 'stopped' ? idleAfter(loop, shown, now) : null;
+  const idle = !going && !lost && shown && status !== 'paused' && status !== 'stopped' ? idleAfter(loop, shown, now) : null;
   if (idle) parts.push([IDLE, (idle.to - idle.from) / 1000]);
   const total = parts.reduce((sum, [, s]) => sum + s, 0);
   const sinceRun = loop.lastRunAt ? now - Date.parse(loop.lastRunAt) : 0;
@@ -318,6 +341,9 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
   if (going) {
     big = span(runSpanSeconds(loop, run, now) * 1000);
     small = !run.endedAt && loop.status ? shownLoopStatus(loop.status.name) : (jobNow(loop, run, now) ?? 'running');
+  } else if (lost) {
+    big = span(runSpanSeconds(loop, lost, now) * 1000);
+    small = 'not reporting';
   } else if (status === 'paused' || status === 'stopped') {
     big = status === 'paused' ? 'Paused' : 'Stopped';
     small = loop.lastRunAt ? `ran ${span(sinceRun)} ago` : 'never ran';
@@ -342,9 +368,10 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
   const spiral = shown && turns > 1 ? spiralArcs(parts, total, turns) : null;
   // While a run goes the hand is the pen: it takes the color of what the run is doing now.
   const pen = going && parts.length ? colorOf(parts[parts.length - 1]![0]) : null;
-  const label = `${STATUS[status].label}: ${big}${small ? ` ${small}` : ''}${parts.length ? `. ${going ? 'This run so far' : 'Last run'}: ${describeParts(parts)}` : ''}${hand ? `. ${hand.about}` : ''}`;
+  const which = going || lost ? 'This run so far' : 'Last run';
+  const label = `${STATUS[status].label}: ${big}${small ? ` ${small}` : ''}${parts.length ? `. ${which}: ${describeParts(parts)}` : ''}${hand ? `. ${hand.about}` : ''}`;
   return (
-    <Tooltip label={`${parts.length ? `${going ? 'This run so far' : 'Last run'}: ${describeParts(parts)}` : STATUS[status].about}${hand ? ` ${hand.about}` : ''}`} multiline maw={300} openDelay={150}>
+    <Tooltip label={`${parts.length ? `${which}: ${describeParts(parts)}` : STATUS[status].about}${hand ? ` ${hand.about}` : ''}`} multiline maw={300} openDelay={150}>
       <div className="am-loop-timer" role="img" aria-label={label} data-dim={status === 'paused' || status === 'stopped' || undefined}>
         <div className="am-loop-ring">
           <svg width={RING} height={RING} viewBox={`0 0 ${RING} ${RING}`} aria-hidden>
@@ -598,13 +625,14 @@ function RunHistory({ loop, now, colorOf, onOpen }: { loop: LoopView; now: numbe
   const shown = loop.runs.slice(0, 24).reverse();
   if (shown.length === 0) return null;
   const longest = Math.max(1, ...shown.map((r) => runSpanSeconds(loop, r, now)));
+  const lost = lostLoopRun(loop, now)?.run;
   return (
     <UnstyledButton className="am-loop-bars" onClick={onOpen} aria-label={`The last ${shown.length} runs: open the runs`}>
       {shown.map((r) => {
         const parts = runParts(loop, r, now);
         const seconds = runSpanSeconds(loop, r, now);
         const going = runGoing(loop, r, now);
-        const what = r.idle ? 'Nothing to do' : (r.note ?? (going ? 'Running' : 'No note'));
+        const what = r.idle ? 'Nothing to do' : (r.note ?? (r === lost ? 'Not reporting' : going ? 'Running' : r.lostAt ? 'No note: its session lost it' : 'No note'));
         return (
           <Tooltip
             key={r.id}
@@ -1337,6 +1365,13 @@ function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; 
   const sections = runSections(loop, run, detail?.events ?? [], now);
   const idle = idleAfter(loop, run, now);
   const clock =(ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const lostNow = lostLoopRun(loop, now);
+  // Lost by its session: what it did after isn't on the tab, so the run says when, and why its time has no status.
+  const lostLine = run.lostAt
+    ? `Its session lost this run at ${clock(Date.parse(run.lostAt))}: the request it ran in ended there, and nothing after was reported against it (its tokens, finished work and statuses), so the rest of the run has no status.`
+    : lostNow?.run === run
+      ? `Nothing has come in for this run since ${clock(Date.parse(lostNow.lastWord))}: its session has finished requests since without ending it, so what it does isn't counted for it. It ends at the loop's next run.`
+      : null;
   return (
     <Stack gap="sm" className="am-loop-run-detail">
       <Group gap="lg" wrap="wrap">
@@ -1348,6 +1383,11 @@ function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; 
         </Text>
       </Group>
       {run.note && <Text size="sm">{run.note}</Text>}
+      {lostLine && (
+        <Text size="xs" c="orange">
+          {lostLine}
+        </Text>
+      )}
       {failed && (
         <Text size="xs" c="red">
           Couldn't load what it did: {failed}
@@ -1468,14 +1508,17 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
           const current = r === loop.runs[0];
           const seconds = runSpanSeconds(loop, r, now);
           const idle = current ? idleAfter(loop, r, now) : null;
+          const lost = current ? lostLoopRun(loop, now) : null;
           // A bar is the loop's cycle (an hour without a cadence), or the whole run when it went longer; the run going now always has room left.
           // With idle hidden, the run fills its bar.
           const scale = Math.max(hideIdle ? 0 : (loop.cadenceSeconds ?? BAR_SECONDS), going ? seconds * 1.15 : seconds, 1);
           return (
             <div key={r.id} className="am-loop-run" data-open={expanded || undefined} data-current={current ? (going ? 'going' : 'idle') : undefined}>
               {current && (
-                <Text size="xs" c="dimmed" px={8} pt={4} style={NUMERIC}>
-                  {going ? `Current run · ${span(seconds * 1000)} so far` : `Current run · took ${span(seconds * 1000)}${idle ? ` · idle for ${span(idle.to - idle.from)}` : ''}`}
+                <Text size="xs" c={lost ? 'orange' : 'dimmed'} px={8} pt={4} style={NUMERIC}>
+                  {going
+                    ? `Current run · ${span(seconds * 1000)} so far${lost ? ` · nothing reported for it since ${clock(Date.parse(lost.lastWord))}` : ''}`
+                    : `Current run · took ${span(seconds * 1000)}${idle ? ` · idle for ${span(idle.to - idle.from)}` : ''}`}
                 </Text>
               )}
               <UnstyledButton className="am-loop-run-row" onClick={() => setOpen(expanded ? null : r.id)} aria-expanded={expanded} aria-label={`Run started ${new Date(r.startedAt).toLocaleString()}: ${expanded ? 'hide' : 'show'} what it did`}>
@@ -1748,14 +1791,19 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
     }
   };
 
-  const last = loop.runs.find((r) => r.note || r.idle);
+  // The last run that's over, and the latest that said what it did: often the same one. When the
+  // last ended without its line, it says so, so an older run's line isn't taken for what it did.
+  const ended = loop.runs.find((r) => r.endedAt);
+  const noted = loop.runs.find((r) => r.note || r.idle);
+  const agoOf = (r: LoopRun) => span(now - Date.parse(r.endedAt ?? r.startedAt));
+  const said = (r: LoopRun) => (r.idle && !r.note ? 'Nothing to do' : r.note);
+  const unsaid = ended && ended !== noted ? (ended.lostAt ? 'no note: its session had stopped reporting against it' : ended.endedByTurn ? 'ended with its request, no note yet' : 'ended without a note') : null;
   const unanswered = loop.comments.filter((c) => !c.reply).length;
   // How long a run with work to do takes, with its jobs: on average, and the longest.
   const lengths = loop.runs.filter((r) => !r.idle && !runGoing(loop, r, now)).map((r) => runSpanSeconds(loop, r, now) * 1000);
   const average = lengths.length ? lengths.reduce((a, b) => a + b, 0) / lengths.length : null;
   const longest = lengths.length ? Math.max(...lengths) : null;
 
-  const ranAgo = last ? span(now - Date.parse(last.endedAt ?? last.startedAt)) : null;
   const shownRuns = Math.min(24, loop.runs.length);
   const cadence = (
     <Cadence
@@ -1825,13 +1873,30 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
             {shownLoopStatus(loop.status.name)} · {span(now - Date.parse(loop.status.since))}
           </Badge>
         )}
-        <Text size="sm" lineClamp={2} c={last ? undefined : 'dimmed'} style={{ minWidth: 0, flex: 1 }}>
-          {last ? (
+        <Text size="sm" lineClamp={2} c={ended ? undefined : 'dimmed'} style={{ minWidth: 0, flex: 1 }}>
+          {ended ? (
             <>
               <Text span c="dimmed" size="sm">
-                Last run{ranAgo ? `, ${ranAgo} ago` : ''}:{' '}
+                Last run, {agoOf(ended)} ago:{' '}
               </Text>
-              {last.idle && !last.note ? 'Nothing to do' : last.note}
+              {unsaid ? (
+                <>
+                  <Text span size="sm" fs="italic">
+                    {unsaid}.
+                  </Text>
+                  {noted && (
+                    <>
+                      {' '}
+                      <Text span c="dimmed" size="sm">
+                        Before, {agoOf(noted)} ago:{' '}
+                      </Text>
+                      {said(noted)}
+                    </>
+                  )}
+                </>
+              ) : (
+                said(ended)
+              )}
             </>
           ) : loop.runCount ? (
             'No run has said what it did yet.'

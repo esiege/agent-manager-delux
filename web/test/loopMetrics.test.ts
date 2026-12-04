@@ -52,6 +52,40 @@ describe('runParts', () => {
   });
 });
 
+describe('a run its session lost', () => {
+  // Open since 11:00 in Code, but its request ended at 11:14 and its session went on without it.
+  const lostRun = { ...run('2026-11-30T11:00:00Z', null), statusSeconds: { Plan: 60 }, segments: [{ name: 'Plan', from: '2026-11-30T11:00:00Z', to: '2026-11-30T11:01:00Z' }] };
+  const lost = {
+    ...loop,
+    agentId: 'a',
+    runs: [lostRun],
+    status: { name: 'Code', since: '2026-11-30T11:01:00.000Z' },
+    agentIdleAt: '2026-11-30T11:14:00.000Z',
+    agentTurnStartedAt: '2026-11-30T11:00:00.000Z',
+    days: { '2026-11-30': day(0, 0, { Plan: 60 }) },
+  } as unknown as LoopView;
+
+  it('counts the status it named only to the last it heard from it: the rest is unnamed', () => {
+    expect(runParts(lost, lostRun, NOW)).toEqual([
+      ['Plan', 60],
+      ['No status named', 3540],
+    ]);
+    expect(runSections(lost, lostRun, [], NOW).map((s) => [s.name, (s.to - s.from) / 60_000])).toEqual([
+      ['Plan', 1],
+      ['No status named', 59],
+    ]);
+    expect(loopTotals(lost, 1, NOW).statuses).toEqual({ Plan: 60, 'No status named': 3540 });
+  });
+
+  it('counts it up to now while its session is still in its request', () => {
+    const going = { ...lost, agentIdleAt: '2026-11-30T10:30:00.000Z' } as LoopView;
+    expect(runParts(going, lostRun, NOW)).toEqual([
+      ['Code', 3540],
+      ['Plan', 60],
+    ]);
+  });
+});
+
 describe('jobs', () => {
   it('add their time to the run that queued them, past its end, and keep it going until they end', () => {
     const r = { ...run('2026-11-30T11:00:00Z', '2026-11-30T11:05:00Z'), statusSeconds: { Code: 300 }, segments: [{ name: 'Code', from: '2026-11-30T11:00:00Z', to: '2026-11-30T11:05:00Z' }] };

@@ -2,7 +2,7 @@
 // name with `agentctl loop status`, "Locked" among them), and the helpers that split one run by
 // status for each loop's ring, run columns and Runs tab.
 
-import { LOOP_STATUS_LOCKED, LOOP_STATUS_WAITING, loopJobEnd, loopJobStretches, shownLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
+import { LOOP_STATUS_LOCKED, LOOP_STATUS_WAITING, loopJobEnd, loopJobStretches, lostLoopRun, shownLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
 import { Paper, SegmentedControl, Text, UnstyledButton } from '@mantine/core';
 import { useRef, useState } from 'react';
 import { formatHours } from '../lib/reporting';
@@ -48,6 +48,23 @@ function median(values: number[]): number | null {
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
+/**
+ * Where the status the open run is in stops counting: now, or, for a run its session lost
+ * (lostLoopRun), the last it heard from it. Its time since is unnamed: nothing says what it was.
+ */
+export function liveStatusEnd(loop: LoopView, now: number): number {
+  const lost = lostLoopRun(loop, now);
+  return lost ? Math.min(now, Date.parse(lost.lastWord)) : now;
+}
+
+/** Seconds the open run has spent so far in the status it's in now: none for a run that's over, or one its session lost as it named it. */
+function liveSeconds(loop: LoopView, run: LoopRun, now: number): number | null {
+  if (run.endedAt || run !== loop.runs[0] || !loop.status) return null;
+  const end = liveStatusEnd(loop, now);
+  const seconds = Math.max(0, (end - Date.parse(loop.status.since)) / 1000);
+  return seconds === 0 && end < now ? null : seconds;
+}
+
 /** One loop's totals over the last `days` days (UTC days, today included), with what's going on now counted up to now. */
 export function loopTotals(loop: LoopView, days: number, now: number): LoopTotals {
   const firstDay = new Date(now - (days - 1) * 86_400_000).toISOString().slice(0, 10);
@@ -69,8 +86,8 @@ export function loopTotals(loop: LoopView, days: number, now: number): LoopTotal
   // The run and status going on now aren't in the days yet.
   const open = loop.runs[0] && !loop.runs[0].endedAt ? loop.runs[0] : null;
   if (open) runSeconds += Math.max(0, (now - Date.parse(open.startedAt)) / 1000);
-  const live = loop.status ? shownLoopStatus(loop.status.name) : null;
-  if (open && live && loop.status) statuses[live] = (statuses[live] ?? 0) + Math.max(0, (now - Date.parse(loop.status.since)) / 1000);
+  const live = open ? liveSeconds(loop, open, now) : null;
+  if (live !== null && loop.status) statuses[shownLoopStatus(loop.status.name)] = (statuses[shownLoopStatus(loop.status.name)] ?? 0) + live;
   const named = Object.values(statuses).reduce((a, b) => a + b, 0);
   if (runSeconds - named > 1) statuses[UNNAMED] = runSeconds - named;
   const ended = loop.runs.filter((r) => r.endedAt && Date.parse(r.startedAt) >= since).map((r) => (Date.parse(r.endedAt!) - Date.parse(r.startedAt)) / 1000);
@@ -100,7 +117,10 @@ export function runSections(loop: LoopView, run: LoopRun, events: AgentEvent[], 
   const start = Date.parse(run.startedAt);
   const end = run.endedAt ? Date.parse(run.endedAt) : now;
   const segments = (run.segments ?? []).map((s) => ({ name: shownLoopStatus(s.name), from: Date.parse(s.from), to: Date.parse(s.to) }));
-  if (!run.endedAt && run === loop.runs[0] && loop.status) segments.push({ name: shownLoopStatus(loop.status.name), from: Date.parse(loop.status.since), to: end });
+  if (liveSeconds(loop, run, now) !== null && loop.status) {
+    const from = Date.parse(loop.status.since);
+    segments.push({ name: shownLoopStatus(loop.status.name), from, to: Math.max(from, Math.min(end, liveStatusEnd(loop, now))) });
+  }
   const named = segments.length;
   // Its jobs' time, outside the agent's own: during its time away, and after it ended.
   for (const s of loopJobStretches(run, loop.jobs, now)) segments.push({ name: s.name, from: Date.parse(s.from), to: Date.parse(s.to) });
@@ -168,9 +188,8 @@ export function runParts(loop: LoopView, run: LoopRun, now: number): [string, nu
   const total = runSecondsOf(run, now);
   const statuses: Record<string, number> = {};
   for (const [raw, s] of Object.entries(run.statusSeconds ?? {})) statuses[shownLoopStatus(raw)] = (statuses[shownLoopStatus(raw)] ?? 0) + s;
-  if (!run.endedAt && run === loop.runs[0] && loop.status) {
-    statuses[shownLoopStatus(loop.status.name)] = (statuses[shownLoopStatus(loop.status.name)] ?? 0) + Math.max(0, (now - Date.parse(loop.status.since)) / 1000);
-  }
+  const live = liveSeconds(loop, run, now);
+  if (live !== null && loop.status) statuses[shownLoopStatus(loop.status.name)] = (statuses[shownLoopStatus(loop.status.name)] ?? 0) + live;
   const named = Object.values(statuses).reduce((a, b) => a + b, 0);
   // Its jobs' time: what falls inside the run (while the agent was away) isn't unnamed.
   const start = Date.parse(run.startedAt);
