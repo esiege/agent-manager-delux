@@ -1366,7 +1366,7 @@ function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: L
             </Button>
           </Tooltip>
           <Text size="xs" c="dimmed">
-            The manager's guess from the loop's numbers.
+            {asked || review ? 'Above: worked out from run times and heartbeats, not told by the agent.' : 'Worked out from run times and heartbeats, not told by the agent: Ask why to hear from it.'}
           </Text>
         </Group>
       </Stack>
