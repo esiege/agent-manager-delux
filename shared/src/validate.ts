@@ -70,6 +70,7 @@ import {
   type WorkResultInput,
   type WorkType,
 } from './contract';
+import { TASK_KEY, TASK_LIMITS, TASK_STATUSES, normalizeTaskKey, taskStatusOf, type TaskImportInput, type TaskInput } from './tasks';
 
 export type Result<T> = { ok: true; value: T; warnings: string[] } | { ok: false; error: string };
 
@@ -90,6 +91,11 @@ class Reader {
 
   private label(key: string) {
     return this.path ? `${this.path}.${key}` : key;
+  }
+
+  /** A field's name as errors give it ("tasks[3].key"). */
+  where(key: string) {
+    return this.label(key);
   }
 
   get(key: string): unknown {
@@ -1205,6 +1211,88 @@ export function validateLoopJob(body: unknown): Result<LoopJobInput> {
       value.name = name;
       if (state === 'done' || state === 'failed') throw new Invalid('queue a job as queued or running; say it ended with its id');
     }
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+// ---- Tasks ----
+
+/** The fields of one task, sent alone (POST /tasks) or in an import (POST /tasks/import). */
+function taskFields(r: Reader, value: TaskInput): TaskInput {
+  const key = r.optionalString('key', TASK_LIMITS.keyLength)?.trim();
+  if (key) {
+    if (!TASK_KEY.test(key)) throw new Invalid(`${r.where('key')} must look like O-008 or KEY-123: letters, a dash, then a number`);
+    value.key = normalizeTaskKey(key);
+  }
+  const title = r.optionalString('title', TASK_LIMITS.titleLength, { truncate: true })?.trim();
+  if (title) value.title = title;
+  const body = r.optionalString('body', TASK_LIMITS.bodyLength, { truncate: true });
+  if (body !== undefined) value.body = body?.trim() || null;
+  const status = r.get('status');
+  if (status !== undefined && status !== null) {
+    const parsed = typeof status === 'string' ? taskStatusOf(status) : null;
+    if (!parsed) throw new Invalid(`${r.where('status')} must be one of ${TASK_STATUSES.join(', ')}`);
+    value.status = parsed;
+  }
+  const type = r.get('type');
+  if (type === null || type === '') value.type = null;
+  else if (type !== undefined) {
+    if (typeof type !== 'string' || !(WORK_TYPES as readonly string[]).includes(type)) throw new Invalid(`${r.where('type')} must be one of ${WORK_TYPES.join(', ')}`);
+    value.type = type as WorkType;
+  }
+  const text = (field: 'group' | 'source' | 'note', max: number) => {
+    const v = r.optionalString(field, max, { truncate: true });
+    if (v !== undefined) value[field] = v?.trim() || null;
+  };
+  text('group', TASK_LIMITS.groupLength);
+  text('source', TASK_LIMITS.sourceLength);
+  text('note', TASK_LIMITS.noteLength);
+  return value;
+}
+
+function taskProject(r: Reader, required: boolean): string | undefined {
+  const project = required ? r.requiredString('project', LIMITS.idLength) : r.optionalString('project', LIMITS.idLength)?.trim();
+  return project || undefined;
+}
+
+export function validateTask(body: unknown): Result<TaskInput> {
+  return run(body, 'a task', (r) => {
+    const value: TaskInput = {};
+    const project = taskProject(r, false);
+    if (project) value.project = project;
+    const agentId = r.optionalString('agentId', LIMITS.idLength)?.trim();
+    if (agentId) value.agentId = agentId;
+    taskFields(r, value);
+    if (r.optionalBool('create')) value.create = true;
+    const test = r.optionalBool('test');
+    if (test !== undefined) value.test = test;
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+export function validateTaskImport(body: unknown): Result<TaskImportInput> {
+  return run(body, 'an import of tasks', (r) => {
+    const project = taskProject(r, true)!;
+    const list = r.array('tasks');
+    if (list.length > TASK_LIMITS.importTasks) throw new Invalid(`tasks holds at most ${TASK_LIMITS.importTasks}; send the rest in another import`);
+    const tasks = list.map((raw, i) => {
+      if (!isObject(raw)) throw new Invalid(`tasks[${i}] must be a JSON object`);
+      const item = new Reader(raw, `tasks[${i}]`);
+      const value = taskFields(item, {});
+      if (!value.key && !value.source) throw new Invalid(`tasks[${i}] needs a key or a source, so importing again changes it instead of adding another`);
+      if (!value.title && !value.key) throw new Invalid(`tasks[${i}].title is required`);
+      const extra = item.unknownKeys();
+      if (extra.length) r.warnings.push(`Unknown field(s) ${extra.map((k) => `tasks[${i}].${k}`).join(', ')} were ignored`);
+      r.warnings.push(...item.warnings);
+      return value;
+    });
+    const value: TaskImportInput = { project, tasks };
+    const agentId = r.optionalString('agentId', LIMITS.idLength)?.trim();
+    if (agentId) value.agentId = agentId;
+    const test = r.optionalBool('test');
+    if (test !== undefined) value.test = test;
     ignoreExtra(r);
     return value;
   });

@@ -54,6 +54,10 @@ import {
   type ReportingResponse,
   type ResolvePermissionInput,
   type ResolvePermissionResponse,
+  type TaskDetailResponse,
+  type TaskInput,
+  type TasksResponse,
+  type TaskWriteResponse,
 } from '@agent-manager-delux/shared';
 
 /** A failed request. `status` is 0 when the server couldn't be reached. */
@@ -204,6 +208,13 @@ export const api = {
     request<{ loop: LoopView; reviews: LoopReview[]; delivery: string }>('/loops/review-suggestion', { method: 'POST', body: input }),
   resumeLoop: (id: string, cancel = false) => request<{ loop: LoopView }>('/loops/resume', { method: 'POST', body: { id, ...(cancel ? { cancel } : {}) } }),
   deleteLoop: (id: string) => request<{ ok: true }>('/loops/delete', { method: 'POST', body: { id } }),
+  /** Every project's tasks, without their descriptions. */
+  tasks: (signal?: AbortSignal) => request<TasksResponse>('/tasks', { signal }),
+  /** One task with its description and history. */
+  task: (id: string, signal?: AbortSignal) => request<TaskDetailResponse>(`/tasks/item?${new URLSearchParams({ id }).toString()}`, { signal }),
+  /** Adds a task, or changes the one with this project and key. Only what's given changes. */
+  saveTask: (input: TaskInput) => request<TaskWriteResponse>('/tasks', { method: 'POST', body: input }),
+  deleteTask: (id: string) => request<{ ok: true }>('/tasks/delete', { method: 'POST', body: { id } }),
   respondFeedback: (input: RespondFeedbackInput) =>
     request<{ feedback: Feedback }>('/feedback/respond', { method: 'POST', body: input }).then(feedbackChanged),
   /** Attaches a file to your answer, while the request is open. */

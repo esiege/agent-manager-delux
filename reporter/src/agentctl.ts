@@ -29,6 +29,18 @@ import {
   type LoopRunResponse,
   type LoopsResponse,
   type WriteResponse,
+  TASK_LIMITS,
+  TASK_STATUS_LABEL,
+  TASK_STATUSES,
+  compareTaskKeys,
+  taskStatusOf,
+  type Task,
+  type TaskDetailResponse,
+  type TaskImportResponse,
+  type TaskStatus,
+  type TaskSummary,
+  type TasksResponse,
+  type TaskWriteResponse,
   cadenceFlag,
   formatCadence,
   parseCadence,
@@ -89,6 +101,7 @@ import {
 import { PERMIT_EVENT, hasAgentctlHooks, hasPermitHook, withAgentctlHooks, withoutAgentctlHooks } from './settings';
 import { clearPermits, decisionOutput, permissionAsk, waitForDecision } from './permit';
 import { splitChecks } from './result';
+import { scanTaskFolder, type ScannedTask } from './tasks';
 import { readCommitsMade, readTranscript, readUsage } from './transcript';
 
 const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Manager Delux.
@@ -170,6 +183,26 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       the person sets on the Releases tab: the cadence (when they say, on a schedule, or after a
       number of finished stories) and the versioning (MAJOR.MINOR.PATCH: MAJOR is theirs, MINOR
       goes up after enough finished stories, PATCH for anything smaller, such as a critical fix).
+  agentctl tasks [list] [--status <status>] [--all] [--game <name>] [--json]
+      The project's tasks, from the Tasks tab: In progress and New, and how many are Done (--all
+      lists those too). The project is this session's, or --game.
+  agentctl tasks add "<title>" [--key <O-009>] [--body "<Markdown>" | --body-file <file>]
+                  [--type <kind of work>] [--group "<sprint or epic>"] [--status <status>] [--game <name>]
+      Adds a task. Without --key it gets the next free T-<n>. Name your story after its key
+      (agentctl story "T-12: <title>") and it goes to In progress by itself.
+  agentctl tasks start|done|block|drop <key> [--note "<text>"]
+  agentctl tasks move <key> new|doing|blocked|done|dropped [--note "<text>"]
+      Moves a task on the board; the note says why (what it's blocked on, what's left).
+  agentctl tasks edit <key> [--title "<title>"] [--body "<Markdown>" | --body-file <file>]
+                  [--type <kind of work>] [--group "<name>"] [--note "<text>"]
+  agentctl tasks show <key> [--json]
+      One task with its description and history.
+  agentctl tasks import <folder> [--game <name>] [--skip <file or folder name>]... [--dry-run] [--json]
+      Reads a folder of task files into the Tasks tab: Markdown files in status folders (todo,
+      in-progress, blocked, done, backlog) and files or folders named like a story (story-12...,
+      bug-3...). The project is the folder's repo unless --game. Importing again updates them,
+      matched by key or file, even after a file moved to another status folder. --dry-run shows
+      what it would add and change without sending anything.
   agentctl loop run "<name>" [--every <cadence>] [--status <name>] [--instructions "<Markdown>"]
                   [--instructions-file <file>] [--game <name>] [--json]
       Run it at the start of every run of a loop (work you repeat on a schedule). It makes the
@@ -1228,6 +1261,196 @@ async function releaseMoveCommand(from: string, flags: Record<string, string>) {
   if (res.skipped.length) console.log(`Left alone (${to} already has that version): ${res.skipped.join(', ')}`);
 }
 
+// ---- tasks ----
+
+const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'drop', 'move', 'edit', 'import'];
+const TASK_VERBS: Record<string, TaskStatus> = { start: 'doing', done: 'done', block: 'blocked', drop: 'dropped' };
+
+/** The calling session, or null when agentctl isn't run from one. */
+function callingSessionOrNull() {
+  try {
+    return findCallingSession();
+  } catch (e) {
+    if (e instanceof NotFoundError) return null;
+    throw e;
+  }
+}
+
+/** The project tasks go to (--game, or the calling session's) and the session, to name who changed them. */
+function taskTarget(flags: Record<string, string>): { project: string; agentId?: string } {
+  const s = callingSessionOrNull();
+  const project = flags.game?.trim() || s?.project;
+  if (!project) throw new UsageError("Give the project with --game <name>: this isn't run from a Claude Code session, so it can't be worked out");
+  return { project, ...(s ? { agentId: s.agentId } : {}) };
+}
+
+async function taskBody(flags: Record<string, string>): Promise<string | null | undefined> {
+  if (flags['body-file']) {
+    if (flags.body !== undefined) throw new UsageError('Give the description with --body or --body-file, not both');
+    const path = resolve(flags['body-file']);
+    if (!existsSync(path)) throw new UsageError(`No file at ${path}`);
+    return readFileSync(path, 'utf8').trim() || null;
+  }
+  if (flags.body === undefined) return undefined;
+  return (flags.body.trim() === '-' ? await readStdin() : flags.body).trim() || null;
+}
+
+function taskStatusArg(value: string | undefined): TaskStatus {
+  const status = taskStatusOf(value);
+  if (!status) throw new UsageError(`The status must be one of ${TASK_STATUSES.join(', ')}`);
+  return status;
+}
+
+const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note'>) =>
+  `${t.key.padEnd(8)} ${TASK_STATUS_LABEL[t.status].padEnd(11)} ${t.title}${t.group ? `  [${t.group}]` : ''}${t.status === 'blocked' && t.note ? `  (blocked: ${t.note})` : ''}`;
+
+async function tasksListCommand(flags: Record<string, string>) {
+  const { project } = taskTarget(flags);
+  const params = new URLSearchParams({ project });
+  const status = flags.status ? taskStatusArg(flags.status) : null;
+  if (status) params.set('status', status);
+  const { tasks } = await get<TasksResponse>(loadConfig(), `/tasks?${params}`);
+  if ('json' in flags) {
+    console.log(JSON.stringify(tasks, null, 2));
+    return;
+  }
+  if (!tasks.length) {
+    console.log(`${project} has no tasks${status ? ` ${TASK_STATUS_LABEL[status]}` : ''} yet. Add one with agentctl tasks add "<title>".`);
+    return;
+  }
+  const shown: TaskStatus[] = status ? [status] : 'all' in flags ? [...TASK_STATUSES] : ['doing', 'blocked', 'new'];
+  for (const st of shown) {
+    const list = tasks.filter((t) => t.status === st).sort((a, b) => compareTaskKeys(a.key, b.key));
+    if (!list.length) continue;
+    console.log(`${TASK_STATUS_LABEL[st]} (${list.length}):`);
+    for (const t of list) console.log(`  ${taskLine(t)}`);
+  }
+  const hidden = tasks.filter((t) => !shown.includes(t.status));
+  if (hidden.length) console.log(`And ${hidden.length} done or dropped (agentctl tasks list --all).`);
+}
+
+async function tasksShowCommand(key: string, flags: Record<string, string>) {
+  const { project } = taskTarget(flags);
+  const { task } = await get<TaskDetailResponse>(loadConfig(), `/tasks/item?${new URLSearchParams({ project, key })}`);
+  if ('json' in flags) {
+    console.log(JSON.stringify(task, null, 2));
+    return;
+  }
+  console.log(`${task.key}: ${task.title}`);
+  console.log(`${TASK_STATUS_LABEL[task.status]}${task.group ? ` · ${task.group}` : ''}${task.type ? ` · ${task.type}` : ''} · ${task.project}${task.source ? ` · from ${task.source}` : ''}`);
+  if (task.note) console.log(`Note: ${task.note}`);
+  if (task.body) console.log(`\n${task.body}\n`);
+  for (const step of task.history) console.log(`  ${step.at.slice(0, 16).replace('T', ' ')}  ${TASK_STATUS_LABEL[step.status]} (${step.by === 'owner' ? 'the person' : step.by})${step.note ? `: ${step.note}` : ''}`);
+}
+
+/** add, move, start, done, block, drop and edit: one POST /tasks. */
+async function tasksSaveCommand(sub: string, rest: string[], flags: Record<string, string>) {
+  const target = taskTarget(flags);
+  const body: Record<string, unknown> = { ...target };
+  if (sub === 'add') {
+    const title = rest.join(' ').trim();
+    if (!title) throw new UsageError('Usage: agentctl tasks add "<title>" [--key <O-009>] [--body "<Markdown>"] [--type <kind of work>] [--group "<name>"]');
+    body.title = title;
+    body.create = true;
+    if (flags.key?.trim()) body.key = flags.key.trim();
+    if (flags.status) body.status = taskStatusArg(flags.status);
+  } else {
+    const key = rest[0]?.trim();
+    if (!key) throw new UsageError(`Usage: agentctl tasks ${sub} <key>${sub === 'move' ? ' <status>' : ''} (the key from agentctl tasks list, such as T-12)`);
+    body.key = key;
+    if (sub === 'move') body.status = taskStatusArg(rest[1] ?? flags.status);
+    else if (TASK_VERBS[sub]) body.status = TASK_VERBS[sub];
+    else if (flags.status) body.status = taskStatusArg(flags.status);
+    if (flags.title?.trim()) body.title = flags.title.trim();
+  }
+  const description = await taskBody(flags);
+  if (description !== undefined) body.body = description;
+  if (flags.type !== undefined) body.type = flags.type.trim() ? workTypeFlag(flags.type.trim()) : null;
+  if (flags.group !== undefined) body.group = flags.group.trim() || null;
+  if (flags.note !== undefined) body.note = flags.note.trim() || null;
+  const res = await post<TaskWriteResponse>(loadConfig(), '/tasks', body, 15_000);
+  if ('json' in flags) {
+    console.log(JSON.stringify({ ...res.stored, url: res.taskUrl }));
+    return;
+  }
+  const t: Task = res.stored;
+  console.log(res.created ? `Added ${t.key} to ${t.project} (${TASK_STATUS_LABEL[t.status]}): ${res.taskUrl}` : `${t.key} is ${TASK_STATUS_LABEL[t.status]}: ${t.title} (${res.taskUrl})`);
+  if (res.created && sub === 'add') console.log(`Starting on it? agentctl story "${t.key}: ${t.title}" puts it In progress.`);
+  for (const w of res.warnings) console.log(`Note: ${w}`);
+}
+
+async function tasksImportCommand(folderArg: string | undefined, flags: Record<string, string>, lists: Record<string, string[]>) {
+  if (!folderArg) throw new UsageError('Usage: agentctl tasks import <folder> [--game <name>] [--skip <name>]... [--dry-run]');
+  const folder = resolve(folderArg);
+  const base = findRepoRoot(folder) ?? folder;
+  const project = flags.game?.trim() || projectName(folder);
+  let scan: ReturnType<typeof scanTaskFolder>;
+  try {
+    scan = scanTaskFolder(folder, base, lists.skip ?? []);
+  } catch (e) {
+    throw new UsageError((e as Error).message);
+  }
+  const dry = 'dry-run' in flags;
+  if (!scan.tasks.length) {
+    console.log(`No task files found in ${folder}. Tasks are Markdown files in status folders (todo, in-progress, done...) or named like a story (story-12-..., bug-3-...).`);
+    return;
+  }
+  const agentId = callingSessionOrNull()?.agentId;
+  const config = loadConfig();
+  const total: TaskImportResponse = { ok: true, test: dry, project, created: [], updated: [], unchanged: [], warnings: [] };
+  // In parts, so no one request carries too many descriptions.
+  for (let i = 0; i < scan.tasks.length; i += 100) {
+    const part: ScannedTask[] = scan.tasks.slice(i, i + Math.min(100, TASK_LIMITS.importTasks));
+    const res = await post<TaskImportResponse>(config, '/tasks/import', { project, ...(agentId ? { agentId } : {}), tasks: part, ...(dry ? { test: true } : {}) }, 60_000);
+    total.project = res.project;
+    total.created.push(...res.created);
+    total.updated.push(...res.updated);
+    total.unchanged.push(...res.unchanged);
+    total.warnings.push(...res.warnings);
+  }
+  if ('json' in flags) {
+    console.log(JSON.stringify({ ...total, tasks: scan.tasks.map(({ body: _b, ...t }) => t), notes: scan.notes }, null, 2));
+    return;
+  }
+  if (dry) {
+    for (const t of scan.tasks) console.log(`  ${(t.key ?? '(new)').padEnd(8)} ${TASK_STATUS_LABEL[t.status].padEnd(11)} ${t.title}${t.group ? `  [${t.group}]` : ''}  ← ${t.source}`);
+  }
+  const counts = (Object.keys(TASK_STATUS_LABEL) as TaskStatus[])
+    .map((st) => [st, scan.tasks.filter((t) => t.status === st).length] as const)
+    .filter(([, n]) => n)
+    .map(([st, n]) => `${n} ${TASK_STATUS_LABEL[st]}`)
+    .join(', ');
+  console.log(
+    `${dry ? 'Would import' : 'Imported'} ${scan.tasks.length} tasks into ${total.project} (${counts}): ${total.created.length} ${dry ? 'to add' : 'added'}, ${total.updated.length} ${dry ? 'to change' : 'changed'}, ${total.unchanged.length} already up to date.`,
+  );
+  for (const n of [...scan.notes, ...total.warnings]) console.log(`Note: ${n}`);
+  if (!dry) console.log(`See them on the Tasks tab: ${config.url.replace(/\/$/, '')}/tasks?${new URLSearchParams({ project: total.project })}`);
+}
+
+async function tasksCommand(args: ParsedArgs) {
+  const { positional, flags, lists } = args;
+  const [sub = 'list', ...rest] = positional;
+  switch (sub) {
+    case 'list':
+      return tasksListCommand(flags);
+    case 'show':
+      if (!rest[0]) throw new UsageError('Usage: agentctl tasks show <key>');
+      return tasksShowCommand(rest[0], flags);
+    case 'import':
+      return tasksImportCommand(rest.join(' ').trim() || undefined, flags, lists);
+    case 'add':
+    case 'start':
+    case 'done':
+    case 'block':
+    case 'drop':
+    case 'move':
+    case 'edit':
+      return tasksSaveCommand(sub, rest, flags);
+    default:
+      throw new UsageError(`Unknown "agentctl tasks ${sub}": use ${TASK_SUBCOMMANDS.join(', ')} (see agentctl help)`);
+  }
+}
+
 // ---- install / uninstall ----
 
 function readSettings(): Record<string, unknown> {
@@ -1480,8 +1703,19 @@ async function main(argv: string[]): Promise<number> {
       case 'status':
         await statusCommand(positional, flags);
         return 0;
-      case 'story':
+      case 'tasks':
+        await tasksCommand(args);
+        return 0;
       case 'task':
+        // "agentctl task add ..." meant the board: "agentctl task" alone sets the current step.
+        if (positional.length > 1 && TASK_SUBCOMMANDS.includes(positional[0]!)) {
+          await tasksCommand(args);
+          return 0;
+        }
+        await pinCommand(command, positional, flags);
+        showUpdateNotice(flags);
+        return 0;
+      case 'story':
         await pinCommand(command, positional, flags);
         showUpdateNotice(flags);
         return 0;

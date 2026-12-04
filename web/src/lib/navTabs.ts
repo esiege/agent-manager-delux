@@ -7,6 +7,7 @@ import {
   IconGauge,
   IconKey,
   IconLayoutDashboard,
+  IconLayoutKanban,
   IconMessageQuestion,
   IconRadar2,
   IconRepeat,
@@ -26,6 +27,7 @@ export interface NavTab {
 export const TABS: readonly NavTab[] = [
   { to: '/', label: 'Overview', icon: IconRadar2 },
   { to: '/dashboard', label: 'Dashboard', icon: IconLayoutDashboard },
+  { to: '/tasks', label: 'Tasks', icon: IconLayoutKanban },
   { to: '/feedback', label: 'Feedback', icon: IconMessageQuestion },
   { to: '/releases', label: 'Releases', icon: IconRocket },
   { to: '/loops', label: 'Loops', icon: IconRepeat },

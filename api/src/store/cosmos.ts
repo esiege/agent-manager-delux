@@ -2,7 +2,7 @@
 // Containers: agents (/id), keys (/id), alerts (/id), events (/agentId, 30-day TTL),
 // messages (/machine, 1-day TTL), perfSessions (/id, 1-year TTL), perfSamples (/sessionId, 30-day TTL),
 // blockers (/id, 90-day TTL from the last change; feedback requests, named for the blockers they replaced),
-// releases (/id, kept until deleted), loops (/id, kept until deleted).
+// releases (/id, kept until deleted), loops (/id, kept until deleted), tasks (/id, kept until deleted).
 // infra/main.bicep creates the same containers; ensure() creates them too when they're missing.
 
 import { createHash } from 'node:crypto';
@@ -26,6 +26,8 @@ import {
   type PerfSample,
   type PerfSession,
   type Release,
+  type Task,
+  type TaskSummary,
 } from '@agent-manager-delux/shared';
 import {
   FEEDBACK_RETENTION_SECONDS,
@@ -69,7 +71,15 @@ const CONTAINERS = {
   // Loops agents run, with their instructions, latest runs and totals: kept until the owner deletes one.
   loops: { partitionKey: '/id' },
   crashes: { partitionKey: '/id', defaultTtl: CRASH_RETENTION_SECONDS },
+  // Each project's backlog: kept until the owner deletes a task.
+  tasks: { partitionKey: '/id' },
 } as const;
+
+/** What task lists read: everything but the body and history, which only one task's page needs. */
+const TASK_SUMMARY_FIELDS: readonly (keyof TaskSummary)[] = [
+  'id', 'project', 'key', 'title', 'bodyChars', 'status', 'type', 'group', 'source', 'note',
+  'agentId', 'agentName', 'createdAt', 'updatedAt', 'startedAt', 'doneAt', 'keyName',
+];
 
 type Name = keyof typeof CONTAINERS;
 
@@ -366,6 +376,25 @@ export class CosmosStore implements Store {
   async deleteLoop(id: string) {
     try {
       await (await this.c('loops')).item(id, id).delete();
+    } catch (e) {
+      if ((e as { code?: number }).code !== 404) throw e; // already gone
+    }
+  }
+
+  getTask(id: string) {
+    return this.read<Task>('tasks', id, id);
+  }
+  async putTask(task: Task) {
+    await (await this.c('tasks')).items.upsert(task);
+  }
+  listTasks(limit: number) {
+    // Field names in brackets: some ("group", "key") are words of the query language.
+    const fields = TASK_SUMMARY_FIELDS.map((f) => `c["${f}"]`).join(', ');
+    return this.query<TaskSummary>('tasks', `SELECT TOP @limit ${fields} FROM c ORDER BY c.updatedAt DESC`, [{ name: '@limit', value: limit }]);
+  }
+  async deleteTask(id: string) {
+    try {
+      await (await this.c('tasks')).item(id, id).delete();
     } catch (e) {
       if ((e as { code?: number }).code !== 404) throw e; // already gone
     }

@@ -1,0 +1,113 @@
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { groupName, scanTaskFolder, statusFromDoc, wordsOf } from '../src/tasks';
+
+let root: string;
+
+function file(path: string, text: string) {
+  const full = join(root, path);
+  mkdirSync(dirname(full), { recursive: true });
+  writeFileSync(full, text);
+}
+
+const byTitle = (r: ReturnType<typeof scanTaskFolder>) => Object.fromEntries(r.tasks.map((t) => [t.title, t]));
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'am-tasks-'));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+describe('statusFromDoc', () => {
+  it('reads the status lines task files use', () => {
+    expect(statusFromDoc('# Story\n\n**Status**: ✅ Complete\n')).toBe('done');
+    expect(statusFromDoc('- **Status**: Retired 2026-11-04, not to be built')).toBe('dropped');
+    expect(statusFromDoc('**Status**: 🔒 Blocked — backend endpoint not implemented')).toBe('blocked');
+    expect(statusFromDoc('Status: 🟡 In Progress')).toBe('doing');
+    expect(statusFromDoc('  "status": "ready_to_generate",')).toBeNull();
+    expect(statusFromDoc('## Status Note (Aug 6)\nStill waiting.')).toBeNull();
+  });
+});
+
+describe('names', () => {
+  it('turns folder and file names into words', () => {
+    expect(groupName('SPRINT_24_WRITING_SCENE_WIZARD')).toBe('Sprint 24: Writing scene wizard');
+    expect(groupName('sprint-06')).toBe('Sprint 6');
+    expect(wordsOf('RECORD_ITEM_VIEW_WIRING')).toBe('Record item view wiring');
+    expect(wordsOf('agent-access')).toBe('Agent access');
+  });
+});
+
+describe('scanTaskFolder', () => {
+  it('reads sprint folders with ToDo and Done, leaving numbers every sprint shares out of the keys', () => {
+    file('scrum/VISUAL_OVERVIEW.md', '# Overview');
+    file('scrum/SPRINT_24_WRITING_SCENE_WIZARD/README.md', '# Sprint 24');
+    file('scrum/SPRINT_24_WRITING_SCENE_WIZARD/Done/STORY_01_SCENES_LIST.md', '# Story 01: Scenes list entry panel\n\nDone and dusted.');
+    file('scrum/SPRINT_24_WRITING_SCENE_WIZARD/ToDo/STORY_08_RECORD_ITEM_VIEW_WIRING.md', '# Story 08: RecordItemView Wiring\n\n**Status**: 🔒 Blocked — no endpoint\n');
+    file('scrum/SPRINT_23_PRE_LAUNCH/InProgress/STORY_01_CHECKLIST.md', 'No heading here.');
+    const r = scanTaskFolder(join(root, 'scrum'), root);
+    const t = byTitle(r);
+    expect(Object.keys(t).sort()).toEqual(['Checklist', 'RecordItemView Wiring', 'Scenes list entry panel']);
+    expect(t['Scenes list entry panel']).toMatchObject({
+      status: 'done',
+      group: 'Sprint 24: Writing scene wizard',
+      type: 'feature',
+      body: 'Done and dusted.',
+      source: 'scrum/SPRINT_24_WRITING_SCENE_WIZARD/STORY_01_SCENES_LIST.md',
+    });
+    // Story 01 is in two sprints: no key, so the manager numbers them.
+    expect(t['Scenes list entry panel']!.key).toBeUndefined();
+    expect(t['Checklist']!.key).toBeUndefined();
+    // Story numbers repeat from sprint to sprint, so none of them is a key, 08 included.
+    expect(t['RecordItemView Wiring']).toMatchObject({ status: 'blocked', group: 'Sprint 24: Writing scene wizard' });
+    expect(t['RecordItemView Wiring']!.key).toBeUndefined();
+    expect(r.notes[0]).toContain('repeat');
+    // Numbered in order: Sprint 23 before Sprint 24.
+    expect(r.tasks.map((x) => x.title)).toEqual(['Checklist', 'Scenes list entry panel', 'RecordItemView Wiring']);
+  });
+
+  it('reads story folders: backlog ones are New unless their status line says otherwise, sprint ones by their status', () => {
+    file('docs/scrum/backlog/story-ac-01-agent-access/story.md', '# Story AC-01: An agent gets its own access\n\n- **Status**: Retired 2026-11-04, not to be built\n');
+    file('docs/scrum/backlog/story-ac-02-agents-propose/story.md', '# Story AC-02: Agents propose, the owner decides\n');
+    file('docs/scrum/sprint-06/story-001-vision-analysis/story.md', '# Vision analysis prompts\n\n- **Status**: ✅ Complete\n');
+    file('docs/scrum/sprint-06/bug-002-cache-not-used/notes.md', '# Promptconfig cache not used\n');
+    file('docs/scrum/process/story-template.md', '# Story template');
+    file('docs/scrum/backlog/AUDIT-2026-10-09.md', '# Backend audit');
+    const t = byTitle(scanTaskFolder(join(root, 'docs/scrum'), root, ['process']));
+    expect(t['Backend audit']!.key).toBeUndefined();
+    delete t['Backend audit'];
+    expect(Object.keys(t).sort()).toEqual(['Agents propose, the owner decides', 'An agent gets its own access', 'Promptconfig cache not used', 'Vision analysis prompts']);
+    expect(t['An agent gets its own access']).toMatchObject({ key: 'AC-01', status: 'dropped', group: null, source: 'docs/scrum/story-ac-01-agent-access' });
+    expect(t['Agents propose, the owner decides']).toMatchObject({ key: 'AC-02', status: 'new' });
+    expect(t['Vision analysis prompts']).toMatchObject({ key: 'T-1', status: 'done', group: 'Sprint 6', type: 'feature' });
+    expect(t['Promptconfig cache not used']).toMatchObject({ key: 'T-2', status: 'new', type: 'bugfix' });
+  });
+
+  it('reads a todo, in-progress, blocked, done board of numbered tasks, the same after a file moves', () => {
+    file('Tasks/README.md', '# The board');
+    file('Tasks/todo/1763-boss-phase-two.md', '# Task 1763: Boss phase two\n\nThe boss gets angrier.');
+    file('Tasks/in-progress/1750-clunk-sounds.md', '# Clunk sounds\n');
+    file('Tasks/blocked/1701-steam-page.md', '# Steam page\n\nWaiting on art.');
+    file('Tasks/done/O-008-analyze-vision.md', '# O-008: AnalyzeVision in one call\n');
+    const first = scanTaskFolder(join(root, 'Tasks'), root);
+    expect(first.tasks.map((t) => [t.key, t.status, t.title])).toEqual([
+      ['T-1701', 'blocked', 'Steam page'],
+      ['T-1750', 'doing', 'Clunk sounds'],
+      ['T-1763', 'new', 'Boss phase two'],
+      ['O-008', 'done', 'AnalyzeVision in one call'],
+    ]);
+    expect(first.tasks.find((t) => t.key === 'T-1763')!.source).toBe('Tasks/1763-boss-phase-two.md');
+
+    renameSync(join(root, 'Tasks/todo/1763-boss-phase-two.md'), join(root, 'Tasks/done/1763-boss-phase-two.md'));
+    const again = scanTaskFolder(join(root, 'Tasks'), root).tasks.find((t) => t.key === 'T-1763')!;
+    expect(again).toMatchObject({ status: 'done', source: 'Tasks/1763-boss-phase-two.md' });
+  });
+
+  it('takes one status folder alone, and leaves dated notes without a key', () => {
+    file('Tasks/todo/2026-11-04-ideas.md', '# 2026 roadmap\n');
+    const [t] = scanTaskFolder(join(root, 'Tasks/todo'), root).tasks;
+    expect(t).toMatchObject({ status: 'new', title: '2026 roadmap' });
+    expect(t!.key).toBeUndefined();
+  });
+});
