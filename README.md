@@ -133,9 +133,9 @@ The Model button on a card sets the loop's own model, effort, fast mode and when
 
 ![The Loops tab: where loop time goes, and a card per loop with its timer.](Docs/screenshots/loops/loops.png)
 
-A loop's Runs tab: each run as a bar, coloured by what the agent was doing.
+A loop's Runs tab: each run as a bar, coloured by what the agent was doing, with the time spent on each kind of work above. A table shows the models and effort its runs really ran on, with the average run time and tokens for each.
 
-![Two loop cards opened to their Runs tab.](Docs/screenshots/loops/loop-runs.png)
+![Two loop cards opened to their Runs tab: time by status, runs by model and effort, and a bar per run.](Docs/screenshots/loops/loop-runs.png)
 
 When a loop stops running on time, its card says so and why. The manager works it out from the loop's numbers: how many runs were missed, what its session is doing now, and how its last run ended. The counts at the top show how many loops need you.
 
