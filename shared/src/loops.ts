@@ -61,3 +61,31 @@ export function loopSummary(loop: { summary?: string | null; instructions: strin
   const sentence = plain.match(/^.+?[.!?](?=\s|$)/)?.[0] ?? plain;
   return sentence.length <= 140 ? sentence : `${sentence.slice(0, 139).replace(/\s+\S*$/, '')}…`;
 }
+
+/**
+ * A cadence as a person types it: "20m", "20 minutes", "1h 30m", "1.5 hours", "2 days", or a bare
+ * number, which is minutes. Whole minutes, from a minute to a week; otherwise why not.
+ */
+export function parseCadenceInput(text: string): { seconds: number } | { error: string } {
+  const t = text.trim().toLowerCase();
+  if (!t) return { error: 'Type how often, such as 20m or 2h' };
+  const units: [RegExp, number][] = [
+    [/^(s|secs?|seconds?)$/, 1],
+    [/^(m|mins?|minutes?)$/, 60],
+    [/^(h|hrs?|hours?)$/, 3600],
+    [/^(d|days?)$/, 86_400],
+  ];
+  let seconds = 0;
+  const parts = [...t.matchAll(/(\d+(?:\.\d+)?)\s*([a-z]*)/g)];
+  if (!parts.length || t.replace(/(\d+(?:\.\d+)?)\s*([a-z]*)/g, '').replace(/\band\b|[\s,]+/g, '') !== '') return { error: `"${text.trim()}" isn't a cadence: try 20m, 2h or 1d` };
+  for (const [, n, unit] of parts) {
+    const per = unit ? units.find(([re]) => re.test(unit!))?.[1] : 60;
+    if (!per) return { error: `"${unit}" isn't a unit: use m, h or d` };
+    seconds += Number(n) * per;
+  }
+  seconds = Math.round(seconds);
+  if (seconds < LOOP_MIN_SECONDS) return { error: 'At least a minute' };
+  if (seconds > LOOP_MAX_SECONDS) return { error: 'At most a week' };
+  if (seconds % 60 !== 0) return { error: 'Whole minutes only: a loop wakes on the minute' };
+  return { seconds };
+}
