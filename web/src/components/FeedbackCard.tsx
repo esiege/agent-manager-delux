@@ -289,16 +289,19 @@ function LinkLine({ icon, label, other }: { icon: ReactNode; label: string; othe
   return (
     <Group gap={4} wrap="nowrap" miw={0}>
       {icon}
-      <Text size="xs" c="dimmed" truncate="end">
-        {label}{' '}
-        {other ? (
-          <Anchor component="button" type="button" size="xs" onClick={() => scrollToFeedback(other.id)}>
-            {other.title}
-          </Anchor>
-        ) : (
-          'an earlier request'
-        )}
+      <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>
+        {label}
       </Text>
+      {/* The title shrinks to the card and ends in "…": at full length it would widen the card past a phone's screen. */}
+      {other ? (
+        <Anchor component="button" type="button" size="xs" truncate="end" miw={0} maw="100%" title={other.title} onClick={() => scrollToFeedback(other.id)}>
+          {other.title}
+        </Anchor>
+      ) : (
+        <Text size="xs" c="dimmed" truncate="end" miw={0}>
+          an earlier request
+        </Text>
+      )}
     </Group>
   );
 }

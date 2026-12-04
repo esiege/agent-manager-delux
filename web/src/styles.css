@@ -1063,6 +1063,12 @@
 }
 
 /* Feedback: a panel per request waiting on you, a smaller one per request the agent is working on. */
+/* A card and its wrapper never grow past their grid column, whatever is inside. */
+.am-arrive,
+.am-feedback {
+  min-width: 0;
+}
+
 .am-feedback {
   transition: box-shadow 300ms;
   border-left: 4px solid var(--mantine-color-orange-filled);
