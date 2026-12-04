@@ -214,8 +214,12 @@ describe('loops', () => {
     expect(comment.text).toContain('Check the queue first');
     expect(comment.text).toContain('tools/check.ps1:3');
     expect((await full()).answer!.suggestions[0]).toMatchObject({ state: 'asked', commentId: comment.id });
+    // The comment names its review (the Loops tab folds a review's comments into one line), and the list counts what's left to decide.
+    expect(comment.review).toBe(review.id);
+    expect(listed!.reviews![0]!.undecided).toBe(6);
     await act(1, 'skip');
     expect((await full()).answer!.suggestions[1]).toMatchObject({ state: 'skipped' });
+    expect((await loops())[0]!.reviews![0]!.undecided).toBe(5);
     await act(1, 'reset');
     expect((await full()).answer!.suggestions[1]!.state).toBeUndefined();
     expect((await act(9, 'do')).status).toBe(400);

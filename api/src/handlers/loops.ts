@@ -335,7 +335,12 @@ async function view(ctx: Ctx, loops: Loop[]): Promise<LoopView[]> {
     // A review's body stays out of the list every tab polls: GET /loops/reviews has it.
     // It keeps how many of its suggestions still wait on a decision, for the Review button's count.
     const reviews = l.reviews?.map((r) => ({ ...r, facts: '', answer: null, undecided: r.answer?.suggestions.filter((s) => !s.state).length ?? 0 }));
-    return { ...l, ...(reviews ? { reviews } : {}), agentState: agent ? effectiveState(agent, now) : null };
+    // A comment one of a review's suggestions asked for names that review, so they fold together (older
+    // ones are found through the suggestion).
+    const asked = new Map<string, string>();
+    for (const r of l.reviews ?? []) for (const s of r.answer?.suggestions ?? []) if (s.commentId) asked.set(s.commentId, r.id);
+    const comments = asked.size ? l.comments.map((c) => (c.review || !asked.has(c.id) ? c : { ...c, review: asked.get(c.id)! })) : l.comments;
+    return { ...l, comments, ...(reviews ? { reviews } : {}), agentState: agent ? effectiveState(agent, now) : null };
   });
 }
 
@@ -1247,7 +1252,8 @@ export const actOnReviewSuggestion: Handler = async (req, ctx) => {
       `${suggestion.refs?.length ? `\nWhere: ${suggestion.refs.join(', ')}` : ''}` +
       `\n\nCheck it against the code first; if it turns out wrong or not worth it, say why instead. When it's done, answer with what changed.`;
     const posted = await postOwnerComment(ctx, found, owner.login, text.slice(0, LIMITS.loopCommentLength), now);
-    loop = posted.loop;
+    // It names its review, so the review's comments fold into one line on the Loops tab.
+    loop = { ...posted.loop, comments: posted.loop.comments.map((c) => (c.id === posted.comment.id ? { ...c, review: review.id } : c)) };
     delivery = posted.delivery;
     changed = { ...suggestion, state: 'asked', stateAt: at, commentId: posted.comment.id };
   } else if (input.action === 'skip') changed = { ...suggestion, state: 'skipped', stateAt: at };

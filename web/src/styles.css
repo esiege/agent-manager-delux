@@ -1685,6 +1685,22 @@ button.am-review-row:hover {
   background: var(--mantine-color-default-hover);
 }
 
+/* The comments one review's suggestions asked for, folded into one line until opened. */
+.am-loop-review-comments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px var(--mantine-spacing-xs);
+  align-items: center;
+  width: calc(100% + 12px);
+  margin: -2px -6px;
+  padding: 2px 6px;
+  border-radius: var(--mantine-radius-sm);
+}
+
+.am-loop-review-comments:hover {
+  background: var(--mantine-color-default-hover);
+}
+
 /* The Loops tab's metrics: bars of shares, each with its hours listed under it. */
 .am-loop-metrics-head {
   display: flex;
