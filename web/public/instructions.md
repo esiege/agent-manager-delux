@@ -191,7 +191,7 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
 - When you run a loop (work you repeat on a schedule, such as with /loop), start every run with
   `node "$HOME/.agent-manager/agentctl.js" loop run "<the loop's name>" --every <5m|30m|1h|1d>`
   and do what it prints: the loop's instructions (the person edits them on the Loops tab, so
-  follow these, not an older copy), their comments, a cadence they asked for, or that it's paused.
+  follow these, not an older copy), their comments, the cadence to schedule by, or that it's paused.
   Name a status right away and each time the run changes what it's doing (required):
   `loop status "<Build|Tests|Locked|...>"`, short categories you reuse, "Locked" while you wait for
   something another loop has.
@@ -270,7 +270,7 @@ A new release whose version raises MAJOR, or MINOR with too few stories, is stil
 A loop is work you repeat on a schedule: a `/loop`, a scheduled wake-up, a cron job that prompts
 you. Report each one to the **Loops** tab, so the person can see every loop's timer, runs, tokens
 and finished work, and whether it's making progress or idling. They can edit its instructions
-there, ask for another cadence, pause it and comment on it, so the loop works like this:
+there, set its cadence, pause it and comment on it, so the loop works like this:
 
 1. **Start every run** with:
    ```bash
@@ -278,7 +278,8 @@ there, ask for another cadence, pause it and comment on it, so the loop works li
    ```
    The name identifies the loop within its project: keep it the same every run. `--every` is how
    often the loop runs now (`5m`, `30m`, `1h`, `1d`; a minute to a week), which the tab needs for
-   its timer. The first run makes the loop; add `--instructions-file <file>` (or
+   its timer, until the person sets a cadence on the tab: theirs is then the one in force, and
+   `--every` doesn't change it. The first run makes the loop; add `--instructions-file <file>` (or
    `--instructions "<Markdown>"`) then, with what you do each run. They're kept only while the
    loop has none. If the loop already keeps its instructions in a file (a skill, a prompt file),
    give that file as it is: the person wants to read on the tab what the loop does, not a rewrite.
@@ -292,8 +293,11 @@ there, ask for another cadence, pause it and comment on it, so the loop works li
      changes what the loop does, then answer it:
      `agentctl loop reply "Balance pass" <id> "<answer>"`. If messages are on for this PC, a
      comment is also posted into the session when it's written, so you may get it between runs.
-   - **A cadence they asked for.** Reschedule the loop (cancel the old schedule, make the new
-     one), then confirm it: `agentctl loop set "Balance pass" --every 30m`.
+   - **The cadence**, every run: schedule the next run by it. One the person set on the tab
+     overrides any interval in the loop's own prompt, skill or schedule. When it changed, cancel
+     the old schedule, make the new one, and confirm it:
+     `agentctl loop set "Balance pass" --every 30m`. **LATE** means runs still come further
+     apart than it: the schedule that wakes the session never changed.
    - **PAUSED.** Do nothing this run: `agentctl loop end "Paused" --idle` and stop. While it's
      paused, run it every 30 minutes whatever its cadence (don't report that with `loop set`),
      and go back to its own cadence on the first run that isn't paused. A fast loop then stops
@@ -488,12 +492,12 @@ Announce a release on the Releases tab. The body: `agentId`, `version` (up to 80
 
 ### Loops: `POST $MANAGER_URL/api/v1/loops/run`
 
-Report work you repeat on a schedule to the Loops tab. At the start of every run, post `agentId`, `name` (the loop's name, up to 80; the same every run) and optionally `cadenceSeconds` (how often it runs: 60 to 604800), `instructions` (Markdown, up to 20,000; kept only while the loop has none) and `project` (defaults to the agent's). The answer has `stored` (the loop: its `id`, `instructions` and `instructionsRev`, `paused`, `wantedCadenceSeconds`), `instructionsChanged`, `comments` (the person's comments you haven't been handed, each with an `id`) and `loopUrl`. Follow `stored.instructions`: the person can edit them. If `paused`, do nothing this run and run it every 30 minutes until it isn't. Send a loop's existing instructions as they are, and treat `stored.instructions` as its whole instructions. If `wantedCadenceSeconds` is set, reschedule and confirm with `/loops/set`.
+Report work you repeat on a schedule to the Loops tab. At the start of every run, post `agentId`, `name` (the loop's name, up to 80; the same every run) and optionally `cadenceSeconds` (how often it runs: 60 to 604800), `instructions` (Markdown, up to 20,000; kept only while the loop has none) and `project` (defaults to the agent's). The answer has `stored` (the loop: its `id`, `instructions` and `instructionsRev`, `paused`, `cadenceSeconds` and `cadenceBy`), `instructionsChanged`, `comments` (the person's comments you haven't been handed, each with an `id`), `cadenceLate` when runs come further apart than the cadence, and `loopUrl`. Follow `stored.instructions`: the person can edit them. If `paused`, do nothing this run and run it every 30 minutes until it isn't. Send a loop's existing instructions as they are, and treat `stored.instructions` as its whole instructions. Schedule the next run by `stored.cadenceSeconds`, the cadence in force: when `cadenceBy` is `owner` (or `auto`), the person set it on the Loops tab, and a `cadenceSeconds` you send that differs is ignored, with a warning. When it changed, reschedule and confirm with `/loops/set`.
 
 - Put `"loop": "<the loop's id>"` on the reports you send during the run (`POST /api/v1/report`): their `usage` and `result` then count for the loop, and a report with `"turn": "end"` ends the run. Coming back to it in the same cycle (another `/loops/run` within 80% of the cadence of its start, after waiting on a job) carries the same run on, and the time between counts as "Waiting". A run counts from the start of the request it was started in.
 - `POST /api/v1/loops/end` with `{"agentId", "loop": "<id>", "note": "<one line: what the run did>", "idle": true|false, "status": "Build"}` ends the run. `idle` says there was nothing to do. `status` names the run's time no status covered: a run that isn't idle and named no status is refused (409) without it. `/loops/run` also takes `status`: the status the run starts in.
 - `POST /api/v1/loops/job` with `{"loop": "<id>", "name": "Build", "state": "queued"|"running"}` reports a job the run handed to a queue; the answer's `stored.id` is the job's id. Then `{"job": "<id>", "state": "running"}` when it starts and `{"job": "<id>", "state": "done"|"failed"}` when it's over. Its time shows on the loop's latest run when it was queued: queued as Locked, running as its name.
-- `POST /api/v1/loops/set` with `{"agentId", "name", "cadenceSeconds", "instructions"}` changes the instructions or says the cadence it runs at now.
+- `POST /api/v1/loops/set` with `{"agentId", "name", "cadenceSeconds", "instructions"}` changes the instructions or says the cadence it runs at now. A cadence the person set stays theirs: another `cadenceSeconds` is refused with a warning.
 - `POST /api/v1/loops/status` with `{"loop": "<id>", "status": "Build"}` (required: name one as each kind of work starts) says what the run is doing now, as a short category you reuse ("Build", "Tests", "Locked" while waiting for something another loop has). The tab adds up the time in each. It lasts until the next status or the end of the run; `"status": null` ends it.
 - `POST /api/v1/loops/reply` with `{"loop": "<id>", "comment": "<comment id>", "text"}` answers a comment.
 - `GET /api/v1/loops` lists the loops.
