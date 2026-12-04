@@ -137,11 +137,15 @@ A loop's Runs tab: each run as a bar, coloured by what the agent was doing.
 
 When a loop stops running on time, its card says so and why. The manager works it out from the loop's numbers: how many runs were missed, what its session is doing now, and how its last run ended. The counts at the top show how many loops need you.
 
-![Two stalled loops: runs missed, the session open but idle, and a last run that never set up the next one.](Docs/screenshots/loops/loop-problems.png)
+![A stalled loop: the runs it missed, the manager's guess at why, and the loop's own answer to Ask why.](Docs/screenshots/loops/loop-problems.png)
 
-The other kinds: Agent gone, when the loop's session has ended, with Resume to start it again; Busy elsewhere, when the session is tied up with other work; and Not reporting, when a run is still open but its session has gone on without it, so what it does isn't counted for the run. Ask why has a fresh, read-only session find out what really happened.
+The other kinds: Agent gone, when the loop's session has ended, with Resume to start it again; Busy elsewhere, when the session is tied up with other work; and Not reporting, when a run is still open but its session has gone on without it, so what it does isn't counted for the run. Ask why puts the question to the loop's own session, and its answer shows on the card.
 
 ![A loop whose session ended, and one whose session is busy with other work.](Docs/screenshots/loops/loop-problem-kinds.png)
+
+When the loop runs again, the warning turns green and says what cleared it. It stays until you close it.
+
+![A healthy loop beside one whose Stalled warning cleared after it was asked why.](Docs/screenshots/loops/loop-cleared.png)
 
 Review makes a loop better. The manager first flags what its own numbers show, such as a slow start, runs with nothing to do, or time spent waiting on another loop's lock. A fresh, read-only session in the loop's folder then explains why, from the project and the loop's latest runs, and suggests changes, the one that saves most first. Each suggestion has Do it, which asks the loop's agent to make the change, and Skip. Once a few runs have ended, each done suggestion shows its effect: run time, tokens, idle runs and finished work, before and after.
 
