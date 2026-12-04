@@ -1299,7 +1299,6 @@ function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: L
       setBusy(false);
     }
   };
-  const answered = asked?.reply ?? null;
   const reviewDone = review && (review.answeredAt || review.failed);
   const waiting = (asked && !asked.reply) || (!asked && review && !reviewDone);
   return (
@@ -1317,29 +1316,7 @@ function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: L
             {line}
           </Text>
         ))}
-        {asked && (
-          <Paper withBorder radius="sm" p="xs" mt={4} className="am-problem-answer">
-            <Text size="xs" c="dimmed">
-              You asked {loop.agentName} why <RelativeTime iso={asked.at} size="xs" c="dimmed" />
-              {asked.sentNow ? '' : ": it gets the question at the loop's next run"}
-            </Text>
-            {answered ? (
-              <>
-                <Text size="xs" c="dimmed" mt={6}>
-                  {loop.agentName} answered {asked.repliedAt ? <RelativeTime iso={asked.repliedAt} size="xs" c="dimmed" /> : null}
-                </Text>
-                <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
-                  {answered}
-                </Text>
-              </>
-            ) : (
-              <Group gap={6} mt={4}>
-                <Loader size={12} />
-                <Text size="xs">Waiting for its answer</Text>
-              </Group>
-            )}
-          </Paper>
-        )}
+        {asked && <AskWhyAnswer loop={loop} asked={asked} />}
         {!asked && review && (
           <Paper withBorder radius="sm" p="xs" mt={4} className="am-problem-answer">
             <Text size="xs" c="dimmed">
@@ -1367,6 +1344,66 @@ function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: L
           </Tooltip>
         </Group>
       </Stack>
+    </Alert>
+  );
+}
+
+/** The question Ask why put to the loop's agent, and its answer when it came. */
+function AskWhyAnswer({ loop, asked }: { loop: LoopView; asked: LoopComment }) {
+  const answered = asked.reply;
+  return (
+          <Paper withBorder radius="sm" p="xs" mt={4} className="am-problem-answer">
+            <Text size="xs" c="dimmed">
+              You asked {loop.agentName} why <RelativeTime iso={asked.at} size="xs" c="dimmed" />
+              {asked.sentNow ? '' : ": it gets the question at the loop's next run"}
+            </Text>
+            {answered ? (
+              <>
+                <Text size="xs" c="dimmed" mt={6}>
+                  {loop.agentName} answered {asked.repliedAt ? <RelativeTime iso={asked.repliedAt} size="xs" c="dimmed" /> : null}
+                </Text>
+                <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
+                  {answered}
+                </Text>
+              </>
+            ) : (
+              <Group gap={6} mt={4}>
+                <Loader size={12} />
+                <Text size="xs">Waiting for its answer</Text>
+              </Group>
+            )}
+          </Paper>
+  );
+}
+
+/** How long an answered Ask why stays on the card after its problem cleared. */
+const ASK_WHY_KEPT_MS = 24 * 3600_000;
+const dismissedKey = (id: string) => `am-askwhy-dismissed-${id}`;
+
+/**
+ * An Ask why whose problem has cleared, often because the agent fixed it while answering: the
+ * question and answer stay on the card for a day, until dismissed. Comments has them too.
+ */
+function ClearedAskWhy({ loop, now }: { loop: LoopView; now: number }) {
+  const asked = [...loop.comments].reverse().find((c) => c.problem && now - Date.parse(c.repliedAt ?? c.at) < ASK_WHY_KEPT_MS) ?? null;
+  const [dismissed, setDismissed] = useState(() => (asked ? localStorage.getItem(dismissedKey(asked.id)) === '1' : false));
+  if (!asked || dismissed) return null;
+  return (
+    <Alert
+      color={asked.reply ? 'green' : 'gray'}
+      variant="light"
+      radius="sm"
+      mb="sm"
+      icon={<IconCircleCheck size={18} />}
+      title={`${asked.problem!.title}: cleared`}
+      withCloseButton
+      closeButtonLabel="Dismiss"
+      onClose={() => {
+        localStorage.setItem(dismissedKey(asked.id), '1');
+        setDismissed(true);
+      }}
+    >
+      <AskWhyAnswer loop={loop} asked={asked} />
     </Alert>
   );
 }
@@ -1503,7 +1540,7 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
         </div>
       </div>
 
-      {problem && <ProblemAlert loop={loop} problem={problem} onChanged={onChanged} />}
+      {problem ? <ProblemAlert loop={loop} problem={problem} onChanged={onChanged} /> : <ClearedAskWhy loop={loop} now={now} />}
 
       <div className="am-loop-activity">
         {status === 'running' && loop.status && (
