@@ -6,6 +6,7 @@ import {
   type Loop,
   type LoopCommentResponse,
   type LoopRunDetailResponse,
+  type LoopCadenceAllResponse,
   type LoopComment,
   type LoopJob,
   type LoopReview,
@@ -19,7 +20,7 @@ import {
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { inbox } from '../src/handlers/messages';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -114,7 +115,7 @@ describe('loops', () => {
 
   it("hands the owner's edits to the agent at its next run", async () => {
     const { stored } = await run({ cadenceSeconds: 3600, instructions: 'Old.' });
-    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, instructions: 'New: check the lake level too.', wantedCadenceSeconds: 1800, paused: true });
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, instructions: 'New: check the lake level too.', cadenceSeconds: 1800, paused: true });
     tick(60);
     const next = await run({ instructions: 'An older copy the agent still has.' });
     expect(next.instructionsChanged).toBe(true);
@@ -123,12 +124,15 @@ describe('loops', () => {
       instructionsRev: 2,
       instructionsBy: 'owner',
       instructionsSeenRev: 2,
-      wantedCadenceSeconds: 1800,
+      // The owner's cadence is the one in force at once.
+      cadenceSeconds: 1800,
+      cadenceBy: 'owner',
+      wantedCadenceSeconds: null,
       paused: true,
     });
-    // The agent rescheduled and says so: nothing is asked for any more.
+    // The agent rescheduled and says so.
     const set = await call(setLoop, 'POST', '/api/v1/loops/set', { key, body: { agentId: SESSION, name: 'balance PASS', cadenceSeconds: 1800 } });
-    expect((set.body as WriteResponse<Loop>).stored).toMatchObject({ cadenceSeconds: 1800, wantedCadenceSeconds: null });
+    expect((set.body as WriteResponse<Loop>).stored).toMatchObject({ cadenceSeconds: 1800, cadenceBy: 'owner' });
     expect((await run()).instructionsChanged).toBe(false);
   });
 
@@ -252,40 +256,89 @@ describe('loops', () => {
     expect((await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: [] })).status).toBe(201);
   });
 
-  it('follows a cadence change: asked, seen, rescheduled, then late or on time from the gap before the next run', async () => {
+  it("makes the owner's cadence the one in force, and follows its agent: seen, then late each run until one comes on time", async () => {
     const end = (id: string) => call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: id, note: 'Done', status: 'Build' } });
-    const confirm = () => call(setLoop, 'POST', '/api/v1/loops/set', { key, body: { agentId: SESSION, name: 'Balance pass', cadenceSeconds: 300 } });
+    const confirm = (cadenceSeconds = 300) => call(setLoop, 'POST', '/api/v1/loops/set', { key, body: { agentId: SESSION, name: 'Balance pass', cadenceSeconds } });
     const steps = async () => (await loops())[0]!.cadenceChange?.steps.map((s) => s.step);
     const { stored } = await run({ cadenceSeconds: 1800 });
+    expect(stored).toMatchObject({ cadenceSeconds: 1800, cadenceBy: 'agent' });
     await end(stored.id);
-    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, wantedCadenceSeconds: 300 });
-    expect((await loops())[0]!.cadenceChange).toMatchObject({ seconds: 300, fromSeconds: 1800, by: 'owner' });
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, cadenceSeconds: 300 });
+    expect((await loops())[0]).toMatchObject({ cadenceSeconds: 300, cadenceBy: 'owner', cadenceChange: { seconds: 300, fromSeconds: 1800, by: 'owner' } });
+    // Its run still gives its old --every: that's ignored, and it's told so.
     tick(30);
-    expect((await run({ cadenceSeconds: 1800 })).cadenceLate).toBeUndefined();
+    const seen = await run({ cadenceSeconds: 1800 });
+    expect(seen.cadenceLate).toBeUndefined();
+    expect(seen.stored.cadenceSeconds).toBe(300);
+    expect(seen.warnings.join(' ')).toContain('--every 30m is ignored');
     expect(await steps()).toEqual(['asked', 'seen']);
-    await confirm();
+    // Nor can loop set change the owner's cadence.
+    const refused = (await confirm(900)).body as WriteResponse<Loop>;
+    expect(refused.stored.cadenceSeconds).toBe(300);
+    expect(refused.warnings.join(' ')).toContain("an agent can't change it");
     await end(stored.id);
-    expect(await steps()).toEqual(['asked', 'seen', 'rescheduled']);
-    // It said 5m, but the session still wakes every 30m.
+    // The session still wakes every 30m: late from the run that saw it, confirmed or not, and counted.
     tick(30);
-    const late = await run({ cadenceSeconds: 300 });
-    expect(late.cadenceLate).toMatchObject({ seconds: 300 });
-    expect(await steps()).toEqual(['asked', 'seen', 'rescheduled', 'late']);
+    expect((await run()).cadenceLate).toMatchObject({ seconds: 300, runs: 1 });
+    expect(await steps()).toEqual(['asked', 'seen', 'late']);
     await end(stored.id);
-    // Its --every on a run is no proof; loop set is.
     tick(30);
-    await run({ cadenceSeconds: 300 });
-    expect(await steps()).toEqual(['asked', 'seen', 'rescheduled', 'late']);
+    expect((await run()).cadenceLate).toMatchObject({ runs: 2 });
+    expect((await loops())[0]!.cadenceChange!.steps.at(-1)).toMatchObject({ step: 'late', runs: 2, note: expect.stringContaining('2 runs in a row') });
+    // It reschedules and confirms; the next run on time shows it took.
     await confirm();
     await end(stored.id);
     tick(5);
     expect((await run({ cadenceSeconds: 300 })).cadenceLate).toBeUndefined();
-    expect(await steps()).toEqual(['asked', 'seen', 'rescheduled', 'late', 'rescheduled', 'onTime']);
-    // Asking again starts over; taking it back before it's rescheduled drops it.
-    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, wantedCadenceSeconds: 600 });
+    expect(await steps()).toEqual(['asked', 'seen', 'late', 'rescheduled', 'onTime']);
+    // Set again, it starts over; set back before its agent saw it, the change is dropped.
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, cadenceSeconds: 600 });
     expect(await steps()).toEqual(['asked']);
-    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, wantedCadenceSeconds: null });
-    expect((await loops())[0]!.cadenceChange).toBeNull();
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, cadenceSeconds: 300 });
+    expect((await loops())[0]).toMatchObject({ cadenceSeconds: 300, cadenceChange: null });
+    // Handed back, its agent's --every is the cadence again.
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, cadenceSeconds: null });
+    tick(5);
+    expect((await run({ cadenceSeconds: 900 })).stored).toMatchObject({ cadenceSeconds: 900, cadenceBy: 'agent' });
+  });
+
+  it('takes a cadence asked for before it was the one in force as set, and one confirmed then as the owner\'s', async () => {
+    const { stored } = await run({ cadenceSeconds: 3600 });
+    await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Done', status: 'Build' } });
+    const ended = (await ctx.store.getLoop(stored.id))!;
+    const at = clock.toISOString();
+    await ctx.store.putLoop({ ...ended, wantedCadenceSeconds: 1800, cadenceChange: { seconds: 1800, fromSeconds: 3600, by: 'owner', steps: [{ step: 'asked', at }, { step: 'seen', at }] } });
+    expect((await loops())[0]).toMatchObject({ cadenceSeconds: 1800, cadenceBy: 'owner', wantedCadenceSeconds: null });
+    tick(60);
+    const next = await run({ cadenceSeconds: 3600 });
+    expect(next.stored).toMatchObject({ cadenceSeconds: 1800, cadenceBy: 'owner', wantedCadenceSeconds: null });
+    expect(next.warnings.join(' ')).toContain('--every 1h is ignored');
+    expect(next.cadenceLate).toMatchObject({ seconds: 1800 });
+
+    const { cadenceBy: _, ...old } = next.stored;
+    await ctx.store.putLoop({ ...old, cadenceSeconds: 600, cadenceChange: { seconds: 600, fromSeconds: 1800, by: 'owner', steps: [{ step: 'asked', at }, { step: 'rescheduled', at }] } });
+    expect((await loops())[0]).toMatchObject({ cadenceSeconds: 600, cadenceBy: 'owner' });
+  });
+
+  it('sets one cadence for every loop of a project, and tells their agents', async () => {
+    await run({ cadenceSeconds: 3600 });
+    await run({ name: 'Level pass', cadenceSeconds: 120 });
+    const res = await owner(setProjectCadence, '/api/v1/loops/cadence', { project: 'twisted vanworld', cadenceSeconds: 1200 });
+    expect(res.status).toBe(200);
+    const body = res.body as LoopCadenceAllResponse;
+    expect(body.changed).toBe(2);
+    expect(body.loops.map((l) => [l.name, l.cadenceSeconds, l.cadenceBy]).sort()).toEqual([
+      ['Balance pass', 1200, 'owner'],
+      ['Level pass', 1200, 'owner'],
+    ]);
+    const waiting = (await call(inbox, 'POST', '/api/v1/inbox', { key, body: { machine: 'pc' } })).body as { messages: { text: string }[] };
+    expect(waiting.messages.map((m) => m.text).join('\n')).toContain('agentctl loop set "Level pass" --every 20m');
+    tick(20);
+    expect((await run({ cadenceSeconds: 3600 })).warnings.join(' ')).toContain('every 20 min');
+    // Set again, the ones already there don't change.
+    expect(((await owner(setProjectCadence, '/api/v1/loops/cadence', { project: 'Twisted Vanworld', cadenceSeconds: 1200 })).body as LoopCadenceAllResponse).changed).toBe(0);
+    expect((await owner(setProjectCadence, '/api/v1/loops/cadence', { project: 'Nowhere', cadenceSeconds: 1200 })).status).toBe(404);
+    expect((await owner(setProjectCadence, '/api/v1/loops/cadence', { project: 'Twisted Vanworld', cadenceSeconds: 5 })).status).toBe(400);
   });
 
   it('sends a comment to the session now and hands it over at the next run, and takes a reply', async () => {
@@ -329,19 +382,24 @@ describe('loops', () => {
     expect((await owner(askWhy, '/api/v1/loops/ask-why', { id: stored.id, question: 'x' })).status).toBe(400);
   });
 
-  it('sends a cadence asked for to the session now, and warns a run that still gives the old one', async () => {
+  it('sends a cadence the owner set to the session now, and warns a run that still gives the old one', async () => {
     const { stored } = await run({ cadenceSeconds: 1800 });
+    // Its old name is still taken.
     await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, wantedCadenceSeconds: 3600 });
     expect((await loops())[0]!.cadenceChange!.steps).toEqual([{ step: 'asked', at: '2026-11-30T12:00:00.000Z', note: 'Sent to the session now' }]);
     const waiting = (await call(inbox, 'POST', '/api/v1/inbox', { key, body: { machine: 'pc' } })).body as { messages: { text: string }[] };
+    expect(waiting.messages[0]!.text).toContain('(it was every 30 min)');
     expect(waiting.messages[0]!.text).toContain('agentctl loop set "Balance pass" --every 1h');
     tick(30);
-    expect((await run({ cadenceSeconds: 1800 })).warnings.join(' ')).toContain('still says --every 30m');
+    const old = await run({ cadenceSeconds: 1800 });
+    expect(old.warnings.join(' ')).toContain('This run says --every 30m');
+    expect(old.stored.cadenceSeconds).toBe(3600);
+    expect((await loops())[0]!.cadenceChange!.steps[1]).toMatchObject({ step: 'seen', note: 'Its run still said --every 30m' });
     expect((await run({ cadenceSeconds: 3600 })).warnings).toEqual([]);
     expect((await loops())[0]!.cadenceChange!.steps.map((s) => s.step)).toEqual(['asked', 'seen', 'rescheduled']);
 
     await send({ state: 'stopped' });
-    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, wantedCadenceSeconds: 1800 });
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, cadenceSeconds: 1800 });
     expect((await loops())[0]!.cadenceChange!.steps[0]!.note).toContain('next run');
   });
 
@@ -711,12 +769,12 @@ describe('loops', () => {
     }
     expect(autoCadenceSeconds((await loops())[0]!.runs)).toBe(180);
     const renamed = ((await owner(updateLoop, '/api/v1/loops/update', { id, title: 'Balance', autoCadence: true })).body as { loop: LoopView }).loop;
-    expect(renamed).toMatchObject({ title: 'Balance', name: 'Balance pass', autoCadence: true, wantedCadenceSeconds: 180 });
+    expect(renamed).toMatchObject({ title: 'Balance', name: 'Balance pass', autoCadence: true, cadenceSeconds: 180, cadenceBy: 'auto', wantedCadenceSeconds: null });
     // The agent still runs it by its own name.
     expect((await run()).stored.id).toBe(id);
     // Picking a cadence ends auto; an empty name goes back to its own.
-    const picked = ((await owner(updateLoop, '/api/v1/loops/update', { id, wantedCadenceSeconds: 900, title: '' })).body as { loop: LoopView }).loop;
-    expect(picked).toMatchObject({ title: null, autoCadence: false, wantedCadenceSeconds: 900 });
+    const picked = ((await owner(updateLoop, '/api/v1/loops/update', { id, cadenceSeconds: 900, title: '' })).body as { loop: LoopView }).loop;
+    expect(picked).toMatchObject({ title: null, autoCadence: false, cadenceSeconds: 900, cadenceBy: 'owner' });
   });
 
   it('takes only the standard statuses, and their other words', async () => {

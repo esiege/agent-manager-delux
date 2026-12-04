@@ -789,8 +789,8 @@ function Answer({ loop, review, until, onChanged, onReviews }: { loop: LoopView;
   const askCadence = async () => {
     setBusy(true);
     try {
-      await api.updateLoop(loop.id, { wantedCadenceSeconds: a.cadenceSeconds! });
-      notifySuccess(`Asked for every ${formatCadence(a.cadenceSeconds!)}`);
+      await api.updateLoop(loop.id, { cadenceSeconds: a.cadenceSeconds! });
+      notifySuccess(`Every ${formatCadence(a.cadenceSeconds!)} now: its agent is told to reschedule`);
       onChanged();
     } catch (err) {
       notifyError(err, "Couldn't change the cadence");
@@ -798,7 +798,7 @@ function Answer({ loop, review, until, onChanged, onReviews }: { loop: LoopView;
       setBusy(false);
     }
   };
-  const sameCadence = a.cadenceSeconds && a.cadenceSeconds === (loop.wantedCadenceSeconds ?? loop.cadenceSeconds);
+  const sameCadence = a.cadenceSeconds && a.cadenceSeconds === loop.cadenceSeconds;
   const open = a.suggestions.map((s, i) => [s, i] as const).filter(([s]) => !s.state);
   // Do all leaves the cadence out: a cadence change is the owner's to ask for, with its own button.
   const toDo = open.filter(([s]) => s.kind !== 'cadence');

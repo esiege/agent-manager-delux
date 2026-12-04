@@ -42,6 +42,7 @@ import {
   type LoopReviewSuggestionInput,
   type LoopRunDetailResponse,
   type LoopUpdateInput,
+  type LoopCadenceAllResponse,
   type LoopView,
   type LoopsResponse,
   type MachineKey,
@@ -190,6 +191,8 @@ export const api = {
     request<LoopRunDetailResponse>(`/loops/run?loop=${encodeURIComponent(loop)}&run=${encodeURIComponent(run)}`, { signal }),
   /** Edits a loop's instructions, asks for another cadence, or pauses it. Only what's given changes. */
   updateLoop: (id: string, change: Omit<LoopUpdateInput, 'id'>) => request<{ loop: LoopView }>('/loops/update', { method: 'POST', body: { id, ...change } }),
+  /** One cadence for every loop of a project. */
+  setProjectCadence: (project: string, cadenceSeconds: number) => request<LoopCadenceAllResponse>('/loops/cadence', { method: 'POST', body: { project, cadenceSeconds } }),
   commentOnLoop: (id: string, text: string) => request<LoopCommentResponse>('/loops/comment', { method: 'POST', body: { id, text } }),
   loopDrafts: (signal?: AbortSignal) => request<LoopDraftsResponse>('/loops/new', { signal }),
   saveLoopDraft: (input: LoopDraftInput) => request<LoopDraftResponse>('/loops/new', { method: 'POST', body: input }),
