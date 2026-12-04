@@ -344,3 +344,23 @@ export function planHook(
   }
   return plan;
 }
+
+/** A loop run this long ago still counts as this session's loop. */
+const LOOP_RAN_KEPT_MS = 3 * 86_400_000;
+
+/**
+ * After a compaction, the reminder for a session that runs a loop: summaries tend to drop the
+ * report-each-run step, and then the Loops tab sees a stall that isn't one. Null otherwise.
+ */
+export function compactLoopReminder(context: SessionContext, now: Date): string | null {
+  const ran = context.loopRan;
+  if (!ran || now.getTime() - Date.parse(ran.at) > LOOP_RAN_KEPT_MS) return null;
+  const name = ran.name.replace(/"/g, "'");
+  const every = ran.every && /^[\dhmd]+$/.test(ran.every) ? ` --every ${ran.every}` : '';
+  return (
+    `Agent Manager Delux: this session runs the loop "${name}", and its conversation was just summarised. ` +
+    `Keep reporting every run of it, as before: start each firing (a scheduled wake-up, or a wake from a background job you started) with ` +
+    `agentctl loop run "${name}"${every} and do what it prints, name a status with agentctl loop status, and end it with agentctl loop end. ` +
+    `Keep its schedule going. Without the reports, the Loops tab shows the loop as stalled.`
+  );
+}
