@@ -38,6 +38,7 @@ import { mediaTypeOf } from '../lib/media';
 import { agentPath, plural } from '../lib/labels';
 import { notifyError, notifySuccess, notifyUndo } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
+import { useStableOrder } from '../lib/useStableOrder';
 import { useUrlState } from '../lib/urlState';
 
 const POLL_MS = 5000;
@@ -150,10 +151,10 @@ function choices(list: readonly Feedback[], pick: (f: Feedback) => string | null
   return [...new Set(list.map(pick).filter((v): v is string => Boolean(v)))].sort((a, b) => a.localeCompare(b));
 }
 
-function DoneRow({ f, onReopen }: { f: Feedback; onReopen: (f: Feedback) => Promise<boolean> }) {
+function DoneRow({ f, fresh, onReopen }: { f: Feedback; fresh: boolean; onReopen: (f: Feedback) => Promise<boolean> }) {
   const last = f.history[f.history.length - 1];
   return (
-    <Stack gap={2} py={6} className="am-feedback-done" id={`feedback-${f.id}`}>
+    <Stack gap={2} py={6} className={fresh ? 'am-feedback-done am-arrive-new' : 'am-feedback-done'} id={`feedback-${f.id}`}>
       <Group gap="xs" wrap="nowrap" align="baseline">
         <Badge size="sm" variant="light" color={FEEDBACK_STATUS_COLOR[f.status]} tt="none" style={{ flexShrink: 0 }}>
           {FEEDBACK_STATUS_LABEL[f.status]}
@@ -245,12 +246,18 @@ export function FeedbackPage() {
     .sort(COMPARE[sort]);
   // Hidden only while the list still shows the status it had when you acted.
   const shown = (f: Feedback) => handled.get(f.id) !== f.status;
-  const open = matching.filter((f) => f.status === 'open' && shown(f));
-  const progress = matching.filter((f) => f.status !== 'open' && !isDone(f) && shown(f));
-  const done = matching.filter(isDone);
+  const resetKey = [tab, sort, game, agentName, machine, group, q].join('|');
+  // A temporary order while you're on the page: a request that arrives (or moves into a section) goes at the
+  // end and fades in, instead of pushing the ones you're reading around. Another sort, filter or tab sorts again.
+  const ready = Boolean(data);
+  const byFeedbackId = (f: Feedback) => f.id;
+  const waitingNow = matching.filter((f) => f.status === 'open' && shown(f));
+  const progressNow = matching.filter((f) => f.status !== 'open' && !isDone(f) && shown(f));
+  const { items: open, isFresh: openFresh } = useStableOrder(waitingNow, byFeedbackId, resetKey, ready);
+  const { items: progress, isFresh: progressFresh } = useStableOrder(progressNow, byFeedbackId, resetKey, ready);
+  const { items: done, isFresh: doneFresh } = useStableOrder(matching.filter(isDone), byFeedbackId, resetKey, ready);
   const counts: Record<StatusTab, number> = { all: open.length + progress.length + done.length, waiting: open.length, progress: progress.length, done: done.length };
   const show = (section: Exclude<StatusTab, 'all'>) => tab === 'all' || tab === section;
-  const resetKey = [tab, sort, game, agentName, machine, group, q].join('|');
   const openPage = usePage(open, PAGE_SIZE.waiting, resetKey, focusId);
   const progressPage = usePage(progress, PAGE_SIZE.progress, resetKey, focusId);
   const donePage = usePage(done, PAGE_SIZE.done, resetKey, focusId);
@@ -461,19 +468,20 @@ export function FeedbackPage() {
               </Text>
               <SimpleGrid cols={{ base: 1, md: 2, xl: 3 }} spacing="md" verticalSpacing="md">
                 {openPage.items.map((f) => (
-                  <FeedbackCard
-                    key={f.id}
-                    feedback={f}
-                    findRequest={findRequest}
-                    agent={data.agents[f.agentId]}
-                    highlighted={f.id === focusId}
-                    mediaUrl={(m) => feedbackMediaUrl(f.id, m)}
-                    uploadAnswerMedia={(file) => uploadAnswerMedia(f, file)}
-                    removeAnswerMedia={async (m) => {
-                      await api.removeAnswerMedia(f.id, m);
-                    }}
-                    onAnswer={(action, answer) => onAnswer(f, action, answer)}
-                  />
+                  <div key={f.id} className={openFresh(f) ? 'am-arrive am-arrive-new' : 'am-arrive'}>
+                    <FeedbackCard
+                      feedback={f}
+                      findRequest={findRequest}
+                      agent={data.agents[f.agentId]}
+                      highlighted={f.id === focusId}
+                      mediaUrl={(m) => feedbackMediaUrl(f.id, m)}
+                      uploadAnswerMedia={(file) => uploadAnswerMedia(f, file)}
+                      removeAnswerMedia={async (m) => {
+                        await api.removeAnswerMedia(f.id, m);
+                      }}
+                      onAnswer={(action, answer) => onAnswer(f, action, answer)}
+                    />
+                  </div>
                 ))}
               </SimpleGrid>
               <Pager {...openPage} total={open.length} size={PAGE_SIZE.waiting} onChange={openPage.setPage} anchor="feedback-waiting" />
@@ -490,18 +498,19 @@ export function FeedbackPage() {
               )}
               <SimpleGrid cols={{ base: 1, md: 2, xl: 3 }} spacing="md" verticalSpacing="md">
                 {progressPage.items.map((f) => (
-                  <FeedbackProgressCard
-                    key={f.id}
-                    feedback={f}
-                    findRequest={findRequest}
-                    agent={data.agents[f.agentId]}
-                    message={f.messageId ? messages.get(f.messageId) : undefined}
-                    now={data.now}
-                    highlighted={f.id === focusId}
-                    mediaUrl={(m) => feedbackMediaUrl(f.id, m)}
-                    onClose={onClose}
-                    onReopen={onReopen}
-                  />
+                  <div key={f.id} className={progressFresh(f) ? 'am-arrive am-arrive-new' : 'am-arrive'}>
+                    <FeedbackProgressCard
+                      feedback={f}
+                      findRequest={findRequest}
+                      agent={data.agents[f.agentId]}
+                      message={f.messageId ? messages.get(f.messageId) : undefined}
+                      now={data.now}
+                      highlighted={f.id === focusId}
+                      mediaUrl={(m) => feedbackMediaUrl(f.id, m)}
+                      onClose={onClose}
+                      onReopen={onReopen}
+                    />
+                  </div>
                 ))}
               </SimpleGrid>
               <Pager {...progressPage} total={progress.length} size={PAGE_SIZE.progress} onChange={progressPage.setPage} anchor="feedback-progress" />
@@ -522,7 +531,7 @@ export function FeedbackPage() {
                 <>
                   <Paper withBorder px="md" py="xs" radius="md">
                     {donePage.items.map((f) => (
-                      <DoneRow key={f.id} f={f} onReopen={onReopen} />
+                      <DoneRow key={f.id} f={f} fresh={doneFresh(f)} onReopen={onReopen} />
                     ))}
                   </Paper>
                   <Pager {...donePage} total={done.length} size={PAGE_SIZE.done} onChange={donePage.setPage} anchor="feedback-done" />
