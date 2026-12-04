@@ -28,7 +28,7 @@ import {
   type LoopsResponse,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Alert, Anchor, Badge, Box, Button, Checkbox, Group, Pagination, Paper, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { ActionIcon, Alert, Anchor, Badge, Box, Button, Checkbox, Group, Loader, Pagination, Paper, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAlertOctagon, IconAlertTriangle, IconCircleCheck, IconCopy, IconExternalLink, IconFileText, IconHistory, IconMessage, IconPencil, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { useMediaQuery } from '@mantine/hooks';
@@ -1271,21 +1271,26 @@ function FinishedWork({ loop }: { loop: LoopView }) {
 
 const PROBLEM_COLOR = { error: 'red', warning: 'orange' } as const;
 
+/** This instance of a problem: its title and the run it follows, so a new stall is a new question. */
+const problemKey = (loop: LoopView, problem: LoopProblem) => `${problem.title}|${loop.runs[0]?.id ?? 'none'}`;
+
 /**
- * What's wrong with a loop and the manager's guess at why, from its numbers. The guess is a way in:
- * Ask why has a fresh session look into it from the project, starting from that guess.
+ * What's wrong with a loop and the manager's guess at why, from its numbers. Ask why puts the
+ * question to the loop's own agent (a fresh read-only session when its session can't take
+ * messages), and the answer shows here, under the problem it was about.
  */
 function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: LoopProblem; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
-  // answeredAt, not answer: the list every tab polls leaves a review's answer out.
-  const reviewWaiting = (loop.reviews ?? []).some((r) => !r.answeredAt && !r.failed);
+  const key = problemKey(loop, problem);
+  const asked = [...loop.comments].reverse().find((c) => c.problem?.key === key) ?? null;
+  const review = (loop.reviews ?? []).find((r) => r.problem?.key === key) ?? null;
   const ask = async () => {
     setBusy(true);
     try {
-      const extra =
-        `The Loops tab flags this loop as "${problem.title}". What it sees: ${problem.why.join(' ')} ` +
-        'Find out what really happened (its session, its last run, its schedule and what it waited on), whether that guess is right, and what would stop it happening again.';
-      const res = await api.askLoopReview({ id: loop.id, questions: [], extra: extra.slice(0, LIMITS.loopCommentLength) });
+      const question =
+        `Ask why, from the Loops tab: it flags this loop as "${problem.title}". What it sees: ${problem.why.join(' ')} ` +
+        'What really happened (your session, the last run, the schedule, what it waited on)? Is that guess right, and what would stop it happening again? If something needs fixing, fix it.';
+      const res = await api.askWhy({ id: loop.id, problem: { key, title: problem.title }, question: question.slice(0, LIMITS.loopCommentLength) });
       notifySuccess(res.delivery);
       onChanged();
     } catch (err) {
@@ -1294,6 +1299,9 @@ function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: L
       setBusy(false);
     }
   };
+  const answered = asked?.reply ?? null;
+  const reviewDone = review && (review.answeredAt || review.failed);
+  const waiting = (asked && !asked.reply) || (!asked && review && !reviewDone);
   return (
     <Alert
       color={PROBLEM_COLOR[problem.level]}
@@ -1309,14 +1317,52 @@ function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: L
             {line}
           </Text>
         ))}
+        {asked && (
+          <Paper withBorder radius="sm" p="xs" mt={4} className="am-problem-answer">
+            <Text size="xs" c="dimmed">
+              You asked {loop.agentName} why <RelativeTime iso={asked.at} size="xs" c="dimmed" />
+              {asked.sentNow ? '' : ": it gets the question at the loop's next run"}
+            </Text>
+            {answered ? (
+              <>
+                <Text size="xs" c="dimmed" mt={6}>
+                  {loop.agentName} answered {asked.repliedAt ? <RelativeTime iso={asked.repliedAt} size="xs" c="dimmed" /> : null}
+                </Text>
+                <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
+                  {answered}
+                </Text>
+              </>
+            ) : (
+              <Group gap={6} mt={4}>
+                <Loader size={12} />
+                <Text size="xs">Waiting for its answer</Text>
+              </Group>
+            )}
+          </Paper>
+        )}
+        {!asked && review && (
+          <Paper withBorder radius="sm" p="xs" mt={4} className="am-problem-answer">
+            <Text size="xs" c="dimmed">
+              Its session couldn't take the question, so a fresh read-only session looked into it, asked <RelativeTime iso={review.askedAt} size="xs" c="dimmed" />
+            </Text>
+            {review.failed ? (
+              <Text size="sm" c="red">
+                It couldn't: {review.failed}
+              </Text>
+            ) : review.answeredAt ? (
+              <ReviewSummary loopId={loop.id} reviewId={review.id} />
+            ) : (
+              <Group gap={6} mt={4}>
+                <Loader size={12} />
+                <Text size="xs">Looking into it</Text>
+              </Group>
+            )}
+          </Paper>
+        )}
         <Group gap="xs" mt={4} wrap="nowrap">
-          <Tooltip
-            label={reviewWaiting ? 'A review of this loop is already waiting: its answer comes under Review.' : 'A fresh, read-only session looks into it from the project, starting from this guess. Its answer comes under Review.'}
-            multiline
-            maw={280}
-          >
-            <Button size="compact-xs" variant="default" loading={busy} disabled={reviewWaiting} onClick={() => void ask()} style={{ flexShrink: 0 }}>
-              Ask why
+          <Tooltip label="Asks the loop's own agent in its session; its answer shows here. When its session can't take messages, a fresh read-only session looks into it instead." multiline maw={280}>
+            <Button size="compact-xs" variant="default" loading={busy} disabled={!!waiting} onClick={() => void ask()} style={{ flexShrink: 0 }}>
+              {asked || review ? 'Ask again' : 'Ask why'}
             </Button>
           </Tooltip>
           <Text size="xs" c="dimmed">
@@ -1325,6 +1371,33 @@ function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: L
         </Group>
       </Stack>
     </Alert>
+  );
+}
+
+/** A fresh session's answer, in short: the list leaves answers out, so it's fetched. */
+function ReviewSummary({ loopId, reviewId }: { loopId: string; reviewId: string }) {
+  const [summary, setSummary] = useState<string | null>(null);
+  useEffect(() => {
+    const ctl = new AbortController();
+    api
+      .loopReviews(loopId, ctl.signal)
+      .then((r) => setSummary(r.reviews.find((x) => x.id === reviewId)?.answer?.summary ?? null))
+      .catch(() => undefined);
+    return () => ctl.abort();
+  }, [loopId, reviewId]);
+  return summary ? (
+    <>
+      <Text size="sm" style={{ whiteSpace: 'pre-wrap' }} mt={4}>
+        {summary}
+      </Text>
+      <Text size="xs" c="dimmed">
+        The full answer, with its suggestions, is under Review.
+      </Text>
+    </>
+  ) : (
+    <Text size="xs" c="dimmed">
+      Answered: see Review.
+    </Text>
   );
 }
 

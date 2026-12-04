@@ -194,6 +194,7 @@ export const api = {
   loopDrafts: (signal?: AbortSignal) => request<LoopDraftsResponse>('/loops/new', { signal }),
   saveLoopDraft: (input: LoopDraftInput) => request<LoopDraftResponse>('/loops/new', { method: 'POST', body: input }),
   askLoopReview: (input: LoopReviewAskInput) => request<{ loop: LoopView; review: LoopReview; delivery: string }>('/loops/review', { method: 'POST', body: input }),
+  askWhy: (input: { id: string; problem: { key: string; title: string }; question: string }) => request<{ loop: LoopView; via: 'agent' | 'session'; delivery: string }>('/loops/ask-why', { method: 'POST', body: input }),
   loopReviews: (id: string, signal?: AbortSignal) => request<{ reviews: LoopReview[] }>(`/loops/reviews?id=${encodeURIComponent(id)}`, { signal }),
   cancelLoopReview: (id: string, review: string) => request<{ loop: LoopView }>('/loops/review-cancel', { method: 'POST', body: { id, review } }),
   reviewSuggestion: (input: LoopReviewSuggestionInput) =>

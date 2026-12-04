@@ -19,6 +19,8 @@ import {
   LOOP_RESUME_WAIT_MS,
   LOOP_REVIEW_QUESTIONS,
   type LoopReview,
+  type LoopReviewAskInput,
+  type LoopReviewProblem,
   type LoopReviewItem,
   validateLoopReviewAnswer,
   validateLoopReviewAsk,
@@ -775,10 +777,10 @@ export const updateLoop: Handler = async (req, ctx) => {
 };
 
 /** A comment from the owner on a loop: posted into the session now when it takes messages; handed over at the next run either way. Not saved here. */
-async function postOwnerComment(ctx: Ctx, found: Loop, login: string, raw: string, now: Date): Promise<{ loop: Loop; comment: LoopComment; delivery: string }> {
+async function postOwnerComment(ctx: Ctx, found: Loop, login: string, raw: string, now: Date, problem: LoopReviewProblem | null = null): Promise<{ loop: Loop; comment: LoopComment; delivery: string }> {
   const at = now.toISOString();
   const text = maskSecrets(raw);
-  const comment: LoopComment = { id: randomUUID().slice(0, 8), text, from: login, at, sentNow: false, deliveredAt: null, reply: null, repliedAt: null };
+  const comment: LoopComment = { id: randomUUID().slice(0, 8), text, from: login, at, sentNow: false, deliveredAt: null, reply: null, repliedAt: null, ...(problem ? { problem } : {}) };
   const agent = await ctx.store.getAgent(found.agentId);
   const refused = agent ? whyNoMessages(agent, now) : 'The agent that ran it is gone';
   let delivery = `The agent reads it at the loop's next run. (${refused})`;
@@ -988,13 +990,8 @@ async function reviewByLoopAgent(ctx: Ctx, loop: Loop, review: LoopReview, now: 
 
 const reviewOpen = (r: LoopReview) => !r.answer && !r.failed;
 
-/** POST /api/v1/loops/review {"id","questions","extra","byLoopAgent"}: the owner asks for a review of the loop. */
-export const askLoopReview: Handler = async (req, ctx) => {
-  const owner = requireOwnerWrite(req, ctx);
-  const result = validateLoopReviewAsk(readJson(req, MAX_BODY));
-  if (!result.ok) return fail(400, result.error);
-  const input = result.value;
-  const found = await loopOr404(ctx, input.id);
+/** A review of the loop, asked now: the loop saved with it. */
+async function startReview(ctx: Ctx, found: Loop, login: string, input: LoopReviewAskInput): Promise<{ loop: Loop; review: LoopReview; delivery: string }> {
   if ((found.reviews ?? []).some(reviewOpen)) throw new HttpError(409, 'A review of this loop is still waiting: cancel it first, or wait for its answer');
   const now = ctx.now();
   const at = now.toISOString();
@@ -1007,7 +1004,7 @@ export const askLoopReview: Handler = async (req, ctx) => {
   ];
   let review: LoopReview = {
     id: randomUUID().slice(0, 8),
-    by: owner.login,
+    by: login,
     askedAt: at,
     reviewer: input.byLoopAgent || found.kind !== 'claude-code' ? 'loop' : 'session',
     questions,
@@ -1021,12 +1018,24 @@ export const askLoopReview: Handler = async (req, ctx) => {
     failed: null,
     answeredAt: null,
     answer: null,
+    problem: input.problem ? { key: input.problem.key, title: maskSecrets(input.problem.title) } : null,
   };
   let delivery = `A fresh session on ${found.machine} reviews it from the project's folder, read-only. It starts within a minute, when that PC next checks in.`;
   if (review.reviewer === 'session') review = { ...review, launch: { sentAt: null, status: null, reason: null } };
   else ({ review, delivery } = await reviewByLoopAgent(ctx, found, review, now));
   const loop: Loop = { ...found, reviews: [review, ...(found.reviews ?? [])].slice(0, LIMITS.loopReviewsKept), updatedAt: at };
   await ctx.store.putLoop(loop);
+  return { loop, review, delivery };
+}
+
+/** POST /api/v1/loops/review {"id","questions","extra","byLoopAgent"}: the owner asks for a review of the loop. */
+export const askLoopReview: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const result = validateLoopReviewAsk(readJson(req, MAX_BODY));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const found = await loopOr404(ctx, input.id);
+  const { loop, review, delivery } = await startReview(ctx, found, owner.login, input);
   return ok({ loop: (await view(ctx, [loop]))[0]!, review, delivery }, 201);
 };
 
@@ -1303,3 +1312,35 @@ export async function countForLoop(
   if (what.ended && !agent.parentId) loop = closeRun(loop, what.at, undefined, undefined, true);
   await ctx.store.putLoop({ ...loop, updatedAt: what.at });
 }
+
+/**
+ * POST /api/v1/loops/ask-why {"id","problem":{"key","title"},"question"}, as the owner: asks about a
+ * problem the Loops tab flagged. The loop's own agent is asked when its session takes messages (a
+ * comment it answers with agentctl loop reply); otherwise a fresh read-only session looks into it.
+ * Either way the answer is tagged with the problem, so it shows on it.
+ */
+export const askWhy: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, MAX_BODY) ?? {}) as Record<string, unknown>;
+  const id = typeof raw.id === 'string' && LOOP_ID.test(raw.id) ? raw.id : null;
+  const p = raw.problem as Record<string, unknown> | undefined;
+  const question = typeof raw.question === 'string' ? raw.question.trim() : '';
+  if (!id || !p || typeof p.key !== 'string' || typeof p.title !== 'string' || !p.key.trim() || p.key.length > 200 || !p.title.trim() || p.title.length > 120 || !question) {
+    throw new HttpError(400, 'id, problem {key, title} and question are required');
+  }
+  const problem: LoopReviewProblem = { key: p.key.trim(), title: maskSecrets(p.title.trim()) };
+  const text = question.slice(0, LIMITS.loopCommentLength);
+  const found = await loopOr404(ctx, id);
+  const now = ctx.now();
+  const agent = await ctx.store.getAgent(found.agentId);
+  const refused = agent ? whyNoMessages(agent, now) : 'The agent that ran it is gone';
+  if (!refused) {
+    const { loop, comment } = await postOwnerComment(ctx, found, owner.login, text, now, problem);
+    await ctx.store.putLoop(loop);
+    return ok({ loop: (await view(ctx, [loop]))[0]!, via: 'agent', comment, delivery: `Asked the loop's agent in its session: its answer shows here.` }, 201);
+  }
+  if (found.kind !== 'claude-code') throw new HttpError(409, `Can't ask: ${refused}, and only a Claude Code loop can be looked into by a fresh session`);
+  if ((found.reviews ?? []).some(reviewOpen)) throw new HttpError(409, 'A review of this loop is still waiting: cancel it first, or wait for its answer');
+  const { loop, review } = await startReview(ctx, found, owner.login, { id, questions: [], extra: text, problem });
+  return ok({ loop: (await view(ctx, [loop]))[0]!, via: 'session', review, delivery: `${refused}, so a fresh read-only session on ${found.machine} looks into it instead: its answer shows here.` }, 201);
+};
