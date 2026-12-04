@@ -11,6 +11,7 @@ import {
   WORK_TYPES,
   type AgentView,
   type Task,
+  type TaskComment,
   type TaskStatus,
   type TaskSummary,
   type WorkType,
@@ -42,7 +43,7 @@ import {
   Typography,
   UnstyledButton,
 } from '@mantine/core';
-import { IconDots, IconGripVertical, IconPencil, IconPlus, IconSearch, IconTrash, IconX } from '@tabler/icons-react';
+import { IconDots, IconGripVertical, IconMessageCircle, IconPencil, IconPlus, IconSearch, IconSend, IconTrash, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
@@ -54,7 +55,7 @@ import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
 import { agentPath, plural, STATE_COLOR, STATE_LABEL } from '../lib/labels';
-import { notifyError, notifySuccess } from '../lib/notify';
+import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
 import {
   COLUMNS,
   TASK_COLOR,
@@ -62,6 +63,7 @@ import {
   columnTasks,
   groupsOf,
   matchesSearch,
+  projectSessions as projectSessionsOf,
   sessionsOnTasks,
   summarizeProjects,
   taskRef,
@@ -238,6 +240,21 @@ function TaskCard({
             {task.type}
           </Badge>
         )}
+        {(task.commentCount ?? 0) > 0 && (
+          <Tooltip label={task.openComments ? `${plural(task.openComments, 'comment')} of yours waiting for an answer` : `${plural(task.commentCount!, 'comment')}, all answered`}>
+            <Badge
+              size="xs"
+              radius="sm"
+              variant={task.openComments ? 'filled' : 'light'}
+              color={task.openComments ? 'blue' : 'gray'}
+              leftSection={<IconMessageCircle size={11} />}
+              className="am-task-comment-count"
+              data-open={task.openComments ? true : undefined}
+            >
+              {task.commentCount}
+            </Badge>
+          </Tooltip>
+        )}
         <RelativeTime iso={task.status === 'done' || task.status === 'dropped' ? (task.doneAt ?? task.updatedAt) : task.updatedAt} size="xs" c="dimmed" />
       </Group>
     </div>
@@ -344,17 +361,135 @@ function Column({
   );
 }
 
+// ---- Comments ----
+
+const AUTO = 'auto';
+
+/** Where one of your comments got to: which session has it, whether it answered. */
+function commentStatus(c: TaskComment): string {
+  if (c.answeredAt) return `Answered by ${c.answeredBy ?? 'an agent'}`;
+  if (c.deliveredAt) return `Sent to ${c.sentToName ?? 'an agent'}`;
+  return 'Waiting for an agent to start on the task';
+}
+
+/**
+ * The task's comments, oldest first, as a conversation: yours on the right, agents' on the left.
+ * Yours goes into an agent's session: the one on the task (or that last changed it) unless you pick one.
+ */
+function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: AgentView[]; onPosted: (t: Task) => void }) {
+  const [text, setText] = useState('');
+  const [to, setTo] = useState<string>(AUTO);
+  const [sending, setSending] = useState(false);
+  const comments = task.comments ?? [];
+  const thread = useRef<HTMLDivElement>(null);
+  // The newest is at the bottom: show it when the task opens and when one comes in.
+  useEffect(() => {
+    if (thread.current) thread.current.scrollTop = thread.current.scrollHeight;
+  }, [task.id, comments.length]);
+  // A session picked that has stopped since falls back to automatic.
+  const target = to !== AUTO && sessions.some((s) => s.id === to) ? to : AUTO;
+
+  async function send() {
+    const body = text.trim();
+    if (!body || sending) return;
+    setSending(true);
+    try {
+      const res = await api.commentOnTask({ id: task.id, text: body, ...(target !== AUTO ? { to: target } : {}) });
+      setText('');
+      onPosted(res.task);
+      if (res.comment.deliveredAt) notifySuccess(res.delivery);
+      else notifyInfo(res.delivery, 'Saved: nobody has it yet');
+    } catch (e) {
+      notifyError(e, "Couldn't post the comment");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <Box>
+      <Text size="sm" fw={600} mb="xs">
+        Comments{comments.length > 0 && ` (${comments.length})`}
+      </Text>
+      {comments.length > 0 && (
+        <Stack gap={8} mb="sm" className="am-task-comments" ref={thread}>
+          {comments.map((c) => (
+            <div key={c.id} className="am-task-comment" data-by={c.byAgent ? 'agent' : 'person'} data-open={(!c.byAgent && !c.answeredAt) || undefined}>
+              <Group gap={6} justify="space-between" wrap="nowrap">
+                <Text size="xs" fw={600} truncate>
+                  {c.byAgent ? c.from : 'You'}
+                </Text>
+                <RelativeTime iso={c.at} size="xs" c="dimmed" />
+              </Group>
+              <Typography className="am-markdown" fz="sm">
+                <Markdown remarkPlugins={[remarkGfm]} skipHtml>
+                  {c.text}
+                </Markdown>
+              </Typography>
+              {!c.byAgent && (
+                <Text size="xs" c="dimmed">
+                  {commentStatus(c)}
+                </Text>
+              )}
+            </div>
+          ))}
+        </Stack>
+      )}
+      <Stack gap={6}>
+        <Textarea
+          placeholder={sessions.length ? 'Ask the agent something, or say what to change' : 'Ask about it, or say what to change: it goes to the next agent that starts on it'}
+          autosize
+          minRows={2}
+          maxRows={10}
+          maxLength={TASK_LIMITS.commentLength}
+          value={text}
+          onChange={(e) => setText(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              void send();
+            }
+          }}
+          aria-label={`Comment on ${task.key}`}
+        />
+        <Group gap={8} justify="space-between" wrap="nowrap">
+          <Select
+            size="xs"
+            aria-label="Send it to"
+            value={target}
+            onChange={(v) => setTo(v ?? AUTO)}
+            allowDeselect={false}
+            data={[
+              { value: AUTO, label: 'To the agent on it' },
+              ...sessions.map((s) => ({ value: s.id, label: `To ${s.name} (${STATE_LABEL[s.effectiveState].toLowerCase()}, ${s.machine})` })),
+            ]}
+            style={{ flex: 1, minWidth: 0 }}
+          />
+          <Tooltip label="Ctrl+Enter">
+            <Button size="xs" leftSection={<IconSend size={14} />} loading={sending} disabled={!text.trim()} onClick={() => void send()}>
+              Send
+            </Button>
+          </Tooltip>
+        </Group>
+      </Stack>
+    </Box>
+  );
+}
+
 // ---- One task ----
 
 function TaskDrawer({
   summary,
   sessions,
+  projectSessions,
   groups,
   onClose,
   onChanged,
 }: {
   summary: TaskSummary | null;
   sessions: AgentView[];
+  /** The project's running sessions, to send a comment to. */
+  projectSessions: AgentView[];
   groups: string[];
   onClose: () => void;
   onChanged: () => void;
@@ -538,6 +673,17 @@ function TaskDrawer({
                 )
               )}
             </>
+          )}
+
+          {shown && !editing && (
+            <TaskComments
+              task={shown}
+              sessions={projectSessions}
+              onPosted={(t) => {
+                setTask(t);
+                onChanged();
+              }}
+            />
           )}
 
           {shown && shown.history.length > 0 && (
@@ -790,6 +936,7 @@ export function TasksPage() {
       <TaskDrawer
         summary={open}
         sessions={open ? (on.get(taskRef(open.project, open.key)) ?? []) : []}
+        projectSessions={open ? projectSessionsOf(agentsPoll.data?.agents ?? [], open.project) : []}
         groups={groups}
         onClose={() => update({ task: null })}
         onChanged={refresh}

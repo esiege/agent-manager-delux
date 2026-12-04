@@ -35,6 +35,7 @@ import {
   compareTaskKeys,
   taskStatusOf,
   type Task,
+  type TaskCommentResponse,
   type TaskDetailResponse,
   type TaskImportResponse,
   type TaskStatus,
@@ -196,7 +197,10 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl tasks edit <key> [--title "<title>"] [--body "<Markdown>" | --body-file <file>]
                   [--type <kind of work>] [--group "<name>"] [--note "<text>"]
   agentctl tasks show <key> [--json]
-      One task with its description and history.
+      One task with its description, history and comments.
+  agentctl tasks reply <key> "<your answer>" [--game <name>]
+      Answers the person's comments on a task (they come into the session as a message, and
+      show in tasks show and tasks list). Also for saying something about the task unasked.
   agentctl tasks import <folder> [--game <name>] [--skip <file or folder name>]... [--dry-run] [--json]
       Reads a folder of task files into the Tasks tab: Markdown files in status folders (todo,
       in-progress, blocked, done, backlog) and files or folders named like a story (story-12...,
@@ -1263,7 +1267,7 @@ async function releaseMoveCommand(from: string, flags: Record<string, string>) {
 
 // ---- tasks ----
 
-const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'drop', 'move', 'edit', 'import'];
+const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'drop', 'move', 'edit', 'import', 'reply', 'comment'];
 const TASK_VERBS: Record<string, TaskStatus> = { start: 'doing', done: 'done', block: 'blocked', drop: 'dropped' };
 
 /** The calling session, or null when agentctl isn't run from one. */
@@ -1301,8 +1305,9 @@ function taskStatusArg(value: string | undefined): TaskStatus {
   return status;
 }
 
-const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note'>) =>
-  `${t.key.padEnd(8)} ${TASK_STATUS_LABEL[t.status].padEnd(11)} ${t.title}${t.group ? `  [${t.group}]` : ''}${t.status === 'blocked' && t.note ? `  (blocked: ${t.note})` : ''}`;
+const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments'>) =>
+  `${t.key.padEnd(8)} ${TASK_STATUS_LABEL[t.status].padEnd(11)} ${t.title}${t.group ? `  [${t.group}]` : ''}${t.status === 'blocked' && t.note ? `  (blocked: ${t.note})` : ''}` +
+  (t.openComments ? `  (${t.openComments === 1 ? 'a comment' : `${t.openComments} comments`} from the person to answer)` : '');
 
 async function tasksListCommand(flags: Record<string, string>) {
   const { project } = taskTarget(flags);
@@ -1327,6 +1332,8 @@ async function tasksListCommand(flags: Record<string, string>) {
   }
   const hidden = tasks.filter((t) => !shown.includes(t.status));
   if (hidden.length) console.log(`And ${hidden.length} done or dropped (agentctl tasks list --all).`);
+  const asked = tasks.filter((t) => t.openComments);
+  if (asked.length) console.log(`The person commented on ${asked.map((t) => t.key).join(', ')}: read one with agentctl tasks show <key>, and answer with agentctl tasks reply <key> "<answer>".`);
 }
 
 async function tasksShowCommand(key: string, flags: Record<string, string>) {
@@ -1341,6 +1348,29 @@ async function tasksShowCommand(key: string, flags: Record<string, string>) {
   if (task.note) console.log(`Note: ${task.note}`);
   if (task.body) console.log(`\n${task.body}\n`);
   for (const step of task.history) console.log(`  ${step.at.slice(0, 16).replace('T', ' ')}  ${TASK_STATUS_LABEL[step.status]} (${step.by === 'owner' ? 'the person' : step.by})${step.note ? `: ${step.note}` : ''}`);
+  const comments = task.comments ?? [];
+  if (comments.length) {
+    console.log('\nComments:');
+    for (const c of comments) {
+      const open = !c.byAgent && !c.answeredAt;
+      console.log(`  ${c.at.slice(0, 16).replace('T', ' ')}  ${c.byAgent ? c.from : `${c.from} (the person)`}${open ? ' — not answered yet' : ''}:`);
+      console.log(c.text.replace(/^/gm, '    '));
+    }
+    if (comments.some((c) => !c.byAgent && !c.answeredAt)) console.log(`\nAnswer with: agentctl tasks reply ${task.key} "<your answer>"`);
+  }
+}
+
+/** reply (or comment): the agent's comment on a task, which answers the person's open ones. */
+async function tasksReplyCommand(rest: string[], flags: Record<string, string>) {
+  const [key, ...words] = rest;
+  const text = words.join(' ').trim() === '-' ? (await readStdin()).trim() : words.join(' ').trim();
+  if (!key?.trim() || !text) throw new UsageError('Usage: agentctl tasks reply <key> "<your answer>" (- reads it from stdin)');
+  const res = await post<TaskCommentResponse>(loadConfig(), '/tasks/comment', { ...taskTarget(flags), key: key.trim(), text }, 15_000);
+  if ('json' in flags) {
+    console.log(JSON.stringify(res.comment));
+    return;
+  }
+  console.log(`${res.task.key}: ${res.delivery}.`);
 }
 
 /** add, move, start, done, block, drop and edit: one POST /tasks. */
@@ -1438,6 +1468,9 @@ async function tasksCommand(args: ParsedArgs) {
       return tasksShowCommand(rest[0], flags);
     case 'import':
       return tasksImportCommand(rest.join(' ').trim() || undefined, flags, lists);
+    case 'reply':
+    case 'comment':
+      return tasksReplyCommand(rest, flags);
     case 'add':
     case 'start':
     case 'done':

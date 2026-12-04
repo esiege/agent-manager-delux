@@ -2,20 +2,30 @@
 // (agentctl tasks); the owner does too from the Tasks tab. A task is found by its project and key,
 // or by its source for an import run again, so sending one twice changes it instead of adding another.
 // Starting a story that begins with a task's key ("O-008: ...") moves a New task to In progress.
+// Comments: the owner's go into an agent's session as a message (the one on the task, else the one
+// that last changed it, else one that last changed another of the project's tasks); one no session
+// could take waits, and is handed over when a session starts a story with the task's key. Agents
+// answer with agentctl tasks reply.
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   AUTO_TASK_PREFIX,
   LIMITS,
   TASK_LIMITS,
+  effectiveState,
+  isRunning,
   maskSecrets,
   normalizeTaskKey,
+  openTaskComments,
   taskKeyNumber,
   taskKeyOf,
   validateTask,
+  validateTaskComment,
   validateTaskImport,
   type Agent,
   type Task,
+  type TaskComment,
+  type TaskCommentResponse,
   type TaskDetailResponse,
   type TaskImportResponse,
   type TaskInput,
@@ -26,6 +36,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req } from '../http';
+import { queueMessage, whyNoMessages } from './messages';
 
 /** An import carries up to TASK_LIMITS.importTasks bodies. */
 const IMPORT_BYTES = 8 * 1024 * 1024;
@@ -117,6 +128,7 @@ function applyInput(existing: Task | null, project: string, key: string, input: 
     doneAt: existing?.doneAt ?? null,
     history: existing?.history ?? [],
     keyName: existing ? existing.keyName : who.keyName,
+    ...(existing?.comments ? { comments: existing.comments, commentCount: existing.commentCount, openComments: existing.openComments } : {}),
   };
   return withStatus(base, input.status ?? base.status, who, input.note ? note : null, at);
 }
@@ -251,17 +263,142 @@ export const deleteTask: Handler = async (req, ctx) => {
 
 /**
  * A session started a story that begins with a task's key: a New task of its project goes to In
- * progress, named for the session. Best effort: a report never fails over it.
+ * progress, named for the session, and the person's comments that no session could take yet are
+ * posted into it. Best effort: a report never fails over it.
  */
-export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string): Promise<void> {
+export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string, origin: string): Promise<void> {
   const key = taskKeyOf(agent.story);
   if (!key || !agent.project) return;
   try {
-    const task = await ctx.store.getTask(taskId(agent.project, key));
-    if (!task || task.status !== 'new') return;
-    const who: Who = { by: agent.name, agentId: agent.id, agentName: agent.name, keyName: agent.keyName };
-    await ctx.store.putTask({ ...withStatus(task, 'doing', who, null, at), agentId: agent.id, agentName: agent.name, updatedAt: at });
+    let task = await ctx.store.getTask(taskId(agent.project, key));
+    if (!task) return;
+    let changed = false;
+    if (task.status === 'new') {
+      const who: Who = { by: agent.name, agentId: agent.id, agentName: agent.name, keyName: agent.keyName };
+      task = { ...withStatus(task, 'doing', who, null, at), agentId: agent.id, agentName: agent.name, updatedAt: at };
+      changed = true;
+    }
+    const waiting = openTaskComments(task.comments).filter((c) => !c.deliveredAt);
+    if (waiting.length && !(await whyCantTake(ctx, agent, new Date(at)))) {
+      await queueMessage(ctx, agent, commentMessage(task, waiting, origin), waiting[0]!.from, `Comments on the task ${task.key} handed over`);
+      const ids = new Set(waiting.map((c) => c.id));
+      task = withComments(task, (task.comments ?? []).map((c) => (ids.has(c.id) ? { ...c, sentTo: agent.id, sentToName: agent.name, deliveredAt: at } : c)));
+      changed = true;
+    }
+    if (changed) await ctx.store.putTask(task);
   } catch {
     // The task stays where it was; the agent can move it with agentctl tasks start.
   }
 }
+
+// ---- Comments ----
+
+/** A task with these comments: the latest kept, and the counts lists show. */
+function withComments(task: Task, comments: TaskComment[]): Task {
+  const kept = comments.slice(-TASK_LIMITS.commentsKept);
+  return { ...task, comments: kept, commentCount: kept.length, openComments: openTaskComments(kept).length };
+}
+
+/** Why the session can't take a comment now (it isn't running, or its PC doesn't take messages), or null. */
+async function whyCantTake(ctx: Ctx, agent: Agent, now: Date): Promise<string | null> {
+  if (agent.hiddenAt) return 'it is hidden';
+  const refused = whyNoMessages(agent, now);
+  if (refused) return refused;
+  const pc = (await ctx.store.listMachines()).find((m) => m.machine === agent.machine && m.kind === agent.kind);
+  if (!pc?.agentctl.messages) return `${agent.machine} doesn't take messages from Agent Manager Delux (agentctl install --allow-messages turns them on)`;
+  return null;
+}
+
+/** The message that posts the person's comments into a session. */
+function commentMessage(task: Task, comments: TaskComment[], origin: string): string {
+  const who = [...new Set(comments.map((c) => c.from))].join(' and ');
+  const texts = comments.length > 1 ? comments.map((c) => `- ${c.text}`).join('\n') : comments[0]!.text;
+  const game = ` --game "${task.project}"`;
+  return [
+    `${comments.length > 1 ? 'Comments' : 'A comment'} from ${who} on the task ${task.key} "${task.title}" in ${task.project}`,
+    ` (Agent Manager Delux, Tasks tab: ${taskPage(origin, task.project, task.key)}):\n\n${texts}\n\n`,
+    `Act on it if it asks for something: do the work, or change the task (agentctl tasks edit|start|done|block ${task.key}${game}). `,
+    `Then answer it, even if only to say what you did or will do: agentctl tasks reply ${task.key} "<your answer>"${game}`,
+  ].join('');
+}
+
+/** Running sessions, in the order they should answer the person's comment on a task. */
+async function commentCandidates(ctx: Ctx, task: Task, now: Date): Promise<Agent[]> {
+  const running = (a: Agent | null): a is Agent =>
+    Boolean(a && a.kind === 'claude-code' && !a.parentId && !a.hiddenAt && isRunning(effectiveState(a, now.getTime())));
+  const found: Agent[] = [];
+  const add = (a: Agent | null) => {
+    if (running(a) && !found.some((f) => f.id === a.id)) found.push(a);
+  };
+  // A session on the task now (its story starts with the key), working ones first.
+  const recent = await ctx.store.listAgentsSeenSince(new Date(now.getTime() - 24 * 3_600_000).toISOString());
+  recent
+    .filter((a) => fold(a.project) === fold(task.project) && taskKeyOf(a.story) === task.key)
+    .sort((a, b) => Number(b.state === 'working') - Number(a.state === 'working') || b.lastSeen.localeCompare(a.lastSeen))
+    .forEach(add);
+  // The agent that last changed it, then those that last changed the project's other tasks.
+  if (task.agentId) add(await ctx.store.getAgent(task.agentId));
+  const others = [...new Set((await projectTasks(ctx, task.project)).flatMap((t) => (t.agentId ? [t.agentId] : [])))].slice(0, 10);
+  for (const id of others) add(await ctx.store.getAgent(id));
+  return found;
+}
+
+/** POST /api/v1/tasks/comment: the owner's comment goes to an agent; an agent's answers the person's open ones. */
+export const commentOnTask: Handler = async (req, ctx) => {
+  const result = validateTaskComment(readJson(req, 64 * 1024));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const owner = req.headers.get('x-agent-manager-key') ? null : requireOwnerWrite(req, ctx);
+  const from = owner ? null : await caller(req, ctx, input.agentId);
+  const project = input.project ?? from?.agent?.project ?? null;
+  if (!input.id && !project) return fail(400, 'project is required with key: the game or app the task belongs to (agentctl tasks takes --game)');
+  const task = await ctx.store.getTask(input.id ?? taskId(project!, input.key!));
+  if (!task) return fail(404, input.id ? `No task with id ${input.id}` : `${project} has no task ${input.key}`);
+
+  const now = ctx.now();
+  const at = now.toISOString();
+  const comments = task.comments ?? [];
+  const base = { id: randomUUID().slice(0, 8), text: maskSecrets(input.text), at, sentTo: null, sentToName: null, deliveredAt: null, answeredAt: null, answeredBy: null };
+  let comment: TaskComment;
+  let next: Task;
+  let delivery: string;
+
+  if (owner) {
+    comment = { ...base, from: owner.login, byAgent: false, agentId: null };
+    let to: Agent | null = null;
+    let why: string | null = null;
+    if (input.to) {
+      to = await ctx.store.getAgent(input.to);
+      if (!to) return fail(404, `No session with id ${input.to}`);
+      const refused = await whyCantTake(ctx, to, now);
+      if (refused) return fail(409, `${to.name} can't take it now: ${refused}`);
+    } else {
+      for (const a of await commentCandidates(ctx, task, now)) {
+        const refused = await whyCantTake(ctx, a, now);
+        if (!refused) {
+          to = a;
+          break;
+        }
+        why ??= `${a.name}: ${refused}`;
+      }
+    }
+    if (to) {
+      await queueMessage(ctx, to, commentMessage(task, [comment], publicOrigin(req, ctx.env)), owner.login, `Comment on the task ${task.key} by ${owner.login}`);
+      comment = { ...comment, sentTo: to.id, sentToName: to.name, deliveredAt: at };
+      delivery = `Sent to ${to.name} on ${to.machine}`;
+    } else {
+      delivery = `Waits for an agent (${why ?? `no session of ${task.project} is running`}). The next session that starts a story with ${task.key} gets it.`;
+    }
+    next = withComments({ ...task, updatedAt: at }, [...comments, comment]);
+  } else {
+    const who = from!.who;
+    comment = { ...base, from: who.by, byAgent: true, agentId: who.agentId };
+    const open = new Set(openTaskComments(comments).map((c) => c.id));
+    const answered = comments.map((c) => (open.has(c.id) ? { ...c, answeredAt: at, answeredBy: who.by, deliveredAt: c.deliveredAt ?? at } : c));
+    next = withComments({ ...task, updatedAt: at }, [...answered, comment]);
+    delivery = open.size ? `Answered the person's ${open.size === 1 ? 'comment' : `${open.size} comments`}` : 'Added to the task';
+  }
+  await ctx.store.putTask(next);
+  const body: TaskCommentResponse = { task: next, comment, delivery };
+  return ok(body, 201);
+};

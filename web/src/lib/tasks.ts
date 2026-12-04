@@ -101,3 +101,11 @@ export function matchesSearch(t: TaskSummary, search: string): boolean {
 export function groupsOf(tasks: readonly TaskSummary[]): string[] {
   return [...new Set(tasks.map((t) => t.group).filter((g): g is string => Boolean(g)))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
+
+/** Sessions of a project that can be sent a comment: Claude Code sessions still going, working ones first. */
+export function projectSessions(agents: readonly AgentView[], project: string): AgentView[] {
+  const rank = (a: AgentView) => (a.effectiveState === 'working' ? 0 : a.effectiveState === 'waiting' ? 1 : 2);
+  return agents
+    .filter((a) => !a.hiddenAt && !a.parentId && a.kind === 'claude-code' && fold(a.project) === fold(project) && ['working', 'waiting', 'idle'].includes(a.effectiveState))
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}

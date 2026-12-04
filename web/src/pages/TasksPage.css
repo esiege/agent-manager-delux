@@ -236,10 +236,53 @@
   background: var(--mantine-color-red-light);
 }
 
+/* Comments: yours on the right, agents' on the left, like a conversation. */
+.am-task-comments {
+  max-height: 420px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.am-task-comment {
+  max-width: 92%;
+  padding: 6px 10px 8px;
+  border-radius: var(--mantine-radius-md);
+  border: 1px solid var(--mantine-color-default-border);
+  background: var(--mantine-color-body);
+}
+
+.am-task-comment[data-by='person'] {
+  align-self: flex-end;
+  border-color: transparent;
+  background: var(--mantine-primary-color-light);
+  border-bottom-right-radius: 4px;
+}
+
+.am-task-comment[data-by='agent'] {
+  align-self: flex-start;
+  border-bottom-left-radius: 4px;
+}
+
+.am-task-comment .am-markdown p {
+  margin: 2px 0;
+}
+
+/* One of yours no agent has answered yet: its badge on the card breathes. */
+.am-task-comment-count[data-open] {
+  animation: am-task-breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes am-task-breathe {
+  50% {
+    opacity: 0.6;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .am-task-live-dot,
   .am-task-session[data-state='working'] .am-task-session-dot,
-  .am-task-card[data-working]::after {
+  .am-task-card[data-working]::after,
+  .am-task-comment-count[data-open] {
     animation: none;
   }
   .am-task-card:hover {

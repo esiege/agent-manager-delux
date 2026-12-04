@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentView, TaskSummary } from '@agent-manager-delux/shared';
-import { columnTasks, groupsOf, matchesSearch, sessionsOnTasks, summarizeProjects, taskRef } from '../src/lib/tasks';
+import { columnTasks, groupsOf, matchesSearch, projectSessions, sessionsOnTasks, summarizeProjects, taskRef } from '../src/lib/tasks';
 
 const task = (key: string, status: TaskSummary['status'], extra: Partial<TaskSummary> = {}): TaskSummary => ({
   id: key,
@@ -24,7 +24,7 @@ const task = (key: string, status: TaskSummary['status'], extra: Partial<TaskSum
 });
 
 const agent = (name: string, story: string, effectiveState: AgentView['effectiveState'], project = 'vanworld') =>
-  ({ id: name, name, project, story, effectiveState, hiddenAt: null }) as unknown as AgentView;
+  ({ id: name, name, project, story, effectiveState, hiddenAt: null, parentId: null, kind: 'claude-code' }) as unknown as AgentView;
 
 describe('sessionsOnTasks', () => {
   it('matches live sessions to the task their story starts with, working ones first', () => {
@@ -74,5 +74,21 @@ describe('the board', () => {
     expect(matchesSearch(t, 'sprint 10')).toBe(true);
     expect(matchesSearch(t, 'boss')).toBe(false);
     expect(groupsOf([task('a-1', 'new', { group: 'Sprint 10' }), task('a-2', 'new', { group: 'Sprint 2' }), task('a-3', 'new')])).toEqual(['Sprint 2', 'Sprint 10']);
+  });
+});
+
+describe('projectSessions', () => {
+  it("lists the project's running Claude Code sessions to send a comment to, working first", () => {
+    const list = projectSessions(
+      [
+        agent('idle-one', '', 'idle'),
+        agent('busy', '', 'working'),
+        agent('gone', '', 'stopped'),
+        agent('elsewhere', '', 'working', 'shroomancer'),
+        { ...agent('helper', '', 'working'), parentId: 'busy' } as AgentView,
+      ],
+      'Vanworld',
+    );
+    expect(list.map((a) => a.name)).toEqual(['busy', 'idle-one']);
   });
 });
