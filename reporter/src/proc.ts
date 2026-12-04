@@ -12,13 +12,14 @@ export function isAlive(pid: number): boolean {
   }
 }
 
-interface Proc {
+export interface Proc {
   pid: number;
   ppid: number;
   name: string;
 }
 
-function processTable(): Map<number, Proc> {
+/** Every process by PID. Slow on Windows (about a second): only for commands and the heartbeat, never hooks. */
+export function processTable(): Map<number, Proc> {
   const table = new Map<number, Proc>();
   if (process.platform === 'win32') {
     const out = execFileSync(

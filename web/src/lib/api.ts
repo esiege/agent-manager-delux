@@ -208,7 +208,9 @@ export const api = {
   cancelLoopReview: (id: string, review: string) => request<{ loop: LoopView }>('/loops/review-cancel', { method: 'POST', body: { id, review } }),
   reviewSuggestion: (input: LoopReviewSuggestionInput) =>
     request<{ loop: LoopView; reviews: LoopReview[]; delivery: string }>('/loops/review-suggestion', { method: 'POST', body: input }),
-  resumeLoop: (id: string, cancel = false) => request<{ loop: LoopView }>('/loops/resume', { method: 'POST', body: { id, ...(cancel ? { cancel } : {}) } }),
+  /** Resumes a loop whose session is gone; with restart, one still open is ended between runs and reopened (to take its settings). */
+  resumeLoop: (id: string, cancel = false, restart = false) =>
+    request<{ loop: LoopView }>('/loops/resume', { method: 'POST', body: { id, ...(cancel ? { cancel } : {}), ...(restart ? { restart } : {}) } }),
   deleteLoop: (id: string) => request<{ ok: true }>('/loops/delete', { method: 'POST', body: { id } }),
   /** Every project's tasks, without their descriptions. */
   tasks: (signal?: AbortSignal) => request<TasksResponse>('/tasks', { signal }),

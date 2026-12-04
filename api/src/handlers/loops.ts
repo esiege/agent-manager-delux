@@ -17,6 +17,7 @@ import {
   type CadenceChange,
   type CadenceStep,
   LOOP_RESUME_WAIT_MS,
+  LOOP_RESTART_WAIT_MS,
   LOOP_REVIEW_QUESTIONS,
   type LoopReview,
   type LoopReviewAskInput,
@@ -39,6 +40,7 @@ import {
   type LoopReviewOrder,
   type LoopReviewSuggestion,
   type LoopResumeAckInput,
+  type LoopResume,
   type LoopResumeOrder,
   effectiveState,
   loopJobEnd,
@@ -574,8 +576,8 @@ export const startLoopRun: Handler = async (req, ctx) => {
     runCount: loop.runCount + (carried ? 0 : 1),
     lastRunAt: at,
     instructionsSeenRev: loop.instructionsRev,
-    // Running again is what resuming was for.
-    resume: null,
+    // Running again is what resuming was for; a restart still waiting for a quiet moment stays.
+    resume: loop.resume?.restart && loop.resume.status === null ? loop.resume : null,
     comments: loop.comments.map((c) => (c.deliveredAt ? c : { ...c, deliveredAt: at })),
     status,
     updatedAt: at,
@@ -1418,11 +1420,12 @@ export const actOnReviewSuggestion: Handler = async (req, ctx) => {
 /** POST /api/v1/loops/delete {"id"}: the owner removes a loop and its history. */
 /**
  * POST /api/v1/loops/resume: the owner asks to resume a loop whose session is gone. Its PC's
- * heartbeat reopens that session, in its own folder, and asks it to carry on the loop.
+ * heartbeat reopens that session, in its own folder, and asks it to carry on the loop. With
+ * `restart`, a session still open is ended first, between runs, so it reopens with the loop's settings.
  */
 export const resumeLoop: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
-  const raw = readJson(req, 4096) as { id?: unknown; cancel?: unknown };
+  const raw = readJson(req, 4096) as { id?: unknown; cancel?: unknown; restart?: unknown };
   if (typeof raw?.id !== 'string' || !LOOP_ID.test(raw.id)) throw new HttpError(400, 'id is required: the loop to resume');
   const found = await loopOr404(ctx, raw.id);
   const at = ctx.now().toISOString();
@@ -1430,9 +1433,12 @@ export const resumeLoop: Handler = async (req, ctx) => {
   if (raw.cancel === true) loop = { ...found, resume: null, updatedAt: at };
   else {
     const agent = await ctx.store.getAgent(found.agentId);
-    if (agent && agent.state !== 'stopped') throw new HttpError(409, 'Its session is still open: comment on the loop instead, and it reads that at its next run');
+    // An open session is restarted only when asked to (to take the loop's settings), and between runs.
+    const open = Boolean(agent && agent.state !== 'stopped');
+    if (open && raw.restart !== true) throw new HttpError(409, 'Its session is still open: comment on the loop instead, and it reads that at its next run');
     if (found.kind !== 'claude-code') throw new HttpError(409, 'Only loops run by Claude Code sessions can be resumed from here');
-    loop = { ...found, paused: false, resume: { at, by: owner.login, machine: found.machine, agentId: found.agentId, sentAt: null, status: null, reason: null }, updatedAt: at };
+    const resume: LoopResume = { at, by: owner.login, machine: found.machine, agentId: found.agentId, sentAt: null, status: null, reason: null, ...(open ? { restart: true } : {}) };
+    loop = { ...found, paused: open ? found.paused : false, resume, updatedAt: at };
   }
   await ctx.store.putLoop(loop);
   return ok({ loop: (await view(ctx, [loop]))[0]! });
@@ -1457,20 +1463,30 @@ export const resumeLoopAck: Handler = async (req, ctx) => {
   return ok({ ok: true });
 };
 
-/** The resume orders waiting for a PC's heartbeat; each is marked sent. Orders past LOOP_RESUME_WAIT_MS are given up. */
+/** The resume orders waiting for a PC's heartbeat; each is marked sent. Orders past LOOP_RESUME_WAIT_MS (a restart's, LOOP_RESTART_WAIT_MS) are given up. */
 export async function resumeOrdersFor(ctx: Ctx, machine: string, test: boolean): Promise<LoopResumeOrder[]> {
   const now = ctx.now();
   const orders: LoopResumeOrder[] = [];
   for (const loop of await ctx.store.listLoops(MAX_LOOPS)) {
     const r = loop.resume;
     if (!r || r.machine !== machine || r.status !== null) continue;
-    // Sent and not answered within a couple of beats: send it again, until it's given up.
+    // Sent and not answered within a couple of beats: send it again, until it's given up. A
+    // restart isn't answered until its session has a quiet moment, so it's sent again meanwhile.
     if (r.sentAt && now.getTime() - Date.parse(r.sentAt) < 3 * 60_000) continue;
-    if (now.getTime() - Date.parse(r.at) > LOOP_RESUME_WAIT_MS) {
-      if (!test) await ctx.store.putLoop({ ...loop, resume: { ...r, status: 'failed', reason: `${machine} didn't take it within ${LOOP_RESUME_WAIT_MS / 60_000} minutes: is a session open there, and agentctl up to date?` } });
+    const wait = r.restart ? LOOP_RESTART_WAIT_MS : LOOP_RESUME_WAIT_MS;
+    if (now.getTime() - Date.parse(r.at) > wait) {
+      const reason = r.restart
+        ? `${machine} didn't restart it within ${wait / 60_000} minutes: its session may have stayed busy, or agentctl there may be out of date`
+        : `${machine} didn't take it within ${wait / 60_000} minutes: is a session open there, and agentctl up to date?`;
+      if (!test) await ctx.store.putLoop({ ...loop, resume: { ...r, status: 'failed', reason } });
       continue;
     }
-    orders.push({ loop: loop.id, agentId: r.agentId, name: loop.name, cadenceSeconds: settleWanted(loop).cadenceSeconds, runSettings: loop.runSettings ?? null });
+    if (r.restart) {
+      // Only between runs: a request still going is left to finish.
+      const agent = await ctx.store.getAgent(r.agentId);
+      if (agent && agent.state !== 'stopped' && (agent.state === 'working' || agent.turn?.outcome === 'running')) continue;
+    }
+    orders.push({ loop: loop.id, agentId: r.agentId, name: loop.name, cadenceSeconds: settleWanted(loop).cadenceSeconds, runSettings: loop.runSettings ?? null, ...(r.restart ? { restart: true } : {}) });
     if (!test) await ctx.store.putLoop({ ...loop, resume: { ...r, sentAt: now.toISOString() } });
   }
   return orders;

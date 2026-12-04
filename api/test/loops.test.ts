@@ -923,6 +923,40 @@ describe('loops', () => {
     expect((await loops())[0]!.resume).toBeNull();
   });
 
+  it('restarts a loop whose session is open, between runs, so it takes its settings', async () => {
+    const { stored } = await run();
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, runSettings: { model: 'claude-opus-5-5', effort: 'max' } });
+    const restart = await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id, restart: true });
+    expect(restart.status).toBe(200);
+    expect((restart.body as { loop: LoopView }).loop.resume).toMatchObject({ restart: true, status: null });
+    const beat = async () =>
+      ((await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION] } })).body as HeartbeatResponse).resume;
+    // Mid-run: it waits.
+    expect(await beat()).toBeUndefined();
+    // The run's request ends: now it goes out, marked a restart.
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    expect(await beat()).toEqual([{ loop: stored.id, agentId: SESSION, name: 'Balance pass', cadenceSeconds: null, runSettings: { model: 'claude-opus-5-5', effort: 'max' }, restart: true }]);
+    // Not answered (the PC found it busy): a run starting meanwhile keeps the order, and it goes out again later.
+    tick(4);
+    await send({ state: 'working', turn: 'start' });
+    await run();
+    expect((await loops())[0]!.resume).toMatchObject({ restart: true, status: null });
+    expect(await beat()).toBeUndefined();
+    await send({ state: 'idle', turn: 'end' });
+    expect((await beat())?.[0]).toMatchObject({ restart: true });
+    expect((await call(resumeLoopAck, 'POST', '/api/v1/loops/resume-ack', { key, body: { loop: stored.id, machine: 'pc', status: 'opened' } })).status).toBe(200);
+    expect((await loops())[0]).toMatchObject({ resume: { status: 'opened' }, runSettingsAppliedAt: expect.any(String) });
+    // Its next run clears it.
+    await run();
+    expect((await loops())[0]!.resume).toBeNull();
+    // A restart order that never gets its quiet moment is given up, saying why.
+    await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id, restart: true });
+    await send({ state: 'working', turn: 'start' });
+    tick(91);
+    expect(await beat()).toBeUndefined();
+    expect((await loops())[0]!.resume).toMatchObject({ status: 'failed', reason: expect.stringContaining('may have stayed busy') });
+  });
+
   it('refuses bad input and unknown loops, and deletes a loop', async () => {
     expect((await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'x', cadenceSeconds: 5 } })).status).toBe(400);
     expect((await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: 'nobody', name: 'x' } })).status).toBe(404);

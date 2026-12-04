@@ -3,16 +3,22 @@
 // carry on the loop. Only with messages on (`agentctl install --allow-messages`): the same trust as
 // posting the owner's words into a session. The server names only the loop and the session; the
 // folder and the command are this PC's own (the session's record), and the prompt is built here.
+//
+// A restart is a resume of a session still open, so it takes the loop's model and effort: at a
+// quiet moment between runs, the session's Claude Code process is ended (only it: what it started
+// is left alone), then the session is reopened as above.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { paths } from './paths';
 import { cadenceFlag, loopLaunchArgs, loopSettingsFile, newLoopPrompt, type LoopRunSettings, type LoopResumeAckInput, type LoopResumeOrder, type LoopStartAckInput, type LoopStartOrder } from '@agent-manager-delux/shared';
 import { findRepoRoot } from './git';
 import type { Config } from './config';
 import { logLine } from './files';
-import { listSessions, type SessionRecord } from './sessions';
+import { looksLikeClaude } from './memory';
+import { isAlive, processTable, type Proc } from './proc';
+import { listSessions, listSubagents, readContext, removeSubagent, writeSession, type SessionRecord } from './sessions';
 import { post } from './send';
 
 /** A loop name safe inside a double-quoted command-line argument: no quotes or shell specials. */
@@ -115,12 +121,86 @@ export function launchFlags(dir: string, key: string, settings: LoopRunSettings 
 /** How long a reopened session must last for Resume to count as working. */
 const SETTLE_MS = 20_000;
 
+/** How long a session's transcript must have been still before a restart ends it: a run writes to it as it goes. */
+const QUIET_MS = 90_000;
+
+/** What says whether a session is between runs. */
+export interface SessionActivity {
+  /** `agentctl loop run` marked a run, and its request hasn't ended. */
+  runGoing: boolean;
+  /** Helper agents still running. */
+  helpers: number;
+  /** How long since its transcript last changed; null when there's none to look at. */
+  transcriptStillMs: number | null;
+}
+
+/** Why the session isn't at a quiet moment between runs, or null when it is. */
+export function sessionBusy(a: SessionActivity): string | null {
+  if (a.runGoing) return 'a run is going';
+  if (a.helpers > 0) return 'a helper agent is working';
+  if (a.transcriptStillMs !== null && a.transcriptStillMs < QUIET_MS) return 'it wrote to its transcript in the last minute and a half';
+  return null;
+}
+
+function activityOf(session: SessionRecord, now = Date.now()): SessionActivity {
+  const context = readContext(session.sessionId);
+  let still: number | null = null;
+  try {
+    if (context.usagePath) still = now - statSync(context.usagePath).mtimeMs;
+  } catch {
+    // No transcript to go by.
+  }
+  return { runGoing: Boolean(context.loop), helpers: listSubagents(session.sessionId).length, transcriptStillMs: still };
+}
+
+export interface EndDeps {
+  table: () => Map<number, Proc>;
+  alive: (pid: number) => boolean;
+  /** Ends one process. Node ends it at once on Windows, whatever the signal. */
+  kill: (pid: number) => void;
+  wait: (ms: number) => Promise<void>;
+  self: number;
+}
+
+const endDeps: EndDeps = {
+  table: processTable,
+  alive: isAlive,
+  kill: (pid) => process.kill(pid),
+  wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+  self: process.pid,
+};
+
+/**
+ * Ends a session's Claude Code process, and only it: its shells, servers and builds are left alone.
+ * Null once it's gone, else why not. A PID that's no longer Claude Code's is never touched.
+ */
+export async function endClaude(pid: number | null, deps: EndDeps = endDeps): Promise<string | null> {
+  if (pid === null) return 'agentctl has no process on record for its session';
+  if (!deps.alive(pid)) return null;
+  const p = deps.table().get(pid);
+  if (!p || pid === deps.self || !looksLikeClaude(p.name)) return `Its process (${pid}) isn't Claude Code any more: left alone`;
+  try {
+    deps.kill(pid);
+  } catch (e) {
+    return `Couldn't end its session: ${(e as Error).message}`;
+  }
+  for (let i = 0; i < 20 && deps.alive(pid); i++) await deps.wait(500);
+  return deps.alive(pid) ? `Its session's process (${pid}) didn't end` : null;
+}
+
 async function ack(config: Config, input: LoopResumeAckInput) {
   await post(config, '/loops/resume-ack', input).catch((e: Error) => logLine(`resume: could not report on ${input.loop}: ${e.message}`));
 }
 
 /** Acts on the heartbeat's resume orders: reopens each loop's session, and says how it went. */
-export async function resumeLoops(config: Config, orders: LoopResumeOrder[] | undefined, open = spawnWindow, settleMs = SETTLE_MS): Promise<void> {
+export async function resumeLoops(
+  config: Config,
+  orders: LoopResumeOrder[] | undefined,
+  open = spawnWindow,
+  settleMs = SETTLE_MS,
+  end: (pid: number | null) => Promise<string | null> = endClaude,
+  activity: (s: SessionRecord) => SessionActivity = activityOf,
+): Promise<void> {
   const fails = (order: LoopResumeOrder) => (reason: string) => {
     logLine(`resume: ${order.name}: ${reason}`);
     return ack(config, { loop: order.loop, machine: config.machine, status: 'failed', reason });
@@ -132,12 +212,12 @@ export async function resumeLoops(config: Config, orders: LoopResumeOrder[] | un
       await fail(`Messages are off on ${config.machine}: run agentctl install --allow-messages there to let Resume reopen sessions`);
       continue;
     }
-    const session = listSessions().find((s) => s.agentId === order.agentId);
+    let session = listSessions().find((s) => s.agentId === order.agentId);
     if (!session) {
       await fail(`${config.machine} no longer has a record of the session that ran it`);
       continue;
     }
-    if (!session.endedAt) {
+    if (!session.endedAt && !order.restart) {
       await fail('Its session is still open on this PC');
       continue;
     }
@@ -148,6 +228,23 @@ export async function resumeLoops(config: Config, orders: LoopResumeOrder[] | un
     if (process.platform !== 'win32') {
       await fail(`Resume opens sessions on Windows only for now, not on ${process.platform}`);
       continue;
+    }
+    if (!session.endedAt) {
+      // A restart: only between runs. Not now, it's not answered, and the next beat brings it again.
+      const busy = sessionBusy(activity(session));
+      if (busy) {
+        logLine(`resume: ${order.name}: restart waits: ${busy}`);
+        continue;
+      }
+      const why = await end(session.pid);
+      if (why) {
+        await fail(why);
+        continue;
+      }
+      session = { ...session, endedAt: new Date().toISOString() };
+      writeSession(session);
+      for (const sub of listSubagents(session.sessionId)) removeSubagent(session.sessionId, sub.subagentId);
+      logLine(`resume: ended ${session.sessionId} to restart it for ${order.name}`);
     }
     const dir = join(dirname(paths.config()), 'resume');
     mkdirSync(dir, { recursive: true });

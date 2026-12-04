@@ -1786,6 +1786,24 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
       setBusy(false);
     }
   };
+  // Its session reopened with the loop's settings: a running one between runs, a stopped one now.
+  const restartSession = async (cancel = false) => {
+    const open = loop.agentState !== null && loop.agentState !== 'stopped';
+    try {
+      await api.resumeLoop(loop.id, cancel, !cancel && open);
+      notifySuccess(
+        cancel
+          ? 'Restart called off'
+          : open
+            ? `${loop.machine} restarts its session with these at a quiet moment between its runs, in a console window there`
+            : `Asked ${loop.machine} to reopen its session with these: it opens in a window there within a minute or so`,
+      );
+      onChanged();
+    } catch (err) {
+      notifyError(err, cancel ? "Couldn't call it off" : "Couldn't restart it");
+      throw err;
+    }
+  };
   const comment = async (text: string) => {
     try {
       const res = await api.commentOnLoop(loop.id, text);
@@ -1853,7 +1871,12 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
           {/* With its agent gone, a new session in the project picks it up by its name, history and all. */}
           {status === 'stopped' && !loop.paused && <RestartLoop loop={loop} onChanged={onChanged} />}
           <LoopReviewButton loop={loop} loops={loops} onChanged={onChanged} />
-          <LoopRunSettingsButton loop={loop} busy={busy} onSave={(runSettings) => change({ runSettings }, runSettings ? 'Saved: its session gets them the next time the manager starts or resumes it' : 'Back to the defaults', true)} />
+          <LoopRunSettingsButton
+            loop={loop}
+            busy={busy}
+            onSave={(runSettings) => change({ runSettings }, runSettings ? 'Saved: its session gets them the next time the manager starts, resumes or restarts it' : 'Back to the defaults', true)}
+            onRestart={restartSession}
+          />
           {/* With its agent gone nothing runs it, so there's nothing to pause; a paused loop can still be resumed. */}
           {(loop.paused || status !== 'stopped') && (
             <Tooltip label={loop.paused ? 'Resume: the agent carries on at its next run' : 'Pause: the agent does nothing at each run until you resume it'} multiline maw={260}>
