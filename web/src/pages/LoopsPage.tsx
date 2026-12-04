@@ -13,6 +13,7 @@ import {
   LOOP_SUMMARY_LENGTH,
   loopSummary,
   autoCadenceSeconds,
+  parseCadenceInput,
   cadenceAllowedGapSeconds,
   type CadenceStep,
   type CadenceStepName,
@@ -30,7 +31,7 @@ import {
   type LoopsResponse,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Alert, Anchor, Badge, Box, Button, Checkbox, Group, Indicator, Loader, Pagination, Paper, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Group, Indicator, Loader, Pagination, Paper, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAlertOctagon, IconAlertTriangle, IconCircleCheck, IconCopy, IconExternalLink, IconFileText, IconHistory, IconMessage, IconPencil, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { useMediaQuery } from '@mantine/hooks';
@@ -794,6 +795,22 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
     else onPick(Number(value) === actual && !loop.autoCadence ? null : Number(value));
   };
   const autoLabel = loop.autoCadence && actual ? `Auto · ${cadenceFlag(actual)}` : 'Auto';
+  // Typed freehand ("20m", "90 minutes", "2h"), checked when it's entered.
+  const [typed, setTyped] = useState<string | null>(null);
+  const [typedError, setTypedError] = useState<string | null>(null);
+  const shownText = selected === 'auto' ? autoLabel : selected ? cadenceFlag(Number(selected)) : '';
+  const submit = (raw: string) => {
+    if (/^auto/i.test(raw.trim())) {
+      setTyped(null);
+      if (fit !== null || loop.autoCadence) pick('auto');
+      return;
+    }
+    const read = parseCadenceInput(raw);
+    if ('error' in read) return setTypedError(read.error);
+    setTyped(null);
+    setTypedError(null);
+    pick(String(read.seconds));
+  };
   let note: ReactNode = null;
   if (wanted) {
     // The picker shows the one asked for, with the orange dot; picking the old one takes it back.
@@ -816,20 +833,34 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
       {/* Orange dot: a cadence asked for that the agent hasn't switched to yet, as on the Model button. */}
       <Tooltip disabled={!wanted} label={wanted ? `Asked for every ${formatCadence(wanted)}${actual ? `: it runs every ${formatCadence(actual)} until the agent switches. Pick ${cadenceFlag(actual)} to take it back.` : ''}` : ''} multiline maw={260}>
       <Indicator color="orange" size={9} offset={3} zIndex={1} processing disabled={!wanted} style={{ display: 'inline-block' }}>
-      <Select
-        aria-label="How often it runs"
+      <Autocomplete
+        aria-label="How often it runs: pick one or type it, such as 20m or 2h"
         size="xs"
-        w={112}
+        w={124}
         disabled={busy}
-        allowDeselect={false}
         comboboxProps={{ withinPortal: true }}
-        placeholder="–"
-        data={[
-          ...options.map((s) => ({ value: String(s), label: cadenceFlag(s) })),
-          { value: 'auto', label: fit === null && !loop.autoCadence ? 'Auto (needs 3 runs)' : autoLabel, disabled: fit === null && !loop.autoCadence },
-        ]}
-        value={selected || null}
-        onChange={pick}
+        placeholder="20m"
+        // Every choice shows while typing: what's typed is read as a cadence, not a search.
+        filter={({ options }) => options}
+        data={[...options.map((sec) => cadenceFlag(sec)), { value: fit === null && !loop.autoCadence ? 'Auto (needs 3 runs)' : autoLabel, disabled: fit === null && !loop.autoCadence }]}
+        value={typed ?? shownText}
+        error={typedError}
+        onChange={(v) => {
+          setTyped(v);
+          setTypedError(null);
+        }}
+        onOptionSubmit={submit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && typed !== null) submit(typed);
+          if (e.key === 'Escape') {
+            setTyped(null);
+            setTypedError(null);
+          }
+        }}
+        onBlur={() => {
+          if (typed !== null && typed !== shownText) submit(typed);
+          else setTyped(null);
+        }}
       />
       </Indicator>
       </Tooltip>
