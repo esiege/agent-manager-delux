@@ -2309,3 +2309,24 @@ button.am-review-row:hover {
 .am-loop[data-problem='warning'] {
   border-color: color-mix(in srgb, var(--mantine-color-orange-6) 60%, var(--mantine-color-default-border));
 }
+
+/* Feedback: a request that arrives while you're on the page goes at the end of its list and fades in. */
+.am-arrive {
+  display: grid;
+}
+.am-arrive-new {
+  animation: am-arrive 600ms ease-out both;
+}
+@keyframes am-arrive {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .am-arrive-new {
+    animation: none;
+  }
+}
