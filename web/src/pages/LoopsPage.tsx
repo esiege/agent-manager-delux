@@ -731,7 +731,7 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
   let note: ReactNode = null;
   if (wanted) {
     note = (
-      <Tooltip label={`Asked for every ${formatCadence(wanted)}${actual ? `; it runs every ${formatCadence(actual)} until its next run` : ''}. Click to take it back.`} multiline maw={260}>
+      <Tooltip label={`Asked for every ${formatCadence(wanted)}${actual ? `; it runs every ${formatCadence(actual)} until the agent reschedules` : ''}. Click to take it back.`} multiline maw={260}>
         <Anchor component="button" type="button" size="xs" c="green" onClick={() => onPick(null)} aria-label={`Asked for ${formatCadence(wanted)}: undo`}>
           asked {cadenceFlag(wanted)}
           {loop.autoCadence ? ' (auto)' : ''} · undo

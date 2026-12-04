@@ -323,6 +323,22 @@ describe('loops', () => {
     expect((await owner(askWhy, '/api/v1/loops/ask-why', { id: stored.id, question: 'x' })).status).toBe(400);
   });
 
+  it('sends a cadence asked for to the session now, and warns a run that still gives the old one', async () => {
+    const { stored } = await run({ cadenceSeconds: 1800 });
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, wantedCadenceSeconds: 3600 });
+    expect((await loops())[0]!.cadenceChange!.steps).toEqual([{ step: 'asked', at: '2026-11-30T12:00:00.000Z', note: 'Sent to the session now' }]);
+    const waiting = (await call(inbox, 'POST', '/api/v1/inbox', { key, body: { machine: 'pc' } })).body as { messages: { text: string }[] };
+    expect(waiting.messages[0]!.text).toContain('agentctl loop set "Balance pass" --every 1h');
+    tick(30);
+    expect((await run({ cadenceSeconds: 1800 })).warnings.join(' ')).toContain('still says --every 30m');
+    expect((await run({ cadenceSeconds: 3600 })).warnings).toEqual([]);
+    expect((await loops())[0]!.cadenceChange!.steps.map((s) => s.step)).toEqual(['asked', 'seen', 'rescheduled']);
+
+    await send({ state: 'stopped' });
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, wantedCadenceSeconds: 1800 });
+    expect((await loops())[0]!.cadenceChange!.steps[0]!.note).toContain('next run');
+  });
+
   it("keeps a comment for the next run when the session can't take messages", async () => {
     const { stored } = await run();
     await send({ state: 'stopped' });
