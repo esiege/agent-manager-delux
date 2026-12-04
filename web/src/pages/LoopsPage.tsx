@@ -294,6 +294,7 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 /** A cadence's clock hand: from just outside the time in the middle to a little past the ring. */
 const HAND_FROM = RADIUS - STROKE / 2 - 8;
 const HAND_OUT = 4;
+const HAND_WIDTH = 4;
 
 type ColorOf = (name: string) => string;
 
@@ -321,6 +322,10 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
   const lost = status === 'lost' && run ? run : null;
   const shown = going || lost ? run : loop.runs.find((r) => !runGoing(loop, r, now));
   const parts = shown ? runParts(loop, shown, now) : [];
+  // What a going run is in now, as the ring's text says it: drawn last, under the hand.
+  const current = going ? (!run.endedAt && loop.status ? shownLoopStatus(loop.status.name) : jobNow(loop, run, now)) : null;
+  const currentAt = current ? parts.findIndex(([name]) => name === current) : -1;
+  if (currentAt >= 0) parts.push(...parts.splice(currentAt, 1));
   // Between runs, the ring goes on in black for the time it's been idle since the last one.
   const idle = !going && !lost && shown && status !== 'paused' && status !== 'stopped' ? idleAfter(loop, shown, now) : null;
   if (idle) parts.push([IDLE, (idle.to - idle.from) / 1000]);
@@ -366,8 +371,9 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
   // Past its cadence the ring turns into a spiral, a turn inward for each cadence gone by.
   const turns = hand ? Math.min(SPIRAL_TURNS, sinceRun / ((loop.cadenceSeconds ?? 1) * 1000)) : 0;
   const spiral = shown && turns > 1 ? spiralArcs(parts, total, turns) : null;
-  // While a run goes the hand is the pen: it takes the color of what the run is doing now.
-  const pen = going && parts.length ? colorOf(parts[parts.length - 1]![0]) : null;
+  // The hand is the pen: it takes the color of the status the loop is in now, black while it's idle.
+  const drawing = current ?? (parts.length ? parts[parts.length - 1]![0] : null);
+  const pen = drawing ? (drawing === IDLE ? IDLE_COLOR : colorOf(drawing)) : null;
   const which = going || lost ? 'This run so far' : 'Last run';
   const label = `${STATUS[status].label}: ${big}${small ? ` ${small}` : ''}${parts.length ? `. ${which}: ${describeParts(parts)}` : ''}${hand ? `. ${hand.about}` : ''}`;
   return (
@@ -396,7 +402,7 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
             {hand && (
               // A clock hand from inside the ring out past it: where the loop is in its cadence now.
               <g className="am-loop-hand" data-over={(hand.over && !pen) || undefined} style={{ ...(pen ? { stroke: pen } : {}), transform: `rotate(${(spiral ? (sinceRun / ((loop.cadenceSeconds ?? 1) * 1000)) % 1 : hand.fraction) * 360}deg)`, transformOrigin: `${RING / 2}px ${RING / 2}px` }}>
-                <line x1={RING / 2 + HAND_FROM} y1={RING / 2} x2={RING / 2 + RADIUS + STROKE / 2 + HAND_OUT} y2={RING / 2} strokeWidth={2} strokeLinecap="round" />
+                <line x1={RING / 2 + HAND_FROM} y1={RING / 2} x2={RING / 2 + RADIUS + STROKE / 2 + HAND_OUT} y2={RING / 2} strokeWidth={HAND_WIDTH} strokeLinecap="round" />
               </g>
             )}
           </svg>

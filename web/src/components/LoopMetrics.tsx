@@ -2,7 +2,7 @@
 // name with `agentctl loop status`, "Locked" among them), and the helpers that split one run by
 // status for each loop's ring, run columns and Runs tab.
 
-import { LOOP_STATUS_LOCKED, LOOP_STATUS_WAITING, loopJobEnd, loopJobStretches, lostLoopRun, shownLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
+import { LOOP_STATUSES, loopJobEnd, loopJobStretches, lostLoopRun, shownLoopStatus, standardLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
 import { Paper, SegmentedControl, Text, UnstyledButton } from '@mantine/core';
 import { useRef, useState } from 'react';
 import { formatHours } from '../lib/reporting';
@@ -19,13 +19,44 @@ export const UNNAMED = 'No status named';
 /** A run that said there was nothing to do. */
 export const NOTHING = 'Nothing to do';
 
-/** Statuses take these in order of hours, most first, so the biggest keep the same colors day to day. */
-const PALETTE = ['#3987e5', '#e56a25', '#12a594', '#e0548f', '#2fb344', '#9a7bf0', '#3fa9d9', '#7c9a2e', '#5f9ea0', '#b07cc6'];
-/** Waiting for the lock (a queued job, or a loop saying Locked): always this, so lock time stands out. */
-const LOCKED = '#e8b007';
 const GREY = 'var(--am-series-other)';
-/** Time between a run's requests, waiting on a job: muted, so the work stands out. */
-const WAITING = '#5f7590';
+
+/**
+ * Each status its own color, the same in every loop, view and period: the color follows the status,
+ * never its share of the hours (by share, a status changed color as the hours moved, and past ten
+ * statuses two of them shared one). The eight most used keep the colors they had; the others were
+ * picked to stand apart from them, for normal and color-blind vision alike.
+ */
+const STATUS_COLOR: Record<(typeof LOOP_STATUSES)[number], string> = {
+  Code: '#3987e5',
+  Build: '#e56a25',
+  Orient: '#12a594',
+  Tests: '#e0548f',
+  Review: '#2fb344',
+  Plan: '#9a7bf0',
+  Commit: '#3fa9d9',
+  Feedback: '#7c9a2e',
+  Debug: '#c62f2f',
+  Cleanup: '#0b764d',
+  Profile: '#635ce5',
+  Release: '#8632b6',
+  Art: '#a7016d',
+  Design: '#c984ba',
+  Docs: '#9a6418',
+  // Waiting for the lock (a queued job, or a loop saying Locked): bright, so lock time stands out.
+  Locked: '#e8b007',
+  // Time between a run's requests, waiting on a job: muted, so the work stands out.
+  Waiting: '#5f7590',
+};
+/** A status kept from before they were checked (Other), or a job named in words that aren't one. */
+const OTHER_COLOR = '#c0a36e';
+
+/** A status's color, wherever it shows on the Loops tab. */
+export function statusColor(name: string): string {
+  if (name === UNNAMED || name === NOTHING) return GREY;
+  const standard = standardLoopStatus(name);
+  return standard ? STATUS_COLOR[standard] : OTHER_COLOR;
+}
 
 export interface LoopTotals {
   loop: LoopView;
@@ -319,14 +350,14 @@ export interface LoopsTotals {
   totals: LoopTotals[];
   /** Seconds in each status, across the loops. */
   byStatus: Record<string, number>;
-  /** The named statuses, most hours first: that order gives each its color. */
+  /** The named statuses, most hours first. */
   names: string[];
   colorOf: (name: string) => string;
   /** The busiest loop's seconds in runs. */
   longest: number;
 }
 
-/** Every loop's totals over the period, and one color for each status across them all. */
+/** Every loop's totals over the period, and each status's color (statusColor). */
 export function loopsTotals(loops: LoopView[], days: number, now: number): LoopsTotals {
   const totals = loops.map((l) => loopTotals(l, days, now)).filter((t) => t.runs > 0 || t.runSeconds > 0);
   const byStatus: Record<string, number> = {};
@@ -334,19 +365,7 @@ export function loopsTotals(loops: LoopView[], days: number, now: number): Loops
   const names = Object.keys(byStatus)
     .filter((n) => n !== UNNAMED)
     .sort((a, b) => byStatus[b]! - byStatus[a]!);
-  const working = names.filter((n) => n !== LOOP_STATUS_WAITING && n !== LOOP_STATUS_LOCKED);
-  const colorOf = (name: string) => {
-    if (name === UNNAMED || name === NOTHING) return GREY;
-    if (name === LOOP_STATUS_WAITING) return WAITING;
-    if (name === LOOP_STATUS_LOCKED) return LOCKED;
-    const at = working.indexOf(name);
-    if (at >= 0) return PALETTE[at % PALETTE.length]!;
-    // A status only an older run named: a steady color from its name.
-    let hash = 0;
-    for (const c of name) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
-    return PALETTE[hash % PALETTE.length]!;
-  };
-  return { days, totals, byStatus, names, colorOf, longest: Math.max(1, ...totals.map((t) => t.runSeconds)) };
+  return { days, totals, byStatus, names, colorOf: statusColor, longest: Math.max(1, ...totals.map((t) => t.runSeconds)) };
 }
 
 export function LoopMetrics({ all, onDays }: { all: LoopsTotals; onDays: (value: string) => void }) {
