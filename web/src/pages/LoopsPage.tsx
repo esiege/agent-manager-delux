@@ -1398,6 +1398,8 @@ function ClearedAskWhy({ loop, now }: { loop: LoopView; now: number }) {
   const asked = [...loop.comments].reverse().find((c) => c.problem && now - Date.parse(c.repliedAt ?? c.at) < ASK_WHY_KEPT_MS) ?? null;
   const [dismissed, setDismissed] = useState(() => (asked ? localStorage.getItem(dismissedKey(asked.id)) === '1' : false));
   if (!asked || dismissed) return null;
+  // Asking often clears the problem itself: the question wakes the agent, and its next run ends a stall.
+  const ranAfter = [...loop.runs].reverse().find((r) => Date.parse(r.startedAt) > Date.parse(asked.at)) ?? null;
   return (
     <Alert
       color={asked.reply ? 'green' : 'gray'}
@@ -1413,6 +1415,11 @@ function ClearedAskWhy({ loop, now }: { loop: LoopView; now: number }) {
         setDismissed(true);
       }}
     >
+      {ranAfter && (
+        <Text size="sm" mb={4}>
+          Asking woke it up: it started a run <RelativeTime iso={ranAfter.startedAt} size="sm" />, which cleared the warning.
+        </Text>
+      )}
       <AskWhyAnswer loop={loop} asked={asked} />
     </Alert>
   );
