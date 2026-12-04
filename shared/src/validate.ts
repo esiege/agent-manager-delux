@@ -315,6 +315,14 @@ export function validateReport(body: unknown): Result<ReportInput> {
     if (loop !== undefined && !LOOP_ID.test(loop)) throw new Invalid('loop must be a loop id, as POST /api/v1/loops/run returned it');
     const rawUsage = r.get('usage');
     const usage = rawUsage === undefined || rawUsage === null ? undefined : readUsage(rawUsage);
+    const rawEngine = r.get('engine');
+    let engine: ReportInput['engine'];
+    if (rawEngine && typeof rawEngine === 'object' && !Array.isArray(rawEngine)) {
+      const e = rawEngine as Record<string, unknown>;
+      if (typeof e.model === 'string' && /^[\w.[\]:/@-]{1,80}$/.test(e.model)) {
+        engine = { model: e.model, effort: typeof e.effort === 'string' && /^[a-z]{2,10}$/.test(e.effort) ? e.effort : null };
+      }
+    }
     const link = r.optionalLink('link');
     const rawPermission = r.optionalObject('permission');
     const permission = rawPermission ? readPermission(rawPermission) : undefined;
@@ -342,6 +350,7 @@ export function validateReport(body: unknown): Result<ReportInput> {
     if (workType !== undefined) value.workType = workType;
     if (loop !== undefined) value.loop = loop;
     if (usage?.length) value.usage = usage;
+    if (engine) value.engine = engine;
     if (link !== undefined) value.link = link;
     if (permission !== undefined) value.permission = permission;
     if (lostAfterSeconds !== undefined) value.lostAfterSeconds = lostAfterSeconds;

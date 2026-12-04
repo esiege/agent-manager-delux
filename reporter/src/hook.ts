@@ -174,7 +174,7 @@ export function planHook(
   const main = !input.agent_id;
   let context = ctx.context;
   let modelChanged = false;
-  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'loop'> = {};
+  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'loop' | 'engine'> = {};
   // A run of a loop (agentctl loop run): what this request uses and finishes counts for the loop.
   // The event that ends the request still carries it, since it carries the request's tokens.
   const loop = ctx.context.loop?.id;
@@ -192,6 +192,8 @@ export function planHook(
       if (read) {
         if (read.offset !== context.usageOffset || !sameFile) context = { ...context, usagePath: input.transcript_path, usageOffset: read.offset };
         if (read.usage.length) what.usage = read.usage;
+        // What the latest reply ran at, so a loop's runs show the model and effort they really used.
+        if (read.usage.length && read.model) what.engine = { model: read.model, effort: read.effort ?? null };
         // The model can change mid-session (/model): report the one the latest reply used.
         if (read.model && !sameModel(session.details.model, read.model)) {
           session = { ...session, details: { ...session.details, model: read.model } };

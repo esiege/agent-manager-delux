@@ -86,9 +86,11 @@ describe('loops', () => {
     await send({ loop: stored.id, result: { title: 'Nerfed the Hornbuss', summary: 'Less honk.', commitUrl: 'https://github.com/example/vanworld/commit/abc' } });
     await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Nerfed the Hornbuss', status: 'Build' } });
     tick(1);
-    await send({ loop: stored.id, state: 'idle', turn: 'end', usage: tokens(900) });
+    await send({ loop: stored.id, state: 'idle', turn: 'end', usage: tokens(900), engine: { model: 'claude-opus-5-5', effort: 'max' } });
 
     const [loop] = await loops();
+    // The model and effort its replies ran at.
+    expect(loop!.runs[0]!.engines).toEqual([{ model: 'claude-opus-5-5', effort: 'max' }]);
     expect(loop!.usageTotals[0]).toMatchObject({ output: 1000 });
     expect(loop!.resultCount).toBe(1);
     expect(loop!.results[0]).toMatchObject({ title: 'Nerfed the Hornbuss', commitUrl: 'https://github.com/example/vanworld/commit/abc' });
