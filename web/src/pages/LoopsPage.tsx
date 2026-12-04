@@ -1277,7 +1277,8 @@ const PROBLEM_COLOR = { error: 'red', warning: 'orange' } as const;
  */
 function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: LoopProblem; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
-  const reviewWaiting = (loop.reviews ?? []).some((r) => !r.answer && !r.failed);
+  // answeredAt, not answer: the list every tab polls leaves a review's answer out.
+  const reviewWaiting = (loop.reviews ?? []).some((r) => !r.answeredAt && !r.failed);
   const ask = async () => {
     setBusy(true);
     try {
