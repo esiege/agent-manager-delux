@@ -33,6 +33,7 @@ import {
   percent,
   tokenCount,
   formatCadence,
+  cadenceFlag,
   type LoopReviewJob,
   type LoopReviewOrder,
   type LoopReviewSuggestion,
@@ -391,6 +392,15 @@ export const startLoopRun: Handler = async (req, ctx) => {
     loop = { ...loop, cadenceSeconds: input.cadenceSeconds, wantedCadenceSeconds: loop.wantedCadenceSeconds === input.cadenceSeconds ? null : loop.wantedCadenceSeconds };
     loop = confirmCadence(loop, at);
   }
+  const warnings = [...result.warnings];
+  // Its --every comes from the prompt or skill that starts each run: left as it was, the change never takes.
+  if (loop.wantedCadenceSeconds && input.cadenceSeconds !== undefined && input.cadenceSeconds !== loop.wantedCadenceSeconds) {
+    const every = cadenceFlag(loop.wantedCadenceSeconds);
+    warnings.push(
+      `This run still says --every ${cadenceFlag(input.cadenceSeconds)}, but the person asked for ${every}. Change --every to ${every} in the prompt, skill or schedule that starts each run, ` +
+        `reschedule the session, and confirm with agentctl loop set "${loop.name}" --every ${every}.`,
+    );
+  }
   let cadenceLate: LoopRunResponse['cadenceLate'];
   // Within this much of a run's start, its agent coming back is the same run, and its turn started in it.
   const cycleMs = (loop.cadenceSeconds ?? DEFAULT_CYCLE_SECONDS) * 1000 * 0.8;
@@ -485,7 +495,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
     comments: waiting,
     ...(cadenceLate ? { cadenceLate } : {}),
     ...(reviewsWaiting.length ? { reviews: reviewsWaiting.map((r) => ({ id: r.id, prompt: reviewPrompt(loop, r) })) } : {}),
-    warnings: result.warnings,
+    warnings,
   };
   if (input.test) return ok(body);
   await ctx.store.putLoop(loop);
@@ -760,7 +770,7 @@ export const loopRunDetail: Handler = async (req, ctx) => {
 
 /** POST /api/v1/loops/update: the owner edits the instructions, asks for another cadence, or pauses it. */
 export const updateLoop: Handler = async (req, ctx) => {
-  requireOwnerWrite(req, ctx);
+  const owner = requireOwnerWrite(req, ctx);
   const result = validateLoopUpdate(readJson(req, MAX_BODY));
   if (!result.ok) return fail(400, result.error);
   const input = result.value;
@@ -772,6 +782,10 @@ export const updateLoop: Handler = async (req, ctx) => {
     // Picking a cadence (or taking a request back) ends auto.
     const asked = { ...loop, autoCadence: false, wantedCadenceSeconds: input.wantedCadenceSeconds === loop.cadenceSeconds ? null : input.wantedCadenceSeconds };
     loop = askCadence(loop, asked, at, 'owner');
+    // A new ask goes to the session now when it takes messages, rather than waiting up to a whole cadence for the next run.
+    if (loop.wantedCadenceSeconds && loop.cadenceChange && loop.cadenceChange !== found.cadenceChange) {
+      loop = await sendCadenceNow(ctx, loop, owner.login, ctx.now());
+    }
   }
   if (input.autoCadence !== undefined) loop = input.autoCadence ? followRuns({ ...loop, autoCadence: true }, at) : { ...loop, autoCadence: false };
   if (input.paused !== undefined) loop = { ...loop, paused: input.paused };
@@ -782,6 +796,29 @@ export const updateLoop: Handler = async (req, ctx) => {
   await ctx.store.putLoop(loop);
   return ok({ loop: (await view(ctx, [loop]))[0]! });
 };
+
+/**
+ * Posts a cadence the owner asked for into the loop's session now, when it takes messages, so the
+ * agent reschedules without waiting for its next run. The asked step says where it went either way.
+ */
+async function sendCadenceNow(ctx: Ctx, loop: Loop, login: string, now: Date): Promise<Loop> {
+  const c = loop.cadenceChange!;
+  const agent = await ctx.store.getAgent(loop.agentId);
+  const refused = agent ? whyNoMessages(agent, now) : 'The agent that ran it is gone';
+  let note = `Waiting for its next run, where it's told (${refused})`;
+  if (agent && !refused) {
+    const every = cadenceFlag(c.seconds);
+    const message =
+      `${login} asked for your loop "${loop.name}" to run every ${formatCadence(c.seconds)}${loop.cadenceSeconds ? ` instead of every ${formatCadence(loop.cadenceSeconds)}` : ''} (Agent Manager Delux, Loops tab).\n\n` +
+      `Reschedule it for real now: cancel the schedule that wakes this session for the loop and make one for every ${formatCadence(c.seconds)}, ` +
+      `and change --every to ${every} wherever the loop's runs start it (agentctl loop run ... --every ${every}). Then confirm it:\n` +
+      `  agentctl loop set "${loop.name}" --every ${every}`;
+    await queueMessage(ctx, agent, message, login, `Cadence for the loop ${loop.name}: every ${every}, asked by ${login}`);
+    note = 'Sent to the session now';
+  }
+  const [asked, ...rest] = c.steps;
+  return { ...loop, cadenceChange: { ...c, steps: [{ ...asked!, note }, ...rest] } };
+}
 
 /** A comment from the owner on a loop: posted into the session now when it takes messages; handed over at the next run either way. Not saved here. */
 async function postOwnerComment(ctx: Ctx, found: Loop, login: string, raw: string, now: Date, problem: LoopReviewProblem | null = null): Promise<{ loop: Loop; comment: LoopComment; delivery: string }> {
