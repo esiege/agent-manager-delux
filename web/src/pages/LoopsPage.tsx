@@ -1561,7 +1561,7 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
 
       <div className="am-loop-activity">
         {status === 'running' && loop.status && (
-          <Badge variant="dot" color="green" tt="none" size="sm" style={{ flexShrink: 0, ...NUMERIC }}>
+          <Badge variant="dot" color={all.colorOf(shownLoopStatus(loop.status.name))} tt="none" size="sm" style={{ flexShrink: 0, ...NUMERIC }}>
             {shownLoopStatus(loop.status.name)} · {span(now - Date.parse(loop.status.since))}
           </Badge>
         )}
