@@ -79,7 +79,7 @@ Don't read all of `$MANAGER_URL/instructions.md` for this: `changes` prints just
    - When you run a loop (work you repeat on a schedule, such as with /loop), start every run with
      `node "$HOME/.agent-manager/agentctl.js" loop run "<the loop's name>" --every <5m|30m|1h|1d>`
      and do what it prints: the loop's instructions (the person edits them on the Loops tab, so
-     follow these, not an older copy), their comments, a cadence they asked for, or that it's paused.
+     follow these, not an older copy), their comments, the cadence to schedule by, or that it's paused.
      Name a status right away and each time the run changes what it's doing (required):
      `loop status "<Build|Tests|Locked|...>"`, short categories you reuse, "Locked" while you wait for
      something another loop has.
