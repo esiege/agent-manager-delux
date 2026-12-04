@@ -704,7 +704,14 @@ export const loopJob: Handler = async (req, ctx) => {
   return ok(body, input.job ? 200 : 201);
 };
 
-/** POST /api/v1/loops/reply: the agent answers a comment. */
+/** A reply after the first (a correction, say) is added under it, never in its place. Past the cap, the first answer is cut, not the newest. */
+function addReply(prev: string | null, text: string): string {
+  if (!prev) return text;
+  const room = LIMITS.loopCommentLength * 2 - text.length - 2;
+  return `${prev.length > room ? `${prev.slice(0, Math.max(0, room - 1))}…` : prev}\n\n${text}`;
+}
+
+/** POST /api/v1/loops/reply: the agent answers a comment; a later reply is added to the first. */
 export const replyLoopComment: Handler = async (req, ctx) => {
   await requireKey(req, ctx);
   const result = validateLoopReply(readJson(req, MAX_BODY));
@@ -715,7 +722,7 @@ export const replyLoopComment: Handler = async (req, ctx) => {
   const at = ctx.now().toISOString();
   const loop: Loop = {
     ...found,
-    comments: found.comments.map((c) => (c.id === input.comment ? { ...c, reply: maskSecrets(input.text), repliedAt: at, deliveredAt: c.deliveredAt ?? at } : c)),
+    comments: found.comments.map((c) => (c.id === input.comment ? { ...c, reply: addReply(c.reply, maskSecrets(input.text)), repliedAt: at, deliveredAt: c.deliveredAt ?? at } : c)),
     updatedAt: at,
   };
   await ctx.store.putLoop(loop);
