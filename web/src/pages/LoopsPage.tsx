@@ -256,7 +256,7 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
           <svg width={RING} height={RING} viewBox={`0 0 ${RING} ${RING}`} aria-hidden>
             {!spiral && <circle cx={RING / 2} cy={RING / 2} r={RADIUS} fill="none" stroke="var(--mantine-color-default-border)" strokeWidth={STROKE} />}
             {spiral?.map((a, i) => (
-              <path key={`${a.name}-${i}`} className="am-loop-arc" d={a.d} fill="none" stroke={a.name === IDLE ? IDLE_COLOR : colorOf(a.name)} strokeWidth={SPIRAL_STROKE} strokeLinecap="butt" />
+              <path key={`${a.name}-${i}`} className="am-loop-arc" d={a.d} fill="none" stroke={a.name === IDLE ? IDLE_COLOR : colorOf(a.name)} strokeWidth={a.name === IDLE ? SPIRAL_STROKE : SPIRAL_STROKE * WORK_THICKER} strokeLinecap="butt" />
             ))}
             {!spiral && arcs.map((a) => (
               <circle
@@ -267,7 +267,7 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
                 r={RADIUS}
                 fill="none"
                 stroke={a.name === IDLE ? IDLE_COLOR : colorOf(a.name)}
-                strokeWidth={STROKE}
+                strokeWidth={a.name === IDLE ? STROKE : STROKE * WORK_THICKER}
                 strokeDasharray={`${a.length} ${CIRCUMFERENCE}`}
                 strokeDashoffset={-a.start}
               />
@@ -293,8 +293,10 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
 /** At most this many turns of the spiral, a cadence each, before it stops growing. */
 const SPIRAL_TURNS = 3;
 /** How far in each turn of the spiral sits, and how thick its line is. */
-const SPIRAL_PITCH = 4;
+const SPIRAL_PITCH = 5;
 const SPIRAL_STROKE = 3.2;
+/** A run's statuses are drawn this much thicker than its idle time, so the work stands out. */
+const WORK_THICKER = 1.5;
 
 /** A point of the spiral `u` turns along: each turn sits SPIRAL_PITCH further in. */
 function spiralPoint(u: number): string {
