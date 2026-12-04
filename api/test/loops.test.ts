@@ -312,6 +312,9 @@ describe('loops', () => {
     expect(asked).toMatchObject({ text: 'Why did it stop?', sentNow: true, problem });
     await call(replyLoopComment, 'POST', '/api/v1/loops/reply', { key, body: { loop: stored.id, comment: asked.id, text: 'Its wake-up was cancelled.' } });
     expect((await loops())[0]!.comments.at(-1)).toMatchObject({ reply: 'Its wake-up was cancelled.', problem });
+    // A correction is added under the answer, not in its place.
+    await call(replyLoopComment, 'POST', '/api/v1/loops/reply', { key, body: { loop: stored.id, comment: asked.id, text: 'Correction: 5 h, not 13 h.' } });
+    expect((await loops())[0]!.comments.at(-1)!.reply).toBe('Its wake-up was cancelled.\n\nCorrection: 5 h, not 13 h.');
 
     await send({ state: 'stopped' });
     const again = await owner(askWhy, '/api/v1/loops/ask-why', { id: stored.id, problem: { key: 'Stalled|r2', title: 'Stalled' }, question: 'And now?' });
