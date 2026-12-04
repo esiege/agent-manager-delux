@@ -729,14 +729,19 @@ describe('loops', () => {
     // Still open: nothing to resume.
     expect((await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id })).status).toBe(409);
     await send({ state: 'stopped' });
+    // Its own model, saved: not applied until the session is resumed with it.
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, runSettings: { model: 'sonnet' } });
+    expect((await loops())[0]).toMatchObject({ runSettings: { model: 'sonnet' }, runSettingsAt: expect.any(String) });
+    expect((await loops())[0]!.runSettingsAppliedAt ?? null).toBeNull();
     expect((await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id })).status).toBe(200);
     const beat = async () =>
       ((await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [] } })).body as HeartbeatResponse).resume;
-    expect(await beat()).toEqual([{ loop: stored.id, agentId: SESSION, name: 'Balance pass', cadenceSeconds: null, runSettings: null }]);
+    expect(await beat()).toEqual([{ loop: stored.id, agentId: SESSION, name: 'Balance pass', cadenceSeconds: null, runSettings: { model: 'sonnet' } }]);
     // Sent once; not again on the next beat.
     expect(await beat()).toBeUndefined();
     expect((await call(resumeLoopAck, 'POST', '/api/v1/loops/resume-ack', { key, body: { loop: stored.id, machine: 'pc', status: 'opened' } })).status).toBe(200);
     expect((await loops())[0]!.resume).toMatchObject({ status: 'opened' });
+    expect((await loops())[0]!.runSettingsAppliedAt).toEqual(expect.any(String));
     // Its next run clears it.
     await run();
     expect((await loops())[0]!.resume).toBeNull();

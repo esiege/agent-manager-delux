@@ -380,7 +380,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
   // A loop made on the Loops tab: its first run takes the instructions written there.
   if (!existing) {
     const draft = await takeLoopDraft(ctx, project, input.name, id, at);
-    if (draft) loop = { ...withInstructions(loop, draft.instructions, 'owner', at), summary: draft.goal ? maskSecrets(draft.goal.slice(0, LOOP_SUMMARY_LENGTH)) : (loop.summary ?? null), runSettings: draft.runSettings ?? loop.runSettings ?? null };
+    if (draft) loop = { ...withInstructions(loop, draft.instructions, 'owner', at), summary: draft.goal ? maskSecrets(draft.goal.slice(0, LOOP_SUMMARY_LENGTH)) : (loop.summary ?? null), runSettings: draft.runSettings ?? loop.runSettings ?? null, ...(draft.runSettings ? { runSettingsAt: at, runSettingsAppliedAt: draft.start ? at : null } : {}) };
   }
   // The agent's instructions are kept only until there are some: after that the manager's are the ones in force.
   if (input.instructions && !loop.instructions) loop = withInstructions(loop, input.instructions, 'agent', at);
@@ -791,7 +791,7 @@ export const updateLoop: Handler = async (req, ctx) => {
   if (input.paused !== undefined) loop = { ...loop, paused: input.paused };
   if (input.title !== undefined) loop = { ...loop, title: input.title && input.title !== loop.name ? maskSecrets(input.title) : null };
   if (input.summary !== undefined) loop = { ...loop, summary: input.summary ? maskSecrets(input.summary) : null };
-  if (input.runSettings !== undefined) loop = { ...loop, runSettings: input.runSettings };
+  if (input.runSettings !== undefined && JSON.stringify(input.runSettings ?? null) !== JSON.stringify(loop.runSettings ?? null)) loop = { ...loop, runSettings: input.runSettings, runSettingsAt: at };
   loop = { ...loop, updatedAt: at };
   await ctx.store.putLoop(loop);
   return ok({ loop: (await view(ctx, [loop]))[0]! });
@@ -1295,7 +1295,10 @@ export const resumeLoopAck: Handler = async (req, ctx) => {
   if (!found.resume || found.resume.machine !== raw.machine) throw new HttpError(409, 'No resume of this loop is waiting for this PC');
   const reason = typeof raw.reason === 'string' ? maskSecrets(raw.reason.slice(0, 300)) : null;
   const at = ctx.now().toISOString();
-  const loop: Loop = { ...found, resume: { ...found.resume, status: raw.status, reason }, updatedAt: at };
+  // The session reopened with the settings the order carried: applied, unless they changed since it was sent.
+  const sent = found.resume.sentAt;
+  const applied = raw.status === 'opened' && found.runSettingsAt && sent && sent >= found.runSettingsAt ? { runSettingsAppliedAt: at } : {};
+  const loop: Loop = { ...found, ...applied, resume: { ...found.resume, status: raw.status, reason }, updatedAt: at };
   await ctx.store.putLoop(loop);
   return ok({ ok: true });
 };
