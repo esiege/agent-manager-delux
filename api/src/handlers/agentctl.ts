@@ -11,6 +11,7 @@ import type {
   HeartbeatInput,
   HeartbeatResponse,
 } from '@agent-manager-delux/shared';
+import { updateRetryDue } from '@agent-manager-delux/shared';
 import { requireOwner, requireOwnerWrite } from '../auth';
 import { HttpError, ok, publicOrigin, readJson, type Ctx, type Handler, type Req } from '../http';
 
@@ -85,6 +86,7 @@ export async function agentctlForHeartbeat(req: Req, ctx: Ctx, input: HeartbeatI
   // With auto-update on, the press stands for whatever agentctl is deployed now.
   if (!latest || !request || (request.sha256 !== latest && !request.auto)) return undefined;
   if (!state.autoUpdate || state.sha256 === latest) return undefined;
-  if (state.update?.requestedAt === request.requestedAt && state.update.sha256 === latest) return undefined;
+  // A PC tries each request once, and again a while after a failed try (a busy PC, a dropped download).
+  if (state.update?.requestedAt === request.requestedAt && state.update.sha256 === latest && !updateRetryDue(state.update, ctx.now())) return undefined;
   return { requestedAt: request.requestedAt, sha256: latest, url: `${publicOrigin(req, ctx.env)}/agentctl.js` };
 }

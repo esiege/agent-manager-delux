@@ -25,7 +25,7 @@ export function parseVersion(out: string): number | null {
 /** The instructions version of an agentctl.js file, asked of the file itself. */
 export function versionOf(file: string): number | null {
   try {
-    const run = spawnSync(process.execPath, [file, 'version'], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
+    const run = spawnSync(process.execPath, [file, 'version'], { encoding: 'utf8', timeout: 120_000, windowsHide: true });
     return run.status === 0 ? parseVersion(run.stdout) : null;
   } catch {
     return null;

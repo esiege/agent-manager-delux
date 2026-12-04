@@ -490,6 +490,8 @@ function readAgentctlState(raw: Record<string, unknown> | undefined): AgentctlSt
     };
     const error = ur.optionalString('error', 300, { truncate: true });
     if (error) update.error = error;
+    const tries = ur.optionalInt('tries', 1, 1000);
+    if (tries !== undefined) update.tries = tries;
     state.update = update;
   }
   return state;

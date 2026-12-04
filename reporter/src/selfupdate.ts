@@ -2,13 +2,14 @@
 // The heartbeat sends the SHA-256 of the agentctl.js it runs. When the answer offers an update,
 // it downloads agentctl.js from the same site, checks the hash and that the file runs, swaps it
 // in, and runs `install --after-update`: that refreshes the hooks, stops this heartbeat and starts
-// the new one. Each request is tried once; the result goes back with the next heartbeats.
+// the new one. Each request is tried once, and again 15 minutes after a failed try, up to 3 tries
+// (a busy PC can be too slow to start the new file); the result goes back with the next heartbeats.
 // `agentctl install --no-auto-update` turns it off.
 
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, copyFileSync, existsSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import type { AgentctlState, AgentctlUpdateAttempt, HeartbeatResponse } from '@agent-manager-delux/shared';
+import { UPDATE_RETRY_MS, UPDATE_TRIES, updateRetryDue, type AgentctlState, type AgentctlUpdateAttempt, type HeartbeatResponse } from '@agent-manager-delux/shared';
 import type { Config } from './config';
 import { logLine, readJsonFile, writeJsonFile } from './files';
 import { paths } from './paths';
@@ -67,14 +68,41 @@ export function settleAttempt(runningSha: string) {
 export function shouldUpdate(config: Config, offer: UpdateOffer | undefined, runningSha: string): offer is UpdateOffer {
   if (!offer || config.autoUpdate === false || offer.sha256 === runningSha) return false;
   const tried = lastAttempt();
-  if (tried && tried.requestedAt === offer.requestedAt && tried.sha256 === offer.sha256) return false;
+  if (tried && tried.requestedAt === offer.requestedAt && tried.sha256 === offer.sha256 && !updateRetryDue(tried, new Date())) return false;
   // Only ever download from the site this PC reports to.
   return offer.url === `${config.url}/agentctl.js`;
 }
 
+/** How long the new agentctl.js may take to print its version: on a busy PC, node can be slow to start. */
+export const CHECK_MS = 120_000;
+
+/** Runs `node <file> version` without holding up the heartbeat: what it printed, or why it didn't finish. */
+export function runVersion(file: string, timeoutMs = CHECK_MS): Promise<{ code: number | null; out: string; error?: string }> {
+  return new Promise((resolve) => {
+    let out = '';
+    const child = spawn(process.execPath, [file, 'version'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    child.stdout.on('data', (d: Buffer) => (out += d.toString()));
+    child.stderr.on('data', (d: Buffer) => (out += d.toString()));
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve({ code: null, out, error: `it didn't finish in ${Math.round(timeoutMs / 1000)} s (the PC may be busy)` });
+    }, timeoutMs);
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      resolve({ code: null, out, error: e.message });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code, out });
+    });
+  });
+}
+
 /** Downloads, checks and installs the offered agentctl. Never throws: failures are recorded. */
 export async function selfUpdate(offer: UpdateOffer, opts: { restart?: boolean } = {}): Promise<AgentctlUpdateAttempt> {
-  const base = { requestedAt: offer.requestedAt, sha256: offer.sha256 };
+  const before = lastAttempt();
+  const tries = before && before.requestedAt === offer.requestedAt && before.sha256 === offer.sha256 ? (before.tries ?? 1) + 1 : 1;
+  const base = { requestedAt: offer.requestedAt, sha256: offer.sha256, tries };
   const target = paths.script();
   const fresh = `${target}.new`;
   record({ ...base, status: 'updating', at: new Date().toISOString() });
@@ -87,9 +115,9 @@ export async function selfUpdate(offer: UpdateOffer, opts: { restart?: boolean }
     if (got !== offer.sha256) throw new Error(`The downloaded agentctl.js hashes to ${got.slice(0, 12)}, not ${offer.sha256.slice(0, 12)}: not installed`);
 
     writeFileSync(fresh, bytes);
-    const check = spawnSync(process.execPath, [fresh, 'version'], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
-    if (check.status !== 0 || !check.stdout.startsWith('agentctl')) {
-      throw new Error(`The new agentctl.js didn't run: ${(check.stderr || check.stdout || String(check.error ?? '')).trim().slice(0, 200)}`);
+    const check = await runVersion(fresh);
+    if (check.code !== 0 || !check.out.startsWith('agentctl')) {
+      throw new Error(`The new agentctl.js didn't run: ${(check.error ?? check.out.trim()).slice(0, 200)}`);
     }
     if (existsSync(target)) copyFileSync(target, `${target}.bak`);
     renameSync(fresh, target);
@@ -113,7 +141,9 @@ export async function selfUpdate(offer: UpdateOffer, opts: { restart?: boolean }
     } catch {
       // Never written.
     }
-    const failed: AgentctlUpdateAttempt = { ...base, status: 'failed', at: new Date().toISOString(), error: (e as Error).message.slice(0, 300) };
+    const again = tries < UPDATE_TRIES ? `; tries again in ${UPDATE_RETRY_MS / 60_000} minutes` : '; press "Update all PCs" to try again';
+    const error = `${(e as Error).message.slice(0, 220)} (try ${tries} of ${UPDATE_TRIES}${again})`;
+    const failed: AgentctlUpdateAttempt = { ...base, status: 'failed', at: new Date().toISOString(), error };
     record(failed);
     logLine(`self-update failed: ${failed.error}`);
     return failed;

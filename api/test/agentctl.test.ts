@@ -102,6 +102,23 @@ describe('updating agentctl on every PC', () => {
     expect((await beat({ sha256: OLD, autoUpdate: true, update: tried })).update?.requestedAt).toBe(clock.toISOString());
   });
 
+  it('offers a failed update again 15 minutes after its last try, up to 3 tries', async () => {
+    const { request } = (await pressUpdate()).body as AgentctlUpdateResponse;
+    const failedAt = clock.toISOString();
+    const tried = (tries: number) => ({ requestedAt: request.requestedAt, sha256: LATEST, status: 'failed', at: failedAt, error: 'timed out', tries });
+    clock = new Date(Date.parse(failedAt) + 14 * 60_000);
+    expect((await beat({ sha256: OLD, autoUpdate: true, update: tried(1) })).update).toBeUndefined();
+    clock = new Date(Date.parse(failedAt) + 15 * 60_000);
+    expect((await beat({ sha256: OLD, autoUpdate: true, update: tried(1) })).update?.sha256).toBe(LATEST);
+    expect((await status()).machines[0]?.agentctl.update).toMatchObject({ tries: 1 });
+    // A PC that doesn't count its tries has tried once.
+    const { tries: _, ...uncounted } = tried(1);
+    expect((await beat({ sha256: OLD, autoUpdate: true, update: uncounted })).update?.sha256).toBe(LATEST);
+    expect((await beat({ sha256: OLD, autoUpdate: true, update: tried(3) })).update).toBeUndefined();
+    // Only a failed try is tried again.
+    expect((await beat({ sha256: OLD, autoUpdate: true, update: { ...tried(1), status: 'updating' } })).update).toBeUndefined();
+  });
+
   it('offers nothing once a newer deploy replaced the agentctl the owner asked for', async () => {
     await pressUpdate();
     ctx.env.AGENTCTL_SHA256 = 'c'.repeat(64);
