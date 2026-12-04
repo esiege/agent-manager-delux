@@ -1,0 +1,810 @@
+// Tasks: each project's backlog as a board (New, In progress, Done), kept here instead of task files
+// in folders. Agents add and move tasks with agentctl tasks; you can too: drag a card to another
+// column, or open it to change its status, edit it or delete it. A session whose story starts with a
+// task's key ("O-008: ...") shows on that card while it works, and a project tile shows how far its
+// backlog has got. The project, search and sprint filter live in the URL; ?task=<key> opens one.
+
+import {
+  TASK_LIMITS,
+  TASK_STATUSES,
+  TASK_STATUS_LABEL,
+  WORK_TYPES,
+  type AgentView,
+  type Task,
+  type TaskStatus,
+  type TaskSummary,
+  type WorkType,
+} from '@agent-manager-delux/shared';
+import {
+  ActionIcon,
+  Anchor,
+  Autocomplete,
+  Badge,
+  Box,
+  Button,
+  Code,
+  Drawer,
+  Group,
+  Menu,
+  Modal,
+  Paper,
+  Progress,
+  SegmentedControl,
+  Select,
+  Stack,
+  Switch,
+  Text,
+  Textarea,
+  TextInput,
+  Timeline,
+  Title,
+  Tooltip,
+  Typography,
+  UnstyledButton,
+} from '@mantine/core';
+import { IconDots, IconGripVertical, IconPencil, IconPlus, IconSearch, IconTrash, IconX } from '@tabler/icons-react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
+import Markdown from 'react-markdown';
+import { Link } from 'react-router';
+import remarkGfm from 'remark-gfm';
+import { DebouncedTextInput } from '../components/DebouncedTextInput';
+import { FilterBar } from '../components/FilterBar';
+import { PageHeader } from '../components/PageHeader';
+import { EmptyState, LoadError, TableSkeleton } from '../components/States';
+import { RelativeTime, UpdatedAgo } from '../components/Time';
+import { api } from '../lib/api';
+import { agentPath, plural, STATE_COLOR, STATE_LABEL } from '../lib/labels';
+import { notifyError, notifySuccess } from '../lib/notify';
+import {
+  COLUMNS,
+  TASK_COLOR,
+  columnOf,
+  columnTasks,
+  groupsOf,
+  matchesSearch,
+  sessionsOnTasks,
+  summarizeProjects,
+  taskRef,
+  type ColumnId,
+  type ProjectSummary,
+} from '../lib/tasks';
+import { usePolling } from '../lib/usePolling';
+import { useUrlState } from '../lib/urlState';
+import './TasksPage.css';
+
+const POLL_MS = 30_000;
+/** Done cards shown before "Show all". */
+const DONE_SHOWN = 15;
+const DRAG_TYPE = 'application/x-am-task';
+
+const loadTasks = (signal: AbortSignal) => api.tasks(signal);
+const loadAgents = (signal: AbortSignal) => api.agents(2, signal);
+
+const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
+const byWho = (by: string) => (by === 'owner' ? 'You' : by);
+
+// ---- Projects ----
+
+function ProjectTile({ project, selected, onSelect }: { project: ProjectSummary; selected: boolean; onSelect: () => void }) {
+  const { counts } = project;
+  const counted = project.total - counts.dropped;
+  const pct = (n: number) => (counted ? (n / counted) * 100 : 0);
+  return (
+    <UnstyledButton className="am-task-project" data-selected={selected || undefined} onClick={onSelect} aria-pressed={selected}>
+      <Group justify="space-between" gap={6} wrap="nowrap">
+        <Text fw={600} size="sm" truncate>
+          {project.name}
+        </Text>
+        {project.live > 0 && (
+          <Tooltip label={`${plural(project.live, 'task')} being worked on now`}>
+            <span className="am-task-live-dot" aria-label={`${project.live} being worked on`} />
+          </Tooltip>
+        )}
+      </Group>
+      <Progress.Root size={6} mt={8} aria-label={`${Math.round(project.progress * 100)}% done`}>
+        <Progress.Section value={pct(counts.done)} color={TASK_COLOR.done} />
+        <Progress.Section value={pct(counts.doing)} color={TASK_COLOR.doing} />
+        <Progress.Section value={pct(counts.blocked)} color={TASK_COLOR.blocked} />
+      </Progress.Root>
+      <Text size="xs" c="dimmed" mt={6}>
+        {counts.done}/{counted} done · {counts.doing + counts.blocked} going · {counts.new} new
+      </Text>
+    </UnstyledButton>
+  );
+}
+
+// ---- Cards ----
+
+function SessionPill({ agent }: { agent: AgentView }) {
+  const color = STATE_COLOR[agent.effectiveState];
+  return (
+    <Tooltip label={`${agent.name} on ${agent.machine}: ${STATE_LABEL[agent.effectiveState]}${agent.activity ? `. ${agent.activity}` : ''}`} multiline maw={320}>
+      <Anchor
+        component={Link}
+        to={agentPath(agent.id)}
+        className="am-task-session"
+        data-state={agent.effectiveState}
+        style={{ '--am-session-color': `var(--mantine-color-${color}-filled)` } as CSSProperties}
+        onClick={(e) => e.stopPropagation()}
+        draggable={false}
+      >
+        <span className="am-task-session-dot" />
+        {agent.name}
+      </Anchor>
+    </Tooltip>
+  );
+}
+
+function MoveMenu({ task, onMove }: { task: TaskSummary; onMove: (status: TaskStatus) => void }) {
+  return (
+    <Menu position="bottom-end" withinPortal>
+      <Menu.Target>
+        <ActionIcon variant="subtle" color="gray" size="sm" aria-label={`Move ${task.key}`} onClick={(e) => e.stopPropagation()}>
+          <IconDots size={16} />
+        </ActionIcon>
+      </Menu.Target>
+      <Menu.Dropdown onClick={(e) => e.stopPropagation()}>
+        <Menu.Label>Move to</Menu.Label>
+        {TASK_STATUSES.map((s) => (
+          <Menu.Item key={s} disabled={s === task.status} onClick={() => onMove(s)} leftSection={<span className="am-task-swatch" style={{ background: `var(--mantine-color-${TASK_COLOR[s]}-filled)` }} />}>
+            {TASK_STATUS_LABEL[s]}
+          </Menu.Item>
+        ))}
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
+function TaskCard({
+  task,
+  sessions,
+  onOpen,
+  onMove,
+  dragging,
+  onDragStart,
+  onDragEnd,
+}: {
+  task: TaskSummary;
+  sessions: AgentView[];
+  onOpen: () => void;
+  onMove: (status: TaskStatus) => void;
+  dragging: boolean;
+  onDragStart: (e: DragEvent) => void;
+  onDragEnd: () => void;
+}) {
+  const working = sessions.some((s) => s.effectiveState === 'working');
+  return (
+    <div
+      className="am-task-card"
+      data-status={task.status}
+      data-working={working || undefined}
+      data-dragging={dragging || undefined}
+      draggable
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      onClick={onOpen}
+      onKeyDown={(e) => {
+        // Not when the key went to the menu button or a session link inside the card.
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
+      role="button"
+      tabIndex={0}
+      aria-label={`${task.key}: ${task.title}, ${TASK_STATUS_LABEL[task.status]}`}
+    >
+      <Group justify="space-between" gap={4} wrap="nowrap" align="center">
+        <Group gap={4} wrap="nowrap" style={{ minWidth: 0 }}>
+          <IconGripVertical size={14} className="am-task-grip" aria-hidden />
+          <Code className="am-task-key">{task.key}</Code>
+          {task.status === 'blocked' && (
+            <Badge size="xs" color="red" variant="light">
+              Blocked
+            </Badge>
+          )}
+          {task.status === 'dropped' && (
+            <Badge size="xs" color="gray" variant="light">
+              Dropped
+            </Badge>
+          )}
+        </Group>
+        <MoveMenu task={task} onMove={onMove} />
+      </Group>
+      <Text size="sm" fw={500} lineClamp={3} mt={4} td={task.status === 'dropped' ? 'line-through' : undefined}>
+        {task.title}
+      </Text>
+      {task.status === 'blocked' && task.note && (
+        <Text size="xs" c="red" mt={4} lineClamp={2}>
+          {task.note}
+        </Text>
+      )}
+      {sessions.length > 0 && (
+        <Group gap={4} mt={6}>
+          {sessions.map((s) => (
+            <SessionPill key={s.id} agent={s} />
+          ))}
+        </Group>
+      )}
+      <Group gap={6} mt={6} wrap="wrap" align="center">
+        {task.group && (
+          <Badge size="xs" variant="default" radius="sm" className="am-task-group" title={task.group}>
+            {task.group}
+          </Badge>
+        )}
+        {task.type && (
+          <Badge size="xs" variant="outline" color="gray" radius="sm">
+            {task.type}
+          </Badge>
+        )}
+        <RelativeTime iso={task.status === 'done' || task.status === 'dropped' ? (task.doneAt ?? task.updatedAt) : task.updatedAt} size="xs" c="dimmed" />
+      </Group>
+    </div>
+  );
+}
+
+// ---- The board ----
+
+function Column({
+  id,
+  label,
+  tasks,
+  on,
+  dragId,
+  setDragId,
+  onOpen,
+  onMove,
+}: {
+  id: ColumnId;
+  label: string;
+  tasks: TaskSummary[];
+  on: Map<string, AgentView[]>;
+  dragId: string | null;
+  setDragId: (id: string | null) => void;
+  onOpen: (t: TaskSummary) => void;
+  onMove: (t: TaskSummary, status: TaskStatus) => void;
+}) {
+  const [over, setOver] = useState(false);
+  const [all, setAll] = useState(false);
+  const shown = id === 'done' && !all ? tasks.slice(0, DONE_SHOWN) : tasks;
+  const target: TaskStatus = id;
+  const blocked = id === 'doing' ? tasks.filter((t) => t.status === 'blocked').length : 0;
+  return (
+    <Paper
+      className="am-task-column"
+      data-column={id}
+      data-over={over || undefined}
+      withBorder
+      radius="lg"
+      onDragOver={(e) => {
+        if (!dragId) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        setOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        const taskId = e.dataTransfer.getData(DRAG_TYPE) || dragId;
+        // Dropped back on its own column: nothing changes.
+        if (!taskId || tasks.some((t) => t.id === taskId)) return;
+        onMove({ id: taskId } as TaskSummary, target);
+      }}
+      style={{ '--am-column-color': `var(--mantine-color-${TASK_COLOR[target]}-filled)` } as CSSProperties}
+    >
+      <Group justify="space-between" mb="sm" px={4}>
+        <Group gap={8}>
+          <span className="am-task-column-dot" />
+          <Title order={2} size="h5">
+            {label}
+          </Title>
+          <Badge variant="light" color={TASK_COLOR[target]} size="sm">
+            {tasks.length}
+          </Badge>
+          {blocked > 0 && (
+            <Badge variant="light" color="red" size="sm">
+              {blocked} blocked
+            </Badge>
+          )}
+        </Group>
+      </Group>
+      <Stack gap={8} className="am-task-stack">
+        {shown.map((t) => (
+          <TaskCard
+            key={t.id}
+            task={t}
+            sessions={on.get(taskRef(t.project, t.key)) ?? []}
+            onOpen={() => onOpen(t)}
+            onMove={(s) => onMove(t, s)}
+            dragging={dragId === t.id}
+            onDragStart={(e) => {
+              e.dataTransfer.setData(DRAG_TYPE, t.id);
+              e.dataTransfer.effectAllowed = 'move';
+              setDragId(t.id);
+            }}
+            onDragEnd={() => setDragId(null)}
+          />
+        ))}
+        {tasks.length === 0 && (
+          <Text size="sm" c="dimmed" ta="center" py="lg" className="am-task-empty">
+            {dragId ? 'Drop here' : id === 'new' ? 'Nothing waiting' : id === 'doing' ? 'Nothing in progress' : 'Nothing done yet'}
+          </Text>
+        )}
+        {id === 'done' && tasks.length > DONE_SHOWN && (
+          <Button variant="subtle" size="xs" onClick={() => setAll((a) => !a)}>
+            {all ? 'Show the latest only' : `Show all ${tasks.length}`}
+          </Button>
+        )}
+      </Stack>
+    </Paper>
+  );
+}
+
+// ---- One task ----
+
+function TaskDrawer({
+  summary,
+  sessions,
+  groups,
+  onClose,
+  onChanged,
+}: {
+  summary: TaskSummary | null;
+  sessions: AgentView[];
+  groups: string[];
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const [task, setTask] = useState<Task | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState({ title: '', body: '', group: '', type: '' as WorkType | '', note: '' });
+  const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const id = summary?.id ?? null;
+  const version = summary?.updatedAt;
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+
+  useEffect(() => {
+    setEditing(false);
+    setConfirmDelete(false);
+    if (!id) setTask(null);
+  }, [id]);
+
+  // Loaded when it opens, and again when the list shows it changed (an agent moved it), unless
+  // you're editing it.
+  useEffect(() => {
+    if (!id || editingRef.current) return;
+    const controller = new AbortController();
+    api
+      .task(id, controller.signal)
+      .then((r) => setTask(r.task))
+      .catch((e) => {
+        if (!controller.signal.aborted) notifyError(e, "Couldn't load the task");
+      });
+    return () => controller.abort();
+  }, [id, version]);
+
+  const shown: Task | null = task && task.id === id ? task : null;
+
+  async function save(change: Partial<Pick<Task, 'title' | 'body' | 'group' | 'type' | 'note' | 'status'>>, done?: string) {
+    if (!shown) return;
+    setSaving(true);
+    try {
+      const res = await api.saveTask({ project: shown.project, key: shown.key, ...change });
+      setTask(res.stored);
+      setEditing(false);
+      onChanged();
+      if (done) notifySuccess(done);
+    } catch (e) {
+      notifyError(e, "Couldn't save the task");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function startEditing(t: Task) {
+    setDraft({ title: t.title, body: t.body ?? '', group: t.group ?? '', type: t.type ?? '', note: t.note ?? '' });
+    setEditing(true);
+  }
+
+  async function remove() {
+    if (!shown) return;
+    try {
+      await api.deleteTask(shown.id);
+      notifySuccess(`Deleted ${shown.key}`);
+      onChanged();
+      onClose();
+    } catch (e) {
+      notifyError(e, "Couldn't delete the task");
+    }
+  }
+
+  const head = shown ?? summary;
+  return (
+    <Drawer
+      opened={Boolean(summary)}
+      onClose={onClose}
+      position="right"
+      size="lg"
+      title={
+        head && (
+          <Group gap={8}>
+            <Code className="am-task-key">{head.key}</Code>
+            <Text size="sm" c="dimmed">
+              {head.project}
+            </Text>
+          </Group>
+        )
+      }
+    >
+      {head && (
+        <Stack gap="md">
+          {editing && shown ? (
+            <Stack gap="sm">
+              <TextInput label="Title" value={draft.title} maxLength={TASK_LIMITS.titleLength} onChange={(e) => setDraft({ ...draft, title: e.currentTarget.value })} data-autofocus />
+              <Textarea label="Description" description="Markdown" autosize minRows={6} maxRows={20} value={draft.body} maxLength={TASK_LIMITS.bodyLength} onChange={(e) => setDraft({ ...draft, body: e.currentTarget.value })} />
+              <Group grow>
+                <Autocomplete label="Sprint or group" data={groups} value={draft.group} maxLength={TASK_LIMITS.groupLength} onChange={(v) => setDraft({ ...draft, group: v })} />
+                <Select label="Kind of work" data={[...WORK_TYPES]} value={draft.type || null} clearable onChange={(v) => setDraft({ ...draft, type: (v ?? '') as WorkType | '' })} />
+              </Group>
+              <TextInput label="Note" description="What it's waiting on, or what's left" value={draft.note} maxLength={TASK_LIMITS.noteLength} onChange={(e) => setDraft({ ...draft, note: e.currentTarget.value })} />
+              <Group justify="flex-end">
+                <Button variant="default" onClick={() => setEditing(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  loading={saving}
+                  disabled={!draft.title.trim()}
+                  onClick={() =>
+                    save({
+                      title: draft.title.trim(),
+                      body: draft.body.trim() || null,
+                      group: draft.group.trim() || null,
+                      type: draft.type || null,
+                      note: draft.note.trim() || null,
+                    })
+                  }
+                >
+                  Save
+                </Button>
+              </Group>
+            </Stack>
+          ) : (
+            <>
+              <Group justify="space-between" align="flex-start" wrap="nowrap">
+                <Title order={2} size="h3">
+                  {head.title}
+                </Title>
+                {shown && (
+                  <Tooltip label="Edit">
+                    <ActionIcon variant="subtle" onClick={() => startEditing(shown)} aria-label="Edit the task">
+                      <IconPencil size={18} />
+                    </ActionIcon>
+                  </Tooltip>
+                )}
+              </Group>
+              <SegmentedControl
+                fullWidth
+                size="xs"
+                value={head.status}
+                disabled={!shown || saving}
+                onChange={(v) => save({ status: v as TaskStatus })}
+                data={TASK_STATUSES.map((s) => ({ value: s, label: TASK_STATUS_LABEL[s] }))}
+                color={TASK_COLOR[head.status]}
+              />
+              <Group gap={6}>
+                {head.group && (
+                  <Badge variant="default" radius="sm">
+                    {head.group}
+                  </Badge>
+                )}
+                {head.type && (
+                  <Badge variant="outline" color="gray" radius="sm">
+                    {head.type}
+                  </Badge>
+                )}
+              </Group>
+              {head.note && (
+                <Paper withBorder p="xs" radius="md" className="am-task-note" data-status={head.status}>
+                  <Text size="sm">{head.note}</Text>
+                </Paper>
+              )}
+              {sessions.length > 0 && (
+                <Group gap={6}>
+                  <Text size="sm" c="dimmed">
+                    On it now:
+                  </Text>
+                  {sessions.map((s) => (
+                    <SessionPill key={s.id} agent={s} />
+                  ))}
+                </Group>
+              )}
+              {shown?.body ? (
+                <Typography className="am-markdown" fz="sm">
+                  <Markdown remarkPlugins={[remarkGfm]} skipHtml>
+                    {shown.body}
+                  </Markdown>
+                </Typography>
+              ) : (
+                shown && (
+                  <Text size="sm" c="dimmed">
+                    No description.
+                  </Text>
+                )
+              )}
+            </>
+          )}
+
+          {shown && shown.history.length > 0 && (
+            <Box>
+              <Text size="sm" fw={600} mb="xs">
+                History
+              </Text>
+              <Timeline bulletSize={12} lineWidth={2} active={shown.history.length - 1}>
+                {[...shown.history].reverse().map((step, i) => (
+                  <Timeline.Item key={`${step.at}-${i}`} color={TASK_COLOR[step.status]} title={<Text size="sm">{TASK_STATUS_LABEL[step.status]}</Text>}>
+                    <Text size="xs" c="dimmed">
+                      {byWho(step.by)} · <RelativeTime iso={step.at} inherit />
+                    </Text>
+                    {step.note && <Text size="xs">{step.note}</Text>}
+                  </Timeline.Item>
+                ))}
+              </Timeline>
+            </Box>
+          )}
+
+          {shown && (
+            <Text size="xs" c="dimmed">
+              Added <RelativeTime iso={shown.createdAt} inherit />
+              {shown.keyName ? ` by ${shown.keyName}` : ' by you'}
+              {shown.source && (
+                <>
+                  {' '}
+                  from <Code fz="xs">{shown.source}</Code>
+                </>
+              )}
+              . Agents start it with <Code fz="xs">agentctl story "{shown.key}: …"</Code>
+            </Text>
+          )}
+
+          {shown && !editing && (
+            <Group justify="flex-end">
+              {confirmDelete ? (
+                <>
+                  <Text size="sm">Delete {shown.key} for good?</Text>
+                  <Button size="xs" variant="default" onClick={() => setConfirmDelete(false)}>
+                    Keep it
+                  </Button>
+                  <Button size="xs" color="red" onClick={remove}>
+                    Delete
+                  </Button>
+                </>
+              ) : (
+                <Button size="xs" variant="subtle" color="red" leftSection={<IconTrash size={14} />} onClick={() => setConfirmDelete(true)}>
+                  Delete
+                </Button>
+              )}
+            </Group>
+          )}
+        </Stack>
+      )}
+    </Drawer>
+  );
+}
+
+// ---- A new task ----
+
+function NewTask({ opened, onClose, project, projects, groups, onAdded }: { opened: boolean; onClose: () => void; project: string | null; projects: string[]; groups: string[]; onAdded: (t: Task) => void }) {
+  const [form, setForm] = useState({ project: '', title: '', body: '', group: '', type: '' as WorkType | '', status: 'new' as TaskStatus });
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (opened) setForm({ project: project ?? '', title: '', body: '', group: '', type: '', status: 'new' });
+  }, [opened, project]);
+
+  async function add() {
+    setSaving(true);
+    try {
+      const res = await api.saveTask({
+        project: form.project.trim(),
+        title: form.title.trim(),
+        create: true,
+        status: form.status,
+        ...(form.body.trim() ? { body: form.body.trim() } : {}),
+        ...(form.group.trim() ? { group: form.group.trim() } : {}),
+        ...(form.type ? { type: form.type } : {}),
+      });
+      notifySuccess(`Added ${res.stored.key}`);
+      onAdded(res.stored);
+      onClose();
+    } catch (e) {
+      notifyError(e, "Couldn't add the task");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal opened={opened} onClose={onClose} title="New task" size="lg">
+      <Stack gap="sm">
+        <Autocomplete label="Project" data={projects} value={form.project} onChange={(v) => setForm({ ...form, project: v })} required />
+        <TextInput label="Title" value={form.title} maxLength={TASK_LIMITS.titleLength} onChange={(e) => setForm({ ...form, title: e.currentTarget.value })} required data-autofocus />
+        <Textarea label="Description" description="Markdown: what it is, and how to tell it's done" autosize minRows={4} maxRows={14} value={form.body} maxLength={TASK_LIMITS.bodyLength} onChange={(e) => setForm({ ...form, body: e.currentTarget.value })} />
+        <Group grow>
+          <Autocomplete label="Sprint or group" data={groups} value={form.group} onChange={(v) => setForm({ ...form, group: v })} />
+          <Select label="Kind of work" data={[...WORK_TYPES]} value={form.type || null} clearable onChange={(v) => setForm({ ...form, type: (v ?? '') as WorkType | '' })} />
+        </Group>
+        <SegmentedControl
+          value={form.status}
+          onChange={(v) => setForm({ ...form, status: v as TaskStatus })}
+          data={(['new', 'doing'] as const).map((s) => ({ value: s, label: TASK_STATUS_LABEL[s] }))}
+        />
+        <Text size="xs" c="dimmed">
+          It gets the next free key (T-1, T-2...). Agents pick it up with agentctl tasks list.
+        </Text>
+        <Group justify="flex-end">
+          <Button variant="default" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={add} loading={saving} disabled={!form.project.trim() || !form.title.trim()}>
+            Add task
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+// ---- The page ----
+
+export function TasksPage() {
+  const { params, update } = useUrlState();
+  const { data, error, loading, updatedAt, refresh } = usePolling('tasks', loadTasks, { intervalMs: POLL_MS });
+  const agentsPoll = usePolling('tasks:agents', loadAgents, { intervalMs: POLL_MS });
+  /** Moves made here and not yet in a load: the board shows them at once. */
+  const [moved, setMoved] = useState<Record<string, TaskStatus>>({});
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+
+  // A load that has the move drops it from the pending ones.
+  useEffect(() => {
+    if (!data) return;
+    setMoved((m) => {
+      const left = Object.fromEntries(Object.entries(m).filter(([id, s]) => data.tasks.find((t) => t.id === id)?.status !== s));
+      return Object.keys(left).length === Object.keys(m).length ? m : left;
+    });
+  }, [data]);
+
+  const tasks = useMemo(() => (data?.tasks ?? []).map((t) => (moved[t.id] ? { ...t, status: moved[t.id]! } : t)), [data, moved]);
+  const on = useMemo(() => sessionsOnTasks(agentsPoll.data?.agents ?? []), [agentsPoll.data]);
+  const projects = useMemo(() => summarizeProjects(tasks, on), [tasks, on]);
+
+  const wanted = params.get('project');
+  const project = projects.find((p) => fold(p.name) === fold(wanted)) ?? projects[0] ?? null;
+  const search = params.get('q') ?? '';
+  const group = params.get('group');
+  const showDropped = params.get('dropped') === '1';
+  const openKey = params.get('task');
+
+  const projectTasks = useMemo(() => (project ? tasks.filter((t) => fold(t.project) === fold(project.name)) : []), [tasks, project]);
+  const groups = useMemo(() => groupsOf(projectTasks), [projectTasks]);
+  const filtered = useMemo(() => projectTasks.filter((t) => matchesSearch(t, search) && (!group || t.group === group)), [projectTasks, search, group]);
+  const open = openKey ? (projectTasks.find((t) => t.key === openKey.toUpperCase()) ?? null) : null;
+
+  async function move(task: TaskSummary, status: TaskStatus) {
+    const current = tasks.find((t) => t.id === task.id);
+    if (!current || current.status === status) return;
+    // Dropped on In progress: a blocked task stays blocked.
+    if (columnOf(current.status) === columnOf(status) && status === 'doing' && current.status === 'blocked') return;
+    setMoved((m) => ({ ...m, [current.id]: status }));
+    try {
+      await api.saveTask({ project: current.project, key: current.key, status });
+      refresh();
+    } catch (e) {
+      setMoved(({ [current.id]: _gone, ...rest }) => rest);
+      notifyError(e, `Couldn't move ${current.key}`);
+    }
+  }
+
+  const activeFilters = (search ? 1 : 0) + (group ? 1 : 0);
+
+  return (
+    <>
+      <PageHeader title="Tasks">
+        <UpdatedAgo updatedAt={updatedAt} error={error} />
+        <Button leftSection={<IconPlus size={16} />} onClick={() => setAdding(true)}>
+          New task
+        </Button>
+      </PageHeader>
+
+      {error && !data ? (
+        <LoadError message={error.message} onRetry={refresh} />
+      ) : loading && !data ? (
+        <TableSkeleton rows={8} />
+      ) : projects.length === 0 ? (
+        <EmptyState title="No tasks yet">
+          <Text size="sm" c="dimmed" maw={560} ta="center">
+            Each project's backlog shows here as a board: New, In progress and Done. Add one with New task, or have an agent do it with{' '}
+            <Code>agentctl tasks add "&lt;title&gt;"</Code>, or bring in a folder of task files with <Code>agentctl tasks import &lt;folder&gt;</Code>.
+          </Text>
+        </EmptyState>
+      ) : (
+        <>
+          <div className="am-task-projects" role="group" aria-label="Projects">
+            {projects.map((p) => (
+              <ProjectTile key={p.name} project={p} selected={p === project} onSelect={() => update({ project: p.name, group: null, task: null })} />
+            ))}
+          </div>
+
+          <FilterBar activeCount={activeFilters}>
+            <DebouncedTextInput
+              value={search}
+              onCommit={(v: string) => update({ q: v || null })}
+              placeholder="Search tasks"
+              leftSection={<IconSearch size={14} />}
+              aria-label="Search tasks"
+              w={240}
+            />
+            {groups.length > 0 && (
+              <Select
+                placeholder="Every sprint"
+                aria-label="Sprint or group"
+                data={groups}
+                value={group}
+                onChange={(v) => update({ group: v })}
+                clearable
+                searchable
+                w={260}
+              />
+            )}
+            <Switch label="Show dropped" checked={showDropped} onChange={(e) => update({ dropped: e.currentTarget.checked ? '1' : null })} mb={6} />
+            {activeFilters > 0 && (
+              <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ q: null, group: null })} mb={4}>
+                Clear
+              </Button>
+            )}
+          </FilterBar>
+
+          <div className="am-task-board">
+            {COLUMNS.map((c) => (
+              <Column
+                key={c.id}
+                id={c.id}
+                label={c.label}
+                tasks={columnTasks(c.id, filtered, on, showDropped)}
+                on={on}
+                dragId={dragId}
+                setDragId={setDragId}
+                onOpen={(t) => update({ task: t.key })}
+                onMove={(t, s) => void move(t, s)}
+              />
+            ))}
+          </div>
+        </>
+      )}
+
+      <TaskDrawer
+        summary={open}
+        sessions={open ? (on.get(taskRef(open.project, open.key)) ?? []) : []}
+        groups={groups}
+        onClose={() => update({ task: null })}
+        onChanged={refresh}
+      />
+      <NewTask
+        opened={adding}
+        onClose={() => setAdding(false)}
+        project={project?.name ?? null}
+        projects={projects.map((p) => p.name)}
+        groups={groups}
+        onAdded={(t) => {
+          refresh();
+          update({ project: t.project, task: t.key });
+        }}
+      />
+    </>
+  );
+}

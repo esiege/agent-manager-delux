@@ -1,0 +1,248 @@
+/* The Tasks tab: project tiles, then the board's three columns of cards. */
+
+.am-task-projects {
+  display: flex;
+  gap: 10px;
+  margin-bottom: var(--mantine-spacing-md);
+  padding-bottom: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.am-task-project {
+  flex: 0 0 220px;
+  padding: 10px 12px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-lg);
+  background: var(--mantine-color-body);
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.am-task-project:hover {
+  box-shadow: var(--mantine-shadow-sm);
+}
+
+.am-task-project[data-selected] {
+  border-color: var(--mantine-primary-color-filled);
+  box-shadow: 0 0 0 1px var(--mantine-primary-color-filled);
+}
+
+.am-task-project:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
+/* Someone is on one of its tasks right now. */
+.am-task-live-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mantine-color-blue-filled);
+  animation: am-task-pulse 1.8s ease-out infinite;
+}
+
+@keyframes am-task-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--mantine-color-blue-filled) 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 7px transparent;
+  }
+}
+
+.am-task-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--mantine-spacing-md);
+  align-items: start;
+}
+
+@media (max-width: 62em) {
+  .am-task-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.am-task-column {
+  padding: 12px 10px;
+  min-height: 160px;
+  border-top: 3px solid var(--am-column-color);
+  background: color-mix(in srgb, var(--am-column-color) 4%, var(--mantine-color-body));
+  transition:
+    background-color 120ms ease,
+    outline-color 120ms ease;
+  outline: 2px dashed transparent;
+  outline-offset: -4px;
+}
+
+.am-task-column[data-over] {
+  background: color-mix(in srgb, var(--am-column-color) 12%, var(--mantine-color-body));
+  outline-color: var(--am-column-color);
+}
+
+.am-task-column-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--am-column-color);
+}
+
+.am-task-empty {
+  border: 1px dashed var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+}
+
+.am-task-card {
+  position: relative;
+  overflow: hidden;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--mantine-color-body);
+  cursor: grab;
+  transition:
+    box-shadow 120ms ease,
+    transform 120ms ease,
+    opacity 120ms ease;
+}
+
+/* The status's color down the left edge. */
+.am-task-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--am-task-color, var(--mantine-color-gray-5));
+}
+
+.am-task-card[data-status='doing'] {
+  --am-task-color: var(--mantine-color-blue-filled);
+}
+.am-task-card[data-status='blocked'] {
+  --am-task-color: var(--mantine-color-red-filled);
+}
+.am-task-card[data-status='done'] {
+  --am-task-color: var(--mantine-color-teal-filled);
+}
+.am-task-card[data-status='dropped'] {
+  --am-task-color: var(--mantine-color-gray-4);
+  opacity: 0.7;
+}
+
+/* A session is working on it now: a light runs along the top edge, as on the Dashboard's tiles. */
+.am-task-card[data-working]::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(90deg, var(--mantine-color-blue-filled) 0 35%, color-mix(in srgb, var(--mantine-color-blue-filled) 30%, transparent) 50%, var(--mantine-color-blue-filled) 65% 100%);
+  background-size: 300% 100%;
+  animation: am-task-run 2.4s linear infinite;
+}
+
+@keyframes am-task-run {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+.am-task-card:hover {
+  box-shadow: var(--mantine-shadow-sm);
+  transform: translateY(-1px);
+}
+
+.am-task-card:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
+.am-task-card[data-dragging] {
+  opacity: 0.4;
+  cursor: grabbing;
+}
+
+.am-task-grip {
+  flex: none;
+  color: var(--mantine-color-dimmed);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.am-task-card:hover .am-task-grip {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .am-task-grip {
+    display: none;
+  }
+}
+
+.am-task-key {
+  flex: none;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.am-task-group {
+  max-width: 100%;
+  text-transform: none;
+}
+
+.am-task-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+/* A session on the task: its state's color, pulsing while it works. */
+.am-task-session {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 1px 8px 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--am-session-color) 12%, transparent);
+  color: var(--mantine-color-text);
+  font-size: var(--mantine-font-size-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.am-task-session-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--am-session-color);
+}
+
+.am-task-session[data-state='working'] .am-task-session-dot {
+  animation: am-task-pulse 1.8s ease-out infinite;
+}
+
+.am-task-note[data-status='blocked'] {
+  border-color: var(--mantine-color-red-light-color);
+  background: var(--mantine-color-red-light);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-task-live-dot,
+  .am-task-session[data-state='working'] .am-task-session-dot,
+  .am-task-card[data-working]::after {
+    animation: none;
+  }
+  .am-task-card:hover {
+    transform: none;
+  }
+}
