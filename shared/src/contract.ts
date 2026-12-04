@@ -250,12 +250,55 @@ export interface SystemUsage {
   /** When it was measured, ISO 8601. */
   at: string;
   cpu: { percent: number; cores: number; model: string };
-  memory: { usedBytes: number; totalBytes: number };
+  memory: {
+    usedBytes: number;
+    totalBytes: number;
+    /**
+     * Memory the programs have committed (asked for), whether it sits in RAM, compressed or in the
+     * page file, and the most there can be: RAM plus the page file. Windows only.
+     */
+    commit?: { usedBytes: number; limitBytes: number };
+    /** What uses it, from the process list (reporter/src/memory.ts), largest first by kind. Missing from older agentctl. */
+    uses?: MemoryUse[];
+  };
   /** The busiest GPU engine, as Task Manager shows it; null when it couldn't be read. Missing with no GPU found. */
   gpu?: { percent: number | null; names: string[]; memUsedBytes?: number; memTotalBytes?: number };
   /** Its fixed drives. */
   disks: { name: string; usedBytes: number; totalBytes: number }[];
 }
+
+export const MEMORY_USE_KINDS = ['session', 'app', 'rest'] as const;
+/** session: a Claude Code session and every process it started; app: one program's processes; rest: the smaller programs together. */
+export type MemoryUseKind = (typeof MEMORY_USE_KINDS)[number];
+
+/** One thing using a PC's memory, as its heartbeat measured it. */
+export interface MemoryUse {
+  kind: MemoryUseKind;
+  /** The program's process name (without .exe), or the session's name. */
+  name: string;
+  /** A session's agent id and project. */
+  agentId?: string;
+  project?: string;
+  processes: number;
+  /** In RAM now: the working set (RSS on macOS and Linux). */
+  ramBytes: number;
+  /** Committed (private bytes): what it asked for, in RAM, compressed or in the page file. Windows only. */
+  committedBytes?: number;
+  /** A session's processes by program, largest first: Claude Code itself, its shells, tools and what they started. */
+  parts?: MemoryPart[];
+}
+
+export interface MemoryPart {
+  name: string;
+  processes: number;
+  ramBytes: number;
+  committedBytes?: number;
+}
+
+/** At most this many uses per heartbeat: the sessions, then the biggest programs. */
+export const MEMORY_USES_MAX = 60;
+/** At most this many parts per session. */
+export const MEMORY_PARTS_MAX = 4;
 
 /** The agentctl a PC runs, as its heartbeat tells it. */
 export interface AgentctlState {

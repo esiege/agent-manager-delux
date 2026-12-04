@@ -51,7 +51,7 @@ And you can see where it all went. Reporting splits the hours and tokens by kind
 - **Live status.** Every session on every PC: working, waiting on you, idle, or stopped. Closed windows are noticed within a minute.
 - **What each one is doing.** The story it's working on, its current step, and your latest prompt to it.
 - **Finished work, with what to check.** When an agent finishes, it reports what it did in a few bullets, a list of things for you to check, and a link to the commit.
-- **Reporting.** Work sorted by type (features, bug fixes, docs and so on), with the tokens each kind of work used.
+- **Reporting.** Work sorted by type (features, bug fixes, docs and so on), with the tokens each kind of work used, and what uses each PC's memory, down to each Claude Code session.
 - **Phone alerts** through [ntfy](https://ntfy.sh) when an agent finishes, waits on you, fails, or is cut off mid-request. You can limit them to certain projects.
 - **Messages to an idle session** from its page. The setup instructions turn them on; `agentctl install --no-messages` turns them off on a PC.
 - **Other agents and services** can report through the same API. Any agent sets itself up by reading the instructions page the site serves.
@@ -176,6 +176,8 @@ The Plan view measures the same tokens against your subscription's allowance:
 Computer usage, at the bottom of the page: each PC's CPU, memory, GPU and disks, measured every minute while a Claude Code session is open on it.
 
 ![Computer usage: one row per PC with bars for CPU, memory, GPU and each disk.](Docs/screenshots/reporting/computer-usage.png)
+
+Memory, below it: what uses each PC's memory. Each Claude Code session counts with everything it started (its shells, MCP servers, dev servers and game builds), then come the biggest programs, the smaller ones together, and Windows itself. Each row shows how much is in RAM and how much is committed: what doesn't fit in RAM is compressed or sits in the page file, which slows the PC down.
 
 </details>
 

@@ -38,6 +38,12 @@ import {
   WORK_TYPES,
   type AgentctlState,
   type SystemUsage,
+  MEMORY_PARTS_MAX,
+  MEMORY_USE_KINDS,
+  MEMORY_USES_MAX,
+  type MemoryPart,
+  type MemoryUse,
+  type MemoryUseKind,
   type AgentctlUpdateAttempt,
   type AgentKind,
   type AlertChannel,
@@ -423,6 +429,14 @@ export function readSystemUsage(raw: unknown): SystemUsage | undefined {
     memory: { usedBytes, totalBytes },
     disks: [],
   };
+  if (m.commit && typeof m.commit === 'object' && !Array.isArray(m.commit)) {
+    const k = m.commit as Record<string, unknown>;
+    const used = num(k.usedBytes);
+    const limit = num(k.limitBytes);
+    if (used !== null && limit) out.memory.commit = { usedBytes: Math.min(used, limit), limitBytes: limit };
+  }
+  const uses = readMemoryUses(m.uses);
+  if (uses.length) out.memory.uses = uses;
   if (gpu && typeof gpu === 'object' && !Array.isArray(gpu)) {
     const g = gpu as Record<string, unknown>;
     const names = Array.isArray(g.names) ? g.names.slice(0, 8).map((n) => text(n)).filter(Boolean) : [];
@@ -444,6 +458,49 @@ export function readSystemUsage(raw: unknown): SystemUsage | undefined {
       if (!text(name, 60) || used === null || !total) continue;
       out.disks.push({ name: text(name, 60), usedBytes: Math.min(used, total), totalBytes: total });
     }
+  }
+  return out;
+}
+
+/** The bytes a process or group uses: in RAM, and committed when it was read. Null when RAM doesn't read. */
+function readMemoryBytes(r: Record<string, unknown>): Pick<MemoryPart, 'processes' | 'ramBytes' | 'committedBytes'> | null {
+  const ramBytes = num(r.ramBytes);
+  if (ramBytes === null) return null;
+  const out: Pick<MemoryPart, 'processes' | 'ramBytes' | 'committedBytes'> = { processes: Math.floor(num(r.processes, 1e6) ?? 0), ramBytes };
+  const committed = num(r.committedBytes);
+  if (committed !== null) out.committedBytes = committed;
+  return out;
+}
+
+/** What uses a PC's memory; entries that don't read are left out. */
+function readMemoryUses(raw: unknown): MemoryUse[] {
+  if (!Array.isArray(raw)) return [];
+  const out: MemoryUse[] = [];
+  for (const u of raw.slice(0, MEMORY_USES_MAX)) {
+    if (!u || typeof u !== 'object' || Array.isArray(u)) continue;
+    const r = u as Record<string, unknown>;
+    const kind = MEMORY_USE_KINDS.includes(r.kind as MemoryUseKind) ? (r.kind as MemoryUseKind) : null;
+    const name = text(r.name, LIMITS.nameLength);
+    const bytes = readMemoryBytes(r);
+    if (!kind || !name || !bytes) continue;
+    const one: MemoryUse = { kind, name, ...bytes };
+    if (kind === 'session') {
+      const agentId = text(r.agentId, LIMITS.idLength);
+      const project = text(r.project, LIMITS.nameLength);
+      if (agentId) one.agentId = agentId;
+      if (project) one.project = project;
+    }
+    if (Array.isArray(r.parts)) {
+      const parts: MemoryPart[] = [];
+      for (const p of r.parts.slice(0, MEMORY_PARTS_MAX)) {
+        if (!p || typeof p !== 'object' || Array.isArray(p)) continue;
+        const pName = text((p as Record<string, unknown>).name, LIMITS.nameLength);
+        const pBytes = readMemoryBytes(p as Record<string, unknown>);
+        if (pName && pBytes) parts.push({ name: pName, ...pBytes });
+      }
+      if (parts.length) one.parts = parts;
+    }
+    out.push(one);
   }
   return out;
 }

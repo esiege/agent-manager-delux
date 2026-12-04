@@ -1,12 +1,13 @@
 // The Reporting tab's "Computer usage": each PC's CPU, memory, GPU and disks, as its heartbeat
 // last measured them (reporter/src/system.ts). A PC's heartbeat runs while a Claude Code session
-// is open on it, so a PC with none shows its last reading, dimmed.
+// is open on it, so a PC with none shows its last reading, dimmed. The page loads the PCs once
+// (useComputers) for this and for the memory breakdown (MemoryBreakdown.tsx).
 
 import type { AgentctlStatusResponse, MachineRecord, SystemUsage } from '@agent-manager-delux/shared';
 import { Badge, Group, Progress, Stack, Table, Text, Tooltip } from '@mantine/core';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api';
-import { usePolling } from '../lib/usePolling';
+import { usePolling, type Polled } from '../lib/usePolling';
 import { MachineName, machineLabel } from './MachineName';
 import { LoadError, TableSkeleton } from './States';
 import { RelativeTime } from './Time';
@@ -15,8 +16,36 @@ const POLL_MS = 30_000;
 /** A heartbeat comes every minute; past this the PC is taken to be off, or without a session open. */
 const LIVE_MS = 3 * 60_000;
 
+/** The PCs and what their heartbeats measured, reloaded every 30 s. */
+export function useComputers(): Polled<AgentctlStatusResponse> {
+  return usePolling<AgentctlStatusResponse>('computer-usage', (signal) => api.agentctl(signal), { intervalMs: POLL_MS });
+}
+
+export type MeasuredMachine = MachineRecord & { system: SystemUsage };
+
+export const isLive = (m: MachineRecord, now: number) => now - Date.parse(m.beatAt) < LIVE_MS;
+
+/** Each PC once, at its latest heartbeat: those measured (live first, then by name), and those that send no usage yet. */
+export function measuredMachines(data: AgentctlStatusResponse): { measured: MeasuredMachine[]; without: string[]; now: number } {
+  // The server's clock, as of this load: a reload comes every 30 s.
+  const now = Date.parse(data.now);
+  const names = data.machineNames ?? {};
+  const seen = new Set<string>();
+  const measured: MeasuredMachine[] = [];
+  const without: string[] = [];
+  for (const m of [...data.machines].sort((a, b) => b.beatAt.localeCompare(a.beatAt))) {
+    if (seen.has(m.machine)) continue;
+    seen.add(m.machine);
+    if (m.system) measured.push(m as MeasuredMachine);
+    else without.push(m.machine);
+  }
+  measured.sort((a, b) => Number(!isLive(a, now)) - Number(!isLive(b, now)) || machineLabel(a.machine, names).localeCompare(machineLabel(b.machine, names)));
+  return { measured, without, now };
+}
+
 const GB = 1024 ** 3;
-function size(bytes: number): string {
+export function size(bytes: number): string {
+  if (bytes < GB) return `${Math.round(bytes / 1024 ** 2)} MB`;
   if (bytes >= 1024 * GB) return `${(bytes / (1024 * GB)).toFixed(1)} TB`;
   return `${bytes >= 100 * GB ? Math.round(bytes / GB) : (bytes / GB).toFixed(1)} GB`;
 }
@@ -57,9 +86,9 @@ function Meter({ percent, live, label, note, tip }: { percent: number; live: boo
 
 const share = (used: number, total: number) => (total > 0 ? (used / total) * 100 : 0);
 
-function Row({ m, names, now }: { m: MachineRecord & { system: SystemUsage }; names: Record<string, string>; now: number }) {
+function Row({ m, names, now }: { m: MeasuredMachine; names: Record<string, string>; now: number }) {
   const s = m.system;
-  const live = now - Date.parse(m.beatAt) < LIVE_MS;
+  const live = isLive(m, now);
   const gpu = s.gpu;
   return (
     <Table.Tr style={live ? undefined : { opacity: 0.6 }}>
@@ -127,28 +156,11 @@ function Row({ m, names, now }: { m: MachineRecord & { system: SystemUsage }; na
   );
 }
 
-export function ComputerUsage() {
-  const { data, error, refresh } = usePolling<AgentctlStatusResponse>('computer-usage', (signal) => api.agentctl(signal), { intervalMs: POLL_MS });
+export function ComputerUsage({ computers }: { computers: Polled<AgentctlStatusResponse> }) {
+  const { data, error, refresh } = computers;
   if (!data) return error ? <LoadError message={error.message} onRetry={refresh} /> : <TableSkeleton rows={2} />;
-  // The server's clock, as of this load: a reload comes every 30 s.
-  const now = Date.parse(data.now);
-
   const names = data.machineNames ?? {};
-  const seen = new Set<string>();
-  const measured: (MachineRecord & { system: SystemUsage })[] = [];
-  const without: string[] = [];
-  for (const m of [...data.machines].sort((a, b) => b.beatAt.localeCompare(a.beatAt))) {
-    if (seen.has(m.machine)) continue;
-    seen.add(m.machine);
-    if (m.system) measured.push(m as MachineRecord & { system: SystemUsage });
-    else without.push(m.machine);
-  }
-  // Live PCs first, then by name.
-  measured.sort((a, b) => {
-    const la = now - Date.parse(a.beatAt) < LIVE_MS ? 0 : 1;
-    const lb = now - Date.parse(b.beatAt) < LIVE_MS ? 0 : 1;
-    return la - lb || machineLabel(a.machine, names).localeCompare(machineLabel(b.machine, names));
-  });
+  const { measured, without, now } = measuredMachines(data);
 
   return (
     <Stack gap="xs">
