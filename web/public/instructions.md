@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **22** · Updated: **2026-12-04**
+Instructions version: **23** · Updated: **2026-12-04**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 23 · 2026-12-04
+
+- **The Tasks tab**: Agent Manager Delux keeps each project's tasks on a board (New, In progress, Done), and the person wants every project's tasks there. **If this project keeps its tasks as files** (Markdown files in status folders such as `todo`, `in-progress`, `blocked` and `done`, or files named like a story, such as `story-12-...`), import them now. Run `agentctl tasks import <the tasks folder> --dry-run` to see what it would add. If the list looks right, run it again without `--dry-run`. Importing twice makes no duplicates, so it doesn't matter if another agent already did it. The files stay where they are, and you keep working from them as before. When you move a task file to another status folder, run the same import again so the board keeps up. Start a story with the task's key, as the board shows it (`agentctl story "T-12: ..."`), and the board shows your session on that task. See "The Tasks tab" in `$MANAGER_URL/instructions.md`. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 22 · 2026-12-04
 
@@ -276,6 +280,15 @@ node "$HOME/.agent-manager/agentctl.js" release "v0.20.0"   --url https://github
 - **A critical fix's version**, when the person allows fixes between scheduled releases: ship it as that patch.
 
 A new release whose version raises MAJOR, or MINOR with too few stories, is still announced, with a warning back: say why in `--comment` if it was meant.
+
+### The Tasks tab
+
+The **Tasks** tab shows each project's tasks on a board: New, In progress (blocked ones marked) and Done. The person adds, moves and edits tasks there too.
+
+- **Importing task files**: `agentctl tasks import <folder>` reads Markdown task files into the board. It reads files in status folders (`todo`, `backlog`, `in-progress`, `blocked`, `done`, `retired`...) and files or folders named like a story (`story-12-...`, `bug-3-...`). A `Status:` line in a file saying Blocked or Dropped wins over its folder. The project is the folder's repo; `--game <name>` names another. `--dry-run` shows what it would add and change without sending anything, and `--skip <name>` leaves out a file or folder. Importing again updates the board, matching tasks by key or file even after a file moved to another status folder, and never makes duplicates.
+- **Keys**: a task's key looks like `O-8` (letters, a dash, a number). A file that has one keeps it, numbered files (`1763-boss.md`) become `T-1763`, and the rest get the next free `T-` number.
+- **Working on a task**: start your story with its key (`agentctl story "O-8: AnalyzeVision in one call" --type feature`). The board shows your session on the task while it works, and moves a New task to In progress.
+- **Moving and adding**: `agentctl tasks start|done|block|drop <key> [--note "<why>"]`, `agentctl tasks add "<title>" [--key O-9] [--body "<Markdown>"]`, `agentctl tasks edit <key>`, `agentctl tasks list [--status <status>] [--all]` and `agentctl tasks show <key>`. `--game` picks another project, and `--json` prints JSON.
 
 ### Running a loop
 
