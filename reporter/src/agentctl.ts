@@ -62,6 +62,7 @@ import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
 import { commitInfo, findRepoRoot, hasUncommittedChanges, projectName, readBranch, readHead, resolveOwnCommit } from './git';
 import { compactLoopReminder, planHook, type HookInput, type PlannedReport } from './hook';
+import { cadenceNotice } from './loopCadence';
 import { removeAllInboxes, syncInbox } from './inbox';
 import { paths } from './paths';
 import { ancestors, isAlive } from './proc';
@@ -174,8 +175,10 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Run it at the start of every run of a loop (work you repeat on a schedule). It makes the
       loop on the Loops tab the first time, starts the run's timer, and prints what to follow:
       the loop's instructions (the person can edit them there, so these are the ones in force),
-      their comments, a cadence they asked for, or that they paused it. --every is how often the
-      loop runs now: 5m, 30m, 1h, 1d. --instructions is kept only while the loop has none.
+      their comments, the cadence in force (schedule the next run by it), or that they paused it.
+      --every is how often the loop runs: 5m, 30m, 1h, 1d. Once the person sets a cadence on the
+      Loops tab, theirs is in force and --every doesn't change it. --instructions is kept only
+      while the loop has none.
       --status starts the run in that status (see loop status).
       Until the request ends, its tokens and finished work (agentctl done) count for the loop.
   agentctl loop status "<what it's doing now>"
@@ -202,7 +205,8 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl loop set "<name>" [--every <cadence>] [--instructions "<Markdown>"]
                   [--instructions-file <file>] [--game <name>]
       Changes the loop's instructions, or says the cadence it runs at now (after rescheduling
-      it, such as when the person asked for another one).
+      it, such as when the person set another one). A cadence the person set on the Loops tab
+      stays theirs: --every confirms it, and any other value is refused.
   agentctl loop reply "<name>" <comment id> "<answer>" [--game <name>]
       Answers one of the person's comments on the loop.
   agentctl loop review "<name>" <review id> --start | --file <answer.json> [--game <name>]
@@ -827,7 +831,8 @@ async function loopCommand(args: ParsedArgs) {
     if ('json' in flags) return console.log(JSON.stringify(mine, null, 2));
     if (mine.length === 0) return console.log(`No loops yet${project ? ` for ${project}` : ''}.`);
     for (const l of mine) {
-      const cadence = l.cadenceSeconds ? `every ${formatCadence(l.cadenceSeconds)}` : 'no cadence given';
+      const by = l.cadenceBy === 'owner' ? ' (set on the Loops tab)' : l.cadenceBy === 'auto' ? ' (auto)' : '';
+      const cadence = l.cadenceSeconds ? `every ${formatCadence(l.cadenceSeconds)}${by}` : 'no cadence given';
       console.log(`${l.project ?? l.agentName}  "${l.name}"  ${cadence}${l.paused ? '  PAUSED' : ''}  ${l.runCount} runs, last ${l.lastRunAt ? loopStamp(l.lastRunAt) : 'never'}`);
     }
     return;
@@ -850,26 +855,33 @@ async function loopCommand(args: ParsedArgs) {
     });
     const loop = res.stored;
     for (const w of res.warnings) console.log(`Note: ${w}`);
-    writeContext(s.sessionId, { ...readContext(s.sessionId), loop: { id: loop.id, name: loop.name }, loopRan: { name: loop.name, every: flags.every?.trim() || null, at: new Date().toISOString() } });
-    if ('json' in flags) return console.log(JSON.stringify({ id: loop.id, runId: res.runId, url: res.loopUrl, paused: loop.paused, wantedCadenceSeconds: loop.wantedCadenceSeconds, instructions: loop.instructions, instructionsChanged: res.instructionsChanged, comments: res.comments }));
+    // The cadence in force, for the reminder after a compaction: the person's when they set one.
+    const every = loop.cadenceSeconds ? cadenceFlag(loop.cadenceSeconds) : flags.every?.trim() || null;
+    writeContext(s.sessionId, { ...readContext(s.sessionId), loop: { id: loop.id, name: loop.name }, loopRan: { name: loop.name, every, at: new Date().toISOString() } });
+    if ('json' in flags) {
+      return console.log(
+        JSON.stringify({
+          id: loop.id,
+          runId: res.runId,
+          url: res.loopUrl,
+          paused: loop.paused,
+          // The cadence in force, and who set it: the person's (owner) or auto's isn't the agent's to change.
+          cadenceSeconds: loop.cadenceSeconds,
+          cadenceBy: loop.cadenceBy ?? 'agent',
+          cadenceLate: res.cadenceLate ?? null,
+          wantedCadenceSeconds: null,
+          instructions: loop.instructions,
+          instructionsChanged: res.instructionsChanged,
+          comments: res.comments,
+        }),
+      );
+    }
     const quoted = `"${loop.name}"`;
     console.log(`Loop ${quoted}, run ${loop.runCount}: ${res.loopUrl}`);
     if (loop.paused) {
       console.log(`\nPAUSED: the person paused this loop. Do nothing this run. End it with\n  agentctl loop end "Paused" --idle\nand stop. While it's paused, run it every 30 minutes whatever its cadence, and go back to its own cadence on the first run that isn't paused.`);
     }
-    if (loop.wantedCadenceSeconds) {
-      const now = loop.cadenceSeconds ? `it runs every ${formatCadence(loop.cadenceSeconds)} now` : 'it gave no cadence so far';
-      console.log(
-        `\nCadence: the person asked for every ${formatCadence(loop.wantedCadenceSeconds)} (${now}). Reschedule the loop for real (cancel the schedule that wakes this session now and make one for the new cadence), then confirm it:\n  agentctl loop set ${quoted} --every ${cadenceFlag(loop.wantedCadenceSeconds)}\nThe Loops tab checks the gap before the next run against it.`,
-      );
-    } else if (res.cadenceLate) {
-      const { seconds, gapSeconds } = res.cadenceLate;
-      console.log(
-        `\nCadence: LATE. This run came ${formatCadence(Math.max(60, gapSeconds))} after the last one, but the loop says it runs every ${formatCadence(seconds)}: the schedule that wakes this session didn't change. Cancel it and make one for every ${formatCadence(seconds)} now (a fixed interval, not a wait you pick), then confirm:\n  agentctl loop set ${quoted} --every ${cadenceFlag(seconds)}`,
-      );
-    } else if (!loop.cadenceSeconds) {
-      console.log(`\nCadence: not given yet, so the Loops tab can't show its timer. Say how often it runs:\n  agentctl loop set ${quoted} --every <5m|30m|1h|1d>`);
-    }
+    console.log(`\n${cadenceNotice(loop, res.cadenceLate)}`);
     const fromPerson = res.comments.filter((c) => !c.byAgent);
     const fromAgents = res.comments.filter((c) => c.byAgent);
     if (fromPerson.length) {
@@ -989,7 +1001,10 @@ async function loopCommand(args: ParsedArgs) {
       ...(cadenceSeconds !== undefined ? { cadenceSeconds } : {}),
       ...(instructions ? { instructions } : {}),
     });
-    const said = [instructions ? `instructions saved (revision ${res.stored.instructionsRev})` : '', cadenceSeconds !== undefined ? `runs every ${formatCadence(cadenceSeconds)}` : ''].filter(Boolean);
+    for (const w of res.warnings) console.log(`Note: ${w}`);
+    const kept = res.stored.cadenceSeconds;
+    const cadence = cadenceSeconds === undefined ? '' : kept === cadenceSeconds ? `runs every ${formatCadence(cadenceSeconds)}` : `cadence unchanged: every ${kept ? formatCadence(kept) : 'none'}`;
+    const said = [instructions ? `instructions saved (revision ${res.stored.instructionsRev})` : '', cadence].filter(Boolean);
     console.log(`Loop "${res.stored.name}": ${said.join(', ')}.`);
     return;
   }

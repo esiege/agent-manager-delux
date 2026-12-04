@@ -55,6 +55,8 @@ import {
   validateLoopRun,
   validateLoopSet,
   validateLoopUpdate,
+  validateLoopCadenceAll,
+  type LoopCadenceAllResponse,
   type Agent,
   type AgentEvent,
   type Loop,
@@ -103,7 +105,28 @@ async function agentFor(ctx: Ctx, agentId: string): Promise<Agent> {
 async function loopOr404(ctx: Ctx, id: string): Promise<Loop> {
   const loop = await ctx.store.getLoop(id);
   if (!loop) throw new HttpError(404, `No loop with id ${id}`);
+  return settleWanted(loop);
+}
+
+/**
+ * From before what the owner picks was the cadence in force: a cadence they asked for, waiting on
+ * its agent to confirm it (wantedCadenceSeconds), is the one in force now; one its agent confirmed
+ * and still runs at stays theirs.
+ */
+function settleWanted(loop: Loop): Loop {
+  const wanted = loop.wantedCadenceSeconds;
+  const c = loop.cadenceChange;
+  if (wanted) return { ...loop, cadenceSeconds: wanted, cadenceBy: c?.by === 'auto' ? 'auto' : 'owner', wantedCadenceSeconds: null };
+  if (!loop.cadenceBy && c && c.seconds === loop.cadenceSeconds) return { ...loop, cadenceBy: c.by === 'auto' ? 'auto' : 'owner' };
   return loop;
+}
+
+/** The owner's cadence (or auto's) is the one in force: an agent's --every doesn't change it. */
+const cadenceHeld = (loop: Loop) => loop.cadenceBy === 'owner' || loop.cadenceBy === 'auto';
+
+/** Who set the cadence, for the agent: "the person set it on the Loops tab". */
+function cadenceSetText(loop: Loop): string {
+  return loop.cadenceBy === 'auto' ? 'the Loops tab set it to follow how long its runs take (auto)' : 'the person set it on the Loops tab';
 }
 
 /** The loop with new instructions, counted as a new revision when they differ. */
@@ -205,8 +228,8 @@ function countJobs(loop: Loop, at: string): Loop {
 }
 
 /**
- * A loop on auto asks for the cadence its runs take, when that's far enough from the one it runs at
- * (a quarter off, and at least a minute) to be worth the agent rescheduling.
+ * A loop on auto sets the cadence its runs take, when that's far enough from the one in force (a
+ * quarter off, and at least a minute) to be worth the agent rescheduling.
  */
 function followRuns(loop: Loop, at: string): Loop {
   if (!loop.autoCadence) return loop;
@@ -214,7 +237,7 @@ function followRuns(loop: Loop, at: string): Loop {
   if (fit === null) return loop;
   const now = loop.cadenceSeconds;
   const close = now !== null && Math.abs(fit - now) < Math.max(60, now * 0.25);
-  return askCadence(loop, { ...loop, wantedCadenceSeconds: close ? null : fit }, at, 'auto');
+  return close ? { ...loop, cadenceBy: 'auto' } : setCadence(loop, fit, 'auto', at);
 }
 
 const lastCadenceStep = (c: CadenceChange) => c.steps[c.steps.length - 1]!.step;
@@ -224,15 +247,16 @@ function withCadenceStep(loop: Loop, step: CadenceStep): Loop {
   return { ...loop, cadenceChange: { ...c, steps: [...c.steps, step].slice(-LIMITS.loopCadenceStepsKept) } };
 }
 
-/** A cadence newly asked for starts its steps; one taken back before the agent rescheduled drops them. */
-function askCadence(before: Loop, loop: Loop, at: string, by: CadenceChange['by']): Loop {
-  const want = loop.wantedCadenceSeconds;
-  if (want === before.wantedCadenceSeconds) return loop;
-  if (!want) {
-    const c = loop.cadenceChange;
-    return c && !c.steps.some((s) => s.step === 'rescheduled') ? { ...loop, cadenceChange: null } : loop;
-  }
-  return { ...loop, cadenceChange: { seconds: want, fromSeconds: loop.cadenceSeconds, by, steps: [{ step: 'asked', at }] } };
+/**
+ * The owner (or auto) sets the cadence: it's the one in force at once, and a change starts its
+ * steps for the agent to follow. Set back before the agent saw the change, the change is dropped.
+ */
+function setCadence(loop: Loop, seconds: number, by: 'owner' | 'auto', at: string): Loop {
+  const set: Loop = { ...loop, cadenceSeconds: seconds, cadenceBy: by, wantedCadenceSeconds: null };
+  if (seconds === loop.cadenceSeconds) return set;
+  const c = loop.cadenceChange;
+  if (c && c.seconds === loop.cadenceSeconds && lastCadenceStep(c) === 'asked' && c.fromSeconds === seconds) return { ...set, cadenceChange: null };
+  return { ...set, cadenceChange: { seconds, fromSeconds: loop.cadenceSeconds, by, steps: [{ step: 'asked', at }] } };
 }
 
 /**
@@ -249,25 +273,29 @@ function confirmCadence(loop: Loop, at: string, afterLate = false): Loop {
 const gapText = (seconds: number) => (seconds < 120 ? `${seconds}s` : seconds < 7200 ? `${Math.round(seconds / 60)}m` : `${Math.round(seconds / 360) / 10}h`);
 
 /**
- * A new run after the agent rescheduled: on time when it came within the cadence (from the end of
- * the run before, or the rescheduling if later), late otherwise. Late is checked again each run.
+ * A new run after the agent was told of a cadence change (it saw it at a run, or confirmed it): on
+ * time when it came within the cadence (from the end of the run before, or the telling if later),
+ * late otherwise. Late is checked again each run, and counted, until a run comes on time.
  */
-function checkCadence(loop: Loop, prev: LoopRun | undefined, startedAt: string): { loop: Loop; late?: { seconds: number; gapSeconds: number } } {
+function checkCadence(loop: Loop, prev: LoopRun | undefined, startedAt: string): { loop: Loop; late?: { seconds: number; gapSeconds: number; runs: number } } {
   const c = loop.cadenceChange;
-  if (!c || !prev || loop.paused) return { loop };
-  const last = lastCadenceStep(c);
-  if (last !== 'rescheduled' && last !== 'late') return { loop };
-  const rescheduled = [...c.steps].reverse().find((s) => s.step === 'rescheduled')!.at;
+  // A change since taken over by another cadence isn't the one to keep.
+  if (!c || !prev || loop.paused || c.seconds !== loop.cadenceSeconds) return { loop };
+  const lastStep = c.steps[c.steps.length - 1]!;
+  if (lastStep.step === 'asked' || lastStep.step === 'onTime') return { loop };
+  const told = [...c.steps].reverse().find((s) => s.step === 'rescheduled' || s.step === 'seen');
+  if (!told) return { loop };
   const prevEnd = prev.endedAt ?? prev.startedAt;
-  const from = prevEnd > rescheduled ? prevEnd : rescheduled;
+  const from = prevEnd > told.at ? prevEnd : told.at;
   if (startedAt <= from) return { loop };
   const gap = Math.round((Date.parse(startedAt) - Date.parse(from)) / 1000);
   const note = `The next run came ${gapText(gap)} after`;
   if (gap <= cadenceAllowedGapSeconds(c.seconds)) return { loop: withCadenceStep(loop, { step: 'onTime', at: startedAt, note }) };
-  const late = { seconds: c.seconds, gapSeconds: gap };
-  const step: CadenceStep = { step: 'late', at: startedAt, note: `${note}, not ${gapText(c.seconds)}: its schedule didn't change` };
+  const runs = lastStep.step === 'late' ? (lastStep.runs ?? 1) + 1 : 1;
+  const late = { seconds: c.seconds, gapSeconds: gap, runs };
+  const step: CadenceStep = { step: 'late', at: startedAt, runs, note: `${note}, not ${gapText(c.seconds)}: its schedule didn't change${runs > 1 ? ` (${runs} runs in a row)` : ''}` };
   // Late again: the one step says so, with the latest gap.
-  if (last === 'late') return { loop: { ...loop, cadenceChange: { ...c, steps: [...c.steps.slice(0, -1), step] } }, late };
+  if (lastStep.step === 'late') return { loop: { ...loop, cadenceChange: { ...c, steps: [...c.steps.slice(0, -1), step] } }, late };
   return { loop: withCadenceStep(loop, step), late };
 }
 
@@ -356,7 +384,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
   const existing = await ctx.store.getLoop(id);
   const at = ctx.now().toISOString();
 
-  let loop: Loop = existing ?? {
+  let loop: Loop = existing ? settleWanted(existing) : {
     id,
     name: maskSecrets(input.name),
     project,
@@ -387,30 +415,38 @@ export const startLoopRun: Handler = async (req, ctx) => {
   // A loop made on the Loops tab: its first run takes the instructions written there.
   if (!existing) {
     const draft = await takeLoopDraft(ctx, project, input.name, id, at);
-    if (draft) loop = { ...withInstructions(loop, draft.instructions, 'owner', at), summary: draft.goal ? maskSecrets(draft.goal.slice(0, LOOP_SUMMARY_LENGTH)) : (loop.summary ?? null), runSettings: draft.runSettings ?? loop.runSettings ?? null, ...(draft.runSettings ? { runSettingsAt: at, runSettingsAppliedAt: draft.start ? at : null } : {}) };
+    if (draft) {
+      loop = { ...withInstructions(loop, draft.instructions, 'owner', at), summary: draft.goal ? maskSecrets(draft.goal.slice(0, LOOP_SUMMARY_LENGTH)) : (loop.summary ?? null), runSettings: draft.runSettings ?? loop.runSettings ?? null, ...(draft.runSettings ? { runSettingsAt: at, runSettingsAppliedAt: draft.start ? at : null } : {}) };
+      // The owner picked how often it runs when they made it.
+      loop = { ...loop, cadenceSeconds: draft.cadenceSeconds, cadenceBy: 'owner' };
+    }
   }
   // The agent's instructions are kept only until there are some: after that the manager's are the ones in force.
   if (input.instructions && !loop.instructions) loop = withInstructions(loop, input.instructions, 'agent', at);
-  // A cadence asked for is handed over with this run's answer.
-  if (loop.cadenceChange && loop.wantedCadenceSeconds === loop.cadenceChange.seconds && lastCadenceStep(loop.cadenceChange) === 'asked') {
-    loop = withCadenceStep(loop, { step: 'seen', at });
-  }
-  if (input.cadenceSeconds !== undefined) {
-    loop = { ...loop, cadenceSeconds: input.cadenceSeconds, wantedCadenceSeconds: loop.wantedCadenceSeconds === input.cadenceSeconds ? null : loop.wantedCadenceSeconds };
-    loop = confirmCadence(loop, at);
-  }
   const warnings = [...result.warnings];
-  // Its --every comes from the prompt or skill that starts each run: left as it was, the change never takes.
-  if (loop.wantedCadenceSeconds && input.cadenceSeconds !== undefined && input.cadenceSeconds !== loop.wantedCadenceSeconds) {
-    const every = cadenceFlag(loop.wantedCadenceSeconds);
+  // Its --every is the loop's cadence, unless the owner (or auto) set one: that stays. Its --every
+  // comes from the prompt or skill that starts each run, so it's told to change it there.
+  const said = input.cadenceSeconds;
+  const overruled = said !== undefined && cadenceHeld(loop) && loop.cadenceSeconds !== null && said !== loop.cadenceSeconds;
+  if (overruled) {
+    const every = cadenceFlag(loop.cadenceSeconds!);
     warnings.push(
-      `This run still says --every ${cadenceFlag(input.cadenceSeconds)}, but the person asked for ${every}. Change --every to ${every} in the prompt, skill or schedule that starts each run, ` +
-        `reschedule the session, and confirm with agentctl loop set "${loop.name}" --every ${every}.`,
+      `This run says --every ${cadenceFlag(said)}, but the loop's cadence is every ${formatCadence(loop.cadenceSeconds!)}: ${cadenceSetText(loop)}, so --every ${cadenceFlag(said)} is ignored. ` +
+        `Schedule the next run ${formatCadence(loop.cadenceSeconds!)} after this one, and change --every to ${every} (or drop it) in the prompt, skill or schedule that starts each run.`,
     );
   }
+  // A cadence change is handed over with this run's answer.
+  if (loop.cadenceChange && loop.cadenceChange.seconds === loop.cadenceSeconds && lastCadenceStep(loop.cadenceChange) === 'asked') {
+    loop = withCadenceStep(loop, { step: 'seen', at, ...(overruled ? { note: `Its run still said --every ${cadenceFlag(said)}` } : {}) });
+  }
+  if (said !== undefined && !overruled) {
+    loop = { ...loop, cadenceSeconds: said, cadenceBy: cadenceHeld(loop) ? loop.cadenceBy : 'agent' };
+    loop = confirmCadence(loop, at);
+  }
   let cadenceLate: LoopRunResponse['cadenceLate'];
-  // Within this much of a run's start, its agent coming back is the same run, and its turn started in it.
-  const cycleMs = (loop.cadenceSeconds ?? DEFAULT_CYCLE_SECONDS) * 1000 * 0.8;
+  // Within this much of a run's start, its agent coming back is the same run, and its turn started
+  // in it: by the cadence it runs at, as this run says it.
+  const cycleMs = (said ?? loop.cadenceSeconds ?? DEFAULT_CYCLE_SECONDS) * 1000 * 0.8;
   const last = loop.runs[0];
   const carried =
     last && last.agentId === agent.id && !last.idle && (!last.endedAt || last.endedByTurn) && Date.parse(at) - Date.parse(last.startedAt) < cycleMs;
@@ -644,19 +680,28 @@ export const setLoop: Handler = async (req, ctx) => {
   const found = await ctx.store.getLoop(id);
   if (!found) throw new HttpError(404, `No loop named "${input.name}" in this project yet: start a run of it first (POST /api/v1/loops/run)`);
   const at = ctx.now().toISOString();
-  let loop = found;
+  let loop = settleWanted(found);
+  const warnings = [...result.warnings];
   if (input.instructions) {
     loop = withInstructions(loop, input.instructions, 'agent', at);
     // The agent wrote them, so it has them.
     loop = { ...loop, instructionsSeenRev: loop.instructionsRev };
   }
   if (input.cadenceSeconds !== undefined) {
-    loop = { ...loop, cadenceSeconds: input.cadenceSeconds, wantedCadenceSeconds: loop.wantedCadenceSeconds === input.cadenceSeconds ? null : loop.wantedCadenceSeconds };
-    loop = confirmCadence(loop, at, true);
+    if (cadenceHeld(loop) && loop.cadenceSeconds !== null && input.cadenceSeconds !== loop.cadenceSeconds) {
+      // The owner's cadence is theirs to change.
+      warnings.push(
+        `Not changed: the loop's cadence is every ${formatCadence(loop.cadenceSeconds)}, and ${cadenceSetText(loop)}, so an agent can't change it. ` +
+          `Run it every ${formatCadence(loop.cadenceSeconds)}; if that's wrong, ask the person (agentctl feedback ask) to change it there.`,
+      );
+    } else {
+      loop = { ...loop, cadenceSeconds: input.cadenceSeconds, cadenceBy: cadenceHeld(loop) ? loop.cadenceBy : 'agent' };
+      loop = confirmCadence(loop, at, true);
+    }
   }
   loop = { ...loop, updatedAt: at };
   await ctx.store.putLoop(loop);
-  const body: WriteResponse<Loop> = { ok: true, test: false, stored: loop, warnings: result.warnings };
+  const body: WriteResponse<Loop> = { ok: true, test: false, stored: loop, warnings };
   return ok(body);
 };
 
@@ -750,7 +795,7 @@ export const replyLoopComment: Handler = async (req, ctx) => {
 /** GET /api/v1/loops: every loop, latest run first. */
 export const listLoops: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
-  const loops = (await ctx.store.listLoops(MAX_LOOPS)).sort((a, b) => (b.lastRunAt ?? b.createdAt).localeCompare(a.lastRunAt ?? a.createdAt));
+  const loops = (await ctx.store.listLoops(MAX_LOOPS)).map(settleWanted).sort((a, b) => (b.lastRunAt ?? b.createdAt).localeCompare(a.lastRunAt ?? a.createdAt));
   const body: LoopsResponse = { now: ctx.now().toISOString(), loops: await view(ctx, loops) };
   return ok(body);
 };
@@ -775,7 +820,19 @@ export const loopRunDetail: Handler = async (req, ctx) => {
   return ok(body);
 };
 
-/** POST /api/v1/loops/update: the owner edits the instructions, asks for another cadence, or pauses it. */
+/**
+ * The owner sets the cadence (null hands it back to the agent's own): picking one ends auto. A new
+ * change goes to the session now when it takes messages, rather than waiting up to a whole
+ * cadence for the next run.
+ */
+async function ownerCadence(ctx: Ctx, found: Loop, seconds: number | null, login: string, at: string): Promise<Loop> {
+  if (seconds === null) return { ...found, autoCadence: false, cadenceBy: 'agent', cadenceChange: found.cadenceChange && lastCadenceStep(found.cadenceChange) === 'onTime' ? found.cadenceChange : null };
+  const loop = setCadence({ ...found, autoCadence: false }, seconds, 'owner', at);
+  const c = loop.cadenceChange;
+  return c && c !== found.cadenceChange && lastCadenceStep(c) === 'asked' ? sendCadenceNow(ctx, loop, login, ctx.now()) : loop;
+}
+
+/** POST /api/v1/loops/update: the owner edits the instructions, sets the cadence, or pauses it. */
 export const updateLoop: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const result = validateLoopUpdate(readJson(req, MAX_BODY));
@@ -785,15 +842,7 @@ export const updateLoop: Handler = async (req, ctx) => {
   const at = ctx.now().toISOString();
   let loop = found;
   if (input.instructions !== undefined) loop = withInstructions(loop, input.instructions, 'owner', at);
-  if (input.wantedCadenceSeconds !== undefined) {
-    // Picking a cadence (or taking a request back) ends auto.
-    const asked = { ...loop, autoCadence: false, wantedCadenceSeconds: input.wantedCadenceSeconds === loop.cadenceSeconds ? null : input.wantedCadenceSeconds };
-    loop = askCadence(loop, asked, at, 'owner');
-    // A new ask goes to the session now when it takes messages, rather than waiting up to a whole cadence for the next run.
-    if (loop.wantedCadenceSeconds && loop.cadenceChange && loop.cadenceChange !== found.cadenceChange) {
-      loop = await sendCadenceNow(ctx, loop, owner.login, ctx.now());
-    }
-  }
+  if (input.cadenceSeconds !== undefined) loop = await ownerCadence(ctx, loop, input.cadenceSeconds, owner.login, at);
   if (input.autoCadence !== undefined) loop = input.autoCadence ? followRuns({ ...loop, autoCadence: true }, at) : { ...loop, autoCadence: false };
   if (input.paused !== undefined) loop = { ...loop, paused: input.paused };
   if (input.title !== undefined) loop = { ...loop, title: input.title && input.title !== loop.name ? maskSecrets(input.title) : null };
@@ -804,9 +853,31 @@ export const updateLoop: Handler = async (req, ctx) => {
   return ok({ loop: (await view(ctx, [loop]))[0]! });
 };
 
+/** POST /api/v1/loops/cadence: the owner sets one cadence for every loop of a project. */
+export const setProjectCadence: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const result = validateLoopCadenceAll(readJson(req, MAX_BODY));
+  if (!result.ok) return fail(400, result.error);
+  const { project, cadenceSeconds } = result.value;
+  const found = (await ctx.store.listLoops(MAX_LOOPS)).filter((l) => (l.project ?? '').toLowerCase() === project.toLowerCase()).map(settleWanted);
+  if (!found.length) throw new HttpError(404, `No loops in ${project}`);
+  const at = ctx.now().toISOString();
+  const loops: Loop[] = [];
+  let changed = 0;
+  for (const before of found) {
+    const loop = await ownerCadence(ctx, before, cadenceSeconds, owner.login, at);
+    if (loop.cadenceSeconds !== before.cadenceSeconds) changed++;
+    const saved = { ...loop, updatedAt: at };
+    await ctx.store.putLoop(saved);
+    loops.push(saved);
+  }
+  const body: LoopCadenceAllResponse = { loops: await view(ctx, loops), changed };
+  return ok(body);
+};
+
 /**
- * Posts a cadence the owner asked for into the loop's session now, when it takes messages, so the
- * agent reschedules without waiting for its next run. The asked step says where it went either way.
+ * Posts a cadence the owner set into the loop's session now, when it takes messages, so the agent
+ * reschedules without waiting for its next run. The first step says where it went either way.
  */
 async function sendCadenceNow(ctx: Ctx, loop: Loop, login: string, now: Date): Promise<Loop> {
   const c = loop.cadenceChange!;
@@ -816,11 +887,12 @@ async function sendCadenceNow(ctx: Ctx, loop: Loop, login: string, now: Date): P
   if (agent && !refused) {
     const every = cadenceFlag(c.seconds);
     const message =
-      `${login} asked for your loop "${loop.name}" to run every ${formatCadence(c.seconds)}${loop.cadenceSeconds ? ` instead of every ${formatCadence(loop.cadenceSeconds)}` : ''} (Agent Manager Delux, Loops tab).\n\n` +
-      `Reschedule it for real now: cancel the schedule that wakes this session for the loop and make one for every ${formatCadence(c.seconds)}, ` +
-      `and change --every to ${every} wherever the loop's runs start it (agentctl loop run ... --every ${every}). Then confirm it:\n` +
+      `${login} set your loop "${loop.name}" to run every ${formatCadence(c.seconds)}${c.fromSeconds ? ` (it was every ${formatCadence(c.fromSeconds)})` : ''} on the Loops tab (Agent Manager Delux). ` +
+      `That's its cadence now, over any interval in the loop's own prompt, skill or schedule.\n\n` +
+      `Reschedule it now: cancel the schedule that wakes this session for the loop and make one for every ${formatCadence(c.seconds)}, ` +
+      `and change --every to ${every} (or drop it) wherever the loop's runs start it. Each loop run prints the cadence in force. Then confirm it:\n` +
       `  agentctl loop set "${loop.name}" --every ${every}`;
-    await queueMessage(ctx, agent, message, login, `Cadence for the loop ${loop.name}: every ${every}, asked by ${login}`);
+    await queueMessage(ctx, agent, message, login, `Cadence for the loop ${loop.name}: every ${every}, set by ${login}`);
     note = 'Sent to the session now';
   }
   const [asked, ...rest] = c.steps;
@@ -904,7 +976,7 @@ export function reviewFacts(loop: Loop, others: Loop[], now: Date): string {
   const runs = loop.runs.filter((r) => r.endedAt);
   const m = loopReviewMetrics(loop);
   const lines: string[] = [];
-  const cadence = loop.cadenceSeconds ? `every ${formatCadence(loop.cadenceSeconds)}${loop.autoCadence ? ' (auto: follows its run times)' : ''}` : 'no cadence given';
+  const cadence = loop.cadenceSeconds ? `every ${formatCadence(loop.cadenceSeconds)}${loop.autoCadence ? ' (auto: follows its run times)' : loop.cadenceBy === 'owner' ? ' (set by the person on the Loops tab)' : ''}` : 'no cadence given';
   lines.push(`Loop "${loop.name}"${loop.project ? ` in ${loop.project}` : ''} on ${loop.machine}: ${cadence}${loop.paused ? ', PAUSED' : ''}. ${loop.runCount} runs in all, ${loop.idleCount} with nothing to do.`);
   if (runs.length) {
     const longest = Math.max(...runs.map((r) => (Date.parse(r.endedAt!) - Date.parse(r.startedAt)) / 1000));
@@ -1324,7 +1396,7 @@ export async function resumeOrdersFor(ctx: Ctx, machine: string, test: boolean):
       if (!test) await ctx.store.putLoop({ ...loop, resume: { ...r, status: 'failed', reason: `${machine} didn't take it within ${LOOP_RESUME_WAIT_MS / 60_000} minutes: is a session open there, and agentctl up to date?` } });
       continue;
     }
-    orders.push({ loop: loop.id, agentId: r.agentId, name: loop.name, cadenceSeconds: loop.wantedCadenceSeconds ?? loop.cadenceSeconds, runSettings: loop.runSettings ?? null });
+    orders.push({ loop: loop.id, agentId: r.agentId, name: loop.name, cadenceSeconds: settleWanted(loop).cadenceSeconds, runSettings: loop.runSettings ?? null });
     if (!test) await ctx.store.putLoop({ ...loop, resume: { ...r, sentAt: now.toISOString() } });
   }
   return orders;

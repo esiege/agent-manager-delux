@@ -51,6 +51,7 @@ import {
   type LoopRunInput,
   type LoopSetInput,
   type LoopUpdateInput,
+  type LoopCadenceAllInput,
   type CrashInput,
   type PerfCrashInput,
   type PerfErrorEvent,
@@ -935,10 +936,12 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
     const value: LoopUpdateInput = { id: loopId(r, 'id') };
     const instructions = r.optionalString('instructions', LIMITS.loopInstructionsLength);
     if (typeof instructions === 'string') value.instructions = instructions.trim();
-    if (r.get('wantedCadenceSeconds') === null) value.wantedCadenceSeconds = null;
+    // wantedCadenceSeconds is its old name.
+    const cadenceKey = r.get('cadenceSeconds') !== undefined ? 'cadenceSeconds' : 'wantedCadenceSeconds';
+    if (r.get(cadenceKey) === null) value.cadenceSeconds = null;
     else {
-      const wanted = cadence(r, 'wantedCadenceSeconds');
-      if (wanted !== undefined) value.wantedCadenceSeconds = wanted;
+      const set = cadence(r, cadenceKey);
+      if (set !== undefined) value.cadenceSeconds = set;
     }
     const paused = r.optionalBool('paused');
     if (paused !== undefined) value.paused = paused;
@@ -959,10 +962,21 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
     }
     const auto = r.optionalBool('autoCadence');
     if (auto !== undefined) value.autoCadence = auto;
-    if (value.instructions === undefined && value.wantedCadenceSeconds === undefined && paused === undefined && value.title === undefined && value.summary === undefined && value.runSettings === undefined && auto === undefined) {
-      throw new Invalid('Give instructions, wantedCadenceSeconds, paused, title, summary, runSettings or autoCadence');
+    if (value.instructions === undefined && value.cadenceSeconds === undefined && paused === undefined && value.title === undefined && value.summary === undefined && value.runSettings === undefined && auto === undefined) {
+      throw new Invalid('Give instructions, cadenceSeconds, paused, title, summary, runSettings or autoCadence');
     }
     return value;
+  });
+}
+
+/** As the owner: one cadence for every loop of a project. */
+export function validateLoopCadenceAll(body: unknown): Result<LoopCadenceAllInput> {
+  return run(body, 'a cadence for every loop of a project', (r) => {
+    const project = r.requiredString('project', 200).trim();
+    const seconds = cadence(r, 'cadenceSeconds');
+    if (!project) throw new Invalid('project is required');
+    if (seconds === undefined) throw new Invalid('cadenceSeconds is required');
+    return { project, cadenceSeconds: seconds };
   });
 }
 

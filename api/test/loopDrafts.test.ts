@@ -60,6 +60,8 @@ describe('new loops', () => {
     const loop = ((await call(listLoops, 'GET', '/api/v1/loops', { owner: true })).body as LoopsResponse).loops[0]!;
     expect(loop.instructions).toBe('Polish one boss a run.');
     expect(loop.instructionsBy).toBe('owner');
+    // The owner picked its cadence when they made it: its agent's --every can't change it.
+    expect(loop).toMatchObject({ cadenceSeconds: 1200, cadenceBy: 'owner' });
     expect((await drafts()).drafts[0]).toMatchObject({ usedAt: clock.toISOString(), loopId: loop.id });
     // A loop with that name is there now.
     expect((await make({})).status).toBe(409);

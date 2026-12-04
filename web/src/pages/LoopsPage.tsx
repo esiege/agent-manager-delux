@@ -15,6 +15,7 @@ import {
   autoCadenceSeconds,
   parseCadenceInput,
   cadenceAllowedGapSeconds,
+  type CadenceChange,
   type CadenceStep,
   type CadenceStepName,
   cadenceFlag,
@@ -31,8 +32,8 @@ import {
   type LoopsResponse,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Group, Indicator, Loader, Pagination, Paper, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconAlertOctagon, IconAlertTriangle, IconCircleCheck, IconCopy, IconExternalLink, IconFileText, IconHistory, IconMessage, IconPencil, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
+import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Group, Indicator, Loader, Pagination, Paper, Popover, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { IconAlertOctagon, IconAlertTriangle, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFileText, IconHistory, IconMessage, IconPencil, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { IconChevronDown, IconChevronRight } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
@@ -96,6 +97,17 @@ interface LoopProblem {
   why: string[];
 }
 
+/**
+ * The cadence change the owner (or auto) made, while it's the one in force. Its last step says
+ * whether its agent follows it: on time, late, or not shown by a run yet.
+ */
+function cadenceSet(loop: LoopView): { change: CadenceChange; last: CadenceStep } | null {
+  const c = loop.cadenceChange;
+  if (!c || c.seconds !== loop.cadenceSeconds || (loop.cadenceBy !== 'owner' && loop.cadenceBy !== 'auto')) return null;
+  const last = c.steps[c.steps.length - 1];
+  return last ? { change: c, last } : null;
+}
+
 /** Behind this many cadences, and at least this long past due, a loop is checked for a cause. */
 const STALL_CADENCES = 3;
 const STALL_MIN_MS = 60 * 60_000;
@@ -114,13 +126,27 @@ function loopProblem(loop: LoopView, status: LoopStatus, now: number): LoopProbl
     return { level: 'error', title: 'Agent gone', why: [why, ...lastRunWhy(loop, run, now)] };
   }
   if (!loop.cadenceSeconds || sinceRun === null) return null;
-  const due = loop.cadenceSeconds * 1000;
-  if (sinceRun < due * STALL_CADENCES || sinceRun - due < STALL_MIN_MS) return null;
-  const behind = `No run for ${span(sinceRun)}: it runs every ${formatCadence(loop.cadenceSeconds)}, so about ${Math.floor(sinceRun / due)} runs were missed.`;
+  const set = cadenceSet(loop);
+  // Until its agent follows a new cadence, its runs may still come on the old one.
+  const following = !set || set.last.step === 'onTime' || set.last.step === 'rescheduled';
+  const cadence = !following && set.change.fromSeconds ? Math.max(set.change.fromSeconds, loop.cadenceSeconds) : loop.cadenceSeconds;
+  const due = cadence * 1000;
+  const setAgo = set ? `${span(now - Date.parse(set.change.steps[0]!.at))} ago` : '';
+  if (sinceRun < due * STALL_CADENCES || sinceRun - due < STALL_MIN_MS) {
+    // Not stalled, but its runs don't keep the cadence set: its schedule never changed.
+    if (set?.last.step !== 'late') return null;
+    return {
+      level: 'warning',
+      title: 'Cadence not kept',
+      why: [
+        `Set to every ${formatCadence(set.change.seconds)} ${setAgo}. ${set.last.note ?? 'Its runs still come further apart'}.`,
+        "Its agent hasn't changed the schedule that wakes its session, though each run is told the cadence in force.",
+      ],
+    };
+  }
+  const behind = `No run for ${span(sinceRun)}: it runs every ${formatCadence(cadence)}, so about ${Math.floor(sinceRun / due)} runs were missed.`;
   const pending =
-    loop.wantedCadenceSeconds && loop.wantedCadenceSeconds !== loop.cadenceSeconds
-      ? [`The every ${formatCadence(loop.wantedCadenceSeconds)} cadence asked for can't help yet: the agent only picks it up at its next run.`]
-      : [];
+    set && !following ? [`It was set to every ${formatCadence(set.change.seconds)} ${setAgo}, and its agent ${set.last.step === 'asked' ? 'is told at its next run' : set.last.step === 'seen' ? 'was told at its last run' : "hasn't followed it yet"}.`] : [];
   if (loop.agentState === 'waiting')
     return { level: 'warning', title: 'Waiting on you', why: [behind, 'Its session is stopped at a permission prompt or a question: it carries on once that is answered.', ...pending] };
   if (loop.agentState === 'working')
@@ -619,7 +645,7 @@ function Stat({ label, children, note, className }: { label: ReactNode; children
  */
 function RestartLoop({ loop, onChanged }: { loop: LoopView; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
-  const cadence = cadenceFlag(loop.wantedCadenceSeconds ?? loop.cadenceSeconds ?? 1800);
+  const cadence = cadenceFlag(loop.cadenceSeconds ?? 1800);
   const prompt =
     `/loop ${cadence} Carry on the Agent Manager loop "${loop.name}": start each run with ` +
     `agentctl loop run "${loop.name}" --every ${cadence} and do what it prints (its instructions, comments and status steps).`;
@@ -778,22 +804,33 @@ function LoopSummary({ loop, busy, compact, onSave }: { loop: LoopView; busy: bo
   );
 }
 
-/** The cadence picker. Picking one asks the agent for it: the agent reschedules at its next run. */
-function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean; onPick: (seconds: number | null) => void; onAuto: () => void }) {
+/** What the agent was told of a cadence set, by its last step. */
+const CADENCE_TOLD: Partial<Record<CadenceStepName, string>> = {
+  asked: 'its agent is told at its next run',
+  seen: 'its agent was told at its last run',
+  rescheduled: 'its agent says it rescheduled',
+};
+
+/**
+ * The cadence picker. Picking one sets it: it's the cadence in force at once, its agent is told to
+ * reschedule, and its --every can't change it. An orange dot shows until a run comes on time; a
+ * red one when its runs still come late.
+ */
+function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean; onPick: (seconds: number) => void; onAuto: () => void }) {
   const actual = loop.cadenceSeconds;
-  const wanted = loop.wantedCadenceSeconds;
-  // One asked for but not taken up yet shows selected, with an orange dot on the picker, until the
-  // agent switches; picking the one it runs on takes the request back.
-  const requested = wanted ? (loop.autoCadence ? 'auto' : String(wanted)) : null;
-  const selected = requested ?? (loop.autoCadence ? 'auto' : actual ? String(actual) : '');
-  // Cadences off the list show among the others; on auto, Auto stands for the one it asked for.
-  const extra = [actual, loop.autoCadence ? null : wanted].filter((s): s is number => !!s);
-  const options = [...new Set([...LOOP_CADENCES, ...extra])].sort((a, b) => a - b);
+  const set = cadenceSet(loop);
+  const late = set?.last.step === 'late' ? set.last : null;
+  const pending = set && !late && set.last.step !== 'onTime' ? set : null;
+  const selected = loop.autoCadence ? 'auto' : actual ? String(actual) : '';
+  // A cadence off the list shows among the others; on auto, Auto stands for the one it set.
+  const options = [...new Set([...LOOP_CADENCES, ...(actual && !loop.autoCadence ? [actual] : [])])].sort((a, b) => a - b);
   const fit = autoCadenceSeconds(loop.runs);
   const pick = (value: string | null) => {
-    if (!value || value === requested) return; // Already asked for.
-    if (value === 'auto') onAuto();
-    else onPick(Number(value) === actual && !loop.autoCadence ? null : Number(value));
+    if (!value) return;
+    if (value === 'auto') return loop.autoCadence ? undefined : onAuto();
+    // The one in force, and already the owner's: nothing changes. Its agent's own becomes the owner's.
+    if (value === selected && loop.cadenceBy === 'owner') return;
+    onPick(Number(value));
   };
   const autoLabel = loop.autoCadence && actual ? `Auto · ${cadenceFlag(actual)}` : 'Auto';
   // Typed freehand ("20m", "90 minutes", "2h"), checked when it's entered.
@@ -813,13 +850,16 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
     pick(String(read.seconds));
   };
   let note: ReactNode = null;
-  if (wanted) {
-    // The picker shows the one asked for, with the orange dot; picking the old one takes it back.
-    note = null;
-  } else if (!actual) {
+  if (!actual) {
     note = (
       <Text size="xs" c="dimmed">
         not given yet
+      </Text>
+    );
+  } else if (late) {
+    note = (
+      <Text size="xs" c="red">
+        not kept{late.runs && late.runs > 1 ? ` · ${late.runs} runs` : ''}
       </Text>
     );
   } else if (loop.autoCadence) {
@@ -829,11 +869,24 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
       </Text>
     );
   }
+  const since = set ? ` since ${clock(Date.parse(set.change.steps[0]!.at))}` : '';
+  const was = set?.change.fromSeconds ? ` (was every ${formatCadence(set.change.fromSeconds)})` : '';
+  const about = !actual
+    ? ''
+    : late
+      ? `Every ${formatCadence(actual)}${since}${was}, but its runs don't keep it: ${late.note ?? 'they still come further apart'}.`
+      : pending
+        ? `Every ${formatCadence(actual)}${since}${was}: not taken yet. ${CADENCE_TOLD[pending.last.step] ?? ''}; a run on time shows it took.`
+        : loop.autoCadence
+          ? `Auto: every ${formatCadence(actual)}, from how long its runs take.`
+          : loop.cadenceBy === 'owner'
+            ? `Every ${formatCadence(actual)}, set by you: its agent's --every can't change it.`
+            : `Every ${formatCadence(actual)}, as its agent gives it. Pick one to set it yourself.`;
   return (
     <Stat label="Every" note={note}>
-      {/* Orange dot: a cadence asked for that the agent hasn't switched to yet, as on the Model button. */}
-      <Tooltip disabled={!wanted} label={wanted ? `Asked for every ${formatCadence(wanted)}${actual ? `: it runs every ${formatCadence(actual)} until the agent switches. Pick ${cadenceFlag(actual)} to take it back.` : ''}` : ''} multiline maw={260}>
-      <Indicator color="orange" size={9} offset={3} zIndex={1} processing disabled={!wanted} style={{ display: 'inline-block' }}>
+      {/* The dot, as on the Model button: orange until a run shows its agent follows a new cadence, red while its runs come late. */}
+      <Tooltip disabled={!about} label={about} multiline maw={280} openDelay={300}>
+      <Indicator color={late ? 'red' : 'orange'} size={9} offset={3} zIndex={1} processing={!late} disabled={!pending && !late} style={{ display: 'inline-block' }}>
       <Autocomplete
         aria-label="How often it runs: pick one or type it, such as 20m or 2h"
         size="xs"
@@ -874,12 +927,12 @@ const CADENCE_DONE_SHOWN_MS = 2 * 3600_000;
 
 const CADENCE_TONE: Record<CadenceStepName, string | undefined> = { asked: undefined, seen: undefined, rescheduled: 'violet', onTime: 'teal', late: 'red' };
 
-const CADENCE_NEXT: Partial<Record<CadenceStepName, CadenceStepName>> = { asked: 'seen', seen: 'rescheduled', rescheduled: 'onTime', late: 'rescheduled' };
+const CADENCE_NEXT: Partial<Record<CadenceStepName, CadenceStepName>> = { asked: 'seen', seen: 'onTime', rescheduled: 'onTime', late: 'onTime' };
 
 /**
- * Where the latest cadence change has got to, as the feedback steps show: asked, seen by the agent
- * at a run, rescheduled, then on time or late from the gap before the next run. With no run long
- * after rescheduling, the step expected next says it's overdue.
+ * Where the latest cadence change has got to, as the feedback steps show: set, seen by the agent
+ * at a run, rescheduled, then on time or late from the gap before each run after it. With no run
+ * long after the agent was told, the step expected next says it's overdue.
  */
 function CadenceProgress({ loop }: { loop: LoopView }) {
   const now = useClientNow();
@@ -895,16 +948,16 @@ function CadenceProgress({ loop }: { loop: LoopView }) {
   const last = steps[steps.length - 1]!;
   if (last.step === 'onTime' && now - Date.parse(last.at) > CADENCE_DONE_SHOWN_MS) return null;
   const next = CADENCE_NEXT[last.step];
-  // After rescheduling, a run is due within the cadence: past that, it's overdue now.
+  // Once the agent was told, a run is due within the cadence: past that, it's overdue now.
   let overdue: number | null = null;
-  if (last.step === 'rescheduled' && !loop.paused) {
+  if ((last.step === 'seen' || last.step === 'rescheduled' || last.step === 'late') && !loop.paused) {
     const latest = loop.runs[0];
     const ran = latest && !latest.endedAt;
     const from = Math.max(Date.parse(last.at), latest?.endedAt ? Date.parse(latest.endedAt) : 0);
     const waited = now - from;
     if (!ran && waited > cadenceAllowedGapSeconds(change.seconds) * 1000) overdue = waited;
   }
-  const label = (s: CadenceStep) => (s.step === 'asked' ? `Asked for ${cadenceFlag(change.seconds)}${change.by === 'auto' ? ' (auto)' : ''}` : CADENCE_STEP_LABEL[s.step]);
+  const label = (s: CadenceStep) => (s.step === 'asked' ? `Set to ${cadenceFlag(change.seconds)}${change.by === 'auto' ? ' (auto)' : ''}` : CADENCE_STEP_LABEL[s.step]);
   return (
     <div className="am-feedback-steps am-cadence-steps" role="list" aria-label="Cadence change">
       {steps.map((s) => (
@@ -928,7 +981,7 @@ function CadenceProgress({ loop }: { loop: LoopView }) {
             {overdue !== null ? `No run for ${span(overdue)}` : CADENCE_STEP_LABEL[next]}
           </Text>
           <Text size="xs" c="inherit">
-            {overdue !== null ? `due every ${cadenceFlag(change.seconds)}: its schedule may not have changed` : last.step === 'late' ? 'it was told at its run' : 'next'}
+            {overdue !== null ? `due every ${cadenceFlag(change.seconds)}: its schedule may not have changed` : last.step === 'late' ? "it's told again at each run" : 'next'}
           </Text>
         </div>
       )}
@@ -1709,7 +1762,7 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
       loop={loop}
       busy={busy}
       onAuto={() => void change({ autoCadence: true }, 'Auto: it runs as often as its runs take, and follows them as they change')}
-      onPick={(seconds) => void change({ wantedCadenceSeconds: seconds }, seconds ? `Asked for every ${formatCadence(seconds)}: the agent switches at its next run` : 'Cadence request taken back')}
+      onPick={(seconds) => void change({ cadenceSeconds: seconds }, `Every ${formatCadence(seconds)} now: its agent is told to reschedule, and its own --every can't change it`)}
     />
   );
   const count = (n: number) => (
@@ -1845,6 +1898,72 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
   );
 }
 
+/**
+ * Sets one cadence for every loop of a project, typed or picked, as each card's picker does: each
+ * becomes the cadence in force, and the agents that change are told to reschedule.
+ */
+function ProjectCadence({ project, loops, onChanged }: { project: string; loops: LoopView[]; onChanged: () => void }) {
+  const [opened, setOpened] = useState(false);
+  const [typed, setTyped] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const read = typed.trim() ? parseCadenceInput(typed) : null;
+  const seconds = read && 'seconds' in read ? read.seconds : null;
+  const apply = async () => {
+    if (seconds === null) return setError(read && 'error' in read ? read.error : 'Type how often, such as 20m or 2h');
+    setBusy(true);
+    try {
+      const res = await api.setProjectCadence(project, seconds);
+      notifySuccess(`Every loop of ${project} runs every ${formatCadence(seconds)} now${res.changed ? `: ${res.changed} changed, and their agents are told to reschedule` : ''}`);
+      setOpened(false);
+      setTyped('');
+      onChanged();
+    } catch (err) {
+      notifyError(err, "Couldn't set the cadence");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Popover opened={opened} onChange={setOpened} position="bottom-end" withArrow shadow="md" trapFocus>
+      <Popover.Target>
+        <Button size="compact-sm" variant="default" ml="auto" leftSection={<IconClock size={14} />} onClick={() => setOpened((o) => !o)}>
+          Cadence for all
+        </Button>
+      </Popover.Target>
+      <Popover.Dropdown>
+        <Stack gap="xs" w={250}>
+          <Text size="sm">
+            Every loop of {project} ({loops.length}) runs every:
+          </Text>
+          <Autocomplete
+            aria-label={`How often every loop of ${project} runs, such as 20m or 2h`}
+            size="xs"
+            placeholder="20m"
+            data-autofocus
+            data={LOOP_CADENCES.map((s) => cadenceFlag(s))}
+            // Every choice shows while typing: what's typed is read as a cadence, not a search.
+            filter={({ options }) => options}
+            comboboxProps={{ withinPortal: false }}
+            value={typed}
+            error={error}
+            onChange={(v) => {
+              setTyped(v);
+              setError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void apply();
+            }}
+          />
+          <Button size="xs" loading={busy} disabled={seconds === null} onClick={() => void apply()}>
+            {seconds === null ? 'Set all' : `Set all ${loops.length} to every ${formatCadence(seconds)}`}
+          </Button>
+        </Stack>
+      </Popover.Dropdown>
+    </Popover>
+  );
+}
+
 export function LoopsPage() {
   const { params, update } = useUrlState();
   const project = params.get('project');
@@ -1867,6 +1986,8 @@ export function LoopsPage() {
   const shownLoops = [...loops].sort((a, b) => rank(a) - rank(b));
   const errors = [...problems.values()].filter((p) => p === 'error').length;
   const warnings = [...problems.values()].filter((p) => p === 'warning').length;
+  // One cadence for all its loops, when those shown are one project's.
+  const oneProject = loops[0]?.project && loops.every((l) => l.project === loops[0]!.project) ? loops[0].project : null;
 
   return (
     <>
@@ -1914,6 +2035,7 @@ export function LoopsPage() {
                   {counts[s]} {STATUS[s].label.toLowerCase()}
                 </Badge>
               ))}
+            {oneProject && <ProjectCadence project={oneProject} loops={loops} onChanged={refresh} />}
           </Group>
           <LoopMetrics all={all} onDays={(value) => update({ days: value === DEFAULT_METRIC_PERIOD ? null : value })} />
           <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md" style={{ alignItems: 'start' }}>
