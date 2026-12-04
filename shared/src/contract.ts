@@ -281,6 +281,18 @@ export interface AgentctlUpdateAttempt {
   at: string;
   /** Why it failed, in one line. */
   error?: string;
+  /** How many times this PC has tried this request's agentctl (1 when left out). */
+  tries?: number;
+}
+
+/** A failed self-update is tried again this long after its last try... */
+export const UPDATE_RETRY_MS = 15 * 60_000;
+/** ...up to this many tries in all for one request and agentctl. */
+export const UPDATE_TRIES = 3;
+
+/** Whether a PC should try again the update that it tried last and that failed. */
+export function updateRetryDue(attempt: AgentctlUpdateAttempt, now: Date): boolean {
+  return attempt.status === 'failed' && (attempt.tries ?? 1) < UPDATE_TRIES && now.getTime() - Date.parse(attempt.at) >= UPDATE_RETRY_MS;
 }
 
 /** The owner's "Auto-update all PCs": every PC with self-updates on moves to the agentctl deployed then. */

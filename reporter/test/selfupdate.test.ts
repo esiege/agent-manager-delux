@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Config } from '../src/config';
 import { paths } from '../src/paths';
-import { agentctlState, lastAttempt, selfUpdate, settleAttempt, sha256, shouldUpdate, type UpdateOffer } from '../src/selfupdate';
+import { agentctlState, lastAttempt, runVersion, selfUpdate, settleAttempt, sha256, shouldUpdate, type UpdateOffer } from '../src/selfupdate';
 
 const OLD = Buffer.from('#!/usr/bin/env node\nconsole.log("agentctl, old");\n');
 const NEW = Buffer.from('#!/usr/bin/env node\nconsole.log("agentctl, new");\n');
@@ -79,6 +79,29 @@ describe('selfUpdate', () => {
     expect(result.error).toMatch(/hashes to/);
     expect(readFileSync(paths.script())).toEqual(OLD);
     expect(existsSync(`${paths.script()}.new`)).toBe(false);
+  });
+
+  it('tries a failed update again 15 minutes later, counting its tries, up to 3', async () => {
+    served = Buffer.from('console.log("agentctl, tampered")');
+    expect(await selfUpdate(offer(), { restart: false })).toMatchObject({ status: 'failed', tries: 1, error: expect.stringContaining('try 1 of 3; tries again in 15 minutes') });
+    expect(shouldUpdate(config, offer(), sha256(OLD))).toBe(false);
+    const age = (minutes: number) => writeFileSync(paths.update(), JSON.stringify({ ...lastAttempt(), at: new Date(Date.now() - minutes * 60_000).toISOString() }));
+    age(16);
+    expect(shouldUpdate(config, offer(), sha256(OLD))).toBe(true);
+    expect(await selfUpdate(offer(), { restart: false })).toMatchObject({ status: 'failed', tries: 2 });
+    age(16);
+    expect(await selfUpdate(offer(), { restart: false })).toMatchObject({ status: 'failed', tries: 3, error: expect.stringContaining('press "Update all PCs"') });
+    age(16);
+    expect(shouldUpdate(config, offer(), sha256(OLD))).toBe(false);
+    // A new request starts the count again.
+    expect(shouldUpdate(config, offer({ requestedAt: '2026-11-17T12:00:00.000Z' }), sha256(OLD))).toBe(true);
+  });
+
+  it("gives up on a file that doesn't finish, and says so", async () => {
+    const slow = join(process.env.AGENT_MANAGER_HOME!, 'slow.js');
+    writeFileSync(slow, 'setTimeout(() => console.log("agentctl, late"), 60000);');
+    expect(await runVersion(slow, 300)).toMatchObject({ code: null, error: expect.stringContaining("didn't finish") });
+    expect(await runVersion(paths.script())).toMatchObject({ code: 0, out: expect.stringMatching(/^agentctl, old/) });
   });
 
   it("refuses a file that doesn't run", async () => {
