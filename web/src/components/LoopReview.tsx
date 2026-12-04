@@ -63,18 +63,29 @@ export function LoopReviewButton({ loop, loops, onChanged }: { loop: LoopView; l
   const [opened, setOpened] = useState(false);
   const waiting = (loop.reviews ?? []).some(reviewOpen);
   const findings = useMemo(() => loopFindings(loop, loops), [loop, loops]);
-  const worst = findings[0]?.severity;
+  // The count is what waits on the owner: review suggestions neither asked for nor skipped yet.
+  const undecided = (loop.reviews ?? []).reduce((n, r) => n + (r.undecided ?? 0), 0);
   return (
     <>
-      <Tooltip label={waiting ? 'A review is under way' : findings.length ? `Review: ${findings.length} thing${findings.length === 1 ? '' : 's'} in its numbers to look at` : 'Review: how the loop is doing, and what would make it better'} multiline maw={260}>
+      <Tooltip
+        label={
+          waiting
+            ? 'A review is under way'
+            : undecided
+              ? `Review: ${undecided} suggestion${undecided === 1 ? '' : 's'} to do or skip`
+              : 'Review: how the loop is doing, and what would make it better'
+        }
+        multiline
+        maw={260}
+      >
         <Button
           variant={waiting ? 'light' : 'default'}
           size="compact-sm"
           leftSection={waiting ? <Loader size={12} /> : <IconClipboardCheck size={14} />}
           rightSection={
-            findings.length > 0 && !waiting ? (
-              <Badge size="xs" circle color={SEVERITY_COLOR[worst ?? 'low']}>
-                {findings.length}
+            undecided > 0 && !waiting ? (
+              <Badge size="xs" circle color="orange">
+                {undecided}
               </Badge>
             ) : undefined
           }
@@ -128,14 +139,7 @@ function LoopReviewPanel({ loop, findings, onChanged }: { loop: LoopView; findin
   return (
     <Tabs value={active} onChange={setTab}>
       <Tabs.List mb="md">
-        <Tabs.Tab value="now">
-          The numbers now
-          {findings.length > 0 && (
-            <Badge size="xs" ml={6} circle color={SEVERITY_COLOR[findings[0]!.severity]}>
-              {findings.length}
-            </Badge>
-          )}
-        </Tabs.Tab>
+        <Tabs.Tab value="now">The numbers now</Tabs.Tab>
         <Tabs.Tab value="review" disabled={!reviews.length}>
           {reviews.length ? `Reviews (${reviews.length})` : 'No review yet'}
         </Tabs.Tab>
@@ -796,23 +800,22 @@ function Answer({ loop, review, until, onChanged, onReviews }: { loop: LoopView;
   };
   const sameCadence = a.cadenceSeconds && a.cadenceSeconds === (loop.wantedCadenceSeconds ?? loop.cadenceSeconds);
   const open = a.suggestions.map((s, i) => [s, i] as const).filter(([s]) => !s.state);
-  const cadenceToAsk = Boolean(a.cadenceSeconds && !sameCadence);
+  // Do all leaves the cadence out: a cadence change is the owner's to ask for, with its own button.
+  const toDo = open.filter(([s]) => s.kind !== 'cadence');
   const [doingAll, setDoingAll] = useState(false);
   const doAll = async () => {
     setDoingAll(true);
     let asked = 0;
     try {
       // One at a time: each answer carries the reviews as they are after it.
-      for (const [, index] of open) {
+      for (const [, index] of toDo) {
         const res = await api.reviewSuggestion({ id: loop.id, review: review.id, index, action: 'do' });
         onReviews(res.reviews);
         asked++;
       }
-      if (cadenceToAsk) await api.updateLoop(loop.id, { wantedCadenceSeconds: a.cadenceSeconds! });
-      const parts = [asked && `${asked} suggestion${asked === 1 ? '' : 's'}`, cadenceToAsk && `every ${formatCadence(a.cadenceSeconds!)}`].filter(Boolean);
-      notifySuccess(`Asked the loop's agent for ${parts.join(' and ')}`);
+      notifySuccess(`Asked the loop's agent for ${asked} suggestion${asked === 1 ? '' : 's'}`);
     } catch (err) {
-      notifyError(err, asked ? `Asked for ${asked} of ${open.length}, then couldn't go on` : "Couldn't ask for them");
+      notifyError(err, asked ? `Asked for ${asked} of ${toDo.length}, then couldn't go on` : "Couldn't ask for them");
     } finally {
       setDoingAll(false);
       onChanged();
@@ -840,14 +843,14 @@ function Answer({ loop, review, until, onChanged, onReviews }: { loop: LoopView;
           <Text fw={600} size="sm" style={{ flex: 1 }}>
             What to change, most worth doing first
           </Text>
-          {(open.length > 0 || cadenceToAsk) && (
+          {toDo.length > 0 && (
             <Tooltip
-              label={`Asks the loop's agent to do ${open.length ? `the ${open.length} suggestion${open.length === 1 ? '' : 's'} not acted on yet` : ''}${open.length && cadenceToAsk ? ', and ' : ''}${cadenceToAsk ? `to run every ${formatCadence(a.cadenceSeconds!)}` : ''}. The new instructions below stay yours to use or not.`}
+              label={`Asks the loop's agent to do the ${toDo.length} suggestion${toDo.length === 1 ? '' : 's'} not acted on yet. The cadence and the new instructions below stay yours to use or not.`}
               multiline
               maw={280}
             >
               <Button size="compact-sm" loading={doingAll} onClick={() => void doAll()}>
-                Do all{open.length ? ` (${open.length}${cadenceToAsk ? ' + cadence' : ''})` : ': cadence'}
+                Do all ({toDo.length})
               </Button>
             </Tooltip>
           )}

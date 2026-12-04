@@ -1870,9 +1870,14 @@ export interface Loop {
   instructionsSeenRev: number;
   /** The versions they replaced, newest first: the latest LIMITS.loopInstructionsKept. Missing on loops from before these were kept. */
   instructionsHistory?: LoopInstructionsVersion[];
-  /** How often it runs, as the agent last said. Null when it never said. */
+  /**
+   * The cadence in force: the one the owner set on the Loops tab (or auto set), else the one its
+   * agent last gave. Null when none was ever given.
+   */
   cadenceSeconds: number | null;
-  /** The cadence the owner asked for; the agent reschedules at its next run, then confirms it. */
+  /** Who set cadenceSeconds. The owner's (or auto's) stays until the owner changes it: an agent's --every doesn't. Missing: the agent. */
+  cadenceBy?: CadenceSetBy | null;
+  /** Always null now: a cadence the owner picks is the one in force at once. One left on an old loop is taken as set. */
   wantedCadenceSeconds: number | null;
   /** The owner paused it: the agent is told to do nothing at each run until it's resumed. */
   paused: boolean;
@@ -1958,15 +1963,19 @@ export interface LoopRunResponse extends WriteResponse<Loop> {
   instructionsChanged: boolean;
   /** Comments the agent hasn't been handed yet, oldest first. This answer hands them over. */
   comments: LoopComment[];
-  /** Its runs come further apart than the cadence it confirmed: its schedule didn't change. */
-  cadenceLate?: { seconds: number; gapSeconds: number };
+  /** Its runs come further apart than the cadence set: its schedule didn't change. `runs`: late runs in a row. */
+  cadenceLate?: { seconds: number; gapSeconds: number; runs?: number };
   /** Reviews asked and not handed over yet, oldest first, each with what to do. */
   reviews?: { id: string; prompt: string }[];
 }
 
+/** Who set a loop's cadence: the owner on the Loops tab, auto (from its runs, which the owner turned on), or its agent's --every. */
+export type CadenceSetBy = 'owner' | 'auto' | 'agent';
+
 /**
- * Where a cadence change has got to: asked (by the owner, or by auto), seen by the agent at a run,
- * rescheduled (the agent confirmed it), then on time or late, from the gap before the next run.
+ * Where a cadence change has got to: set (by the owner, or by auto; the step is still named
+ * "asked"), seen by the agent at a run, rescheduled (the agent confirmed it), then on time or late,
+ * from the gap before each run after it saw it.
  */
 export type CadenceStepName = 'asked' | 'seen' | 'rescheduled' | 'onTime' | 'late';
 
@@ -1974,6 +1983,8 @@ export interface CadenceStep {
   step: CadenceStepName;
   at: string;
   note?: string;
+  /** On a late step: late runs in a row. */
+  runs?: number;
 }
 
 export interface CadenceChange {
@@ -1985,7 +1996,7 @@ export interface CadenceChange {
 }
 
 export const CADENCE_STEP_LABEL: Record<CadenceStepName, string> = {
-  asked: 'Asked',
+  asked: 'Set',
   seen: 'Agent saw it',
   rescheduled: 'Rescheduled',
   onTime: 'On time',
@@ -2121,6 +2132,8 @@ export interface LoopReview {
   answeredAt: string | null;
   /** Null until answered, and in lists (GET /loops): GET /loops/reviews has it. */
   answer: LoopReviewAnswer | null;
+  /** In lists (GET /loops) only: how many of its suggestions are neither asked for nor skipped yet. */
+  undecided?: number;
   source?: LoopReviewSource | null;
   /** What the review itself took, when a fresh session did it. */
   cost?: { usd: number | null; seconds: number | null } | null;
@@ -2244,8 +2257,11 @@ export interface LoopReplyInput {
 export interface LoopUpdateInput {
   id: string;
   instructions?: string;
-  /** Null takes the request back. */
-  wantedCadenceSeconds?: number | null;
+  /**
+   * Sets the cadence in force: the loop's agent is told, and its --every can't change it. Null hands
+   * it back to the agent's own. Also taken as wantedCadenceSeconds, its old name.
+   */
+  cadenceSeconds?: number | null;
   paused?: boolean;
   /** The owner's name for the loop; null or empty goes back to its own name. */
   title?: string | null;
@@ -2253,8 +2269,21 @@ export interface LoopUpdateInput {
   summary?: string | null;
   /** Null goes back to the project's settings. */
   runSettings?: import('./loopRunSettings').LoopRunSettings | null;
-  /** True asks for the cadence its runs take (autoCadenceSeconds), and keeps it there; a wantedCadenceSeconds turns it off. */
+  /** True sets the cadence its runs take (autoCadenceSeconds), and keeps it there; a cadenceSeconds turns it off. */
   autoCadence?: boolean;
+}
+
+/** POST /api/v1/loops/cadence, as the owner: one cadence for every loop of a project. */
+export interface LoopCadenceAllInput {
+  project: string;
+  cadenceSeconds: number;
+}
+
+export interface LoopCadenceAllResponse {
+  /** The project's loops, as they are now. */
+  loops: LoopView[];
+  /** How many of them changed cadence (the rest had it already). */
+  changed: number;
 }
 
 /** POST /api/v1/loops/comment, as the owner. */
