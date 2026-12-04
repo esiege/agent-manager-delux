@@ -135,6 +135,14 @@ A loop's Runs tab: each run as a bar, coloured by what the agent was doing.
 
 ![Two loop cards opened to their Runs tab.](Docs/screenshots/loops/loop-runs.png)
 
+When a loop stops running on time, its card says so and why. The manager works it out from the loop's numbers: how many runs were missed, what its session is doing now, and how its last run ended. The counts at the top show how many loops need you.
+
+![Two stalled loops: runs missed, the session open but idle, and a last run that never set up the next one.](Docs/screenshots/loops/loop-problems.png)
+
+The other kinds: Agent gone, when the loop's session has ended, with Resume to start it again, and Busy elsewhere, when the session is tied up with other work. Ask why has a fresh, read-only session find out what really happened.
+
+![A loop whose session ended, and one whose session is busy with other work.](Docs/screenshots/loops/loop-problem-kinds.png)
+
 Review makes a loop better. The manager first flags what its own numbers show, such as a slow start, runs with nothing to do, or time spent waiting on another loop's lock. A fresh, read-only session in the loop's folder then explains why, from the project and the loop's latest runs, and suggests changes, the one that saves most first. Each suggestion has Do it, which asks the loop's agent to make the change, and Skip. Once a few runs have ended, each done suggestion shows its effect: run time, tokens, idle runs and finished work, before and after.
 
 ![A review of the Optimize loop: the reviewer's summary, then its suggestions, each done by the loop's agent. Since then a run takes 62 seconds instead of 2 minutes and finishes more work.](Docs/screenshots/loops/loop-review.png)
