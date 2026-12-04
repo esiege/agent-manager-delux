@@ -749,7 +749,7 @@ function Cadence({ loop, busy, onPick, onAuto }: { loop: LoopView; busy: boolean
     <Stat label="Every" note={note}>
       {/* Orange dot: a cadence asked for that the agent hasn't switched to yet, as on the Model button. */}
       <Tooltip disabled={!wanted} label={wanted ? `Asked for every ${formatCadence(wanted)}${actual ? `: it runs every ${formatCadence(actual)} until the agent switches. Pick ${cadenceFlag(actual)} to take it back.` : ''}` : ''} multiline maw={260}>
-      <Indicator color="orange" size={9} offset={3} processing disabled={!wanted} style={{ display: 'inline-block' }}>
+      <Indicator color="orange" size={9} offset={3} zIndex={1} processing disabled={!wanted} style={{ display: 'inline-block' }}>
       <Select
         aria-label="How often it runs"
         size="xs"
