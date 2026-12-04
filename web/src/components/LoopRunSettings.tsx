@@ -144,7 +144,7 @@ export function LoopRunSettingsButton({ loop, busy, onSave }: { loop: LoopView; 
         maw={300}
         openDelay={300}
       >
-        <Indicator color="orange" size={9} offset={3} processing disabled={!pending} label={undefined}>
+        <Indicator color="orange" size={9} offset={3} zIndex={1} processing disabled={!pending} label={undefined}>
           <Button
             size="xs"
             maw={220}
