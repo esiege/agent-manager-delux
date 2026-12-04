@@ -1,12 +1,15 @@
 // How busy this PC is, for the heartbeat (daemon.ts): CPU and memory from Node, disks and GPU
-// from the system. On Windows one PowerShell call reads the fixed drives and the GPU engines
-// (the busiest engine, as Task Manager shows it); nvidia-smi adds the video memory when it's there.
-// Anything that can't be read is left out: this never stops a heartbeat.
+// from the system. On Windows one PowerShell call reads the fixed drives, the GPU engines (the
+// busiest engine, as Task Manager shows it), the commit charge and every process's memory;
+// nvidia-smi adds the video memory when it's there. Elsewhere ps gives the processes. What uses
+// the memory is worked out in memory.ts. Anything that can't be read is left out: this never
+// stops a heartbeat.
 
 import { execFile } from 'node:child_process';
 import { statfsSync } from 'node:fs';
 import { cpus, freemem, totalmem } from 'node:os';
 import type { SystemUsage } from '@agent-manager-delux/shared';
+import { memoryUses, type ProcessMemory, type SessionProcess } from './memory';
 
 const CPU_SAMPLE_MS = 1000;
 
@@ -38,22 +41,35 @@ async function cpuPercent(): Promise<number> {
 
 type Disk = SystemUsage['disks'][number];
 type Gpu = NonNullable<SystemUsage['gpu']>;
+type Commit = NonNullable<SystemUsage['memory']['commit']>;
 
-// Fixed drives, then the busiest GPU engine (summed over processes, per adapter and engine), then the adapters' names.
+// Fixed drives, then the busiest GPU engine (summed over processes, per adapter and engine), then
+// the adapters' names, the commit charge (in KB), and each process's working set and private bytes.
 const WINDOWS_SCRIPT = [
   "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { \"disk`t$($_.DeviceID)`t$($_.Size)`t$($_.FreeSpace)\" }",
   '$e = @{}',
   "try { Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Property Name,UtilizationPercentage -ErrorAction Stop | ForEach-Object { $k = $_.Name -replace '^pid_\\d+_', ''; $e[$k] += [double]$_.UtilizationPercentage }; \"gpu`t$(($e.Values | Measure-Object -Maximum).Maximum)\" } catch {}",
   'Get-CimInstance Win32_VideoController | ForEach-Object { "adapter`t$($_.Name)" }',
+  'Get-CimInstance Win32_OperatingSystem -Property TotalVirtualMemorySize,FreeVirtualMemory | ForEach-Object { "commit`t$($_.TotalVirtualMemorySize)`t$($_.FreeVirtualMemory)" }',
+  'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,WorkingSetSize,PrivatePageCount | ForEach-Object { "proc`t$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.Name)`t$($_.WorkingSetSize)`t$($_.PrivatePageCount)" }',
 ].join('; ');
 
-async function windowsDisksAndGpu(): Promise<{ disks: Disk[]; gpu: Gpu | null }> {
-  const out = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_SCRIPT]);
+interface WindowsReading {
+  disks: Disk[];
+  gpu: Gpu | null;
+  commit: Commit | null;
+  procs: ProcessMemory[];
+}
+
+/** Reads WINDOWS_SCRIPT's output. */
+export function parseWindowsReading(out: string): WindowsReading {
   const disks: Disk[] = [];
   let percent: number | null = null;
   const names: string[] = [];
+  let commit: Commit | null = null;
+  const procs: ProcessMemory[] = [];
   for (const line of out.split(/\r?\n/)) {
-    const [kind, a, b, c] = line.split('\t');
+    const [kind, a, b, c, d, e] = line.split('\t');
     if (kind === 'disk' && a && Number(b) > 0) {
       const total = Number(b);
       disks.push({ name: a, totalBytes: total, usedBytes: Math.max(0, total - (Number(c) || 0)) });
@@ -61,9 +77,32 @@ async function windowsDisksAndGpu(): Promise<{ disks: Disk[]; gpu: Gpu | null }>
       percent = Math.min(100, Math.round(Number(a)));
     } else if (kind === 'adapter' && a && !/^Microsoft (Basic|Remote)/i.test(a)) {
       names.push(a.trim());
+    } else if (kind === 'commit' && Number(a) > 0) {
+      const limitBytes = Number(a) * 1024;
+      commit = { limitBytes, usedBytes: Math.max(0, limitBytes - (Number(b) || 0) * 1024) };
+    } else if (kind === 'proc' && a && c) {
+      const ramBytes = Number(d);
+      const committedBytes = Number(e);
+      if (!Number.isFinite(ramBytes)) continue;
+      procs.push({ pid: Number(a), ppid: Number(b) || 0, name: c, ramBytes, ...(Number.isFinite(committedBytes) && e !== '' ? { committedBytes } : {}) });
     }
   }
-  return { disks, gpu: names.length || percent !== null ? { percent, names } : null };
+  return { disks, gpu: names.length || percent !== null ? { percent, names } : null, commit, procs };
+}
+
+async function windowsReading(): Promise<WindowsReading> {
+  return parseWindowsReading(await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_SCRIPT]));
+}
+
+/** Every process's resident memory, from ps (macOS and Linux). */
+async function unixProcesses(): Promise<ProcessMemory[]> {
+  const out = await run('ps', ['-A', '-o', 'pid=,ppid=,rss=,comm='], 10_000);
+  const procs: ProcessMemory[] = [];
+  for (const line of out.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+    if (m) procs.push({ pid: Number(m[1]), ppid: Number(m[2]), ramBytes: Number(m[3]) * 1024, name: m[4]!.trim() });
+  }
+  return procs;
 }
 
 function unixDisks(): Disk[] {
@@ -110,20 +149,25 @@ function mergeGpu(win: Gpu | null, nv: Gpu | null): Gpu | null {
   return { ...nv, percent, names: [...new Set([...nv.names, ...win.names])] };
 }
 
-/** Measures this PC now. Takes a second or two. */
-export async function measureSystem(): Promise<SystemUsage> {
-  const [percent, win, nv] = await Promise.all([
+/** Measures this PC now, and what each of these sessions uses. Takes a second or two. */
+export async function measureSystem(sessions: SessionProcess[] = []): Promise<SystemUsage> {
+  const windows = process.platform === 'win32';
+  const [percent, win, nv, unixProcs] = await Promise.all([
     cpuPercent(),
-    process.platform === 'win32' ? windowsDisksAndGpu().catch(() => null) : Promise.resolve(null),
+    windows ? windowsReading().catch(() => null) : Promise.resolve(null),
     nvidia(),
+    windows ? Promise.resolve([]) : unixProcesses().catch(() => []),
   ]);
   const list = cpus();
   const usage: SystemUsage = {
     at: new Date().toISOString(),
     cpu: { percent, cores: list.length, model: (list[0]?.model ?? '').trim() },
     memory: { usedBytes: totalmem() - freemem(), totalBytes: totalmem() },
-    disks: process.platform === 'win32' ? (win?.disks ?? []) : unixDisks(),
+    disks: windows ? (win?.disks ?? []) : unixDisks(),
   };
+  if (win?.commit) usage.memory.commit = win.commit;
+  const uses = memoryUses(windows ? (win?.procs ?? []) : unixProcs, sessions);
+  if (uses.length) usage.memory.uses = uses;
   const gpu = mergeGpu(win?.gpu ?? null, nv);
   if (gpu) usage.gpu = gpu;
   return usage;

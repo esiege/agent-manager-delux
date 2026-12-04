@@ -34,7 +34,8 @@ import { useLocalStorage } from '@mantine/hooks';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Area, AreaChart, ResponsiveContainer, Tooltip as ChartTooltip } from 'recharts';
-import { ComputerUsage } from '../components/ComputerUsage';
+import { ComputerUsage, useComputers } from '../components/ComputerUsage';
+import { MemoryBreakdown } from '../components/MemoryBreakdown';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
@@ -804,6 +805,8 @@ export function ReportingPage() {
   const rate = useMemo(() => (data ? buildRate(data, { project, model, minutes }) : null), [data, project, model, minutes]);
   const allModels = useMemo(() => [...new Set([...(rate?.models ?? []), ...(model ? [model] : [])])], [rate, model]);
   const allProjects = useMemo(() => (data ? buildReport(data, { project: null }).projects : []), [data]);
+  // Each PC's last reading, for Computer usage and Memory.
+  const computers = useComputers();
 
   // Plan or API is how this browser's owner pays, not a filter of the view: kept in the browser.
   const [billing, setBilling] = useLocalStorage<'api' | 'plan'>({ key: 'am-reporting-billing', defaultValue: 'api', getInitialValueInEffect: false });
@@ -891,11 +894,17 @@ export function ReportingPage() {
           </Stack>
         </>
       )}
-      <Box mt="md">
+      <Stack gap="md" mt="md">
         <Section title="Computer usage" description="Each PC's CPU, memory, GPU and disks, measured every minute while a Claude Code session is open on it.">
-          <ComputerUsage />
+          <ComputerUsage computers={computers} />
         </Section>
-      </Box>
+        <Section
+          title="Memory"
+          description="What uses each PC's memory: each Claude Code session with everything it started, then the biggest programs. In RAM is what's in memory now; committed is what a program asked for, and what doesn't fit in RAM is compressed or sits in the page file, which slows the PC down."
+        >
+          <MemoryBreakdown computers={computers} />
+        </Section>
+      </Stack>
     </>
   );
 }

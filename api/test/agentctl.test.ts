@@ -183,6 +183,46 @@ describe('updating agentctl on every PC', () => {
     expect((bad.body as HeartbeatResponse).warnings.join(' ')).toMatch(/system was ignored/);
   });
 
+  it('keeps what uses the memory: the commit charge, each session and the biggest programs', async () => {
+    const session = {
+      kind: 'session',
+      name: 'game-1a2b',
+      agentId: 'pc-studio/claude/1',
+      project: 'game',
+      processes: 3,
+      ramBytes: 900e6,
+      committedBytes: 1.2e9,
+      parts: [
+        { name: 'claude', processes: 1, ramBytes: 200e6, committedBytes: 500e6 },
+        { name: 'Game', processes: 1, ramBytes: 'big' },
+      ],
+    };
+    const system = {
+      at: '2026-11-16T12:00:00Z',
+      cpu: { percent: 10, cores: 16, model: 'Some CPU' },
+      memory: {
+        usedBytes: 15e9,
+        totalBytes: 16e9,
+        commit: { usedBytes: 41e9, limitBytes: 54e9 },
+        uses: [session, { kind: 'app', name: 'Code', agentId: 'not for apps', processes: 41, ramBytes: 2e9 }, { kind: 'mystery', name: 'x', processes: 1, ramBytes: 1 }],
+      },
+      disks: [],
+    };
+    await call(heartbeat, 'POST', '/api/v1/heartbeat', {
+      key,
+      body: { machine: 'pc-studio', kind: 'claude-code', agentIds: [], agentctl: { sha256: OLD, autoUpdate: true }, system },
+    });
+    expect((await status()).machines[0]?.system?.memory).toEqual({
+      usedBytes: 15e9,
+      totalBytes: 16e9,
+      commit: { usedBytes: 41e9, limitBytes: 54e9 },
+      uses: [
+        { ...session, parts: [session.parts[0]] },
+        { kind: 'app', name: 'Code', processes: 41, ramBytes: 2e9 },
+      ],
+    });
+  });
+
   it('refuses a malformed agentctl state', async () => {
     const res = await call(heartbeat, 'POST', '/api/v1/heartbeat', {
       key,

@@ -143,7 +143,8 @@ export async function runDaemon(): Promise<void> {
       if (runningSha) settleAttempt(runningSha);
       const config = loadConfig();
       writeMachineName(config.machine);
-      const system = await measureSystem().catch((e: Error) => {
+      const sessions = listSessions().flatMap((s) => (!s.endedAt && s.pid ? [{ pid: s.pid, agentId: s.agentId, name: s.name, project: s.project }] : []));
+      const system = await measureSystem(sessions).catch((e: Error) => {
         logLine(`heartbeat: could not measure this PC: ${e.message}`);
         return undefined;
       });
