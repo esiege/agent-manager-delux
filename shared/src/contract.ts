@@ -1740,6 +1740,8 @@ export interface LoopComment {
   repliedAt: string | null;
   /** Asked with Ask why on a problem the Loops tab flagged: its reply shows on that problem. */
   problem?: LoopReviewProblem | null;
+  /** Asked for from one of a review's suggestions: that review's id. A review's comments show folded into one line. */
+  review?: string | null;
 }
 
 /** One loop's totals for one day (UTC). Time is counted on the day it ended. */

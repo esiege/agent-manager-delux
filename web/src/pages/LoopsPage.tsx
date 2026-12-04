@@ -34,6 +34,7 @@ import {
 import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Group, Indicator, Loader, Pagination, Paper, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAlertOctagon, IconAlertTriangle, IconCircleCheck, IconCopy, IconExternalLink, IconFileText, IconHistory, IconMessage, IconPencil, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
+import { IconChevronDown, IconChevronRight } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -1066,6 +1067,98 @@ function commentState(c: LoopComment): { label: string; color: string } {
   return c.sentNow ? { label: 'Sent to the session', color: 'blue' } : { label: 'Waits for the next run', color: 'gray' };
 }
 
+/** The comments in order, the ones a review's suggestions asked for gathered into one entry per review, where its first one was. */
+type CommentEntry = { kind: 'one'; comment: LoopComment } | { kind: 'review'; review: string; comments: LoopComment[] };
+
+function commentEntries(comments: LoopComment[]): CommentEntry[] {
+  const entries: CommentEntry[] = [];
+  const groups = new Map<string, LoopComment[]>();
+  for (const c of comments) {
+    if (!c.review) {
+      entries.push({ kind: 'one', comment: c });
+      continue;
+    }
+    const group = groups.get(c.review);
+    if (group) group.push(c);
+    else {
+      const first = [c];
+      groups.set(c.review, first);
+      entries.push({ kind: 'review', review: c.review, comments: first });
+    }
+  }
+  return entries;
+}
+
+/** The line a review's comment starts with (the line it's folded under says it already), and the one every such comment ends with. */
+const REVIEW_ASK = /^From the review of [^\n]*?, please do this:\s*/;
+const REVIEW_TAIL = /\s*Check it against the code first;[^\n]*$/;
+
+function CommentItem({ loop, c, inReview = false }: { loop: LoopView; c: LoopComment; inReview?: boolean }) {
+  const state = commentState(c);
+  return (
+    <div className="am-loop-comment">
+      <Group gap="xs" wrap="wrap">
+        <Text size="xs" fw={600}>
+          {c.byAgent ? `${c.from} (agent)` : c.from}
+        </Text>
+        <RelativeTime iso={c.at} size="xs" c="dimmed" />
+        <Badge size="xs" variant="light" color={state.color} tt="none">
+          {state.label}
+        </Badge>
+      </Group>
+      <Text size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+        {inReview ? c.text.replace(REVIEW_ASK, '').replace(REVIEW_TAIL, '') : c.text}
+      </Text>
+      {c.reply && (
+        <Box className="am-loop-reply" mt={6}>
+          <Group gap="xs">
+            <Text size="xs" fw={600}>
+              {loop.agentName}
+            </Text>
+            <RelativeTime iso={c.repliedAt} size="xs" c="dimmed" />
+          </Group>
+          <Text size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            {c.reply}
+          </Text>
+        </Box>
+      )}
+    </div>
+  );
+}
+
+/** The comments one review's suggestions asked for: one line, folded until it's opened. */
+function ReviewComments({ loop, review, comments }: { loop: LoopView; review: string; comments: LoopComment[] }) {
+  const [open, setOpen] = useState(false);
+  const answered = comments.filter((c) => c.reply).length;
+  const all = answered === comments.length;
+  const going = comments.some((c) => c.reply || c.deliveredAt || c.sentNow);
+  const when = loop.reviews?.find((r) => r.id === review)?.answeredAt ?? comments[0]!.at;
+  return (
+    <div className="am-loop-comment">
+      <UnstyledButton className="am-loop-review-comments" onClick={() => setOpen(!open)} aria-expanded={open}>
+        {open ? <IconChevronDown size={14} aria-hidden /> : <IconChevronRight size={14} aria-hidden />}
+        <Text size="xs" fw={600}>
+          Review
+        </Text>
+        <RelativeTime iso={when} size="xs" c="dimmed" />
+        <Text size="xs" c="dimmed">
+          {comments.length} suggestion{comments.length === 1 ? '' : 's'} asked for
+        </Text>
+        <Badge size="xs" variant="light" color={all ? 'green' : going ? 'blue' : 'gray'} tt="none">
+          {all ? 'All answered' : `${answered} of ${comments.length} answered`}
+        </Badge>
+      </UnstyledButton>
+      {open && (
+        <Stack gap="sm" mt="xs">
+          {comments.map((c) => (
+            <CommentItem key={c.id} loop={loop} c={c} inReview />
+          ))}
+        </Stack>
+      )}
+    </div>
+  );
+}
+
 function Comments({ loop, onSend }: { loop: LoopView; onSend: (text: string) => Promise<void> }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1089,38 +1182,9 @@ function Comments({ loop, onSend }: { loop: LoopView; onSend: (text: string) => 
           It may change the loop's instructions because of it.
         </Text>
       )}
-      {loop.comments.map((c) => {
-        const state = commentState(c);
-        return (
-          <div key={c.id} className="am-loop-comment">
-            <Group gap="xs" wrap="wrap">
-              <Text size="xs" fw={600}>
-                {c.byAgent ? `${c.from} (agent)` : c.from}
-              </Text>
-              <RelativeTime iso={c.at} size="xs" c="dimmed" />
-              <Badge size="xs" variant="light" color={state.color} tt="none">
-                {state.label}
-              </Badge>
-            </Group>
-            <Text size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-              {c.text}
-            </Text>
-            {c.reply && (
-              <Box className="am-loop-reply" mt={6}>
-                <Group gap="xs">
-                  <Text size="xs" fw={600}>
-                    {loop.agentName}
-                  </Text>
-                  <RelativeTime iso={c.repliedAt} size="xs" c="dimmed" />
-                </Group>
-                <Text size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-                  {c.reply}
-                </Text>
-              </Box>
-            )}
-          </div>
-        );
-      })}
+      {commentEntries(loop.comments).map((e) =>
+        e.kind === 'one' ? <CommentItem key={e.comment.id} loop={loop} c={e.comment} /> : <ReviewComments key={`review-${e.review}`} loop={loop} review={e.review} comments={e.comments} />,
+      )}
       <Textarea
         aria-label={`Comment on ${loop.name}`}
         value={text}
