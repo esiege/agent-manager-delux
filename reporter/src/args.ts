@@ -26,6 +26,8 @@ export const SWITCHES = new Set([
   'dry-run',
   // loop review <name> <id> --start
   'start',
+  // loop set <name> --every 1h --asked
+  'asked',
 ]);
 
 /** Flags that can be given more than once; every value is kept in `lists`. */

@@ -1,6 +1,6 @@
 // What `agentctl loop run` prints about the loop's cadence: the one in force, at every run, and
-// what to do when it changed or the runs come late. The person's cadence (set on the Loops tab)
-// is the one in force: an agent's --every doesn't change it.
+// what to do when it changed or the runs come late. The person's cadence (set on the Loops tab, or
+// by asking an agent: loop set --asked) is the one in force: an agent's --every doesn't change it.
 
 import { cadenceFlag, formatCadence, type Loop, type LoopRunResponse } from '@agent-manager-delux/shared';
 
@@ -15,7 +15,7 @@ export function cadenceNotice(loop: Pick<Loop, 'name' | 'cadenceSeconds' | 'cade
   const flag = cadenceFlag(seconds);
   const lines = [
     loop.cadenceBy === 'owner' || loop.cadenceBy === 'auto'
-      ? `Cadence: every ${every} (${seconds} s), ${loop.cadenceBy === 'auto' ? 'set on the Loops tab to follow how long its runs take' : 'set by the person on the Loops tab'}. ` +
+      ? `Cadence: every ${every} (${seconds} s), ${loop.cadenceBy === 'auto' ? 'set on the Loops tab to follow how long its runs take' : 'set by the person'}. ` +
         `It overrides any interval in the loop's own prompt, skill or schedule: schedule the next run ${every} after this one.`
       : `Cadence: every ${every} (${seconds} s), as this loop's runs give it.`,
   ];

@@ -903,6 +903,10 @@ export function validateLoopSet(body: unknown): Result<LoopSetInput> {
   return run(body, 'a change to a loop', (r) => {
     const value = loopFields(r);
     if (value.cadenceSeconds === undefined && value.instructions === undefined) throw new Invalid('Give cadenceSeconds, instructions or both');
+    if (r.optionalBool('asked')) {
+      if (value.cadenceSeconds === undefined) throw new Invalid('asked goes with cadenceSeconds: the cadence the person asked for');
+      value.asked = true;
+    }
     ignoreExtra(r);
     return value;
   });

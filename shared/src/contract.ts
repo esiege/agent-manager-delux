@@ -4,7 +4,7 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 21;
+export const INSTRUCTIONS_VERSION = 22;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-04';
 
@@ -1885,8 +1885,9 @@ export interface Loop {
   /** The versions they replaced, newest first: the latest LIMITS.loopInstructionsKept. Missing on loops from before these were kept. */
   instructionsHistory?: LoopInstructionsVersion[];
   /**
-   * The cadence in force: the one the owner set on the Loops tab (or auto set), else the one its
-   * agent last gave. Null when none was ever given.
+   * The cadence in force: the one the owner set (on the Loops tab, or by asking an agent, which
+   * sets it with loop set --asked) or auto set, else the one its agent last gave. Null when none
+   * was ever given.
    */
   cadenceSeconds: number | null;
   /** Who set cadenceSeconds. The owner's (or auto's) stays until the owner changes it: an agent's --every doesn't. Missing: the agent. */
@@ -2015,7 +2016,7 @@ export interface LoopRunResponse extends WriteResponse<Loop> {
   reviews?: { id: string; prompt: string }[];
 }
 
-/** Who set a loop's cadence: the owner on the Loops tab, auto (from its runs, which the owner turned on), or its agent's --every. */
+/** Who set a loop's cadence: the owner (on the Loops tab, or by asking an agent), auto (from its runs, which the owner turned on), or its agent's --every. */
 export type CadenceSetBy = 'owner' | 'auto' | 'agent';
 
 /**
@@ -2278,6 +2279,12 @@ export interface LoopSetInput {
   project?: string;
   cadenceSeconds?: number;
   instructions?: string;
+  /**
+   * The person asked for this cadence in the session, in their own words: it becomes theirs, as if
+   * they set it on the Loops tab, and no --every changes it. Without it, an agent can't change a
+   * cadence the person set. Goes with cadenceSeconds.
+   */
+  asked?: boolean;
 }
 
 /**
