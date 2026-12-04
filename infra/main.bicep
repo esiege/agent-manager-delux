@@ -56,6 +56,7 @@ var containers = [
   { id: 'settings', partitionKey: '/id', ttl: null }
   { id: 'releases', partitionKey: '/id', ttl: null }
   { id: 'loops', partitionKey: '/id', ttl: null }
+  { id: 'tasks', partitionKey: '/id', ttl: null }
   { id: 'crashes', partitionKey: '/id', ttl: 365 * 24 * 3600 }
 ]
 

@@ -12,3 +12,4 @@ export * from './loopReview';
 export * from './projectSettings';
 export * from './releaseSettings';
 export * from './loopDraft';
+export * from './tasks';

@@ -17,6 +17,7 @@ import { resolvePermission } from './handlers/permissions';
 import { reporting } from './handlers/reporting';
 import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, loopReviewJob, loopReviews, reviewLaunchAck, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from './handlers/loops';
 import { listProjectSettings, saveProjectSettings } from './handlers/projects';
+import { deleteTask, importTasks, listTasks, saveTask, taskItem } from './handlers/tasks';
 import { listLoopDrafts, loopStartAck, saveLoopDraft } from './handlers/loopDrafts';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, createRelease, deleteRelease, listReleases, listReleaseSettings, moveReleases, releasePlan, releaseScreenshot, saveReleaseSettings } from './handlers/releases';
@@ -132,6 +133,12 @@ register('listProjectSettings', 'GET', 'v1/projects/settings', listProjectSettin
 register('saveProjectSettings', 'POST', 'v1/projects/settings', saveProjectSettings);
 register('cancelLoopReview', 'POST', 'v1/loops/review-cancel', cancelLoopReview);
 register('actOnReviewSuggestion', 'POST', 'v1/loops/review-suggestion', actOnReviewSuggestion);
+
+register('saveTask', 'POST', 'v1/tasks', saveTask);
+register('listTasks', 'GET', 'v1/tasks', listTasks);
+register('importTasks', 'POST', 'v1/tasks/import', importTasks);
+register('taskItem', 'GET', 'v1/tasks/item', taskItem);
+register('deleteTask', 'POST', 'v1/tasks/delete', deleteTask);
 
 register('listKeys', 'GET', 'v1/keys', listKeys);
 register('createKey', 'POST', 'v1/keys', createKey);

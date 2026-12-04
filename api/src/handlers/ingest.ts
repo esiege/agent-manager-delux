@@ -24,6 +24,7 @@ import { fail, ok, publicOrigin, readJson, type Handler } from '../http';
 import { countForLoop, resumeOrdersFor, reviewOrdersFor } from './loops';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
+import { startTaskForStory } from './tasks';
 
 // A heartbeat doesn't rewrite an agent that reported this recently; it's already fresh.
 const FRESH_MS = 20_000;
@@ -184,6 +185,8 @@ export const report: Handler = async (req, ctx) => {
   if (!input.test) {
     await ctx.store.putAgent(agent);
     await ctx.store.addEvents(events);
+    // A story that starts with a task's key ("O-008: ...") puts that task In progress.
+    if (agent.story && agent.story !== existing?.story) await startTaskForStory(ctx, agent, at);
     if (input.loop) await countForLoop(ctx, input.loop, agent, { usage: input.usage, engine: input.engine, result: workResult, ended: Boolean(ended) || input.turn === 'end', at });
     await notify(ctx, existing, agent, publicOrigin(req, ctx.env));
   }

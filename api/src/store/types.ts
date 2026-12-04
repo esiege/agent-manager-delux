@@ -21,6 +21,8 @@ import {
   type PerfSample,
   type PerfSession,
   type Release,
+  type Task,
+  type TaskSummary,
 } from '@agent-manager-delux/shared';
 
 /** A machine key as stored: the key's metadata plus a SHA-256 hash of the secret. */
@@ -118,6 +120,12 @@ export interface Store {
   /** Newest first (by when it was first sent). */
   listReleases(limit: number): Promise<Release[]>;
   deleteRelease(id: string): Promise<void>;
+
+  getTask(id: string): Promise<Task | null>;
+  putTask(task: Task): Promise<void>;
+  /** Every project's tasks without their body and history, latest change first. */
+  listTasks(limit: number): Promise<TaskSummary[]>;
+  deleteTask(id: string): Promise<void>;
 
   getLoop(id: string): Promise<Loop | null>;
   putLoop(loop: Loop): Promise<void>;

@@ -21,6 +21,8 @@ import {
   type PerfSession,
   type Loop,
   type Release,
+  type Task,
+  type TaskSummary,
 } from '@agent-manager-delux/shared';
 import {
   FEEDBACK_RETENTION_SECONDS,
@@ -58,6 +60,8 @@ export interface Snapshot {
   releases?: Release[];
   /** Missing in files saved before loops existed. */
   loops?: Loop[];
+  /** Missing in files saved before tasks existed. */
+  tasks?: Task[];
   crashes?: CrashRecord[];
   machineNames?: Record<string, string>;
   projectSettings?: ProjectSettingsRecord[];
@@ -78,6 +82,7 @@ export class MemoryStore implements Store {
   private updateRequest: AgentctlUpdateRequest | null = null;
   private releases = new Map<string, Release>();
   private loops = new Map<string, Loop>();
+  private tasks = new Map<string, Task>();
   private crashes = new Map<string, CrashRecord>();
   private machineNames: Record<string, string> = {};
   private projectSettings: ProjectSettingsRecord[] = [];
@@ -102,6 +107,7 @@ export class MemoryStore implements Store {
       this.updateRequest = snap.updateRequest ?? null;
       for (const r of snap.releases ?? []) this.releases.set(r.id, r);
       for (const l of snap.loops ?? []) this.loops.set(l.id, l);
+      for (const t of snap.tasks ?? []) this.tasks.set(t.id, t);
       for (const c of snap.crashes ?? []) this.crashes.set(c.id, c);
       this.machineNames = snap.machineNames ?? {};
       this.projectSettings = snap.projectSettings ?? [];
@@ -138,6 +144,7 @@ export class MemoryStore implements Store {
       updateRequest: this.updateRequest,
       releases: [...this.releases.values()],
       loops: [...this.loops.values()],
+      tasks: [...this.tasks.values()],
       crashes: [...this.crashes.values()],
       machineNames: this.machineNames,
       projectSettings: this.projectSettings,
@@ -288,6 +295,22 @@ export class MemoryStore implements Store {
         .sort((a, b) => a.t - b.t)
         .slice(-limit),
     );
+  }
+
+  async getTask(id: string) {
+    return structuredClone(this.tasks.get(id) ?? null);
+  }
+  async putTask(task: Task) {
+    this.tasks.set(task.id, structuredClone(task));
+    this.save();
+  }
+  async listTasks(limit: number) {
+    const list = [...this.tasks.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit);
+    return list.map(({ body: _body, history: _history, ...summary }): TaskSummary => structuredClone(summary));
+  }
+  async deleteTask(id: string) {
+    this.tasks.delete(id);
+    this.save();
   }
 
   async getLoop(id: string) {
