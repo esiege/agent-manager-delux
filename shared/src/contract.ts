@@ -4,7 +4,7 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 19;
+export const INSTRUCTIONS_VERSION = 20;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-03';
 
@@ -463,6 +463,12 @@ export interface Agent {
   promptAt: string | null;
   /** The latest request and how it ended. */
   turn: AgentTurn | null;
+  /**
+   * When its session last went idle: a request ended (a scheduled wake-up's too, which has no
+   * start), or it started up. A loop run still open after this was lost by its session (lostLoopRun).
+   * Missing on agents from before it was kept.
+   */
+  idleAt?: string | null;
   /** The latest report of finished work. */
   result: WorkResult | null;
   /** The kind of work it last said it was doing. */
@@ -1605,6 +1611,12 @@ export interface LoopRun {
   away?: { from: string; to: string }[];
   /** Seconds of its jobs' time (outside the agent's own) already counted in the days, by status. */
   jobSeconds?: Record<string, number>;
+  /**
+   * When its session lost track of it: the request it ran in ended, but its session never said so
+   * for the run (its `loop run` never reached the session), so nothing after counted for it. The
+   * status it named ends there; the rest of the run is unnamed. Set when the manager closes it.
+   */
+  lostAt?: string;
 }
 
 /** What a run waits in between its requests: the agent ended its turn, and comes back when a job is done. */
@@ -1941,6 +1953,38 @@ export const LOOP_RESUME_WAIT_MS = 15 * 60_000;
 export interface LoopView extends Loop {
   /** Null when the agent is gone. */
   agentState: AgentState | null;
+  /** When its agent last went idle (Agent.idleAt), and when its latest request started: they tell a run still going from one its session lost. */
+  agentIdleAt?: string | null;
+  agentTurnStartedAt?: string | null;
+}
+
+/** A run counts as lost this long after its request ended without it: the report that ends it can come a little after. */
+export const LOOP_RUN_LOST_AFTER_MS = 2 * 60_000;
+/** The PC's clock and the manager's can differ: a request has to end this long after the run (re)started to count. */
+const LOOP_RUN_CLOCK_SLACK_MS = 60_000;
+
+/**
+ * The open run its session lost track of, and the last it heard from it: the request the run was
+ * (re)started in has ended, or a newer one began, yet nothing ended the run. A session that knows its
+ * run ends it with the request, so its session never noted it (its `loop run` output was cut short)
+ * or the report that ended it was lost. Nothing it does now counts for the run: not its tokens,
+ * finished work or statuses. The manager ends it at the loop's next `loop run`. Null while the run
+ * is still in its request, or when there is nothing to go on.
+ */
+export function lostLoopRun(loop: Pick<LoopView, 'runs' | 'agentId' | 'status' | 'agentIdleAt' | 'agentTurnStartedAt'>, now: number): { run: LoopRun; lastWord: string } | null {
+  const run = loop.runs[0];
+  if (!run || run.endedAt || run.agentId !== loop.agentId) return null;
+  const since = run.resumedAt ?? run.startedAt;
+  const after = Date.parse(since) + LOOP_RUN_CLOCK_SLACK_MS;
+  const over = [loop.agentIdleAt, loop.agentTurnStartedAt].filter((t): t is string => Boolean(t) && Date.parse(t!) > after).sort()[0];
+  if (!over) return null;
+  // The last the run heard from its session: its start, or a status it named.
+  let lastWord = since;
+  for (const s of run.segments ?? []) if (s.to > lastWord) lastWord = s.to;
+  if (loop.status && !loop.status.auto && loop.status.since > lastWord) lastWord = loop.status.since;
+  // Just after its request ended, the report that ends the run may still be on its way.
+  if (now - Date.parse(over) < LOOP_RUN_LOST_AFTER_MS && Date.parse(over) - Date.parse(lastWord) < LOOP_RUN_LOST_AFTER_MS) return null;
+  return { run, lastWord };
 }
 
 /** POST /api/v1/loops/run, with a machine key: the start of a run. Makes the loop the first time. */

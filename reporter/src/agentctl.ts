@@ -854,7 +854,9 @@ async function loopCommand(args: ParsedArgs) {
       ...(flags.status?.trim() ? { status: flags.status.trim() } : {}),
     });
     const loop = res.stored;
-    for (const w of res.warnings) console.log(`Note: ${w}`);
+    // The session notes its run before anything is printed: a read cut short at its first line
+    // (Select-Object -First 1, head -1) stops this process, and a run the session never noted gets
+    // none of its reports (its tokens, finished work, statuses), so it stays open for hours.
     // The cadence in force, for the reminder after a compaction: the person's when they set one.
     const every = loop.cadenceSeconds ? cadenceFlag(loop.cadenceSeconds) : flags.every?.trim() || null;
     writeContext(s.sessionId, { ...readContext(s.sessionId), loop: { id: loop.id, name: loop.name }, loopRan: { name: loop.name, every, at: new Date().toISOString() } });
@@ -873,11 +875,13 @@ async function loopCommand(args: ParsedArgs) {
           instructions: loop.instructions,
           instructionsChanged: res.instructionsChanged,
           comments: res.comments,
+          warnings: res.warnings,
         }),
       );
     }
     const quoted = `"${loop.name}"`;
     console.log(`Loop ${quoted}, run ${loop.runCount}: ${res.loopUrl}`);
+    for (const w of res.warnings) console.log(`Note: ${w}`);
     if (loop.paused) {
       console.log(`\nPAUSED: the person paused this loop. Do nothing this run. End it with\n  agentctl loop end "Paused" --idle\nand stop. While it's paused, run it every 30 minutes whatever its cadence, and go back to its own cadence on the first run that isn't paused.`);
     }

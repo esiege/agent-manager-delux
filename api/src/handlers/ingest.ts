@@ -140,6 +140,8 @@ export const report: Handler = async (req, ctx) => {
     prompt: pick(prompt, existing?.prompt ?? null),
     promptAt: pick(prompt === undefined ? undefined : prompt ? at : null, existing?.promptAt ?? null),
     turn,
+    // When it went idle: a request ended (a scheduled wake-up's too, which has no start), or it started up.
+    idleAt: newer && input.state === 'idle' && (existing?.state !== 'idle' || input.turn === 'end') ? at : (existing?.idleAt ?? null),
     result: pick(workResult ?? undefined, existing?.result ?? null),
     workType: pick(input.workType, existing?.workType ?? null),
     // Which request a "connection lost" alert went out for (alerts.ts), so it isn't sent twice.

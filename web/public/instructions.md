@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **19** · Updated: **2026-12-03**
+Instructions version: **20** · Updated: **2026-12-03**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 20 · 2026-12-03
+
+- **Read all that `loop run` prints**: don't cut it short (`| Select-Object -First 1`, `| head`). Its notes, the person's comments, a pause, the cadence and the instructions come after its first line. A cut read could also stop agentctl before it noted the run in the session: the run then got none of the session's reports (no tokens, finished work or statuses) and stayed open for hours. agentctl notes the run first now, the Loops tab shows such a run as "Not reporting", and the next `loop run` says when the last one never ended. **If this project's loop skill, prompt or script cuts `loop run`'s output, change it now.** Nothing changes in the `CLAUDE.md` section.
 
 ### Version 19 · 2026-12-03
 
@@ -283,7 +287,9 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    `--instructions "<Markdown>"`) then, with what you do each run. They're kept only while the
    loop has none. If the loop already keeps its instructions in a file (a skill, a prompt file),
    give that file as it is: the person wants to read on the tab what the loop does, not a rewrite.
-2. **Do what it prints.** It prints, when there is any:
+2. **Do what it prints**, all of it: don't cut it short (`| Select-Object -First 1`, `| head`).
+   Its notes (such as a run before this one that never ended) and everything below come after
+   its first line. It prints, when there is any:
    - **The instructions**, with their revision. The manager holds them and the person can edit
      them, so these are the ones in force: follow them, not the copy in your prompt or memory.
      They are the loop's whole instructions, not an addition to a file. If the loop also keeps

@@ -16,6 +16,7 @@ import {
   type LoopView,
   type WriteResponse,
   autoCadenceSeconds,
+  lostLoopRun,
 } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
@@ -686,6 +687,62 @@ describe('loops', () => {
     const [loop] = await loops();
     expect(loop!.runs[1]).toMatchObject({ endedAt: '2026-11-30T12:05:00.000Z', statusSeconds: { Code: 300 } });
     expect(loop!.days!['2026-11-30']!.runSeconds).toBe(300);
+  });
+
+  it('shows when its agent last went idle and began a request, so the tab can tell a run its session lost', async () => {
+    const { stored } = await run({ cadenceSeconds: 1200, status: 'Code' });
+    expect((await loops())[0]).toMatchObject({ agentIdleAt: null, agentTurnStartedAt: '2026-11-30T12:00:00.000Z' });
+    tick(14);
+    // Its request ends, but its session never noted the run: the report doesn't name the loop.
+    await send({ state: 'idle', turn: 'end' });
+    tick(1);
+    // Still idle: that's not going idle again.
+    await send({ state: 'idle', activity: 'Waiting for your next prompt' });
+    const [loop] = await loops();
+    expect(loop).toMatchObject({ agentIdleAt: '2026-11-30T12:14:00.000Z' });
+    expect(loop!.runs[0]!.endedAt).toBeNull();
+    expect(lostLoopRun(loop!, clock.getTime())).toMatchObject({ run: { id: loop!.runs[0]!.id }, lastWord: '2026-11-30T12:00:00.000Z' });
+
+    // A run its session ends with the request isn't lost.
+    tick(30);
+    await send({ state: 'working', turn: 'start' });
+    const next = await run({ status: 'Build' });
+    tick(3);
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    const [after] = await loops();
+    expect(after!.runs[0]!.id).toBe(next.runId);
+    expect(after!.runs[0]!.endedAt).toBe('2026-11-30T12:48:00.000Z');
+    expect(lostLoopRun(after!, clock.getTime())).toBeNull();
+  });
+
+  it('ends the status of a run its session lost where its request ended, and tells the agent', async () => {
+    const { stored } = await run({ cadenceSeconds: 1200, status: 'Code' });
+    tick(14);
+    // The session never noted the run: its reports don't name the loop. It goes on with the loop's
+    // work in other requests for an hour and a half.
+    await send({ state: 'idle', turn: 'end' });
+    tick(20);
+    await send({ state: 'working', turn: 'start' });
+    tick(5);
+    await send({ state: 'working', activity: 'Landing 1664' });
+    tick(60);
+    await send({ state: 'idle', turn: 'end' });
+    tick(30);
+    await send({ state: 'working', turn: 'start' });
+    tick(1);
+    const next = await run({ status: 'Cleanup' });
+    expect(next.warnings.join(' ')).toContain('The run before this one (from 2026-11-30 12:00 UTC) never ended');
+    expect(next.warnings.join(' ')).toContain('Its request ended at 2026-11-30 12:14 UTC');
+    const [loop] = await loops();
+    // Code only until its request ended; the rest of the run (to its agent's last report) has no status.
+    expect(loop!.runs[1]).toMatchObject({
+      lostAt: '2026-11-30T12:14:00.000Z',
+      endedAt: '2026-11-30T13:39:00.000Z',
+      statusSeconds: { Code: 840 },
+      segments: [{ name: 'Code', from: '2026-11-30T12:00:00.000Z', to: '2026-11-30T12:14:00.000Z' }],
+    });
+    expect(loop!.days!['2026-11-30']).toMatchObject({ runSeconds: 5940, statusSeconds: { Code: 840 } });
+    expect(stored.id).toBe(loop!.id);
   });
 
   it('counts a run from the first report since the agent was idle, when its request came without a start', async () => {

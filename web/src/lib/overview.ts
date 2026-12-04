@@ -3,6 +3,7 @@
 import {
   FEEDBACK_DONE_STATUSES,
   isRunning,
+  lostLoopRun,
   perfSessionLive,
   releasedAtOf,
   type CrashRecord,
@@ -48,7 +49,8 @@ export interface LoopsSummary {
 
 export function summarizeLoops(loops: readonly LoopView[], nowMs: number): LoopsSummary {
   const alive = (l: LoopView) => l.agentState !== null && isRunning(l.agentState);
-  const inRun = (l: LoopView) => alive(l) && l.runs[0] !== undefined && l.runs[0].endedAt === null;
+  // A run its session lost (lostLoopRun) is still open, but nothing is going on in it.
+  const inRun = (l: LoopView) => alive(l) && l.runs[0] !== undefined && l.runs[0].endedAt === null && !lostLoopRun(l, nowMs);
   let runsLastDay = 0;
   let idleLastDay = 0;
   for (const l of loops) {
