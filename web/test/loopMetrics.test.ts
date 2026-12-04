@@ -1,6 +1,6 @@
-import type { AgentEvent, LoopView } from '@agent-manager-delux/shared';
+import { LOOP_STATUSES, type AgentEvent, type LoopView } from '@agent-manager-delux/shared';
 import { describe, expect, it } from 'vitest';
-import { loopTotals, runGoing, runParts, runSections, runSpanSeconds } from '../src/components/LoopMetrics';
+import { loopTotals, loopsTotals, runGoing, runParts, runSections, runSpanSeconds, statusColor, UNNAMED } from '../src/components/LoopMetrics';
 
 const NOW = Date.parse('2026-11-30T12:00:00Z');
 const day = (runs: number, runSeconds: number, statusSeconds: Record<string, number> = {}, idleRuns = 0) => ({ runs, idleRuns, runSeconds, statusSeconds, statusCounts: {} });
@@ -148,5 +148,25 @@ describe('runSections', () => {
       ['Ring by status', 1, true],
     ]);
     expect(sections[3]!.lines.map((l) => l.text)).toEqual(['Reporting']);
+  });
+});
+
+describe('status colors', () => {
+  it('give each status its own color, whatever words a loop used for it', () => {
+    expect(new Set(LOOP_STATUSES.map(statusColor)).size).toBe(LOOP_STATUSES.length);
+    expect(statusColor('building')).toBe(statusColor('Build'));
+    expect(statusColor('Build: finger-post letters fix')).toBe(statusColor('Build'));
+  });
+
+  it('follow the status, not its share of the hours: the same in every loop and period', () => {
+    const docs = { ...loop, days: { '2026-11-30': day(3, 9000, { Docs: 8000, Build: 1000 }) } } as unknown as LoopView;
+    expect(loopsTotals([docs], 7, NOW).colorOf('Docs')).toBe(loopsTotals([loop], 7, NOW).colorOf('Docs'));
+    expect(loopsTotals([docs], 1, NOW).colorOf('Build')).toBe(statusColor('Build'));
+  });
+
+  it('give anything else one color of its own, and unnamed time grey', () => {
+    expect(statusColor('Import')).toBe(statusColor('Other'));
+    expect(LOOP_STATUSES.map(statusColor)).not.toContain(statusColor('Other'));
+    expect(statusColor(UNNAMED)).toBe('var(--am-series-other)');
   });
 });

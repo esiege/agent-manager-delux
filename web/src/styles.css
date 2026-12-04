@@ -1549,7 +1549,7 @@ button.am-review-row:hover {
   transform: rotate(-90deg);
 }
 
-/* The ring's clock hand: where the loop is in the cadence it runs on; orange once its next run is due. */
+/* The ring's clock hand: where the loop is in the cadence it runs on, in the color of the status it's in (set on it). These are for a ring with nothing drawn: orange once its next run is due. */
 .am-loop-hand {
   stroke: var(--mantine-color-blue-4);
   transition: transform 1s linear;
