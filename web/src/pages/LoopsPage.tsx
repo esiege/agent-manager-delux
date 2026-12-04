@@ -1282,8 +1282,17 @@ const problemKey = (loop: LoopView, problem: LoopProblem) => `${problem.title}|$
 function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: LoopProblem; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const key = problemKey(loop, problem);
-  const asked = [...loop.comments].reverse().find((c) => c.problem?.key === key) ?? null;
-  const review = (loop.reviews ?? []).find((r) => r.problem?.key === key) ?? null;
+  // The key names the run the problem follows, so a run that starts after you asked (often because you
+  // asked) changes it: fall back to the latest Ask why of the last day, so the question doesn't vanish.
+  const now = Date.now();
+  const comments = [...loop.comments].reverse();
+  const asked =
+    comments.find((c) => c.problem?.key === key) ?? comments.find((c) => c.problem && now - Date.parse(c.repliedAt ?? c.at) < ASK_WHY_KEPT_MS) ?? null;
+  const reviews = loop.reviews ?? [];
+  const review =
+    reviews.find((r) => r.problem?.key === key) ??
+    [...reviews].sort((a, b) => b.askedAt.localeCompare(a.askedAt)).find((r) => r.problem && now - Date.parse(r.answeredAt ?? r.askedAt) < ASK_WHY_KEPT_MS) ??
+    null;
   const ask = async () => {
     setBusy(true);
     try {
@@ -1300,7 +1309,8 @@ function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: L
     }
   };
   const reviewDone = review && (review.answeredAt || review.failed);
-  const waiting = (asked && !asked.reply) || (!asked && review && !reviewDone);
+  // Only a question about this very problem holds Ask again back while it waits.
+  const waiting = (asked && !asked.reply && asked.problem?.key === key) || (!asked && review && !reviewDone && review.problem?.key === key);
   return (
     <Alert
       color={PROBLEM_COLOR[problem.level]}
@@ -1354,7 +1364,7 @@ function AskWhyAnswer({ loop, asked }: { loop: LoopView; asked: LoopComment }) {
   return (
           <Paper withBorder radius="sm" p="xs" mt={4} className="am-problem-answer">
             <Text size="xs" c="dimmed">
-              You asked {loop.agentName} why <RelativeTime iso={asked.at} size="xs" c="dimmed" />
+              You asked {loop.agentName} why{asked.problem ? ` it was "${asked.problem.title}"` : ''} <RelativeTime iso={asked.at} size="xs" c="dimmed" />
               {asked.sentNow ? '' : ": it gets the question at the loop's next run"}
             </Text>
             {answered ? (
