@@ -208,13 +208,17 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
   const idle = !going && shown && status !== 'paused' && status !== 'stopped' ? idleAfter(loop, shown, now) : null;
   if (idle) parts.push([IDLE, (idle.to - idle.from) / 1000]);
   const total = parts.reduce((sum, [, s]) => sum + s, 0);
+  const sinceRun = loop.lastRunAt ? now - Date.parse(loop.lastRunAt) : 0;
+  const hand = cadenceHand(loop, status, sinceRun);
   let fraction = shown ? 1 : 0;
-  if (going) {
-    // It fills against a usual run, and stays short of full until the run says it's over.
+  if (hand && shown) {
+    // The hand writes the ring: its run, then its idle time, laid along the cadence up to the hand.
+    fraction = Math.max(0.015, hand.fraction);
+  } else if (going) {
+    // With no cadence it fills against a usual run, and stays short of full until the run ends.
     const typical = typicalRunSeconds(loop, now) ?? 600;
     fraction = Math.min(0.92, Math.max(0.03, total / typical));
   }
-  const sinceRun = loop.lastRunAt ? now - Date.parse(loop.lastRunAt) : 0;
   let big = '–';
   let small = '';
   if (going) {
@@ -239,15 +243,22 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
     at += length;
     return arc;
   });
-  const hand = cadenceHand(loop, status, sinceRun);
+  // Past its cadence the ring turns into a spiral, a turn inward for each cadence gone by.
+  const turns = hand ? Math.min(SPIRAL_TURNS, sinceRun / ((loop.cadenceSeconds ?? 1) * 1000)) : 0;
+  const spiral = shown && turns > 1 ? spiralArcs(parts, total, turns) : null;
+  // While a run goes the hand is the pen: it takes the color of what the run is doing now.
+  const pen = going && parts.length ? colorOf(parts[parts.length - 1]![0]) : null;
   const label = `${STATUS[status].label}: ${big}${small ? ` ${small}` : ''}${parts.length ? `. ${going ? 'This run so far' : 'Last run'}: ${describeParts(parts)}` : ''}${hand ? `. ${hand.about}` : ''}`;
   return (
     <Tooltip label={`${parts.length ? `${going ? 'This run so far' : 'Last run'}: ${describeParts(parts)}` : STATUS[status].about}${hand ? ` ${hand.about}` : ''}`} multiline maw={300} openDelay={150}>
       <div className="am-loop-timer" role="img" aria-label={label} data-dim={status === 'paused' || status === 'stopped' || undefined}>
         <div className="am-loop-ring">
           <svg width={RING} height={RING} viewBox={`0 0 ${RING} ${RING}`} aria-hidden>
-            <circle cx={RING / 2} cy={RING / 2} r={RADIUS} fill="none" stroke="var(--mantine-color-default-border)" strokeWidth={STROKE} />
-            {arcs.map((a) => (
+            {!spiral && <circle cx={RING / 2} cy={RING / 2} r={RADIUS} fill="none" stroke="var(--mantine-color-default-border)" strokeWidth={STROKE} />}
+            {spiral?.map((a, i) => (
+              <path key={`${a.name}-${i}`} className="am-loop-arc" d={a.d} fill="none" stroke={a.name === IDLE ? IDLE_COLOR : colorOf(a.name)} strokeWidth={SPIRAL_STROKE} strokeLinecap="butt" />
+            ))}
+            {!spiral && arcs.map((a) => (
               <circle
                 key={a.name}
                 className="am-loop-arc"
@@ -263,7 +274,7 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
             ))}
             {hand && (
               // A clock hand from inside the ring out past it: where the loop is in its cadence now.
-              <g className="am-loop-hand" data-over={hand.over || undefined} style={{ transform: `rotate(${hand.fraction * 360}deg)`, transformOrigin: `${RING / 2}px ${RING / 2}px` }}>
+              <g className="am-loop-hand" data-over={(hand.over && !pen) || undefined} style={{ ...(pen ? { stroke: pen } : {}), transform: `rotate(${(spiral ? (sinceRun / ((loop.cadenceSeconds ?? 1) * 1000)) % 1 : hand.fraction) * 360}deg)`, transformOrigin: `${RING / 2}px ${RING / 2}px` }}>
                 <line x1={RING / 2 + HAND_FROM} y1={RING / 2} x2={RING / 2 + RADIUS + STROKE / 2 + HAND_OUT} y2={RING / 2} strokeWidth={2} strokeLinecap="round" />
               </g>
             )}
@@ -277,6 +288,38 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
       </div>
     </Tooltip>
   );
+}
+
+/** At most this many turns of the spiral, a cadence each, before it stops growing. */
+const SPIRAL_TURNS = 3;
+/** How far in each turn of the spiral sits, and how thick its line is. */
+const SPIRAL_PITCH = 4;
+const SPIRAL_STROKE = 3.2;
+
+/** A point of the spiral `u` turns along: each turn sits SPIRAL_PITCH further in. */
+function spiralPoint(u: number): string {
+  const r = RADIUS + (STROKE - SPIRAL_STROKE) / 2 - u * SPIRAL_PITCH;
+  const a = u * 2 * Math.PI;
+  return `${(RING / 2 + r * Math.cos(a)).toFixed(2)} ${(RING / 2 + r * Math.sin(a)).toFixed(2)}`;
+}
+
+/** The ring's parts laid along a spiral of `turns` turns, each as a path. */
+function spiralArcs(parts: [string, number][], total: number, turns: number): { name: string; d: string }[] {
+  const out: { name: string; d: string }[] = [];
+  const gap = parts.length > 1 ? 0.008 : 0;
+  let at = 0;
+  for (const [name, seconds] of parts) {
+    const length = total > 0 ? (seconds / total) * turns : 0;
+    const from = at;
+    const to = Math.max(from, at + length - gap);
+    at += length;
+    if (to - from < 0.001) continue;
+    const steps = Math.max(2, Math.ceil((to - from) * 120));
+    const points: string[] = [];
+    for (let i = 0; i <= steps; i++) points.push(spiralPoint(from + ((to - from) * i) / steps));
+    out.push({ name, d: `M ${points.join(' L ')}` });
+  }
+  return out;
 }
 
 /**

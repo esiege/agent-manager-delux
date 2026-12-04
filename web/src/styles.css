@@ -1615,21 +1615,62 @@ button.am-review-row:hover {
   min-height: 2px;
 }
 
+/* A run going is written as it goes: its colors stay solid, and a bright tip at its growing end
+   blinks like a pen, at the top of a bar and the right of a timeline. */
 .am-loop-bar[data-running],
 .am-loop-statusbar[data-running] {
-  animation: am-loop-pulse 1.6s ease-in-out infinite;
+  position: relative;
+  overflow: visible;
 }
 
-@keyframes am-loop-pulse {
+.am-loop-bar[data-running]::after,
+.am-loop-statusbar[data-running]::after {
+  content: '';
+  position: absolute;
+  background: var(--mantine-color-white);
+  border-radius: 2px;
+  box-shadow: 0 0 6px var(--mantine-color-white);
+  animation: am-loop-pen 1.2s ease-in-out infinite;
+}
+
+.am-loop-bar[data-running]::after {
+  top: -2px;
+  left: 0;
+  right: 0;
+  height: 2px;
+}
+
+.am-loop-statusbar[data-running]::after {
+  top: 0;
+  bottom: 0;
+  right: -2px;
+  width: 2px;
+}
+
+@keyframes am-loop-pen {
   50% {
-    opacity: 0.6;
+    opacity: 0.25;
   }
 }
 
+/* Hovering a run's bar draws it out, so even a short run's colors can be read. */
+.am-loop-bar {
+  transform-origin: bottom center;
+  transition: transform 0.15s ease-out;
+}
+
+.am-loop-bar:hover {
+  transform: scale(1.9, 1.25);
+  z-index: 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .am-loop-bar[data-running],
-  .am-loop-statusbar[data-running] {
+  .am-loop-bar[data-running]::after,
+  .am-loop-statusbar[data-running]::after {
     animation: none;
+  }
+  .am-loop-bar {
+    transition: none;
   }
 }
 
