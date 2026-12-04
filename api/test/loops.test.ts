@@ -573,6 +573,26 @@ describe('loops', () => {
     expect((await run()).stored.runCount).toBe(3);
   });
 
+  it('counts the statuses a helper agent names while the session is away, not Waiting', async () => {
+    const doing = (status: string) => call(setLoopStatus, 'POST', '/api/v1/loops/status', { key, body: { loop: stored.id, status } });
+    const { stored, runId } = await run({ cadenceSeconds: 3600, status: 'Plan' });
+    tick(2);
+    // The session hands the work to a helper and its turn ends; the helper names what it does.
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    tick(3);
+    await doing('Code');
+    tick(10);
+    await doing('Build');
+    tick(5);
+    await send({ state: 'working', turn: 'start' });
+    expect((await run()).runId).toBe(runId);
+    tick(1);
+    await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Done by the helper' } });
+    const [loop] = await loops();
+    // Away 12:02–12:20: only 12:02–12:05, before the helper named anything, is Waiting.
+    expect(loop!.runs[0]!.statusSeconds).toEqual({ Plan: 120, Waiting: 180, Code: 600, Build: 360 });
+  });
+
   it("counts a queued job's time on the run that queued it: queued as Locked, running as its name", async () => {
     const job = (body: Record<string, unknown>) => call(loopJob, 'POST', '/api/v1/loops/job', { key, body });
     const { stored, runId } = await run({ cadenceSeconds: 3600, status: 'Code' });
