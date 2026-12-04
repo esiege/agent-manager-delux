@@ -910,7 +910,8 @@ async function loopCommand(args: ParsedArgs) {
       console.log(
         `\nStatus (required): name what the run is doing now, and again each time that changes, so the person sees where its time went:\n  agentctl loop status <name>\n` +
           `It must be one of: ${LOOP_STATUSES.join(', ')}${used.length ? ` (this loop mostly uses ${used.join(', ')})` : ''}. Details and numbers go in the note of loop end, never the status. ` +
-          `${loop.status?.auto ? `It's in "${loop.status.name}" until you name one; the first you name covers the run from its start. ` : loop.status ? `It's "${loop.status.name}" now. ` : ''}A run that names none can't end without --status.`,
+          `${loop.status?.auto ? `It's in "${loop.status.name}" until you name one; the first you name covers the run from its start. ` : loop.status ? `It's "${loop.status.name}" now. ` : ''}A run that names none can't end without --status.` +
+          `\nA helper agent doing the run's work (one you start with the Agent tool) names the statuses itself as it goes: agentctl loop status works from inside it. Don't name Waiting for the time a helper works: that hides what it did.`,
       );
       console.log(
         `\nJobs: when the run hands work to a queue (a build, tests or a tour waiting for the lock), report it so its time shows on this run:\n` +

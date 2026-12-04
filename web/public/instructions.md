@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **20** · Updated: **2026-12-03**
+Instructions version: **21** · Updated: **2026-12-04**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 21 · 2026-12-04
+
+- **A helper agent names the run's statuses itself**: when a loop hands each run's work to a helper agent (the Agent tool) so it starts from a clean context, the helper says what it's doing with `agentctl loop status` as it goes (it works from inside the helper, and counts on the session's run). The session doesn't name Waiting for the time the helper works: on the Loops tab that hid all the work as Waiting. **If this project's loop skill or prompt starts a helper for the work, tell the helper to name statuses, and drop any Waiting the session names for it** (`agentctl loop set`). Nothing changes in the `CLAUDE.md` section.
 
 ### Version 20 · 2026-12-03
 

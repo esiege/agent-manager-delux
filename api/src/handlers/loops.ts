@@ -503,7 +503,13 @@ export const startLoopRun: Handler = async (req, ctx) => {
       const away = { from: last.endedAt, to: at };
       run = { ...run, resumedAt: at, away: [...(run.away ?? []), away] };
       const jobs = loopJobStretches(run, loop.jobs, Date.parse(at)).map((s) => [Date.parse(s.from), Date.parse(s.to)] as const);
-      const pieces = without([Date.parse(away.from), Date.parse(away.to)], jobs).filter(([f, t]) => t - f >= 1000);
+      // A helper agent the session started works on while the session's turn is over, and names
+      // statuses from inside it: that time is its own, not Waiting.
+      const named = [
+        ...(run.segments ?? []).filter((s) => s.to > away.from).map((s) => [Date.parse(s.from), Date.parse(s.to)] as const),
+        ...(loop.status && !loop.status.auto ? [[Date.parse(loop.status.since), Date.parse(at)] as const] : []),
+      ];
+      const pieces = without([Date.parse(away.from), Date.parse(away.to)], [...jobs, ...named]).filter(([f, t]) => t - f >= 1000);
       const own = run.statusSeconds ?? {};
       const spent = pieces.reduce((sum, [f, t]) => sum + Math.round((t - f) / 1000), 0);
       const segments = [...(run.segments ?? []), ...pieces.map(([f, t]) => ({ name: LOOP_STATUS_WAITING, from: new Date(f).toISOString(), to: new Date(t).toISOString() }))];
