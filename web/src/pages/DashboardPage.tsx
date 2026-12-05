@@ -1,7 +1,7 @@
 // The Dashboard: one panel per agent, sized so they all fit on one screen (phone or desktop).
 // The chips along the top count each kind of agent and narrow the panels to one kind.
 
-import type { FeedbackListResponse, LoopView } from '@agent-manager-delux/shared';
+import type { Feedback, FeedbackListResponse, LoopView } from '@agent-manager-delux/shared';
 import { Anchor, Box, Group, Text, UnstyledButton } from '@mantine/core';
 import { useElementSize } from '@mantine/hooks';
 import { useMemo, useState, type CSSProperties } from 'react';
@@ -67,7 +67,7 @@ function BucketChips({ counts, activeLoops, show, onShow }: { counts: Record<Buc
 interface TileGridProps {
   groups: AgentGroup[];
   loops: ReadonlyMap<string, LoopView[]>;
-  questions: ReadonlyMap<string, number>;
+  questions: ReadonlyMap<string, Feedback[]>;
   flashing: ReadonlySet<string>;
   onHide: (g: AgentGroup) => void;
 }
@@ -96,7 +96,7 @@ function TileGrid({ groups, loops, questions, flashing, onHide }: TileGridProps)
               key={g.key}
               group={g}
               loops={g.instances.flatMap((i) => loops.get(i.id) ?? [])}
-              questions={g.instances.reduce((n, i) => n + (questions.get(i.id) ?? 0), 0)}
+              questions={g.instances.flatMap((i) => questions.get(i.id) ?? [])}
               flashing={g.instances.some((i) => flashing.has(i.id))}
               onHide={() => onHide(g)}
             />

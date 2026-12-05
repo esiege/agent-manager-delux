@@ -1844,7 +1844,7 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
   );
 
   return (
-    <Paper ref={ref} withBorder radius="md" p={compact ? 'sm' : 'md'} className="am-loop" data-status={status} data-problem={problem?.level} component="article" aria-label={`Loop ${loop.name}`}>
+    <Paper ref={ref} id={`loop-${loop.id}`} withBorder radius="md" p={compact ? 'sm' : 'md'} className="am-loop" data-status={status} data-problem={problem?.level} component="article" aria-label={`Loop ${loop.name}`}>
       <div className="am-loop-head">
         <div className="am-loop-head-ring">
           <Ring loop={loop} status={status} now={now} colorOf={all.colorOf} />

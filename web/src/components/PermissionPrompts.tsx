@@ -134,7 +134,7 @@ export function PermissionPrompts({ agent, onChange }: { agent: AgentView; onCha
     );
   }
   return (
-    <Alert color="yellow" variant="light" icon={<IconHandStop size={18} />} title={prompts.length === 1 ? 'Stopped, waiting on you' : `Stopped on ${prompts.length} prompts, waiting on you`}>
+    <Alert id="permission-prompts" color="yellow" variant="light" icon={<IconHandStop size={18} />} title={prompts.length === 1 ? 'Stopped, waiting on you' : `Stopped on ${prompts.length} prompts, waiting on you`}>
       <Stack gap="md">
         {prompts.map((p) => (
           <Prompt key={p.id} agent={agent} p={p} onChange={onChange} />

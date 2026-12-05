@@ -1,14 +1,15 @@
 // One agent on the Dashboard: a clickable panel with its state, what wants the owner, what it's
 // doing and the loop it runs. How much it shows depends on its size, through the container
-// queries in styles.css.
+// queries in styles.css. Its questions, prompts and loops each go to their own page, highlighted.
 
-import { lostLoopRun, shownLoopStatus, unfinishedReason, type AgentView, type LoopView } from '@agent-manager-delux/shared';
+import { lostLoopRun, shownLoopStatus, unfinishedReason, type AgentView, type Feedback, type LoopView } from '@agent-manager-delux/shared';
 import { ActionIcon, Tooltip } from '@mantine/core';
 import { IconEyeOff, IconHandStop, IconMessageQuestion, IconRepeat } from '@tabler/icons-react';
-import type { CSSProperties, ReactNode } from 'react';
-import { Link } from 'react-router';
+import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router';
 import type { AgentGroup } from '../lib/agents';
-import { formatSpan, groupTokens, pendingPermissions, stateSince } from '../lib/dashboard';
+import { formatSpan, groupTokens, loopsJump, pendingPermissions, questionsJump, stateSince, type Jump } from '../lib/dashboard';
+import { flashState } from '../lib/flash';
 import { agentModel, agentPath, modelLabel, plural, promptText, STATE_COLOR, STATE_LABEL } from '../lib/labels';
 import { formatCount } from '../lib/reporting';
 import { useSince } from '../lib/time';
@@ -28,6 +29,34 @@ function FootExtra({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * A part of the tile that goes to a page of its own and highlights what it points at there. It can't
+ * be a link inside the tile's link, so it acts as one: a click, Enter, or a middle or Ctrl click for a new tab.
+ */
+function Jumper({ jump, label, className, title, children }: { jump: Jump; label: string; className: string; title?: string; children: ReactNode }) {
+  const navigate = useNavigate();
+  const go = (e: MouseEvent | KeyboardEvent, newTab: boolean) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (newTab) window.open(jump.to, '_blank', 'noopener');
+    else navigate(jump.to, { state: flashState(jump.flash) });
+  };
+  return (
+    <span
+      role="link"
+      tabIndex={0}
+      aria-label={label}
+      title={title ?? label}
+      className={cx('am-tile-jump', className)}
+      onClick={(e) => go(e, e.ctrlKey || e.metaKey || e.shiftKey)}
+      onAuxClick={(e) => e.button === 1 && go(e, true)}
+      onKeyDown={(e) => e.key === 'Enter' && go(e, e.ctrlKey || e.metaKey)}
+    >
+      {children}
+    </span>
+  );
+}
+
 /** Whether the latest finished-work report belongs to what the agent is showing now. */
 export function currentResult(lead: AgentView): AgentView['result'] {
   const { result, turn } = lead;
@@ -43,10 +72,11 @@ function LoopLine({ loop }: { loop: LoopView }) {
   const lost = lostLoopRun(loop, Date.now());
   const inRun = run !== undefined && run.endedAt === null && !lost;
   const since = useSince(lost ? lost.lastWord : inRun ? (loop.status?.since ?? run.startedAt) : loop.lastRunAt, formatSpan);
+  const name = loop.title || loop.name;
   return (
-    <div className={cx('am-tile-loop', inRun && 'am-tile-loop-live')}>
+    <Jumper jump={loopsJump([loop])} label={`${name}: open it on the Loops tab`} className={cx('am-tile-loop', inRun && 'am-tile-loop-live')}>
       <IconRepeat size="1em" aria-hidden="true" style={{ flex: 'none' }} />
-      <span className="am-tile-loop-name">{loop.title || loop.name}</span>
+      <span className="am-tile-loop-name">{name}</span>
       {lost ? (
         <span className="am-tile-loop-next">not reporting{since && since !== 'now' ? ` · ${since}` : ''}</span>
       ) : inRun ? (
@@ -56,7 +86,7 @@ function LoopLine({ loop }: { loop: LoopView }) {
       ) : (
         <span className="am-tile-loop-next">between runs{since && since !== 'now' ? ` · last ${since} ago` : ''}</span>
       )}
-    </div>
+    </Jumper>
   );
 }
 
@@ -66,12 +96,12 @@ interface AgentTileProps {
   /** The active loops its sessions run, the one in a run first. */
   loops?: LoopView[];
   /** Questions it asked on the Feedback tab that wait for an answer. */
-  questions?: number;
+  questions?: Feedback[];
   /** Hides the agent's sessions. */
   onHide?: () => void;
 }
 
-export function AgentTile({ group, flashing, loops = [], questions = 0, onHide }: AgentTileProps) {
+export function AgentTile({ group, flashing, loops = [], questions = [], onHide }: AgentTileProps) {
   const { lead } = group;
   const state = lead.effectiveState;
   const color = STATE_COLOR[state];
@@ -79,6 +109,8 @@ export function AgentTile({ group, flashing, loops = [], questions = 0, onHide }
   const result = currentResult(lead);
   const threads = group.instances.reduce((n, i) => n + i.runningChildren, 0);
   const prompts = group.instances.flatMap(pendingPermissions);
+  // The session that asked first: its page has the prompts to answer.
+  const asking = group.instances.find((i) => pendingPermissions(i).length > 0);
   // When it last did something: heartbeats move lastSeen but not lastReportAt.
   const lastActive = group.instances.reduce((m, i) => (i.lastReportAt > m ? i.lastReportAt : m), lead.lastReportAt);
   // Idle between its loop's runs: the Dashboard counts that as working, but nothing runs right now.
@@ -128,21 +160,25 @@ export function AgentTile({ group, flashing, loops = [], questions = 0, onHide }
           </div>
         </div>
 
-        {(prompts.length > 0 || questions > 0) && (
+        {(prompts.length > 0 || questions.length > 0) && (
           <div className="am-tile-asks">
-            {prompts.length > 0 && (
-              <span className="am-tile-ask" title={prompts[0]!.summary}>
+            {prompts.length > 0 && asking && (
+              <Jumper
+                jump={{ to: agentPath(asking.id), flash: ['permission-prompts'] }}
+                label={`${prompts[0]!.summary || prompts[0]!.tool}: answer it on the agent's page`}
+                className="am-tile-ask"
+              >
                 <IconHandStop size="1em" aria-hidden="true" />
                 <span className="am-tile-ask-text">
                   {prompts[0]!.questions?.length ? 'Asks you' : 'Asks to run'}: {prompts[0]!.summary || prompts[0]!.tool}
                 </span>
-              </span>
+              </Jumper>
             )}
-            {questions > 0 && (
-              <span className="am-tile-ask am-tile-ask-q">
+            {questions.length > 0 && (
+              <Jumper jump={questionsJump(questions)} label={`${plural(questions.length, 'question')} for you: answer on the Feedback tab`} className="am-tile-ask am-tile-ask-q">
                 <IconMessageQuestion size="1em" aria-hidden="true" />
-                <span className="am-tile-ask-text">{plural(questions, 'question')} for you</span>
-              </span>
+                <span className="am-tile-ask-text">{plural(questions.length, 'question')} for you</span>
+              </Jumper>
             )}
           </div>
         )}
@@ -175,7 +211,13 @@ export function AgentTile({ group, flashing, loops = [], questions = 0, onHide }
             {loops.slice(0, 2).map((l) => (
               <LoopLine key={l.id} loop={l} />
             ))}
-            {loops.length > 2 && <div className="am-tile-dim am-tile-loop-more">+{plural(loops.length - 2, 'more loop')}</div>}
+            {loops.length > 2 && (
+              <div className="am-tile-loop-more">
+                <Jumper jump={loopsJump(loops.slice(2))} label={`${plural(loops.length - 2, 'more loop')}: see them on the Loops tab`} className="am-tile-dim">
+                  +{plural(loops.length - 2, 'more loop')}
+                </Jumper>
+              </div>
+            )}
           </div>
         )}
 
