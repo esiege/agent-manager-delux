@@ -86,6 +86,24 @@ function git(repoRoot: string, args: string[]): string {
   return execFileSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8', timeout: 4000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 }
 
+/** The repo's origin remote, or null when it has none. */
+export function originUrl(repoRoot: string): string | null {
+  try {
+    return git(repoRoot, ['remote', 'get-url', 'origin']) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The full id of a commit the repo has, from a short one or a ref; null when it has none. */
+export function resolveCommit(repoRoot: string, ref: string): string | null {
+  try {
+    return git(repoRoot, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]) || null;
+  } catch {
+    return null;
+  }
+}
+
 /** The web page of a commit on GitHub, GitLab, Bitbucket or Azure DevOps, from the remote's URL. */
 export function commitWebUrl(remote: string, sha: string): string | null {
   const m = /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/git@|git@)([^/:]+)[/:](.+?)(?:\.git)?\/?$/.exec(remote.trim());
