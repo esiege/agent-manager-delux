@@ -25,6 +25,7 @@ import { countForLoop, resumeOrdersFor, reviewOrdersFor } from './loops';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
 import { linkTaskToWork, startTaskForStory } from './tasks';
+import { deliverProjectComments, taskReviewOrdersSafe } from './taskProjects';
 
 // A heartbeat doesn't rewrite an agent that reported this recently; it's already fresh.
 const FRESH_MS = 20_000;
@@ -186,7 +187,11 @@ export const report: Handler = async (req, ctx) => {
     await ctx.store.putAgent(agent);
     await ctx.store.addEvents(events);
     // A story that starts with a task's key ("O-008: ...") puts that task In progress.
-    if (agent.story && agent.story !== existing?.story) await startTaskForStory(ctx, agent, at, publicOrigin(req, ctx.env), input.loop);
+    if (agent.story && agent.story !== existing?.story) {
+      await startTaskForStory(ctx, agent, at, publicOrigin(req, ctx.env), input.loop);
+      // Comments on the project's tasks that no session could take yet go to this one.
+      await deliverProjectComments(ctx, agent, at, publicOrigin(req, ctx.env));
+    }
     const loop = input.loop ? await countForLoop(ctx, input.loop, agent, { usage: input.usage, engine: input.engine, result: workResult, ended: Boolean(ended) || input.turn === 'end', at }) : null;
     // Finished work committed under a task's key links that commit (and the loop) to the task.
     if (workResult?.commit) await linkTaskToWork(ctx, agent, workResult, loop?.name ?? null, at);
@@ -275,6 +280,7 @@ export const heartbeat: Handler = async (req, ctx) => {
   const update = await agentctlForHeartbeat(req, ctx, input);
   const resume = await resumeOrdersFor(ctx, input.machine, Boolean(input.test));
   const reviews = await reviewOrdersFor(ctx, input.machine, Boolean(input.test));
+  const taskReviews = await taskReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
   const newLoops = await loopStartOrdersFor(ctx, input.machine, Boolean(input.test));
   const projectSettings = await projectSettingsFor(ctx, input.machine, input.agentIds, input.projectSettings, Boolean(input.test));
   const body: HeartbeatResponse = {
@@ -285,6 +291,7 @@ export const heartbeat: Handler = async (req, ctx) => {
     ...(update ? { update } : {}),
     ...(resume.length ? { resume } : {}),
     ...(reviews.length ? { reviews } : {}),
+    ...(taskReviews.length ? { taskReviews } : {}),
     ...(projectSettings.length ? { projectSettings } : {}),
     ...(newLoops.length ? { newLoops } : {}),
   };

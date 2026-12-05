@@ -2,18 +2,26 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   OWNER_WRITE_HEADER,
   type CreateKeyResponse,
+  type HeartbeatResponse,
   type LoopRunResponse,
   type TaskCommentResponse,
   type TaskDetailResponse,
   type TaskImportResponse,
+  type TaskProject,
+  type TaskProjectCommentResponse,
+  type TaskProjectResponse,
+  type TaskReview,
+  type TaskReviewJob,
   type TasksResponse,
   type TaskWriteResponse,
+  type WriteResponse,
 } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { startLoopRun } from '../src/handlers/loops';
 import { commentOnTask, deleteTask, importTasks, listTasks, saveTask, taskItem } from '../src/handlers/tasks';
+import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskReview, commentOnProject, replyOnProject, taskProject, taskReviewJob, taskReviewLaunchAck } from '../src/handlers/taskProjects';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
 
@@ -337,5 +345,116 @@ describe('comments on tasks', () => {
     expect((await comment({ project: 'Twisted Vanworld', key: 'O-10', text: '  ' })).status).toBe(400);
     expect((await comment({ project: 'Twisted Vanworld', key: 'O-11', text: 'Hi' })).status).toBe(404);
     expect((await comment({ key: 'O-10', text: 'Hi', to: SESSION }, 'agent')).body).toMatchObject({ delivery: 'Added to the task' });
+  });
+});
+
+describe("a project's comments and reviews", () => {
+  const owner = (handler: Handler, path: string, body: unknown) => call(handler, 'POST', path, { owner: true, body });
+  const messagesOn = (on: boolean) =>
+    call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION], agentctl: { sha256: 'a'.repeat(64), autoUpdate: true, messages: on } } });
+  const beat = async () => ((await messagesOn(true)).body as HeartbeatResponse).taskReviews;
+  const pending = () => ctx.store.listMessages('pc', { status: 'pending', limit: 50 });
+  const project = async (brief = false) =>
+    ((await call(taskProject, 'GET', `/api/v1/tasks/project?project=twisted%20vanworld${brief ? '&brief=1' : ''}`, { owner: true })).body as TaskProjectResponse).project;
+
+  it("posts the person's comment into a running session of the project, keeps one no session can take for the next story, and takes the answer by its id", async () => {
+    await messagesOn(true);
+    const res = await owner(commentOnProject, '/api/v1/tasks/project-comment', { project: 'twisted vanworld', text: 'Close out the snow tasks first' });
+    expect(res.status).toBe(201);
+    const sent = res.body as TaskProjectCommentResponse;
+    expect(sent.delivery).toBe('Sent to Beaverlogger on pc');
+    expect(sent.project.project).toBe('Twisted Vanworld');
+    const [message] = await pending();
+    expect(message!.text).toContain('Close out the snow tasks first');
+    expect(message!.text).toContain(`agentctl tasks answer ${sent.comment.id} "<your answer>" --game "Twisted Vanworld"`);
+
+    // Messages off: it waits, and the next story of a session of the project gets it.
+    await messagesOn(false);
+    const waits = (await owner(commentOnProject, '/api/v1/tasks/project-comment', { project: 'Twisted Vanworld', text: 'And the roofs' })).body as TaskProjectCommentResponse;
+    expect(waits.delivery).toMatch(/^Waits for a session \(Beaverlogger: pc doesn't take messages/);
+    await messagesOn(true);
+    await story('Snow pass');
+    expect((await project()).comments[1]).toMatchObject({ sentTo: SESSION, deliveredAt: '2026-12-04T12:00:00.000Z' });
+
+    const reply = (body: Record<string, unknown>) => call(replyOnProject, 'POST', '/api/v1/tasks/project-reply', { key, body: { agentId: SESSION, ...body } });
+    expect((await reply({ comment: 'nope', text: 'x' })).status).toBe(400);
+    expect((await reply({ comment: 'abcdef12', text: 'x' })).status).toBe(404);
+    clock = new Date('2026-12-04T12:05:00Z');
+    expect((await reply({ comment: sent.comment.id, text: 'Done: T-1 and T-2 closed.' })).status).toBe(200);
+    expect((await project()).comments[0]).toMatchObject({ reply: 'Done: T-1 and T-2 closed.', repliedBy: 'Beaverlogger', repliedAt: '2026-12-04T12:05:00.000Z' });
+  });
+
+  it('reviews a project: findings from its tasks, an order for the PC of its latest session, the answer kept out of the brief view, and suggestions asked of its agent', async () => {
+    await messagesOn(true);
+    await save({ title: 'Snow on the roofs', status: 'In progress' });
+    await save({ title: 'Ice on the lake', status: 'blocked', note: 'Waiting on the shader' });
+    clock = new Date('2026-12-09T12:00:00Z');
+    await messagesOn(true);
+    expect((await owner(askTaskReview, '/api/v1/tasks/review', { project: 'Nowhere', questions: [] })).status).toBe(409);
+    expect((await owner(askTaskReview, '/api/v1/tasks/review', { project: 'Twisted Vanworld', questions: ['nope'] })).status).toBe(400);
+    const asked = await owner(askTaskReview, '/api/v1/tasks/review', { project: 'twisted vanworld', questions: ['delays'], extra: 'Why is the lake stuck?' });
+    expect(asked.status).toBe(201);
+    const { review } = asked.body as { review: TaskReview };
+    expect(review.findings.map((f) => f.id)).toEqual(['none-closed', 'stuck', 'blocked']);
+    expect(review.questions.at(-1)).toBe('Why is the lake stuck?');
+    expect(review.metrics).toMatchObject({ open: 2, doing: 1, blocked: 1, stuck: 1, done7: 0 });
+    expect(review.facts).toContain('T-2 · Ice on the lake · Waiting on the shader');
+    expect(review).toMatchObject({ machine: 'pc', agentId: SESSION, launch: { sentAt: null, status: null } });
+    expect((await owner(askTaskReview, '/api/v1/tasks/review', { project: 'Twisted Vanworld', questions: [] })).status).toBe(409);
+
+    // The PC's heartbeat gets the order once; the reviewer starts, gets its job and answers.
+    expect(await beat()).toEqual([{ project: 'Twisted Vanworld', review: review.id, agentId: SESSION }]);
+    expect(await beat()).toBeUndefined();
+    await call(taskReviewLaunchAck, 'POST', '/api/v1/tasks/review-launch', { key, body: { project: 'Twisted Vanworld', review: review.id, machine: 'pc', status: 'started' } });
+    const job = (await call(taskReviewJob, 'GET', `/api/v1/tasks/review-job?project=Twisted%20Vanworld&review=${review.id}`, { key })).body as TaskReviewJob;
+    expect(job.prompt).toContain('You are reviewing the tasks of Twisted Vanworld');
+    expect(job.prompt).toContain('Why is the lake stuck?');
+    const answer = (body: Record<string, unknown>) => call(answerTaskReview, 'POST', '/api/v1/tasks/review-answer', { key, body: { project: 'Twisted Vanworld', review: review.id, ...body } });
+    expect((await answer({ answer: { working: [] } })).status).toBe(400);
+    const res = await answer({
+      answer: {
+        summary: 'The lake waits on a shader no task covers.',
+        issues: [{ text: 'No task for the shader', severity: 'high' }],
+        suggestions: [
+          { text: 'Add a task for the ice shader', kind: 'task', tasks: ['T-2'], effort: 'small' },
+          { text: 'Drop the old snow ideas', kind: 'nonsense' },
+        ],
+        answers: [{ question: 'Why is the lake stuck?', answer: 'The shader.' }],
+      },
+      cost: { usd: 0.2, seconds: 300 },
+    });
+    expect(res.status).toBe(200);
+    expect((res.body as WriteResponse<TaskReview>).stored.answer!.suggestions[0]).toMatchObject({ kind: 'task', tasks: ['T-2'] });
+    expect((res.body as WriteResponse<TaskReview>).stored.answer!.suggestions[1]!.kind).toBeUndefined();
+
+    expect((await project(true)).reviews[0]).toMatchObject({ id: review.id, facts: '', answer: null, undecided: 2 });
+    expect((await project()).reviews[0]!.answer!.summary).toBe('The lake waits on a shader no task covers.');
+
+    // Do it: a comment on the project names the review; its answer says it's done.
+    const act = (index: number, action: string) => owner(actOnTaskReviewSuggestion, '/api/v1/tasks/review-suggestion', { project: 'Twisted Vanworld', review: review.id, index, action });
+    const done = (await act(0, 'do')).body as { project: TaskProject; delivery: string };
+    expect(done.delivery).toBe('Sent to Beaverlogger on pc');
+    const s = done.project.reviews[0]!.answer!.suggestions[0]!;
+    expect(s.state).toBe('asked');
+    const comment = done.project.comments.find((c) => c.id === s.commentId)!;
+    expect(comment.review).toBe(review.id);
+    expect(comment.text).toContain('Tasks: T-2');
+    expect((await act(0, 'do')).status).toBe(409);
+    await act(1, 'skip');
+    expect((await project(true)).reviews[0]!.undecided).toBe(0);
+
+    expect((await owner(cancelTaskReview, '/api/v1/tasks/review-cancel', { project: 'Twisted Vanworld', review: review.id })).status).toBe(200);
+    expect((await project()).reviews).toEqual([]);
+  });
+
+  it('fails a review its PC never starts', async () => {
+    await messagesOn(true);
+    await save({ title: 'Snow on the roofs' });
+    const { review } = (await owner(askTaskReview, '/api/v1/tasks/review', { project: 'Twisted Vanworld', questions: [] })).body as { review: TaskReview };
+    clock = new Date('2026-12-04T12:11:00Z');
+    expect(await beat()).toBeUndefined();
+    expect((await project()).reviews[0]).toMatchObject({ id: review.id, failed: expect.stringContaining("pc didn't start a reviewer in 10 minutes") });
+    // Another can be asked now.
+    expect((await owner(askTaskReview, '/api/v1/tasks/review', { project: 'Twisted Vanworld', questions: [] })).status).toBe(201);
   });
 });

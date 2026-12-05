@@ -22,6 +22,7 @@ import {
   type Loop,
   type Release,
   type Task,
+  type TaskProject,
   type TaskSummary,
 } from '@agent-manager-delux/shared';
 import {
@@ -62,6 +63,7 @@ export interface Snapshot {
   loops?: Loop[];
   /** Missing in files saved before tasks existed. */
   tasks?: Task[];
+  taskProjects?: TaskProject[];
   crashes?: CrashRecord[];
   machineNames?: Record<string, string>;
   projectSettings?: ProjectSettingsRecord[];
@@ -83,6 +85,7 @@ export class MemoryStore implements Store {
   private releases = new Map<string, Release>();
   private loops = new Map<string, Loop>();
   private tasks = new Map<string, Task>();
+  private taskProjects = new Map<string, TaskProject>();
   private crashes = new Map<string, CrashRecord>();
   private machineNames: Record<string, string> = {};
   private projectSettings: ProjectSettingsRecord[] = [];
@@ -108,6 +111,7 @@ export class MemoryStore implements Store {
       for (const r of snap.releases ?? []) this.releases.set(r.id, r);
       for (const l of snap.loops ?? []) this.loops.set(l.id, l);
       for (const t of snap.tasks ?? []) this.tasks.set(t.id, t);
+      for (const p of snap.taskProjects ?? []) this.taskProjects.set(p.id, p);
       for (const c of snap.crashes ?? []) this.crashes.set(c.id, c);
       this.machineNames = snap.machineNames ?? {};
       this.projectSettings = snap.projectSettings ?? [];
@@ -145,6 +149,7 @@ export class MemoryStore implements Store {
       releases: [...this.releases.values()],
       loops: [...this.loops.values()],
       tasks: [...this.tasks.values()],
+      taskProjects: [...this.taskProjects.values()],
       crashes: [...this.crashes.values()],
       machineNames: this.machineNames,
       projectSettings: this.projectSettings,
@@ -314,6 +319,17 @@ export class MemoryStore implements Store {
   async deleteTask(id: string) {
     this.tasks.delete(id);
     this.save();
+  }
+
+  async getTaskProject(id: string) {
+    return structuredClone(this.taskProjects.get(id) ?? null);
+  }
+  async putTaskProject(project: TaskProject) {
+    this.taskProjects.set(project.id, structuredClone(project));
+    this.save();
+  }
+  async listTaskProjects() {
+    return structuredClone([...this.taskProjects.values()]);
   }
 
   async getLoop(id: string) {

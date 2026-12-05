@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { checkRefs, digestRuns, digestText, extractJson, findClaude } from '../src/review';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { checkRefs, digestRuns, digestText, extractJson, findClaude, reviewTaskProjects, runTaskReview } from '../src/review';
 
 const at = (minute: number, second = 0) => `2026-12-02T10:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}.000Z`;
 const use = (minute: number, second: number, id: string, name: string, input: Record<string, unknown>, usage = { input_tokens: 10, output_tokens: 500, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 0 }) =>
@@ -71,5 +71,54 @@ describe('review', () => {
     mkdirSync(bin);
     writeFileSync(join(bin, name), '');
     expect(findClaude({ PATH: bin }, home)).toBe(join(bin, name));
+  });
+});
+
+describe("a review of a project's tasks", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const config = { url: 'https://manager.test', key: 'k', machine: 'pc', messages: true };
+
+  /** The manager, as fetch sees it: answers the job, keeps what is posted. */
+  function manager(answers: number[] = []) {
+    const posted: { path: string; body: Record<string, unknown> }[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: { method?: string; body?: string }) => {
+      const path = url.replace('https://manager.test/api/v1', '');
+      if (!init?.method || init.method === 'GET') {
+        return new Response(JSON.stringify({ review: { answer: null, failed: null }, prompt: 'Review the tasks.' }), { status: 200 });
+      }
+      posted.push({ path, body: JSON.parse(init.body ?? '{}') as Record<string, unknown> });
+      const status = answers.shift() ?? 200;
+      return new Response(JSON.stringify(status === 200 ? { ok: true } : { error: 'answer.summary is required and must be text' }), { status });
+    });
+    return posted;
+  }
+
+  it('runs the reviewer on the job, sends its answer, and has it try once more when the answer is refused', async () => {
+    const posted = manager([400]);
+    const asked: string[] = [];
+    const replies = ['{"working": []}', '```json\n{"summary": "Fine."}\n```'];
+    await runTaskReview(config, 'Twisted Vanworld', 'ab12cd34', tmpdir(), async (prompt) => {
+      asked.push(prompt);
+      return { text: replies.shift()!, sessionId: 's1', usd: 0.1, failed: null };
+    });
+    expect(asked[0]).toMatch(/^Review the tasks\./);
+    expect(asked[0]).toContain('Your whole reply is the JSON object');
+    expect(asked[1]).toMatch(/^The answer was refused/);
+    expect(posted.map((p) => p.path)).toEqual(['/tasks/review-answer', '/tasks/review-answer']);
+    expect(posted[1]!.body).toMatchObject({ project: 'Twisted Vanworld', review: 'ab12cd34', answer: { summary: 'Fine.' }, cost: { usd: 0.2 } });
+  });
+
+  it("says why when the reviewer can't run, and starts none for a project this PC has no session of", async () => {
+    const posted = manager();
+    await runTaskReview(config, 'Twisted Vanworld', 'ab12cd34', tmpdir(), async () => ({ text: '', sessionId: null, usd: null, failed: 'Claude Code was not found' }));
+    expect(posted).toEqual([{ path: '/tasks/review-answer', body: { project: 'Twisted Vanworld', review: 'ab12cd34', failed: 'Claude Code was not found' } }]);
+
+    posted.length = 0;
+    const started: string[][] = [];
+    await reviewTaskProjects(config, [{ project: 'No Such Project 7f3a', review: 'ab12cd34', agentId: 'pc/claude/none' }], async (args) => void started.push(args));
+    expect(started).toEqual([]);
+    expect(posted[0]).toMatchObject({ path: '/tasks/review-launch', body: { status: 'failed', machine: 'pc' } });
+    await reviewTaskProjects({ ...config, messages: false }, [{ project: 'X', review: 'ab12cd34', agentId: 'a' }], async (args) => void started.push(args));
+    expect(posted[1]!.body.reason).toMatch(/Messages are off/);
   });
 });

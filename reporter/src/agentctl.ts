@@ -38,6 +38,7 @@ import {
   taskStatusOf,
   type Task,
   type TaskCommentResponse,
+  type TaskProjectComment,
   type TaskDetailResponse,
   type TaskImportResponse,
   type TaskStatus,
@@ -72,7 +73,7 @@ import { ConfigError, defaultMachineName, loadConfig, writeMachineName, type Con
 import { parseArgs, UsageError, type ParsedArgs } from './args';
 import { BUILT_UPDATE_LOG, noticeAfterUpdate, noticeDue, noticeText, parseUpdateLog, readNotice, versionOf, writeNotice } from './notice';
 import { ensureDaemon, runDaemon } from './daemon';
-import { runReview } from './review';
+import { runReview, runTaskReview } from './review';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
 import { commitInfo, commitWebUrl, findRepoRoot, hasUncommittedChanges, originUrl, projectName, readBranch, readHead, resolveCommit, resolveOwnCommit } from './git';
@@ -207,6 +208,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl tasks reply <key> "<your answer>" [--game <name>]
       Answers the person's comments on a task (they come into the session as a message, and
       show in tasks show and tasks list). Also for saying something about the task unasked.
+  agentctl tasks answer <comment id> "<your answer>" [--game <name>]
+      Answers the person's comment on the project's tasks as a whole (it comes into the session
+      as a message, with its id).
   agentctl tasks import <folder> [--game <name>] [--skip <file or folder name>]... [--dry-run] [--json]
       Reads a folder of task files into the Tasks tab: Markdown files in status folders (todo,
       in-progress, blocked, done, backlog) and files or folders named like a story (story-12...,
@@ -1279,7 +1283,7 @@ async function releaseMoveCommand(from: string, flags: Record<string, string>) {
 
 // ---- tasks ----
 
-const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'drop', 'move', 'edit', 'import', 'sync', 'reply', 'comment'];
+const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'drop', 'move', 'edit', 'import', 'sync', 'reply', 'comment', 'answer'];
 const TASK_VERBS: Record<string, TaskStatus> = { start: 'doing', done: 'done', block: 'blocked', drop: 'dropped' };
 
 /** The calling session, or null when agentctl isn't run from one. */
@@ -1385,6 +1389,20 @@ async function tasksReplyCommand(rest: string[], flags: Record<string, string>) 
     return;
   }
   console.log(`${res.task.key}: ${res.delivery}.`);
+}
+
+/** answer: the agent answers the person's comment on the project's tasks (not on one task), by the comment's id. */
+async function tasksAnswerCommand(rest: string[], flags: Record<string, string>) {
+  const [id, ...words] = rest;
+  const text = words.join(' ').trim() === '-' ? (await readStdin()).trim() : words.join(' ').trim();
+  if (!id?.trim() || !text) throw new UsageError('Usage: agentctl tasks answer <comment id> "<your answer>" (the id is in its message; - reads the answer from stdin)');
+  const target = taskTarget(flags);
+  const res = await post<WriteResponse<TaskProjectComment>>(loadConfig(), '/tasks/project-reply', { ...target, comment: id.trim(), text }, 15_000);
+  if ('json' in flags) {
+    console.log(JSON.stringify(res.stored));
+    return;
+  }
+  console.log(`Answered the comment on the tasks of ${target.project}.`);
 }
 
 /** add, move, start, done, block, drop and edit: one POST /tasks. */
@@ -1603,6 +1621,14 @@ async function tasksCommand(args: ParsedArgs) {
     case 'reply':
     case 'comment':
       return tasksReplyCommand(rest, flags);
+    case 'answer':
+      return tasksAnswerCommand(rest, flags);
+    case 'review-run': {
+      // Started by the heartbeat for a review the person asked for: no session is calling.
+      const [project, review] = rest;
+      if (!project || !review || !flags.cwd) throw new UsageError('Usage: agentctl tasks review-run <project> <review id> --cwd <folder>');
+      return runTaskReview(loadConfig(), project, review, flags.cwd);
+    }
     case 'add':
     case 'start':
     case 'done':

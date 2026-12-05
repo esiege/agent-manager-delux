@@ -57,6 +57,12 @@ import {
   type TaskDetailResponse,
   type TaskCommentInput,
   type TaskCommentResponse,
+  type TaskProject,
+  type TaskProjectCommentResponse,
+  type TaskProjectResponse,
+  type TaskReview,
+  type TaskReviewAskInput,
+  type TaskReviewSuggestionInput,
   type TaskInput,
   type TasksResponse,
   type TaskWriteResponse,
@@ -221,6 +227,14 @@ export const api = {
   deleteTask: (id: string) => request<{ ok: true }>('/tasks/delete', { method: 'POST', body: { id } }),
   /** Your comment on a task: posted into an agent's session (`to`, or the one on the task). */
   commentOnTask: (input: TaskCommentInput) => request<TaskCommentResponse>('/tasks/comment', { method: 'POST', body: input }),
+  /** A project's comments and reviews; brief leaves the reviews' facts and answers out. */
+  taskProject: (project: string, brief: boolean, signal?: AbortSignal) =>
+    request<TaskProjectResponse>(`/tasks/project?${new URLSearchParams({ project, ...(brief ? { brief: '1' } : {}) }).toString()}`, { signal }),
+  /** Your comment on a project's tasks: posted into a running session of the project. */
+  commentOnProject: (project: string, text: string) => request<TaskProjectCommentResponse>('/tasks/project-comment', { method: 'POST', body: { project, text } }),
+  askTaskReview: (input: TaskReviewAskInput) => request<{ project: TaskProject; review: TaskReview; delivery: string }>('/tasks/review', { method: 'POST', body: input }),
+  cancelTaskReview: (project: string, review: string) => request<TaskProjectResponse>('/tasks/review-cancel', { method: 'POST', body: { project, review } }),
+  taskReviewSuggestion: (input: TaskReviewSuggestionInput) => request<{ project: TaskProject; delivery: string }>('/tasks/review-suggestion', { method: 'POST', body: input }),
   respondFeedback: (input: RespondFeedbackInput) =>
     request<{ feedback: Feedback }>('/feedback/respond', { method: 'POST', body: input }).then(feedbackChanged),
   /** Attaches a file to your answer, while the request is open. */

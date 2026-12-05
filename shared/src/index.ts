@@ -13,4 +13,5 @@ export * from './projectSettings';
 export * from './releaseSettings';
 export * from './loopDraft';
 export * from './tasks';
+export * from './taskReview';
 export * from './machineGroups';
