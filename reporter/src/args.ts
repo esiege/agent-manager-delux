@@ -30,6 +30,8 @@ export const SWITCHES = new Set([
   'asked',
   // tasks list --all
   'all',
+  // tasks sync --quiet (what done and loop end start in the background)
+  'quiet',
 ]);
 
 /** Flags that can be given more than once; every value is kept in `lists`. */
