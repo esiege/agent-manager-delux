@@ -18,8 +18,12 @@ import {
 
 export const NO_PROJECT = '(no project)';
 
-/** A request that runs longer than this is counted as this long: it was stuck, not working. */
-const MAX_TURN_MS = 24 * 3600_000;
+/**
+ * A request that runs longer than this is counted as this long. Real work rarely runs past 2-3
+ * hours; longer ones were left waiting, or ended only when the window closed days later.
+ */
+export const MAX_TURN_HOURS = 4;
+const MAX_TURN_MS = MAX_TURN_HOURS * 3600_000;
 
 export interface Filters {
   /** null for every project. */
@@ -84,7 +88,10 @@ export interface ModelRow {
 }
 
 export interface StoryRow {
+  /** The story, or the session's name for its requests that had none. */
   story: string;
+  /** True for a session's requests that had no story. */
+  noStory: boolean;
   project: string;
   type: WorkType;
   source: WorkTypeSource;
@@ -222,14 +229,38 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
   const models = new Map<string, ModelRow>();
   let costLast7Days = 0;
   const stories = new Map<string, StoryRow>();
+  /**
+   * A request's story is the one its session had when it ended. One with none stays under the
+   * session's name: the session's story now may have been named long after.
+   */
   const storyRow = (agentId: string, story: string | null, type: WorkType, source: WorkTypeSource) => {
-    const r = root(agentId);
-    const name = story ?? r?.story ?? r?.name ?? agentId;
+    const name = story ?? root(agentId)?.name ?? agentId;
     const project = projectOf(agentId);
-    const key = `${project}\u0000${name}`;
+    const key = `${project}\u0000${story === null ? 1 : 0}\u0000${name}`;
     let row = stories.get(key);
-    if (!row) stories.set(key, (row = { story: name, project, type, source, hours: 0, requests: 0, cost: 0, tokens: 0 }));
+    if (!row) stories.set(key, (row = { story: name, noStory: story === null, project, type, source, hours: 0, requests: 0, cost: 0, tokens: 0 }));
     return row;
+  };
+  // Tokens mostly arrive without a story: they go to the story of the session's request they came in.
+  const requests = new Map<string, { start: number; story: string | null }[]>();
+  for (const t of data.turns) {
+    const id = root(t.agentId)?.id ?? t.agentId;
+    const list = requests.get(id) ?? [];
+    list.push({ start: Date.parse(t.startedAt), story: t.story });
+    requests.set(id, list);
+  }
+  for (const list of requests.values()) list.sort((a, b) => a.start - b.start);
+  const storyAt = (agentId: string, ms: number): string | null => {
+    const list = requests.get(root(agentId)?.id ?? agentId);
+    if (!list) return null;
+    let lo = 0;
+    let hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid]!.start <= ms) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo > 0 ? list[lo - 1]!.story : null;
   };
 
   for (const t of data.turns) {
@@ -282,7 +313,7 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
     const p = projectRow(projectOf(u.agentId));
     p.cost += cost;
     p.tokens += tokens;
-    const s = storyRow(u.agentId, u.story, type, source);
+    const s = storyRow(u.agentId, u.story ?? storyAt(u.agentId, Date.parse(u.at)), type, source);
     s.cost += cost;
     s.tokens += tokens;
     for (const m of used) {

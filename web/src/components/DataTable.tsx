@@ -13,6 +13,8 @@ declare module '@tanstack/react-table' {
     label?: string;
     width?: number | string;
     nowrap?: boolean;
+    /** Numbers line up on the right. */
+    align?: 'right';
   }
 }
 
@@ -45,7 +47,7 @@ function SortHeader<T>({ header }: { header: Header<T, unknown> }) {
       fz="sm"
       style={{ whiteSpace: 'nowrap' }}
     >
-      <Group gap={4} wrap="nowrap">
+      <Group gap={4} wrap="nowrap" justify={header.column.columnDef.meta?.align === 'right' ? 'flex-end' : undefined}>
         <span>{content}</span>
         <Icon size={14} style={{ opacity: sorted ? 1 : 0.35 }} aria-hidden />
       </Group>
@@ -89,6 +91,7 @@ export function DataTable<T>({
                       key={header.id}
                       colSpan={header.colSpan}
                       w={meta?.width}
+                      ta={meta?.align}
                       aria-label={meta?.label}
                       aria-sort={
                         header.column.getCanSort()
@@ -118,7 +121,7 @@ export function DataTable<T>({
                   {row.getVisibleCells().map((cell) => {
                     const meta = cell.column.columnDef.meta;
                     return (
-                      <Table.Td key={cell.id} style={meta?.nowrap ? { whiteSpace: 'nowrap' } : undefined}>
+                      <Table.Td key={cell.id} ta={meta?.align} style={meta?.nowrap ? { whiteSpace: 'nowrap' } : undefined}>
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </Table.Td>
                     );

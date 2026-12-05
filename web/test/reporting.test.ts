@@ -103,6 +103,36 @@ describe('buildReport', () => {
     expect(buildReport(day, { project: null, minutes: 1440 }).bucket).toBe('hour');
   });
 
+  it("files requests by the story they ended on, not the session's story now", () => {
+    const named: ReportingResponse = {
+      ...data,
+      // The session named its story only at the end.
+      agents: [agent('s1', { name: 'game-01', story: '1715: Pad dead' }), agent('s1/sub', { parentId: 's1', project: null })],
+      turns: [
+        { agentId: 's1', startedAt: '2026-10-25T08:00:00.000Z', endedAt: '2026-10-25T10:00:00.000Z', outcome: 'finished', prompt: null, story: null, workType: null },
+        { agentId: 's1', startedAt: '2026-10-25T11:00:00.000Z', endedAt: '2026-10-25T11:30:00.000Z', outcome: 'finished', prompt: null, story: '1715: Pad dead', workType: null },
+      ],
+      usage: [
+        { agentId: 's1', at: '2026-10-25T10:00:00.000Z', usage: tokens(900), story: null, workType: null },
+        // A sub-agent's tokens go to the story of the parent's request they came in.
+        { agentId: 's1/sub', at: '2026-10-25T11:20:00.000Z', usage: tokens(100), story: null, workType: null },
+      ],
+    };
+    const r = buildReport(named, { project: null });
+    expect(r.stories.map((s) => [s.story, s.noStory, s.hours, s.tokens])).toEqual([
+      ['game-01', true, 2, 900],
+      ['1715: Pad dead', false, 0.5, 100],
+    ]);
+  });
+
+  it('counts a request left waiting for days as 4 hours', () => {
+    const stuck: ReportingResponse = {
+      ...data,
+      turns: [{ agentId: 's1', startedAt: '2026-10-22T10:00:00.000Z', endedAt: '2026-10-25T10:00:00.000Z', outcome: 'interrupted', prompt: null, story: 'Level 3', workType: null }],
+    };
+    expect(buildReport(stuck, { project: null }).totals.hours).toBe(4);
+  });
+
   it('buckets long windows by week', () => {
     expect(buildReport({ ...data, days: 365 }, { project: null }).bucket).toBe('week');
   });
