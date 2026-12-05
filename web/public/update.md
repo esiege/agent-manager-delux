@@ -1,6 +1,6 @@
 # Agent Manager Delux: update to the latest
 
-Updated: **2026-12-04** · Instructions version: **24**
+Updated: **2026-12-04** · Instructions version: **25**
 
 You are an AI agent on a PC that already reports to Agent Manager Delux, and the person wants this PC on the latest version. This page tells you how. It takes a minute and changes nothing else on the PC. (Setting up a new PC? Use `$MANAGER_URL/instructions.md` instead.)
 
@@ -12,7 +12,7 @@ Run:
 node "$HOME/.agent-manager/agentctl.js" version
 ```
 
-- It prints `agentctl, instructions version 24 (2026-12-04)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
+- It prints `agentctl, instructions version 25 (2026-12-04)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
 - It prints an older version, a version without a date, or nothing (the file is missing): follow the steps below. If the file is missing, this PC was never set up: follow `$MANAGER_URL/instructions.md` instead.
 
 - **`$MANAGER_URL`** below means the address you fetched this page from, without `/update.md` (for example `https://agents.example.net`).
@@ -47,7 +47,7 @@ Don't read all of `$MANAGER_URL/instructions.md` for this: `changes` prints just
    node "$HOME/.agent-manager/agentctl.js" install --allow-messages
    ```
 4. Check:
-   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 24`.
+   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 25`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Updates: on`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Hooks: installed`, `Messages: on` and `Connection: OK`.
 5. Update the `## Agent Manager Delux` section (older installs call it `## Agent Manager`) of the user's `~/.claude/CLAUDE.md` (and of the project's `CLAUDE.md`, if it has one) to the text below. Replace the old section rather than adding a second one; add it if there is none. Leave the rest of the file alone.
@@ -66,7 +66,8 @@ Don't read all of `$MANAGER_URL/instructions.md` for this: `changes` prints just
    - To ask the person for feedback (a design pick, "does this look right?", a sound check), ask on
      the Feedback tab: one item per request, named in the title. Don't wait on it: build your default
      first and say what it is.
-     `node "$HOME/.agent-manager/agentctl.js" feedback ask "<the item>" --body "<what's built; the default you go with>" --image <shot> --choice "<question>|<option>|<option>*"`
+     `node "$HOME/.agent-manager/agentctl.js" feedback ask "<the item>" --body "<what's built; the default you go with>" --image <shot> --choice "<question>|<the option you recommend>*|<other option>"`
+     (the `*` marks the one option you recommend).
      When an answer arrives (posted into the session, or listed by `agentctl feedback list`), read it
      with `node "$HOME/.agent-manager/agentctl.js" feedback <id>`, then keep its status current as you
      work: `feedback status <id> planning`, then `implementing`, then

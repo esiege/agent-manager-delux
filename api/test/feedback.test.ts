@@ -159,6 +159,13 @@ describe('asking for feedback', () => {
     expect(detail.events).toContainEqual(expect.objectContaining({ type: 'feedback', activity: 'Asked for feedback: New Clunk: Beaverlogger' }));
   });
 
+  it('recommends the option whose label says so, and tells the agent when its * said otherwise', async () => {
+    const res = await ask({ questions: [{ type: 'choice', prompt: 'Shadows?', options: ['Off (recommended)', 'On'], recommended: '2' }] });
+    const body = res.body as FeedbackCreateResponse;
+    expect(body.stored.questions[0]).toMatchObject({ options: [{ label: 'Off' }, { label: 'On' }], recommended: '1' });
+    expect(body.warnings).toContainEqual(expect.stringContaining('"Off" said (recommended) in its label, but the * (or "recommended") named "On"'));
+  });
+
   it('takes a plain question with no form', async () => {
     const res = await ask({ questions: undefined, body: 'Is the HUD too busy?' });
     expect((res.body as FeedbackCreateResponse).stored.questions).toEqual([]);
