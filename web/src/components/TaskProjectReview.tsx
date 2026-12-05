@@ -314,11 +314,15 @@ function Comments({ project, onSend }: { project: TaskProject; onSend: (text: st
 
 function Numbers({ m }: { m: TaskReviewMetrics }) {
   const lead = m.leadHours === null ? '–' : m.leadHours < 48 ? `${Math.round(m.leadHours)} h` : `${Math.round(m.leadHours / 24)} days`;
+  const unseen = [
+    m.undated ? ` ${plural(m.undated, 'task')} came in already done with no date, and count in neither.` : '',
+    m.imported ? ` ${plural(m.imported, 'task')} came in by an import that didn't say when they were added, and count as added in neither.` : '',
+  ].join('');
   return (
     <SimpleGrid cols={{ base: 2, sm: 3, md: 6 }} spacing="xs">
       <Tile label="Open" value={m.open.toLocaleString()} hint={`New ${m.newCount}, in progress ${m.doing}, blocked ${m.blocked}`} />
-      <Tile label="Closed in 7 days" value={m.done7.toLocaleString()} hint={`${m.added7} added in the same 7 days`} />
-      <Tile label="Closed in 30 days" value={m.done30.toLocaleString()} hint={`${m.added30} added and ${m.dropped30} dropped in the same 30 days`} />
+      <Tile label="Closed in 7 days" value={m.done7.toLocaleString()} hint={`${m.added7} added in the same 7 days.${unseen}`} />
+      <Tile label="Closed in 30 days" value={m.done30.toLocaleString()} hint={`${m.added30} added and ${m.dropped30} dropped in the same 30 days.${unseen}`} />
       <Tile label="Added to done" value={lead} hint="From added to done, the median over the tasks done in 30 days" />
       <Tile label="Stuck" value={m.stuck.toLocaleString()} hint="In progress with no change for 3 days or more" />
       <Tile label="Blocked" value={m.blocked.toLocaleString()} />

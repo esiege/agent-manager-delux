@@ -41,7 +41,7 @@ describe("what a project's tasks show", () => {
       task({ status: 'doing', startedAt: iso(5), updatedAt: iso(5) }),
       task({ status: 'blocked', createdAt: iso(1), updatedAt: iso(1) }),
     ];
-    expect(taskReviewMetrics(tasks, NOW)).toEqual({ open: 2, newCount: 0, doing: 1, blocked: 1, done7: 1, added7: 3, done30: 2, added30: 4, dropped30: 0, leadHours: 240, stuck: 1 });
+    expect(taskReviewMetrics(tasks, NOW)).toEqual({ open: 2, newCount: 0, doing: 1, blocked: 1, done7: 1, added7: 3, done30: 2, added30: 4, dropped30: 0, leadHours: 240, stuck: 1, undated: 1, imported: 0 });
   });
 
   it('names a growing backlog, old New tasks, and a loop that ran without closing a task', () => {
@@ -64,5 +64,22 @@ describe("what a project's tasks show", () => {
     expect(facts).toContain('- Boss loop: 3 runs, 1 closed');
     expect(facts).toContain('- Levels: 3 runs, 0 closed');
     expect(facts).not.toContain('Other loop');
+  });
+
+  it("says when closes can't be told: a folder imported without dates, with commits on tasks still open", () => {
+    const at = iso(0.3);
+    const imported = [
+      ...Array.from({ length: 12 }, (_, i) => task({ status: 'done', source: `Tasks/${i}.md`, createdAt: at, updatedAt: at, doneAt: at })),
+      ...Array.from({ length: 8 }, (_, i) => task({ status: 'new', source: `Tasks/n${i}.md`, createdAt: at, updatedAt: at })),
+      task({ status: 'doing', source: 'Tasks/d.md', createdAt: at, startedAt: at, updatedAt: iso(0.1), loop: 'Level loop', commit: 'abcdef1234' }),
+    ];
+    const loops: ReviewLoop[] = [{ name: 'Level loop', project: 'Vanworld', runs: [run('s2', 0.1), run('s2', 0.2), run('s2', 0.25)] }];
+    const m = taskReviewMetrics(imported, NOW);
+    expect(m).toMatchObject({ added7: 0, done7: 0, undated: 12, imported: 21 });
+    const ids = taskFindings('Vanworld', imported, loops, NOW).map((f) => f.id);
+    expect(ids).toEqual(['no-dates', 'open-committed']);
+    const facts = taskReviewFacts('Vanworld', imported, loops, NOW);
+    expect(facts).toContain("21 tasks came in by an import that didn't say when they were added");
+    expect(facts).toContain('With a commit linked in the last 7 days');
   });
 });
