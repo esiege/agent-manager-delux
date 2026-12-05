@@ -21,6 +21,7 @@ import {
   openTaskComments,
   taskKeyNumber,
   taskKeyOf,
+  taskKeysIn,
   validateTask,
   validateTaskComment,
   validateTaskImport,
@@ -131,9 +132,10 @@ function withImportDates(task: Task, existing: Task | null, dates: TaskImportDat
   const finished = usable(dates.doneAt);
   const arrivedFinished = !existing || (isFinished(existing.status) && doneDateUnknown(existing));
   if (!arrivedFinished) {
+    if (!existing || isFinished(existing.status)) return out;
     // Finished by this import, and the file says when: closer than now, if after the manager last saw it open.
-    if (existing && !isFinished(existing.status) && finished && finished > existing.updatedAt) out = redate(out, finished);
-    return out;
+    if (finished && finished > existing.updatedAt) out = redate(out, finished);
+    return { ...out, importedDone: false };
   }
   if (!finished) return { ...out, importedDone: true };
   if (finished < out.createdAt) out = { ...out, createdAt: finished };
@@ -227,11 +229,16 @@ export const saveTask: Handler = async (req, ctx) => {
   return ok(body, existing ? 200 : 201);
 };
 
-/** POST /api/v1/tasks/import: many tasks of one project, matched by key, then by source. */
+/**
+ * POST /api/v1/tasks/import: many tasks of one project, matched by their file (source), then by key.
+ * A file's task whose key isn't the one the file gives (its number) moves to it, keeping everything
+ * else; a task of another file that holds that key moves to a free one until its own file comes.
+ */
 export const importTasks: Handler = async (req, ctx) => {
   const result = validateTaskImport(readJson(req, IMPORT_BYTES));
   if (!result.ok) return fail(400, result.error);
   const input = result.value;
+  const test = Boolean(input.test);
   const { who } = await caller(req, ctx, input.agentId);
   const at = ctx.now().toISOString();
 
@@ -241,12 +248,41 @@ export const importTasks: Handler = async (req, ctx) => {
   const bySource = new Map(known.filter((t) => t.source).map((t) => [t.source!, t]));
   // Keys the import names are taken too, so a task without one never gets a key a later one has.
   const taken = new Set([...known.map((t) => t.key), ...input.tasks.flatMap((t) => (t.key ? [t.key] : []))]);
-  const response: TaskImportResponse = { ok: true, test: Boolean(input.test), project, created: [], updated: [], unchanged: [], warnings: result.warnings };
+  const response: TaskImportResponse = { ok: true, test, project, created: [], updated: [], unchanged: [], warnings: result.warnings, rekeyed: [] };
   const seen = new Set<string>();
 
+  /** The task under another key: the same task (history, comments) with the id that key gives. */
+  const move = async (from: TaskSummary, key: string): Promise<Task | null> => {
+    const full = await ctx.store.getTask(from.id);
+    if (!full) return null;
+    const moved: Task = { ...full, id: taskId(project, key), key, updatedAt: at };
+    if (!test) {
+      await ctx.store.putTask(moved);
+      await ctx.store.deleteTask(full.id);
+    }
+    byKey.delete(fold(full.key));
+    byKey.set(fold(key), moved);
+    if (moved.source) bySource.set(moved.source, moved);
+    response.rekeyed!.push(`${full.key} → ${key}`);
+    return moved;
+  };
+
   for (const item of input.tasks) {
-    const summary = (item.key ? byKey.get(fold(item.key)) : undefined) ?? (item.source ? bySource.get(item.source) : undefined);
-    const existing = summary ? await ctx.store.getTask(summary.id) : null;
+    const summary = (item.source ? bySource.get(item.source) : undefined) ?? (item.key ? byKey.get(fold(item.key)) : undefined);
+    let existing = summary ? await ctx.store.getTask(summary.id) : null;
+    if (existing && item.key && fold(existing.key) !== fold(item.key)) {
+      const holder = byKey.get(fold(item.key));
+      if (holder && !holder.source) {
+        response.warnings.push(`${existing.key} (${item.source}) keeps its key: ${item.key} is "${holder.title}", a task added here, not from a file`);
+      } else {
+        if (holder) {
+          const spare = nextKey(taken);
+          taken.add(spare);
+          await move(holder, spare);
+        }
+        existing = await move(existing, item.key);
+      }
+    }
     const key = existing?.key ?? item.key ?? nextKey(taken);
     if (seen.has(fold(key))) {
       response.warnings.push(`${key} was in the import twice: the first one was kept`);
@@ -254,9 +290,13 @@ export const importTasks: Handler = async (req, ctx) => {
     }
     seen.add(fold(key));
     taken.add(key);
+    // A finished task keeps the commit it has (one a report linked is the work itself); the import's
+    // is the commit that moved its file, for a task the manager had no commit for.
+    const { commit: _commit, commitUrl: _url, ...withoutCommit } = item;
+    const fields = existing?.commit && isFinished(existing.status) ? withoutCommit : item;
     let task: Task;
     try {
-      task = withImportDates(applyInput(existing, project, key, item, who, at), existing, item, at);
+      task = withImportDates(applyInput(existing, project, key, fields, who, at), existing, item, at);
     } catch (e) {
       if (e instanceof HttpError) {
         response.warnings.push(`${key} was left out: ${e.message}`);
@@ -268,9 +308,10 @@ export const importTasks: Handler = async (req, ctx) => {
       response.unchanged.push(key);
       continue;
     }
-    if (!input.test) await ctx.store.putTask(task);
+    if (!test) await ctx.store.putTask(task);
     (existing ? response.updated : response.created).push(key);
   }
+  if (!response.rekeyed!.length) delete response.rekeyed;
   return ok(response);
 };
 
@@ -345,24 +386,27 @@ export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string, orig
 }
 
 /**
- * Finished work was reported (agentctl done) with a commit: the task its subject starts with ("T-1763:
- * ...", "Task 1763: ..."), else the one the session's story starts with, gets the commit and its link,
- * and the loop when the work was a loop's run. Best effort: a report never fails over it.
+ * Finished work was reported (agentctl done) with a commit: the tasks its subject names ("T-1763:
+ * ...", "Task 1763: ...", "tasks 1690 and 1688 done"), else the one the session's story starts with,
+ * get the commit and its link, and the loop when the work was a loop's run. Best effort: a report
+ * never fails over it.
  */
 export async function linkTaskToWork(ctx: Ctx, agent: Agent, result: WorkResult, loop: string | null, at: string): Promise<void> {
   if (!agent.project || !result.commit || !COMMIT_SHA.test(result.commit)) return;
-  const key = taskKeyOf(result.title) ?? taskKeyOf(agent.story);
-  if (!key) return;
-  try {
-    const task = await ctx.store.getTask(taskId(agent.project, key));
-    if (!task) return;
-    const { loop: _loop, commit: _commit, commitUrl: _url, ...rest } = task;
-    const links = workLinks(task, { commit: result.commit.toLowerCase(), ...(result.commitUrl ? { commitUrl: result.commitUrl } : {}), ...(loop ? { loop } : {}) });
-    const next: Task = { ...rest, ...links };
-    if (sameTask(task, next)) return;
-    await ctx.store.putTask({ ...next, updatedAt: at });
-  } catch {
-    // The task keeps what it had.
+  const named = taskKeysIn(result.title);
+  const story = taskKeyOf(agent.story);
+  const keys = named.length ? named : story ? [story] : [];
+  for (const key of keys) {
+    try {
+      const task = await ctx.store.getTask(taskId(agent.project, key));
+      if (!task) continue;
+      const { loop: _loop, commit: _commit, commitUrl: _url, ...rest } = task;
+      const links = workLinks(task, { commit: result.commit.toLowerCase(), ...(result.commitUrl ? { commitUrl: result.commitUrl } : {}), ...(loop ? { loop } : {}) });
+      const next: Task = { ...rest, ...links };
+      if (!sameTask(task, next)) await ctx.store.putTask({ ...next, updatedAt: at });
+    } catch {
+      // The task keeps what it had.
+    }
   }
 }
 

@@ -223,6 +223,36 @@ describe('tasks', () => {
     const fog = await item('Twisted Vanworld', 'T-1900');
     expect(fog).toMatchObject({ commit: 'beef123' });
     expect(fog.loop).toBeUndefined();
+    // A title naming several tasks links each.
+    await call(report, 'POST', '/api/v1/report', {
+      key,
+      body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', loop: run.stored.id, result: { title: 'Boss tasks 1763 and 1900 done: films judged', summary: 'Done.', commit: 'abc1234' } },
+    });
+    expect(await item('Twisted Vanworld', 'T-1763')).toMatchObject({ commit: 'abc1234', loop: 'Task loop' });
+    expect(await item('Twisted Vanworld', 'T-1900')).toMatchObject({ commit: 'abc1234', loop: 'Task loop' });
+  });
+
+  it("moves a file's task to the key its number gives, and one holding that key out of the way", async () => {
+    const imp = (tasks: unknown[], test = false) =>
+      call(importTasks, 'POST', '/api/v1/tasks/import', { key, body: { project: 'Twisted Vanworld', agentId: SESSION, tasks, ...(test ? { test } : {}) } });
+    // Imported when numbers weren't keys: file 1824 got T-1, file 1 got T-2.
+    await imp([
+      { title: 'Spiral tower', source: 'Tasks/1824-spiral-tower.md' },
+      { title: 'First task', source: 'Tasks/1-first.md', status: 'done' },
+    ]);
+    await call(commentOnTask, 'POST', '/api/v1/tasks/comment', { owner: true, body: { project: 'Twisted Vanworld', key: 'T-1', text: 'Half the spiral?' } });
+    // A dry run moves nothing.
+    expect((await imp([{ key: 'T-1', title: 'First task', source: 'Tasks/1-first.md', status: 'done' }], true)).body).toMatchObject({ rekeyed: ['T-1 → T-3', 'T-2 → T-1'] });
+    expect((await list()).tasks.map((t) => `${t.key} ${t.title}`).sort()).toEqual(['T-1 Spiral tower', 'T-2 First task']);
+
+    const res = (await imp([
+      { key: 'T-1', title: 'First task', source: 'Tasks/1-first.md', status: 'done' },
+      { key: 'T-1824', title: 'Spiral tower', source: 'Tasks/1824-spiral-tower.md' },
+    ])).body as TaskImportResponse;
+    expect(res.rekeyed).toEqual(['T-1 → T-1825', 'T-2 → T-1', 'T-1825 → T-1824']);
+    expect((await list()).tasks.map((t) => `${t.key} ${t.title}`).sort()).toEqual(['T-1 First task', 'T-1824 Spiral tower']);
+    // The comment went with its task.
+    expect((await item('Twisted Vanworld', 'T-1824')).comments?.[0]?.text).toBe('Half the spiral?');
   });
 
   it('lets the owner add, move and delete tasks; a machine key cannot delete', async () => {

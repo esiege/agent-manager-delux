@@ -104,6 +104,21 @@ export function taskKeyOf(story: string | null | undefined): string | null {
   return numbered ? numberedTaskKey(numbered[1]!) : null;
 }
 
+/**
+ * Every task a commit's subject or a report's title names: the key it starts with ("T-12: ...",
+ * "Task 1763: ..."), and "task 1763" or "tasks 1690, 1688 and 1705" anywhere in it. At most 10.
+ */
+export function taskKeysIn(text: string | null | undefined): string[] {
+  if (!text) return [];
+  const keys = new Set<string>();
+  const lead = taskKeyOf(text);
+  if (lead) keys.add(lead);
+  for (const m of text.matchAll(/\btasks?\s*#?\s*(\d{1,6}(?:\s*(?:,|&|and)\s*#?\d{1,6})*)\b/gi)) {
+    for (const n of m[1]!.match(/\d+/g) ?? []) keys.add(numberedTaskKey(n));
+  }
+  return [...keys].slice(0, 10);
+}
+
 /** One change of status, with who made it: an agent's name, or "you" for the owner. */
 export interface TaskStep {
   at: string;
@@ -175,9 +190,10 @@ export interface Task {
   commentCount?: number;
   openComments?: number;
   /**
-   * It came in Done or Dropped from an import that didn't say when it was finished, so doneAt is
-   * when it was imported. False once a date is known or its status changes here; missing on tasks
-   * from before it was kept (doneDateUnknown tells those apart).
+   * Finished by an import (its file got to done), not here. True when the import didn't say when, so
+   * doneAt is when it was imported; false when the file said (or the import saw it finish). Dropped
+   * when its status changes here; missing on tasks from before it was kept (doneDateUnknown tells
+   * those apart).
    */
   importedDone?: boolean;
   /**
@@ -285,7 +301,7 @@ export interface TaskImportDates {
   doneAt?: string;
 }
 
-/** POST /api/v1/tasks/import: many tasks of one project at once, matched by key, then by source. */
+/** POST /api/v1/tasks/import: many tasks of one project at once, matched by their file (source), then by key. */
 export interface TaskImportInput {
   project: string;
   agentId?: string;
@@ -302,6 +318,8 @@ export interface TaskImportResponse {
   updated: string[];
   unchanged: string[];
   warnings: string[];
+  /** Tasks moved to the key their file gives ("T-1629 → T-1824"), keeping all else. */
+  rekeyed?: string[];
 }
 
 /** POST /api/v1/tasks/delete, as the owner. */

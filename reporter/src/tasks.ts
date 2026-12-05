@@ -13,7 +13,10 @@
 // the manager gives those tasks the next free T-<n>, matched again later by their source.
 // Dates (for the Tasks tab's metrics) come from git: a task was added when its file was first
 // committed (in any status folder), and finished when it got to the done folder, or, for a "Status:"
-// line, when its file was last committed. A file git doesn't know goes by its own times.
+// line, when its file was last committed. A file git doesn't know goes by its own times. A finished
+// task also gets the commit that finished it, so the Tasks tab links to it.
+// Loops: a task's "Loop: boss" line names the loop it's for; else the latest dated note naming one
+// ("- 2026-12-04 09:10 (Boss loop [57ab1e]): ...") says which loop last worked it.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -31,6 +34,10 @@ export interface ScannedTask {
   /** With `dates`: when its file was first committed, and for one Done or Dropped, when it was finished. */
   createdAt?: string;
   doneAt?: string;
+  /** The loop its file names ("Loop: boss"), or the one its latest dated note names. */
+  loop?: string;
+  /** With `dates`, for one Done or Dropped: the commit that finished it. */
+  commit?: string;
 }
 
 export interface ScanResult {
@@ -63,6 +70,22 @@ export function statusFromDoc(text: string): TaskStatus | null {
     if (status) return status;
   }
   return null;
+}
+
+/**
+ * The loop a task file names: its "Loop:" line ("Loop: boss"), else the loop the latest dated note
+ * names ("- 2026-12-04 09:10 (Boss loop [57ab1e]): closed"). Null when none does.
+ */
+export function loopFromDoc(text: string): string | null {
+  const line = /^[ \t]*(?:[-*>][ \t]*)?\*{0,2}loop\*{0,2}[ \t]*:\*{0,2}[ \t]*([^\n]+)$/im.exec(text)?.[1];
+  const named = line?.replace(/[`*_]+/g, '').trim();
+  if (named) return named.slice(0, TASK_LIMITS.loopLength);
+  let latest: { at: string; loop: string } | null = null;
+  for (const m of text.matchAll(/^[ \t]*(?:[-*][ \t]*)?\**(\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2})?)[^(\n]{0,40}\(([^()[\]\n]{1,40}?\bloop)\b[^()\n]*\)/gim)) {
+    const at = m[1]!.replace('T', ' ');
+    if (!latest || at >= latest.at) latest = { at, loop: m[2]!.trim() };
+  }
+  return latest?.loop ?? null;
 }
 
 /**
@@ -184,6 +207,9 @@ const sourceOf = (parts: readonly string[]) => parts.filter((part, i) => i === p
 interface Span {
   first: string;
   last: string;
+  /** The commits behind them, when git gave them. */
+  firstSha?: string;
+  lastSha?: string;
 }
 
 export interface GitDates {
@@ -193,12 +219,13 @@ export interface GitDates {
   bySource: Map<string, Span>;
 }
 
-function widen(map: Map<string, Span>, key: string, at: string) {
+function widen(map: Map<string, Span>, key: string, at: string, sha: string) {
   const span = map.get(key);
-  if (!span) map.set(key, { first: at, last: at });
+  if (!span) map.set(key, { first: at, last: at, ...(sha ? { firstSha: sha, lastSha: sha } : {}) });
   else {
-    if (at < span.first) span.first = at;
-    if (at > span.last) span.last = at;
+    // git log lists newest first: on a tie the older commit is the first one, and the newer stays the last.
+    if (at <= span.first) Object.assign(span, { first: at, firstSha: sha || undefined });
+    if (at > span.last) Object.assign(span, { last: at, lastSha: sha || undefined });
   }
 }
 
@@ -206,7 +233,7 @@ function widen(map: Map<string, Span>, key: string, at: string) {
 export function gitDates(base: string, folder: string): GitDates | null {
   let out: string;
   try {
-    out = execFileSync('git', ['-C', base, '-c', 'core.quotepath=off', 'log', '--format=%x01%aI', '--name-only', '--no-renames', '--', relative(base, folder) || '.'], {
+    out = execFileSync('git', ['-C', base, '-c', 'core.quotepath=off', 'log', '--format=%x01%aI %H', '--name-only', '--no-renames', '--', relative(base, folder) || '.'], {
       encoding: 'utf8',
       maxBuffer: 512 * 1024 * 1024,
       timeout: 120_000,
@@ -218,18 +245,21 @@ export function gitDates(base: string, folder: string): GitDates | null {
   }
   const dates: GitDates = { byPath: new Map(), bySource: new Map() };
   let at = '';
+  let sha = '';
   for (const raw of out.split('\n')) {
     const line = raw.trim();
     if (line.startsWith('\x01')) {
-      const ms = Date.parse(line.slice(1));
+      const [when = '', id = ''] = line.slice(1).split(' ');
+      const ms = Date.parse(when);
       at = Number.isNaN(ms) ? '' : new Date(ms).toISOString();
+      sha = /^[0-9a-f]{40,64}$/.test(id) ? id : '';
       continue;
     }
     if (!line || !at) continue;
     const parts = line.split('/');
     for (let i = parts.length; i > 0; i--) {
-      widen(dates.byPath, parts.slice(0, i).join('/'), at);
-      widen(dates.bySource, sourceOf(parts.slice(0, i)), at);
+      widen(dates.byPath, parts.slice(0, i).join('/'), at, sha);
+      widen(dates.bySource, sourceOf(parts.slice(0, i)), at, sha);
     }
   }
   return dates;
@@ -266,7 +296,10 @@ export function scanTaskFolder(folder: string, base: string, skip: readonly stri
     const fromHeading = heading ? splitName(heading, true) : null;
     const headingId = fromHeading?.id ?? null;
     const id = headingId ?? name.id;
-    const title = (headingId ? fromHeading!.rest : (heading ?? '')).trim() || wordsOf(name.rest || basename(f.path, '.md'));
+    // "# 1824: Spiral tower" in 1824-spiral-tower.md: the number is the key, not part of the title.
+    const sameNumber = !headingId && heading && name.id?.numeric ? /^#?(\d{1,6})[ \t]*[:.–—-][ \t]*/.exec(heading) : null;
+    const headingText = sameNumber && Number(sameNumber[1]) === Number(name.id!.id) ? heading!.slice(sameNumber[0].length) : heading;
+    const title = (headingId ? fromHeading!.rest : (headingText ?? '')).trim() || wordsOf(name.rest || basename(f.path, '.md'));
     const docStatus = statusFromDoc(text);
     // The folder is the board; a file that says it's blocked or retired says more.
     const status: TaskStatus = docStatus === 'blocked' || docStatus === 'dropped' ? docStatus : (f.status ?? docStatus ?? 'new');
@@ -277,18 +310,21 @@ export function scanTaskFolder(folder: string, base: string, skip: readonly stri
     if (cut.length > TASK_LIMITS.bodyLength) cut = `${cut.slice(0, TASK_LIMITS.bodyLength - 200).trimEnd()}\n\n…(cut here: the rest is in ${source})`;
     // The folder right under the imported one: the sprint, not a "Backend" folder inside it.
     const group = f.trail.length ? groupName(f.trail[0]!) : null;
-    const draft = { id, title: title.slice(0, TASK_LIMITS.titleLength), body: cut || null, status, type: typeOf(name.word ?? fromHeading?.word ?? null), group, source };
+    const loop = loopFromDoc(text);
+    const draft = { id, title: title.slice(0, TASK_LIMITS.titleLength), body: cut || null, status, type: typeOf(name.word ?? fromHeading?.word ?? null), group, source, ...(loop ? { loop } : {}) };
     if (!options.dates) return draft;
     const own = history?.byPath.get(rel.join('/'));
     const times = own ? null : fileTimes(f.doc);
     const createdAt = history?.bySource.get(source)?.first ?? times?.first;
     let doneAt: string | undefined;
+    let commit: string | undefined;
     if (status === 'done' || status === 'dropped') {
       // In a done folder: when it got there. Done by its status line: when the file last changed.
       const byFolder = f.status === status;
       doneAt = own ? (byFolder ? own.first : own.last) : times?.last;
+      commit = own ? (byFolder ? own.firstSha : own.lastSha) : undefined;
     }
-    return { ...draft, ...(createdAt ? { createdAt } : {}), ...(doneAt ? { doneAt } : {}) };
+    return { ...draft, ...(createdAt ? { createdAt } : {}), ...(doneAt ? { doneAt } : {}), ...(commit ? { commit } : {}) };
   });
 
   // Tasks without a key are numbered in this order: Sprint 2 before Sprint 10.
@@ -300,7 +336,12 @@ export function scanTaskFolder(folder: string, base: string, skip: readonly stri
   const keyOf = (id: NonNullable<(typeof drafts)[number]['id']>) => (id.numeric ? numberedTaskKey(id.id) : id.id);
   for (const d of drafts) if (d.id) count.set(keyOf(d.id), (count.get(keyOf(d.id)) ?? 0) + 1);
   const shared = [...count].filter(([, n]) => n > 1).map(([k]) => k);
-  const numbersRepeat = drafts.some((d) => d.id?.numeric && count.get(keyOf(d.id))! > 1);
+  // Numbers that repeat from folder to folder (story 1 of every sprint) count within their folder,
+  // so none is a key. A few repeated by accident (two files given the same next number) lose only
+  // their own keys: the rest of the numbers are still the tasks' keys.
+  const numbered = drafts.filter((d) => d.id?.numeric);
+  const repeated = numbered.filter((d) => count.get(keyOf(d.id!))! > 1).length;
+  const numbersRepeat = repeated > 0 && repeated * 5 > numbered.length;
   if (numbersRepeat) notes.push('Task numbers repeat from folder to folder (story 1 of every sprint), so they are not used as keys: those tasks get the next free T-<n>');
   const sharedKeys = shared.filter((k) => !/^T-\d+$/.test(k) || !numbersRepeat);
   if (sharedKeys.length && !numbersRepeat) notes.push(`${sharedKeys.length} id${sharedKeys.length === 1 ? ' is' : 's are'} used by more than one task (${sharedKeys.slice(0, 5).join(', ')}${sharedKeys.length > 5 ? ', …' : ''}): those tasks get the next free T-<n> instead`);

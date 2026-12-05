@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { groupName, scanTaskFolder, statusFromDoc, wordsOf } from '../src/tasks';
+import { groupName, loopFromDoc, scanTaskFolder, statusFromDoc, wordsOf } from '../src/tasks';
 
 let root: string;
 
@@ -143,5 +143,49 @@ describe('dates from git', () => {
     expect(Date.parse(tasks['Title screen']!.createdAt!)).toBeGreaterThan(before);
     // Without dates asked for, none are sent.
     expect(scanTaskFolder(join(root, 'Tasks'), root).tasks.some((t) => t.createdAt || t.doneAt)).toBe(false);
+  });
+
+  it('names the commit that finished a task: the one that moved it to done, or that last changed a file done by its status line', () => {
+    execFileSync('git', ['-C', root, 'init', '-q'], { stdio: 'ignore' });
+    file('Tasks/todo/12-boss-attacks.md', '# Boss attacks\n');
+    file('Tasks/stories/story-31.md', '# Dens\n\nStatus: To do\n');
+    commit('2026-10-01T09:00:00Z', 'Add tasks');
+    mkdirSync(join(root, 'Tasks/done'), { recursive: true });
+    renameSync(join(root, 'Tasks/todo/12-boss-attacks.md'), join(root, 'Tasks/done/12-boss-attacks.md'));
+    commit('2026-10-05T09:00:00Z', 'T-12: boss attacks');
+    const moved = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    file('Tasks/stories/story-31.md', '# Dens\n\nStatus: Done\n');
+    file('Tasks/done/12-boss-attacks.md', '# Boss attacks\n\nNotes after it was done.\n');
+    commit('2026-10-07T09:00:00Z', 'Dens done; notes');
+    const last = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const tasks = byTitle(scanTaskFolder(join(root, 'Tasks'), root, [], { dates: true }));
+    expect(tasks['Boss attacks']!.commit).toBe(moved);
+    expect(tasks['Dens']!.commit).toBe(last);
+  });
+});
+
+describe('loops and numbers', () => {
+  it('reads the loop a task names, or the one its latest dated note names', () => {
+    expect(loopFromDoc('# 1801: Pile driver\n\nLoop: boss\n\nThe body.')).toBe('boss');
+    expect(loopFromDoc('# Weapon\n**Loop**: `weapon`\n')).toBe('weapon');
+    const notes = '## Notes\n- 2026-12-03 10:00 (Boss Loop [57ab1e]): looked at it\n- 2026-12-04 09:10 (task loop): closed\n';
+    expect(loopFromDoc(notes)).toBe('task loop');
+    expect(loopFromDoc('The game loop (main loop) runs at 60 Hz.')).toBeNull();
+  });
+
+  it('keeps numbers as keys when only a few repeat by accident, and drops a title number that is the key', () => {
+    file('Tasks/todo/1824-spiral-tower.md', '# 1824: Or revamp the spiral tower\n\nLoop: level\n');
+    file('Tasks/done/185-den-test.md', '# 185: Den test\n');
+    file('Tasks/done/185-build-picked-ui.md', '# Build picked UI\n');
+    for (let n = 200; n < 210; n++) file(`Tasks/done/${n}-task.md`, `# Task number ${n}\n`);
+    const r = scanTaskFolder(join(root, 'Tasks'), root);
+    const t = byTitle(r);
+    expect(t['Or revamp the spiral tower']).toMatchObject({ key: 'T-1824', loop: 'level' });
+    expect(t['Task number 203']!.key).toBe('T-203');
+    // The two 185s lose their keys; the manager numbers them.
+    expect(t['185: Den test']).toBeUndefined();
+    expect(t['Den test']!.key).toBeUndefined();
+    expect(t['Build picked UI']!.key).toBeUndefined();
+    expect(r.notes.join(' ')).toContain('T-185');
   });
 });
