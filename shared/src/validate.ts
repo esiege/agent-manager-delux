@@ -76,7 +76,7 @@ import {
   type WorkResultInput,
   type WorkType,
 } from './contract';
-import { TASK_KEY, TASK_LIMITS, TASK_STATUSES, normalizeTaskKey, taskStatusOf, type TaskCommentInput, type TaskImportInput, type TaskInput } from './tasks';
+import { COMMIT_SHA, TASK_KEY, TASK_LIMITS, TASK_STATUSES, normalizeTaskKey, taskStatusOf, type TaskCommentInput, type TaskImportInput, type TaskInput } from './tasks';
 
 export type Result<T> = { ok: true; value: T; warnings: string[] } | { ok: false; error: string };
 
@@ -1307,6 +1307,20 @@ function taskFields(r: Reader, value: TaskInput): TaskInput {
   text('group', TASK_LIMITS.groupLength);
   text('source', TASK_LIMITS.sourceLength);
   text('note', TASK_LIMITS.noteLength);
+  const loop = r.optionalString('loop', TASK_LIMITS.loopLength, { truncate: true });
+  if (loop !== undefined) value.loop = loop?.trim() || null;
+  const commit = r.optionalString('commit', 40);
+  if (commit !== undefined) {
+    const sha = commit?.trim() || null;
+    if (sha && !COMMIT_SHA.test(sha)) throw new Invalid(`${r.where('commit')} must be a commit id: 7 to 40 hex digits`);
+    value.commit = sha?.toLowerCase() ?? null;
+  }
+  const commitUrl = r.optionalString('commitUrl', TASK_LIMITS.commitUrlLength);
+  if (commitUrl !== undefined) {
+    const url = commitUrl?.trim() || null;
+    if (url && !/^https?:\/\/\S+$/i.test(url)) throw new Invalid(`${r.where('commitUrl')} must be an http(s) link`);
+    value.commitUrl = url;
+  }
   return value;
 }
 

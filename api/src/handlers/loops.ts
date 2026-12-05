@@ -1509,10 +1509,10 @@ export async function countForLoop(
   id: string,
   agent: Agent,
   what: { usage?: TokenUsage[]; engine?: RunEngine; result?: WorkResult | null; ended: boolean; at: string },
-): Promise<void> {
-  if (!what.usage?.length && !what.engine && !what.result && !what.ended) return;
+): Promise<Loop | null> {
+  if (!what.usage?.length && !what.engine && !what.result && !what.ended) return null;
   const found = await ctx.store.getLoop(id);
-  if (!found) return;
+  if (!found) return null;
   let loop = found;
   const [latest, ...rest] = loop.runs;
   if (what.usage?.length) {
@@ -1534,6 +1534,7 @@ export async function countForLoop(
   // The request ended: so did the run, unless the agent already said so. Sub-agents finish inside a run.
   if (what.ended && !agent.parentId) loop = closeRun(loop, what.at, undefined, undefined, true);
   await ctx.store.putLoop({ ...loop, updatedAt: what.at });
+  return loop;
 }
 
 /**

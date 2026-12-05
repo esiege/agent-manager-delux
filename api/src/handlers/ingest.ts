@@ -24,7 +24,7 @@ import { fail, ok, publicOrigin, readJson, type Handler } from '../http';
 import { countForLoop, resumeOrdersFor, reviewOrdersFor } from './loops';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
-import { startTaskForStory } from './tasks';
+import { linkTaskToWork, startTaskForStory } from './tasks';
 
 // A heartbeat doesn't rewrite an agent that reported this recently; it's already fresh.
 const FRESH_MS = 20_000;
@@ -186,8 +186,10 @@ export const report: Handler = async (req, ctx) => {
     await ctx.store.putAgent(agent);
     await ctx.store.addEvents(events);
     // A story that starts with a task's key ("O-008: ...") puts that task In progress.
-    if (agent.story && agent.story !== existing?.story) await startTaskForStory(ctx, agent, at, publicOrigin(req, ctx.env));
-    if (input.loop) await countForLoop(ctx, input.loop, agent, { usage: input.usage, engine: input.engine, result: workResult, ended: Boolean(ended) || input.turn === 'end', at });
+    if (agent.story && agent.story !== existing?.story) await startTaskForStory(ctx, agent, at, publicOrigin(req, ctx.env), input.loop);
+    const loop = input.loop ? await countForLoop(ctx, input.loop, agent, { usage: input.usage, engine: input.engine, result: workResult, ended: Boolean(ended) || input.turn === 'end', at }) : null;
+    // Finished work committed under a task's key links that commit (and the loop) to the task.
+    if (workResult?.commit) await linkTaskToWork(ctx, agent, workResult, loop?.name ?? null, at);
     await notify(ctx, existing, agent, publicOrigin(req, ctx.env));
   }
   const body: ReportResponse = {

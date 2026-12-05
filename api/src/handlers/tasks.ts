@@ -10,6 +10,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   AUTO_TASK_PREFIX,
+  COMMIT_SHA,
   LIMITS,
   TASK_LIMITS,
   doneDateUnknown,
@@ -35,6 +36,7 @@ import {
   type TaskSummary,
   type TasksResponse,
   type TaskWriteResponse,
+  type WorkResult,
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req } from '../http';
@@ -166,14 +168,26 @@ function applyInput(existing: Task | null, project: string, key: string, input: 
     keyName: existing ? existing.keyName : who.keyName,
     ...(existing?.comments ? { comments: existing.comments, commentCount: existing.commentCount, openComments: existing.openComments } : {}),
     ...(existing?.importedDone !== undefined ? { importedDone: existing.importedDone } : {}),
+    ...workLinks(existing, input),
   };
   return withStatus(base, input.status ?? base.status, who, input.note ? note : null, at);
 }
 
+/**
+ * The loop and commit a task keeps: the input's, else what it had. A new commit without its link
+ * drops the old link, which named another commit.
+ */
+function workLinks(existing: Task | null, input: Pick<TaskInput, 'loop' | 'commit' | 'commitUrl'>): Pick<Task, 'loop' | 'commit' | 'commitUrl'> {
+  const loop = input.loop !== undefined ? mask(input.loop) : (existing?.loop ?? null);
+  const commit = input.commit !== undefined ? input.commit : (existing?.commit ?? null);
+  const commitUrl = input.commitUrl !== undefined ? input.commitUrl : commit === (existing?.commit ?? null) ? (existing?.commitUrl ?? null) : null;
+  return { ...(loop ? { loop } : {}), ...(commit ? { commit } : {}), ...(commitUrl ? { commitUrl } : {}) };
+}
+
 /** Whether a change would alter anything people see (who and when aside). */
 function sameTask(a: Task, b: Task): boolean {
-  const fields: (keyof Task)[] = ['title', 'body', 'status', 'type', 'group', 'source', 'note', 'createdAt', 'doneAt', 'importedDone'];
-  return fields.every((f) => a[f] === b[f]);
+  const fields: (keyof Task)[] = ['title', 'body', 'status', 'type', 'group', 'source', 'note', 'createdAt', 'doneAt', 'importedDone', 'loop', 'commit', 'commitUrl'];
+  return fields.every((f) => (a[f] ?? null) === (b[f] ?? null));
 }
 
 /** POST /api/v1/tasks: add a task, or change the one with this key. */
@@ -303,7 +317,7 @@ export const deleteTask: Handler = async (req, ctx) => {
  * progress, named for the session, and the person's comments that no session could take yet are
  * posted into it. Best effort: a report never fails over it.
  */
-export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string, origin: string): Promise<void> {
+export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string, origin: string, loopId?: string): Promise<void> {
   const key = taskKeyOf(agent.story);
   if (!key || !agent.project) return;
   try {
@@ -312,7 +326,9 @@ export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string, orig
     let changed = false;
     if (task.status === 'new') {
       const who: Who = { by: agent.name, agentId: agent.id, agentName: agent.name, keyName: agent.keyName };
-      task = { ...withStatus(task, 'doing', who, null, at), agentId: agent.id, agentName: agent.name, updatedAt: at };
+      // Started in a loop's run: the loop is on it.
+      const loop = loopId ? (await ctx.store.getLoop(loopId))?.name : undefined;
+      task = { ...withStatus(task, 'doing', who, null, at), agentId: agent.id, agentName: agent.name, updatedAt: at, ...(loop ? { loop } : {}) };
       changed = true;
     }
     const waiting = openTaskComments(task.comments).filter((c) => !c.deliveredAt);
@@ -325,6 +341,28 @@ export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string, orig
     if (changed) await ctx.store.putTask(task);
   } catch {
     // The task stays where it was; the agent can move it with agentctl tasks start.
+  }
+}
+
+/**
+ * Finished work was reported (agentctl done) with a commit: the task its subject starts with ("T-1763:
+ * ...", "Task 1763: ..."), else the one the session's story starts with, gets the commit and its link,
+ * and the loop when the work was a loop's run. Best effort: a report never fails over it.
+ */
+export async function linkTaskToWork(ctx: Ctx, agent: Agent, result: WorkResult, loop: string | null, at: string): Promise<void> {
+  if (!agent.project || !result.commit || !COMMIT_SHA.test(result.commit)) return;
+  const key = taskKeyOf(result.title) ?? taskKeyOf(agent.story);
+  if (!key) return;
+  try {
+    const task = await ctx.store.getTask(taskId(agent.project, key));
+    if (!task) return;
+    const { loop: _loop, commit: _commit, commitUrl: _url, ...rest } = task;
+    const links = workLinks(task, { commit: result.commit.toLowerCase(), ...(result.commitUrl ? { commitUrl: result.commitUrl } : {}), ...(loop ? { loop } : {}) });
+    const next: Task = { ...rest, ...links };
+    if (sameTask(task, next)) return;
+    await ctx.store.putTask({ ...next, updatedAt: at });
+  } catch {
+    // The task keeps what it had.
   }
 }
 

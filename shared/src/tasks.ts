@@ -67,6 +67,8 @@ export const TASK_LIMITS = {
   groupLength: 120,
   sourceLength: 300,
   noteLength: 1000,
+  loopLength: 120,
+  commitUrlLength: 500,
   /** Steps kept on a task (status changes with who made them); the oldest drop off. */
   historyKept: 30,
   /** Tasks sent in one import. */
@@ -89,6 +91,9 @@ export const AUTO_TASK_PREFIX = 'T';
 
 /** The key of a task known by its number alone ("task 1763" → "T-1763"). */
 export const numberedTaskKey = (n: number | string): string => `${AUTO_TASK_PREFIX}-${Number(n)}`;
+
+/** A commit id: 7 to 40 hex digits. */
+export const COMMIT_SHA = /^[0-9a-f]{7,40}$/i;
 
 /** The task key a story starts with ("O-008: one call for AnalyzeVision" → "O-008", "Task 1763: ..." → "T-1763"), or null. */
 export function taskKeyOf(story: string | null | undefined): string | null {
@@ -175,6 +180,17 @@ export interface Task {
    * from before it was kept (doneDateUnknown tells those apart).
    */
   importedDone?: boolean;
+  /**
+   * The loop that last moved it (to In progress or Done) or committed work for it: the loop's name,
+   * or what its file's `Loop:` line says ("boss"). Missing when no loop did.
+   */
+  loop?: string | null;
+  /**
+   * The commit that did it, and its web link: one task is one commit where it can be, so a later
+   * session reads the work there (git show) instead of carrying notes.
+   */
+  commit?: string | null;
+  commitUrl?: string | null;
 }
 
 /** A task as lists carry it: without its body, history and comments. */
@@ -236,6 +252,11 @@ export interface TaskInput {
   group?: string | null;
   source?: string | null;
   note?: string | null;
+  /** The loop doing it, by name (agentctl sends the session's loop run). */
+  loop?: string | null;
+  /** The commit that did it (7 to 40 hex digits), and its web link. */
+  commit?: string | null;
+  commitUrl?: string | null;
   /** True: only a new task; a key that's taken is refused instead of changed. */
   create?: boolean;
   test?: boolean;
