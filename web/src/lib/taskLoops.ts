@@ -1,0 +1,280 @@
+// Which loop closed each task, and what each loop did over a period: tasks closed (per hour, too),
+// what it has in progress, its run time and tokens. For the Tasks tab's Metrics view.
+//
+// Who closed a task, in order:
+// 1. The loop it names: set when a loop's run moved it or reported a commit for it, or from its file
+//    ("Loop: boss"). "boss" is the Boss loop: names match without " loop" and in any case.
+// 2. The loop whose reported work is the task's commit.
+// 3. Finished by an import (its file got to done): the one loop of the project that had a run going
+//    then, if just one did; else "From the files".
+// 4. The session that finished it: its loop, if it had a run going then (not for a task from a file,
+//    whose session may only have imported it); else the session.
+// 5. The person.
+
+import { doneDateUnknown, type LoopView, type TaskSummary } from '@agent-manager-delux/shared';
+import { bucketFor, bucketKey, bucketStart, nextBucket, periodStart, type TaskBucket } from './taskMetrics';
+
+/** Who closed a task: a loop of the project (by id), or someone or something else, by name. */
+export type Closer = { kind: 'loop'; loop: LoopView } | { kind: 'other'; key: string; name: string };
+
+const DAY = 86_400_000;
+/** A run counts as going until a little after it ended: its last commit can land just after. */
+const RUN_GRACE_MS = 5 * 60_000;
+/** Loops get a color each, in the order of the most tasks closed ever; the rest are Other. */
+export const LOOP_COLORS = 7;
+export const OTHER = 'other';
+export const FILES = 'files';
+
+const fold = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+/** "Boss loop", "boss", "BOSS-loop" → "boss". */
+export const loopWords = (s: string): string =>
+  fold(s)
+    .replace(/[\s_-]+/g, ' ')
+    .replace(/ ?loop$/, '')
+    .trim();
+
+export const loopName = (l: Pick<LoopView, 'name' | 'title'>) => l.title?.trim() || l.name;
+
+const ms = (iso: string | null | undefined): number | null => {
+  if (!iso) return null;
+  const v = Date.parse(iso);
+  return Number.isNaN(v) ? null : v;
+};
+
+export interface LoopIndex {
+  loops: LoopView[];
+  byName: Map<string, LoopView>;
+  bySha: Map<string, LoopView>;
+}
+
+/** The loops, findable by project and name (or title), and by the commits of the work they reported. */
+export function loopIndex(loops: readonly LoopView[]): LoopIndex {
+  const byName = new Map<string, LoopView>();
+  const bySha = new Map<string, LoopView>();
+  for (const l of loops) {
+    for (const name of [l.name, l.title]) if (name) byName.set(`${fold(l.project)}\n${loopWords(name)}`, l);
+    for (const r of l.results) {
+      const sha = /\/commits?\/([0-9a-f]{7,64})/i.exec(r.commitUrl ?? '')?.[1];
+      if (sha) bySha.set(sha.slice(0, 7).toLowerCase(), l);
+    }
+  }
+  return { loops: [...loops], byName, bySha };
+}
+
+/** The project's loops that had a run going at `at` (by this session, if given). */
+function runningAt(idx: LoopIndex, project: string, at: number, now: number, agentId?: string): LoopView[] {
+  return idx.loops.filter(
+    (l) =>
+      fold(l.project) === fold(project) &&
+      l.runs.some((r) => {
+        if (agentId && r.agentId !== agentId) return false;
+        const from = Date.parse(r.startedAt);
+        const to = r.endedAt ? Date.parse(r.endedAt) + RUN_GRACE_MS : now;
+        return from <= at && at <= to;
+      }),
+  );
+}
+
+/** The loop a task names, if the project has it. */
+function namedLoop(idx: LoopIndex, t: Pick<TaskSummary, 'project' | 'loop'>): LoopView | null {
+  return t.loop ? (idx.byName.get(`${fold(t.project)}\n${loopWords(t.loop)}`) ?? null) : null;
+}
+
+/** Who closed a finished task (see the top). */
+export function closerOf(t: TaskSummary, idx: LoopIndex, now: number): Closer {
+  const named = namedLoop(idx, t);
+  if (named) return { kind: 'loop', loop: named };
+  if (t.loop) return { kind: 'other', key: `loop:${loopWords(t.loop)}`, name: t.loop };
+  const byCommit = t.commit ? idx.bySha.get(t.commit.slice(0, 7).toLowerCase()) : undefined;
+  if (byCommit && fold(byCommit.project) === fold(t.project)) return { kind: 'loop', loop: byCommit };
+  const at = ms(t.doneAt);
+  if (t.importedDone !== undefined) {
+    // Its file got to done: who moved it isn't on the task.
+    const going = at !== null && !t.importedDone ? runningAt(idx, t.project, at, now) : [];
+    return going.length === 1 ? { kind: 'loop', loop: going[0]! } : { kind: 'other', key: FILES, name: 'From the files' };
+  }
+  if (t.agentId) {
+    const own = at !== null && !t.source ? runningAt(idx, t.project, at, now, t.agentId) : [];
+    if (own.length === 1) return { kind: 'loop', loop: own[0]! };
+    return { kind: 'other', key: `agent:${t.agentId}`, name: t.agentName ?? 'A session' };
+  }
+  return { kind: 'other', key: 'you', name: 'You' };
+}
+
+/**
+ * The loop working on an open task: the one it names, else its session's loop with a run going now
+ * (not for a task from a file: its session may only have imported it).
+ */
+export function workerOf(t: TaskSummary, idx: LoopIndex, now: number): LoopView | null {
+  const named = namedLoop(idx, t);
+  if (named) return named;
+  if (!t.agentId || t.source) return null;
+  const own = runningAt(idx, t.project, now, now, t.agentId);
+  return own.length === 1 ? own[0]! : null;
+}
+
+export interface LoopRow {
+  loop: LoopView;
+  /** Tasks it closed in the period, and ever (of the tasks listed). */
+  closed: number;
+  closedEver: number;
+  /** Open tasks it's on now. */
+  doing: number;
+  lastClosed: number | null;
+  runs: number;
+  runSeconds: number;
+  /** Tokens its runs used in the period; null when none of its days in it counted them. */
+  tokens: number | null;
+  /** Some of its days in the period are from before tokens were counted by day. */
+  tokensPartial: boolean;
+}
+
+export interface LoopSeries {
+  /** A loop's id, or OTHER. */
+  key: string;
+  label: string;
+  color: string;
+}
+
+export interface LoopBucket {
+  key: string;
+  from: number;
+  /** Tasks closed in it, by series key. */
+  counts: Record<string, number>;
+}
+
+export interface TaskLoopMetrics {
+  /** The loops that closed or are on something, or ran, in the period: the most closed first. */
+  rows: LoopRow[];
+  /** Tasks closed in the period by no loop (the files, sessions, the person), by who. */
+  others: { key: string; name: string; closed: number }[];
+  closedByLoops: number;
+  closedByOthers: number;
+  /** The chart: hours up to a week, then days or weeks. */
+  unit: TaskBucket;
+  series: LoopSeries[];
+  buckets: LoopBucket[];
+  /** Each finished task's closer, by task id, for the tables. */
+  closers: Map<string, Closer>;
+}
+
+/** A chart bucket as its axis labels it: "14:00", "Dec 4 14:00", "Dec 4", "Wk of Dec 1". */
+export function loopBucketLabel(from: number, unit: TaskBucket, days: number): string {
+  const d = new Date(from);
+  const date = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  if (unit === 'hour') {
+    const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    return days <= 1 ? time : `${date} ${time}`;
+  }
+  return unit === 'week' ? `Wk of ${date}` : date;
+}
+
+/**
+ * One loop's runs, run time and tokens over the period, the run going now counted up to now. Its
+ * days are UTC days: one the period starts in counts for the part of it inside the period.
+ */
+function effort(loop: LoopView, since: number, now: number): Pick<LoopRow, 'runs' | 'runSeconds' | 'tokens' | 'tokensPartial'> {
+  let runs = 0;
+  let runSeconds = 0;
+  let tokens = 0;
+  let counted = 0;
+  let uncounted = 0;
+  for (const [day, d] of Object.entries(loop.days ?? {})) {
+    const start = Date.parse(`${day}T00:00:00Z`);
+    const share = Math.min(1, Math.max(0, (start + DAY - since) / DAY));
+    if (share <= 0) continue;
+    runs += d.runs * share;
+    runSeconds += d.runSeconds * share;
+    if (d.tokens !== undefined) {
+      tokens += d.tokens * share;
+      counted++;
+    } else if (d.runs > 0) uncounted++;
+  }
+  runs = Math.round(runs);
+  const open = loop.runs[0] && !loop.runs[0].endedAt ? loop.runs[0] : null;
+  if (open) runSeconds += Math.max(0, (now - Math.max(since, Date.parse(open.startedAt))) / 1000);
+  return { runs, runSeconds, tokens: counted ? tokens : null, tokensPartial: counted > 0 && uncounted > 0 };
+}
+
+/**
+ * What each loop of these tasks' projects did over the last `days` days (today included): see the
+ * top. `loops` may hold other projects' loops too; only those of the tasks' projects count.
+ */
+export function taskLoopMetrics(tasks: readonly TaskSummary[], loops: readonly LoopView[], days: number, now: number): TaskLoopMetrics {
+  const projects = new Set(tasks.map((t) => fold(t.project)));
+  const idx = loopIndex(loops.filter((l) => projects.has(fold(l.project))));
+  const since = periodStart(days, now);
+  const inPeriod = (t: number) => t >= since && t <= now;
+
+  const rows = new Map<string, LoopRow>(
+    idx.loops.map((l) => [l.id, { loop: l, closed: 0, closedEver: 0, doing: 0, lastClosed: null, ...effort(l, since, now) }]),
+  );
+  const others = new Map<string, { key: string; name: string; closed: number }>();
+  const closers = new Map<string, Closer>();
+  const closedIn: { at: number; closer: Closer }[] = [];
+
+  for (const t of tasks) {
+    if (t.status === 'done') {
+      const closer = closerOf(t, idx, now);
+      closers.set(t.id, closer);
+      const at = doneDateUnknown(t) ? null : ms(t.doneAt);
+      const row = closer.kind === 'loop' ? rows.get(closer.loop.id)! : null;
+      if (row) row.closedEver++;
+      if (at === null || !inPeriod(at)) continue;
+      closedIn.push({ at, closer });
+      if (row) {
+        row.closed++;
+        row.lastClosed = Math.max(row.lastClosed ?? 0, at);
+      } else if (closer.kind === 'other') {
+        const o = others.get(closer.key) ?? { key: closer.key, name: closer.name, closed: 0 };
+        o.closed++;
+        others.set(closer.key, o);
+      }
+    } else if (t.status === 'doing' || t.status === 'blocked') {
+      const worker = workerOf(t, idx, now);
+      if (worker) rows.get(worker.id)!.doing++;
+    }
+  }
+
+  const shown = [...rows.values()]
+    .filter((r) => r.closed || r.doing || r.runSeconds > 0)
+    .sort((a, b) => b.closed - a.closed || b.doing - a.doing || b.runSeconds - a.runSeconds || loopName(a.loop).localeCompare(loopName(b.loop)));
+
+  // Colors follow the loop, not this period's ranking: the most tasks closed ever, then the oldest.
+  const colored = [...rows.values()]
+    .filter((r) => r.closedEver > 0 || r.closed > 0)
+    .sort((a, b) => b.closedEver - a.closedEver || a.loop.createdAt.localeCompare(b.loop.createdAt))
+    .slice(0, LOOP_COLORS);
+  const seriesOf = new Map(colored.map((r, i) => [r.loop.id, { key: r.loop.id, label: loopName(r.loop), color: `var(--am-loop-${i + 1})` }]));
+  const keyOf = (c: Closer) => (c.kind === 'loop' && seriesOf.has(c.loop.id) ? c.loop.id : OTHER);
+
+  const unit: TaskBucket = days <= 7 ? 'hour' : bucketFor(days);
+  const buckets: LoopBucket[] = [];
+  for (let from = bucketStart(since, unit); from <= now; from = nextBucket(from, unit)) buckets.push({ key: bucketKey(from, unit), from, counts: {} });
+  let i = 0;
+  for (const c of closedIn.sort((a, b) => a.at - b.at)) {
+    while (i + 1 < buckets.length && buckets[i + 1]!.from <= c.at) i++;
+    const b = buckets[i];
+    if (!b) continue;
+    const key = keyOf(c.closer);
+    b.counts[key] = (b.counts[key] ?? 0) + 1;
+  }
+  const used = new Set(buckets.flatMap((b) => Object.keys(b.counts)));
+  const series = [...seriesOf.values()].filter((s) => used.has(s.key));
+  if (used.has(OTHER)) series.push({ key: OTHER, label: 'Other', color: 'var(--am-series-other)' });
+
+  const otherRows = [...others.values()].sort((a, b) => b.closed - a.closed || a.name.localeCompare(b.name));
+  return {
+    rows: shown,
+    others: otherRows,
+    closedByLoops: shown.reduce((s, r) => s + r.closed, 0),
+    closedByOthers: otherRows.reduce((s, o) => s + o.closed, 0),
+    unit,
+    series,
+    buckets,
+    closers,
+  };
+}
+
+/** Who closed a task, in words, for the tables. */
+export const closerName = (c: Closer | undefined): string => (!c ? '–' : c.kind === 'loop' ? loopName(c.loop) : c.name);

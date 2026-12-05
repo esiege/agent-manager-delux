@@ -1,7 +1,7 @@
 // agentctl: reports the Claude Code sessions on this PC to Agent Manager Delux.
 // One file, Node built-ins only. See `agentctl help`.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
@@ -14,6 +14,8 @@ import {
   FEEDBACK_AGENT_STATUSES,
   FEEDBACK_STATUS_LABEL,
   describeFeedback,
+  normalizeTaskKey,
+  taskKeysIn,
   type FeedbackCreateResponse,
   type FeedbackDetailResponse,
   type FeedbackInboxResponse,
@@ -73,7 +75,7 @@ import { ensureDaemon, runDaemon } from './daemon';
 import { runReview } from './review';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
-import { commitInfo, findRepoRoot, hasUncommittedChanges, projectName, readBranch, readHead, resolveOwnCommit } from './git';
+import { commitInfo, commitWebUrl, findRepoRoot, hasUncommittedChanges, originUrl, projectName, readBranch, readHead, resolveCommit, resolveOwnCommit } from './git';
 import { compactLoopReminder, planHook, type HookInput, type PlannedReport } from './hook';
 import { cadenceNotice } from './loopCadence';
 import { removeAllInboxes, syncInbox } from './inbox';
@@ -102,7 +104,8 @@ import {
 import { PERMIT_EVENT, hasAgentctlHooks, hasPermitHook, withAgentctlHooks, withoutAgentctlHooks } from './settings';
 import { clearPermits, decisionOutput, permissionAsk, waitForDecision } from './permit';
 import { splitChecks } from './result';
-import { scanTaskFolder, type ScannedTask } from './tasks';
+import { scanTaskFolder, type ScanResult, type ScannedTask } from './tasks';
+import { changedTasks, lockTaskFolder, rememberTaskFolder, taskFolders, unlockTaskFolder } from './taskSync';
 import { readCommitsMade, readTranscript, readUsage } from './transcript';
 
 const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Manager Delux.
@@ -191,9 +194,12 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
                   [--type <kind of work>] [--group "<sprint or epic>"] [--status <status>] [--game <name>]
       Adds a task. Without --key it gets the next free T-<n>. Name your story after its key
       (agentctl story "T-12: <title>") and it goes to In progress by itself.
-  agentctl tasks start|done|block|drop <key> [--note "<text>"]
-  agentctl tasks move <key> new|doing|blocked|done|dropped [--note "<text>"]
-      Moves a task on the board; the note says why (what it's blocked on, what's left).
+  agentctl tasks start|done|block|drop <key> [--note "<text>"] [--commit <sha>]
+  agentctl tasks move <key> new|doing|blocked|done|dropped [--note "<text>"] [--commit <sha>]
+      Moves a task on the board; the note says why (what it's blocked on, what's left). In a
+      loop's run the loop is named on it. One task is one commit where it can be, its subject
+      starting with the key ("T-12: ..."): done links HEAD when its subject names the task, or
+      --commit links the one given, and later sessions read the work there (git show).
   agentctl tasks edit <key> [--title "<title>"] [--body "<Markdown>" | --body-file <file>]
                   [--type <kind of work>] [--group "<name>"] [--note "<text>"]
   agentctl tasks show <key> [--json]
@@ -205,8 +211,12 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Reads a folder of task files into the Tasks tab: Markdown files in status folders (todo,
       in-progress, blocked, done, backlog) and files or folders named like a story (story-12...,
       bug-3...). The project is the folder's repo unless --game. Importing again updates them,
-      matched by key or file, even after a file moved to another status folder. --dry-run shows
-      what it would add and change without sending anything.
+      matched by file or key, even after a file moved to another status folder. A file's "Loop:"
+      line names the loop it's for, and a finished task links the commit that finished it.
+      --dry-run shows what it would add and change without sending anything.
+  agentctl tasks sync [--repo <path> | --all] [--quiet]
+      Sends what changed in the task folders this PC imported (in this repo, or --all). done and
+      loop end run it in the background, so an imported folder stays in step by itself.
   agentctl loop run "<name>" [--every <cadence>] [--status <name>] [--instructions "<Markdown>"]
                   [--instructions-file <file>] [--game <name>] [--json]
       Run it at the start of every run of a loop (work you repeat on a schedule). It makes the
@@ -541,6 +551,7 @@ async function doneCommand(positional: string[], flags: Record<string, string>, 
   });
   writeContext(s.sessionId, { ...readContext(s.sessionId), ...(head ? { headAtPrompt: head } : {}), reported: true, committing: undefined });
   console.log(`Reported "${title}" for ${s.name}: ${res.agentUrl}`);
+  syncTasksInBackground(s.cwd, s.sessionId);
   if (commit && !commit.pushed) console.log('The commit is not pushed yet: its link works once it is.');
   if (!commit && !('uncommitted' in flags)) console.log('No commit was made during this request, so the report has no commit link.');
 }
@@ -990,6 +1001,7 @@ async function loopCommand(args: ParsedArgs) {
     });
     for (const w of res.warnings) console.log(`Note: ${w}`);
     console.log(`Run of "${context.loop.name}" ended${'idle' in flags ? ' (nothing to do)' : ''}.`);
+    if (!('idle' in flags)) syncTasksInBackground(s.cwd, s.sessionId);
     return;
   }
 
@@ -1267,7 +1279,7 @@ async function releaseMoveCommand(from: string, flags: Record<string, string>) {
 
 // ---- tasks ----
 
-const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'drop', 'move', 'edit', 'import', 'reply', 'comment'];
+const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'drop', 'move', 'edit', 'import', 'sync', 'reply', 'comment'];
 const TASK_VERBS: Record<string, TaskStatus> = { start: 'doing', done: 'done', block: 'blocked', drop: 'dropped' };
 
 /** The calling session, or null when agentctl isn't run from one. */
@@ -1346,6 +1358,8 @@ async function tasksShowCommand(key: string, flags: Record<string, string>) {
   console.log(`${task.key}: ${task.title}`);
   console.log(`${TASK_STATUS_LABEL[task.status]}${task.group ? ` · ${task.group}` : ''}${task.type ? ` · ${task.type}` : ''} · ${task.project}${task.source ? ` · from ${task.source}` : ''}`);
   if (task.note) console.log(`Note: ${task.note}`);
+  if (task.loop) console.log(`Loop: ${task.loop}`);
+  if (task.commit) console.log(`Commit: ${task.commit}${task.commitUrl ? ` (${task.commitUrl})` : ''}: git show ${task.commit.slice(0, 12)} has the work`);
   if (task.body) console.log(`\n${task.body}\n`);
   for (const step of task.history) console.log(`  ${step.at.slice(0, 16).replace('T', ' ')}  ${TASK_STATUS_LABEL[step.status]} (${step.by === 'owner' ? 'the person' : step.by})${step.note ? `: ${step.note}` : ''}`);
   const comments = task.comments ?? [];
@@ -1398,6 +1412,11 @@ async function tasksSaveCommand(sub: string, rest: string[], flags: Record<strin
   if (flags.type !== undefined) body.type = flags.type.trim() ? workTypeFlag(flags.type.trim()) : null;
   if (flags.group !== undefined) body.group = flags.group.trim() || null;
   if (flags.note !== undefined) body.note = flags.note.trim() || null;
+  const s = callingSessionOrNull();
+  // Moved in a loop's run: the loop is on it, so the Tasks tab counts it for the loop.
+  const loop = s ? readContext(s.sessionId).loop : undefined;
+  if (loop && body.status) body.loop = loop.name;
+  Object.assign(body, taskCommit(sub, typeof body.key === 'string' ? body.key : null, flags, s?.cwd ?? process.cwd()));
   const res = await post<TaskWriteResponse>(loadConfig(), '/tasks', body, 15_000);
   if ('json' in flags) {
     console.log(JSON.stringify({ ...res.stored, url: res.taskUrl }));
@@ -1409,35 +1428,79 @@ async function tasksSaveCommand(sub: string, rest: string[], flags: Record<strin
   for (const w of res.warnings) console.log(`Note: ${w}`);
 }
 
-async function tasksImportCommand(folderArg: string | undefined, flags: Record<string, string>, lists: Record<string, string[]>) {
-  if (!folderArg) throw new UsageError('Usage: agentctl tasks import <folder> [--game <name>] [--skip <name>]... [--dry-run]');
-  const folder = resolve(folderArg);
-  const base = findRepoRoot(folder) ?? folder;
-  const project = flags.game?.trim() || projectName(folder);
-  let scan: ReturnType<typeof scanTaskFolder>;
+/**
+ * The commit a task change links: --commit, or for done, HEAD when its subject names the task
+ * ("T-12: ...", "Task 12: ..."). One task is one commit where it can be, so the Tasks tab links the
+ * work, and a later session reads it there (git show) instead of carrying notes.
+ */
+function taskCommit(sub: string, key: string | null, flags: Record<string, string>, cwd: string): { commit?: string; commitUrl?: string } {
+  const root = findRepoRoot(cwd);
+  const given = flags.commit?.trim();
+  if (given) {
+    const sha = root ? resolveCommit(root, given) : null;
+    if (!sha) throw new UsageError(`No commit ${given} in ${root ?? cwd}: give the id git printed when it committed`);
+    const url = commitInfo(root!, sha)?.url;
+    return { commit: sha, ...(url ? { commitUrl: url } : {}) };
+  }
+  if (sub !== 'done' || !key || !root) return {};
+  const head = readHead(root);
+  const info = head ? commitInfo(root, head) : null;
+  if (!info || !taskKeysIn(info.subject).includes(normalizeTaskKey(key))) return {};
+  return { commit: info.sha, ...(info.url ? { commitUrl: info.url } : {}) };
+}
+
+/** The tasks in a folder, each finished one with a link to the commit that finished it. */
+function scanForImport(folder: string, base: string, skip: readonly string[]): ScanResult {
+  let scan: ScanResult;
   try {
-    scan = scanTaskFolder(folder, base, lists.skip ?? [], { dates: true });
+    scan = scanTaskFolder(folder, base, skip, { dates: true });
   } catch (e) {
     throw new UsageError((e as Error).message);
   }
-  const dry = 'dry-run' in flags;
-  if (!scan.tasks.length) {
-    console.log(`No task files found in ${folder}. Tasks are Markdown files in status folders (todo, in-progress, done...) or named like a story (story-12-..., bug-3-...).`);
-    return;
+  const remote = originUrl(base);
+  if (remote) {
+    for (const t of scan.tasks) {
+      const url = t.commit ? commitWebUrl(remote, t.commit) : null;
+      if (url) t.commitUrl = url;
+    }
   }
-  const agentId = callingSessionOrNull()?.agentId;
-  const config = loadConfig();
-  const total: TaskImportResponse = { ok: true, test: dry, project, created: [], updated: [], unchanged: [], warnings: [] };
-  // In parts, so no one request carries too many descriptions.
-  for (let i = 0; i < scan.tasks.length; i += 100) {
-    const part: ScannedTask[] = scan.tasks.slice(i, i + Math.min(100, TASK_LIMITS.importTasks));
+  return scan;
+}
+
+/** Sends tasks to POST /tasks/import, in parts so no one request carries too many descriptions. */
+async function sendTasks(config: Config, project: string, agentId: string | undefined, tasks: ScannedTask[], dry: boolean): Promise<TaskImportResponse> {
+  const total: TaskImportResponse = { ok: true, test: dry, project, created: [], updated: [], unchanged: [], warnings: [], rekeyed: [] };
+  for (let i = 0; i < tasks.length; i += 100) {
+    const part = tasks.slice(i, i + Math.min(100, TASK_LIMITS.importTasks));
     const res = await post<TaskImportResponse>(config, '/tasks/import', { project, ...(agentId ? { agentId } : {}), tasks: part, ...(dry ? { test: true } : {}) }, 60_000);
     total.project = res.project;
     total.created.push(...res.created);
     total.updated.push(...res.updated);
     total.unchanged.push(...res.unchanged);
     total.warnings.push(...res.warnings);
+    total.rekeyed!.push(...(res.rekeyed ?? []));
   }
+  return total;
+}
+
+const rekeyedLine = (moves: string[]) =>
+  `${moves.length} task${moves.length === 1 ? '' : 's'} moved to the key ${moves.length === 1 ? 'its file gives' : 'their files give'} (${moves.slice(0, 4).join(', ')}${moves.length > 4 ? ', …' : ''}).`;
+
+async function tasksImportCommand(folderArg: string | undefined, flags: Record<string, string>, lists: Record<string, string[]>) {
+  if (!folderArg) throw new UsageError('Usage: agentctl tasks import <folder> [--game <name>] [--skip <name>]... [--dry-run]');
+  const folder = resolve(folderArg);
+  const base = findRepoRoot(folder) ?? folder;
+  const project = flags.game?.trim() || projectName(folder);
+  const skip = lists.skip ?? [];
+  const scan = scanForImport(folder, base, skip);
+  const dry = 'dry-run' in flags;
+  if (!scan.tasks.length) {
+    console.log(`No task files found in ${folder}. Tasks are Markdown files in status folders (todo, in-progress, done...) or named like a story (story-12-..., bug-3-...).`);
+    return;
+  }
+  const config = loadConfig();
+  const total = await sendTasks(config, project, callingSessionOrNull()?.agentId, scan.tasks, dry);
+  if (!dry) rememberTaskFolder({ folder, base, project: total.project, skip }, scan.tasks, new Date().toISOString());
   if ('json' in flags) {
     console.log(JSON.stringify({ ...total, tasks: scan.tasks.map(({ body: _b, ...t }) => t), notes: scan.notes }, null, 2));
     return;
@@ -1453,8 +1516,75 @@ async function tasksImportCommand(folderArg: string | undefined, flags: Record<s
   console.log(
     `${dry ? 'Would import' : 'Imported'} ${scan.tasks.length} tasks into ${total.project} (${counts}): ${total.created.length} ${dry ? 'to add' : 'added'}, ${total.updated.length} ${dry ? 'to change' : 'changed'}, ${total.unchanged.length} already up to date.`,
   );
+  if (total.rekeyed?.length) console.log(`${dry ? 'Would move: ' : ''}${rekeyedLine(total.rekeyed)}`);
   for (const n of [...scan.notes, ...total.warnings]) console.log(`Note: ${n}`);
-  if (!dry) console.log(`See them on the Tasks tab: ${config.url.replace(/\/$/, '')}/tasks?${new URLSearchParams({ project: total.project })}`);
+  if (!dry) {
+    console.log(`See them on the Tasks tab: ${config.url.replace(/\/$/, '')}/tasks?${new URLSearchParams({ project: total.project })}`);
+    console.log('From now on agentctl done and loop end send what changed in this folder by themselves (agentctl tasks sync does it now).');
+  }
+}
+
+/**
+ * sync: sends the tasks that changed since they were last sent, for each folder this PC imported in
+ * this repo (--repo, or every one with --all). done and loop end start it in the background.
+ */
+async function tasksSyncCommand(flags: Record<string, string>) {
+  const quiet = 'quiet' in flags;
+  const say = (line: string) => (quiet ? logLine(`tasks sync: ${line}`) : console.log(line));
+  const repo = 'all' in flags ? undefined : resolve(flags.repo?.trim() || findRepoRoot(process.cwd()) || process.cwd());
+  const folders = taskFolders(repo);
+  if (!folders.length) {
+    if (!quiet) console.log(`No task folder was imported from ${repo ?? 'this PC'} yet: agentctl tasks import <folder> once, and from then on done and loop end keep it in step.`);
+    return;
+  }
+  const config = loadConfig();
+  const agentId = callingSessionOrNull()?.agentId;
+  for (const f of folders) {
+    if (!existsSync(f.folder)) continue;
+    if (!lockTaskFolder(f.folder)) {
+      if (!quiet) console.log(`${f.folder}: another sync of it is running.`);
+      continue;
+    }
+    try {
+      const scan = scanForImport(f.folder, f.base, f.skip);
+      const changed = changedTasks(f, scan.tasks);
+      if (!changed.length) {
+        if (!quiet) console.log(`${f.project}: no task changed since the last sync.`);
+        continue;
+      }
+      const total = await sendTasks(config, f.project, agentId, changed, false);
+      rememberTaskFolder({ folder: f.folder, base: f.base, project: total.project, skip: f.skip }, changed, new Date().toISOString());
+      say(`${total.project}: ${changed.length} changed task${changed.length === 1 ? '' : 's'} sent (${total.created.length} added, ${total.updated.length} changed).`);
+      if (total.rekeyed?.length) say(rekeyedLine(total.rekeyed));
+      for (const w of total.warnings) say(`Note: ${w}`);
+    } catch (e) {
+      if (!quiet) throw e;
+      logLine(`tasks sync of ${f.folder} failed: ${(e as Error).message}`);
+    } finally {
+      unlockTaskFolder(f.folder);
+    }
+  }
+}
+
+/**
+ * Starts agentctl tasks sync in the background for the session's repo, when this PC imported a task
+ * folder there: the session neither waits for it nor reads its output.
+ */
+function syncTasksInBackground(cwd: string, sessionId: string) {
+  try {
+    const repo = findRepoRoot(cwd);
+    if (!repo || !taskFolders(repo).length) return;
+    const script = process.argv[1] ?? paths.script();
+    spawn(process.execPath, [script, 'tasks', 'sync', '--repo', repo, '--quiet'], {
+      cwd: repo,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: { ...process.env, AGENT_MANAGER_SESSION: sessionId },
+    }).unref();
+  } catch (e) {
+    logLine(`tasks sync not started: ${(e as Error).message}`);
+  }
 }
 
 async function tasksCommand(args: ParsedArgs) {
@@ -1468,6 +1598,8 @@ async function tasksCommand(args: ParsedArgs) {
       return tasksShowCommand(rest[0], flags);
     case 'import':
       return tasksImportCommand(rest.join(' ').trim() || undefined, flags, lists);
+    case 'sync':
+      return tasksSyncCommand(flags);
     case 'reply':
     case 'comment':
       return tasksReplyCommand(rest, flags);

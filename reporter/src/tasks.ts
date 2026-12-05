@@ -36,8 +36,9 @@ export interface ScannedTask {
   doneAt?: string;
   /** The loop its file names ("Loop: boss"), or the one its latest dated note names. */
   loop?: string;
-  /** With `dates`, for one Done or Dropped: the commit that finished it. */
+  /** With `dates`, for one Done or Dropped: the commit that finished it, and its web link (agentctl adds it). */
   commit?: string;
+  commitUrl?: string;
 }
 
 export interface ScanResult {
