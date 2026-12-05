@@ -83,7 +83,7 @@ async function caller(req: Req, ctx: Ctx, agentId: string | undefined): Promise<
 const mask = (v: string | null | undefined) => (v ? maskSecrets(v) : (v ?? null));
 
 /** The project's tasks, from the list (no bodies). */
-async function projectTasks(ctx: Ctx, project: string): Promise<TaskSummary[]> {
+export async function projectTasks(ctx: Ctx, project: string): Promise<TaskSummary[]> {
   return (await ctx.store.listTasks(TASK_LIMITS.listed)).filter((t) => fold(t.project) === fold(project));
 }
 
@@ -419,7 +419,7 @@ function withComments(task: Task, comments: TaskComment[]): Task {
 }
 
 /** Why the session can't take a comment now (it isn't running, or its PC doesn't take messages), or null. */
-async function whyCantTake(ctx: Ctx, agent: Agent, now: Date): Promise<string | null> {
+export async function whyCantTake(ctx: Ctx, agent: Agent, now: Date): Promise<string | null> {
   if (agent.hiddenAt) return 'it is hidden';
   const refused = whyNoMessages(agent, now);
   if (refused) return refused;

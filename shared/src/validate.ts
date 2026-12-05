@@ -77,6 +77,20 @@ import {
   type WorkType,
 } from './contract';
 import { COMMIT_SHA, TASK_KEY, TASK_LIMITS, TASK_STATUSES, normalizeTaskKey, taskStatusOf, type TaskCommentInput, type TaskImportInput, type TaskInput } from './tasks';
+import {
+  TASK_REVIEW_KINDS,
+  TASK_REVIEW_LIMITS,
+  TASK_REVIEW_QUESTIONS,
+  type TaskProjectCommentInput,
+  type TaskProjectReplyInput,
+  type TaskReviewAnswer,
+  type TaskReviewAnswerInput,
+  type TaskReviewAskInput,
+  type TaskReviewLaunchInput,
+  type TaskReviewQuestionId,
+  type TaskReviewSuggestion,
+  type TaskReviewSuggestionInput,
+} from './taskReview';
 
 export type Result<T> = { ok: true; value: T; warnings: string[] } | { ok: false; error: string };
 
@@ -1178,21 +1192,28 @@ export function validateLoopReviewAnswer(body: unknown): Result<LoopReviewAnswer
     if (answer) value.answer = reviewAnswer(answer, r.warnings);
     const failed = r.optionalString('failed', 2000, { truncate: true })?.trim();
     if (failed) value.failed = failed;
-    const source = r.optionalObject('source');
-    if (source && typeof source.sha === 'string' && /^[0-9a-f]{7,64}$/.test(source.sha)) {
-      const base = typeof source.fileBase === 'string' && /^https:\/\/[^\s"<>]{1,400}\/$/.test(source.fileBase) ? source.fileBase : null;
-      value.source = { sha: source.sha, fileBase: base };
-    }
-    const cost = r.optionalObject('cost');
-    if (cost) {
-      const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e7 ? v : null);
-      value.cost = { usd: num(cost.usd), seconds: num(cost.seconds) };
-    }
-    const dropped = r.optionalInt('refsDropped', 0, 10000);
-    if (dropped) value.refsDropped = dropped;
+    Object.assign(value, reviewRunExtras(r));
     ignoreExtra(r);
     return value;
   });
+}
+
+/** Where the reviewed code is, what the review took, and how many references were left out. */
+function reviewRunExtras(r: Reader): Pick<LoopReviewAnswerInput, 'source' | 'cost' | 'refsDropped'> {
+  const value: Pick<LoopReviewAnswerInput, 'source' | 'cost' | 'refsDropped'> = {};
+  const source = r.optionalObject('source');
+  if (source && typeof source.sha === 'string' && /^[0-9a-f]{7,64}$/.test(source.sha)) {
+    const base = typeof source.fileBase === 'string' && /^https:\/\/[^\s"<>]{1,400}\/$/.test(source.fileBase) ? source.fileBase : null;
+    value.source = { sha: source.sha, fileBase: base };
+  }
+  const cost = r.optionalObject('cost');
+  if (cost) {
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e7 ? v : null);
+    value.cost = { usd: num(cost.usd), seconds: num(cost.seconds) };
+  }
+  const dropped = r.optionalInt('refsDropped', 0, 10000);
+  if (dropped) value.refsDropped = dropped;
+  return value;
 }
 
 /** With a machine key: whether a PC started the reviewer. */
@@ -1397,6 +1418,122 @@ export function validateTaskComment(body: unknown): Result<TaskCommentInput> {
       const v = r.optionalString(field, LIMITS.idLength)?.trim();
       if (v) value[field] = v;
     }
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+// ---- A project's comments and reviews (Tasks tab) ----
+
+function taskReviewSuggestions(raw: unknown, warnings: string[]): TaskReviewSuggestion[] {
+  return reviewList(raw, 'suggestions', LIMITS.loopReviewSuggestions, warnings).map((obj, i) => {
+    const at = `answer.suggestions[${i}]`;
+    const out: TaskReviewSuggestion = { text: reviewText(obj.text, `${at}.text`, warnings) };
+    const why = optionalReviewText(obj.why, `${at}.why`, warnings);
+    if (why) out.why = why;
+    const saves = optionalReviewText(obj.saves, `${at}.saves`, warnings);
+    if (saves) out.saves = saves.slice(0, 200);
+    const effort = oneOfOr(obj.effort, LOOP_REVIEW_EFFORTS);
+    if (effort) out.effort = effort;
+    const kind = oneOfOr(obj.kind, TASK_REVIEW_KINDS);
+    if (kind) out.kind = kind;
+    if (Array.isArray(obj.tasks)) {
+      const keys = obj.tasks.filter((k): k is string => typeof k === 'string' && k.trim().length > 0 && k.length <= TASK_LIMITS.keyLength).map((k) => k.trim());
+      if (keys.length) out.tasks = [...new Set(keys)].slice(0, 20);
+    }
+    const refs = reviewRefs(obj.refs, at, warnings);
+    if (refs) out.refs = refs;
+    return out;
+  });
+}
+
+function taskReviewAnswer(raw: Record<string, unknown>, warnings: string[]): TaskReviewAnswer {
+  return {
+    summary: reviewText(raw.summary, 'answer.summary', warnings),
+    working: reviewItems(raw.working, 'working', warnings),
+    notWorking: reviewItems(raw.notWorking, 'notWorking', warnings),
+    issues: reviewItems(raw.issues, 'issues', warnings, true),
+    suggestions: taskReviewSuggestions(raw.suggestions, warnings),
+    answers: reviewList(raw.answers, 'answers', 30, warnings).map((a, i) => {
+      const at = `answer.answers[${i}]`;
+      const out: TaskReviewAnswer['answers'][number] = { question: reviewText(a.question, `${at}.question`, warnings), answer: reviewText(a.answer, `${at}.answer`, warnings) };
+      const refs = reviewRefs(a.refs, at, warnings);
+      if (refs) out.refs = refs;
+      return out;
+    }),
+  };
+}
+
+export function validateTaskReviewAsk(body: unknown): Result<TaskReviewAskInput> {
+  return run(body, 'a review of a project\'s tasks', (r) => {
+    const known = TASK_REVIEW_QUESTIONS.map((q) => q.id) as string[];
+    const questions = r.get('questions') === undefined ? [] : r.array('questions');
+    for (const q of questions) {
+      if (typeof q !== 'string' || !known.includes(q)) throw new Invalid(`questions must be from: ${known.join(', ')}`);
+    }
+    const value: TaskReviewAskInput = { project: taskProject(r, true)!, questions: [...new Set(questions as TaskReviewQuestionId[])] };
+    const extra = r.optionalString('extra', TASK_REVIEW_LIMITS.commentLength)?.trim();
+    if (extra) value.extra = extra;
+    return value;
+  });
+}
+
+/** With a machine key: the reviewer began on a project's review, answers it, or gave up. */
+export function validateTaskReviewAnswer(body: unknown): Result<TaskReviewAnswerInput> {
+  return run(body, 'the answer to a review of a project\'s tasks', (r) => {
+    const value: TaskReviewAnswerInput = { project: taskProject(r, true)!, review: r.requiredString('review', 64) };
+    const answer = r.optionalObject('answer');
+    if (answer) value.answer = taskReviewAnswer(answer, r.warnings);
+    const failed = r.optionalString('failed', 2000, { truncate: true })?.trim();
+    if (failed) value.failed = failed;
+    Object.assign(value, reviewRunExtras(r));
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+export function validateTaskReviewLaunch(body: unknown): Result<TaskReviewLaunchInput> {
+  return run(body, 'the start of a review of a project\'s tasks', (r) => {
+    const value: TaskReviewLaunchInput = {
+      project: taskProject(r, true)!,
+      review: r.requiredString('review', 64),
+      machine: r.requiredString('machine', LIMITS.idLength),
+      status: r.oneOf('status', ['started', 'failed'] as const, true)!,
+    };
+    const reason = r.optionalString('reason', 500, { truncate: true })?.trim();
+    if (reason) value.reason = reason;
+    return value;
+  });
+}
+
+export function validateTaskReviewSuggestion(body: unknown): Result<TaskReviewSuggestionInput> {
+  return run(body, 'a review suggestion', (r) => ({
+    project: taskProject(r, true)!,
+    review: r.requiredString('review', 64),
+    index: r.optionalInt('index', 0, LIMITS.loopReviewSuggestions - 1) ?? 0,
+    action: r.oneOf('action', ['do', 'skip', 'reset'] as const, true)!,
+  }));
+}
+
+export function validateTaskProjectComment(body: unknown): Result<TaskProjectCommentInput> {
+  return run(body, 'a comment on a project', (r) => {
+    const text = r.requiredString('text', TASK_REVIEW_LIMITS.commentLength).trim();
+    if (!text) throw new Invalid('text is required: the comment');
+    return { project: taskProject(r, true)!, text };
+  });
+}
+
+export function validateTaskProjectReply(body: unknown): Result<TaskProjectReplyInput> {
+  return run(body, 'an answer to a comment on a project', (r) => {
+    const comment = r.requiredString('comment', 16).trim().toLowerCase();
+    if (!/^[0-9a-f]{8}$/.test(comment)) throw new Invalid(`${r.where('comment')} must be the comment's id: 8 letters and digits, as its message gives it`);
+    const text = r.requiredString('text', TASK_REVIEW_LIMITS.commentLength).trim();
+    if (!text) throw new Invalid('text is required: the answer');
+    const value: TaskProjectReplyInput = { comment, text };
+    const project = taskProject(r, false);
+    if (project) value.project = project;
+    const agentId = r.optionalString('agentId', LIMITS.idLength)?.trim();
+    if (agentId) value.agentId = agentId;
     ignoreExtra(r);
     return value;
   });

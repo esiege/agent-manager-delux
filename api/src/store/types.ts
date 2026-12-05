@@ -23,6 +23,7 @@ import {
   type PerfSession,
   type Release,
   type Task,
+  type TaskProject,
   type TaskSummary,
 } from '@agent-manager-delux/shared';
 
@@ -129,6 +130,11 @@ export interface Store {
   /** Every project's tasks without their body and history, latest change first. */
   listTasks(limit: number): Promise<TaskSummary[]>;
   deleteTask(id: string): Promise<void>;
+
+  /** Each project's comments and reviews on the Tasks tab, one document per project. */
+  getTaskProject(id: string): Promise<TaskProject | null>;
+  putTaskProject(project: TaskProject): Promise<void>;
+  listTaskProjects(): Promise<TaskProject[]>;
 
   getLoop(id: string): Promise<Loop | null>;
   putLoop(loop: Loop): Promise<void>;

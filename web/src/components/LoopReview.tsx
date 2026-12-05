@@ -185,7 +185,7 @@ function LoopReviewPanel({ loop, findings, onChanged }: { loop: LoopView; findin
 
 // ---- The numbers, and what they show ----
 
-function Tile({ label, value, hint }: { label: string; value: string; hint?: string }) {
+export function Tile({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <Tooltip label={hint} disabled={!hint} multiline maw={240}>
       <div className="am-review-tile">
@@ -232,7 +232,7 @@ function Numbers({ metrics: m }: { metrics: LoopReviewMetrics }) {
   );
 }
 
-function Findings({ findings }: { findings: LoopFinding[] }) {
+export function Findings({ findings, empty }: { findings: LoopFinding[]; empty?: string }) {
   return (
     <div>
       <Text fw={600} size="sm" mb={6}>
@@ -240,7 +240,7 @@ function Findings({ findings }: { findings: LoopFinding[] }) {
       </Text>
       {findings.length === 0 ? (
         <Text size="sm" c="dimmed">
-          Nothing stands out in its numbers. A review can still look at how it does its work.
+          {empty ?? 'Nothing stands out in its numbers. A review can still look at how it does its work.'}
         </Text>
       ) : (
         <Stack gap={8}>
@@ -416,7 +416,7 @@ function Pending({ loop, review, onCancel }: { loop: LoopView; review: LoopRevie
 // ---- The answer ----
 
 /** A reference as a link to the file at the reviewed commit, or text to copy when the repo isn't on a known host. */
-function Refs({ refs, source }: { refs?: string[]; source?: LoopReviewSource | null }) {
+export function Refs({ refs, source }: { refs?: string[]; source?: LoopReviewSource | null }) {
   if (!refs?.length) return null;
   return (
     <Group gap={4} mt={4} wrap="wrap">
@@ -447,7 +447,7 @@ function Refs({ refs, source }: { refs?: string[]; source?: LoopReviewSource | n
   );
 }
 
-function Part({ title, color, icon, items, empty, source }: { title: string; color: string; icon: ReactNode; items: LoopReviewItem[]; empty: string; source?: LoopReviewSource | null }) {
+export function Part({ title, color, icon, items, empty, source }: { title: string; color: string; icon: ReactNode; items: LoopReviewItem[]; empty: string; source?: LoopReviewSource | null }) {
   return (
     <Paper withBorder radius="md" p="sm" className="am-review-part" style={{ borderTopColor: `var(--mantine-color-${color}-6)` }}>
       <Group gap="xs" mb="xs">

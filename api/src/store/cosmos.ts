@@ -28,6 +28,7 @@ import {
   type PerfSession,
   type Release,
   type Task,
+  type TaskProject,
   type TaskSummary,
 } from '@agent-manager-delux/shared';
 import {
@@ -74,6 +75,8 @@ const CONTAINERS = {
   crashes: { partitionKey: '/id', defaultTtl: CRASH_RETENTION_SECONDS },
   // Each project's backlog: kept until the owner deletes a task.
   tasks: { partitionKey: '/id' },
+  // Each project's comments and reviews on the Tasks tab.
+  taskProjects: { partitionKey: '/id' },
 } as const;
 
 /** What task lists read: everything but the body and history, which only one task's page needs. */
@@ -407,6 +410,16 @@ export class CosmosStore implements Store {
     } catch (e) {
       if ((e as { code?: number }).code !== 404) throw e; // already gone
     }
+  }
+
+  getTaskProject(id: string) {
+    return this.read<TaskProject>('taskProjects', id, id);
+  }
+  async putTaskProject(project: TaskProject) {
+    await (await this.c('taskProjects')).items.upsert(project);
+  }
+  listTaskProjects() {
+    return this.query<TaskProject>('taskProjects', 'SELECT TOP 500 * FROM c', []);
   }
 
   getRelease(id: string) {

@@ -15,7 +15,7 @@ import { agentctlState, fileSha256, selfUpdate, settleAttempt, shouldUpdate } fr
 import { isAlive } from './proc';
 import { resumeLoops, startLoops } from './resume';
 import { applyProjectSettings, clearProjectSettingsAcks, pendingProjectSettingsAcks } from './projectSettings';
-import { reviewLoops } from './review';
+import { reviewLoops, reviewTaskProjects } from './review';
 import { post } from './send';
 import { measureSystem } from './system';
 import { listSessions, listSubagents, pruneSessions, removeSubagent, writeSession, type SessionRecord } from './sessions';
@@ -122,6 +122,8 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   if (res.newLoops?.length) await startLoops(config, res.newLoops);
   // The owner asked for a review of a loop whose session was here: a reviewer starts for it.
   if (res.reviews?.length) await reviewLoops(config, res.reviews);
+  // The owner asked for a review of a project's tasks, and this PC had its latest session.
+  if (res.taskReviews?.length) await reviewTaskProjects(config, res.taskReviews);
   // The owner asked every PC to update: install the new agentctl, which restarts this heartbeat.
   if (runningSha && shouldUpdate(config, res.update, runningSha)) await selfUpdate(res.update);
   return live.length;

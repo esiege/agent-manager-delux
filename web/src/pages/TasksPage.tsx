@@ -54,6 +54,7 @@ import { FilterBar } from '../components/FilterBar';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { TaskMetrics } from '../components/TaskMetrics';
+import { ProjectReviewButton } from '../components/TaskProjectReview';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
 import { agentPath, plural, STATE_COLOR, STATE_LABEL } from '../lib/labels';
@@ -963,6 +964,7 @@ export function TasksPage() {
             },
           ]}
         />
+        {project && <ProjectReviewButton project={project.name} tasks={projectTasks} onOpenTask={(key) => update({ task: key, taskProject: null })} />}
         <Button leftSection={<IconPlus size={16} />} onClick={() => setAdding(true)}>
           New task
         </Button>

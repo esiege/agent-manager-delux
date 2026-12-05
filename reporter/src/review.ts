@@ -9,7 +9,18 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { LoopReviewAnswer, LoopReviewAnswerInput, LoopReviewJob, LoopReviewLaunchInput, LoopReviewOrder, WriteResponse } from '@agent-manager-delux/shared';
+import type {
+  LoopReviewAnswer,
+  LoopReviewAnswerInput,
+  LoopReviewJob,
+  LoopReviewLaunchInput,
+  LoopReviewOrder,
+  TaskReviewAnswerInput,
+  TaskReviewJob,
+  TaskReviewLaunchInput,
+  TaskReviewOrder,
+  WriteResponse,
+} from '@agent-manager-delux/shared';
 import type { Config } from './config';
 import { logLine } from './files';
 import { findRepoRoot, repoSummary } from './git';
@@ -49,6 +60,42 @@ export async function reviewLoops(config: Config, orders: LoopReviewOrder[] | un
       continue;
     }
     logLine(`review: started a reviewer for ${order.name}`);
+    await ack('started');
+  }
+}
+
+/**
+ * Acts on the heartbeat's orders for reviews of a project's tasks: starts a reviewer in the folder
+ * of the session named (one of the same project will do), and says how that went.
+ */
+export async function reviewTaskProjects(config: Config, orders: TaskReviewOrder[] | undefined, start: Start = startReviewer): Promise<void> {
+  for (const order of orders ?? []) {
+    const ack = (status: TaskReviewLaunchInput['status'], reason?: string) => {
+      if (reason) logLine(`task review: ${order.project}: ${reason}`);
+      return post(config, '/tasks/review-launch', { project: order.project, review: order.review, machine: config.machine, status, ...(reason ? { reason } : {}) } satisfies TaskReviewLaunchInput).catch(
+        (e: Error) => logLine(`task review: could not report on ${order.project}: ${e.message}`),
+      );
+    };
+    if (!config.messages) {
+      await ack('failed', `Messages are off on ${config.machine}: run agentctl install --allow-messages there to let a review start its own session`);
+      continue;
+    }
+    const sessions = listSessions();
+    const same = (p: string | null | undefined) => (p ?? '').trim().toLowerCase() === order.project.trim().toLowerCase();
+    const session =
+      sessions.find((s) => s.agentId === order.agentId && existsSync(s.cwd)) ??
+      sessions.filter((s) => same(s.project) && existsSync(s.cwd)).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+    if (!session) {
+      await ack('failed', `${config.machine} has no record of a session of ${order.project} whose folder is still there`);
+      continue;
+    }
+    try {
+      await start(['tasks', 'review-run', order.project, order.review, '--cwd', session.cwd], session.cwd);
+    } catch (e) {
+      await ack('failed', `Couldn't start the reviewer: ${(e as Error).message}`);
+      continue;
+    }
+    logLine(`task review: started a reviewer for ${order.project}`);
     await ack('started');
   }
 }
@@ -424,29 +471,36 @@ export function checkRefs(answer: Record<string, unknown>, cwd: string): number 
   return dropped;
 }
 
-/**
- * `agentctl loop review-run <loop> <review> --cwd <folder> [--session <id>]`, started by the
- * heartbeat: gets the review's job, adds this PC's evidence, runs the reviewer and sends its
- * answer, or why there is none.
- */
-export async function runReview(config: Config, loop: string, review: string, cwd: string, sessionId: string | undefined, ask = runClaude): Promise<void> {
+/** What a reviewer run needs to know about its review: how to get its job and send its answer. */
+interface ReviewTarget {
+  /** For the log. */
+  review: string;
+  job: () => Promise<{ review: { answer: unknown; failed?: string | null }; prompt: string }>;
+  send: (body: Omit<LoopReviewAnswerInput, 'loop' | 'review'>) => Promise<unknown>;
+  /** This PC's evidence, after the prompt. */
+  evidence: (job: never, log: string | null) => string;
+}
+
+/** Gets the job, adds this PC's evidence, runs the reviewer and sends its answer (one retry when it's refused), or why there is none. */
+async function reviewOnce(target: ReviewTarget, cwd: string, ask: typeof runClaude): Promise<void> {
   const started = Date.now();
-  const send = (body: Omit<LoopReviewAnswerInput, 'loop' | 'review'>) => post<WriteResponse<unknown>>(config, '/loops/review-answer', { loop, review, ...body }, 20_000);
+  const { review } = target;
   const fail = async (reason: string) => {
     logLine(`review ${review}: ${reason}`);
-    await send({ failed: reason }).catch((e: Error) => logLine(`review ${review}: could not report: ${e.message}`));
+    await target.send({ failed: reason }).catch((e: Error) => logLine(`review ${review}: could not report: ${e.message}`));
   };
-  let job: LoopReviewJob;
+  let job: Awaited<ReturnType<ReviewTarget['job']>>;
   try {
-    job = await get<LoopReviewJob>(config, `/loops/review-job?loop=${encodeURIComponent(loop)}&review=${encodeURIComponent(review)}`);
+    job = await target.job();
   } catch (e) {
     return fail(`Couldn't get the review from the manager: ${(e as Error).message}`);
   }
   if (job.review.answer || job.review.failed) return;
   const root = findRepoRoot(cwd);
   const repo = root ? repoSummary(root) : { sha: null, fileBase: null, log: null };
+  const evidence = target.evidence(job as never, repo.log);
   const prompt =
-    `${job.prompt}\n\n${reviewEvidence(job, cwd, sessionId, repo.log)}\n\n` +
+    `${job.prompt}\n\n${evidence ? `${evidence}\n\n` : ''}` +
     `You have no shell here and report to no one: ignore any standing instruction to run commands, commit or report. ` +
     `Now do the review. Your whole reply is the JSON object.`;
   let run = await ask(prompt, cwd);
@@ -459,7 +513,7 @@ export async function runReview(config: Config, loop: string, review: string, cw
     else {
       const refsDropped = checkRefs(answer, cwd);
       try {
-        await send({
+        await target.send({
           answer: answer as unknown as LoopReviewAnswer,
           ...(repo.sha ? { source: { sha: repo.sha, fileBase: repo.fileBase } } : {}),
           cost: { usd, seconds: Math.round((Date.now() - started) / 1000) },
@@ -478,4 +532,40 @@ export async function runReview(config: Config, loop: string, review: string, cw
     if (run.failed) return fail(run.failed);
     if (run.usd !== null) usd = (usd ?? 0) + run.usd;
   }
+}
+
+/**
+ * `agentctl loop review-run <loop> <review> --cwd <folder> [--session <id>]`, started by the
+ * heartbeat: gets the review's job, adds this PC's evidence, runs the reviewer and sends its
+ * answer, or why there is none.
+ */
+export function runReview(config: Config, loop: string, review: string, cwd: string, sessionId: string | undefined, ask = runClaude): Promise<void> {
+  return reviewOnce(
+    {
+      review,
+      job: () => get<LoopReviewJob>(config, `/loops/review-job?loop=${encodeURIComponent(loop)}&review=${encodeURIComponent(review)}`),
+      send: (body) => post<WriteResponse<unknown>>(config, '/loops/review-answer', { loop, review, ...body }, 20_000),
+      evidence: (job: LoopReviewJob, log) => reviewEvidence(job, cwd, sessionId, log),
+    },
+    cwd,
+    ask,
+  );
+}
+
+/**
+ * `agentctl tasks review-run <project> <review> --cwd <folder>`, started by the heartbeat for a
+ * review of a project's tasks: the same, with the project's recent commits as its evidence.
+ */
+export function runTaskReview(config: Config, project: string, review: string, cwd: string, ask = runClaude): Promise<void> {
+  const ids = `project=${encodeURIComponent(project)}&review=${encodeURIComponent(review)}`;
+  return reviewOnce(
+    {
+      review,
+      job: () => get<TaskReviewJob>(config, `/tasks/review-job?${ids}`),
+      send: (body) => post<WriteResponse<unknown>>(config, '/tasks/review-answer', { project, review, ...(body as Omit<TaskReviewAnswerInput, 'project' | 'review'>) }, 20_000),
+      evidence: (_job, log) => (log ? `## The project's latest commits (hash, month-day time, subject)\n${log}` : ''),
+    },
+    cwd,
+    ask,
+  );
 }
