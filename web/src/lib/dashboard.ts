@@ -88,10 +88,40 @@ export function pendingPermissions(agent: AgentView): AgentPermission[] {
 }
 
 /** Open questions on the Feedback tab, by the agent that asked. */
-export function openQuestionsByAgent(feedback: readonly Feedback[]): Map<string, number> {
-  const byAgent = new Map<string, number>();
-  for (const f of feedback) if (f.status === 'open') byAgent.set(f.agentId, (byAgent.get(f.agentId) ?? 0) + 1);
+export function openQuestionsByAgent(feedback: readonly Feedback[]): Map<string, Feedback[]> {
+  const byAgent = new Map<string, Feedback[]>();
+  for (const f of feedback) if (f.status === 'open') byAgent.set(f.agentId, [...(byAgent.get(f.agentId) ?? []), f]);
   return byAgent;
+}
+
+/** Where a tile's link to something of its own goes, and the elements there to highlight. */
+export interface Jump {
+  to: string;
+  flash: string[];
+}
+
+/** The Feedback tab, showing only these requests waiting on you (by their agent, or else their game). */
+export function questionsJump(questions: readonly Feedback[]): Jump {
+  const params = new URLSearchParams({ status: 'waiting' });
+  const one = (pick: (f: Feedback) => string | null | undefined) => {
+    const values = new Set(questions.map(pick));
+    const [only] = values;
+    return values.size === 1 && only ? only : null;
+  };
+  const agent = one((f) => f.agentName);
+  const game = agent ? null : one((f) => f.project);
+  if (agent) params.set('agent', agent);
+  else if (game) params.set('game', game);
+  return { to: `/feedback?${params.toString()}`, flash: questions.map((f) => `feedback-${f.id}`) };
+}
+
+/** The Loops tab on these loops: their project's loops, or all loops when they have none in common. */
+export function loopsJump(loops: readonly LoopView[]): Jump {
+  const projects = new Set(loops.map((l) => l.project));
+  const [project] = projects;
+  // An item id keeps the filters saved for the tab from hiding the loops.
+  const params = projects.size === 1 && project ? new URLSearchParams({ project }) : new URLSearchParams({ id: loops[0]?.id ?? '' });
+  return { to: `/loops?${params.toString()}`, flash: loops.map((l) => `loop-${l.id}`) };
 }
 
 /** Active loops by the agent that runs them, the one in a run first. */

@@ -1,6 +1,6 @@
 import type { AgentView, Feedback, LoopView } from '@agent-manager-delux/shared';
 import { describe, expect, it } from 'vitest';
-import { bucket, bucketCounts, dashboardGroups, formatSpan, loopsByAgentId, openQuestionsByAgent, pendingPermissions, stateSince } from '../src/lib/dashboard';
+import { bucket, bucketCounts, dashboardGroups, formatSpan, loopsByAgentId, loopsJump, openQuestionsByAgent, pendingPermissions, questionsJump, stateSince } from '../src/lib/dashboard';
 
 const NOW = Date.parse('2026-12-03T12:00:00.000Z');
 const ago = (h: number) => new Date(NOW - h * 3600_000).toISOString();
@@ -58,7 +58,8 @@ describe('dashboard', () => {
 
   it('counts open questions and active loops by agent', () => {
     const fb = (agentId: string, status: Feedback['status']) => ({ agentId, status }) as Feedback;
-    expect([...openQuestionsByAgent([fb('a', 'open'), fb('a', 'open'), fb('a', 'closed'), fb('b', 'sent')])]).toEqual([['a', 2]]);
+    const questions = openQuestionsByAgent([fb('a', 'open'), fb('a', 'open'), fb('a', 'closed'), fb('b', 'sent')]);
+    expect([...questions].map(([id, list]) => [id, list.length])).toEqual([['a', 2]]);
     const loop = (id: string, extra: Partial<LoopView>) =>
       ({ id, agentId: 'a', paused: false, agentState: 'idle', runs: [], lastRunAt: ago(1), ...extra }) as LoopView;
     const byAgent = loopsByAgentId([
@@ -75,5 +76,22 @@ describe('dashboard', () => {
     expect(formatSpan(14 * 60_000)).toBe('14m');
     expect(formatSpan(125 * 60_000)).toBe('2h 5m');
     expect(formatSpan(50 * 3600_000)).toBe('2d');
+  });
+
+  it('links questions to the Feedback tab filtered to them, and highlights each', () => {
+    const fb = (id: string, agentName: string, project: string | null) => ({ id, agentName, project, status: 'open' }) as Feedback;
+    expect(questionsJump([fb('1', 'Twisted', 'TV'), fb('2', 'Twisted', 'TV')])).toEqual({
+      to: '/feedback?status=waiting&agent=Twisted',
+      flash: ['feedback-1', 'feedback-2'],
+    });
+    expect(questionsJump([fb('1', 'Twisted', 'TV'), fb('2', 'Other', 'TV')]).to).toBe('/feedback?status=waiting&game=TV');
+    expect(questionsJump([fb('1', 'Twisted', null), fb('2', 'Other', 'TV')]).to).toBe('/feedback?status=waiting');
+  });
+
+  it("links loops to their project's loops, or by id when they share none", () => {
+    const loop = (id: string, project: string | null) => ({ id, project }) as LoopView;
+    expect(loopsJump([loop('a', 'Twisted World')])).toEqual({ to: '/loops?project=Twisted+World', flash: ['loop-a'] });
+    expect(loopsJump([loop('a', 'TV'), loop('b', 'Other')])).toEqual({ to: '/loops?id=a', flash: ['loop-a', 'loop-b'] });
+    expect(loopsJump([loop('a', null)]).to).toBe('/loops?id=a');
   });
 });

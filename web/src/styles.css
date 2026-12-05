@@ -1,4 +1,9 @@
 /* A row whose state just changed (U-09). */
+/* Anything scrolled to (a link to one item, say) stops below the fixed header. */
+html {
+  scroll-padding-top: calc(var(--app-shell-header-offset, 0px) + 12px);
+}
+
 @keyframes am-flash {
   0%,
   35% {
@@ -870,6 +875,43 @@
 }
 
 /* Small tiles keep the story: one loop line, and no extras beside the state. */
+/* The parts of a tile that go to a page of their own: pointing at one shows it apart from the tile. */
+.am-tile-jump {
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+/* A hover shows a little past the text. */
+.am-tile-loop.am-tile-jump,
+.am-tile-loop-more .am-tile-jump {
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+
+.am-tile-jump:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .am-tile-jump:hover {
+    background-color: var(--mantine-color-default-hover);
+  }
+
+  .am-tile-ask.am-tile-jump:hover {
+    background-color: var(--mantine-color-yellow-light-hover);
+  }
+
+  .am-tile-ask-q.am-tile-jump:hover {
+    background-color: var(--mantine-color-red-light-hover);
+  }
+
+  .am-tile-jump:hover .am-tile-loop-name,
+  .am-tile-loop-more .am-tile-jump:hover {
+    text-decoration: underline;
+  }
+}
+
 @container am-tile (max-height: 259px) {
   .am-tile-loop:not(:first-child),
   .am-tile-loop-more {

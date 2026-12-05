@@ -16,6 +16,7 @@ import { INSTRUCTIONS_UPDATED, INSTRUCTIONS_VERSION } from '@agent-manager-delux
 import { IconLogout } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
+import { FlashTargets } from '../lib/flash';
 import { useRememberedFilters } from '../lib/urlState';
 import { api, FEEDBACK_CHANGED_EVENT, LOGOUT_URL } from '../lib/api';
 import { useNavTabs } from '../lib/navTabs';
@@ -122,6 +123,7 @@ export function AppLayout() {
         <Container fluid maw={1600} px={0}>
           <Outlet />
         </Container>
+        <FlashTargets />
       </AppShell.Main>
       <VersionTag />
     </AppShell>
