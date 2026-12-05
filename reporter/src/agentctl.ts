@@ -20,6 +20,7 @@ import {
   type FeedbackDetailResponse,
   type FeedbackInboxResponse,
   type FeedbackMedia,
+  type FeedbackQuestion,
   type ReleaseCreateResponse,
   type ReleaseMoveResponse,
   type ReleasePlan,
@@ -146,7 +147,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       8 MB; MP4, WebM, MP3, WAV, OGG, M4A up to 25 MB. --screen captures the screen (macOS, Linux).
       Question flags, in order (without any, they get one free-text box):
         --question "<question>"                    free text
-        --choice "<question>|<option>|<option>*"   pick one; * marks the one you recommend
+        --choice "<question>|<the option you recommend>*|<other option>"
+                                                   pick one; * marks the one you recommend (only
+                                                   one), as does "(recommended)" after its label
         --multi "<question>|<option>|<option>"     pick any
         --rating "<question>|<low end>|<high end>[|<didn't see it>]"   1 to 5, and optionally n/a
       --form <file.json> ("-" for stdin) takes the full form instead: a list of questions, each
@@ -649,7 +652,7 @@ async function askFeedback(args: ParsedArgs, legacy: boolean) {
   const wait = waitSeconds(flags);
   const title = positional.join(' ').trim();
   if (!title) {
-    throw new UsageError('Usage: agentctl feedback ask "<title>" [--body "<Markdown>"] [--image <file>] [--choice "<question>|a|b*"] ... (see agentctl help)');
+    throw new UsageError('Usage: agentctl feedback ask "<title>" [--body "<Markdown>"] [--image <file>] [--choice "<question>|<recommended>*|<other>"] ... (see agentctl help)');
   }
   let body = (flags.body ?? flags.details)?.trim() ?? null;
   if (body === '-') body = (await readStdin()).trim();
@@ -709,12 +712,22 @@ async function askFeedback(args: ParsedArgs, legacy: boolean) {
   // Alerts and emails wait for the files; send them now in any case.
   if (files.length) await post(config, '/feedback/ready', { id }).catch(() => {});
 
+  // The option each choice recommends, as the person sees it: a wrong one shows up here.
+  const recommendedLabel = (q: FeedbackQuestion) => (q.type === 'choice' && q.recommended ? q.options.find((o) => o.id === q.recommended)?.label : undefined);
   if (json) {
-    console.log(JSON.stringify({ id, url: res.feedbackUrl, questions: res.stored.questions.map((q) => ({ id: q.id, type: q.type })), attached, notAttached: missed }));
+    const qs = res.stored.questions.map((q) => {
+      const recommended = recommendedLabel(q);
+      return { id: q.id, type: q.type, ...(recommended ? { recommended } : {}) };
+    });
+    console.log(JSON.stringify({ id, url: res.feedbackUrl, questions: qs, attached, notAttached: missed }));
   } else {
     console.log(`Feedback requested for ${s.name}: ${res.feedbackUrl}`);
     console.log(`Id: ${id}`);
     if (res.stored.questions.length) console.log(`Questions: ${res.stored.questions.map((q) => `${q.id} (${q.type})`).join(', ')}`);
+    for (const q of res.stored.questions) {
+      const recommended = recommendedLabel(q);
+      if (recommended) console.log(`Recommended in ${q.id}: ${recommended}`);
+    }
     if (attached.length) console.log(`Attached: ${attached.join(', ')}`);
     for (const m of missed) console.log(`Not attached: ${m}`);
     for (const w of res.warnings) console.log(`Note: ${w}`);

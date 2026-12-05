@@ -158,7 +158,7 @@ export const createFeedback: Handler = async (req, ctx) => {
   const title = requiredText(raw, 'title', LIMITS.feedbackTitleLength);
   // "details" is what blockers called it.
   const body = optionalText(raw, field(raw, 'body') === undefined ? 'details' : 'body', LIMITS.feedbackBodyLength);
-  const { questions, captions: formCaptions } = form(() => readFeedbackForm(field(raw, 'questions')));
+  const { questions, captions: formCaptions, notes } = form(() => readFeedbackForm(field(raw, 'questions')));
   const captions = { ...formCaptions, ...form(() => readFeedbackCaptions(field(raw, 'captions'))) };
   const follows = optionalId(field(raw, 'follows'), 'follows');
   const supersedes = optionalId(field(raw, 'supersedes'), 'supersedes');
@@ -205,7 +205,7 @@ export const createFeedback: Handler = async (req, ctx) => {
     keyName: key.name,
   };
   const origin = publicOrigin(req, ctx.env);
-  const warnings = ctx.media ? [] : ["Pictures, clips and sounds aren't set up on this Agent Manager Delux, so only text can be added"];
+  const warnings = [...notes, ...(ctx.media ? [] : ["Pictures, clips and sounds aren't set up on this Agent Manager Delux, so only text can be added"])];
   const url = feedbackPage(origin, feedback.id);
   // blockerUrl: what agentctl versions from before feedback print.
   const res: FeedbackCreateResponse & { blockerUrl: string } = { ok: true, test, stored: feedback, warnings, feedbackUrl: url, blockerUrl: url };

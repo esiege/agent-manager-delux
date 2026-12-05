@@ -66,6 +66,30 @@ describe('questions from flags', () => {
   it('makes questions the manager takes', () => {
     expect(() => readFeedbackQuestions([questionFromFlag('choice', 'Which?|A|B*'), questionFromFlag('rating', 'Score')])).not.toThrow();
   });
+
+  it('reads "(recommended)" after a label as the mark, over a * on another option', () => {
+    const { questions, notes } = readFeedbackForm([questionFromFlag('choice', 'Shadows below VERY HIGH?|Off below VERY HIGH (recommended)|Keep them on*')]);
+    expect(questions[0]).toMatchObject({ options: [{ label: 'Off below VERY HIGH' }, { label: 'Keep them on' }], recommended: '1' });
+    expect(notes).toEqual([expect.stringMatching(/"Off below VERY HIGH" said \(recommended\).*"Keep them on".*mark only one/)]);
+  });
+
+  it('says nothing when the label and the * agree, or there is no *', () => {
+    const agree = readFeedbackForm([questionFromFlag('choice', 'Which?|A (Recommended)*|B')]);
+    expect(agree.questions[0]).toMatchObject({ options: [{ label: 'A' }, { label: 'B' }], recommended: '1' });
+    expect(agree.notes).toEqual([]);
+    const words = readFeedbackForm([{ type: 'choice', prompt: 'Which?', options: ['A', 'B (recommended)'] }]);
+    expect(words.questions[0]).toMatchObject({ options: [{ label: 'A' }, { label: 'B' }], recommended: '2' });
+    expect(words.notes).toEqual([]);
+  });
+
+  it('keeps the first of two labels marked, and a label that is only the word', () => {
+    const two = readFeedbackForm([questionFromFlag('choice', 'Which?|A|B (recommended)|C (recommended)')]);
+    expect(two.questions[0]).toMatchObject({ recommended: '2', options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] });
+    expect(two.notes).toEqual([expect.stringContaining('more than one label')]);
+    const bare = readFeedbackForm([questionFromFlag('choice', 'Which?|(recommended)|B')]);
+    expect(bare.questions[0]).toMatchObject({ options: [{ label: '(recommended)' }, { label: 'B' }] });
+    expect(bare.questions[0]).not.toHaveProperty('recommended');
+  });
 });
 
 describe('readForm', () => {

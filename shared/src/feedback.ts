@@ -32,6 +32,8 @@ export class FeedbackFormError extends Error {}
 
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 const MEDIA_NAMES_PER_QUESTION = 6;
+/** "Off below VERY HIGH (recommended)": how Claude Code marks the option it recommends. */
+const RECOMMENDED_LABEL = /\s*\(recommended\)\s*$/i;
 
 function obj(v: unknown, what: string): Record<string, unknown> {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new FeedbackFormError(`${what} must be an object`);
@@ -129,11 +131,13 @@ export function readFeedbackQuestions(raw: unknown): FeedbackQuestion[] {
  * Checks and tidies the questions an agent sends. Ids are optional (q1, q2… and 1, 2…; numbers are
  * fine), a choice option can be a bare string, "recommended" can be an option's id or its label,
  * and a rating's max defaults to 5. Files can carry captions: { "file", "caption" }, which come
- * back in `captions`. Throws FeedbackFormError.
+ * back in `captions`. A label ending in "(recommended)" marks that option. `notes` says what was
+ * worked out for the agent (two options marked recommended). Throws FeedbackFormError.
  */
-export function readFeedbackForm(raw: unknown): { questions: FeedbackQuestion[]; captions: Captions } {
+export function readFeedbackForm(raw: unknown): { questions: FeedbackQuestion[]; captions: Captions; notes: string[] } {
   const captions: Captions = {};
-  if (raw === undefined || raw === null) return { questions: [], captions };
+  const notes: string[] = [];
+  if (raw === undefined || raw === null) return { questions: [], captions, notes };
   if (!Array.isArray(raw)) throw new FeedbackFormError('questions must be a list');
   if (raw.length > LIMITS.feedbackQuestions) throw new FeedbackFormError(`questions holds at most ${LIMITS.feedbackQuestions}`);
   const taken = new Set<string>();
@@ -167,6 +171,21 @@ export function readFeedbackForm(raw: unknown): { questions: FeedbackQuestion[];
         }
         recommended = match.id;
       }
+      // Agents also write "(recommended)" at the end of a label, as Claude Code's own questions do.
+      // That marks it too, and wins over a "recommended" naming another option: the words are on
+      // purpose, while a * on the last option is often copied from the example.
+      const marked = options.filter((o) => RECOMMENDED_LABEL.test(o.label) && o.label.replace(RECOMMENDED_LABEL, '') !== '');
+      for (const o of marked) o.label = o.label.replace(RECOMMENDED_LABEL, '');
+      const starred = options.find((o) => o.id === recommended);
+      if (marked.length && !(starred && marked.includes(starred))) {
+        const pick = marked[0]!;
+        if (starred) {
+          notes.push(`"${base.prompt}": "${pick.label}" said (recommended) in its label, but the * (or "recommended") named "${starred.label}". "${pick.label}" is the recommended one: mark only one.`);
+        } else if (marked.length > 1) {
+          notes.push(`"${base.prompt}": more than one label said (recommended). "${pick.label}", the first, is the recommended one.`);
+        }
+        recommended = pick.id;
+      }
       if (r.multiple !== undefined && typeof r.multiple !== 'boolean') throw new FeedbackFormError(`${what}.multiple must be true or false`);
       return { ...base, type, options, ...(r.multiple ? { multiple: true } : {}), ...(recommended ? { recommended } : {}) };
     }
@@ -188,7 +207,7 @@ export function readFeedbackForm(raw: unknown): { questions: FeedbackQuestion[];
     }
     throw new FeedbackFormError(`${what}.type must be text, choice or rating`);
   });
-  return { questions, captions };
+  return { questions, captions, notes };
 }
 
 /**

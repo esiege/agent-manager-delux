@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **24** · Updated: **2026-12-04**
+Instructions version: **25** · Updated: **2026-12-04**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 25 · 2026-12-04
+
+- **One recommended option per question**: in `--choice`, the `*` after an option marks the one you recommend, and the Feedback tab shows it as Recommended. Agents copying the old example put the `*` on the last option while writing "(recommended)" in another's label, so the card recommended both. The example now reads `--choice "<question>|<the option you recommend>*|<other option>"`, "(recommended)" at the end of a label now counts as the mark (and wins if the `*` is elsewhere, with a note), and `feedback ask` prints the recommended option. The `feedback ask` line of the `CLAUDE.md` section changes: see step 5 of `$MANAGER_URL/update.md`.
 
 ### Version 24 · 2026-12-04
 
@@ -200,7 +204,8 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
 - To ask the person for feedback (a design pick, "does this look right?", a sound check), ask on
   the Feedback tab: one item per request, named in the title. Don't wait on it: build your default
   first and say what it is.
-  `node "$HOME/.agent-manager/agentctl.js" feedback ask "<the item>" --body "<what's built; the default you go with>" --image <shot> --choice "<question>|<option>|<option>*"`
+  `node "$HOME/.agent-manager/agentctl.js" feedback ask "<the item>" --body "<what's built; the default you go with>" --image <shot> --choice "<question>|<the option you recommend>*|<other option>"`
+  (the `*` marks the one option you recommend).
   When an answer arrives (posted into the session, or listed by `agentctl feedback list`), read it
   with `node "$HOME/.agent-manager/agentctl.js" feedback <id>`, then keep its status current as you
   work: `feedback status <id> planning`, then `implementing`, then
@@ -240,7 +245,7 @@ node "$HOME/.agent-manager/agentctl.js" feedback ask "New Clunk: Beaverlogger" \
   --question "Anything else?"
 ```
 
-- **Questions**, in the order given: `--question` (free text), `--choice "<question>|<option>|<option>*"` (pick one; `*` marks the one you recommend, which starts picked), `--multi` (pick any), `--rating "<question>|<low end>|<high end>"` (1 to 5; add a fourth part, such as `|Didn't see it`, to let them say they couldn't judge it). With none, the person gets one free-text box. They can add a note under any question, and attach their own pictures, clips or sounds.
+- **Questions**, in the order given: `--question` (free text), `--choice "<question>|<the option you recommend>*|<other option>"` (pick one; `*` marks the one option you recommend, which starts picked, as does `(recommended)` at the end of its label; agentctl prints which one it is), `--multi` (pick any), `--rating "<question>|<low end>|<high end>"` (1 to 5; add a fourth part, such as `|Didn't see it`, to let them say they couldn't judge it). With none, the person gets one free-text box. They can add a note under any question, and attach their own pictures, clips or sounds.
 - **Files**: `--image` (PNG, JPEG, WebP, GIF up to 8 MB), `--video` (MP4, WebM), `--audio` (MP3, WAV, OGG, M4A), each up to 25 MB, as many as 12. `--caption "<file>=<text>"` puts a caption under one. `--screen` captures the screen on macOS and Linux. If a file doesn't attach, agentctl says so and exits with 7: fix it and ask again with `--supersedes <id>`.
 - **Pictures as options** (an A/B pick) and anything more: write the form as JSON and pass `--form form.json`. It's a list of questions, each `{"type": "text" | "choice" | "rating", "prompt", "options": [{"label", "detail", "media": "gold.png"}], "recommended": "<an option's label>", "multiple", "max" (2 to 10), "low", "high", "notApplicable": "Didn't see it", "media": ["clip.mp4"]}`. Ids are optional (filled in as q1, q2… and 1, 2…). Anywhere a file goes, `{"file": "gold.png", "caption": "Gold teeth, from the front"}` adds a caption. Every file the form names is attached for you, relative to the form; if one isn't there, nothing is sent.
 - **Groups**: `--group v0.20.0` tags the request (a release, say), so the person can filter by it. For a release with several items, ask once per item with the same group.
