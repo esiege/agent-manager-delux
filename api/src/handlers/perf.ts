@@ -25,6 +25,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwnerOrKey } from '../auth';
 import { recordCrash } from './crashes';
+import { machineNamesFor } from '../machineNames';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Handler } from '../http';
 
 const DEFAULT_DAYS = 30;
@@ -191,7 +192,7 @@ export const perfSessions: Handler = async (req, ctx) => {
     now: now.toISOString(),
     days,
     sessions: found.slice(0, limit),
-    machineNames: await ctx.store.getMachineNames(),
+    machineNames: await machineNamesFor(ctx),
     truncated: found.length > limit,
   };
   return ok(body);
@@ -207,7 +208,7 @@ export const perfSessionDetail: Handler = async (req, ctx) => {
   const body: PerfSessionDetailResponse = {
     now: ctx.now().toISOString(),
     session,
-    machineNames: await ctx.store.getMachineNames(),
+    machineNames: await machineNamesFor(ctx),
     samples: samples.slice(-MAX_SAMPLES),
     truncated: samples.length > MAX_SAMPLES,
   };

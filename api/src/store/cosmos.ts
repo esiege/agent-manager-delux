@@ -17,6 +17,7 @@ import {
   type AlertSubscription,
   type AgentctlUpdateRequest,
   type CrashRecord,
+  type MachineHardware,
   type MachineRecord,
   type ProjectSettingsRecord,
   type ReleaseSettingsRecord,
@@ -333,6 +334,13 @@ export class CosmosStore implements Store {
       { name: '@limit', value: limit },
       { name: '@since', value: since },
     ]);
+  }
+  listPerfHardware(since: string) {
+    return this.query<MachineHardware>(
+      'perfSessions',
+      'SELECT c.machine, c.cpu, c.gpu, c.ramMb, c.lastSeen FROM c WHERE c.lastSeen >= @since ORDER BY c.lastSeen DESC',
+      [{ name: '@since', value: since }],
+    );
   }
   async addPerfSamples(samples: PerfSample[]) {
     const container = await this.c('perfSamples');

@@ -214,6 +214,43 @@ describe('machine nicknames', () => {
     expect((await call(setMachineName, 'POST', '/api/v1/machine-names', { owner: true, body: { machines: [], name: 'x' } })).status).toBe(400);
   });
 
+  it('counts the ids a game made for one PC as that PC, by the hardware they report', async () => {
+    const laptop = { cpu: '13th Gen Intel(R) Core(TM) i7-13650HX', gpu: 'NVIDIA GeForce RTX 4060 Laptop GPU', ramMb: 16003 };
+    const desktop = { cpu: 'AMD Ryzen 9 5950X 16-Core Processor', gpu: 'NVIDIA GeForce RTX 3090', ramMb: 65449 };
+    const ids = ['0b9c1c1e-6f0a-4c56-9a53-2f8f4d1f7a11', '0b9c1c1e-6f0a-4c56-9a53-2f8f4d1f7a12', '0b9c1c1e-6f0a-4c56-9a53-2f8f4d1f7a13'];
+    await startSession({ sessionId: ids[0], machine: 'pc-07d19b804695', ...laptop });
+    await startSession({ sessionId: ids[1], machine: 'grokkenchudshrimp', ...laptop });
+    await startSession({ sessionId: ids[2], machine: 'pc-78390f574ad7', ...desktop });
+    await startSession({ machine: 'pc-0dc004594da2', ...desktop });
+    const names = (await owner<PerfSessionsResponse>(perfSessions, '/api/v1/perf/sessions')).machineNames;
+    expect(names).toEqual({
+      'pc-07d19b804695': 'grokkenchudshrimp',
+      'pc-78390f574ad7': 'RTX 3090 · Ryzen 9 5950X',
+      'pc-0dc004594da2': 'RTX 3090 · Ryzen 9 5950X',
+    });
+
+    // A PC that runs agentctl lends its name to the ids with its hardware; a nickname still wins.
+    await ctx.store.putMachine({
+      machine: 'chudtower',
+      kind: 'claude-code',
+      beatAt: clock.toISOString(),
+      agentctl: { sha256: null, autoUpdate: true },
+      system: {
+        at: clock.toISOString(),
+        cpu: { percent: 5, cores: 32, model: desktop.cpu },
+        memory: { usedBytes: 1, totalBytes: 65449 * 1_048_576 },
+        gpu: { percent: 1, names: ['Microsoft Basic Display Adapter', desktop.gpu] },
+        disks: [],
+      },
+    } as never);
+    await call(setMachineName, 'POST', '/api/v1/machine-names', { owner: true, body: { machine: 'pc-07d19b804695', name: 'laptop' } });
+    const after = (await owner<MachineNamesResponse>(machineNames, '/api/v1/machine-names')).names;
+    expect(after).toEqual({ 'pc-07d19b804695': 'laptop', grokkenchudshrimp: 'laptop', 'pc-78390f574ad7': 'chudtower', 'pc-0dc004594da2': 'chudtower' });
+
+    await call(postCrash, 'POST', '/api/v1/perf/crash', { key, body: { game: 'TwistedVanworld', machine: 'pc-0dc004594da2', reason: 'Boom' } });
+    expect((await crashes('?machine=chudtower')).crashes).toHaveLength(1);
+  });
+
   it('only the owner can name machines', async () => {
     expect((await call(setMachineName, 'POST', '/api/v1/machine-names', { key, body: { machine: 'x', name: 'y' } })).status).toBe(401);
   });

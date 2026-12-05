@@ -277,6 +277,9 @@ export class MemoryStore implements Store {
         .slice(0, limit),
     );
   }
+  async listPerfHardware(since: string) {
+    return (await this.listPerfSessions(since, Number.MAX_SAFE_INTEGER)).map(({ machine, cpu, gpu, ramMb }) => ({ machine, cpu, gpu, ramMb }));
+  }
   async addPerfSamples(samples: PerfSample[]) {
     const added: PerfSample[] = [];
     for (const sample of samples) {
