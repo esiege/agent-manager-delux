@@ -955,6 +955,26 @@
   --am-series-3: #199e70;
 }
 
+/* Loops on the Tasks tab: the categorical palette's seven slots in order (checked for color vision
+   and contrast), stepped for each theme. A loop past the seventh is Other's grey. */
+:root {
+  --am-loop-1: var(--am-series-technical);
+  --am-loop-2: var(--am-series-nontechnical);
+  --am-loop-3: #00b894;
+  --am-loop-4: #f2a600;
+  --am-loop-5: #ee7fac;
+  --am-loop-6: #008a17;
+  --am-loop-7: #6a4ce2;
+}
+
+[data-mantine-color-scheme='dark'] {
+  --am-loop-3: #00a888;
+  --am-loop-4: #d28e05;
+  --am-loop-5: #e24d8b;
+  --am-loop-6: #0aac23;
+  --am-loop-7: #9887ef;
+}
+
 @media (min-width: 62em) {
   .am-span-2 {
     grid-column: span 2;

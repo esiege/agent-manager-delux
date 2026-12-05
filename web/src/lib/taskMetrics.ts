@@ -6,6 +6,7 @@
 import { WORK_TYPE_INFO, doneDateUnknown, workType, type TaskSummary, type WorkGroup, type WorkType } from '@agent-manager-delux/shared';
 
 export const TASK_PERIODS = [
+  { value: '1', label: '24 h', text: '24 hours' },
   { value: '7', label: '7 days', text: '7 days' },
   { value: '30', label: '30 days', text: '30 days' },
   { value: '90', label: '90 days', text: '90 days' },
@@ -13,11 +14,28 @@ export const TASK_PERIODS = [
 ] as const;
 export const DEFAULT_TASK_PERIOD = '30';
 
-/** Up to a month shows each day; longer, each week (from Monday). */
-export type TaskBucket = 'day' | 'week';
-export const bucketFor = (days: number): TaskBucket => (days <= 31 ? 'day' : 'week');
+/** A day shows each hour; up to a month, each day; longer, each week (from Monday). */
+export type TaskBucket = 'hour' | 'day' | 'week';
+export const bucketFor = (days: number): TaskBucket => (days <= 1 ? 'hour' : days <= 31 ? 'day' : 'week');
 
 const HOUR = 3_600_000;
+
+function startOfHour(ms: number): number {
+  const d = new Date(ms);
+  d.setMinutes(0, 0, 0);
+  return d.getTime();
+}
+
+/** Where a period of `days` days starts: local midnight `days - 1` days ago, or for one day, the last 24 hours. */
+export function periodStart(days: number, now: number): number {
+  return days <= 1 ? startOfHour(now - 23 * HOUR) : addDays(startOfDay(now), -(days - 1));
+}
+
+/** The next bucket's start: an hour, a day or a week (by the calendar, so a daylight-saving change doesn't move midnight). */
+export const nextBucket = (ms: number, bucket: TaskBucket): number => (bucket === 'hour' ? ms + HOUR : addDays(ms, bucket === 'day' ? 1 : 7));
+
+/** The start of the bucket a time falls in. */
+export const bucketStart = (ms: number, bucket: TaskBucket): number => (bucket === 'hour' ? startOfHour(ms) : bucket === 'day' ? startOfDay(ms) : startOfWeek(ms));
 
 function startOfDay(ms: number): number {
   const d = new Date(ms);
@@ -42,6 +60,9 @@ const localDay = (ms: number) => {
   const d = new Date(ms);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
+
+/** A bucket's key: its day as YYYY-MM-DD, with the hour ("2026-12-04T14") for hours. */
+export const bucketKey = (ms: number, bucket: TaskBucket) => (bucket === 'hour' ? `${localDay(ms)}T${String(new Date(ms).getHours()).padStart(2, '0')}` : localDay(ms));
 
 const at = (iso: string | null | undefined): number | null => {
   if (!iso) return null;
@@ -84,7 +105,7 @@ function timed(t: TaskSummary): Timed {
 const doneWithDate = (t: Timed) => t.task.status === 'done' && !t.undated && t.finished !== null;
 
 export interface PeriodRow {
-  /** The day, or the Monday its week starts, as YYYY-MM-DD. */
+  /** The day, or the Monday its week starts, as YYYY-MM-DD; for hours, "YYYY-MM-DDTHH". */
   key: string;
   from: number;
   to: number;
@@ -308,8 +329,8 @@ function namedRows(list: Timed[], nameOf: (t: TaskSummary) => string | null, inP
 /** The metrics of some tasks over the last `days` days (today included), as of `now`. */
 export function taskMetrics(tasks: readonly TaskSummary[], days: number, now: number): TaskMetrics {
   const bucket = bucketFor(days);
-  const since = addDays(startOfDay(now), -(days - 1));
-  const before = addDays(since, -days);
+  const since = periodStart(days, now);
+  const before = days <= 1 ? since - 24 * HOUR : addDays(since, -days);
   const inPeriod = (ms: number) => ms >= since && ms <= now;
   const list = tasks.map(timed);
 
@@ -336,9 +357,9 @@ export function taskMetrics(tasks: readonly TaskSummary[], days: number, now: nu
 
   // ---- Over time ----
   const periods: PeriodRow[] = [];
-  for (let from = bucket === 'day' ? since : startOfWeek(since); from <= now; ) {
-    const to = addDays(from, bucket === 'day' ? 1 : 7);
-    periods.push({ key: localDay(from), from, to, added: 0, done: 0 });
+  for (let from = bucketStart(since, bucket); from <= now; ) {
+    const to = nextBucket(from, bucket);
+    periods.push({ key: bucketKey(from, bucket), from, to, added: 0, done: 0 });
     from = to;
   }
   const rowOf = (ms: number) => periods.find((p) => ms >= p.from && ms < p.to);
@@ -427,9 +448,11 @@ export const leadHoursOf = (t: Pick<TaskSummary, 'createdAt' | 'doneAt'>): numbe
   return from === null || to === null ? null : Math.max(0, (to - from) / HOUR);
 };
 
-/** A day or week as charts label it: "Dec 4", or "Wk of Nov 30". */
+/** An hour, day or week as charts label it: "14:00", "Dec 4", or "Wk of Nov 30". */
 export function periodLabel(key: string, bucket: TaskBucket): string {
-  const [y, m, d] = key.split('-').map(Number) as [number, number, number];
+  const [date = '', hour] = key.split('T');
+  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
+  if (bucket === 'hour') return new Date(y, m - 1, d, Number(hour ?? 0)).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   const text = new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   return bucket === 'week' ? `Wk of ${text}` : text;
 }

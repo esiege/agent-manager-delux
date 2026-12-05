@@ -12,6 +12,8 @@ import { useState, type ReactNode } from 'react';
 import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis } from 'recharts';
 import { plural } from '../lib/labels';
 import { formatSpan, leadHoursOf, periodLabel, taskKind, totalOf, type NamedRow, type StateCounts, type TaskMetrics as Metrics, type TopicRow } from '../lib/taskMetrics';
+import { closerName, type Closer, type TaskLoopMetrics } from '../lib/taskLoops';
+import { TaskLoops } from './TaskLoops';
 import { RelativeTime } from './Time';
 
 const COLOR = {
@@ -262,7 +264,7 @@ function FlowChart({ data }: { data: { when: string; done: number; doing: number
 }
 
 function OverTime({ m }: { m: Metrics }) {
-  const per = m.bucket === 'day' ? 'day' : 'week';
+  const per = m.bucket;
   const bars = m.periods.map((p) => ({ when: periodLabel(p.key, m.bucket), added: p.added, done: p.done }));
   const flow = m.flow.map((f) => ({ when: periodLabel(f.key, m.bucket), done: f.done, doing: f.doing, waiting: f.waiting }));
   return (
@@ -294,7 +296,32 @@ function OverTime({ m }: { m: Metrics }) {
 
 const RECENT_SHOWN = 10;
 
-function RecentlyDone({ m, allProjects, periodText, onOpen }: { m: Metrics; allProjects: boolean; periodText: string; onOpen: (t: TaskSummary) => void }) {
+/** A task's commit, linked when its repo is on the web: the work itself, for git show. */
+function CommitLink({ t }: { t: Pick<TaskSummary, 'commit' | 'commitUrl'> }) {
+  if (!t.commit) return <>–</>;
+  const short = <Code fz="xs">{t.commit.slice(0, 7)}</Code>;
+  return t.commitUrl ? (
+    <Anchor href={t.commitUrl} target="_blank" rel="noreferrer" title="The commit that did it">
+      {short}
+    </Anchor>
+  ) : (
+    short
+  );
+}
+
+function RecentlyDone({
+  m,
+  closers,
+  allProjects,
+  periodText,
+  onOpen,
+}: {
+  m: Metrics;
+  closers: Map<string, Closer> | null;
+  allProjects: boolean;
+  periodText: string;
+  onOpen: (t: TaskSummary) => void;
+}) {
   const [all, setAll] = useState(false);
   const rows = all ? m.recent : m.recent.slice(0, RECENT_SHOWN);
   return (
@@ -312,7 +339,8 @@ function RecentlyDone({ m, allProjects, periodText, onOpen }: { m: Metrics; allP
                   <Table.Th>Task</Table.Th>
                   {allProjects && <Table.Th>Project</Table.Th>}
                   <Table.Th>Kind of work</Table.Th>
-                  <Table.Th>Finished by</Table.Th>
+                  <Table.Th>Closed by</Table.Th>
+                  <Table.Th>Commit</Table.Th>
                   <Table.Th ta="right">Took</Table.Th>
                   <Table.Th ta="right">Done</Table.Th>
                 </Table.Tr>
@@ -340,7 +368,10 @@ function RecentlyDone({ m, allProjects, periodText, onOpen }: { m: Metrics; allP
                         </Group>
                       </Table.Td>
                       <Table.Td style={{ whiteSpace: 'nowrap' }} c="dimmed">
-                        {t.agentName ?? 'You'}
+                        {closers ? closerName(closers.get(t.id)) : (t.agentName ?? 'You')}
+                      </Table.Td>
+                      <Table.Td style={{ whiteSpace: 'nowrap' }}>
+                        <CommitLink t={t} />
                       </Table.Td>
                       <Table.Td ta="right" style={{ ...NUMERIC, whiteSpace: 'nowrap' }}>
                         <Tooltip label="From added to done">
@@ -489,6 +520,7 @@ function Ages({ m }: { m: Metrics }) {
 
 export function TaskMetrics({
   m,
+  loops,
   periodText,
   allProjects,
   topic,
@@ -498,6 +530,8 @@ export function TaskMetrics({
   onOpen,
 }: {
   m: Metrics;
+  /** By loop, once the loops are loaded. */
+  loops: TaskLoopMetrics | null;
   periodText: string;
   allProjects: boolean;
   topic: string | null;
@@ -510,10 +544,11 @@ export function TaskMetrics({
     <>
       <Notes m={m} />
       <Tiles m={m} periodText={periodText} />
+      {loops && (loops.rows.length > 0 || loops.closedByLoops > 0) && <TaskLoops lm={loops} days={m.days} periodText={periodText} />}
       <OverTime m={m} />
       <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md" mb="md">
         <div className="am-span-2">
-          <RecentlyDone m={m} allProjects={allProjects} periodText={periodText} onOpen={onOpen} />
+          <RecentlyDone m={m} closers={loops?.closers ?? null} allProjects={allProjects} periodText={periodText} onOpen={onOpen} />
         </div>
         <TimeToDone m={m} periodText={periodText} />
       </SimpleGrid>

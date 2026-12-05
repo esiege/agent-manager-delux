@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import type { LoopView, TaskSummary } from '@agent-manager-delux/shared';
+import { closerName, closerOf, loopIndex, loopWords, taskLoopMetrics } from '../src/lib/taskLoops';
+
+const NOW = Date.parse('2026-12-04T18:30:00Z');
+const iso = (hoursAgo: number) => new Date(NOW - hoursAgo * 3_600_000).toISOString();
+
+function loop(id: string, name: string, extra: Partial<LoopView> = {}): LoopView {
+  return {
+    id,
+    name,
+    title: null,
+    project: 'Vanworld',
+    createdAt: iso(500),
+    runs: [],
+    results: [],
+    days: {},
+    ...extra,
+  } as unknown as LoopView;
+}
+
+let n = 0;
+function task(extra: Partial<TaskSummary>): TaskSummary {
+  n++;
+  return {
+    id: `t${n}`,
+    project: 'Vanworld',
+    key: `T-${n}`,
+    title: `Task ${n}`,
+    bodyChars: 0,
+    status: 'done',
+    type: null,
+    group: null,
+    source: null,
+    note: null,
+    agentId: null,
+    agentName: null,
+    createdAt: iso(48),
+    updatedAt: iso(1),
+    startedAt: null,
+    doneAt: iso(1),
+    keyName: null,
+    ...extra,
+  };
+}
+
+const run = (agentId: string, from: number, to: number | null) => ({ id: `r${from}`, agentId, startedAt: iso(from), endedAt: to === null ? null : iso(to), usage: [], results: 0, idle: false, note: null });
+
+describe('which loop closed a task', () => {
+  const boss = loop('boss', 'Boss loop', { results: [{ at: iso(2), agentId: 's1', title: 'Boss tasks done', commitUrl: 'https://github.com/o/r/commit/abcdef1234567890' }] });
+  const level = loop('level', 'Level loop', { title: 'Levels', runs: [run('s2', 3, 2)] as LoopView['runs'] });
+  const taskLoop = loop('task', 'Task loop', { runs: [run('s3', 5, null)] as LoopView['runs'] });
+  const idx = loopIndex([boss, level, taskLoop]);
+
+  it('matches loop names without "loop", in any case, by name or title', () => {
+    expect(loopWords('Boss Loop')).toBe('boss');
+    expect(loopWords('task-loop')).toBe('task');
+    expect(closerOf(task({ loop: 'boss' }), idx, NOW)).toMatchObject({ kind: 'loop', loop: { id: 'boss' } });
+    expect(closerOf(task({ loop: 'levels' }), idx, NOW)).toMatchObject({ kind: 'loop', loop: { id: 'level' } });
+    // A loop the manager doesn't know is still named.
+    expect(closerName(closerOf(task({ loop: 'weapon' }), idx, NOW))).toBe('weapon');
+  });
+
+  it("goes by the commit a loop reported, then by the one loop running when a file got to done, then by the session's loop", () => {
+    expect(closerOf(task({ commit: 'abcdef1999' }), idx, NOW)).toMatchObject({ kind: 'loop', loop: { id: 'boss' } });
+    // Only the Task loop was running 4 hours ago; 2.5 hours ago the Level loop was too.
+    expect(closerOf(task({ importedDone: false, doneAt: iso(4) }), idx, NOW)).toMatchObject({ kind: 'loop', loop: { id: 'task' } });
+    expect(closerName(closerOf(task({ importedDone: false, doneAt: iso(2.5) }), idx, NOW))).toBe('From the files');
+    expect(closerOf(task({ agentId: 's2', agentName: 'Vanworld-s2', doneAt: iso(2.5) }), idx, NOW)).toMatchObject({ kind: 'loop', loop: { id: 'level' } });
+    expect(closerName(closerOf(task({ agentId: 's2', agentName: 'Vanworld-s2', doneAt: iso(10) }), idx, NOW))).toBe('Vanworld-s2');
+    expect(closerName(closerOf(task({}), idx, NOW))).toBe('You');
+  });
+});
+
+describe('what each loop did', () => {
+  it('counts what each loop closed per hour and has in progress, with its run time and tokens, colored by the most closed ever', () => {
+    const today = new Date(NOW).toISOString().slice(0, 10);
+    const boss = loop('boss', 'Boss loop', { createdAt: iso(400), days: { [today]: { runs: 3, idleRuns: 0, runSeconds: 5400, statusSeconds: {}, statusCounts: {}, tokens: 900_000 } } });
+    const taskLoop = loop('task', 'Task loop', { createdAt: iso(300), runs: [run('s3', 2, null)] as LoopView['runs'] });
+    const tasks = [
+      task({ loop: 'boss', doneAt: iso(1.2) }),
+      task({ loop: 'boss', doneAt: iso(1.1) }),
+      task({ loop: 'Task loop', doneAt: iso(3.5) }),
+      task({ loop: 'Task loop', doneAt: iso(100) }),
+      task({ loop: 'Task loop', doneAt: iso(120) }),
+      task({ status: 'doing', agentId: 's3', doneAt: null }),
+      task({ doneAt: iso(2) }),
+    ];
+    const m = taskLoopMetrics(tasks, [boss, taskLoop], 1, NOW);
+    expect(m.rows.map((r) => [r.loop.id, r.closed, r.closedEver, r.doing])).toEqual([
+      ['boss', 2, 2, 0],
+      ['task', 1, 3, 1],
+    ]);
+    expect(m.rows[0]).toMatchObject({ runs: 3, runSeconds: 5400, tokens: 900_000, tokensPartial: false });
+    // The Task loop's run going now counts up to now; its days say nothing of tokens.
+    expect(m.rows[1]!.runSeconds).toBe(7200);
+    expect(m.rows[1]!.tokens).toBeNull();
+    expect(m.others).toEqual([{ key: 'you', name: 'You', closed: 1 }]);
+    // Each hour of the last 24; colors by the most closed ever, so the Task loop is first.
+    expect(m.unit).toBe('hour');
+    expect(m.buckets).toHaveLength(24);
+    expect(m.series.map((s) => [s.key, s.color])).toEqual([
+      ['task', 'var(--am-loop-1)'],
+      ['boss', 'var(--am-loop-2)'],
+      ['other', 'var(--am-series-other)'],
+    ]);
+    const total = m.buckets.reduce((s, b) => s + Object.values(b.counts).reduce((a, c) => a + c, 0), 0);
+    expect(total).toBe(4);
+    expect(m.buckets.at(-2)!.counts).toEqual({ boss: 2 });
+    // A month: by day.
+    expect(taskLoopMetrics(tasks, [boss, taskLoop], 30, NOW).unit).toBe('day');
+  });
+});

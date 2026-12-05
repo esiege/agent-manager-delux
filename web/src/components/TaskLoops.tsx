@@ -1,0 +1,167 @@
+// The Tasks tab's Metrics view, by loop: what each loop closed over the period (per hour as it went,
+// and per hour of its runs), what it's on now, and the run time and tokens it took. The math is in
+// lib/taskLoops. Each loop keeps its color whatever the period: the loops that closed the most ever
+// get the palette's first colors, and the rest are Other.
+
+import { BarChart } from '@mantine/charts';
+import { Anchor, Group, Paper, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
+import { Link } from 'react-router';
+import { formatCount, formatHours } from '../lib/reporting';
+import { loopBucketLabel, loopName, type LoopRow, type TaskLoopMetrics } from '../lib/taskLoops';
+import { RelativeTime } from './Time';
+
+const NUMERIC = { fontVariantNumeric: 'tabular-nums' } as const;
+const n = (v: number) => v.toLocaleString();
+
+const BAR_LOOK = {
+  strokeDasharray: '0',
+  tooltipAnimationDuration: 120,
+  barProps: { stroke: 'var(--mantine-color-body)', strokeWidth: 1 },
+} as const;
+
+function Swatch({ color }: { color: string }) {
+  return <span aria-hidden className="am-tm-swatch" style={{ background: color }} />;
+}
+
+/** Tasks closed per hour of the loop's runs: "2.4", "0.3", or a dash with no run time. */
+function perRunHour(r: LoopRow): string {
+  const hours = r.runSeconds / 3600;
+  if (!r.closed || hours < 0.05) return '–';
+  const v = r.closed / hours;
+  return v < 0.05 ? '< 0.1' : v < 10 ? v.toFixed(1) : String(Math.round(v));
+}
+
+function tokensCell(r: LoopRow) {
+  if (r.tokens === null) {
+    return (
+      <Tooltip label="Its runs in this period were before tokens were counted by day">
+        <Text span size="sm" c="dimmed">
+          –
+        </Text>
+      </Tooltip>
+    );
+  }
+  const text = formatCount(r.tokens);
+  return r.tokensPartial ? (
+    <Tooltip label="Some of its days in this period were before tokens were counted by day: the real number is higher">
+      <Text span size="sm">
+        {text}+
+      </Text>
+    </Tooltip>
+  ) : (
+    text
+  );
+}
+
+export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days: number; periodText: string }) {
+  const colorOf = new Map(lm.series.map((s) => [s.key, s.color]));
+  const per = lm.unit;
+  const data = lm.buckets.map((b) => ({ when: loopBucketLabel(b.from, lm.unit, days), ...Object.fromEntries(lm.series.map((s) => [s.key, b.counts[s.key] ?? 0])) }));
+  const closed = lm.closedByLoops + lm.closedByOthers;
+  return (
+    <Paper withBorder p="md" radius="md" mb="md">
+      <Stack gap={4} mb="sm">
+        <Title order={2} size="h5">
+          Loops
+        </Title>
+        <Text size="xs" c="dimmed">
+          What each loop closed in the last {periodText}, what it's on now, and the run time and tokens it took. A task is a loop's when a run of it moved
+          the task or reported a commit for it, when its file says so (<code>Loop: boss</code>), or when its commit is one the loop reported.
+        </Text>
+      </Stack>
+      {closed > 0 && (
+        <>
+          <Text size="sm" fw={600} mt="xs">
+            Closed per {per}, by loop
+          </Text>
+          <BarChart
+            h={220}
+            data={data}
+            dataKey="when"
+            type="stacked"
+            series={lm.series.map((s) => ({ name: s.key, label: s.label, color: s.color }))}
+            withLegend
+            legendProps={{ verticalAlign: 'top', height: 40 }}
+            valueFormatter={n}
+            gridAxis="y"
+            yAxisProps={{ allowDecimals: false }}
+            xAxisProps={{ minTickGap: 24 }}
+            maxBarWidth={data.length > 60 ? 8 : 24}
+            {...BAR_LOOK}
+            mb="md"
+          />
+        </>
+      )}
+      {lm.rows.length === 0 ? (
+        <Text size="sm" c="dimmed" py="md" ta="center">
+          No loop ran or closed a task in the last {periodText}.
+        </Text>
+      ) : (
+        <Table.ScrollContainer minWidth={720} type="native">
+          <Table fz="sm" verticalSpacing={6} highlightOnHover aria-label="Loops by tasks closed">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Loop</Table.Th>
+                <Table.Th ta="right">Closed</Table.Th>
+                <Table.Th ta="right">
+                  <Tooltip label="Tasks closed per hour its runs took">
+                    <span>Per run hour</span>
+                  </Tooltip>
+                </Table.Th>
+                <Table.Th ta="right">In progress</Table.Th>
+                <Table.Th ta="right">Runs</Table.Th>
+                <Table.Th ta="right">Run time</Table.Th>
+                <Table.Th ta="right">Tokens</Table.Th>
+                <Table.Th ta="right">Tokens per task</Table.Th>
+                <Table.Th ta="right">Last closed</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {lm.rows.map((r) => (
+                <Table.Tr key={r.loop.id}>
+                  <Table.Td style={{ whiteSpace: 'nowrap' }}>
+                    <Group gap={6} wrap="nowrap">
+                      <Swatch color={colorOf.get(r.loop.id) ?? 'var(--am-series-other)'} />
+                      <Anchor component={Link} to={`/loops?${new URLSearchParams({ ...(r.loop.project ? { project: r.loop.project } : {}), id: r.loop.id })}`} size="sm">
+                        {loopName(r.loop)}
+                      </Anchor>
+                    </Group>
+                  </Table.Td>
+                  <Table.Td ta="right" style={NUMERIC} fw={r.closed ? 600 : undefined}>
+                    {n(r.closed)}
+                  </Table.Td>
+                  <Table.Td ta="right" style={NUMERIC}>
+                    {perRunHour(r)}
+                  </Table.Td>
+                  <Table.Td ta="right" style={NUMERIC}>
+                    {r.doing ? n(r.doing) : '–'}
+                  </Table.Td>
+                  <Table.Td ta="right" style={NUMERIC}>
+                    {n(r.runs)}
+                  </Table.Td>
+                  <Table.Td ta="right" style={NUMERIC}>
+                    {r.runSeconds > 0 ? formatHours(r.runSeconds / 3600) : '–'}
+                  </Table.Td>
+                  <Table.Td ta="right" style={NUMERIC}>
+                    {tokensCell(r)}
+                  </Table.Td>
+                  <Table.Td ta="right" style={NUMERIC}>
+                    {r.tokens !== null && r.closed ? `${formatCount(r.tokens / r.closed)}${r.tokensPartial ? '+' : ''}` : '–'}
+                  </Table.Td>
+                  <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
+                    {r.lastClosed ? <RelativeTime iso={new Date(r.lastClosed).toISOString()} size="sm" c="dimmed" /> : '–'}
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Table.ScrollContainer>
+      )}
+      {lm.closedByOthers > 0 && (
+        <Text size="xs" c="dimmed" mt="xs">
+          Closed outside a loop: {n(lm.closedByOthers)} ({lm.others.map((o) => `${o.name} ${n(o.closed)}`).join(', ')}).
+        </Text>
+      )}
+    </Paper>
+  );
+}

@@ -10,6 +10,7 @@ import {
   TASK_STATUS_LABEL,
   WORK_TYPES,
   type AgentView,
+  type LoopsResponse,
   type Task,
   type TaskComment,
   type TaskStatus,
@@ -72,6 +73,7 @@ import {
   type ProjectSummary,
 } from '../lib/tasks';
 import { DEFAULT_TASK_PERIOD, hasTopic, TASK_PERIODS, taskMetrics } from '../lib/taskMetrics';
+import { taskLoopMetrics } from '../lib/taskLoops';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
 import './TasksPage.css';
@@ -82,6 +84,10 @@ const DONE_SHOWN = 15;
 const DRAG_TYPE = 'application/x-am-task';
 
 const loadTasks = (signal: AbortSignal) => api.tasks(signal);
+const loadLoops = (signal: AbortSignal): Promise<LoopsResponse | null> => api.loops(signal);
+const noLoops = async (): Promise<LoopsResponse | null> => null;
+/** Loops change slower than the board, and their list is big: the Metrics view loads them less often. */
+const LOOPS_POLL_MS = 60_000;
 const loadAgents = (signal: AbortSignal) => api.agents(2, signal);
 
 const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
@@ -706,6 +712,32 @@ function TaskDrawer({
             </Box>
           )}
 
+          {shown && (shown.loop || shown.commit) && (
+            <Text size="sm">
+              {shown.loop && (
+                <>
+                  Loop: <b>{shown.loop}</b>
+                  {shown.commit ? ' · ' : ''}
+                </>
+              )}
+              {shown.commit && (
+                <>
+                  Commit:{' '}
+                  {shown.commitUrl ? (
+                    <Anchor href={shown.commitUrl} target="_blank" rel="noreferrer">
+                      <Code fz="xs">{shown.commit.slice(0, 7)}</Code>
+                    </Anchor>
+                  ) : (
+                    <Code fz="xs">{shown.commit.slice(0, 7)}</Code>
+                  )}{' '}
+                  <Text span size="xs" c="dimmed">
+                    (the work: <Code fz="xs">git show {shown.commit.slice(0, 7)}</Code>)
+                  </Text>
+                </>
+              )}
+            </Text>
+          )}
+
           {shown && (
             <Text size="xs" c="dimmed">
               Added <RelativeTime iso={shown.createdAt} inherit />
@@ -870,6 +902,11 @@ export function TasksPage() {
   const open = openKey ? (tasks.find((t) => t.key === openKey.toUpperCase() && (!openIn || fold(t.project) === fold(openIn))) ?? null) : null;
   const openGroups = useMemo(() => (open ? groupsOf(tasks.filter((t) => fold(t.project) === fold(open.project))) : groups), [open, tasks, groups]);
   const metrics = useMemo(() => (metricsView ? taskMetrics(filtered, Number(period.value), Date.now()) : null), [metricsView, filtered, period]);
+  const loopsPoll = usePolling(metricsView ? 'tasks:loops' : 'tasks:no-loops', metricsView ? loadLoops : noLoops, { intervalMs: metricsView ? LOOPS_POLL_MS : null });
+  const loopMetrics = useMemo(
+    () => (metricsView && loopsPoll.data ? taskLoopMetrics(filtered, loopsPoll.data.loops, Number(period.value), Date.now()) : null),
+    [metricsView, loopsPoll.data, filtered, period],
+  );
 
   async function move(task: TaskSummary, status: TaskStatus) {
     const current = tasks.find((t) => t.id === task.id);
@@ -997,6 +1034,7 @@ export function TasksPage() {
           {metrics ? (
             <TaskMetrics
               m={metrics}
+              loops={loopMetrics}
               periodText={period.text}
               allProjects={!project}
               topic={topic}
