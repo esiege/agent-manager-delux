@@ -1,12 +1,18 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **23** · Updated: **2026-12-04**
+Instructions version: **24** · Updated: **2026-12-04**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 24 · 2026-12-04
+
+- **One task, one commit**: where you can, finish each task in a commit of its own whose subject starts with the task's key as the board shows it (`T-1824: half the spiral, a clean top`). `agentctl done` links that commit to the task, as does `agentctl tasks done` (or `--commit <sha>`). The Tasks tab links each task to its commit, and a later session reads the work there (`git show <sha>`) instead of copying notes into the task, so say what matters in the commit message. The `done` line of the `CLAUDE.md` section changes: see step 5 of `$MANAGER_URL/update.md`.
+- **Loops get the credit for their tasks**: the Tasks tab's Metrics show what each loop closed per hour, what it has in progress, and its run time and tokens. A task is a loop's when a run of it moves the task (`agentctl tasks start|done`), reports a commit naming it (`T-12: ...`, `Task 12: ...`, `tasks 12 and 14 done`), or when the task's file has a `Loop: <loop name>` line. **If this project's loops work from task files**, give each task a loop owns that line under its title.
+- **Imported task folders keep up by themselves**: run `agentctl tasks import <the tasks folder>` once more with this version (one agent does it). From then on `agentctl done` and `loop end` send what changed in it in the background (no output, no tokens): no need to import again after moving a file. Numbered files keep their number as their key (`1824-....md` is `T-1824`) even when a few numbers repeat; tasks that had other keys move to theirs, keeping their history and comments. Nothing else changes in the `CLAUDE.md` section.
 
 ### Version 23 · 2026-12-04
 
@@ -187,7 +193,8 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
   where the kind of work is one of: feature, bugfix, testing, refactor, infra, docs, level-design,
   game-design, writing, art, community, planning, other. Run it again with the new type when the work changes kind.
 - When you finish a request that changed files: commit it (one commit, with a clear subject: it
-  becomes the report's name), then report it:
+  becomes the report's name; one task is one commit where it can be, its subject starting with the
+  task's key, such as `T-12: ...`), then report it:
   `node "$HOME/.agent-manager/agentctl.js" done "<2 to 5 short Markdown bullets: what you did>" --check "<what the person should see now>" --check "..."`
   Keep the checks few and concrete: where to look, and what they'll see there.
 - To ask the person for feedback (a design pick, "does this look right?", a sound check), ask on
@@ -285,11 +292,13 @@ A new release whose version raises MAJOR, or MINOR with too few stories, is stil
 
 The **Tasks** tab shows each project's tasks on a board: New, In progress (blocked ones marked) and Done. The person adds, moves and edits tasks there too.
 
-- **Importing task files**: `agentctl tasks import <folder>` reads Markdown task files into the board. It reads files in status folders (`todo`, `backlog`, `in-progress`, `blocked`, `done`, `retired`...) and files or folders named like a story (`story-12-...`, `bug-3-...`). A `Status:` line in a file saying Blocked or Dropped wins over its folder. The project is the folder's repo; `--game <name>` names another. `--dry-run` shows what it would add and change without sending anything, and `--skip <name>` leaves out a file or folder. Importing again updates the board, matching tasks by key or file even after a file moved to another status folder, and never makes duplicates. Each task's dates come from the repo's git history (added when its file was first committed; finished when it got to the done folder, or when its `Status:` line last changed), so the Tasks tab's Metrics show when the work was really done, not when it was imported.
-- **Keys**: a task's key looks like `O-8` (letters, a dash, a number). A file that has one keeps it, numbered files (`1763-boss.md`) become `T-1763`, and the rest get the next free `T-` number.
+- **Importing task files**: `agentctl tasks import <folder>` reads Markdown task files into the board, and remembers the folder: from then on `agentctl done` and `loop end` send what changed in it in the background (`agentctl tasks sync` does it at once). It reads files in status folders (`todo`, `backlog`, `in-progress`, `blocked`, `done`, `retired`...) and files or folders named like a story (`story-12-...`, `bug-3-...`). A `Status:` line in a file saying Blocked or Dropped wins over its folder. The project is the folder's repo; `--game <name>` names another. `--dry-run` shows what it would add and change without sending anything, and `--skip <name>` leaves out a file or folder. Importing again updates the board, matching tasks by file or key even after a file moved to another status folder, and never makes duplicates. A `Loop: <loop name>` line under a task's title says which loop it's for, and a finished task links the commit that finished it. Each task's dates come from the repo's git history (added when its file was first committed; finished when it got to the done folder, or when its `Status:` line last changed), so the Tasks tab's Metrics show when the work was really done, not when it was imported.
+- **Keys**: a task's key looks like `O-8` (letters, a dash, a number). A file that has one keeps it, numbered files (`1763-boss.md`) become `T-1763` (a number two files share goes to neither), and the rest get the next free `T-` number.
 - **Working on a task**: start your story with its key (`agentctl story "O-8: AnalyzeVision in one call" --type feature`). The board shows your session on the task while it works, and moves a New task to In progress.
 - **Comments**: the person can comment on a task on the Tasks tab. A comment comes into the session on the task (or the one that last changed it) as a message, and one that no session could take comes in when a session starts a story with the task's key. `agentctl tasks show <key>` shows them too, and `agentctl tasks list` names the tasks with comments to answer. Act on it if it asks for something, then answer: `agentctl tasks reply <key> "<your answer>"`.
-- **Moving and adding**: `agentctl tasks start|done|block|drop <key> [--note "<why>"]`, `agentctl tasks add "<title>" [--key O-9] [--body "<Markdown>"]`, `agentctl tasks edit <key>`, `agentctl tasks list [--status <status>] [--all]` and `agentctl tasks show <key>`. `--game` picks another project, and `--json` prints JSON.
+- **One task, one commit**: where you can, finish a task in a commit of its own whose subject starts with its key (`T-12: ...`). `agentctl done` links it to the task, as does `agentctl tasks done` (HEAD, when its subject names the task, or `--commit <sha>`). The Tasks tab links the task to it, and the next session reads the work there (`git show <sha>`) instead of copying notes into the task.
+- **Loops**: a task moved, or committed for, in a loop's run is that loop's; so is one whose file names it (`Loop: boss`). The Tasks tab's Metrics show what each loop closed per hour, has in progress, and took in run time and tokens.
+- **Moving and adding**: `agentctl tasks start|done|block|drop <key> [--note "<why>"] [--commit <sha>]`, `agentctl tasks add "<title>" [--key O-9] [--body "<Markdown>"]`, `agentctl tasks edit <key>`, `agentctl tasks list [--status <status>] [--all]` and `agentctl tasks show <key>`. `--game` picks another project, and `--json` prints JSON.
 
 ### Running a loop
 
