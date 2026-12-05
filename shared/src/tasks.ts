@@ -60,6 +60,27 @@ export function taskStatusOf(word: string | null | undefined): TaskStatus | null
   return STATUS_WORDS[folded] ?? STATUS_WORDS[folded.replace(/-/g, '')] ?? null;
 }
 
+/** How much a task matters next to the others; a task that doesn't say is Normal. */
+export const TASK_PRIORITIES = ['low', 'normal', 'high', 'extra-high'] as const;
+export type TaskPriority = (typeof TASK_PRIORITIES)[number];
+export const TASK_PRIORITY_LABEL: Record<TaskPriority, string> = { low: 'Low', normal: 'Normal', high: 'High', 'extra-high': 'Extra high' };
+
+const PRIORITY_WORDS: Record<string, TaskPriority> = {
+  low: 'low', minor: 'low', p3: 'low', p4: 'low',
+  normal: 'normal', medium: 'normal', default: 'normal', p2: 'normal',
+  high: 'high', important: 'high', p1: 'high',
+  'extra high': 'extra-high', extrahigh: 'extra-high', 'very high': 'extra-high', highest: 'extra-high', urgent: 'extra-high', critical: 'extra-high', top: 'extra-high', asap: 'extra-high', p0: 'extra-high',
+};
+
+/** "Extra high", "extra-high", "urgent", "P1"... as one of the priorities, or null. */
+export function taskPriorityOf(raw: string): TaskPriority | null {
+  const folded = raw.trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+  return PRIORITY_WORDS[folded] ?? PRIORITY_WORDS[folded.replace(/ /g, '')] ?? null;
+}
+
+/** Extra high first, Low last: for sorting. */
+export const taskPriorityRank = (p: TaskPriority | null | undefined): number => ({ 'extra-high': 0, high: 1, normal: 2, low: 3 })[p ?? 'normal'];
+
 export const TASK_LIMITS = {
   keyLength: 24,
   titleLength: 200,
@@ -207,6 +228,8 @@ export interface Task {
    */
   commit?: string | null;
   commitUrl?: string | null;
+  /** Missing or null is Normal. */
+  priority?: TaskPriority | null;
 }
 
 /** A task as lists carry it: without its body, history and comments. */
@@ -273,6 +296,8 @@ export interface TaskInput {
   /** The commit that did it (7 to 40 hex digits), and its web link. */
   commit?: string | null;
   commitUrl?: string | null;
+  /** low, normal, high or extra-high; null goes back to Normal. */
+  priority?: TaskPriority | null;
   /** True: only a new task; a key that's taken is refused instead of changed. */
   create?: boolean;
   test?: boolean;

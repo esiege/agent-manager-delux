@@ -21,7 +21,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
-import { TASK_KEY, TASK_LIMITS, normalizeTaskKey, numberedTaskKey, taskStatusOf, type TaskStatus, type WorkType } from '@agent-manager-delux/shared';
+import { TASK_KEY, TASK_LIMITS, normalizeTaskKey, numberedTaskKey, taskPriorityOf, taskStatusOf, type TaskPriority, type TaskStatus, type WorkType } from '@agent-manager-delux/shared';
 
 export interface ScannedTask {
   key?: string;
@@ -36,6 +36,8 @@ export interface ScannedTask {
   doneAt?: string;
   /** The loop its file names ("Loop: boss"), or the one its latest dated note names. */
   loop?: string;
+  /** What its "Priority:" line says, when it isn't Normal. */
+  priority?: TaskPriority;
   /** With `dates`, for one Done or Dropped: the commit that finished it, and its web link (agentctl adds it). */
   commit?: string;
   commitUrl?: string;
@@ -87,6 +89,13 @@ export function loopFromDoc(text: string): string | null {
     if (!latest || at >= latest.at) latest = { at, loop: m[2]!.trim() };
   }
   return latest?.loop ?? null;
+}
+
+/** The priority a task file's "Priority:" line names ("Priority: high", "**Priority:** P1"), or null. */
+export function priorityFromDoc(text: string): TaskPriority | null {
+  const line = /^[ \t]*(?:[-*>][ \t]*)?\*{0,2}priority\*{0,2}[ \t]*:\*{0,2}[ \t]*([^\n]+)$/im.exec(text)?.[1];
+  const word = line?.replace(/[`*_()[\]]+/g, ' ').trim();
+  return word ? (taskPriorityOf(word) ?? taskPriorityOf(word.split(/[\s,.;]+/)[0] ?? '')) : null;
 }
 
 /**
@@ -312,7 +321,18 @@ export function scanTaskFolder(folder: string, base: string, skip: readonly stri
     // The folder right under the imported one: the sprint, not a "Backend" folder inside it.
     const group = f.trail.length ? groupName(f.trail[0]!) : null;
     const loop = loopFromDoc(text);
-    const draft = { id, title: title.slice(0, TASK_LIMITS.titleLength), body: cut || null, status, type: typeOf(name.word ?? fromHeading?.word ?? null), group, source, ...(loop ? { loop } : {}) };
+    const priority = priorityFromDoc(text);
+    const draft = {
+      id,
+      title: title.slice(0, TASK_LIMITS.titleLength),
+      body: cut || null,
+      status,
+      type: typeOf(name.word ?? fromHeading?.word ?? null),
+      group,
+      source,
+      ...(loop ? { loop } : {}),
+      ...(priority && priority !== 'normal' ? { priority } : {}),
+    };
     if (!options.dates) return draft;
     const own = history?.byPath.get(rel.join('/'));
     const times = own ? null : fileTimes(f.doc);

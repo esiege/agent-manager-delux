@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { groupName, loopFromDoc, scanTaskFolder, statusFromDoc, wordsOf } from '../src/tasks';
+import { groupName, loopFromDoc, priorityFromDoc, scanTaskFolder, statusFromDoc, wordsOf } from '../src/tasks';
 
 let root: string;
 
@@ -171,6 +171,13 @@ describe('loops and numbers', () => {
     const notes = '## Notes\n- 2026-12-03 10:00 (Boss Loop [57ab1e]): looked at it\n- 2026-12-04 09:10 (task loop): closed\n';
     expect(loopFromDoc(notes)).toBe('task loop');
     expect(loopFromDoc('The game loop (main loop) runs at 60 Hz.')).toBeNull();
+  });
+
+  it('reads the priority a task file names', () => {
+    expect(priorityFromDoc('# Ice\n\nPriority: high\n')).toBe('high');
+    expect(priorityFromDoc('# Ice\n**Priority:** P0 (the demo needs it)\n')).toBe('extra-high');
+    expect(priorityFromDoc('- Priority: Extra high\n')).toBe('extra-high');
+    expect(priorityFromDoc('No priority here: high hopes.')).toBeNull();
   });
 
   it('keeps numbers as keys when only a few repeat by accident, and drops a title number that is the key', () => {

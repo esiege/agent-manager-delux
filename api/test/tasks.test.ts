@@ -263,6 +263,16 @@ describe('tasks', () => {
     expect((await item('Twisted Vanworld', 'T-1824')).comments?.[0]?.text).toBe('Half the spiral?');
   });
 
+  it('keeps a priority: words for it are taken, Normal is not stored, and an edit without one keeps it', async () => {
+    const a = (await save({ title: 'Ice on the lake', priority: 'Extra high' })).body as TaskWriteResponse;
+    expect(a.stored.priority).toBe('extra-high');
+    expect((await save({ key: a.stored.key, note: 'Shader first' })).status).toBe(200);
+    expect((await list()).tasks.find((t) => t.key === a.stored.key)!.priority).toBe('extra-high');
+    expect(((await save({ key: a.stored.key, priority: 'normal' })).body as TaskWriteResponse).stored.priority).toBeUndefined();
+    expect(((await save({ key: a.stored.key, priority: 'P1' })).body as TaskWriteResponse).stored.priority).toBe('high');
+    expect((await save({ key: a.stored.key, priority: 'soonish' })).status).toBe(400);
+  });
+
   it('lets the owner add, move and delete tasks; a machine key cannot delete', async () => {
     const res = await call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project: 'Twisted Vanworld', title: 'Owner idea' } });
     const added = (res.body as TaskWriteResponse).stored;

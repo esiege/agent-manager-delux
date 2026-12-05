@@ -1,7 +1,21 @@
 // The Tasks tab's arithmetic: projects and their progress, the board's columns, and which live
 // sessions are on which task (a session whose story starts with the task's key).
 
-import { compareTaskKeys, countTasks, taskKeyOf, type AgentView, type TaskStatus, type TaskSummary } from '@agent-manager-delux/shared';
+import {
+  TASK_KEY,
+  TASK_LIMITS,
+  WORK_TYPES,
+  compareTaskKeys,
+  countTasks,
+  normalizeTaskKey,
+  taskKeyOf,
+  taskPriorityRank,
+  type AgentView,
+  type TaskPriority,
+  type TaskStatus,
+  type TaskSummary,
+  type WorkType,
+} from '@agent-manager-delux/shared';
 
 /** The board's columns. Blocked tasks sit in In progress, marked; dropped ones in Done when shown. */
 export const COLUMNS = [
@@ -83,10 +97,109 @@ export function summarizeProjects(tasks: readonly TaskSummary[], on: Map<string,
 export function columnTasks(column: ColumnId, tasks: readonly TaskSummary[], on: Map<string, AgentView[]>, showDropped: boolean): TaskSummary[] {
   const statuses: readonly TaskStatus[] = COLUMNS.find((c) => c.id === column)!.statuses;
   const list = tasks.filter((t) => statuses.includes(t.status) && (showDropped || t.status !== 'dropped'));
-  if (column === 'new') return list.sort((a, b) => compareTaskKeys(a.key, b.key));
+  const priority = (a: TaskSummary, b: TaskSummary) => taskPriorityRank(a.priority) - taskPriorityRank(b.priority);
+  if (column === 'new') return list.sort((a, b) => priority(a, b) || compareTaskKeys(a.key, b.key));
   if (column === 'done') return list.sort((a, b) => (b.doneAt ?? b.updatedAt).localeCompare(a.doneAt ?? a.updatedAt) || compareTaskKeys(b.key, a.key));
   const rank = (t: TaskSummary) => (on.has(taskRef(t.project, t.key)) ? 0 : t.status === 'blocked' ? 2 : 1);
-  return list.sort((a, b) => rank(a) - rank(b) || (b.startedAt ?? b.updatedAt).localeCompare(a.startedAt ?? a.updatedAt));
+  return list.sort((a, b) => rank(a) - rank(b) || priority(a, b) || (b.startedAt ?? b.updatedAt).localeCompare(a.startedAt ?? a.updatedAt));
+}
+
+/** How a priority shows on a card; Normal shows nothing. */
+export const PRIORITY_COLOR: Record<TaskPriority, string | null> = { low: 'gray', normal: null, high: 'orange', 'extra-high': 'red' };
+
+// ---- A new task from one box of text ----
+
+export interface TaskDraft {
+  project: string | null;
+  /** A key it starts with ("O-009: ..."); null takes the next T-<n>. */
+  key: string | null;
+  title: string;
+  body: string | null;
+  type: WorkType | null;
+  group: string | null;
+}
+
+/** The kind of work a title's words name, the more telling first. */
+const TYPE_WORDS: [WorkType, RegExp][] = [
+  ['bugfix', /\b(bugs?|fix(es|ed|ing)?|broken|breaks|crash(es|ed|ing)?|errors?|regressions?|glitch(es|y)?|doesn'?t work|not working|fails?|failing)\b/],
+  ['testing', /\b(tests?|testing|test coverage|playtest(s|ing)?)\b/],
+  ['refactor', /\b(refactor(s|ing)?|clean ?up|tidy|simplify)\b/],
+  ['docs', /\b(docs?|documentation|readme)\b/],
+  ['infra', /\b(deploy(s|ment)?|ci|pipeline|infra(structure)?|hosting|build server)\b/],
+  ['level-design', /\b(levels?|maps?|biomes?|layouts?)\b/],
+  ['art', /\b(art|sprites?|textures?|models?|animations?|icons?|shaders?|vfx|gfx|visuals?)\b/],
+  ['game-design', /\b(balance|balancing|mechanics?|gameplay|difficulty|economy)\b/],
+  ['writing', /\b(dialogue|dialog|lore|story text|copy|captions?)\b/],
+  ['community', /\b(discord|community|trailer|steam page|newsletter)\b/],
+  ['planning', /\b(plan|planning|roadmap|spec|research|investigate)\b/],
+];
+const FEATURE_START = /^(add|make|let|allow|support|show|new|implement|build|create|enable)\b/;
+
+/** The kind of work a title names, or null when it says nothing telling. */
+export function workTypeOf(title: string): WorkType | null {
+  const t = title.toLowerCase();
+  for (const [type, words] of TYPE_WORDS) if (words.test(t)) return type;
+  return FEATURE_START.test(t) ? 'feature' : null;
+}
+
+/** A first line longer than this gives its first sentence as the title. */
+const TITLE_SOFT = 120;
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * A task from free text: the first line is the title (its first sentence when the line runs long),
+ * the rest the description. A key it starts with ("O-009: ...") is its key; "Kind: art" or "Group:
+ * Sprint 24" lines say those outright, else the kind comes from the title's words and the group from
+ * a group of the project the text names. The project is the one given, else one the text names.
+ */
+export function draftTask(text: string, opts: { project: string | null; projects: readonly string[]; groups: readonly string[] }): TaskDraft | null {
+  let type: WorkType | null = null;
+  let group: string | null = null;
+  // Lines that say the kind or group outright are taken out of the text.
+  const lines = text
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .filter((line) => {
+      const said = /^\s*(kind|type|group|sprint)\s*:\s*(.+?)\s*$/i.exec(line);
+      if (!said) return true;
+      const value = said[2]!;
+      if (/^(kind|type)$/i.test(said[1]!)) {
+        const known = WORK_TYPES.find((w) => w === value.toLowerCase().replace(/\s+/g, '-'));
+        if (!known) return true;
+        type = known;
+      } else group = value.slice(0, TASK_LIMITS.groupLength);
+      return false;
+    });
+  while (lines.length && !lines[0]!.trim()) lines.shift();
+  if (!lines.length) return null;
+  let first = lines[0]!.replace(/^\s*(#+|[-*])\s+/, '').trim();
+  let rest = lines.slice(1).join('\n').trim();
+  let key: string | null = null;
+  const keyed = /^([A-Za-z][A-Za-z0-9]{0,15}-\d{1,6})\s*[:.–—-]\s*(.*)$/.exec(first);
+  if (keyed && TASK_KEY.test(keyed[1]!) && keyed[2]!.trim()) {
+    key = normalizeTaskKey(keyed[1]!);
+    first = keyed[2]!.trim();
+  }
+  let title = first;
+  if (first.length > TITLE_SOFT) {
+    const sentence = /^(.{12,120}?[.!?])\s+(.+)$/s.exec(first);
+    if (sentence) {
+      title = sentence[1]!;
+      rest = [sentence[2]!.trim(), rest].filter(Boolean).join('\n\n');
+    } else {
+      // One long run with no sentence end: a short title, and all of it as the description.
+      title = `${first.slice(0, 100).replace(/\s+\S*$/, '')}…`;
+      rest = [first, rest].filter(Boolean).join('\n\n');
+    }
+  }
+  // A one-sentence title doesn't keep its full stop.
+  title = title.replace(/(?<!\.)\.$/, '').slice(0, TASK_LIMITS.titleLength);
+  if (!title) return null;
+  const lower = ` ${text.toLowerCase()} `;
+  const named = (name: string) => name.length >= 3 && new RegExp(`[^a-z0-9]${escapeRegExp(name.toLowerCase())}[^a-z0-9]`).test(lower);
+  const project = opts.project ?? opts.projects.find(named) ?? opts.projects[0] ?? null;
+  group ??= [...opts.groups].sort((a, b) => b.length - a.length).find(named) ?? null;
+  return { project, key, title, body: rest ? rest.slice(0, TASK_LIMITS.bodyLength) : null, type: type ?? workTypeOf(title), group };
 }
 
 /** Whether a task matches the search: its key, title, group or note, any words in any order. */
