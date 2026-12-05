@@ -50,6 +50,7 @@ import {
   maskSecrets,
   LOOP_SUMMARY_LENGTH,
   mergeUsage,
+  totalTokens,
   validateLoopComment,
   validateLoopEnd,
   validateLoopStatus,
@@ -1518,6 +1519,9 @@ export async function countForLoop(
   if (what.usage?.length) {
     loop = { ...loop, usageTotals: mergeUsage(loop.usageTotals, what.usage) };
     if (latest) loop = { ...loop, runs: [{ ...latest, usage: mergeUsage(latest.usage, what.usage) }, ...rest] };
+    // By day too, so the Tasks tab can weigh a loop's tokens against the tasks it closed in any period.
+    const tokens = what.usage.reduce((sum, u) => sum + totalTokens(u), 0);
+    if (tokens > 0) loop = countDay(loop, what.at, (d) => ({ ...d, tokens: (d.tokens ?? 0) + tokens }));
   }
   // What the run's replies ran at: each model and effort once, in the order seen.
   const engine = what.engine;

@@ -99,6 +99,8 @@ describe('loops', () => {
     // Ended when the agent said so; the tokens that came after still count for the run.
     expect(loop!.runs[0]).toMatchObject({ endedAt: '2026-11-30T12:05:00.000Z', note: 'Nerfed the Hornbuss', idle: false, results: 1 });
     expect(loop!.runs[0]!.usage[0]).toMatchObject({ output: 1000 });
+    // And by day, for weighing them against the tasks the loop closed.
+    expect(loop!.days?.['2026-11-30']?.tokens).toBe(1000);
   });
 
   it('ends a run the agent never ended when the request does, and counts idle runs', async () => {

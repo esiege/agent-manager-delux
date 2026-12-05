@@ -1825,6 +1825,8 @@ export interface LoopDay {
   /** Seconds spent in each status the loop named, and how many times it entered each. */
   statusSeconds: Record<string, number>;
   statusCounts: Record<string, number>;
+  /** Tokens its runs used that day, every model together. Missing on days from before these were kept. */
+  tokens?: number;
 }
 
 /** What the loop says it's doing now, and since when. */
