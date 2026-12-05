@@ -13,6 +13,7 @@ import {
   type KeyScope,
   type Loop,
   type MachineKey,
+  type MachineHardware,
   type MachineRecord,
   type ProjectSettingsRecord,
   type ReleaseSettingsRecord,
@@ -110,6 +111,8 @@ export interface Store {
   putPerfSession(session: PerfSession): Promise<void>;
   /** Sessions whose lastSeen is at or after `since`, newest first. */
   listPerfSessions(since: string, limit: number): Promise<PerfSession[]>;
+  /** The machine and hardware of every session whose lastSeen is at or after `since`, newest first. */
+  listPerfHardware(since: string): Promise<MachineHardware[]>;
   /** Stores the samples that aren't stored yet (by id) and returns those. */
   addPerfSamples(samples: PerfSample[]): Promise<PerfSample[]>;
   /** The session's latest `limit` samples, oldest first. */

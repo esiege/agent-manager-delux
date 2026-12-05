@@ -1,5 +1,6 @@
 // Merging machines: a game that makes a new id for the same PC (after a reinstall, or a new build
-// in a new folder) shows that PC as many machines. Giving those ids one name counts them as one.
+// in a new folder) shows that PC as many machines. The manager counts ids that report the same
+// hardware as one machine on its own (shared/src/machineGroups.ts); a name given here goes first.
 
 import type { PerfSession } from '@agent-manager-delux/shared';
 import { Button, Group, Modal, MultiSelect, Stack, Text, TextInput } from '@mantine/core';
@@ -78,8 +79,8 @@ export function MergeMachines({ sessions, names, onSaved }: Props) {
       <Modal opened={opened} onClose={() => setOpened(false)} title="Merge machines" size="lg">
         <Stack gap="sm">
           <Text size="sm">
-            A game that makes a new id each time it is installed shows the same PC as several machines. Give those ids one name and they count as one machine
-            here, in the Crashes tab and in <code>agentctl perf --machine</code>.
+            Ids that report the same CPU, GPU and memory already count as one machine, under the name the PC sent or its hardware. Give ids one name here to
+            merge others, or a different name to keep one apart. Names show here, in the Crashes tab and in <code>agentctl perf --machine</code>.
           </Text>
           {gpus.length > 0 && (
             <Stack gap={4}>
@@ -114,7 +115,7 @@ export function MergeMachines({ sessions, names, onSaved }: Props) {
             value={name}
             onChange={(e) => setName(e.currentTarget.value)}
             maxLength={40}
-            description="An empty name un-merges them: each shows as its id again."
+            description="An empty name clears the names you gave: the ids go back to the name their hardware gives them."
           />
           {error && (
             <Text size="xs" c="red">

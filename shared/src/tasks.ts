@@ -67,6 +67,8 @@ export const TASK_LIMITS = {
   groupLength: 120,
   sourceLength: 300,
   noteLength: 1000,
+  loopLength: 120,
+  commitUrlLength: 500,
   /** Steps kept on a task (status changes with who made them); the oldest drop off. */
   historyKept: 30,
   /** Tasks sent in one import. */
@@ -90,6 +92,9 @@ export const AUTO_TASK_PREFIX = 'T';
 /** The key of a task known by its number alone ("task 1763" → "T-1763"). */
 export const numberedTaskKey = (n: number | string): string => `${AUTO_TASK_PREFIX}-${Number(n)}`;
 
+/** A commit id: 7 to 40 hex digits. */
+export const COMMIT_SHA = /^[0-9a-f]{7,40}$/i;
+
 /** The task key a story starts with ("O-008: one call for AnalyzeVision" → "O-008", "Task 1763: ..." → "T-1763"), or null. */
 export function taskKeyOf(story: string | null | undefined): string | null {
   if (!story) return null;
@@ -97,6 +102,21 @@ export function taskKeyOf(story: string | null | undefined): string | null {
   if (m) return normalizeTaskKey(m[1]!);
   const numbered = /^\s*task\s*#?\s*(\d{1,6})(?=$|[\s:.,;)\]—–-])/i.exec(story);
   return numbered ? numberedTaskKey(numbered[1]!) : null;
+}
+
+/**
+ * Every task a commit's subject or a report's title names: the key it starts with ("T-12: ...",
+ * "Task 1763: ..."), and "task 1763" or "tasks 1690, 1688 and 1705" anywhere in it. At most 10.
+ */
+export function taskKeysIn(text: string | null | undefined): string[] {
+  if (!text) return [];
+  const keys = new Set<string>();
+  const lead = taskKeyOf(text);
+  if (lead) keys.add(lead);
+  for (const m of text.matchAll(/\btasks?\s*#?\s*(\d{1,6}(?:\s*(?:,|&|and)\s*#?\d{1,6})*)\b/gi)) {
+    for (const n of m[1]!.match(/\d+/g) ?? []) keys.add(numberedTaskKey(n));
+  }
+  return [...keys].slice(0, 10);
 }
 
 /** One change of status, with who made it: an agent's name, or "you" for the owner. */
@@ -170,11 +190,23 @@ export interface Task {
   commentCount?: number;
   openComments?: number;
   /**
-   * It came in Done or Dropped from an import that didn't say when it was finished, so doneAt is
-   * when it was imported. False once a date is known or its status changes here; missing on tasks
-   * from before it was kept (doneDateUnknown tells those apart).
+   * Finished by an import (its file got to done), not here. True when the import didn't say when, so
+   * doneAt is when it was imported; false when the file said (or the import saw it finish). Dropped
+   * when its status changes here; missing on tasks from before it was kept (doneDateUnknown tells
+   * those apart).
    */
   importedDone?: boolean;
+  /**
+   * The loop that last moved it (to In progress or Done) or committed work for it: the loop's name,
+   * or what its file's `Loop:` line says ("boss"). Missing when no loop did.
+   */
+  loop?: string | null;
+  /**
+   * The commit that did it, and its web link: one task is one commit where it can be, so a later
+   * session reads the work there (git show) instead of carrying notes.
+   */
+  commit?: string | null;
+  commitUrl?: string | null;
 }
 
 /** A task as lists carry it: without its body, history and comments. */
@@ -236,6 +268,11 @@ export interface TaskInput {
   group?: string | null;
   source?: string | null;
   note?: string | null;
+  /** The loop doing it, by name (agentctl sends the session's loop run). */
+  loop?: string | null;
+  /** The commit that did it (7 to 40 hex digits), and its web link. */
+  commit?: string | null;
+  commitUrl?: string | null;
   /** True: only a new task; a key that's taken is refused instead of changed. */
   create?: boolean;
   test?: boolean;
@@ -264,7 +301,7 @@ export interface TaskImportDates {
   doneAt?: string;
 }
 
-/** POST /api/v1/tasks/import: many tasks of one project at once, matched by key, then by source. */
+/** POST /api/v1/tasks/import: many tasks of one project at once, matched by their file (source), then by key. */
 export interface TaskImportInput {
   project: string;
   agentId?: string;
@@ -281,6 +318,8 @@ export interface TaskImportResponse {
   updated: string[];
   unchanged: string[];
   warnings: string[];
+  /** Tasks moved to the key their file gives ("T-1629 → T-1824"), keeping all else. */
+  rekeyed?: string[];
 }
 
 /** POST /api/v1/tasks/delete, as the owner. */

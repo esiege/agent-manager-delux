@@ -27,6 +27,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req } from '../http';
+import { machineNamesFor } from '../machineNames';
 import { UnrealCrashError, readUnrealCrash, scrub, summarizeUnrealCrash } from '../unrealCrash';
 import { askAboutCrash, crashAnswer } from './feedback';
 
@@ -95,7 +96,7 @@ export async function recordCrash(
   if (input.test) return { crash, added: !existing };
 
   if (!existing && kind !== 'test') {
-    const names = await ctx.store.getMachineNames();
+    const names = await machineNamesFor(ctx);
     const feedback = await askAboutCrash(ctx, crash, origin, names[crash.machine] ?? null);
     crash.feedbackId = feedback.id;
   }
@@ -190,7 +191,7 @@ export const listCrashes: Handler = async (req, ctx) => {
   const tests = q.get('tests') === '1' || q.get('tests') === 'true';
   const now = ctx.now();
   const since = new Date(now.getTime() - days * 86_400_000).toISOString();
-  const names = await ctx.store.getMachineNames();
+  const names = await machineNamesFor(ctx);
   const found = (await ctx.store.listCrashes(since, MAX_CRASHES + 1)).filter(
     (c) =>
       (tests || c.kind !== 'test') &&
@@ -212,7 +213,7 @@ export const crashDetail: Handler = async (req, ctx) => {
   const body: CrashDetailResponse = {
     now: ctx.now().toISOString(),
     crash,
-    machineNames: await ctx.store.getMachineNames(),
+    machineNames: await machineNamesFor(ctx),
     answer: crashAnswer(feedback),
   };
   return ok(body);
@@ -221,7 +222,7 @@ export const crashDetail: Handler = async (req, ctx) => {
 /** GET /api/v1/machine-names, as the owner or with a machine key. */
 export const machineNames: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
-  const body: MachineNamesResponse = { names: await ctx.store.getMachineNames() };
+  const body: MachineNamesResponse = { names: await machineNamesFor(ctx) };
   return ok(body);
 };
 
@@ -249,6 +250,6 @@ export const setMachineName: Handler = async (req, ctx) => {
     else delete names[machine];
   }
   await ctx.store.putMachineNames(names);
-  const body: MachineNamesResponse = { names };
+  const body: MachineNamesResponse = { names: await machineNamesFor(ctx) };
   return ok(body);
 };

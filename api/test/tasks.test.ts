@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   OWNER_WRITE_HEADER,
   type CreateKeyResponse,
+  type LoopRunResponse,
   type TaskCommentResponse,
   type TaskDetailResponse,
   type TaskImportResponse,
@@ -11,6 +12,7 @@ import {
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
+import { startLoopRun } from '../src/handlers/loops';
 import { commentOnTask, deleteTask, importTasks, listTasks, saveTask, taskItem } from '../src/handlers/tasks';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -182,6 +184,75 @@ describe('tasks', () => {
     // A finished task stays finished.
     await story('O-009 follow-up');
     expect((await item('Twisted Vanworld', 'O-009')).status).toBe('done');
+  });
+
+  it('keeps the loop and commit a task is sent with, and drops a link that named another commit', async () => {
+    const sha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+    const done = (await save({ key: 'T-5', title: 'Spiral tower', status: 'done', loop: 'Level loop', commit: sha.toUpperCase(), commitUrl: `https://github.com/o/r/commit/${sha}` }))
+      .body as TaskWriteResponse;
+    expect(done.stored).toMatchObject({ loop: 'Level loop', commit: sha, commitUrl: `https://github.com/o/r/commit/${sha}` });
+    expect((await list()).tasks[0]).toMatchObject({ loop: 'Level loop', commit: sha });
+    // Sent again as it is: unchanged. A note leaves the loop and commit as they were.
+    expect((await save({ key: 'T-5', note: 'Tour filmed' })).body).toMatchObject({ stored: { loop: 'Level loop', commit: sha } });
+    // Another commit without its link: the old link named the old commit.
+    const next = (await save({ key: 'T-5', commit: 'abcdef1' })).body as TaskWriteResponse;
+    expect(next.stored.commit).toBe('abcdef1');
+    expect(next.stored.commitUrl).toBeUndefined();
+    expect((await save({ key: 'T-5', loop: null })).body).not.toHaveProperty('stored.loop');
+    expect((await save({ key: 'T-5', commit: 'not-a-sha' })).status).toBe(400);
+    expect((await save({ key: 'T-5', commitUrl: 'javascript:alert(1)' })).status).toBe(400);
+  });
+
+  it("links a reported commit to the task its subject or story starts with, and the loop whose run it was", async () => {
+    await save({ key: 'T-1763', title: 'Boss arena lights' });
+    await save({ key: 'T-1800', title: 'Spiral tower' });
+    const run = (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Task loop' } })).body as LoopRunResponse;
+    // The story starts the task, and names the loop on it.
+    await call(report, 'POST', '/api/v1/report', { key, body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', story: 'Task 1763: arena lights', loop: run.stored.id } });
+    expect(await item('Twisted Vanworld', 'T-1763')).toMatchObject({ status: 'doing', loop: 'Task loop' });
+    // The commit's subject names another task: that one gets the commit.
+    const result = { title: 'T-1800: half the spiral, a clean top', summary: 'Done.', commit: 'c0ffee1234', commitUrl: 'https://github.com/o/r/commit/c0ffee1234' };
+    await call(report, 'POST', '/api/v1/report', { key, body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', loop: run.stored.id, result } });
+    expect(await item('Twisted Vanworld', 'T-1800')).toMatchObject({ status: 'new', loop: 'Task loop', commit: 'c0ffee1234', commitUrl: result.commitUrl });
+    // A subject with no key: the story's task gets it. Outside a loop, no loop is named.
+    await save({ key: 'T-1900', title: 'Fog' });
+    await call(report, 'POST', '/api/v1/report', {
+      key,
+      body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', story: 'T-1900: fog', result: { title: 'Thicker fog', summary: 'Done.', commit: 'beef123' } },
+    });
+    const fog = await item('Twisted Vanworld', 'T-1900');
+    expect(fog).toMatchObject({ commit: 'beef123' });
+    expect(fog.loop).toBeUndefined();
+    // A title naming several tasks links each.
+    await call(report, 'POST', '/api/v1/report', {
+      key,
+      body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', loop: run.stored.id, result: { title: 'Boss tasks 1763 and 1900 done: films judged', summary: 'Done.', commit: 'abc1234' } },
+    });
+    expect(await item('Twisted Vanworld', 'T-1763')).toMatchObject({ commit: 'abc1234', loop: 'Task loop' });
+    expect(await item('Twisted Vanworld', 'T-1900')).toMatchObject({ commit: 'abc1234', loop: 'Task loop' });
+  });
+
+  it("moves a file's task to the key its number gives, and one holding that key out of the way", async () => {
+    const imp = (tasks: unknown[], test = false) =>
+      call(importTasks, 'POST', '/api/v1/tasks/import', { key, body: { project: 'Twisted Vanworld', agentId: SESSION, tasks, ...(test ? { test } : {}) } });
+    // Imported when numbers weren't keys: file 1824 got T-1, file 1 got T-2.
+    await imp([
+      { title: 'Spiral tower', source: 'Tasks/1824-spiral-tower.md' },
+      { title: 'First task', source: 'Tasks/1-first.md', status: 'done' },
+    ]);
+    await call(commentOnTask, 'POST', '/api/v1/tasks/comment', { owner: true, body: { project: 'Twisted Vanworld', key: 'T-1', text: 'Half the spiral?' } });
+    // A dry run moves nothing.
+    expect((await imp([{ key: 'T-1', title: 'First task', source: 'Tasks/1-first.md', status: 'done' }], true)).body).toMatchObject({ rekeyed: ['T-1 → T-3', 'T-2 → T-1'] });
+    expect((await list()).tasks.map((t) => `${t.key} ${t.title}`).sort()).toEqual(['T-1 Spiral tower', 'T-2 First task']);
+
+    const res = (await imp([
+      { key: 'T-1', title: 'First task', source: 'Tasks/1-first.md', status: 'done' },
+      { key: 'T-1824', title: 'Spiral tower', source: 'Tasks/1824-spiral-tower.md' },
+    ])).body as TaskImportResponse;
+    expect(res.rekeyed).toEqual(['T-1 → T-1825', 'T-2 → T-1', 'T-1825 → T-1824']);
+    expect((await list()).tasks.map((t) => `${t.key} ${t.title}`).sort()).toEqual(['T-1 First task', 'T-1824 Spiral tower']);
+    // The comment went with its task.
+    expect((await item('Twisted Vanworld', 'T-1824')).comments?.[0]?.text).toBe('Half the spiral?');
   });
 
   it('lets the owner add, move and delete tasks; a machine key cannot delete', async () => {
