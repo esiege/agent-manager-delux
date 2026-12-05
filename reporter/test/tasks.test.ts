@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -109,5 +110,38 @@ describe('scanTaskFolder', () => {
     const [t] = scanTaskFolder(join(root, 'Tasks/todo'), root).tasks;
     expect(t).toMatchObject({ status: 'new', title: '2026 roadmap' });
     expect(t!.key).toBeUndefined();
+  });
+});
+
+describe('dates from git', () => {
+  function commit(when: string, message: string) {
+    const env = { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when };
+    execFileSync('git', ['-C', root, 'add', '-A'], { stdio: 'ignore', env });
+    execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', message], { stdio: 'ignore', env });
+  }
+
+  it('dates a task from when its file was first committed, and finished from when it got to done or its status line said so', () => {
+    execFileSync('git', ['-C', root, 'init', '-q'], { stdio: 'ignore' });
+    file('Tasks/todo/12-boss-attacks.md', '# Boss attacks\n');
+    file('Tasks/stories/story-31.md', '# Dens\n\nStatus: To do\n');
+    commit('2026-10-01T09:00:00Z', 'Add tasks');
+    mkdirSync(join(root, 'Tasks/done'), { recursive: true });
+    renameSync(join(root, 'Tasks/todo/12-boss-attacks.md'), join(root, 'Tasks/done/12-boss-attacks.md'));
+    commit('2026-10-05T09:00:00Z', 'Boss attacks done');
+    file('Tasks/stories/story-31.md', '# Dens\n\nStatus: Done\n');
+    file('Tasks/done/12-boss-attacks.md', '# Boss attacks\n\nNotes after it was done.\n');
+    commit('2026-10-07T09:00:00Z', 'Dens done; notes');
+    // Not committed yet: it goes by the file's own times.
+    file('Tasks/todo/40-title-screen.md', '# Title screen\n');
+
+    const before = Date.now() - 60_000;
+    const scan = scanTaskFolder(join(root, 'Tasks'), root, [], { dates: true });
+    const tasks = byTitle(scan);
+    expect(tasks['Boss attacks']).toMatchObject({ key: 'T-12', status: 'done', createdAt: '2026-10-01T09:00:00.000Z', doneAt: '2026-10-05T09:00:00.000Z' });
+    expect(tasks['Dens']).toMatchObject({ status: 'done', createdAt: '2026-10-01T09:00:00.000Z', doneAt: '2026-10-07T09:00:00.000Z' });
+    expect(tasks['Title screen']!.doneAt).toBeUndefined();
+    expect(Date.parse(tasks['Title screen']!.createdAt!)).toBeGreaterThan(before);
+    // Without dates asked for, none are sent.
+    expect(scanTaskFolder(join(root, 'Tasks'), root).tasks.some((t) => t.createdAt || t.doneAt)).toBe(false);
   });
 });

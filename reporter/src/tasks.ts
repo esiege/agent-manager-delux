@@ -11,7 +11,11 @@
 // Keys: an id at the start of the heading or the name ("Story AC-01: ...", "O-008-...", "1763-...").
 // Numbers become T-<n>. Ids that more than one task has (story 08 of every sprint) are left out, and
 // the manager gives those tasks the next free T-<n>, matched again later by their source.
+// Dates (for the Tasks tab's metrics) come from git: a task was added when its file was first
+// committed (in any status folder), and finished when it got to the done folder, or, for a "Status:"
+// line, when its file was last committed. A file git doesn't know goes by its own times.
 
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { TASK_KEY, TASK_LIMITS, normalizeTaskKey, numberedTaskKey, taskStatusOf, type TaskStatus, type WorkType } from '@agent-manager-delux/shared';
@@ -24,6 +28,9 @@ export interface ScannedTask {
   type: WorkType | null;
   group: string | null;
   source: string;
+  /** With `dates`: when its file was first committed, and for one Done or Dropped, when it was finished. */
+  createdAt?: string;
+  doneAt?: string;
 }
 
 export interface ScanResult {
@@ -171,16 +178,86 @@ function walk(dir: string, trail: string[], status: TaskStatus | null, skip: Set
   }
 }
 
+/** A task's source: its path from the repo without the status folders, so it stays the same when its file moves. */
+const sourceOf = (parts: readonly string[]) => parts.filter((part, i) => i === parts.length - 1 || folderStatus(part) === null).join('/');
+
+interface Span {
+  first: string;
+  last: string;
+}
+
+export interface GitDates {
+  /** By path from the repo, folders too (a folder's span covers the files in it). */
+  byPath: Map<string, Span>;
+  /** The same by source: a file in todo/ and later in done/ is one. */
+  bySource: Map<string, Span>;
+}
+
+function widen(map: Map<string, Span>, key: string, at: string) {
+  const span = map.get(key);
+  if (!span) map.set(key, { first: at, last: at });
+  else {
+    if (at < span.first) span.first = at;
+    if (at > span.last) span.last = at;
+  }
+}
+
+/** When each file under `folder` was first and last committed, from one git log; null when git can't say. */
+export function gitDates(base: string, folder: string): GitDates | null {
+  let out: string;
+  try {
+    out = execFileSync('git', ['-C', base, '-c', 'core.quotepath=off', 'log', '--format=%x01%aI', '--name-only', '--no-renames', '--', relative(base, folder) || '.'], {
+      encoding: 'utf8',
+      maxBuffer: 512 * 1024 * 1024,
+      timeout: 120_000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  } catch {
+    return null;
+  }
+  const dates: GitDates = { byPath: new Map(), bySource: new Map() };
+  let at = '';
+  for (const raw of out.split('\n')) {
+    const line = raw.trim();
+    if (line.startsWith('\x01')) {
+      const ms = Date.parse(line.slice(1));
+      at = Number.isNaN(ms) ? '' : new Date(ms).toISOString();
+      continue;
+    }
+    if (!line || !at) continue;
+    const parts = line.split('/');
+    for (let i = parts.length; i > 0; i--) {
+      widen(dates.byPath, parts.slice(0, i).join('/'), at);
+      widen(dates.bySource, sourceOf(parts.slice(0, i)), at);
+    }
+  }
+  return dates;
+}
+
+/** A file's own times, for one git doesn't know: made (or last changed, where that's earlier) and last changed. */
+function fileTimes(path: string): Span | null {
+  try {
+    const st = statSync(path);
+    const changed = st.mtimeMs;
+    const made = st.birthtimeMs > 0 ? Math.min(st.birthtimeMs, changed) : changed;
+    return { first: new Date(made).toISOString(), last: new Date(changed).toISOString() };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The tasks in `folder`. `base` is what sources are relative to (the repo); `skip` names files or
- * folders to leave out.
+ * folders to leave out. With `dates`, each task says when it was added and finished (see the top).
  */
-export function scanTaskFolder(folder: string, base: string, skip: readonly string[] = []): ScanResult {
+export function scanTaskFolder(folder: string, base: string, skip: readonly string[] = [], options: { dates?: boolean } = {}): ScanResult {
   const notes: string[] = [];
   if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error(`No folder at ${folder}`);
   const found: Found[] = [];
   // The folder itself can be a status folder (import Tasks/todo) or hold them (import Tasks).
   walk(folder, [], folderStatus(basename(folder)), new Set(skip.map((s) => s.toLowerCase())), found);
+  const history = options.dates ? gitDates(base, folder) : null;
 
   const drafts = found.map((f) => {
     const text = readFileSync(f.doc, 'utf8').replace(/^﻿/, '');
@@ -196,11 +273,22 @@ export function scanTaskFolder(folder: string, base: string, skip: readonly stri
     let cut = body;
     const rel = relative(base, f.path).split(/[\\/]/);
     // The status folder is left out of the source: the task stays the same when its file moves.
-    const source = rel.filter((part, i) => i === rel.length - 1 || folderStatus(part) === null).join('/');
+    const source = sourceOf(rel);
     if (cut.length > TASK_LIMITS.bodyLength) cut = `${cut.slice(0, TASK_LIMITS.bodyLength - 200).trimEnd()}\n\n…(cut here: the rest is in ${source})`;
     // The folder right under the imported one: the sprint, not a "Backend" folder inside it.
     const group = f.trail.length ? groupName(f.trail[0]!) : null;
-    return { id, title: title.slice(0, TASK_LIMITS.titleLength), body: cut || null, status, type: typeOf(name.word ?? fromHeading?.word ?? null), group, source };
+    const draft = { id, title: title.slice(0, TASK_LIMITS.titleLength), body: cut || null, status, type: typeOf(name.word ?? fromHeading?.word ?? null), group, source };
+    if (!options.dates) return draft;
+    const own = history?.byPath.get(rel.join('/'));
+    const times = own ? null : fileTimes(f.doc);
+    const createdAt = history?.bySource.get(source)?.first ?? times?.first;
+    let doneAt: string | undefined;
+    if (status === 'done' || status === 'dropped') {
+      // In a done folder: when it got there. Done by its status line: when the file last changed.
+      const byFolder = f.status === status;
+      doneAt = own ? (byFolder ? own.first : own.last) : times?.last;
+    }
+    return { ...draft, ...(createdAt ? { createdAt } : {}), ...(doneAt ? { doneAt } : {}) };
   });
 
   // Tasks without a key are numbered in this order: Sprint 2 before Sprint 10.

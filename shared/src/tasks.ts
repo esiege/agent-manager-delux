@@ -251,11 +251,24 @@ export interface TaskWriteResponse {
   warnings: string[];
 }
 
+/**
+ * When an imported task's file says it was added and finished (agentctl reads them from git, or the
+ * file's times), for what the manager didn't see itself. An earlier added date replaces the
+ * manager's; a task imported already Done or Dropped gets the finish date, and one the manager saw
+ * finish keeps its own.
+ */
+export interface TaskImportDates {
+  /** When its file first appeared. */
+  createdAt?: string;
+  /** For one Done or Dropped: when its file last changed, or got to the done folder. */
+  doneAt?: string;
+}
+
 /** POST /api/v1/tasks/import: many tasks of one project at once, matched by key, then by source. */
 export interface TaskImportInput {
   project: string;
   agentId?: string;
-  tasks: Omit<TaskInput, 'project' | 'agentId' | 'create' | 'test'>[];
+  tasks: (Omit<TaskInput, 'project' | 'agentId' | 'create' | 'test'> & TaskImportDates)[];
   test?: boolean;
 }
 

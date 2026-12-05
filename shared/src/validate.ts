@@ -1339,7 +1339,11 @@ export function validateTaskImport(body: unknown): Result<TaskImportInput> {
     const tasks = list.map((raw, i) => {
       if (!isObject(raw)) throw new Invalid(`tasks[${i}] must be a JSON object`);
       const item = new Reader(raw, `tasks[${i}]`);
-      const value = taskFields(item, {});
+      const value: TaskImportInput['tasks'][number] = taskFields(item, {});
+      const createdAt = item.optionalTime('createdAt');
+      if (createdAt) value.createdAt = createdAt;
+      const doneAt = item.optionalTime('doneAt');
+      if (doneAt) value.doneAt = doneAt;
       if (!value.key && !value.source) throw new Invalid(`tasks[${i}] needs a key or a source, so importing again changes it instead of adding another`);
       if (!value.title && !value.key) throw new Invalid(`tasks[${i}].title is required`);
       const extra = item.unknownKeys();

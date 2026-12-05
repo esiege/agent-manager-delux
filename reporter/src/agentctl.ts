@@ -1416,7 +1416,7 @@ async function tasksImportCommand(folderArg: string | undefined, flags: Record<s
   const project = flags.game?.trim() || projectName(folder);
   let scan: ReturnType<typeof scanTaskFolder>;
   try {
-    scan = scanTaskFolder(folder, base, lists.skip ?? []);
+    scan = scanTaskFolder(folder, base, lists.skip ?? [], { dates: true });
   } catch (e) {
     throw new UsageError((e as Error).message);
   }

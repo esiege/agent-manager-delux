@@ -12,6 +12,7 @@ import {
   AUTO_TASK_PREFIX,
   LIMITS,
   TASK_LIMITS,
+  doneDateUnknown,
   effectiveState,
   isRunning,
   maskSecrets,
@@ -27,6 +28,7 @@ import {
   type TaskComment,
   type TaskCommentResponse,
   type TaskDetailResponse,
+  type TaskImportDates,
   type TaskImportResponse,
   type TaskInput,
   type TaskStatus,
@@ -89,17 +91,51 @@ function nextKey(taken: Iterable<string>): string {
   return `${AUTO_TASK_PREFIX}-${max + 1}`;
 }
 
+const isFinished = (status: TaskStatus) => status === 'done' || status === 'dropped';
+
 /** Status changes set when it started and finished, and add a step to its history. */
 function withStatus(task: Task, status: TaskStatus, who: Who, note: string | null, at: string): Task {
   if (task.status === status && task.history.length) return task;
   const history = [...task.history, { at, status, by: who.by, ...(note ? { note } : {}) }].slice(-TASK_LIMITS.historyKept);
+  // A change made here has its own date: the task is no longer one imported done without one.
+  const { importedDone: _dated, ...rest } = task;
   return {
-    ...task,
+    ...rest,
     status,
     history,
     startedAt: status === 'doing' ? at : task.startedAt,
-    doneAt: status === 'done' || status === 'dropped' ? at : null,
+    doneAt: isFinished(status) ? at : null,
   };
+}
+
+/** A finished task's finish moved to `doneAt`, with the step of its history that finished it. */
+function redate(task: Task, doneAt: string): Task {
+  const old = task.doneAt;
+  return { ...task, doneAt, history: task.history.map((s) => (s.at === old && s.status === task.status ? { ...s, at: doneAt } : s)) };
+}
+
+/**
+ * An import's dates from the task's file (its git history, or the file's times), for what the
+ * manager didn't see itself: an earlier added date replaces its own, and a task that came in already
+ * Done or Dropped gets when it was finished. A task the manager saw finish keeps the manager's date.
+ * One that came in finished with no date is marked importedDone, so metrics leave it out of what got
+ * done when.
+ */
+function withImportDates(task: Task, existing: Task | null, dates: TaskImportDates, at: string): Task {
+  const usable = (iso: string | undefined) => (iso && iso <= at ? iso : undefined);
+  const created = usable(dates.createdAt);
+  let out: Task = created && created < task.createdAt ? { ...task, createdAt: created } : task;
+  if (!isFinished(out.status)) return out;
+  const finished = usable(dates.doneAt);
+  const arrivedFinished = !existing || (isFinished(existing.status) && doneDateUnknown(existing));
+  if (!arrivedFinished) {
+    // Finished by this import, and the file says when: closer than now, if after the manager last saw it open.
+    if (existing && !isFinished(existing.status) && finished && finished > existing.updatedAt) out = redate(out, finished);
+    return out;
+  }
+  if (!finished) return { ...out, importedDone: true };
+  if (finished < out.createdAt) out = { ...out, createdAt: finished };
+  return { ...redate(out, finished), importedDone: false };
 }
 
 /** What a task becomes with `input` applied; fields left out keep what they were. */
@@ -129,13 +165,14 @@ function applyInput(existing: Task | null, project: string, key: string, input: 
     history: existing?.history ?? [],
     keyName: existing ? existing.keyName : who.keyName,
     ...(existing?.comments ? { comments: existing.comments, commentCount: existing.commentCount, openComments: existing.openComments } : {}),
+    ...(existing?.importedDone !== undefined ? { importedDone: existing.importedDone } : {}),
   };
   return withStatus(base, input.status ?? base.status, who, input.note ? note : null, at);
 }
 
 /** Whether a change would alter anything people see (who and when aside). */
 function sameTask(a: Task, b: Task): boolean {
-  const fields: (keyof Task)[] = ['title', 'body', 'status', 'type', 'group', 'source', 'note'];
+  const fields: (keyof Task)[] = ['title', 'body', 'status', 'type', 'group', 'source', 'note', 'createdAt', 'doneAt', 'importedDone'];
   return fields.every((f) => a[f] === b[f]);
 }
 
@@ -205,7 +242,7 @@ export const importTasks: Handler = async (req, ctx) => {
     taken.add(key);
     let task: Task;
     try {
-      task = applyInput(existing, project, key, item, who, at);
+      task = withImportDates(applyInput(existing, project, key, item, who, at), existing, item, at);
     } catch (e) {
       if (e instanceof HttpError) {
         response.warnings.push(`${key} was left out: ${e.message}`);
