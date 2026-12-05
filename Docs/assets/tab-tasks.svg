@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 88" width="900" height="88" role="img" aria-label="Tasks: Each project's backlog as a board your agents and you both move.">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1b2433"/><stop offset="1" stop-color="#0f1520"/></linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#339af0"/><stop offset="1" stop-color="#5c7cfa"/></linearGradient>
+    <style>text{font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#e6edf6}</style>
+  </defs>
+  <rect x=".5" y=".5" width="899" height="87" rx="14" fill="url(#bg)" stroke="#2b3850"/>
+  <circle cx="46" cy="44" r="22" fill="url(#accent)"/>
+  <g transform="translate(34,32)" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l6 0"/><path d="M14 4l6 0"/><path d="M4 10a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2z"/><path d="M14 10a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2z"/></g>
+  <text x="86" y="39" style="font-size:22px;font-weight:700">Tasks</text>
+  <text x="86" y="64" style="font-size:15px;fill:#9fb0c6">Each project's backlog as a board your agents and you both move.</text>
+  <rect x="756" y="29" width="124" height="30" rx="15" fill="#0b1019" stroke="#2b3850"/>
+  <text x="808" y="49" text-anchor="middle" style="font-size:13px;font-weight:600;fill:#8fd0ff">Screenshots</text>
+  <path d="M857 41l5 5l5 -5" fill="none" stroke="#8fd0ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

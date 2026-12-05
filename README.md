@@ -67,7 +67,7 @@ One panel per tab in the app's header. Click one to see its screenshots.
 
 One list of everything that needs you: questions waiting for an answer, agents that are waiting, failed, lost or cut off mid-request, crashes from the last day and PCs on an older agentctl. Below it, a card for each tab in the header, with its numbers for the last week and its latest items: who is working, open questions, releases, loops, hours and tokens, play sessions and crashes, agents, PCs to update and keys. Click a row or a card to go there.
 
-![The Overview tab: four things that need you, then a card for each tab with its numbers and latest items.](Docs/screenshots/overview/overview.png)
+![The Overview tab: the things that need you, then a card for each tab with its numbers and latest items.](Docs/screenshots/v2/overview/overview.png)
 
 </details>
 
@@ -77,11 +77,25 @@ One list of everything that needs you: questions waiting for an answer, agents t
 
 Each panel shows the agent's state and how long it has been in it, the story it's working on, its current step and your latest prompt to it. A prompt the session is stopped on, or a question it asked you on the Feedback tab, is flagged at the top of its panel. The loops it runs sit along the bottom, with what each says it's doing now, and the footer has its machine, sessions, sub-agents and the tokens it has used so far. The chips along the top count each kind (Needs you, Unfinished, Working, Idle, Lost, Done); click one to show only those.
 
-![The Dashboard tab: five agent panels, one asking to run a command and with a question waiting, one running its optimize loop.](Docs/screenshots/dashboard/dashboard.png)
+![The Dashboard tab: a panel per agent, one with questions waiting for you, each with the loops it runs.](Docs/screenshots/v2/dashboard/dashboard.png)
 
 On a phone:
 
-<img src="Docs/screenshots/dashboard/dashboard-mobile.png" alt="The Dashboard on a phone." width="320">
+<img src="Docs/screenshots/v2/dashboard/dashboard-mobile.png" alt="The Dashboard on a phone." width="320">
+
+</details>
+
+<details>
+<summary><picture><img src="Docs/assets/tab-tasks.svg" alt="Tasks: Each project's backlog as a board your agents and you both move." width="880" align="top"></picture></summary>
+<br>
+
+Each project's backlog as a board: New, In progress and Done, kept in the manager instead of task files in folders. Agents add and move tasks with `agentctl tasks`, and you can too: drag a card to another column, or add one with New task. A tile per project shows how far its backlog has got, and a session working on a task shows on that task's card.
+
+![The Tasks tab: a tile per project, then one project's board with its New, In progress and Done columns.](Docs/screenshots/v2/tasks/tasks.png)
+
+Open a task to see what was asked, what done looks like, its notes and its history. You can change its status or priority there, or write a comment to the agent working on it.
+
+![One task opened: what was asked, what done looks like, notes, and a comment box.](Docs/screenshots/v2/tasks/task-open.png)
 
 </details>
 
@@ -93,15 +107,15 @@ The setup instructions tell your agents to ask here whenever they want your view
 
 Requests waiting on you sit at the top. Once you answer, each one shows how far the agent has got: viewed, planning, implementing, done. New requests can also go to your email. Auto-close clears out many at once, for one project or all: ones older than a time you pick, this page, everything the filters show, or all of them, with a reason saved on each. Before anything closes it shows how many will go, broken down by status, game and agent.
 
-![The Feedback tab: three requests waiting on you, each with its pictures or clip.](Docs/screenshots/feedback/feedback.png)
+![The Feedback tab: three requests waiting on you, one with a video clip, each with its answer choices and the agent's recommended pick.](Docs/screenshots/v2/feedback/feedback.png)
 
 Scroll down and you answer right on the card: pick an option, give a rating, add a note under any question, or write whatever you like in the comment box. To show the agent something, paste a screenshot straight onto the card, drop files on it, or attach pictures, clips and sounds. Save keeps a half-finished answer for later (the agent doesn't see it yet), and Close (or Ctrl+Enter) sends it. Close with nothing filled in, and the agent goes ahead with its default.
 
-![Three open requests with their answer choices, ratings and notes.](Docs/screenshots/feedback/feedback-one-request.png)
+![One request opened on its own, scrolled to its answer choices.](Docs/screenshots/v2/feedback/feedback-one-request.png)
 
 In progress: your answer, and how far the agent has got with it (sent, viewed, planning, implementing), with the next step outlined.
 
-![The In progress tab: answered requests with their progress steps.](Docs/screenshots/feedback/feedback-in-progress.png)
+![The In progress tab: answered requests with their progress steps.](Docs/screenshots/v2/feedback/feedback-in-progress.png)
 
 </details>
 
@@ -111,15 +125,15 @@ In progress: your answer, and how far the agent has got with it (sent, viewed, p
 
 The newest release of each project is marked Latest. You can add playtest notes to a release, and they go to the agent that shipped it as feedback.
 
-![The Releases tab: the latest release of each project with its change notes.](Docs/screenshots/releases/releases.png)
+![The Releases tab: the latest release of each project with its change notes.](Docs/screenshots/v2/releases/releases.png)
 
 Collapse all folds every release to one line, so you can run down a project's whole history: version, title and date, newest first. Click one to open its notes again.
 
-![The Releases tab with every release folded: version after version of Agent Manager Delux, with TwistedVanworld among them.](Docs/screenshots/releases/releases-collapsed.png)
+![The Releases tab with every release folded: version after version of Agent Manager Delux, with TwistedVanworld among them.](Docs/screenshots/v2/releases/releases-collapsed.png)
 
 Release settings set when each project releases and how its version goes up. Release when you say, on a schedule (8:00 on weekdays, say), or once a number of stories are finished. Critical fixes can go out at any time as a patch. Versions are MAJOR.MINOR.PATCH: the first number is yours alone, MINOR goes up once enough stories are done (15 by default), and anything smaller is a PATCH. Agents run `agentctl release plan` before they ship, which tells them the next version and whether a release is due. You can set rules once for every project, and give any project its own.
 
-![Release settings for TwistedVanworld: release after 15 finished stories, the Versioning panel, and the next version, v0.25.1, with 9 stories done since v0.25.0.](Docs/screenshots/releases/release-settings.png)
+![Release settings for every project: the cadence, critical fixes, and the Versioning panel.](Docs/screenshots/v2/releases/release-settings.png)
 
 </details>
 
@@ -131,27 +145,29 @@ Each loop's card shows whether it's running or waiting, what its last runs did a
 
 The Model button on a card sets the loop's own model, effort, fast mode and when it compacts. A running session keeps the model and effort it started with, so the button shows an orange dot while the loop's last run used something else. Save and restart waits for a quiet moment between runs. Then it ends the loop's session and reopens it with the new settings, in a console window on its PC. This needs messages turned on there.
 
-![The Loops tab: where loop time goes, and a card per loop with its timer.](Docs/screenshots/loops/loops.png)
+![The Loops tab for one project: where loop time goes, and a card per loop with its timer, model and latest run.](Docs/screenshots/v2/loops/loops.png)
 
 A loop's Runs tab: each run as a bar, coloured by what the agent was doing, with the time spent on each kind of work above. A table shows the models and effort its runs really ran on, with the average run time and tokens for each.
 
-![Two loop cards opened to their Runs tab: time by status, runs by model and effort, and a bar per run.](Docs/screenshots/loops/loop-runs.png)
+![Two loop cards opened to their Runs tab: time by status, runs by model and effort, and a bar per run.](Docs/screenshots/v2/loops/loop-runs.png)
 
 When a loop stops running on time, its card says so and why. The manager works it out from the loop's numbers: how many runs were missed, what its session is doing now, and how its last run ended. The counts at the top show how many loops need you.
 
-![A stalled loop: the runs it missed, the manager's guess at why, and the loop's own answer to Ask why.](Docs/screenshots/loops/loop-problems.png)
+![A stalled loop: the runs it missed, the manager's guess at why, and the loop's own answer to Ask why.](Docs/screenshots/v2/loops/loop-problems.png)
 
-The other kinds: Agent gone, when the loop's session has ended, with Resume to start it again; Busy elsewhere, when the session is tied up with other work; and Not reporting, when a run is still open but its session has gone on without it, so what it does isn't counted for the run. Ask why puts the question to the loop's own session, and its answer shows on the card.
+The other kinds: Agent gone, when the loop's session has ended, with Resume to start it again; Cadence not kept, when you set a new cadence and the runs keep coming at the old one; Busy elsewhere, when the session is tied up with other work; and Not reporting, when a run is still open but its session has gone on without it, so what it does isn't counted for the run. Ask why puts the question to the loop's own session, and its answer shows on the card.
 
-![A loop whose session ended, and one whose session is busy with other work.](Docs/screenshots/loops/loop-problem-kinds.png)
+![A loop whose session ended, with Resume.](Docs/screenshots/v2/loops/loop-agent-gone.png)
+
+![A loop that was set to a new cadence and kept its old schedule.](Docs/screenshots/v2/loops/loop-cadence-not-kept.png)
 
 When the loop runs again, the warning turns green and says what cleared it. It stays until you close it.
 
-![A healthy loop beside one whose Stalled warning cleared after it was asked why.](Docs/screenshots/loops/loop-cleared.png)
+![A running loop whose Stalled warning cleared after it was asked why, with its answer.](Docs/screenshots/v2/loops/loop-cleared.png)
 
 Review makes a loop better. The manager first flags what its own numbers show, such as a slow start, runs with nothing to do, or time spent waiting on another loop's lock. A fresh, read-only session in the loop's folder then explains why, from the project and the loop's latest runs, and suggests changes, the one that saves most first. Each suggestion has Do it, which asks the loop's agent to make the change, and Skip. Once a few runs have ended, each done suggestion shows its effect: run time, tokens, idle runs and finished work, before and after.
 
-![A review of the Optimize loop: the reviewer's summary, then its suggestions, each done by the loop's agent. Since then a run takes 62 seconds instead of 2 minutes and finishes more work.](Docs/screenshots/loops/loop-review.png)
+![A review of the Optimize loop: the reviewer's summary, then its suggestions, each done by the loop's agent. Since then a run takes 62 seconds instead of 2 minutes and finishes more work.](Docs/screenshots/v2/loops/loop-review.png)
 
 </details>
 
@@ -161,25 +177,27 @@ Review makes a loop better. The manager first flags what its own numbers show, s
 
 Tokens per minute and the burn rate at the top, then hours split into technical and non-technical work. Pick a period from 5 minutes to a year, and filter the whole page to one project or model.
 
-![The Reporting tab: tokens per minute, totals, and hours by kind of work.](Docs/screenshots/reporting/reporting.png)
+![The Reporting tab: tokens per minute, totals, and hours by kind of work.](Docs/screenshots/v2/reporting/reporting.png)
 
 Per day, per project and per model:
 
-![Agent time and tokens per day, hours per project, and tokens per model.](Docs/screenshots/reporting/reporting-per-day-projects-models.png)
+![Agent time and tokens per day, hours per project, and tokens per model.](Docs/screenshots/v2/reporting/reporting-per-day-projects-models.png)
 
 The stories that took the most time:
 
-![The Stories table: each story with its project, kind of work, hours, requests and tokens.](Docs/screenshots/reporting/reporting-stories.png)
+![The Stories table: each story with its project, kind of work, hours, requests and tokens.](Docs/screenshots/v2/reporting/reporting-stories.png)
 
 The Plan view measures the same tokens against your subscription's allowance:
 
-![The Reporting tab in Plan view.](Docs/screenshots/reporting/reporting-plan-view.png)
+![The Reporting tab in Plan view.](Docs/screenshots/v2/reporting/reporting-plan-view.png)
 
 Computer usage, at the bottom of the page: each PC's CPU, memory, GPU and disks, measured every minute while a Claude Code session is open on it.
 
-![Computer usage: one row per PC with bars for CPU, memory, GPU and each disk.](Docs/screenshots/reporting/computer-usage.png)
+![Computer usage: one row per PC with bars for CPU, memory, GPU and each disk.](Docs/screenshots/v2/reporting/computer-usage.png)
 
 Memory, below it: what uses each PC's memory. Each Claude Code session counts with everything it started (its shells, MCP servers, dev servers and game builds), then come the biggest programs, the smaller ones together, and Windows itself. Each row shows how much is in RAM and how much is committed: what doesn't fit in RAM is compressed or sits in the page file, which slows the PC down.
+
+![Memory: one PC's RAM in use and committed, then a row per program with Claude Code sessions first.](Docs/screenshots/v2/reporting/memory.png)
 
 </details>
 
@@ -189,17 +207,17 @@ Memory, below it: what uses each PC's memory. Each Claude Code session counts wi
 
 Sessions grouped by machine, game or build. More in [Performance data from games and apps](#performance-data-from-games-and-apps).
 
-![The Runtime tab: frame rate and frame times per machine, and the list of sessions.](Docs/screenshots/game/game-performance.png)
+![The Runtime tab: frame rate and frame times per machine, and the list of sessions.](Docs/screenshots/v2/runtime/runtime.png)
 
 One session, with its frame rate, frame time and memory over the run:
 
-![One game session with its charts.](Docs/screenshots/game/session.png)
+![One game session with its charts.](Docs/screenshots/v2/runtime/session.png)
 
 Crashes, and one crash report with what led up to it, the callstack and the end of the log:
 
-![The Crashes list.](Docs/screenshots/game/crashes.png)
+![The Crashes list.](Docs/screenshots/v2/runtime/crashes.png)
 
-![One crash report.](Docs/screenshots/game/crash-report.png)
+![One crash report.](Docs/screenshots/v2/runtime/crash-report.png)
 
 </details>
 
@@ -209,19 +227,19 @@ Crashes, and one crash report with what led up to it, the callstack and the end 
 
 A project's sessions on one machine share a row.
 
-![The Agents tab: one row per project and machine.](Docs/screenshots/agents/agents.png)
+![The Agents tab: one row per project and machine.](Docs/screenshots/v2/agents/agents.png)
 
 Open a row to see each session:
 
-![The Agents tab with one row opened to its sessions.](Docs/screenshots/agents/agents-sessions-expanded.png)
+![The Agents tab with one row opened to its sessions.](Docs/screenshots/v2/agents/agents-sessions-expanded.png)
 
 One session's page: its story, a box to message it, and the work it finished with what to check.
 
-![One agent's page.](Docs/screenshots/agents/agent-detail.png)
+![One agent's page.](Docs/screenshots/v2/agents/agent-detail.png)
 
 Further down, its timeline of events:
 
-![An agent's timeline.](Docs/screenshots/agents/agent-timeline.png)
+![An agent's timeline.](Docs/screenshots/v2/agents/agent-timeline.png)
 
 </details>
 
@@ -231,7 +249,7 @@ Further down, its timeline of events:
 
 Send an agent the sentence and it sets itself up. When you deploy a new version, **Auto-update all PCs** moves every connected PC to it: each PC downloads the new `agentctl` at its next heartbeat (about a minute, while a session is open), checks its SHA-256 against what the site deployed, and installs it. No need to visit each machine. `agentctl install --no-auto-update` turns it off on a PC.
 
-![The Instructions tab: the sentence to copy, and the update and performance options.](Docs/screenshots/instructions/instructions.png)
+![The Instructions tab: the sentence to copy, and the update and performance options.](Docs/screenshots/v2/instructions/instructions.png)
 
 </details>
 
@@ -241,7 +259,7 @@ Send an agent the sentence and it sets itself up. When you deploy a new version,
 
 Anything that isn't you signs in with a key. A **machine key** is for the reporter on one PC; a **game key** can only send performance data, so it's safe in a build. Each key is shown once, and you can revoke one without touching the others. More in [How keys work](#how-keys-work).
 
-![The Keys tab: machine keys and game keys.](Docs/screenshots/keys/keys.png)
+![The Keys tab: machine keys and game keys.](Docs/screenshots/v2/keys/keys.png)
 
 </details>
 
@@ -251,19 +269,19 @@ Anything that isn't you signs in with a key. A **machine key** is for the report
 
 **Project settings** sets Claude Code's settings for every session in a project, loops included: when conversations compact, the model and effort, thinking, fast mode, memory, and more. Each PC with a session in the project writes them into the project's `.claude/settings.local.json` and leaves the rest of that file alone. A setting left on Default isn't written.
 
-![Project settings: pick a project, then its context and compaction settings.](Docs/screenshots/settings/project-settings.png)
+![Project settings: pick a project, then its context and compaction settings.](Docs/screenshots/v2/settings/project-settings.png)
 
 Model, effort and what goes into every request:
 
-![Project settings: model, effort, thinking, fast mode and what goes into every request.](Docs/screenshots/settings/project-settings-model-and-cost.png)
+![Project settings: model, effort, thinking, fast mode and what goes into every request.](Docs/screenshots/v2/settings/project-settings-model-and-cost.png)
 
 Phone alerts, hidden agents, and which tabs the header shows:
 
-![The Settings tab: alerts, hidden agents and header tabs.](Docs/screenshots/settings/settings.png)
+![The Settings tab: alerts, hidden agents and header tabs.](Docs/screenshots/v2/settings/settings.png)
 
 A new phone alert: what to be told about, and for which projects.
 
-![The New alert dialog.](Docs/screenshots/settings/add-alert-dialog.png)
+![The New alert dialog.](Docs/screenshots/v2/settings/add-alert-dialog.png)
 
 </details>
 
