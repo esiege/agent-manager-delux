@@ -5,7 +5,7 @@
 // no one asked, and a review sends the same to its reviewer.
 
 import type { LoopFinding, LoopReviewItem, LoopReviewSource } from './contract';
-import { doneDateUnknown, type TaskSummary } from './tasks';
+import { TASK_PRIORITY_LABEL, doneDateUnknown, type TaskSummary } from './tasks';
 
 export const TASK_REVIEW_QUESTIONS = [
   { id: 'direction', title: 'Direction', text: 'Is the work heading where the project needs to go? Do the recent and open tasks match its goals and plans (its docs, roadmap, design), or is effort drifting?' },
@@ -395,7 +395,8 @@ const hoursText = (h: number) => (h < 48 ? `${Math.round(h)} h` : `${Math.round(
 export function taskReviewFacts(project: string, tasks: readonly TaskSummary[], loops: readonly ReviewLoop[], now: number): string {
   const m = taskReviewMetrics(tasks, now);
   const by = (t: TaskSummary) => [t.loop ? `loop ${t.loop}` : t.agentName, t.commit ? `commit ${t.commit.slice(0, 9)}` : null].filter(Boolean).join(' · ');
-  const row = (t: TaskSummary, extra: string) => `- ${t.key} · ${line(t.title, 90)}${extra ? ` · ${extra}` : ''}`;
+  const priority = (t: TaskSummary) => (t.priority && t.priority !== 'normal' ? `${TASK_PRIORITY_LABEL[t.priority]} priority` : '');
+  const row = (t: TaskSummary, extra: string) => `- ${t.key} · ${line(t.title, 90)}${[priority(t), extra].filter(Boolean).map((x) => ` · ${x}`).join('')}`;
   const parts: string[] = [
     `Project: ${project}. As of ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
     `Open: ${m.open} (New ${m.newCount}, in progress ${m.doing}, blocked ${m.blocked}). Closed in 7 days: ${m.done7} (added ${m.added7}). In 30 days: closed ${m.done30}, added ${m.added30}, dropped ${m.dropped30}.` +

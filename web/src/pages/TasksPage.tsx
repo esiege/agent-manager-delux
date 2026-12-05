@@ -6,6 +6,8 @@
 
 import {
   TASK_LIMITS,
+  TASK_PRIORITIES,
+  TASK_PRIORITY_LABEL,
   TASK_STATUSES,
   TASK_STATUS_LABEL,
   WORK_TYPES,
@@ -13,6 +15,7 @@ import {
   type LoopsResponse,
   type Task,
   type TaskComment,
+  type TaskPriority,
   type TaskStatus,
   type TaskSummary,
   type WorkType,
@@ -61,7 +64,9 @@ import { agentPath, plural, STATE_COLOR, STATE_LABEL } from '../lib/labels';
 import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
 import {
   COLUMNS,
+  PRIORITY_COLOR,
   TASK_COLOR,
+  draftTask,
   columnOf,
   columnTasks,
   groupsOf,
@@ -218,6 +223,11 @@ function TaskCard({
           {task.status === 'dropped' && (
             <Badge size="xs" color="gray" variant="light">
               Dropped
+            </Badge>
+          )}
+          {task.priority && PRIORITY_COLOR[task.priority] && (
+            <Badge size="xs" color={PRIORITY_COLOR[task.priority]!} variant={task.priority === 'low' ? 'outline' : 'light'}>
+              {TASK_PRIORITY_LABEL[task.priority]}
             </Badge>
           )}
         </Group>
@@ -535,7 +545,7 @@ function TaskDrawer({
 
   const shown: Task | null = task && task.id === id ? task : null;
 
-  async function save(change: Partial<Pick<Task, 'title' | 'body' | 'group' | 'type' | 'note' | 'status'>>, done?: string) {
+  async function save(change: Partial<Pick<Task, 'title' | 'body' | 'group' | 'type' | 'note' | 'status' | 'priority'>>, done?: string) {
     if (!shown) return;
     setSaving(true);
     try {
@@ -642,6 +652,16 @@ function TaskDrawer({
                 color={TASK_COLOR[head.status]}
               />
               <Group gap={6}>
+                <Select
+                  aria-label="Priority"
+                  size="xs"
+                  w={140}
+                  data={TASK_PRIORITIES.map((p) => ({ value: p, label: `${TASK_PRIORITY_LABEL[p]} priority` }))}
+                  value={head.priority ?? 'normal'}
+                  disabled={!shown || saving}
+                  allowDeselect={false}
+                  onChange={(v) => v && v !== (head.priority ?? 'normal') && save({ priority: v as TaskPriority })}
+                />
                 {head.group && (
                   <Badge variant="default" radius="sm">
                     {head.group}
@@ -781,23 +801,31 @@ function TaskDrawer({
 // ---- A new task ----
 
 function NewTask({ opened, onClose, project, projects, groups, onAdded }: { opened: boolean; onClose: () => void; project: string | null; projects: string[]; groups: string[]; onAdded: (t: Task) => void }) {
-  const [form, setForm] = useState({ project: '', title: '', body: '', group: '', type: '' as WorkType | '', status: 'new' as TaskStatus });
+  const [text, setText] = useState('');
+  const [priority, setPriority] = useState<TaskPriority>('normal');
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (opened) setForm({ project: project ?? '', title: '', body: '', group: '', type: '', status: 'new' });
-  }, [opened, project]);
+    if (opened) {
+      setText('');
+      setPriority('normal');
+    }
+  }, [opened]);
+  // What the text gives, shown as it's typed: the person sees how it was read before adding it.
+  const draft = useMemo(() => draftTask(text, { project, projects, groups }), [text, project, projects, groups]);
 
   async function add() {
+    if (!draft?.project || saving) return;
     setSaving(true);
     try {
       const res = await api.saveTask({
-        project: form.project.trim(),
-        title: form.title.trim(),
+        project: draft.project,
+        title: draft.title,
         create: true,
-        status: form.status,
-        ...(form.body.trim() ? { body: form.body.trim() } : {}),
-        ...(form.group.trim() ? { group: form.group.trim() } : {}),
-        ...(form.type ? { type: form.type } : {}),
+        ...(draft.key ? { key: draft.key } : {}),
+        ...(draft.body ? { body: draft.body } : {}),
+        ...(draft.group ? { group: draft.group } : {}),
+        ...(draft.type ? { type: draft.type } : {}),
+        ...(priority !== 'normal' ? { priority } : {}),
       });
       notifySuccess(`Added ${res.stored.key}`);
       onAdded(res.stored);
@@ -812,28 +840,76 @@ function NewTask({ opened, onClose, project, projects, groups, onAdded }: { open
   return (
     <Modal opened={opened} onClose={onClose} title="New task" size="lg">
       <Stack gap="sm">
-        <Autocomplete label="Project" data={projects} value={form.project} onChange={(v) => setForm({ ...form, project: v })} required />
-        <TextInput label="Title" value={form.title} maxLength={TASK_LIMITS.titleLength} onChange={(e) => setForm({ ...form, title: e.currentTarget.value })} required data-autofocus />
-        <Textarea label="Description" description="Markdown: what it is, and how to tell it's done" autosize minRows={4} maxRows={14} value={form.body} maxLength={TASK_LIMITS.bodyLength} onChange={(e) => setForm({ ...form, body: e.currentTarget.value })} />
-        <Group grow>
-          <Autocomplete label="Sprint or group" data={groups} value={form.group} onChange={(v) => setForm({ ...form, group: v })} />
-          <Select label="Kind of work" data={[...WORK_TYPES]} value={form.type || null} clearable onChange={(v) => setForm({ ...form, type: (v ?? '') as WorkType | '' })} />
-        </Group>
-        <SegmentedControl
-          value={form.status}
-          onChange={(v) => setForm({ ...form, status: v as TaskStatus })}
-          data={(['new', 'doing'] as const).map((s) => ({ value: s, label: TASK_STATUS_LABEL[s] }))}
+        <Textarea
+          aria-label="The task"
+          placeholder={'What needs doing? The first line is the title, the rest the description.\nSay "Kind: art" or "Group: Sprint 24" on a line of its own to set those.'}
+          autosize
+          minRows={5}
+          maxRows={16}
+          value={text}
+          maxLength={TASK_LIMITS.bodyLength}
+          onChange={(e) => setText(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              void add();
+            }
+          }}
+          data-autofocus
         />
-        <Text size="xs" c="dimmed">
-          It gets the next free key (T-1, T-2...). Agents pick it up with agentctl tasks list.
-        </Text>
-        <Group justify="flex-end">
-          <Button variant="default" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button onClick={add} loading={saving} disabled={!form.project.trim() || !form.title.trim()}>
-            Add task
-          </Button>
+        {draft ? (
+          <Paper withBorder radius="md" p="xs" className="am-task-draft" aria-live="polite">
+            <Group gap={6} wrap="wrap">
+              <Text size="xs" c="dimmed">
+                Adds to {draft.project ?? 'no project'} as {draft.key ?? 'the next T-number'}:
+              </Text>
+              {draft.type && (
+                <Badge size="xs" variant="outline" color="gray" radius="sm">
+                  {draft.type}
+                </Badge>
+              )}
+              {draft.group && (
+                <Badge size="xs" variant="default" radius="sm">
+                  {draft.group}
+                </Badge>
+              )}
+              {PRIORITY_COLOR[priority] && (
+                <Badge size="xs" variant="light" color={PRIORITY_COLOR[priority]!} radius="sm">
+                  {TASK_PRIORITY_LABEL[priority]}
+                </Badge>
+              )}
+            </Group>
+            <Text size="sm" fw={600} mt={4}>
+              {draft.title}
+            </Text>
+            {draft.body && (
+              <Text size="xs" c="dimmed" lineClamp={3} style={{ whiteSpace: 'pre-wrap' }}>
+                {draft.body}
+              </Text>
+            )}
+          </Paper>
+        ) : (
+          <Text size="xs" c="dimmed">
+            Ctrl+Enter adds it. Agents pick it up with agentctl tasks list.
+          </Text>
+        )}
+        <Group justify="space-between" align="flex-end" wrap="nowrap" gap="md">
+          <Select
+            label="Priority"
+            data={TASK_PRIORITIES.map((p) => ({ value: p, label: TASK_PRIORITY_LABEL[p] }))}
+            value={priority}
+            onChange={(v) => setPriority((v as TaskPriority | null) ?? 'normal')}
+            allowDeselect={false}
+            w={150}
+          />
+          <Group justify="flex-end" gap="xs">
+            <Button variant="default" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button onClick={() => void add()} loading={saving} disabled={!draft?.project}>
+              Add task
+            </Button>
+          </Group>
         </Group>
       </Stack>
     </Modal>

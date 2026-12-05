@@ -32,9 +32,12 @@ import {
   type LoopsResponse,
   type WriteResponse,
   TASK_LIMITS,
+  TASK_PRIORITIES,
+  TASK_PRIORITY_LABEL,
   TASK_STATUS_LABEL,
   TASK_STATUSES,
   compareTaskKeys,
+  taskPriorityOf,
   taskStatusOf,
   type Task,
   type TaskCommentResponse,
@@ -202,7 +205,8 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       starting with the key ("T-12: ..."): done links HEAD when its subject names the task, or
       --commit links the one given, and later sessions read the work there (git show).
   agentctl tasks edit <key> [--title "<title>"] [--body "<Markdown>" | --body-file <file>]
-                  [--type <kind of work>] [--group "<name>"] [--note "<text>"]
+                  [--type <kind of work>] [--group "<name>"] [--priority low|normal|high|extra-high] [--note "<text>"]
+      The person sets a priority on the Tasks tab; take Extra high and High first.
   agentctl tasks show <key> [--json]
       One task with its description, history and comments.
   agentctl tasks reply <key> "<your answer>" [--game <name>]
@@ -1321,8 +1325,8 @@ function taskStatusArg(value: string | undefined): TaskStatus {
   return status;
 }
 
-const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments'>) =>
-  `${t.key.padEnd(8)} ${TASK_STATUS_LABEL[t.status].padEnd(11)} ${t.title}${t.group ? `  [${t.group}]` : ''}${t.status === 'blocked' && t.note ? `  (blocked: ${t.note})` : ''}` +
+const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments' | 'priority'>) =>
+  `${t.key.padEnd(8)} ${TASK_STATUS_LABEL[t.status].padEnd(11)} ${t.priority && t.priority !== 'normal' ? `(${TASK_PRIORITY_LABEL[t.priority]} priority) ` : ''}${t.title}${t.group ? `  [${t.group}]` : ''}${t.status === 'blocked' && t.note ? `  (blocked: ${t.note})` : ''}` +
   (t.openComments ? `  (${t.openComments === 1 ? 'a comment' : `${t.openComments} comments`} from the person to answer)` : '');
 
 async function tasksListCommand(flags: Record<string, string>) {
@@ -1429,6 +1433,11 @@ async function tasksSaveCommand(sub: string, rest: string[], flags: Record<strin
   if (description !== undefined) body.body = description;
   if (flags.type !== undefined) body.type = flags.type.trim() ? workTypeFlag(flags.type.trim()) : null;
   if (flags.group !== undefined) body.group = flags.group.trim() || null;
+  if (flags.priority !== undefined) {
+    const priority = flags.priority.trim() ? taskPriorityOf(flags.priority) : 'normal';
+    if (!priority) throw new UsageError(`--priority must be one of ${TASK_PRIORITIES.join(', ')}`);
+    body.priority = priority;
+  }
   if (flags.note !== undefined) body.note = flags.note.trim() || null;
   const s = callingSessionOrNull();
   // Moved in a loop's run: the loop is on it, so the Tasks tab counts it for the loop.

@@ -76,7 +76,7 @@ import {
   type WorkResultInput,
   type WorkType,
 } from './contract';
-import { COMMIT_SHA, TASK_KEY, TASK_LIMITS, TASK_STATUSES, normalizeTaskKey, taskStatusOf, type TaskCommentInput, type TaskImportInput, type TaskInput } from './tasks';
+import { COMMIT_SHA, TASK_KEY, TASK_LIMITS, TASK_PRIORITIES, TASK_STATUSES, normalizeTaskKey, taskPriorityOf, taskStatusOf, type TaskCommentInput, type TaskImportInput, type TaskInput } from './tasks';
 import {
   TASK_REVIEW_KINDS,
   TASK_REVIEW_LIMITS,
@@ -1335,6 +1335,13 @@ function taskFields(r: Reader, value: TaskInput): TaskInput {
     const sha = commit?.trim() || null;
     if (sha && !COMMIT_SHA.test(sha)) throw new Invalid(`${r.where('commit')} must be a commit id: 7 to 40 hex digits`);
     value.commit = sha?.toLowerCase() ?? null;
+  }
+  const priority = r.get('priority');
+  if (priority === null || priority === '') value.priority = null;
+  else if (priority !== undefined) {
+    const parsed = typeof priority === 'string' ? taskPriorityOf(priority) : null;
+    if (!parsed) throw new Invalid(`${r.where('priority')} must be one of ${TASK_PRIORITIES.join(', ')}`);
+    value.priority = parsed === 'normal' ? null : parsed;
   }
   const commitUrl = r.optionalString('commitUrl', TASK_LIMITS.commitUrlLength);
   if (commitUrl !== undefined) {

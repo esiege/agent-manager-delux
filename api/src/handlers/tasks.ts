@@ -171,6 +171,7 @@ function applyInput(existing: Task | null, project: string, key: string, input: 
     ...(existing?.comments ? { comments: existing.comments, commentCount: existing.commentCount, openComments: existing.openComments } : {}),
     ...(existing?.importedDone !== undefined ? { importedDone: existing.importedDone } : {}),
     ...workLinks(existing, input),
+    ...(priorityOf(existing, input) ? { priority: priorityOf(existing, input) } : {}),
   };
   return withStatus(base, input.status ?? base.status, who, input.note ? note : null, at);
 }
@@ -186,9 +187,12 @@ function workLinks(existing: Task | null, input: Pick<TaskInput, 'loop' | 'commi
   return { ...(loop ? { loop } : {}), ...(commit ? { commit } : {}), ...(commitUrl ? { commitUrl } : {}) };
 }
 
+/** The priority a task keeps: the input's (null is Normal), else what it had. Normal isn't stored. */
+const priorityOf = (existing: Task | null, input: Pick<TaskInput, 'priority'>) => (input.priority !== undefined ? input.priority : (existing?.priority ?? null));
+
 /** Whether a change would alter anything people see (who and when aside). */
 function sameTask(a: Task, b: Task): boolean {
-  const fields: (keyof Task)[] = ['title', 'body', 'status', 'type', 'group', 'source', 'note', 'createdAt', 'doneAt', 'importedDone', 'loop', 'commit', 'commitUrl'];
+  const fields: (keyof Task)[] = ['title', 'body', 'status', 'type', 'group', 'source', 'note', 'createdAt', 'doneAt', 'importedDone', 'loop', 'commit', 'commitUrl', 'priority'];
   return fields.every((f) => (a[f] ?? null) === (b[f] ?? null));
 }
 

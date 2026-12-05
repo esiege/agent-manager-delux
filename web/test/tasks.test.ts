@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentView, TaskSummary } from '@agent-manager-delux/shared';
-import { columnTasks, groupsOf, matchesSearch, projectSessions, sessionsOnTasks, summarizeProjects, taskRef } from '../src/lib/tasks';
+import { columnTasks, draftTask, groupsOf, matchesSearch, projectSessions, sessionsOnTasks, summarizeProjects, taskRef, workTypeOf } from '../src/lib/tasks';
 
 const task = (key: string, status: TaskSummary['status'], extra: Partial<TaskSummary> = {}): TaskSummary => ({
   id: key,
@@ -90,5 +90,51 @@ describe('projectSessions', () => {
       'Vanworld',
     );
     expect(list.map((a) => a.name)).toEqual(['busy', 'idle-one']);
+  });
+});
+
+describe('a new task from one box of text', () => {
+  const opts = { project: 'Vanworld', projects: ['Vanworld', 'Shroomancer'], groups: ['Sprint 2', 'Sprint 24: Winter'] };
+
+  it('takes the first line as the title and the rest as the description, and reads the kind from the title', () => {
+    expect(draftTask('Fix the crash when the van hits ice.\nIt happens on the lake level.\n\nDone when it skids.', opts)).toEqual({
+      project: 'Vanworld',
+      key: null,
+      title: 'Fix the crash when the van hits ice',
+      body: 'It happens on the lake level.\n\nDone when it skids.',
+      type: 'bugfix',
+      group: null,
+    });
+    expect(draftTask('   \n  ', opts)).toBeNull();
+    expect(workTypeOf('Add a horn to the van')).toBe('feature');
+    expect(workTypeOf('New sprites for the frog')).toBe('art');
+    expect(workTypeOf('Something vague')).toBeNull();
+  });
+
+  it('takes a key it starts with, "Kind:" and "Group:" lines, and a group or project the text names', () => {
+    const d = draftTask('O-9: Snow on the roofs\nKind: art\nFor sprint 24: winter, before the lake.', opts)!;
+    expect(d).toMatchObject({ key: 'O-9', title: 'Snow on the roofs', type: 'art', group: 'Sprint 24: Winter', body: 'For sprint 24: winter, before the lake.' });
+    expect(draftTask('Group: Sprint 2\nTidy the menus', opts)).toMatchObject({ title: 'Tidy the menus', group: 'Sprint 2', body: null });
+    // No project picked: one the text names, else the first.
+    expect(draftTask('Shroomancer: spore cloud is too big', { ...opts, project: null })!.project).toBe('Shroomancer');
+    expect(draftTask('Spore cloud is too big', { ...opts, project: null })!.project).toBe('Vanworld');
+  });
+
+  it('cuts a long first line at its first sentence, or keeps it all as the description when it has none', () => {
+    const long = `The frog tractor needs a second seat. ${'It should fit a passenger and turn with the cab, '.repeat(3)}and the doors should open.`;
+    const d = draftTask(long, opts)!;
+    expect(d.title).toBe('The frog tractor needs a second seat');
+    expect(d.body).toMatch(/^It should fit a passenger/);
+    const run = 'word '.repeat(40).trim();
+    const r = draftTask(run, opts)!;
+    expect(r.title.endsWith('…')).toBe(true);
+    expect(r.title.length).toBeLessThanOrEqual(101);
+    expect(r.body).toBe(run);
+  });
+
+  it('puts higher priorities first in New', () => {
+    const t = (key: string, priority?: TaskSummary['priority']) => ({ id: key, project: 'Vanworld', key, title: key, status: 'new', priority }) as TaskSummary;
+    const order = columnTasks('new', [t('T-1', 'low'), t('T-2'), t('T-3', 'extra-high'), t('T-4', 'high')], new Map(), false).map((x) => x.key);
+    expect(order).toEqual(['T-3', 'T-4', 'T-2', 'T-1']);
   });
 });
