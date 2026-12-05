@@ -43,7 +43,7 @@ import {
   Typography,
   UnstyledButton,
 } from '@mantine/core';
-import { IconDots, IconGripVertical, IconMessageCircle, IconPencil, IconPlus, IconSearch, IconSend, IconTrash, IconX } from '@tabler/icons-react';
+import { IconChartBar, IconDots, IconGripVertical, IconLayoutKanban, IconMessageCircle, IconPencil, IconPlus, IconSearch, IconSend, IconTrash, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
@@ -52,6 +52,7 @@ import { DebouncedTextInput } from '../components/DebouncedTextInput';
 import { FilterBar } from '../components/FilterBar';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
+import { TaskMetrics } from '../components/TaskMetrics';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
 import { agentPath, plural, STATE_COLOR, STATE_LABEL } from '../lib/labels';
@@ -70,6 +71,7 @@ import {
   type ColumnId,
   type ProjectSummary,
 } from '../lib/tasks';
+import { DEFAULT_TASK_PERIOD, hasTopic, TASK_PERIODS, taskMetrics } from '../lib/taskMetrics';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
 import './TasksPage.css';
@@ -807,6 +809,22 @@ function NewTask({ opened, onClose, project, projects, groups, onAdded }: { open
 
 // ---- The page ----
 
+/** Every project's tasks together, as one tile: the Metrics view's default. */
+function allProjectsSummary(projects: ProjectSummary[]): ProjectSummary {
+  const counts = { new: 0, doing: 0, blocked: 0, done: 0, dropped: 0 } as Record<TaskStatus, number>;
+  for (const p of projects) for (const s of TASK_STATUSES) counts[s] += p.counts[s];
+  const total = projects.reduce((sum, p) => sum + p.total, 0);
+  const counted = total - counts.dropped;
+  return {
+    name: 'All projects',
+    total,
+    counts,
+    progress: counted ? counts.done / counted : 0,
+    updatedAt: projects[0]?.updatedAt ?? '',
+    live: projects.reduce((sum, p) => sum + p.live, 0),
+  };
+}
+
 export function TasksPage() {
   const { params, update } = useUrlState();
   const { data, error, loading, updatedAt, refresh } = usePolling('tasks', loadTasks, { intervalMs: POLL_MS });
@@ -815,6 +833,8 @@ export function TasksPage() {
   const [moved, setMoved] = useState<Record<string, TaskStatus>>({});
   const [dragId, setDragId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const metricsView = params.get('view') === 'metrics';
+  const period = TASK_PERIODS.find((p) => p.value === params.get('period')) ?? TASK_PERIODS.find((p) => p.value === DEFAULT_TASK_PERIOD)!;
 
   // A load that has the move drops it from the pending ones.
   useEffect(() => {
@@ -830,16 +850,26 @@ export function TasksPage() {
   const projects = useMemo(() => summarizeProjects(tasks, on), [tasks, on]);
 
   const wanted = params.get('project');
-  const project = projects.find((p) => fold(p.name) === fold(wanted)) ?? projects[0] ?? null;
+  const chosen = projects.find((p) => fold(p.name) === fold(wanted)) ?? null;
+  // The board shows one project (the latest changed, when none is picked); Metrics can show them all.
+  const project = metricsView ? chosen : (chosen ?? projects[0] ?? null);
+  const allProjects = useMemo(() => allProjectsSummary(projects), [projects]);
   const search = params.get('q') ?? '';
   const group = params.get('group');
+  const topic = params.get('topic');
   const showDropped = params.get('dropped') === '1';
   const openKey = params.get('task');
+  const openIn = params.get('taskProject') ?? project?.name ?? null;
 
-  const projectTasks = useMemo(() => (project ? tasks.filter((t) => fold(t.project) === fold(project.name)) : []), [tasks, project]);
+  const projectTasks = useMemo(() => (project ? tasks.filter((t) => fold(t.project) === fold(project.name)) : metricsView ? tasks : []), [tasks, project, metricsView]);
   const groups = useMemo(() => groupsOf(projectTasks), [projectTasks]);
-  const filtered = useMemo(() => projectTasks.filter((t) => matchesSearch(t, search) && (!group || t.group === group)), [projectTasks, search, group]);
-  const open = openKey ? (projectTasks.find((t) => t.key === openKey.toUpperCase()) ?? null) : null;
+  const filtered = useMemo(
+    () => projectTasks.filter((t) => matchesSearch(t, search) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic))),
+    [projectTasks, search, group, topic],
+  );
+  const open = openKey ? (tasks.find((t) => t.key === openKey.toUpperCase() && (!openIn || fold(t.project) === fold(openIn))) ?? null) : null;
+  const openGroups = useMemo(() => (open ? groupsOf(tasks.filter((t) => fold(t.project) === fold(open.project))) : groups), [open, tasks, groups]);
+  const metrics = useMemo(() => (metricsView ? taskMetrics(filtered, Number(period.value), Date.now()) : null), [metricsView, filtered, period]);
 
   async function move(task: TaskSummary, status: TaskStatus) {
     const current = tasks.find((t) => t.id === task.id);
@@ -856,12 +886,46 @@ export function TasksPage() {
     }
   }
 
-  const activeFilters = (search ? 1 : 0) + (group ? 1 : 0);
+  const activeFilters = (search ? 1 : 0) + (group ? 1 : 0) + (topic ? 1 : 0);
+  const shownProjects = metricsView ? [allProjects, ...projects] : projects;
 
   return (
     <>
       <PageHeader title="Tasks">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
+        {metricsView && (
+          <SegmentedControl
+            aria-label="Period"
+            data={TASK_PERIODS.map(({ value, label }) => ({ value, label }))}
+            value={period.value}
+            onChange={(v) => update({ period: v === DEFAULT_TASK_PERIOD ? null : v })}
+          />
+        )}
+        <SegmentedControl
+          aria-label="View"
+          value={metricsView ? 'metrics' : 'board'}
+          onChange={(v) => update({ view: v === 'metrics' ? 'metrics' : null })}
+          data={[
+            {
+              value: 'board',
+              label: (
+                <Group gap={6} wrap="nowrap">
+                  <IconLayoutKanban size={16} />
+                  Board
+                </Group>
+              ),
+            },
+            {
+              value: 'metrics',
+              label: (
+                <Group gap={6} wrap="nowrap">
+                  <IconChartBar size={16} />
+                  Metrics
+                </Group>
+              ),
+            },
+          ]}
+        />
         <Button leftSection={<IconPlus size={16} />} onClick={() => setAdding(true)}>
           New task
         </Button>
@@ -881,9 +945,17 @@ export function TasksPage() {
       ) : (
         <>
           <div className="am-task-projects" role="group" aria-label="Projects">
-            {projects.map((p) => (
-              <ProjectTile key={p.name} project={p} selected={p === project} onSelect={() => update({ project: p.name, group: null, task: null })} />
-            ))}
+            {shownProjects.map((p) => {
+              const isAll = p === allProjects;
+              return (
+                <ProjectTile
+                  key={isAll ? ' all projects' : p.name}
+                  project={p}
+                  selected={isAll ? project === null : p === project}
+                  onSelect={() => update({ project: isAll ? null : p.name, group: null, task: null, taskProject: null })}
+                />
+              );
+            })}
           </div>
 
           <FilterBar activeCount={activeFilters}>
@@ -907,29 +979,49 @@ export function TasksPage() {
                 w={260}
               />
             )}
-            <Switch label="Show dropped" checked={showDropped} onChange={(e) => update({ dropped: e.currentTarget.checked ? '1' : null })} mb={6} />
+            {topic && (
+              <Tooltip label="Tasks whose title has this word, singular or plural">
+                <Button variant="light" size="xs" rightSection={<IconX size={14} />} onClick={() => update({ topic: null })} mb={4} aria-label={`Stop filtering by the topic ${topic}`}>
+                  Topic: {topic}
+                </Button>
+              </Tooltip>
+            )}
+            {!metricsView && <Switch label="Show dropped" checked={showDropped} onChange={(e) => update({ dropped: e.currentTarget.checked ? '1' : null })} mb={6} />}
             {activeFilters > 0 && (
-              <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ q: null, group: null })} mb={4}>
+              <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ q: null, group: null, topic: null })} mb={4}>
                 Clear
               </Button>
             )}
           </FilterBar>
 
-          <div className="am-task-board">
-            {COLUMNS.map((c) => (
-              <Column
-                key={c.id}
-                id={c.id}
-                label={c.label}
-                tasks={columnTasks(c.id, filtered, on, showDropped)}
-                on={on}
-                dragId={dragId}
-                setDragId={setDragId}
-                onOpen={(t) => update({ task: t.key })}
-                onMove={(t, s) => void move(t, s)}
-              />
-            ))}
-          </div>
+          {metrics ? (
+            <TaskMetrics
+              m={metrics}
+              periodText={period.text}
+              allProjects={!project}
+              topic={topic}
+              onTopic={(stem) => update({ topic: stem })}
+              onGroup={(g) => update({ group: g === group ? null : g })}
+              onProject={(name) => update({ project: name, group: null })}
+              onOpen={(t) => update({ task: t.key, taskProject: project ? null : t.project })}
+            />
+          ) : (
+            <div className="am-task-board">
+              {COLUMNS.map((c) => (
+                <Column
+                  key={c.id}
+                  id={c.id}
+                  label={c.label}
+                  tasks={columnTasks(c.id, filtered, on, showDropped)}
+                  on={on}
+                  dragId={dragId}
+                  setDragId={setDragId}
+                  onOpen={(t) => update({ task: t.key })}
+                  onMove={(t, s) => void move(t, s)}
+                />
+              ))}
+            </div>
+          )}
         </>
       )}
 
@@ -937,8 +1029,8 @@ export function TasksPage() {
         summary={open}
         sessions={open ? (on.get(taskRef(open.project, open.key)) ?? []) : []}
         projectSessions={open ? projectSessionsOf(agentsPoll.data?.agents ?? [], open.project) : []}
-        groups={groups}
-        onClose={() => update({ task: null })}
+        groups={openGroups}
+        onClose={() => update({ task: null, taskProject: null })}
         onChanged={refresh}
       />
       <NewTask

@@ -125,6 +125,44 @@ describe('tasks', () => {
     expect((await list('/api/v1/tasks?project=gma&status=done')).tasks.map((t) => t.key).sort()).toEqual(['T-1', 'T-2']);
   });
 
+  it("dates imported tasks from their files, keeping the dates it saw itself", async () => {
+    const importOf = async (tasks: Record<string, unknown>[]) =>
+      (await call(importTasks, 'POST', '/api/v1/tasks/import', { key, body: { project: 'TwistedVanworld', agentId: SESSION, tasks } })).body as TaskImportResponse;
+    // The first import, from an agentctl that sent no dates.
+    await importOf([
+      { key: 'T-1', title: 'Boss attacks', status: 'done' },
+      { key: 'T-2', title: 'Magrader dens', status: 'new' },
+      { key: 'T-3', title: 'Replay clips', status: 'doing' },
+    ]);
+    expect((await list()).tasks.find((t) => t.key === 'T-1')).toMatchObject({ importedDone: true, doneAt: '2026-12-04T12:00:00.000Z' });
+
+    // Run again with the files' dates: the done one gets its finish, every one its earlier start.
+    clock = new Date('2026-12-04T14:00:00Z');
+    await call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project: 'TwistedVanworld', key: 'T-3', status: 'done' } });
+    const dated = await importOf([
+      { key: 'T-1', title: 'Boss attacks', status: 'done', createdAt: '2026-10-01T09:00:00Z', doneAt: '2026-10-03T10:00:00Z' },
+      { key: 'T-2', title: 'Magrader dens', status: 'new', createdAt: '2026-11-20T09:00:00Z', doneAt: '2026-11-21T09:00:00Z' },
+      { key: 'T-3', title: 'Replay clips', status: 'done', createdAt: '2026-11-01T09:00:00Z', doneAt: '2026-11-02T09:00:00Z' },
+      // New, already done; and one whose date is in the future, which is no date.
+      { key: 'T-4', title: 'Title screen', status: 'done', createdAt: '2026-09-01T09:00:00Z', doneAt: '2026-09-01T09:00:00Z' },
+      { key: 'T-5', title: 'Smoke', status: 'dropped', doneAt: '2027-01-01T00:00:00Z' },
+    ]);
+    expect(dated).toMatchObject({ created: ['T-4', 'T-5'], updated: ['T-1', 'T-2', 'T-3'] });
+    const t1 = await item('TwistedVanworld', 'T-1');
+    expect(t1).toMatchObject({ createdAt: '2026-10-01T09:00:00.000Z', doneAt: '2026-10-03T10:00:00.000Z', importedDone: false });
+    expect(t1.history.at(-1)!.at).toBe('2026-10-03T10:00:00.000Z');
+    expect(await item('TwistedVanworld', 'T-2')).toMatchObject({ createdAt: '2026-11-20T09:00:00.000Z', doneAt: null, status: 'new' });
+    // You finished T-3 here: your date stays.
+    expect(await item('TwistedVanworld', 'T-3')).toMatchObject({ createdAt: '2026-11-01T09:00:00.000Z', doneAt: '2026-12-04T14:00:00.000Z' });
+    expect((await item('TwistedVanworld', 'T-3')).importedDone).toBeUndefined();
+    expect(await item('TwistedVanworld', 'T-4')).toMatchObject({ createdAt: '2026-09-01T09:00:00.000Z', doneAt: '2026-09-01T09:00:00.000Z', importedDone: false });
+    expect(await item('TwistedVanworld', 'T-5')).toMatchObject({ doneAt: '2026-12-04T14:00:00.000Z', importedDone: true });
+
+    // Once dated, the same dates again change nothing.
+    const again = await importOf([{ key: 'T-1', title: 'Boss attacks', status: 'done', createdAt: '2026-10-01T09:00:00Z', doneAt: '2026-10-03T10:00:00Z' }]);
+    expect(again.unchanged).toEqual(['T-1']);
+  });
+
   it('gives a task without a key one no later task in the import names', async () => {
     const res = (await call(importTasks, 'POST', '/api/v1/tasks/import', {
       key,

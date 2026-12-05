@@ -78,7 +78,7 @@ const CONTAINERS = {
 /** What task lists read: everything but the body and history, which only one task's page needs. */
 const TASK_SUMMARY_FIELDS: readonly (keyof TaskSummary)[] = [
   'id', 'project', 'key', 'title', 'bodyChars', 'status', 'type', 'group', 'source', 'note',
-  'agentId', 'agentName', 'createdAt', 'updatedAt', 'startedAt', 'doneAt', 'keyName', 'commentCount', 'openComments',
+  'agentId', 'agentName', 'createdAt', 'updatedAt', 'startedAt', 'doneAt', 'keyName', 'commentCount', 'openComments', 'importedDone',
 ];
 
 type Name = keyof typeof CONTAINERS;

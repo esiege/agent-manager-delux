@@ -289,3 +289,92 @@
     transform: none;
   }
 }
+
+/* Metrics: rows of bars by state (kind of work, topics, sprints, projects). Each bar is as long as
+   its share of the longest row; its segments keep a 2px surface gap between them. */
+.am-tm-swatch {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.am-tm-list {
+  display: grid;
+  grid-template-columns: minmax(90px, 30%) minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 6px;
+}
+
+.am-tm-row {
+  display: contents;
+}
+
+.am-tm-name {
+  min-width: 0;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border-radius: var(--mantine-radius-sm);
+}
+
+button.am-tm-name:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+button.am-tm-name:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 1px;
+}
+
+.am-tm-track {
+  min-width: 0;
+}
+
+.am-tm-bar {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+}
+
+.am-tm-seg {
+  min-width: 3px;
+  height: 100%;
+}
+
+.am-tm-seg:first-child {
+  border-radius: 4px 0 0 4px;
+}
+
+.am-tm-seg:last-child {
+  border-radius: 0 4px 4px 0;
+}
+
+.am-tm-seg:only-child {
+  border-radius: 4px;
+}
+
+.am-tm-count {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.am-tm-recent {
+  color: var(--mantine-color-teal-text);
+}
+
+/* A recently done task's key and title, as one link. */
+.am-tm-task {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  color: inherit;
+  text-align: left;
+}
+
+.am-tm-task:hover .mantine-Text-root {
+  text-decoration: underline;
+}

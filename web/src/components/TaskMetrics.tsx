@@ -1,0 +1,539 @@
+// The Tasks tab's Metrics view: what got done and when, how the backlog moved, how long tasks take,
+// and what they're about (kind of work, topics, sprints, projects). The math is in lib/taskMetrics;
+// colors follow the board's columns: Done teal, In progress blue, Blocked red, New muted grey.
+
+import '@mantine/charts/styles.css';
+
+import { BarChart, ChartLegend, ChartTooltip } from '@mantine/charts';
+import { WORK_GROUP_LABEL, WORK_TYPE_INFO, type TaskSummary, type WorkGroup } from '@agent-manager-delux/shared';
+import { Alert, Anchor, Button, Code, Group, Paper, SimpleGrid, Stack, Table, Text, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { IconInfoCircle } from '@tabler/icons-react';
+import { useState, type ReactNode } from 'react';
+import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis } from 'recharts';
+import { plural } from '../lib/labels';
+import { formatSpan, leadHoursOf, periodLabel, taskKind, totalOf, type NamedRow, type StateCounts, type TaskMetrics as Metrics, type TopicRow } from '../lib/taskMetrics';
+import { RelativeTime } from './Time';
+
+const COLOR = {
+  done: 'var(--mantine-color-teal-filled)',
+  doing: 'var(--mantine-color-blue-filled)',
+  blocked: 'var(--mantine-color-red-filled)',
+  waiting: 'var(--am-series-other)',
+} as const;
+
+const STATE_LABEL = { done: 'Done', doing: 'In progress', blocked: 'Blocked', waiting: 'New' } as const;
+type State = keyof typeof STATE_LABEL;
+const STATES: State[] = ['done', 'doing', 'blocked', 'waiting'];
+
+/** The same look as the Reporting tab's charts: thin bars, a surface gap between segments, solid hairline grid. */
+const BAR_LOOK = {
+  maxBarWidth: 24,
+  strokeDasharray: '0',
+  tooltipAnimationDuration: 120,
+  barProps: { stroke: 'var(--mantine-color-body)', strokeWidth: 1 },
+} as const;
+
+const GROUP_COLOR: Record<WorkGroup, string> = {
+  technical: 'var(--am-series-technical)',
+  'non-technical': 'var(--am-series-nontechnical)',
+  other: 'var(--am-series-other)',
+};
+
+const n = (v: number) => v.toLocaleString();
+const tasksText = (v: number) => (v === 1 ? '1 task' : `${n(v)} tasks`);
+const NUMERIC = { fontVariantNumeric: 'tabular-nums' } as const;
+
+function Section({ title, description, className, children }: { title: string; description?: ReactNode; className?: string; children: ReactNode }) {
+  return (
+    <Paper withBorder p="md" radius="md" className={className}>
+      <Stack gap={4} mb="sm">
+        <Title order={2} size="h5">
+          {title}
+        </Title>
+        {description && (
+          <Text size="xs" c="dimmed">
+            {description}
+          </Text>
+        )}
+      </Stack>
+      {children}
+    </Paper>
+  );
+}
+
+function Stat({ label, value, note }: { label: string; value: string; note?: ReactNode }) {
+  return (
+    <Paper withBorder p="md" radius="md">
+      <Text size="sm" c="dimmed">
+        {label}
+      </Text>
+      <Text fz={30} fw={650} lh={1.25}>
+        {value}
+      </Text>
+      <Text size="xs" c="dimmed" mih={18}>
+        {note}
+      </Text>
+    </Paper>
+  );
+}
+
+function Swatch({ color }: { color: string }) {
+  return <span aria-hidden className="am-tm-swatch" style={{ background: color }} />;
+}
+
+/** The states' colors, once above a list of bars. */
+function StateLegend({ states }: { states: State[] }) {
+  return (
+    <Group gap="md" mb="xs">
+      {states.map((s) => (
+        <Group key={s} gap={6} wrap="nowrap">
+          <Swatch color={COLOR[s]} />
+          <Text size="xs" c="dimmed">
+            {STATE_LABEL[s]}
+          </Text>
+        </Group>
+      ))}
+    </Group>
+  );
+}
+
+/** Which states any of the rows has, so the legend lists only what's on the bars. */
+const statesIn = (rows: StateCounts[]): State[] => STATES.filter((s) => rows.some((r) => r[s] > 0));
+
+/** A row's tasks as one bar, as long as its share of the longest row; each state a segment. */
+function StateBar({ row, longest, name }: { row: StateCounts; longest: number; name: string }) {
+  const total = totalOf(row);
+  return (
+    <div className="am-tm-track" role="img" aria-label={`${name}: ${STATES.filter((s) => row[s]).map((s) => `${row[s]} ${STATE_LABEL[s].toLowerCase()}`).join(', ')}`}>
+      <div className="am-tm-bar" style={{ width: `${Math.max(2, (total / longest) * 100)}%` }}>
+        {STATES.filter((s) => row[s] > 0).map((s) => (
+          <Tooltip key={s} label={`${STATE_LABEL[s]}: ${tasksText(row[s])}`}>
+            <span className="am-tm-seg" style={{ flexGrow: row[s], background: COLOR[s] }} />
+          </Tooltip>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Rows of bars by state, with each row's done share and what got done in the period. A row can be
+ * picked (a topic, group or project then filters the view).
+ */
+function BarList<R extends StateCounts>({
+  rows,
+  name,
+  label,
+  onPick,
+  pickLabel,
+  periodText,
+}: {
+  rows: R[];
+  name: (r: R) => string;
+  label?: (r: R) => ReactNode;
+  onPick?: (r: R) => void;
+  pickLabel?: (r: R) => string;
+  periodText: string;
+}) {
+  const longest = Math.max(1, ...rows.map(totalOf));
+  return (
+    <>
+      <StateLegend states={statesIn(rows)} />
+      <div className="am-tm-list">
+        {rows.map((r) => {
+          const total = totalOf(r);
+          const head = label ? label(r) : <Text size="sm" truncate>{name(r)}</Text>;
+          return (
+            <div key={name(r)} className="am-tm-row">
+              {onPick ? (
+                <UnstyledButton className="am-tm-name" onClick={() => onPick(r)} aria-label={pickLabel?.(r)} title={pickLabel?.(r)}>
+                  {head}
+                </UnstyledButton>
+              ) : (
+                <div className="am-tm-name">{head}</div>
+              )}
+              <StateBar row={r} longest={longest} name={name(r)} />
+              <Tooltip label={`${n(r.done)} of ${tasksText(total)} done; ${n(r.doneInPeriod)} in the last ${periodText}`}>
+                <Text size="xs" c="dimmed" className="am-tm-count" style={NUMERIC}>
+                  {n(r.done)}/{n(total)}
+                  {r.doneInPeriod > 0 && <span className="am-tm-recent"> +{n(r.doneInPeriod)}</span>}
+                </Text>
+              </Tooltip>
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+// ---- The parts ----
+
+function Tiles({ m, periodText }: { m: Metrics; periodText: string }) {
+  const t = m.totals;
+  const perDay = t.done / m.days;
+  const change = t.donePrev ? Math.round(((t.done - t.donePrev) / t.donePrev) * 100) : null;
+  const net = t.added - t.done - t.dropped;
+  const open = t.waiting + t.doing + t.blocked;
+  return (
+    <SimpleGrid cols={{ base: 2, sm: 3, lg: 5 }} spacing="sm" mb="md">
+      <Stat
+        label="Done"
+        value={n(t.done)}
+        note={
+          <>
+            {perDay >= 10 ? Math.round(perDay) : perDay.toFixed(1)} a day
+            {change !== null ? ` · ${change >= 0 ? '+' : ''}${change}% on the ${periodText} before` : t.done ? ' · none the period before' : ''}
+          </>
+        }
+      />
+      <Stat label="Added" value={n(t.added)} note={net === 0 ? 'the backlog held steady' : `the backlog ${net > 0 ? 'grew' : 'shrank'} by ${n(Math.abs(net))}`} />
+      <Stat label="Open now" value={n(open)} note={`${n(t.doing)} in progress${t.blocked ? `, ${n(t.blocked)} blocked` : ''}, ${n(t.waiting)} new`} />
+      <Stat
+        label="Time to done"
+        value={formatSpan(t.leadHours)}
+        note={t.leadHours === null ? 'nothing done yet' : t.cycleCount ? `median from added; ${formatSpan(t.cycleHours)} once started` : 'median, from added'}
+      />
+      <Stat label="Progress" value={t.counted ? `${Math.round((t.allDone / t.counted) * 100)}%` : '–'} note={`${n(t.allDone)} of ${tasksText(t.counted)} done`} />
+    </SimpleGrid>
+  );
+}
+
+function Notes({ m }: { m: Metrics }) {
+  if (!m.totals.undated) return null;
+  return (
+    <Alert variant="light" color="blue" icon={<IconInfoCircle size={18} />} mb="md">
+      <Text size="sm">
+        <b>{tasksText(m.totals.undated)} came in already done</b> from an import that didn't say when they were finished. They count as done from when
+        they arrived, but not in what got done when. Run <Code>agentctl tasks import</Code> on the folder again to date them from the files' history.
+      </Text>
+    </Alert>
+  );
+}
+
+const FLOW_SERIES = [
+  { name: 'done', label: 'Done', color: COLOR.done },
+  { name: 'doing', label: 'In progress', color: COLOR.doing },
+  { name: 'waiting', label: 'New', color: COLOR.waiting },
+];
+
+/**
+ * The backlog stacked over time: Done at the bottom, then In progress, then New. Drawn with recharts
+ * itself: Mantine's AreaChart wraps each area in a fragment, which recharts 2 can't see under React 19.
+ */
+function FlowChart({ data }: { data: { when: string; done: number; doing: number; waiting: number }[] }) {
+  const tick = { fontSize: 12, fill: 'var(--mantine-color-dimmed)' };
+  return (
+    <div style={{ height: 240 }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <AreaChart data={data} margin={{ top: 0, right: 8, bottom: 0, left: 0 }}>
+          <Legend
+            verticalAlign="top"
+            height={32}
+            content={(p) => <ChartLegend payload={p.payload} onHighlight={() => undefined} legendPosition="top" series={FLOW_SERIES} />}
+          />
+          <CartesianGrid vertical={false} stroke="var(--mantine-color-default-border)" />
+          <XAxis dataKey="when" tick={{ ...tick, transform: 'translate(0, 10)' }} stroke="" tickLine={false} interval="preserveStartEnd" minTickGap={5} />
+          <YAxis tick={{ ...tick, transform: 'translate(-10, 0)' }} stroke="" tickLine={false} allowDecimals={false} width={48} tickFormatter={n} />
+          <RechartsTooltip
+            isAnimationActive={false}
+            cursor={{ stroke: 'var(--mantine-color-dimmed)', strokeWidth: 1 }}
+            content={({ label, payload }) => <ChartTooltip label={label} payload={[...(payload ?? [])].reverse()} series={FLOW_SERIES} valueFormatter={n} />}
+          />
+          {FLOW_SERIES.map((s) => (
+            <Area
+              key={s.name}
+              type="linear"
+              dataKey={s.name}
+              name={s.name}
+              stackId="flow"
+              stroke={s.color}
+              strokeWidth={2}
+              fill={s.color}
+              fillOpacity={0.35}
+              isAnimationActive={false}
+              activeDot={{ r: 4, strokeWidth: 2, stroke: 'var(--mantine-color-body)', fill: s.color }}
+            />
+          ))}
+        </AreaChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+function OverTime({ m }: { m: Metrics }) {
+  const per = m.bucket === 'day' ? 'day' : 'week';
+  const bars = m.periods.map((p) => ({ when: periodLabel(p.key, m.bucket), added: p.added, done: p.done }));
+  const flow = m.flow.map((f) => ({ when: periodLabel(f.key, m.bucket), done: f.done, doing: f.doing, waiting: f.waiting }));
+  return (
+    <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md" mb="md">
+      <Section title={`Added and done per ${per}`} description={`Tasks added to the backlog, and tasks finished, each ${per}.`}>
+        <BarChart
+          h={240}
+          data={bars}
+          dataKey="when"
+          series={[
+            { name: 'added', label: 'Added', color: COLOR.waiting },
+            { name: 'done', label: 'Done', color: COLOR.done },
+          ]}
+          withLegend
+          legendProps={{ verticalAlign: 'top', height: 32 }}
+          valueFormatter={n}
+          gridAxis="y"
+          yAxisProps={{ allowDecimals: false }}
+          {...BAR_LOOK}
+          barProps={{ ...BAR_LOOK.barProps, radius: [4, 4, 0, 0] }}
+        />
+      </Section>
+      <Section title="Backlog over time" description={`The tasks at each ${per}'s end: done, in progress (blocked too) and new. Dropped ones leave it.`}>
+        <FlowChart data={flow} />
+      </Section>
+    </SimpleGrid>
+  );
+}
+
+const RECENT_SHOWN = 10;
+
+function RecentlyDone({ m, allProjects, periodText, onOpen }: { m: Metrics; allProjects: boolean; periodText: string; onOpen: (t: TaskSummary) => void }) {
+  const [all, setAll] = useState(false);
+  const rows = all ? m.recent : m.recent.slice(0, RECENT_SHOWN);
+  return (
+    <Section title="Recently done" description={m.recent.length ? `${tasksText(m.recent.length)} finished in the last ${periodText}, the latest first.` : undefined}>
+      {m.recent.length === 0 ? (
+        <Text size="sm" c="dimmed" py="md" ta="center">
+          Nothing finished in the last {periodText}.
+        </Text>
+      ) : (
+        <>
+          <Table.ScrollContainer minWidth={640} type="native">
+            <Table fz="sm" verticalSpacing={6} highlightOnHover aria-label="Recently done tasks">
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Task</Table.Th>
+                  {allProjects && <Table.Th>Project</Table.Th>}
+                  <Table.Th>Kind of work</Table.Th>
+                  <Table.Th>Finished by</Table.Th>
+                  <Table.Th ta="right">Took</Table.Th>
+                  <Table.Th ta="right">Done</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {rows.map((t) => {
+                  const kind = taskKind(t);
+                  return (
+                    <Table.Tr key={t.id}>
+                      <Table.Td maw={460}>
+                        <Anchor component="button" type="button" onClick={() => onOpen(t)} className="am-tm-task" title={t.title}>
+                          <Code className="am-task-key">{t.key}</Code>
+                          <Text span size="sm" truncate>
+                            {t.title}
+                          </Text>
+                        </Anchor>
+                      </Table.Td>
+                      {allProjects && <Table.Td style={{ whiteSpace: 'nowrap' }}>{t.project}</Table.Td>}
+                      <Table.Td style={{ whiteSpace: 'nowrap' }}>
+                        <Group gap={6} wrap="nowrap">
+                          <Swatch color={GROUP_COLOR[WORK_TYPE_INFO[kind.type].group]} />
+                          <Text size="sm" span c={kind.guessed ? 'dimmed' : undefined}>
+                            {WORK_TYPE_INFO[kind.type].label}
+                          </Text>
+                        </Group>
+                      </Table.Td>
+                      <Table.Td style={{ whiteSpace: 'nowrap' }} c="dimmed">
+                        {t.agentName ?? 'You'}
+                      </Table.Td>
+                      <Table.Td ta="right" style={{ ...NUMERIC, whiteSpace: 'nowrap' }}>
+                        <Tooltip label="From added to done">
+                          <span>{formatSpan(leadHoursOf(t))}</span>
+                        </Tooltip>
+                      </Table.Td>
+                      <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
+                        <RelativeTime iso={t.doneAt} size="sm" c="dimmed" />
+                      </Table.Td>
+                    </Table.Tr>
+                  );
+                })}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
+          {m.recent.length > RECENT_SHOWN && (
+            <Button variant="subtle" size="xs" mt="xs" onClick={() => setAll((a) => !a)}>
+              {all ? 'Show the latest only' : `Show all ${n(m.recent.length)}`}
+            </Button>
+          )}
+        </>
+      )}
+    </Section>
+  );
+}
+
+function Kinds({ m, periodText }: { m: Metrics; periodText: string }) {
+  const guessed = m.kinds.reduce((s, k) => s + k.guessed, 0);
+  const total = m.kinds.reduce((s, k) => s + totalOf(k), 0);
+  return (
+    <Section
+      title="Kind of work"
+      description={
+        <>
+          The kind a task was given (<Code fz="xs">agentctl tasks add --type</Code>), or else what its title's words suggest
+          {guessed ? `: ${n(guessed)} of ${n(total)} are guessed` : ''}. After the bar, done of all, and + done in the last {periodText}.
+        </>
+      }
+    >
+      {m.kinds.length === 0 ? (
+        <Text size="sm" c="dimmed">
+          No tasks.
+        </Text>
+      ) : (
+        <BarList
+          rows={m.kinds}
+          name={(k) => k.label}
+          periodText={periodText}
+          label={(k) => (
+            <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+              <Tooltip label={WORK_GROUP_LABEL[k.group]}>
+                <Swatch color={GROUP_COLOR[k.group]} />
+              </Tooltip>
+              <Text size="sm" truncate>
+                {k.label}
+              </Text>
+            </Group>
+          )}
+        />
+      )}
+    </Section>
+  );
+}
+
+function Topics({ m, periodText, topic, onTopic }: { m: Metrics; periodText: string; topic: string | null; onTopic: (stem: string | null) => void }) {
+  return (
+    <Section title="Topics" description="The words task titles use most, singular and plural together. Pick one to see only its tasks, here and on the board.">
+      {m.topics.length === 0 ? (
+        <Text size="sm" c="dimmed">
+          Not enough tasks to find topics in.
+        </Text>
+      ) : (
+        <BarList
+          rows={m.topics}
+          name={(r: TopicRow) => r.name}
+          periodText={periodText}
+          onPick={(r) => onTopic(r.stem === topic ? null : r.stem)}
+          pickLabel={(r) => (r.stem === topic ? `Show every topic again` : `Only tasks about "${r.name}"`)}
+        />
+      )}
+    </Section>
+  );
+}
+
+function TimeToDone({ m, periodText }: { m: Metrics; periodText: string }) {
+  const data = m.spans.map((b) => ({ span: b.label, tasks: b.count }));
+  return (
+    <Section title="Time to done" description={`How long the tasks finished in the last ${periodText} took, from added to done.`}>
+      {m.totals.done === 0 ? (
+        <Text size="sm" c="dimmed" py="md" ta="center">
+          Nothing finished in the last {periodText}.
+        </Text>
+      ) : (
+        <BarChart
+          h={220}
+          data={data}
+          dataKey="span"
+          series={[{ name: 'tasks', label: 'Tasks', color: COLOR.done }]}
+          valueFormatter={n}
+          gridAxis="y"
+          yAxisProps={{ allowDecimals: false }}
+          {...BAR_LOOK}
+          barProps={{ ...BAR_LOOK.barProps, radius: [4, 4, 0, 0] }}
+        />
+      )}
+    </Section>
+  );
+}
+
+function Ages({ m }: { m: Metrics }) {
+  const data = m.ages.map((b) => ({ age: b.label, waiting: b.waiting, doing: b.doing, blocked: b.blocked }));
+  const open = m.totals.waiting + m.totals.doing + m.totals.blocked;
+  const series = (
+    [
+      { name: 'doing', label: 'In progress', color: COLOR.doing },
+      { name: 'blocked', label: 'Blocked', color: COLOR.blocked },
+      { name: 'waiting', label: 'New', color: COLOR.waiting },
+    ] as const
+  ).filter((s) => m.ages.some((b) => b[s.name] > 0));
+  return (
+    <Section title="Open tasks by age" description="How long ago the tasks still open were added.">
+      {open === 0 ? (
+        <Text size="sm" c="dimmed" py="md" ta="center">
+          Nothing open.
+        </Text>
+      ) : (
+        <BarChart
+          h={220}
+          data={data}
+          dataKey="age"
+          type="stacked"
+          series={[...series]}
+          withLegend={series.length > 1}
+          legendProps={{ verticalAlign: 'top', height: 32 }}
+          valueFormatter={n}
+          gridAxis="y"
+          yAxisProps={{ allowDecimals: false }}
+          {...BAR_LOOK}
+        />
+      )}
+    </Section>
+  );
+}
+
+// ---- The view ----
+
+export function TaskMetrics({
+  m,
+  periodText,
+  allProjects,
+  topic,
+  onTopic,
+  onGroup,
+  onProject,
+  onOpen,
+}: {
+  m: Metrics;
+  periodText: string;
+  allProjects: boolean;
+  topic: string | null;
+  onTopic: (stem: string | null) => void;
+  onGroup: (group: string) => void;
+  onProject: (project: string) => void;
+  onOpen: (t: TaskSummary) => void;
+}) {
+  return (
+    <>
+      <Notes m={m} />
+      <Tiles m={m} periodText={periodText} />
+      <OverTime m={m} />
+      <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md" mb="md">
+        <div className="am-span-2">
+          <RecentlyDone m={m} allProjects={allProjects} periodText={periodText} onOpen={onOpen} />
+        </div>
+        <TimeToDone m={m} periodText={periodText} />
+      </SimpleGrid>
+      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md" mb="md">
+        <Topics m={m} periodText={periodText} topic={topic} onTopic={onTopic} />
+        <Kinds m={m} periodText={periodText} />
+      </SimpleGrid>
+      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md" mb="md">
+        <Ages m={m} />
+        {m.groups.length > 0 && (
+          <Section title="Sprints and groups" description={`Each sprint, epic or milestone's tasks. Pick one to see only its tasks.`}>
+            <BarList rows={m.groups} name={(r: NamedRow) => r.name} periodText={periodText} onPick={(r) => onGroup(r.name)} pickLabel={(r) => `Only ${r.name}`} />
+          </Section>
+        )}
+        {allProjects && m.projects.length > 1 && (
+          <Section title="Projects" description={`Each project's tasks. ${plural(m.projects.length, 'project')} have tasks; pick one to see only its own.`}>
+            <BarList rows={m.projects} name={(r: NamedRow) => r.name} periodText={periodText} onPick={(r) => onProject(r.name)} pickLabel={(r) => `Only ${r.name}`} />
+          </Section>
+        )}
+      </SimpleGrid>
+    </>
+  );
+}
