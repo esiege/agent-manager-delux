@@ -33,8 +33,10 @@ import { IconArrowDownRight, IconArrowUpRight, IconFlame, IconInfoCircle } from 
 import { useLocalStorage } from '@mantine/hooks';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { createColumnHelper, getCoreRowModel, getSortedRowModel, useReactTable } from '@tanstack/react-table';
 import { Area, AreaChart, ResponsiveContainer, Tooltip as ChartTooltip } from 'recharts';
 import { ComputerUsage, useComputers } from '../components/ComputerUsage';
+import { DataTable } from '../components/DataTable';
 import { MemoryBreakdown } from '../components/MemoryBreakdown';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
@@ -46,14 +48,16 @@ import {
   buildReport,
   formatCount,
   formatHours,
+  MAX_TURN_HOURS,
   type Bucket,
   type GroupHours,
   type Rate,
   type RateSlice,
   type Report,
+  type StoryRow,
   type TypeRow,
 } from '../lib/reporting';
-import { useUrlState } from '../lib/urlState';
+import { useSortParam, useUrlState } from '../lib/urlState';
 import { usePolling } from '../lib/usePolling';
 
 /** The page's period, in minutes: everything on the page covers the last this long. */
@@ -652,44 +656,62 @@ function Breakdown({ report, plan }: { report: Report; plan: PlanView | null }) 
   );
 }
 
-const TOP_STORIES = 20;
+const STORIES_PAGE = 20;
+const storyCol = createColumnHelper<StoryRow>();
 
 function Stories({ report }: { report: Report }) {
-  const rows = report.stories.slice(0, TOP_STORIES);
+  const [sorting, onSortingChange] = useSortParam('storySort', [{ id: 'hours', desc: true }]);
+  const columns = useMemo(
+    () => [
+      storyCol.accessor('story', {
+        header: 'Story',
+        sortingFn: 'text',
+        sortDescFirst: false,
+        cell: ({ row: { original: s } }) => (
+          <Text
+            size="sm"
+            maw={420}
+            truncate="end"
+            c={s.noStory ? 'dimmed' : undefined}
+            fs={s.noStory ? 'italic' : undefined}
+            title={s.noStory ? `${s.story}: requests from before this session named a story` : s.story}
+          >
+            {s.story}
+          </Text>
+        ),
+      }),
+      storyCol.accessor('project', { header: 'Project', sortingFn: 'text', sortDescFirst: false, meta: { nowrap: true } }),
+      storyCol.accessor((s) => WORK_TYPE_INFO[s.type].label, {
+        id: 'type',
+        header: 'Kind of work',
+        sortingFn: 'text',
+        sortDescFirst: false,
+        cell: ({ row: { original: s } }) => <TypeLabel type={s.type} guessed={s.source === 'kind'} />,
+      }),
+      storyCol.accessor('hours', { header: 'Hours', meta: { align: 'right' }, cell: ({ getValue }) => formatHours(getValue()) }),
+      storyCol.accessor('requests', { header: 'Requests', meta: { align: 'right' } }),
+      storyCol.accessor('tokens', { header: 'Tokens', meta: { align: 'right' }, cell: ({ getValue }) => (getValue() ? formatCount(getValue()) : '–') }),
+    ],
+    [],
+  );
+  const table = useReactTable({
+    data: report.stories,
+    columns,
+    state: { sorting },
+    onSortingChange,
+    getRowId: (s) => `${s.project}/${s.noStory ? 1 : 0}/${s.story}`,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    enableSortingRemoval: false,
+  });
   return (
-    <Section title="Stories" description={`Where the most time went${report.stories.length > TOP_STORIES ? `: top ${TOP_STORIES} of ${report.stories.length}` : ''}.`}>
-      <Table.ScrollContainer minWidth={720} type="native">
-        <Table fz="sm" verticalSpacing={6} highlightOnHover aria-label="Stories by time spent">
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Story</Table.Th>
-              <Table.Th>Project</Table.Th>
-              <Table.Th>Kind of work</Table.Th>
-              <Table.Th ta="right">Hours</Table.Th>
-              <Table.Th ta="right">Requests</Table.Th>
-              <Table.Th ta="right">Tokens</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
-            {rows.map((s) => (
-              <Table.Tr key={`${s.project}/${s.story}`}>
-                <Table.Td maw={420}>
-                  <Text size="sm" truncate="end" title={s.story}>
-                    {s.story}
-                  </Text>
-                </Table.Td>
-                <Table.Td style={{ whiteSpace: 'nowrap' }}>{s.project}</Table.Td>
-                <Table.Td>
-                  <TypeLabel type={s.type} guessed={s.source === 'kind'} />
-                </Table.Td>
-                <Table.Td ta="right">{formatHours(s.hours)}</Table.Td>
-                <Table.Td ta="right">{s.requests}</Table.Td>
-                <Table.Td ta="right">{s.tokens ? formatCount(s.tokens) : '–'}</Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      </Table.ScrollContainer>
+    <Section
+      title="Stories"
+      description={`Where the time went, ${report.stories.length} stories. Requests from before a session named its story stay under the session's name, in italics. A request counts for ${MAX_TURN_HOURS} h at most.`}
+    >
+      <Box style={{ fontVariantNumeric: 'tabular-nums' }}>
+        <DataTable table={table} label="Stories" minWidth={720} pageSize={STORIES_PAGE} />
+      </Box>
     </Section>
   );
 }
