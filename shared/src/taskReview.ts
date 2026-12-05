@@ -36,6 +36,10 @@ export interface TaskReviewMetrics {
   leadHours: number | null;
   /** In progress with no change for STUCK_DAYS or more. */
   stuck: number;
+  /** Finished with no date for when (imported already done): in neither closed count. Missing on reviews from before. */
+  undated?: number;
+  /** Brought in by an import that didn't say when they were added: in neither added count. Missing on reviews from before. */
+  imported?: number;
 }
 
 /** A change the review suggests, most worth doing first. */
@@ -225,13 +229,27 @@ const words = (s: string) =>
     .trim();
 const isOpen = (t: TaskSummary) => t.status === 'new' || t.status === 'doing' || t.status === 'blocked';
 const doneWithin = (t: TaskSummary, now: number, days: number) => t.status === 'done' && t.doneAt !== null && !doneDateUnknown(t) && now - Date.parse(t.doneAt) <= days * DAY;
-const addedWithin = (t: TaskSummary, now: number, days: number) => now - Date.parse(t.createdAt) <= days * DAY;
+/** This many tasks from files with the very same added time came in by one import, which didn't say when they were added. */
+const IMPORT_BURST = 10;
+
+/** The moments an import brought tasks in without their dates: their added time is the import's. */
+function importMoments(tasks: readonly TaskSummary[]): Set<string> {
+  const counts = new Map<string, number>();
+  for (const t of tasks) if (t.source) counts.set(t.createdAt, (counts.get(t.createdAt) ?? 0) + 1);
+  return new Set([...counts].filter(([, n]) => n >= IMPORT_BURST).map(([at]) => at));
+}
+const addedUnknown = (t: TaskSummary, moments: Set<string>) => Boolean(t.source) && moments.has(t.createdAt);
+const finishedUndated = (t: TaskSummary) => (t.status === 'done' || t.status === 'dropped') && doneDateUnknown(t);
 const since = (t: TaskSummary) => Date.parse(t.updatedAt > (t.startedAt ?? '') ? t.updatedAt : (t.startedAt ?? t.updatedAt));
 
 export function taskReviewMetrics(tasks: readonly TaskSummary[], now: number): TaskReviewMetrics {
   const lead: number[] = [];
-  const m: TaskReviewMetrics = { open: 0, newCount: 0, doing: 0, blocked: 0, done7: 0, added7: 0, done30: 0, added30: 0, dropped30: 0, leadHours: null, stuck: 0 };
+  const moments = importMoments(tasks);
+  const m: TaskReviewMetrics = { open: 0, newCount: 0, doing: 0, blocked: 0, done7: 0, added7: 0, done30: 0, added30: 0, dropped30: 0, leadHours: null, stuck: 0, undated: 0, imported: 0 };
   for (const t of tasks) {
+    const unknown = addedUnknown(t, moments);
+    if (unknown) m.imported!++;
+    if (finishedUndated(t)) m.undated!++;
     if (isOpen(t)) m.open++;
     if (t.status === 'new') m.newCount++;
     if (t.status === 'blocked') m.blocked++;
@@ -239,12 +257,13 @@ export function taskReviewMetrics(tasks: readonly TaskSummary[], now: number): T
       m.doing++;
       if (now - since(t) >= STUCK_DAYS * DAY) m.stuck++;
     }
-    if (addedWithin(t, now, 7)) m.added7++;
-    if (addedWithin(t, now, 30)) m.added30++;
+    const age = now - Date.parse(t.createdAt);
+    if (!unknown && age <= 7 * DAY) m.added7++;
+    if (!unknown && age <= 30 * DAY) m.added30++;
     if (doneWithin(t, now, 7)) m.done7++;
     if (doneWithin(t, now, 30)) {
       m.done30++;
-      lead.push((Date.parse(t.doneAt!) - Date.parse(t.createdAt)) / 3_600_000);
+      if (!unknown) lead.push((Date.parse(t.doneAt!) - Date.parse(t.createdAt)) / 3_600_000);
     }
     if (t.status === 'dropped' && t.doneAt && !doneDateUnknown(t) && now - Date.parse(t.doneAt) <= 30 * DAY) m.dropped30++;
   }
@@ -269,13 +288,37 @@ function creditedTo(t: TaskSummary, loop: ReviewLoop): boolean {
 export function taskFindings(project: string, tasks: readonly TaskSummary[], loops: readonly ReviewLoop[], now: number): LoopFinding[] {
   const m = taskReviewMetrics(tasks, now);
   const out: LoopFinding[] = [];
-  if (m.open > 0 && m.done7 === 0) {
+  // Every finished task came in from files with no date, and none has been closed here since: what
+  // got closed when can't be told, so nothing is said about it but that.
+  const closesUnknown = m.done30 === 0 && (m.undated ?? 0) >= IMPORT_BURST;
+  if (closesUnknown) {
+    out.push({
+      id: 'no-dates',
+      severity: 'high',
+      title: "The manager can't tell what got closed lately",
+      detail: `${plural(m.undated!, 'task')} came in from files already done, with no dates, and none has been closed here since. Closing a task in its file doesn't reach the manager.`,
+      question:
+        `The manager has no dates for the ${m.undated} tasks that came in done, and has seen none closed since. How does this project mark a task done ` +
+        `(moving its file, a commit, agentctl tasks done), and what should change so the manager hears of it?`,
+    });
+  } else if (m.open > 0 && m.done7 === 0) {
     out.push({
       id: 'none-closed',
       severity: 'high',
       title: 'Nothing closed in 7 days',
       detail: `${plural(m.open, 'task is', 'tasks are')} open, ${m.doing} in progress and ${m.blocked} blocked.`,
       question: `No task was closed in the last 7 days while ${plural(m.open, 'is', 'are')} open. What is holding the work up?`,
+    });
+  }
+  // Work committed under a task's key that the board still shows open: done and not closed, most likely.
+  const committed = tasks.filter((t) => isOpen(t) && t.commit && now - Date.parse(t.updatedAt) <= 7 * DAY);
+  if (committed.length) {
+    out.push({
+      id: 'open-committed',
+      severity: committed.length >= 5 ? 'high' : 'medium',
+      title: `${plural(committed.length, 'open task')} with a commit from the last 7 days`,
+      detail: `${keys(committed)}: work was reported under ${committed.length === 1 ? 'its key' : 'their keys'}, and the board still shows ${committed.length === 1 ? 'it' : 'them'} open.`,
+      question: `${keys(committed)} got commits in the last 7 days but ${committed.length === 1 ? 'is' : 'are'} still open here. Done in the files and not closed here, or still going?`,
     });
   }
   const stuck = tasks.filter((t) => t.status === 'doing' && now - since(t) >= STUCK_DAYS * DAY).sort((a, b) => since(a) - since(b));
@@ -322,7 +365,7 @@ export function taskFindings(project: string, tasks: readonly TaskSummary[], loo
     });
   }
   const done7 = tasks.filter((t) => doneWithin(t, now, 7));
-  for (const loop of loops) {
+  for (const loop of closesUnknown ? [] : loops) {
     if (fold(loop.project) !== fold(project)) continue;
     const runs = loop.runs.filter((r) => !r.idle && r.endedAt && now - Date.parse(r.endedAt) <= 7 * DAY).length;
     if (runs < 3 || done7.some((t) => creditedTo(t, loop))) continue;
@@ -358,6 +401,16 @@ export function taskReviewFacts(project: string, tasks: readonly TaskSummary[], 
     `Open: ${m.open} (New ${m.newCount}, in progress ${m.doing}, blocked ${m.blocked}). Closed in 7 days: ${m.done7} (added ${m.added7}). In 30 days: closed ${m.done30}, added ${m.added30}, dropped ${m.dropped30}.` +
       (m.leadHours !== null ? ` From added to done (30 days, median): ${hoursText(m.leadHours)}.` : ''),
   ];
+  if (m.imported || m.undated) {
+    parts.push(
+      [
+        m.imported ? `${plural(m.imported, 'task')} came in by an import that didn't say when they were added: they count in no added number.` : '',
+        m.undated ? `${plural(m.undated, 'finished task')} came in already done with no date: they count in no closed number.` : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
+    );
+  }
   const sources = tasks.filter((t) => t.source).slice(0, 2).map((t) => t.source!);
   if (sources.length) parts.push(`Tasks come from files in the project, such as ${sources.join(' and ')}: read one for a task's full text.`);
   const doing = tasks.filter((t) => t.status === 'doing').sort((a, b) => since(a) - since(b));
@@ -366,6 +419,8 @@ export function taskReviewFacts(project: string, tasks: readonly TaskSummary[], 
   if (blocked.length) parts.push(`Blocked (at most 20):\n${blocked.slice(0, 20).map((t) => row(t, t.note ? line(t.note, 120) : '')).join('\n')}`);
   const done = tasks.filter((t) => doneWithin(t, now, 14)).sort((a, b) => b.doneAt!.localeCompare(a.doneAt!));
   if (done.length) parts.push(`Closed in the last 14 days (newest first, at most 40):\n${done.slice(0, 40).map((t) => row(t, [t.doneAt!.slice(0, 10), by(t)].filter(Boolean).join(' · '))).join('\n')}`);
+  const committed = tasks.filter((t) => t.commit && now - Date.parse(t.updatedAt) <= 7 * DAY).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  if (committed.length) parts.push(`With a commit linked in the last 7 days (newest first, at most 25):\n${committed.slice(0, 25).map((t) => row(t, [t.status, by(t)].filter(Boolean).join(' · '))).join('\n')}`);
   const fresh = tasks.filter((t) => t.status === 'new').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   if (fresh.length) {
     const oldest = fresh.slice(0, 20);
