@@ -1,5 +1,5 @@
-// Turns README.md (Cloud tab selected) into the same page with the This PC tab selected, in place.
-// .github/workflows/this-pc.yml runs it to make the this-pc branch, which the This PC tab links to.
+// Turns README.md (Cloud tab selected) into the same page with the Your PC tab selected, in place.
+// .github/workflows/this-pc.yml runs it to make the this-pc branch, which the Your PC tab links to.
 // Fails if the README no longer has the parts it changes.
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -17,7 +17,7 @@ const tab = (name, state, alt) => {
   return `<picture><source media="(prefers-color-scheme: light)" srcset="${file}-light.svg"><img src="${file}-dark.svg" alt="${alt}" width="50%" align="top"></picture>`;
 };
 const cloud = 'Cloud: works with every PC, and from your phone. Recommended.';
-const pc = 'This PC: only reachable from this PC. Free.';
+const pc = 'Your PC: only reachable from your PC. Free.';
 
 swap(
   'tab bar',
