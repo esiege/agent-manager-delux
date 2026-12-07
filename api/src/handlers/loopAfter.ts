@@ -142,6 +142,9 @@ async function recount(ctx: Ctx, loops: Loop[]): Promise<Map<string, Loop>> {
       const next = withRecount(fresh, found, sinceDay, now.toISOString());
       await ctx.store.putLoop(next);
       done.set(next.id, next);
+      // Its session counts as the loop's from now on, without waiting for its next run's reports.
+      const session = next.lastRunAt ? await ctx.store.getAgent(next.agentId) : null;
+      if (session && !session.loopRan) await ctx.store.putAgent({ ...session, loopRan: { id: next.id, at: next.lastRunAt! } });
     } catch {
       // Left for the next listing.
     }
