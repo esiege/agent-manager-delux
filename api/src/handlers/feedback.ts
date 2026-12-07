@@ -36,6 +36,7 @@ import {
   type PermissionDecision,
   type Feedback,
   type FeedbackAgentInfo,
+  type FeedbackLoop,
   type FeedbackCreateResponse,
   type FeedbackDetailResponse,
   type FeedbackInboxResponse,
@@ -151,6 +152,15 @@ async function notifyOnce(ctx: Ctx, f: Feedback, origin: string): Promise<Feedba
 // ---- Agents ----
 
 /** POST /api/v1/feedback: an agent asks for feedback. */
+/** The loop the agent's session ran last (a sub-agent's, its parent's), or null when it ran none. */
+async function sessionLoop(ctx: Ctx, agent: Agent): Promise<FeedbackLoop | null> {
+  const session = agent.parentId ? await ctx.store.getAgent(agent.parentId) : agent;
+  const ran = session?.loopRan;
+  if (!ran) return null;
+  const loop = await ctx.store.getLoop(ran.id);
+  return loop ? { id: loop.id, name: loop.title || loop.name, project: loop.project } : null;
+}
+
 export const createFeedback: Handler = async (req, ctx) => {
   const key = await requireKey(req, ctx);
   const raw = readJson(req, MAX_BODY);
@@ -203,6 +213,7 @@ export const createFeedback: Handler = async (req, ctx) => {
     delivery: null,
     messageId: null,
     keyName: key.name,
+    loop: await sessionLoop(ctx, agent),
   };
   const origin = publicOrigin(req, ctx.env);
   const warnings = [...notes, ...(ctx.media ? [] : ["Pictures, clips and sounds aren't set up on this Agent Manager Delux, so only text can be added"])];
@@ -406,8 +417,10 @@ async function readFeedbackList(ctx: Ctx): Promise<FeedbackListResponse> {
   const messages = await ctx.store.getMessages(ids).catch((): AgentMessage[] => []);
   const agents: Record<string, FeedbackAgentInfo> = {};
   const agentIds = [...new Set(list.filter((f) => !FEEDBACK_DONE_STATUSES.includes(f.status)).map((f) => f.agentId))];
+  // Requests from before their loop was kept take their session's.
+  const untagged = new Set(list.filter((f) => f.loop === undefined).map((f) => f.agentId));
   for (const a of await Promise.all(agentIds.map((id) => ctx.store.getAgent(id)))) {
-    if (a) agents[a.id] = { state: effectiveState(a, now.getTime()), noMessages: whyNoMessages(a, now) };
+    if (a) agents[a.id] = { state: effectiveState(a, now.getTime()), noMessages: whyNoMessages(a, now), ...(untagged.has(a.id) ? { loop: await sessionLoop(ctx, a) } : {}) };
   }
   return { now: now.toISOString(), feedback: list, messages, agents };
 }
