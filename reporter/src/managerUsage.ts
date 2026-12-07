@@ -142,19 +142,30 @@ type Block = { type?: string; id?: string; name?: string; input?: { command?: un
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
 /** The text of a tool result: a string, or a list of text blocks. */
-function resultChars(content: unknown): number {
-  if (typeof content === 'string') return content.length;
-  if (!Array.isArray(content)) return 0;
-  let n = 0;
-  for (const c of content as { type?: string; text?: unknown }[]) if (c?.type === 'text' && typeof c.text === 'string') n += c.text.length;
-  return n;
+function resultText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  let text = '';
+  for (const c of content as { type?: string; text?: unknown }[]) if (c?.type === 'text' && typeof c.text === 'string') text += c.text;
+  return text;
+}
+
+/**
+ * What `agentctl loop run` printed, found in the output of a shell command that ran other things
+ * too: from its first line to its last, or its one line of --json. Its instructions are most of the
+ * manager's output, so they're worth finding in a mixed command.
+ */
+const LOOP_RUN_OUTPUT = /Loop "[^\n]*", run \d+: \S+[\s\S]*?\(add --idle if there was nothing to do\)|^\{"id":"[0-9a-f]{32}","runId":.*$/gm;
+
+export function loopRunOutputChars(text: string): number[] {
+  return [...text.matchAll(LOOP_RUN_OUTPUT)].map((m) => m[0].length);
 }
 
 /** Counts manager usage line by line, in transcript order. */
 export class ManagerCounter {
   private readonly rows = new Map<string, Omit<ManagerSourceUsage, 'source'>>();
-  /** Tool calls whose output is agentctl's, waiting for their result. */
-  private readonly pending = new Map<string, string[]>();
+  /** Tool calls that ran agentctl, waiting for their result: whether all of its output is agentctl's. */
+  private readonly pending = new Map<string, { sources: string[]; only: boolean }>();
   private carry: Record<string, number>;
   private requests = 0;
 
@@ -191,24 +202,36 @@ export class ManagerCounter {
         row.written += written;
         this.hold(c.source, written);
       }
-      if (only && b.id) this.pending.set(b.id, calls.map((c) => c.source));
+      if (calls.length && b.id) this.pending.set(b.id, { sources: calls.map((c) => c.source), only });
     }
   }
 
-  /** A user line's content blocks: the output of agentctl calls, shared evenly between them. */
+  /**
+   * A user line's content blocks: the output of agentctl calls. A command that ran only agentctl
+   * shares its output evenly between its calls; one that ran other things too counts what
+   * `loop run` printed, found by its first and last lines (loopRunOutputChars), and nothing else.
+   */
   results(content: unknown): void {
     if (!Array.isArray(content)) return;
     for (const b of content as Block[]) {
       if (b?.type !== 'tool_result' || !b.tool_use_id) continue;
-      const sources = this.pending.get(b.tool_use_id);
-      if (!sources) continue;
+      const call = this.pending.get(b.tool_use_id);
+      if (!call) continue;
       this.pending.delete(b.tool_use_id);
-      const share = tokensOf(resultChars(b.content) / sources.length);
-      for (const source of sources) {
-        this.row(source).added += share;
-        this.hold(source, share);
+      const text = resultText(b.content);
+      if (call.only) {
+        const share = tokensOf(text.length / call.sources.length);
+        for (const source of call.sources) this.add(source, share);
+        continue;
       }
+      const runs = call.sources.filter((s) => s === 'loop run').length;
+      for (const chars of loopRunOutputChars(text).slice(0, runs)) this.add('loop run', tokensOf(chars));
     }
+  }
+
+  private add(source: string, tokens: number) {
+    this.row(source).added += tokens;
+    this.hold(source, tokens);
   }
 
   /** The conversation was summarised: what it carried is gone. */

@@ -196,12 +196,14 @@ export const report: Handler = async (req, ctx) => {
       // Comments on the project's tasks that no session could take yet go to this one.
       await deliverProjectComments(ctx, agent, at, publicOrigin(req, ctx.env));
     }
-    const loop = input.loop ? await countForLoop(ctx, input.loop, agent, { usage: input.usage, engine: input.engine, result: workResult, ended: Boolean(ended) || input.turn === 'end', at }) : null;
+    const loop = input.loop
+      ? await countForLoop(ctx, input.loop, agent, { usage: input.usage, manager: input.managerUsage, engine: input.engine, result: workResult, ended: Boolean(ended) || input.turn === 'end', at })
+      : null;
     // Tokens outside a run: a loop's session between runs, or a sub-agent that outlived its run. Best
     // effort: the report counts whatever happens to the loop's.
     if (!input.loop && input.usage?.length) {
       const session = agent.parentId ? await ctx.store.getAgent(agent.parentId).catch(() => null) : agent;
-      await countAfterRun(ctx, session, input.usage, at).catch(() => null);
+      await countAfterRun(ctx, session, input.usage, at, input.managerUsage).catch(() => null);
     }
     // Finished work committed under a task's key links that commit (and the loop) to the task.
     if (workResult?.commit) await linkTaskToWork(ctx, agent, workResult, loop?.name ?? null, at);

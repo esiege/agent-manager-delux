@@ -85,6 +85,19 @@ describe('loop review', () => {
     expect(reviewTokens(old, since)).toEqual({ before: 120, since: 100 });
     expect(reviewTokens({ ...since, tokensPerRun: 500 }, since)).toEqual({ before: 500, since: 400 });
   });
+
+  it("says how much of a run is Agent Manager Delux's own text, once enough runs counted it", () => {
+    const runs = Array.from({ length: 6 }, (_, i) => run(i * 30, 10, { usage: usage(800), after: usage(200), manager: { instructions: 80, 'loop run': 40 } }));
+    expect(loopReviewMetrics(loop(runs)).managerShare).toBeCloseTo(0.12);
+    expect(loopFindings(loop(runs)).find((f) => f.id === 'manager')).toMatchObject({
+      severity: 'high',
+      title: 'Agent Manager Delux is 12% of its tokens',
+    });
+    expect(ids(loop(runs.map((r) => ({ ...r, manager: { instructions: 20 } }))))).not.toContain('manager');
+    // Too few runs counted it yet: no finding, and no share for runs that didn't count it.
+    expect(ids(loop([...runs.slice(0, 3), ...runs.slice(3).map(({ manager: _m, ...r }) => r)]))).not.toContain('manager');
+    expect(loopReviewMetrics(loop(runs.map(({ manager: _m, ...r }) => r))).managerShare ?? null).toBeNull();
+  });
 });
 
 describe('withoutMoney', () => {

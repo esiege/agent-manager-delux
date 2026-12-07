@@ -128,9 +128,9 @@ function shortDay(iso: string, bucket: Bucket): string {
   return bucket === 'week' ? `Wk of ${text}` : text;
 }
 
-function Section({ title, description, className, children }: { title: string; description?: ReactNode; className?: string; children: ReactNode }) {
+function Section({ title, description, className, id, children }: { title: string; description?: ReactNode; className?: string; id?: string; children: ReactNode }) {
   return (
-    <Paper withBorder p="md" radius="md" className={className}>
+    <Paper withBorder p="md" radius="md" className={className} id={id}>
       <Stack gap={4} mb="sm">
         <Title order={2} size="h5">
           {title}
@@ -754,6 +754,7 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
   const chart = m.byDay.map((d) => ({ day: shortDay(d.day, bucket), instructions: d.instructions, commands: d.commands }));
   return (
     <Section
+      id="manager"
       title="Agent Manager Delux's own tokens"
       description="What the manager adds to the agents' sessions, estimated from their transcripts at about 4 characters a token: its section of CLAUDE.md, which every request reads again, and each agentctl command: the command the agent writes, what agentctl prints back, and both read again by each later request until the session is compacted."
     >

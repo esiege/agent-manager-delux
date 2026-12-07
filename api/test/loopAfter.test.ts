@@ -152,4 +152,24 @@ describe("what a loop's runs use after their requests", () => {
     expect(output(loop!.runs[0]!.usage)).toBe(400);
     expect(loop!.runs[0]!.after).toBeUndefined();
   });
+
+  it("keeps what Agent Manager Delux's own text added to a run, in its requests and after them", async () => {
+    const manager = (instructions: number, loopRun: number) => ({
+      model: 'claude-sonnet-5-5',
+      requests: 2,
+      sources: [
+        { source: 'instructions', calls: 0, written: 0, added: 0, reread: instructions },
+        ...(loopRun ? [{ source: 'loop run', calls: 1, written: 20, added: loopRun, reread: 0 }] : []),
+      ],
+    });
+    const { stored } = await run();
+    tick(5);
+    await send({ loop: stored.id, state: 'idle', turn: 'end', usage: tokens(1000), managerUsage: manager(30, 50) });
+    tick(2);
+    await send({ state: 'idle', usage: tokens(400), managerUsage: manager(10, 0) });
+    tick(1);
+    await sub(tokens(100), { managerUsage: manager(5, 0) });
+    const [loop] = await loops();
+    expect(loop!.runs[0]!.manager).toEqual({ instructions: 45, 'loop run': 70 });
+  });
 });

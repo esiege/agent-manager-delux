@@ -221,10 +221,15 @@ function Numbers({ metrics: m }: { metrics: LoopReviewMetrics }) {
       <Text size="xs" c="dimmed" mb={6}>
         Over its last {m.runs} runs ({m.workRuns} with work)
       </Text>
-      <SimpleGrid cols={{ base: 2, sm: 3, md: 6 }} spacing="xs">
+      <SimpleGrid cols={{ base: 2, sm: 4, md: 7 }} spacing="xs">
         <Tile label="A run takes" value={show.span(m.runSeconds)} hint="A run with work, start to end, on average" />
         <Tile label="Nothing to do" value={show.share(m.idleShare)} hint="The share of runs that found nothing to do" />
         <Tile label="A run uses" value={show.tokens(m.tokensPerRun)} hint="Tokens a run uses (input, output and cache), averaged over runs that reported them: its requests, its sub-agents, and its session's work until the next run" />
+        <Tile
+          label="Agent Manager Delux"
+          value={show.share(m.managerShare ?? null)}
+          hint="The manager's own part of a run's tokens: its CLAUDE.md section and the agentctl commands the run makes, with what they print, read again until the session is compacted. Over runs whose PC counts it."
+        />
         <Tile label="Locked" value={show.share(m.lockedShare)} hint="The share of its time spent waiting for a lock" />
         <Tile label="Startup" value={show.share(m.orientShare)} hint="The share of its time in Orient: reading and deciding before it starts work. Runs from before Dec 3, 2026 also count work they never named a status for." />
         <Tile label="Finished a run" value={show.count(m.resultsPerRun)} hint="Reports of finished work per run" />

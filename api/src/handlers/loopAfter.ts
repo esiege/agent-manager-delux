@@ -6,6 +6,7 @@
 import {
   LIMITS,
   LOOP_WINDOW_MAX_MS,
+  addManagerUsage,
   loopAttribution,
   loopWindowMs,
   mergeUsage,
@@ -14,6 +15,7 @@ import {
   type Loop,
   type LoopDay,
   type LoopRun,
+  type ManagerUsage,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
 import type { Ctx } from '../http';
@@ -24,10 +26,14 @@ const DAY_MS = 86_400_000;
 
 const tokensOf = (usage: readonly TokenUsage[]) => usage.reduce((sum, u) => sum + totalTokens(u), 0);
 
-/** The loop with these tokens counted after its latest run's requests, and on the day. */
-function addAfter(loop: Loop, usage: TokenUsage[], at: string): Loop {
+/** The loop with these tokens counted after its latest run's requests (and Agent Manager Delux's part of them), and on the day. */
+function addAfter(loop: Loop, usage: TokenUsage[], at: string, manager?: ManagerUsage | null): Loop {
   const [latest, ...rest] = loop.runs;
-  let next: Loop = latest ? { ...loop, runs: [{ ...latest, after: mergeUsage(latest.after ?? [], usage) }, ...rest] } : loop;
+  let next: Loop = loop;
+  if (latest) {
+    const tally = addManagerUsage(latest.manager, manager);
+    next = { ...loop, runs: [{ ...latest, after: mergeUsage(latest.after ?? [], usage), ...(tally ? { manager: tally } : {}) }, ...rest] };
+  }
   const tokens = tokensOf(usage);
   if (tokens > 0) next = countDay(next, at, (d) => ({ ...d, afterTokens: (d.afterTokens ?? 0) + tokens }));
   return next;
@@ -48,7 +54,7 @@ export function loopRanAfter(existing: Agent | null, input: { loop?: string | nu
  * one that finished after its run's request. It counts for the loop the session ran last, while it
  * still runs it (loopWindowMs). `session` is the reporting agent, or its parent for a sub-agent.
  */
-export async function countAfterRun(ctx: Ctx, session: Agent | null, usage: TokenUsage[] | undefined, at: string): Promise<Loop | null> {
+export async function countAfterRun(ctx: Ctx, session: Agent | null, usage: TokenUsage[] | undefined, at: string, manager?: ManagerUsage | null): Promise<Loop | null> {
   const ran = session?.loopRan;
   if (!session || !ran || !usage?.length) return null;
   const since = Date.parse(at) - Date.parse(ran.at);
@@ -56,7 +62,7 @@ export async function countAfterRun(ctx: Ctx, session: Agent | null, usage: Toke
   const found = await ctx.store.getLoop(ran.id);
   // A loop that moved to another session doesn't count this one's other work.
   if (!found || found.agentId !== session.id || since > loopWindowMs(found.cadenceSeconds)) return null;
-  const loop = addAfter(found, usage, at);
+  const loop = addAfter(found, usage, at, manager);
   await ctx.store.putLoop(loop);
   return loop;
 }

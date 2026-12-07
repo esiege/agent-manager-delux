@@ -9,7 +9,7 @@
 // - So are its sub-agents', tagged or not: background ones finish after the run's request ended.
 // A session that once ran a loop and went on to other work doesn't charge that work to the loop.
 
-import type { LoopRun, TokenUsage } from './contract';
+import { managerSourceTokens, type LoopRun, type ManagerUsage, type TokenUsage } from './contract';
 import { mergeUsage } from './pricing';
 
 /** How long after one of its runs a loop's session's other work still counts for the loop, at least. */
@@ -24,6 +24,22 @@ export const LOOP_WINDOW_MAX_MS = 3 * 86_400_000;
 /** What a run used in all: its requests' own tokens and those counted after them, per model. */
 export function wholeRunUsage(run: Pick<LoopRun, 'usage' | 'after'>): TokenUsage[] {
   return run.after?.length ? mergeUsage(run.usage, run.after) : run.usage;
+}
+
+/** A run's tally of Agent Manager Delux's tokens by source (LoopRun.manager), with a report's added. */
+export function addManagerUsage(tally: Record<string, number> | undefined, usage: ManagerUsage | null | undefined): Record<string, number> | undefined {
+  if (!usage?.sources.length) return tally;
+  const out = { ...tally };
+  for (const s of usage.sources) {
+    const tokens = managerSourceTokens(s);
+    if (tokens > 0) out[s.source] = (out[s.source] ?? 0) + tokens;
+  }
+  return Object.keys(out).length ? out : tally;
+}
+
+/** Agent Manager Delux's tokens in a run, every source together; null where they weren't counted. */
+export function runManagerTokens(run: Pick<LoopRun, 'manager'>): number | null {
+  return run.manager ? Object.values(run.manager).reduce((sum, t) => sum + t, 0) : null;
 }
 
 /** Sorted lists of (time, value): the value in force at a time is the latest at or before it, else the first. */
