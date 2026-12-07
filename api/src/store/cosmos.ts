@@ -43,6 +43,7 @@ import {
   type MessageFilter,
   type Store,
   type StoredKey,
+  type UsageEvent,
 } from './types';
 
 const TTL_SECONDS = RETENTION_DAYS * 86_400;
@@ -244,6 +245,23 @@ export class CosmosStore implements Store {
       const { ttl: _ttl, ...event } = clean<AgentEvent & { ttl?: number }>(r);
       return event as AgentEvent;
     });
+  }
+
+  async listUsageEvents(sessions: string[], since: string) {
+    if (!sessions.length) return [];
+    const container = await this.c('events');
+    const prefixes = sessions.map((s, i) => `STARTSWITH(c.agentId, @p${i})`).join(' OR ');
+    const { resources } = await container.items
+      .query<UsageEvent>({
+        query: `SELECT c.agentId, c.at, c.usage, c.loop FROM c WHERE c.at >= @since AND ARRAY_LENGTH(c.usage) > 0 AND (ARRAY_CONTAINS(@ids, c.agentId) OR ${prefixes})`,
+        parameters: [
+          { name: '@since', value: since },
+          { name: '@ids', value: sessions },
+          ...sessions.map((s, i) => ({ name: `@p${i}`, value: `${s}/` })),
+        ],
+      })
+      .fetchAll();
+    return resources.map((r) => ({ agentId: r.agentId, at: r.at, usage: r.usage, ...(r.loop ? { loop: r.loop } : {}) }));
   }
 
   getAlert(id: string) {

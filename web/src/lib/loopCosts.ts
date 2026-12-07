@@ -1,14 +1,9 @@
 // What each loop costs and gets done, by the model its session ran on, for the Reporting tab's
 // Loops section. Pure, so it's testable.
 //
-// A loop uses more than its runs show on the Loops tab: everything its session and the sub-agents
-// it starts use counts for it, in a run or between runs. From the reporting data:
-// - A report tagged with a loop (its run was going) is the loop's, and its agent is one of the
-//   loop's sessions.
-// - A loop's session's other reports are the loop's too: between runs (it woke for a job that
-//   ended, a message, a compaction, without a `loop run`).
-// - A sub-agent of a loop's session is the loop's, tagged or not: background ones finish after the
-//   run's request has ended.
+// Everything a loop's session and the sub-agents it starts use counts for the loop, in a run or
+// between runs, by the rule in shared loopAttribution.ts (the Loops tab counts by it too, as
+// reports come in: LoopRun.after).
 // The model a loop ran on at a moment is its session's: the model of its session's latest reply.
 // Runs, idle runs and run time come from the loop's runs (the latest kept) and, before those, its
 // day totals. Tasks closed are the Tasks tab's credit (taskLoops closerOf).
@@ -20,6 +15,8 @@ import {
   costOf,
   doneDateUnknown,
   LIMITS,
+  loopAttribution,
+  Timeline,
   totalTokens,
   type LoopRun,
   type LoopView,
@@ -187,63 +184,6 @@ export function modelRank(model: string): number {
   return i < 0 ? FAMILY_ORDER.length : i;
 }
 
-/** Sorted lists of (time, value): the value in force at a time is the latest at or before it, else the first. */
-class Timeline<T> {
-  private readonly points: { at: number; value: T }[] = [];
-  private sorted = true;
-  push(at: number, value: T) {
-    const last = this.points[this.points.length - 1];
-    if (last && at < last.at) this.sorted = false;
-    this.points.push({ at, value });
-  }
-  /** The index of the latest point at or before t; -1 when t is before them all. */
-  private index(t: number): number {
-    if (!this.sorted) {
-      this.points.sort((a, b) => a.at - b.at);
-      this.sorted = true;
-    }
-    let lo = 0;
-    let hi = this.points.length - 1;
-    if (hi < 0 || t < this.points[0]!.at) return -1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (this.points[mid]!.at <= t) lo = mid;
-      else hi = mid - 1;
-    }
-    return lo;
-  }
-  at(t: number): T | null {
-    if (!this.points.length) return null;
-    return this.points[Math.max(0, this.index(t))]!.value;
-  }
-  /** How far the nearest point is from a time; Infinity when there's none. */
-  distance(t: number): number {
-    const i = this.index(t);
-    const before = i >= 0 ? t - this.points[i]!.at : Infinity;
-    const next = this.points[i + 1];
-    return Math.min(before, next ? next.at - t : Infinity);
-  }
-  get size() {
-    return this.points.length;
-  }
-}
-
-/**
- * A session's reports outside a run count for its loop while it's still running the loop: within
- * this long of one of its runs, or three times the loop's cadence if that's longer. A session that
- * once ran a loop and went on to other work doesn't charge that work to the loop.
- */
-export const BETWEEN_RUNS_MS = 3 * 3600_000;
-
-/** The parent session of a sub-agent: its parentId, else its id less the last part ("<session>/<sub-agent>"). */
-function parentOf(id: string, parents: Map<string, string | null>, sessions: Set<string>): string | null {
-  const p = parents.get(id);
-  if (p) return p;
-  const cut = id.lastIndexOf('/');
-  const prefix = cut > 0 ? id.slice(0, cut) : null;
-  return prefix && sessions.has(prefix) ? prefix : null;
-}
-
 const pctText = (share: number) => `${Math.round(share * 100)}%`;
 
 /** A model id as people say it, short: "Opus 5.5". */
@@ -319,42 +259,9 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
   const inProject = (l: LoopView) => opts.project === null || (l.project ?? null) === opts.project;
   const byId = new Map(loops.map((l) => [l.id, l]));
   const parents = new Map(data.agents.map((a) => [a.id, a.parentId]));
-
-  // The loop each session ran, over time: from its reports tagged with a loop, and the loops' runs.
-  const sessionLoop = new Map<string, Timeline<string>>();
-  const tagSession = (agentId: string, at: number, loop: string) => {
-    let t = sessionLoop.get(agentId);
-    if (!t) sessionLoop.set(agentId, (t = new Timeline()));
-    t.push(at, loop);
-  };
-  for (const l of loops) {
-    if (l.lastRunAt) tagSession(l.agentId, Date.parse(l.lastRunAt), l.id);
-    for (const r of l.runs) tagSession(r.agentId, Date.parse(r.startedAt), l.id);
-  }
-  const sessions = new Set(sessionLoop.keys());
   const sorted = [...data.usage].sort((a, b) => a.at.localeCompare(b.at));
-  for (const u of sorted) {
-    if (u.loop && byId.has(u.loop) && !parentOf(u.agentId, parents, sessions)) {
-      tagSession(u.agentId, Date.parse(u.at), u.loop);
-      sessions.add(u.agentId);
-    }
-  }
-  const windowOf = (loop: string) => Math.max(BETWEEN_RUNS_MS, 3 * (byId.get(loop)?.cadenceSeconds ?? 0) * 1000);
-  /** The loop a session was running at a time, if it still was. */
-  const runningLoop = (session: string, at: number): string | null => {
-    const t = sessionLoop.get(session);
-    const loop = t?.at(at);
-    return loop && t!.distance(at) <= windowOf(loop) ? loop : null;
-  };
   /** The loop a report belongs to, and whether it was a sub-agent's. */
-  const loopOf = (agentId: string, at: number, tagged: string | null | undefined): { loop: string; sub: boolean } | null => {
-    const parent = parentOf(agentId, parents, sessions);
-    if (tagged && byId.has(tagged)) return { loop: tagged, sub: parent !== null };
-    const own = sessions.has(agentId) ? runningLoop(agentId, at) : null;
-    if (own) return { loop: own, sub: false };
-    const theirs = parent ? runningLoop(parent, at) : null;
-    return theirs ? { loop: theirs, sub: true } : null;
-  };
+  const loopOf = loopAttribution(loops, sorted, parents);
 
   // The model each loop's session was on, over time: its own replies (not its sub-agents').
   const sessionModel = new Map<string, Timeline<string>>();
@@ -405,7 +312,7 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
     const model = modelAt(owner.loop, at);
     const s = statsOf(owner.loop, model);
     add(s.spend, spend);
-    const kind: SpendKind = owner.sub ? 'subagents' : u.loop === owner.loop ? 'runs' : 'between';
+    const kind: SpendKind = owner.sub ? 'subagents' : owner.tagged ? 'runs' : 'between';
     add(s.byKind[kind], spend);
     if (owner.sub) for (const t of u.usage) add((s.subModels[baseModel(t.model)] ??= emptySpend()), spendOf([t]));
     s.writeCost += writeCostOf(u.usage);

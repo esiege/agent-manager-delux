@@ -186,7 +186,8 @@ function effort(loop: LoopView, since: number, now: number): Pick<LoopRow, 'runs
     runs += d.runs * share;
     runSeconds += d.runSeconds * share;
     if (d.tokens !== undefined) {
-      tokens += d.tokens * share;
+      // Its runs' requests, and what's counted after them: its session between runs, late sub-agents.
+      tokens += (d.tokens + (d.afterTokens ?? 0)) * share;
       counted++;
     } else if (d.runs > 0) uncounted++;
   }

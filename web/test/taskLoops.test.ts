@@ -110,4 +110,11 @@ describe('what each loop did', () => {
     // A month: by day.
     expect(taskLoopMetrics(tasks, [boss, taskLoop], 30, NOW).unit).toBe('day');
   });
+
+  it("weighs a loop's tokens in all: its runs', and those counted after them", () => {
+    const today = new Date(NOW).toISOString().slice(0, 10);
+    const boss = loop('boss', 'Boss loop', { days: { [today]: { runs: 3, idleRuns: 0, runSeconds: 5400, statusSeconds: {}, statusCounts: {}, tokens: 900_000, afterTokens: 600_000 } } });
+    const m = taskLoopMetrics([task({ loop: 'boss', doneAt: iso(1) })], [boss], 1, NOW);
+    expect(m.rows[0]!.tokens).toBe(1_500_000);
+  });
 });

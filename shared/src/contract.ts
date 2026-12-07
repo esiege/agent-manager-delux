@@ -582,6 +582,11 @@ export interface Agent {
   hiddenAt?: string | null;
   /** Permission prompts and questions it is stopped on, oldest first. */
   permissions?: AgentPermission[];
+  /**
+   * The loop it ran last (a session, not a sub-agent) and its latest report in a run of it: its
+   * reports outside a run, and its sub-agents', count for that loop for a while (loopAttribution.ts).
+   */
+  loopRan?: { id: string; at: string } | null;
 }
 
 /** An agent as the UI sees it: with its derived state. */
@@ -1694,8 +1699,15 @@ export interface LoopRun {
   note: string | null;
   /** True when the agent said there was nothing to do. */
   idle: boolean;
-  /** Tokens the run used, per model. */
+  /** Tokens the run used, per model: its requests' own, and its sub-agents' that finished in them. */
   usage: TokenUsage[];
+  /**
+   * Tokens counted for the run after its requests, per model: its session's work until the next run
+   * (a wake for a job that ended, a message, a compaction) and its sub-agents that finished later
+   * (loopAttribution.ts). What the run cost in all is usage and after together (wholeRunUsage).
+   * Missing on runs that had none, and on runs from before these were counted (Loop.afterCountedAt).
+   */
+  after?: TokenUsage[];
   /** The model and effort its replies actually ran at, in the order first seen. Missing on runs from before these were kept. */
   engines?: RunEngine[];
   /** Reports of finished work sent during the run. */
@@ -1871,6 +1883,11 @@ export interface LoopDay {
   statusCounts: Record<string, number>;
   /** Tokens its runs used that day, every model together. Missing on days from before these were kept. */
   tokens?: number;
+  /**
+   * Tokens counted for it that day outside its runs' requests (LoopRun.after): its session between
+   * runs, and sub-agents that finished after their run. Missing on days with none.
+   */
+  afterTokens?: number;
 }
 
 /** What the loop says it's doing now, and since when. */
@@ -2037,6 +2054,12 @@ export interface Loop {
   status?: LoopStatusNow | null;
   /** Work its runs handed to a queue, newest first: the latest LIMITS.loopJobsKept. */
   jobs?: LoopJob[];
+  /**
+   * When the manager began counting what its runs use after their requests (LoopRun.after,
+   * LoopDay.afterTokens): its kept runs and days were recounted then from the reports kept. Missing
+   * on loops not listed since; the next listing recounts them.
+   */
+  afterCountedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -2204,7 +2227,13 @@ export interface LoopReviewMetrics {
   lockedShare: number | null;
   waitingShare: number | null;
   orientShare: number | null;
+  /** All a run used (its requests' own tokens and those counted after them), on average over runs that reported any. */
   tokensPerRun: number | null;
+  /**
+   * Of tokensPerRun, the part counted after a run's requests (LoopRun.after). Missing on reviews
+   * from before that was counted: their tokensPerRun is the requests' own (reviewTokens).
+   */
+  afterPerRun?: number | null;
   /** US dollars, where the models' prices are known. */
   costPerRun: number | null;
   resultsPerRun: number | null;

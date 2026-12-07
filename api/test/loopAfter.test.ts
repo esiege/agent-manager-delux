@@ -1,0 +1,140 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { OWNER_WRITE_HEADER, type CreateKeyResponse, type Loop, type LoopRunResponse, type LoopsResponse, type TokenUsage } from '@agent-manager-delux/shared';
+import { resetAuthState } from '../src/auth';
+import { report } from '../src/handlers/ingest';
+import { createKey } from '../src/handlers/keys';
+import { listLoops, startLoopRun } from '../src/handlers/loops';
+import { guarded, type Ctx, type Handler, type Req } from '../src/http';
+import { MemoryStore } from '../src/store/memory';
+
+const OWNER = 'owner@example.com';
+const SESSION = 'pc/claude/s1';
+const OTHER = 'pc/claude/s2';
+
+let clock: Date;
+let ctx: Ctx;
+let store: MemoryStore;
+let key: string;
+
+function call(handler: Handler, method: string, path: string, opts: { body?: unknown; key?: string; owner?: boolean } = {}) {
+  const headers = new Headers({ host: 'manager.test', 'x-forwarded-proto': 'https' });
+  if (opts.key) headers.set('x-agent-manager-key', opts.key);
+  if (opts.owner) {
+    headers.set('x-ms-client-principal', Buffer.from(JSON.stringify({ identityProvider: 'github', userDetails: OWNER })).toString('base64'));
+    if (method === 'POST') headers.set(OWNER_WRITE_HEADER, '1');
+  }
+  const req: Req = { method, url: `https://manager.test${path}`, headers, body: opts.body === undefined ? '' : JSON.stringify(opts.body) };
+  return guarded(handler, () => {})(req, ctx);
+}
+
+const tick = (minutes: number) => (clock = new Date(clock.getTime() + minutes * 60_000));
+const tokens = (output: number): TokenUsage[] => [{ model: 'claude-sonnet-5-5', input: 0, output, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0 }];
+const send = (body: Record<string, unknown>, agentId = SESSION) =>
+  call(report, 'POST', '/api/v1/report', { key, body: { agentId, kind: 'claude-code', machine: 'pc', ...body } });
+const sub = (usage: TokenUsage[], extra: Record<string, unknown> = {}, session = SESSION) =>
+  send({ parentId: session, name: 'helper', usage, state: 'stopped', ...extra }, `${session}/helper`);
+const run = async (agentId = SESSION) =>
+  (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId, name: 'Bot loop', cadenceSeconds: 1200 } })).body as LoopRunResponse;
+const loops = async () => ((await call(listLoops, 'GET', '/api/v1/loops', { owner: true })).body as LoopsResponse).loops;
+const output = (usage: TokenUsage[] | undefined) => (usage ?? []).reduce((sum, u) => sum + u.output, 0);
+
+beforeEach(async () => {
+  resetAuthState();
+  clock = new Date('2026-12-07T12:00:00Z');
+  store = new MemoryStore(undefined, () => clock);
+  ctx = { store, now: () => clock, env: { OWNER_LOGINS: OWNER } };
+  key = ((await call(createKey, 'POST', '/api/v1/keys', { owner: true, body: { name: 'pc' } })).body as CreateKeyResponse).secret;
+  await send({ name: 'Bot', project: 'Vanworld', state: 'working', turn: 'start', parentId: null });
+});
+
+describe("what a loop's runs use after their requests", () => {
+  it('counts its session between runs and its sub-agents that finish after the run, on the run and its day', async () => {
+    const { stored } = await run();
+    tick(5);
+    await send({ loop: stored.id, state: 'idle', turn: 'end', usage: tokens(100) });
+    tick(3);
+    await send({ state: 'idle', turn: 'end', usage: tokens(200) }); // woke for a job that ended
+    tick(1);
+    await sub(tokens(300)); // a background sub-agent, done after the run
+    let [loop] = await loops();
+    expect(output(loop!.runs[0]!.usage)).toBe(100);
+    expect(output(loop!.runs[0]!.after)).toBe(500);
+    expect(loop!.days?.['2026-12-07']).toMatchObject({ tokens: 100, afterTokens: 500 });
+
+    // The next run's follow-ups are its own.
+    tick(11);
+    await run();
+    tick(5);
+    await send({ loop: stored.id, state: 'idle', turn: 'end', usage: tokens(10) });
+    tick(1);
+    await send({ state: 'idle', usage: tokens(40) });
+    [loop] = await loops();
+    expect(output(loop!.runs[0]!.after)).toBe(40);
+    expect(output(loop!.runs[1]!.after)).toBe(500);
+  });
+
+  it("stops when its session has gone on to other work, or another session runs the loop", async () => {
+    const { stored } = await run();
+    tick(5);
+    await send({ loop: stored.id, state: 'idle', turn: 'end', usage: tokens(100) });
+    // Hours later, past three cadences and the three hours a loop's session is given.
+    tick(4 * 60);
+    await send({ state: 'idle', turn: 'end', usage: tokens(999) });
+    expect((await loops())[0]!.runs[0]!.after).toBeUndefined();
+
+    // Another session takes the loop over: the first one's work is no longer the loop's.
+    await send({ name: 'Bot 2', project: 'Vanworld', state: 'working', turn: 'start', parentId: null }, OTHER);
+    await run(OTHER);
+    tick(5);
+    await send({ loop: stored.id, state: 'idle', turn: 'end', usage: tokens(10) }, OTHER);
+    await send({ loop: stored.id, state: 'idle', turn: 'end', usage: tokens(10) });
+    tick(1);
+    await send({ state: 'idle', usage: tokens(77) });
+    await sub(tokens(5), {}, OTHER);
+    const [loop] = await loops();
+    expect(output(loop!.runs[0]!.after)).toBe(5);
+  });
+
+  it("recounts a loop's kept runs and days once, from the reports kept, for loops counted before", async () => {
+    const { stored } = await run();
+    tick(5);
+    await send({ loop: stored.id, state: 'idle', turn: 'end', usage: tokens(100) });
+    tick(3);
+    await send({ state: 'idle', turn: 'end', usage: tokens(200) });
+    tick(1);
+    await sub(tokens(300));
+    // Twice at once: one report sent twice.
+    await sub(tokens(300));
+    // As a loop counted before the manager kept these: none of it on the run, never recounted.
+    const before = (await store.getLoop(stored.id))!;
+    const { afterCountedAt: _at, ...rest } = before;
+    const old: Loop = {
+      ...rest,
+      runs: before.runs.map(({ after: _after, ...r }) => r),
+      days: Object.fromEntries(Object.entries(before.days ?? {}).map(([k, { afterTokens: _t, ...d }]) => [k, d])),
+    };
+    await store.putLoop(old);
+
+    let [loop] = await loops();
+    expect(output(loop!.runs[0]!.after)).toBe(500);
+    expect(loop!.days?.['2026-12-07']?.afterTokens).toBe(500);
+    expect(loop!.afterCountedAt).toBe(clock.toISOString());
+    // Once: listed again, it's counted as reports come in, not recounted.
+    tick(1);
+    await send({ state: 'idle', usage: tokens(7) });
+    [loop] = await loops();
+    expect(output(loop!.runs[0]!.after)).toBe(507);
+    expect(loop!.afterCountedAt).not.toBe(clock.toISOString());
+  });
+
+  it("doesn't count a sub-agent's tokens twice when it finished in the run", async () => {
+    const { stored } = await run();
+    tick(2);
+    await sub(tokens(300), { loop: stored.id });
+    tick(3);
+    await send({ loop: stored.id, state: 'idle', turn: 'end', usage: tokens(100) });
+    const [loop] = await loops();
+    expect(output(loop!.runs[0]!.usage)).toBe(400);
+    expect(loop!.runs[0]!.after).toBeUndefined();
+  });
+});
