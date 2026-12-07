@@ -19,7 +19,7 @@ import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopRev
 import { listProjectSettings, saveProjectSettings } from './handlers/projects';
 import { commentOnTask, deleteTask, importTasks, listTasks, saveTask, taskItem } from './handlers/tasks';
 import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskReview, commentOnProject, replyOnProject, taskProject, taskReviewJob, taskReviewLaunchAck } from './handlers/taskProjects';
-import { listLoopDrafts, loopStartAck, saveLoopDraft } from './handlers/loopDrafts';
+import { discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopDraft } from './handlers/loopDrafts';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, createRelease, deleteRelease, listReleases, listReleaseSettings, moveReleases, releasePlan, releaseScreenshot, saveReleaseSettings } from './handlers/releases';
 import {
@@ -130,6 +130,7 @@ register('loopReviews', 'GET', 'v1/loops/reviews', loopReviews);
 register('listLoopDrafts', 'GET', 'v1/loops/new', listLoopDrafts);
 register('saveLoopDraft', 'POST', 'v1/loops/new', saveLoopDraft);
 register('loopStartAck', 'POST', 'v1/loops/new-ack', loopStartAck);
+register('discardLoopDraft', 'POST', 'v1/loops/new-discard', discardLoopDraft);
 register('listProjectSettings', 'GET', 'v1/projects/settings', listProjectSettings);
 register('saveProjectSettings', 'POST', 'v1/projects/settings', saveProjectSettings);
 register('cancelLoopReview', 'POST', 'v1/loops/review-cancel', cancelLoopReview);

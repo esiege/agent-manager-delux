@@ -7,6 +7,7 @@ import {
   LIMITS,
   LOOP_DRAFT_CADENCES,
   LOOP_DRAFT_NAME,
+  PENDING_LOOP_DAYS,
   checkLoopRunSettings,
   newLoopPrompt,
   type LoopDraft,
@@ -42,6 +43,26 @@ function settle(drafts: LoopDraft[], now: Date): { drafts: LoopDraft[]; changed:
   });
   return { drafts: out, changed };
 }
+
+/** For the Loops tab: new loops that haven't had their first run, newest first, starts that waited too long shown as failed. */
+export async function pendingLoopDrafts(ctx: Ctx): Promise<LoopDraft[]> {
+  const now = ctx.now();
+  const since = now.getTime() - PENDING_LOOP_DAYS * 86_400_000;
+  return settle(await ctx.store.getLoopDrafts(), now).drafts.filter((d) => !d.usedAt && Date.parse(d.createdAt) >= since);
+}
+
+/** POST /api/v1/loops/new-discard, as the owner: drops a new loop that never had its first run. */
+export const discardLoopDraft: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
+  const id = typeof raw.id === 'string' ? raw.id : '';
+  const drafts = await ctx.store.getLoopDrafts();
+  const draft = drafts.find((d) => d.id === id);
+  if (!draft) throw new HttpError(404, 'No such new loop: it may have been discarded already');
+  if (draft.usedAt) throw new HttpError(409, `${draft.name} has had its first run: it's a loop now, so delete it from its card`);
+  await ctx.store.putLoopDrafts(drafts.filter((d) => d.id !== id));
+  return ok({ ok: true });
+};
 
 /** GET /api/v1/loops/new, as the owner. */
 export const listLoopDrafts: Handler = async (req, ctx) => {

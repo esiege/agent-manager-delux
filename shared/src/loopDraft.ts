@@ -9,6 +9,9 @@ import type { LoopRunSettings } from './loopRunSettings';
 /** Names a loop can have: they go into a prompt and a command line, so no quotes or shell specials. */
 export const LOOP_DRAFT_NAME = /^[\p{L}\p{N} ()._,:'-]{1,80}$/u;
 
+/** A new loop that hasn't had its first run shows on the Loops tab this long, as being set up. */
+export const PENDING_LOOP_DAYS = 7;
+
 /** Cadences the modal offers, in seconds. */
 export const LOOP_DRAFT_CADENCES = [300, 600, 1200, 1800, 3600, 7200, 21_600, 86_400] as const;
 

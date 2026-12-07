@@ -1,25 +1,28 @@
 // New loop: a step-by-step modal on the Loops tab. The owner names the loop, picks its project,
 // writes what each run does and how often it runs; the manager keeps that as a draft, and the
 // loop's first run takes its instructions from it. The last step copies the prompt that starts it
-// in Claude Code, or asks a PC with messages on to open the session itself.
+// in Claude Code, or asks a PC with messages on to open the session itself. Until its first run
+// comes in, the tab shows it as a placeholder card (PendingLoops), with how far starting it got.
 
 import {
   LOOP_DRAFT_CADENCES,
   LOOP_DRAFT_NAME,
   formatCadence,
   loopInstructionsTemplate,
+  newLoopPrompt,
   type LoopDraft,
   type LoopRunSettings,
   type LoopDraftResponse,
   type LoopDraftsResponse,
 } from '@agent-manager-delux/shared';
-import { Alert, Badge, Button, Group, List, Loader, Modal, Paper, Radio, ScrollArea, Select, Stack, Stepper, Text, TextInput, Textarea, ThemeIcon } from '@mantine/core';
-import { IconCircleCheck, IconPlayerPlay, IconPlus } from '@tabler/icons-react';
+import { Alert, Badge, Box, Button, Group, List, Loader, Modal, Paper, Radio, ScrollArea, Select, Stack, Stepper, Text, TextInput, Textarea, ThemeIcon } from '@mantine/core';
+import { IconCircleCheck, IconPlayerPlay, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
-import { notifyError } from '../lib/notify';
+import { notifyError, notifySuccess } from '../lib/notify';
 import { CopyField, CopyTextButton } from './Copy';
 import { LoopRunSettingsFields } from './LoopRunSettings';
+import { RelativeTime } from './Time';
 
 const CADENCE_HINT: Record<number, string> = {
   300: 'For work that arrives all the time and should be picked up at once. Every run reloads the session, so idle runs add up fast.',
@@ -32,7 +35,8 @@ const CADENCE_HINT: Record<number, string> = {
   86_400: 'Once a day: reports, clean-ups, release checks.',
 };
 
-export function NewLoopButton({ project, onStarted }: { project: string | null; onStarted: () => void }) {
+/** `onChanged` runs once it's saved (the tab shows it as being set up) and again when its first run comes in. */
+export function NewLoopButton({ project, onChanged }: { project: string | null; onChanged: () => void }) {
   const [opened, setOpened] = useState(false);
   return (
     <>
@@ -40,13 +44,13 @@ export function NewLoopButton({ project, onStarted }: { project: string | null; 
         New loop
       </Button>
       <Modal opened={opened} onClose={() => setOpened(false)} title="New loop" size="min(960px, 94vw)" scrollAreaComponent={ScrollArea.Autosize} closeOnClickOutside={false}>
-        {opened && <NewLoopWizard initialProject={project} onStarted={onStarted} onClose={() => setOpened(false)} />}
+        {opened && <NewLoopWizard initialProject={project} onChanged={onChanged} onClose={() => setOpened(false)} />}
       </Modal>
     </>
   );
 }
 
-function NewLoopWizard({ initialProject, onStarted, onClose }: { initialProject: string | null; onStarted: () => void; onClose: () => void }) {
+function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject: string | null; onChanged: () => void; onClose: () => void }) {
   const [info, setInfo] = useState<LoopDraftsResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [step, setStep] = useState(0);
@@ -80,7 +84,7 @@ function NewLoopWizard({ initialProject, onStarted, onClose }: { initialProject:
     return () => clearInterval(timer);
   }, [following]);
   useEffect(() => {
-    if (draft?.usedAt) onStarted();
+    if (draft?.usedAt) onChanged();
   }, [draft?.usedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const projects = info?.projects ?? [];
@@ -97,6 +101,8 @@ function NewLoopWizard({ initialProject, onStarted, onClose }: { initialProject:
     try {
       const res = await api.saveLoopDraft({ name: cleanName, project: chosenProject!, goal: goal.trim() || null, instructions: instructions.trim(), cadenceSeconds: cadence, runSettings: Object.values(runSettings).some((v) => v !== null && v !== undefined) ? runSettings : null, machine });
       setSaved(res);
+      // The tab shows it as being set up from now on, modal open or not.
+      onChanged();
       await load();
       return true;
     } catch (err) {
@@ -279,7 +285,7 @@ function StartStep({
           Copy the prompt
         </Text>
         <Text size="xs" c="dimmed" mb="xs">
-          Open a new Claude Code session in the project's folder ({draft.project}) and paste this as its first message. The loop shows on this tab when its first run starts.
+          Open a new Claude Code session in the project's folder ({draft.project}) and paste this as its first message. Until its first run starts, it shows on this tab as being set up: you can close this.
         </Text>
         <CopyField value={prompt} label="Copy the prompt" />
         <Group mt="xs">
@@ -346,7 +352,7 @@ function StartProgress({ draft }: { draft: LoopDraft }) {
       <Alert color="red" variant="light" p="sm" title={`${s.machine} couldn't start it`}>
         <Text size="sm">{s.reason}</Text>
         <Text size="xs" c="dimmed" mt={4}>
-          The prompt above still works: paste it into a session yourself.
+          The prompt still works: copy it and paste it into a session in {draft.project} yourself.
         </Text>
       </Alert>
     );
@@ -375,5 +381,129 @@ function StartProgress({ draft }: { draft: LoopDraft }) {
             : `${s.machine} is opening a Claude Code window in the project's folder.`}
       </Text>
     </Stack>
+  );
+}
+
+/** A session opened this long ago with no first run in means something went wrong. */
+const NO_FIRST_RUN_MS = 10 * 60_000;
+/** A new loop no PC was asked to start, waiting this long for its prompt to be pasted, gets a nudge. */
+const NOT_PASTED_MS = 30 * 60_000;
+
+/** What looks wrong with a new loop still being set up, if anything. */
+export function pendingLoopProblem(draft: LoopDraft, now: number): { color: 'red' | 'orange'; title: string; text: string } | null {
+  const s = draft.start;
+  if (s?.status === 'failed') return null; // StartProgress says why
+  if (s?.status === 'opened' && s.at && now - Date.parse(s.at) > NO_FIRST_RUN_MS) {
+    return {
+      color: 'orange',
+      title: 'No first run yet',
+      text: `${s.machine} said it opened the session, but no run of a loop named ${draft.name} has come in from ${draft.project}. Look at that window: a loop run under another name or from another folder doesn't pick up these instructions.`,
+    };
+  }
+  if (!s && now - Date.parse(draft.createdAt) > NOT_PASTED_MS) {
+    return {
+      color: 'orange',
+      title: 'Waiting for you',
+      text: `Nothing has started it yet. Copy the prompt and paste it into a new Claude Code session in ${draft.project}, or discard it.`,
+    };
+  }
+  return null;
+}
+
+/** New loops made on this tab that haven't had their first run: a placeholder card each. */
+export function PendingLoops({ drafts, now, onChanged }: { drafts: LoopDraft[]; now: number; onChanged: () => void }) {
+  if (drafts.length === 0) return null;
+  return (
+    <Stack gap="sm" mb="md">
+      {drafts.map((d) => (
+        <PendingLoopCard key={d.id} draft={d} now={now} onChanged={onChanged} />
+      ))}
+    </Stack>
+  );
+}
+
+function PendingLoopCard({ draft, now, onChanged }: { draft: LoopDraft; now: number; onChanged: () => void }) {
+  const [busy, setBusy] = useState<'retry' | 'discard' | null>(null);
+  const prompt = newLoopPrompt(draft.name, draft.cadenceSeconds);
+  const problem = pendingLoopProblem(draft, now);
+  const failed = draft.start?.status === 'failed';
+
+  const retry = async () => {
+    setBusy('retry');
+    try {
+      await api.saveLoopDraft({
+        name: draft.name,
+        project: draft.project,
+        goal: draft.goal,
+        instructions: draft.instructions,
+        cadenceSeconds: draft.cadenceSeconds,
+        runSettings: draft.runSettings ?? null,
+        machine: draft.start!.machine,
+      });
+      notifySuccess(`Asked ${draft.start!.machine} again to start ${draft.name}`);
+      onChanged();
+    } catch (err) {
+      notifyError(err, "Couldn't ask it again");
+    } finally {
+      setBusy(null);
+    }
+  };
+  const discard = async () => {
+    if (!window.confirm(`Discard ${draft.name}? Its instructions go with it. A session already running its prompt would start a loop without them.`)) return;
+    setBusy('discard');
+    try {
+      await api.discardLoopDraft(draft.id);
+      onChanged();
+    } catch (err) {
+      notifyError(err, "Couldn't discard it");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Paper withBorder radius="md" p="md" style={{ borderStyle: 'dashed' }} aria-label={`${draft.name}: being set up`}>
+      <Group justify="space-between" align="flex-start" gap="sm">
+        <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
+          <Group gap="xs">
+            {!failed && !problem && <Loader size={12} />}
+            <Text fw={600}>{draft.name}</Text>
+            <Badge variant="light" color={failed ? 'red' : problem ? problem.color : 'blue'} tt="none">
+              {failed ? "Couldn't start" : problem ? problem.title : 'Being set up'}
+            </Badge>
+          </Group>
+          <Text size="xs" c="dimmed">
+            {draft.project} · every {formatCadence(draft.cadenceSeconds)} · saved <RelativeTime iso={draft.createdAt} size="xs" />
+          </Text>
+        </Stack>
+        <Group gap="xs">
+          <CopyTextButton value={prompt} size="xs" variant="default">
+            Copy prompt
+          </CopyTextButton>
+          {failed && (
+            <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} loading={busy === 'retry'} disabled={busy !== null} onClick={() => void retry()}>
+              Try {draft.start!.machine} again
+            </Button>
+          )}
+          <Button size="xs" variant="subtle" color="gray" leftSection={<IconTrash size={14} />} loading={busy === 'discard'} disabled={busy !== null} onClick={() => void discard()}>
+            Discard
+          </Button>
+        </Group>
+      </Group>
+      <Box mt="sm">
+        {draft.start ? (
+          <StartProgress draft={draft} />
+        ) : problem ? null : (
+          <Text size="xs" c="dimmed">
+            Waiting for its first run: paste the prompt into a new Claude Code session in {draft.project}. It turns into a loop card here when that run starts.
+          </Text>
+        )}
+        {problem && (
+          <Alert color={problem.color} variant="light" p="sm" mt={draft.start ? 'xs' : 0}>
+            <Text size="sm">{problem.text}</Text>
+          </Alert>
+        )}
+      </Box>
+    </Paper>
   );
 }

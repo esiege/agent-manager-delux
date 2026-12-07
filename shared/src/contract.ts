@@ -2426,6 +2426,8 @@ export interface LoopCommentResponse {
 export interface LoopsResponse {
   now: string;
   loops: LoopView[];
+  /** For the owner: new loops made on the tab that haven't had their first run yet (PENDING_LOOP_DAYS). */
+  pending?: import('./loopDraft').LoopDraft[];
 }
 
 export interface MeResponse {
