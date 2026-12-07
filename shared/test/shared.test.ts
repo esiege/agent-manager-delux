@@ -98,6 +98,8 @@ describe('instructions pages', () => {
       expect(page(name)).toContain(`Updated: **${INSTRUCTIONS_UPDATED}**`);
     }
     expect(page('update.md')).toContain(`instructions version ${INSTRUCTIONS_VERSION} (${INSTRUCTIONS_UPDATED})`);
+    // Every step that names the version agentctl should print names this one.
+    for (const m of page('update.md').matchAll(/instructions version (\d+)/g)) expect(Number(m[1])).toBe(INSTRUCTIONS_VERSION);
   });
 });
 
