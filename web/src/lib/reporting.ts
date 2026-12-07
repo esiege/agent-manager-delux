@@ -152,8 +152,6 @@ export interface ManagerReport {
   /** Requests made only because of agentctl calls that ran alone, and their tokens. */
   extraRequests: number;
   extraTokens: number;
-  /** Those extra requests' tokens weighted like plan usage (cache reads, mostly): their part of `cost`. */
-  extraCost: number;
   bySource: ManagerRow[];
   byProject: ManagerProjectRow[];
   byDay: ManagerDayRow[];
@@ -295,7 +293,7 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
   };
   const models = new Map<string, ModelRow>();
   let costLast7Days = 0;
-  const manager: ManagerReport = { counted: false, tokens: 0, cost: 0, sessionTokens: 0, sessionCost: 0, newTokens: 0, sessionNewTokens: 0, requests: 0, calls: 0, extraRequests: 0, extraTokens: 0, extraCost: 0, bySource: [], byProject: [], byDay: [] };
+  const manager: ManagerReport = { counted: false, tokens: 0, cost: 0, sessionTokens: 0, sessionCost: 0, newTokens: 0, sessionNewTokens: 0, requests: 0, calls: 0, extraRequests: 0, extraTokens: 0, bySource: [], byProject: [], byDay: [] };
   const managerSources = new Map<string, ManagerRow>();
   const managerProjects = new Map<string, ManagerProjectRow>();
   const managerDays = new Map<string, ManagerDayRow>([...days.keys()].map((day) => [day, { day, written: 0, printed: 0 }]));
@@ -400,7 +398,6 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
         manager.newTokens += src.written + src.added;
         manager.extraRequests += extraRequests;
         manager.extraTokens += extraTokens;
-        if (extraTokens) manager.extraCost += managerCost(m.model, { source: src.source, calls: 0, written: 0, added: 0, reread: 0, extraTokens });
         p.tokens += tokens;
         if (day) {
           day.written += src.written;

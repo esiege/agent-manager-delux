@@ -800,9 +800,6 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
   const sectionRow = m.bySource.find((r) => r.source === 'instructions');
   const sectionTokens = sectionRow?.tokens ?? 0;
   const textTokens = m.tokens - sectionTokens - m.extraTokens;
-  // Each part as a share of the sessions' plan usage, so the three add up to the whole extra.
-  const sectionCost = sectionRow?.cost ?? 0;
-  const textCost = Math.max(0, m.cost - sectionCost - m.extraCost);
   const chart = m.byDay.map((d) => ({ day: shortDay(d.day, bucket), written: d.written, printed: d.printed }));
   return (
     <Section
@@ -813,7 +810,8 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
           The tokens the agents use only because they report to Agent Manager Delux: without it, none of these would be spent. They&apos;re part of the
           sessions&apos; tokens on the other subtabs, not added on top. Requests an agent would make anyway count only for the manager&apos;s text in them. Its text
           is estimated at about 4 characters a token; extra requests are counted as the model reported them. Extra tokens and the chart count only uncached
-          tokens: the command lines the agents wrote and what agentctl printed. The rest are cache reads, so the other shares are of plan usage: tokens weighted by model and cache use.
+          tokens: the command lines the agents wrote and what agentctl printed. The other shares are of all the sessions&apos; tokens in the range, cache reads
+          included: 1K of 100K shows as 1%.
         </>
       }
     >
@@ -831,21 +829,21 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
             <Stat label="Extra tokens" value={formatCount(m.newTokens)} note={`uncached only: ${pct(m.newTokens, m.sessionNewTokens)} of the sessions' uncached tokens`} />
             <Stat
               label="CLAUDE.md section"
-              value={pct(sectionCost, m.sessionCost)}
-              note={m.requests ? `of plan usage: ${formatCount(sectionTokens / m.requests)} tokens read with every request` : 'of plan usage'}
+              value={pct(sectionTokens, m.sessionTokens)}
+              note={`of the sessions' tokens: ${formatCount(sectionTokens)}${m.requests ? `, ${formatCount(sectionTokens / m.requests)} read with every request` : ''}`}
             />
             <Stat
               label="agentctl text"
-              value={pct(textCost, m.sessionCost)}
-              note={m.calls ? `of plan usage: ${formatCount(m.calls)} calls, ${formatCount(textTokens / m.calls)} tokens each with re-reads` : 'of plan usage'}
+              value={pct(textTokens, m.sessionTokens)}
+              note={`of the sessions' tokens: ${formatCount(textTokens)}${m.calls ? ` in ${formatCount(m.calls)} calls, ${formatCount(textTokens / m.calls)} each with re-reads` : ''}`}
             />
             <Stat
               label="Extra requests"
-              value={pct(m.extraCost, m.sessionCost)}
+              value={pct(m.extraTokens, m.sessionTokens)}
               note={
                 m.extraRequests
-                  ? `of plan usage: ${formatCount(m.extraRequests)} requests made only to carry on after an agentctl call on its own, ${formatCount(m.extraTokens / m.extraRequests)} tokens each`
-                  : 'of plan usage: none counted yet. PCs count them once they run the newest agentctl (Update all PCs on the Keys tab).'
+                  ? `of the sessions' tokens: ${formatCount(m.extraTokens)} in ${formatCount(m.extraRequests)} requests made only to carry on after an agentctl call on its own, ${formatCount(m.extraTokens / m.extraRequests)} each`
+                  : "of the sessions' tokens: none counted yet. PCs count them once they run the newest agentctl (Update all PCs on the Keys tab)."
               }
             />
           </SimpleGrid>
@@ -875,7 +873,7 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
                   </TipHead>
                   <TipHead tip="What those extra requests read beyond the manager's text counted to the left: the rest of the conversation.">Their tokens</TipHead>
                   <Table.Th ta="right">Extra tokens</Table.Th>
-                  <TipHead tip="This source's share of the sessions' plan usage: tokens weighted by model and cache use. The rows add up to the manager's whole share.">Of plan usage</TipHead>
+                  <TipHead tip="This source's tokens as a share of all the sessions' tokens in the range, cache reads included: 1K of 100K shows as 1%.">Share</TipHead>
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -891,7 +889,7 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
                     <Table.Td ta="right">{r.source === 'instructions' ? '–' : formatCount(r.extraRequests)}</Table.Td>
                     <Table.Td ta="right">{r.source === 'instructions' ? '–' : formatCount(r.extraTokens)}</Table.Td>
                     <Table.Td ta="right">{formatCount(r.tokens)}</Table.Td>
-                    <Table.Td ta="right">{pct(r.cost, m.sessionCost)}</Table.Td>
+                    <Table.Td ta="right">{pct(r.tokens, m.sessionTokens)}</Table.Td>
                   </Table.Tr>
                 ))}
               </Table.Tbody>
