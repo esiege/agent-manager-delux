@@ -81,7 +81,7 @@ const STATUS: Record<LoopStatus, { label: string; color: string; about: string }
   waiting: { label: 'Waiting', color: 'blue', about: 'Between runs. The ring shows what the last run was doing.' },
   working: { label: 'Working', color: 'blue', about: 'Its next run was due a while ago: the agent is likely busy with something else and will run it when it can.' },
   paused: { label: 'Paused', color: 'gray', about: 'You paused it: the agent does nothing at each run until you resume it.' },
-  stopped: { label: 'Agent gone', color: 'red', about: 'The session that ran it has stopped or lost its connection, so nothing runs it.' },
+  stopped: { label: 'Stopped', color: 'gray', about: 'The session that ran it has ended or stopped reporting, so nothing runs it until it starts again.' },
   untimed: { label: 'No cadence', color: 'gray', about: "The agent hasn't said how often it runs." },
 };
 
@@ -126,6 +126,15 @@ function cadenceSet(loop: LoopView): { change: CadenceChange; last: CadenceStep 
 const STALL_CADENCES = 3;
 const STALL_MIN_MS = 60 * 60_000;
 
+/** Why a stopped loop's session isn't running it, for its badge. */
+function stoppedWhy(loop: LoopView): string {
+  return loop.agentState === 'failed'
+    ? "Its session's last request failed (an API error or a crash), and nothing has started it again."
+    : loop.agentState === 'stopped'
+      ? 'Its session ended (closed, or the loop was stopped in it), so nothing starts its runs.'
+      : 'Its session stopped reporting (its window closed, or the PC is off or asleep), so nothing starts its runs.';
+}
+
 function loopProblem(loop: LoopView, status: LoopStatus, now: number): LoopProblem | null {
   if (loop.paused || status === 'running') return null;
   const run = loop.runs[0];
@@ -143,15 +152,8 @@ function loopProblem(loop: LoopView, status: LoopStatus, now: number): LoopProbl
       ],
     };
   }
-  if (status === 'stopped') {
-    const why =
-      loop.agentState === 'failed'
-        ? "Its session's last request failed (an API error or a crash) and nothing has started it again."
-        : loop.agentState === 'stopped'
-          ? 'Its session ended (closed, or the loop was stopped in it), so nothing starts its runs.'
-          : 'Its session stopped reporting (its window closed, or the PC is off or asleep), so nothing starts its runs.';
-    return { level: 'error', title: 'Agent gone', why: [why, ...lastRunWhy(loop, run, now)] };
-  }
+  // A loop whose session ended is just stopped: nothing to fix, and its badge says why.
+  if (status === 'stopped') return null;
   if (!loop.cadenceSeconds || sinceRun === null) return null;
   const set = cadenceSet(loop);
   // Until its agent follows a new cadence, its runs may still come on the old one.
@@ -1979,7 +1981,7 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
         <div className="am-loop-ident">
           <Group gap={6} wrap="nowrap" align="center" className="am-loop-name-row">
             <LoopTitle loop={loop} busy={busy} onRename={(title) => change({ title }, title ? `Renamed to ${title}` : `Back to ${loop.name}`, true)} />
-            <Tooltip label={problem ? (problem.why[1] ?? problem.why[0]) : STATUS[status].about} multiline maw={280}>
+            <Tooltip label={problem ? (problem.why[1] ?? problem.why[0]) : status === 'stopped' ? stoppedWhy(loop) : STATUS[status].about} multiline maw={280}>
               <Badge variant="light" color={problem ? PROBLEM_COLOR[problem.level] : STATUS[status].color} tt="none" style={{ flexShrink: 0 }}>
                 {problem ? problem.title : STATUS[status].label}
               </Badge>
