@@ -105,7 +105,7 @@ const VIEWS = [
   { value: 'models', label: 'Models', icon: IconBrain },
   { value: 'loops', label: 'Loops', icon: IconRepeat },
   { value: 'stories', label: 'Stories', icon: IconBook },
-  { value: 'manager', label: "Manager's tokens", icon: IconPlug },
+  { value: 'manager', label: 'Agent Manager', icon: IconPlug },
   { value: 'computers', label: 'Computers', icon: IconDeviceDesktop },
   { value: 'memory', label: 'Memory', icon: IconCpu },
 ] as const satisfies readonly { value: string; label: string; icon: Icon }[];
