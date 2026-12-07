@@ -224,9 +224,10 @@ function ModelTable({ costs, perDay }: { costs: Costs; perDay: number }) {
 
 function LoopTable({ costs, perDay }: { costs: Costs; perDay: number }) {
   return (
-    <Table.ScrollContainer minWidth={1080} type="native">
-      <Table fz="sm" verticalSpacing={6} highlightOnHover aria-label="Each loop's tokens and work">
-        <Table.Thead>
+    // As tall as the screen below the header at most, so its column names stay in sight while it scrolls.
+    <Table.ScrollContainer minWidth={1080} maxHeight="calc(100dvh - 160px)" type="native">
+      <Table fz="sm" verticalSpacing={6} highlightOnHover stickyHeader aria-label="Each loop's tokens and work">
+        <Table.Thead style={{ zIndex: 2 }}>
           <StatHeads first="Loop" second="Model" />
         </Table.Thead>
         <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
