@@ -1024,9 +1024,11 @@ export function validateLoopRun(body: unknown): Result<LoopRunInput> {
 export function validateLoopSet(body: unknown): Result<LoopSetInput> {
   return run(body, 'a change to a loop', (r) => {
     const value = loopFields(r);
-    if (value.cadenceSeconds === undefined && value.instructions === undefined) throw new Invalid('Give cadenceSeconds, instructions or both');
+    const summary = r.optionalString('summary', LOOP_SUMMARY_LENGTH)?.trim().replace(/\s+/g, ' ');
+    if (summary) value.summary = summary;
+    if (value.cadenceSeconds === undefined && value.instructions === undefined && value.summary === undefined) throw new Invalid('Give cadenceSeconds, instructions or summary');
     if (r.optionalBool('asked')) {
-      if (value.cadenceSeconds === undefined) throw new Invalid('asked goes with cadenceSeconds: the cadence the person asked for');
+      if (value.cadenceSeconds === undefined && value.summary === undefined) throw new Invalid('asked goes with cadenceSeconds or summary: the cadence or tagline the person asked for');
       value.asked = true;
     }
     ignoreExtra(r);

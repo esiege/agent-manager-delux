@@ -946,13 +946,15 @@ function LoopTitle({ loop, busy, onRename }: { loop: LoopView; busy: boolean; on
 
 /**
  * The loop's tagline, under its name and shown whole: the owner's own line on what it does, which
- * its agent is shown at each run, or one taken from the instructions, marked so, since the agent
- * wrote those and they drift. Click to change it; Enter on a taken line makes it the owner's.
+ * its agent is shown at each run; else one its agent proposed, or one taken from the instructions,
+ * each marked so, since the agent wrote those. Click to change it; Enter on a marked line makes it
+ * the owner's.
  */
 function LoopSummary({ loop, busy, onSave }: { loop: LoopView; busy: boolean; onSave: (summary: string | null) => Promise<void> }) {
   const [draft, setDraft] = useState<string | null>(null);
   const shown = loopSummary(loop);
   const taken = !loop.summary && shown !== null;
+  const proposed = taken && !!loop.proposedSummary;
   // Enter keeps a taken line as the owner's own; leaving the field doesn't.
   const save = async (keep: boolean) => {
     if (draft === null) return;
@@ -996,17 +998,25 @@ function LoopSummary({ loop, busy, onSave }: { loop: LoopView; busy: boolean; on
   }
   return (
     <Tooltip
-      label={loop.summary ? 'Your line on what it does, shown to its agent at each run: click to change' : taken ? "Taken from its instructions, which its agent wrote: click to make it yours, so its agent is shown it at each run" : 'Click to say what it does'}
+      label={
+        loop.summary
+          ? 'Your line on what it does, shown to its agent at each run: click to change'
+          : proposed
+            ? 'Its agent wrote this for you: click and press Enter to keep it as yours (or change it first), so its agent is shown it at each run'
+            : taken
+              ? 'Taken from its instructions, which its agent wrote: click to make it yours, so its agent is shown it at each run'
+              : 'Click to say what it does'
+      }
       multiline
       maw={300}
       openDelay={400}
     >
-      <UnstyledButton className="am-loop-summary" onClick={() => setDraft(shown ?? '')} disabled={busy} aria-label={shown ? `What it does: ${shown}${taken ? ' (taken from its instructions)' : ''}. Change it` : 'Say what it does'}>
+      <UnstyledButton className="am-loop-summary" onClick={() => setDraft(shown ?? '')} disabled={busy} aria-label={shown ? `What it does: ${shown}${proposed ? " (its agent's proposal)" : taken ? ' (taken from its instructions)' : ''}. Change it` : 'Say what it does'}>
         <Text size="sm" c={shown ? undefined : 'dimmed'} fs={shown ? undefined : 'italic'}>
           {shown ?? 'Add a line on what it does'}
           {taken && (
             <Text span size="xs" c="dimmed" fs="italic" className="am-loop-summary-taken">
-              from its instructions
+              {proposed ? "its agent's proposal" : 'from its instructions'}
             </Text>
           )}
         </Text>

@@ -19,7 +19,10 @@ describe('loopPurpose', () => {
 
 describe('loopSummary', () => {
   it("takes the owner's own line first", () => {
-    expect(loopSummary({ summary: 'Builds the game', instructions: 'Goal: other' })).toBe('Builds the game');
+    expect(loopSummary({ summary: 'Builds the game', proposedSummary: 'Mine', instructions: 'Goal: other' })).toBe('Builds the game');
+  });
+  it("takes its agent's proposed line before one from the instructions", () => {
+    expect(loopSummary({ summary: null, proposedSummary: 'Builds the game, a region a run.', instructions: 'Goal: other' })).toBe('Builds the game, a region a run.');
   });
   it('takes the goal, then the first line of prose, skipping headings and front matter', () => {
     expect(loopSummary({ instructions: '# Loop\nEach run:\nGoal: **Fix** the [bugs](x). Then more.' })).toBe('Fix the bugs.');
