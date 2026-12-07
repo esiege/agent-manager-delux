@@ -5,6 +5,8 @@
 // between runs, by the rule in shared loopAttribution.ts (the Loops tab counts by it too, as
 // reports come in: LoopRun.after).
 // The model a loop ran on at a moment is its session's: the model of its session's latest reply.
+// Its effort is its runs': a run's own, else the latest run's before that moment (the earliest kept
+// run's before them all), since reports between runs don't carry one.
 // Runs, idle runs and run time come from the loop's runs (the latest kept) and, before those, its
 // day totals. Tasks closed are the Tasks tab's credit (taskLoops closerOf).
 //
@@ -64,6 +66,11 @@ export interface LoopStats {
   lastAt: number | null;
   /** The manager's own weighted tokens (its CLAUDE.md section and agentctl calls), from agentctl versions that count it. */
   managerCost: number;
+  /**
+   * Its sub-agents, from its kept runs: the runs they're counted for (all of them once the loop was
+   * recounted, Loop.subCountedAt), how many they started, and their time where it was kept.
+   */
+  sub: { runs: number; count: number; seconds: number; timed: number };
 }
 
 export interface ModelRow extends LoopStats {
@@ -79,8 +86,10 @@ export interface LoopRow extends LoopStats {
   project: string;
   /** The model its session is on now (its latest reply in the period), or null when it didn't run. */
   model: string | null;
-  /** The same, split by the model its session was on: more than one when it changed in the period. */
-  byModel: (LoopStats & { model: string })[];
+  /** Its effort now, with that model: its latest run's; null when not known. */
+  effort: string | null;
+  /** The same, split by the model its session was on and its runs' effort: more than one when either changed in the period. */
+  byModel: (LoopStats & { model: string; effort: string | null })[];
   /** The share of its latest runs' weighted tokens that went on runs with nothing to do; null without runs. */
   idleShare: number | null;
   /** What its numbers say is worth a look, most costly first. */
@@ -142,6 +151,7 @@ const emptyStats = (): LoopStats => ({
   firstAt: null,
   lastAt: null,
   managerCost: 0,
+  sub: { runs: 0, count: 0, seconds: 0, timed: 0 },
 });
 
 const add = (to: Spend, s: Spend) => {
@@ -177,6 +187,16 @@ function runModel(run: LoopRun, fallback: string): string {
   return engine ? baseModel(engine) : fallback;
 }
 
+/** A run's effort, as its replies last ran at; null when not known. */
+const runEffort = (run: LoopRun) => run.engines?.[run.engines.length - 1]?.effort ?? null;
+
+/** Lowest to highest: the order efforts are listed in, unknown last. */
+const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
+const effortRank = (effort: string | null) => {
+  const i = effort ? EFFORT_ORDER.indexOf(effort) : -1;
+  return i < 0 ? EFFORT_ORDER.length : i;
+};
+
 /** Most to least capable, then the rest: the order models are listed and colored in. */
 const FAMILY_ORDER = ['fable', 'mythos', 'opus', 'sonnet', 'haiku'];
 export function modelRank(model: string): number {
@@ -198,8 +218,9 @@ function flagsFor(row: Omit<LoopRow, 'flags'>, loop: LoopView): LoopFlag[] {
   const flags: LoopFlag[] = [];
   const cost = row.spend.cost;
   if (cost <= 0) return flags;
-  // Sub-agents on a pricier model than the session it's on now, since it's been on it.
-  const now = row.byModel.find((m) => m.model === row.model);
+  // Sub-agents on a pricier model than the session it's on now, since it's been on it (at any effort).
+  const onNow = row.byModel.filter((m) => m.model === row.model);
+  const now = onNow.length ? { model: row.model!, ...onNow.reduce((to, s) => (addStats(to, s), to), emptyStats()) } : null;
   if (now && now.spend.cost > 0) {
     const pricier = Object.entries(now.subModels).filter(([m]) => modelRank(m) < modelRank(now.model));
     const subCost = pricier.reduce((s, [, v]) => s + v.cost, 0);
@@ -247,6 +268,7 @@ function addStats(to: LoopStats, s: LoopStats) {
   if (s.firstAt !== null) to.firstAt = to.firstAt === null ? s.firstAt : Math.min(to.firstAt, s.firstAt);
   if (s.lastAt !== null) to.lastAt = to.lastAt === null ? s.lastAt : Math.max(to.lastAt, s.lastAt);
   to.managerCost += s.managerCost;
+  for (const k of ['runs', 'count', 'seconds', 'timed'] as const) to.sub[k] += s.sub[k];
 }
 
 const runSeconds = (r: LoopRun) => (r.endedAt ? Math.max(0, (Date.parse(r.endedAt) - Date.parse(r.startedAt)) / 1000) : 0);
@@ -287,15 +309,30 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
   }
   const modelAt = (loop: string, at: number) => sessionModel.get(loop)?.at(at) ?? UNKNOWN_MODEL;
 
-  // Per loop, per model its session was on.
-  const stats = new Map<string, Map<string, LoopStats>>();
-  const statsOf = (loop: string, model: string) => {
+  // Each loop's effort over time, from its runs: reports between runs don't carry one.
+  const runEfforts = new Map<string, Timeline<string>>();
+  for (const l of loops) {
+    const t = new Timeline<string>();
+    for (const r of l.runs) {
+      const e = runEffort(r);
+      if (e) t.push(Date.parse(r.startedAt), e);
+    }
+    if (t.size) runEfforts.set(l.id, t);
+  }
+  const effortAt = (loop: string, at: number) => runEfforts.get(loop)?.at(at) ?? null;
+
+  // Per loop, per model its session was on and effort its runs ran at.
+  const stats = new Map<string, Map<string, LoopStats & { model: string; effort: string | null }>>();
+  const statsOf = (loop: string, model: string, effort: string | null) => {
     let m = stats.get(loop);
     if (!m) stats.set(loop, (m = new Map()));
-    let s = m.get(model);
-    if (!s) m.set(model, (s = emptyStats()));
+    const key = `${model}|${effort ?? ''}`;
+    let s = m.get(key);
+    if (!s) m.set(key, (s = { model, effort, ...emptyStats() }));
     return s;
   };
+  /** A moment's stats: the model its session was on, and its runs' effort. */
+  const statsAt = (loop: string, at: number) => statsOf(loop, modelAt(loop, at), effortAt(loop, at));
   const bucketKeys = buckets(nowMs, minutes, bucket);
   const bucketMap = new Map<string, LoopBucket>(bucketKeys.map((key) => [key, { key, cost: {}, tokens: {}, tasks: {} }]));
 
@@ -310,7 +347,7 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
     const loop = byId.get(owner.loop)!;
     if (!inProject(loop)) continue;
     const model = modelAt(owner.loop, at);
-    const s = statsOf(owner.loop, model);
+    const s = statsAt(owner.loop, at);
     add(s.spend, spend);
     const kind: SpendKind = owner.sub ? 'subagents' : owner.tagged ? 'runs' : 'between';
     add(s.byKind[kind], spend);
@@ -339,7 +376,7 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
     if (at < since || at > nowMs) continue;
     const owner = loopOf(r.agentId, at, null);
     if (!owner || !inProject(byId.get(owner.loop)!)) continue;
-    statsOf(owner.loop, modelAt(owner.loop, at)).results += 1;
+    statsAt(owner.loop, at).results += 1;
   }
 
   // Tasks closed, as the Tasks tab credits them.
@@ -352,7 +389,7 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
       const closer = closerOf(t, idx, nowMs);
       if (closer.kind !== 'loop' || !inProject(closer.loop)) continue;
       const model = modelAt(closer.loop.id, at);
-      statsOf(closer.loop.id, model).tasks += 1;
+      statsAt(closer.loop.id, at).tasks += 1;
       const b = bucketMap.get(bucketOf(at, bucket));
       if (b) b.tasks[model] = (b.tasks[model] ?? 0) + 1;
     }
@@ -364,10 +401,19 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
     if (!inProject(l)) continue;
     const kept = l.runs.filter((r) => r.endedAt && Date.parse(r.endedAt) >= since && Date.parse(r.endedAt) <= nowMs);
     for (const r of kept) {
-      const s = statsOf(l.id, runModel(r, modelAt(l.id, Date.parse(r.startedAt))));
+      const start = Date.parse(r.startedAt);
+      const s = statsOf(l.id, runModel(r, modelAt(l.id, start)), runEffort(r) ?? effortAt(l.id, start));
       s.runs += 1;
       if (r.idle) s.idleRuns += 1;
       else s.workHours += runSeconds(r) / 3600;
+      if (l.subCountedAt || r.subagents) {
+        s.sub.runs += 1;
+        s.sub.count += r.subagents?.count ?? 0;
+        if (r.subagents?.seconds !== undefined) {
+          s.sub.seconds += r.subagents.seconds;
+          s.sub.timed += r.subagents.count;
+        }
+      }
       const c = spendOf(r.usage).cost;
       const ic = idleCost.get(l.id) ?? { idle: 0, all: 0 };
       ic.all += c;
@@ -387,7 +433,7 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
       if (runs <= 0) continue;
       const idle = Math.max(0, d.idleRuns - keptThatDay.filter((r) => r.idle).length);
       const seconds = Math.max(0, d.runSeconds - keptThatDay.reduce((sum, r) => sum + runSeconds(r), 0));
-      const s = statsOf(l.id, modelAt(l.id, start + DAY_MS / 2));
+      const s = statsAt(l.id, start + DAY_MS / 2);
       s.runs += runs;
       s.idleRuns += Math.min(idle, runs);
       s.workHours += seconds / 3600;
@@ -401,26 +447,32 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
   for (const [id, byModel] of stats) {
     const loop = byId.get(id)!;
     const row = emptyStats();
-    // A loop or model with no tokens and nothing done (a run before usage was counted) says nothing.
-    const split = [...byModel].map(([model, s]) => ({ model, ...s })).filter((s) => s.spend.tokens > 0 || s.tasks > 0 || s.results > 0);
-    if (!split.length) continue;
-    split.sort((a, b) => modelRank(a.model) - modelRank(b.model));
+    // A loop with no tokens and nothing done (runs before usage was counted) says nothing; in one
+    // that does, a model or effort keeps its runs even without tokens.
+    const says = (s: LoopStats) => s.spend.tokens > 0 || s.tasks > 0 || s.results > 0;
+    if (![...byModel.values()].some(says)) continue;
+    const split = [...byModel.values()].filter((s) => says(s) || s.runs > 0);
+    split.sort((a, b) => modelRank(a.model) - modelRank(b.model) || a.model.localeCompare(b.model) || effortRank(a.effort) - effortRank(b.effort));
     for (const s of split) {
       addStats(row, s);
       let m = models.get(s.model);
       if (!m) models.set(s.model, (m = { model: s.model, loops: 0, ...emptyStats() }));
       addStats(m, s);
-      m.loops += 1;
     }
+    // A loop once a model, at however many efforts.
+    for (const model of new Set(split.map((s) => s.model))) models.get(model)!.loops += 1;
     addStats(total, row);
     const latest = sessionModel.get(id)?.at(nowMs) ?? null;
+    const model = latest && split.some((s) => s.model === latest) ? latest : (split[split.length - 1]?.model ?? null);
+    const effort = effortAt(id, nowMs);
     const ic = idleCost.get(id);
     const base = {
       ...row,
       loop,
       name: loopName(loop),
       project: loop.project ?? '',
-      model: latest && split.some((s) => s.model === latest) ? latest : (split[split.length - 1]?.model ?? null),
+      model,
+      effort: split.some((s) => s.model === model && s.effort === effort) ? effort : null,
       byModel: split,
       idleShare: ic && ic.all > 0 ? ic.idle / ic.all : null,
     };
