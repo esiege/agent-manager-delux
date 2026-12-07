@@ -33,7 +33,6 @@ describe('loop review', () => {
     const l = loop([run(0, 10, { usage: usage(1_000_000) }), run(30, 2, { idle: true, results: 0, status: {} }), run(60, 20, { status: { Build: 10, Locked: 10 } }), { ...run(90, 5), endedAt: null }]);
     const m = loopReviewMetrics(l);
     expect(m).toMatchObject({ runs: 3, workRuns: 2, runSeconds: 900, idleShare: 1 / 3, lockedShare: 1 / 3, gapSeconds: 1800 });
-    expect(m.costPerRun).toBeGreaterThan(0);
     expect(m.resultsPerRun).toBeCloseTo(2 / 3);
     expect(loopReviewMetrics(l, iso(45))).toMatchObject({ runs: 1, workRuns: 1, runSeconds: 1200 });
     // Between one review and the next.

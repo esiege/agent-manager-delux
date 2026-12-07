@@ -1,15 +1,12 @@
 // Adds up what GET /api/v1/reporting returns for the Reporting tab: hours of requests, finished
 // work and tokens, by kind of work, project, day, model and story. Pure, so it's testable.
-// cost is tokens weighted by API list prices: only the Plan view uses it, as a share of the
-// plan's limit. The app never shows it as money.
+// Everything is in raw tokens: no prices, no weighting.
 
 import {
-  costOf,
   managerSourceTokens,
   totalTokens,
   WORK_TYPE_INFO,
   workType,
-  type ManagerSourceUsage,
   type ReportingAgent,
   type ReportingResponse,
   type TokenUsage,
@@ -52,9 +49,6 @@ export interface Totals {
   ended: number;
   results: number;
   tokens: number;
-  cost: number;
-  /** Tokens of models with no known price, left out of cost. */
-  unpricedTokens: number;
 }
 
 export interface TypeRow extends Totals {
@@ -72,21 +66,18 @@ export interface GroupHours {
 export interface DayRow extends GroupHours {
   /** The bucket's start: an ISO date (local time) for days and weeks, an ISO time for minutes and hours. */
   day: string;
-  cost: number;
   tokens: number;
 }
 
 export interface ProjectRow extends GroupHours {
   project: string;
   hours: number;
-  cost: number;
   tokens: number;
 }
 
 export interface ModelRow {
   model: string;
   tokens: number;
-  cost: number | null;
 }
 
 export interface StoryRow {
@@ -99,7 +90,6 @@ export interface StoryRow {
   source: WorkTypeSource;
   hours: number;
   requests: number;
-  cost: number;
   tokens: number;
 }
 
@@ -114,8 +104,6 @@ export interface ManagerRow {
   extraRequests: number;
   extraTokens: number;
   tokens: number;
-  /** Weighted like plan usage: written as output, added as cache writes, re-read and extra requests as cache reads. */
-  cost: number;
 }
 
 export interface ManagerProjectRow {
@@ -137,10 +125,8 @@ export interface ManagerReport {
   /** False until a PC on an agentctl that counts it reported. */
   counted: boolean;
   tokens: number;
-  cost: number;
-  /** All the tokens of the reports that counted it, and their weighted tokens: shares are of these. */
+  /** All the tokens of the reports that counted it: shares are of these. */
   sessionTokens: number;
-  sessionCost: number;
   /**
    * Uncached: what the agents wrote and agentctl printed, and the sessions' tokens not read from the
    * cache. The section's re-reads and the extra requests are all cache reads, so they're left out.
@@ -157,16 +143,10 @@ export interface ManagerReport {
   byDay: ManagerDayRow[];
 }
 
-/** A source's tokens as usage, for the weighting plan usage uses. */
-export function managerCost(model: string | null, s: ManagerSourceUsage): number {
-  return model ? (costOf({ model, input: 0, output: s.written, cacheWrite: s.added, cacheWrite1h: 0, cacheRead: s.reread + (s.extraTokens ?? 0) }) ?? 0) : 0;
-}
-
 export interface Report {
   totals: Totals;
   byType: TypeRow[];
   byGroup: GroupHours;
-  costByGroup: GroupHours;
   byDay: DayRow[];
   /** Long windows are bucketed by week and short ones by hour or minute, so the bars stay readable. */
   bucket: Bucket;
@@ -176,8 +156,6 @@ export interface Report {
   projects: string[];
   /** True when no usage arrived at all: the PCs haven't updated agentctl yet. */
   noUsage: boolean;
-  /** Price-weighted tokens of the last 7 days, whatever the window: what a plan's weekly limit is set against. */
-  costLast7Days: number;
   manager: ManagerReport;
 }
 
@@ -188,8 +166,6 @@ const emptyTotals = (): Totals => ({
   ended: 0,
   results: 0,
   tokens: 0,
-  cost: 0,
-  unpricedTokens: 0,
 });
 const emptyGroups = (): GroupHours => ({ technical: 0, 'non-technical': 0, other: 0 });
 
@@ -228,19 +204,7 @@ export function buckets(nowMs: number, minutes: number, bucket: Bucket): string[
   return out;
 }
 
-function usageCost(list: TokenUsage[]): { tokens: number; cost: number; unpriced: number } {
-  let tokens = 0;
-  let cost = 0;
-  let unpriced = 0;
-  for (const u of list) {
-    const t = totalTokens(u);
-    tokens += t;
-    const c = costOf(u);
-    if (c === null) unpriced += t;
-    else cost += c;
-  }
-  return { tokens, cost, unpriced };
-}
+const usageTokens = (list: TokenUsage[]) => list.reduce((sum, u) => sum + totalTokens(u), 0);
 
 /** Looks agents up by id, with the project each one's work counts for. */
 function lookup(list: ReportingAgent[]) {
@@ -283,17 +247,15 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
     return row;
   };
   const byGroup = emptyGroups();
-  const costByGroup = emptyGroups();
-  const days = new Map<string, DayRow>(buckets(nowMs, minutes, bucket).map((day) => [day, { day, ...emptyGroups(), cost: 0, tokens: 0 }]));
+  const days = new Map<string, DayRow>(buckets(nowMs, minutes, bucket).map((day) => [day, { day, ...emptyGroups(), tokens: 0 }]));
   const projects = new Map<string, ProjectRow>();
   const projectRow = (project: string) => {
     let row = projects.get(project);
-    if (!row) projects.set(project, (row = { project, ...emptyGroups(), hours: 0, cost: 0, tokens: 0 }));
+    if (!row) projects.set(project, (row = { project, ...emptyGroups(), hours: 0, tokens: 0 }));
     return row;
   };
   const models = new Map<string, ModelRow>();
-  let costLast7Days = 0;
-  const manager: ManagerReport = { counted: false, tokens: 0, cost: 0, sessionTokens: 0, sessionCost: 0, newTokens: 0, sessionNewTokens: 0, requests: 0, calls: 0, extraRequests: 0, extraTokens: 0, bySource: [], byProject: [], byDay: [] };
+  const manager: ManagerReport = { counted: false, tokens: 0, sessionTokens: 0, newTokens: 0, sessionNewTokens: 0, requests: 0, calls: 0, extraRequests: 0, extraTokens: 0, bySource: [], byProject: [], byDay: [] };
   const managerSources = new Map<string, ManagerRow>();
   const managerProjects = new Map<string, ManagerProjectRow>();
   const managerDays = new Map<string, ManagerDayRow>([...days.keys()].map((day) => [day, { day, written: 0, printed: 0 }]));
@@ -307,7 +269,7 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
     const project = projectOf(agentId);
     const key = `${project}\u0000${story === null ? 1 : 0}\u0000${name}`;
     let row = stories.get(key);
-    if (!row) stories.set(key, (row = { story: name, noStory: story === null, project, type, source, hours: 0, requests: 0, cost: 0, tokens: 0 }));
+    if (!row) stories.set(key, (row = { story: name, noStory: story === null, project, type, source, hours: 0, requests: 0, tokens: 0 }));
     return row;
   };
   // Tokens mostly arrive without a story: they go to the story of the session's request they came in.
@@ -360,27 +322,23 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
 
   for (const u of data.usage) {
     if (!keep(u.agentId)) continue;
-    // The plan's limit is set against every model's cost, whatever the model filter.
-    if (Date.parse(u.at) > nowMs - 7 * 86_400_000) costLast7Days += usageCost(u.usage).cost;
     if (clip && Date.parse(u.at) <= since) continue;
     const used = model === null ? u.usage : u.usage.filter((m) => m.model === model);
     if (u.manager && (model === null || u.manager.model === model)) {
       const m = u.manager;
-      const session = usageCost(used);
+      const sessionTokens = usageTokens(used);
       manager.counted = true;
-      manager.sessionTokens += session.tokens;
-      manager.sessionCost += session.cost;
+      manager.sessionTokens += sessionTokens;
       for (const t of used) manager.sessionNewTokens += t.input + t.output + t.cacheWrite;
       manager.requests += m.requests;
       const project = projectOf(u.agentId);
       const p = managerProjects.get(project) ?? { project, tokens: 0, sessionTokens: 0 };
-      p.sessionTokens += session.tokens;
+      p.sessionTokens += sessionTokens;
       managerProjects.set(project, p);
       const day = managerDays.get(bucketOf(Date.parse(u.at), bucket));
       for (const src of m.sources) {
         const tokens = managerSourceTokens(src);
-        const cost = managerCost(m.model, src);
-        const row = managerSources.get(src.source) ?? { source: src.source, calls: 0, written: 0, added: 0, reread: 0, extraRequests: 0, extraTokens: 0, tokens: 0, cost: 0 };
+        const row = managerSources.get(src.source) ?? { source: src.source, calls: 0, written: 0, added: 0, reread: 0, extraRequests: 0, extraTokens: 0, tokens: 0 };
         const extraRequests = src.extraRequests ?? 0;
         const extraTokens = src.extraTokens ?? 0;
         row.calls += src.calls;
@@ -390,10 +348,8 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
         row.extraRequests += extraRequests;
         row.extraTokens += extraTokens;
         row.tokens += tokens;
-        row.cost += cost;
         managerSources.set(src.source, row);
         manager.tokens += tokens;
-        manager.cost += cost;
         manager.calls += src.calls;
         manager.newTokens += src.written + src.added;
         manager.extraRequests += extraRequests;
@@ -406,31 +362,17 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
       }
     }
     if (used.length === 0) continue;
-    const { tokens, cost, unpriced } = usageCost(used);
+    const tokens = usageTokens(used);
     const { type, source } = sort(u.agentId, u.workType, [u.story]);
     const { group } = WORK_TYPE_INFO[type];
-    costByGroup[group] += cost;
-    for (const row of [totals, typeRow(type)]) {
-      row.tokens += tokens;
-      row.cost += cost;
-      row.unpricedTokens += unpriced;
-    }
+    for (const row of [totals, typeRow(type)]) row.tokens += tokens;
     const day = days.get(bucketOf(Date.parse(u.at), bucket));
-    if (day) {
-      day.cost += cost;
-      day.tokens += tokens;
-    }
-    const p = projectRow(projectOf(u.agentId));
-    p.cost += cost;
-    p.tokens += tokens;
-    const s = storyRow(u.agentId, u.story ?? storyAt(u.agentId, Date.parse(u.at)), type, source);
-    s.cost += cost;
-    s.tokens += tokens;
+    if (day) day.tokens += tokens;
+    projectRow(projectOf(u.agentId)).tokens += tokens;
+    storyRow(u.agentId, u.story ?? storyAt(u.agentId, Date.parse(u.at)), type, source).tokens += tokens;
     for (const m of used) {
-      const row = models.get(m.model) ?? { model: m.model, tokens: 0, cost: 0 };
+      const row = models.get(m.model) ?? { model: m.model, tokens: 0 };
       row.tokens += totalTokens(m);
-      const c = costOf(m);
-      row.cost = c === null || row.cost === null ? null : row.cost + c;
       models.set(m.model, row);
     }
   }
@@ -446,7 +388,6 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
     totals,
     byType: [...types.values()].sort((a, b) => b.hours - a.hours || b.tokens - a.tokens),
     byGroup,
-    costByGroup,
     byDay: [...days.values()],
     bucket,
     byProject: [...projects.values()].sort((a, b) => b.hours - a.hours || b.tokens - a.tokens),
@@ -454,7 +395,6 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
     stories: [...stories.values()].sort((a, b) => b.hours - a.hours || b.tokens - a.tokens),
     projects: [...new Set(data.agents.map((a) => projectOf(a.id)))].sort((a, b) => a.localeCompare(b)),
     noUsage: data.usage.length === 0,
-    costLast7Days,
     manager: {
       ...manager,
       bySource: [...managerSources.values()].sort((a, b) => b.tokens - a.tokens),
@@ -489,8 +429,6 @@ export interface Rate {
   /** The part of inPerMin read from the cache. */
   cachedPerMin: number;
   outPerMin: number;
-  /** Price-weighted tokens per hour at this rate, for the Plan view's burn rate; models with no known price are left out. */
-  costPerHour: number;
   /** The period in RATE_SLICES equal slices, oldest first, each in tokens per minute. */
   series: RateSlice[];
   /** Agents (sub-agents included) that reported tokens in the period. */
@@ -518,7 +456,6 @@ export function buildRate(data: ReportingResponse, filters: RateFilters): Rate {
   let tokensIn = 0;
   let cached = 0;
   let tokensOut = 0;
-  let cost = 0;
 
   for (const u of data.usage) {
     for (const m of u.usage) models.add(m.model);
@@ -532,7 +469,6 @@ export function buildRate(data: ReportingResponse, filters: RateFilters): Rate {
       tokensIn += into;
       cached += m.cacheRead;
       tokensOut += m.output;
-      cost += costOf(m) ?? 0;
       slice.in += into / sliceMinutes;
       slice.out += m.output / sliceMinutes;
       agents.add(u.agentId);
@@ -543,7 +479,6 @@ export function buildRate(data: ReportingResponse, filters: RateFilters): Rate {
     inPerMin: tokensIn / filters.minutes,
     cachedPerMin: cached / filters.minutes,
     outPerMin: tokensOut / filters.minutes,
-    costPerHour: (cost / filters.minutes) * 60,
     series,
     agents: agents.size,
     models: [...models].sort((a, b) => a.localeCompare(b)),

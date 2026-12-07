@@ -1,4 +1,4 @@
-// What each loop costs and gets done, by the model its session ran on, for the Reporting tab's
+// What each loop uses and gets done, by the model its session ran on, for the Reporting tab's
 // Loops section. Pure, so it's testable.
 //
 // Everything a loop's session and the sub-agents it starts use counts for the loop, in a run or
@@ -10,14 +10,14 @@
 // Runs, idle runs and run time come from the loop's runs (the latest kept) and, before those, its
 // day totals. Tasks closed are the Tasks tab's credit (taskLoops closerOf).
 //
-// Weighted tokens (`cost`) are tokens weighted by API list prices, as the Plan view weighs them:
-// they are shown as a share of the plan, never as money.
+// Every figure is raw tokens (totalTokens: input, output, cache writes and cache reads, each
+// counted once), or a share of them.
 
 import {
-  costOf,
   doneDateUnknown,
   LIMITS,
   loopAttribution,
+  managerSourceTokens,
   Timeline,
   totalTokens,
   type LoopRun,
@@ -26,7 +26,7 @@ import {
   type TaskSummary,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { bucketFor, bucketOf, buckets, managerCost, type Bucket } from './reporting';
+import { bucketFor, bucketOf, buckets, type Bucket } from './reporting';
 import { settingLabel, switchedModel } from './loopModel';
 import { closerOf, loopIndex, loopName } from './taskLoops';
 
@@ -35,10 +35,9 @@ export const UNKNOWN_MODEL = 'unknown';
 
 const DAY_MS = 86_400_000;
 
-/** Tokens, and the same weighted by API list prices. */
+/** Tokens used. */
 export interface Spend {
   tokens: number;
-  cost: number;
 }
 
 /** Where a loop's tokens went: its runs, its session between runs, or the sub-agents it started. */
@@ -57,15 +56,15 @@ export interface LoopStats {
   byKind: Record<SpendKind, Spend>;
   /** The sub-agents' spend by the model they ran on. */
   subModels: Record<string, Spend>;
-  /** The weighted tokens of cache writes: high when the context is written again and again. */
-  writeCost: number;
-  /** The weighted tokens by kind: where the weight goes. writes is writeCost. */
+  /** The tokens of cache writes: high when the context is written again and again. */
+  writeTokens: number;
+  /** The tokens by kind: where they go. writes is writeTokens. */
   parts: { reads: number; writes: number; output: number; input: number };
   /** The first and last report counted (ms), for how long it's been on a model in the period; null without one. */
   firstAt: number | null;
   lastAt: number | null;
-  /** The manager's own weighted tokens (its CLAUDE.md section and agentctl calls), from agentctl versions that count it. */
-  managerCost: number;
+  /** The tokens used only because of the manager (its CLAUDE.md section and agentctl calls), from agentctl versions that count it. */
+  managerTokens: number;
   /**
    * Its sub-agents, from its kept runs: the runs they're counted for (all of them once the loop was
    * recounted, Loop.subCountedAt), how many they started, and their time where it was kept.
@@ -90,9 +89,9 @@ export interface LoopRow extends LoopStats {
   effort: string | null;
   /** The same, split by the model its session was on and its runs' effort: more than one when either changed in the period. */
   byModel: (LoopStats & { model: string; effort: string | null })[];
-  /** The share of its latest runs' weighted tokens that went on runs with nothing to do; null without runs. */
+  /** The share of its latest runs' tokens that went on runs with nothing to do; null without runs. */
   idleShare: number | null;
-  /** What its numbers say is worth a look, most costly first. */
+  /** What its numbers say is worth a look, most tokens first. */
   flags: LoopFlag[];
 }
 
@@ -100,8 +99,8 @@ export interface LoopFlag {
   /** The kind of problem: "settings-model", "subagent-model", "subagents", "between", "idle", "writes", "nothing". */
   key: string;
   text: string;
-  /** About how much of the loop's weighted tokens it's about. */
-  cost: number;
+  /** About how many of the loop's tokens it's about. */
+  tokens: number;
   /** settings-model: the model its session runs on now, to save as its own. */
   model?: string;
 }
@@ -109,16 +108,15 @@ export interface LoopFlag {
 export interface LoopBucket {
   /** The bucket's start (reporting.ts bucketOf). */
   key: string;
-  /** Weighted tokens, tokens and tasks closed, by the session's model. */
-  cost: Record<string, number>;
+  /** Tokens and tasks closed, by the session's model. */
   tokens: Record<string, number>;
   tasks: Record<string, number>;
 }
 
 export interface LoopCosts {
-  /** By the model the loops' sessions ran on, most weighted tokens first. */
+  /** By the model the loops' sessions ran on, most tokens first. */
   models: ModelRow[];
-  /** Every loop that ran in the period, most weighted tokens first. */
+  /** Every loop that ran in the period, most tokens first. */
   loops: LoopRow[];
   /** Over time, oldest first. */
   buckets: LoopBucket[];
@@ -136,7 +134,7 @@ export interface LoopCostOptions {
   minutes: number;
 }
 
-const emptySpend = (): Spend => ({ tokens: 0, cost: 0 });
+const emptySpend = (): Spend => ({ tokens: 0 });
 const emptyStats = (): LoopStats => ({
   runs: 0,
   idleRuns: 0,
@@ -146,30 +144,19 @@ const emptyStats = (): LoopStats => ({
   spend: emptySpend(),
   byKind: { runs: emptySpend(), between: emptySpend(), subagents: emptySpend() },
   subModels: {},
-  writeCost: 0,
+  writeTokens: 0,
   parts: { reads: 0, writes: 0, output: 0, input: 0 },
   firstAt: null,
   lastAt: null,
-  managerCost: 0,
+  managerTokens: 0,
   sub: { runs: 0, count: 0, seconds: 0, timed: 0 },
 });
 
 const add = (to: Spend, s: Spend) => {
   to.tokens += s.tokens;
-  to.cost += s.cost;
 };
 
-function spendOf(list: readonly TokenUsage[]): Spend {
-  const out = emptySpend();
-  for (const u of list) {
-    out.tokens += totalTokens(u);
-    out.cost += costOf(u) ?? 0;
-  }
-  return out;
-}
-
-/** The weighted tokens of its cache writes alone. */
-const writeCostOf = (list: readonly TokenUsage[]) => list.reduce((sum, u) => sum + (costOf({ ...u, input: 0, output: 0, cacheRead: 0 }) ?? 0), 0);
+const spendOf = (list: readonly TokenUsage[]): Spend => ({ tokens: list.reduce((sum, u) => sum + totalTokens(u), 0) });
 
 /** The model that did most of a report's work: a session's own replies, by tokens. */
 function mainModel(list: readonly TokenUsage[]): string | null {
@@ -213,45 +200,52 @@ function shortModel(model: string): string {
   return `${m[1]![0]!.toUpperCase()}${m[1]!.slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}`;
 }
 
-/** What its numbers say is worth a look, in short: the kinds are explained once where they're shown. Thresholds are shares of the loop's weighted tokens. */
+/**
+ * Cache writes past this share of a loop's tokens are worth a look. Most of a session's tokens are
+ * cache reads, so writes stay a small share while the cache holds: past it, the context is written
+ * again and again.
+ */
+const WRITES_SHARE = 0.15;
+
+/** What its numbers say is worth a look, in short: the kinds are explained once where they're shown. Thresholds are shares of the loop's tokens. */
 function flagsFor(row: Omit<LoopRow, 'flags'>, loop: LoopView): LoopFlag[] {
   const flags: LoopFlag[] = [];
-  const cost = row.spend.cost;
-  if (cost <= 0) return flags;
-  // Sub-agents on a pricier model than the session it's on now, since it's been on it (at any effort).
+  const tokens = row.spend.tokens;
+  if (tokens <= 0) return flags;
+  // Sub-agents on a bigger model than the session it's on now, since it's been on it (at any effort).
   const onNow = row.byModel.filter((m) => m.model === row.model);
   const now = onNow.length ? { model: row.model!, ...onNow.reduce((to, s) => (addStats(to, s), to), emptyStats()) } : null;
-  if (now && now.spend.cost > 0) {
-    const pricier = Object.entries(now.subModels).filter(([m]) => modelRank(m) < modelRank(now.model));
-    const subCost = pricier.reduce((s, [, v]) => s + v.cost, 0);
-    if (subCost / now.spend.cost >= 0.2) {
+  if (now && now.spend.tokens > 0) {
+    const bigger = Object.entries(now.subModels).filter(([m]) => modelRank(m) < modelRank(now.model));
+    const subTokens = bigger.reduce((s, [, v]) => s + v.tokens, 0);
+    if (subTokens / now.spend.tokens >= 0.2) {
       flags.push({
         key: 'subagent-model',
-        cost: subCost,
-        text: `${pricier.map(([m]) => shortModel(m)).join(' and ')}: ${pctText(subCost / now.spend.cost)} of its tokens since it's been on ${shortModel(now.model)}`,
+        tokens: subTokens,
+        text: `${bigger.map(([m]) => shortModel(m)).join(' and ')}: ${pctText(subTokens / now.spend.tokens)} of its tokens since it's been on ${shortModel(now.model)}`,
       });
     }
   }
   const switched = switchedModel(loop);
   if (switched) {
-    flags.push({ key: 'settings-model', cost, text: `runs on ${shortModel(switched.running)}, its settings say ${settingLabel(switched.saved)}`, model: switched.running });
+    flags.push({ key: 'settings-model', tokens, text: `runs on ${shortModel(switched.running)}, its settings say ${settingLabel(switched.saved)}`, model: switched.running });
   }
-  const subs = row.byKind.subagents.cost;
-  if (subs / cost >= 0.6) flags.push({ key: 'subagents', cost: subs, text: `${pctText(subs / cost)} of its tokens` });
-  const between = row.byKind.between.cost;
-  if (between / cost >= 0.3) flags.push({ key: 'between', cost: between, text: `${pctText(between / cost)} of its tokens` });
+  const subs = row.byKind.subagents.tokens;
+  if (subs / tokens >= 0.6) flags.push({ key: 'subagents', tokens: subs, text: `${pctText(subs / tokens)} of its tokens` });
+  const between = row.byKind.between.tokens;
+  if (between / tokens >= 0.3) flags.push({ key: 'between', tokens: between, text: `${pctText(between / tokens)} of its tokens` });
   if (row.idleShare !== null && row.idleShare >= 0.3 && row.idleRuns > 0) {
     const every = loop.cadenceSeconds ? `, every ${loop.cadenceSeconds < 3600 ? `${Math.round(loop.cadenceSeconds / 60)} min` : `${Math.round(loop.cadenceSeconds / 3600)} h`}` : '';
-    flags.push({ key: 'idle', cost: row.idleShare * row.byKind.runs.cost, text: `${row.idleRuns} of ${row.runs} runs${every}: ${pctText(row.idleShare)} of its runs' tokens` });
+    flags.push({ key: 'idle', tokens: row.idleShare * row.byKind.runs.tokens, text: `${row.idleRuns} of ${row.runs} runs${every}: ${pctText(row.idleShare)} of its runs' tokens` });
   }
-  if (row.writeCost / cost >= 0.4) {
+  if (row.writeTokens / tokens >= WRITES_SHARE) {
     const pastCache = (loop.cadenceSeconds ?? 0) > 3600;
-    flags.push({ key: 'writes', cost: row.writeCost, text: `${pctText(row.writeCost / cost)} of its tokens${pastCache ? ': it runs less often than the hour the cache keeps a context' : ''}` });
+    flags.push({ key: 'writes', tokens: row.writeTokens, text: `${pctText(row.writeTokens / tokens)} of its tokens${pastCache ? ': it runs less often than the hour the cache keeps a context' : ''}` });
   }
   if (row.tasks === 0 && row.results === 0 && row.runs - row.idleRuns > 0) {
-    flags.push({ key: 'nothing', cost, text: `${row.runs - row.idleRuns} runs with work` });
+    flags.push({ key: 'nothing', tokens, text: `${row.runs - row.idleRuns} runs with work` });
   }
-  return flags.sort((a, b) => b.cost - a.cost);
+  return flags.sort((a, b) => b.tokens - a.tokens);
 }
 
 function addStats(to: LoopStats, s: LoopStats) {
@@ -263,11 +257,11 @@ function addStats(to: LoopStats, s: LoopStats) {
   add(to.spend, s.spend);
   for (const k of ['runs', 'between', 'subagents'] as const) add(to.byKind[k], s.byKind[k]);
   for (const [m, v] of Object.entries(s.subModels)) add((to.subModels[m] ??= emptySpend()), v);
-  to.writeCost += s.writeCost;
+  to.writeTokens += s.writeTokens;
   for (const k of ['reads', 'writes', 'output', 'input'] as const) to.parts[k] += s.parts[k];
   if (s.firstAt !== null) to.firstAt = to.firstAt === null ? s.firstAt : Math.min(to.firstAt, s.firstAt);
   if (s.lastAt !== null) to.lastAt = to.lastAt === null ? s.lastAt : Math.max(to.lastAt, s.lastAt);
-  to.managerCost += s.managerCost;
+  to.managerTokens += s.managerTokens;
   for (const k of ['runs', 'count', 'seconds', 'timed'] as const) to.sub[k] += s.sub[k];
 }
 
@@ -334,7 +328,7 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
   /** A moment's stats: the model its session was on, and its runs' effort. */
   const statsAt = (loop: string, at: number) => statsOf(loop, modelAt(loop, at), effortAt(loop, at));
   const bucketKeys = buckets(nowMs, minutes, bucket);
-  const bucketMap = new Map<string, LoopBucket>(bucketKeys.map((key) => [key, { key, cost: {}, tokens: {}, tasks: {} }]));
+  const bucketMap = new Map<string, LoopBucket>(bucketKeys.map((key) => [key, { key, tokens: {}, tasks: {} }]));
 
   const all = emptySpend();
   for (const u of sorted) {
@@ -352,22 +346,19 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
     const kind: SpendKind = owner.sub ? 'subagents' : owner.tagged ? 'runs' : 'between';
     add(s.byKind[kind], spend);
     if (owner.sub) for (const t of u.usage) add((s.subModels[baseModel(t.model)] ??= emptySpend()), spendOf([t]));
-    s.writeCost += writeCostOf(u.usage);
     for (const t of u.usage) {
-      const cost = (part: Partial<TokenUsage>) => costOf({ model: t.model, input: 0, output: 0, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0, ...part }) ?? 0;
-      s.parts.reads += cost({ cacheRead: t.cacheRead });
-      s.parts.writes += cost({ cacheWrite: t.cacheWrite, cacheWrite1h: t.cacheWrite1h });
-      s.parts.output += cost({ output: t.output });
-      s.parts.input += cost({ input: t.input });
+      // cacheWrite counts the hour-long writes (cacheWrite1h) too.
+      s.writeTokens += t.cacheWrite;
+      s.parts.reads += t.cacheRead;
+      s.parts.writes += t.cacheWrite;
+      s.parts.output += t.output;
+      s.parts.input += t.input;
     }
     s.firstAt = s.firstAt === null ? at : Math.min(s.firstAt, at);
     s.lastAt = s.lastAt === null ? at : Math.max(s.lastAt, at);
-    if (u.manager) for (const src of u.manager.sources) s.managerCost += managerCost(u.manager.model, src);
+    if (u.manager) for (const src of u.manager.sources) s.managerTokens += managerSourceTokens(src);
     const b = bucketMap.get(bucketOf(at, bucket));
-    if (b) {
-      b.cost[model] = (b.cost[model] ?? 0) + spend.cost;
-      b.tokens[model] = (b.tokens[model] ?? 0) + spend.tokens;
-    }
+    if (b) b.tokens[model] = (b.tokens[model] ?? 0) + spend.tokens;
   }
 
   // Finished work reported by a loop's session or its sub-agents.
@@ -396,7 +387,7 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
   }
 
   // Runs: the kept ones exactly, and before them the days' totals (time counts on the day a run ended).
-  const idleCost = new Map<string, { idle: number; all: number }>();
+  const idleTokens = new Map<string, { idle: number; all: number }>();
   for (const l of loops) {
     if (!inProject(l)) continue;
     const kept = l.runs.filter((r) => r.endedAt && Date.parse(r.endedAt) >= since && Date.parse(r.endedAt) <= nowMs);
@@ -414,11 +405,11 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
           s.sub.timed += r.subagents.count;
         }
       }
-      const c = spendOf(r.usage).cost;
-      const ic = idleCost.get(l.id) ?? { idle: 0, all: 0 };
-      ic.all += c;
-      if (r.idle) ic.idle += c;
-      idleCost.set(l.id, ic);
+      const n = spendOf(r.usage).tokens;
+      const it = idleTokens.get(l.id) ?? { idle: 0, all: 0 };
+      it.all += n;
+      if (r.idle) it.idle += n;
+      idleTokens.set(l.id, it);
     }
     // Only when older runs were dropped: then the days before the oldest kept run fill in.
     if (l.runs.length < LIMITS.loopRunsKept) continue;
@@ -465,7 +456,7 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
     const latest = sessionModel.get(id)?.at(nowMs) ?? null;
     const model = latest && split.some((s) => s.model === latest) ? latest : (split[split.length - 1]?.model ?? null);
     const effort = effortAt(id, nowMs);
-    const ic = idleCost.get(id);
+    const it = idleTokens.get(id);
     const base = {
       ...row,
       loop,
@@ -474,13 +465,13 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
       model,
       effort: split.some((s) => s.model === model && s.effort === effort) ? effort : null,
       byModel: split,
-      idleShare: ic && ic.all > 0 ? ic.idle / ic.all : null,
+      idleShare: it && it.all > 0 ? it.idle / it.all : null,
     };
     loopRows.push({ ...base, flags: flagsFor(base, loop) });
   }
-  loopRows.sort((a, b) => b.spend.cost - a.spend.cost || a.name.localeCompare(b.name));
+  loopRows.sort((a, b) => b.spend.tokens - a.spend.tokens || a.name.localeCompare(b.name));
   return {
-    models: [...models.values()].sort((a, b) => b.spend.cost - a.spend.cost),
+    models: [...models.values()].sort((a, b) => b.spend.tokens - a.spend.tokens),
     loops: loopRows,
     buckets: bucketKeys.map((k) => bucketMap.get(k)!),
     bucket,

@@ -2308,8 +2308,6 @@ export interface LoopReviewMetrics {
    * sessions counted it; null without any. Missing on reviews from before it was kept.
    */
   managerShare?: number | null;
-  /** US dollars, where the models' prices are known. */
-  costPerRun: number | null;
   resultsPerRun: number | null;
   /** How far apart runs start (median). */
   gapSeconds: number | null;

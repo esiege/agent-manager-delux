@@ -15,7 +15,7 @@ import {
 } from './contract';
 import { formatCadence } from './loops';
 import { wholeRunUsage } from './loopAttribution';
-import { costOf, totalTokens } from './pricing';
+import { totalTokens } from './pricing';
 
 const seconds = (run: LoopRun) => Math.max(0, (Date.parse(run.endedAt!) - Date.parse(run.startedAt)) / 1000);
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
@@ -49,17 +49,6 @@ export function loopStatusTotals(runs: LoopRun[]): [string, number][] {
 
 // A run's tokens are all it used: its requests' own and those counted after them (LoopRun.after).
 const hasUsage = (run: LoopRun) => run.usage.length > 0 || Boolean(run.after?.length);
-
-function runCost(run: LoopRun): number | null {
-  if (!hasUsage(run)) return null;
-  let usd = 0;
-  for (const u of wholeRunUsage(run)) {
-    const c = costOf(u);
-    if (c === null) return null;
-    usd += c;
-  }
-  return usd;
-}
 
 const runTokens = (run: LoopRun) => wholeRunUsage(run).reduce((sum, u) => sum + totalTokens(u), 0);
 const afterTokens = (run: LoopRun) => (run.after ?? []).reduce((sum, u) => sum + totalTokens(u), 0);
@@ -154,7 +143,6 @@ export function loopReviewMetrics(loop: Pick<Loop, 'runs'>, since?: string | nul
   const all = totals.reduce((sum, [, s]) => sum + s, 0);
   const share = (name: string) => (all > 0 ? (totals.find(([n]) => n === name)?.[1] ?? 0) / all : null);
   const withUsage = runs.filter(hasUsage);
-  const costs = withUsage.map(runCost);
   const manager = managerPart(runs);
   const starts = runs.map((r) => Date.parse(r.startedAt)).sort((a, b) => a - b);
   return {
@@ -168,7 +156,6 @@ export function loopReviewMetrics(loop: Pick<Loop, 'runs'>, since?: string | nul
     tokensPerRun: mean(withUsage.map(runTokens)),
     afterPerRun: mean(withUsage.map(afterTokens)),
     managerShare: manager && manager.all > 0 ? manager.tokens / manager.all : null,
-    costPerRun: costs.length && costs.every((c) => c !== null) ? mean(costs as number[]) : null,
     resultsPerRun: runs.length ? runs.reduce((sum, r) => sum + r.results, 0) / runs.length : null,
     gapSeconds: median(starts.slice(1).map((s, i) => (s - starts[i]!) / 1000)),
   };
