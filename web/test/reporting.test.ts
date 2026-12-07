@@ -66,6 +66,8 @@ describe('buildReport', () => {
     expect(buildReport(data, { project: null }).manager.counted).toBe(false);
     const m = buildReport(withManager, { project: null }).manager;
     expect(m).toMatchObject({ counted: true, tokens: 5200, sessionTokens: 40_000, requests: 8, calls: 2 });
+    // Uncached only: what the agents wrote and agentctl printed, against the sessions' uncached tokens.
+    expect(m).toMatchObject({ newTokens: 2 * (100 + 50), sessionNewTokens: 40_000 });
     expect(m.bySource.map((r) => [r.source, r.tokens, r.calls])).toEqual([
       ['instructions', 4000, 0],
       ['done', 1200, 2],

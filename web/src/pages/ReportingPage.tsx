@@ -813,8 +813,8 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
         <>
           The tokens the agents use only because they report to Agent Manager Delux: without it, none of these would be spent. They&apos;re part of the
           sessions&apos; tokens on the other subtabs, not added on top. Requests an agent would make anyway count only for the manager&apos;s text in them. Its text
-          is estimated at about 4 characters a token; extra requests are counted as the model reported them. Shares are of plan usage: tokens weighted
-          by model and cache use, so cache reads, which most of these are, count for little.
+          is estimated at about 4 characters a token; extra requests are counted as the model reported them. Extra tokens counts only uncached tokens: what
+          the agents wrote and agentctl printed. The rest are cache reads, so the other shares are of plan usage: tokens weighted by model and cache use.
         </>
       }
     >
@@ -828,9 +828,8 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
         </Text>
       ) : (
         <Stack gap="md">
-          <SimpleGrid cols={{ base: 2, md: 3, xl: 5 }} spacing="sm">
-            <Stat label="Extra plan usage" value={pct(m.cost, m.sessionCost)} note="of what the sessions take from the plan: the three parts together" />
-            <Stat label="Extra tokens" value={formatCount(m.tokens)} note={`${pct(m.tokens, m.sessionTokens)} of the sessions' tokens, already in them`} />
+          <SimpleGrid cols={{ base: 2, xl: 4 }} spacing="sm">
+            <Stat label="Extra tokens" value={formatCount(m.newTokens)} note={`uncached only: ${pct(m.newTokens, m.sessionNewTokens)} of the sessions' uncached tokens`} />
             <Stat
               label="CLAUDE.md section"
               value={pct(sectionCost, m.sessionCost)}
@@ -877,7 +876,7 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
                   </TipHead>
                   <TipHead tip="What those extra requests read beyond the manager's text counted to the left: the rest of the conversation.">Their tokens</TipHead>
                   <Table.Th ta="right">Extra tokens</Table.Th>
-                  <TipHead tip="This source's share of the sessions' plan usage: tokens weighted by model and cache use. The rows add up to Extra plan usage above.">Of plan usage</TipHead>
+                  <TipHead tip="This source's share of the sessions' plan usage: tokens weighted by model and cache use. The rows add up to the manager's whole share.">Of plan usage</TipHead>
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
