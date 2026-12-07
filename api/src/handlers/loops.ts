@@ -758,6 +758,17 @@ export const setLoop: Handler = async (req, ctx) => {
     // The agent wrote them, so it has them.
     loop = { ...loop, instructionsSeenRev: loop.instructionsRev };
   }
+  if (input.summary) {
+    const summary = maskSecrets(input.summary);
+    // The person's words, given in a session, are theirs; an agent's own line is a proposal they keep or not.
+    if (input.asked) loop = { ...loop, summary, proposedSummary: null };
+    else if (loop.summary && loop.summary !== summary)
+      warnings.push(
+        `Not changed: the loop's tagline is the person's ("${loop.summary}"), so an agent's can't replace it. ` +
+          `If the person gave you this one, in their own words or by asking you to set it, run the same loop set with --asked: it becomes theirs.`,
+      );
+    else if (!loop.summary) loop = { ...loop, proposedSummary: summary };
+  }
   if (input.cadenceSeconds !== undefined) {
     if (input.asked) {
       loop = await askedCadence(ctx, loop, input.cadenceSeconds, agent, at);
@@ -938,7 +949,8 @@ export const updateLoop: Handler = async (req, ctx) => {
   if (input.autoCadence !== undefined) loop = input.autoCadence ? followRuns({ ...loop, autoCadence: true }, at) : { ...loop, autoCadence: false };
   if (input.paused !== undefined) loop = { ...loop, paused: input.paused };
   if (input.title !== undefined) loop = { ...loop, title: input.title && input.title !== loop.name ? maskSecrets(input.title) : null };
-  if (input.summary !== undefined) loop = { ...loop, summary: input.summary ? maskSecrets(input.summary) : null };
+  // The person's tagline, or theirs cleared: either way the agent's proposal has been seen.
+  if (input.summary !== undefined) loop = { ...loop, summary: input.summary ? maskSecrets(input.summary) : null, proposedSummary: null };
   if (input.runSettings !== undefined && JSON.stringify(input.runSettings ?? null) !== JSON.stringify(loop.runSettings ?? null)) loop = { ...loop, runSettings: input.runSettings, runSettingsAt: at };
   loop = { ...loop, updatedAt: at };
   await ctx.store.putLoop(loop);

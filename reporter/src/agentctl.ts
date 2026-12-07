@@ -58,6 +58,7 @@ import {
   LIMITS,
   standardLoopStatus,
   LOOP_STATUSES,
+  LOOP_SUMMARY_LENGTH,
   type ReportInput,
   type ReportResponse,
   type ReportedState,
@@ -267,14 +268,17 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl loop comment "<loop name or id>" "<text>" [--game <name>]
       Leaves a comment on another loop, marked as from you (not the person). Its agent gets it
       at the loop's next run and answers with loop reply.
-  agentctl loop set "<name>" [--every <cadence> [--asked]] [--instructions "<Markdown>"]
-                  [--instructions-file <file>] [--game <name>]
+  agentctl loop set "<name>" [--every <cadence>] [--tagline "<line>"] [--asked]
+                  [--instructions "<Markdown>"] [--instructions-file <file>] [--game <name>]
       Changes the loop's instructions, or says the cadence it runs at now (after rescheduling
       it, such as when the person set another one). A cadence the person set stays theirs:
       --every confirms it, and any other value is refused.
-      --asked: the person asked you for this cadence, in their own words. It becomes theirs, as
-      if they set it on the Loops tab, and the loop's own session is told to reschedule. Never
-      for the interval in a loop's own prompt, skill or schedule.
+      --tagline: the line under the loop's name on the Loops tab, written for the person: what
+      the loop works on and what they get from it, in plain words (at most ${LOOP_SUMMARY_LENGTH} characters).
+      It shows as your proposal until the person keeps it. A tagline the person set stays theirs.
+      --asked: the person asked you for this cadence or tagline, in their own words. It becomes
+      theirs, as if they set it on the Loops tab (and the loop's own session is told to
+      reschedule). Never for the interval in a loop's own prompt, skill or schedule.
   agentctl loop reply "<name>" <comment id> "<answer>" [--game <name>]
       Answers one of the person's comments on the loop.
   agentctl loop review "<name>" <review id> --start | --file <answer.json> [--game <name>]
@@ -867,6 +871,21 @@ async function jobLoop(config: Config, given: string | undefined, project: strin
  * the agent's to write, and a loop's own agent moved duties into them that the person never asked
  * for, so the run is told to keep to the purpose and to ask before taking on more.
  */
+/**
+ * What `loop run` says while the loop has no tagline: neither the person's nor its agent's. The one
+ * the card shows then is cut from the instructions, which are written for the agent and read badly.
+ */
+function taglineNotice(quoted: string): string {
+  return (
+    `This loop has no tagline: the line under its name on the Loops tab that tells the person what it does. The card shows a sentence cut from its instructions, ` +
+    `which are written for you, not for them. Write one for them in this run:\n  agentctl loop set ${quoted} --tagline "<line>"\n` +
+    `One or two short sentences, at most ${LOOP_SUMMARY_LENGTH} characters, in plain words: what the loop works on and what it makes or fixes, ` +
+    `then how it goes about it or what the person sees from it. No file names, scripts, tools or steps. For example: ` +
+    `"Adds new weapons one at a time, each playing differently. Balances the existing ones in between." ` +
+    `It shows as your proposal until the person keeps it or writes their own.`
+  );
+}
+
 function purposeNotice(purpose: string): string {
   return (
     `What the person says this loop is for:\n${purpose}\n` +
@@ -975,6 +994,8 @@ async function loopCommand(args: ParsedArgs) {
           // What the person says the loop is for: keep its work to that (see the text output).
           title: loop.title ?? null,
           summary: loop.summary ?? null,
+          // The tagline its agent proposed, until the person keeps it as summary.
+          proposedSummary: loop.proposedSummary ?? null,
           purpose: loopPurpose(loop),
           instructions: loop.instructions,
           instructionsChanged: res.instructionsChanged,
@@ -1005,6 +1026,7 @@ async function loopCommand(args: ParsedArgs) {
     }
     const purpose = loopPurpose(loop);
     if (purpose) console.log(`\n${purposeNotice(purpose)}`);
+    if (!loop.paused && !loop.summary && !loop.proposedSummary) console.log(`\n${taglineNotice(quoted)}`);
     if (loop.instructions) {
       const by = loop.instructionsBy === 'owner' ? 'the person' : 'an agent';
       console.log(`\nInstructions (revision ${loop.instructionsRev}, last edited by ${by}${res.instructionsChanged ? '; CHANGED since your last run' : ''}). These are the loop's whole instructions: follow them, not an older copy. If the loop keeps them in a file too, keep the file the same text.\n----\n${loop.instructions}\n----`);
@@ -1106,9 +1128,11 @@ async function loopCommand(args: ParsedArgs) {
     const name = rest.join(' ').trim();
     const cadenceSeconds = cadenceArg(flags.every);
     const instructions = instructionsArg(flags);
+    const tagline = flags.tagline?.trim().replace(/\s+/g, ' ') || undefined;
     const asked = 'asked' in flags;
-    if (!name || (cadenceSeconds === undefined && !instructions)) throw new UsageError('Usage: agentctl loop set "<name>" [--every <cadence> [--asked]] [--instructions "<Markdown>" | --instructions-file <file>]');
-    if (asked && cadenceSeconds === undefined) throw new UsageError('--asked goes with --every: the cadence the person asked you for');
+    if (!name || (cadenceSeconds === undefined && !instructions && !tagline)) throw new UsageError('Usage: agentctl loop set "<name>" [--every <cadence>] [--tagline "<line>"] [--asked] [--instructions "<Markdown>" | --instructions-file <file>]');
+    if (asked && cadenceSeconds === undefined && !tagline) throw new UsageError('--asked goes with --every or --tagline: the cadence or tagline the person asked you for');
+    if (tagline && tagline.length > LOOP_SUMMARY_LENGTH) throw new UsageError(`The tagline is ${tagline.length} characters: shorten it to ${LOOP_SUMMARY_LENGTH} at most`);
     const s = findCallingSession();
     const res = await post<WriteResponse<Loop>>(loadConfig(), '/loops/set', {
       agentId: s.agentId,
@@ -1116,13 +1140,21 @@ async function loopCommand(args: ParsedArgs) {
       ...(project ? { project } : {}),
       ...(cadenceSeconds !== undefined ? { cadenceSeconds } : {}),
       ...(instructions ? { instructions } : {}),
+      ...(tagline ? { summary: tagline } : {}),
       ...(asked ? { asked: true } : {}),
     });
     for (const w of res.warnings) console.log(`Note: ${w}`);
     const kept = res.stored.cadenceSeconds;
     const theirs = asked && kept === cadenceSeconds ? ", the person's cadence now (as if they set it on the Loops tab), so no --every changes it" : '';
     const cadence = cadenceSeconds === undefined ? '' : kept === cadenceSeconds ? `runs every ${formatCadence(cadenceSeconds)}${theirs}` : `cadence unchanged: every ${kept ? formatCadence(kept) : 'none'}`;
-    const said = [instructions ? `instructions saved (revision ${res.stored.instructionsRev})` : '', cadence].filter(Boolean);
+    const taglineSaid = !tagline
+      ? ''
+      : res.stored.summary === tagline
+        ? "the person's tagline now"
+        : res.stored.proposedSummary === tagline
+          ? 'tagline proposed: it shows on the Loops tab until the person keeps it or writes their own'
+          : 'tagline unchanged';
+    const said = [instructions ? `instructions saved (revision ${res.stored.instructionsRev})` : '', cadence, taglineSaid].filter(Boolean);
     console.log(`Loop "${res.stored.name}": ${said.join(', ')}.`);
     if (theirs) {
       const flag = cadenceFlag(cadenceSeconds!);

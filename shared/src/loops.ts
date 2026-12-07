@@ -40,12 +40,13 @@ export function cadenceFlag(seconds: number): string {
 }
 
 /**
- * One line on what a loop does, for under its name: the owner's own, else the instructions' goal
- * ("Goal: ..."), else their first line of prose: its first sentence, whole up to
- * LOOP_SUMMARY_TAKEN_LENGTH. Null with neither.
+ * One line on what a loop does (its tagline), for under its name: the owner's own, else the one its
+ * agent proposed, else the instructions' goal ("Goal: ..."), else their first line of prose: its
+ * first sentence, whole up to LOOP_SUMMARY_TAKEN_LENGTH. Null with none.
  */
-export function loopSummary(loop: { summary?: string | null; instructions: string | null }): string | null {
+export function loopSummary(loop: { summary?: string | null; proposedSummary?: string | null; instructions: string | null }): string | null {
   if (loop.summary) return loop.summary;
+  if (loop.proposedSummary) return loop.proposedSummary;
   // Front matter (a skill's name: and description:) isn't what it does.
   const lines = (loop.instructions ?? '')
     .replace(/^\s*---\r?\n[\s\S]*?\r?\n---\s*(\r?\n|$)/, '')

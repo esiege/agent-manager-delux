@@ -1672,8 +1672,8 @@ export const LOOP_CADENCES = [60, 300, 900, 1800, 3600, 7200, 21_600, 86_400] as
 export const LOOP_ID = /^[0-9a-f]{32}$/;
 /** The longest name the owner can give a loop. */
 export const LOOP_TITLE_LENGTH = 80;
-/** The longest one-line summary of what a loop does. */
-export const LOOP_SUMMARY_LENGTH = 160;
+/** The longest tagline: the line on what a loop does, under its name. Two short sentences fit. */
+export const LOOP_SUMMARY_LENGTH = 200;
 
 /**
  * The cadence that fits a loop's runs: the average length of its latest runs with work to do,
@@ -2067,8 +2067,14 @@ export interface Loop {
   paused: boolean;
   /** The owner's name for it, shown in place of `name`. The agent still runs it by `name`. */
   title?: string | null;
-  /** The owner's one line on what it does, shown under its name. Unset, the card takes one from the instructions (loopSummary). */
+  /** The owner's one line on what it does (its tagline), shown under its name. Unset, the card shows proposedSummary, else one taken from the instructions (loopSummary). */
   summary?: string | null;
+  /**
+   * The tagline its agent wrote for the person (loop set --tagline), shown marked until the person
+   * keeps it (or writes their own) as `summary`. The instructions are written for the agent, so a
+   * line taken from them reads badly; `loop run` asks for one while the loop has neither.
+   */
+  proposedSummary?: string | null;
   /** What its session runs with (model, effort, fast mode, compact at), given when the manager starts or resumes it. */
   runSettings?: import('./loopRunSettings').LoopRunSettings | null;
   /** When the owner last changed runSettings. */
@@ -2481,10 +2487,12 @@ export interface LoopSetInput {
   project?: string;
   cadenceSeconds?: number;
   instructions?: string;
+  /** The loop's tagline, for the person: proposed (proposedSummary), or theirs with `asked`. */
+  summary?: string;
   /**
-   * The person asked for this cadence in the session, in their own words: it becomes theirs, as if
-   * they set it on the Loops tab, and no --every changes it. Without it, an agent can't change a
-   * cadence the person set. Goes with cadenceSeconds.
+   * The person asked for this cadence or tagline in the session, in their own words: it becomes
+   * theirs, as if they set it on the Loops tab, and no --every changes the cadence. Without it, an
+   * agent can't change a cadence or tagline the person set. Goes with cadenceSeconds or summary.
    */
   asked?: boolean;
 }

@@ -345,6 +345,13 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
      job, an errand for one, a new kind of work) goes to the loop it belongs to
      (`agentctl loop comment`) or to the person on the Feedback tab, not into this loop's
      instructions. If the instructions already ask for work outside it, ask the person once.
+   - **No tagline**, while the loop has none: write the line under its name on the Loops tab,
+     for the person, in plain words (one or two short sentences, at most 200 characters): what
+     the loop works on and what it makes or fixes, then how it goes about it or what they see
+     from it. No file names, scripts, tools or steps. Save it with
+     `agentctl loop set "Balance pass" --tagline "<line>"`: it shows as your proposal until the
+     person keeps it. When the person gives you a tagline, or asks you to set one, add `--asked`:
+     it's theirs then, as if they wrote it on the tab.
    - **The instructions**, with their revision. The manager holds them and the person can edit
      them, so these are the ones in force: follow them, not the copy in your prompt or memory.
      They are the loop's whole instructions, not an addition to a file. If the loop also keeps
@@ -561,7 +568,7 @@ Report work you repeat on a schedule to the Loops tab. At the start of every run
 - Put `"loop": "<the loop's id>"` on the reports you send during the run (`POST /api/v1/report`): their `usage` and `result` then count for the loop, and a report with `"turn": "end"` ends the run. Add `"loopEnd": {"note": "<one line: what the run did>", "idle": true|false}` to that report to end it as `/loops/end` does, with its note, in the same call. Coming back to it in the same cycle (another `/loops/run` within 80% of the cadence of its start, after waiting on a job) carries the same run on, and the time between counts as "Waiting". A run counts from the start of the request it was started in.
 - `POST /api/v1/loops/end` with `{"agentId", "loop": "<id>", "note": "<one line: what the run did>", "idle": true|false, "status": "Build"}` ends the run. `idle` says there was nothing to do. `status` names the run's time no status covered: a run that isn't idle and named no status is refused (409) without it. `/loops/run` also takes `status`: the status the run starts in.
 - `POST /api/v1/loops/job` with `{"loop": "<id>", "name": "Build", "state": "queued"|"running"}` reports a job the run handed to a queue; the answer's `stored.id` is the job's id. Then `{"job": "<id>", "state": "running"}` when it starts and `{"job": "<id>", "state": "done"|"failed"}` when it's over. Its time shows on the loop's latest run when it was queued: queued as Locked, running as its name.
-- `POST /api/v1/loops/set` with `{"agentId", "name", "cadenceSeconds", "instructions"}` changes the instructions or says the cadence it runs at now. A cadence the person set stays theirs: another `cadenceSeconds` is refused with a warning. Add `"asked": true` when the person asked you for that cadence, in their own words: it becomes theirs, as if they set it on the Loops tab.
+- `POST /api/v1/loops/set` with `{"agentId", "name", "cadenceSeconds", "instructions"}` changes the instructions or says the cadence it runs at now. A cadence the person set stays theirs: another `cadenceSeconds` is refused with a warning. Add `"asked": true` when the person asked you for that cadence, in their own words: it becomes theirs, as if they set it on the Loops tab. `"summary"` is the loop's tagline (at most 200 characters), written for the person: without `"asked"` it's proposed, shown until the person keeps it, and a tagline the person set isn't replaced; with `"asked"` it's theirs.
 - `POST /api/v1/loops/status` with `{"loop": "<id>", "status": "Build"}` (required: name one as each kind of work starts) says what the run is doing now, as a short category you reuse ("Build", "Tests", "Locked" while waiting for something another loop has). The tab adds up the time in each. It lasts until the next status or the end of the run; `"status": null` ends it.
 - `POST /api/v1/loops/reply` with `{"loop": "<id>", "comment": "<comment id>", "text"}` answers a comment.
 - `GET /api/v1/loops` lists the loops.

@@ -16,6 +16,8 @@ import {
   type LoopView,
   type WriteResponse,
   autoCadenceSeconds,
+  loopPurpose,
+  loopSummary,
   lostLoopRun,
 } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
@@ -397,6 +399,30 @@ describe('loops', () => {
     expect((await messages()).join(' ')).toContain('The person asked Otter, in another session, to set your loop "Balance pass" to run every 20 min (it was every 15 min)');
     // asked goes with a cadence.
     expect((await set({ instructions: 'Balance one unit a run.', asked: true })).status).toBe(400);
+  });
+
+  it("takes an agent's tagline as proposed until the person keeps it, and one the person gave it (asked) as theirs", async () => {
+    const set = (body: Record<string, unknown>) => call(setLoop, 'POST', '/api/v1/loops/set', { key, body: { agentId: SESSION, name: 'Balance pass', ...body } });
+    const { stored } = await run({ cadenceSeconds: 1800, instructions: 'Each run: read balance.json, run sim.py.' });
+    // The agent's own line is a proposal: the card shows it, its run isn't told it's the person's.
+    const proposed = (await set({ summary: '  Balances one  unit a run. Shows you the numbers.  ' })).body as WriteResponse<Loop>;
+    expect(proposed.stored.summary ?? null).toBeNull();
+    expect(proposed.stored.proposedSummary).toBe('Balances one unit a run. Shows you the numbers.');
+    expect(loopSummary(proposed.stored)).toBe('Balances one unit a run. Shows you the numbers.');
+    expect(loopPurpose(proposed.stored)).toBeNull();
+    // The person keeps it (or writes their own): theirs, and the proposal is gone.
+    const kept = (await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, summary: 'Balances one unit a run.' })).body as { loop: Loop };
+    expect(kept.loop).toMatchObject({ summary: 'Balances one unit a run.', proposedSummary: null });
+    // An agent's line can't replace the person's: it's told what to do when they gave it.
+    const refused = (await set({ summary: 'Runs sim.py.' })).body as WriteResponse<Loop>;
+    expect(refused.stored).toMatchObject({ summary: 'Balances one unit a run.', proposedSummary: null });
+    expect(refused.warnings.join(' ')).toContain('run the same loop set with --asked');
+    // One the person gave the agent is theirs.
+    const asked = (await set({ summary: 'Balances the units, one a run.', asked: true })).body as WriteResponse<Loop>;
+    expect(asked.warnings).toEqual([]);
+    expect(asked.stored).toMatchObject({ summary: 'Balances the units, one a run.', proposedSummary: null, cadenceSeconds: 1800 });
+    // Too long is refused, not cut.
+    expect((await set({ summary: 'word '.repeat(50) })).status).toBe(400);
   });
 
   it('sends a comment to the session now and hands it over at the next run, and takes a reply', async () => {
