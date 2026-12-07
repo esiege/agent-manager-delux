@@ -88,9 +88,11 @@ describe('manager usage in a transcript', () => {
     const written = tokensOf(story.length);
     const added = tokensOf(printed.length);
     expect(m.sources).toContainEqual({ source: 'instructions', calls: 0, written: 0, added: 0, reread: 1500 });
-    // m2 and m3 each read the command line and its output again.
-    expect(m.sources).toContainEqual({ source: 'story', calls: 1, written, added, reread: 2 * (written + added) });
+    // m2 and m3 each read the command line and its output again. m1 ran nothing but agentctl, so
+    // m2 was made only to carry on after it: what it read beyond the manager's text is extra too.
+    expect(m.sources).toContainEqual({ source: 'story', calls: 1, written, added, reread: 2 * (written + added), extraRequests: 1, extraTokens: 1010 - 500 - (written + added) });
     expect(scan.manager!.carry).toEqual({ story: written + added });
+    expect(scan.manager!.step).toEqual({ id: 'm3', sources: [], other: false });
   });
 
   it('carries on into the next read, until the session is compacted', () => {
@@ -124,10 +126,42 @@ describe('manager usage in a transcript', () => {
     expect(m.sources.find((s) => s.source === 'loop run')).toMatchObject({ calls: 2, added: tokensOf(printed.length) + tokensOf(json.length) });
   });
 
+  it("counts a request as extra only when the one before it ran nothing but agentctl, even across reads", () => {
+    const read = (u: number) => ({ input_tokens: 0, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: u });
+    const at = (id: string, u: number, content: unknown[]) => JSON.stringify({ type: 'assistant', message: { id, model: 'claude-opus-5-5', usage: read(u), content } });
+    const tool = (id: string, name: string, input: unknown) => ({ type: 'tool_use', id, name, input });
+    const first = lines(
+      prompt('go'),
+      // agentctl alongside another tool: the next request was coming anyway.
+      at('m1', 50_000, [tool('t1', 'Bash', { command: story }), tool('t2', 'Read', { file_path: 'a.ts' })]),
+      result('t1', printed),
+      at('m2', 60_000, [tool('t3', 'Bash', { command: `npm test && ${AGENTCTL} done "- x"` })]),
+      result('t3', 'ok'),
+      // Two calls on their own, in parallel: one extra request, under the last.
+      at('m3', 70_000, [tool('t4', 'Bash', { command: `${AGENTCTL} loop status "Tests"` })]),
+      at('m3', 70_000, [tool('t5', 'PowerShell', { command: `${AGENTCTL} done "- y"` })]),
+      result('t4', 'ok'),
+      result('t5', 'Reported'),
+    );
+    const one = scanUsage(first, false, { sectionTokens: 0, carry: {} }).manager!;
+    expect(one.usage!.sources.some((s) => s.extraRequests)).toBe(false);
+    expect(one.step).toEqual({ id: 'm3', sources: ['loop status', 'done'], other: false });
+    // The next read starts with the rest of m3's lines, the same request, then the one it called for.
+    const second = lines(at('m3', 70_000, [{ type: 'text', text: 'Reporting.' }]), at('m4', 80_000, [{ type: 'text', text: 'All done.' }]));
+    const two = scanUsage(second, false, { sectionTokens: 0, carry: one.carry, step: one.step }).manager!;
+    const carried = Object.values(one.carry).reduce((a, b) => a + b, 0);
+    expect(two.usage!.requests).toBe(1);
+    expect(two.usage!.sources.find((s) => s.source === 'done')).toMatchObject({ extraRequests: 1, extraTokens: 80_000 - carried });
+    expect(two.usage!.sources.find((s) => s.source === 'loop status')?.extraRequests).toBeUndefined();
+    // After a compaction, the next request is its own.
+    const three = scanUsage(lines(JSON.stringify({ type: 'system', subtype: 'compact_boundary' }), at('m5', 9_000, [])), false, { sectionTokens: 0, carry: {}, step: { id: 'm4', sources: ['done'], other: false } }).manager!;
+    expect(three.usage!.sources.some((s) => s.extraRequests)).toBe(false);
+  });
+
   it('is left out unless asked for, and for sub-agents', () => {
     const text = lines(bash('m1', 't1', story));
     expect(scanUsage(text).manager).toBeUndefined();
     expect(scanUsage(text, true, { sectionTokens: 10, carry: {} }).manager).toBeUndefined();
-    expect(scanUsage(lines(prompt('hi')), false, { sectionTokens: 10, carry: {} }).manager).toEqual({ usage: null, carry: {} });
+    expect(scanUsage(lines(prompt('hi')), false, { sectionTokens: 10, carry: {} }).manager).toEqual({ usage: null, carry: {}, step: null });
   });
 });

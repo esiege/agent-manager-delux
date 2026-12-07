@@ -110,8 +110,11 @@ export interface ManagerRow {
   written: number;
   added: number;
   reread: number;
+  /** Requests made only to carry on after the command ran alone, and what they read beyond the manager's text. */
+  extraRequests: number;
+  extraTokens: number;
   tokens: number;
-  /** Weighted like plan usage: written as output, added as cache writes, re-read as cache reads. */
+  /** Weighted like plan usage: written as output, added as cache writes, re-read and extra requests as cache reads. */
   cost: number;
 }
 
@@ -126,6 +129,8 @@ export interface ManagerDayRow {
   day: string;
   instructions: number;
   commands: number;
+  /** Extra requests: what the requests made only to carry on after an agentctl call read. */
+  extra: number;
 }
 
 /** What Agent Manager Delux itself cost, from the reports that counted it (agentctl versions since it was added). */
@@ -139,6 +144,9 @@ export interface ManagerReport {
   sessionCost: number;
   requests: number;
   calls: number;
+  /** Requests made only because of agentctl calls that ran alone, and their tokens. */
+  extraRequests: number;
+  extraTokens: number;
   bySource: ManagerRow[];
   byProject: ManagerProjectRow[];
   byDay: ManagerDayRow[];
@@ -146,7 +154,7 @@ export interface ManagerReport {
 
 /** A source's tokens as usage, for the weighting plan usage uses. */
 export function managerCost(model: string | null, s: ManagerSourceUsage): number {
-  return model ? (costOf({ model, input: 0, output: s.written, cacheWrite: s.added, cacheWrite1h: 0, cacheRead: s.reread }) ?? 0) : 0;
+  return model ? (costOf({ model, input: 0, output: s.written, cacheWrite: s.added, cacheWrite1h: 0, cacheRead: s.reread + (s.extraTokens ?? 0) }) ?? 0) : 0;
 }
 
 export interface Report {
@@ -280,10 +288,10 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
   };
   const models = new Map<string, ModelRow>();
   let costLast7Days = 0;
-  const manager: ManagerReport = { counted: false, tokens: 0, cost: 0, sessionTokens: 0, sessionCost: 0, requests: 0, calls: 0, bySource: [], byProject: [], byDay: [] };
+  const manager: ManagerReport = { counted: false, tokens: 0, cost: 0, sessionTokens: 0, sessionCost: 0, requests: 0, calls: 0, extraRequests: 0, extraTokens: 0, bySource: [], byProject: [], byDay: [] };
   const managerSources = new Map<string, ManagerRow>();
   const managerProjects = new Map<string, ManagerProjectRow>();
-  const managerDays = new Map<string, ManagerDayRow>([...days.keys()].map((day) => [day, { day, instructions: 0, commands: 0 }]));
+  const managerDays = new Map<string, ManagerDayRow>([...days.keys()].map((day) => [day, { day, instructions: 0, commands: 0, extra: 0 }]));
   const stories = new Map<string, StoryRow>();
   /**
    * A request's story is the one its session had when it ended. One with none stays under the
@@ -366,19 +374,28 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
       for (const src of m.sources) {
         const tokens = managerSourceTokens(src);
         const cost = managerCost(m.model, src);
-        const row = managerSources.get(src.source) ?? { source: src.source, calls: 0, written: 0, added: 0, reread: 0, tokens: 0, cost: 0 };
+        const row = managerSources.get(src.source) ?? { source: src.source, calls: 0, written: 0, added: 0, reread: 0, extraRequests: 0, extraTokens: 0, tokens: 0, cost: 0 };
+        const extraRequests = src.extraRequests ?? 0;
+        const extraTokens = src.extraTokens ?? 0;
         row.calls += src.calls;
         row.written += src.written;
         row.added += src.added;
         row.reread += src.reread;
+        row.extraRequests += extraRequests;
+        row.extraTokens += extraTokens;
         row.tokens += tokens;
         row.cost += cost;
         managerSources.set(src.source, row);
         manager.tokens += tokens;
         manager.cost += cost;
         manager.calls += src.calls;
+        manager.extraRequests += extraRequests;
+        manager.extraTokens += extraTokens;
         p.tokens += tokens;
-        if (day) day[src.source === 'instructions' ? 'instructions' : 'commands'] += tokens;
+        if (day) {
+          day.extra += extraTokens;
+          day[src.source === 'instructions' ? 'instructions' : 'commands'] += tokens - extraTokens;
+        }
       }
     }
     if (used.length === 0) continue;

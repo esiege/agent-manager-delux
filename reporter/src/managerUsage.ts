@@ -1,13 +1,16 @@
 // What Agent Manager Delux itself costs a session in tokens, read from its transcript beside the
-// usage (transcript.ts readUsage): the Agent Manager Delux section of CLAUDE.md, which every
-// request reads, and each agentctl command: the command line the agent wrote, what agentctl
-// printed back, and both read again by every later request until the session is compacted.
-// Nothing here has a tokenizer, so text counts at about 4 characters a token.
+// usage (transcript.ts readUsage): the tokens it wouldn't use without the manager. That's the
+// Agent Manager Delux section of CLAUDE.md, which every request reads; each agentctl command: the
+// command line the agent wrote, what agentctl printed back, and both read again by every later
+// request until the session is compacted; and the extra requests: when a step ran nothing but
+// agentctl, the model was asked again only to carry on after it, reading the whole conversation.
+// Requests it would make anyway count only for the manager's text in them. Nothing here has a
+// tokenizer, so text counts at about 4 characters a token; an extra request's own count is exact.
 
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { ManagerSourceUsage, ManagerUsage } from '@agent-manager-delux/shared';
+import { managerSourceTokens, type ManagerSourceUsage, type ManagerUsage } from '@agent-manager-delux/shared';
 
 export const CHARS_PER_TOKEN = 4;
 export const tokensOf = (chars: number): number => (chars > 0 ? Math.ceil(chars / CHARS_PER_TOKEN) : 0);
@@ -129,13 +132,27 @@ export function agentctlCalls(command: string): AgentctlCalls {
   return { calls, only: only && calls.length > 0 };
 }
 
+/** The latest request to the model: when it ran nothing but agentctl, the next one is the manager's extra. */
+export interface ManagerStep {
+  /** Its message id: a message read on from the last read is the same request. */
+  id: string;
+  /** The agentctl commands its tool calls ran. */
+  sources: string[];
+  /** It also ran something else: a tool, or a shell command that wasn't only agentctl. */
+  other: boolean;
+}
+
 /** What a session's count carries from one read to the next. */
 export interface ManagerState {
   /** Tokens of the CLAUDE.md section, read with every request. */
   sectionTokens: number;
   /** Manager tokens in the session's context now, per source: every later request reads them again. */
   carry: Record<string, number>;
+  /** The latest request, so the next one can tell whether only agentctl called for it. */
+  step?: ManagerStep | null;
 }
+
+type Row = Required<Omit<ManagerSourceUsage, 'source'>>;
 
 type Block = { type?: string; id?: string; name?: string; input?: { command?: unknown }; tool_use_id?: string; content?: unknown };
 
@@ -163,19 +180,21 @@ export function loopRunOutputChars(text: string): number[] {
 
 /** Counts manager usage line by line, in transcript order. */
 export class ManagerCounter {
-  private readonly rows = new Map<string, Omit<ManagerSourceUsage, 'source'>>();
+  private readonly rows = new Map<string, Row>();
   /** Tool calls that ran agentctl, waiting for their result: whether all of its output is agentctl's. */
   private readonly pending = new Map<string, { sources: string[]; only: boolean }>();
   private carry: Record<string, number>;
+  private step: ManagerStep | null;
   private requests = 0;
 
   constructor(private readonly state: ManagerState) {
     this.carry = { ...state.carry };
+    this.step = state.step ? { ...state.step, sources: [...state.step.sources] } : null;
   }
 
   private row(source: string) {
     let row = this.rows.get(source);
-    if (!row) this.rows.set(source, (row = { calls: 0, written: 0, added: 0, reread: 0 }));
+    if (!row) this.rows.set(source, (row = { calls: 0, written: 0, added: 0, reread: 0, extraRequests: 0, extraTokens: 0 }));
     return row;
   }
 
@@ -183,18 +202,42 @@ export class ManagerCounter {
     if (tokens > 0) this.carry[source] = (this.carry[source] ?? 0) + tokens;
   }
 
-  /** A new request to the model: it reads the section and everything carried again. */
-  request(): void {
+  /**
+   * A request to the model, its message `id` and the tokens it read (input, cache writes and cache
+   * reads): it reads the section and everything carried again. When the request before it ran
+   * nothing but agentctl, the model was asked again only to carry on after that: what it read
+   * beyond the manager's text, counted already, is the extra request's, under the last command.
+   */
+  request(id: string | null, read = 0): void {
+    if (id && this.step?.id === id) return;
+    const before = this.step;
+    this.step = id ? { id, sources: [], other: false } : null;
     this.requests++;
-    for (const [source, tokens] of Object.entries(this.carry)) if (tokens > 0) this.row(source).reread += tokens;
+    let carried = 0;
+    for (const [source, tokens] of Object.entries(this.carry)) {
+      if (tokens <= 0) continue;
+      this.row(source).reread += tokens;
+      carried += tokens;
+    }
+    const source = before && !before.other ? before.sources.at(-1) : undefined;
+    if (source) {
+      const row = this.row(source);
+      row.extraRequests += 1;
+      row.extraTokens += Math.max(0, read - this.state.sectionTokens - carried);
+    }
   }
 
   /** An assistant message's content blocks: its shell commands that run agentctl. */
   assistant(content: unknown): void {
     if (!Array.isArray(content)) return;
     for (const b of content as Block[]) {
+      if (b?.type === 'tool_use' && this.step && !(SHELL_TOOLS.has(b.name ?? '') && typeof b.input?.command === 'string')) this.step.other = true;
       if (b?.type !== 'tool_use' || !SHELL_TOOLS.has(b.name ?? '') || typeof b.input?.command !== 'string') continue;
       const { calls, only } = agentctlCalls(b.input.command);
+      if (this.step) {
+        if (only) this.step.sources.push(...calls.map((c) => c.source));
+        else this.step.other = true;
+      }
       for (const c of calls) {
         const row = this.row(c.source);
         const written = tokensOf(c.chars);
@@ -234,20 +277,21 @@ export class ManagerCounter {
     this.hold(source, tokens);
   }
 
-  /** The conversation was summarised: what it carried is gone. */
+  /** The conversation was summarised: what it carried is gone, and the next request is its own. */
   compacted(): void {
     this.carry = {};
+    this.step = null;
   }
 
   /** The usage counted, or null when there was none, and what the next read carries on with. */
-  finish(model: string | undefined): { usage: ManagerUsage | null; carry: Record<string, number> } {
+  finish(model: string | undefined): { usage: ManagerUsage | null; carry: Record<string, number>; step: ManagerStep | null } {
     if (this.requests > 0 && this.state.sectionTokens > 0) this.row(INSTRUCTIONS).reread += this.state.sectionTokens * this.requests;
     const sources = [...this.rows]
-      .map(([source, r]) => ({ source, ...r }))
-      .filter((s) => s.calls > 0 || s.written + s.added + s.reread > 0)
-      .sort((a, b) => b.written + b.added + b.reread - (a.written + a.added + a.reread))
+      .map(([source, { extraRequests, extraTokens, ...r }]): ManagerSourceUsage => ({ source, ...r, ...(extraRequests ? { extraRequests, extraTokens } : {}) }))
+      .filter((s) => s.calls > 0 || managerSourceTokens(s) > 0)
+      .sort((a, b) => managerSourceTokens(b) - managerSourceTokens(a))
       .slice(0, 40);
     const usage = this.requests > 0 || sources.length > 0 ? { model: model ?? null, requests: this.requests, sources } : null;
-    return { usage, carry: this.carry };
+    return { usage, carry: this.carry, step: this.step };
   }
 }

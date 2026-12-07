@@ -28,8 +28,9 @@ import {
   validateLoopReviewAsk,
   validateLoopReviewLaunch,
   validateLoopReviewSuggestion,
-  addManagerUsage,
+  withManagerUsage,
   afterShare,
+  managerKinds,
   managerPart,
   managerSourceName,
   loopFindings,
@@ -1088,8 +1089,10 @@ export function reviewFacts(loop: Loop, others: Loop[], now: Date): string {
       const manager = managerPart(runs);
       if (manager && manager.all > 0) {
         lines.push(
-          `Agent Manager Delux's own text is ${percent(manager.tokens / manager.all)} of that, over the ${manager.runs} runs that counted it: ` +
-            `${manager.bySource.slice(0, 4).map(([s, t]) => `${managerSourceName(s)} ${percent(t / manager.tokens)}`).join(', ')}.`,
+          `${percent(manager.tokens / manager.all)} of that is extra, used only because of Agent Manager Delux, over the ${manager.runs} runs that counted it: ` +
+            `${managerKinds(manager).map(([k, t]) => `${k} ${percent(t / manager.tokens)}`).join(', ')}; by source, ` +
+            `${manager.bySource.slice(0, 4).map(([s, t]) => `${managerSourceName(s)} ${percent(t / manager.tokens)}`).join(', ')}. ` +
+            'An extra request is one the model made only to carry on after an agentctl call that ran in a step of its own.',
         );
       }
     }
@@ -1547,8 +1550,8 @@ export async function countForLoop(
   }
   // What Agent Manager Delux itself added to those tokens.
   const [counting, ...earlier] = loop.runs;
-  const manager = counting ? addManagerUsage(counting.manager, what.manager) : undefined;
-  if (counting && manager !== counting.manager) loop = { ...loop, runs: [{ ...counting, manager }, ...earlier] };
+  const counted = counting ? withManagerUsage(counting, what.manager) : undefined;
+  if (counting && counted !== counting) loop = { ...loop, runs: [counted!, ...earlier] };
   // What the run's replies ran at: each model and effort once, in the order seen.
   const engine = what.engine;
   const [open, ...others] = loop.runs;

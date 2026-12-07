@@ -6,11 +6,11 @@
 import {
   LIMITS,
   LOOP_WINDOW_MAX_MS,
-  addManagerUsage,
   loopAttribution,
   loopWindowMs,
   mergeUsage,
   totalTokens,
+  withManagerUsage,
   type Agent,
   type Loop,
   type LoopDay,
@@ -31,8 +31,7 @@ function addAfter(loop: Loop, usage: TokenUsage[], at: string, manager?: Manager
   const [latest, ...rest] = loop.runs;
   let next: Loop = loop;
   if (latest) {
-    const tally = addManagerUsage(latest.manager, manager);
-    next = { ...loop, runs: [{ ...latest, after: mergeUsage(latest.after ?? [], usage), ...(tally ? { manager: tally } : {}) }, ...rest] };
+    next = { ...loop, runs: [withManagerUsage({ ...latest, after: mergeUsage(latest.after ?? [], usage) }, manager), ...rest] };
   }
   const tokens = tokensOf(usage);
   if (tokens > 0) next = countDay(next, at, (d) => ({ ...d, afterTokens: (d.afterTokens ?? 0) + tokens }));

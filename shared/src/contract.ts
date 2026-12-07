@@ -442,11 +442,18 @@ export interface ManagerSourceUsage {
   added: number;
   /** Read again by later requests (cache reads). For the instructions: the section times the requests. */
   reread: number;
+  /**
+   * Requests the model made only to carry on after this command, run in a step that ran nothing
+   * else: without the manager, they wouldn't be made. Counted by agentctl since 2026-12-07.
+   */
+  extraRequests?: number;
+  /** What those requests read beyond the manager's own text (counted above): the rest of the conversation. */
+  extraTokens?: number;
 }
 
-/** The tokens a source of manager usage stands for. */
+/** The tokens a source of manager usage stands for: all of them extra, used only because of the manager. */
 export function managerSourceTokens(s: ManagerSourceUsage): number {
-  return s.written + s.added + s.reread;
+  return s.written + s.added + s.reread + (s.extraTokens ?? 0);
 }
 
 // ---- What the manager stores and returns ----
@@ -1709,11 +1716,14 @@ export interface LoopRun {
    */
   after?: TokenUsage[];
   /**
-   * What Agent Manager Delux itself added to the run's tokens, by source ("instructions" for its
-   * CLAUDE.md section, else an agentctl command such as "loop run"): an estimate, and part of usage
-   * and after, not on top of them. Missing where its session's agentctl doesn't count it.
+   * The tokens the run used only because of Agent Manager Delux, by source ("instructions" for its
+   * CLAUDE.md section, else an agentctl command such as "loop run", with the extra requests it
+   * caused): part of usage and after, not on top of them. Missing where its session's agentctl
+   * doesn't count it.
    */
   manager?: Record<string, number>;
+  /** Of manager: the extra requests, made only to carry on after an agentctl call that ran alone. Missing where none were counted. */
+  managerRequests?: number;
   /** The model and effort its replies actually ran at, in the order first seen. Missing on runs from before these were kept. */
   engines?: RunEngine[];
   /** Reports of finished work sent during the run. */

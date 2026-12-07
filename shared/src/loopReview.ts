@@ -68,14 +68,29 @@ const afterTokens = (run: LoopRun) => (run.after ?? []).reduce((sum, u) => sum +
  * Agent Manager Delux's own tokens in these runs, by source, over the runs whose sessions counted
  * it; with those runs' tokens in all, for its share. Null without any.
  */
-export function managerPart(runs: readonly LoopRun[]): { runs: number; tokens: number; all: number; bySource: [string, number][] } | null {
+export function managerPart(runs: readonly LoopRun[]): { runs: number; tokens: number; all: number; requests: number; bySource: [string, number][] } | null {
   const counted = runs.filter((r) => r.manager && hasUsage(r));
   if (!counted.length) return null;
   const bySource: Record<string, number> = {};
   for (const r of counted) for (const [s, t] of Object.entries(r.manager!)) bySource[s] = (bySource[s] ?? 0) + t;
   const tokens = Object.values(bySource).reduce((a, b) => a + b, 0);
   const all = counted.reduce((sum, r) => sum + runTokens(r), 0);
-  return { runs: counted.length, tokens, all, bySource: Object.entries(bySource).sort((a, b) => b[1] - a[1]) };
+  const requests = counted.reduce((sum, r) => sum + (r.managerRequests ?? 0), 0);
+  return { runs: counted.length, tokens, all, requests, bySource: Object.entries(bySource).sort((a, b) => b[1] - a[1]) };
+}
+
+/**
+ * Agent Manager Delux's extra tokens by kind, largest first: the extra requests its agentctl calls
+ * caused, its CLAUDE.md section, and the agentctl text (command lines, output and their re-reads).
+ */
+export function managerKinds(part: { tokens: number; requests: number; bySource: [string, number][] }): [string, number][] {
+  const section = part.bySource.find(([s]) => s === 'instructions')?.[1] ?? 0;
+  const kinds: [string, number][] = [
+    ['extra requests', part.requests],
+    ['CLAUDE.md section', section],
+    ['agentctl text', Math.max(0, part.tokens - section - part.requests)],
+  ];
+  return kinds.filter(([, t]) => t > 0).sort((a, b) => b[1] - a[1]);
 }
 
 /** A source of the manager's tokens as people read it: "its CLAUDE.md section", "agentctl loop run". */
@@ -253,17 +268,21 @@ export function loopFindings(loop: Loop, others: Loop[] = []): LoopFinding[] {
     });
   }
 
-  // Agent Manager Delux's own part: its CLAUDE.md section and the agentctl commands a run makes.
+  // What a run uses only because of Agent Manager Delux: its CLAUDE.md section, the agentctl
+  // commands a run makes, and the extra requests those cause when they run in a step of their own.
   const manager = managerPart(runs);
   if (manager && manager.runs >= ENOUGH_RUNS && manager.all > 0 && manager.tokens / manager.all >= 0.05) {
     const share = manager.tokens / manager.all;
-    const top = manager.bySource.slice(0, 2).map(([s, t]) => `${managerSourceName(s)} ${percent(t / manager.tokens)}`).join(', ');
+    const kinds = managerKinds(manager).map(([k, t]) => `${k} ${percent(t / manager.tokens)}`).join(', ');
+    const top = manager.bySource.filter(([s]) => s !== 'instructions').slice(0, 2).map(([s]) => managerSourceName(s)).join(' and ');
     add({
       id: 'manager',
       severity: share >= 0.1 ? 'high' : 'medium',
-      title: `Agent Manager Delux is ${percent(share)} of its tokens`,
-      detail: `About ${tokenCount(manager.tokens / manager.runs)} a run, most of it ${top}, read again by every later request until the session is compacted.`,
-      question: `Agent Manager Delux's own text is ${percent(share)} of what a run uses (${top}). Could the loop's instructions be shorter, its agentctl calls fewer, or their output kept out of the context?`,
+      title: `${percent(share)} of its tokens are extra, from Agent Manager Delux`,
+      detail: `About ${tokenCount(manager.tokens / manager.runs)} a run that it wouldn't use without the manager: ${kinds}.${top ? ` The agentctl calls that cost most, with the requests they add: ${top}.` : ''}`,
+      question:
+        `${percent(share)} of what a run uses is extra, from Agent Manager Delux (${kinds}). Could its agentctl calls run alongside other work ` +
+        `or in one command, instead of in steps of their own that each send the whole conversation again; could the loop's instructions be shorter, or the calls fewer?`,
     });
   }
 

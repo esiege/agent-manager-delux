@@ -11,6 +11,7 @@ import type { PermissionDecision, WorkType } from '@agent-manager-delux/shared';
 import { existsSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { readJsonFile, writeJsonFile } from './files';
+import type { ManagerStep } from './managerUsage';
 import { paths } from './paths';
 
 export interface SessionRecord {
@@ -69,6 +70,8 @@ export interface SessionContext {
   usageOffset?: number;
   /** Agent Manager Delux's tokens in the session's context now, per source: later requests read them again (managerUsage.ts). */
   managerCarry?: Record<string, number>;
+  /** The session's latest request, so the next read can tell an extra one the manager caused (managerUsage.ts). */
+  managerStep?: ManagerStep | null;
 }
 
 /**

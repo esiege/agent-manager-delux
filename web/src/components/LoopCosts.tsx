@@ -153,7 +153,7 @@ function StatHeads({ first, second, extra }: { first: string; second?: string; e
       <Head tip={`Per task closed. ${PER_DAY_TIP}`}>Per task</Head>
       <Head tip="The share of its weighted tokens its sub-agents used. Hover a value for the models they ran on, when not the session's.">Sub-agents</Head>
       <Head tip="The share its session used outside a run: woken by a job that ended, a message or a compaction, without a loop run. The Loops tab's run tokens count this and the sub-agents too.">Between runs</Head>
-      <Head tip="The share of its weighted tokens that is Agent Manager Delux's own text: its CLAUDE.md section, read again on every request, and the agentctl calls and what they print. Counted on PCs with the newest agentctl.">Manager</Head>
+      <Head tip="The share of its weighted tokens used only because of Agent Manager Delux, already counted in its tokens: its CLAUDE.md section, read with every request; the agentctl calls and what they print; and the extra requests made only to carry on after an agentctl call in a step of its own. Counted on PCs with the newest agentctl.">Manager</Head>
     </Table.Tr>
   );
 }
@@ -546,7 +546,7 @@ export function LoopCosts({ costs, perDay, period, onSaved }: { costs: Costs | n
               note={`sub-agents ${pct(t.byKind.subagents.cost, t.spend.cost)}, between runs ${pct(t.byKind.between.cost, t.spend.cost)}: not in the Loops tab's run tokens`}
             />
             <Stat label="Per task closed" value={ofDay(perTask(t, t.spend.cost), perDay)} note={`of a day's plan, ${t.tasks} tasks closed in ${formatHours(t.workHours)} of runs`} />
-            <Stat label="Agent Manager Delux" value={pct(t.managerCost, t.spend.cost)} note="of the loops' tokens: its CLAUDE.md section and agentctl calls" />
+            <Stat label="Extra, from Agent Manager Delux" value={pct(t.managerCost, t.spend.cost)} note="of the loops' weighted tokens, already in them: its CLAUDE.md section, agentctl calls and the requests they add" />
           </SimpleGrid>
           <div>
             <Group gap={6} mb={4}>

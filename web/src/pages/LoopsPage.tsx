@@ -23,6 +23,7 @@ import {
   loopJobEnd,
   lostLoopRun,
   shownLoopStatus,
+  managerKinds,
   managerPart,
   runManagerTokens,
   totalTokens,
@@ -314,25 +315,22 @@ function EngineComparison({ loop, now }: { loop: LoopView; now: number }) {
   );
 }
 
-/** "Agent Manager Delux: 12K of these tokens (0.9%): CLAUDE.md section 8K, agentctl loop run 3K"; null where not counted. */
+/** "Extra, from Agent Manager Delux: 12K of these tokens (0.9%): extra requests 8K, CLAUDE.md section 3K"; null where not counted. */
 function runManagerLine(run: LoopRun): string | null {
   const tokens = runManagerTokens(run);
   const all = tokensOf(wholeRunUsage(run));
   if (tokens === null || all <= 0) return null;
-  const parts = Object.entries(run.manager!)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 3)
-    .map(([s, t]) => `${s === 'instructions' ? 'CLAUDE.md section' : `agentctl ${s}`} ${formatCount(t)}`);
-  return `Agent Manager Delux: ${formatCount(tokens)} of these tokens (${((tokens / all) * 100).toFixed(1)}%): ${parts.join(', ')}`;
+  const kinds = managerKinds({ tokens, requests: run.managerRequests ?? 0, bySource: Object.entries(run.manager!) });
+  return `Extra, from Agent Manager Delux: ${formatCount(tokens)} of these tokens (${((tokens / all) * 100).toFixed(1)}%): ${kinds.map(([k, t]) => `${k} ${formatCount(t)}`).join(', ')}`;
 }
 
 /** Runs a loop's own manager part is worth an average over. */
 const MANAGER_RUNS = 3;
 
-/**
- * What Agent Manager Delux itself adds to the loop's runs: its CLAUDE.md section and the agentctl
- * commands they make (with what those print), read again until the session is compacted.
- */
+const MANAGER_TIP =
+  "Tokens the runs use only because of Agent Manager Delux, already counted in what they use: its CLAUDE.md section, read with every request; the agentctl commands and what they print, read again until the session is compacted; and extra requests, made only to carry on after an agentctl call in a step of its own.";
+
+/** What the loop's runs use only because of Agent Manager Delux: part of what they use, not on top of it. */
 function ManagerPart({ loop }: { loop: LoopView }) {
   const part = managerPart(loop.runs.filter((r) => r.endedAt));
   const reportingLink = (
@@ -340,25 +338,27 @@ function ManagerPart({ loop }: { loop: LoopView }) {
       For every session, on the Reporting tab
     </Anchor>
   );
+  const label = (
+    <Tooltip label={MANAGER_TIP} multiline maw={340} openDelay={300}>
+      <Text span size="xs" fw={600} c="var(--mantine-color-text)" style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
+        Extra, from Agent Manager Delux:
+      </Text>
+    </Tooltip>
+  );
   if (!part || part.runs < MANAGER_RUNS || part.all <= 0) {
     if (!loop.runs.some((r) => r.usage.length)) return null;
     return (
       <Text size="xs" c="dimmed">
-        Agent Manager Delux&apos;s own part of its runs shows here after a few runs that count it (its PC needs the newest agentctl: Update all PCs on the Keys tab).{' '}
-        {reportingLink}
+        {label} shows here after a few runs that count it (its PC needs the newest agentctl: Update all PCs on the Keys tab). {reportingLink}
       </Text>
     );
   }
   const share = part.tokens / part.all;
   return (
     <Text size="xs" c="dimmed" style={NUMERIC}>
-      <Text span size="xs" fw={600} c="var(--mantine-color-text)">
-        Agent Manager Delux:
-      </Text>{' '}
-      {formatCount(part.tokens / part.runs)} tokens a run, {share < 0.001 ? 'under 0.1%' : `${(share * 100).toFixed(1)}%`} of what its runs use (
-      {part.bySource
-        .slice(0, 3)
-        .map(([s, t]) => `${s === 'instructions' ? 'CLAUDE.md section' : `agentctl ${s}`} ${Math.round((t / part.tokens) * 100)}%`)
+      {label} {formatCount(part.tokens / part.runs)} tokens a run, {share < 0.001 ? 'under 0.1%' : `${(share * 100).toFixed(1)}%`} of what its runs use, already counted in it (
+      {managerKinds(part)
+        .map(([k, t]) => `${k} ${Math.round((t / part.tokens) * 100)}%`)
         .join(', ')}
       ), over the last {part.runs} runs that counted it. {reportingLink}
     </Text>

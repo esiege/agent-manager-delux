@@ -41,7 +41,7 @@ const data: ReportingResponse = {
 };
 
 describe('buildReport', () => {
-  it("adds up the manager's own tokens by source, project and day, as a share of the reports that counted them", () => {
+  it("adds up the manager's extra tokens by source, project and day, as a share of the reports that counted them", () => {
     const manager = (reread: number, model = 'claude-opus-5-5') => ({
       model,
       requests: 4,
@@ -50,6 +50,7 @@ describe('buildReport', () => {
         { source: 'done', calls: 1, written: 100, added: 50, reread: 450 },
       ],
     });
+    const extra = { source: 'loop status', calls: 1, written: 20, added: 10, reread: 0, extraRequests: 1, extraTokens: 2000 };
     const withManager: ReportingResponse = {
       ...data,
       usage: [
@@ -57,6 +58,10 @@ describe('buildReport', () => {
         { agentId: 's1', at: '2026-10-26T10:00:00.000Z', usage: tokens(10_000), manager: manager(3000), story: null, workType: null },
         { agentId: 's2', at: '2026-10-26T11:00:00.000Z', usage: tokens(30_000), manager: manager(1000), story: null, workType: null },
       ],
+    };
+    const withExtra: ReportingResponse = {
+      ...withManager,
+      usage: [...withManager.usage, { agentId: 's1', at: '2026-10-26T12:00:00.000Z', usage: tokens(10_000), manager: { model: 'claude-opus-5-5', requests: 1, sources: [extra] }, story: null, workType: null }],
     };
     expect(buildReport(data, { project: null }).manager.counted).toBe(false);
     const m = buildReport(withManager, { project: null }).manager;
@@ -75,6 +80,12 @@ describe('buildReport', () => {
     // The project and model filters apply.
     expect(buildReport(withManager, { project: 'site' }).manager.tokens).toBe(1600);
     expect(buildReport(withManager, { project: null, model: 'claude-sonnet-5-5' }).manager.counted).toBe(false);
+    // Extra requests: made only to carry on after an agentctl call on its own, weighted as cache reads.
+    const e = buildReport(withExtra, { project: null }).manager;
+    expect(e).toMatchObject({ tokens: 5200 + 2030, extraRequests: 1, extraTokens: 2000 });
+    expect(e.bySource.find((r) => r.source === 'loop status')).toMatchObject({ extraRequests: 1, extraTokens: 2000, tokens: 2030 });
+    expect(e.bySource.find((r) => r.source === 'loop status')!.cost).toBeCloseTo((20 * 20 + 10 * 4 * 1.25 + 2000 * 0.2) / 1e6);
+    expect(e.byDay.at(-1)).toMatchObject({ instructions: 4000, commands: 1230, extra: 2000 });
   });
 
   it('adds up hours and cost by kind of work, group and project', () => {
