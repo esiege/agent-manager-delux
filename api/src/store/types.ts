@@ -51,7 +51,7 @@ export const REPORTING_RETENTION_DAYS = REPORTING_MAX_DAYS;
 
 /** Events the Reporting tab reads. */
 export function isReportingEvent(e: AgentEvent): boolean {
-  return e.type === 'turn' || e.type === 'result' || Boolean(e.usage?.length);
+  return e.type === 'turn' || e.type === 'result' || Boolean(e.usage?.length) || Boolean(e.managerUsage);
 }
 
 /** Messages to agents are kept a day: long enough to see what happened to them, no longer. */

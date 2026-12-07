@@ -84,6 +84,28 @@ describe('planHook', () => {
     expect(planHook(ev('Stop'), started(), [], ctx).reports[0]!.report).not.toHaveProperty('loop');
   });
 
+  it("counts the manager's own tokens with the usage, carrying what's in the context from read to read", () => {
+    const asked: unknown[] = [];
+    const counted = { model: 'claude-opus-5-5', requests: 2, sources: [{ source: 'instructions', calls: 0, written: 0, added: 0, reread: 900 }] };
+    const withUsage: PlanContext = {
+      ...ctx,
+      context: { usagePath: 'C:/t.jsonl', usageOffset: 10, managerCarry: { story: 30 } },
+      instructionsTokens: () => 450,
+      usage: (_path, _offset, _sub, manager) => {
+        asked.push(manager);
+        return { usage: [{ model: 'claude-opus-5-5', input: 1, output: 2, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 3 }], offset: 20, manager: { usage: counted, carry: { story: 30, done: 12 } } };
+      },
+    };
+    const stop = planHook(ev('Stop', { transcript_path: 'C:/t.jsonl' }), started(), [], withUsage);
+    expect(asked).toEqual([{ sectionTokens: 450, carry: { story: 30 } }]);
+    expect(stop.reports[0]!.report.managerUsage).toEqual(counted);
+    expect(stop.context).toMatchObject({ usageOffset: 20, managerCarry: { story: 30, done: 12 } });
+    // A session (re)started from scratch carries nothing over.
+    asked.length = 0;
+    planHook(ev('SessionStart', { source: 'resume', transcript_path: 'C:/t.jsonl' }), started(), [], withUsage);
+    expect(asked).toEqual([{ sectionTokens: 450, carry: {} }]);
+  });
+
   it('sends the tool description but never the command', () => {
     const plan = planHook(
       ev('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'rm -rf secrets', description: 'Run screenshot tests' } }),
@@ -467,7 +489,7 @@ describe('token usage', () => {
     const stop = planHook(ev('Stop', { transcript_path: 't.jsonl' }), session, [], counting);
     expect(stop.reports[0]!.report).toMatchObject({ usage: read.usage, workType: 'testing' });
     expect(stop.context).toMatchObject({ usageOffset: 900 });
-    expect(calls).toEqual([['t.jsonl', 100, undefined]]);
+    expect(calls).toEqual([['t.jsonl', 100, false]]);
 
     const tool = planHook(ev('PreToolUse', { transcript_path: 't.jsonl', tool_name: 'Read' }), session, [], counting);
     expect(tool.reports[0]!.report.usage).toBeUndefined();

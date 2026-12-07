@@ -111,6 +111,7 @@ import { clearPermits, decisionOutput, permissionAsk, waitForDecision } from './
 import { splitChecks } from './result';
 import { scanTaskFolder, type ScanResult, type ScannedTask } from './tasks';
 import { changedTasks, lockTaskFolder, rememberTaskFolder, taskFolders, unlockTaskFolder } from './taskSync';
+import { instructionsTokens } from './managerUsage';
 import { readCommitsMade, readTranscript, readUsage } from './transcript';
 
 const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Manager Delux.
@@ -369,6 +370,7 @@ async function hookCommand() {
     },
     transcript: readTranscript,
     usage: readUsage,
+    instructionsTokens,
     context: readContext(input.session_id),
     sendPrompts: config.prompts !== false,
   });

@@ -70,7 +70,9 @@ export const reporting: Handler = async (req, ctx) => {
         workType: e.workType ?? null,
       });
     }
-    if (e.usage?.length) usage.push({ agentId: e.agentId, at: e.at, usage: e.usage, story: e.story ?? null, workType: e.workType ?? null });
+    if (e.usage?.length || e.managerUsage) {
+      usage.push({ agentId: e.agentId, at: e.at, usage: e.usage ?? [], ...(e.managerUsage ? { manager: e.managerUsage } : {}), story: e.story ?? null, workType: e.workType ?? null });
+    }
   }
 
   // Requests still running count up to now: add them from the agents, which hold the open turn.

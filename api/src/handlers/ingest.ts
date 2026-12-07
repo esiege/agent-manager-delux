@@ -176,6 +176,7 @@ export const report: Handler = async (req, ctx) => {
     result: workResult,
     ...(input.workType !== undefined ? { workType: input.workType } : {}),
     ...(input.usage ? { usage: input.usage } : {}),
+    ...(input.managerUsage ? { managerUsage: input.managerUsage } : {}),
     ...(input.loop ? { loop: input.loop } : {}),
     link: input.link ?? null,
     details: input.details && Object.keys(input.details).length ? input.details : null,

@@ -51,6 +51,7 @@ import {
   MAX_TURN_HOURS,
   type Bucket,
   type GroupHours,
+  type ManagerReport,
   type Rate,
   type RateSlice,
   type Report,
@@ -716,6 +717,145 @@ function Stories({ report }: { report: Report }) {
   );
 }
 
+const pct = (part: number, whole: number) => {
+  if (!whole) return '–';
+  const p = (part / whole) * 100;
+  return `${p > 0 && p < 0.1 ? '<0.1' : p < 10 ? p.toFixed(1) : Math.round(p)}%`;
+};
+
+const MANAGER_SERIES = [
+  { name: 'instructions', label: 'CLAUDE.md section', color: 'var(--am-series-1)' },
+  { name: 'commands', label: 'agentctl commands', color: 'var(--am-series-2)' },
+];
+
+function SourceName({ source }: { source: string }) {
+  if (source === 'instructions') {
+    return (
+      <Tooltip label="The Agent Manager Delux section of CLAUDE.md: every request reads it again." multiline maw={280} openDelay={300}>
+        <span>CLAUDE.md section</span>
+      </Tooltip>
+    );
+  }
+  return <code>agentctl {source}</code>;
+}
+
+/**
+ * What Agent Manager Delux itself costs the agents in tokens: its CLAUDE.md section, read with
+ * every request, and the agentctl commands they run, read again until the session is compacted.
+ */
+function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; bucket: Bucket; project: string | null }) {
+  const sectionRow = m.bySource.find((r) => r.source === 'instructions');
+  const commandTokens = m.tokens - (sectionRow?.tokens ?? 0);
+  const chart = m.byDay.map((d) => ({ day: shortDay(d.day, bucket), instructions: d.instructions, commands: d.commands }));
+  return (
+    <Section
+      title="Agent Manager Delux's own tokens"
+      description="What the manager adds to the agents' sessions, estimated from their transcripts at about 4 characters a token: its section of CLAUDE.md, which every request reads again, and each agentctl command: the command the agent writes, what agentctl prints back, and both read again by each later request until the session is compacted."
+    >
+      {!m.counted ? (
+        <Text size="sm" c="dimmed" py="lg" ta="center">
+          Nothing counted yet. Each PC counts it once it runs the newest agentctl: press Update all PCs on the{' '}
+          <Anchor component={Link} to="/keys" size="sm">
+            Keys
+          </Anchor>{' '}
+          tab. Counts start from then.
+        </Text>
+      ) : (
+        <Stack gap="md">
+          <SimpleGrid cols={{ base: 2, lg: 4 }} spacing="sm">
+            <Stat label="Tokens" value={formatCount(m.tokens)} note={`${pct(m.tokens, m.sessionTokens)} of all tokens in the sessions counted`} />
+            <Stat label="Weighted share" value={pct(m.cost, m.sessionCost)} note="weighted like plan usage: re-reads count for little" />
+            <Stat
+              label="agentctl calls"
+              value={formatCount(m.calls)}
+              note={m.calls ? `${formatCount(commandTokens / m.calls)} tokens each, re-reads included` : 'none yet'}
+            />
+            <Stat
+              label="Per request"
+              value={formatCount(m.requests ? m.tokens / m.requests : 0)}
+              note={sectionRow && m.requests ? `${formatCount(sectionRow.tokens / m.requests)} of it the CLAUDE.md section` : undefined}
+            />
+          </SimpleGrid>
+          <BarChart
+            h={200}
+            data={chart}
+            dataKey="day"
+            type="stacked"
+            series={MANAGER_SERIES}
+            withLegend
+            legendProps={{ verticalAlign: 'top', height: 32 }}
+            valueFormatter={formatCount}
+            gridAxis="y"
+            {...BAR_LOOK}
+          />
+          <SimpleGrid cols={{ base: 1, lg: project ? 1 : 2 }} spacing="md" style={{ alignItems: 'start' }}>
+            <Table fz="sm" verticalSpacing={4} aria-label="The manager's tokens by source">
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Source</Table.Th>
+                  <Table.Th ta="right">Calls</Table.Th>
+                  <Table.Th ta="right">
+                    <Tooltip label="The command lines the agents wrote." openDelay={300}>
+                      <span>Written</span>
+                    </Tooltip>
+                  </Table.Th>
+                  <Table.Th ta="right">
+                    <Tooltip label="What agentctl printed back, added to the context." openDelay={300}>
+                      <span>Printed</span>
+                    </Tooltip>
+                  </Table.Th>
+                  <Table.Th ta="right">
+                    <Tooltip label="Read again by later requests, until the session was compacted." openDelay={300}>
+                      <span>Re-read</span>
+                    </Tooltip>
+                  </Table.Th>
+                  <Table.Th ta="right">Tokens</Table.Th>
+                  <Table.Th ta="right">Share</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {m.bySource.map((r) => (
+                  <Table.Tr key={r.source}>
+                    <Table.Td>
+                      <SourceName source={r.source} />
+                    </Table.Td>
+                    <Table.Td ta="right">{r.source === 'instructions' ? '–' : formatCount(r.calls)}</Table.Td>
+                    <Table.Td ta="right">{formatCount(r.written)}</Table.Td>
+                    <Table.Td ta="right">{formatCount(r.added)}</Table.Td>
+                    <Table.Td ta="right">{formatCount(r.reread)}</Table.Td>
+                    <Table.Td ta="right">{formatCount(r.tokens)}</Table.Td>
+                    <Table.Td ta="right">{pct(r.tokens, m.tokens)}</Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+            {!project && (
+              <Table fz="sm" verticalSpacing={4} aria-label="The manager's tokens by project">
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Project</Table.Th>
+                    <Table.Th ta="right">Tokens</Table.Th>
+                    <Table.Th ta="right">Of the project's</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {m.byProject.slice(0, TOP_PROJECTS).map((p) => (
+                    <Table.Tr key={p.project}>
+                      <Table.Td>{p.project}</Table.Td>
+                      <Table.Td ta="right">{formatCount(p.tokens)}</Table.Td>
+                      <Table.Td ta="right">{pct(p.tokens, p.sessionTokens)}</Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            )}
+          </SimpleGrid>
+        </Stack>
+      )}
+    </Section>
+  );
+}
+
 function NoUsageYet() {
   return (
     <Text size="sm" c="dimmed" py="lg" ta="center">
@@ -913,6 +1053,7 @@ export function ReportingPage() {
           <Stack gap="md">
             <Breakdown report={report} plan={plan} />
             <Stories report={report} />
+            <ManagerCost manager={report.manager} bucket={report.bucket} project={project} />
           </Stack>
         </>
       )}

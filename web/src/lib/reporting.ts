@@ -5,9 +5,11 @@
 
 import {
   costOf,
+  managerSourceTokens,
   totalTokens,
   WORK_TYPE_INFO,
   workType,
+  type ManagerSourceUsage,
   type ReportingAgent,
   type ReportingResponse,
   type TokenUsage,
@@ -101,6 +103,52 @@ export interface StoryRow {
   tokens: number;
 }
 
+/** One source of the manager's own tokens: the CLAUDE.md section ("instructions") or an agentctl command. */
+export interface ManagerRow {
+  source: string;
+  calls: number;
+  written: number;
+  added: number;
+  reread: number;
+  tokens: number;
+  /** Weighted like plan usage: written as output, added as cache writes, re-read as cache reads. */
+  cost: number;
+}
+
+export interface ManagerProjectRow {
+  project: string;
+  tokens: number;
+  /** All the tokens of the reports that counted it, for the share. */
+  sessionTokens: number;
+}
+
+export interface ManagerDayRow {
+  day: string;
+  instructions: number;
+  commands: number;
+}
+
+/** What Agent Manager Delux itself cost, from the reports that counted it (agentctl versions since it was added). */
+export interface ManagerReport {
+  /** False until a PC on an agentctl that counts it reported. */
+  counted: boolean;
+  tokens: number;
+  cost: number;
+  /** All the tokens of the reports that counted it, and their weighted tokens: shares are of these. */
+  sessionTokens: number;
+  sessionCost: number;
+  requests: number;
+  calls: number;
+  bySource: ManagerRow[];
+  byProject: ManagerProjectRow[];
+  byDay: ManagerDayRow[];
+}
+
+/** A source's tokens as usage, for the weighting plan usage uses. */
+function managerCost(model: string | null, s: ManagerSourceUsage): number {
+  return model ? (costOf({ model, input: 0, output: s.written, cacheWrite: s.added, cacheWrite1h: 0, cacheRead: s.reread }) ?? 0) : 0;
+}
+
 export interface Report {
   totals: Totals;
   byType: TypeRow[];
@@ -117,6 +165,7 @@ export interface Report {
   noUsage: boolean;
   /** Price-weighted tokens of the last 7 days, whatever the window: what a plan's weekly limit is set against. */
   costLast7Days: number;
+  manager: ManagerReport;
 }
 
 const emptyTotals = (): Totals => ({
@@ -228,6 +277,10 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
   };
   const models = new Map<string, ModelRow>();
   let costLast7Days = 0;
+  const manager: ManagerReport = { counted: false, tokens: 0, cost: 0, sessionTokens: 0, sessionCost: 0, requests: 0, calls: 0, bySource: [], byProject: [], byDay: [] };
+  const managerSources = new Map<string, ManagerRow>();
+  const managerProjects = new Map<string, ManagerProjectRow>();
+  const managerDays = new Map<string, ManagerDayRow>([...days.keys()].map((day) => [day, { day, instructions: 0, commands: 0 }]));
   const stories = new Map<string, StoryRow>();
   /**
    * A request's story is the one its session had when it ended. One with none stays under the
@@ -295,6 +348,36 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
     if (Date.parse(u.at) > nowMs - 7 * 86_400_000) costLast7Days += usageCost(u.usage).cost;
     if (clip && Date.parse(u.at) <= since) continue;
     const used = model === null ? u.usage : u.usage.filter((m) => m.model === model);
+    if (u.manager && (model === null || u.manager.model === model)) {
+      const m = u.manager;
+      const session = usageCost(used);
+      manager.counted = true;
+      manager.sessionTokens += session.tokens;
+      manager.sessionCost += session.cost;
+      manager.requests += m.requests;
+      const project = projectOf(u.agentId);
+      const p = managerProjects.get(project) ?? { project, tokens: 0, sessionTokens: 0 };
+      p.sessionTokens += session.tokens;
+      managerProjects.set(project, p);
+      const day = managerDays.get(bucketOf(Date.parse(u.at), bucket));
+      for (const src of m.sources) {
+        const tokens = managerSourceTokens(src);
+        const cost = managerCost(m.model, src);
+        const row = managerSources.get(src.source) ?? { source: src.source, calls: 0, written: 0, added: 0, reread: 0, tokens: 0, cost: 0 };
+        row.calls += src.calls;
+        row.written += src.written;
+        row.added += src.added;
+        row.reread += src.reread;
+        row.tokens += tokens;
+        row.cost += cost;
+        managerSources.set(src.source, row);
+        manager.tokens += tokens;
+        manager.cost += cost;
+        manager.calls += src.calls;
+        p.tokens += tokens;
+        if (day) day[src.source === 'instructions' ? 'instructions' : 'commands'] += tokens;
+      }
+    }
     if (used.length === 0) continue;
     const { tokens, cost, unpriced } = usageCost(used);
     const { type, source } = sort(u.agentId, u.workType, [u.story]);
@@ -345,6 +428,12 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
     projects: [...new Set(data.agents.map((a) => projectOf(a.id)))].sort((a, b) => a.localeCompare(b)),
     noUsage: data.usage.length === 0,
     costLast7Days,
+    manager: {
+      ...manager,
+      bySource: [...managerSources.values()].sort((a, b) => b.tokens - a.tokens),
+      byProject: [...managerProjects.values()].filter((p) => p.tokens > 0).sort((a, b) => b.tokens - a.tokens),
+      byDay: [...managerDays.values()],
+    },
   };
 }
 
