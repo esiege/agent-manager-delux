@@ -786,7 +786,7 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
             <Stat
               label="Cache reads (calculated)"
               value={formatCount(m.cacheReads * CACHE_READ_FACTOR)}
-              note={`${formatCount(m.cacheReads)} cache reads at ${FACTOR_TEXT}: CLAUDE.md section ${formatCount(sectionReads)}, agentctl text ${formatCount(textReads)}, extra requests ${formatCount(m.extraTokens)}`}
+              note={`${formatCount(m.cacheReads)} cache reads at ${FACTOR_TEXT}, ${pct(m.cacheReads, m.sessionCacheReads)} of the sessions' cache reads: CLAUDE.md section ${formatCount(sectionReads)}, agentctl text ${formatCount(textReads)}, extra requests ${formatCount(m.extraTokens)}`}
             />
             <Stat
               label="Extra requests"
@@ -883,7 +883,6 @@ const timesText = (reads: number, tokens: number) => (tokens > 0 ? `${reads / to
  */
 function CacheReads({ report }: { report: Report }) {
   const t = report.totals;
-  const m = report.manager;
   const data = report.byDay.map((d) => ({ day: shortDay(d.day, report.bucket), reads: d.cacheReads }));
   const projects = report.byProject.filter((p) => p.cacheReads > 0).sort((a, b) => b.cacheReads - a.cacheReads);
   const models = report.byModel.filter((r) => r.cacheReads > 0).sort((a, b) => b.cacheReads - a.cacheReads);
@@ -892,17 +891,12 @@ function CacheReads({ report }: { report: Report }) {
     <Stack gap="md">
       <Section
         title="Cache reads"
-        description={`The conversation an agent's requests read again from the cache: every request reads all of it again, so they far outnumber the other tokens. No other count on this tab has them. Where a ballpark of cost needs them (Agent Manager Delux, Loops), they count at ${FACTOR_TEXT} of a token, as cache reads (calculated): one number for every page.`}
+        description={`The conversation an agent's requests read again from the cache: every request reads all of it again, so they far outnumber the other tokens. No other count on this tab has them. Where a ballpark of cost needs them (Agent Manager Delux, Loops), they count at ${FACTOR_TEXT} of a token, as cache reads (calculated): one number for every page. Agent Manager Delux's own share is on its subtab.`}
       >
-        <SimpleGrid cols={{ base: 2, lg: 4 }} spacing="sm" mb="md">
+        <SimpleGrid cols={{ base: 2, lg: 3 }} spacing="sm" mb="md">
           <Stat label="Cache reads" value={formatCount(t.cacheReads)} note={`${timesText(t.cacheReads, t.tokens)} the tokens`} />
           <Stat label="Cache reads (calculated)" value={formatCount(t.cacheReads * CACHE_READ_FACTOR)} note={`at ${FACTOR_TEXT} of a token`} />
           <Stat label="Tokens" value={formatCount(t.tokens)} note="cache reads left out, as on the other subtabs" />
-          <Stat
-            label="Agent Manager Delux's part"
-            value={m.counted ? pct(m.cacheReads, m.sessionCacheReads) : '–'}
-            note={m.counted ? `of the sessions' cache reads: ${formatCount(m.cacheReads)}, its CLAUDE.md section, agentctl text and extra requests` : 'counted once PCs run the newest agentctl'}
-          />
         </SimpleGrid>
         <BarChart
           h={220}
