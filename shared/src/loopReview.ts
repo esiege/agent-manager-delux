@@ -325,7 +325,7 @@ export function loopFindings(loop: Loop, others: Loop[] = []): LoopFinding[] {
       id: 'no-end',
       severity: 'low',
       title: `${dropped} of the last ${runs.length} runs never said they ended`,
-      detail: 'Their request ended without loop end, so they have no note and their time is a guess.',
+      detail: 'Their request ended without a "Run:" line (or loop end), so they have no note and their time is a guess.',
       question: `${dropped} of the last ${runs.length} runs ended without the loop saying so. What cuts them short (an error, a limit, a step that stops the turn)?`,
     });
   }

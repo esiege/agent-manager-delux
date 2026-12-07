@@ -72,6 +72,7 @@ import {
   type LoopCommentResponse,
   type LoopDay,
   type LoopRun,
+  type LoopRunEnd,
   type LoopRunDetailResponse,
   type LoopRunResponse,
   type LoopView,
@@ -366,7 +367,7 @@ function unendedRunWarning(open: LoopRun, lostAt: string | null): string {
   const lost = lostAt
     ? ` Its request ended at ${utcTime(lostAt)}, but this session never reported against it after that, so its tokens, finished work and statuses since aren't on the Loops tab: the session hadn't noted the run, which happens when \`loop run\`'s output is cut short (piped into Select-Object -First or head).`
     : '';
-  return `The run before this one (from ${started}) never ended.${lost} Start each request of the loop's work with \`loop run\` and read all it prints, name a status as each kind of work starts, and end the run with \`loop end\`.`;
+  return `The run before this one (from ${started}) never ended.${lost} Start each request of the loop's work with \`loop run\` and read all it prints, name a status as each kind of work starts, and end the run with a line of its own in your final message: \`Run: <what it did>\` (or \`Idle: <why>\`).`;
 }
 
 /** Ends the status the loop is in, counting the time it spent in it. */
@@ -1534,7 +1535,7 @@ export async function countForLoop(
   ctx: Ctx,
   id: string,
   agent: Agent,
-  what: { usage?: TokenUsage[]; manager?: ManagerUsage | null; engine?: RunEngine; result?: WorkResult | null; ended: boolean; at: string },
+  what: { usage?: TokenUsage[]; manager?: ManagerUsage | null; engine?: RunEngine; result?: WorkResult | null; ended: boolean; end?: LoopRunEnd; at: string },
 ): Promise<Loop | null> {
   if (!what.usage?.length && !what.manager && !what.engine && !what.result && !what.ended) return null;
   const found = await ctx.store.getLoop(id);
@@ -1565,7 +1566,10 @@ export async function countForLoop(
     if (run) loop = { ...loop, runs: [{ ...run, results: run.results + 1 }, ...others] };
   }
   // The request ended: so did the run, unless the agent already said so. Sub-agents finish inside a run.
-  if (what.ended && !agent.parentId) loop = closeRun(loop, what.at, undefined, undefined, true);
+  // A final message that ended the run ("Run: ..." or "Idle: ...") ends it as agentctl loop end does.
+  if (what.ended && !agent.parentId) {
+    loop = what.end ? followRuns(closeRun(loop, what.at, what.end.note, what.end.idle), what.at) : closeRun(loop, what.at, undefined, undefined, true);
+  }
   await ctx.store.putLoop({ ...loop, updatedAt: what.at });
   return loop;
 }

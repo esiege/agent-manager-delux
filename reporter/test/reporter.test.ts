@@ -84,6 +84,25 @@ describe('planHook', () => {
     expect(planHook(ev('Stop'), started(), [], ctx).reports[0]!.report).not.toHaveProperty('loop');
   });
 
+  it('ends a run with the "Run:" or "Idle:" line of its final message, unless loop end did', () => {
+    const id = 'a'.repeat(32);
+    const inLoop = { ...ctx, context: { loop: { id, name: 'Balance pass' } }, usage: () => ({ usage: [], offset: 0 }) };
+    const done = planHook(ev('Stop', { last_assistant_message: 'Fixed it.\n\nRun: Nerfed the Hornbuss' }), started(), [], inLoop);
+    expect(done.reports[0]!.report).toMatchObject({ loop: id, turn: 'end', loopEnd: { note: 'Nerfed the Hornbuss', idle: false } });
+    // It did work: what changed in imported task folders goes too, as loop end sent it.
+    expect(done.syncTasks).toBe(true);
+    const idle = planHook(ev('Stop', { last_assistant_message: 'Idle: no new feedback' }), started(), [], inLoop);
+    expect(idle.reports[0]!.report.loopEnd).toEqual({ note: 'no new feedback', idle: true });
+    expect(idle.syncTasks).toBeUndefined();
+    // No line: the request's end leaves the run open to its next request, as before.
+    expect(planHook(ev('Stop', { last_assistant_message: 'Waiting for the build.' }), started(), [], inLoop).reports[0]!.report).not.toHaveProperty('loopEnd');
+    // agentctl loop end already ended it: its note stands.
+    const ended = { ...inLoop, context: { ...inLoop.context, loopEnded: id } };
+    expect(planHook(ev('Stop', { last_assistant_message: 'Run: again' }), started(), [], ended).reports[0]!.report).not.toHaveProperty('loopEnd');
+    // Outside a loop the line means nothing.
+    expect(planHook(ev('Stop', { last_assistant_message: 'Run: x' }), started(), [], ctx).reports[0]!.report).not.toHaveProperty('loopEnd');
+  });
+
   it("counts the manager's own tokens with the usage, carrying what's in the context from read to read", () => {
     const asked: unknown[] = [];
     const counted = { model: 'claude-opus-5-5', requests: 2, sources: [{ source: 'instructions', calls: 0, written: 0, added: 0, reread: 900 }] };
@@ -363,6 +382,8 @@ describe('report of finished work', () => {
       },
     });
     expect(stop.context).toMatchObject({ reported: true, headAtPrompt: 'abc1234def' });
+    // What agentctl done did for imported task folders, the request's end does now.
+    expect(stop.syncTasks).toBe(true);
   });
 
   it('sends no report when nothing was committed, or agentctl done already sent one', () => {

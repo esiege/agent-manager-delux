@@ -1,6 +1,6 @@
 # Agent Manager Delux: update to the latest
 
-Updated: **2026-12-04** · Instructions version: **25**
+Updated: **2026-12-07** · Instructions version: **26**
 
 You are an AI agent on a PC that already reports to Agent Manager Delux, and the person wants this PC on the latest version. This page tells you how. It takes a minute and changes nothing else on the PC. (Setting up a new PC? Use `$MANAGER_URL/instructions.md` instead.)
 
@@ -12,7 +12,7 @@ Run:
 node "$HOME/.agent-manager/agentctl.js" version
 ```
 
-- It prints `agentctl, instructions version 25 (2026-12-04)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
+- It prints `agentctl, instructions version 26 (2026-12-07)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
 - It prints an older version, a version without a date, or nothing (the file is missing): follow the steps below. If the file is missing, this PC was never set up: follow `$MANAGER_URL/instructions.md` instead.
 
 - **`$MANAGER_URL`** below means the address you fetched this page from, without `/update.md` (for example `https://agents.example.net`).
@@ -58,11 +58,11 @@ Don't read all of `$MANAGER_URL/instructions.md` for this: `changes` prints just
      `node "$HOME/.agent-manager/agentctl.js" story "<KEY-123: the story's title, or one line on the goal>" --type <kind of work>`,
      where the kind of work is one of: feature, bugfix, testing, refactor, infra, docs, level-design,
      game-design, writing, art, community, planning, other. Run it again with the new type when the work changes kind.
-   - When you finish a request that changed files: commit it (one commit, with a clear subject: it
+   - When you finish a request that changed files, commit it (one commit, with a clear subject: it
      becomes the report's name; one task is one commit where it can be, its subject starting with the
-     task's key, such as `T-12: ...`), then report it:
-     `node "$HOME/.agent-manager/agentctl.js" done "<2 to 5 short Markdown bullets: what you did>" --check "<what the person should see now>" --check "..."`
-     Keep the checks few and concrete: where to look, and what they'll see there.
+     task's key, such as `T-12: ...`). The report is made from that commit and your final message
+     when the request ends, so end the message with 2 to 5 short bullets on what you did, then a
+     "How to check" list: few, concrete checks, where to look and what the person will see there.
    - To ask the person for feedback (a design pick, "does this look right?", a sound check), ask on
      the Feedback tab: one item per request, named in the title. Don't wait on it: build your default
      first and say what it is.
@@ -85,7 +85,11 @@ Don't read all of `$MANAGER_URL/instructions.md` for this: `changes` prints just
      Name a status right away and each time the run changes what it's doing (required):
      `loop status "<Build|Tests|Locked|...>"`, short categories you reuse, "Locked" while you wait for
      something another loop has.
-     End every run with `loop end "<one line: what this run did>"` (add `--idle` if there was nothing to do).
+     End every run's final message with a line of its own: `Run: <one line: what this run did>`, or
+     `Idle: <why>` if there was nothing to do. That line ends the run.
+   - An agentctl call in a command of its own costs a whole extra request that reads your context
+     again. Put each one in the same command as the work next to it, joined with `;`
+     (`node "$HOME/.agent-manager/agentctl.js" loop status Build; npm run build`).
    - Keep everything short and plain. Never include secrets, file contents or command lines.
    ```
 6. Tell the person it's done. Sessions that are already open pick up the new version at their next step; there's nothing to restart. On the Agents tab, this PC's sessions lose their "old version" badge once they report again.
@@ -104,4 +108,4 @@ Then do step 5 yourself if you can, or show the person the new section to paste.
 
 ## Any other agent or service
 
-Nothing to install. Version 14 adds an optional `product` to releases (the game's guide or site, with `project` staying the game) and `POST /api/v1/releases/move`. Version 13 changes two loop rules: send a loop's existing instructions as they are, and while a loop is `paused` run it every 30 minutes. Version 12 adds an optional `type` (`game`, `website`, `artifact`) to releases. Version 11 adds nothing for you (approvals are for Claude Code sessions). Version 10 adds `POST /api/v1/loops/status`. Version 9 adds loops: see "Loops" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 8 adds `releasedAt` and screenshots (`POST /api/v1/releases/screenshot`) to releases, and lets a resend correct only the fields it gives. Version 7 adds releases: see "Releases" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 6 only changes agentctl. Version 5 adds captions, groups, replacements and "n/a" ratings to feedback requests, and `POST /api/v1/feedback/ready`. Version 4 adds feedback requests: see "Feedback" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 3 adds two optional report fields: `workType` (the kind of work you're doing) and `usage` (the tokens you used, if you know them). Version 2 added `story`, `task`, `prompt`, `turn` (`start` and `end` of a request) and `result` (the report of finished work). See "Report" in `$MANAGER_URL/instructions.md` for what each one means, start sending the ones that fit, and send `"instructionsVersion": 14` with your reports.
+Nothing to install. Version 26 adds an optional `loopEnd` (`{"note", "idle"}`) to a report that ends a loop's request (with `loop` and `"turn": "end"`): it ends the run as `POST /api/v1/loops/end` would, in the same call. Version 14 adds an optional `product` to releases (the game's guide or site, with `project` staying the game) and `POST /api/v1/releases/move`. Version 13 changes two loop rules: send a loop's existing instructions as they are, and while a loop is `paused` run it every 30 minutes. Version 12 adds an optional `type` (`game`, `website`, `artifact`) to releases. Version 11 adds nothing for you (approvals are for Claude Code sessions). Version 10 adds `POST /api/v1/loops/status`. Version 9 adds loops: see "Loops" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 8 adds `releasedAt` and screenshots (`POST /api/v1/releases/screenshot`) to releases, and lets a resend correct only the fields it gives. Version 7 adds releases: see "Releases" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 6 only changes agentctl. Version 5 adds captions, groups, replacements and "n/a" ratings to feedback requests, and `POST /api/v1/feedback/ready`. Version 4 adds feedback requests: see "Feedback" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 3 adds two optional report fields: `workType` (the kind of work you're doing) and `usage` (the tokens you used, if you know them). Version 2 added `story`, `task`, `prompt`, `turn` (`start` and `end` of a request) and `result` (the report of finished work). See "Report" in `$MANAGER_URL/instructions.md` for what each one means, start sending the ones that fit, and send `"instructionsVersion": 14` with your reports.

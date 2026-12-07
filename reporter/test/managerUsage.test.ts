@@ -126,6 +126,13 @@ describe('manager usage in a transcript', () => {
     expect(m.sources.find((s) => s.source === 'loop run')).toMatchObject({ calls: 2, added: tokensOf(printed.length) + tokensOf(json.length) });
   });
 
+  it('finds what loop run prints now, ending with the Run: line it asks for', () => {
+    const printed = `Loop "Boss loop", run 13: https://manager.test/loops?id=x\n\nInstructions (revision 3):\n----\n${'Do the boss pass. '.repeat(50)}\n----\n\nWhen the run is done, end your final message with a line of its own (it ends the run: no loop end call needed):\n  Run: <one line: what this run did>      (or Idle: <why>, if there was nothing to do)`;
+    const text = lines(bash('m1', 't1', `${AGENTCTL} loop run "Boss loop" --every 20m; git status`), result('t1', `${printed}\nOn branch main`));
+    const m = scanUsage(text, false, { sectionTokens: 0, carry: {} }).manager!.usage!;
+    expect(m.sources.find((s) => s.source === 'loop run')).toMatchObject({ calls: 1, added: tokensOf(printed.length) });
+  });
+
   it("counts a request as extra only when the one before it ran nothing but agentctl, even across reads", () => {
     const read = (u: number) => ({ input_tokens: 0, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: u });
     const at = (id: string, u: number, content: unknown[]) => JSON.stringify({ type: 'assistant', message: { id, model: 'claude-opus-5-5', usage: read(u), content } });

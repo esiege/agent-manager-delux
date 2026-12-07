@@ -7,6 +7,7 @@ import { describeTool } from './describe';
 import type { CommitInfo } from './git';
 import type { ManagerState } from './managerUsage';
 import { resultFrom } from './result';
+import { runEndFrom } from './runEnd';
 import type { SessionContext, SessionRecord, SubagentRecord } from './sessions';
 import type { TranscriptInfo, UsageRead } from './transcript';
 
@@ -52,6 +53,8 @@ export interface Plan {
   /** The session's context.json, when this event changes it. */
   context?: SessionContext;
   ensureDaemon: boolean;
+  /** The request reported finished work or a run's end: send what changed in the repo's imported task folders. */
+  syncTasks?: boolean;
 }
 
 export interface PlanContext {
@@ -183,7 +186,7 @@ export function planHook(
   const main = !input.agent_id;
   let context = ctx.context;
   let modelChanged = false;
-  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'managerUsage' | 'loop' | 'engine'> = {};
+  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'managerUsage' | 'loop' | 'loopEnd' | 'engine'> = {};
   // A run of a loop (agentctl loop run): what this request uses and finishes counts for the loop.
   // The event that ends the request still carries it, since it carries the request's tokens.
   const loop = ctx.context.loop?.id;
@@ -246,6 +249,12 @@ export function planHook(
         if (commit) what.result = resultFrom(commit, input.last_assistant_message);
         context = { ...context, headAtPrompt: head, reported: true, committing: undefined };
       }
+      // A run of a loop that agentctl loop end didn't end: the final message's "Run:" or "Idle:"
+      // line ends it, with that line for the person (runEnd.ts).
+      if (what.loop && context.loopEnded !== what.loop) {
+        const end = runEndFrom(input.last_assistant_message);
+        if (end) what.loopEnd = end;
+      }
     }
     if (event === 'PreToolUse') {
       const todo = taskFromTool(input.tool_name ?? '', input.tool_input);
@@ -291,6 +300,8 @@ export function planHook(
   });
 
   const plan: Plan = { session, sessionChanged, reports: [], ensureDaemon: isNew };
+  // What agentctl done and loop end did for imported task folders, now that the request does it.
+  if (what.result || (what.loopEnd && !what.loopEnd.idle)) plan.syncTasks = true;
   if (context !== ctx.context) plan.context = context;
 
   switch (event) {
@@ -379,7 +390,7 @@ export function compactLoopReminder(context: SessionContext, now: Date): string 
   return (
     `Agent Manager Delux: this session runs the loop "${name}", and its conversation was just summarised. ` +
     `Keep reporting every run of it, as before: start each firing (a scheduled wake-up, or a wake from a background job you started) with ` +
-    `agentctl loop run "${name}"${every} and do what it prints, name a status with agentctl loop status, and end it with agentctl loop end. ` +
+    `agentctl loop run "${name}"${every} and do what it prints, name a status with agentctl loop status, and end it with a line of its own in your final message: "Run: <what it did>", or "Idle: <why>". ` +
     `Keep its schedule going. Without the reports, the Loops tab shows the loop as stalled.`
   );
 }

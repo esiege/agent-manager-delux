@@ -103,6 +103,26 @@ describe('loops', () => {
     expect(loop!.days?.['2026-11-30']?.tokens).toBe(1000);
   });
 
+  it('ends a run as loop end does when the request ends with its Run: or Idle: line', async () => {
+    const { stored } = await run();
+    tick(3);
+    await send({ loop: stored.id, state: 'idle', turn: 'end', loopEnd: { note: 'Nerfed the Hornbuss', idle: false } });
+    let [loop] = await loops();
+    // Said by the agent: settled, not left open for its next request to carry on.
+    expect(loop!.runs[0]).toMatchObject({ endedAt: '2026-11-30T12:03:00.000Z', note: 'Nerfed the Hornbuss', idle: false });
+    expect(loop!.runs[0]!.endedByTurn).toBeUndefined();
+    tick(57);
+    await run();
+    tick(1);
+    await send({ loop: stored.id, state: 'idle', turn: 'end', loopEnd: { note: '', idle: true } });
+    [loop] = await loops();
+    expect(loop).toMatchObject({ runCount: 2, idleCount: 1 });
+    expect(loop!.runs[0]).toMatchObject({ note: 'Nothing to do', idle: true });
+    // Without a loop it says nothing.
+    const plain = await send({ state: 'idle', turn: 'end', loopEnd: { note: 'x', idle: false } });
+    expect(plain.status).toBe(200);
+  });
+
   it('ends a run the agent never ended when the request does, and counts idle runs', async () => {
     const { stored } = await run();
     tick(2);
@@ -506,7 +526,7 @@ describe('loops', () => {
     expect((await loops())[0]!.status?.name).toBe('Build');
     const refused = await doing('G5 removal and glint fix queued behind the lock');
     expect(refused.status).toBe(400);
-    expect((refused.body as { error: string }).error).toContain('loop end');
+    expect((refused.body as { error: string }).error).toContain('`Run:` line');
     expect((await loops())[0]!.status?.name).toBe('Build');
   });
 

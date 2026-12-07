@@ -227,8 +227,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       line names the loop it's for, and a finished task links the commit that finished it.
       --dry-run shows what it would add and change without sending anything.
   agentctl tasks sync [--repo <path> | --all] [--quiet]
-      Sends what changed in the task folders this PC imported (in this repo, or --all). done and
-      loop end run it in the background, so an imported folder stays in step by itself.
+      Sends what changed in the task folders this PC imported (in this repo, or --all). A request
+      that ends with a commit or ends a loop's run starts it in the background, so an imported
+      folder stays in step by itself.
   agentctl loop run "<name>" [--every <cadence>] [--status <name>] [--instructions "<Markdown>"]
                   [--instructions-file <file>] [--game <name>] [--json]
       Run it at the start of every run of a loop (work you repeat on a schedule). It makes the
@@ -239,14 +240,17 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Loops tab, or by asking you: see loop set --asked), theirs is in force and --every doesn't
       change it. --instructions is kept only while the loop has none.
       --status starts the run in that status (see loop status).
-      Until the request ends, its tokens and finished work (agentctl done) count for the loop.
+      Until the request ends, its tokens and finished work count for the loop. End the run's
+      final message with a line of its own, "Run: <what this run did>", or "Idle: <why>" when
+      there was nothing to do: that line ends the run, without a call to loop end.
   agentctl loop status "<what it's doing now>"
       Required: says what the run is doing now, as a short category you reuse: "Build", "Tests",
       "Playtest", "Locked" (waiting for something another loop has). Three words at most, no
-      details: those go in the note of loop end. The Loops tab adds up the
+      details: those go in the run's "Run:" line. The Loops tab adds up the
       time in each. It lasts until the next status or the end of the run; --clear ends it.
   agentctl loop end "<what this run did>" [--idle] [--status <name>]
-      Ends the run with one line for the person. --idle says there was nothing to do.
+      Ends the run with one line for the person. --idle says there was nothing to do. Not
+      needed when the final message ends with a "Run:" or "Idle:" line, which ends it for free.
       --status names the run's time no status covered. A run that did something and named
       no status can't end without it.
   agentctl loop job queue "<Build|Tests|Tour>" [--running] [--loop <loop id or name>] [--game <name>]
@@ -385,6 +389,8 @@ async function hookCommand() {
     appendFileSync(process.env.CLAUDE_ENV_FILE, `export AGENT_MANAGER_SESSION=${input.session_id}\n`);
   }
   if (plan.ensureDaemon) ensureDaemon(scriptPath());
+  // Finished work or a run's end, reported without agentctl done or loop end: what they'd sync.
+  if (plan.syncTasks) syncTasksInBackground(plan.session.cwd, input.session_id);
   // What a SessionStart hook prints goes into the session's context: after a compaction, a loop's
   // session is reminded of the step summaries tend to drop.
   const reminder = input.hook_event_name === 'SessionStart' && input.source === 'compact' ? compactLoopReminder(readContext(input.session_id), new Date()) : null;
@@ -933,7 +939,7 @@ async function loopCommand(args: ParsedArgs) {
     // none of its reports (its tokens, finished work, statuses), so it stays open for hours.
     // The cadence in force, for the reminder after a compaction: the person's when they set one.
     const every = loop.cadenceSeconds ? cadenceFlag(loop.cadenceSeconds) : flags.every?.trim() || null;
-    writeContext(s.sessionId, { ...readContext(s.sessionId), loop: { id: loop.id, name: loop.name }, loopRan: { name: loop.name, every, at: new Date().toISOString() } });
+    writeContext(s.sessionId, { ...readContext(s.sessionId), loop: { id: loop.id, name: loop.name }, loopRan: { name: loop.name, every, at: new Date().toISOString() }, loopEnded: undefined });
     if ('json' in flags) {
       return console.log(
         JSON.stringify({
@@ -957,7 +963,7 @@ async function loopCommand(args: ParsedArgs) {
     console.log(`Loop ${quoted}, run ${loop.runCount}: ${res.loopUrl}`);
     for (const w of res.warnings) console.log(`Note: ${w}`);
     if (loop.paused) {
-      console.log(`\nPAUSED: the person paused this loop. Do nothing this run. End it with\n  agentctl loop end "Paused" --idle\nand stop. While it's paused, run it every 30 minutes whatever its cadence, and go back to its own cadence on the first run that isn't paused.`);
+      console.log(`\nPAUSED: the person paused this loop. Do nothing this run: end your reply with the line\n  Idle: Paused\nand stop. While it's paused, run it every 30 minutes whatever its cadence, and go back to its own cadence on the first run that isn't paused.`);
     }
     console.log(`\n${cadenceNotice(loop, res.cadenceLate)}`);
     const fromPerson = res.comments.filter((c) => !c.byAgent);
@@ -983,8 +989,8 @@ async function loopCommand(args: ParsedArgs) {
       const used = loopStatusesUsed(loop);
       console.log(
         `\nStatus (required): name what the run is doing now, and again each time that changes, so the person sees where its time went:\n  agentctl loop status <name>\n` +
-          `It must be one of: ${LOOP_STATUSES.join(', ')}${used.length ? ` (this loop mostly uses ${used.join(', ')})` : ''}. Details and numbers go in the note of loop end, never the status. ` +
-          `${loop.status?.auto ? `It's in "${loop.status.name}" until you name one; the first you name covers the run from its start. ` : loop.status ? `It's "${loop.status.name}" now. ` : ''}A run that names none can't end without --status.` +
+          `It must be one of: ${LOOP_STATUSES.join(', ')}${used.length ? ` (this loop mostly uses ${used.join(', ')})` : ''}. Details and numbers go in the run's "Run:" line, never the status. ` +
+          `${loop.status?.auto ? `It's in "${loop.status.name}" until you name one; the first you name covers the run from its start. ` : loop.status ? `It's "${loop.status.name}" now. ` : ''}Time no status covers shows as "No status named".` +
           `\nA helper agent doing the run's work (one you start with the Agent tool) names the statuses itself as it goes: agentctl loop status works from inside it. Don't name Waiting for the time a helper works: that hides what it did.`,
       );
       console.log(
@@ -993,7 +999,7 @@ async function loopCommand(args: ParsedArgs) {
           `then, from the queue: agentctl loop job start <job id> when it runs, agentctl loop job done <job id> [--failed] when it's over.`,
       );
     }
-    console.log(`\nWhen the run is done:\n  agentctl loop end "<one line: what this run did>"      (add --idle if there was nothing to do)`);
+    console.log(`\nWhen the run is done, end your final message with a line of its own (it ends the run: no loop end call needed):\n  Run: <one line: what this run did>      (or Idle: <why>, if there was nothing to do)`);
     return;
   }
 
@@ -1022,6 +1028,8 @@ async function loopCommand(args: ParsedArgs) {
       ...('idle' in flags ? { idle: true } : {}),
       ...(status ? { status } : {}),
     });
+    // The request's end then leaves the run as this said it ended.
+    writeContext(s.sessionId, { ...readContext(s.sessionId), loopEnded: context.loop.id });
     for (const w of res.warnings) console.log(`Note: ${w}`);
     console.log(`Run of "${context.loop.name}" ended${'idle' in flags ? ' (nothing to do)' : ''}.`);
     if (!('idle' in flags)) syncTasksInBackground(s.cwd, s.sessionId);
@@ -1562,13 +1570,14 @@ async function tasksImportCommand(folderArg: string | undefined, flags: Record<s
   for (const n of [...scan.notes, ...total.warnings]) console.log(`Note: ${n}`);
   if (!dry) {
     console.log(`See them on the Tasks tab: ${config.url.replace(/\/$/, '')}/tasks?${new URLSearchParams({ project: total.project })}`);
-    console.log('From now on agentctl done and loop end send what changed in this folder by themselves (agentctl tasks sync does it now).');
+    console.log("From now on each request that ends with a commit or ends a loop's run sends what changed in this folder by itself (agentctl tasks sync does it now).");
   }
 }
 
 /**
  * sync: sends the tasks that changed since they were last sent, for each folder this PC imported in
- * this repo (--repo, or every one with --all). done and loop end start it in the background.
+ * this repo (--repo, or every one with --all). The Stop hook (a commit, a run's end), done and loop
+ * end start it in the background.
  */
 async function tasksSyncCommand(flags: Record<string, string>) {
   const quiet = 'quiet' in flags;
@@ -1576,7 +1585,7 @@ async function tasksSyncCommand(flags: Record<string, string>) {
   const repo = 'all' in flags ? undefined : resolve(flags.repo?.trim() || findRepoRoot(process.cwd()) || process.cwd());
   const folders = taskFolders(repo);
   if (!folders.length) {
-    if (!quiet) console.log(`No task folder was imported from ${repo ?? 'this PC'} yet: agentctl tasks import <folder> once, and from then on done and loop end keep it in step.`);
+    if (!quiet) console.log(`No task folder was imported from ${repo ?? 'this PC'} yet: agentctl tasks import <folder> once, and from then on each finished request keeps it in step.`);
     return;
   }
   const config = loadConfig();

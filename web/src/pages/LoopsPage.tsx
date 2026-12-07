@@ -192,7 +192,7 @@ function lastRunWhy(loop: LoopView, run: LoopRun | undefined, now: number): stri
   const at = `${clock(Date.parse(run.startedAt))}${doing ? `, in ${shownLoopStatus(doing)}` : ''}`;
   const job = (loop.jobs ?? []).filter((j) => j.runId === run.id).at(-1);
   const out: string[] = [];
-  if (run.endedByTurn && !run.note) out.push(`Its last run (${at}) never reached loop end: its request ended mid-run, so it most likely never set up its next run.`);
+  if (run.endedByTurn && !run.note) out.push(`Its last run (${at}) never said it ended (a Run: line or loop end): its request ended mid-run, so it most likely never set up its next run.`);
   if (job) {
     const end = loopJobEnd(job, now);
     out.push(

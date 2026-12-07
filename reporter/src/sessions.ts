@@ -68,6 +68,8 @@ export interface SessionContext {
   /** The transcript whose tokens are counted, and how far (bytes) they have been. */
   usagePath?: string;
   usageOffset?: number;
+  /** The loop whose run `agentctl loop end` ended: the request's end doesn't end it again (hook.ts). */
+  loopEnded?: string;
   /** Agent Manager Delux's tokens in the session's context now, per source: later requests read them again (managerUsage.ts). */
   managerCarry?: Record<string, number>;
   /** The session's latest request, so the next read can tell an extra one the manager caused (managerUsage.ts). */

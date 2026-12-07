@@ -1,12 +1,20 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **25** · Updated: **2026-12-04**
+Instructions version: **26** · Updated: **2026-12-07**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 26 · 2026-12-07
+
+- **Fewer agentctl calls, fewer tokens**: an agentctl call in a command of its own makes the agent spend a whole extra request reading its context again, about 5% of agents' tokens. So two calls go away, and the rest share a command:
+  - **No `agentctl done`.** The end of the request already reports finished work from the commit and the final message: end that message with 2 to 5 short bullets and a "How to check" list. `done` still works.
+  - **No `loop end`.** End a run's final message with a line of its own, `Run: <what this run did>`, or `Idle: <why>` when there was nothing to do: the end of the request ends the run with that line. `loop end` still works. A paused loop's run ends with `Idle: Paused`.
+  - **Every other agentctl call goes in the same command as the work next to it**, joined with `;`.
+  The finished-work and loop lines of the `CLAUDE.md` section change, and it gains one: see step 5 of `$MANAGER_URL/update.md`. Imported task folders keep up as before: the end of a request that reports finished work or a run sends what changed in them.
 
 ### Version 25 · 2026-12-04
 
@@ -196,11 +204,11 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
   `node "$HOME/.agent-manager/agentctl.js" story "<KEY-123: the story's title, or one line on the goal>" --type <kind of work>`,
   where the kind of work is one of: feature, bugfix, testing, refactor, infra, docs, level-design,
   game-design, writing, art, community, planning, other. Run it again with the new type when the work changes kind.
-- When you finish a request that changed files: commit it (one commit, with a clear subject: it
+- When you finish a request that changed files, commit it (one commit, with a clear subject: it
   becomes the report's name; one task is one commit where it can be, its subject starting with the
-  task's key, such as `T-12: ...`), then report it:
-  `node "$HOME/.agent-manager/agentctl.js" done "<2 to 5 short Markdown bullets: what you did>" --check "<what the person should see now>" --check "..."`
-  Keep the checks few and concrete: where to look, and what they'll see there.
+  task's key, such as `T-12: ...`). The report is made from that commit and your final message
+  when the request ends, so end the message with 2 to 5 short bullets on what you did, then a
+  "How to check" list: few, concrete checks, where to look and what the person will see there.
 - To ask the person for feedback (a design pick, "does this look right?", a sound check), ask on
   the Feedback tab: one item per request, named in the title. Don't wait on it: build your default
   first and say what it is.
@@ -223,11 +231,15 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
   Name a status right away and each time the run changes what it's doing (required):
   `loop status "<Build|Tests|Locked|...>"`, short categories you reuse, "Locked" while you wait for
   something another loop has.
-  End every run with `loop end "<one line: what this run did>"` (add `--idle` if there was nothing to do).
+  End every run's final message with a line of its own: `Run: <one line: what this run did>`, or
+  `Idle: <why>` if there was nothing to do. That line ends the run.
+- An agentctl call in a command of its own costs a whole extra request that reads your context
+  again. Put each one in the same command as the work next to it, joined with `;`
+  (`node "$HOME/.agent-manager/agentctl.js" loop status Build; npm run build`).
 - Keep everything short and plain. Never include secrets, file contents or command lines.
 ```
 
-`agentctl done` refuses while there are uncommitted changes, so the report always links to the work (`--uncommitted` sends it anyway). `agentctl task "<text>"` pins the technical step until the next prompt, and `agentctl status "<text>"` sets the one-line activity.
+The report of finished work is made when the request ends: its title is the commit's subject, its summary your final message, and its checks the list under a "How to check" heading in it. `agentctl done "<summary>" --check "<check>"` still sends one you write yourself; it refuses while there are uncommitted changes, so the report always links to the work (`--uncommitted` sends it anyway). `agentctl task "<text>"` pins the technical step until the next prompt, and `agentctl status "<text>"` sets the one-line activity.
 
 To remove it: `node "$HOME/.agent-manager/agentctl.js" uninstall`.
 
@@ -288,7 +300,7 @@ node "$HOME/.agent-manager/agentctl.js" release "v0.20.0"   --url https://github
 **Which version, and when.** The person sets each project's release settings on the Releases tab (or one set for every project). Before you ship, run `agentctl release plan` (`--game`, `--product` as above; `--json` for scripts). It prints:
 
 - **The cadence** and whether a release is **due**: *when the person says* (never due by itself), *on a schedule* (days and a time in a time zone: due once a scheduled time passed since the last release and something was finished since), or *after finished stories* (due once that many are finished since the last release).
-- **The next version**, by Semantic Versioning's MAJOR.MINOR.PATCH: MAJOR is the person's, so never raise it; MINOR goes up (PATCH back to 0) when enough stories are finished since the last release; anything smaller raises PATCH. A finished story is one you named with `agentctl story` and reported with `agentctl done`; a `done` without a story counts as one.
+- **The next version**, by Semantic Versioning's MAJOR.MINOR.PATCH: MAJOR is the person's, so never raise it; MINOR goes up (PATCH back to 0) when enough stories are finished since the last release; anything smaller raises PATCH. A finished story is one you named with `agentctl story` and finished with a commit (or `agentctl done`); finished work without a story counts as one.
 - **A critical fix's version**, when the person allows fixes between scheduled releases: ship it as that patch.
 
 A new release whose version raises MAJOR, or MINOR with too few stories, is still announced, with a warning back: say why in `--comment` if it was meant.
@@ -297,13 +309,13 @@ A new release whose version raises MAJOR, or MINOR with too few stories, is stil
 
 The **Tasks** tab shows each project's tasks on a board: New, In progress (blocked ones marked) and Done. The person adds, moves and edits tasks there too.
 
-- **Importing task files**: `agentctl tasks import <folder>` reads Markdown task files into the board, and remembers the folder: from then on `agentctl done` and `loop end` send what changed in it in the background (`agentctl tasks sync` does it at once). It reads files in status folders (`todo`, `backlog`, `in-progress`, `blocked`, `done`, `retired`...) and files or folders named like a story (`story-12-...`, `bug-3-...`). A `Status:` line in a file saying Blocked or Dropped wins over its folder. The project is the folder's repo; `--game <name>` names another. `--dry-run` shows what it would add and change without sending anything, and `--skip <name>` leaves out a file or folder. Importing again updates the board, matching tasks by file or key even after a file moved to another status folder, and never makes duplicates. A `Loop: <loop name>` line under a task's title says which loop it's for, and a finished task links the commit that finished it. Each task's dates come from the repo's git history (added when its file was first committed; finished when it got to the done folder, or when its `Status:` line last changed), so the Tasks tab's Metrics show when the work was really done, not when it was imported.
+- **Importing task files**: `agentctl tasks import <folder>` reads Markdown task files into the board, and remembers the folder: from then on the end of each request that reports finished work or a loop's run sends what changed in it in the background (`agentctl tasks sync` does it at once). It reads files in status folders (`todo`, `backlog`, `in-progress`, `blocked`, `done`, `retired`...) and files or folders named like a story (`story-12-...`, `bug-3-...`). A `Status:` line in a file saying Blocked or Dropped wins over its folder. The project is the folder's repo; `--game <name>` names another. `--dry-run` shows what it would add and change without sending anything, and `--skip <name>` leaves out a file or folder. Importing again updates the board, matching tasks by file or key even after a file moved to another status folder, and never makes duplicates. A `Loop: <loop name>` line under a task's title says which loop it's for, and a finished task links the commit that finished it. Each task's dates come from the repo's git history (added when its file was first committed; finished when it got to the done folder, or when its `Status:` line last changed), so the Tasks tab's Metrics show when the work was really done, not when it was imported.
 - **Keys**: a task's key looks like `O-8` (letters, a dash, a number). A file that has one keeps it, numbered files (`1763-boss.md`) become `T-1763` (a number two files share goes to neither), and the rest get the next free `T-` number.
 - **Working on a task**: start your story with its key (`agentctl story "O-8: AnalyzeVision in one call" --type feature`). The board shows your session on the task while it works, and moves a New task to In progress.
 - **Comments**: the person can comment on a task on the Tasks tab. A comment comes into the session on the task (or the one that last changed it) as a message, and one that no session could take comes in when a session starts a story with the task's key. `agentctl tasks show <key>` shows them too, and `agentctl tasks list` names the tasks with comments to answer. Act on it if it asks for something, then answer: `agentctl tasks reply <key> "<your answer>"`.
 - **Priority**: a task is Low, Normal, High or Extra high (the person sets it on the Tasks tab; `agentctl tasks list` shows any that isn't Normal). Take Extra high and High tasks first. Set one with `agentctl tasks edit <key> --priority high`, or a `Priority: high` line in the task's file.
 - **Comments on the project**: the person can also write to a project's tasks as a whole (Comments and reviews, on the Tasks tab). It comes into a running session of the project as a message with the comment's id, or into the next one that starts a story. Act on it, then answer: `agentctl tasks answer <comment id> "<your answer>"`. A review of the tasks runs by itself in a fresh, read-only session; its suggestions come to you the same way, as comments.
-- **One task, one commit**: where you can, finish a task in a commit of its own whose subject starts with its key (`T-12: ...`). `agentctl done` links it to the task, as does `agentctl tasks done` (HEAD, when its subject names the task, or `--commit <sha>`). The Tasks tab links the task to it, and the next session reads the work there (`git show <sha>`) instead of copying notes into the task.
+- **One task, one commit**: where you can, finish a task in a commit of its own whose subject starts with its key (`T-12: ...`). The report of finished work links it to the task, as does `agentctl tasks done` (HEAD, when its subject names the task, or `--commit <sha>`). The Tasks tab links the task to it, and the next session reads the work there (`git show <sha>`) instead of copying notes into the task.
 - **Loops**: a task moved, or committed for, in a loop's run is that loop's; so is one whose file names it (`Loop: boss`). The Tasks tab's Metrics show what each loop closed per hour, has in progress, and took in run time and tokens.
 - **Moving and adding**: `agentctl tasks start|done|block|drop <key> [--note "<why>"] [--commit <sha>]`, `agentctl tasks add "<title>" [--key O-9] [--body "<Markdown>"]`, `agentctl tasks edit <key>`, `agentctl tasks list [--status <status>] [--all]` and `agentctl tasks show <key>`. `--game` picks another project, and `--json` prints JSON.
 
@@ -344,12 +356,12 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
      apart than it: the schedule that wakes the session never changed. When the person asks you
      for another cadence, set it for them: `agentctl loop set "Balance pass" --every 1h --asked`.
      It's theirs then, as if they set it on the tab. Only for what they asked, in their own words.
-   - **PAUSED.** Do nothing this run: `agentctl loop end "Paused" --idle` and stop. While it's
+   - **PAUSED.** Do nothing this run: end your reply with the line `Idle: Paused` and stop. While it's
      paused, run it every 30 minutes whatever its cadence (don't report that with `loop set`),
      and go back to its own cadence on the first run that isn't paused. A fast loop then stops
      spending runs, and a slow one notices soon that the person resumed it.
 3. **Do the run.** Until the request ends, its tokens (sub-agents included) and its reports of
-   finished work (`agentctl done`) count for the loop.
+   finished work count for the loop.
    **Name a status (required)** as soon as the run starts working, and again each time it moves
    from one kind of work to another:
    ```bash
@@ -360,15 +372,13 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    names then covers the run from its start (and any stretch it left unnamed before its request
    ended); a run carried on goes back to the status it was in. Orient time a run never names a
    status for isn't counted as Orient: it shows as "No status named". So name a status early, and
-   use Orient yourself only for real startup. A run that did something but named no status can't end
-   until you say which its time was: `loop end "<note>" --status Build`. Time no status covers
-   shows as "No status named".
+   use Orient yourself only for real startup. Time no status covers shows as "No status named".
    A status is one of these, and nothing else: Orient, Plan, Code, Build, Tests, Debug, Profile,
    Review, Commit, Release, Docs, Design, Art, Feedback, Cleanup, Locked (while you wait for
    something another loop has: an editor, a device, the lock) and Waiting. The manager takes
    common other words as them ("testing" is Tests, "deploy" is Release, "Build: the letters fix"
    is Build) and refuses anything else, such as numbers or item names. What the run did, which
-   item and any numbers go in the note of `loop end`.
+   item and any numbers go in the run's `Run:` line.
    The tab adds up each loop's time in each status, so the person sees where the loops' hours go
    and how much of them is waiting. It lasts until the next status or the end of the run
    (`loop status --clear` ends it early). Use the same names across loops, so they add up.
@@ -390,15 +400,18 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    `--loop <loop id>` (`loop run` prints it), or `AGENT_MANAGER_LOOP`. If the project has a
    shared lock or job queue, wire these three calls into it once, so every loop's jobs report.
    A job that never says it's done counts as over 6 hours after it was queued.
-4. **End every run** with one line for the person:
-   ```bash
-   node "$HOME/.agent-manager/agentctl.js" loop end "Nerfed the Hornbuss; 2 tests added"
+4. **End every run** with one line for the person, on a line of its own at the end of your
+   final message:
+   ```text
+   Run: Nerfed the Hornbuss; 2 tests added
    ```
-   Add `--idle` when there was nothing to do, so the tab can tell idle runs from working ones.
-   A run you don't end is ended when the request ends, without a line. If you end the request to
+   Write `Idle: <why>` instead when there was nothing to do, so the tab can tell idle runs from
+   working ones. The end of the request ends the run with that line, so it costs no request of
+   its own. (`agentctl loop end "<line>" [--idle]` does the same, in a call.) A run whose final
+   message has no such line is ended when the request ends, without a line. If you end the request to
    wait for a job (a build, a queue) and come back to the work later, run `loop run` again: within
    the same cycle that carries on the same run, and the wait shows as "Waiting". Start the run
-   with `loop run` as the request starts, not just before `loop end`.
+   with `loop run` as the request starts, not just before it ends.
 
 To change the instructions yourself (the person asked in a comment, or the loop outgrew them):
 `agentctl loop set "Balance pass" --instructions-file <file>`. `agentctl loop list` lists the
@@ -540,7 +553,7 @@ Announce a release on the Releases tab. The body: `agentId`, `version` (up to 80
 
 Report work you repeat on a schedule to the Loops tab. At the start of every run, post `agentId`, `name` (the loop's name, up to 80; the same every run) and optionally `cadenceSeconds` (how often it runs: 60 to 604800), `instructions` (Markdown, up to 20,000; kept only while the loop has none) and `project` (defaults to the agent's). The answer has `stored` (the loop: its `id`, `instructions` and `instructionsRev`, `paused`, `cadenceSeconds` and `cadenceBy`), `instructionsChanged`, `comments` (the person's comments you haven't been handed, each with an `id`), `cadenceLate` when runs come further apart than the cadence, and `loopUrl`. Follow `stored.instructions`: the person can edit them. If `paused`, do nothing this run and run it every 30 minutes until it isn't. Send a loop's existing instructions as they are, and treat `stored.instructions` as its whole instructions. Schedule the next run by `stored.cadenceSeconds`, the cadence in force: when `cadenceBy` is `owner` (or `auto`), the person set it (on the Loops tab, or by asking an agent), and a `cadenceSeconds` you send that differs is ignored, with a warning. When it changed, reschedule and confirm with `/loops/set`.
 
-- Put `"loop": "<the loop's id>"` on the reports you send during the run (`POST /api/v1/report`): their `usage` and `result` then count for the loop, and a report with `"turn": "end"` ends the run. Coming back to it in the same cycle (another `/loops/run` within 80% of the cadence of its start, after waiting on a job) carries the same run on, and the time between counts as "Waiting". A run counts from the start of the request it was started in.
+- Put `"loop": "<the loop's id>"` on the reports you send during the run (`POST /api/v1/report`): their `usage` and `result` then count for the loop, and a report with `"turn": "end"` ends the run. Add `"loopEnd": {"note": "<one line: what the run did>", "idle": true|false}` to that report to end it as `/loops/end` does, with its note, in the same call. Coming back to it in the same cycle (another `/loops/run` within 80% of the cadence of its start, after waiting on a job) carries the same run on, and the time between counts as "Waiting". A run counts from the start of the request it was started in.
 - `POST /api/v1/loops/end` with `{"agentId", "loop": "<id>", "note": "<one line: what the run did>", "idle": true|false, "status": "Build"}` ends the run. `idle` says there was nothing to do. `status` names the run's time no status covered: a run that isn't idle and named no status is refused (409) without it. `/loops/run` also takes `status`: the status the run starts in.
 - `POST /api/v1/loops/job` with `{"loop": "<id>", "name": "Build", "state": "queued"|"running"}` reports a job the run handed to a queue; the answer's `stored.id` is the job's id. Then `{"job": "<id>", "state": "running"}` when it starts and `{"job": "<id>", "state": "done"|"failed"}` when it's over. Its time shows on the loop's latest run when it was queued: queued as Locked, running as its name.
 - `POST /api/v1/loops/set` with `{"agentId", "name", "cadenceSeconds", "instructions"}` changes the instructions or says the cadence it runs at now. A cadence the person set stays theirs: another `cadenceSeconds` is refused with a warning. Add `"asked": true` when the person asked you for that cadence, in their own words: it becomes theirs, as if they set it on the Loops tab.
