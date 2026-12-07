@@ -2200,9 +2200,11 @@ export function LoopsPage() {
   const all = loopsTotals(loops, metricDays, now);
   const counts: Partial<Record<LoopStatus, number>> = {};
   for (const l of loops) counts[statusOf(l, now)] = (counts[statusOf(l, now)] ?? 0) + 1;
-  // Loops with something wrong come first, errors before warnings; the rest keep their order.
-  const problems = new Map(loops.map((l) => [l.id, loopProblem(l, statusOf(l, now), now)?.level]));
-  const rank = (l: LoopView) => (problems.get(l.id) === 'error' ? 0 : problems.get(l.id) === 'warning' ? 1 : 2);
+  // Loops with something wrong come first, errors before warnings; loops whose agent is gone go
+  // last, since nothing runs them; the rest keep their order.
+  const statuses = new Map(loops.map((l) => [l.id, statusOf(l, now)]));
+  const problems = new Map(loops.map((l) => [l.id, loopProblem(l, statuses.get(l.id)!, now)?.level]));
+  const rank = (l: LoopView) => (statuses.get(l.id) === 'stopped' ? 3 : problems.get(l.id) === 'error' ? 0 : problems.get(l.id) === 'warning' ? 1 : 2);
   const shownLoops = [...loops].sort((a, b) => rank(a) - rank(b));
   const errors = [...problems.values()].filter((p) => p === 'error').length;
   const warnings = [...problems.values()].filter((p) => p === 'warning').length;
