@@ -300,6 +300,11 @@ describe('reporting', () => {
     expect((await send({ usage: usage(5), managerUsage: { requests: 1, sources: [{ source: 'done', written: -4 }] } })).status).toBe(400);
   });
 
+  it('says which loop a usage report counted for, so the Reporting tab can add up loops', async () => {
+    await send({ state: 'working', usage: usage(500), loop: '0123456789abcdef0123456789abcdef' });
+    expect((await read()).usage[0]).toMatchObject({ agentId: 'pc/claude/s1', loop: '0123456789abcdef0123456789abcdef' });
+  });
+
   it('keeps a running total of tokens per model on the agent', async () => {
     await send({ usage: usage(500) });
     await send({ usage: [...usage(5), { model: 'claude-haiku-5-5', input: 1, output: 2, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0 }] });

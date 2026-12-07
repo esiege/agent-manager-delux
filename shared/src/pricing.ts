@@ -1,6 +1,6 @@
 // What tokens would cost at Anthropic's API list prices, in US dollars per million tokens.
 // On a Claude subscription nothing is billed per token: this is what the same work would cost
-// on the API, which is still the fairest way to compare projects. Prices as of 2026-10.
+// on the API, which is still the fairest way to compare projects. Prices as of 2026-12.
 
 import type { TokenUsage } from './contract';
 
@@ -14,6 +14,8 @@ interface Price {
 const PRICES: [prefix: string, price: Price][] = [
   ['claude-fable-5-1', { input: 10, output: 50, cacheRead: 0.25 }],
   ['claude-mythos-5-1', { input: 10, output: 50, cacheRead: 0.25 }],
+  ['claude-fable-5-2', { input: 8, output: 40, cacheRead: 0.2 }],
+  ['claude-mythos-5-2', { input: 8, output: 40, cacheRead: 0.2 }],
   ['claude-fable-5', { input: 10, output: 50, cacheRead: 1 }],
   ['claude-mythos-5', { input: 10, output: 50, cacheRead: 1 }],
   ['claude-opus-5-5', { input: 4, output: 20, cacheRead: 0.2 }],
@@ -22,7 +24,7 @@ const PRICES: [prefix: string, price: Price][] = [
   ['claude-opus-4-7', { input: 5, output: 25, cacheRead: 0.5 }],
   ['claude-opus-4-6', { input: 5, output: 25, cacheRead: 0.5 }],
   ['claude-opus-4-5', { input: 5, output: 25, cacheRead: 0.5 }],
-  ['claude-sonnet-5-5', { input: 2, output: 10, cacheRead: 0.2 }],
+  ['claude-sonnet-5-5', { input: 2, output: 10, cacheRead: 0.1 }],
   ['claude-sonnet-5', { input: 2, output: 10, cacheRead: 0.2 }],
   ['claude-sonnet-4', { input: 3, output: 15, cacheRead: 0.3 }],
   ['claude-haiku-5-5', { input: 0.1, output: 0.5, cacheRead: 0.01 }],

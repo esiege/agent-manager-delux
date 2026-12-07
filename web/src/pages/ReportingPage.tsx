@@ -36,12 +36,14 @@ import { Link } from 'react-router';
 import { createColumnHelper, getCoreRowModel, getSortedRowModel, useReactTable } from '@tanstack/react-table';
 import { Area, AreaChart, ResponsiveContainer, Tooltip as ChartTooltip } from 'recharts';
 import { ComputerUsage, useComputers } from '../components/ComputerUsage';
+import { LoopCosts } from '../components/LoopCosts';
 import { DataTable } from '../components/DataTable';
 import { MemoryBreakdown } from '../components/MemoryBreakdown';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
+import { buildLoopCosts } from '../lib/loopCosts';
 import { allowancePerDay, calibrate, DEFAULT_PLAN, MAX_20X_WEEKLY, weeklyAllowance, type PlanSettings } from '../lib/plans';
 import {
   buildRate,
@@ -74,6 +76,9 @@ const PERIODS = [
 ];
 type Period = (typeof PERIODS)[number];
 const DEFAULT_PERIOD = '43200';
+
+const loadLoops = (signal: AbortSignal) => api.loops(signal);
+const loadTasks = (signal: AbortSignal) => api.tasks(signal);
 
 /** Periods of a day or less reload often, to stay current; longer ones every 5 minutes. */
 const SHORT_POLL_MS = 30_000;
@@ -969,6 +974,13 @@ export function ReportingPage() {
   const allProjects = useMemo(() => (data ? buildReport(data, { project: null }).projects : []), [data]);
   // Each PC's last reading, for Computer usage and Memory.
   const computers = useComputers();
+  // The loops and the tasks they closed, for the Loops section.
+  const loopsPoll = usePolling('reporting:loops', loadLoops, { intervalMs: LONG_POLL_MS });
+  const tasksPoll = usePolling('reporting:tasks', loadTasks, { intervalMs: LONG_POLL_MS });
+  const loopCosts = useMemo(
+    () => (data && loopsPoll.data ? buildLoopCosts(data, loopsPoll.data.loops, tasksPoll.data?.tasks ?? null, { project, minutes }) : null),
+    [data, loopsPoll.data, tasksPoll.data, project, minutes],
+  );
 
   // Plan or API is how this browser's owner pays, not a filter of the view: kept in the browser.
   const [billing, setBilling] = useLocalStorage<'api' | 'plan'>({ key: 'am-reporting-billing', defaultValue: 'api', getInitialValueInEffect: false });
@@ -1053,6 +1065,7 @@ export function ReportingPage() {
           <Stack gap="md">
             <Breakdown report={report} plan={plan} />
             <Stories report={report} />
+            <LoopCosts costs={loopCosts} perDay={allowancePerDay(settings)} period={period.text} />
             <ManagerCost manager={report.manager} bucket={report.bucket} project={project} />
           </Stack>
         </>

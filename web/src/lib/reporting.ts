@@ -145,7 +145,7 @@ export interface ManagerReport {
 }
 
 /** A source's tokens as usage, for the weighting plan usage uses. */
-function managerCost(model: string | null, s: ManagerSourceUsage): number {
+export function managerCost(model: string | null, s: ManagerSourceUsage): number {
   return model ? (costOf({ model, input: 0, output: s.written, cacheWrite: s.added, cacheWrite1h: 0, cacheRead: s.reread }) ?? 0) : 0;
 }
 
@@ -186,7 +186,7 @@ function localDay(ms: number): string {
 }
 
 /** The bucket a time falls in: its minute, hour or day, or the Monday of its week. */
-function bucketOf(ms: number, bucket: Bucket): string {
+export function bucketOf(ms: number, bucket: Bucket): string {
   if (bucket === 'day') return localDay(ms);
   const d = new Date(ms);
   if (bucket === 'minute' || bucket === 'hour') {
@@ -199,10 +199,13 @@ function bucketOf(ms: number, bucket: Bucket): string {
   return localDay(d.getTime());
 }
 
+/** The bars of a chart over time: by minute up to an hour, by hour up to a day, by week past 60 days. */
+export const bucketFor = (minutes: number, days: number): Bucket => (minutes <= 60 ? 'minute' : minutes <= 1440 ? 'hour' : days > 60 ? 'week' : 'day');
+
 const STEP_MS: Record<Bucket, number> = { minute: 60_000, hour: 3600_000, day: 86_400_000, week: 86_400_000 };
 
 /** Every bucket of the last `minutes`, oldest first. */
-function buckets(nowMs: number, minutes: number, bucket: Bucket): string[] {
+export function buckets(nowMs: number, minutes: number, bucket: Bucket): string[] {
   const out: string[] = [];
   const step = STEP_MS[bucket];
   for (let i = Math.ceil((minutes * 60_000) / step) - 1; i >= 0; i--) {
@@ -244,7 +247,7 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
   /** Less than the data's whole days: what's before `since` is left out here. */
   const clip = minutes < data.days * 1440;
   const since = nowMs - minutes * 60_000;
-  const bucket: Bucket = minutes <= 60 ? 'minute' : minutes <= 1440 ? 'hour' : data.days > 60 ? 'week' : 'day';
+  const bucket = bucketFor(minutes, data.days);
   const { agents, root, projectOf } = lookup(data.agents);
   const sort = (agentId: string, declared: WorkType | null, texts: (string | null | undefined)[]) => {
     const r = root(agentId);
