@@ -2,6 +2,9 @@
 
 import { LOOP_MAX_SECONDS, LOOP_MIN_SECONDS } from './contract';
 
+/** The longest line loopSummary takes from the instructions: their whole first sentence, short of a wall of text. */
+export const LOOP_SUMMARY_TAKEN_LENGTH = 280;
+
 const UNIT_SECONDS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86_400 };
 
 /**
@@ -38,7 +41,8 @@ export function cadenceFlag(seconds: number): string {
 
 /**
  * One line on what a loop does, for under its name: the owner's own, else the instructions' goal
- * ("Goal: ..."), else their first line of prose. Null with neither.
+ * ("Goal: ..."), else their first line of prose: its first sentence, whole up to
+ * LOOP_SUMMARY_TAKEN_LENGTH. Null with neither.
  */
 export function loopSummary(loop: { summary?: string | null; instructions: string | null }): string | null {
   if (loop.summary) return loop.summary;
@@ -59,7 +63,8 @@ export function loopSummary(loop: { summary?: string | null; instructions: strin
     .trim();
   if (!plain) return null;
   const sentence = plain.match(/^.+?[.!?](?=\s|$)/)?.[0] ?? plain;
-  return sentence.length <= 140 ? sentence : `${sentence.slice(0, 139).replace(/\s+\S*$/, '')}…`;
+  const max = LOOP_SUMMARY_TAKEN_LENGTH;
+  return sentence.length <= max ? sentence : `${sentence.slice(0, max - 1).replace(/\s+\S*$/, '')}…`;
 }
 
 /**
