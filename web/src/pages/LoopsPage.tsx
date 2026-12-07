@@ -482,6 +482,13 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
   const idle = !going && !lost && shown && status !== 'paused' && status !== 'stopped' ? idleAfter(loop, shown, now) : null;
   if (idle) parts.push([IDLE, (idle.to - idle.from) / 1000]);
   const total = parts.reduce((sum, [, s]) => sum + s, 0);
+  // Beside its idle time the run is drawn on a square-root scale, as in the Runs tab, so a few
+  // seconds' work after minutes idle still shows. The text and tooltip keep the real times.
+  const idleSeconds = idle ? (idle.to - idle.from) / 1000 : 0;
+  const runSeconds = total - idleSeconds;
+  const runShare = idleSeconds > 0 && runSeconds > 0 ? Math.sqrt(runSeconds / total) : 1;
+  const drawn: [string, number][] = runShare < 1 ? parts.map(([name, s]) => [name, name === IDLE ? 1 - runShare : (s / runSeconds) * runShare]) : parts;
+  const drawnTotal = drawn.reduce((sum, [, s]) => sum + s, 0);
   const sinceRun = loop.lastRunAt ? now - Date.parse(loop.lastRunAt) : 0;
   const hand = cadenceHand(loop, status, sinceRun);
   let fraction = shown ? 1 : 0;
@@ -511,18 +518,19 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
   } else {
     small = 'never ran';
   }
-  // Each status an arc of the ring, in turn, with a hairline between them.
-  const gap = parts.length > 1 ? 1.5 : 0;
+  // Each status an arc of the ring, in turn, with a hairline between them. The hairline never
+  // takes a status's whole arc: a short one keeps a sliver.
+  const gap = drawn.length > 1 ? 1.5 : 0;
   let at = 0;
-  const arcs = parts.map(([name, seconds]) => {
-    const length = total > 0 ? (seconds / total) * fraction * CIRCUMFERENCE : 0;
-    const arc = { name, start: at, length: Math.max(0, length - gap) };
+  const arcs = drawn.map(([name, weight]) => {
+    const length = drawnTotal > 0 ? (weight / drawnTotal) * fraction * CIRCUMFERENCE : 0;
+    const arc = { name, start: at, length: Math.max(name === IDLE ? 0 : Math.min(length, 2), length - gap) };
     at += length;
     return arc;
   });
   // Past its cadence the ring turns into a spiral, a turn inward for each cadence gone by.
   const turns = hand ? Math.min(SPIRAL_TURNS, sinceRun / ((loop.cadenceSeconds ?? 1) * 1000)) : 0;
-  const spiral = shown && turns > 1 ? spiralArcs(parts, total, turns) : null;
+  const spiral = shown && turns > 1 ? spiralArcs(drawn, drawnTotal, turns) : null;
   // The hand is the pen: it takes the color of the status the loop is in now, black while it's idle.
   const drawing = current ?? (parts.length ? parts[parts.length - 1]![0] : null);
   const pen = drawing ? (drawing === IDLE ? IDLE_COLOR : colorOf(drawing)) : null;
