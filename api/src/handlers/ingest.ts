@@ -197,7 +197,7 @@ export const report: Handler = async (req, ctx) => {
       await deliverProjectComments(ctx, agent, at, publicOrigin(req, ctx.env));
     }
     const loop = input.loop
-      ? await countForLoop(ctx, input.loop, agent, { usage: input.usage, manager: input.managerUsage, engine: input.engine, result: workResult, ended: Boolean(ended) || input.turn === 'end', at })
+      ? await countForLoop(ctx, input.loop, agent, { usage: input.usage, manager: input.managerUsage, engine: input.engine, result: workResult, ended: Boolean(ended) || input.turn === 'end', end: input.loopEnd, at })
       : null;
     // Tokens outside a run: a loop's session between runs, or a sub-agent that outlived its run. Best
     // effort: the report counts whatever happens to the loop's.

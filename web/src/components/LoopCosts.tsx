@@ -144,10 +144,10 @@ function StatHeads({ first, second, extra }: { first: string; second?: string; e
       {second && <Table.Th>{second}</Table.Th>}
       {extra}
       <Head tip="Runs that ended in the period.">Runs</Head>
-      <Head tip="Runs that had nothing to do (loop end --idle).">Idle</Head>
+      <Head tip="Runs that had nothing to do (an Idle: line, or loop end --idle).">Idle</Head>
       <Head tip="How long a run with work took, on average.">Per run</Head>
       <Head tip="Tasks closed, as the Tasks tab credits them.">Tasks</Head>
-      <Head tip="Reports of finished work (agentctl done), from the loop's session and its sub-agents.">Done</Head>
+      <Head tip="Reports of finished work (a commit, or agentctl done), from the loop's session and its sub-agents.">Done</Head>
       <Head tip="Everything the loop used: its runs, its session between runs, and the sub-agents it started.">Tokens</Head>
       <Head tip={`Per run with work. ${PER_DAY_TIP}`}>Per work run</Head>
       <Head tip={`Per task closed. ${PER_DAY_TIP}`}>Per task</Head>

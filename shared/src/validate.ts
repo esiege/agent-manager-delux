@@ -13,6 +13,7 @@ import {
   standardLoopStatus,
   LOOP_JOB_STATES,
   type LoopJobInput,
+  type LoopRunEnd,
   type LoopJobState,
   LOOP_ID,
   LOOP_TITLE_LENGTH,
@@ -228,6 +229,17 @@ function run<T>(body: unknown, what: string, fn: (r: Reader) => T): Result<T> {
   }
 }
 
+/** A report's loopEnd: how the run ended, said in the agent's final message. */
+function readLoopRunEnd(raw: Record<string, unknown>, warnings: string[]): LoopRunEnd {
+  const r = new Reader(raw, 'loopEnd');
+  const idle = r.optionalBool('idle') ?? false;
+  const note = r.optionalString('note', LIMITS.loopNoteLength, { truncate: true })?.trim() || (idle ? 'Nothing to do' : '');
+  if (!note) throw new Invalid('loopEnd.note is required: one line on what the run did');
+  ignoreExtra(r);
+  warnings.push(...r.warnings);
+  return { note, idle };
+}
+
 function readResult(raw: Record<string, unknown>, warnings: string[]): WorkResultInput {
   const r = new Reader(raw, 'result');
   const title = r.requiredString('title', 10_000).slice(0, LIMITS.resultTitleLength);
@@ -365,6 +377,8 @@ export function validateReport(body: unknown): Result<ReportInput> {
     const workType = r.get('workType') === null ? null : r.oneOf<WorkType>('workType', WORK_TYPES, false);
     const loop = r.optionalString('loop', 32) ?? undefined;
     if (loop !== undefined && !LOOP_ID.test(loop)) throw new Invalid('loop must be a loop id, as POST /api/v1/loops/run returned it');
+    const rawLoopEnd = r.optionalObject('loopEnd');
+    const loopEnd = rawLoopEnd ? readLoopRunEnd(rawLoopEnd, r.warnings) : undefined;
     const rawUsage = r.get('usage');
     const usage = rawUsage === undefined || rawUsage === null ? undefined : readUsage(rawUsage);
     const rawManager = r.get('managerUsage');
@@ -403,6 +417,7 @@ export function validateReport(body: unknown): Result<ReportInput> {
     if (result !== undefined) value.result = result;
     if (workType !== undefined) value.workType = workType;
     if (loop !== undefined) value.loop = loop;
+    if (loopEnd && loop !== undefined) value.loopEnd = loopEnd;
     if (usage?.length) value.usage = usage;
     if (managerUsage && (managerUsage.requests > 0 || managerUsage.sources.length > 0)) value.managerUsage = managerUsage;
     if (engine) value.engine = engine;
@@ -1286,17 +1301,17 @@ function statusField(r: Reader, field = 'status', lenient = false): string | und
   if (!name && lenient) {
     r.warnings.push(
       `${field} "${status}" isn't one of the statuses, so the run started without one. Name one now with \`agentctl loop status\`: ${LOOP_STATUSES.join(', ')}. ` +
-        'Put the details (what, which item, numbers) in the note of `loop end` instead.',
+        'Put the details (what, which item, numbers) in the run\'s `Run:` line instead.',
     );
     return undefined;
   }
   if (!name) {
     throw new Invalid(
       `${field} "${status}" isn't one of the statuses. Use one of: ${LOOP_STATUSES.join(', ')}. ` +
-        'Put the details (what, which item, numbers) in the note of `loop end` instead.',
+        'Put the details (what, which item, numbers) in the run\'s `Run:` line instead.',
     );
   }
-  if (name !== status) r.warnings.push(`${field} "${status}" was taken as "${name}": next time say ${name}, and put details in the note of \`loop end\``);
+  if (name !== status) r.warnings.push(`${field} "${status}" was taken as "${name}": next time say ${name}, and put details in the run's \`Run:\` line`);
   return name;
 }
 

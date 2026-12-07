@@ -4,9 +4,9 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 25;
+export const INSTRUCTIONS_VERSION = 26;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
-export const INSTRUCTIONS_UPDATED = '2026-12-04';
+export const INSTRUCTIONS_UPDATED = '2026-12-07';
 
 export const AGENT_KINDS = ['claude-code', 'openclaw', 'service', 'other'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
@@ -213,6 +213,12 @@ export interface ReportInput {
   result?: WorkResultInput;
   /** The loop (its id, from POST /api/v1/loops/run) this work is a run of: its tokens and finished work count for the loop. */
   loop?: string;
+  /**
+   * The end of that run, from the agent's final message (a "Run: ..." or "Idle: ..." line), sent
+   * with the end of its request: the run ends as `agentctl loop end` would end it, without the request
+   * that call costs. Only with `loop` and `turn: "end"`.
+   */
+  loopEnd?: LoopRunEnd;
   /** The kind of work the agent is doing, for the Reporting tab. */
   workType?: WorkType | null;
   /** Tokens used since the agent's last report that carried usage, one entry per model. */
@@ -2419,6 +2425,12 @@ export function cadenceAllowedGapSeconds(seconds: number): number {
 }
 
 /** POST /api/v1/loops/end, with a machine key: the run is over. */
+/** How a run ended, said in its final message: the line for the person, and whether there was nothing to do. */
+export interface LoopRunEnd {
+  note: string;
+  idle: boolean;
+}
+
 export interface LoopEndInput {
   agentId: string;
   /** The loop's id. */

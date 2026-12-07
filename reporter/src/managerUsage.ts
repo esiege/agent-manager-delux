@@ -172,7 +172,7 @@ function resultText(content: unknown): string {
  * too: from its first line to its last, or its one line of --json. Its instructions are most of the
  * manager's output, so they're worth finding in a mixed command.
  */
-const LOOP_RUN_OUTPUT = /Loop "[^\n]*", run \d+: \S+[\s\S]*?\(add --idle if there was nothing to do\)|^\{"id":"[0-9a-f]{32}","runId":.*$/gm;
+const LOOP_RUN_OUTPUT = /Loop "[^\n]*", run \d+: \S+[\s\S]*?if there was nothing to do\)|^\{"id":"[0-9a-f]{32}","runId":.*$/gm;
 
 export function loopRunOutputChars(text: string): number[] {
   return [...text.matchAll(LOOP_RUN_OUTPUT)].map((m) => m[0].length);
