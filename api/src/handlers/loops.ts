@@ -41,6 +41,7 @@ import {
   tokenCount,
   formatCadence,
   cadenceFlag,
+  loopPurpose,
   type LoopReviewJob,
   type LoopReviewOrder,
   type LoopReviewSuggestion,
@@ -1175,7 +1176,13 @@ const REVIEW_RULES =
 /** What a reviewer is asked to do: the loop's instructions, the numbers, what they show, the questions, and the shape of the answer. */
 export function reviewPrompt(loop: Loop, review: LoopReview): string {
   const quoted = `"${loop.name}"`;
+  // The instructions are the agent's own and can drift from what the person wants the loop for.
+  const purpose = loopPurpose(loop);
   const body =
+    (purpose
+      ? `## What the person says the loop is for\n${purpose}\n` +
+        `The instructions below are the agent's to write, and can drift from this. Where they or the runs have grown beyond it (duties that belong to another loop, a new kind of work), report that as an issue and say where the work belongs.\n\n`
+      : '') +
     `## The loop's instructions${loop.instructions ? ` (revision ${loop.instructionsRev})` : ''}\n${loop.instructions ?? '(None saved with the manager. Find what the loop follows in the project: a skill, a prompt file.)'}\n\n` +
     `## What the manager has on the loop\n${review.facts}\n\n` +
     `## What the numbers show\n${review.findings.length ? review.findings.map((f, i) => `${i + 1}. [${f.severity}] ${f.title}. ${f.detail}`).join('\n') : 'Nothing stands out.'}\n\n` +
