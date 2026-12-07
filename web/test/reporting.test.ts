@@ -78,7 +78,8 @@ describe('buildReport', () => {
       { project: 'game', tokens: 3600, sessionTokens: 10_000 },
       { project: 'site', tokens: 1600, sessionTokens: 30_000 },
     ]);
-    expect(m.byDay.at(-1)).toMatchObject({ instructions: 4000, commands: 1200 });
+    // The chart counts uncached tokens only: command lines written and agentctl's output.
+    expect(m.byDay.at(-1)).toEqual({ day: expect.any(String), written: 200, printed: 100 });
     // The project and model filters apply.
     expect(buildReport(withManager, { project: 'site' }).manager.tokens).toBe(1600);
     expect(buildReport(withManager, { project: null, model: 'claude-sonnet-5-5' }).manager.counted).toBe(false);
@@ -87,7 +88,7 @@ describe('buildReport', () => {
     expect(e).toMatchObject({ tokens: 5200 + 2030, extraRequests: 1, extraTokens: 2000 });
     expect(e.bySource.find((r) => r.source === 'loop status')).toMatchObject({ extraRequests: 1, extraTokens: 2000, tokens: 2030 });
     expect(e.bySource.find((r) => r.source === 'loop status')!.cost).toBeCloseTo((20 * 20 + 10 * 4 * 1.25 + 2000 * 0.2) / 1e6);
-    expect(e.byDay.at(-1)).toMatchObject({ instructions: 4000, commands: 1230, extra: 2000 });
+    expect(e.byDay.at(-1)).toMatchObject({ written: 220, printed: 110 });
     // Their weighted part, for the share of plan usage the Extra requests card shows.
     expect(e.extraCost).toBeCloseTo((2000 * 0.2) / 1e6);
   });

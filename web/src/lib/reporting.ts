@@ -125,12 +125,11 @@ export interface ManagerProjectRow {
   sessionTokens: number;
 }
 
+/** Uncached only: the command lines the agents wrote and what agentctl printed. Re-reads are cache reads. */
 export interface ManagerDayRow {
   day: string;
-  instructions: number;
-  commands: number;
-  /** Extra requests: what the requests made only to carry on after an agentctl call read. */
-  extra: number;
+  written: number;
+  printed: number;
 }
 
 /** What Agent Manager Delux itself cost, from the reports that counted it (agentctl versions since it was added). */
@@ -299,7 +298,7 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
   const manager: ManagerReport = { counted: false, tokens: 0, cost: 0, sessionTokens: 0, sessionCost: 0, newTokens: 0, sessionNewTokens: 0, requests: 0, calls: 0, extraRequests: 0, extraTokens: 0, extraCost: 0, bySource: [], byProject: [], byDay: [] };
   const managerSources = new Map<string, ManagerRow>();
   const managerProjects = new Map<string, ManagerProjectRow>();
-  const managerDays = new Map<string, ManagerDayRow>([...days.keys()].map((day) => [day, { day, instructions: 0, commands: 0, extra: 0 }]));
+  const managerDays = new Map<string, ManagerDayRow>([...days.keys()].map((day) => [day, { day, written: 0, printed: 0 }]));
   const stories = new Map<string, StoryRow>();
   /**
    * A request's story is the one its session had when it ended. One with none stays under the
@@ -404,8 +403,8 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
         if (extraTokens) manager.extraCost += managerCost(m.model, { source: src.source, calls: 0, written: 0, added: 0, reread: 0, extraTokens });
         p.tokens += tokens;
         if (day) {
-          day.extra += extraTokens;
-          day[src.source === 'instructions' ? 'instructions' : 'commands'] += tokens - extraTokens;
+          day.written += src.written;
+          day.printed += src.added;
         }
       }
     }
