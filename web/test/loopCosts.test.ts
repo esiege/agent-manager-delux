@@ -91,6 +91,29 @@ describe('buildLoopCosts', () => {
     expect(sonnet.workHours).toBeCloseTo(10 / 60);
   });
 
+  it('splits a model by the effort its runs ran at, and counts the loop once on it', () => {
+    const high = { ...run(2, 10, SONNET, false, [reads(SONNET)]), engines: [{ model: SONNET, effort: 'high' }] };
+    const r = buildLoopCosts(data(usage()), [loop({ runs: [high, run(3, 5, SONNET, true), run(5, 30, OPUS, false, [reads(OPUS)])] })], null, { project: null, minutes: 24 * 60 });
+    const row = r.loops[0]!;
+    expect(row.byModel.map((m) => `${m.model} ${m.effort}`)).toEqual([`${OPUS} medium`, `${SONNET} medium`, `${SONNET} high`]);
+    expect(row.byModel.find((m) => m.effort === 'high')!.runs).toBe(1);
+    // Its latest run's effort, and the reports since go with it.
+    expect(row.effort).toBe('high');
+    expect(row.byModel.find((m) => m.effort === 'high')!.byKind.subagents.cost).toBeCloseTo(0.8);
+    expect(r.models.find((m) => m.model === SONNET)!.loops).toBe(1);
+    expect(r.models.find((m) => m.model === SONNET)!.runs).toBe(2);
+  });
+
+  it("counts its sub-agents a run, and their time, from its kept runs", () => {
+    const withSubs = (r: LoopRun, count: number, seconds?: number): LoopRun => ({ ...r, subagents: { count, ...(seconds !== undefined ? { seconds } : {}), usage: [] } });
+    const kept = [withSubs(runs[0]!, 2, 600), withSubs(runs[1]!, 0), withSubs(runs[2]!, 1)];
+    const row = buildLoopCosts(data(usage()), [loop({ runs: kept, subCountedAt: iso(10) } as Partial<LoopView>)], null, { project: null, minutes: 24 * 60 }).loops[0]!;
+    expect(row.sub).toEqual({ runs: 3, count: 3, seconds: 600, timed: 2 });
+    // Not recounted: only the runs that have them.
+    const old = buildLoopCosts(data(usage()), [loop({ runs: [withSubs(runs[0]!, 2, 600), runs[1]!, runs[2]!] })], null, { project: null, minutes: 24 * 60 }).loops[0]!;
+    expect(old.sub).toEqual({ runs: 1, count: 2, seconds: 600, timed: 2 });
+  });
+
   it('flags sub-agents on a pricier model than the session, and splits by model', () => {
     const r = buildLoopCosts(data(usage()), [loop({ runs })], null, { project: null, minutes: 24 * 60 });
     const keys = r.loops[0]!.flags.map((f) => f.key);

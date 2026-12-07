@@ -25,7 +25,6 @@ import {
   shownLoopStatus,
   managerKinds,
   managerPart,
-  subagentPart,
   runManagerTokens,
   totalTokens,
   wholeRunUsage,
@@ -249,77 +248,19 @@ function engineText(e: RunEngine): string {
 
 const enginesText = (run: LoopRun) => (run.engines?.length ? run.engines.map(engineText).join(', ') : null);
 
-/** Order of efforts, for sorting the comparison. */
-const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
-
-/**
- * The loop's ended runs grouped by the model and effort they ran at (runs that switched mid-way are
- * left out), so a change of effort can be weighed: how long a run with work took, and its tokens.
- */
-function EngineComparison({ loop, now }: { loop: LoopView; now: number }) {
-  const groups = new Map<string, { engine: RunEngine; runs: number; idle: number; seconds: number; worked: number; tokens: number; sub: Record<string, number> }>();
-  for (const r of loop.runs) {
-    if (r.engines?.length !== 1 || runGoing(loop, r, now)) continue;
-    const e = r.engines[0]!;
-    const key = `${e.model}|${e.effort ?? ''}`;
-    const g = groups.get(key) ?? { engine: e, runs: 0, idle: 0, seconds: 0, worked: 0, tokens: 0, sub: {} };
-    g.runs++;
-    g.tokens += tokensOf(wholeRunUsage(r));
-    for (const u of r.subagents?.usage ?? []) g.sub[u.model] = (g.sub[u.model] ?? 0) + tokensOf([u]);
-    if (r.idle) g.idle++;
-    else {
-      g.worked++;
-      g.seconds += runSpanSeconds(loop, r, now);
-    }
-    groups.set(key, g);
-  }
-  if (groups.size === 0) return null;
-  const rows = [...groups.values()].sort((a, b) => a.engine.model.localeCompare(b.engine.model) || EFFORT_ORDER.indexOf(a.engine.effort ?? '') - EFFORT_ORDER.indexOf(b.engine.effort ?? ''));
+/** Where its runs by model and effort, and its sub-agents, are: the Reporting tab's row for it. */
+function ByModelLink({ loop }: { loop: LoopView }) {
   return (
-    <Paper withBorder radius="sm" p="xs">
-      <Text size="xs" fw={600} mb={4}>
-        By model and effort, as its runs really ran (the last {loop.runs.length} runs kept)
-      </Text>
-      <Table fz="xs" verticalSpacing={2} horizontalSpacing="sm" style={NUMERIC}>
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>Ran on</Table.Th>
-            <Table.Th>Runs</Table.Th>
-            <Table.Th>With work</Table.Th>
-            <Table.Th>Run with work, on average</Table.Th>
-            <Table.Th>Tokens a run, on average</Table.Th>
-            <Table.Th>
-              <Tooltip label="The part of those tokens its sub-agents used, and the models they ran on: a sub-agent runs on the model its definition or its caller names, else on the session's." multiline maw={300} openDelay={300}>
-                <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>Sub-agents</span>
-              </Tooltip>
-            </Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {rows.map((g) => (
-            <Table.Tr key={`${g.engine.model}|${g.engine.effort}`}>
-              <Table.Td>{engineText(g.engine)}</Table.Td>
-              <Table.Td>{g.runs}</Table.Td>
-              <Table.Td>{g.worked}</Table.Td>
-              <Table.Td>{g.worked ? span((g.seconds / g.worked) * 1000) : '–'}</Table.Td>
-              <Table.Td>{formatCount(Math.round(g.tokens / g.runs))}</Table.Td>
-              <Table.Td>{subText(g.sub, g.tokens) ?? '–'}</Table.Td>
-            </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
-      <Text size="xs" c="dimmed" mt={4}>
-        A run&apos;s tokens are all it used: its requests, its sub-agents, and its session&apos;s work until the next run.{' '}
-        <Anchor
-          component={Link}
-          to={`/reporting?${new URLSearchParams({ period: '10080', ...(loop.project ? { project: loop.project } : {}), view: 'loops' })}`}
-          state={flashState([`loop-cost-${loop.id}`])}
-          size="xs"
-        >
-          By model over time, and what each part costs, on the Reporting tab
-        </Anchor>
-      </Text>
-    </Paper>
+    <Text size="xs">
+      <Anchor
+        component={Link}
+        to={`/reporting?${new URLSearchParams({ period: '10080', ...(loop.project ? { project: loop.project } : {}), view: 'loops' })}`}
+        state={flashState([`loop-cost-${loop.id}`])}
+        size="xs"
+      >
+        Its runs by model and effort, its sub-agents and what each part costs, on the Reporting tab
+      </Anchor>
+    </Text>
   );
 }
 
@@ -356,46 +297,6 @@ function runSubagentLine(run: LoopRun): string | null {
   const share = subText(byModel, tokensOf(wholeRunUsage(run)));
   const who = `${s.count} sub-agent${s.count === 1 ? '' : 's'}${s.seconds ? `, ${span(s.seconds * 1000)} of their time in all` : ''}`;
   return `${who}${s.usage.length ? `: ${formatCount(tokensOf(s.usage))} tokens, ${share ?? 'none'} of the run's` : ''}`;
-}
-
-/** What the loop's sub-agents do: part of what its runs use, on the models they ran on. */
-function SubagentPart({ loop }: { loop: LoopView }) {
-  const part = subagentPart(
-    loop.runs.filter((r) => r.endedAt),
-    Boolean(loop.subCountedAt),
-  );
-  if (!part || part.all <= 0) return null;
-  const label = (
-    <Tooltip
-      label="Sub-agents its runs started, in the run or after it: their tokens are part of what its runs use, and their finished work counts for the run. A sub-agent runs on the model its definition or its caller names, else on the session's."
-      multiline
-      maw={340}
-      openDelay={300}
-    >
-      <Text span size="xs" fw={600} c="var(--mantine-color-text)" style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
-        Sub-agents:
-      </Text>
-    </Tooltip>
-  );
-  if (!part.count && !part.tokens) {
-    return (
-      <Text size="xs" c="dimmed">
-        {label} none in its last {part.runs} runs.
-      </Text>
-    );
-  }
-  const share = part.tokens / part.all;
-  return (
-    <Text size="xs" c="dimmed" style={NUMERIC}>
-      {label} {(part.count / part.runs).toFixed(1)} a run{part.timed ? `, ${span((part.seconds / part.timed) * 1000)} each on average` : ''},{' '}
-      {share < 0.001 ? 'under 0.1%' : `${Math.round(share * 100)}%`} of what its runs use (
-      {part.byModel
-        .filter(([, t]) => t >= 0.01 * part.tokens)
-        .map(([m, t]) => `${modelLabel(m)} ${Math.round((t / part.tokens) * 100)}%`)
-        .join(', ')}
-      ), over the last {part.runs} runs.
-    </Text>
-  );
 }
 
 /** Runs a loop's own manager part is worth an average over. */
@@ -1699,8 +1600,7 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
           </Group>
         ))}
       </Group>
-      <EngineComparison loop={loop} now={now} />
-      <SubagentPart loop={loop} />
+      <ByModelLink loop={loop} />
       <ManagerPart loop={loop} />
       <Checkbox
         size="xs"

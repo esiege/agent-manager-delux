@@ -88,31 +88,62 @@ function Stat({ label, value, note }: { label: string; value: string; note?: Rea
   );
 }
 
-function ModelName({ model }: { model: string }) {
+/** A model, and the effort its runs ran at when given: "Opus 5.5 · medium". */
+function ModelName({ model, effort }: { model: string; effort?: string | null }) {
   return (
     <Group gap={6} wrap="nowrap">
       <span aria-hidden style={{ width: 10, height: 10, borderRadius: 2, background: modelColor(model), flexShrink: 0 }} />
-      <span>{nameOf(model)}</span>
+      <span style={{ whiteSpace: 'nowrap' }}>
+        {nameOf(model)}
+        {effort && (
+          <Text span size="xs" c="dimmed">
+            {' '}
+            · {effort}
+          </Text>
+        )}
+      </span>
     </Group>
   );
 }
 
-/** The sub-agents' share, and the models they ran on when not the session's. */
-function SubShare({ s, model }: { s: LoopStats; model: string | null }) {
-  const others = Object.entries(s.subModels)
-    .filter(([m, v]) => m !== model && v.cost > 0.01 * s.spend.cost)
-    .sort((a, b) => modelRank(a[0]) - modelRank(b[0]));
+/** "18 min", "40 s": a sub-agent's time. */
+const minutes = (seconds: number) => (seconds < 60 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`);
+
+/**
+ * The sub-agents' share of its weighted tokens, and under it how many a run started; hover for
+ * their time and the models they ran on.
+ */
+function SubShare({ s }: { s: LoopStats }) {
   const text = pct(s.byKind.subagents.cost, s.spend.cost);
-  if (!others.length || !model) return <>{text}</>;
+  const sub = s.byKind.subagents.cost;
+  const models = Object.entries(s.subModels)
+    .filter(([, v]) => v.cost > 0.01 * sub)
+    .sort((a, b) => b[1].cost - a[1].cost);
+  const perRun = s.sub.runs ? s.sub.count / s.sub.runs : null;
+  const lines = [
+    perRun !== null && `${perRun < 0.05 && perRun > 0 ? '<0.1' : perRun.toFixed(1)} a run, over its last ${s.sub.runs} kept runs${s.sub.timed ? `: ${minutes(s.sub.seconds / s.sub.timed)} each on average` : ''}`,
+    models.length > 0 && `Ran on ${models.map(([m, v]) => `${nameOf(m)} ${pct(v.cost, sub)}`).join(', ')}`,
+  ].filter((l): l is string => Boolean(l));
+  const shown = (
+    <>
+      {text}
+      {perRun !== null && perRun > 0 && (
+        <Text size="xs" c="dimmed">
+          {perRun < 0.05 ? '<0.1' : perRun.toFixed(1)} a run
+        </Text>
+      )}
+    </>
+  );
+  if (!lines.length) return shown;
   return (
-    <Tooltip label={`On ${others.map(([m, v]) => `${nameOf(m)} (${pct(v.cost, s.spend.cost)})`).join(', ')}`} openDelay={200}>
-      <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>{text}</span>
+    <Tooltip label={lines.join('. ')} multiline maw={300} openDelay={200}>
+      <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>{shown}</span>
     </Tooltip>
   );
 }
 
 /** One line's cells: the same for a model, a loop and a loop's model. */
-function Cells({ s, perDay, model }: { s: LoopStats; perDay: number; model: string | null }) {
+function Cells({ s, perDay }: { s: LoopStats; perDay: number }) {
   const work = s.runs - s.idleRuns;
   return (
     <>
@@ -127,7 +158,7 @@ function Cells({ s, perDay, model }: { s: LoopStats; perDay: number; model: stri
         {ofDay(perTask(s, s.spend.cost), perDay)}
       </Table.Td>
       <Table.Td ta="right">
-        <SubShare s={s} model={model} />
+        <SubShare s={s} />
       </Table.Td>
       <Table.Td ta="right">{pct(s.byKind.between.cost, s.spend.cost)}</Table.Td>
       <Table.Td ta="right">{s.managerCost ? pct(s.managerCost, s.spend.cost) : '–'}</Table.Td>
@@ -137,11 +168,21 @@ function Cells({ s, perDay, model }: { s: LoopStats; perDay: number; model: stri
 
 const PER_DAY_TIP = "Tokens weighted like plan usage (a cache read counts a tenth of a fresh token, a Sonnet token half an Opus one), as a share of what the plan allows in a day.";
 
-function StatHeads({ first, second, extra }: { first: string; second?: string; extra?: ReactNode }) {
+function StatHeads({ first, second, secondTip, extra }: { first: string; second?: string; secondTip?: string; extra?: ReactNode }) {
   return (
     <Table.Tr>
       <Table.Th>{first}</Table.Th>
-      {second && <Table.Th>{second}</Table.Th>}
+      {second && (
+        <Table.Th>
+          {secondTip ? (
+            <Tooltip label={secondTip} multiline maw={300} openDelay={300}>
+              <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>{second}</span>
+            </Tooltip>
+          ) : (
+            second
+          )}
+        </Table.Th>
+      )}
       {extra}
       <Head tip="Runs that ended in the period.">Runs</Head>
       <Head tip="Runs that had nothing to do (an Idle: line, or loop end --idle).">Idle</Head>
@@ -151,7 +192,7 @@ function StatHeads({ first, second, extra }: { first: string; second?: string; e
       <Head tip="Everything the loop used: its runs, its session between runs, and the sub-agents it started.">Tokens</Head>
       <Head tip={`Per run with work. ${PER_DAY_TIP}`}>Per work run</Head>
       <Head tip={`Per task closed. ${PER_DAY_TIP}`}>Per task</Head>
-      <Head tip="The share of its weighted tokens its sub-agents used. Hover a value for the models they ran on, when not the session's.">Sub-agents</Head>
+      <Head tip="The share of its weighted tokens its sub-agents used, and how many a run started, from its kept runs. Hover a value for their time and the models they ran on: a sub-agent runs on the model its definition or its caller names, else on the session's.">Sub-agents</Head>
       <Head tip="The share its session used outside a run: woken by a job that ended, a message or a compaction, without a loop run. The Loops tab's run tokens count this and the sub-agents too.">Between runs</Head>
       <Head tip="The share of its weighted tokens used only because of Agent Manager Delux, already counted in its tokens: its CLAUDE.md section, read with every request; the agentctl calls and what they print; and the extra requests made only to carry on after an agentctl call in a step of its own. Counted on PCs with the newest agentctl.">Manager</Head>
     </Table.Tr>
@@ -212,7 +253,7 @@ function ModelTable({ costs, perDay }: { costs: Costs; perDay: number }) {
                     </Badge>
                   )}
                 </Table.Td>
-                <Cells s={m} perDay={perDay} model={m.model} />
+                <Cells s={m} perDay={perDay} />
               </Table.Tr>
             );
           })}
@@ -228,7 +269,11 @@ function LoopTable({ costs, perDay }: { costs: Costs; perDay: number }) {
     <Table.ScrollContainer minWidth={1080} maxHeight="calc(100dvh - 160px)" type="native">
       <Table fz="sm" verticalSpacing={6} highlightOnHover stickyHeader aria-label="Each loop's tokens and work">
         <Table.Thead style={{ zIndex: 2 }}>
-          <StatHeads first="Loop" second="Model" />
+          <StatHeads
+            first="Loop"
+            second="Model"
+            secondTip="The model its session is on, and the effort its runs ran at. Effort comes from its kept runs: before them, it's the earliest kept run's. A loop on more than one in the period has a line for each under it."
+          />
         </Table.Thead>
         <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
           {costs.loops.map((l) => (
@@ -251,21 +296,21 @@ function LoopTable({ costs, perDay }: { costs: Costs; perDay: number }) {
                     {l.project}
                   </Text>
                 </Table.Td>
-                <Table.Td>{l.model ? <ModelName model={l.model} /> : '–'}</Table.Td>
-                <Cells s={l} perDay={perDay} model={l.model} />
+                <Table.Td>{l.model ? <ModelName model={l.model} effort={l.effort} /> : '–'}</Table.Td>
+                <Cells s={l} perDay={perDay} />
               </Table.Tr>
               {l.byModel.length > 1 &&
                 l.byModel.map((m) => (
-                  <Table.Tr key={m.model} style={{ background: 'var(--mantine-color-default-hover)' }}>
+                  <Table.Tr key={`${m.model}|${m.effort ?? ''}`} style={{ background: 'var(--mantine-color-default-hover)' }}>
                     <Table.Td pl="xl">
                       <Text size="xs" c="dimmed">
                         while on
                       </Text>
                     </Table.Td>
                     <Table.Td>
-                      <ModelName model={m.model} />
+                      <ModelName model={m.model} effort={m.effort} />
                     </Table.Td>
-                    <Cells s={m} perDay={perDay} model={m.model} />
+                    <Cells s={m} perDay={perDay} />
                   </Table.Tr>
                 ))}
             </Fragment>
