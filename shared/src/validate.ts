@@ -288,7 +288,9 @@ function readManagerUsage(raw: unknown): ManagerUsage {
     const source = s.requiredString('source', 40);
     if (!MANAGER_SOURCE.test(source)) throw new Invalid(`managerUsage.sources[${i}].source must be lowercase words, such as "loop run"`);
     const n = (field: string) => s.optionalInt(field, 0, 1_000_000_000_000) ?? 0;
-    return { source, calls: n('calls'), written: n('written'), added: n('added'), reread: n('reread') };
+    const extraRequests = n('extraRequests');
+    const extra = extraRequests > 0 ? { extraRequests, extraTokens: n('extraTokens') } : {};
+    return { source, calls: n('calls'), written: n('written'), added: n('added'), reread: n('reread'), ...extra };
   });
   return { model, requests, sources };
 }

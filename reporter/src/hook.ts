@@ -199,12 +199,14 @@ export function planHook(
     if (restart || !sameFile || USAGE_EVENTS.has(event)) {
       // What the manager itself costs is counted alongside: what it left in the context carries on.
       const fresh = restart || !sameFile;
-      const manager = { sectionTokens: ctx.instructionsTokens?.(cwd) ?? 0, carry: fresh ? {} : (context.managerCarry ?? {}) };
+      const manager = { sectionTokens: ctx.instructionsTokens?.(cwd) ?? 0, carry: fresh ? {} : (context.managerCarry ?? {}), step: fresh ? null : (context.managerStep ?? null) };
       const read = ctx.usage(input.transcript_path, fresh ? undefined : context.usageOffset, false, manager);
       if (read) {
         if (read.offset !== context.usageOffset || !sameFile) context = { ...context, usagePath: input.transcript_path, usageOffset: read.offset };
         const carry = read.manager ? read.manager.carry : fresh ? undefined : context.managerCarry;
         if (!sameCarry(carry, context.managerCarry)) context = { ...context, managerCarry: carry };
+        const step = read.manager ? (read.manager.step ?? null) : fresh ? undefined : context.managerStep;
+        if (JSON.stringify(step ?? null) !== JSON.stringify(context.managerStep ?? null)) context = { ...context, managerStep: step };
         if (read.usage.length) what.usage = read.usage;
         if (read.manager?.usage) what.managerUsage = read.manager.usage;
         // What the latest reply ran at, so a loop's runs show the model and effort they really used.

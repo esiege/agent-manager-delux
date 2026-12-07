@@ -159,7 +159,7 @@ describe("what a loop's runs use after their requests", () => {
       requests: 2,
       sources: [
         { source: 'instructions', calls: 0, written: 0, added: 0, reread: instructions },
-        ...(loopRun ? [{ source: 'loop run', calls: 1, written: 20, added: loopRun, reread: 0 }] : []),
+        ...(loopRun ? [{ source: 'loop run', calls: 1, written: 20, added: loopRun, reread: 0, extraRequests: 1, extraTokens: 900 }] : []),
       ],
     });
     const { stored } = await run();
@@ -170,6 +170,7 @@ describe("what a loop's runs use after their requests", () => {
     tick(1);
     await sub(tokens(100), { managerUsage: manager(5, 0) });
     const [loop] = await loops();
-    expect(loop!.runs[0]!.manager).toEqual({ instructions: 45, 'loop run': 70 });
+    expect(loop!.runs[0]!.manager).toEqual({ instructions: 45, 'loop run': 970 });
+    expect(loop!.runs[0]!.managerRequests).toBe(900);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loopFindings, loopReviewMetrics, reviewTokens, withoutMoney, withoutMoneyDeep, type Loop, type LoopRun } from '../src';
+import { loopFindings, loopReviewMetrics, managerKinds, managerPart, reviewTokens, withoutMoney, withoutMoneyDeep, type Loop, type LoopRun } from '../src';
 
 const T0 = Date.parse('2026-12-01T00:00:00Z');
 const iso = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
@@ -86,12 +86,22 @@ describe('loop review', () => {
     expect(reviewTokens({ ...since, tokensPerRun: 500 }, since)).toEqual({ before: 500, since: 400 });
   });
 
-  it("says how much of a run is Agent Manager Delux's own text, once enough runs counted it", () => {
-    const runs = Array.from({ length: 6 }, (_, i) => run(i * 30, 10, { usage: usage(800), after: usage(200), manager: { instructions: 80, 'loop run': 40 } }));
+  it("says how much of a run is extra from Agent Manager Delux, by kind, once enough runs counted it", () => {
+    const runs = Array.from({ length: 6 }, (_, i) =>
+      run(i * 30, 10, { usage: usage(800), after: usage(200), manager: { instructions: 30, 'loop run': 30, 'loop status': 60 }, managerRequests: 50 }),
+    );
     expect(loopReviewMetrics(loop(runs)).managerShare).toBeCloseTo(0.12);
+    expect(managerKinds(managerPart(runs)!)).toEqual([
+      ['extra requests', 300],
+      ['agentctl text', 240],
+      ['CLAUDE.md section', 180],
+    ]);
     expect(loopFindings(loop(runs)).find((f) => f.id === 'manager')).toMatchObject({
       severity: 'high',
-      title: 'Agent Manager Delux is 12% of its tokens',
+      title: '12% of its tokens are extra, from Agent Manager Delux',
+      detail:
+        "About 120 tokens a run that it wouldn't use without the manager: extra requests 42%, agentctl text 33%, CLAUDE.md section 25%. " +
+        'The agentctl calls that cost most, with the requests they add: agentctl loop status and agentctl loop run.',
     });
     expect(ids(loop(runs.map((r) => ({ ...r, manager: { instructions: 20 } }))))).not.toContain('manager');
     // Too few runs counted it yet: no finding, and no share for runs that didn't count it.

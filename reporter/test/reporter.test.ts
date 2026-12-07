@@ -89,21 +89,22 @@ describe('planHook', () => {
     const counted = { model: 'claude-opus-5-5', requests: 2, sources: [{ source: 'instructions', calls: 0, written: 0, added: 0, reread: 900 }] };
     const withUsage: PlanContext = {
       ...ctx,
-      context: { usagePath: 'C:/t.jsonl', usageOffset: 10, managerCarry: { story: 30 } },
+      context: { usagePath: 'C:/t.jsonl', usageOffset: 10, managerCarry: { story: 30 }, managerStep: { id: 'm1', sources: ['story'], other: false } },
       instructionsTokens: () => 450,
       usage: (_path, _offset, _sub, manager) => {
         asked.push(manager);
-        return { usage: [{ model: 'claude-opus-5-5', input: 1, output: 2, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 3 }], offset: 20, manager: { usage: counted, carry: { story: 30, done: 12 } } };
+        const step = { id: 'm3', sources: ['done'], other: false };
+        return { usage: [{ model: 'claude-opus-5-5', input: 1, output: 2, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 3 }], offset: 20, manager: { usage: counted, carry: { story: 30, done: 12 }, step } };
       },
     };
     const stop = planHook(ev('Stop', { transcript_path: 'C:/t.jsonl' }), started(), [], withUsage);
-    expect(asked).toEqual([{ sectionTokens: 450, carry: { story: 30 } }]);
+    expect(asked).toEqual([{ sectionTokens: 450, carry: { story: 30 }, step: { id: 'm1', sources: ['story'], other: false } }]);
     expect(stop.reports[0]!.report.managerUsage).toEqual(counted);
-    expect(stop.context).toMatchObject({ usageOffset: 20, managerCarry: { story: 30, done: 12 } });
+    expect(stop.context).toMatchObject({ usageOffset: 20, managerCarry: { story: 30, done: 12 }, managerStep: { id: 'm3', sources: ['done'], other: false } });
     // A session (re)started from scratch carries nothing over.
     asked.length = 0;
     planHook(ev('SessionStart', { source: 'resume', transcript_path: 'C:/t.jsonl' }), started(), [], withUsage);
-    expect(asked).toEqual([{ sectionTokens: 450, carry: {} }]);
+    expect(asked).toEqual([{ sectionTokens: 450, carry: {}, step: null }]);
   });
 
   it('sends the tool description but never the command', () => {

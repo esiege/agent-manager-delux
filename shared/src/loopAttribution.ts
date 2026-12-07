@@ -37,6 +37,14 @@ export function addManagerUsage(tally: Record<string, number> | undefined, usage
   return Object.keys(out).length ? out : tally;
 }
 
+/** A run with a report's Agent Manager Delux tokens added: by source, and the part that was extra requests. */
+export function withManagerUsage<R extends Pick<LoopRun, 'manager' | 'managerRequests'>>(run: R, usage: ManagerUsage | null | undefined): R {
+  const manager = addManagerUsage(run.manager, usage);
+  if (!manager || manager === run.manager) return run;
+  const extra = usage!.sources.reduce((sum, s) => sum + (s.extraTokens ?? 0), 0);
+  return { ...run, manager, ...(extra > 0 ? { managerRequests: (run.managerRequests ?? 0) + extra } : {}) };
+}
+
 /** Agent Manager Delux's tokens in a run, every source together; null where they weren't counted. */
 export function runManagerTokens(run: Pick<LoopRun, 'manager'>): number | null {
   return run.manager ? Object.values(run.manager).reduce((sum, t) => sum + t, 0) : null;

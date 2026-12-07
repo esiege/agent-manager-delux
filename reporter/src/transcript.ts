@@ -4,7 +4,7 @@
 
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import type { ManagerUsage, TokenUsage } from '@agent-manager-delux/shared';
-import { ManagerCounter, type ManagerState } from './managerUsage';
+import { ManagerCounter, type ManagerState, type ManagerStep } from './managerUsage';
 
 /** Only the end of the transcript is read, so a long session costs the same as a short one. */
 const TAIL_BYTES = 512 * 1024;
@@ -169,7 +169,7 @@ export interface UsageRead {
   /** Where the next read starts: just past the last whole line. */
   offset: number;
   /** What Agent Manager Delux cost in the lines read, when asked for (managerUsage.ts). */
-  manager?: { usage: ManagerUsage | null; carry: Record<string, number> };
+  manager?: { usage: ManagerUsage | null; carry: Record<string, number>; step?: ManagerStep | null };
 }
 
 /**
@@ -283,7 +283,7 @@ export function scanUsage(
     messages.set(id, seen ? maxUsage(seen, next) : next);
     // Each message is one request; its blocks come a line each.
     if (counter && !line.isSidechain) {
-      if (!seen) counter.request();
+      if (!seen) counter.request(m.id ?? null, next.input + next.cacheWrite + next.cacheRead);
       counter.assistant(m.content);
     }
   }
