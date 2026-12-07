@@ -142,6 +142,12 @@ export interface ManagerReport {
   /** All the tokens of the reports that counted it, and their weighted tokens: shares are of these. */
   sessionTokens: number;
   sessionCost: number;
+  /**
+   * Uncached: what the agents wrote and agentctl printed, and the sessions' tokens not read from the
+   * cache. The section's re-reads and the extra requests are all cache reads, so they're left out.
+   */
+  newTokens: number;
+  sessionNewTokens: number;
   requests: number;
   calls: number;
   /** Requests made only because of agentctl calls that ran alone, and their tokens. */
@@ -290,7 +296,7 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
   };
   const models = new Map<string, ModelRow>();
   let costLast7Days = 0;
-  const manager: ManagerReport = { counted: false, tokens: 0, cost: 0, sessionTokens: 0, sessionCost: 0, requests: 0, calls: 0, extraRequests: 0, extraTokens: 0, extraCost: 0, bySource: [], byProject: [], byDay: [] };
+  const manager: ManagerReport = { counted: false, tokens: 0, cost: 0, sessionTokens: 0, sessionCost: 0, newTokens: 0, sessionNewTokens: 0, requests: 0, calls: 0, extraRequests: 0, extraTokens: 0, extraCost: 0, bySource: [], byProject: [], byDay: [] };
   const managerSources = new Map<string, ManagerRow>();
   const managerProjects = new Map<string, ManagerProjectRow>();
   const managerDays = new Map<string, ManagerDayRow>([...days.keys()].map((day) => [day, { day, instructions: 0, commands: 0, extra: 0 }]));
@@ -367,6 +373,7 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
       manager.counted = true;
       manager.sessionTokens += session.tokens;
       manager.sessionCost += session.cost;
+      for (const t of used) manager.sessionNewTokens += t.input + t.output + t.cacheWrite;
       manager.requests += m.requests;
       const project = projectOf(u.agentId);
       const p = managerProjects.get(project) ?? { project, tokens: 0, sessionTokens: 0 };
@@ -391,6 +398,7 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
         manager.tokens += tokens;
         manager.cost += cost;
         manager.calls += src.calls;
+        manager.newTokens += src.written + src.added;
         manager.extraRequests += extraRequests;
         manager.extraTokens += extraTokens;
         if (extraTokens) manager.extraCost += managerCost(m.model, { source: src.source, calls: 0, written: 0, added: 0, reread: 0, extraTokens });
