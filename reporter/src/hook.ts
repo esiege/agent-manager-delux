@@ -5,6 +5,7 @@ import { INSTRUCTIONS_VERSION, type ReportInput, type ReportedState } from '@age
 import { mayCommit, promptText, storyFrom, taskFromTool } from './context';
 import { describeTool } from './describe';
 import type { CommitInfo } from './git';
+import type { ManagerState } from './managerUsage';
 import { resultFrom } from './result';
 import type { SessionContext, SessionRecord, SubagentRecord } from './sessions';
 import type { TranscriptInfo, UsageRead } from './transcript';
@@ -72,7 +73,9 @@ export interface PlanContext {
   /** What the transcript says; read at most once per event. */
   transcript: (path: string | undefined) => TranscriptInfo;
   /** The tokens used in a transcript from a byte offset on (transcript.ts readUsage). */
-  usage: (path: string | undefined, offset: number | undefined, subagent?: boolean) => UsageRead | null;
+  usage: (path: string | undefined, offset: number | undefined, subagent?: boolean, manager?: ManagerState) => UsageRead | null;
+  /** Tokens of the Agent Manager Delux section in the CLAUDE.md files a session in `cwd` reads (managerUsage.ts). */
+  instructionsTokens?: (cwd: string) => number;
   /** The session's context.json. */
   context: SessionContext;
   /** False when the config keeps prompts on this PC. */
@@ -113,6 +116,12 @@ function surface(entrypoint: string | undefined): string | null {
  * Whether a transcript's model is the one the session already has. SessionStart can name it with
  * a suffix the transcript leaves out ("claude-opus-5-5[1m]"), which is worth keeping.
  */
+/** Two carries of manager tokens (managerUsage.ts) hold the same. */
+function sameCarry(a: Record<string, number> | undefined, b: Record<string, number> | undefined): boolean {
+  const ka = Object.keys(a ?? {});
+  return ka.length === Object.keys(b ?? {}).length && ka.every((k) => a![k] === b?.[k]);
+}
+
 function sameModel(known: unknown, latest: string): boolean {
   return typeof known === 'string' && (known === latest || known.startsWith(`${latest}[`));
 }
@@ -174,7 +183,7 @@ export function planHook(
   const main = !input.agent_id;
   let context = ctx.context;
   let modelChanged = false;
-  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'loop' | 'engine'> = {};
+  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'managerUsage' | 'loop' | 'engine'> = {};
   // A run of a loop (agentctl loop run): what this request uses and finishes counts for the loop.
   // The event that ends the request still carries it, since it carries the request's tokens.
   const loop = ctx.context.loop?.id;
@@ -188,10 +197,16 @@ export function planHook(
     const sameFile = context.usagePath === input.transcript_path;
     const restart = event === 'SessionStart' && input.source !== 'compact';
     if (restart || !sameFile || USAGE_EVENTS.has(event)) {
-      const read = ctx.usage(input.transcript_path, restart || !sameFile ? undefined : context.usageOffset);
+      // What the manager itself costs is counted alongside: what it left in the context carries on.
+      const fresh = restart || !sameFile;
+      const manager = { sectionTokens: ctx.instructionsTokens?.(cwd) ?? 0, carry: fresh ? {} : (context.managerCarry ?? {}) };
+      const read = ctx.usage(input.transcript_path, fresh ? undefined : context.usageOffset, false, manager);
       if (read) {
         if (read.offset !== context.usageOffset || !sameFile) context = { ...context, usagePath: input.transcript_path, usageOffset: read.offset };
+        const carry = read.manager ? read.manager.carry : fresh ? undefined : context.managerCarry;
+        if (!sameCarry(carry, context.managerCarry)) context = { ...context, managerCarry: carry };
         if (read.usage.length) what.usage = read.usage;
+        if (read.manager?.usage) what.managerUsage = read.manager.usage;
         // What the latest reply ran at, so a loop's runs show the model and effort they really used.
         if (read.usage.length && read.model) what.engine = { model: read.model, effort: read.effort ?? null };
         // The model can change mid-session (/model): report the one the latest reply used.

@@ -292,6 +292,14 @@ describe('reporting', () => {
     expect(body.agents[0]).toMatchObject({ id: 'pc/claude/s1', project: 'musik', workType: 'level-design' });
   });
 
+  it("returns what the manager itself cost with the usage it came with, and refuses a bad count", async () => {
+    const managerUsage = { model: 'claude-opus-5-5', requests: 3, sources: [{ source: 'instructions', calls: 0, written: 0, added: 0, reread: 1500 }, { source: 'loop run', calls: 1, written: 20, added: 300, reread: 640 }] };
+    await send({ turn: 'end', state: 'idle', usage: usage(500), managerUsage });
+    expect((await read()).usage).toEqual([{ agentId: 'pc/claude/s1', at: '2026-10-10T12:00:00.000Z', usage: usage(500), manager: managerUsage, story: null, workType: null }]);
+    expect((await send({ usage: usage(5), managerUsage: { requests: 1, sources: [{ source: 'Rm -rf', calls: 1 }] } })).status).toBe(400);
+    expect((await send({ usage: usage(5), managerUsage: { requests: 1, sources: [{ source: 'done', written: -4 }] } })).status).toBe(400);
+  });
+
   it('keeps a running total of tokens per model on the agent', async () => {
     await send({ usage: usage(500) });
     await send({ usage: [...usage(5), { model: 'claude-haiku-5-5', input: 1, output: 2, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0 }] });

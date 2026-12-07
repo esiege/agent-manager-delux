@@ -41,6 +41,42 @@ const data: ReportingResponse = {
 };
 
 describe('buildReport', () => {
+  it("adds up the manager's own tokens by source, project and day, as a share of the reports that counted them", () => {
+    const manager = (reread: number, model = 'claude-opus-5-5') => ({
+      model,
+      requests: 4,
+      sources: [
+        { source: 'instructions', calls: 0, written: 0, added: 0, reread },
+        { source: 'done', calls: 1, written: 100, added: 50, reread: 450 },
+      ],
+    });
+    const withManager: ReportingResponse = {
+      ...data,
+      usage: [
+        ...data.usage,
+        { agentId: 's1', at: '2026-10-26T10:00:00.000Z', usage: tokens(10_000), manager: manager(3000), story: null, workType: null },
+        { agentId: 's2', at: '2026-10-26T11:00:00.000Z', usage: tokens(30_000), manager: manager(1000), story: null, workType: null },
+      ],
+    };
+    expect(buildReport(data, { project: null }).manager.counted).toBe(false);
+    const m = buildReport(withManager, { project: null }).manager;
+    expect(m).toMatchObject({ counted: true, tokens: 5200, sessionTokens: 40_000, requests: 8, calls: 2 });
+    expect(m.bySource.map((r) => [r.source, r.tokens, r.calls])).toEqual([
+      ['instructions', 4000, 0],
+      ['done', 1200, 2],
+    ]);
+    // Weighted like plan usage: written as output, added as cache writes, re-reads as cache reads.
+    expect(m.bySource[1]!.cost).toBeCloseTo((2 * (100 * 20 + 50 * 4 * 1.25 + 450 * 0.2)) / 1e6);
+    expect(m.byProject).toEqual([
+      { project: 'game', tokens: 3600, sessionTokens: 10_000 },
+      { project: 'site', tokens: 1600, sessionTokens: 30_000 },
+    ]);
+    expect(m.byDay.at(-1)).toMatchObject({ instructions: 4000, commands: 1200 });
+    // The project and model filters apply.
+    expect(buildReport(withManager, { project: 'site' }).manager.tokens).toBe(1600);
+    expect(buildReport(withManager, { project: null, model: 'claude-sonnet-5-5' }).manager.counted).toBe(false);
+  });
+
   it('adds up hours and cost by kind of work, group and project', () => {
     const r = buildReport(data, { project: null });
     expect(r.totals).toMatchObject({ hours: 2.5, requests: 2, finished: 1, ended: 1, results: 1, tokens: 1_500_000 });

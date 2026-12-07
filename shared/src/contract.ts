@@ -79,6 +79,8 @@ export const LIMITS = {
   linkLength: 2000,
   /** Models in one report's token usage. */
   usageModels: 10,
+  /** Sources (the CLAUDE.md section, agentctl commands) in one report's managerUsage. */
+  managerSources: 40,
   perfBytes: 512 * 1024,
   perfSamplesPerCall: 500,
   /** Custom numbers on one performance sample. */
@@ -217,6 +219,8 @@ export interface ReportInput {
   usage?: TokenUsage[];
   /** The model and effort its latest reply ran at, read from the transcript with the usage. */
   engine?: RunEngine;
+  /** What Agent Manager Delux itself cost in that usage, read from the transcript with it. */
+  managerUsage?: ManagerUsage;
   link?: string | null;
   /** A permission prompt or question the session is stopped on now, which the owner can resolve from the UI. */
   permission?: PermissionAsk;
@@ -413,6 +417,38 @@ export interface TokenUsage {
   cacheRead: number;
 }
 
+/**
+ * Tokens a session spent on Agent Manager Delux itself, estimated from its transcript (about 4
+ * characters a token): the Agent Manager Delux section of CLAUDE.md, which every request reads,
+ * and each agentctl command, whose command line the agent writes and whose output joins the
+ * context, both read again by every later request until the session is compacted.
+ */
+export interface ManagerUsage {
+  /** The model of the requests counted, if known. */
+  model: string | null;
+  /** Requests (calls to the model) counted: each one read the CLAUDE.md section again. */
+  requests: number;
+  /** "instructions" for the CLAUDE.md section, else an agentctl command ("done", "loop run"). */
+  sources: ManagerSourceUsage[];
+}
+
+export interface ManagerSourceUsage {
+  source: string;
+  /** Times the agent ran it; 0 for the instructions. */
+  calls: number;
+  /** The command lines the agent wrote: output tokens. */
+  written: number;
+  /** What agentctl printed back, added to the context. */
+  added: number;
+  /** Read again by later requests (cache reads). For the instructions: the section times the requests. */
+  reread: number;
+}
+
+/** The tokens a source of manager usage stands for. */
+export function managerSourceTokens(s: ManagerSourceUsage): number {
+  return s.written + s.added + s.reread;
+}
+
 // ---- What the manager stores and returns ----
 
 export interface WorkResult {
@@ -574,6 +610,8 @@ export interface AgentEvent {
   workType?: WorkType | null;
   /** Tokens the report said were used. */
   usage?: TokenUsage[] | null;
+  /** What Agent Manager Delux itself cost in them. */
+  managerUsage?: ManagerUsage | null;
   /** The loop the report was a run of. */
   loop?: string | null;
   link: string | null;
@@ -1112,6 +1150,8 @@ export interface ReportingUsage {
   agentId: string;
   at: string;
   usage: TokenUsage[];
+  /** What Agent Manager Delux itself cost in it, from agentctl versions that count it. */
+  manager?: ManagerUsage | null;
   /** What the report said; a sub-agent's usage has neither, and goes by its parent's. */
   story: string | null;
   workType: WorkType | null;

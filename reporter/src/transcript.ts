@@ -3,7 +3,8 @@
 // between versions, so this is best effort: anything unexpected gives nulls, never an error.
 
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
-import type { TokenUsage } from '@agent-manager-delux/shared';
+import type { ManagerUsage, TokenUsage } from '@agent-manager-delux/shared';
+import { ManagerCounter, type ManagerState } from './managerUsage';
 
 /** Only the end of the transcript is read, so a long session costs the same as a short one. */
 const TAIL_BYTES = 512 * 1024;
@@ -167,6 +168,8 @@ export interface UsageRead {
   effort?: string;
   /** Where the next read starts: just past the last whole line. */
   offset: number;
+  /** What Agent Manager Delux cost in the lines read, when asked for (managerUsage.ts). */
+  manager?: { usage: ManagerUsage | null; carry: Record<string, number> };
 }
 
 /**
@@ -174,7 +177,7 @@ export interface UsageRead {
  * agentctl hasn't counted yet) it counts nothing and starts from the end, so history that was
  * never counted, or a resumed session's, isn't counted now as if it just happened.
  */
-export function readUsage(file: string | undefined, offset: number | undefined, subagent = false): UsageRead | null {
+export function readUsage(file: string | undefined, offset: number | undefined, subagent = false, manager?: ManagerState): UsageRead | null {
   if (!file) return null;
   let fd: number;
   try {
@@ -191,8 +194,9 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
     readSync(fd, buf, 0, buf.length, offset);
     // A line still being written is left for the next read.
     const end = buf.lastIndexOf(0x0a) + 1;
-    const { usage, model, effort } = scanUsage(buf.subarray(0, end).toString('utf8'), subagent);
-    return { usage, offset: offset + end, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+    const scan = scanUsage(buf.subarray(0, end).toString('utf8'), subagent, manager);
+    const { usage, model, effort } = scan;
+    return { usage, offset: offset + end, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(scan.manager ? { manager: scan.manager } : {}) };
   } catch {
     return null;
   } finally {
@@ -202,6 +206,7 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
 
 type UsageLine = {
   type?: string;
+  subtype?: string;
   isSidechain?: boolean;
   /** The session's effort, and the one this turn ran at when set for it alone. */
   effort?: string;
@@ -209,6 +214,7 @@ type UsageLine = {
   message?: {
     id?: string;
     model?: string;
+    content?: unknown;
     usage?: {
       input_tokens?: number;
       output_tokens?: number;
@@ -231,13 +237,31 @@ export function parseUsage(text: string, subagent = false): TokenUsage[] {
   return scanUsage(text, subagent).usage;
 }
 
-/** parseUsage, plus the model of the last assistant message: the one the session uses now. */
-export function scanUsage(text: string, subagent = false): { usage: TokenUsage[]; model?: string; effort?: string } {
+/**
+ * parseUsage, plus the model of the last assistant message: the one the session uses now. With
+ * `manager`, also what Agent Manager Delux cost in these lines, carrying on from the last read.
+ */
+export function scanUsage(
+  text: string,
+  subagent = false,
+  manager?: ManagerState,
+): { usage: TokenUsage[]; model?: string; effort?: string; manager?: UsageRead['manager'] } {
   const messages = new Map<string, TokenUsage>();
   let unnamed = 0;
   let model: string | undefined;
   let effort: string | undefined;
+  const counter = manager && !subagent ? new ManagerCounter(manager) : null;
   for (const raw of text.split('\n')) {
+    if (counter && raw.includes('"tool_result"') && raw.includes('"user"')) {
+      const line = parse(raw) as UsageLine | null;
+      if (line?.type === 'user' && !line.isSidechain) counter.results(line.message?.content);
+      continue;
+    }
+    if (counter && raw.includes('"compact_boundary"')) {
+      const line = parse(raw) as UsageLine | null;
+      if (line?.type === 'system' && line.subtype === 'compact_boundary') counter.compacted();
+      continue;
+    }
     if (!raw.includes('"usage"') || !raw.includes('"assistant"')) continue;
     const line = parse(raw) as UsageLine | null;
     const m = line?.message;
@@ -257,13 +281,23 @@ export function scanUsage(text: string, subagent = false): { usage: TokenUsage[]
     const id = m.id ?? `unnamed-${unnamed++}`;
     const seen = messages.get(id);
     messages.set(id, seen ? maxUsage(seen, next) : next);
+    // Each message is one request; its blocks come a line each.
+    if (counter && !line.isSidechain) {
+      if (!seen) counter.request();
+      counter.assistant(m.content);
+    }
   }
   const byModel = new Map<string, TokenUsage>();
   for (const u of messages.values()) {
     const total = byModel.get(u.model);
     byModel.set(u.model, total ? addUsage(total, u) : { ...u });
   }
-  return { usage: [...byModel.values()].filter((u) => u.input + u.output + u.cacheWrite + u.cacheRead > 0), ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  return {
+    usage: [...byModel.values()].filter((u) => u.input + u.output + u.cacheWrite + u.cacheRead > 0),
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    ...(counter ? { manager: counter.finish(model) } : {}),
+  };
 }
 
 const FIELDS = ['input', 'output', 'cacheWrite', 'cacheWrite1h', 'cacheRead'] as const;

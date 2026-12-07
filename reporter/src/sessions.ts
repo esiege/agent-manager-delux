@@ -67,6 +67,8 @@ export interface SessionContext {
   /** The transcript whose tokens are counted, and how far (bytes) they have been. */
   usagePath?: string;
   usageOffset?: number;
+  /** Agent Manager Delux's tokens in the session's context now, per source: later requests read them again (managerUsage.ts). */
+  managerCarry?: Record<string, number>;
 }
 
 /**

@@ -72,6 +72,8 @@ import {
   type ReleaseLink,
   type ReportedState,
   type ReportInput,
+  type ManagerSourceUsage,
+  type ManagerUsage,
   type TokenUsage,
   type WorkResultInput,
   type WorkType,
@@ -270,6 +272,27 @@ function readUsage(raw: unknown): TokenUsage[] {
   });
 }
 
+const MANAGER_SOURCE = /^[a-z][a-z -]{0,39}$/;
+
+function readManagerUsage(raw: unknown): ManagerUsage {
+  if (!isObject(raw)) throw new Invalid('managerUsage must be a JSON object of {model, requests, sources}');
+  const r = new Reader(raw, 'managerUsage');
+  const model = r.optionalString('model', LIMITS.nameLength) ?? null;
+  const requests = r.optionalInt('requests', 0, 1_000_000_000) ?? 0;
+  const list = r.get('sources') ?? [];
+  if (!Array.isArray(list)) throw new Invalid('managerUsage.sources must be an array');
+  if (list.length > LIMITS.managerSources) throw new Invalid(`managerUsage.sources has more than ${LIMITS.managerSources} entries`);
+  const sources = list.map((entry, i): ManagerSourceUsage => {
+    if (!isObject(entry)) throw new Invalid(`managerUsage.sources[${i}] must be a JSON object`);
+    const s = new Reader(entry, `managerUsage.sources[${i}]`);
+    const source = s.requiredString('source', 40);
+    if (!MANAGER_SOURCE.test(source)) throw new Invalid(`managerUsage.sources[${i}].source must be lowercase words, such as "loop run"`);
+    const n = (field: string) => s.optionalInt(field, 0, 1_000_000_000_000) ?? 0;
+    return { source, calls: n('calls'), written: n('written'), added: n('added'), reread: n('reread') };
+  });
+  return { model, requests, sources };
+}
+
 const PERMISSION_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
 function readPermission(raw: Record<string, unknown>): PermissionAsk {
@@ -342,6 +365,8 @@ export function validateReport(body: unknown): Result<ReportInput> {
     if (loop !== undefined && !LOOP_ID.test(loop)) throw new Invalid('loop must be a loop id, as POST /api/v1/loops/run returned it');
     const rawUsage = r.get('usage');
     const usage = rawUsage === undefined || rawUsage === null ? undefined : readUsage(rawUsage);
+    const rawManager = r.get('managerUsage');
+    const managerUsage = rawManager === undefined || rawManager === null ? undefined : readManagerUsage(rawManager);
     const rawEngine = r.get('engine');
     let engine: ReportInput['engine'];
     if (rawEngine && typeof rawEngine === 'object' && !Array.isArray(rawEngine)) {
@@ -377,6 +402,7 @@ export function validateReport(body: unknown): Result<ReportInput> {
     if (workType !== undefined) value.workType = workType;
     if (loop !== undefined) value.loop = loop;
     if (usage?.length) value.usage = usage;
+    if (managerUsage && (managerUsage.requests > 0 || managerUsage.sources.length > 0)) value.managerUsage = managerUsage;
     if (engine) value.engine = engine;
     if (link !== undefined) value.link = link;
     if (permission !== undefined) value.permission = permission;

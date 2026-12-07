@@ -230,7 +230,7 @@ export class CosmosStore implements Store {
     const container = await this.c('events');
     const { resources } = await container.items
       .query<AgentEvent & { ttl?: number } & Record<string, unknown>>({
-        query: "SELECT * FROM c WHERE c.at >= @since AND (c.type = 'turn' OR c.type = 'result' OR ARRAY_LENGTH(c.usage) > 0)",
+        query: "SELECT * FROM c WHERE c.at >= @since AND (c.type = 'turn' OR c.type = 'result' OR ARRAY_LENGTH(c.usage) > 0 OR IS_OBJECT(c.managerUsage))",
         parameters: [{ name: '@since', value: since }],
       })
       .fetchAll();
