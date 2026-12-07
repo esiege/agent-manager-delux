@@ -28,6 +28,7 @@ import {
   validateLoopReviewAsk,
   validateLoopReviewLaunch,
   validateLoopReviewSuggestion,
+  afterShare,
   loopFindings,
   loopReviewMetrics,
   loopStatusTotals,
@@ -77,6 +78,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { pendingLoopDrafts, takeLoopDraft } from './loopDrafts';
+import { recountAfter } from './loopAfter';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
 
@@ -149,7 +151,7 @@ const DEFAULT_CYCLE_SECONDS = 1800;
 const EMPTY_DAY: LoopDay = { runs: 0, idleRuns: 0, runSeconds: 0, statusSeconds: {}, statusCounts: {} };
 
 /** Adds to the loop's totals for the day `at` falls on (UTC), keeping the latest days. */
-function countDay(loop: Loop, at: string, add: (day: LoopDay) => LoopDay): Loop {
+export function countDay(loop: Loop, at: string, add: (day: LoopDay) => LoopDay): Loop {
   const key = at.slice(0, 10);
   const days = { ...loop.days, [key]: add(loop.days?.[key] ?? EMPTY_DAY) };
   const kept = Object.keys(days).sort().slice(-LIMITS.loopDaysKept);
@@ -454,6 +456,8 @@ export const startLoopRun: Handler = async (req, ctx) => {
     results: [],
     resultCount: 0,
     comments: [],
+    // Nothing to recount: what its runs use after their requests is counted from the start.
+    afterCountedAt: at,
     createdAt: at,
     updatedAt: at,
   };
@@ -854,7 +858,9 @@ export const replyLoopComment: Handler = async (req, ctx) => {
 /** GET /api/v1/loops: every loop, latest run first. */
 export const listLoops: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
-  const loops = (await ctx.store.listLoops(MAX_LOOPS)).map(settleWanted).sort((a, b) => (b.lastRunAt ?? b.createdAt).localeCompare(a.lastRunAt ?? a.createdAt));
+  // Loops not listed since the manager counts what runs use after their requests get recounted once.
+  const stored = await recountAfter(ctx, await ctx.store.listLoops(MAX_LOOPS));
+  const loops = stored.map(settleWanted).sort((a, b) => (b.lastRunAt ?? b.createdAt).localeCompare(a.lastRunAt ?? a.createdAt));
   const body: LoopsResponse = { now: ctx.now().toISOString(), loops: await view(ctx, loops) };
   // The owner sees new loops still being set up; a machine key reads only the loops.
   if (!req.headers.get('x-agent-manager-key')) body.pending = await pendingLoopDrafts(ctx);
@@ -1068,8 +1074,11 @@ export function reviewFacts(loop: Loop, others: Loop[], now: Date): string {
     const all = totals.reduce((sum, [, s]) => sum + s, 0);
     if (all > 0) lines.push(`Time by status: ${totals.slice(0, 10).map(([n, s]) => `${n} ${percent(s / all)} (${shortSpan(s)})`).join(', ')}.`);
     if (m.tokensPerRun !== null) {
+      // Whole runs: their requests' own tokens, and their session's and sub-agents' after them.
+      const { all, after } = afterShare(runs);
       lines.push(
-        `A run uses ${tokenCount(m.tokensPerRun)} on average.` +
+        `A run uses ${tokenCount(m.tokensPerRun)} on average, with its sub-agents and its session's work until the next run` +
+          `${all > 0 && after > 0 ? ` (${percent(after / all)} of it after the run's requests)` : ''}.` +
           `${m.resultsPerRun !== null ? ` It reports ${m.resultsPerRun.toFixed(2)} finished pieces of work a run.` : ''}`,
       );
     }

@@ -15,6 +15,7 @@ import {
   formatCadence,
   loopFindings,
   loopReviewMetrics,
+  reviewTokens,
   percent,
   shortSpan,
   type LoopFinding,
@@ -223,7 +224,7 @@ function Numbers({ metrics: m }: { metrics: LoopReviewMetrics }) {
       <SimpleGrid cols={{ base: 2, sm: 3, md: 6 }} spacing="xs">
         <Tile label="A run takes" value={show.span(m.runSeconds)} hint="A run with work, start to end, on average" />
         <Tile label="Nothing to do" value={show.share(m.idleShare)} hint="The share of runs that found nothing to do" />
-        <Tile label="A run uses" value={show.tokens(m.tokensPerRun)} hint="Tokens a run uses (input, output and cache), averaged over runs that reported them" />
+        <Tile label="A run uses" value={show.tokens(m.tokensPerRun)} hint="Tokens a run uses (input, output and cache), averaged over runs that reported them: its requests, its sub-agents, and its session's work until the next run" />
         <Tile label="Locked" value={show.share(m.lockedShare)} hint="The share of its time spent waiting for a lock" />
         <Tile label="Startup" value={show.share(m.orientShare)} hint="The share of its time in Orient: reading and deciding before it starts work. Runs from before Dec 3, 2026 also count work they never named a status for." />
         <Tile label="Finished a run" value={show.count(m.resultsPerRun)} hint="Reports of finished work per run" />
@@ -531,10 +532,11 @@ function ReviewList({ loop, reviews, shown, onShow }: { loop: LoopView; reviews:
           );
         } else {
           const after = loopReviewMetrics(loop, r.answeredAt, nextAsked(reviews, r));
+          const tokens = reviewTokens(r.metrics, after);
           const moves =
             after.runs >= RUNS_TO_COMPARE
               ? [
-                  r.metrics.tokensPerRun !== null && after.tokensPerRun !== null && `a run ${show.tokens(r.metrics.tokensPerRun)} → ${show.tokens(after.tokensPerRun)}`,
+                  tokens.before !== null && tokens.since !== null && `a run ${show.tokens(tokens.before)} → ${show.tokens(tokens.since)}`,
                   r.metrics.idleShare !== null && after.idleShare !== null && `idle ${show.share(r.metrics.idleShare)} → ${show.share(after.idleShare)}`,
                 ].filter(Boolean)
               : [`${after.runs} run${after.runs === 1 ? '' : 's'} since, too few to compare`];
@@ -573,6 +575,7 @@ function ReviewList({ loop, reviews, shown, onShow }: { loop: LoopView; reviews:
 function Effect({ loop, review, doneAt, until }: { loop: LoopView; review: LoopReview; doneAt: string; until: string | null }) {
   const before = review.metrics;
   const after = loopReviewMetrics(loop, doneAt, until);
+  const tokens = reviewTokens(before, after);
   if (after.runs < RUNS_TO_COMPARE) {
     return (
       <Text size="xs" c="dimmed" mt={6}>
@@ -586,7 +589,7 @@ function Effect({ loop, review, doneAt, until }: { loop: LoopView; review: LoopR
   // Lower is better for all but the last.
   const rows: { label: string; a: number | null; b: number | null; fmt: (v: number | null) => string; lowerIsBetter: boolean }[] = [
     { label: 'A run takes', a: before.runSeconds, b: after.runSeconds, fmt: show.span, lowerIsBetter: true },
-    { label: 'A run uses', a: before.tokensPerRun, b: after.tokensPerRun, fmt: show.tokens, lowerIsBetter: true },
+    { label: 'A run uses', a: tokens.before, b: tokens.since, fmt: show.tokens, lowerIsBetter: true },
     { label: 'Runs with nothing to do', a: before.idleShare, b: after.idleShare, fmt: show.share, lowerIsBetter: true },
     { label: 'Locked', a: before.lockedShare, b: after.lockedShare, fmt: show.share, lowerIsBetter: true },
     { label: 'Startup', a: before.orientShare, b: after.orientShare, fmt: show.share, lowerIsBetter: true },

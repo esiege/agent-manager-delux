@@ -22,6 +22,7 @@ import { agentctlForHeartbeat } from './agentctl';
 import { requireKey } from '../auth';
 import { fail, ok, publicOrigin, readJson, type Handler } from '../http';
 import { countForLoop, resumeOrdersFor, reviewOrdersFor } from './loops';
+import { countAfterRun, loopRanAfter } from './loopAfter';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
 import { linkTaskToWork, startTaskForStory } from './tasks';
@@ -128,6 +129,7 @@ export const report: Handler = async (req, ctx) => {
       }
     : null;
   const permissions = nextPermissions(existing?.permissions, input, newer, at);
+  const loopRan = loopRanAfter(existing, input, at);
   const agent: Agent = {
     id: input.agentId,
     kind: input.kind,
@@ -150,6 +152,7 @@ export const report: Handler = async (req, ctx) => {
     lostAlertFor: existing?.lostAlertFor ?? null,
     hiddenAt: existing?.hiddenAt ?? null,
     ...(permissions.length || existing?.permissions ? { permissions } : {}),
+    ...(loopRan ? { loopRan } : {}),
     link: pick(input.link, existing?.link ?? null),
     details: { ...existing?.details, ...input.details },
     ...(input.usage?.length || existing?.usageTotals ? { usageTotals: mergeUsage(existing?.usageTotals ?? [], input.usage ?? []) } : {}),
@@ -194,6 +197,12 @@ export const report: Handler = async (req, ctx) => {
       await deliverProjectComments(ctx, agent, at, publicOrigin(req, ctx.env));
     }
     const loop = input.loop ? await countForLoop(ctx, input.loop, agent, { usage: input.usage, engine: input.engine, result: workResult, ended: Boolean(ended) || input.turn === 'end', at }) : null;
+    // Tokens outside a run: a loop's session between runs, or a sub-agent that outlived its run. Best
+    // effort: the report counts whatever happens to the loop's.
+    if (!input.loop && input.usage?.length) {
+      const session = agent.parentId ? await ctx.store.getAgent(agent.parentId).catch(() => null) : agent;
+      await countAfterRun(ctx, session, input.usage, at).catch(() => null);
+    }
     // Finished work committed under a task's key links that commit (and the loop) to the task.
     if (workResult?.commit) await linkTaskToWork(ctx, agent, workResult, loop?.name ?? null, at);
     await notify(ctx, existing, agent, publicOrigin(req, ctx.env));

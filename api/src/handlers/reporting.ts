@@ -37,9 +37,9 @@ function reportingAgent(a: Agent): ReportingAgent {
 export const DUPLICATE_USAGE_MS = 2000;
 
 /** The usage without reports sent twice (DUPLICATE_USAGE_MS), oldest first per agent. */
-export function dedupeUsage(list: ReportingUsage[]): ReportingUsage[] {
+export function dedupeUsage<T extends Pick<ReportingUsage, 'agentId' | 'at' | 'usage'>>(list: readonly T[]): T[] {
   const sorted = [...list].sort((a, b) => a.agentId.localeCompare(b.agentId) || a.at.localeCompare(b.at));
-  const out: ReportingUsage[] = [];
+  const out: T[] = [];
   let prev: { agentId: string; at: number; key: string } | null = null;
   for (const u of sorted) {
     const at = Date.parse(u.at);

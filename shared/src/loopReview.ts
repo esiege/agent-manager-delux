@@ -14,6 +14,7 @@ import {
   type LoopRun,
 } from './contract';
 import { formatCadence } from './loops';
+import { wholeRunUsage } from './loopAttribution';
 import { costOf, totalTokens } from './pricing';
 
 const seconds = (run: LoopRun) => Math.max(0, (Date.parse(run.endedAt!) - Date.parse(run.startedAt)) / 1000);
@@ -46,10 +47,13 @@ export function loopStatusTotals(runs: LoopRun[]): [string, number][] {
   return Object.entries(totals).sort((a, b) => b[1] - a[1]);
 }
 
+// A run's tokens are all it used: its requests' own and those counted after them (LoopRun.after).
+const hasUsage = (run: LoopRun) => run.usage.length > 0 || Boolean(run.after?.length);
+
 function runCost(run: LoopRun): number | null {
-  if (run.usage.length === 0) return null;
+  if (!hasUsage(run)) return null;
   let usd = 0;
-  for (const u of run.usage) {
+  for (const u of wholeRunUsage(run)) {
     const c = costOf(u);
     if (c === null) return null;
     usd += c;
@@ -57,7 +61,19 @@ function runCost(run: LoopRun): number | null {
   return usd;
 }
 
-const runTokens = (run: LoopRun) => run.usage.reduce((sum, u) => sum + totalTokens(u), 0);
+const runTokens = (run: LoopRun) => wholeRunUsage(run).reduce((sum, u) => sum + totalTokens(u), 0);
+const afterTokens = (run: LoopRun) => (run.after ?? []).reduce((sum, u) => sum + totalTokens(u), 0);
+
+/** Tokens of these runs in all, and the part counted after their requests (LoopRun.after). */
+export function afterShare(runs: readonly LoopRun[]): { all: number; after: number } {
+  let all = 0;
+  let after = 0;
+  for (const r of runs) {
+    all += runTokens(r);
+    after += afterTokens(r);
+  }
+  return { all, after };
+}
 
 /** The loop's numbers over its ended runs, or over those that started after `since` (and by `until`). */
 export function loopReviewMetrics(loop: Pick<Loop, 'runs'>, since?: string | null, until?: string | null): LoopReviewMetrics {
@@ -66,7 +82,7 @@ export function loopReviewMetrics(loop: Pick<Loop, 'runs'>, since?: string | nul
   const totals = loopStatusTotals(runs);
   const all = totals.reduce((sum, [, s]) => sum + s, 0);
   const share = (name: string) => (all > 0 ? (totals.find(([n]) => n === name)?.[1] ?? 0) / all : null);
-  const withUsage = runs.filter((r) => r.usage.length > 0);
+  const withUsage = runs.filter(hasUsage);
   const costs = withUsage.map(runCost);
   const starts = runs.map((r) => Date.parse(r.startedAt)).sort((a, b) => a - b);
   return {
@@ -78,10 +94,20 @@ export function loopReviewMetrics(loop: Pick<Loop, 'runs'>, since?: string | nul
     waitingShare: share(LOOP_STATUS_WAITING),
     orientShare: share(LOOP_STATUS_DEFAULT),
     tokensPerRun: mean(withUsage.map(runTokens)),
+    afterPerRun: mean(withUsage.map(afterTokens)),
     costPerRun: costs.length && costs.every((c) => c !== null) ? mean(costs as number[]) : null,
     resultsPerRun: runs.length ? runs.reduce((sum, r) => sum + r.results, 0) / runs.length : null,
     gapSeconds: median(starts.slice(1).map((s, i) => (s - starts[i]!) / 1000)),
   };
+}
+
+/**
+ * A run's tokens before a review and since, counted alike: a review from before the manager counted
+ * what runs use after their requests measured their requests' own, so the runs since are weighed so too.
+ */
+export function reviewTokens(before: LoopReviewMetrics, since: LoopReviewMetrics): { before: number | null; since: number | null } {
+  if (before.afterPerRun !== undefined || since.tokensPerRun === null) return { before: before.tokensPerRun, since: since.tokensPerRun };
+  return { before: before.tokensPerRun, since: since.tokensPerRun - (since.afterPerRun ?? 0) };
 }
 
 /** Runs it takes before a share of them says anything. */
@@ -124,7 +150,7 @@ export function loopFindings(loop: Loop, others: Loop[] = []): LoopFinding[] {
 
   if (runs.length >= ENOUGH_RUNS && m.idleShare !== null && m.idleShare >= 0.4) {
     const idle = runs.filter((r) => r.idle);
-    const idleTokens = mean(idle.filter((r) => r.usage.length > 0).map(runTokens));
+    const idleTokens = mean(idle.filter(hasUsage).map(runTokens));
     const idleTime = mean(idle.map(seconds));
     add({
       id: 'idle',
@@ -181,8 +207,8 @@ export function loopFindings(loop: Loop, others: Loop[] = []): LoopFinding[] {
         question: `Runs with work went from about ${shortSpan(tOld)} to ${shortSpan(tNew)}. What changed (the work, the project's size, the instructions, the tools), and is the extra time needed?`,
       });
     }
-    const cNew = mean(newer.filter((r) => r.usage.length > 0).map(runTokens));
-    const cOld = mean(older.filter((r) => r.usage.length > 0).map(runTokens));
+    const cNew = mean(newer.filter(hasUsage).map(runTokens));
+    const cOld = mean(older.filter(hasUsage).map(runTokens));
     if (cNew !== null && cOld !== null && cOld > 0 && cNew >= cOld * 1.5 && cNew - cOld >= 20_000) {
       add({
         id: 'dearer',
@@ -192,6 +218,20 @@ export function loopFindings(loop: Loop, others: Loop[] = []): LoopFinding[] {
         question: `A run's tokens went from about ${tokenCount(cOld)} to ${tokenCount(cNew)}. Is the session's context growing from run to run, and what could each run stop carrying or rereading?`,
       });
     }
+  }
+
+  // What it uses after its runs' requests: its session between runs, and sub-agents that finish later.
+  const counted = runs.filter(hasUsage);
+  const { all: allTokens, after: outside } = afterShare(runs);
+  if (counted.length >= ENOUGH_RUNS && allTokens > 0 && outside / allTokens >= 0.4) {
+    const share = outside / allTokens;
+    add({
+      id: 'after',
+      severity: share >= 0.6 ? 'high' : 'medium',
+      title: `${percent(share)} of its tokens come after its runs' requests`,
+      detail: `About ${tokenCount(outside / counted.length)} a run: its session's work until the next run (a wake for a job that ended, a message, a compaction) and sub-agents that finish after their run.`,
+      question: `About ${percent(share)} of what the loop uses comes after its runs' requests end. What wakes its session between runs, what do its sub-agents do and on which model, and which of it could be dropped, done inside the run, or done on a smaller model?`,
+    });
   }
 
   const longest = work.length >= 5 ? [...work].sort((a, b) => seconds(b) - seconds(a))[0]! : null;

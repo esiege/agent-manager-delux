@@ -29,6 +29,7 @@ import {
   FEEDBACK_RETENTION_SECONDS,
   isReportingEvent,
   MESSAGE_RETENTION_SECONDS,
+  ofSessions,
   PERF_SAMPLE_RETENTION_SECONDS,
   PERF_SESSION_RETENTION_SECONDS,
   REPORTING_RETENTION_DAYS,
@@ -36,6 +37,7 @@ import {
   type MessageFilter,
   type Store,
   type StoredKey,
+  type UsageEvent,
 } from './types';
 
 export interface Snapshot {
@@ -203,6 +205,11 @@ export class MemoryStore implements Store {
 
   async listReportingEvents(since: string) {
     return structuredClone(this.events.filter((e) => e.at >= since && isReportingEvent(e)));
+  }
+  async listUsageEvents(sessions: string[], since: string): Promise<UsageEvent[]> {
+    return this.events
+      .filter((e) => e.at >= since && e.usage?.length && ofSessions(e.agentId, sessions))
+      .map((e) => structuredClone({ agentId: e.agentId, at: e.at, usage: e.usage!, ...(e.loop ? { loop: e.loop } : {}) }));
   }
 
   async getAlert(id: string) {

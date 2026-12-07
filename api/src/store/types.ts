@@ -54,6 +54,14 @@ export function isReportingEvent(e: AgentEvent): boolean {
   return e.type === 'turn' || e.type === 'result' || Boolean(e.usage?.length) || Boolean(e.managerUsage);
 }
 
+/** A report's tokens, as listUsageEvents gives them. */
+export type UsageEvent = Pick<AgentEvent, 'agentId' | 'at' | 'loop'> & { usage: NonNullable<AgentEvent['usage']> };
+
+/** Whether an agent is one of these sessions or a sub-agent of one ("<session>/<sub-agent>"). */
+export function ofSessions(agentId: string, sessions: readonly string[]): boolean {
+  return sessions.some((s) => agentId === s || agentId.startsWith(`${s}/`));
+}
+
 /** Messages to agents are kept a day: long enough to see what happened to them, no longer. */
 export const MESSAGE_RETENTION_SECONDS = 86_400;
 
@@ -87,6 +95,11 @@ export interface Store {
   listEvents(agentId: string, limit: number, range?: { from: string; to: string }): Promise<AgentEvent[]>;
   /** Every agent's reporting events (isReportingEvent) at or after `since`, in no order. */
   listReportingEvents(since: string): Promise<AgentEvent[]>;
+  /**
+   * The reports with tokens at or after `since` of these sessions and their sub-agents (ids that
+   * start with "<session>/"), in no order: only who, when, the tokens and the loop.
+   */
+  listUsageEvents(sessions: string[], since: string): Promise<UsageEvent[]>;
 
   getAlert(id: string): Promise<AlertSubscription | null>;
   listAlerts(): Promise<AlertSubscription[]>;

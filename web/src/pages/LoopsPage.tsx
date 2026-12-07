@@ -24,6 +24,7 @@ import {
   lostLoopRun,
   shownLoopStatus,
   totalTokens,
+  wholeRunUsage,
   type LoopComment,
   type LoopRun,
   type RunEngine,
@@ -225,6 +226,17 @@ function tokenLine(usage: TokenUsage[]): string {
   return cached >= total * 0.5 ? `${formatCount(total)} tokens (${formatCount(cached)} re-read from cache)` : `${formatCount(total)} tokens`;
 }
 
+/**
+ * All a run used, and the part counted after its requests: its session's work until the next run,
+ * and its sub-agents that finished later. Null when it reported none.
+ */
+function runTokenLine(run: LoopRun): string | null {
+  const whole = wholeRunUsage(run);
+  if (!whole.length) return null;
+  const after = tokensOf(run.after ?? []);
+  return `${tokenLine(whole)}${after ? `, ${formatCount(after)} of them after its requests` : ''}`;
+}
+
 /** "Opus 5.5 · max": a run's model and effort, as its replies really ran. */
 function engineText(e: RunEngine): string {
   const model = LOOP_MODELS.find((m) => m.value === e.model)?.label ?? e.model.replace(/^claude-/, '');
@@ -248,7 +260,7 @@ function EngineComparison({ loop, now }: { loop: LoopView; now: number }) {
     const key = `${e.model}|${e.effort ?? ''}`;
     const g = groups.get(key) ?? { engine: e, runs: 0, idle: 0, seconds: 0, worked: 0, tokens: 0 };
     g.runs++;
-    g.tokens += tokensOf(r.usage);
+    g.tokens += tokensOf(wholeRunUsage(r));
     if (r.idle) g.idle++;
     else {
       g.worked++;
@@ -286,14 +298,14 @@ function EngineComparison({ loop, now }: { loop: LoopView; now: number }) {
         </Table.Tbody>
       </Table>
       <Text size="xs" c="dimmed" mt={4}>
-        Tokens are its runs&apos; own: sub-agents that end after a run, and its session between runs, aren&apos;t in them.{' '}
+        A run&apos;s tokens are all it used: its requests, its sub-agents, and its session&apos;s work until the next run.{' '}
         <Anchor
           component={Link}
           to={`/reporting?${new URLSearchParams({ period: '10080', ...(loop.project ? { project: loop.project } : {}) })}`}
           state={flashState([`loop-cost-${loop.id}`])}
           size="xs"
         >
-          All of it, by model, on the Reporting tab
+          By model over time, and what each part costs, on the Reporting tab
         </Anchor>
       </Text>
     </Paper>
@@ -1397,7 +1409,7 @@ function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; 
         <Text size="xs" c="dimmed" style={NUMERIC}>
           {new Date(run.startedAt).toLocaleString()} · {span(runSpanSeconds(loop, run, now) * 1000)}
           {enginesText(run) ? ` · ${enginesText(run)}` : ''}
-          {run.usage.length ? ` · ${tokenLine(run.usage)}` : ''}
+          {runTokenLine(run) ? ` · ${runTokenLine(run)}` : ''}
           {run.results ? ` · ${run.results} finished` : ''}
         </Text>
       </Group>

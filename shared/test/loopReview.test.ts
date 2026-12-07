@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loopFindings, loopReviewMetrics, withoutMoney, withoutMoneyDeep, type Loop, type LoopRun } from '../src';
+import { loopFindings, loopReviewMetrics, reviewTokens, withoutMoney, withoutMoneyDeep, type Loop, type LoopRun } from '../src';
 
 const T0 = Date.parse('2026-12-01T00:00:00Z');
 const iso = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
@@ -68,6 +68,22 @@ describe('loop review', () => {
     expect(ids(loop([run(0, 5)], { instructions: null }))).toEqual(['no-instructions']);
     const silent = Array.from({ length: 8 }, (_, i) => run(i * 30, 10, { results: 0 }));
     expect(ids(loop(silent))).toContain('no-results');
+  });
+
+  it("counts all a run used, with what came after its requests, and says when that's most of it", () => {
+    const runs = Array.from({ length: 6 }, (_, i) => run(i * 30, 10, { usage: usage(100), after: usage(300) }));
+    const m = loopReviewMetrics(loop(runs));
+    expect(m).toMatchObject({ tokensPerRun: 400, afterPerRun: 300 });
+    const found = loopFindings(loop(runs)).find((f) => f.id === 'after');
+    expect(found).toMatchObject({ severity: 'high', title: "75% of its tokens come after its runs' requests" });
+    expect(ids(loop(runs.map((r) => ({ ...r, after: usage(10) }))))).not.toContain('after');
+  });
+
+  it("weighs a review from before the after-request count against the runs' own tokens since", () => {
+    const since = loopReviewMetrics(loop(Array.from({ length: 6 }, (_, i) => run(i * 30, 10, { usage: usage(100), after: usage(300) }))));
+    const { afterPerRun: _a, ...old } = { ...since, tokensPerRun: 120 };
+    expect(reviewTokens(old, since)).toEqual({ before: 120, since: 100 });
+    expect(reviewTokens({ ...since, tokensPerRun: 500 }, since)).toEqual({ before: 500, since: 400 });
   });
 });
 
