@@ -305,6 +305,14 @@ describe('reporting', () => {
     expect((await read()).usage[0]).toMatchObject({ agentId: 'pc/claude/s1', loop: '0123456789abcdef0123456789abcdef' });
   });
 
+  it('counts a usage report sent twice at once only once', async () => {
+    await send({ state: 'working', usage: usage(500) });
+    await send({ state: 'working', usage: usage(500) });
+    tick(5);
+    await send({ state: 'working', usage: usage(500) });
+    expect((await read()).usage).toHaveLength(2);
+  });
+
   it('keeps a running total of tokens per model on the agent', async () => {
     await send({ usage: usage(500) });
     await send({ usage: [...usage(5), { model: 'claude-haiku-5-5', input: 1, output: 2, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0 }] });
