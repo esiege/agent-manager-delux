@@ -99,7 +99,7 @@ function statusOf(loop: LoopView, now: number): LoopStatus {
 }
 
 /**
- * A loop far behind its cadence (or whose agent is gone) has something wrong that won't clear by
+ * A loop far behind its cadence has something wrong that won't clear by
  * itself: it goes to the top of the page with what's wrong and, from its agent's state and its last
  * run, the manager's guess at why. Errors: nothing will start its next run. Warnings: it runs once
  * something else clears. The guess is a way in: Ask why has a session look into it.
