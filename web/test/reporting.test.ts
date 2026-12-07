@@ -86,6 +86,8 @@ describe('buildReport', () => {
     expect(e.bySource.find((r) => r.source === 'loop status')).toMatchObject({ extraRequests: 1, extraTokens: 2000, tokens: 2030 });
     expect(e.bySource.find((r) => r.source === 'loop status')!.cost).toBeCloseTo((20 * 20 + 10 * 4 * 1.25 + 2000 * 0.2) / 1e6);
     expect(e.byDay.at(-1)).toMatchObject({ instructions: 4000, commands: 1230, extra: 2000 });
+    // Their weighted part, for the share of plan usage the Extra requests card shows.
+    expect(e.extraCost).toBeCloseTo((2000 * 0.2) / 1e6);
   });
 
   it('adds up hours and cost by kind of work, group and project', () => {
