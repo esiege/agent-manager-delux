@@ -196,17 +196,24 @@ export const report: Handler = async (req, ctx) => {
       // Comments on the project's tasks that no session could take yet go to this one.
       await deliverProjectComments(ctx, agent, at, publicOrigin(req, ctx.env));
     }
+    // A sub-agent's report: it finished when it first says it stopped, as long after it started.
+    const finished = Boolean(agent.parentId) && agent.state === 'stopped' && existing?.state !== 'stopped';
+    const sub = agent.parentId ? { finished, seconds: finished ? Math.max(0, (Date.parse(at) - Date.parse(agent.firstSeen)) / 1000) : 0 } : null;
     const loop = input.loop
-      ? await countForLoop(ctx, input.loop, agent, { usage: input.usage, manager: input.managerUsage, engine: input.engine, result: workResult, ended: Boolean(ended) || input.turn === 'end', end: input.loopEnd, at })
+      ? await countForLoop(ctx, input.loop, agent, { usage: input.usage, manager: input.managerUsage, engine: input.engine, result: workResult, sub, ended: Boolean(ended) || input.turn === 'end', end: input.loopEnd, at })
       : null;
-    // Tokens outside a run: a loop's session between runs, or a sub-agent that outlived its run. Best
-    // effort: the report counts whatever happens to the loop's.
-    if (!input.loop && input.usage?.length) {
-      const session = agent.parentId ? await ctx.store.getAgent(agent.parentId).catch(() => null) : agent;
-      await countAfterRun(ctx, session, input.usage, at, input.managerUsage).catch(() => null);
-    }
+    // Outside a run: a loop's session between runs, or a sub-agent that outlived its run. Its tokens,
+    // finished work and the sub-agent count for the loop's run. Best effort: the report counts
+    // whatever happens to the loop's.
+    const afterRun =
+      !input.loop && (input.usage?.length || workResult || sub?.finished)
+        ? await (async () => {
+            const session = agent.parentId ? await ctx.store.getAgent(agent.parentId) : agent;
+            return countAfterRun(ctx, session, { agentId: agent.id, usage: input.usage, manager: input.managerUsage, result: workResult, sub }, at);
+          })().catch(() => null)
+        : null;
     // Finished work committed under a task's key links that commit (and the loop) to the task.
-    if (workResult?.commit) await linkTaskToWork(ctx, agent, workResult, loop?.name ?? null, at);
+    if (workResult?.commit) await linkTaskToWork(ctx, agent, workResult, (loop ?? afterRun)?.name ?? null, at);
     await notify(ctx, existing, agent, publicOrigin(req, ctx.env));
   }
   const body: ReportResponse = {

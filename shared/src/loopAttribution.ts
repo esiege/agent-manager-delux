@@ -45,6 +45,17 @@ export function withManagerUsage<R extends Pick<LoopRun, 'manager' | 'managerReq
   return { ...run, manager, ...(extra > 0 ? { managerRequests: (run.managerRequests ?? 0) + extra } : {}) };
 }
 
+/**
+ * A run with a sub-agent's report added: its tokens, and when it `finished`, one more sub-agent and
+ * the `seconds` it took.
+ */
+export function withSubagent<R extends Pick<LoopRun, 'subagents'>>(run: R, usage: readonly TokenUsage[], finished: boolean, seconds = 0): R {
+  if (!usage.length && !finished) return run;
+  const was = run.subagents ?? { count: 0, usage: [] };
+  const time = (was.seconds ?? 0) + (finished ? Math.max(0, Math.round(seconds)) : 0);
+  return { ...run, subagents: { count: was.count + (finished ? 1 : 0), ...(time > 0 ? { seconds: time } : {}), usage: usage.length ? mergeUsage(was.usage, [...usage]) : was.usage } };
+}
+
 /** Agent Manager Delux's tokens in a run, every source together; null where they weren't counted. */
 export function runManagerTokens(run: Pick<LoopRun, 'manager'>): number | null {
   return run.manager ? Object.values(run.manager).reduce((sum, t) => sum + t, 0) : null;

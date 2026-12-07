@@ -93,6 +93,45 @@ export function managerKinds(part: { tokens: number; requests: number; bySource:
   return kinds.filter(([, t]) => t > 0).sort((a, b) => b[1] - a[1]);
 }
 
+/** "Sonnet 5.5" for claude-sonnet-5-5 (and its [1m] form); other ids without their claude- prefix. */
+export function modelShortName(model: string): string {
+  const m = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(model);
+  return m ? `${m[1]![0]!.toUpperCase()}${m[1]!.slice(1)} ${m[2]}.${m[3]}` : model.replace(/^claude-/, '');
+}
+
+/**
+ * A loop's sub-agents over these runs: how many a run started, their tokens against all the runs
+ * used (part of them, not on top), their time, and their tokens by model, largest first. Over the
+ * runs the manager kept them for: all of them once the loop was recounted (Loop.subCountedAt),
+ * else those that have them. Null when there are none to go by.
+ */
+export function subagentPart(
+  runs: readonly LoopRun[],
+  counted: boolean,
+): { runs: number; count: number; tokens: number; all: number; seconds: number; timed: number; byModel: [string, number][] } | null {
+  const kept = runs.filter((r) => (counted || r.subagents) && hasUsage(r));
+  if (!kept.length) return null;
+  const byModel: Record<string, number> = {};
+  let count = 0;
+  let secs = 0;
+  let timed = 0;
+  for (const r of kept) {
+    if (!r.subagents) continue;
+    count += r.subagents.count;
+    if (r.subagents.seconds !== undefined) {
+      secs += r.subagents.seconds;
+      timed += r.subagents.count;
+    }
+    for (const u of r.subagents.usage) {
+      const model = u.model.replace(/\[[^\]]*\]$/, '');
+      byModel[model] = (byModel[model] ?? 0) + totalTokens(u);
+    }
+  }
+  const tokens = Object.values(byModel).reduce((a, b) => a + b, 0);
+  const all = kept.reduce((sum, r) => sum + runTokens(r), 0);
+  return { runs: kept.length, count, tokens, all, seconds: secs, timed, byModel: Object.entries(byModel).sort((a, b) => b[1] - a[1]) };
+}
+
 /** A source of the manager's tokens as people read it: "its CLAUDE.md section", "agentctl loop run". */
 export const managerSourceName = (source: string) => (source === 'instructions' ? 'its CLAUDE.md section' : `agentctl ${source}`);
 

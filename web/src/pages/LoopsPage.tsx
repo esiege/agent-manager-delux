@@ -25,6 +25,7 @@ import {
   shownLoopStatus,
   managerKinds,
   managerPart,
+  subagentPart,
   runManagerTokens,
   totalTokens,
   wholeRunUsage,
@@ -256,14 +257,15 @@ const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
  * left out), so a change of effort can be weighed: how long a run with work took, and its tokens.
  */
 function EngineComparison({ loop, now }: { loop: LoopView; now: number }) {
-  const groups = new Map<string, { engine: RunEngine; runs: number; idle: number; seconds: number; worked: number; tokens: number }>();
+  const groups = new Map<string, { engine: RunEngine; runs: number; idle: number; seconds: number; worked: number; tokens: number; sub: Record<string, number> }>();
   for (const r of loop.runs) {
     if (r.engines?.length !== 1 || runGoing(loop, r, now)) continue;
     const e = r.engines[0]!;
     const key = `${e.model}|${e.effort ?? ''}`;
-    const g = groups.get(key) ?? { engine: e, runs: 0, idle: 0, seconds: 0, worked: 0, tokens: 0 };
+    const g = groups.get(key) ?? { engine: e, runs: 0, idle: 0, seconds: 0, worked: 0, tokens: 0, sub: {} };
     g.runs++;
     g.tokens += tokensOf(wholeRunUsage(r));
+    for (const u of r.subagents?.usage ?? []) g.sub[u.model] = (g.sub[u.model] ?? 0) + tokensOf([u]);
     if (r.idle) g.idle++;
     else {
       g.worked++;
@@ -286,6 +288,11 @@ function EngineComparison({ loop, now }: { loop: LoopView; now: number }) {
             <Table.Th>With work</Table.Th>
             <Table.Th>Run with work, on average</Table.Th>
             <Table.Th>Tokens a run, on average</Table.Th>
+            <Table.Th>
+              <Tooltip label="The part of those tokens its sub-agents used, and the models they ran on: a sub-agent runs on the model its definition or its caller names, else on the session's." multiline maw={300} openDelay={300}>
+                <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>Sub-agents</span>
+              </Tooltip>
+            </Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
@@ -296,6 +303,7 @@ function EngineComparison({ loop, now }: { loop: LoopView; now: number }) {
               <Table.Td>{g.worked}</Table.Td>
               <Table.Td>{g.worked ? span((g.seconds / g.worked) * 1000) : '–'}</Table.Td>
               <Table.Td>{formatCount(Math.round(g.tokens / g.runs))}</Table.Td>
+              <Table.Td>{subText(g.sub, g.tokens) ?? '–'}</Table.Td>
             </Table.Tr>
           ))}
         </Table.Tbody>
@@ -322,6 +330,72 @@ function runManagerLine(run: LoopRun): string | null {
   if (tokens === null || all <= 0) return null;
   const kinds = managerKinds({ tokens, requests: run.managerRequests ?? 0, bySource: Object.entries(run.manager!) });
   return `Extra, from Agent Manager Delux: ${formatCount(tokens)} of these tokens (${((tokens / all) * 100).toFixed(1)}%): ${kinds.map(([k, t]) => `${k} ${formatCount(t)}`).join(', ')}`;
+}
+
+/** "40% on Sonnet 5.5 71%, Opus 5.5 29%": the sub-agents' part of `all` tokens, and their models; null with none. */
+function subText(byModel: Record<string, number>, all: number): string | null {
+  const models = Object.entries(byModel)
+    .map(([m, t]) => [m.replace(/\[[^\]]*\]$/, ''), t] as const)
+    .reduce<Record<string, number>>((acc, [m, t]) => ({ ...acc, [m]: (acc[m] ?? 0) + t }), {});
+  const tokens = Object.values(models).reduce((a, b) => a + b, 0);
+  if (tokens <= 0 || all <= 0) return null;
+  const on = Object.entries(models)
+    .sort((a, b) => b[1] - a[1])
+    .filter(([, t]) => t >= 0.01 * tokens)
+    .map(([m, t]) => `${modelLabel(m)} ${Math.round((t / tokens) * 100)}%`)
+    .join(', ');
+  return `${Math.round((tokens / all) * 100)}% on ${on}`;
+}
+
+/** "3 sub-agents, 42m of their time: 1.2M tokens, 40% on Sonnet 5.5 71%, Opus 5.5 29%"; null with none. */
+function runSubagentLine(run: LoopRun): string | null {
+  const s = run.subagents;
+  if (!s || (!s.count && !s.usage.length)) return null;
+  const byModel: Record<string, number> = {};
+  for (const u of s.usage) byModel[u.model] = (byModel[u.model] ?? 0) + tokensOf([u]);
+  const share = subText(byModel, tokensOf(wholeRunUsage(run)));
+  const who = `${s.count} sub-agent${s.count === 1 ? '' : 's'}${s.seconds ? `, ${span(s.seconds * 1000)} of their time in all` : ''}`;
+  return `${who}${s.usage.length ? `: ${formatCount(tokensOf(s.usage))} tokens, ${share ?? 'none'} of the run's` : ''}`;
+}
+
+/** What the loop's sub-agents do: part of what its runs use, on the models they ran on. */
+function SubagentPart({ loop }: { loop: LoopView }) {
+  const part = subagentPart(
+    loop.runs.filter((r) => r.endedAt),
+    Boolean(loop.subCountedAt),
+  );
+  if (!part || part.all <= 0) return null;
+  const label = (
+    <Tooltip
+      label="Sub-agents its runs started, in the run or after it: their tokens are part of what its runs use, and their finished work counts for the run. A sub-agent runs on the model its definition or its caller names, else on the session's."
+      multiline
+      maw={340}
+      openDelay={300}
+    >
+      <Text span size="xs" fw={600} c="var(--mantine-color-text)" style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
+        Sub-agents:
+      </Text>
+    </Tooltip>
+  );
+  if (!part.count && !part.tokens) {
+    return (
+      <Text size="xs" c="dimmed">
+        {label} none in its last {part.runs} runs.
+      </Text>
+    );
+  }
+  const share = part.tokens / part.all;
+  return (
+    <Text size="xs" c="dimmed" style={NUMERIC}>
+      {label} {(part.count / part.runs).toFixed(1)} a run{part.timed ? `, ${span((part.seconds / part.timed) * 1000)} each on average` : ''},{' '}
+      {share < 0.001 ? 'under 0.1%' : `${Math.round(share * 100)}%`} of what its runs use (
+      {part.byModel
+        .filter(([, t]) => t >= 0.01 * part.tokens)
+        .map(([m, t]) => `${modelLabel(m)} ${Math.round((t / part.tokens) * 100)}%`)
+        .join(', ')}
+      ), over the last {part.runs} runs.
+    </Text>
+  );
 }
 
 /** Runs a loop's own manager part is worth an average over. */
@@ -1463,10 +1537,15 @@ function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; 
           {new Date(run.startedAt).toLocaleString()} · {span(runSpanSeconds(loop, run, now) * 1000)}
           {enginesText(run) ? ` · ${enginesText(run)}` : ''}
           {runTokenLine(run) ? ` · ${runTokenLine(run)}` : ''}
-          {run.results ? ` · ${run.results} finished` : ''}
+          {run.results ? ` · ${run.results} finished${run.afterResults ? ` (${run.afterResults} after its request)` : ''}` : ''}
         </Text>
       </Group>
       {run.note && <Text size="sm">{run.note}</Text>}
+      {runSubagentLine(run) && (
+        <Text size="xs" c="dimmed" style={NUMERIC}>
+          {runSubagentLine(run)}
+        </Text>
+      )}
       {runManagerLine(run) && (
         <Text size="xs" c="dimmed" style={NUMERIC}>
           {runManagerLine(run)}
@@ -1578,6 +1657,7 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
         ))}
       </Group>
       <EngineComparison loop={loop} now={now} />
+      <SubagentPart loop={loop} />
       <ManagerPart loop={loop} />
       <Checkbox
         size="xs"

@@ -192,7 +192,11 @@ export function planHook(
   const loop = ctx.context.loop?.id;
   if (main && loop) {
     what.loop = loop;
-    if (LOOP_END_EVENTS.has(event)) context = { ...context, loop: undefined };
+    if (LOOP_END_EVENTS.has(event)) {
+      // What the session and its sub-agents do after it still counts for the loop for a while (loopAfterRun).
+      const ran = context.loopRan;
+      context = { ...context, loop: undefined, ...(ran && ran.id === loop ? { loopRan: { ...ran, endedAt: now } } : {}) };
+    }
   }
   if (main && input.transcript_path) {
     // The count starts where the last one ended, in this transcript. A (re)started session starts

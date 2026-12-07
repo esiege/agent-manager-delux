@@ -222,15 +222,19 @@ describe('tasks', () => {
     const result = { title: 'T-1800: half the spiral, a clean top', summary: 'Done.', commit: 'c0ffee1234', commitUrl: 'https://github.com/o/r/commit/c0ffee1234' };
     await call(report, 'POST', '/api/v1/report', { key, body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', loop: run.stored.id, result } });
     expect(await item('Twisted Vanworld', 'T-1800')).toMatchObject({ status: 'new', loop: 'Task loop', commit: 'c0ffee1234', commitUrl: result.commitUrl });
-    // A subject with no key: the story's task gets it. Outside a loop, no loop is named.
+    // A subject with no key: the story's task gets it. From a session that runs no loop, no loop is named.
     await save({ key: 'T-1900', title: 'Fog' });
     await call(report, 'POST', '/api/v1/report', {
       key,
-      body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', story: 'T-1900: fog', result: { title: 'Thicker fog', summary: 'Done.', commit: 'beef123' } },
+      body: { agentId: 'pc/claude/other', kind: 'claude-code', machine: 'pc', name: 'Other', project: 'Twisted Vanworld', story: 'T-1900: fog', result: { title: 'Thicker fog', summary: 'Done.', commit: 'beef123' } },
     });
     const fog = await item('Twisted Vanworld', 'T-1900');
     expect(fog).toMatchObject({ commit: 'beef123' });
     expect(fog.loop).toBeUndefined();
+    // The loop's session after its run (woken by a job it started, say): its work still counts for the loop.
+    await save({ key: 'T-1950', title: 'Rain' });
+    await call(report, 'POST', '/api/v1/report', { key, body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', result: { title: 'T-1950: rain', summary: 'Done.', commit: 'feed123' } } });
+    expect(await item('Twisted Vanworld', 'T-1950')).toMatchObject({ commit: 'feed123', loop: 'Task loop' });
     // A title naming several tasks links each.
     await call(report, 'POST', '/api/v1/report', {
       key,
