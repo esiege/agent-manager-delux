@@ -43,6 +43,7 @@ import {
   type MessageFilter,
   type Store,
   type StoredKey,
+  type ResultEvent,
   type UsageEvent,
 } from './types';
 
@@ -262,6 +263,23 @@ export class CosmosStore implements Store {
       })
       .fetchAll();
     return resources.map((r) => ({ agentId: r.agentId, at: r.at, usage: r.usage, ...(r.loop ? { loop: r.loop } : {}) }));
+  }
+
+  async listResultEvents(sessions: string[], since: string) {
+    if (!sessions.length) return [];
+    const container = await this.c('events');
+    const prefixes = sessions.map((s, i) => `STARTSWITH(c.agentId, @p${i})`).join(' OR ');
+    const { resources } = await container.items
+      .query<ResultEvent>({
+        query: `SELECT c.agentId, c.at, c.loop FROM c WHERE c.at >= @since AND c.type = 'result' AND (ARRAY_CONTAINS(@ids, c.agentId) OR ${prefixes})`,
+        parameters: [
+          { name: '@since', value: since },
+          { name: '@ids', value: sessions },
+          ...sessions.map((s, i) => ({ name: `@p${i}`, value: `${s}/` })),
+        ],
+      })
+      .fetchAll();
+    return resources.map((r) => ({ agentId: r.agentId, at: r.at, ...(r.loop ? { loop: r.loop } : {}) }));
   }
 
   getAlert(id: string) {

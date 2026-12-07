@@ -1732,8 +1732,19 @@ export interface LoopRun {
   managerRequests?: number;
   /** The model and effort its replies actually ran at, in the order first seen. Missing on runs from before these were kept. */
   engines?: RunEngine[];
-  /** Reports of finished work sent during the run. */
+  /**
+   * Reports of finished work for the run: sent during it, and (afterResults of them) by its session
+   * or its sub-agents after its request ended, as its tokens after it count (loopAttribution.ts).
+   */
   results: number;
+  /** Of results: those sent after the run's request ended. Missing where none were. */
+  afterResults?: number;
+  /**
+   * Its sub-agents, in the run and after it (part of usage and after, not on top of them): how many
+   * finished, and their tokens per model. Missing on runs that had none, and on runs from before
+   * these were kept (Loop.subCountedAt).
+   */
+  subagents?: RunSubagents;
   /** Seconds the run spent in each status it named (`agentctl loop status`). Missing on runs from before these were kept. */
   statusSeconds?: Record<string, number>;
   /** Each stretch in a named status, in order: the first LIMITS.loopSegmentsKept. The one going now is the loop's `status`. */
@@ -1755,6 +1766,19 @@ export interface LoopRun {
    * status it named ends there; the rest of the run is unnamed. Set when the manager closes it.
    */
   lostAt?: string;
+}
+
+/** A run's sub-agents (LoopRun.subagents). */
+export interface RunSubagents {
+  /** Sub-agents that finished (or were cut off when the session ended). */
+  count: number;
+  /**
+   * Their time, start to finish, all added up: they can run side by side, so it can be more than
+   * the run's. Missing where not known (runs recounted from the reports kept).
+   */
+  seconds?: number;
+  /** Their tokens, per model. */
+  usage: TokenUsage[];
 }
 
 /** What a run waits in between its requests: the agent ended its turn, and comes back when a job is done. */
@@ -2082,6 +2106,12 @@ export interface Loop {
    * on loops not listed since; the next listing recounts them.
    */
   afterCountedAt?: string;
+  /**
+   * When the manager began keeping each run's sub-agents (LoopRun.subagents) and the finished work
+   * that came after its request (LoopRun.afterResults): its kept runs were recounted then from the
+   * reports kept. Missing on loops not listed since; the next listing recounts them.
+   */
+  subCountedAt?: string;
   createdAt: string;
   updatedAt: string;
 }

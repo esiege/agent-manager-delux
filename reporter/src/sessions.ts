@@ -7,7 +7,7 @@
 //   sessions/<sessionId>/permit-<id>.json   a prompt a hook holds open for the owner's decision, only while approvals are on
 //   sessions/<sessionId>/decision-<id>.json the owner's decision on it, until the hook takes it
 
-import type { PermissionDecision, WorkType } from '@agent-manager-delux/shared';
+import { loopWindowMs, parseCadence, type PermissionDecision, type WorkType } from '@agent-manager-delux/shared';
 import { existsSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { readJsonFile, writeJsonFile } from './files';
@@ -64,7 +64,15 @@ export interface SessionContext {
    * The loop this session last ran, kept after the request ends: when its conversation is
    * summarised (compacted), the session is reminded to keep reporting each run of it.
    */
-  loopRan?: { name: string; every: string | null; at: string };
+  loopRan?: {
+    /** Its id: missing on runs started by agentctl versions before it was kept. */
+    id?: string;
+    name: string;
+    every: string | null;
+    /** When its last run started, and when that run's request ended. */
+    at: string;
+    endedAt?: string;
+  };
   /** The transcript whose tokens are counted, and how far (bytes) they have been. */
   usagePath?: string;
   usageOffset?: number;
@@ -241,4 +249,17 @@ export function pruneSessions(days: number) {
     const orphan = !s && statSync(dir).mtimeMs < cutoff;
     if ((ended !== null && ended < cutoff) || orphan) rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * The loop the session ran last, while what it does after the run still counts for it: the same
+ * stretch the manager counts its tokens in (loopWindowMs, from the end of the run's request). Tasks
+ * it moves and jobs it queues then, or its sub-agents do, count for the loop. Null otherwise.
+ */
+export function loopAfterRun(context: SessionContext, now = Date.now()): { id: string; name: string } | null {
+  const ran = context.loopRan;
+  if (!ran?.id) return null;
+  const from = Date.parse(ran.endedAt ?? ran.at);
+  const cadence = ran.every ? parseCadence(ran.every) : null;
+  return Number.isFinite(from) && now - from <= loopWindowMs(cadence) ? { id: ran.id, name: ran.name } : null;
 }

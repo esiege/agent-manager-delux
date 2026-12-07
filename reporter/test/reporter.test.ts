@@ -82,6 +82,10 @@ describe('planHook', () => {
     expect(stop.reports[0]!.report.loop).toBe('a'.repeat(32));
     expect(stop.context).toEqual({ loop: undefined });
     expect(planHook(ev('Stop'), started(), [], ctx).reports[0]!.report).not.toHaveProperty('loop');
+    // The loop it ran notes when the run's request ended: what comes after still counts for it a while.
+    const ran = { id: 'a'.repeat(32), name: 'Balance pass', every: '30m', at: '2026-12-07T10:00:00.000Z' };
+    const after = planHook(ev('Stop'), started(), [], { ...inLoop, context: { ...inLoop.context, loopRan: ran } });
+    expect(after.context).toEqual({ loop: undefined, loopRan: { ...ran, endedAt: ctx.now.toISOString() } });
   });
 
   it('ends a run with the "Run:" or "Idle:" line of its final message, unless loop end did', () => {

@@ -31,8 +31,8 @@ const tick = (minutes: number) => (clock = new Date(clock.getTime() + minutes * 
 const tokens = (output: number): TokenUsage[] => [{ model: 'claude-sonnet-5-5', input: 0, output, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0 }];
 const send = (body: Record<string, unknown>, agentId = SESSION) =>
   call(report, 'POST', '/api/v1/report', { key, body: { agentId, kind: 'claude-code', machine: 'pc', ...body } });
-const sub = (usage: TokenUsage[], extra: Record<string, unknown> = {}, session = SESSION) =>
-  send({ parentId: session, name: 'helper', usage, state: 'stopped', ...extra }, `${session}/helper`);
+const sub = (usage: TokenUsage[], extra: Record<string, unknown> = {}, session = SESSION, id = 'helper') =>
+  send({ parentId: session, name: 'helper', usage, state: 'stopped', ...extra }, `${session}/${id}`);
 const run = async (agentId = SESSION) =>
   (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId, name: 'Bot loop', cadenceSeconds: 1200 } })).body as LoopRunResponse;
 const loops = async () => ((await call(listLoops, 'GET', '/api/v1/loops', { owner: true })).body as LoopsResponse).loops;
@@ -151,6 +151,57 @@ describe("what a loop's runs use after their requests", () => {
     const [loop] = await loops();
     expect(output(loop!.runs[0]!.usage)).toBe(400);
     expect(loop!.runs[0]!.after).toBeUndefined();
+  });
+
+  it("keeps a run's sub-agents and the work finished after its request, by its session and its sub-agents", async () => {
+    const opus = (output: number): TokenUsage[] => [{ model: 'claude-opus-5-5', input: 0, output, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0 }];
+    const { stored } = await run();
+    tick(1);
+    // One started and finished in the run: its reports carry the loop.
+    await send({ parentId: SESSION, name: 'scout', state: 'working', loop: stored.id }, `${SESSION}/scout`);
+    tick(3);
+    await send({ parentId: SESSION, name: 'scout', state: 'stopped', loop: stored.id, usage: tokens(100) }, `${SESSION}/scout`);
+    tick(1);
+    await send({ loop: stored.id, state: 'idle', turn: 'end', usage: tokens(50), result: { title: 'Scouted', summary: 'Done.' } });
+    // One in the background, finished after the run's request ended.
+    await send({ parentId: SESSION, name: 'builder', state: 'working' }, `${SESSION}/builder`);
+    tick(10);
+    await send({ parentId: SESSION, name: 'builder', state: 'stopped', usage: opus(300) }, `${SESSION}/builder`);
+    // The session, woken when it finished, reports the work.
+    tick(1);
+    await send({ state: 'idle', turn: 'end', usage: tokens(20), result: { title: 'Built it', summary: 'Done.' } });
+    const [loop] = await loops();
+    const r = loop!.runs[0]!;
+    expect(r.subagents).toMatchObject({ count: 2, seconds: 13 * 60 });
+    expect(r.subagents!.usage.map((u) => [u.model, u.output]).sort()).toEqual([
+      ['claude-opus-5-5', 300],
+      ['claude-sonnet-5-5', 100],
+    ]);
+    expect(r).toMatchObject({ results: 2, afterResults: 1 });
+    expect(loop!.results.map((x) => x.title)).toEqual(['Built it', 'Scouted']);
+    // A stopped sub-agent that says so again isn't counted twice.
+    await send({ parentId: SESSION, name: 'builder', state: 'stopped' }, `${SESSION}/builder`);
+    expect((await loops())[0]!.runs[0]!.subagents!.count).toBe(2);
+  });
+
+  it("recounts its kept runs' sub-agents and the work finished after their requests once, for loops counted before", async () => {
+    const { stored } = await run();
+    tick(2);
+    await sub(tokens(100), { loop: stored.id });
+    tick(3);
+    await send({ loop: stored.id, state: 'idle', turn: 'end', usage: tokens(50) });
+    tick(5);
+    await sub(tokens(300), { name: 'later' }, SESSION, 'later');
+    await send({ state: 'idle', result: { title: 'Built it', summary: 'Done.' } });
+    await send({ state: 'idle', result: { title: 'Built it', summary: 'Done.' } }, OTHER);
+    // As a loop counted before the manager kept these.
+    const before = (await store.getLoop(stored.id))!;
+    const { subCountedAt: _at, ...rest } = before;
+    await store.putLoop({ ...rest, runs: before.runs.map(({ subagents: _s, afterResults: a, ...r }) => ({ ...r, results: r.results - (a ?? 0) })) });
+    const [loop] = await loops();
+    expect(loop!.runs[0]!.subagents).toEqual({ count: 2, usage: [expect.objectContaining({ output: 400 })] });
+    expect(loop!.runs[0]).toMatchObject({ results: 1, afterResults: 1 });
+    expect(loop!.subCountedAt).toBe(clock.toISOString());
   });
 
   it("keeps what Agent Manager Delux's own text added to a run, in its requests and after them", async () => {

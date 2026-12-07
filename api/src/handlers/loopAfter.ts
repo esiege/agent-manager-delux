@@ -1,7 +1,9 @@
-// What a loop's runs use after their requests: its session's work until the next run, and its
-// sub-agents that finish later (the rule is shared loopAttribution.ts, as the Reporting tab's).
-// Counted on the run (LoopRun.after) and its day (LoopDay.afterTokens) as reports come in, and once
-// for each loop's kept runs and days from the reports kept, so old and new runs count alike.
+// What a loop's runs use and do after their requests: its session's work until the next run, and
+// its sub-agents that finish later (the rule is shared loopAttribution.ts, as the Reporting tab's).
+// Their tokens count on the run (LoopRun.after) and its day (LoopDay.afterTokens), their finished
+// work on the run (LoopRun.afterResults), and the run keeps its sub-agents (LoopRun.subagents), as
+// reports come in; and once for each loop's kept runs from the reports kept, so old and new runs
+// count alike.
 
 import {
   LIMITS,
@@ -16,10 +18,13 @@ import {
   type LoopDay,
   type LoopRun,
   type ManagerUsage,
+  type RunSubagents,
   type TokenUsage,
+  type WorkResult,
 } from '@agent-manager-delux/shared';
 import type { Ctx } from '../http';
-import { countDay } from './loops';
+import type { ResultEvent, UsageEvent } from '../store/types';
+import { addResult, countDay, withSubagentOn, type SubagentReport } from './loops';
 import { dedupeUsage } from './reporting';
 
 const DAY_MS = 86_400_000;
@@ -48,20 +53,35 @@ export function loopRanAfter(existing: Agent | null, input: { loop?: string | nu
   return kept && kept.id === input.loop && kept.at > at ? kept : { id: input.loop, at };
 }
 
+/** What a report with no loop brings to the run it follows. */
+export interface AfterRunReport {
+  /** The agent that sent it: the session, or one of its sub-agents. */
+  agentId: string;
+  usage?: TokenUsage[];
+  manager?: ManagerUsage | null;
+  /** Finished work it reports. */
+  result?: WorkResult | null;
+  /** For a sub-agent's report: whether it finished, and how long it took. */
+  sub?: SubagentReport | null;
+}
+
 /**
- * A report with tokens and no loop: from a loop's session outside a run, or from a sub-agent of
- * one that finished after its run's request. It counts for the loop the session ran last, while it
- * still runs it (loopWindowMs). `session` is the reporting agent, or its parent for a sub-agent.
+ * A report with no loop: from a loop's session outside a run, or from a sub-agent of one after its
+ * run's request ended. Its tokens, finished work and sub-agent count for the loop the session ran
+ * last, while it still runs it (loopWindowMs). `session` is the reporting agent, or its parent for
+ * a sub-agent. Gives the loop it counted for, or null.
  */
-export async function countAfterRun(ctx: Ctx, session: Agent | null, usage: TokenUsage[] | undefined, at: string, manager?: ManagerUsage | null): Promise<Loop | null> {
+export async function countAfterRun(ctx: Ctx, session: Agent | null, what: AfterRunReport, at: string): Promise<Loop | null> {
   const ran = session?.loopRan;
-  if (!session || !ran || !usage?.length) return null;
+  if (!session || !ran || !(what.usage?.length || what.result || what.sub?.finished)) return null;
   const since = Date.parse(at) - Date.parse(ran.at);
   if (since > LOOP_WINDOW_MAX_MS) return null;
   const found = await ctx.store.getLoop(ran.id);
   // A loop that moved to another session doesn't count this one's other work.
   if (!found || found.agentId !== session.id || since > loopWindowMs(found.cadenceSeconds)) return null;
-  const loop = addAfter(found, usage, at, manager);
+  let loop = what.usage?.length ? addAfter(found, what.usage, at, what.manager) : found;
+  loop = withSubagentOn(loop, what.usage, what.sub);
+  if (what.result) loop = addResult(loop, what.result, what.agentId, at, true);
   await ctx.store.putLoop(loop);
   return loop;
 }
@@ -96,6 +116,65 @@ export function recountFrom(loops: readonly Loop[], reports: readonly { agentId:
     if (run) c.runs.set(run.id, mergeUsage(c.runs.get(run.id) ?? [], r.usage));
   }
   return out;
+}
+
+/** What the recount found for one of a loop's runs: its sub-agents, and its finished work after its request. */
+export interface RecountedRun {
+  subagents: RunSubagents | null;
+  afterResults: number;
+}
+
+/**
+ * Each loop's kept runs' sub-agents (tagged with the run or not) and finished work reported after
+ * their requests, recounted from the reports of its sessions and their sub-agents. Pure: the
+ * reports come in. A sub-agent sends its tokens once, when it finishes: one report, one sub-agent.
+ */
+export function recountSubsFrom(loops: readonly Loop[], usage: readonly UsageEvent[], results: readonly ResultEvent[]): Map<string, Map<string, RecountedRun>> {
+  const ownerOf = loopAttribution(loops, [...usage, ...results]);
+  const byId = new Map(loops.map((l) => [l.id, l]));
+  const out = new Map<string, Map<string, RecountedRun>>();
+  const runOf = (loopId: string, at: string): RecountedRun | null => {
+    const run = runAt(byId.get(loopId)!, at);
+    if (!run) return null;
+    let runs = out.get(loopId);
+    if (!runs) out.set(loopId, (runs = new Map()));
+    let r = runs.get(run.id);
+    if (!r) runs.set(run.id, (r = { subagents: null, afterResults: 0 }));
+    return r;
+  };
+  for (const u of dedupeUsage(usage)) {
+    const owner = ownerOf(u.agentId, Date.parse(u.at), u.loop);
+    const r = owner?.sub ? runOf(owner.loop, u.at) : null;
+    if (!r) continue;
+    const was = r.subagents ?? { count: 0, usage: [] };
+    r.subagents = { count: was.count + 1, usage: mergeUsage(was.usage, u.usage) };
+  }
+  const seen = new Set<string>();
+  for (const e of results) {
+    const key = `${e.agentId} ${e.at}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const owner = ownerOf(e.agentId, Date.parse(e.at), e.loop);
+    // A report in a run is counted on it already.
+    const r = owner && !owner.tagged ? runOf(owner.loop, e.at) : null;
+    if (r) r.afterResults += 1;
+  }
+  return out;
+}
+
+/**
+ * A loop with its kept runs' sub-agents and finished work after their requests set to what was
+ * recounted. A sub-agent's time isn't in the reports: what was counted of it stays.
+ */
+export function withSubRecount(loop: Loop, found: Map<string, RecountedRun> | undefined, at: string): Loop {
+  const runs = loop.runs.map((r) => {
+    const { subagents: was, afterResults: before, ...rest } = r;
+    const f = found?.get(r.id);
+    const after = f?.afterResults ?? 0;
+    const subagents = f?.subagents ? { ...f.subagents, ...(was?.seconds ? { seconds: was.seconds } : {}) } : null;
+    return { ...rest, results: r.results - (before ?? 0) + after, ...(after ? { afterResults: after } : {}), ...(subagents ? { subagents } : {}) };
+  });
+  return { ...loop, runs, subCountedAt: at };
 }
 
 const EMPTY_DAY: LoopDay = { runs: 0, idleRuns: 0, runSeconds: 0, statusSeconds: {}, statusCounts: {} };
@@ -133,18 +212,21 @@ async function recount(ctx: Ctx, loops: Loop[]): Promise<Map<string, Loop>> {
   const sinceDay = new Date(now.getTime() - (LIMITS.loopDaysKept - 1) * DAY_MS).toISOString().slice(0, 10);
   const done = new Map<string, Loop>();
   for (const l of loops) {
-    if (l.afterCountedAt) continue;
+    if (l.afterCountedAt && l.subCountedAt) continue;
     if (Date.now() - started > RECOUNT_BUDGET_MS) break;
     try {
       // The reports of the sessions that ran its kept runs, and their sub-agents'. Every loop goes by
       // the rule, so a session that went on to another loop counts there.
       const sessions = [...new Set([l.agentId, ...l.runs.map((r) => r.agentId)])];
-      const reports = await ctx.store.listUsageEvents(sessions, `${sinceDay}T00:00:00.000Z`);
-      const found = recountFrom(loops, reports).get(l.id);
+      const since = `${sinceDay}T00:00:00.000Z`;
+      const reports = await ctx.store.listUsageEvents(sessions, since);
+      const results = l.subCountedAt ? [] : await ctx.store.listResultEvents(sessions, since);
       // Read again just before the write: runs and reports may have come in meanwhile.
       const fresh = await ctx.store.getLoop(l.id);
-      if (!fresh || fresh.afterCountedAt) continue;
-      const next = withRecount(fresh, found, sinceDay, now.toISOString());
+      if (!fresh || (fresh.afterCountedAt && fresh.subCountedAt)) continue;
+      let next = fresh;
+      if (!fresh.afterCountedAt) next = withRecount(next, recountFrom(loops, reports).get(l.id), sinceDay, now.toISOString());
+      if (!fresh.subCountedAt) next = withSubRecount(next, recountSubsFrom(loops, reports, results).get(l.id), now.toISOString());
       await ctx.store.putLoop(next);
       done.set(next.id, next);
       // Its session counts as the loop's from now on, without waiting for its next run's reports.
@@ -163,7 +245,7 @@ async function recount(ctx: Ctx, loops: Loop[]): Promise<Map<string, Loop>> {
  * as many as RECOUNT_BUDGET_MS allows. Gives the loops as they are now. Never fails the listing.
  */
 export async function recountAfter(ctx: Ctx, loops: Loop[]): Promise<Loop[]> {
-  if (loops.every((l) => l.afterCountedAt)) return loops;
+  if (loops.every((l) => l.afterCountedAt && l.subCountedAt)) return loops;
   recounting ??= recount(ctx, loops)
     .catch(() => new Map<string, Loop>())
     .finally(() => {

@@ -97,6 +97,7 @@ import {
   removePermit,
   writePermit,
   type SessionRecord,
+  loopAfterRun,
   readContext,
   readInbox,
   readSendState,
@@ -854,7 +855,9 @@ async function jobLoop(config: Config, given: string | undefined, project: strin
   } catch {
     session = null;
   }
-  const open = session ? readContext(session.sessionId).loop : undefined;
+  // The run open in the session, or the one it (or a sub-agent of it) carries on from after it ended.
+  const context = session ? readContext(session.sessionId) : null;
+  const open = context ? (context.loop ?? loopAfterRun(context) ?? undefined) : undefined;
   if (!open) throw new UsageError('No run of a loop is open here: give the loop with --loop "<loop name>" (and --game <name>) or --loop <loop id>, or set AGENT_MANAGER_LOOP');
   return open.id;
 }
@@ -956,7 +959,7 @@ async function loopCommand(args: ParsedArgs) {
     // none of its reports (its tokens, finished work, statuses), so it stays open for hours.
     // The cadence in force, for the reminder after a compaction: the person's when they set one.
     const every = loop.cadenceSeconds ? cadenceFlag(loop.cadenceSeconds) : flags.every?.trim() || null;
-    writeContext(s.sessionId, { ...readContext(s.sessionId), loop: { id: loop.id, name: loop.name }, loopRan: { name: loop.name, every, at: new Date().toISOString() }, loopEnded: undefined });
+    writeContext(s.sessionId, { ...readContext(s.sessionId), loop: { id: loop.id, name: loop.name }, loopRan: { id: loop.id, name: loop.name, every, at: new Date().toISOString() }, loopEnded: undefined });
     if ('json' in flags) {
       return console.log(
         JSON.stringify({
@@ -1486,8 +1489,10 @@ async function tasksSaveCommand(sub: string, rest: string[], flags: Record<strin
   }
   if (flags.note !== undefined) body.note = flags.note.trim() || null;
   const s = callingSessionOrNull();
-  // Moved in a loop's run: the loop is on it, so the Tasks tab counts it for the loop.
-  const loop = s ? readContext(s.sessionId).loop : undefined;
+  // Moved in a loop's run, or by its session or a sub-agent of it after the run: the loop is on it,
+  // so the Tasks tab counts it for the loop.
+  const context = s ? readContext(s.sessionId) : null;
+  const loop = context ? (context.loop ?? loopAfterRun(context)) : undefined;
   if (loop && body.status) body.loop = loop.name;
   Object.assign(body, taskCommit(sub, typeof body.key === 'string' ? body.key : null, flags, s?.cwd ?? process.cwd()));
   const res = await post<TaskWriteResponse>(loadConfig(), '/tasks', body, 15_000);

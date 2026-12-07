@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loopFindings, loopReviewMetrics, managerKinds, managerPart, reviewTokens, withoutMoney, withoutMoneyDeep, type Loop, type LoopRun } from '../src';
+import { loopFindings, loopReviewMetrics, managerKinds, managerPart, modelShortName, reviewTokens, subagentPart, withoutMoney, withoutMoneyDeep, type Loop, type LoopRun } from '../src';
 
 const T0 = Date.parse('2026-12-01T00:00:00Z');
 const iso = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
@@ -107,6 +107,24 @@ describe('loop review', () => {
     // Too few runs counted it yet: no finding, and no share for runs that didn't count it.
     expect(ids(loop([...runs.slice(0, 3), ...runs.slice(3).map(({ manager: _m, ...r }) => r)]))).not.toContain('manager');
     expect(loopReviewMetrics(loop(runs.map(({ manager: _m, ...r }) => r))).managerShare ?? null).toBeNull();
+  });
+});
+
+describe("a loop's sub-agents", () => {
+  const sonnet = (output: number) => [{ model: 'claude-sonnet-5-5[1m]', input: 0, output, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0 }];
+
+  it('adds up how many a run starts, their time, and their part of its tokens by model', () => {
+    const runs = [
+      run(0, 10, { usage: usage(1000), subagents: { count: 2, seconds: 600, usage: [...usage(200), ...sonnet(600)] } }),
+      run(30, 10, { usage: usage(1000) }),
+      run(60, 10, { usage: usage(1000), subagents: { count: 1, usage: sonnet(200) } }),
+    ];
+    expect(subagentPart(runs, true)).toEqual({ runs: 3, count: 3, tokens: 1000, all: 3000, seconds: 600, timed: 2, byModel: [['claude-sonnet-5-5', 800], ['claude-opus-5-5', 200]] });
+    // Before the loop was recounted, runs without them aren't known to have had none.
+    expect(subagentPart(runs, false)).toMatchObject({ runs: 2, all: 2000 });
+    expect(subagentPart([run(0, 10, { usage: usage(1000) })], false)).toBeNull();
+    expect(modelShortName('claude-sonnet-5-5[1m]')).toBe('Sonnet 5.5');
+    expect(modelShortName('gpt-x')).toBe('gpt-x');
   });
 });
 

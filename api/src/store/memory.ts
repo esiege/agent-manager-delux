@@ -37,6 +37,7 @@ import {
   type MessageFilter,
   type Store,
   type StoredKey,
+  type ResultEvent,
   type UsageEvent,
 } from './types';
 
@@ -210,6 +211,12 @@ export class MemoryStore implements Store {
     return this.events
       .filter((e) => e.at >= since && e.usage?.length && ofSessions(e.agentId, sessions))
       .map((e) => structuredClone({ agentId: e.agentId, at: e.at, usage: e.usage!, ...(e.loop ? { loop: e.loop } : {}) }));
+  }
+
+  async listResultEvents(sessions: string[], since: string): Promise<ResultEvent[]> {
+    return this.events
+      .filter((e) => e.at >= since && e.type === 'result' && ofSessions(e.agentId, sessions))
+      .map((e) => ({ agentId: e.agentId, at: e.at, ...(e.loop ? { loop: e.loop } : {}) }));
   }
 
   async getAlert(id: string) {

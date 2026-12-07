@@ -29,9 +29,12 @@ import {
   validateLoopReviewLaunch,
   validateLoopReviewSuggestion,
   withManagerUsage,
+  withSubagent,
   afterShare,
   managerKinds,
   managerPart,
+  modelShortName,
+  subagentPart,
   managerSourceName,
   loopFindings,
   loopReviewMetrics,
@@ -465,6 +468,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
     comments: [],
     // Nothing to recount: what its runs use after their requests is counted from the start.
     afterCountedAt: at,
+    subCountedAt: at,
     createdAt: at,
     updatedAt: at,
   };
@@ -1086,8 +1090,16 @@ export function reviewFacts(loop: Loop, others: Loop[], now: Date): string {
       lines.push(
         `A run uses ${tokenCount(m.tokensPerRun)} on average, with its sub-agents and its session's work until the next run` +
           `${all > 0 && after > 0 ? ` (${percent(after / all)} of it after the run's requests)` : ''}.` +
-          `${m.resultsPerRun !== null ? ` It reports ${m.resultsPerRun.toFixed(2)} finished pieces of work a run.` : ''}`,
+          `${m.resultsPerRun !== null ? ` It reports ${m.resultsPerRun.toFixed(2)} finished pieces of work a run, counting what its session and sub-agents finish after the run's requests.` : ''}`,
       );
+      const subs = subagentPart(runs, Boolean(loop.subCountedAt));
+      if (subs && subs.count > 0 && subs.all > 0) {
+        lines.push(
+          `Its sub-agents: ${(subs.count / subs.runs).toFixed(1)} a run${subs.timed ? `, ${shortSpan(subs.seconds / subs.timed)} each on average` : ''}, ` +
+            `${percent(subs.tokens / subs.all)} of what its runs use, on ${subs.byModel.slice(0, 3).map(([model, t]) => `${modelShortName(model)} ${percent(t / subs.tokens)}`).join(', ')}. ` +
+            "A sub-agent runs on the model its definition or its caller names, else on the session's.",
+        );
+      }
       const manager = managerPart(runs);
       if (manager && manager.all > 0) {
         lines.push(
@@ -1542,9 +1554,9 @@ export async function countForLoop(
   ctx: Ctx,
   id: string,
   agent: Agent,
-  what: { usage?: TokenUsage[]; manager?: ManagerUsage | null; engine?: RunEngine; result?: WorkResult | null; ended: boolean; end?: LoopRunEnd; at: string },
+  what: { usage?: TokenUsage[]; manager?: ManagerUsage | null; engine?: RunEngine; result?: WorkResult | null; sub?: SubagentReport | null; ended: boolean; end?: LoopRunEnd; at: string },
 ): Promise<Loop | null> {
-  if (!what.usage?.length && !what.manager && !what.engine && !what.result && !what.ended) return null;
+  if (!what.usage?.length && !what.manager && !what.engine && !what.result && !what.sub?.finished && !what.ended) return null;
   const found = await ctx.store.getLoop(id);
   if (!found) return null;
   let loop = found;
@@ -1556,7 +1568,8 @@ export async function countForLoop(
     const tokens = what.usage.reduce((sum, u) => sum + totalTokens(u), 0);
     if (tokens > 0) loop = countDay(loop, what.at, (d) => ({ ...d, tokens: (d.tokens ?? 0) + tokens }));
   }
-  // What Agent Manager Delux itself added to those tokens.
+  // What Agent Manager Delux itself added to those tokens, and the sub-agent's that sent them.
+  loop = withSubagentOn(loop, what.usage, what.sub);
   const [counting, ...earlier] = loop.runs;
   const counted = counting ? withManagerUsage(counting, what.manager) : undefined;
   if (counting && counted !== counting) loop = { ...loop, runs: [counted!, ...earlier] };
@@ -1566,12 +1579,7 @@ export async function countForLoop(
   if (engine && open && !(open.engines ?? []).some((e) => e.model === engine.model && e.effort === engine.effort)) {
     loop = { ...loop, runs: [{ ...open, engines: [...(open.engines ?? []), engine].slice(-6) }, ...others] };
   }
-  if (what.result) {
-    const done = { at: what.at, agentId: agent.id, title: what.result.title, commitUrl: what.result.commitUrl };
-    loop = { ...loop, results: [done, ...loop.results].slice(0, LIMITS.loopResultsKept), resultCount: loop.resultCount + 1 };
-    const [run, ...others] = loop.runs;
-    if (run) loop = { ...loop, runs: [{ ...run, results: run.results + 1 }, ...others] };
-  }
+  if (what.result) loop = addResult(loop, what.result, agent.id, what.at, false);
   // The request ended: so did the run, unless the agent already said so. Sub-agents finish inside a run.
   // A final message that ended the run ("Run: ..." or "Idle: ...") ends it as agentctl loop end does.
   if (what.ended && !agent.parentId) {
@@ -1579,6 +1587,32 @@ export async function countForLoop(
   }
   await ctx.store.putLoop({ ...loop, updatedAt: what.at });
   return loop;
+}
+
+/** A sub-agent's report: whether it says the sub-agent finished, and how long it took then. */
+export interface SubagentReport {
+  finished: boolean;
+  seconds: number;
+}
+
+/** The loop with a sub-agent's report counted on its latest run (withSubagent). */
+export function withSubagentOn(loop: Loop, usage: TokenUsage[] | undefined, sub: SubagentReport | null | undefined): Loop {
+  const [run, ...rest] = loop.runs;
+  if (!run || !sub) return loop;
+  const next = withSubagent(run, usage ?? [], sub.finished, sub.seconds);
+  return next === run ? loop : { ...loop, runs: [next, ...rest] };
+}
+
+/**
+ * The loop with a report of finished work counted: on its list, and on its latest run, `after` its
+ * request when its session or a sub-agent sent it once the request had ended.
+ */
+export function addResult(loop: Loop, result: WorkResult, agentId: string, at: string, after: boolean): Loop {
+  const done = { at, agentId, title: result.title, commitUrl: result.commitUrl };
+  let next: Loop = { ...loop, results: [done, ...loop.results].slice(0, LIMITS.loopResultsKept), resultCount: loop.resultCount + 1 };
+  const [run, ...others] = next.runs;
+  if (run) next = { ...next, runs: [{ ...run, results: run.results + 1, ...(after ? { afterResults: (run.afterResults ?? 0) + 1 } : {}) }, ...others] };
+  return next;
 }
 
 /**

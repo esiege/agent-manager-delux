@@ -57,6 +57,9 @@ export function isReportingEvent(e: AgentEvent): boolean {
 /** A report's tokens, as listUsageEvents gives them. */
 export type UsageEvent = Pick<AgentEvent, 'agentId' | 'at' | 'loop'> & { usage: NonNullable<AgentEvent['usage']> };
 
+/** A report of finished work, for counting it on the loop run it came in or after. */
+export type ResultEvent = Pick<AgentEvent, 'agentId' | 'at' | 'loop'>;
+
 /** Whether an agent is one of these sessions or a sub-agent of one ("<session>/<sub-agent>"). */
 export function ofSessions(agentId: string, sessions: readonly string[]): boolean {
   return sessions.some((s) => agentId === s || agentId.startsWith(`${s}/`));
@@ -100,6 +103,8 @@ export interface Store {
    * start with "<session>/"), in no order: only who, when, the tokens and the loop.
    */
   listUsageEvents(sessions: string[], since: string): Promise<UsageEvent[]>;
+  /** The reports of finished work by these sessions and their sub-agents since then. */
+  listResultEvents(sessions: string[], since: string): Promise<ResultEvent[]>;
 
   getAlert(id: string): Promise<AlertSubscription | null>;
   listAlerts(): Promise<AlertSubscription[]>;
