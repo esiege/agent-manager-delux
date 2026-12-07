@@ -68,3 +68,21 @@ export function workType({ declared, kind, texts }: WorkTypeInput): { type: Work
   if (kind === 'openclaw') return { type: 'community', source: 'kind' };
   return { type: 'other', source: 'kind' };
 }
+
+/** Longest title a report of finished work keeps (LIMITS.resultTitleLength). */
+const REPORT_TITLE_LENGTH = 200;
+
+/**
+ * The title a report of finished work goes by. One that is only the name of the loop or session it
+ * came from ("Task loop") says nothing about what was done: the first line of its summary is taken
+ * instead ("- T-2002: planets round 3" gives "T-2002: planets round 3"). Any other title is kept.
+ */
+export function reportTitle(title: string, summary: string, names: (string | null | undefined)[]): string {
+  const plain = (s: string) => s.trim().toLowerCase();
+  if (!names.some((n) => n && plain(n) === plain(title))) return title;
+  const line = summary
+    .split('\n')
+    .map((l) => l.replace(/^\s*(?:#{1,6}\s+|(?:[-*+]|\d+[.)])\s+)/, '').replace(/\*\*|__|`/g, '').trim())
+    .find(Boolean);
+  return line ? line.slice(0, REPORT_TITLE_LENGTH) : title;
+}

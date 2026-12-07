@@ -63,6 +63,7 @@ import {
   type ReportResponse,
   type ReportedState,
   type WorkType,
+  reportTitle,
 } from '@agent-manager-delux/shared';
 import {
   FeedbackFileError,
@@ -557,11 +558,14 @@ async function doneCommand(positional: string[], flags: Record<string, string>, 
   // git printed wins.
   const own = root && madeNow ? resolveOwnCommit(root, readCommitsMade(context.usagePath), context.headAtPrompt) : null;
   const commit = root && head && madeNow ? commitInfo(root, own ?? head) : null;
-  const title = flags.title?.trim() || commit?.subject;
-  if (!title) throw new UsageError('No commit since the prompt to take a title from: commit first, or pass --title "<name>"');
+  const given = flags.title?.trim() || commit?.subject;
+  if (!given) throw new UsageError('No commit since the prompt to take a title from: commit first, or pass --title "<name>"');
 
   // Checks can also come as a "How to check" list at the end of the summary.
   const split = splitChecks(text);
+  // A title that's only the loop's or session's name says nothing: its summary's first line is the title.
+  const title = reportTitle(given, split.summary || text, [s.name, context.loop?.name]);
+  if (title !== given) console.log(`Note: "${given}" is the loop's or session's name, so the report goes by its summary's first line. Title the report with what was finished, such as the task's key and what was done.`);
   const checks = [...(lists.check ?? []), ...split.checks];
   const res = await reportForSession(s, {
     result: {

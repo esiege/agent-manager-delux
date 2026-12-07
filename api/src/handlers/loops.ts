@@ -85,6 +85,7 @@ import {
   type TokenUsage,
   type WorkResult,
   type WriteResponse,
+  reportTitle,
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { pendingLoopDrafts, takeLoopDraft } from './loopDrafts';
@@ -1620,7 +1621,8 @@ export function withSubagentOn(loop: Loop, usage: TokenUsage[] | undefined, sub:
  * request when its session or a sub-agent sent it once the request had ended.
  */
 export function addResult(loop: Loop, result: WorkResult, agentId: string, at: string, after: boolean): Loop {
-  const done = { at, agentId, title: result.title, commitUrl: result.commitUrl };
+  // A title that's only the loop's name ("Task loop") gives way to what its summary says was done.
+  const done = { at, agentId, title: reportTitle(result.title, result.summary, [loop.name, loop.title]), commitUrl: result.commitUrl };
   let next: Loop = { ...loop, results: [done, ...loop.results].slice(0, LIMITS.loopResultsKept), resultCount: loop.resultCount + 1 };
   const [run, ...others] = next.runs;
   if (run) next = { ...next, runs: [{ ...run, results: run.results + 1, ...(after ? { afterResults: (run.afterResults ?? 0) + 1 } : {}) }, ...others] };
