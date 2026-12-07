@@ -8,6 +8,7 @@ import {
   INSTRUCTIONS_VERSION,
   maskDeep,
   maskSecrets,
+  readSystemUsage,
   validateHeartbeat,
   validateLoopRun,
   validateReport,
@@ -60,6 +61,36 @@ describe('validateHeartbeat', () => {
       ok: false,
       error: 'agentIds is required and must be an array',
     });
+  });
+});
+
+describe('readSystemUsage', () => {
+  const reading = (cpu: Record<string, unknown>) => ({ at: '2026-12-07T12:00:00Z', cpu: { percent: 20, cores: 8, model: 'x', ...cpu }, memory: { usedBytes: 1, totalBytes: 2 }, disks: [] });
+  it("keeps what used the CPU, to two places, and leaves out what doesn't read", () => {
+    const r = readSystemUsage(
+      reading({
+        span: { seconds: 60.4, percent: 33.33 },
+        uses: [
+          { kind: 'session', name: 's', agentId: 'pc/claude/s', project: 'p', processes: 3, percent: 12.345, parts: [{ name: 'node', processes: 1, percent: 10 }, { name: 'bad' }] },
+          { kind: 'app', name: 'Code', processes: 2, percent: 0.004 },
+          { kind: 'nope', name: 'x', processes: 1, percent: 1 },
+          { kind: 'app', name: 'y', processes: 1, percent: -1 },
+        ],
+      }),
+    );
+    expect(r?.cpu).toEqual({
+      percent: 20,
+      cores: 8,
+      model: 'x',
+      span: { seconds: 60, percent: 33.3 },
+      uses: [
+        { kind: 'session', name: 's', agentId: 'pc/claude/s', project: 'p', processes: 3, percent: 12.35, parts: [{ name: 'node', processes: 1, percent: 10 }] },
+        { kind: 'app', name: 'Code', processes: 2, percent: 0 },
+      ],
+    });
+  });
+  it('drops the uses without a span to say what they cover', () => {
+    expect(readSystemUsage(reading({ uses: [{ kind: 'app', name: 'Code', processes: 2, percent: 5 }] }))?.cpu).toEqual({ percent: 20, cores: 8, model: 'x' });
   });
 });
 

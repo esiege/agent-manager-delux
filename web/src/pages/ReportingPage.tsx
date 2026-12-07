@@ -42,6 +42,7 @@ import {
   IconFolder,
   IconInfoCircle,
   IconLayoutDashboard,
+  IconMemory,
   IconPlug,
   IconRepeat,
   type Icon,
@@ -53,6 +54,7 @@ import { Area, AreaChart, ResponsiveContainer, Tooltip as ChartTooltip } from 'r
 import { ComputerUsage, useComputers } from '../components/ComputerUsage';
 import { LoopCosts } from '../components/LoopCosts';
 import { DataTable } from '../components/DataTable';
+import { CpuBreakdown } from '../components/CpuBreakdown';
 import { MemoryBreakdown } from '../components/MemoryBreakdown';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
@@ -106,11 +108,12 @@ const VIEWS = [
   { value: 'manager', label: 'Agent Manager Delux', icon: IconPlug },
   { value: 'cache', label: 'Cache reads', icon: IconDatabase },
   { value: 'computers', label: 'Computers', icon: IconDeviceDesktop },
-  { value: 'memory', label: 'Memory', icon: IconCpu },
+  { value: 'cpu', label: 'CPU', icon: IconCpu },
+  { value: 'memory', label: 'Memory', icon: IconMemory },
 ] as const satisfies readonly { value: string; label: string; icon: Icon }[];
 type View = (typeof VIEWS)[number]['value'];
 /** Subtabs that show each PC's latest reading: the period, project, model and plan don't apply to them. */
-const PC_VIEWS: readonly View[] = ['computers', 'memory'];
+const PC_VIEWS: readonly View[] = ['computers', 'cpu', 'memory'];
 
 const loadLoops = (signal: AbortSignal) => api.loops(signal);
 const loadTasks = (signal: AbortSignal) => api.tasks(signal);
@@ -1029,6 +1032,19 @@ function ComputersView() {
   );
 }
 
+/** The CPU subtab: what used each PC's CPU over the last minute, loaded only while it's open. */
+function CpuView() {
+  const computers = useComputers();
+  return (
+    <Section
+      title="CPU"
+      description="What used each PC's CPU over the minute before its last heartbeat: each Claude Code session with everything it started, then the busiest programs. Shares are of the whole PC, every core; cores is how many cores' worth of work that is."
+    >
+      <CpuBreakdown computers={computers} />
+    </Section>
+  );
+}
+
 /** The Memory subtab: what uses each PC's memory, loaded only while it's open. */
 function MemoryView() {
   const computers = useComputers();
@@ -1117,6 +1133,8 @@ export function ReportingPage() {
       </Tabs>
       {view === 'computers' ? (
         <ComputersView />
+      ) : view === 'cpu' ? (
+        <CpuView />
       ) : view === 'memory' ? (
         <MemoryView />
       ) : (

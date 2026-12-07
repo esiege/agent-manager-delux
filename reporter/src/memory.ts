@@ -13,6 +13,8 @@ export interface ProcessMemory {
   ramBytes: number;
   /** Private bytes, on Windows. */
   committedBytes?: number;
+  /** The CPU time it has used since it started, in ms (cpu.ts). */
+  cpuMs?: number;
 }
 
 /** A live session, from its session.json. */
@@ -59,8 +61,11 @@ function add(sum: Sum, p: ProcessMemory) {
 const size = (s: Sum) => Math.max(s.ramBytes, s.committedBytes ?? 0);
 const bySize = (a: Sum, b: Sum) => size(b) - size(a);
 
-/** Splits the process list into sessions, the biggest programs, and the rest together. */
-export function memoryUses(procs: ProcessMemory[], sessions: SessionProcess[]): MemoryUse[] {
+/**
+ * Finds the session each process belongs to: the nearest one above it, if any, so a session
+ * started from another session's shell is its own. Also used for the CPU (cpu.ts).
+ */
+export function sessionOwners(procs: { pid: number; ppid: number; name: string }[], sessions: SessionProcess[]): (pid: number) => SessionProcess | null {
   const byPid = new Map(procs.map((p) => [p.pid, p]));
   const sessionAt = new Map<number, SessionProcess>();
   for (const s of sessions) {
@@ -68,10 +73,8 @@ export function memoryUses(procs: ProcessMemory[], sessions: SessionProcess[]): 
     if (p && looksLikeClaude(p.name)) sessionAt.set(s.pid, s);
   }
 
-  // Each process belongs to the nearest session above it, if any: a session started from another
-  // session's shell is its own.
   const owner = new Map<number, SessionProcess | null>();
-  const ownerOf = (pid: number): SessionProcess | null => {
+  return (pid: number): SessionProcess | null => {
     const chain: number[] = [];
     let found: SessionProcess | null = null;
     for (let at = pid, depth = 0; depth < MAX_DEPTH; depth++) {
@@ -92,7 +95,11 @@ export function memoryUses(procs: ProcessMemory[], sessions: SessionProcess[]): 
     for (const c of chain) owner.set(c, found);
     return found;
   };
+}
 
+/** Splits the process list into sessions, the biggest programs, and the rest together. */
+export function memoryUses(procs: ProcessMemory[], sessions: SessionProcess[]): MemoryUse[] {
+  const ownerOf = sessionOwners(procs, sessions);
   const sessionSums = new Map<string, { s: SessionProcess; sum: Sum; parts: Map<string, MemoryPart> }>();
   const apps = new Map<string, Sum>();
   for (const p of procs) {

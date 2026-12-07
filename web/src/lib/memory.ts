@@ -77,6 +77,8 @@ const PROGRAMS: Record<string, string> = {
   steamwebhelper: 'Steam',
   'nvidia share': 'NVIDIA overlay',
   msrdc: 'Remote Desktop',
+  wmiprvse: 'WMI (system readings)',
+  audiodg: 'Windows audio',
 };
 
 export function programLabel(name: string): string {
