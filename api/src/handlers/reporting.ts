@@ -71,7 +71,7 @@ export const reporting: Handler = async (req, ctx) => {
       });
     }
     if (e.usage?.length || e.managerUsage) {
-      usage.push({ agentId: e.agentId, at: e.at, usage: e.usage ?? [], ...(e.managerUsage ? { manager: e.managerUsage } : {}), story: e.story ?? null, workType: e.workType ?? null });
+      usage.push({ agentId: e.agentId, at: e.at, usage: e.usage ?? [], ...(e.managerUsage ? { manager: e.managerUsage } : {}), story: e.story ?? null, workType: e.workType ?? null, ...(e.loop ? { loop: e.loop } : {}) });
     }
   }
 

@@ -1155,6 +1155,8 @@ export interface ReportingUsage {
   /** What the report said; a sub-agent's usage has neither, and goes by its parent's. */
   story: string | null;
   workType: WorkType | null;
+  /** The loop whose run it counted for (Loop.id), when it did. */
+  loop?: string | null;
 }
 
 /** A report of finished work. */

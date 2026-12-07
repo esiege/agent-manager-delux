@@ -34,7 +34,7 @@ import {
   type TokenUsage,
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Group, Indicator, Loader, Pagination, Paper, Popover, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconAlertOctagon, IconAlertTriangle, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFileText, IconHistory, IconMessage, IconPencil, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
+import { IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFileText, IconHistory, IconMessage, IconPencil, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { IconChevronDown, IconChevronRight } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
@@ -48,6 +48,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
+import { flashState } from '../lib/flash';
 import { agentPath } from '../lib/labels';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { formatCount } from '../lib/reporting';
@@ -1871,6 +1872,18 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
           {/* With its agent gone, a new session in the project picks it up by its name, history and all. */}
           {status === 'stopped' && !loop.paused && <RestartLoop loop={loop} onChanged={onChanged} />}
           <LoopReviewButton loop={loop} loops={loops} onChanged={onChanged} />
+          <Tooltip label="Cost and models: everything it uses (its sub-agents and its session between runs too) and what it gets done, by model, on the Reporting tab" multiline maw={280}>
+            <ActionIcon
+              component={Link}
+              to={`/reporting?${new URLSearchParams({ period: '10080', ...(loop.project ? { project: loop.project } : {}) })}`}
+              state={flashState([`loop-cost-${loop.id}`])}
+              variant="default"
+              size={30}
+              aria-label={`Cost and models of ${loop.name}`}
+            >
+              <IconChartBar size={14} />
+            </ActionIcon>
+          </Tooltip>
           <LoopRunSettingsButton
             loop={loop}
             busy={busy}
