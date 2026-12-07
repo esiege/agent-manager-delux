@@ -15,7 +15,7 @@ import {
 import { Anchor, Badge, Button, Group, Pagination, Paper, Select, SimpleGrid, Stack, Tabs, Text, Title, Tooltip } from '@mantine/core';
 import { IconClockX, IconSearch, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { AutoCloseFeedback } from '../components/AutoCloseFeedback';
 import { DebouncedTextInput } from '../components/DebouncedTextInput';
 import { EmailSubscriptions } from '../components/EmailSubscriptions';
@@ -34,6 +34,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api, feedbackMediaUrl } from '../lib/api';
+import { flashIds, flashState } from '../lib/flash';
 import { mediaTypeOf } from '../lib/media';
 import { agentPath, plural } from '../lib/labels';
 import { notifyError, notifySuccess, notifyUndo } from '../lib/notify';
@@ -216,6 +217,9 @@ export function FeedbackPage() {
   const { data, error, updatedAt, refresh } = usePolling<FeedbackListResponse>('feedback', loadFeedback, { intervalMs: POLL_MS });
   const { params, update } = useUrlState();
   const focusId = params.get('id');
+  const navigate = useNavigate();
+  // A request a toast's View button asked to highlight: its section turns to the page it's on.
+  const flashFeedback = flashIds(useLocation().state).find((id) => id.startsWith('feedback-'))?.slice('feedback-'.length) ?? null;
   // Answered or closed here but not yet reloaded: hidden so the panel goes as soon as you act.
   const [handled, setHandled] = useState<ReadonlyMap<string, string>>(new Map());
   const [autoClose, setAutoClose] = useState(false);
@@ -259,7 +263,7 @@ export function FeedbackPage() {
   const counts: Record<StatusTab, number> = { all: open.length + progress.length + done.length, waiting: open.length, progress: progress.length, done: done.length };
   const show = (section: Exclude<StatusTab, 'all'>) => tab === 'all' || tab === section;
   const openPage = usePage(open, PAGE_SIZE.waiting, resetKey, focusId);
-  const progressPage = usePage(progress, PAGE_SIZE.progress, resetKey, focusId);
+  const progressPage = usePage(progress, PAGE_SIZE.progress, resetKey, focusId ?? flashFeedback);
   const donePage = usePage(done, PAGE_SIZE.done, resetKey, focusId);
   // For Auto-close: what the tab and filters show, and what's on screen now (done ones never close).
   const shownOpen = [...(show('waiting') ? open : []), ...(show('progress') ? progress : [])];
@@ -284,7 +288,7 @@ export function FeedbackPage() {
       if (action === 'save') notifySuccess(`Saved your answer to "${f.title}"`);
       else {
         setHandled((m) => new Map(m).set(f.id, f.status));
-        notifyUndo(`${action === 'dismiss' ? 'Dismissed' : 'Sent'} "${f.title}"`, () => void undo([f]));
+        notifyUndo(`${action === 'dismiss' ? 'Dismissed' : 'Sent'} "${f.title}"`, () => void undo([f]), () => viewInProgress(f));
       }
       refresh();
       return true;
@@ -293,6 +297,15 @@ export function FeedbackPage() {
       refresh();
       return false;
     }
+  }
+
+  /** Opens the In progress tab, keeping the filters, and highlights the request there once it shows. */
+  function viewInProgress(f: Feedback) {
+    // The filters on screen now, or, from another page, the ones you sent it with.
+    const next = new URLSearchParams(window.location.pathname === '/feedback' ? window.location.search : params);
+    next.set('status', 'progress');
+    next.delete('id');
+    navigate({ pathname: '/feedback', search: `?${next}` }, { state: flashState([`feedback-${f.id}`]) });
   }
 
   /** Takes back what you just did: each request goes back to Waiting on you, with its answer to change. */

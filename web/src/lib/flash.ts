@@ -14,7 +14,8 @@ export function flashState(ids: readonly string[]): { flash: string[] } {
   return { flash: [...ids] };
 }
 
-function flashIds(state: unknown): string[] {
+/** The ids a link asked to highlight, from its navigation state. */
+export function flashIds(state: unknown): string[] {
   const flash = (state as { flash?: unknown } | null)?.flash;
   return Array.isArray(flash) ? flash.filter((id): id is string => typeof id === 'string') : [];
 }
