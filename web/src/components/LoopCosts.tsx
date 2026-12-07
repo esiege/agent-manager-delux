@@ -1,7 +1,7 @@
 // The Reporting tab's Loops section: what each loop really uses (its runs, its session between
 // runs and the sub-agents it starts) and what it gets done, by the model its session ran on. For
 // comparing models, and for finding where loops spend tokens for nothing (lib/loopCosts). Every
-// figure is raw tokens or a share of them.
+// figure is a ballpark: input, output and cache writes, and cache reads (calculated).
 
 import { BarChart } from '@mantine/charts';
 import { Anchor, Badge, Button, Group, List, Paper, SimpleGrid, Stack, Table, Text, ThemeIcon, Title, Tooltip } from '@mantine/core';
@@ -182,7 +182,7 @@ function StatHeads({ first, second, secondTip, extra }: { first: string; second?
       <Head tip="How long a run with work took, on average.">Per run</Head>
       <Head tip="Tasks closed, as the Tasks tab credits them.">Tasks</Head>
       <Head tip="Reports of finished work (a commit, or agentctl done), from the loop's session and its sub-agents.">Done</Head>
-      <Head tip="Everything the loop used: its runs, its session between runs, and the sub-agents it started.">Tokens</Head>
+      <Head tip="Everything the loop used: its runs, its session between runs, and the sub-agents it started. Input, output and cache writes, and cache reads (calculated).">Tokens</Head>
       <Head tip="Tokens per run with work.">Per work run</Head>
       <Head tip="Tokens per task closed.">Per task</Head>
       <Head tip="The share of its tokens its sub-agents used, and how many a run started, from its kept runs. Hover a value for their time and the models they ran on: a sub-agent runs on the model its definition or its caller names, else on the session's.">Sub-agents</Head>
@@ -323,7 +323,7 @@ function NowOn({ loops }: { loops: LoopRow[] }) {
 }
 
 const PART_SERIES = [
-  { name: 'reads', label: 'Cache reads', color: 'var(--am-series-technical)' },
+  { name: 'reads', label: 'Cache reads (calculated)', color: 'var(--am-series-technical)' },
   { name: 'writes', label: 'Cache writes', color: 'var(--am-series-nontechnical)' },
   { name: 'output', label: 'Output', color: 'var(--am-loop-3)' },
   { name: 'input', label: 'Fresh input', color: 'var(--am-series-other)' },
@@ -353,7 +353,7 @@ function TokenKinds({ costs }: { costs: Costs }) {
         Where the tokens go
       </Text>
       <Text size="xs" c="dimmed" mb="xs">
-        Each model&apos;s tokens by kind. Cache reads are the context read again by every request: a smaller context, or fewer requests, cuts them. Cache writes are the context written to the cache: fewer compactions, model changes and wake-ups past the hour cut them. Output is what the model writes.
+        Each model&apos;s tokens by kind, cache reads (calculated) included. Cache reads are the context read again by every request: a smaller context, or fewer requests, cuts them. Cache writes are the context written to the cache: fewer compactions, model changes and wake-ups past the hour cut them. Output is what the model writes.
       </Text>
       <BarChart
         h={Math.max(110, data.length * 36 + 50)}
@@ -390,7 +390,7 @@ function OverTime({ costs }: { costs: Costs }) {
           Tokens per {costs.bucket}
         </Text>
         <Text size="xs" c="dimmed" mb="xs">
-          By the loops&apos; model.
+          By the loops&apos; model, cache reads (calculated) included.
         </Text>
         <BarChart h={220} data={usage} dataKey="day" type="stacked" series={series} withLegend legendProps={{ verticalAlign: 'top', height: 32 }} valueFormatter={formatCount} gridAxis="y" {...BAR_LOOK} />
       </div>
@@ -532,7 +532,7 @@ export function LoopCosts({ costs, period, onSaved }: { costs: Costs | null; per
             Loops: tokens and models
           </Title>
           <Tooltip
-            label="A loop uses more than its runs on the Loops tab show: its session's requests between runs and the sub-agents it starts count here too. The model is the one its session was on: a sub-agent can run on another."
+            label="A loop uses more than its runs on the Loops tab show: its session's requests between runs and the sub-agents it starts count here too. The model is the one its session was on: a sub-agent can run on another. Tokens here are input, output and cache writes, and cache reads (calculated): the raw cache reads are on the Cache reads subtab."
             multiline
             maw={340}
           >
@@ -554,13 +554,13 @@ export function LoopCosts({ costs, period, onSaved }: { costs: Costs | null; per
       ) : (
         <Stack gap="lg">
           <SimpleGrid cols={{ base: 2, lg: 4 }} spacing="sm">
-            <Stat label="Loops' share of all tokens" value={pct(t.spend.tokens, costs.all.tokens)} note={`${formatCount(t.spend.tokens)} of ${formatCount(costs.all.tokens)} tokens`} />
+            <Stat label="Loops' share of all tokens" value={pct(t.spend.tokens, costs.all.tokens)} note={`${formatCount(t.spend.tokens)} of ${formatCount(costs.all.tokens)} tokens, cache reads (calculated) included`} />
             <Stat
               label="Outside their runs"
               value={pct(t.byKind.subagents.tokens + t.byKind.between.tokens, t.spend.tokens)}
               note={`sub-agents ${pct(t.byKind.subagents.tokens, t.spend.tokens)}, between runs ${pct(t.byKind.between.tokens, t.spend.tokens)}: not in the Loops tab's run tokens`}
             />
-            <Stat label="Tokens per task closed" value={count(perTask(t, t.spend.tokens))} note={`${t.tasks} tasks closed in ${formatHours(t.workHours)} of runs`} />
+            <Stat label="Tokens per task closed" value={count(perTask(t, t.spend.tokens))} note={`${t.tasks} tasks closed in ${formatHours(t.workHours)} of runs, cache reads (calculated) included`} />
             <Stat label="Extra, from Agent Manager Delux" value={pct(t.managerTokens, t.spend.tokens)} note="of the loops' tokens, already in them: its CLAUDE.md section, agentctl calls and the requests they add" />
           </SimpleGrid>
           <div>

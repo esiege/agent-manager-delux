@@ -14,8 +14,9 @@ import {
   type LoopRun,
 } from './contract';
 import { formatCadence } from './loops';
-import { wholeRunUsage } from './loopAttribution';
-import { totalTokens } from './pricing';
+import { runManagerBySource, wholeRunUsage } from './loopAttribution';
+import { ballparkTokens, totalTokens } from './pricing';
+import { CACHE_READ_FACTOR } from './contract';
 
 const seconds = (run: LoopRun) => Math.max(0, (Date.parse(run.endedAt!) - Date.parse(run.startedAt)) / 1000);
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
@@ -53,18 +54,22 @@ const hasUsage = (run: LoopRun) => run.usage.length > 0 || Boolean(run.after?.le
 const runTokens = (run: LoopRun) => wholeRunUsage(run).reduce((sum, u) => sum + totalTokens(u), 0);
 const afterTokens = (run: LoopRun) => (run.after ?? []).reduce((sum, u) => sum + totalTokens(u), 0);
 
+/** A run's tokens as a ballpark of cost: its tokens and its cache reads (calculated), for the manager's share. */
+const runBallpark = (run: LoopRun) => wholeRunUsage(run).reduce((sum, u) => sum + ballparkTokens(u), 0);
+
 /**
- * Agent Manager Delux's own tokens in these runs, by source, over the runs whose sessions counted
- * it; with those runs' tokens in all, for its share. Null without any.
+ * Agent Manager Delux's own part of these runs by source, as a ballpark (new tokens and cache reads
+ * calculated), over the runs that counted it apart; with those runs' ballpark in all, for its share,
+ * and the extra requests' part (calculated). Null without any.
  */
 export function managerPart(runs: readonly LoopRun[]): { runs: number; tokens: number; all: number; requests: number; bySource: [string, number][] } | null {
-  const counted = runs.filter((r) => r.manager && hasUsage(r));
+  const counted = runs.filter((r) => runManagerBySource(r) && hasUsage(r));
   if (!counted.length) return null;
   const bySource: Record<string, number> = {};
-  for (const r of counted) for (const [s, t] of Object.entries(r.manager!)) bySource[s] = (bySource[s] ?? 0) + t;
+  for (const r of counted) for (const [s, t] of Object.entries(runManagerBySource(r)!)) bySource[s] = (bySource[s] ?? 0) + t;
   const tokens = Object.values(bySource).reduce((a, b) => a + b, 0);
-  const all = counted.reduce((sum, r) => sum + runTokens(r), 0);
-  const requests = counted.reduce((sum, r) => sum + (r.managerRequests ?? 0), 0);
+  const all = counted.reduce((sum, r) => sum + runBallpark(r), 0);
+  const requests = counted.reduce((sum, r) => sum + (r.managerRequests ?? 0), 0) * CACHE_READ_FACTOR;
   return { runs: counted.length, tokens, all, requests, bySource: Object.entries(bySource).sort((a, b) => b[1] - a[1]) };
 }
 
@@ -154,6 +159,7 @@ export function loopReviewMetrics(loop: Pick<Loop, 'runs'>, since?: string | nul
     waitingShare: share(LOOP_STATUS_WAITING),
     orientShare: share(LOOP_STATUS_DEFAULT),
     tokensPerRun: mean(withUsage.map(runTokens)),
+    uncached: true,
     afterPerRun: mean(withUsage.map(afterTokens)),
     managerShare: manager && manager.all > 0 ? manager.tokens / manager.all : null,
     resultsPerRun: runs.length ? runs.reduce((sum, r) => sum + r.results, 0) / runs.length : null,
@@ -166,6 +172,8 @@ export function loopReviewMetrics(loop: Pick<Loop, 'runs'>, since?: string | nul
  * what runs use after their requests measured their requests' own, so the runs since are weighed so too.
  */
 export function reviewTokens(before: LoopReviewMetrics, since: LoopReviewMetrics): { before: number | null; since: number | null } {
+  // A review from before cache reads were left out counted them: its tokens don't compare.
+  if (!before.uncached && since.uncached) return { before: null, since: since.tokensPerRun };
   if (before.afterPerRun !== undefined || since.tokensPerRun === null) return { before: before.tokensPerRun, since: since.tokensPerRun };
   return { before: before.tokensPerRun, since: since.tokensPerRun - (since.afterPerRun ?? 0) };
 }

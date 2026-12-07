@@ -457,9 +457,22 @@ export interface ManagerSourceUsage {
   extraTokens?: number;
 }
 
-/** The tokens a source of manager usage stands for: all of them extra, used only because of the manager. */
+/**
+ * What a cache read counts for, against a new token, where the app gives a ballpark of cost:
+ * "cache reads (calculated)". Every other count leaves cache reads out (totalTokens). One number
+ * for every page: the Reporting tab's Cache reads subtab says what it is.
+ */
+export const CACHE_READ_FACTOR = 0.1;
+
+/** A source of manager usage's new tokens: the command lines the agent wrote and what agentctl printed. */
+export const managerNewTokens = (s: ManagerSourceUsage) => s.written + s.added;
+
+/** Its cache reads: its text read again by later requests, and what its extra requests read again. */
+export const managerCacheReads = (s: ManagerSourceUsage) => s.reread + (s.extraTokens ?? 0);
+
+/** A ballpark of what a source of manager usage costs: its new tokens and its cache reads (calculated). */
 export function managerSourceTokens(s: ManagerSourceUsage): number {
-  return s.written + s.added + s.reread + (s.extraTokens ?? 0);
+  return managerNewTokens(s) + managerCacheReads(s) * CACHE_READ_FACTOR;
 }
 
 // ---- What the manager stores and returns ----
@@ -1741,6 +1754,13 @@ export interface LoopRun {
   manager?: Record<string, number>;
   /** Of manager: the extra requests, made only to carry on after an agentctl call that ran alone. Missing where none were counted. */
   managerRequests?: number;
+  /**
+   * Since cache reads are counted apart: the manager's new tokens by source (managerNewTokens) and
+   * its cache reads by source (managerCacheReads, the extra requests' included). Runs counted
+   * before have only `manager`, which mixes the two, and show no manager part.
+   */
+  managerNew?: Record<string, number>;
+  managerReads?: Record<string, number>;
   /** The model and effort its replies actually ran at, in the order first seen. Missing on runs from before these were kept. */
   engines?: RunEngine[];
   /**
@@ -2298,6 +2318,8 @@ export interface LoopReviewMetrics {
   orientShare: number | null;
   /** All a run used (its requests' own tokens and those counted after them), on average over runs that reported any. */
   tokensPerRun: number | null;
+  /** True where tokensPerRun leaves cache reads out (totalTokens), as since 2026-12-07: older reviews' counted them. */
+  uncached?: boolean;
   /**
    * Of tokensPerRun, the part counted after a run's requests (LoopRun.after). Missing on reviews
    * from before that was counted: their tokensPerRun is the requests' own (reviewTokens).

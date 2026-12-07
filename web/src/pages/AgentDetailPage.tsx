@@ -402,8 +402,8 @@ function TokensByModel({ agent, subAgents }: { agent: AgentView; subAgents: Agen
               <Table.Th {...num}>Input</Table.Th>
               <Table.Th {...num}>Output</Table.Th>
               <Table.Th {...num}>Cache write</Table.Th>
-              <Table.Th {...num}>Cache read</Table.Th>
               <Table.Th {...num}>Total</Table.Th>
+              <Table.Th {...num}>Cache reads, apart</Table.Th>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -413,8 +413,8 @@ function TokensByModel({ agent, subAgents }: { agent: AgentView; subAgents: Agen
                 <Table.Td {...num}>{formatCount(u.input)}</Table.Td>
                 <Table.Td {...num}>{formatCount(u.output)}</Table.Td>
                 <Table.Td {...num}>{formatCount(u.cacheWrite)}</Table.Td>
-                <Table.Td {...num}>{formatCount(u.cacheRead)}</Table.Td>
                 <Table.Td {...num} fw={600}>{formatCount(totalTokens(u))}</Table.Td>
+                <Table.Td {...num} c="dimmed">{formatCount(u.cacheRead)}</Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>
@@ -425,8 +425,8 @@ function TokensByModel({ agent, subAgents }: { agent: AgentView; subAgents: Agen
                 <Table.Td {...num}>{formatCount(sum((u) => u.input))}</Table.Td>
                 <Table.Td {...num}>{formatCount(sum((u) => u.output))}</Table.Td>
                 <Table.Td {...num}>{formatCount(sum((u) => u.cacheWrite))}</Table.Td>
-                <Table.Td {...num}>{formatCount(sum((u) => u.cacheRead))}</Table.Td>
                 <Table.Td {...num}>{formatCount(sum(totalTokens))}</Table.Td>
+                <Table.Td {...num} c="dimmed">{formatCount(sum((u) => u.cacheRead))}</Table.Td>
               </Table.Tr>
             </Table.Tfoot>
           )}

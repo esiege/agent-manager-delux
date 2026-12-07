@@ -138,7 +138,7 @@ export function loopsByAgentId(loops: readonly LoopView[]): Map<string, LoopView
   return byAgent;
 }
 
-/** Every token its sessions have used so far, cache reads included. */
+/** Every token its sessions have used so far, cache reads left out (totalTokens). */
 export function groupTokens(g: AgentGroup): number {
   let tokens = 0;
   for (const i of g.instances) for (const u of i.usageTotals ?? []) tokens += totalTokens(u);

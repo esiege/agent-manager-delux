@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loopFindings, loopReviewMetrics, managerKinds, managerPart, modelShortName, reviewTokens, subagentPart, withoutMoney, withoutMoneyDeep, type Loop, type LoopRun } from '../src';
+import { CACHE_READ_FACTOR, loopFindings, loopReviewMetrics, managerKinds, managerPart, modelShortName, reviewTokens, subagentPart, withoutMoney, withoutMoneyDeep, type Loop, type LoopRun } from '../src';
 
 const T0 = Date.parse('2026-12-01T00:00:00Z');
 const iso = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
@@ -87,7 +87,14 @@ describe('loop review', () => {
 
   it("says how much of a run is extra from Agent Manager Delux, by kind, once enough runs counted it", () => {
     const runs = Array.from({ length: 6 }, (_, i) =>
-      run(i * 30, 10, { usage: usage(800), after: usage(200), manager: { instructions: 30, 'loop run': 30, 'loop status': 60 }, managerRequests: 50 }),
+      // New tokens, and cache reads that count at CACHE_READ_FACTOR: 120 a run in all, of 1,000.
+      run(i * 30, 10, {
+        usage: usage(800),
+        after: usage(200),
+        managerNew: { 'loop run': 30, 'loop status': 10 },
+        managerReads: { instructions: 30 / CACHE_READ_FACTOR, 'loop status': 50 / CACHE_READ_FACTOR },
+        managerRequests: 50 / CACHE_READ_FACTOR,
+      }),
     );
     expect(loopReviewMetrics(loop(runs)).managerShare).toBeCloseTo(0.12);
     expect(managerKinds(managerPart(runs)!)).toEqual([
@@ -102,10 +109,13 @@ describe('loop review', () => {
         "About 120 tokens a run that it wouldn't use without the manager: extra requests 42%, agentctl text 33%, CLAUDE.md section 25%. " +
         'The agentctl calls that cost most, with the requests they add: agentctl loop status and agentctl loop run.',
     });
-    expect(ids(loop(runs.map((r) => ({ ...r, manager: { instructions: 20 } }))))).not.toContain('manager');
+    expect(ids(loop(runs.map((r) => ({ ...r, managerNew: undefined, managerReads: { instructions: 20 / CACHE_READ_FACTOR } }))))).not.toContain('manager');
     // Too few runs counted it yet: no finding, and no share for runs that didn't count it.
-    expect(ids(loop([...runs.slice(0, 3), ...runs.slice(3).map(({ manager: _m, ...r }) => r)]))).not.toContain('manager');
-    expect(loopReviewMetrics(loop(runs.map(({ manager: _m, ...r }) => r))).managerShare ?? null).toBeNull();
+    const without = ({ managerNew: _n, managerReads: _r, ...r }: LoopRun) => r;
+    expect(ids(loop([...runs.slice(0, 3), ...runs.slice(3).map(without)]))).not.toContain('manager');
+    expect(loopReviewMetrics(loop(runs.map(without))).managerShare ?? null).toBeNull();
+    // Runs counted before cache reads were kept apart mixed the two: they show no share.
+    expect(loopReviewMetrics(loop(runs.map((r) => ({ ...without(r), manager: { instructions: 30 } })))).managerShare ?? null).toBeNull();
   });
 });
 
