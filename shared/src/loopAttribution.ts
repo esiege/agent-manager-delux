@@ -9,7 +9,7 @@
 // - So are its sub-agents', tagged or not: background ones finish after the run's request ended.
 // A session that once ran a loop and went on to other work doesn't charge that work to the loop.
 
-import { managerSourceTokens, type LoopRun, type ManagerUsage, type TokenUsage } from './contract';
+import { CACHE_READ_FACTOR, managerCacheReads, managerNewTokens, type LoopRun, type ManagerUsage, type TokenUsage } from './contract';
 import { mergeUsage } from './pricing';
 
 /** How long after one of its runs a loop's session's other work still counts for the loop, at least. */
@@ -26,23 +26,43 @@ export function wholeRunUsage(run: Pick<LoopRun, 'usage' | 'after'>): TokenUsage
   return run.after?.length ? mergeUsage(run.usage, run.after) : run.usage;
 }
 
-/** A run's tally of Agent Manager Delux's tokens by source (LoopRun.manager), with a report's added. */
-export function addManagerUsage(tally: Record<string, number> | undefined, usage: ManagerUsage | null | undefined): Record<string, number> | undefined {
-  if (!usage?.sources.length) return tally;
+/** A run's tally of Agent Manager Delux's tokens by source, with a report's added: `of` picks new tokens or cache reads. */
+function addManagerTally(
+  tally: Record<string, number> | undefined,
+  usage: ManagerUsage,
+  of: (s: ManagerUsage['sources'][number]) => number,
+): Record<string, number> | undefined {
   const out = { ...tally };
   for (const s of usage.sources) {
-    const tokens = managerSourceTokens(s);
+    const tokens = of(s);
     if (tokens > 0) out[s.source] = (out[s.source] ?? 0) + tokens;
   }
   return Object.keys(out).length ? out : tally;
 }
 
-/** A run with a report's Agent Manager Delux tokens added: by source, and the part that was extra requests. */
-export function withManagerUsage<R extends Pick<LoopRun, 'manager' | 'managerRequests'>>(run: R, usage: ManagerUsage | null | undefined): R {
-  const manager = addManagerUsage(run.manager, usage);
-  if (!manager || manager === run.manager) return run;
-  const extra = usage!.sources.reduce((sum, s) => sum + (s.extraTokens ?? 0), 0);
-  return { ...run, manager, ...(extra > 0 ? { managerRequests: (run.managerRequests ?? 0) + extra } : {}) };
+/**
+ * A run with a report's Agent Manager Delux tokens added: its new tokens and its cache reads by
+ * source (LoopRun.managerNew, managerReads), and what the extra requests read again (managerRequests).
+ * A run counted before cache reads were kept apart starts its tallies again: its old `manager` mixed them.
+ */
+export function withManagerUsage<R extends Pick<LoopRun, 'manager' | 'managerRequests' | 'managerNew' | 'managerReads'>>(run: R, usage: ManagerUsage | null | undefined): R {
+  if (!usage?.sources.length) return run;
+  const fresh = !run.managerNew && !run.managerReads;
+  const managerNew = addManagerTally(run.managerNew, usage, managerNewTokens);
+  const managerReads = addManagerTally(run.managerReads, usage, managerCacheReads);
+  if (managerNew === run.managerNew && managerReads === run.managerReads) return run;
+  const extra = usage.sources.reduce((sum, s) => sum + (s.extraTokens ?? 0), 0);
+  const requests = (fresh ? 0 : (run.managerRequests ?? 0)) + extra;
+  const { manager: _old, managerRequests: _req, ...rest } = run;
+  return { ...rest, ...(managerNew ? { managerNew } : {}), ...(managerReads ? { managerReads } : {}), ...(requests > 0 ? { managerRequests: requests } : {}) } as R;
+}
+
+/** A run's Agent Manager Delux part by source, as a ballpark: new tokens and cache reads (calculated). Null where it wasn't counted apart. */
+export function runManagerBySource(run: Pick<LoopRun, 'managerNew' | 'managerReads'>): Record<string, number> | null {
+  if (!run.managerNew && !run.managerReads) return null;
+  const out: Record<string, number> = { ...run.managerNew };
+  for (const [s, t] of Object.entries(run.managerReads ?? {})) out[s] = (out[s] ?? 0) + t * CACHE_READ_FACTOR;
+  return out;
 }
 
 /**
@@ -56,9 +76,10 @@ export function withSubagent<R extends Pick<LoopRun, 'subagents'>>(run: R, usage
   return { ...run, subagents: { count: was.count + (finished ? 1 : 0), ...(time > 0 ? { seconds: time } : {}), usage: usage.length ? mergeUsage(was.usage, [...usage]) : was.usage } };
 }
 
-/** Agent Manager Delux's tokens in a run, every source together; null where they weren't counted. */
-export function runManagerTokens(run: Pick<LoopRun, 'manager'>): number | null {
-  return run.manager ? Object.values(run.manager).reduce((sum, t) => sum + t, 0) : null;
+/** Agent Manager Delux's part of a run as a ballpark, every source together; null where it wasn't counted apart. */
+export function runManagerTokens(run: Pick<LoopRun, 'managerNew' | 'managerReads'>): number | null {
+  const bySource = runManagerBySource(run);
+  return bySource ? Object.values(bySource).reduce((sum, t) => sum + t, 0) : null;
 }
 
 /** Sorted lists of (time, value): the value in force at a time is the latest at or before it, else the first. */

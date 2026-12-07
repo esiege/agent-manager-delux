@@ -5,6 +5,7 @@ import '@mantine/charts/styles.css';
 
 import { BarChart, DonutChart } from '@mantine/charts';
 import {
+  CACHE_READ_FACTOR,
   WORK_GROUP_LABEL,
   WORK_TYPE_INFO,
   type ReportingResponse,
@@ -35,6 +36,7 @@ import {
   IconBrain,
   IconCategory,
   IconCpu,
+  IconDatabase,
   IconDeviceDesktop,
   IconFlame,
   IconFolder,
@@ -102,6 +104,7 @@ const VIEWS = [
   { value: 'loops', label: 'Loops', icon: IconRepeat },
   { value: 'stories', label: 'Stories', icon: IconBook },
   { value: 'manager', label: 'Agent Manager Delux', icon: IconPlug },
+  { value: 'cache', label: 'Cache reads', icon: IconDatabase },
   { value: 'computers', label: 'Computers', icon: IconDeviceDesktop },
   { value: 'memory', label: 'Memory', icon: IconCpu },
 ] as const satisfies readonly { value: string; label: string; icon: Icon }[];
@@ -316,7 +319,6 @@ function LiveRate({
   period: Period;
 }) {
   const live = !!rate && rate.inPerMin + rate.outPerMin > 0;
-  const fresh = rate ? rate.inPerMin - rate.cachedPerMin : 0;
   const count = (n: number) => (rate ? formatCount(n) : '–');
   const perHourTokens = rate ? (rate.inPerMin + rate.outPerMin) * 60 : 0;
 
@@ -349,7 +351,7 @@ function LiveRate({
           icon={<IconArrowDownRight size={16} />}
           value={count(rate?.inPerMin ?? 0)}
           unit="/ min"
-          note={rate && rate.inPerMin > 0 ? `${formatCount(fresh)} fresh, ${formatCount(rate.cachedPerMin)} read from cache` : 'prompts, files and cache'}
+          note={rate && rate.cachedPerMin > 0 ? `prompts, files and cache writes; ${formatCount(rate.cachedPerMin)} cache reads aside` : 'prompts, files and cache writes'}
           color="var(--am-series-technical)"
           trend={trendOf(rate?.series, 'in')}
         />
@@ -389,7 +391,7 @@ function Tiles({ report }: { report: Report }) {
       />
       <Stat label="Requests" value={formatCount(t.requests)} note={finishRate !== null ? `${finishRate}% finished` : undefined} />
       <Stat label="Finished work" value={formatCount(t.results)} note="reports of finished work" />
-      <Stat label="Tokens" value={formatCount(t.tokens)} note={t.tokens ? 'incl. cache reads and writes' : 'none counted yet'} />
+      <Stat label="Tokens" value={formatCount(t.tokens)} note={t.tokens ? `cache reads aside: ${formatCount(t.cacheReads)}, on the Cache reads subtab` : 'none counted yet'} />
     </SimpleGrid>
   );
 }
@@ -484,7 +486,7 @@ function TimeOverTime({ report }: { report: Report }) {
           {...BAR_LOOK}
         />
       </Section>
-      <Section title={`Tokens per ${report.bucket}`} description="Tokens, when they were reported.">
+      <Section title={`Tokens per ${report.bucket}`} description="Tokens, when they were reported. Cache reads are on their own subtab.">
         {report.noUsage ? (
           <NoUsageYet />
         ) : (
@@ -706,6 +708,7 @@ const pct = (part: number, whole: number) => {
 const MANAGER_SERIES = [
   { name: 'written', label: 'Written', color: 'var(--am-series-1)' },
   { name: 'printed', label: 'Printed', color: 'var(--am-series-2)' },
+  { name: 'reads', label: 'Cache reads (calculated)', color: 'var(--am-series-3)' },
 ];
 
 function SourceName({ source }: { source: string }) {
@@ -729,17 +732,23 @@ function TipHead({ tip, children }: { tip: string; children: ReactNode }) {
   );
 }
 
+/** What a cache read counts for where a ballpark of cost needs them, in words: "10%". */
+const FACTOR_TEXT = `${Math.round(CACHE_READ_FACTOR * 100)}%`;
+
 /**
- * The tokens the agents use only because of Agent Manager Delux: its CLAUDE.md section, read with
- * every request; the agentctl commands they run, read again until the session is compacted; and
- * the requests made only to carry on after an agentctl call that ran alone. All of it is inside
- * the sessions' tokens, not on top of them.
+ * The tokens the agents use only because of Agent Manager Delux, as a ballpark of cost: its new
+ * tokens (the agentctl commands the agents write and what agentctl prints) and its cache reads
+ * calculated at CACHE_READ_FACTOR (its CLAUDE.md section, that text read again, and the requests
+ * made only to carry on after an agentctl call that ran alone). All of it is inside the sessions'
+ * tokens, not on top of them.
  */
 function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; bucket: Bucket; project: string | null }) {
-  const sectionRow = m.bySource.find((r) => r.source === 'instructions');
-  const sectionTokens = sectionRow?.tokens ?? 0;
-  const textTokens = m.tokens - sectionTokens - m.extraTokens;
-  const chart = m.byDay.map((d) => ({ day: shortDay(d.day, bucket), written: d.written, printed: d.printed }));
+  const sessionBallpark = m.sessionTokens + m.sessionCacheReads * CACHE_READ_FACTOR;
+  const sectionReads = m.bySource.find((r) => r.source === 'instructions')?.reread ?? 0;
+  const textReads = m.bySource.reduce((sum, r) => (r.source === 'instructions' ? sum : sum + r.reread), 0);
+  const written = m.bySource.reduce((sum, r) => sum + r.written, 0);
+  const printed = m.bySource.reduce((sum, r) => sum + r.added, 0);
+  const chart = m.byDay.map((d) => ({ day: shortDay(d.day, bucket), written: d.written, printed: d.printed, reads: d.reads }));
   return (
     <Section
       id="manager"
@@ -747,10 +756,10 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
       description={
         <>
           The tokens the agents use only because they report to Agent Manager Delux: without it, none of these would be spent. They&apos;re part of the
-          sessions&apos; tokens on the other subtabs, not added on top. Requests an agent would make anyway count only for the manager&apos;s text in them. Its text
-          is estimated at about 4 characters a token; extra requests are counted as the model reported them. Extra tokens and the chart count only uncached
-          tokens: the command lines the agents wrote and what agentctl printed. The other shares are of all the sessions&apos; tokens in the range, cache reads
-          included: 1K of 100K shows as 1%.
+          sessions&apos; tokens on the other subtabs, not added on top. Its new tokens are the command lines the agents wrote and what agentctl printed (about 4
+          characters a token). Its cache reads are its CLAUDE.md section and that text read again by later requests, and the extra requests made only to carry on
+          after an agentctl call on its own: here they count at {FACTOR_TEXT} of a token, as cache reads (calculated), to ballpark cost. Shares are of the
+          sessions&apos; tokens counted the same way: 1K of 100K shows as 1%.
         </>
       }
     >
@@ -765,24 +774,24 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
       ) : (
         <Stack gap="md">
           <SimpleGrid cols={{ base: 2, xl: 4 }} spacing="sm">
-            <Stat label="Extra tokens" value={formatCount(m.newTokens)} note={`uncached only: ${pct(m.newTokens, m.sessionNewTokens)} of the sessions' uncached tokens`} />
+            <Stat label="Extra tokens" value={formatCount(m.tokens)} note={`${pct(m.tokens, sessionBallpark)} of the sessions' tokens, cache reads calculated`} />
             <Stat
-              label="CLAUDE.md section"
-              value={pct(sectionTokens, m.sessionTokens)}
-              note={`of the sessions' tokens: ${formatCount(sectionTokens)}${m.requests ? `, ${formatCount(sectionTokens / m.requests)} read with every request` : ''}`}
+              label="New tokens"
+              value={formatCount(m.newTokens)}
+              note={`${pct(m.newTokens, m.sessionTokens)} of the sessions' new tokens: ${formatCount(written)} written in ${formatCount(m.calls)} agentctl calls, ${formatCount(printed)} printed`}
             />
             <Stat
-              label="agentctl text"
-              value={pct(textTokens, m.sessionTokens)}
-              note={`of the sessions' tokens: ${formatCount(textTokens)}${m.calls ? ` in ${formatCount(m.calls)} calls, ${formatCount(textTokens / m.calls)} each with re-reads` : ''}`}
+              label="Cache reads (calculated)"
+              value={formatCount(m.cacheReads * CACHE_READ_FACTOR)}
+              note={`${formatCount(m.cacheReads)} cache reads at ${FACTOR_TEXT}: CLAUDE.md section ${formatCount(sectionReads)}, agentctl text ${formatCount(textReads)}, extra requests ${formatCount(m.extraTokens)}`}
             />
             <Stat
               label="Extra requests"
-              value={pct(m.extraTokens, m.sessionTokens)}
+              value={formatCount(m.extraRequests)}
               note={
                 m.extraRequests
-                  ? `of the sessions' tokens: ${formatCount(m.extraTokens)} in ${formatCount(m.extraRequests)} requests made only to carry on after an agentctl call on its own, ${formatCount(m.extraTokens / m.extraRequests)} each`
-                  : "of the sessions' tokens: none counted yet. PCs count them once they run the newest agentctl (Update all PCs on the Keys tab)."
+                  ? `made only to carry on after an agentctl call on its own: each read the conversation again, ${formatCount(m.extraTokens / m.extraRequests)} cache reads`
+                  : 'none counted yet. PCs count them once they run the newest agentctl (Update all PCs on the Keys tab).'
               }
             />
           </SimpleGrid>
@@ -806,13 +815,16 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
                   <Table.Th ta="right">Calls</Table.Th>
                   <TipHead tip="The command lines the agents wrote.">Written</TipHead>
                   <TipHead tip="What agentctl printed back, added to the context.">Printed</TipHead>
-                  <TipHead tip="The manager's text read again by later requests, until the session was compacted. For the CLAUDE.md section: the section times the requests.">Re-read</TipHead>
+                  <TipHead
+                    tip={`Its text read again by later requests until the session was compacted (for the CLAUDE.md section: the section times the requests), and what its extra requests read again. They count at ${FACTOR_TEXT} in Extra tokens.`}
+                  >
+                    Cache reads
+                  </TipHead>
                   <TipHead tip="Requests made only to carry on after the command ran in a step of its own: without it, the model wouldn't have been asked again. Run it with other work, or in the same command, and there are none.">
                     Extra requests
                   </TipHead>
-                  <TipHead tip="What those extra requests read beyond the manager's text counted to the left: the rest of the conversation.">Their tokens</TipHead>
-                  <Table.Th ta="right">Extra tokens</Table.Th>
-                  <TipHead tip="This source's tokens as a share of all the sessions' tokens in the range, cache reads included: 1K of 100K shows as 1%.">Share</TipHead>
+                  <TipHead tip={`Written and printed, and the cache reads calculated at ${FACTOR_TEXT}.`}>Extra tokens</TipHead>
+                  <TipHead tip="Of the sessions' tokens, their cache reads calculated the same way: 1K of 100K shows as 1%. The rows add up to Extra tokens' share.">Share</TipHead>
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -824,11 +836,10 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
                     <Table.Td ta="right">{r.source === 'instructions' ? '–' : formatCount(r.calls)}</Table.Td>
                     <Table.Td ta="right">{formatCount(r.written)}</Table.Td>
                     <Table.Td ta="right">{formatCount(r.added)}</Table.Td>
-                    <Table.Td ta="right">{formatCount(r.reread)}</Table.Td>
+                    <Table.Td ta="right">{formatCount(r.reread + r.extraTokens)}</Table.Td>
                     <Table.Td ta="right">{r.source === 'instructions' ? '–' : formatCount(r.extraRequests)}</Table.Td>
-                    <Table.Td ta="right">{r.source === 'instructions' ? '–' : formatCount(r.extraTokens)}</Table.Td>
                     <Table.Td ta="right">{formatCount(r.tokens)}</Table.Td>
-                    <Table.Td ta="right">{pct(r.tokens, m.sessionTokens)}</Table.Td>
+                    <Table.Td ta="right">{pct(r.tokens, sessionBallpark)}</Table.Td>
                   </Table.Tr>
                 ))}
               </Table.Tbody>
@@ -857,6 +868,97 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
         </Stack>
       )}
     </Section>
+  );
+}
+
+/** "40×": how many cache reads there are for every token. */
+const timesText = (reads: number, tokens: number) => (tokens > 0 ? `${reads / tokens < 10 ? (reads / tokens).toFixed(1) : Math.round(reads / tokens)}×` : '–');
+
+/**
+ * Every cache read, apart: the conversation the agents' requests read again from the cache. No other
+ * count on the tab has them; where a ballpark of cost needs them, they count at CACHE_READ_FACTOR.
+ */
+function CacheReads({ report }: { report: Report }) {
+  const t = report.totals;
+  const m = report.manager;
+  const data = report.byDay.map((d) => ({ day: shortDay(d.day, report.bucket), reads: d.cacheReads }));
+  const projects = report.byProject.filter((p) => p.cacheReads > 0).sort((a, b) => b.cacheReads - a.cacheReads);
+  const models = report.byModel.filter((r) => r.cacheReads > 0).sort((a, b) => b.cacheReads - a.cacheReads);
+  if (report.noUsage) return <NoUsageYet />;
+  return (
+    <Stack gap="md">
+      <Section
+        title="Cache reads"
+        description={`The conversation an agent's requests read again from the cache: every request reads all of it again, so they far outnumber the other tokens. No other count on this tab has them. Where a ballpark of cost needs them (Agent Manager Delux, Loops), they count at ${FACTOR_TEXT} of a token, as cache reads (calculated): one number for every page.`}
+      >
+        <SimpleGrid cols={{ base: 2, lg: 4 }} spacing="sm" mb="md">
+          <Stat label="Cache reads" value={formatCount(t.cacheReads)} note={`${timesText(t.cacheReads, t.tokens)} the tokens`} />
+          <Stat label="Cache reads (calculated)" value={formatCount(t.cacheReads * CACHE_READ_FACTOR)} note={`at ${FACTOR_TEXT} of a token`} />
+          <Stat label="Tokens" value={formatCount(t.tokens)} note="cache reads left out, as on the other subtabs" />
+          <Stat
+            label="Agent Manager Delux's part"
+            value={m.counted ? pct(m.cacheReads, m.sessionCacheReads) : '–'}
+            note={m.counted ? `of the sessions' cache reads: ${formatCount(m.cacheReads)}, its CLAUDE.md section, agentctl text and extra requests` : 'counted once PCs run the newest agentctl'}
+          />
+        </SimpleGrid>
+        <BarChart
+          h={220}
+          data={data}
+          dataKey="day"
+          series={[{ name: 'reads', label: 'Cache reads', color: 'var(--am-series-3)' }]}
+          valueFormatter={formatCount}
+          gridAxis="y"
+          {...BAR_LOOK}
+          barProps={{ radius: [4, 4, 0, 0] }}
+        />
+      </Section>
+      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md">
+        <Section title="By project" description="Cache reads, and how many there are for every token.">
+          <Table fz="sm" verticalSpacing={4} aria-label="Cache reads per project">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Project</Table.Th>
+                <Table.Th ta="right">Cache reads</Table.Th>
+                <Table.Th ta="right">Calculated</Table.Th>
+                <Table.Th ta="right">Per token</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
+              {projects.map((p) => (
+                <Table.Tr key={p.project}>
+                  <Table.Td>{p.project}</Table.Td>
+                  <Table.Td ta="right">{formatCount(p.cacheReads)}</Table.Td>
+                  <Table.Td ta="right">{formatCount(p.cacheReads * CACHE_READ_FACTOR)}</Table.Td>
+                  <Table.Td ta="right">{timesText(p.cacheReads, p.tokens)}</Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Section>
+        <Section title="By model" description="Cache reads, and how many there are for every token.">
+          <Table fz="sm" verticalSpacing={4} aria-label="Cache reads per model">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Model</Table.Th>
+                <Table.Th ta="right">Cache reads</Table.Th>
+                <Table.Th ta="right">Calculated</Table.Th>
+                <Table.Th ta="right">Per token</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
+              {models.map((r) => (
+                <Table.Tr key={r.model}>
+                  <Table.Td>{r.model}</Table.Td>
+                  <Table.Td ta="right">{formatCount(r.cacheReads)}</Table.Td>
+                  <Table.Td ta="right">{formatCount(r.cacheReads * CACHE_READ_FACTOR)}</Table.Td>
+                  <Table.Td ta="right">{timesText(r.cacheReads, r.tokens)}</Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Section>
+      </SimpleGrid>
+    </Stack>
   );
 }
 
@@ -1054,6 +1156,7 @@ export function ReportingPage() {
               {view === 'loops' && <LoopsView data={data} project={project} minutes={minutes} period={period.text} />}
               {view === 'stories' && <Stories report={report} />}
               {view === 'manager' && <ManagerCost manager={report.manager} bucket={report.bucket} project={project} />}
+              {view === 'cache' && <CacheReads report={report} />}
             </>
           )}
         </>

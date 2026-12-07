@@ -1,4 +1,4 @@
-import type { ReportingAgent, ReportingResponse } from '@agent-manager-delux/shared';
+import { CACHE_READ_FACTOR, type ReportingAgent, type ReportingResponse } from '@agent-manager-delux/shared';
 import { describe, expect, it } from 'vitest';
 import { buildRate, buildReport, formatCount, formatHours, RATE_SLICES } from '../src/lib/reporting';
 
@@ -63,27 +63,27 @@ describe('buildReport', () => {
       usage: [...withManager.usage, { agentId: 's1', at: '2026-10-26T12:00:00.000Z', usage: tokens(10_000), manager: { model: 'claude-opus-5-5', requests: 1, sources: [extra] }, story: null, workType: null }],
     };
     expect(buildReport(data, { project: null }).manager.counted).toBe(false);
+    const f = CACHE_READ_FACTOR;
     const m = buildReport(withManager, { project: null }).manager;
-    expect(m).toMatchObject({ counted: true, tokens: 5200, sessionTokens: 40_000, requests: 8, calls: 2 });
-    // Uncached only: what the agents wrote and agentctl printed, against the sessions' uncached tokens.
-    expect(m).toMatchObject({ newTokens: 2 * (100 + 50), sessionNewTokens: 40_000 });
-    expect(m.bySource.map((r) => [r.source, r.tokens, r.calls])).toEqual([
-      ['instructions', 4000, 0],
-      ['done', 1200, 2],
-    ]);
-    expect(m.byProject).toEqual([
-      { project: 'game', tokens: 3600, sessionTokens: 10_000 },
-      { project: 'site', tokens: 1600, sessionTokens: 30_000 },
-    ]);
-    // The chart counts uncached tokens only: command lines written and agentctl's output.
-    expect(m.byDay.at(-1)).toEqual({ day: expect.any(String), written: 200, printed: 100 });
+    // New tokens (written and printed) and cache reads apart; tokens is the ballpark, cache reads calculated.
+    expect(m).toMatchObject({ counted: true, newTokens: 300, cacheReads: 4900, sessionTokens: 40_000, sessionCacheReads: 0, requests: 8, calls: 2 });
+    expect(m.tokens).toBeCloseTo(300 + 4900 * f);
+    const row = (r: { tokens: number } | undefined) => r!.tokens;
+    expect(row(m.bySource.find((r) => r.source === 'instructions'))).toBeCloseTo(4000 * f);
+    expect(row(m.bySource.find((r) => r.source === 'done'))).toBeCloseTo(300 + 900 * f);
+    expect(m.byProject.map((p) => p.project)).toEqual(['game', 'site']);
+    expect(row(m.byProject[0])).toBeCloseTo(150 + 3450 * f);
+    expect(m.byProject[0]!.sessionTokens).toBe(10_000);
+    // The chart: command lines written, agentctl's output, and the cache reads calculated.
+    expect(m.byDay.at(-1)).toMatchObject({ written: 200, printed: 100 });
+    expect(m.byDay.at(-1)!.reads).toBeCloseTo(4900 * f);
     // The project and model filters apply.
-    expect(buildReport(withManager, { project: 'site' }).manager.tokens).toBe(1600);
+    expect(buildReport(withManager, { project: 'site' }).manager.tokens).toBeCloseTo(150 + 1450 * f);
     expect(buildReport(withManager, { project: null, model: 'claude-sonnet-5-5' }).manager.counted).toBe(false);
-    // Extra requests: made only to carry on after an agentctl call on its own, weighted as cache reads.
+    // Extra requests: made only to carry on after an agentctl call on its own; what they read is cache reads.
     const e = buildReport(withExtra, { project: null }).manager;
-    expect(e).toMatchObject({ tokens: 5200 + 2030, extraRequests: 1, extraTokens: 2000 });
-    expect(e.bySource.find((r) => r.source === 'loop status')).toMatchObject({ extraRequests: 1, extraTokens: 2000, tokens: 2030 });
+    expect(e).toMatchObject({ newTokens: 330, cacheReads: 6900, extraRequests: 1, extraTokens: 2000 });
+    expect(row(e.bySource.find((r) => r.source === 'loop status'))).toBeCloseTo(30 + 2000 * f);
     expect(e.byDay.at(-1)).toMatchObject({ written: 220, printed: 110 });
   });
 
@@ -196,7 +196,8 @@ describe('buildRate', () => {
 
   it('averages tokens in and out per minute over the rolling period', () => {
     const r = buildRate(live, { project: null, model: null, minutes: 15 });
-    expect(r.inPerMin).toBeCloseTo(10_000 / 15);
+    // In leaves cache reads out: they're counted apart.
+    expect(r.inPerMin).toBeCloseTo(2000 / 15);
     expect(r.cachedPerMin).toBeCloseTo(8000 / 15);
     expect(r.outPerMin).toBeCloseTo(2300 / 15);
     expect(r.agents).toBe(3);

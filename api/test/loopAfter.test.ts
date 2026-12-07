@@ -221,7 +221,10 @@ describe("what a loop's runs use after their requests", () => {
     tick(1);
     await sub(tokens(100), { managerUsage: manager(5, 0) });
     const [loop] = await loops();
-    expect(loop!.runs[0]!.manager).toEqual({ instructions: 45, 'loop run': 970 });
+    // New tokens and cache reads apart: the section is all cache reads, the extra request's too.
+    expect(loop!.runs[0]!.managerNew).toEqual({ 'loop run': 70 });
+    expect(loop!.runs[0]!.managerReads).toEqual({ instructions: 45, 'loop run': 900 });
+    expect(loop!.runs[0]!.manager).toBeUndefined();
     expect(loop!.runs[0]!.managerRequests).toBe(900);
   });
 });

@@ -1,8 +1,13 @@
 // Adds up what GET /api/v1/reporting returns for the Reporting tab: hours of requests, finished
 // work and tokens, by kind of work, project, day, model and story. Pure, so it's testable.
-// Everything is in raw tokens: no prices, no weighting.
+// Everything is in raw tokens: no prices, no weighting. Tokens leave cache reads out (totalTokens);
+// cache reads are counted apart, for the Cache reads subtab, and at CACHE_READ_FACTOR ("calculated")
+// where Agent Manager Delux's own cost wants a ballpark.
 
 import {
+  CACHE_READ_FACTOR,
+  managerCacheReads,
+  managerNewTokens,
   managerSourceTokens,
   totalTokens,
   WORK_TYPE_INFO,
@@ -48,7 +53,10 @@ export interface Totals {
   /** Requests that ended (finished, failed or cut off), the denominator for the finish rate. */
   ended: number;
   results: number;
+  /** Cache reads left out (totalTokens). */
   tokens: number;
+  /** The cache reads, apart. */
+  cacheReads: number;
 }
 
 export interface TypeRow extends Totals {
@@ -67,17 +75,20 @@ export interface DayRow extends GroupHours {
   /** The bucket's start: an ISO date (local time) for days and weeks, an ISO time for minutes and hours. */
   day: string;
   tokens: number;
+  cacheReads: number;
 }
 
 export interface ProjectRow extends GroupHours {
   project: string;
   hours: number;
   tokens: number;
+  cacheReads: number;
 }
 
 export interface ModelRow {
   model: string;
   tokens: number;
+  cacheReads: number;
 }
 
 export interface StoryRow {
@@ -103,36 +114,38 @@ export interface ManagerRow {
   /** Requests made only to carry on after the command ran alone, and what they read beyond the manager's text. */
   extraRequests: number;
   extraTokens: number;
+  /** A ballpark: written and added, and the cache reads (reread and extraTokens) calculated (managerSourceTokens). */
   tokens: number;
 }
 
+/** A project's ballpark (new tokens and cache reads calculated): the manager's, and all its sessions', for the share. */
 export interface ManagerProjectRow {
   project: string;
   tokens: number;
-  /** All the tokens of the reports that counted it, for the share. */
   sessionTokens: number;
 }
 
-/** Uncached only: the command lines the agents wrote and what agentctl printed. Re-reads are cache reads. */
+/** The command lines the agents wrote, what agentctl printed, and the manager's cache reads (calculated). */
 export interface ManagerDayRow {
   day: string;
   written: number;
   printed: number;
+  reads: number;
 }
 
 /** What Agent Manager Delux itself cost, from the reports that counted it (agentctl versions since it was added). */
 export interface ManagerReport {
   /** False until a PC on an agentctl that counts it reported. */
   counted: boolean;
+  /** A ballpark: its new tokens and its cache reads calculated (managerSourceTokens). */
   tokens: number;
-  /** All the tokens of the reports that counted it: shares are of these. */
-  sessionTokens: number;
-  /**
-   * Uncached: what the agents wrote and agentctl printed, and the sessions' tokens not read from the
-   * cache. The section's re-reads and the extra requests are all cache reads, so they're left out.
-   */
+  /** What the agents wrote and agentctl printed. */
   newTokens: number;
-  sessionNewTokens: number;
+  /** Its text read again, and what its extra requests read again: all cache reads. */
+  cacheReads: number;
+  /** The tokens (cache reads left out) and the cache reads of the reports that counted it: shares are of these. */
+  sessionTokens: number;
+  sessionCacheReads: number;
   requests: number;
   calls: number;
   /** Requests made only because of agentctl calls that ran alone, and their tokens. */
@@ -166,6 +179,7 @@ const emptyTotals = (): Totals => ({
   ended: 0,
   results: 0,
   tokens: 0,
+  cacheReads: 0,
 });
 const emptyGroups = (): GroupHours => ({ technical: 0, 'non-technical': 0, other: 0 });
 
@@ -205,6 +219,7 @@ export function buckets(nowMs: number, minutes: number, bucket: Bucket): string[
 }
 
 const usageTokens = (list: TokenUsage[]) => list.reduce((sum, u) => sum + totalTokens(u), 0);
+const usageReads = (list: TokenUsage[]) => list.reduce((sum, u) => sum + u.cacheRead, 0);
 
 /** Looks agents up by id, with the project each one's work counts for. */
 function lookup(list: ReportingAgent[]) {
@@ -247,18 +262,18 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
     return row;
   };
   const byGroup = emptyGroups();
-  const days = new Map<string, DayRow>(buckets(nowMs, minutes, bucket).map((day) => [day, { day, ...emptyGroups(), tokens: 0 }]));
+  const days = new Map<string, DayRow>(buckets(nowMs, minutes, bucket).map((day) => [day, { day, ...emptyGroups(), tokens: 0, cacheReads: 0 }]));
   const projects = new Map<string, ProjectRow>();
   const projectRow = (project: string) => {
     let row = projects.get(project);
-    if (!row) projects.set(project, (row = { project, ...emptyGroups(), hours: 0, tokens: 0 }));
+    if (!row) projects.set(project, (row = { project, ...emptyGroups(), hours: 0, tokens: 0, cacheReads: 0 }));
     return row;
   };
   const models = new Map<string, ModelRow>();
-  const manager: ManagerReport = { counted: false, tokens: 0, sessionTokens: 0, newTokens: 0, sessionNewTokens: 0, requests: 0, calls: 0, extraRequests: 0, extraTokens: 0, bySource: [], byProject: [], byDay: [] };
+  const manager: ManagerReport = { counted: false, tokens: 0, newTokens: 0, cacheReads: 0, sessionTokens: 0, sessionCacheReads: 0, requests: 0, calls: 0, extraRequests: 0, extraTokens: 0, bySource: [], byProject: [], byDay: [] };
   const managerSources = new Map<string, ManagerRow>();
   const managerProjects = new Map<string, ManagerProjectRow>();
-  const managerDays = new Map<string, ManagerDayRow>([...days.keys()].map((day) => [day, { day, written: 0, printed: 0 }]));
+  const managerDays = new Map<string, ManagerDayRow>([...days.keys()].map((day) => [day, { day, written: 0, printed: 0, reads: 0 }]));
   const stories = new Map<string, StoryRow>();
   /**
    * A request's story is the one its session had when it ended. One with none stays under the
@@ -327,13 +342,14 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
     if (u.manager && (model === null || u.manager.model === model)) {
       const m = u.manager;
       const sessionTokens = usageTokens(used);
+      const sessionReads = usageReads(used);
       manager.counted = true;
       manager.sessionTokens += sessionTokens;
-      for (const t of used) manager.sessionNewTokens += t.input + t.output + t.cacheWrite;
+      manager.sessionCacheReads += sessionReads;
       manager.requests += m.requests;
       const project = projectOf(u.agentId);
       const p = managerProjects.get(project) ?? { project, tokens: 0, sessionTokens: 0 };
-      p.sessionTokens += sessionTokens;
+      p.sessionTokens += sessionTokens + sessionReads * CACHE_READ_FACTOR;
       managerProjects.set(project, p);
       const day = managerDays.get(bucketOf(Date.parse(u.at), bucket));
       for (const src of m.sources) {
@@ -351,28 +367,39 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
         managerSources.set(src.source, row);
         manager.tokens += tokens;
         manager.calls += src.calls;
-        manager.newTokens += src.written + src.added;
+        manager.newTokens += managerNewTokens(src);
+        manager.cacheReads += managerCacheReads(src);
         manager.extraRequests += extraRequests;
         manager.extraTokens += extraTokens;
         p.tokens += tokens;
         if (day) {
           day.written += src.written;
           day.printed += src.added;
+          day.reads += managerCacheReads(src) * CACHE_READ_FACTOR;
         }
       }
     }
     if (used.length === 0) continue;
     const tokens = usageTokens(used);
+    const reads = usageReads(used);
     const { type, source } = sort(u.agentId, u.workType, [u.story]);
-    const { group } = WORK_TYPE_INFO[type];
-    for (const row of [totals, typeRow(type)]) row.tokens += tokens;
+    for (const row of [totals, typeRow(type)]) {
+      row.tokens += tokens;
+      row.cacheReads += reads;
+    }
     const day = days.get(bucketOf(Date.parse(u.at), bucket));
-    if (day) day.tokens += tokens;
-    projectRow(projectOf(u.agentId)).tokens += tokens;
+    if (day) {
+      day.tokens += tokens;
+      day.cacheReads += reads;
+    }
+    const pr = projectRow(projectOf(u.agentId));
+    pr.tokens += tokens;
+    pr.cacheReads += reads;
     storyRow(u.agentId, u.story ?? storyAt(u.agentId, Date.parse(u.at)), type, source).tokens += tokens;
     for (const m of used) {
-      const row = models.get(m.model) ?? { model: m.model, tokens: 0 };
+      const row = models.get(m.model) ?? { model: m.model, tokens: 0, cacheReads: 0 };
       row.tokens += totalTokens(m);
+      row.cacheReads += m.cacheRead;
       models.set(m.model, row);
     }
   }
@@ -424,9 +451,9 @@ export interface RateSlice {
 }
 
 export interface Rate {
-  /** Tokens sent to the models per minute: fresh input, cache writes and cache reads. */
+  /** Tokens sent to the models per minute: fresh input and cache writes (cache reads left out). */
   inPerMin: number;
-  /** The part of inPerMin read from the cache. */
+  /** Cache reads per minute, apart from inPerMin. */
   cachedPerMin: number;
   outPerMin: number;
   /** The period in RATE_SLICES equal slices, oldest first, each in tokens per minute. */
@@ -465,7 +492,7 @@ export function buildRate(data: ReportingResponse, filters: RateFilters): Rate {
     const slice = series[Math.min(RATE_SLICES - 1, Math.floor(((at - from) / periodMs) * RATE_SLICES))]!;
     for (const m of u.usage) {
       if (filters.model !== null && m.model !== filters.model) continue;
-      const into = m.input + m.cacheWrite + m.cacheRead;
+      const into = m.input + m.cacheWrite;
       tokensIn += into;
       cached += m.cacheRead;
       tokensOut += m.output;

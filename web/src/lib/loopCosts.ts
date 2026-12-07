@@ -10,16 +10,18 @@
 // Runs, idle runs and run time come from the loop's runs (the latest kept) and, before those, its
 // day totals. Tasks closed are the Tasks tab's credit (taskLoops closerOf).
 //
-// Every figure is raw tokens (totalTokens: input, output, cache writes and cache reads, each
-// counted once), or a share of them.
+// It's about cost, so every figure is a ballpark (ballparkTokens): input, output and cache writes,
+// and cache reads at CACHE_READ_FACTOR ("cache reads (calculated)"), or a share of it. The raw
+// cache reads are on the Reporting tab's Cache reads subtab.
 
 import {
+  ballparkTokens,
+  CACHE_READ_FACTOR,
   doneDateUnknown,
   LIMITS,
   loopAttribution,
   managerSourceTokens,
   Timeline,
-  totalTokens,
   type LoopRun,
   type LoopView,
   type ReportingResponse,
@@ -35,7 +37,7 @@ export const UNKNOWN_MODEL = 'unknown';
 
 const DAY_MS = 86_400_000;
 
-/** Tokens used. */
+/** Tokens used, cache reads (calculated) included: ballparkTokens. */
 export interface Spend {
   tokens: number;
 }
@@ -58,12 +60,14 @@ export interface LoopStats {
   subModels: Record<string, Spend>;
   /** The tokens of cache writes: high when the context is written again and again. */
   writeTokens: number;
-  /** The tokens by kind: where they go. writes is writeTokens. */
+  /** Cache reads, raw: what writeTokens is weighed against. */
+  cacheReads: number;
+  /** The tokens by kind: where they go, adding up to spend. reads is cache reads (calculated); writes is writeTokens. */
   parts: { reads: number; writes: number; output: number; input: number };
   /** The first and last report counted (ms), for how long it's been on a model in the period; null without one. */
   firstAt: number | null;
   lastAt: number | null;
-  /** The tokens used only because of the manager (its CLAUDE.md section and agentctl calls), from agentctl versions that count it. */
+  /** The tokens used only because of the manager (its CLAUDE.md section and agentctl calls), cache reads (calculated) included, from agentctl versions that count it. */
   managerTokens: number;
   /**
    * Its sub-agents, from its kept runs: the runs they're counted for (all of them once the loop was
@@ -145,6 +149,7 @@ const emptyStats = (): LoopStats => ({
   byKind: { runs: emptySpend(), between: emptySpend(), subagents: emptySpend() },
   subModels: {},
   writeTokens: 0,
+  cacheReads: 0,
   parts: { reads: 0, writes: 0, output: 0, input: 0 },
   firstAt: null,
   lastAt: null,
@@ -156,12 +161,12 @@ const add = (to: Spend, s: Spend) => {
   to.tokens += s.tokens;
 };
 
-const spendOf = (list: readonly TokenUsage[]): Spend => ({ tokens: list.reduce((sum, u) => sum + totalTokens(u), 0) });
+const ballparkOf = (list: readonly TokenUsage[]): Spend => ({ tokens: list.reduce((sum, u) => sum + ballparkTokens(u), 0) });
 
 /** The model that did most of a report's work: a session's own replies, by tokens. */
 function mainModel(list: readonly TokenUsage[]): string | null {
   let best: TokenUsage | null = null;
-  for (const u of list) if (!best || totalTokens(u) > totalTokens(best)) best = u;
+  for (const u of list) if (!best || ballparkTokens(u) > ballparkTokens(best)) best = u;
   return best?.model ?? null;
 }
 
@@ -201,9 +206,9 @@ function shortModel(model: string): string {
 }
 
 /**
- * Cache writes past this share of a loop's tokens are worth a look. Most of a session's tokens are
- * cache reads, so writes stay a small share while the cache holds: past it, the context is written
- * again and again.
+ * Cache writes past this share of what a loop writes and reads in the cache are worth a look: a
+ * context the cache holds is read back many times for each write, one written again and again is
+ * read back little.
  */
 const WRITES_SHARE = 0.15;
 
@@ -238,9 +243,14 @@ function flagsFor(row: Omit<LoopRow, 'flags'>, loop: LoopView): LoopFlag[] {
     const every = loop.cadenceSeconds ? `, every ${loop.cadenceSeconds < 3600 ? `${Math.round(loop.cadenceSeconds / 60)} min` : `${Math.round(loop.cadenceSeconds / 3600)} h`}` : '';
     flags.push({ key: 'idle', tokens: row.idleShare * row.byKind.runs.tokens, text: `${row.idleRuns} of ${row.runs} runs${every}: ${pctText(row.idleShare)} of its runs' tokens` });
   }
-  if (row.writeTokens / tokens >= WRITES_SHARE) {
+  const cached = row.writeTokens + row.cacheReads;
+  if (cached > 0 && row.writeTokens / cached >= WRITES_SHARE) {
     const pastCache = (loop.cadenceSeconds ?? 0) > 3600;
-    flags.push({ key: 'writes', tokens: row.writeTokens, text: `${pctText(row.writeTokens / tokens)} of its tokens${pastCache ? ': it runs less often than the hour the cache keeps a context' : ''}` });
+    flags.push({
+      key: 'writes',
+      tokens: row.writeTokens,
+      text: `${pctText(row.writeTokens / cached)} of its cache tokens are writes${pastCache ? ': it runs less often than the hour the cache keeps a context' : ''}`,
+    });
   }
   if (row.tasks === 0 && row.results === 0 && row.runs - row.idleRuns > 0) {
     flags.push({ key: 'nothing', tokens, text: `${row.runs - row.idleRuns} runs with work` });
@@ -258,6 +268,7 @@ function addStats(to: LoopStats, s: LoopStats) {
   for (const k of ['runs', 'between', 'subagents'] as const) add(to.byKind[k], s.byKind[k]);
   for (const [m, v] of Object.entries(s.subModels)) add((to.subModels[m] ??= emptySpend()), v);
   to.writeTokens += s.writeTokens;
+  to.cacheReads += s.cacheReads;
   for (const k of ['reads', 'writes', 'output', 'input'] as const) to.parts[k] += s.parts[k];
   if (s.firstAt !== null) to.firstAt = to.firstAt === null ? s.firstAt : Math.min(to.firstAt, s.firstAt);
   if (s.lastAt !== null) to.lastAt = to.lastAt === null ? s.lastAt : Math.max(to.lastAt, s.lastAt);
@@ -334,7 +345,7 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
   for (const u of sorted) {
     const at = Date.parse(u.at);
     if (at < since || at > nowMs) continue;
-    const spend = spendOf(u.usage);
+    const spend = ballparkOf(u.usage);
     add(all, spend);
     const owner = loopOf(u.agentId, at, u.loop);
     if (!owner) continue;
@@ -345,11 +356,12 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
     add(s.spend, spend);
     const kind: SpendKind = owner.sub ? 'subagents' : owner.tagged ? 'runs' : 'between';
     add(s.byKind[kind], spend);
-    if (owner.sub) for (const t of u.usage) add((s.subModels[baseModel(t.model)] ??= emptySpend()), spendOf([t]));
+    if (owner.sub) for (const t of u.usage) add((s.subModels[baseModel(t.model)] ??= emptySpend()), ballparkOf([t]));
     for (const t of u.usage) {
       // cacheWrite counts the hour-long writes (cacheWrite1h) too.
       s.writeTokens += t.cacheWrite;
-      s.parts.reads += t.cacheRead;
+      s.cacheReads += t.cacheRead;
+      s.parts.reads += t.cacheRead * CACHE_READ_FACTOR;
       s.parts.writes += t.cacheWrite;
       s.parts.output += t.output;
       s.parts.input += t.input;
@@ -405,7 +417,7 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
           s.sub.timed += r.subagents.count;
         }
       }
-      const n = spendOf(r.usage).tokens;
+      const n = ballparkOf(r.usage).tokens;
       const it = idleTokens.get(l.id) ?? { idle: 0, all: 0 };
       it.all += n;
       if (r.idle) it.idle += n;

@@ -23,8 +23,11 @@ import {
   loopJobEnd,
   lostLoopRun,
   shownLoopStatus,
+  ballparkTokens,
+  CACHE_READ_FACTOR,
   managerKinds,
   managerPart,
+  runManagerBySource,
   runManagerTokens,
   totalTokens,
   wholeRunUsage,
@@ -222,13 +225,13 @@ function span(ms: number): string {
 const tokensOf = (usage: TokenUsage[]) => usage.reduce((sum, u) => sum + totalTokens(u), 0);
 const cachedOf = (usage: TokenUsage[]) => usage.reduce((sum, u) => sum + u.cacheRead, 0);
 /**
- * A run's tokens, and how many were its conversation read again from the cache: an agent resends
- * all of it at every step, so a short run with a long history counts a lot of them, cheaply.
+ * A run's tokens (cache reads left out), and apart from them its cache reads: its conversation read
+ * again at every step, so a short run with a long history counts a lot of them.
  */
 function tokenLine(usage: TokenUsage[]): string {
   const total = tokensOf(usage);
   const cached = cachedOf(usage);
-  return cached >= total * 0.5 ? `${formatCount(total)} tokens (${formatCount(cached)} re-read from cache)` : `${formatCount(total)} tokens`;
+  return cached > 0 ? `${formatCount(total)} tokens, and ${formatCount(cached)} cache reads` : `${formatCount(total)} tokens`;
 }
 
 /**
@@ -266,13 +269,17 @@ function ByModelLink({ loop }: { loop: LoopView }) {
   );
 }
 
-/** "Extra, from Agent Manager Delux: 12K of these tokens (0.9%): extra requests 8K, CLAUDE.md section 3K"; null where not counted. */
+/**
+ * "Extra, from Agent Manager Delux: 12K, 0.9% of the run with cache reads calculated: extra requests 8K, …";
+ * null where not counted apart. A ballpark: its new tokens and its cache reads (calculated).
+ */
 function runManagerLine(run: LoopRun): string | null {
   const tokens = runManagerTokens(run);
-  const all = tokensOf(wholeRunUsage(run));
-  if (tokens === null || all <= 0) return null;
-  const kinds = managerKinds({ tokens, requests: run.managerRequests ?? 0, bySource: Object.entries(run.manager!) });
-  return `Extra, from Agent Manager Delux: ${formatCount(tokens)} of these tokens (${((tokens / all) * 100).toFixed(1)}%): ${kinds.map(([k, t]) => `${k} ${formatCount(t)}`).join(', ')}`;
+  const bySource = runManagerBySource(run);
+  const all = wholeRunUsage(run).reduce((sum, u) => sum + ballparkTokens(u), 0);
+  if (tokens === null || !bySource || all <= 0) return null;
+  const kinds = managerKinds({ tokens, requests: (run.managerRequests ?? 0) * CACHE_READ_FACTOR, bySource: Object.entries(bySource) });
+  return `Extra, from Agent Manager Delux: ${formatCount(tokens)}, ${((tokens / all) * 100).toFixed(1)}% of the run with cache reads calculated: ${kinds.map(([k, t]) => `${k} ${formatCount(t)}`).join(', ')}`;
 }
 
 /** "40% on Sonnet 5.5 71%, Opus 5.5 29%": the sub-agents' part of `all` tokens, and their models; null with none. */
@@ -305,7 +312,7 @@ function runSubagentLine(run: LoopRun): string | null {
 const MANAGER_RUNS = 3;
 
 const MANAGER_TIP =
-  "Tokens the runs use only because of Agent Manager Delux, already counted in what they use: its CLAUDE.md section, read with every request; the agentctl commands and what they print, read again until the session is compacted; and extra requests, made only to carry on after an agentctl call in a step of its own.";
+  "What the runs use only because of Agent Manager Delux, already counted in what they use: the agentctl commands and what they print (new tokens), and cache reads (calculated): its CLAUDE.md section read with every request, that text read again until the session is compacted, and the extra requests made only to carry on after an agentctl call in a step of its own. Counted on runs since cache reads were kept apart.";
 
 /** What the loop's runs use only because of Agent Manager Delux: part of what they use, not on top of it. */
 function ManagerPart({ loop }: { loop: LoopView }) {
@@ -333,7 +340,7 @@ function ManagerPart({ loop }: { loop: LoopView }) {
   const share = part.tokens / part.all;
   return (
     <Text size="xs" c="dimmed" style={NUMERIC}>
-      {label} {formatCount(part.tokens / part.runs)} tokens a run, {share < 0.001 ? 'under 0.1%' : `${(share * 100).toFixed(1)}%`} of what its runs use, already counted in it (
+      {label} {formatCount(part.tokens / part.runs)} a run, {share < 0.001 ? 'under 0.1%' : `${(share * 100).toFixed(1)}%`} of what its runs use with cache reads calculated, already counted in it (
       {managerKinds(part)
         .map(([k, t]) => `${k} ${Math.round((t / part.tokens) * 100)}%`)
         .join(', ')}

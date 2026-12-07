@@ -1,9 +1,18 @@
 // Token counts: adding up usage. The app shows tokens only, never prices or money.
 
-import type { TokenUsage } from './contract';
+import { CACHE_READ_FACTOR, type TokenUsage } from './contract';
 
+/**
+ * Tokens, as every count in the app goes: input, output and cache writes. Cache reads (the
+ * conversation read again by every request) are left out: they're shown on their own.
+ */
 export function totalTokens(u: TokenUsage): number {
-  return u.input + u.output + u.cacheWrite + u.cacheRead;
+  return u.input + u.output + u.cacheWrite;
+}
+
+/** A ballpark of what tokens cost: totalTokens and the cache reads at CACHE_READ_FACTOR ("cache reads (calculated)"). */
+export function ballparkTokens(u: TokenUsage): number {
+  return totalTokens(u) + u.cacheRead * CACHE_READ_FACTOR;
 }
 
 const USAGE_FIELDS = ['input', 'output', 'cacheWrite', 'cacheWrite1h', 'cacheRead'] as const;
