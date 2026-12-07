@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { loopSummary } from '../src/loops';
+import { loopPurpose, loopSummary } from '../src/loops';
+
+describe('loopPurpose', () => {
+  it("gives the person's name for the loop and their line on it", () => {
+    expect(loopPurpose({ name: 'Dev loop', title: 'Dev-Optimize loop', summary: 'Finds optimizations in the dev process' })).toBe(
+      `The person's name for this loop: "Dev-Optimize loop" (it runs as "Dev loop").\nWhat it's for, in the person's words: Finds optimizations in the dev process`,
+    );
+  });
+  it('gives either one alone', () => {
+    expect(loopPurpose({ name: 'Dev loop', title: 'Dev-Optimize loop' })).toBe(`The person's name for this loop: "Dev-Optimize loop" (it runs as "Dev loop").`);
+    expect(loopPurpose({ name: 'Dev loop', title: null, summary: 'Builds the game' })).toBe("What it's for, in the person's words: Builds the game");
+  });
+  it('is null without either, or with a title that is the name itself', () => {
+    expect(loopPurpose({ name: 'Dev loop' })).toBeNull();
+    expect(loopPurpose({ name: 'Dev loop', title: ' Dev loop ', summary: '  ' })).toBeNull();
+  });
+});
 
 describe('loopSummary', () => {
   it("takes the owner's own line first", () => {

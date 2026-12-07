@@ -820,7 +820,7 @@ function RestartLoop({ loop, onChanged }: { loop: LoopView; onChanged: () => voi
   );
 }
 
-/** The loop's name, which the owner can change: the agent still runs it by its own name. */
+/** The loop's name, which the owner can change: the agent still runs it by its own name, and is shown this one at each run as what the loop is for. */
 function LoopTitle({ loop, busy, onRename }: { loop: LoopView; busy: boolean; onRename: (title: string | null) => Promise<void> }) {
   const [draft, setDraft] = useState<string | null>(null);
   const shown = loop.title ?? loop.name;
@@ -851,7 +851,7 @@ function LoopTitle({ loop, busy, onRename }: { loop: LoopView; busy: boolean; on
         }}
         placeholder={loop.name}
         aria-label="The loop's name"
-        description={`Empty goes back to "${loop.name}". The agent still runs it by that name.`}
+        description={`Empty goes back to "${loop.name}". The agent still runs it by that name, and is shown yours at each run as what the loop is for.`}
         styles={{ input: { fontWeight: 700, fontSize: 16 } }}
       />
     );
@@ -901,7 +901,7 @@ function LoopSummary({ loop, busy, compact, onSave }: { loop: LoopView; busy: bo
         }}
         placeholder="One line on what it does"
         aria-label="What the loop does, in one line"
-        description={loop.summary ? 'Empty goes back to a line from its instructions.' : 'Enter to keep it; Escape to leave it.'}
+        description={loop.summary ? 'Its agent is shown this at each run as what the loop is for. Empty goes back to a line from its instructions.' : 'Its agent is shown this at each run as what the loop is for. Enter to keep it; Escape to leave it.'}
       />
     );
   }

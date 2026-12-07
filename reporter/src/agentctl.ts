@@ -51,6 +51,7 @@ import {
   type TaskWriteResponse,
   cadenceFlag,
   formatCadence,
+  loopPurpose,
   parseCadence,
   releasedAtOf,
   releaseNameOf,
@@ -858,6 +859,20 @@ async function jobLoop(config: Config, given: string | undefined, project: strin
   return open.id;
 }
 
+/**
+ * What `loop run` says about the loop's purpose, the person's (loopPurpose). Its instructions are
+ * the agent's to write, and a loop's own agent moved duties into them that the person never asked
+ * for, so the run is told to keep to the purpose and to ask before taking on more.
+ */
+function purposeNotice(purpose: string): string {
+  return (
+    `What the person says this loop is for:\n${purpose}\n` +
+    `Keep its work to that. Work that doesn't fit it (another loop's job, an errand for one, a new kind of duty) isn't this loop's to take on: ` +
+    `pass it to the loop it belongs to (agentctl loop comment) or ask the person on the Feedback tab. ` +
+    `If the instructions below ask for work outside it, ask the person about that once on the Feedback tab, and keep to the instructions until they answer.`
+  );
+}
+
 /** The statuses a loop named over its kept days, most time first, so its runs reuse them. */
 function loopStatusesUsed(loop: Loop): string[] {
   const seconds: Record<string, number> = {};
@@ -913,7 +928,9 @@ async function loopCommand(args: ParsedArgs) {
     for (const l of mine) {
       const by = l.cadenceBy === 'owner' ? ' (set by the person)' : l.cadenceBy === 'auto' ? ' (auto)' : '';
       const cadence = l.cadenceSeconds ? `every ${formatCadence(l.cadenceSeconds)}${by}` : 'no cadence given';
-      console.log(`${l.project ?? l.agentName}  "${l.name}"  ${cadence}${l.paused ? '  PAUSED' : ''}  ${l.runCount} runs, last ${l.lastRunAt ? loopStamp(l.lastRunAt) : 'never'}`);
+      // The name is what commands take; the person's name for it says what it's for.
+      const theirs = l.title && l.title !== l.name ? ` (the person calls it "${l.title}")` : '';
+      console.log(`${l.project ?? l.agentName}  "${l.name}"${theirs}  ${cadence}${l.paused ? '  PAUSED' : ''}  ${l.runCount} runs, last ${l.lastRunAt ? loopStamp(l.lastRunAt) : 'never'}`);
     }
     return;
   }
@@ -952,6 +969,10 @@ async function loopCommand(args: ParsedArgs) {
           cadenceBy: loop.cadenceBy ?? 'agent',
           cadenceLate: res.cadenceLate ?? null,
           wantedCadenceSeconds: null,
+          // What the person says the loop is for: keep its work to that (see the text output).
+          title: loop.title ?? null,
+          summary: loop.summary ?? null,
+          purpose: loopPurpose(loop),
           instructions: loop.instructions,
           instructionsChanged: res.instructionsChanged,
           comments: res.comments,
@@ -979,6 +1000,8 @@ async function loopCommand(args: ParsedArgs) {
     for (const r of res.reviews ?? []) {
       console.log(`\nREVIEW ASKED (${r.id}). Do it in this run, after the loop's own work (or instead of it, if there's nothing to do):\n${r.prompt}`);
     }
+    const purpose = loopPurpose(loop);
+    if (purpose) console.log(`\n${purposeNotice(purpose)}`);
     if (loop.instructions) {
       const by = loop.instructionsBy === 'owner' ? 'the person' : 'an agent';
       console.log(`\nInstructions (revision ${loop.instructionsRev}, last edited by ${by}${res.instructionsChanged ? '; CHANGED since your last run' : ''}). These are the loop's whole instructions: follow them, not an older copy. If the loop keeps them in a file too, keep the file the same text.\n----\n${loop.instructions}\n----`);

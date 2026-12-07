@@ -340,6 +340,11 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
 2. **Do what it prints**, all of it: don't cut it short (`| Select-Object -First 1`, `| head`).
    Its notes (such as a run before this one that never ended) and everything below come after
    its first line. It prints, when there is any:
+   - **What the person says the loop is for**: the name they gave it on the tab and their one
+     line on what it does. Keep the loop's work to that. A duty that doesn't fit (another loop's
+     job, an errand for one, a new kind of work) goes to the loop it belongs to
+     (`agentctl loop comment`) or to the person on the Feedback tab, not into this loop's
+     instructions. If the instructions already ask for work outside it, ask the person once.
    - **The instructions**, with their revision. The manager holds them and the person can edit
      them, so these are the ones in force: follow them, not the copy in your prompt or memory.
      They are the loop's whole instructions, not an addition to a file. If the loop also keeps

@@ -63,6 +63,24 @@ export function loopSummary(loop: { summary?: string | null; instructions: strin
 }
 
 /**
+ * What the person says the loop is for: their name for it (when it isn't the one the agent runs it
+ * by) and their own line on what it does. Null when they gave neither. A loop's instructions are
+ * the agent's to write, so they drift; `loop run` and a review set them against this.
+ */
+export function loopPurpose(loop: { name: string; title?: string | null; summary?: string | null }): string | null {
+  const title = loop.title?.trim();
+  const named = title && title !== loop.name ? title : null;
+  const summary = loop.summary?.trim() || null;
+  if (!named && !summary) return null;
+  return [
+    named ? `The person's name for this loop: "${named}" (it runs as "${loop.name}").` : null,
+    summary ? `What it's for, in the person's words: ${summary}` : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
  * A cadence as a person types it: "20m", "20 minutes", "1h 30m", "1.5 hours", "2 days", or a bare
  * number, which is minutes. Whole minutes, from a minute to a week; otherwise why not.
  */
