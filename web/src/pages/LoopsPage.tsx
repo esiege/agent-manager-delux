@@ -49,7 +49,8 @@ import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
 import { flashState } from '../lib/flash';
-import { agentPath } from '../lib/labels';
+import { agentPath, modelLabel } from '../lib/labels';
+import { settingLabel, switchedModel, type ModelSwitch } from '../lib/loopModel';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { formatCount } from '../lib/reporting';
 import { useClientNow } from '../lib/time';
@@ -284,6 +285,17 @@ function EngineComparison({ loop, now }: { loop: LoopView; now: number }) {
           ))}
         </Table.Tbody>
       </Table>
+      <Text size="xs" c="dimmed" mt={4}>
+        Tokens are its runs&apos; own: sub-agents that end after a run, and its session between runs, aren&apos;t in them.{' '}
+        <Anchor
+          component={Link}
+          to={`/reporting?${new URLSearchParams({ period: '10080', ...(loop.project ? { project: loop.project } : {}) })}`}
+          state={flashState([`loop-cost-${loop.id}`])}
+          size="xs"
+        >
+          All of it, by model, on the Reporting tab
+        </Anchor>
+      </Text>
     </Paper>
   );
 }
@@ -1762,9 +1774,29 @@ function ReviewSummary({ loopId, reviewId }: { loopId: string; reviewId: string 
   );
 }
 
+/**
+ * Its session was switched to another model in place (/model) after running on the one saved for
+ * it: a restart or resume by the manager would switch it back. One click saves the one it runs on.
+ */
+function ModelSwitchNote({ loop, switched, busy, onKeep }: { loop: LoopView; switched: ModelSwitch; busy: boolean; onKeep: () => void }) {
+  return (
+    <Alert variant="light" color="orange" p="xs" mt="xs" icon={<IconAlertTriangle size={16} />} aria-label="Model switched in its session">
+      <Group gap="xs" justify="space-between" wrap="wrap">
+        <Text size="xs">
+          Runs on <b>{modelLabel(switched.running)}</b>, but its settings say <b>{settingLabel(switched.saved)}</b>: when the manager restarts or resumes {loop.title ?? loop.name}, it goes back to {settingLabel(switched.saved)}.
+        </Text>
+        <Button size="compact-xs" variant="light" color="orange" onClick={onKeep} loading={busy}>
+          Keep {modelLabel(switched.running)}
+        </Button>
+      </Group>
+    </Alert>
+  );
+}
+
 function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; loops: LoopView[]; now: number; open: boolean; all: LoopsTotals; onChanged: () => void }) {
   const status = statusOf(loop, now);
   const problem = loopProblem(loop, status, now);
+  const switched = switchedModel(loop);
   // On a phone the card's padding is smaller; the layout itself follows the card's width (styles.css).
   const compact = useMediaQuery('(max-width: 36em)', false, { getInitialValueInEffect: false });
   const [tab, setTab] = useState<string | null>(open ? 'instructions' : null);
@@ -1908,6 +1940,14 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
       </div>
 
       {problem ? <ProblemAlert loop={loop} problem={problem} onChanged={onChanged} /> : <ClearedAskWhy loop={loop} now={now} />}
+      {switched && (
+        <ModelSwitchNote
+          loop={loop}
+          switched={switched}
+          busy={busy}
+          onKeep={() => void change({ runSettings: { ...(loop.runSettings ?? {}), model: switched.running } }, `Saved: it stays on ${modelLabel(switched.running)}`)}
+        />
+      )}
 
       <div className="am-loop-activity">
         {status === 'running' && loop.status && (

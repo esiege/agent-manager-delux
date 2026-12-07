@@ -33,6 +33,24 @@ function reportingAgent(a: Agent): ReportingAgent {
   };
 }
 
+/** Reports this close together with the very same tokens are one report sent twice. */
+export const DUPLICATE_USAGE_MS = 2000;
+
+/** The usage without reports sent twice (DUPLICATE_USAGE_MS), oldest first per agent. */
+export function dedupeUsage(list: ReportingUsage[]): ReportingUsage[] {
+  const sorted = [...list].sort((a, b) => a.agentId.localeCompare(b.agentId) || a.at.localeCompare(b.at));
+  const out: ReportingUsage[] = [];
+  let prev: { agentId: string; at: number; key: string } | null = null;
+  for (const u of sorted) {
+    const at = Date.parse(u.at);
+    const key = u.usage.length ? JSON.stringify(u.usage) : '';
+    if (key && prev && prev.agentId === u.agentId && prev.key === key && at - prev.at <= DUPLICATE_USAGE_MS) continue;
+    out.push(u);
+    prev = { agentId: u.agentId, at, key };
+  }
+  return out;
+}
+
 export const reporting: Handler = async (req, ctx) => {
   requireOwner(req, ctx);
   const daysParam = query(req).get('days');
@@ -75,6 +93,10 @@ export const reporting: Handler = async (req, ctx) => {
     }
   }
 
+  // Two hooks of one session that fire together can read the same stretch of its transcript and
+  // both report its tokens: the same tokens from the same session moments apart are one report.
+  const deduped = dedupeUsage(usage);
+
   // Requests still running count up to now: add them from the agents, which hold the open turn.
   const known = new Set(agents.map((a) => a.id));
   for (const a of agents) {
@@ -100,7 +122,7 @@ export const reporting: Handler = async (req, ctx) => {
     days,
     agents: [...agents, ...parents].map(reportingAgent),
     turns,
-    usage,
+    usage: deduped,
     results,
   };
   return ok(body);

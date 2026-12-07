@@ -28,6 +28,7 @@ import {
   type TokenUsage,
 } from '@agent-manager-delux/shared';
 import { bucketFor, bucketOf, buckets, managerCost, type Bucket } from './reporting';
+import { settingLabel, switchedModel } from './loopModel';
 import { closerOf, loopIndex, loopName } from './taskLoops';
 
 /** The model of a session whose replies weren't seen. */
@@ -59,6 +60,11 @@ export interface LoopStats {
   subModels: Record<string, Spend>;
   /** The weighted tokens of cache writes: high when the context is written again and again. */
   writeCost: number;
+  /** The weighted tokens by kind: where the weight goes. writes is writeCost. */
+  parts: { reads: number; writes: number; output: number; input: number };
+  /** The first and last report counted (ms), for how long it's been on a model in the period; null without one. */
+  firstAt: number | null;
+  lastAt: number | null;
   /** The manager's own weighted tokens (its CLAUDE.md section and agentctl calls), from agentctl versions that count it. */
   managerCost: number;
 }
@@ -85,11 +91,13 @@ export interface LoopRow extends LoopStats {
 }
 
 export interface LoopFlag {
-  /** Ties it to the problem: "subagent-model", "between", "idle", "writes", "nothing". */
+  /** The kind of problem: "settings-model", "subagent-model", "subagents", "between", "idle", "writes", "nothing". */
   key: string;
   text: string;
   /** About how much of the loop's weighted tokens it's about. */
   cost: number;
+  /** settings-model: the model its session runs on now, to save as its own. */
+  model?: string;
 }
 
 export interface LoopBucket {
@@ -133,6 +141,9 @@ const emptyStats = (): LoopStats => ({
   byKind: { runs: emptySpend(), between: emptySpend(), subagents: emptySpend() },
   subModels: {},
   writeCost: 0,
+  parts: { reads: 0, writes: 0, output: 0, input: 0 },
+  firstAt: null,
+  lastAt: null,
   managerCost: 0,
 });
 
@@ -260,6 +271,12 @@ function flagsFor(row: Omit<LoopRow, 'flags'>, loop: LoopView): LoopFlag[] {
       });
     }
   }
+  const switched = switchedModel(loop);
+  if (switched) {
+    flags.push({ key: 'settings-model', cost, text: `runs on ${shortModel(switched.running)}, its settings say ${settingLabel(switched.saved)}`, model: switched.running });
+  }
+  const subs = row.byKind.subagents.cost;
+  if (subs / cost >= 0.6) flags.push({ key: 'subagents', cost: subs, text: `${pctText(subs / cost)} of its tokens` });
   const between = row.byKind.between.cost;
   if (between / cost >= 0.3) flags.push({ key: 'between', cost: between, text: `${pctText(between / cost)} of its tokens` });
   if (row.idleShare !== null && row.idleShare >= 0.3 && row.idleRuns > 0) {
@@ -286,6 +303,9 @@ function addStats(to: LoopStats, s: LoopStats) {
   for (const k of ['runs', 'between', 'subagents'] as const) add(to.byKind[k], s.byKind[k]);
   for (const [m, v] of Object.entries(s.subModels)) add((to.subModels[m] ??= emptySpend()), v);
   to.writeCost += s.writeCost;
+  for (const k of ['reads', 'writes', 'output', 'input'] as const) to.parts[k] += s.parts[k];
+  if (s.firstAt !== null) to.firstAt = to.firstAt === null ? s.firstAt : Math.min(to.firstAt, s.firstAt);
+  if (s.lastAt !== null) to.lastAt = to.lastAt === null ? s.lastAt : Math.max(to.lastAt, s.lastAt);
   to.managerCost += s.managerCost;
 }
 
@@ -389,6 +409,15 @@ export function buildLoopCosts(data: ReportingResponse, loops: readonly LoopView
     add(s.byKind[kind], spend);
     if (owner.sub) for (const t of u.usage) add((s.subModels[baseModel(t.model)] ??= emptySpend()), spendOf([t]));
     s.writeCost += writeCostOf(u.usage);
+    for (const t of u.usage) {
+      const cost = (part: Partial<TokenUsage>) => costOf({ model: t.model, input: 0, output: 0, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0, ...part }) ?? 0;
+      s.parts.reads += cost({ cacheRead: t.cacheRead });
+      s.parts.writes += cost({ cacheWrite: t.cacheWrite, cacheWrite1h: t.cacheWrite1h });
+      s.parts.output += cost({ output: t.output });
+      s.parts.input += cost({ input: t.input });
+    }
+    s.firstAt = s.firstAt === null ? at : Math.min(s.firstAt, at);
+    s.lastAt = s.lastAt === null ? at : Math.max(s.lastAt, at);
     if (u.manager) for (const src of u.manager.sources) s.managerCost += managerCost(u.manager.model, src);
     const b = bucketMap.get(bucketOf(at, bucket));
     if (b) {

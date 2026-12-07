@@ -3,7 +3,8 @@
 // status for each loop's ring, run columns and Runs tab.
 
 import { LOOP_STATUSES, loopJobEnd, loopJobStretches, lostLoopRun, shownLoopStatus, standardLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
-import { Paper, SegmentedControl, Text, UnstyledButton } from '@mantine/core';
+import { Anchor, Paper, SegmentedControl, Text, UnstyledButton } from '@mantine/core';
+import { Link } from 'react-router';
 import { useRef, useState } from 'react';
 import { formatHours } from '../lib/reporting';
 
@@ -375,6 +376,9 @@ export function LoopMetrics({ all, onDays }: { all: LoopsTotals; onDays: (value:
   return (
     <Paper withBorder radius="md" p="md" mb="md" component="section" aria-label="What the runs were doing">
       <div className="am-loop-metrics-head">
+        <Anchor component={Link} to="/reporting?period=10080" state={{ flash: ['loops'] }} size="xs" mr="auto">
+          What loops cost, with their sub-agents, by model
+        </Anchor>
         <SegmentedControl aria-label="Period" size="xs" data={METRIC_PERIODS} value={String(days)} onChange={onDays} />
       </div>
       {totals.length === 0 ? (

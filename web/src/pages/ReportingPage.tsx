@@ -1062,10 +1062,12 @@ export function ReportingPage() {
             <Projects report={report} />
             <Models report={report} />
           </SimpleGrid>
+          <Box mb="md">
+            <LoopCosts costs={loopCosts} perDay={allowancePerDay(settings)} period={period.text} onSaved={loopsPoll.refresh} />
+          </Box>
           <Stack gap="md">
             <Breakdown report={report} plan={plan} />
             <Stories report={report} />
-            <LoopCosts costs={loopCosts} perDay={allowancePerDay(settings)} period={period.text} />
             <ManagerCost manager={report.manager} bucket={report.bucket} project={project} />
           </Stack>
         </>

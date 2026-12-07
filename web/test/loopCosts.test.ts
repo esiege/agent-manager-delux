@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LoopRun, LoopView, ReportingAgent, ReportingResponse, ReportingUsage, TaskSummary, TokenUsage } from '@agent-manager-delux/shared';
 import { buildLoopCosts, perTask, perWorkRun } from '../src/lib/loopCosts';
+import { switchedModel } from '../src/lib/loopModel';
 
 const NOW = Date.parse('2026-12-07T18:00:00Z');
 const iso = (hoursAgo: number) => new Date(NOW - hoursAgo * 3_600_000).toISOString();
@@ -57,20 +58,21 @@ function data(usage: ReportingUsage[], agents: ReportingAgent[] = [agent(SESSION
   return { now: new Date(NOW).toISOString(), days: 7, agents, turns: [], usage, results: [] };
 }
 
-describe('buildLoopCosts', () => {
-  // On Opus until 3 hours ago, then on Sonnet.
-  const usage = [
+// On Opus until 3 hours ago, then on Sonnet.
+const usage = () => [
     use(SESSION, 5, [reads(OPUS)], 'L1'), // a run
     use(SESSION, 4.5, [reads(OPUS)]), // between runs
     use(`${SESSION}/sub1`, 4, [reads(OPUS, 2_000_000)]), // a sub-agent, untagged: it ended after the run
     use(SESSION, 2, [reads(SONNET)], 'L1'), // a run on Sonnet
     use(`${SESSION}/sub1`, 1.5, [reads(OPUS, 4_000_000)], 'L1'), // a sub-agent still on Opus
     use(OTHER, 1, [reads(OPUS)]), // not a loop's
-  ];
+];
+
+describe('buildLoopCosts', () => {
   const runs = [run(2, 10, SONNET, false, [reads(SONNET)]), run(3, 5, SONNET, true), run(5, 30, OPUS, false, [reads(OPUS)])];
 
   it("counts a loop's runs, its session between runs and its sub-agents, by the model its session was on", () => {
-    const r = buildLoopCosts(data(usage), [loop({ runs })], null, { project: null, minutes: 24 * 60 });
+    const r = buildLoopCosts(data(usage()), [loop({ runs })], null, { project: null, minutes: 24 * 60 });
     expect(r.loops).toHaveLength(1);
     const row = r.loops[0]!;
     expect(row.byKind.runs.cost).toBeCloseTo(0.2 + 0.1);
@@ -90,7 +92,7 @@ describe('buildLoopCosts', () => {
   });
 
   it('flags sub-agents on a pricier model than the session, and splits by model', () => {
-    const r = buildLoopCosts(data(usage), [loop({ runs })], null, { project: null, minutes: 24 * 60 });
+    const r = buildLoopCosts(data(usage()), [loop({ runs })], null, { project: null, minutes: 24 * 60 });
     const keys = r.loops[0]!.flags.map((f) => f.key);
     expect(keys).toContain('subagent-model');
     expect(r.models.map((m) => m.model).sort()).toEqual([OPUS, SONNET]);
@@ -109,7 +111,7 @@ describe('buildLoopCosts', () => {
       { id: 't2', project: 'Vanworld', status: 'done', doneAt: iso(4.8), createdAt: iso(10), startedAt: iso(6), loop: 'bot', source: null } as unknown as TaskSummary,
       { id: 't3', project: 'Vanworld', status: 'doing', doneAt: null, createdAt: iso(10), startedAt: iso(6), loop: 'bot', source: null } as unknown as TaskSummary,
     ];
-    const r = buildLoopCosts(data(usage), [loop({ runs })], tasks, { project: null, minutes: 24 * 60 });
+    const r = buildLoopCosts(data(usage()), [loop({ runs })], tasks, { project: null, minutes: 24 * 60 });
     const row = r.loops[0]!;
     expect(row.tasks).toBe(2);
     expect(row.byModel.find((m) => m.model === SONNET)!.tasks).toBe(1);
@@ -120,19 +122,56 @@ describe('buildLoopCosts', () => {
   });
 
   it('keeps to the period and the project', () => {
-    const r = buildLoopCosts(data(usage), [loop({ runs })], null, { project: null, minutes: 3 * 60 });
+    const r = buildLoopCosts(data(usage()), [loop({ runs })], null, { project: null, minutes: 3 * 60 });
     expect(r.loops[0]!.byModel.map((m) => m.model)).toEqual([SONNET]);
-    expect(buildLoopCosts(data(usage), [loop({ runs })], null, { project: 'Elsewhere', minutes: 24 * 60 }).loops).toEqual([]);
+    expect(buildLoopCosts(data(usage()), [loop({ runs })], null, { project: 'Elsewhere', minutes: 24 * 60 }).loops).toEqual([]);
   });
 
   it('fills in runs from the days before its oldest kept run', () => {
     const many = Array.from({ length: 40 }, (_, i) => ({ ...run(i * 0.5 + 0.5, 5, SONNET), id: `k${i}` }));
     const days = { '2026-12-05': { runs: 30, idleRuns: 10, runSeconds: 3600, statusSeconds: {}, statusCounts: {} } };
-    const old = [use(SESSION, 60, [reads(OPUS)], 'L1'), ...usage];
+    const old = [use(SESSION, 60, [reads(OPUS)], 'L1'), ...usage()];
     const r = buildLoopCosts(data(old), [loop({ runs: many, days })], null, { project: null, minutes: 7 * 24 * 60 });
     const row = r.loops[0]!;
     expect(row.runs).toBe(70);
     expect(row.byModel.find((m) => m.model === OPUS)!.runs).toBe(30);
     expect(row.byModel.find((m) => m.model === OPUS)!.idleRuns).toBe(10);
+  });
+});
+
+describe('switchedModel', () => {
+  const settings = { runSettings: { model: OPUS, effort: 'medium' as const }, runSettingsAt: iso(30) };
+
+  it('finds a session switched in place after running on the saved model', () => {
+    const runs = [run(1, 5, SONNET), run(2, 5, OPUS), run(3, 5, OPUS)];
+    expect(switchedModel({ runs, ...settings })).toEqual({ running: SONNET, saved: OPUS });
+  });
+
+  it("takes an alias as its models, and says nothing while the saved model hasn't reached the session", () => {
+    expect(switchedModel({ runs: [run(1, 5, OPUS)], runSettings: { model: 'opus' }, runSettingsAt: iso(30) })).toBeNull();
+    // Saved after its runs, none of them on it: waiting for a restart, not switched.
+    expect(switchedModel({ runs: [run(1, 5, SONNET), run(2, 5, SONNET)], runSettings: { model: OPUS }, runSettingsAt: iso(10) })).toBeNull();
+    expect(switchedModel({ runs: [run(1, 5, SONNET)], runSettings: { effort: 'medium' }, runSettingsAt: iso(30) })).toBeNull();
+  });
+
+  it('flags it on the Reporting tab, with the model to keep', () => {
+    const runs = [run(2, 10, SONNET, false, [reads(SONNET)]), run(3, 5, SONNET, true), run(5, 30, OPUS, false, [reads(OPUS)])];
+    const r = buildLoopCosts(data(usage()), [loop({ runs, ...settings })], null, { project: null, minutes: 24 * 60 });
+    expect(r.loops[0]!.flags.find((f) => f.key === 'settings-model')).toMatchObject({ model: SONNET });
+  });
+});
+
+describe('where the weight goes', () => {
+  it('splits weighted tokens by kind, and knows how long each model ran', () => {
+    const mixed: TokenUsage = { model: OPUS, input: 1_000_000, output: 1_000_000, cacheWrite: 1_000_000, cacheWrite1h: 1_000_000, cacheRead: 1_000_000 };
+    const r = buildLoopCosts(data([use(SESSION, 5, [mixed], 'L1'), use(SESSION, 2, [reads(OPUS)], 'L1')]), [loop()], null, { project: null, minutes: 24 * 60 });
+    const m = r.models[0]!;
+    expect(m.parts).toEqual({ input: 4, output: 20, writes: 8, reads: expect.closeTo(0.4, 5) });
+    expect(m.lastAt! - m.firstAt!).toBe(3 * 3_600_000);
+  });
+
+  it('flags a loop whose sub-agents use most of its tokens', () => {
+    const r = buildLoopCosts(data([use(SESSION, 5, [reads(OPUS)], 'L1'), use(`${SESSION}/sub1`, 4, [reads(OPUS, 3_000_000)])]), [loop()], null, { project: null, minutes: 24 * 60 });
+    expect(r.loops[0]!.flags.map((f) => f.key)).toContain('subagents');
   });
 });
