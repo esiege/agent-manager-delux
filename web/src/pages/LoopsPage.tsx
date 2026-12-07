@@ -304,7 +304,7 @@ function EngineComparison({ loop, now }: { loop: LoopView; now: number }) {
         A run&apos;s tokens are all it used: its requests, its sub-agents, and its session&apos;s work until the next run.{' '}
         <Anchor
           component={Link}
-          to={`/reporting?${new URLSearchParams({ period: '10080', ...(loop.project ? { project: loop.project } : {}) })}`}
+          to={`/reporting?${new URLSearchParams({ period: '10080', ...(loop.project ? { project: loop.project } : {}), view: 'loops' })}`}
           state={flashState([`loop-cost-${loop.id}`])}
           size="xs"
         >
@@ -334,7 +334,7 @@ const MANAGER_TIP =
 function ManagerPart({ loop }: { loop: LoopView }) {
   const part = managerPart(loop.runs.filter((r) => r.endedAt));
   const reportingLink = (
-    <Anchor component={Link} to={`/reporting?${new URLSearchParams({ period: '1440', ...(loop.project ? { project: loop.project } : {}) })}`} state={flashState(['manager'])} size="xs">
+    <Anchor component={Link} to={`/reporting?${new URLSearchParams({ period: '1440', ...(loop.project ? { project: loop.project } : {}), view: 'manager' })}`} state={flashState(['manager'])} size="xs">
       For every session, on the Reporting tab
     </Anchor>
   );
@@ -1978,7 +1978,7 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
           <Tooltip label="Cost and models: everything it uses (its sub-agents and its session between runs too) and what it gets done, by model, on the Reporting tab" multiline maw={280}>
             <ActionIcon
               component={Link}
-              to={`/reporting?${new URLSearchParams({ period: '10080', ...(loop.project ? { project: loop.project } : {}) })}`}
+              to={`/reporting?${new URLSearchParams({ period: '10080', ...(loop.project ? { project: loop.project } : {}), view: 'loops' })}`}
               state={flashState([`loop-cost-${loop.id}`])}
               variant="default"
               size={30}
