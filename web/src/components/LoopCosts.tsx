@@ -3,14 +3,16 @@
 // weighing a model change, and for finding where loops spend tokens for nothing (lib/loopCosts).
 
 import { BarChart } from '@mantine/charts';
-import { Anchor, Badge, Group, List, Paper, SimpleGrid, Stack, Table, Text, ThemeIcon, Title, Tooltip } from '@mantine/core';
+import { Anchor, Badge, Button, Group, List, Paper, SimpleGrid, Stack, Table, Text, ThemeIcon, Title, Tooltip } from '@mantine/core';
 import { IconAlertTriangle, IconInfoCircle } from '@tabler/icons-react';
-import { Fragment, type ReactNode } from 'react';
-import type { LoopView } from '@agent-manager-delux/shared';
+import { Fragment, useState, type ReactNode } from 'react';
+import { priceOf, type LoopView } from '@agent-manager-delux/shared';
+import { api } from '../lib/api';
+import { notifyError, notifySuccess } from '../lib/notify';
 import { Link } from 'react-router';
 import { flashState } from '../lib/flash';
 import { modelLabel } from '../lib/labels';
-import { modelRank, perTask, perWorkRun, UNKNOWN_MODEL, type LoopCosts as Costs, type LoopRow, type LoopStats } from '../lib/loopCosts';
+import { modelRank, perTask, perWorkRun, UNKNOWN_MODEL, type LoopCosts as Costs, type LoopRow, type LoopStats, type ModelRow } from '../lib/loopCosts';
 import { formatCount, formatHours, type Bucket } from '../lib/reporting';
 
 /** A loop's card on the Loops tab, opened and highlighted. */
@@ -134,11 +136,12 @@ function Cells({ s, perDay, model }: { s: LoopStats; perDay: number; model: stri
 
 const PER_DAY_TIP = "Tokens weighted like plan usage (a cache read counts a tenth of a fresh token, a Sonnet token half an Opus one), as a share of what the plan allows in a day.";
 
-function StatHeads({ first, second }: { first: string; second?: string }) {
+function StatHeads({ first, second, extra }: { first: string; second?: string; extra?: ReactNode }) {
   return (
     <Table.Tr>
       <Table.Th>{first}</Table.Th>
       {second && <Table.Th>{second}</Table.Th>}
+      {extra}
       <Head tip="Runs that ended in the period.">Runs</Head>
       <Head tip="Runs that had nothing to do (loop end --idle).">Idle</Head>
       <Head tip="How long a run with work took, on average.">Per run</Head>
@@ -153,23 +156,64 @@ function StatHeads({ first, second }: { first: string; second?: string }) {
   );
 }
 
+/** What a token of a model costs against Opus 5.5, the same for every kind of token on today's models: "0.5×". */
+function priceAgainstOpus(model: string): string {
+  const p = priceOf(model);
+  const opus = priceOf('claude-opus-5-5')!;
+  if (!p) return '–';
+  const r = p.output / opus.output;
+  return `${r < 1 ? r.toFixed(r < 0.1 ? 3 : 1).replace(/0+$/, '').replace(/\.$/, '') : Number.isInteger(r) ? r : r.toFixed(1)}×`;
+}
+
+/** Less than a day on a model is too little to judge it by: the first runs after a change rewrite the cache. */
+const EARLY_MS = 24 * 3600_000;
+
+/** How long the loops have been on a model in the period: from its first report counted to its last. */
+function onFor(m: ModelRow): { text: string; early: boolean } {
+  if (m.firstAt === null || m.lastAt === null) return { text: '–', early: false };
+  const ms = Math.max(0, m.lastAt - m.firstAt);
+  const text = ms < 3600_000 ? `${Math.max(1, Math.round(ms / 60_000))} min` : ms < 2 * 86_400_000 ? `${Math.round(ms / 3600_000)} h` : `${Math.round(ms / 86_400_000)} days`;
+  return { text, early: ms < EARLY_MS };
+}
+
 function ModelTable({ costs, perDay }: { costs: Costs; perDay: number }) {
   return (
-    <Table.ScrollContainer minWidth={900} type="native">
+    <Table.ScrollContainer minWidth={1060} type="native">
       <Table fz="sm" verticalSpacing={6} highlightOnHover aria-label="Loops by the model they ran on">
         <Table.Thead>
-          <StatHeads first="Model" second="Loops" />
+          <StatHeads
+            first="Model"
+            second="Loops"
+            extra={
+              <>
+                <Head tip="What a token costs against Opus 5.5. On today's models it's the same for every kind of token: fresh input, output, cache writes and cache reads.">Price</Head>
+                <Head tip="From the first to the last report counted on it in the period. Under a day is too early to judge: the first runs after a change write the whole context to the cache again.">On it</Head>
+              </>
+            }
+          />
         </Table.Thead>
         <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
-          {costs.models.map((m) => (
-            <Table.Tr key={m.model}>
-              <Table.Td>
-                <ModelName model={m.model} />
-              </Table.Td>
-              <Table.Td>{m.loops}</Table.Td>
-              <Cells s={m} perDay={perDay} model={m.model} />
-            </Table.Tr>
-          ))}
+          {costs.models.map((m) => {
+            const on = onFor(m);
+            return (
+              <Table.Tr key={m.model}>
+                <Table.Td>
+                  <ModelName model={m.model} />
+                </Table.Td>
+                <Table.Td>{m.loops}</Table.Td>
+                <Table.Td ta="right">{priceAgainstOpus(m.model)}</Table.Td>
+                <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
+                  {on.text}
+                  {on.early && (
+                    <Badge ml={6} size="xs" variant="light" color="orange" tt="none">
+                      too early
+                    </Badge>
+                  )}
+                </Table.Td>
+                <Cells s={m} perDay={perDay} model={m.model} />
+              </Table.Tr>
+            );
+          })}
         </Table.Tbody>
       </Table>
     </Table.ScrollContainer>
@@ -229,6 +273,81 @@ function LoopTable({ costs, perDay }: { costs: Costs; perDay: number }) {
   );
 }
 
+/** Which loops are on which model now: each loop by its session's latest reply in the period. */
+function NowOn({ loops }: { loops: LoopRow[] }) {
+  const by = new Map<string, LoopRow[]>();
+  for (const l of loops) if (l.model) (by.get(l.model) ?? by.set(l.model, []).get(l.model)!).push(l);
+  if (!by.size) return null;
+  return (
+    <Group gap="xs" wrap="wrap">
+      <Text size="xs" c="dimmed">
+        Now on:
+      </Text>
+      {[...by]
+        .sort((a, b) => modelRank(a[0]) - modelRank(b[0]))
+        .map(([model, list]) => (
+          <Tooltip key={model} label={list.map((l) => l.name).join(', ')} multiline maw={360} openDelay={150}>
+            <Badge variant="light" color="gray" tt="none" leftSection={<span aria-hidden style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: modelColor(model) }} />}>
+              {nameOf(model)}: {list.length} loop{list.length === 1 ? '' : 's'}
+            </Badge>
+          </Tooltip>
+        ))}
+    </Group>
+  );
+}
+
+const PART_SERIES = [
+  { name: 'reads', label: 'Cache reads', color: 'var(--am-series-technical)' },
+  { name: 'writes', label: 'Cache writes', color: 'var(--am-series-nontechnical)' },
+  { name: 'output', label: 'Output', color: 'var(--am-loop-3)' },
+  { name: 'input', label: 'Fresh input', color: 'var(--am-series-other)' },
+];
+
+/**
+ * Where each model's weight goes: mostly re-reading the context (cache reads), writing it to the
+ * cache, and what the model writes. Says which lever helps: a smaller context, fewer rewrites, or
+ * shorter output.
+ */
+function Weight({ costs }: { costs: Costs }) {
+  const rows = costs.models.filter((m) => m.spend.cost > 0);
+  if (!rows.length) return null;
+  const data = rows.map((m) => {
+    const total = m.parts.reads + m.parts.writes + m.parts.output + m.parts.input || 1;
+    return {
+      model: nameOf(m.model),
+      reads: Number(((m.parts.reads / total) * 100).toFixed(1)),
+      writes: Number(((m.parts.writes / total) * 100).toFixed(1)),
+      output: Number(((m.parts.output / total) * 100).toFixed(1)),
+      input: Number(((m.parts.input / total) * 100).toFixed(1)),
+    };
+  });
+  return (
+    <div>
+      <Text size="sm" fw={600}>
+        Where the weight goes
+      </Text>
+      <Text size="xs" c="dimmed" mb="xs">
+        Each model&apos;s weighted tokens by kind. Cache reads are the context read again by every request: a smaller context, or fewer requests, cuts them. Cache writes are the context written to the cache (a cache write costs twice a fresh token, a read a tenth): fewer compactions, model changes and wake-ups past the hour cut them.
+      </Text>
+      <BarChart
+        h={Math.max(110, data.length * 36 + 50)}
+        data={data}
+        dataKey="model"
+        type="stacked"
+        orientation="vertical"
+        series={PART_SERIES}
+        withLegend
+        legendProps={{ verticalAlign: 'top', height: 32 }}
+        valueFormatter={(v: number) => `${Math.round(v)}%`}
+        gridAxis="x"
+        xAxisProps={{ domain: [0, 100] }}
+        yAxisProps={{ width: 110 }}
+        {...BAR_LOOK}
+      />
+    </div>
+  );
+}
+
 function OverTime({ costs, perDay }: { costs: Costs; perDay: number }) {
   const models = [...new Set(costs.buckets.flatMap((b) => [...Object.keys(b.cost), ...Object.keys(b.tasks)]))].sort((a, b) => modelRank(a) - modelRank(b));
   const series = models.map((m) => ({ name: m, label: nameOf(m), color: modelColor(m) }));
@@ -278,6 +397,14 @@ function OverTime({ costs, perDay }: { costs: Costs; perDay: number }) {
 
 /** Each kind of flag, explained once: what it is, and what tends to help. */
 const FLAG_INFO: Record<string, { title: string; about: string }> = {
+  'settings-model': {
+    title: 'Switched in its session: a restart switches it back',
+    about: "Its session was switched (/model) away from the model saved on its card. When the manager restarts or resumes it, it starts on the saved one again. Keep the one it runs on, here or on its card.",
+  },
+  subagents: {
+    title: 'Sub-agents use most of its tokens',
+    about: "What its sub-agents read, and how many it starts, is where its tokens go. They run on the model they're started with: the loop's, unless their agent or the Agent call names one.",
+  },
   'subagent-model': {
     title: 'Sub-agents on a pricier model than the loop',
     about: "A sub-agent's model is set where it's started (its agent's model, or the Agent call's), not by the loop's session: change it there too.",
@@ -297,9 +424,36 @@ const FLAG_INFO: Record<string, { title: string; about: string }> = {
   nothing: { title: 'Nothing closed or reported', about: 'Runs with work, but no task closed and no finished work reported in the period.' },
 };
 
-function Flags({ loops }: { loops: LoopRow[] }) {
-  const groups = new Map<string, { loop: LoopRow; text: string; cost: number }[]>();
-  for (const l of loops) for (const f of l.flags) (groups.get(f.key) ?? groups.set(f.key, []).get(f.key)!).push({ loop: l, text: f.text, cost: f.cost });
+/** Saves, for each loop switched in its session, the model it runs on as its own. */
+function KeepModels({ items, onSaved }: { items: { loop: LoopRow; model?: string }[]; onSaved: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const keep = async () => {
+    setBusy(true);
+    let saved = 0;
+    try {
+      for (const { loop, model } of items) {
+        if (!model) continue;
+        await api.updateLoop(loop.loop.id, { runSettings: { ...(loop.loop.runSettings ?? {}), model } });
+        saved++;
+      }
+      notifySuccess(`Saved: ${saved} loop${saved === 1 ? ' keeps its' : 's keep their'} model through a restart`);
+    } catch (err) {
+      notifyError(err, `Saved ${saved} of ${items.length}, then couldn't change a loop`);
+    } finally {
+      setBusy(false);
+      onSaved();
+    }
+  };
+  return (
+    <Button size="compact-xs" variant="light" color="orange" mt={6} onClick={() => void keep()} loading={busy}>
+      Keep the model each one runs on
+    </Button>
+  );
+}
+
+function Flags({ loops, onSaved }: { loops: LoopRow[]; onSaved: () => void }) {
+  const groups = new Map<string, { loop: LoopRow; text: string; cost: number; model?: string }[]>();
+  for (const l of loops) for (const f of l.flags) (groups.get(f.key) ?? groups.set(f.key, []).get(f.key)!).push({ loop: l, text: f.text, cost: f.cost, model: f.model });
   if (!groups.size) return null;
   const ordered = [...groups].map(([key, items]) => ({ key, items: items.sort((a, b) => b.cost - a.cost), cost: items.reduce((s, i) => s + i.cost, 0) })).sort((a, b) => b.cost - a.cost);
   return (
@@ -338,6 +492,7 @@ function Flags({ loops }: { loops: LoopRow[] }) {
                 </List.Item>
               ))}
             </List>
+            {g.key === 'settings-model' && <KeepModels items={g.items} onSaved={onSaved} />}
           </Paper>
         ))}
       </SimpleGrid>
@@ -349,7 +504,7 @@ function Flags({ loops }: { loops: LoopRow[] }) {
  * What the loops use and get done, by the model their sessions ran on. `perDay` is the weighted
  * tokens the plan allows in a day (lib/plans), what the shares are of.
  */
-export function LoopCosts({ costs, perDay, period }: { costs: Costs | null; perDay: number; period: string }) {
+export function LoopCosts({ costs, perDay, period, onSaved }: { costs: Costs | null; perDay: number; period: string; onSaved: () => void }) {
   const t = costs?.total;
   return (
     <Paper withBorder p="md" radius="md" id="loops">
@@ -403,9 +558,11 @@ export function LoopCosts({ costs, perDay, period }: { costs: Costs | null; perD
               A model that's cheaper per token but needs more runs, retries or sub-agents for a task isn&apos;t cheaper. The first runs after a change write the whole context to the cache again: give it a day before judging.
             </Text>
             <ModelTable costs={costs} perDay={perDay} />
+            <NowOn loops={costs.loops} />
           </div>
           <OverTime costs={costs} perDay={perDay} />
-          <Flags loops={costs.loops} />
+          <Weight costs={costs} />
+          <Flags loops={costs.loops} onSaved={onSaved} />
           <div>
             <Text size="sm" fw={600} mb="xs">
               By loop

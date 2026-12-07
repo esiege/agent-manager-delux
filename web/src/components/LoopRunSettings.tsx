@@ -5,6 +5,7 @@ import { Anchor, Button, Group, Indicator, Modal, SegmentedControl, Select, Stac
 import { IconCpu, IconInfoCircle } from '@tabler/icons-react';
 import { useState } from 'react';
 import { LOOP_COMPACT_AT, LOOP_EFFORTS, LOOP_MODELS, describeLoopRunSettings, type LoopRunSettings, type LoopView } from '@agent-manager-delux/shared';
+import { lastEngines, sameModel, switchedModel } from '../lib/loopModel';
 
 const DEFAULT = '';
 
@@ -98,16 +99,6 @@ export function LoopRunSettingsFields({ value, onChange, disabled }: { value: Lo
   );
 }
 
-/** Whether a model a run used is the one set: an alias such as opus matches its full ids. */
-const sameModel = (setting: string, used: string) => {
-  const s = setting.replace(/\[.*\]$/, '');
-  return used === s || used.includes(`-${s}`) || used.startsWith(`${s}-`);
-};
-
-/** The model and effort of the latest run that kept them, or null when no run did. */
-function lastEngines(loop: LoopView) {
-  return loop.runs.find((r) => r.engines?.length)?.engines ?? null;
-}
 
 /**
  * Settings not in the loop's session: its latest run ran on another model or effort than the ones
@@ -115,6 +106,8 @@ function lastEngines(loop: LoopView) {
  * by when they were saved and when the manager last started or resumed the session with them.
  */
 export function runSettingsPending(loop: LoopView): boolean {
+  // Switched in its session (/model) after running on the saved model: that's not waiting to apply.
+  if (switchedModel(loop)) return false;
   const at = loop.runSettingsAt;
   const stamped = Boolean(at && !(loop.runSettingsAppliedAt && loop.runSettingsAppliedAt >= at));
   const s = loop.runSettings;
