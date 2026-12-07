@@ -208,6 +208,7 @@ export const api = {
   commentOnLoop: (id: string, text: string) => request<LoopCommentResponse>('/loops/comment', { method: 'POST', body: { id, text } }),
   loopDrafts: (signal?: AbortSignal) => request<LoopDraftsResponse>('/loops/new', { signal }),
   saveLoopDraft: (input: LoopDraftInput) => request<LoopDraftResponse>('/loops/new', { method: 'POST', body: input }),
+  discardLoopDraft: (id: string) => request<{ ok: true }>('/loops/new-discard', { method: 'POST', body: { id } }),
   askLoopReview: (input: LoopReviewAskInput) => request<{ loop: LoopView; review: LoopReview; delivery: string }>('/loops/review', { method: 'POST', body: input }),
   askWhy: (input: { id: string; problem: { key: string; title: string }; question: string }) => request<{ loop: LoopView; via: 'agent' | 'session'; delivery: string }>('/loops/ask-why', { method: 'POST', body: input }),
   loopReviews: (id: string, signal?: AbortSignal) => request<{ reviews: LoopReview[] }>(`/loops/reviews?id=${encodeURIComponent(id)}`, { signal }),

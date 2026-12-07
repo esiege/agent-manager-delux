@@ -3,7 +3,7 @@ import { OWNER_WRITE_HEADER, type CreateKeyResponse, type HeartbeatResponse, typ
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { listLoopDrafts, loopStartAck, saveLoopDraft } from '../src/handlers/loopDrafts';
+import { discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopDraft } from '../src/handlers/loopDrafts';
 import { listLoops, startLoopRun } from '../src/handlers/loops';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -77,6 +77,33 @@ describe('new loops', () => {
     await call(loopStartAck, 'POST', '/api/v1/loops/new-ack', { key, body: { draft: draft.id, machine: 'pc', status: 'failed', reason: 'No folder' } });
     expect((await drafts()).drafts[0]!.start).toMatchObject({ status: 'failed', reason: 'No folder' });
     expect((await beat(true)).newLoops).toBeUndefined();
+  });
+
+  it('shows the owner a new loop as being set up until its first run, and lets them discard one', async () => {
+    const loops = async (k?: string) => (await call(listLoops, 'GET', '/api/v1/loops', k ? { key: k } : { owner: true })).body as LoopsResponse;
+    const { draft } = (await make({ machine: 'pc' })).body as LoopDraftResponse;
+    expect((await loops()).pending).toMatchObject([{ id: draft.id, name: 'Boss loop', start: { status: 'asked' } }]);
+    // A machine key reads the loops only.
+    expect((await loops(key)).pending).toBeUndefined();
+    // A start that waited too long shows as failed, saying why.
+    tick(11);
+    expect((await loops()).pending![0]!.start).toMatchObject({ status: 'failed', reason: expect.stringContaining("didn't pick it up") });
+    // Its first run turns it into a loop.
+    await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Boss loop', cadenceSeconds: 1200 } });
+    const after = await loops();
+    expect(after.pending).toEqual([]);
+    expect(after.loops).toHaveLength(1);
+    // A used one can't be discarded; one that never ran can, and it's gone.
+    expect((await call(discardLoopDraft, 'POST', '/api/v1/loops/new-discard', { owner: true, body: { id: draft.id } })).status).toBe(409);
+    const other = ((await make({ name: 'Tidy loop' })).body as LoopDraftResponse).draft;
+    expect((await loops()).pending!.map((d) => d.name)).toEqual(['Tidy loop']);
+    expect((await call(discardLoopDraft, 'POST', '/api/v1/loops/new-discard', { owner: true, body: { id: other.id } })).status).toBe(200);
+    expect((await loops()).pending).toEqual([]);
+    expect((await call(discardLoopDraft, 'POST', '/api/v1/loops/new-discard', { owner: true, body: { id: other.id } })).status).toBe(404);
+    // After a week, one that never ran stops showing.
+    await make({ name: 'Old loop' });
+    tick(8 * 24 * 60);
+    expect((await loops()).pending).toEqual([]);
   });
 
   it('gives up on a PC that never answers', async () => {

@@ -76,7 +76,7 @@ import {
   type WriteResponse,
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
-import { takeLoopDraft } from './loopDrafts';
+import { pendingLoopDrafts, takeLoopDraft } from './loopDrafts';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
 
@@ -856,6 +856,8 @@ export const listLoops: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
   const loops = (await ctx.store.listLoops(MAX_LOOPS)).map(settleWanted).sort((a, b) => (b.lastRunAt ?? b.createdAt).localeCompare(a.lastRunAt ?? a.createdAt));
   const body: LoopsResponse = { now: ctx.now().toISOString(), loops: await view(ctx, loops) };
+  // The owner sees new loops still being set up; a machine key reads only the loops.
+  if (!req.headers.get('x-agent-manager-key')) body.pending = await pendingLoopDrafts(ctx);
   return ok(body);
 };
 

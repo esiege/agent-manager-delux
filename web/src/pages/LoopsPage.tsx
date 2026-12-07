@@ -43,7 +43,7 @@ import { Link } from 'react-router';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow, NOTHING, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
 import { LoopReviewButton } from '../components/LoopReview';
 import { LoopRunSettingsButton } from '../components/LoopRunSettings';
-import { NewLoopButton } from '../components/NewLoop';
+import { NewLoopButton, PendingLoops } from '../components/NewLoop';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -2071,6 +2071,8 @@ export function LoopsPage() {
 
   const projects = useMemo(() => [...new Set((data?.loops ?? []).map((l) => l.project).filter((p): p is string => Boolean(p)))].sort((a, b) => a.localeCompare(b)), [data]);
   const loops = useMemo(() => (data?.loops ?? []).filter((l) => !project || l.project === project), [data, project]);
+  // New loops made here that haven't had their first run: placeholders above the cards.
+  const pending = useMemo(() => (data?.pending ?? []).filter((d) => !project || d.project === project), [data, project]);
   const all = loopsTotals(loops, metricDays, now);
   const counts: Partial<Record<LoopStatus, number>> = {};
   for (const l of loops) counts[statusOf(l, now)] = (counts[statusOf(l, now)] ?? 0) + 1;
@@ -2087,7 +2089,7 @@ export function LoopsPage() {
     <>
       <PageHeader title="Loops">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
-        <NewLoopButton project={project} onStarted={refresh} />
+        <NewLoopButton project={project} onChanged={refresh} />
         {projects.length > 1 && (
           <Select aria-label="Project" placeholder="All projects" data={projects} value={project} onChange={(value) => update({ project: value })} clearable searchable w={200} />
         )}
@@ -2099,13 +2101,17 @@ export function LoopsPage() {
           <TableSkeleton rows={8} />
         )
       ) : loops.length === 0 ? (
-        <EmptyState title="No loops yet">
-          A loop is work an agent repeats on a schedule. An agent reports one by starting each run with <code>agentctl loop run "&lt;name&gt;" --every 1h</code>: see "Running a loop" on the{' '}
-          <Anchor component={Link} to="/instructions" size="sm">
-            Instructions
-          </Anchor>{' '}
-          tab. PCs need agentctl version 9: press Update all PCs there first.
-        </EmptyState>
+        pending.length > 0 ? (
+          <PendingLoops drafts={pending} now={now} onChanged={refresh} />
+        ) : (
+          <EmptyState title="No loops yet">
+            A loop is work an agent repeats on a schedule. An agent reports one by starting each run with <code>agentctl loop run "&lt;name&gt;" --every 1h</code>: see "Running a loop" on the{' '}
+            <Anchor component={Link} to="/instructions" size="sm">
+              Instructions
+            </Anchor>{' '}
+            tab. PCs need agentctl version 9: press Update all PCs there first.
+          </EmptyState>
+        )
       ) : (
         <>
           <Group gap="xs" mb="md" wrap="wrap">
@@ -2129,9 +2135,15 @@ export function LoopsPage() {
                   {counts[s]} {STATUS[s].label.toLowerCase()}
                 </Badge>
               ))}
+            {pending.length > 0 && (
+              <Badge variant="light" color="blue" tt="none">
+                {pending.length} being set up
+              </Badge>
+            )}
             {oneProject && <ProjectCadence project={oneProject} loops={loops} onChanged={refresh} />}
           </Group>
           <LoopMetrics all={all} onDays={(value) => update({ days: value === DEFAULT_METRIC_PERIOD ? null : value })} />
+          <PendingLoops drafts={pending} now={now} onChanged={refresh} />
           <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md" style={{ alignItems: 'start' }}>
             {shownLoops.map((l) => (
               <LoopCard key={l.id} loop={l} loops={data?.loops ?? loops} now={now} open={l.id === openId} all={all} onChanged={refresh} />
