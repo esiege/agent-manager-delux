@@ -10,8 +10,9 @@ const OPUS = 'claude-opus-5-5';
 const SONNET = 'claude-sonnet-5-5';
 const SESSION = 'pc/claude/s1';
 const OTHER = 'pc/claude/other';
+const M = 1_000_000;
 
-/** A million cache-read tokens: weighted 0.2 on Opus 5.5, 0.1 on Sonnet 5.5. */
+/** A million cache-read tokens, unless told otherwise. */
 const reads = (model: string, n = 1_000_000): TokenUsage => ({ model, input: 0, output: 0, cacheWrite: 0, cacheWrite1h: 0, cacheRead: n });
 
 function agent(id: string, parentId: string | null = null): ReportingAgent {
@@ -75,16 +76,16 @@ describe('buildLoopCosts', () => {
     const r = buildLoopCosts(data(usage()), [loop({ runs })], null, { project: null, minutes: 24 * 60 });
     expect(r.loops).toHaveLength(1);
     const row = r.loops[0]!;
-    expect(row.byKind.runs.cost).toBeCloseTo(0.2 + 0.1);
-    expect(row.byKind.between.cost).toBeCloseTo(0.2);
-    expect(row.byKind.subagents.cost).toBeCloseTo(0.4 + 0.8);
-    expect(r.all.cost).toBeCloseTo(0.2 + 0.2 + 0.4 + 0.1 + 0.8 + 0.2);
+    expect(row.byKind.runs.tokens).toBe(2 * M);
+    expect(row.byKind.between.tokens).toBe(M);
+    expect(row.byKind.subagents.tokens).toBe(6 * M);
+    expect(r.all.tokens).toBe(10 * M);
     expect(row.model).toBe(SONNET);
     const opus = row.byModel.find((m) => m.model === OPUS)!;
     const sonnet = row.byModel.find((m) => m.model === SONNET)!;
-    expect(opus.spend.cost).toBeCloseTo(0.8);
-    expect(sonnet.spend.cost).toBeCloseTo(0.9);
-    expect(sonnet.subModels[OPUS]!.cost).toBeCloseTo(0.8);
+    expect(opus.spend.tokens).toBe(4 * M);
+    expect(sonnet.spend.tokens).toBe(5 * M);
+    expect(sonnet.subModels[OPUS]!.tokens).toBe(4 * M);
     expect(opus.runs).toBe(1);
     expect(sonnet.runs).toBe(2);
     expect(sonnet.idleRuns).toBe(1);
@@ -99,7 +100,7 @@ describe('buildLoopCosts', () => {
     expect(row.byModel.find((m) => m.effort === 'high')!.runs).toBe(1);
     // Its latest run's effort, and the reports since go with it.
     expect(row.effort).toBe('high');
-    expect(row.byModel.find((m) => m.effort === 'high')!.byKind.subagents.cost).toBeCloseTo(0.8);
+    expect(row.byModel.find((m) => m.effort === 'high')!.byKind.subagents.tokens).toBe(4 * M);
     expect(r.models.find((m) => m.model === SONNET)!.loops).toBe(1);
     expect(r.models.find((m) => m.model === SONNET)!.runs).toBe(2);
   });
@@ -114,18 +115,29 @@ describe('buildLoopCosts', () => {
     expect(old.sub).toEqual({ runs: 1, count: 2, seconds: 600, timed: 2 });
   });
 
-  it('flags sub-agents on a pricier model than the session, and splits by model', () => {
+  it('flags sub-agents on a bigger model than the session, and splits by model', () => {
     const r = buildLoopCosts(data(usage()), [loop({ runs })], null, { project: null, minutes: 24 * 60 });
-    const keys = r.loops[0]!.flags.map((f) => f.key);
-    expect(keys).toContain('subagent-model');
-    expect(r.models.map((m) => m.model).sort()).toEqual([OPUS, SONNET]);
+    const flag = r.loops[0]!.flags.find((f) => f.key === 'subagent-model')!;
+    expect(flag.tokens).toBe(4 * M);
+    expect(flag.text).toBe("Opus 5.5: 80% of its tokens since it's been on Sonnet 5.5");
+    // Most tokens first.
+    const tokens = r.loops[0]!.flags.map((f) => f.tokens);
+    expect(tokens).toEqual([...tokens].sort((a, b) => b - a));
+    expect(r.models.map((m) => m.model)).toEqual([SONNET, OPUS]);
+  });
+
+  it('counts tokens per bucket by the model the session was on', () => {
+    const r = buildLoopCosts(data(usage()), [loop({ runs })], null, { project: null, minutes: 24 * 60 });
+    const sum = (model: string) => r.buckets.reduce((s, b) => s + (b.tokens[model] ?? 0), 0);
+    expect(sum(OPUS)).toBe(4 * M);
+    expect(sum(SONNET)).toBe(5 * M);
   });
 
   it("doesn't charge a session's later work to a loop it stopped running", () => {
     const later = [use(SESSION, 30, [reads(OPUS)], 'L1'), use(SESSION, 2, [reads(OPUS)])];
     const r = buildLoopCosts(data(later), [loop({ lastRunAt: iso(30) })], null, { project: null, minutes: 48 * 60 });
-    expect(r.loops[0]!.byKind.between.cost).toBe(0);
-    expect(r.loops[0]!.spend.cost).toBeCloseTo(0.2);
+    expect(r.loops[0]!.byKind.between.tokens).toBe(0);
+    expect(r.loops[0]!.spend.tokens).toBe(M);
   });
 
   it('credits tasks to the model the loop was on when it closed them, and gives per task and per work run', () => {
@@ -139,8 +151,8 @@ describe('buildLoopCosts', () => {
     expect(row.tasks).toBe(2);
     expect(row.byModel.find((m) => m.model === SONNET)!.tasks).toBe(1);
     expect(row.byModel.find((m) => m.model === OPUS)!.tasks).toBe(1);
-    expect(perTask(row, row.spend.cost)).toBeCloseTo(1.7 / 2);
-    expect(perWorkRun(row, row.spend.cost)).toBeCloseTo(1.7 / 2);
+    expect(perTask(row, row.spend.tokens)).toBe((9 * M) / 2);
+    expect(perWorkRun(row, row.spend.tokens)).toBe((9 * M) / 2);
     expect(r.models.find((m) => m.model === SONNET)!.tasks).toBe(1);
   });
 
@@ -184,13 +196,34 @@ describe('switchedModel', () => {
   });
 });
 
-describe('where the weight goes', () => {
-  it('splits weighted tokens by kind, and knows how long each model ran', () => {
-    const mixed: TokenUsage = { model: OPUS, input: 1_000_000, output: 1_000_000, cacheWrite: 1_000_000, cacheWrite1h: 1_000_000, cacheRead: 1_000_000 };
+describe('where the tokens go', () => {
+  it('splits tokens by kind, and knows how long each model ran', () => {
+    // cacheWrite counts the hour-long writes too.
+    const mixed: TokenUsage = { model: OPUS, input: M, output: 2 * M, cacheWrite: 3 * M, cacheWrite1h: M, cacheRead: 4 * M };
     const r = buildLoopCosts(data([use(SESSION, 5, [mixed], 'L1'), use(SESSION, 2, [reads(OPUS)], 'L1')]), [loop()], null, { project: null, minutes: 24 * 60 });
     const m = r.models[0]!;
-    expect(m.parts).toEqual({ input: 4, output: 20, writes: 8, reads: expect.closeTo(0.4, 5) });
+    expect(m.parts).toEqual({ input: M, output: 2 * M, writes: 3 * M, reads: 5 * M });
+    expect(m.writeTokens).toBe(3 * M);
+    expect(m.spend.tokens).toBe(11 * M);
     expect(m.lastAt! - m.firstAt!).toBe(3 * 3_600_000);
+  });
+
+  it("counts the manager's own tokens, raw", () => {
+    const withManager = {
+      ...use(SESSION, 5, [reads(OPUS)], 'L1'),
+      manager: { model: OPUS, requests: 3, sources: [{ source: 'instructions', calls: 0, written: 0, added: 0, reread: 30_000 }, { source: 'done', calls: 1, written: 100, added: 400, reread: 2_000, extraTokens: 50_000 }] },
+    };
+    const r = buildLoopCosts(data([withManager]), [loop()], null, { project: null, minutes: 24 * 60 });
+    expect(r.loops[0]!.managerTokens).toBe(30_000 + 100 + 400 + 2_000 + 50_000);
+    expect(r.total.managerTokens).toBe(82_500);
+  });
+
+  it('flags a loop that writes its context to the cache again and again', () => {
+    const rewrites: TokenUsage = { model: OPUS, input: 0, output: 0, cacheWrite: 200_000, cacheWrite1h: 0, cacheRead: 800_000 };
+    const r = buildLoopCosts(data([use(SESSION, 5, [rewrites], 'L1')]), [loop()], null, { project: null, minutes: 24 * 60 });
+    expect(r.loops[0]!.flags.find((f) => f.key === 'writes')).toMatchObject({ tokens: 200_000, text: '20% of its tokens' });
+    const warm: TokenUsage = { ...rewrites, cacheWrite: 50_000, cacheRead: 950_000 };
+    expect(buildLoopCosts(data([use(SESSION, 5, [warm], 'L1')]), [loop()], null, { project: null, minutes: 24 * 60 }).loops[0]!.flags.map((f) => f.key)).not.toContain('writes');
   });
 
   it('flags a loop whose sub-agents use most of its tokens', () => {

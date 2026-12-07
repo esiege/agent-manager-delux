@@ -16,9 +16,7 @@ import {
   Anchor,
   Badge,
   Box,
-  Button,
   Group,
-  NumberInput,
   Paper,
   SegmentedControl,
   Select,
@@ -46,8 +44,7 @@ import {
   IconRepeat,
   type Icon,
 } from '@tabler/icons-react';
-import { useLocalStorage } from '@mantine/hooks';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { createColumnHelper, getCoreRowModel, getSortedRowModel, useReactTable } from '@tanstack/react-table';
 import { Area, AreaChart, ResponsiveContainer, Tooltip as ChartTooltip } from 'recharts';
@@ -60,7 +57,6 @@ import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
 import { buildLoopCosts } from '../lib/loopCosts';
-import { allowancePerDay, calibrate, DEFAULT_PLAN, MAX_20X_WEEKLY, weeklyAllowance, type PlanSettings } from '../lib/plans';
 import {
   buildRate,
   buildReport,
@@ -119,21 +115,6 @@ const loadTasks = (signal: AbortSignal) => api.tasks(signal);
 /** Periods of a day or less reload often, to stay current; longer ones every 5 minutes. */
 const SHORT_POLL_MS = 30_000;
 const LONG_POLL_MS = 5 * 60_000;
-
-/** Plan view: usage as a share of the plan's limit, tokens weighted by model and cache use (lib/plans). Only shares are shown. */
-interface PlanView {
-  /** Weighted tokens the plan allows over the whole window; 0 until calibrated. */
-  allowance: number;
-  /** Weighted tokens the plan allows per bar of the chart over time. */
-  perBucket: number;
-  /** The period in words, as in "in the last 7 days". */
-  period: string;
-}
-
-/** How much of a day each bar of the chart over time covers. */
-const BUCKET_DAYS: Record<Bucket, number> = { minute: 1 / 1440, hour: 1 / 24, day: 1, week: 7 };
-
-const ofPlan = (cost: number, plan: PlanView) => (plan.allowance ? `${Math.round((cost / plan.allowance) * 100)}%` : '–');
 
 /** Colors by the job they do: the group a kind of work belongs to (styles.css, light and dark). */
 const GROUP_COLOR: Record<WorkGroup, string> = {
@@ -328,18 +309,12 @@ function LiveRate({
   project,
   model,
   period,
-  planWeekly,
 }: {
   rate: Rate | null;
   project: string | null;
   model: string | null;
   period: Period;
-  /** In the Plan view, the weighted tokens the plan allows a week; null in the Tokens view. */
-  planWeekly: number | null;
 }) {
-  // In the Plan view the burn rate is the share of the weekly limit used per hour.
-  const perHour = rate && planWeekly ? (rate.costPerHour / planWeekly) * 100 : 0;
-  const lasts = rate && planWeekly && rate.costPerHour > 0 ? planWeekly / rate.costPerHour : null;
   const live = !!rate && rate.inPerMin + rate.outPerMin > 0;
   const fresh = rate ? rate.inPerMin - rate.cachedPerMin : 0;
   const count = (n: number) => (rate ? formatCount(n) : '–');
@@ -390,15 +365,9 @@ function LiveRate({
         <RateStat
           label="Burn rate"
           icon={<IconFlame size={16} />}
-          value={!rate ? '–' : planWeekly ? `${perHour < 10 ? perHour.toFixed(1) : Math.round(perHour)}%` : formatCount(perHourTokens)}
-          unit={planWeekly ? 'of the weekly limit / hour' : 'tokens / hour'}
-          note={
-            !planWeekly
-              ? 'in and out, at this rate'
-              : lasts === null
-                ? 'nothing used in this period'
-                : `a week's limit lasts ${lasts < 48 ? formatHours(lasts) : `${(lasts / 24).toFixed(lasts < 240 ? 1 : 0)} days`} at this rate`
-          }
+          value={!rate ? '–' : formatCount(perHourTokens)}
+          unit="tokens / hour"
+          note="in and out, at this rate"
           color="var(--mantine-color-text)"
         />
       </div>
@@ -406,13 +375,13 @@ function LiveRate({
   );
 }
 
-function Tiles({ report, plan }: { report: Report; plan: PlanView | null }) {
+function Tiles({ report }: { report: Report }) {
   const t = report.totals;
   const tech = report.byGroup.technical;
   const nonTech = report.byGroup['non-technical'];
   const finishRate = t.ended ? Math.round((t.finished / t.ended) * 100) : null;
   return (
-    <SimpleGrid cols={{ base: 2, sm: plan ? 3 : 2, lg: plan ? 5 : 4 }} spacing="sm" mb="md">
+    <SimpleGrid cols={{ base: 2, lg: 4 }} spacing="sm" mb="md">
       <Stat
         label="Agent time"
         value={formatHours(t.hours)}
@@ -421,13 +390,6 @@ function Tiles({ report, plan }: { report: Report; plan: PlanView | null }) {
       <Stat label="Requests" value={formatCount(t.requests)} note={finishRate !== null ? `${finishRate}% finished` : undefined} />
       <Stat label="Finished work" value={formatCount(t.results)} note="reports of finished work" />
       <Stat label="Tokens" value={formatCount(t.tokens)} note={t.tokens ? 'incl. cache reads and writes' : 'none counted yet'} />
-      {plan && (
-        <Stat
-          label="Plan usage"
-          value={ofPlan(t.cost, plan)}
-          note={plan.allowance ? `of what the plan allows in the last ${plan.period}` : 'set the weekly % Claude shows, above'}
-        />
-      )}
     </SimpleGrid>
   );
 }
@@ -498,13 +460,12 @@ function TimeByType({ report }: { report: Report }) {
   );
 }
 
-function TimeOverTime({ report, plan }: { report: Report; plan: PlanView | null }) {
+function TimeOverTime({ report }: { report: Report }) {
   const data = report.byDay.map((d) => ({
     day: shortDay(d.day, report.bucket),
     technical: Number(d.technical.toFixed(4)),
     'non-technical': Number(d['non-technical'].toFixed(4)),
     other: Number(d.other.toFixed(4)),
-    plan: plan && plan.perBucket > 0 ? Number(((d.cost / plan.perBucket) * 100).toFixed(1)) : 0,
     tokens: d.tokens,
   }));
   return (
@@ -523,29 +484,9 @@ function TimeOverTime({ report, plan }: { report: Report; plan: PlanView | null 
           {...BAR_LOOK}
         />
       </Section>
-      <Section
-        title={`${plan ? 'Plan usage' : 'Tokens'} per ${report.bucket}`}
-        description={
-          plan
-            ? `Share of what the plan allows per ${report.bucket}, tokens weighted by model and cache use.`
-            : 'Tokens, when they were reported.'
-        }
-      >
+      <Section title={`Tokens per ${report.bucket}`} description="Tokens, when they were reported.">
         {report.noUsage ? (
           <NoUsageYet />
-        ) : plan ? (
-          <BarChart
-            h={240}
-            data={data}
-            dataKey="day"
-            series={[{ name: 'plan', label: 'Of plan', color: 'var(--am-series-technical)' }]}
-            valueFormatter={(v: number) => `${v < 10 ? v.toFixed(1) : Math.round(v)}%`}
-            gridAxis="y"
-            referenceLines={plan.perBucket > 0 ? [{ y: 100, label: 'Plan: 100%', color: 'red.6' }] : undefined}
-            yAxisProps={{ domain: [0, (max: number) => Math.max(max, 100)] }}
-            {...BAR_LOOK}
-            barProps={{ radius: [4, 4, 0, 0] }}
-          />
         ) : (
           <BarChart
             h={240}
@@ -655,7 +596,7 @@ function Models({ report }: { report: Report }) {
   );
 }
 
-function Breakdown({ report, plan }: { report: Report; plan: PlanView | null }) {
+function Breakdown({ report }: { report: Report }) {
   const total = report.totals.hours;
   const rows: TypeRow[] = report.byType;
   return (
@@ -672,7 +613,6 @@ function Breakdown({ report, plan }: { report: Report; plan: PlanView | null }) 
               <Table.Th ta="right">Finished</Table.Th>
               <Table.Th ta="right">Finished work</Table.Th>
               <Table.Th ta="right">Tokens</Table.Th>
-              {plan && <Table.Th ta="right">Of plan</Table.Th>}
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -688,7 +628,6 @@ function Breakdown({ report, plan }: { report: Report; plan: PlanView | null }) 
                 <Table.Td ta="right">{r.ended ? `${Math.round((r.finished / r.ended) * 100)}%` : '–'}</Table.Td>
                 <Table.Td ta="right">{r.results}</Table.Td>
                 <Table.Td ta="right">{r.tokens ? formatCount(r.tokens) : '–'}</Table.Td>
-                {plan && <Table.Td ta="right">{r.tokens ? ofPlan(r.cost, plan) : '–'}</Table.Td>}
               </Table.Tr>
             ))}
           </Table.Tbody>
@@ -933,7 +872,7 @@ function NoUsageYet() {
   );
 }
 
-function Notes({ report, plan }: { report: Report; plan: PlanView | null }) {
+function Notes({ report }: { report: Report }) {
   const notes: ReactNode[] = [];
   if (report.noUsage) {
     notes.push(
@@ -942,9 +881,6 @@ function Notes({ report, plan }: { report: Report; plan: PlanView | null }) {
         <code>update.md</code> (the Instructions tab has the link). Token counts then fill in from that point on.
       </>,
     );
-  }
-  if (plan && report.totals.unpricedTokens > 0) {
-    notes.push(<>{formatCount(report.totals.unpricedTokens)} tokens are from models the plan math doesn't know yet and are left out of plan usage.</>);
   }
   if (notes.length === 0) return null;
   return (
@@ -960,72 +896,16 @@ function Notes({ report, plan }: { report: Report; plan: PlanView | null }) {
   );
 }
 
-/**
- * The Plan view's settings. Anthropic doesn't publish what a plan allows, so the owner types the
- * weekly percentage Claude shows and the page works out 100% from the last 7 days.
- */
-function PlanControls({
-  settings,
-  costLast7Days,
-  onChange,
-}: {
-  settings: PlanSettings;
-  /** null when the period is under 7 days: the page doesn't hold a week to set the limit from. */
-  costLast7Days: number | null;
-  onChange: (next: PlanSettings) => void;
-}) {
-  const [percent, setPercent] = useState<number | string>('');
-  const weekly = costLast7Days === null ? null : calibrate(costLast7Days, Number(percent));
-  return (
-    <Group gap="xs" mb="md" align="center" wrap="wrap">
-      <Text size="xs" c="dimmed">
-        Claude shows
-      </Text>
-      <NumberInput
-        aria-label="Weekly limit used, as Claude shows it"
-        size="xs"
-        w={80}
-        min={0}
-        max={100}
-        suffix="%"
-        allowNegative={false}
-        placeholder="%"
-        value={percent}
-        onChange={setPercent}
-      />
-      <Text size="xs" c="dimmed">
-        of my weekly limit used
-      </Text>
-      <Button size="xs" variant="light" disabled={weekly === null} onClick={() => weekly !== null && onChange({ weekly })}>
-        Set
-      </Button>
-      <Text size="xs" c="dimmed">
-        {weeklyAllowance(settings) === MAX_20X_WEEKLY ? 'The weekly limit is an estimate for Claude Max 20x.' : 'The weekly limit is set from what Claude showed.'}
-        {costLast7Days === null && ' Pick 7 days or more to set it.'}
-      </Text>
-      <Tooltip
-        label="Plan limits follow compute, not raw tokens: most tokens are cache reads, which count for a tenth of fresh input or less, and bigger models count for more. Anthropic doesn't publish the limits, so read the weekly % from claude.ai Settings > Usage (or /usage in Claude Code) and this works out what 100% is from the last 7 days. Their week resets at a fixed time, so it's closest just before the reset."
-        multiline
-        maw={340}
-      >
-        <IconInfoCircle size={16} color="var(--mantine-color-dimmed)" aria-label="About plan usage" />
-      </Tooltip>
-    </Group>
-  );
-}
-
 /** The Loops subtab: it loads the loops and their tasks only while it's open. */
 function LoopsView({
   data,
   project,
   minutes,
-  perDay,
   period,
 }: {
   data: ReportingResponse;
   project: string | null;
   minutes: number;
-  perDay: number;
   period: string;
 }) {
   const loopsPoll = usePolling('reporting:loops', loadLoops, { intervalMs: LONG_POLL_MS });
@@ -1034,7 +914,7 @@ function LoopsView({
     () => (loopsPoll.data ? buildLoopCosts(data, loopsPoll.data.loops, tasksPoll.data?.tasks ?? null, { project, minutes }) : null),
     [data, loopsPoll.data, tasksPoll.data, project, minutes],
   );
-  return <LoopCosts costs={loopCosts} perDay={perDay} period={period} onSaved={loopsPoll.refresh} />;
+  return <LoopCosts costs={loopCosts} period={period} onSaved={loopsPoll.refresh} />;
 }
 
 /** The Computers subtab: each PC's latest reading, loaded only while it's open. */
@@ -1081,15 +961,6 @@ export function ReportingPage() {
   const allModels = useMemo(() => [...new Set([...(rate?.models ?? []), ...(model ? [model] : [])])], [rate, model]);
   const allProjects = useMemo(() => (data ? buildReport(data, { project: null }).projects : []), [data]);
 
-  // Plan or API is how this browser's owner pays, not a filter of the view: kept in the browser.
-  const [billing, setBilling] = useLocalStorage<'api' | 'plan'>({ key: 'am-reporting-billing', defaultValue: 'api', getInitialValueInEffect: false });
-  // v2: the allowance is weighted tokens now, not raw tokens; the old settings don't carry over.
-  const [settings, setSettings] = useLocalStorage<PlanSettings>({ key: 'am-reporting-plan-v2', defaultValue: DEFAULT_PLAN, getInitialValueInEffect: false });
-  const plan: PlanView | null =
-    billing === 'plan' && report
-      ? { allowance: (allowancePerDay(settings) * minutes) / 1440, perBucket: allowancePerDay(settings) * BUCKET_DAYS[report.bucket], period: period.text }
-      : null;
-
   return (
     <>
       <PageHeader title="Reporting">
@@ -1124,15 +995,6 @@ export function ReportingPage() {
               />
             </Tooltip>
             <SegmentedControl
-              aria-label="Billing"
-              data={[
-                { value: 'api', label: 'Tokens' },
-                { value: 'plan', label: 'Plan' },
-              ]}
-              value={billing}
-              onChange={(value) => setBilling(value as 'api' | 'plan')}
-            />
-            <SegmentedControl
               aria-label="Period"
               data={PERIODS.map(({ value, label }) => ({ value, label }))}
               value={period.value}
@@ -1158,9 +1020,8 @@ export function ReportingPage() {
       ) : (
         <>
           {view === 'summary' && (
-            <LiveRate rate={rate} project={project} model={model} period={period} planWeekly={billing === 'plan' ? weeklyAllowance(settings) : null} />
+            <LiveRate rate={rate} project={project} model={model} period={period} />
           )}
-          {billing === 'plan' && <PlanControls settings={settings} costLast7Days={days >= 7 ? (report?.costLast7Days ?? 0) : null} onChange={setSettings} />}
           {!report || !data ? (
             error ? (
               <LoadError message={error.message} onRetry={refresh} />
@@ -1175,22 +1036,22 @@ export function ReportingPage() {
             </EmptyState>
           ) : (
             <>
-              <Notes report={report} plan={plan} />
+              <Notes report={report} />
               {view === 'summary' && (
                 <>
-                  <Tiles report={report} plan={plan} />
-                  <TimeOverTime report={report} plan={plan} />
+                  <Tiles report={report} />
+                  <TimeOverTime report={report} />
                 </>
               )}
               {view === 'work' && (
                 <>
                   <TimeByType report={report} />
-                  <Breakdown report={report} plan={plan} />
+                  <Breakdown report={report} />
                 </>
               )}
               {view === 'projects' && <Projects report={report} />}
               {view === 'models' && <Models report={report} />}
-              {view === 'loops' && <LoopsView data={data} project={project} minutes={minutes} perDay={allowancePerDay(settings)} period={period.text} />}
+              {view === 'loops' && <LoopsView data={data} project={project} minutes={minutes} period={period.text} />}
               {view === 'stories' && <Stories report={report} />}
               {view === 'manager' && <ManagerCost manager={report.manager} bucket={report.bucket} project={project} />}
             </>

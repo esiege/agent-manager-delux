@@ -1,12 +1,13 @@
 // The Reporting tab's Loops section: what each loop really uses (its runs, its session between
 // runs and the sub-agents it starts) and what it gets done, by the model its session ran on. For
-// weighing a model change, and for finding where loops spend tokens for nothing (lib/loopCosts).
+// comparing models, and for finding where loops spend tokens for nothing (lib/loopCosts). Every
+// figure is raw tokens or a share of them.
 
 import { BarChart } from '@mantine/charts';
 import { Anchor, Badge, Button, Group, List, Paper, SimpleGrid, Stack, Table, Text, ThemeIcon, Title, Tooltip } from '@mantine/core';
 import { IconAlertTriangle, IconInfoCircle } from '@tabler/icons-react';
 import { Fragment, useState, type ReactNode } from 'react';
-import { priceOf, type LoopView } from '@agent-manager-delux/shared';
+import type { LoopView } from '@agent-manager-delux/shared';
 import { api } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { Link } from 'react-router';
@@ -35,12 +36,8 @@ const pct = (part: number, whole: number) => {
   return `${p > 0 && p < 1 ? '<1' : Math.round(p)}%`;
 };
 
-/** Weighted tokens as a share of what the plan allows in a day: "1.2%". */
-function ofDay(cost: number | null, perDay: number): string {
-  if (cost === null || !perDay) return '–';
-  const p = (cost / perDay) * 100;
-  return `${p < 0.1 ? '<0.1' : p < 10 ? p.toFixed(1) : Math.round(p)}%`;
-}
+/** Tokens, or a dash when there's nothing to count them by: "1.2M". */
+const count = (n: number | null) => (n === null ? '–' : formatCount(n));
 
 function shortBucket(key: string, bucket: Bucket): string {
   if (bucket === 'minute' || bucket === 'hour') return new Date(key).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -48,8 +45,6 @@ function shortBucket(key: string, bucket: Bucket): string {
   const text = new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   return bucket === 'week' ? `Wk of ${text}` : text;
 }
-
-const BUCKET_DAYS: Record<Bucket, number> = { minute: 1 / 1440, hour: 1 / 24, day: 1, week: 7 };
 
 const BAR_LOOK = {
   maxBarWidth: 24,
@@ -110,19 +105,19 @@ function ModelName({ model, effort }: { model: string; effort?: string | null })
 const minutes = (seconds: number) => (seconds < 60 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`);
 
 /**
- * The sub-agents' share of its weighted tokens, and under it how many a run started; hover for
- * their time and the models they ran on.
+ * The sub-agents' share of its tokens, and under it how many a run started; hover for their time
+ * and the models they ran on.
  */
 function SubShare({ s }: { s: LoopStats }) {
-  const text = pct(s.byKind.subagents.cost, s.spend.cost);
-  const sub = s.byKind.subagents.cost;
+  const text = pct(s.byKind.subagents.tokens, s.spend.tokens);
+  const sub = s.byKind.subagents.tokens;
   const models = Object.entries(s.subModels)
-    .filter(([, v]) => v.cost > 0.01 * sub)
-    .sort((a, b) => b[1].cost - a[1].cost);
+    .filter(([, v]) => v.tokens > 0.01 * sub)
+    .sort((a, b) => b[1].tokens - a[1].tokens);
   const perRun = s.sub.runs ? s.sub.count / s.sub.runs : null;
   const lines = [
     perRun !== null && `${perRun < 0.05 && perRun > 0 ? '<0.1' : perRun.toFixed(1)} a run, over its last ${s.sub.runs} kept runs${s.sub.timed ? `: ${minutes(s.sub.seconds / s.sub.timed)} each on average` : ''}`,
-    models.length > 0 && `Ran on ${models.map(([m, v]) => `${nameOf(m)} ${pct(v.cost, sub)}`).join(', ')}`,
+    models.length > 0 && `Ran on ${models.map(([m, v]) => `${nameOf(m)} ${pct(v.tokens, sub)}`).join(', ')}`,
   ].filter((l): l is string => Boolean(l));
   const shown = (
     <>
@@ -143,7 +138,7 @@ function SubShare({ s }: { s: LoopStats }) {
 }
 
 /** One line's cells: the same for a model, a loop and a loop's model. */
-function Cells({ s, perDay }: { s: LoopStats; perDay: number }) {
+function Cells({ s }: { s: LoopStats }) {
   const work = s.runs - s.idleRuns;
   return (
     <>
@@ -153,20 +148,18 @@ function Cells({ s, perDay }: { s: LoopStats; perDay: number }) {
       <Table.Td ta="right">{s.tasks || '–'}</Table.Td>
       <Table.Td ta="right">{s.results || '–'}</Table.Td>
       <Table.Td ta="right">{s.spend.tokens ? formatCount(s.spend.tokens) : '–'}</Table.Td>
-      <Table.Td ta="right">{ofDay(perWorkRun(s, s.spend.cost), perDay)}</Table.Td>
+      <Table.Td ta="right">{count(perWorkRun(s, s.spend.tokens))}</Table.Td>
       <Table.Td ta="right" fw={600}>
-        {ofDay(perTask(s, s.spend.cost), perDay)}
+        {count(perTask(s, s.spend.tokens))}
       </Table.Td>
       <Table.Td ta="right">
         <SubShare s={s} />
       </Table.Td>
-      <Table.Td ta="right">{pct(s.byKind.between.cost, s.spend.cost)}</Table.Td>
-      <Table.Td ta="right">{s.managerCost ? pct(s.managerCost, s.spend.cost) : '–'}</Table.Td>
+      <Table.Td ta="right">{pct(s.byKind.between.tokens, s.spend.tokens)}</Table.Td>
+      <Table.Td ta="right">{s.managerTokens ? pct(s.managerTokens, s.spend.tokens) : '–'}</Table.Td>
     </>
   );
 }
-
-const PER_DAY_TIP = "Tokens weighted like plan usage (a cache read counts a tenth of a fresh token, a Sonnet token half an Opus one), as a share of what the plan allows in a day.";
 
 function StatHeads({ first, second, secondTip, extra }: { first: string; second?: string; secondTip?: string; extra?: ReactNode }) {
   return (
@@ -190,22 +183,13 @@ function StatHeads({ first, second, secondTip, extra }: { first: string; second?
       <Head tip="Tasks closed, as the Tasks tab credits them.">Tasks</Head>
       <Head tip="Reports of finished work (a commit, or agentctl done), from the loop's session and its sub-agents.">Done</Head>
       <Head tip="Everything the loop used: its runs, its session between runs, and the sub-agents it started.">Tokens</Head>
-      <Head tip={`Per run with work. ${PER_DAY_TIP}`}>Per work run</Head>
-      <Head tip={`Per task closed. ${PER_DAY_TIP}`}>Per task</Head>
-      <Head tip="The share of its weighted tokens its sub-agents used, and how many a run started, from its kept runs. Hover a value for their time and the models they ran on: a sub-agent runs on the model its definition or its caller names, else on the session's.">Sub-agents</Head>
+      <Head tip="Tokens per run with work.">Per work run</Head>
+      <Head tip="Tokens per task closed.">Per task</Head>
+      <Head tip="The share of its tokens its sub-agents used, and how many a run started, from its kept runs. Hover a value for their time and the models they ran on: a sub-agent runs on the model its definition or its caller names, else on the session's.">Sub-agents</Head>
       <Head tip="The share its session used outside a run: woken by a job that ended, a message or a compaction, without a loop run. The Loops tab's run tokens count this and the sub-agents too.">Between runs</Head>
-      <Head tip="The share of its weighted tokens used only because of Agent Manager Delux, already counted in its tokens: its CLAUDE.md section, read with every request; the agentctl calls and what they print; and the extra requests made only to carry on after an agentctl call in a step of its own. Counted on PCs with the newest agentctl.">Manager</Head>
+      <Head tip="The share of its tokens used only because of Agent Manager Delux, already counted in its tokens: its CLAUDE.md section, read with every request; the agentctl calls and what they print; and the extra requests made only to carry on after an agentctl call in a step of its own. Counted on PCs with the newest agentctl.">Manager</Head>
     </Table.Tr>
   );
-}
-
-/** What a token of a model costs against Opus 5.5, the same for every kind of token on today's models: "0.5×". */
-function priceAgainstOpus(model: string): string {
-  const p = priceOf(model);
-  const opus = priceOf('claude-opus-5-5')!;
-  if (!p) return '–';
-  const r = p.output / opus.output;
-  return `${r < 1 ? r.toFixed(r < 0.1 ? 3 : 1).replace(/0+$/, '').replace(/\.$/, '') : Number.isInteger(r) ? r : r.toFixed(1)}×`;
 }
 
 /** Less than a day on a model is too little to judge it by: the first runs after a change rewrite the cache. */
@@ -219,20 +203,15 @@ function onFor(m: ModelRow): { text: string; early: boolean } {
   return { text, early: ms < EARLY_MS };
 }
 
-function ModelTable({ costs, perDay }: { costs: Costs; perDay: number }) {
+function ModelTable({ costs }: { costs: Costs }) {
   return (
-    <Table.ScrollContainer minWidth={1140} type="native">
+    <Table.ScrollContainer minWidth={1080} type="native">
       <Table fz="sm" verticalSpacing={6} highlightOnHover aria-label="Loops by the model they ran on">
         <Table.Thead>
           <StatHeads
             first="Model"
             second="Loops"
-            extra={
-              <>
-                <Head tip="What a token costs against Opus 5.5. On today's models it's the same for every kind of token: fresh input, output, cache writes and cache reads.">Price</Head>
-                <Head tip="From the first to the last report counted on it in the period. Under a day is too early to judge: the first runs after a change write the whole context to the cache again.">On it</Head>
-              </>
-            }
+            extra={<Head tip="From the first to the last report counted on it in the period. Under a day is too early to judge: the first runs after a change write the whole context to the cache again.">On it</Head>}
           />
         </Table.Thead>
         <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -244,7 +223,6 @@ function ModelTable({ costs, perDay }: { costs: Costs; perDay: number }) {
                   <ModelName model={m.model} />
                 </Table.Td>
                 <Table.Td>{m.loops}</Table.Td>
-                <Table.Td ta="right">{priceAgainstOpus(m.model)}</Table.Td>
                 <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
                   {on.text}
                   {on.early && (
@@ -253,7 +231,7 @@ function ModelTable({ costs, perDay }: { costs: Costs; perDay: number }) {
                     </Badge>
                   )}
                 </Table.Td>
-                <Cells s={m} perDay={perDay} />
+                <Cells s={m} />
               </Table.Tr>
             );
           })}
@@ -263,7 +241,7 @@ function ModelTable({ costs, perDay }: { costs: Costs; perDay: number }) {
   );
 }
 
-function LoopTable({ costs, perDay }: { costs: Costs; perDay: number }) {
+function LoopTable({ costs }: { costs: Costs }) {
   return (
     // As tall as the screen below the header at most, so its column names stay in sight while it scrolls.
     <Table.ScrollContainer minWidth={1080} maxHeight="calc(100dvh - 160px)" type="native">
@@ -297,7 +275,7 @@ function LoopTable({ costs, perDay }: { costs: Costs; perDay: number }) {
                   </Text>
                 </Table.Td>
                 <Table.Td>{l.model ? <ModelName model={l.model} effort={l.effort} /> : '–'}</Table.Td>
-                <Cells s={l} perDay={perDay} />
+                <Cells s={l} />
               </Table.Tr>
               {l.byModel.length > 1 &&
                 l.byModel.map((m) => (
@@ -310,7 +288,7 @@ function LoopTable({ costs, perDay }: { costs: Costs; perDay: number }) {
                     <Table.Td>
                       <ModelName model={m.model} effort={m.effort} />
                     </Table.Td>
-                    <Cells s={m} perDay={perDay} />
+                    <Cells s={m} />
                   </Table.Tr>
                 ))}
             </Fragment>
@@ -352,12 +330,12 @@ const PART_SERIES = [
 ];
 
 /**
- * Where each model's weight goes: mostly re-reading the context (cache reads), writing it to the
+ * Where each model's tokens go: mostly re-reading the context (cache reads), writing it to the
  * cache, and what the model writes. Says which lever helps: a smaller context, fewer rewrites, or
  * shorter output.
  */
-function Weight({ costs }: { costs: Costs }) {
-  const rows = costs.models.filter((m) => m.spend.cost > 0);
+function TokenKinds({ costs }: { costs: Costs }) {
+  const rows = costs.models.filter((m) => m.spend.tokens > 0);
   if (!rows.length) return null;
   const data = rows.map((m) => {
     const total = m.parts.reads + m.parts.writes + m.parts.output + m.parts.input || 1;
@@ -372,10 +350,10 @@ function Weight({ costs }: { costs: Costs }) {
   return (
     <div>
       <Text size="sm" fw={600}>
-        Where the weight goes
+        Where the tokens go
       </Text>
       <Text size="xs" c="dimmed" mb="xs">
-        Each model&apos;s weighted tokens by kind. Cache reads are the context read again by every request: a smaller context, or fewer requests, cuts them. Cache writes are the context written to the cache (a cache write costs twice a fresh token, a read a tenth): fewer compactions, model changes and wake-ups past the hour cut them.
+        Each model&apos;s tokens by kind. Cache reads are the context read again by every request: a smaller context, or fewer requests, cuts them. Cache writes are the context written to the cache: fewer compactions, model changes and wake-ups past the hour cut them. Output is what the model writes.
       </Text>
       <BarChart
         h={Math.max(110, data.length * 36 + 50)}
@@ -386,7 +364,7 @@ function Weight({ costs }: { costs: Costs }) {
         series={PART_SERIES}
         withLegend
         legendProps={{ verticalAlign: 'top', height: 32 }}
-        valueFormatter={(v: number) => `${Math.round(v)}%`}
+        valueFormatter={(v: number) => `${v > 0 && v < 1 ? '<1' : Math.round(v)}%`}
         gridAxis="x"
         xAxisProps={{ domain: [0, 100] }}
         yAxisProps={{ width: 110 }}
@@ -396,30 +374,25 @@ function Weight({ costs }: { costs: Costs }) {
   );
 }
 
-function OverTime({ costs, perDay }: { costs: Costs; perDay: number }) {
-  const models = [...new Set(costs.buckets.flatMap((b) => [...Object.keys(b.cost), ...Object.keys(b.tasks)]))].sort((a, b) => modelRank(a) - modelRank(b));
+function OverTime({ costs }: { costs: Costs }) {
+  const models = [...new Set(costs.buckets.flatMap((b) => [...Object.keys(b.tokens), ...Object.keys(b.tasks)]))].sort((a, b) => modelRank(a) - modelRank(b));
   const series = models.map((m) => ({ name: m, label: nameOf(m), color: modelColor(m) }));
-  const perBucket = perDay * BUCKET_DAYS[costs.bucket];
-  const usage = costs.buckets.map((b) => ({
-    day: shortBucket(b.key, costs.bucket),
-    ...Object.fromEntries(models.map((m) => [m, perBucket ? Number((((b.cost[m] ?? 0) / perBucket) * 100).toFixed(2)) : 0])),
-  }));
+  const usage = costs.buckets.map((b) => ({ day: shortBucket(b.key, costs.bucket), ...Object.fromEntries(models.map((m) => [m, b.tokens[m] ?? 0])) }));
   const tasks = costs.buckets.map((b) => ({ day: shortBucket(b.key, costs.bucket), ...Object.fromEntries(models.map((m) => [m, b.tasks[m] ?? 0])) }));
   const perTaskData = costs.buckets.map((b) => ({
     day: shortBucket(b.key, costs.bucket),
-    ...Object.fromEntries(models.map((m) => [m, b.tasks[m] && perDay ? Number((((b.cost[m] ?? 0) / b.tasks[m]! / perDay) * 100).toFixed(2)) : null])),
+    ...Object.fromEntries(models.map((m) => [m, b.tasks[m] ? Math.round((b.tokens[m] ?? 0) / b.tasks[m]!) : null])),
   }));
-  const percent = (v: number) => `${v < 10 ? v.toFixed(1) : Math.round(v)}%`;
   return (
     <SimpleGrid cols={{ base: 1, lg: 3 }} spacing="md">
       <div>
         <Text size="sm" fw={600}>
-          Usage per {costs.bucket}
+          Tokens per {costs.bucket}
         </Text>
         <Text size="xs" c="dimmed" mb="xs">
-          Share of what the plan allows per {costs.bucket}, by the loops' model.
+          By the loops&apos; model.
         </Text>
-        <BarChart h={220} data={usage} dataKey="day" type="stacked" series={series} withLegend legendProps={{ verticalAlign: 'top', height: 32 }} valueFormatter={percent} gridAxis="y" {...BAR_LOOK} />
+        <BarChart h={220} data={usage} dataKey="day" type="stacked" series={series} withLegend legendProps={{ verticalAlign: 'top', height: 32 }} valueFormatter={formatCount} gridAxis="y" {...BAR_LOOK} />
       </div>
       <div>
         <Text size="sm" fw={600}>
@@ -432,12 +405,12 @@ function OverTime({ costs, perDay }: { costs: Costs; perDay: number }) {
       </div>
       <div>
         <Text size="sm" fw={600}>
-          Usage per task closed
+          Tokens per task closed
         </Text>
         <Text size="xs" c="dimmed" mb="xs">
-          Share of a day&apos;s plan per task, by model: lower is cheaper work.
+          By model: lower is the same work for fewer tokens.
         </Text>
-        <BarChart h={220} data={perTaskData} dataKey="day" series={series} withLegend legendProps={{ verticalAlign: 'top', height: 32 }} valueFormatter={percent} gridAxis="y" {...BAR_LOOK} />
+        <BarChart h={220} data={perTaskData} dataKey="day" series={series} withLegend legendProps={{ verticalAlign: 'top', height: 32 }} valueFormatter={formatCount} gridAxis="y" {...BAR_LOOK} />
       </div>
     </SimpleGrid>
   );
@@ -454,7 +427,7 @@ const FLAG_INFO: Record<string, { title: string; about: string }> = {
     about: "What its sub-agents read, and how many it starts, is where its tokens go. They run on the model they're started with: the loop's, unless their agent or the Agent call names one.",
   },
   'subagent-model': {
-    title: 'Sub-agents on a pricier model than the loop',
+    title: 'Sub-agents on a bigger model than the loop',
     about: "A sub-agent's model is set where it's started (its agent's model, or the Agent call's), not by the loop's session: change it there too.",
   },
   between: {
@@ -463,11 +436,11 @@ const FLAG_INFO: Record<string, { title: string; about: string }> = {
   },
   idle: {
     title: 'Runs with nothing to do',
-    about: "Each one reads the session's context again. Find out sooner and more cheaply that there's nothing to do, run less often, or be woken by the work instead.",
+    about: "Each one reads the session's context again. Find out sooner, with fewer tokens, that there's nothing to do, run less often, or be woken by the work instead.",
   },
   writes: {
     title: 'Context written to the cache again and again',
-    about: 'A cache write costs twice a fresh token, a read a tenth. A cadence past the hour the cache keeps a context, compactions and model changes write the whole context again.',
+    about: 'A cadence past the hour the cache keeps a context, compactions and model changes write the whole context again.',
   },
   nothing: { title: 'Nothing closed or reported', about: 'Runs with work, but no task closed and no finished work reported in the period.' },
 };
@@ -500,10 +473,10 @@ function KeepModels({ items, onSaved }: { items: { loop: LoopRow; model?: string
 }
 
 function Flags({ loops, onSaved }: { loops: LoopRow[]; onSaved: () => void }) {
-  const groups = new Map<string, { loop: LoopRow; text: string; cost: number; model?: string }[]>();
-  for (const l of loops) for (const f of l.flags) (groups.get(f.key) ?? groups.set(f.key, []).get(f.key)!).push({ loop: l, text: f.text, cost: f.cost, model: f.model });
+  const groups = new Map<string, { loop: LoopRow; text: string; tokens: number; model?: string }[]>();
+  for (const l of loops) for (const f of l.flags) (groups.get(f.key) ?? groups.set(f.key, []).get(f.key)!).push({ loop: l, text: f.text, tokens: f.tokens, model: f.model });
   if (!groups.size) return null;
-  const ordered = [...groups].map(([key, items]) => ({ key, items: items.sort((a, b) => b.cost - a.cost), cost: items.reduce((s, i) => s + i.cost, 0) })).sort((a, b) => b.cost - a.cost);
+  const ordered = [...groups].map(([key, items]) => ({ key, items: items.sort((a, b) => b.tokens - a.tokens), tokens: items.reduce((s, i) => s + i.tokens, 0) })).sort((a, b) => b.tokens - a.tokens);
   return (
     <div>
       <Text size="sm" fw={600} mb={4}>
@@ -548,29 +521,26 @@ function Flags({ loops, onSaved }: { loops: LoopRow[]; onSaved: () => void }) {
   );
 }
 
-/**
- * What the loops use and get done, by the model their sessions ran on. `perDay` is the weighted
- * tokens the plan allows in a day (lib/plans), what the shares are of.
- */
-export function LoopCosts({ costs, perDay, period, onSaved }: { costs: Costs | null; perDay: number; period: string; onSaved: () => void }) {
+/** What the loops use and get done, by the model their sessions ran on. */
+export function LoopCosts({ costs, period, onSaved }: { costs: Costs | null; period: string; onSaved: () => void }) {
   const t = costs?.total;
   return (
     <Paper withBorder p="md" radius="md" id="loops">
       <Stack gap={4} mb="sm">
         <Group gap={6}>
           <Title order={2} size="h5">
-            Loops: cost and models
+            Loops: tokens and models
           </Title>
           <Tooltip
-            label="A loop uses more than its runs on the Loops tab show: its session's requests between runs and the sub-agents it starts count here too. The model is the one its session was on: a sub-agent can run on another. Shares weigh tokens like plan usage."
+            label="A loop uses more than its runs on the Loops tab show: its session's requests between runs and the sub-agents it starts count here too. The model is the one its session was on: a sub-agent can run on another."
             multiline
             maw={340}
           >
-            <IconInfoCircle size={16} color="var(--mantine-color-dimmed)" aria-label="About loop costs" />
+            <IconInfoCircle size={16} color="var(--mantine-color-dimmed)" aria-label="About the loops' tokens" />
           </Tooltip>
         </Group>
         <Text size="xs" c="dimmed">
-          What each loop used in the last {period}, with its sub-agents and its session between runs, and what it got done, by the model its session was on. Use it to weigh a model change, and to find tokens spent on nothing.
+          What each loop used in the last {period}, with its sub-agents and its session between runs, and what it got done, by the model its session was on. Use it to compare models, and to find tokens spent on nothing.
         </Text>
       </Stack>
       {!costs ? (
@@ -584,14 +554,14 @@ export function LoopCosts({ costs, perDay, period, onSaved }: { costs: Costs | n
       ) : (
         <Stack gap="lg">
           <SimpleGrid cols={{ base: 2, lg: 4 }} spacing="sm">
-            <Stat label="Loops' share of all usage" value={pct(t.spend.cost, costs.all.cost)} note={`${formatCount(t.spend.tokens)} tokens, weighted like plan usage`} />
+            <Stat label="Loops' share of all tokens" value={pct(t.spend.tokens, costs.all.tokens)} note={`${formatCount(t.spend.tokens)} of ${formatCount(costs.all.tokens)} tokens`} />
             <Stat
               label="Outside their runs"
-              value={pct(t.byKind.subagents.cost + t.byKind.between.cost, t.spend.cost)}
-              note={`sub-agents ${pct(t.byKind.subagents.cost, t.spend.cost)}, between runs ${pct(t.byKind.between.cost, t.spend.cost)}: not in the Loops tab's run tokens`}
+              value={pct(t.byKind.subagents.tokens + t.byKind.between.tokens, t.spend.tokens)}
+              note={`sub-agents ${pct(t.byKind.subagents.tokens, t.spend.tokens)}, between runs ${pct(t.byKind.between.tokens, t.spend.tokens)}: not in the Loops tab's run tokens`}
             />
-            <Stat label="Per task closed" value={ofDay(perTask(t, t.spend.cost), perDay)} note={`of a day's plan, ${t.tasks} tasks closed in ${formatHours(t.workHours)} of runs`} />
-            <Stat label="Extra, from Agent Manager Delux" value={pct(t.managerCost, t.spend.cost)} note="of the loops' weighted tokens, already in them: its CLAUDE.md section, agentctl calls and the requests they add" />
+            <Stat label="Tokens per task closed" value={count(perTask(t, t.spend.tokens))} note={`${t.tasks} tasks closed in ${formatHours(t.workHours)} of runs`} />
+            <Stat label="Extra, from Agent Manager Delux" value={pct(t.managerTokens, t.spend.tokens)} note="of the loops' tokens, already in them: its CLAUDE.md section, agentctl calls and the requests they add" />
           </SimpleGrid>
           <div>
             <Group gap={6} mb={4}>
@@ -603,19 +573,19 @@ export function LoopCosts({ costs, perDay, period, onSaved }: { costs: Costs | n
               </Badge>
             </Group>
             <Text size="xs" c="dimmed" mb="xs">
-              A model that's cheaper per token but needs more runs, retries or sub-agents for a task isn&apos;t cheaper. The first runs after a change write the whole context to the cache again: give it a day before judging.
+              A model that needs more runs, retries or sub-agents for a task uses more tokens for it. The first runs after a change write the whole context to the cache again: give it a day before judging.
             </Text>
-            <ModelTable costs={costs} perDay={perDay} />
+            <ModelTable costs={costs} />
             <NowOn loops={costs.loops} />
           </div>
-          <OverTime costs={costs} perDay={perDay} />
-          <Weight costs={costs} />
+          <OverTime costs={costs} />
+          <TokenKinds costs={costs} />
           <Flags loops={costs.loops} onSaved={onSaved} />
           <div>
             <Text size="sm" fw={600} mb="xs">
               By loop
             </Text>
-            <LoopTable costs={costs} perDay={perDay} />
+            <LoopTable costs={costs} />
           </div>
         </Stack>
       )}

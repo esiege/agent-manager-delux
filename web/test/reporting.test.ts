@@ -1,6 +1,5 @@
 import type { ReportingAgent, ReportingResponse } from '@agent-manager-delux/shared';
 import { describe, expect, it } from 'vitest';
-import { allowancePerDay, calibrate, MAX_20X_WEEKLY } from '../src/lib/plans';
 import { buildRate, buildReport, formatCount, formatHours, RATE_SLICES } from '../src/lib/reporting';
 
 const agent = (id: string, extra: Partial<ReportingAgent> = {}): ReportingAgent => ({
@@ -72,8 +71,6 @@ describe('buildReport', () => {
       ['instructions', 4000, 0],
       ['done', 1200, 2],
     ]);
-    // Weighted like plan usage: written as output, added as cache writes, re-reads as cache reads.
-    expect(m.bySource[1]!.cost).toBeCloseTo((2 * (100 * 20 + 50 * 4 * 1.25 + 450 * 0.2)) / 1e6);
     expect(m.byProject).toEqual([
       { project: 'game', tokens: 3600, sessionTokens: 10_000 },
       { project: 'site', tokens: 1600, sessionTokens: 30_000 },
@@ -87,20 +84,17 @@ describe('buildReport', () => {
     const e = buildReport(withExtra, { project: null }).manager;
     expect(e).toMatchObject({ tokens: 5200 + 2030, extraRequests: 1, extraTokens: 2000 });
     expect(e.bySource.find((r) => r.source === 'loop status')).toMatchObject({ extraRequests: 1, extraTokens: 2000, tokens: 2030 });
-    expect(e.bySource.find((r) => r.source === 'loop status')!.cost).toBeCloseTo((20 * 20 + 10 * 4 * 1.25 + 2000 * 0.2) / 1e6);
     expect(e.byDay.at(-1)).toMatchObject({ written: 220, printed: 110 });
   });
 
-  it('adds up hours and cost by kind of work, group and project', () => {
+  it('adds up hours and tokens by kind of work, group and project', () => {
     const r = buildReport(data, { project: null });
     expect(r.totals).toMatchObject({ hours: 2.5, requests: 2, finished: 1, ended: 1, results: 1, tokens: 1_500_000 });
-    expect(r.totals.cost).toBeCloseTo(30); // 1.5M output tokens at $20 per million
     expect(r.byType.map((t) => [t.type, t.hours])).toEqual([
       ['level-design', 2],
       ['testing', 0.5],
     ]);
     expect(r.byGroup).toEqual({ technical: 0.5, 'non-technical': 2, other: 0 });
-    expect(r.costByGroup['non-technical']).toBeCloseTo(30);
     expect(r.byProject.map((p) => [p.project, p.hours])).toEqual([
       ['game', 2],
       ['site', 0.5],
@@ -120,7 +114,6 @@ describe('buildReport', () => {
     const r = buildReport(mixed, { project: null, model: 'claude-opus-5-5' });
     expect(r.totals).toMatchObject({ hours: 2, requests: 1, results: 1, tokens: 1000 });
     expect(r.byModel.map((m) => m.model)).toEqual(['claude-opus-5-5']);
-    expect(r.costLast7Days).toBeGreaterThan(r.totals.cost); // the plan's week counts every model
   });
 
   it('keeps one project', () => {
@@ -149,7 +142,6 @@ describe('buildReport', () => {
     expect(r.bucket).toBe('minute');
     expect(r.byDay).toHaveLength(60);
     expect(r.byDay.reduce((sum, d) => sum + d.tokens, 0)).toBe(200);
-    expect(r.costLast7Days).toBeCloseTo(0.024); // all 1,200 tokens, whatever the period
     expect(buildReport(day, { project: null, minutes: 1440 }).bucket).toBe('hour');
   });
 
@@ -220,7 +212,6 @@ describe('buildRate', () => {
     expect(buildRate(live, { project: 'game', model: null, minutes: 15 }).outPerMin).toBeCloseTo(800 / 15);
     const site = buildRate(live, { project: 'site', model: null, minutes: 15 });
     expect(site.outPerMin).toBeCloseTo(100);
-    expect(site.costPerHour).toBeCloseTo(0.12); // 1,500 output tokens at $20 per million, four times an hour
     const haiku = buildRate(live, { project: null, model: 'claude-haiku-5-5', minutes: 15 });
     expect([haiku.inPerMin, haiku.outPerMin, haiku.agents]).toEqual([0, 20, 1]);
   });
@@ -230,16 +221,5 @@ describe('formatting', () => {
   it('reads well at every size', () => {
     expect([0.25, 2.5, 140].map(formatHours)).toEqual(['15 min', '2.5 h', '140 h']);
     expect([0, 4_200, 25_000, 1_500_000, 2_000_000_000].map(formatCount)).toEqual(['0', '4.2K', '25K', '1.5M', '2.0B']);
-  });
-});
-
-describe('plans', () => {
-  it("works out the weekly allowance from the % Claude shows, and spreads it over days", () => {
-    expect(calibrate(120, 40)).toBe(300);
-    expect(calibrate(0, 40)).toBeNull();
-    expect(calibrate(120, 0)).toBeNull();
-    expect(allowancePerDay({ weekly: 70 })).toBe(10);
-    // Nothing set: the Claude Max 20x estimate.
-    expect(allowancePerDay({ weekly: 0 })).toBe(MAX_20X_WEEKLY / 7);
   });
 });
