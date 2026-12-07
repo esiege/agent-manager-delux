@@ -939,6 +939,15 @@ export interface Feedback {
   messageId: string | null;
   /** Name of the machine key that asked. Only that key can add media to it or move it on. */
   keyName: string;
+  /** The loop its session ran when it asked, for its tag on the card. Missing on requests from before it was kept. */
+  loop?: FeedbackLoop | null;
+}
+
+/** A loop a feedback request came from: its session ran it. */
+export interface FeedbackLoop {
+  id: string;
+  name: string;
+  project: string | null;
 }
 
 /** POST /api/v1/feedback, with a machine key. */
@@ -1038,6 +1047,8 @@ export interface FeedbackAgentInfo {
   state: AgentState;
   /** Why an answer can't go to the session as a message, or null when it can. */
   noMessages: string | null;
+  /** The loop its session ran last: the tag for its requests from before Feedback.loop was kept. */
+  loop?: FeedbackLoop | null;
 }
 
 /** GET /api/v1/feedback/item?id=, as the owner or with a machine key. */

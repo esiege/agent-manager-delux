@@ -26,6 +26,7 @@ import {
   respondFeedback,
 } from '../src/handlers/feedback';
 import { report } from '../src/handlers/ingest';
+import { startLoopRun } from '../src/handlers/loops';
 import { createKey } from '../src/handlers/keys';
 import { ackMessage, inbox } from '../src/handlers/messages';
 import { agent } from '../src/handlers/read';
@@ -121,6 +122,18 @@ beforeEach(async () => {
 });
 
 describe('asking for feedback', () => {
+  it("keeps the loop its session ran when it asked, and gives an older request its session's", async () => {
+    expect(((await ask()).body as FeedbackCreateResponse).stored.loop).toBeNull();
+    const run = (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass', cadenceSeconds: 1800 } })).body as { stored: { id: string } };
+    await call(report, 'POST', '/api/v1/report', { key, body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', loop: run.stored.id, state: 'working' } });
+    const tagged = ((await ask()).body as FeedbackCreateResponse).stored;
+    expect(tagged.loop).toEqual({ id: run.stored.id, name: 'Balance pass', project: 'Twisted Vanworld' });
+    // One from before the loop was kept: the list gives its session's.
+    const { loop: _, ...old } = tagged;
+    await ctx.store.putFeedback({ ...old, id: 'old-one' });
+    expect((await list()).agents[SESSION]!.loop).toEqual({ id: run.stored.id, name: 'Balance pass', project: 'Twisted Vanworld' });
+  });
+
   it('takes the agent, machine and project from the agent, fills in question ids, and lists it as open', async () => {
     const res = await ask();
     expect(res.status).toBe(201);

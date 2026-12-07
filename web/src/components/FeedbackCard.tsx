@@ -52,6 +52,7 @@ import {
   IconMessageCircleOff,
   IconMusic,
   IconPaperclip,
+  IconRepeat,
   IconReplace,
   IconTag,
   IconVideo,
@@ -60,6 +61,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
+import { flashState } from '../lib/flash';
 import { agentPath, STATE_COLOR, STATE_LABEL } from '../lib/labels';
 import { MEDIA_ACCEPT, whyNotAttach } from '../lib/media';
 import { notifyError } from '../lib/notify';
@@ -231,8 +233,17 @@ function Body({ text }: { text: string }) {
 
 // ---- The header both cards share ----
 
+/** A request's loop, session and PC: links in the app, plain text where there's nothing to link to (the answer page). */
 function CardHeader({ feedback, agent, linkAgent }: { feedback: Feedback; agent: FeedbackAgentInfo | undefined; linkAgent: boolean }) {
   const who = feedback.project || feedback.agentName;
+  // The loop its session ran when it asked; for requests from before that was kept, the one it ran last.
+  const loop = feedback.loop !== undefined ? feedback.loop : agent?.loop;
+  const session = (
+    <>
+      {feedback.agentName !== who ? `${feedback.agentName} · ` : ''}
+      {instanceId(feedback.agentId)}
+    </>
+  );
   return (
     <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
       <Stack gap={2} miw={0}>
@@ -253,6 +264,29 @@ function CardHeader({ feedback, agent, linkAgent }: { feedback: Feedback; agent:
           )}
         </Group>
         <Group gap="sm" wrap="wrap">
+          {loop && (
+            <Tooltip label={linkAgent ? `Asked from the loop ${loop.name}: open it on the Loops tab` : `Asked from the loop ${loop.name}`}>
+              {linkAgent ? (
+                <Badge
+                  component={Link}
+                  to={`/loops?${new URLSearchParams({ ...(loop.project ? { project: loop.project } : {}), id: loop.id })}`}
+                  state={flashState([`loop-${loop.id}`])}
+                  size="sm"
+                  variant="light"
+                  color="violet"
+                  tt="none"
+                  leftSection={<IconRepeat size={11} aria-hidden />}
+                  style={{ cursor: 'pointer' }}
+                >
+                  {loop.name}
+                </Badge>
+              ) : (
+                <Badge size="sm" variant="light" color="violet" tt="none" leftSection={<IconRepeat size={11} aria-hidden />}>
+                  {loop.name}
+                </Badge>
+              )}
+            </Tooltip>
+          )}
           {feedback.group && (
             <Badge size="sm" variant="outline" color="gray" tt="none" leftSection={<IconTag size={11} aria-hidden />}>
               {feedback.group}
@@ -261,17 +295,28 @@ function CardHeader({ feedback, agent, linkAgent }: { feedback: Feedback; agent:
           <Tooltip label={feedback.agentId}>
             <Group gap={4} wrap="nowrap" miw={0}>
               <IconHash size={13} color="var(--mantine-color-dimmed)" aria-hidden />
-              <Text size="xs" c="dimmed" truncate="end" maw={260}>
-                {feedback.agentName !== who ? `${feedback.agentName} · ` : ''}
-                {instanceId(feedback.agentId)}
-              </Text>
+              {linkAgent ? (
+                <Anchor component={Link} to={agentPath(feedback.agentId)} size="xs" c="dimmed" truncate="end" maw={260}>
+                  {session}
+                </Anchor>
+              ) : (
+                <Text size="xs" c="dimmed" truncate="end" maw={260}>
+                  {session}
+                </Text>
+              )}
             </Group>
           </Tooltip>
           <Group gap={4} wrap="nowrap">
             <IconDeviceDesktop size={13} color="var(--mantine-color-dimmed)" aria-hidden />
-            <Text size="xs" c="dimmed">
-              {feedback.machine}
-            </Text>
+            {linkAgent ? (
+              <Anchor component={Link} to={`/agents?${new URLSearchParams({ machine: feedback.machine })}`} size="xs" c="dimmed">
+                {feedback.machine}
+              </Anchor>
+            ) : (
+              <Text size="xs" c="dimmed">
+                {feedback.machine}
+              </Text>
+            )}
           </Group>
         </Group>
       </Stack>
