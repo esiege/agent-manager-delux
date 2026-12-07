@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   mergeUsage,
+  reportTitle,
   costOf,
   effectiveState,
   INSTRUCTIONS_UPDATED,
@@ -100,6 +101,15 @@ describe('instructions pages', () => {
     expect(page('update.md')).toContain(`instructions version ${INSTRUCTIONS_VERSION} (${INSTRUCTIONS_UPDATED})`);
     // Every step that names the version agentctl should print names this one.
     for (const m of page('update.md').matchAll(/instructions version (\d+)/g)) expect(Number(m[1])).toBe(INSTRUCTIONS_VERSION);
+  });
+});
+
+describe('reportTitle', () => {
+  it("takes the summary's first line for a title that's only the loop's or session's name", () => {
+    const summary = '- **T-2002**: planets round 3 queued\n- T-2000: the fix drafted';
+    expect(reportTitle('Task loop', summary, ['task loop', null])).toBe('T-2002: planets round 3 queued');
+    expect(reportTitle('T-1814: a Vegas footbridge', summary, ['Task loop'])).toBe('T-1814: a Vegas footbridge');
+    expect(reportTitle('Task loop', '', ['Task loop'])).toBe('Task loop');
   });
 });
 
