@@ -765,9 +765,8 @@ const pct = (part: number, whole: number) => {
 };
 
 const MANAGER_SERIES = [
-  { name: 'instructions', label: 'CLAUDE.md section', color: 'var(--am-series-1)' },
-  { name: 'commands', label: 'agentctl text', color: 'var(--am-series-2)' },
-  { name: 'extra', label: 'Extra requests', color: 'var(--am-series-3)' },
+  { name: 'written', label: 'Written', color: 'var(--am-series-1)' },
+  { name: 'printed', label: 'Printed', color: 'var(--am-series-2)' },
 ];
 
 function SourceName({ source }: { source: string }) {
@@ -804,7 +803,7 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
   // Each part as a share of the sessions' plan usage, so the three add up to the whole extra.
   const sectionCost = sectionRow?.cost ?? 0;
   const textCost = Math.max(0, m.cost - sectionCost - m.extraCost);
-  const chart = m.byDay.map((d) => ({ day: shortDay(d.day, bucket), instructions: d.instructions, commands: d.commands, extra: d.extra }));
+  const chart = m.byDay.map((d) => ({ day: shortDay(d.day, bucket), written: d.written, printed: d.printed }));
   return (
     <Section
       id="manager"
@@ -813,8 +812,8 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
         <>
           The tokens the agents use only because they report to Agent Manager Delux: without it, none of these would be spent. They&apos;re part of the
           sessions&apos; tokens on the other subtabs, not added on top. Requests an agent would make anyway count only for the manager&apos;s text in them. Its text
-          is estimated at about 4 characters a token; extra requests are counted as the model reported them. Extra tokens counts only uncached tokens: what
-          the agents wrote and agentctl printed. The rest are cache reads, so the other shares are of plan usage: tokens weighted by model and cache use.
+          is estimated at about 4 characters a token; extra requests are counted as the model reported them. Extra tokens and the chart count only uncached
+          tokens: the command lines the agents wrote and what agentctl printed. The rest are cache reads, so the other shares are of plan usage: tokens weighted by model and cache use.
         </>
       }
     >
