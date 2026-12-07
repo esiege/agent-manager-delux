@@ -16,8 +16,8 @@ export function notifyInfo(message: string, title?: string): void {
   notifications.show({ color: 'blue', ...(title ? { title } : {}), message, autoClose: 8000 });
 }
 
-/** A success notice with an Undo button, shown long enough to change your mind. */
-export function notifyUndo(message: string, onUndo: () => void): void {
+/** A success notice with an Undo button, shown long enough to change your mind; with `onView`, a View button that takes you to it. */
+export function notifyUndo(message: string, onUndo: () => void, onView?: () => void): void {
   const id = `undo-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   notifications.show({
     id,
@@ -29,17 +29,30 @@ export function notifyUndo(message: string, onUndo: () => void): void {
           {message}
         </Text>
         {/* Never squeezed by a long message: the message wraps instead. */}
-        <Button
-          size="compact-xs"
-          variant="light"
-          style={{ flexShrink: 0 }}
-          onClick={() => {
-            notifications.hide(id);
-            onUndo();
-          }}
-        >
-          Undo
-        </Button>
+        <Group gap={6} wrap="nowrap" style={{ flexShrink: 0 }}>
+          {onView && (
+            <Button
+              size="compact-xs"
+              variant="default"
+              onClick={() => {
+                notifications.hide(id);
+                onView();
+              }}
+            >
+              View
+            </Button>
+          )}
+          <Button
+            size="compact-xs"
+            variant="light"
+            onClick={() => {
+              notifications.hide(id);
+              onUndo();
+            }}
+          >
+            Undo
+          </Button>
+        </Group>
       </Group>
     ),
   });
