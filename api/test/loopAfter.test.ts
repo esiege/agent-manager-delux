@@ -127,6 +127,21 @@ describe("what a loop's runs use after their requests", () => {
     expect(loop!.afterCountedAt).not.toBe(clock.toISOString());
   });
 
+  it('marks the session of a loop it recounts, so its work between runs counts before its next run', async () => {
+    const { stored } = await run();
+    tick(5);
+    await send({ loop: stored.id, state: 'idle', turn: 'end', usage: tokens(100) });
+    // From before the manager kept which loop a session ran.
+    const { loopRan: _ran, ...agent } = (await store.getAgent(SESSION))!;
+    await store.putAgent(agent);
+    const { afterCountedAt: _at, ...old } = (await store.getLoop(stored.id))!;
+    await store.putLoop(old);
+    await loops();
+    tick(2);
+    await send({ state: 'idle', usage: tokens(60) });
+    expect(output((await loops())[0]!.runs[0]!.after)).toBe(60);
+  });
+
   it("doesn't count a sub-agent's tokens twice when it finished in the run", async () => {
     const { stored } = await run();
     tick(2);
