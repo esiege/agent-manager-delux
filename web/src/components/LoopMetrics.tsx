@@ -376,7 +376,7 @@ export function LoopMetrics({ all, onDays }: { all: LoopsTotals; onDays: (value:
   return (
     <Paper withBorder radius="md" p="md" mb="md" component="section" aria-label="What the runs were doing">
       <div className="am-loop-metrics-head">
-        <Anchor component={Link} to="/reporting?period=10080" state={{ flash: ['loops'] }} size="xs" mr="auto">
+        <Anchor component={Link} to="/reporting?period=10080&view=loops" state={{ flash: ['loops'] }} size="xs" mr="auto">
           What loops cost, with their sub-agents, by model
         </Anchor>
         <SegmentedControl aria-label="Period" size="xs" data={METRIC_PERIODS} value={String(days)} onChange={onDays} />

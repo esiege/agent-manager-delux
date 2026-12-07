@@ -25,11 +25,27 @@ import {
   SimpleGrid,
   Stack,
   Table,
+  Tabs,
   Text,
   Title,
   Tooltip,
 } from '@mantine/core';
-import { IconArrowDownRight, IconArrowUpRight, IconFlame, IconInfoCircle } from '@tabler/icons-react';
+import {
+  IconArrowDownRight,
+  IconArrowUpRight,
+  IconBook,
+  IconBrain,
+  IconCategory,
+  IconCpu,
+  IconDeviceDesktop,
+  IconFlame,
+  IconFolder,
+  IconInfoCircle,
+  IconLayoutDashboard,
+  IconPlug,
+  IconRepeat,
+  type Icon,
+} from '@tabler/icons-react';
 import { useLocalStorage } from '@mantine/hooks';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -76,6 +92,26 @@ const PERIODS = [
 ];
 type Period = (typeof PERIODS)[number];
 const DEFAULT_PERIOD = '43200';
+
+/**
+ * The page's subtabs, one report each, kept in the URL as `view` (none is the summary). A link
+ * that highlights a section names its subtab too: `?view=loops` with `loop-cost-<id>`,
+ * `?view=manager` with `manager`.
+ */
+const VIEWS = [
+  { value: 'summary', label: 'Summary', icon: IconLayoutDashboard },
+  { value: 'work', label: 'Kind of work', icon: IconCategory },
+  { value: 'projects', label: 'Projects', icon: IconFolder },
+  { value: 'models', label: 'Models', icon: IconBrain },
+  { value: 'loops', label: 'Loops', icon: IconRepeat },
+  { value: 'stories', label: 'Stories', icon: IconBook },
+  { value: 'manager', label: "Manager's tokens", icon: IconPlug },
+  { value: 'computers', label: 'Computers', icon: IconDeviceDesktop },
+  { value: 'memory', label: 'Memory', icon: IconCpu },
+] as const satisfies readonly { value: string; label: string; icon: Icon }[];
+type View = (typeof VIEWS)[number]['value'];
+/** Subtabs that show each PC's latest reading: the period, project, model and plan don't apply to them. */
+const PC_VIEWS: readonly View[] = ['computers', 'memory'];
 
 const loadLoops = (signal: AbortSignal) => api.loops(signal);
 const loadTasks = (signal: AbortSignal) => api.tasks(signal);
@@ -554,7 +590,7 @@ function Projects({ report }: { report: Report }) {
         yAxisProps={{ width: 150 }}
         {...BAR_LOOK}
       />
-      <Table mt="sm" fz="sm" verticalSpacing={4} aria-label="Hours and tokens per project">
+      <Table mt="sm" fz="sm" verticalSpacing={4} maw={720} aria-label="Hours and tokens per project">
         <Table.Thead>
           <Table.Tr>
             <Table.Th>Project</Table.Th>
@@ -599,7 +635,7 @@ function Models({ report }: { report: Report }) {
         {...BAR_LOOK}
         barProps={{ radius: [0, 4, 4, 0] }}
       />
-      <Table mt="sm" fz="sm" verticalSpacing={4} aria-label="Tokens per model">
+      <Table mt="sm" fz="sm" verticalSpacing={4} maw={720} aria-label="Tokens per model">
         <Table.Thead>
           <Table.Tr>
             <Table.Th>Model</Table.Th>
@@ -623,7 +659,7 @@ function Breakdown({ report, plan }: { report: Report; plan: PlanView | null }) 
   const total = report.totals.hours;
   const rows: TypeRow[] = report.byType;
   return (
-    <Section title="Breakdown by kind of work" description="Everything above, as a table.">
+    <Section title="Breakdown by kind of work" description="The same, as a table, with requests, finished work and tokens.">
       <Table.ScrollContainer minWidth={720} type="native">
         <Table fz="sm" verticalSpacing={6} highlightOnHover aria-label="Breakdown by kind of work">
           <Table.Thead>
@@ -773,7 +809,7 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
       description={
         <>
           The tokens the agents use only because they report to Agent Manager Delux: without it, none of these would be spent. They&apos;re part of the
-          sessions&apos; tokens above, not added on top. Requests an agent would make anyway count only for the manager&apos;s text in them. Its text
+          sessions&apos; tokens on the other subtabs, not added on top. Requests an agent would make anyway count only for the manager&apos;s text in them. Its text
           is estimated at about 4 characters a token; extra requests are counted as the model reported them.
         </>
       }
@@ -978,8 +1014,56 @@ function PlanControls({
   );
 }
 
+/** The Loops subtab: it loads the loops and their tasks only while it's open. */
+function LoopsView({
+  data,
+  project,
+  minutes,
+  perDay,
+  period,
+}: {
+  data: ReportingResponse;
+  project: string | null;
+  minutes: number;
+  perDay: number;
+  period: string;
+}) {
+  const loopsPoll = usePolling('reporting:loops', loadLoops, { intervalMs: LONG_POLL_MS });
+  const tasksPoll = usePolling('reporting:tasks', loadTasks, { intervalMs: LONG_POLL_MS });
+  const loopCosts = useMemo(
+    () => (loopsPoll.data ? buildLoopCosts(data, loopsPoll.data.loops, tasksPoll.data?.tasks ?? null, { project, minutes }) : null),
+    [data, loopsPoll.data, tasksPoll.data, project, minutes],
+  );
+  return <LoopCosts costs={loopCosts} perDay={perDay} period={period} onSaved={loopsPoll.refresh} />;
+}
+
+/** The Computers subtab: each PC's latest reading, loaded only while it's open. */
+function ComputersView() {
+  const computers = useComputers();
+  return (
+    <Section title="Computer usage" description="Each PC's CPU, memory, GPU and disks, measured every minute while a Claude Code session is open on it.">
+      <ComputerUsage computers={computers} />
+    </Section>
+  );
+}
+
+/** The Memory subtab: what uses each PC's memory, loaded only while it's open. */
+function MemoryView() {
+  const computers = useComputers();
+  return (
+    <Section
+      title="Memory"
+      description="What uses each PC's memory: each Claude Code session with everything it started, then the biggest programs. In RAM is what's in memory now; committed is what a program asked for, and what doesn't fit in RAM is compressed or sits in the page file, which slows the PC down."
+    >
+      <MemoryBreakdown computers={computers} />
+    </Section>
+  );
+}
+
 export function ReportingPage() {
   const { params, update } = useUrlState();
+  const view: View = VIEWS.find((v) => v.value === params.get('view'))?.value ?? 'summary';
+  const pcView = PC_VIEWS.includes(view);
   // "days" is the period's old name: links saved with it still work.
   const asked = params.get('period') ?? (params.get('days') ? String(Number(params.get('days')) * 1440) : null);
   const period = PERIODS.find((p) => p.value === asked) ?? PERIODS.find((p) => p.value === DEFAULT_PERIOD)!;
@@ -996,15 +1080,6 @@ export function ReportingPage() {
   const rate = useMemo(() => (data ? buildRate(data, { project, model, minutes }) : null), [data, project, model, minutes]);
   const allModels = useMemo(() => [...new Set([...(rate?.models ?? []), ...(model ? [model] : [])])], [rate, model]);
   const allProjects = useMemo(() => (data ? buildReport(data, { project: null }).projects : []), [data]);
-  // Each PC's last reading, for Computer usage and Memory.
-  const computers = useComputers();
-  // The loops and the tasks they closed, for the Loops section.
-  const loopsPoll = usePolling('reporting:loops', loadLoops, { intervalMs: LONG_POLL_MS });
-  const tasksPoll = usePolling('reporting:tasks', loadTasks, { intervalMs: LONG_POLL_MS });
-  const loopCosts = useMemo(
-    () => (data && loopsPoll.data ? buildLoopCosts(data, loopsPoll.data.loops, tasksPoll.data?.tasks ?? null, { project, minutes }) : null),
-    [data, loopsPoll.data, tasksPoll.data, project, minutes],
-  );
 
   // Plan or API is how this browser's owner pays, not a filter of the view: kept in the browser.
   const [billing, setBilling] = useLocalStorage<'api' | 'plan'>({ key: 'am-reporting-billing', defaultValue: 'api', getInitialValueInEffect: false });
@@ -1018,95 +1093,110 @@ export function ReportingPage() {
   return (
     <>
       <PageHeader title="Reporting">
-        <UpdatedAgo updatedAt={updatedAt} error={error} />
-        <Select
-          aria-label="Project"
-          placeholder="All projects"
-          data={allProjects}
-          value={project}
-          onChange={(value) => update({ project: value })}
-          clearable
-          searchable
-          w={200}
-        />
-        <Tooltip
-          label="Tokens are known per model. Agent time, requests and finished work go by the model the agent is on now."
-          multiline
-          maw={300}
-          openDelay={400}
-        >
-          <Select
-            aria-label="Model"
-            placeholder="All models"
-            data={allModels}
-            value={model}
-            onChange={(value) => update({ model: value })}
-            clearable
-            w={200}
-          />
-        </Tooltip>
-        <SegmentedControl
-          aria-label="Billing"
-          data={[
-            { value: 'api', label: 'Tokens' },
-            { value: 'plan', label: 'Plan' },
-          ]}
-          value={billing}
-          onChange={(value) => setBilling(value as 'api' | 'plan')}
-        />
-        <SegmentedControl
-          aria-label="Period"
-          data={PERIODS.map(({ value, label }) => ({ value, label }))}
-          value={period.value}
-          onChange={(value) => update({ period: value === DEFAULT_PERIOD ? null : value, days: null, rate: null })}
-          style={{ maxWidth: '100%', overflowX: 'auto' }}
-        />
+        {/* The PCs' subtabs show each PC's latest reading: none of these filters apply to them. */}
+        {!pcView && (
+          <>
+            <UpdatedAgo updatedAt={updatedAt} error={error} />
+            <Select
+              aria-label="Project"
+              placeholder="All projects"
+              data={allProjects}
+              value={project}
+              onChange={(value) => update({ project: value })}
+              clearable
+              searchable
+              w={200}
+            />
+            <Tooltip
+              label="Tokens are known per model. Agent time, requests and finished work go by the model the agent is on now."
+              multiline
+              maw={300}
+              openDelay={400}
+            >
+              <Select
+                aria-label="Model"
+                placeholder="All models"
+                data={allModels}
+                value={model}
+                onChange={(value) => update({ model: value })}
+                clearable
+                w={200}
+              />
+            </Tooltip>
+            <SegmentedControl
+              aria-label="Billing"
+              data={[
+                { value: 'api', label: 'Tokens' },
+                { value: 'plan', label: 'Plan' },
+              ]}
+              value={billing}
+              onChange={(value) => setBilling(value as 'api' | 'plan')}
+            />
+            <SegmentedControl
+              aria-label="Period"
+              data={PERIODS.map(({ value, label }) => ({ value, label }))}
+              value={period.value}
+              onChange={(value) => update({ period: value === DEFAULT_PERIOD ? null : value, days: null, rate: null })}
+              style={{ maxWidth: '100%', overflowX: 'auto' }}
+            />
+          </>
+        )}
       </PageHeader>
-      <LiveRate rate={rate} project={project} model={model} period={period} planWeekly={billing === 'plan' ? weeklyAllowance(settings) : null} />
-      {billing === 'plan' && <PlanControls settings={settings} costLast7Days={days >= 7 ? (report?.costLast7Days ?? 0) : null} onChange={setSettings} />}
-      {!report ? (
-        error ? (
-          <LoadError message={error.message} onRetry={refresh} />
-        ) : (
-          <TableSkeleton rows={8} />
-        )
-      ) : report.totals.requests === 0 && report.totals.tokens === 0 ? (
-        <EmptyState title="Nothing to report yet">
-          No requests in the last {period.text}
-          {project ? ` on ${project}` : ''}
-          {model ? ` with ${model}` : ''}. Requests are counted from when they start until they finish.
-        </EmptyState>
+      <Tabs value={view} onChange={(v) => update({ view: v === 'summary' ? null : v })} mb="md">
+        <Tabs.List>
+          {VIEWS.map(({ value, label, icon: TabIcon }) => (
+            <Tabs.Tab key={value} value={value} leftSection={<TabIcon size={16} />}>
+              {label}
+            </Tabs.Tab>
+          ))}
+        </Tabs.List>
+      </Tabs>
+      {view === 'computers' ? (
+        <ComputersView />
+      ) : view === 'memory' ? (
+        <MemoryView />
       ) : (
         <>
-          <Notes report={report} plan={plan} />
-          <Tiles report={report} plan={plan} />
-          <TimeByType report={report} />
-          <TimeOverTime report={report} plan={plan} />
-          <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md" mb="md">
-            <Projects report={report} />
-            <Models report={report} />
-          </SimpleGrid>
-          <Box mb="md">
-            <LoopCosts costs={loopCosts} perDay={allowancePerDay(settings)} period={period.text} onSaved={loopsPoll.refresh} />
-          </Box>
-          <Stack gap="md">
-            <Breakdown report={report} plan={plan} />
-            <Stories report={report} />
-            <ManagerCost manager={report.manager} bucket={report.bucket} project={project} />
-          </Stack>
+          {view === 'summary' && (
+            <LiveRate rate={rate} project={project} model={model} period={period} planWeekly={billing === 'plan' ? weeklyAllowance(settings) : null} />
+          )}
+          {billing === 'plan' && <PlanControls settings={settings} costLast7Days={days >= 7 ? (report?.costLast7Days ?? 0) : null} onChange={setSettings} />}
+          {!report || !data ? (
+            error ? (
+              <LoadError message={error.message} onRetry={refresh} />
+            ) : (
+              <TableSkeleton rows={8} />
+            )
+          ) : report.totals.requests === 0 && report.totals.tokens === 0 ? (
+            <EmptyState title="Nothing to report yet">
+              No requests in the last {period.text}
+              {project ? ` on ${project}` : ''}
+              {model ? ` with ${model}` : ''}. Requests are counted from when they start until they finish.
+            </EmptyState>
+          ) : (
+            <>
+              <Notes report={report} plan={plan} />
+              {view === 'summary' && (
+                <>
+                  <Tiles report={report} plan={plan} />
+                  <TimeOverTime report={report} plan={plan} />
+                </>
+              )}
+              {view === 'work' && (
+                <>
+                  <TimeByType report={report} />
+                  <Breakdown report={report} plan={plan} />
+                </>
+              )}
+              {view === 'projects' && <Projects report={report} />}
+              {view === 'models' && <Models report={report} />}
+              {view === 'loops' && <LoopsView data={data} project={project} minutes={minutes} perDay={allowancePerDay(settings)} period={period.text} />}
+              {view === 'stories' && <Stories report={report} />}
+              {view === 'manager' && <ManagerCost manager={report.manager} bucket={report.bucket} project={project} />}
+            </>
+          )}
         </>
       )}
-      <Stack gap="md" mt="md">
-        <Section title="Computer usage" description="Each PC's CPU, memory, GPU and disks, measured every minute while a Claude Code session is open on it.">
-          <ComputerUsage computers={computers} />
-        </Section>
-        <Section
-          title="Memory"
-          description="What uses each PC's memory: each Claude Code session with everything it started, then the biggest programs. In RAM is what's in memory now; committed is what a program asked for, and what doesn't fit in RAM is compressed or sits in the page file, which slows the PC down."
-        >
-          <MemoryBreakdown computers={computers} />
-        </Section>
-      </Stack>
     </>
   );
 }
