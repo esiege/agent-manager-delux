@@ -45,6 +45,10 @@ import {
   type MemoryPart,
   type MemoryUse,
   type MemoryUseKind,
+  CPU_PARTS_MAX,
+  CPU_USES_MAX,
+  type CpuPart,
+  type CpuUse,
   type AgentctlUpdateAttempt,
   type AgentKind,
   type AlertChannel,
@@ -486,6 +490,16 @@ export function readSystemUsage(raw: unknown): SystemUsage | undefined {
     memory: { usedBytes, totalBytes },
     disks: [],
   };
+  if (c.span && typeof c.span === 'object' && !Array.isArray(c.span)) {
+    const k = c.span as Record<string, unknown>;
+    const seconds = num(k.seconds, 7 * 86_400);
+    const percent = pct(k.percent);
+    if (seconds && percent !== null) {
+      out.cpu.span = { seconds: Math.round(seconds), percent };
+      const cpuUses = readCpuUses(c.uses);
+      if (cpuUses.length) out.cpu.uses = cpuUses;
+    }
+  }
   if (m.commit && typeof m.commit === 'object' && !Array.isArray(m.commit)) {
     const k = m.commit as Record<string, unknown>;
     const used = num(k.usedBytes);
@@ -554,6 +568,46 @@ function readMemoryUses(raw: unknown): MemoryUse[] {
         const pName = text((p as Record<string, unknown>).name, LIMITS.nameLength);
         const pBytes = readMemoryBytes(p as Record<string, unknown>);
         if (pName && pBytes) parts.push({ name: pName, ...pBytes });
+      }
+      if (parts.length) one.parts = parts;
+    }
+    out.push(one);
+  }
+  return out;
+}
+
+/** A share of a PC's CPU, 0 to 100, to two places: a program on one of many cores uses little of it. */
+const cpuShare = (v: unknown): number | null => {
+  const n = num(v, 1000);
+  return n === null ? null : Math.min(100, Math.round(n * 100) / 100);
+};
+
+/** What used a PC's CPU; entries that don't read are left out. */
+function readCpuUses(raw: unknown): CpuUse[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CpuUse[] = [];
+  for (const u of raw.slice(0, CPU_USES_MAX)) {
+    if (!u || typeof u !== 'object' || Array.isArray(u)) continue;
+    const r = u as Record<string, unknown>;
+    const kind = MEMORY_USE_KINDS.includes(r.kind as MemoryUseKind) ? (r.kind as MemoryUseKind) : null;
+    const name = text(r.name, LIMITS.nameLength);
+    const percent = cpuShare(r.percent);
+    if (!kind || !name || percent === null) continue;
+    const one: CpuUse = { kind, name, processes: Math.floor(num(r.processes, 1e6) ?? 0), percent };
+    if (kind === 'session') {
+      const agentId = text(r.agentId, LIMITS.idLength);
+      const project = text(r.project, LIMITS.nameLength);
+      if (agentId) one.agentId = agentId;
+      if (project) one.project = project;
+    }
+    if (Array.isArray(r.parts)) {
+      const parts: CpuPart[] = [];
+      for (const p of r.parts.slice(0, CPU_PARTS_MAX)) {
+        if (!p || typeof p !== 'object' || Array.isArray(p)) continue;
+        const q = p as Record<string, unknown>;
+        const pName = text(q.name, LIMITS.nameLength);
+        const pPercent = cpuShare(q.percent);
+        if (pName && pPercent !== null) parts.push({ name: pName, processes: Math.floor(num(q.processes, 1e6) ?? 0), percent: pPercent });
       }
       if (parts.length) one.parts = parts;
     }

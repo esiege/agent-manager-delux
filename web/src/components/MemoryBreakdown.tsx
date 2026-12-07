@@ -18,34 +18,38 @@ import { LoadError, TableSkeleton } from './States';
 import { RelativeTime } from './Time';
 
 /** Colors by the job they do: Claude Code and other programs are the palette's first two slots; Windows is muted ink. */
-const GROUP_COLOR: Record<MemoryGroup, string> = {
+export const GROUP_COLOR: Record<MemoryGroup, string> = {
   claude: 'var(--am-series-1)',
   programs: 'var(--am-series-2)',
   system: 'var(--am-series-other)',
 };
-const FREE_COLOR = 'var(--mantine-color-default-border)';
+export const FREE_COLOR = 'var(--mantine-color-default-border)';
 /** The light part of a row's bar: committed but not in RAM. */
 const light = (color: string) => `color-mix(in srgb, ${color} 32%, transparent)`;
 
-const share = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0);
+export const share = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0);
 
-/** The whole of the PC's RAM, split into its groups and the free part. Thin: the legend beside it gives the figures. */
-function SplitBar({ view }: { view: MemoryView }) {
-  const parts = [
-    { key: 'claude', label: `Claude Code (${plural(view.sessions, 'session')})`, bytes: view.ram.claude, color: GROUP_COLOR.claude },
-    { key: 'programs', label: 'Other programs', bytes: view.ram.programs, color: GROUP_COLOR.programs },
-    { key: 'system', label: view.commit ? 'Windows and drivers' : 'System', bytes: view.ram.system, color: GROUP_COLOR.system },
-    { key: 'free', label: 'Free', bytes: view.freeBytes, color: FREE_COLOR },
-  ].filter((p) => p.bytes > 0);
+export interface SplitPart {
+  key: string;
+  label: string;
+  value: number;
+  /** The value as the legend shows it. */
+  text: string;
+  color: string;
+}
+
+/** The whole of a PC's RAM or CPU, split into its groups and the free part. Thin: the legend beside it gives the figures. Also the CPU tab's (CpuBreakdown.tsx). */
+export function SplitBar({ name, parts: all }: { name: string; parts: SplitPart[] }) {
+  const parts = all.filter((p) => p.value > 0);
   // Working sets count shared pages once per process, so the parts can add up to a little more than the RAM.
-  const whole = parts.reduce((n, p) => n + p.bytes, 0);
-  const label = parts.map((p) => `${p.label} ${size(p.bytes)}`).join(', ');
+  const whole = parts.reduce((n, p) => n + p.value, 0);
+  const label = parts.map((p) => `${p.label} ${p.text}`).join(', ');
   return (
     <Stack gap={6}>
-      <Box role="img" aria-label={`RAM: ${label}`} style={{ display: 'flex', gap: 2, height: 8 }}>
+      <Box role="img" aria-label={`${name}: ${label}`} style={{ display: 'flex', gap: 2, height: 8 }}>
         {parts.map((p) => (
-          <Tooltip key={p.key} label={`${p.label}: ${size(p.bytes)} (${Math.round(share(p.bytes, whole))}%)`}>
-            <Box style={{ width: `${share(p.bytes, whole)}%`, minWidth: 2, background: p.color, borderRadius: 999 }} />
+          <Tooltip key={p.key} label={`${p.label}: ${p.text} (${Math.round(share(p.value, whole))}%)`}>
+            <Box style={{ width: `${share(p.value, whole)}%`, minWidth: 2, background: p.color, borderRadius: 999 }} />
           </Tooltip>
         ))}
       </Box>
@@ -54,13 +58,22 @@ function SplitBar({ view }: { view: MemoryView }) {
           <Group key={p.key} gap={6} wrap="nowrap">
             <Box w={10} h={10} style={{ borderRadius: 3, background: p.color, flex: 'none' }} />
             <Text size="xs">
-              {p.label} <Text span size="xs" c="dimmed">{size(p.bytes)}</Text>
+              {p.label} <Text span size="xs" c="dimmed">{p.text}</Text>
             </Text>
           </Group>
         ))}
       </Group>
     </Stack>
   );
+}
+
+function ramParts(view: MemoryView): SplitPart[] {
+  return [
+    { key: 'claude', label: `Claude Code (${plural(view.sessions, 'session')})`, value: view.ram.claude, color: GROUP_COLOR.claude },
+    { key: 'programs', label: 'Other programs', value: view.ram.programs, color: GROUP_COLOR.programs },
+    { key: 'system', label: view.commit ? 'Windows and drivers' : 'System', value: view.ram.system, color: GROUP_COLOR.system },
+    { key: 'free', label: 'Free', value: view.freeBytes, color: FREE_COLOR },
+  ].map((p) => ({ ...p, text: size(p.value) }));
 }
 
 /** A row's two amounts on one scale: solid for what's in RAM, light for what's committed beyond it. */
@@ -220,7 +233,7 @@ function Rows({ view }: { view: MemoryView }) {
   );
 }
 
-function Figure({ label, value, note }: { label: string; value: string; note?: ReactNode }) {
+export function Figure({ label, value, note }: { label: string; value: string; note?: ReactNode }) {
   return (
     <Stack gap={0}>
       <Text size="xs" c="dimmed">
@@ -238,13 +251,37 @@ function Figure({ label, value, note }: { label: string; value: string; note?: R
   );
 }
 
-function Warning({ children, tip, color }: { children: ReactNode; tip: string; color: string }) {
+export function Warning({ children, tip, color }: { children: ReactNode; tip: string; color: string }) {
   return (
     <Tooltip label={tip} multiline maw={300}>
       <Badge variant="light" color={color} leftSection={<IconAlertTriangle size={12} />} w="fit-content">
         {children}
       </Badge>
     </Tooltip>
+  );
+}
+
+/** A PC's name, whether it's live, and when it was measured. Also the CPU tab's. */
+export function PcHeading({ m, names, now }: { m: MeasuredMachine; names: Record<string, string>; now: number }) {
+  const live = isLive(m, now);
+  return (
+    <Group justify="space-between" gap="xs">
+      <Group gap="xs">
+        <MachineName machine={m.machine} names={names} />
+        {live ? (
+          <Badge size="xs" variant="light" color="teal">
+            Live
+          </Badge>
+        ) : (
+          <Text size="xs" c="dimmed">
+            Last heard <RelativeTime iso={m.beatAt} size="xs" c="dimmed" span />
+          </Text>
+        )}
+      </Group>
+      <Text size="xs" c="dimmed">
+        Measured <RelativeTime iso={m.system.at} size="xs" c="dimmed" span />
+      </Text>
+    </Group>
   );
 }
 
@@ -256,23 +293,7 @@ function Pc({ m, view, names, now }: { m: MeasuredMachine; view: MemoryView; nam
   const claude = view.rows.find((r) => r.sessions);
   return (
     <Stack gap="sm" style={live ? undefined : { opacity: 0.6 }}>
-      <Group justify="space-between" gap="xs">
-        <Group gap="xs">
-          <MachineName machine={m.machine} names={names} />
-          {live ? (
-            <Badge size="xs" variant="light" color="teal">
-              Live
-            </Badge>
-          ) : (
-            <Text size="xs" c="dimmed">
-              Last heard <RelativeTime iso={m.beatAt} size="xs" c="dimmed" span />
-            </Text>
-          )}
-        </Group>
-        <Text size="xs" c="dimmed">
-          Measured <RelativeTime iso={m.system.at} size="xs" c="dimmed" span />
-        </Text>
-      </Group>
+      <PcHeading m={m} names={names} now={now} />
       <SimpleGrid cols={{ base: 1, xs: 3 }} spacing="md">
         <Figure
           label="RAM in use"
@@ -310,7 +331,7 @@ function Pc({ m, view, names, now }: { m: MeasuredMachine; view: MemoryView; nam
           />
         )}
       </SimpleGrid>
-      <SplitBar view={view} />
+      <SplitBar name="RAM" parts={ramParts(view)} />
       <Rows view={view} />
     </Stack>
   );

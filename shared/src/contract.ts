@@ -259,7 +259,19 @@ export interface HeartbeatInput {
 export interface SystemUsage {
   /** When it was measured, ISO 8601. */
   at: string;
-  cpu: { percent: number; cores: number; model: string };
+  cpu: {
+    /** Over a one-second sample, 0 to 100. */
+    percent: number;
+    cores: number;
+    model: string;
+    /**
+     * The span uses covers: since the heartbeat before (about a minute), and the CPU's use over it,
+     * 0 to 100. Missing from older agentctl, and from a heartbeat's first reading.
+     */
+    span?: { seconds: number; percent: number };
+    /** What used the CPU over span, from the process list (reporter/src/cpu.ts), busiest first by kind. */
+    uses?: CpuUse[];
+  };
   memory: {
     usedBytes: number;
     totalBytes: number;
@@ -309,6 +321,32 @@ export interface MemoryPart {
 export const MEMORY_USES_MAX = 60;
 /** At most this many parts per session. */
 export const MEMORY_PARTS_MAX = 4;
+
+/** One thing using a PC's CPU over a heartbeat's span: its kinds are a memory use's. */
+export interface CpuUse {
+  kind: MemoryUseKind;
+  /** The program's process name (without .exe), or the session's name. */
+  name: string;
+  /** A session's agent id and project. */
+  agentId?: string;
+  project?: string;
+  processes: number;
+  /** Its share of the whole PC's CPU (every core), 0 to 100. */
+  percent: number;
+  /** A session's processes by program, busiest first. */
+  parts?: CpuPart[];
+}
+
+export interface CpuPart {
+  name: string;
+  processes: number;
+  percent: number;
+}
+
+/** At most this many CPU uses per heartbeat: the sessions, then the busiest programs. */
+export const CPU_USES_MAX = 40;
+/** At most this many parts per session. */
+export const CPU_PARTS_MAX = 4;
 
 /** The agentctl a PC runs, as its heartbeat tells it. */
 export interface AgentctlState {
