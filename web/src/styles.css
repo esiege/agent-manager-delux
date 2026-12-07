@@ -2236,8 +2236,12 @@ button.am-review-row:hover {
 .am-loop-head {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: 'ring ident actions';
-  gap: 4px var(--mantine-spacing-md);
+  /* The tagline and where it runs get the width under the name and the actions, read whole. */
+  grid-template-areas:
+    'ring ident actions'
+    'ring tagline tagline'
+    'ring where where';
+  gap: 2px var(--mantine-spacing-md);
   align-items: center;
 }
 
@@ -2247,6 +2251,16 @@ button.am-review-row:hover {
 
 .am-loop-ident {
   grid-area: ident;
+  min-width: 0;
+}
+
+.am-loop-tagline {
+  grid-area: tagline;
+  min-width: 0;
+}
+
+.am-loop-where {
+  grid-area: where;
   min-width: 0;
 }
 
@@ -2373,6 +2387,8 @@ button.am-review-row:hover {
     grid-template-columns: auto minmax(0, 1fr);
     grid-template-areas:
       'ring ident'
+      'ring tagline'
+      'ring where'
       'ring actions';
   }
 
@@ -2395,8 +2411,10 @@ button.am-review-row:hover {
   .am-loop-head {
     grid-template-areas:
       'ring ident'
+      'tagline tagline'
+      'where where'
       'actions actions';
-    gap: 8px var(--mantine-spacing-sm);
+    gap: 4px var(--mantine-spacing-sm);
   }
 
   .am-loop .am-loop-ring,
@@ -2423,12 +2441,19 @@ button.am-review-row:hover {
   }
 }
 
-/* A loop's one line on what it does, under its name: click to change it. */
+/* A loop's tagline, under its name and shown whole: click to change it. */
 .am-loop-summary {
   display: block;
   max-width: 100%;
   border-radius: 4px;
   margin: 1px 0 2px;
+  overflow-wrap: anywhere;
+}
+
+/* A tagline the owner didn't write: taken from the instructions its agent keeps. */
+.am-loop-summary-taken {
+  margin-left: 0.5em;
+  white-space: nowrap;
 }
 .am-loop-summary:hover {
   background: var(--mantine-color-default-hover);

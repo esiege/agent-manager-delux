@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loopPurpose, loopSummary } from '../src/loops';
+import { LOOP_SUMMARY_TAKEN_LENGTH, loopPurpose, loopSummary } from '../src/loops';
 
 describe('loopPurpose', () => {
   it("gives the person's name for the loop and their line on it", () => {
@@ -26,9 +26,14 @@ describe('loopSummary', () => {
     expect(loopSummary({ instructions: '---\nname: pass\n---\n# Pass\n- Works the board in order.' })).toBe('Works the board in order.');
     expect(loopSummary({ instructions: null })).toBeNull();
   });
-  it('cuts a long line at a word', () => {
-    const out = loopSummary({ instructions: 'word '.repeat(60) })!;
-    expect(out.length).toBeLessThanOrEqual(140);
+  it('takes a whole first sentence, and cuts only a wall of text, at a word', () => {
+    const sentence = `Makes development itself faster and better: the build lock and its queue, build, import and test times, the loops' skills and memory files, the task board, disk.`;
+    expect(loopSummary({ instructions: `# Dev loop
+
+${sentence} More.` })).toBe(sentence);
+    const out = loopSummary({ instructions: 'word '.repeat(80) })!;
+    expect(out.length).toBeLessThanOrEqual(LOOP_SUMMARY_TAKEN_LENGTH);
+    expect(out.length).toBeGreaterThan(260);
     expect(out.endsWith('word…')).toBe(true);
   });
 });

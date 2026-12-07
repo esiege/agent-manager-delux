@@ -944,14 +944,22 @@ function LoopTitle({ loop, busy, onRename }: { loop: LoopView; busy: boolean; on
   );
 }
 
-/** One line on what the loop does, under its name: the owner's own, or one taken from the instructions. Click to change it. */
-function LoopSummary({ loop, busy, compact, onSave }: { loop: LoopView; busy: boolean; compact?: boolean; onSave: (summary: string | null) => Promise<void> }) {
+/**
+ * The loop's tagline, under its name and shown whole: the owner's own line on what it does, which
+ * its agent is shown at each run, or one taken from the instructions, marked so, since the agent
+ * wrote those and they drift. Click to change it; Enter on a taken line makes it the owner's.
+ */
+function LoopSummary({ loop, busy, onSave }: { loop: LoopView; busy: boolean; onSave: (summary: string | null) => Promise<void> }) {
   const [draft, setDraft] = useState<string | null>(null);
   const shown = loopSummary(loop);
-  const save = async () => {
+  const taken = !loop.summary && shown !== null;
+  // Enter keeps a taken line as the owner's own; leaving the field doesn't.
+  const save = async (keep: boolean) => {
     if (draft === null) return;
     const next = draft.trim().replace(/\s+/g, ' ');
-    if (next === (shown ?? '')) return setDraft(null);
+    if (next === (shown ?? '') && !(keep && taken && next)) return setDraft(null);
+    // Too long to keep (a whole sentence taken from the instructions): Enter waits for it to be shortened.
+    if (next.length > LOOP_SUMMARY_LENGTH) return keep ? undefined : setDraft(null);
     try {
       await onSave(next || null);
       setDraft(null);
@@ -965,25 +973,42 @@ function LoopSummary({ loop, busy, compact, onSave }: { loop: LoopView; busy: bo
         size="xs"
         autoFocus
         value={draft}
-        maxLength={LOOP_SUMMARY_LENGTH}
+        maxLength={Math.max(LOOP_SUMMARY_LENGTH, draft.length)}
         disabled={busy}
+        error={draft.trim().length > LOOP_SUMMARY_LENGTH ? `${draft.trim().length} characters: shorten it to ${LOOP_SUMMARY_LENGTH} to keep it` : undefined}
         onChange={(e) => setDraft(e.currentTarget.value)}
-        onBlur={() => void save()}
+        onBlur={() => void save(false)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') void save();
+          if (e.key === 'Enter') void save(true);
           if (e.key === 'Escape') setDraft(null);
         }}
         placeholder="One line on what it does"
         aria-label="What the loop does, in one line"
-        description={loop.summary ? 'Its agent is shown this at each run as what the loop is for. Empty goes back to a line from its instructions.' : 'Its agent is shown this at each run as what the loop is for. Enter to keep it; Escape to leave it.'}
+        description={
+          loop.summary
+            ? 'Its agent is shown this at each run as what the loop is for. Empty goes back to a line from its instructions.'
+            : taken
+              ? 'Its agent is shown this at each run as what the loop is for. Enter keeps it as yours, as it is or changed; Escape leaves it.'
+              : 'Its agent is shown this at each run as what the loop is for. Enter to keep it; Escape to leave it.'
+        }
       />
     );
   }
   return (
-    <Tooltip label={loop.summary ? 'What it does: click to change' : shown ? 'Taken from its instructions: click to write your own' : 'Click to say what it does'} openDelay={400}>
-      <UnstyledButton className="am-loop-summary" onClick={() => setDraft(shown ?? '')} disabled={busy} aria-label={shown ? `What it does: ${shown}. Change it` : 'Say what it does'}>
-        <Text size="sm" c={shown ? undefined : 'dimmed'} fs={shown ? undefined : 'italic'} lineClamp={compact ? 2 : 1}>
+    <Tooltip
+      label={loop.summary ? 'Your line on what it does, shown to its agent at each run: click to change' : taken ? "Taken from its instructions, which its agent wrote: click to make it yours, so its agent is shown it at each run" : 'Click to say what it does'}
+      multiline
+      maw={300}
+      openDelay={400}
+    >
+      <UnstyledButton className="am-loop-summary" onClick={() => setDraft(shown ?? '')} disabled={busy} aria-label={shown ? `What it does: ${shown}${taken ? ' (taken from its instructions)' : ''}. Change it` : 'Say what it does'}>
+        <Text size="sm" c={shown ? undefined : 'dimmed'} fs={shown ? undefined : 'italic'}>
           {shown ?? 'Add a line on what it does'}
+          {taken && (
+            <Text span size="xs" c="dimmed" fs="italic" className="am-loop-summary-taken">
+              from its instructions
+            </Text>
+          )}
         </Text>
       </UnstyledButton>
     </Tooltip>
@@ -2042,15 +2067,18 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
               </Badge>
             </Tooltip>
           </Group>
-          <LoopSummary loop={loop} busy={busy} compact={compact} onSave={(summary) => change({ summary }, summary ? 'Saved what it does' : 'Back to a line from its instructions', true)} />
-          <Text size="xs" c="dimmed" truncate="end" className="am-loop-where">
-            {loop.project ? `${loop.project} · ` : ''}
-            <Anchor component={Link} to={agentPath(loop.agentId)} size="xs">
-              {loop.agentName}
-            </Anchor>{' '}
-            on {loop.machine}
-          </Text>
         </div>
+        {/* The tagline gets the card's width, under the name, so it's read whole. */}
+        <div className="am-loop-tagline">
+          <LoopSummary loop={loop} busy={busy} onSave={(summary) => change({ summary }, summary ? 'Saved what it does' : 'Back to a line from its instructions', true)} />
+        </div>
+        <Text size="xs" c="dimmed" truncate="end" className="am-loop-where">
+          {loop.project ? `${loop.project} · ` : ''}
+          <Anchor component={Link} to={agentPath(loop.agentId)} size="xs">
+            {loop.agentName}
+          </Anchor>{' '}
+          on {loop.machine}
+        </Text>
         <div className="am-loop-actions">
           {/* With its agent gone, a new session in the project picks it up by its name, history and all. */}
           {status === 'stopped' && !loop.paused && <RestartLoop loop={loop} onChanged={onChanged} />}
