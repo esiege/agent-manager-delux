@@ -64,6 +64,23 @@ function runCost(run: LoopRun): number | null {
 const runTokens = (run: LoopRun) => wholeRunUsage(run).reduce((sum, u) => sum + totalTokens(u), 0);
 const afterTokens = (run: LoopRun) => (run.after ?? []).reduce((sum, u) => sum + totalTokens(u), 0);
 
+/**
+ * Agent Manager Delux's own tokens in these runs, by source, over the runs whose sessions counted
+ * it; with those runs' tokens in all, for its share. Null without any.
+ */
+export function managerPart(runs: readonly LoopRun[]): { runs: number; tokens: number; all: number; bySource: [string, number][] } | null {
+  const counted = runs.filter((r) => r.manager && hasUsage(r));
+  if (!counted.length) return null;
+  const bySource: Record<string, number> = {};
+  for (const r of counted) for (const [s, t] of Object.entries(r.manager!)) bySource[s] = (bySource[s] ?? 0) + t;
+  const tokens = Object.values(bySource).reduce((a, b) => a + b, 0);
+  const all = counted.reduce((sum, r) => sum + runTokens(r), 0);
+  return { runs: counted.length, tokens, all, bySource: Object.entries(bySource).sort((a, b) => b[1] - a[1]) };
+}
+
+/** A source of the manager's tokens as people read it: "its CLAUDE.md section", "agentctl loop run". */
+export const managerSourceName = (source: string) => (source === 'instructions' ? 'its CLAUDE.md section' : `agentctl ${source}`);
+
 /** Tokens of these runs in all, and the part counted after their requests (LoopRun.after). */
 export function afterShare(runs: readonly LoopRun[]): { all: number; after: number } {
   let all = 0;
@@ -84,6 +101,7 @@ export function loopReviewMetrics(loop: Pick<Loop, 'runs'>, since?: string | nul
   const share = (name: string) => (all > 0 ? (totals.find(([n]) => n === name)?.[1] ?? 0) / all : null);
   const withUsage = runs.filter(hasUsage);
   const costs = withUsage.map(runCost);
+  const manager = managerPart(runs);
   const starts = runs.map((r) => Date.parse(r.startedAt)).sort((a, b) => a - b);
   return {
     runs: runs.length,
@@ -95,6 +113,7 @@ export function loopReviewMetrics(loop: Pick<Loop, 'runs'>, since?: string | nul
     orientShare: share(LOOP_STATUS_DEFAULT),
     tokensPerRun: mean(withUsage.map(runTokens)),
     afterPerRun: mean(withUsage.map(afterTokens)),
+    managerShare: manager && manager.all > 0 ? manager.tokens / manager.all : null,
     costPerRun: costs.length && costs.every((c) => c !== null) ? mean(costs as number[]) : null,
     resultsPerRun: runs.length ? runs.reduce((sum, r) => sum + r.results, 0) / runs.length : null,
     gapSeconds: median(starts.slice(1).map((s, i) => (s - starts[i]!) / 1000)),
@@ -231,6 +250,20 @@ export function loopFindings(loop: Loop, others: Loop[] = []): LoopFinding[] {
       title: `${percent(share)} of its tokens come after its runs' requests`,
       detail: `About ${tokenCount(outside / counted.length)} a run: its session's work until the next run (a wake for a job that ended, a message, a compaction) and sub-agents that finish after their run.`,
       question: `About ${percent(share)} of what the loop uses comes after its runs' requests end. What wakes its session between runs, what do its sub-agents do and on which model, and which of it could be dropped, done inside the run, or done on a smaller model?`,
+    });
+  }
+
+  // Agent Manager Delux's own part: its CLAUDE.md section and the agentctl commands a run makes.
+  const manager = managerPart(runs);
+  if (manager && manager.runs >= ENOUGH_RUNS && manager.all > 0 && manager.tokens / manager.all >= 0.05) {
+    const share = manager.tokens / manager.all;
+    const top = manager.bySource.slice(0, 2).map(([s, t]) => `${managerSourceName(s)} ${percent(t / manager.tokens)}`).join(', ');
+    add({
+      id: 'manager',
+      severity: share >= 0.1 ? 'high' : 'medium',
+      title: `Agent Manager Delux is ${percent(share)} of its tokens`,
+      detail: `About ${tokenCount(manager.tokens / manager.runs)} a run, most of it ${top}, read again by every later request until the session is compacted.`,
+      question: `Agent Manager Delux's own text is ${percent(share)} of what a run uses (${top}). Could the loop's instructions be shorter, its agentctl calls fewer, or their output kept out of the context?`,
     });
   }
 

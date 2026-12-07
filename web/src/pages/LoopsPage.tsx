@@ -23,6 +23,8 @@ import {
   loopJobEnd,
   lostLoopRun,
   shownLoopStatus,
+  managerPart,
+  runManagerTokens,
   totalTokens,
   wholeRunUsage,
   type LoopComment,
@@ -309,6 +311,57 @@ function EngineComparison({ loop, now }: { loop: LoopView; now: number }) {
         </Anchor>
       </Text>
     </Paper>
+  );
+}
+
+/** "Agent Manager Delux: 12K of these tokens (0.9%): CLAUDE.md section 8K, agentctl loop run 3K"; null where not counted. */
+function runManagerLine(run: LoopRun): string | null {
+  const tokens = runManagerTokens(run);
+  const all = tokensOf(wholeRunUsage(run));
+  if (tokens === null || all <= 0) return null;
+  const parts = Object.entries(run.manager!)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([s, t]) => `${s === 'instructions' ? 'CLAUDE.md section' : `agentctl ${s}`} ${formatCount(t)}`);
+  return `Agent Manager Delux: ${formatCount(tokens)} of these tokens (${((tokens / all) * 100).toFixed(1)}%): ${parts.join(', ')}`;
+}
+
+/** Runs a loop's own manager part is worth an average over. */
+const MANAGER_RUNS = 3;
+
+/**
+ * What Agent Manager Delux itself adds to the loop's runs: its CLAUDE.md section and the agentctl
+ * commands they make (with what those print), read again until the session is compacted.
+ */
+function ManagerPart({ loop }: { loop: LoopView }) {
+  const part = managerPart(loop.runs.filter((r) => r.endedAt));
+  const reportingLink = (
+    <Anchor component={Link} to={`/reporting?${new URLSearchParams({ period: '1440', ...(loop.project ? { project: loop.project } : {}) })}`} state={flashState(['manager'])} size="xs">
+      For every session, on the Reporting tab
+    </Anchor>
+  );
+  if (!part || part.runs < MANAGER_RUNS || part.all <= 0) {
+    if (!loop.runs.some((r) => r.usage.length)) return null;
+    return (
+      <Text size="xs" c="dimmed">
+        Agent Manager Delux&apos;s own part of its runs shows here after a few runs that count it (its PC needs the newest agentctl: Update all PCs on the Keys tab).{' '}
+        {reportingLink}
+      </Text>
+    );
+  }
+  const share = part.tokens / part.all;
+  return (
+    <Text size="xs" c="dimmed" style={NUMERIC}>
+      <Text span size="xs" fw={600} c="var(--mantine-color-text)">
+        Agent Manager Delux:
+      </Text>{' '}
+      {formatCount(part.tokens / part.runs)} tokens a run, {share < 0.001 ? 'under 0.1%' : `${(share * 100).toFixed(1)}%`} of what its runs use (
+      {part.bySource
+        .slice(0, 3)
+        .map(([s, t]) => `${s === 'instructions' ? 'CLAUDE.md section' : `agentctl ${s}`} ${Math.round((t / part.tokens) * 100)}%`)
+        .join(', ')}
+      ), over the last {part.runs} runs that counted it. {reportingLink}
+    </Text>
   );
 }
 
@@ -1414,6 +1467,11 @@ function RunDetail({ loop, run, now, colorOf }: { loop: LoopView; run: LoopRun; 
         </Text>
       </Group>
       {run.note && <Text size="sm">{run.note}</Text>}
+      {runManagerLine(run) && (
+        <Text size="xs" c="dimmed" style={NUMERIC}>
+          {runManagerLine(run)}
+        </Text>
+      )}
       {lostLine && (
         <Text size="xs" c="orange">
           {lostLine}
@@ -1520,6 +1578,7 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
         ))}
       </Group>
       <EngineComparison loop={loop} now={now} />
+      <ManagerPart loop={loop} />
       <Checkbox
         size="xs"
         label="Hide idle"

@@ -111,6 +111,19 @@ describe('manager usage in a transcript', () => {
     expect(m.sources).toEqual([{ source: 'done', calls: 1, written: tokensOf(`${AGENTCTL} done "- tests pass"`.length), added: 0, reread: 0 }]);
   });
 
+  it('finds what loop run printed in a command that ran other things too', () => {
+    const printed = `Loop "Boss loop", run 12: https://manager.test/loops?id=x\n\nInstructions (revision 3):\n----\n${'Do the boss pass. '.repeat(200)}\n----\n\nWhen the run is done:\n  agentctl loop end "<one line: what this run did>"      (add --idle if there was nothing to do)`;
+    const json = `{"id":"${'a'.repeat(32)}","runId":"r1","instructions":"${'x'.repeat(800)}","warnings":[]}`;
+    const text = lines(
+      bash('m1', 't1', `${AGENTCTL} loop run "Boss loop" --every 20m; cat .boss/firing.json`),
+      result('t1', `${printed}\n{"firing": true, "${'y'.repeat(3000)}": 1}`),
+      bash('m2', 't2', `${AGENTCTL} loop run "Boss loop" --json && git status`),
+      result('t2', `${json}\nOn branch main`),
+    );
+    const m = scanUsage(text, false, { sectionTokens: 0, carry: {} }).manager!.usage!;
+    expect(m.sources.find((s) => s.source === 'loop run')).toMatchObject({ calls: 2, added: tokensOf(printed.length) + tokensOf(json.length) });
+  });
+
   it('is left out unless asked for, and for sub-agents', () => {
     const text = lines(bash('m1', 't1', story));
     expect(scanUsage(text).manager).toBeUndefined();

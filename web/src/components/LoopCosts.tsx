@@ -130,6 +130,7 @@ function Cells({ s, perDay, model }: { s: LoopStats; perDay: number; model: stri
         <SubShare s={s} model={model} />
       </Table.Td>
       <Table.Td ta="right">{pct(s.byKind.between.cost, s.spend.cost)}</Table.Td>
+      <Table.Td ta="right">{s.managerCost ? pct(s.managerCost, s.spend.cost) : '–'}</Table.Td>
     </>
   );
 }
@@ -151,7 +152,8 @@ function StatHeads({ first, second, extra }: { first: string; second?: string; e
       <Head tip={`Per run with work. ${PER_DAY_TIP}`}>Per work run</Head>
       <Head tip={`Per task closed. ${PER_DAY_TIP}`}>Per task</Head>
       <Head tip="The share of its weighted tokens its sub-agents used. Hover a value for the models they ran on, when not the session's.">Sub-agents</Head>
-      <Head tip="The share its session used outside a run: woken by a job that ended, a message or a compaction, without a loop run. The Loops tab's run tokens leave this and the sub-agents out.">Between runs</Head>
+      <Head tip="The share its session used outside a run: woken by a job that ended, a message or a compaction, without a loop run. The Loops tab's run tokens count this and the sub-agents too.">Between runs</Head>
+      <Head tip="The share of its weighted tokens that is Agent Manager Delux's own text: its CLAUDE.md section, read again on every request, and the agentctl calls and what they print. Counted on PCs with the newest agentctl.">Manager</Head>
     </Table.Tr>
   );
 }
@@ -178,7 +180,7 @@ function onFor(m: ModelRow): { text: string; early: boolean } {
 
 function ModelTable({ costs, perDay }: { costs: Costs; perDay: number }) {
   return (
-    <Table.ScrollContainer minWidth={1060} type="native">
+    <Table.ScrollContainer minWidth={1140} type="native">
       <Table fz="sm" verticalSpacing={6} highlightOnHover aria-label="Loops by the model they ran on">
         <Table.Thead>
           <StatHeads
@@ -222,7 +224,7 @@ function ModelTable({ costs, perDay }: { costs: Costs; perDay: number }) {
 
 function LoopTable({ costs, perDay }: { costs: Costs; perDay: number }) {
   return (
-    <Table.ScrollContainer minWidth={1000} type="native">
+    <Table.ScrollContainer minWidth={1080} type="native">
       <Table fz="sm" verticalSpacing={6} highlightOnHover aria-label="Each loop's tokens and work">
         <Table.Thead>
           <StatHeads first="Loop" second="Model" />

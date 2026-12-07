@@ -1708,6 +1708,12 @@ export interface LoopRun {
    * Missing on runs that had none, and on runs from before these were counted (Loop.afterCountedAt).
    */
   after?: TokenUsage[];
+  /**
+   * What Agent Manager Delux itself added to the run's tokens, by source ("instructions" for its
+   * CLAUDE.md section, else an agentctl command such as "loop run"): an estimate, and part of usage
+   * and after, not on top of them. Missing where its session's agentctl doesn't count it.
+   */
+  manager?: Record<string, number>;
   /** The model and effort its replies actually ran at, in the order first seen. Missing on runs from before these were kept. */
   engines?: RunEngine[];
   /** Reports of finished work sent during the run. */
@@ -2234,6 +2240,11 @@ export interface LoopReviewMetrics {
    * from before that was counted: their tokensPerRun is the requests' own (reviewTokens).
    */
   afterPerRun?: number | null;
+  /**
+   * Agent Manager Delux's own part of those tokens (LoopRun.manager), 0 to 1, over the runs whose
+   * sessions counted it; null without any. Missing on reviews from before it was kept.
+   */
+  managerShare?: number | null;
   /** US dollars, where the models' prices are known. */
   costPerRun: number | null;
   resultsPerRun: number | null;

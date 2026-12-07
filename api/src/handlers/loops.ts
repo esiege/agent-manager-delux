@@ -28,7 +28,10 @@ import {
   validateLoopReviewAsk,
   validateLoopReviewLaunch,
   validateLoopReviewSuggestion,
+  addManagerUsage,
   afterShare,
+  managerPart,
+  managerSourceName,
   loopFindings,
   loopReviewMetrics,
   loopStatusTotals,
@@ -72,6 +75,7 @@ import {
   type LoopRunResponse,
   type LoopView,
   type LoopsResponse,
+  type ManagerUsage,
   type TokenUsage,
   type WorkResult,
   type WriteResponse,
@@ -1081,6 +1085,13 @@ export function reviewFacts(loop: Loop, others: Loop[], now: Date): string {
           `${all > 0 && after > 0 ? ` (${percent(after / all)} of it after the run's requests)` : ''}.` +
           `${m.resultsPerRun !== null ? ` It reports ${m.resultsPerRun.toFixed(2)} finished pieces of work a run.` : ''}`,
       );
+      const manager = managerPart(runs);
+      if (manager && manager.all > 0) {
+        lines.push(
+          `Agent Manager Delux's own text is ${percent(manager.tokens / manager.all)} of that, over the ${manager.runs} runs that counted it: ` +
+            `${manager.bySource.slice(0, 4).map(([s, t]) => `${managerSourceName(s)} ${percent(t / manager.tokens)}`).join(', ')}.`,
+        );
+      }
     }
   }
   const jobs = loop.jobs ?? [];
@@ -1520,9 +1531,9 @@ export async function countForLoop(
   ctx: Ctx,
   id: string,
   agent: Agent,
-  what: { usage?: TokenUsage[]; engine?: RunEngine; result?: WorkResult | null; ended: boolean; at: string },
+  what: { usage?: TokenUsage[]; manager?: ManagerUsage | null; engine?: RunEngine; result?: WorkResult | null; ended: boolean; at: string },
 ): Promise<Loop | null> {
-  if (!what.usage?.length && !what.engine && !what.result && !what.ended) return null;
+  if (!what.usage?.length && !what.manager && !what.engine && !what.result && !what.ended) return null;
   const found = await ctx.store.getLoop(id);
   if (!found) return null;
   let loop = found;
@@ -1534,6 +1545,10 @@ export async function countForLoop(
     const tokens = what.usage.reduce((sum, u) => sum + totalTokens(u), 0);
     if (tokens > 0) loop = countDay(loop, what.at, (d) => ({ ...d, tokens: (d.tokens ?? 0) + tokens }));
   }
+  // What Agent Manager Delux itself added to those tokens.
+  const [counting, ...earlier] = loop.runs;
+  const manager = counting ? addManagerUsage(counting.manager, what.manager) : undefined;
+  if (counting && manager !== counting.manager) loop = { ...loop, runs: [{ ...counting, manager }, ...earlier] };
   // What the run's replies ran at: each model and effort once, in the order seen.
   const engine = what.engine;
   const [open, ...others] = loop.runs;
