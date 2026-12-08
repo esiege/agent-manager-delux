@@ -4,7 +4,7 @@ import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopDraft } from '../src/handlers/loopDrafts';
-import { listLoops, startLoopRun } from '../src/handlers/loops';
+import { listLoops, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
 
@@ -104,6 +104,22 @@ describe('new loops', () => {
     await make({ name: 'Old loop' });
     tick(8 * 24 * 60);
     expect((await loops()).pending).toEqual([]);
+  });
+
+  it("makes a loop made as the lead the project's lead at its first run, in place of the one before", async () => {
+    const loops = async () => ((await call(listLoops, 'GET', '/api/v1/loops', { owner: true })).body as LoopsResponse).loops;
+    const runAs = (agentId: string, name: string) => call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId, name, cadenceSeconds: 1200 } });
+    await runAs(SESSION, 'Task loop');
+    const task = (await loops())[0]!;
+    await call(updateLoop, 'POST', '/api/v1/loops/update', { owner: true, body: { id: task.id, lead: true } });
+    expect((await make({ name: 'Lead loop', lead: true })).body as LoopDraftResponse).toMatchObject({ draft: { lead: true } });
+    const other = 'pc/claude/s2';
+    await call(report, 'POST', '/api/v1/report', { key, body: { agentId: other, kind: 'claude-code', machine: 'pc', name: 'Otter', project: 'Game', state: 'working' } });
+    const first = (await runAs(other, 'Lead loop')).body as LoopRunResponse;
+    expect(first.warnings.some((w) => w.includes("Game's lead loop"))).toBe(true);
+    const after = await loops();
+    expect(after.find((l) => l.name === 'Lead loop')?.lead).toBe(true);
+    expect(after.find((l) => l.id === task.id)?.lead).toBe(false);
   });
 
   it('gives up on a PC that never answers', async () => {

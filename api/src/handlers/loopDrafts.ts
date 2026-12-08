@@ -112,6 +112,7 @@ export const saveLoopDraft: Handler = async (req, ctx) => {
   if (typeof cadenceSeconds !== 'number' || !(LOOP_DRAFT_CADENCES as readonly number[]).includes(cadenceSeconds)) throw new HttpError(400, 'Pick how often it runs');
   const goal = typeof raw.goal === 'string' && raw.goal.trim() ? raw.goal.trim().slice(0, 300) : null;
   const machine = typeof raw.machine === 'string' && raw.machine.trim() ? raw.machine.trim() : null;
+  const lead = raw.lead === true;
   const settings = checkLoopRunSettings(raw.runSettings);
   if (!settings.ok) throw new HttpError(400, settings.error);
 
@@ -127,6 +128,7 @@ export const saveLoopDraft: Handler = async (req, ctx) => {
     instructions,
     cadenceSeconds,
     runSettings: settings.value,
+    ...(lead ? { lead: true } : {}),
     by: owner.login,
     createdAt: at,
     start: machine ? { machine, askedAt: at, sentAt: null, status: 'asked', reason: null, at: null } : null,

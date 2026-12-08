@@ -2673,6 +2673,19 @@ button.am-review-row:hover {
 
 /* The lead loop and the work it hands out (LeadMap): the lead, a ribbon per loop as wide as the
    open tasks it owns, and the loops' rows. Rows are ROW_H (56px) tall so they meet their ribbons. */
+.am-lead-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  border-radius: 6px;
+}
+.am-lead-toggle:focus-visible {
+  outline: 2px solid var(--mantine-color-indigo-filled);
+  outline-offset: 4px;
+}
 .am-lead-map {
   display: grid;
   grid-template-columns: minmax(170px, 220px) minmax(60px, 1fr) minmax(0, 2.2fr);
