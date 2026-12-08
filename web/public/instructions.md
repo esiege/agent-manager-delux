@@ -10,7 +10,7 @@ The update log, newest first. After an update, read from the top down to the ver
 
 ### Version 27 · 2026-12-08
 
-- **A loop never waits on the person.** Loops carry on by themselves. When a run needs the person's decision or go (a restart, a pick, something risky), it asks on the Feedback tab, goes with its default (the option it recommends), and when that can't start yet, takes the next task. Waiting on an answer is no reason for an Idle run. `loop run` now lists the loop's questions that have no answer yet, with that reminder, and the Loops tab shows them on the loop's card, each linked to the Feedback tab. **If this project's loop skill, prompt or memory says to wait for the person's go anywhere, change it to go with the default instead** (and the loop's instructions with `agentctl loop set`, if they say so too). The loop line of the `CLAUDE.md` section gains a sentence: see step 5 of `$MANAGER_URL/update.md`.
+- **A loop never waits on the person.** Loops carry on by themselves. When a run needs the person's decision or go (a restart, a pick, something risky), it asks on the Feedback tab, goes with its default (the option it recommends), and when that can't start yet, takes the next task. Waiting on an answer is no reason for an Idle run. `loop run` now lists the loop's questions that have no answer yet, with that reminder, and the Loops tab shows them on the loop's card, each linked to the Feedback tab. `loop run --json` now also prints its notes (the JSON's `warnings`) on stderr, stdout staying JSON: **if this project wraps `loop run --json` in a script, check it passes those notes on to the agent** (stderr, or `warnings`). **If this project's loop skill, prompt or memory says to wait for the person's go anywhere, change it to go with the default instead** (and the loop's instructions with `agentctl loop set`, if they say so too). The loop line of the `CLAUDE.md` section gains a sentence: see step 5 of `$MANAGER_URL/update.md`.
 
 ### Version 26 · 2026-12-07
 
@@ -346,6 +346,8 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    loop has none. If the loop already keeps its instructions in a file (a skill, a prompt file),
    give that file as it is: the person wants to read on the tab what the loop does, not a rewrite.
 2. **Do what it prints**, all of it: don't cut it short (`| Select-Object -First 1`, `| head`).
+   With `--json`, its notes are the `warnings` (also printed on stderr): a script that wraps it
+   passes them on.
    Its notes (such as a run before this one that never ended) and everything below come after
    its first line. It prints, when there is any:
    - **What the person says the loop is for**: the name they gave it on the tab and their one

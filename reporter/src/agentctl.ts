@@ -984,6 +984,9 @@ async function loopCommand(args: ParsedArgs) {
     const every = loop.cadenceSeconds ? cadenceFlag(loop.cadenceSeconds) : flags.every?.trim() || null;
     writeContext(s.sessionId, { ...readContext(s.sessionId), loop: { id: loop.id, name: loop.name }, loopRan: { id: loop.id, name: loop.name, every, at: new Date().toISOString() }, loopEnded: undefined });
     if ('json' in flags) {
+      // The notes are also on stderr, stdout staying JSON: a script that wraps this and passes on
+      // only the fields it knows (comments, paused) still shows them to the agent.
+      for (const w of res.warnings) console.error(`Note: ${w}`);
       return console.log(
         JSON.stringify({
           id: loop.id,
