@@ -114,6 +114,66 @@ export function parseCadenceInput(text: string): { seconds: number } | { error: 
   return { seconds };
 }
 
+/** "Boss loop", "boss", "BOSS-loop" → "boss": how a task's `Loop:` line and a loop's name are matched. */
+export const loopWords = (s: string): string =>
+  s
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, ' ')
+    .replace(/ ?loop$/, '')
+    .trim();
+
+/** Open tasks by where they stand. */
+export interface TaskQueue {
+  new: number;
+  doing: number;
+  blocked: number;
+}
+
+const OPEN_STATUSES = ['new', 'doing', 'blocked'] as const;
+const emptyQueue = (): TaskQueue => ({ new: 0, doing: 0, blocked: 0 });
+
+/**
+ * Who owns the project's open tasks, for its lead: each loop's (by its name or the person's, matched
+ * with loopWords), those that name no owner ("none" counts as none), and those whose owner is none of
+ * these loops (a stopped loop's old name, a free-text note), by what they say.
+ */
+export function loopQueues(
+  loops: readonly { name: string; title?: string | null }[],
+  tasks: readonly { status: string; loop?: string | null }[],
+): { byLoop: Map<string, TaskQueue>; unowned: TaskQueue; strays: Map<string, TaskQueue> } {
+  const byWords = new Map<string, string>();
+  const byLoop = new Map<string, TaskQueue>();
+  for (const l of loops) {
+    byLoop.set(l.name, emptyQueue());
+    for (const n of [l.name, l.title]) if (n?.trim()) byWords.set(loopWords(n), l.name);
+  }
+  const unowned = emptyQueue();
+  const strays = new Map<string, TaskQueue>();
+  for (const t of tasks) {
+    const status = OPEN_STATUSES.find((s) => s === t.status);
+    if (!status) continue;
+    const words = t.loop ? loopWords(t.loop) : '';
+    const owner = byWords.get(words);
+    let q: TaskQueue;
+    if (owner) q = byLoop.get(owner)!;
+    else if (!words || words === 'none') q = unowned;
+    else {
+      const said = t.loop!.trim();
+      q = strays.get(said) ?? emptyQueue();
+      strays.set(said, q);
+    }
+    q[status] += 1;
+  }
+  return { byLoop, unowned, strays };
+}
+
+/** "7 new, 10 in progress, 1 blocked", or "none". */
+export function formatQueue(q: TaskQueue): string {
+  const parts = [q.new ? `${q.new} new` : '', q.doing ? `${q.doing} in progress` : '', q.blocked ? `${q.blocked} blocked` : ''].filter(Boolean);
+  return parts.length ? parts.join(', ') : 'none';
+}
+
 /**
  * The requests on the Feedback tab a loop waits on the person for: still open, and the loop's:
  * tagged with it, or, asked before requests kept their loop (untagged), asked by one of its

@@ -14,6 +14,8 @@ import {
   FEEDBACK_AGENT_STATUSES,
   FEEDBACK_STATUS_LABEL,
   describeFeedback,
+  formatQueue,
+  loopQueues,
   normalizeTaskKey,
   taskKeysIn,
   type FeedbackCreateResponse,
@@ -290,7 +292,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       A review the person asked of the loop: --start says you've begun, --file sends the answer
       (JSON, in the shape the review's message shows).
   agentctl loop list [--game <name>] [--json]
-      Lists the loops, with their cadence and last run.
+      Lists the loops, with their cadence, last run, and today's runs (how many were idle). With
+      --game it's a lead's view of that project: the open tasks each loop owns (by the task's
+      "Loop:" line), the tasks with no owner, and owners that are none of its loops.
   agentctl blocker ...        The old name for feedback ask (--details, --screenshot still work).
   agentctl perf [--game <name>] [--machine <name or nickname>] [--scene <scene>]
                [--status running|ended|crashed|lost] [--tests] [--days <n>] [--limit <n>] [--json]
@@ -969,16 +973,40 @@ async function loopCommand(args: ParsedArgs) {
   }
 
   if (verb === 'list') {
-    const { loops } = await get<LoopsResponse>(loadConfig(), '/loops');
+    const config = loadConfig();
+    const { loops } = await get<LoopsResponse>(config, '/loops');
     const mine = project ? loops.filter((l) => (l.project ?? '').toLowerCase() === project.toLowerCase()) : loops;
     if ('json' in flags) return console.log(JSON.stringify(mine, null, 2));
     if (mine.length === 0) return console.log(`No loops yet${project ? ` for ${project}` : ''}.`);
+    // One project's list is a lead's view of it: who owns its open tasks, from the Tasks tab.
+    let queues: ReturnType<typeof loopQueues> | null = null;
+    if (project) {
+      try {
+        const { tasks } = await get<TasksResponse>(config, `/tasks?${new URLSearchParams({ project })}`);
+        if (tasks.length) queues = loopQueues(mine, tasks);
+      } catch {
+        // No board for it: the loops alone.
+      }
+    }
+    const today = new Date().toISOString().slice(0, 10);
     for (const l of mine) {
       const by = l.cadenceBy === 'owner' ? ' (set by the person)' : l.cadenceBy === 'auto' ? ' (auto)' : '';
       const cadence = l.cadenceSeconds ? `every ${formatCadence(l.cadenceSeconds)}${by}` : 'no cadence given';
       // The name is what commands take; the person's name for it says what it's for.
       const theirs = l.title && l.title !== l.name ? ` (the person calls it "${l.title}")` : '';
-      console.log(`${l.project ?? l.agentName}  "${l.name}"${theirs}  ${cadence}${l.paused ? '  PAUSED' : ''}  ${l.runCount} runs, last ${l.lastRunAt ? loopStamp(l.lastRunAt) : 'never'}`);
+      const day = l.days?.[today];
+      const ranToday = day ? `  today ${day.runs} runs, ${day.idleRuns} idle` : '';
+      const owns = queues ? `  tasks: ${formatQueue(queues.byLoop.get(l.name)!)}` : '';
+      console.log(`${l.project ?? l.agentName}  "${l.name}"${theirs}  ${cadence}${l.paused ? '  PAUSED' : ''}  ${l.runCount} runs, last ${l.lastRunAt ? loopStamp(l.lastRunAt) : 'never'}${ranToday}${owns}`);
+    }
+    if (queues) {
+      const { unowned, strays } = queues;
+      if (unowned.new + unowned.doing + unowned.blocked) console.log(`No owner: ${formatQueue(unowned)} (no "Loop:" line, or "none")`);
+      const others = [...strays].sort((a, b) => b[1].new + b[1].doing + b[1].blocked - (a[1].new + a[1].doing + a[1].blocked));
+      if (others.length) {
+        const shown = others.slice(0, 8).map(([said, q]) => `"${said.length > 40 ? `${said.slice(0, 39)}…` : said}" ${formatQueue(q)}`);
+        console.log(`Owners that are none of these loops: ${shown.join('; ')}${others.length > 8 ? `; and ${others.length - 8} more` : ''}`);
+      }
     }
     return;
   }
