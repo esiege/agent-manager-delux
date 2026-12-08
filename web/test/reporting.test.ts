@@ -77,6 +77,7 @@ describe('buildReport', () => {
     // The chart: command lines written, agentctl's output, and the cache reads calculated.
     expect(m.byDay.at(-1)).toMatchObject({ written: 200, printed: 100 });
     expect(m.byDay.at(-1)!.reads).toBeCloseTo(4900 * f);
+    expect(m.byDay.at(-1)!.cacheReads).toBe(4900);
     // The project and model filters apply.
     expect(buildReport(withManager, { project: 'site' }).manager.tokens).toBeCloseTo(150 + 1450 * f);
     expect(buildReport(withManager, { project: null, model: 'claude-sonnet-5-5' }).manager.counted).toBe(false);
