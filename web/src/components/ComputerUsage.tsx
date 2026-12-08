@@ -1,16 +1,14 @@
-// The Reporting tab's "Computer usage": each PC's CPU, memory, GPU and disks, as its heartbeat
-// last measured them (reporter/src/system.ts). A PC's heartbeat runs while a Claude Code session
-// is open on it, so a PC with none shows its last reading, dimmed. The page loads the PCs once
-// (useComputers) for this and for the memory breakdown (MemoryBreakdown.tsx).
+// The PCs and what their heartbeats last measured (reporter/src/system.ts), for the Reporting
+// tab's Computers subtab (Computers.tsx): loading them, which are live, and the meters. A PC's
+// heartbeat runs while a Claude Code session is open on it, so a PC with none shows its last
+// reading, dimmed.
 
 import type { AgentctlStatusResponse, MachineRecord, SystemUsage } from '@agent-manager-delux/shared';
-import { Badge, Group, Progress, Stack, Table, Text, Tooltip } from '@mantine/core';
+import { Group, Progress, Stack, Text, Tooltip } from '@mantine/core';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api';
 import { usePolling, type Polled } from '../lib/usePolling';
-import { MachineName, machineLabel } from './MachineName';
-import { LoadError, TableSkeleton } from './States';
-import { RelativeTime } from './Time';
+import { machineLabel } from './MachineName';
 
 const POLL_MS = 30_000;
 /** A heartbeat comes every minute; past this the PC is taken to be off, or without a session open. */
@@ -51,14 +49,14 @@ export function size(bytes: number): string {
 }
 
 /** Busy is fine; nearly full is worth a look. */
-function colorFor(percent: number, live: boolean): string {
+export function colorFor(percent: number, live: boolean): string {
   if (!live) return 'gray';
   if (percent >= 90) return 'red';
   if (percent >= 75) return 'orange';
   return 'blue';
 }
 
-function Meter({ percent, live, label, note, tip }: { percent: number; live: boolean; label?: string; note?: ReactNode; tip?: ReactNode }) {
+export function Meter({ percent, live, label, note, tip }: { percent: number; live: boolean; label?: string; note?: ReactNode; tip?: ReactNode }) {
   const bar = (
     <Stack gap={2} miw={110}>
       <Group justify="space-between" gap={6} wrap="nowrap">
@@ -84,116 +82,4 @@ function Meter({ percent, live, label, note, tip }: { percent: number; live: boo
   );
 }
 
-const share = (used: number, total: number) => (total > 0 ? (used / total) * 100 : 0);
-
-function Row({ m, names, now }: { m: MeasuredMachine; names: Record<string, string>; now: number }) {
-  const s = m.system;
-  const live = isLive(m, now);
-  const gpu = s.gpu;
-  return (
-    <Table.Tr style={live ? undefined : { opacity: 0.6 }}>
-      <Table.Td>
-        <Stack gap={2}>
-          <MachineName machine={m.machine} names={names} />
-          {live ? (
-            <Badge size="xs" variant="light" color="teal" w="fit-content">
-              Live
-            </Badge>
-          ) : (
-            <Text size="xs" c="dimmed">
-              Last heard <RelativeTime iso={m.beatAt} size="xs" c="dimmed" span />
-            </Text>
-          )}
-        </Stack>
-      </Table.Td>
-      <Table.Td>
-        <Meter percent={s.cpu.percent} live={live} note={`${s.cpu.cores} threads`} tip={s.cpu.model || undefined} />
-      </Table.Td>
-      <Table.Td>
-        <Meter
-          percent={share(s.memory.usedBytes, s.memory.totalBytes)}
-          live={live}
-          note={`${size(s.memory.usedBytes)} of ${size(s.memory.totalBytes)}`}
-        />
-      </Table.Td>
-      <Table.Td>
-        {gpu && gpu.percent !== null ? (
-          <Meter
-            percent={gpu.percent}
-            live={live}
-            note={gpu.memTotalBytes ? `${size(gpu.memUsedBytes ?? 0)} of ${size(gpu.memTotalBytes)} VRAM` : undefined}
-            tip={gpu.names.length ? `Busiest of: ${gpu.names.join(', ')}` : undefined}
-          />
-        ) : (
-          <Text size="sm" c="dimmed">
-            {gpu?.names.length ? 'Not readable' : 'None found'}
-          </Text>
-        )}
-      </Table.Td>
-      <Table.Td>
-        <Stack gap={6}>
-          {s.disks.length === 0 && (
-            <Text size="sm" c="dimmed">
-              –
-            </Text>
-          )}
-          {s.disks.map((d) => (
-            <Meter
-              key={d.name}
-              label={d.name}
-              percent={share(d.usedBytes, d.totalBytes)}
-              live={live}
-              note={`${size(d.totalBytes - d.usedBytes)} free`}
-              tip={`${size(d.usedBytes)} used of ${size(d.totalBytes)}`}
-            />
-          ))}
-        </Stack>
-      </Table.Td>
-      <Table.Td>
-        <RelativeTime iso={s.at} />
-      </Table.Td>
-    </Table.Tr>
-  );
-}
-
-export function ComputerUsage({ computers }: { computers: Polled<AgentctlStatusResponse> }) {
-  const { data, error, refresh } = computers;
-  if (!data) return error ? <LoadError message={error.message} onRetry={refresh} /> : <TableSkeleton rows={2} />;
-  const names = data.machineNames ?? {};
-  const { measured, without, now } = measuredMachines(data);
-
-  return (
-    <Stack gap="xs">
-      {measured.length > 0 ? (
-        <Table.ScrollContainer minWidth={760}>
-          <Table verticalSpacing="sm" layout="fixed">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th w="16%">PC</Table.Th>
-                <Table.Th>CPU</Table.Th>
-                <Table.Th>Memory</Table.Th>
-                <Table.Th>GPU</Table.Th>
-                <Table.Th>Disks</Table.Th>
-                <Table.Th w={100}>Measured</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {measured.map((m) => (
-                <Row key={m.machine} m={m} names={names} now={now} />
-              ))}
-            </Table.Tbody>
-          </Table>
-        </Table.ScrollContainer>
-      ) : (
-        <Text size="sm" c="dimmed">
-          No PC has sent its usage yet.
-        </Text>
-      )}
-      {without.length > 0 && (
-        <Text size="xs" c="dimmed">
-          Not measured yet: {without.map((m) => machineLabel(m, names)).join(', ')}. They send it once they run the latest agentctl (Instructions tab, Update all PCs).
-        </Text>
-      )}
-    </Stack>
-  );
-}
+export const usedShare = (used: number, total: number) => (total > 0 ? (used / total) * 100 : 0);

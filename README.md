@@ -175,7 +175,7 @@ Review makes a loop better. The manager first flags what its own numbers show, s
 <summary><picture><img src="Docs/assets/tab-reporting.svg" alt="Reporting: Where time and tokens go, by kind of work, project, day and model." width="880" align="top"></picture></summary>
 <br>
 
-Each report has a subtab of its own: Summary, Kind of work, Projects, Models, Loops, Stories, Manager's tokens, Computers and Memory. The Summary has tokens per minute and the burn rate, the totals, and agent time and tokens per day. Pick a period from 5 minutes to a year, and filter every report to one project or model.
+Each report has a subtab of its own: Summary, Kind of work, Projects, Models, Loops, Stories, Delux, Cache reads and Computers. The Summary has tokens per minute and the burn rate, the totals, and agent time and tokens per day. Pick a period from 5 minutes to a year, and filter every report to one project or model.
 
 ![The Reporting tab: tokens per minute, totals, and hours by kind of work.](Docs/screenshots/v2/reporting/reporting.png)
 
@@ -191,13 +191,13 @@ The Plan view measures the same tokens against your subscription's allowance:
 
 ![The Reporting tab in Plan view.](Docs/screenshots/v2/reporting/reporting-plan-view.png)
 
-Computer usage, on the Computers subtab: each PC's CPU, memory, GPU and disks, measured every minute while a Claude Code session is open on it.
+Your PCs, on the Computers subtab: a tile for each PC across the top with its CPU, RAM and GPU, measured every minute while a Claude Code session is open on it. Pick one to see what uses it. Each Claude Code session counts with everything it started (its shells, MCP servers, dev servers and game builds), then come the busiest programs, the smaller ones together, and Windows itself.
 
-![Computer usage: one row per PC with bars for CPU, memory, GPU and each disk.](Docs/screenshots/v2/reporting/computer-usage.png)
+- **CPU:** each one's share of the whole PC over the last minute, and how many cores' worth of work that is.
+- **Memory:** how much is in RAM and how much is committed. What doesn't fit in RAM is compressed or sits in the page file, which slows the PC down.
+- **GPU and disks:** how busy and how full they are.
 
-Memory, on its own subtab: what uses each PC's memory. Each Claude Code session counts with everything it started (its shells, MCP servers, dev servers and game builds), then come the biggest programs, the smaller ones together, and Windows itself. Each row shows how much is in RAM and how much is committed: what doesn't fit in RAM is compressed or sits in the page file, which slows the PC down.
-
-![Memory: one PC's RAM in use and committed, then a row per program with Claude Code sessions first.](Docs/screenshots/v2/reporting/memory.png)
+![Computers: a tile per PC with CPU, RAM and GPU bars, then the picked PC's CPU by Claude Code session and program.](Docs/screenshots/v2/reporting/computers.png)
 
 </details>
 

@@ -36,14 +36,12 @@ import {
   IconBook,
   IconBrain,
   IconCategory,
-  IconCpu,
   IconDatabase,
   IconDeviceDesktop,
   IconFlame,
   IconFolder,
   IconInfoCircle,
   IconLayoutDashboard,
-  IconMemory,
   IconPlug,
   IconRepeat,
   type Icon,
@@ -52,11 +50,10 @@ import { useMemo, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { createColumnHelper, getCoreRowModel, getSortedRowModel, useReactTable } from '@tanstack/react-table';
 import { Area, AreaChart, ResponsiveContainer, Tooltip as ChartTooltip } from 'recharts';
-import { ComputerUsage, useComputers } from '../components/ComputerUsage';
+import { useComputers } from '../components/ComputerUsage';
+import { Computers } from '../components/Computers';
 import { LoopCosts } from '../components/LoopCosts';
 import { DataTable } from '../components/DataTable';
-import { CpuBreakdown } from '../components/CpuBreakdown';
-import { MemoryBreakdown } from '../components/MemoryBreakdown';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
@@ -108,12 +105,12 @@ const VIEWS = [
   { value: 'manager', label: 'Delux', icon: IconPlug },
   { value: 'cache', label: 'Cache reads', icon: IconDatabase },
   { value: 'computers', label: 'Computers', icon: IconDeviceDesktop },
-  { value: 'cpu', label: 'CPU', icon: IconCpu },
-  { value: 'memory', label: 'Memory', icon: IconMemory },
 ] as const satisfies readonly { value: string; label: string; icon: Icon }[];
 type View = (typeof VIEWS)[number]['value'];
 /** Subtabs that show each PC's latest reading: the period, project, model and plan don't apply to them. */
-const PC_VIEWS: readonly View[] = ['computers', 'cpu', 'memory'];
+const PC_VIEWS: readonly View[] = ['computers'];
+/** The CPU and Memory subtabs' old names: both are on the Computers subtab now. */
+const OLD_VIEWS: Record<string, View> = { cpu: 'computers', memory: 'computers' };
 
 const loadLoops = (signal: AbortSignal) => api.loops(signal);
 const loadTasks = (signal: AbortSignal) => api.tasks(signal);
@@ -1060,45 +1057,23 @@ function LoopsView({
   return <LoopCosts costs={loopCosts} period={period} onSaved={loopsPoll.refresh} />;
 }
 
-/** The Computers subtab: each PC's latest reading, loaded only while it's open. */
-function ComputersView() {
-  const computers = useComputers();
-  return (
-    <Section title="Computer usage" description="Each PC's CPU, memory, GPU and disks, measured every minute while a Claude Code session is open on it.">
-      <ComputerUsage computers={computers} />
-    </Section>
-  );
-}
-
-/** The CPU subtab: what used each PC's CPU over the last minute, loaded only while it's open. */
-function CpuView() {
+/** The Computers subtab: each PC's latest reading, loaded only while it's open. The PC picked is `pc` in the URL. */
+function ComputersView({ picked, onPick }: { picked: string | null; onPick: (machine: string) => void }) {
   const computers = useComputers();
   return (
     <Section
-      title="CPU"
-      description="What used each PC's CPU over the minute before its last heartbeat: each Claude Code session with everything it started, then the busiest programs. Shares are of the whole PC, every core; cores is how many cores' worth of work that is."
+      title="Computers"
+      description="Each PC's CPU, memory, GPU and disks, measured every minute while a Claude Code session is open on it. Pick a PC to see what uses its CPU and memory: each Claude Code session with everything it started, then the busiest programs. CPU shares are of the whole PC over the last minute; committed memory is what a program asked for, and what doesn't fit in RAM is compressed or sits in the page file, which slows the PC down."
     >
-      <CpuBreakdown computers={computers} />
-    </Section>
-  );
-}
-
-/** The Memory subtab: what uses each PC's memory, loaded only while it's open. */
-function MemoryView() {
-  const computers = useComputers();
-  return (
-    <Section
-      title="Memory"
-      description="What uses each PC's memory: each Claude Code session with everything it started, then the biggest programs. In RAM is what's in memory now; committed is what a program asked for, and what doesn't fit in RAM is compressed or sits in the page file, which slows the PC down."
-    >
-      <MemoryBreakdown computers={computers} />
+      <Computers computers={computers} picked={picked} onPick={onPick} />
     </Section>
   );
 }
 
 export function ReportingPage() {
   const { params, update } = useUrlState();
-  const view: View = VIEWS.find((v) => v.value === params.get('view'))?.value ?? 'summary';
+  const askedView = params.get('view') ?? '';
+  const view: View = OLD_VIEWS[askedView] ?? VIEWS.find((v) => v.value === askedView)?.value ?? 'summary';
   const pcView = PC_VIEWS.includes(view);
   // "days" is the period's old name: links saved with it still work.
   const asked = params.get('period') ?? (params.get('days') ? String(Number(params.get('days')) * 1440) : null);
@@ -1170,11 +1145,7 @@ export function ReportingPage() {
         </Tabs.List>
       </Tabs>
       {view === 'computers' ? (
-        <ComputersView />
-      ) : view === 'cpu' ? (
-        <CpuView />
-      ) : view === 'memory' ? (
-        <MemoryView />
+        <ComputersView picked={params.get('pc')} onPick={(pc) => update({ pc })} />
       ) : (
         <>
           {view === 'summary' && (

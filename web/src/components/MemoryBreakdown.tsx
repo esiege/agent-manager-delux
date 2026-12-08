@@ -1,9 +1,10 @@
-// The Reporting tab's "Memory": what uses each PC's memory, as its heartbeat last measured it
-// (reporter/src/memory.ts): a bar split into Claude Code, other programs, Windows and free RAM,
-// then each session and program with its RAM and committed memory. Committed is what a program
-// asked for; what doesn't fit in RAM is compressed or sits in the page file, which slows the PC.
+// The Computers subtab's memory, for the PC picked (Computers.tsx): what uses its memory, as its
+// heartbeat last measured it (reporter/src/memory.ts): a bar split into Claude Code, other
+// programs, Windows and free RAM, then each session and program with its RAM and committed
+// memory. Committed is what a program asked for; what doesn't fit in RAM is compressed or sits in
+// the page file, which slows the PC.
 
-import type { AgentctlStatusResponse, MemoryUse } from '@agent-manager-delux/shared';
+import type { MemoryUse, SystemUsage } from '@agent-manager-delux/shared';
 import { Anchor, Badge, Box, Group, SimpleGrid, Stack, Table, Text, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconInfoCircle } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
@@ -11,11 +12,7 @@ import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { agentPath, plural } from '../lib/labels';
 import { memoryView, programLabel, rowSize, type MemoryGroup, type MemoryRow, type MemoryView } from '../lib/memory';
-import type { Polled } from '../lib/usePolling';
-import { isLive, measuredMachines, size, type MeasuredMachine } from './ComputerUsage';
-import { MachineName, machineLabel } from './MachineName';
-import { LoadError, TableSkeleton } from './States';
-import { RelativeTime } from './Time';
+import { size } from './ComputerUsage';
 
 /** Colors by the job they do: Claude Code and other programs are the palette's first two slots; Windows is muted ink. */
 export const GROUP_COLOR: Record<MemoryGroup, string> = {
@@ -38,7 +35,7 @@ export interface SplitPart {
   color: string;
 }
 
-/** The whole of a PC's RAM or CPU, split into its groups and the free part. Thin: the legend beside it gives the figures. Also the CPU tab's (CpuBreakdown.tsx). */
+/** The whole of a PC's RAM or CPU, split into its groups and the free part. Thin: the legend beside it gives the figures. Also the CPU's (CpuBreakdown.tsx). */
 export function SplitBar({ name, parts: all }: { name: string; parts: SplitPart[] }) {
   const parts = all.filter((p) => p.value > 0);
   // Working sets count shared pages once per process, so the parts can add up to a little more than the RAM.
@@ -261,53 +258,50 @@ export function Warning({ children, tip, color }: { children: ReactNode; tip: st
   );
 }
 
-/** A PC's name, whether it's live, and when it was measured. Also the CPU tab's. */
-export function PcHeading({ m, names, now }: { m: MeasuredMachine; names: Record<string, string>; now: number }) {
-  const live = isLive(m, now);
+/** What a PC's agentctl sends once it's up to date, for a PC whose reading has no breakdown yet. */
+export function NotBrokenDown({ what, when = 'once it runs' }: { what: string; when?: string }) {
   return (
-    <Group justify="space-between" gap="xs">
-      <Group gap="xs">
-        <MachineName machine={m.machine} names={names} />
-        {live ? (
-          <Badge size="xs" variant="light" color="teal">
-            Live
-          </Badge>
-        ) : (
-          <Text size="xs" c="dimmed">
-            Last heard <RelativeTime iso={m.beatAt} size="xs" c="dimmed" span />
-          </Text>
-        )}
-      </Group>
-      <Text size="xs" c="dimmed">
-        Measured <RelativeTime iso={m.system.at} size="xs" c="dimmed" span />
-      </Text>
-    </Group>
+    <Text size="xs" c="dimmed">
+      This PC doesn&apos;t send {what} yet: it does {when} the latest agentctl (Instructions tab, Update all PCs).
+    </Text>
   );
 }
 
-function Pc({ m, view, names, now }: { m: MeasuredMachine; view: MemoryView; names: Record<string, string>; now: number }) {
-  const live = isLive(m, now);
+/** One PC's memory, as its heartbeat last measured it: the Computers subtab shows it for the PC picked. */
+export function MemoryDetails({ system, live }: { system: SystemUsage; live: boolean }) {
+  const view = memoryView(system);
+  const { usedBytes, totalBytes } = system.memory;
+  const ramFull = usedBytes / totalBytes >= 0.9;
+  const ram = (
+    <Figure
+      label="RAM in use"
+      value={`${size(usedBytes)} of ${size(totalBytes)}`}
+      note={
+        ramFull && live ? (
+          <Warning color="orange" tip="Windows is compressing memory and moving it to the page file to make room, which slows everything down.">
+            RAM nearly full
+          </Warning>
+        ) : (
+          `${Math.round(share(usedBytes, totalBytes))}%`
+        )
+      }
+    />
+  );
+  if (!view) {
+    return (
+      <Stack gap="sm">
+        {ram}
+        <NotBrokenDown what="what uses its memory" />
+      </Stack>
+    );
+  }
   const { commit } = view;
-  const ramFull = view.usedBytes / view.totalBytes >= 0.9;
   const commitFull = commit !== null && commit.usedBytes / commit.limitBytes >= 0.9;
   const claude = view.rows.find((r) => r.sessions);
   return (
-    <Stack gap="sm" style={live ? undefined : { opacity: 0.6 }}>
-      <PcHeading m={m} names={names} now={now} />
+    <Stack gap="sm">
       <SimpleGrid cols={{ base: 1, xs: 3 }} spacing="md">
-        <Figure
-          label="RAM in use"
-          value={`${size(view.usedBytes)} of ${size(view.totalBytes)}`}
-          note={
-            ramFull && live ? (
-              <Warning color="orange" tip="Windows is compressing memory and moving it to the page file to make room, which slows everything down.">
-                RAM nearly full
-              </Warning>
-            ) : (
-              `${Math.round(share(view.usedBytes, view.totalBytes))}%`
-            )
-          }
-        />
+        {ram}
         {commit && (
           <Figure
             label="Committed"
@@ -333,35 +327,6 @@ function Pc({ m, view, names, now }: { m: MeasuredMachine; view: MemoryView; nam
       </SimpleGrid>
       <SplitBar name="RAM" parts={ramParts(view)} />
       <Rows view={view} />
-    </Stack>
-  );
-}
-
-export function MemoryBreakdown({ computers }: { computers: Polled<AgentctlStatusResponse> }) {
-  const { data, error, refresh } = computers;
-  if (!data) return error ? <LoadError message={error.message} onRetry={refresh} /> : <TableSkeleton rows={4} />;
-  const names = data.machineNames ?? {};
-  const { measured, now } = measuredMachines(data);
-  const shown = measured.flatMap((m) => {
-    const view = memoryView(m.system);
-    return view ? [{ m, view }] : [];
-  });
-  const older = measured.filter((m) => !shown.some((s) => s.m === m)).map((m) => machineLabel(m.machine, names));
-  return (
-    <Stack gap="xl">
-      {shown.length === 0 && (
-        <Text size="sm" c="dimmed">
-          No PC has sent its memory breakdown yet.
-        </Text>
-      )}
-      {shown.map(({ m, view }) => (
-        <Pc key={m.machine} m={m} view={view} names={names} now={now} />
-      ))}
-      {older.length > 0 && (
-        <Text size="xs" c="dimmed">
-          Not broken down yet: {older.join(', ')}. They send it once they run the latest agentctl (Instructions tab, Update all PCs).
-        </Text>
-      )}
     </Stack>
   );
 }

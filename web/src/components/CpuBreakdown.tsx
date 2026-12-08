@@ -1,9 +1,10 @@
-// The Reporting tab's "CPU": what used each PC's CPU over its last heartbeat's span, about a
-// minute (reporter/src/cpu.ts): a bar split into Claude Code, other programs, what no running
-// program accounts for and idle, then each session and program with its share of the whole PC
-// and how many cores' worth that is. The layout is the Memory tab's (MemoryBreakdown.tsx).
+// The Computers subtab's CPU, for the PC picked (Computers.tsx): what used its CPU over its last
+// heartbeat's span, about a minute (reporter/src/cpu.ts): a bar split into Claude Code, other
+// programs, what no running program accounts for and idle, then each session and program with its
+// share of the whole PC and how many cores' worth that is. Laid out like the memory
+// (MemoryBreakdown.tsx).
 
-import type { AgentctlStatusResponse, CpuUse } from '@agent-manager-delux/shared';
+import type { CpuUse, SystemUsage } from '@agent-manager-delux/shared';
 import { Anchor, Box, Group, SimpleGrid, Stack, Table, Text, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconInfoCircle } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
@@ -12,11 +13,7 @@ import { Link } from 'react-router';
 import { coresLabel, cpuView, percentLabel, type CpuRow, type CpuView } from '../lib/cpu';
 import { agentPath, plural } from '../lib/labels';
 import { programLabel } from '../lib/memory';
-import type { Polled } from '../lib/usePolling';
-import { isLive, measuredMachines, type MeasuredMachine } from './ComputerUsage';
-import { machineLabel } from './MachineName';
-import { FREE_COLOR, Figure, GROUP_COLOR, PcHeading, SplitBar, Warning, share } from './MemoryBreakdown';
-import { LoadError, TableSkeleton } from './States';
+import { FREE_COLOR, Figure, GROUP_COLOR, NotBrokenDown, SplitBar, Warning, share } from './MemoryBreakdown';
 
 /** "the last 61 s", "the last 4 min": the span the shares cover. */
 function spanLabel(seconds: number): string {
@@ -181,8 +178,40 @@ function Rows({ view }: { view: CpuView }) {
   );
 }
 
-function Pc({ m, view, names, now }: { m: MeasuredMachine; view: CpuView; names: Record<string, string>; now: number }) {
-  const live = isLive(m, now);
+/** One PC's CPU over its last heartbeat's span: the Computers subtab shows it for the PC picked. */
+export function CpuDetails({ system, live }: { system: SystemUsage; live: boolean }) {
+  const view = cpuView(system);
+  const { cores, model } = system.cpu;
+  const percent = view?.percent ?? system.cpu.percent;
+  const inUse = (
+    <Figure
+      label="CPU in use"
+      value={percentLabel(percent)}
+      note={
+        percent >= 90 && live ? (
+          <Warning color="orange" tip="Every program waits its turn for the CPU, so sessions, builds and the PC itself slow down.">
+            CPU nearly maxed
+          </Warning>
+        ) : view ? (
+          `on average over ${spanLabel(view.seconds)}`
+        ) : (
+          'over one second'
+        )
+      }
+    />
+  );
+  const processor = <Figure label="Processor" value={plural(cores, 'thread')} note={model || undefined} />;
+  if (!view) {
+    return (
+      <Stack gap="sm">
+        <SimpleGrid cols={{ base: 1, xs: 3 }} spacing="md">
+          {inUse}
+          {processor}
+        </SimpleGrid>
+        <NotBrokenDown what="what uses its CPU" when="a minute after it starts running" />
+      </Stack>
+    );
+  }
   const claude = view.rows.find((r) => r.sessions);
   const parts = [
     { key: 'claude', label: `Claude Code (${plural(view.sessions, 'session')})`, value: view.groups.claude, color: GROUP_COLOR.claude },
@@ -191,58 +220,16 @@ function Pc({ m, view, names, now }: { m: MeasuredMachine; view: CpuView; names:
     { key: 'idle', label: 'Idle', value: view.idle, color: FREE_COLOR },
   ].map((p) => ({ ...p, text: percentLabel(p.value) }));
   return (
-    <Stack gap="sm" style={live ? undefined : { opacity: 0.6 }}>
-      <PcHeading m={m} names={names} now={now} />
+    <Stack gap="sm">
       <SimpleGrid cols={{ base: 1, xs: 3 }} spacing="md">
-        <Figure
-          label="CPU in use"
-          value={percentLabel(view.percent)}
-          note={
-            view.percent >= 90 && live ? (
-              <Warning color="orange" tip="Every program waits its turn for the CPU, so sessions, builds and the PC itself slow down.">
-                CPU nearly maxed
-              </Warning>
-            ) : (
-              `on average over ${spanLabel(view.seconds)}`
-            )
-          }
-        />
-        <Figure label="Processor" value={plural(view.cores, 'thread')} note={view.model || undefined} />
+        {inUse}
+        {processor}
         {claude && (
           <Figure label="Claude Code sessions" value={percentLabel(claude.percent)} note={`${plural(view.sessions, 'session')}, ${coresLabel(claude.percent, view.cores)}`} />
         )}
       </SimpleGrid>
       <SplitBar name="CPU" parts={parts} />
       <Rows view={view} />
-    </Stack>
-  );
-}
-
-export function CpuBreakdown({ computers }: { computers: Polled<AgentctlStatusResponse> }) {
-  const { data, error, refresh } = computers;
-  if (!data) return error ? <LoadError message={error.message} onRetry={refresh} /> : <TableSkeleton rows={4} />;
-  const names = data.machineNames ?? {};
-  const { measured, now } = measuredMachines(data);
-  const shown = measured.flatMap((m) => {
-    const view = cpuView(m.system);
-    return view ? [{ m, view }] : [];
-  });
-  const older = measured.filter((m) => !shown.some((s) => s.m === m)).map((m) => machineLabel(m.machine, names));
-  return (
-    <Stack gap="xl">
-      {shown.length === 0 && (
-        <Text size="sm" c="dimmed">
-          No PC has sent its CPU breakdown yet.
-        </Text>
-      )}
-      {shown.map(({ m, view }) => (
-        <Pc key={m.machine} m={m} view={view} names={names} now={now} />
-      ))}
-      {older.length > 0 && (
-        <Text size="xs" c="dimmed">
-          Not broken down yet: {older.join(', ')}. They send it once they run the latest agentctl (Instructions tab, Update all PCs), from the second heartbeat on, a minute after it starts.
-        </Text>
-      )}
     </Stack>
   );
 }
