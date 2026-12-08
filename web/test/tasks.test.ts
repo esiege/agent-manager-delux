@@ -67,6 +67,27 @@ describe('the board', () => {
     expect(p!.progress).toBeCloseTo(2 / 7);
   });
 
+  it("counts a period's tasks only: added, started, finished or changed in it, or worked on now", () => {
+    const window = { since: Date.parse('2026-12-03T00:00:00Z'), now: Date.parse('2026-12-05T12:00:00Z') };
+    const more = [
+      ...tasks,
+      task('T-9', 'new', { createdAt: '2026-12-04T00:00:00Z', updatedAt: '2026-12-04T00:00:00Z' }),
+      // Changed in it after finishing before it: not the period's.
+      task('T-11', 'done', { doneAt: '2026-12-02T00:00:00Z', updatedAt: '2026-12-04T00:00:00Z' }),
+      // Imported already done, in the period: no date for when it was done.
+      task('T-12', 'done', { source: 'tasks/12.md', createdAt: '2026-12-04T00:00:00Z', doneAt: '2026-12-04T00:00:00Z', updatedAt: '2026-12-04T00:00:00Z' }),
+      task('Other-1', 'new', { project: 'Shroomancer' }),
+    ];
+    const [vanworld, other] = summarizeProjects(more, on, window);
+    // T-3 started in it, T-5 has a session on it, T-7 done and T-8 dropped in it, T-9 added in it.
+    expect(vanworld).toMatchObject({ name: 'Vanworld', total: 5, live: 1, counts: { new: 1, doing: 1, blocked: 1, done: 1, dropped: 1 } });
+    expect(vanworld!.progress).toBeCloseTo(1 / 4);
+    // A project with nothing in the period stays, with nothing counted.
+    expect(other).toMatchObject({ name: 'Shroomancer', total: 0, progress: 0 });
+    // Without a window, all of them.
+    expect(summarizeProjects(more, on)[0]).toMatchObject({ total: 11 });
+  });
+
   it('searches keys, titles and groups, and lists groups in reading order', () => {
     const t = task('O-8', 'new', { title: 'AnalyzeVision in one call', group: 'Sprint 10' });
     expect(matchesSearch(t, 'vision one')).toBe(true);
