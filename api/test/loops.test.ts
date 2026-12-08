@@ -62,6 +62,40 @@ beforeEach(async () => {
   await send({ name: 'Beaverlogger', project: 'Twisted Vanworld', state: 'working', turn: 'start' });
 });
 
+describe('lead loops', () => {
+  it('keeps one lead per project, picked by the owner', async () => {
+    const first = (await run()).stored;
+    const second = (await run({ name: 'Boss pass' })).stored;
+    await owner(updateLoop, '/api/v1/loops/update', { id: first.id, lead: true });
+    expect((await loops()).find((l) => l.id === first.id)?.lead).toBe(true);
+    // Another lead for the project: the one there was stops being it.
+    await owner(updateLoop, '/api/v1/loops/update', { id: second.id, lead: true });
+    const now = await loops();
+    expect(now.find((l) => l.id === first.id)?.lead).toBe(false);
+    expect(now.find((l) => l.id === second.id)?.lead).toBe(true);
+    await owner(updateLoop, '/api/v1/loops/update', { id: second.id, lead: false });
+    expect((await loops()).some((l) => l.lead)).toBe(false);
+  });
+
+  it('tells the lead its job at each run', async () => {
+    const { stored } = await run();
+    expect((await run()).warnings.some((w) => w.includes('lead loop'))).toBe(false);
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, lead: true });
+    tick(20);
+    const next = await run();
+    expect(next.warnings.find((w) => w.includes('lead loop'))).toContain('agentctl loop list --game "Twisted Vanworld"');
+  });
+
+  it('lets an agent set the lead only when the person asked', async () => {
+    await run();
+    const set = (body: Record<string, unknown>) => call(setLoop, 'POST', '/api/v1/loops/set', { key, body: { agentId: SESSION, name: 'Balance pass', ...body } });
+    expect((await set({ lead: true })).status).toBe(400);
+    const asked = await set({ lead: true, asked: true });
+    expect(asked.status).toBe(200);
+    expect((asked.body as WriteResponse<Loop>).stored.lead).toBe(true);
+  });
+});
+
 describe('loops', () => {
   it('makes the loop at its first run, with the instructions and cadence the agent gave', async () => {
     const res = await run({ cadenceSeconds: 3600, instructions: 'Play a round, note what feels off.' });

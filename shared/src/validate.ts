@@ -1085,11 +1085,15 @@ export function validateLoopSet(body: unknown): Result<LoopSetInput> {
     const value = loopFields(r);
     const summary = r.optionalString('summary', LOOP_SUMMARY_LENGTH)?.trim().replace(/\s+/g, ' ');
     if (summary) value.summary = summary;
-    if (value.cadenceSeconds === undefined && value.instructions === undefined && value.summary === undefined) throw new Invalid('Give cadenceSeconds, instructions or summary');
+    const lead = r.optionalBool('lead');
+    if (lead !== undefined) value.lead = lead;
+    if (value.cadenceSeconds === undefined && value.instructions === undefined && value.summary === undefined && lead === undefined) throw new Invalid('Give cadenceSeconds, instructions, summary or lead');
     if (r.optionalBool('asked')) {
-      if (value.cadenceSeconds === undefined && value.summary === undefined) throw new Invalid('asked goes with cadenceSeconds or summary: the cadence or tagline the person asked for');
+      if (value.cadenceSeconds === undefined && value.summary === undefined && lead === undefined) throw new Invalid('asked goes with cadenceSeconds, summary or lead: the cadence, tagline or lead the person asked for');
       value.asked = true;
     }
+    // The person picks the project's lead: an agent sets it only when they asked for it.
+    if (lead !== undefined && !value.asked) throw new Invalid("lead goes with asked: the person picks the project's lead loop, on the Loops tab or by asking you");
     ignoreExtra(r);
     return value;
   });
@@ -1154,6 +1158,8 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
       if (subscription !== null && (typeof subscription !== 'string' || !SUBSCRIPTION_ID.test(subscription))) throw new Invalid('subscription must be the id of one on the Subscriptions tab');
       value.subscription = subscription === MAIN_SUBSCRIPTION ? null : subscription;
     }
+    const lead = r.optionalBool('lead');
+    if (lead !== undefined) value.lead = lead;
     if (
       value.instructions === undefined &&
       value.cadenceSeconds === undefined &&
@@ -1162,9 +1168,10 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
       value.summary === undefined &&
       value.runSettings === undefined &&
       auto === undefined &&
-      value.subscription === undefined
+      value.subscription === undefined &&
+      lead === undefined
     ) {
-      throw new Invalid('Give instructions, cadenceSeconds, paused, title, summary, runSettings, autoCadence or subscription');
+      throw new Invalid('Give instructions, cadenceSeconds, paused, title, summary, runSettings, autoCadence, subscription or lead');
     }
     return value;
   });

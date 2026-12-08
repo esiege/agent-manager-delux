@@ -615,6 +615,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
     // Its questions still waiting on the person: it carries on without them.
     warnings.push(...(await loopAsksNote(ctx, loop, key.name, ctx.now())));
   }
+  if (loop.lead && loop.project) warnings.push(leadNote(loop.project));
   const loopUrl = loopPage(publicOrigin(req, ctx.env), id);
   const body: LoopRunResponse = {
     ok: true,
@@ -786,6 +787,8 @@ export const setLoop: Handler = async (req, ctx) => {
       );
     else if (!loop.summary) loop = { ...loop, proposedSummary: summary };
   }
+  // Only with asked (validateLoopSet): the person picks the lead.
+  if (input.lead !== undefined) loop = await withLead(ctx, loop, input.lead, at);
   if (input.cadenceSeconds !== undefined) {
     if (input.asked) {
       loop = await askedCadence(ctx, loop, input.cadenceSeconds, agent, at);
@@ -952,6 +955,29 @@ async function askedCadence(ctx: Ctx, found: Loop, seconds: number, agent: Agent
   return confirmCadence({ ...loop, cadenceChange: { ...c, steps: [{ ...asked!, note: `Asked for in ${agent.name}'s session` }, ...rest] } }, at, true);
 }
 
+/** What a lead loop is told at each run: its job, and where it sees the other loops' work. */
+export function leadNote(project: string): string {
+  return (
+    `This is ${project}'s lead loop (the person picked it on the Loops tab). Give every open task one owner, ` +
+    `a "Loop:" line naming one of the project's loops; hand work to the loops that sit idle; and don't build: ` +
+    `the other loops do. agentctl loop list --game "${project}" shows each loop's runs and idle runs today, the tasks it owns, ` +
+    `the tasks with no owner, and owners that are none of its loops.`
+  );
+}
+
+/**
+ * The loop made its project's lead (the one there was stops being it), or a loop like the others.
+ * A loop with no project has no others to lead.
+ */
+async function withLead(ctx: Ctx, loop: Loop, lead: boolean, at: string): Promise<Loop> {
+  if (!lead) return { ...loop, lead: false };
+  if (!loop.project) throw new HttpError(409, "A loop with no project can't be its lead: it has no other loops to hand work to");
+  const project = loop.project.toLowerCase();
+  const others = (await ctx.store.listLoops(MAX_LOOPS)).filter((l) => l.id !== loop.id && l.lead && (l.project ?? '').toLowerCase() === project);
+  for (const l of others) await ctx.store.putLoop({ ...l, lead: false, updatedAt: at });
+  return { ...loop, lead: true };
+}
+
 /** POST /api/v1/loops/update: the owner edits the instructions, sets the cadence, or pauses it. */
 export const updateLoop: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
@@ -971,6 +997,7 @@ export const updateLoop: Handler = async (req, ctx) => {
   if (input.runSettings !== undefined && JSON.stringify(input.runSettings ?? null) !== JSON.stringify(loop.runSettings ?? null)) loop = { ...loop, runSettings: input.runSettings, runSettingsAt: at };
   // Its home subscription: the heartbeat moves its session there at a quiet moment (subscriptions.ts).
   if (input.subscription !== undefined) loop = { ...loop, subscription: input.subscription };
+  if (input.lead !== undefined) loop = await withLead(ctx, loop, input.lead, at);
   loop = { ...loop, updatedAt: at };
   await ctx.store.putLoop(loop);
   return ok({ loop: (await view(ctx, [loop]))[0]! });

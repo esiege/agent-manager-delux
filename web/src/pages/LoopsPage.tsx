@@ -47,10 +47,11 @@ import {
 import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Group, Indicator, Loader, Pagination, Paper, Popover, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { IconChevronDown, IconChevronRight } from '@tabler/icons-react';
+import { IconChevronDown, IconChevronRight, IconCrown } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { LeadMap, type LoopLook } from '../components/LeadMap';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
 import { LoopReviewButton } from '../components/LoopReview';
 import { LoopRunSettingsButton } from '../components/LoopRunSettings';
@@ -2365,6 +2366,13 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
         <div className="am-loop-ident">
           <Group gap={6} wrap="nowrap" align="center" className="am-loop-name-row">
             <LoopTitle loop={loop} busy={busy} onRename={(title) => change({ title }, title ? `Renamed to ${title}` : `Back to ${loop.name}`, true)} />
+            {loop.lead && (
+              <Tooltip label={`${loop.project}'s lead loop: it gives every task an owner and hands work to the other loops, and doesn't build. The panel above the cards shows what it handed out.`} multiline maw={300}>
+                <Badge variant="filled" color="indigo" tt="none" leftSection={<IconCrown size={11} />} style={{ flexShrink: 0 }}>
+                  Lead
+                </Badge>
+              </Tooltip>
+            )}
             <Tooltip label={problem ? (problem.why[1] ?? problem.why[0]) : status === 'stopped' ? stoppedWhy(loop) : STATUS[status].about} multiline maw={280}>
               <Badge variant="light" color={problem ? PROBLEM_COLOR[problem.level] : STATUS[status].color} tt="none" style={{ flexShrink: 0 }}>
                 {problem ? problem.title : STATUS[status].label}
@@ -2387,6 +2395,29 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           {/* With its agent gone, a new session in the project picks it up by its name, history and all. */}
           {status === 'stopped' && !loop.paused && <RestartLoop loop={loop} onChanged={onChanged} />}
           <LoopReviewButton loop={loop} loops={loops} asks={asks} onChanged={onChanged} />
+          {loop.project && (
+            <Tooltip
+              label={
+                loop.lead
+                  ? `${loop.project}'s lead loop. Click to make it a loop like the others.`
+                  : `Make it ${loop.project}'s lead loop: it gives every task an owner, hands work to the other loops, and doesn't build. Its runs are told so. The project's lead now stops being it.`
+              }
+              multiline
+              maw={300}
+            >
+              <ActionIcon
+                variant={loop.lead ? 'filled' : 'default'}
+                color={loop.lead ? 'indigo' : undefined}
+                size={30}
+                disabled={busy}
+                onClick={() => void change({ lead: !loop.lead }, loop.lead ? 'Not the lead now' : `${loop.project}'s lead loop now: its next run is told`)}
+                aria-label={loop.lead ? `Make ${loop.name} a loop like the others` : `Make ${loop.name} the lead loop`}
+                aria-pressed={Boolean(loop.lead)}
+              >
+                <IconCrown size={14} />
+              </ActionIcon>
+            </Tooltip>
+          )}
           <Tooltip label="Cost and models: everything it uses (its sub-agents and its session between runs too) and what it gets done, by model, on the Reporting tab" multiline maw={280}>
             <ActionIcon
               component={Link}
@@ -2632,7 +2663,18 @@ export function LoopsPage() {
   const asking = loops.filter((l) => asks.get(l.id)?.length).length;
   const rank = (l: LoopView) =>
     statuses.get(l.id) === 'stopped' ? 3 : problems.get(l.id) === 'error' ? 0 : problems.get(l.id) === 'warning' || asks.get(l.id)?.length ? 1 : 2;
-  const shownLoops = [...loops].sort((a, b) => rank(a) - rank(b));
+  // A project's lead comes right after loops that need the person, ahead of the loops it hands work to.
+  const order = (l: LoopView) => (l.lead ? Math.min(rank(l), 1) - 0.5 : rank(l));
+  const shownLoops = [...loops].sort((a, b) => order(a) - order(b));
+  // Each project with a lead gets its map of the work the lead hands out, above the cards.
+  const leads = loops.filter((l) => l.lead && l.project);
+  const look = useCallback(
+    (l: LoopView): LoopLook => {
+      const s = statusOf(l, now);
+      return { label: STATUS[s].label, color: STATUS[s].color, still: s === 'stopped' || s === 'paused' };
+    },
+    [now],
+  );
   const errors = [...problems.values()].filter((p) => p === 'error').length;
   const warnings = [...problems.values()].filter((p) => p === 'warning').length;
   // One cadence for all its loops, when those shown are one project's.
@@ -2702,6 +2744,17 @@ export function LoopsPage() {
           </Group>
           <LoopMetrics all={all} onDays={(value) => update({ days: value === DEFAULT_METRIC_PERIOD ? null : value })} />
           <PendingLoops drafts={pending} now={now} onChanged={refresh} />
+          {leads.map((lead) => (
+            <LeadMap
+              key={lead.id}
+              project={lead.project!}
+              lead={lead}
+              loops={loops.filter((l) => l.project === lead.project)}
+              now={now}
+              look={look}
+              onOpen={(id) => update({ id })}
+            />
+          ))}
           <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md" style={{ alignItems: 'start' }}>
             {shownLoops.map((l) => (
               <LoopCard key={l.id} loop={l} loops={data?.loops ?? loops} asks={asks.get(l.id) ?? []} now={now} open={l.id === openId} all={all} onChanged={refresh} />

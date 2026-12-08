@@ -2670,3 +2670,128 @@ button.am-review-row:hover {
 .am-feedback-option-zoom:focus-visible {
   opacity: 1;
 }
+
+/* The lead loop and the work it hands out (LeadMap): the lead, a ribbon per loop as wide as the
+   open tasks it owns, and the loops' rows. Rows are ROW_H (56px) tall so they meet their ribbons. */
+.am-lead-map {
+  display: grid;
+  grid-template-columns: minmax(170px, 220px) minmax(60px, 1fr) minmax(0, 2.2fr);
+  align-items: stretch;
+}
+.am-lead-node-wrap {
+  display: flex;
+  align-items: center;
+  min-height: var(--am-lead-h);
+}
+.am-lead-node {
+  display: block;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--mantine-color-indigo-filled);
+  border-left-width: 4px;
+  border-radius: 8px;
+  background: var(--mantine-color-indigo-light);
+}
+.am-lead-node:focus-visible,
+.am-lead-row:focus-visible {
+  outline: 2px solid var(--mantine-color-indigo-filled);
+  outline-offset: 2px;
+}
+.am-lead-crown {
+  color: var(--mantine-color-indigo-filled);
+  flex-shrink: 0;
+}
+.am-lead-ribbons {
+  display: block;
+  width: 100%;
+  height: var(--am-lead-h);
+}
+.am-lead-ribbon {
+  fill: var(--mantine-color-indigo-filled);
+  fill-opacity: 0.28;
+  transition: fill-opacity 0.15s;
+}
+.am-lead-ribbon-still {
+  fill: var(--am-series-other);
+}
+.am-lead-ribbon-wait {
+  fill: var(--mantine-color-orange-filled);
+  fill-opacity: 0.16;
+  stroke: var(--mantine-color-orange-filled);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+.am-lead-ribbon-hot {
+  fill-opacity: 0.6;
+}
+.am-lead-rows {
+  display: grid;
+  grid-auto-rows: 56px;
+}
+.am-lead-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 0 10px;
+  border-radius: 6px;
+  border-left: 3px solid transparent;
+  min-width: 0;
+}
+.am-lead-row:hover {
+  background: var(--mantine-color-default-hover);
+}
+.am-lead-row-name {
+  min-width: 0;
+}
+.am-lead-row-wait {
+  border-left: 3px dashed var(--mantine-color-orange-filled);
+}
+.am-lead-row-still {
+  opacity: 0.6;
+}
+.am-lead-row-idle {
+  display: grid;
+  gap: 3px;
+  justify-items: end;
+}
+.am-lead-idle-bar {
+  width: 120px;
+  height: 5px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: repeating-linear-gradient(135deg, var(--am-series-other) 0 2px, transparent 2px 4px);
+}
+.am-lead-idle-bar span {
+  display: block;
+  height: 100%;
+  background: var(--mantine-color-indigo-filled);
+}
+@media (max-width: 48em) {
+  .am-lead-map {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .am-lead-ribbons {
+    display: none;
+  }
+  .am-lead-node-wrap {
+    min-height: 0;
+    margin-bottom: 8px;
+  }
+  .am-lead-rows {
+    grid-auto-rows: auto;
+  }
+  .am-lead-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 8px 10px;
+  }
+  .am-lead-row-idle {
+    justify-items: start;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .am-lead-ribbon {
+    transition: none;
+  }
+}
