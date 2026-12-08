@@ -1,0 +1,47 @@
+/* The Computers subtab's row of PCs: the Tasks tab's project tiles' look (TasksPage.css). */
+
+.am-pc-tiles {
+  display: flex;
+  gap: 10px;
+  padding-bottom: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.am-pc-tile {
+  flex: 0 0 220px;
+  /* A button centers what's in it; a PC with fewer bars keeps its name at the top. */
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-lg);
+  background: var(--mantine-color-body);
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.am-pc-tile:hover {
+  box-shadow: var(--mantine-shadow-sm);
+}
+
+.am-pc-tile[data-selected] {
+  border-color: var(--mantine-primary-color-filled);
+  box-shadow: 0 0 0 1px var(--mantine-primary-color-filled);
+}
+
+.am-pc-tile:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
+/* Its heartbeat came in the last few minutes. */
+.am-pc-live-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mantine-color-teal-filled);
+}
