@@ -17,6 +17,7 @@ import {
   type CadenceChange,
   type CadenceStep,
   LOOP_RESUME_WAIT_MS,
+  MAIN_SUBSCRIPTION,
   LOOP_RESTART_WAIT_MS,
   LOOP_REVIEW_QUESTIONS,
   type LoopReview,
@@ -92,6 +93,7 @@ import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '
 import { pendingLoopDrafts, takeLoopDraft } from './loopDrafts';
 import { handOverFeedback, loopAsksNote } from './feedback';
 import { recountAfter } from './loopAfter';
+import { subscriptionFor } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
 
@@ -967,6 +969,8 @@ export const updateLoop: Handler = async (req, ctx) => {
   // The person's tagline, or theirs cleared: either way the agent's proposal has been seen.
   if (input.summary !== undefined) loop = { ...loop, summary: input.summary ? maskSecrets(input.summary) : null, proposedSummary: null };
   if (input.runSettings !== undefined && JSON.stringify(input.runSettings ?? null) !== JSON.stringify(loop.runSettings ?? null)) loop = { ...loop, runSettings: input.runSettings, runSettingsAt: at };
+  // Its home subscription: the heartbeat moves its session there at a quiet moment (subscriptions.ts).
+  if (input.subscription !== undefined) loop = { ...loop, subscription: input.subscription };
   loop = { ...loop, updatedAt: at };
   await ctx.store.putLoop(loop);
   return ok({ loop: (await view(ctx, [loop]))[0]! });
@@ -1514,7 +1518,8 @@ export const resumeLoop: Handler = async (req, ctx) => {
     const open = Boolean(agent && agent.state !== 'stopped');
     if (open && raw.restart !== true) throw new HttpError(409, 'Its session is still open: comment on the loop instead, and it reads that at its next run');
     if (found.kind !== 'claude-code') throw new HttpError(409, 'Only loops run by Claude Code sessions can be resumed from here');
-    const resume: LoopResume = { at, by: owner.login, machine: found.machine, agentId: found.agentId, sentAt: null, status: null, reason: null, ...(open ? { restart: true } : {}) };
+    const subscription = await subscriptionFor(ctx, found);
+    const resume: LoopResume = { at, by: owner.login, machine: found.machine, agentId: found.agentId, sentAt: null, status: null, reason: null, subscription, ...(open ? { restart: true } : {}) };
     loop = { ...found, paused: open ? found.paused : false, resume, updatedAt: at };
   }
   await ctx.store.putLoop(loop);
@@ -1535,7 +1540,9 @@ export const resumeLoopAck: Handler = async (req, ctx) => {
   // The session reopened with the settings the order carried: applied, unless they changed since it was sent.
   const sent = found.resume.sentAt;
   const applied = raw.status === 'opened' && found.runSettingsAt && sent && sent >= found.runSettingsAt ? { runSettingsAppliedAt: at } : {};
-  const loop: Loop = { ...found, ...applied, resume: { ...found.resume, status: raw.status, reason }, updatedAt: at };
+  // The subscription it opened on: the order's (main for older resumes, which had none).
+  const subscriptionNow = raw.status === 'opened' ? { subscriptionNow: { id: found.resume.subscription ?? MAIN_SUBSCRIPTION, at, auto: Boolean(found.resume.auto) } } : {};
+  const loop: Loop = { ...found, ...applied, ...subscriptionNow, resume: { ...found.resume, status: raw.status, reason }, updatedAt: at };
   await ctx.store.putLoop(loop);
   return ok({ ok: true });
 };
@@ -1558,12 +1565,21 @@ export async function resumeOrdersFor(ctx: Ctx, machine: string, test: boolean):
       if (!test) await ctx.store.putLoop({ ...loop, resume: { ...r, status: 'failed', reason } });
       continue;
     }
-    if (r.restart) {
+    if (r.restart && !r.force) {
       // Only between runs: a request still going is left to finish.
       const agent = await ctx.store.getAgent(r.agentId);
       if (agent && agent.state !== 'stopped' && (agent.state === 'working' || agent.turn?.outcome === 'running')) continue;
     }
-    orders.push({ loop: loop.id, agentId: r.agentId, name: loop.name, cadenceSeconds: settleWanted(loop).cadenceSeconds, runSettings: loop.runSettings ?? null, ...(r.restart ? { restart: true } : {}) });
+    orders.push({
+      loop: loop.id,
+      agentId: r.agentId,
+      name: loop.name,
+      cadenceSeconds: settleWanted(loop).cadenceSeconds,
+      runSettings: loop.runSettings ?? null,
+      ...(r.restart ? { restart: true } : {}),
+      ...(r.subscription !== undefined ? { subscription: r.subscription } : {}),
+      ...(r.force ? { force: true } : {}),
+    });
     if (!test) await ctx.store.putLoop({ ...loop, resume: { ...r, sentAt: now.toISOString() } });
   }
   return orders;

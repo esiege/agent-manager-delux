@@ -252,6 +252,8 @@ export interface HeartbeatInput {
   projectSettings?: import('./projectSettings').ProjectSettingsAck[];
   /** How busy the PC is now: CPU, memory, GPU and disks. Missing from older agentctl. */
   system?: SystemUsage;
+  /** What its sessions saw of their subscriptions' limits since the beat before (status line and usage-limit stops). */
+  subscriptions?: import('./subscriptions').SubscriptionUsageReport[];
   test?: boolean;
 }
 
@@ -1161,6 +1163,10 @@ export interface LoopResumeOrder {
    * session's Claude Code process at a quiet moment between runs, then reopens it as a resume does.
    */
   restart?: boolean;
+  /** The subscription to open it on (subscriptions.ts); missing or null is main. */
+  subscription?: string | null;
+  /** End its session now rather than waiting for a quiet moment: its subscription is full, so it's stuck anyway. */
+  force?: boolean;
 }
 
 /** POST /api/v1/loops/resume-ack, with a machine key: what agentctl did with a resume order. */
@@ -2162,6 +2168,10 @@ export interface Loop {
   runSettingsAt?: string | null;
   /** When the manager last started or resumed its session with them: older than runSettingsAt, they're not applied yet. */
   runSettingsAppliedAt?: string | null;
+  /** Its home subscription (subscriptions.ts), picked on the Subscriptions tab. Unset: main, the account each PC is signed in to. */
+  subscription?: string | null;
+  /** The subscription the manager last opened its session on, and whether failover picked it. Missing: never opened by the manager, so main. */
+  subscriptionNow?: { id: string; at: string; auto: boolean } | null;
   /** The owner set its cadence to follow its runs: after each run it's asked for autoCadenceSeconds(runs). */
   autoCadence?: boolean;
   /** The owner asked to resume it: its PC's heartbeat reopens the session that ran it. */
@@ -2220,6 +2230,12 @@ export interface LoopResume {
   reason: string | null;
   /** Its session was open: the PC ends it between runs first, so it reopens with the loop's settings. */
   restart?: boolean;
+  /** The subscription it reopens on: the one picked when it was asked for (subscriptions.ts). */
+  subscription?: string | null;
+  /** The manager asked for it, to move the loop off a full subscription or back home. */
+  auto?: boolean;
+  /** Ends its session without waiting for a quiet moment (its subscription is full). */
+  force?: boolean;
 }
 
 /** How long a resume order waits for its PC before it's given up. */
@@ -2620,6 +2636,8 @@ export interface LoopUpdateInput {
   summary?: string | null;
   /** Null goes back to the project's settings. */
   runSettings?: import('./loopRunSettings').LoopRunSettings | null;
+  /** Its home subscription's id; null or "main" is main. The manager moves its session there at a quiet moment between runs. */
+  subscription?: string | null;
   /** True sets the cadence its runs take (autoCadenceSeconds), and keeps it there; a cadenceSeconds turns it off. */
   autoCadence?: boolean;
 }

@@ -30,6 +30,11 @@ export interface Config {
    */
   autoUpdate?: boolean;
   /**
+   * False after `agentctl install --no-usage-line`: agentctl doesn't add its status line, which
+   * shows the subscription's limits and keeps them for the Subscriptions tab (limits.ts).
+   */
+  usageLine?: boolean;
+  /**
    * False in the config file: this PC doesn't write the owner's project settings into its projects'
    * .claude/settings.local.json (projectSettings.ts). On unless turned off.
    */

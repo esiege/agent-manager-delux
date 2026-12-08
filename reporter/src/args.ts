@@ -15,6 +15,8 @@ export const SWITCHES = new Set([
   'no-approvals',
   'auto-update',
   'no-auto-update',
+  'usage-line',
+  'no-usage-line',
   // What a self-update runs install with (selfupdate.ts).
   'after-update',
   'json',

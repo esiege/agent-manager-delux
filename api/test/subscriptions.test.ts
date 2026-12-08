@@ -1,0 +1,99 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { OWNER_WRITE_HEADER, type CreateKeyResponse, type HeartbeatResponse, type LoopRunResponse, type LoopsResponse, type SubscriptionsResponse } from '@agent-manager-delux/shared';
+import { resetAuthState } from '../src/auth';
+import { heartbeat, report } from '../src/handlers/ingest';
+import { createKey } from '../src/handlers/keys';
+import { listLoops, resumeLoopAck, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { listSubscriptions, saveSubscriptions } from '../src/handlers/subscriptions';
+import { guarded, type Ctx, type Handler, type Req } from '../src/http';
+import { MemoryStore } from '../src/store/memory';
+
+const OWNER = 'owner@example.com';
+const SESSION = 'pc/claude/s1';
+
+let clock: Date;
+let ctx: Ctx;
+let key: string;
+
+function call(handler: Handler, method: string, path: string, opts: { body?: unknown; key?: string; owner?: boolean } = {}) {
+  const headers = new Headers({ host: 'manager.test', 'x-forwarded-proto': 'https' });
+  if (opts.key) headers.set('x-agent-manager-key', opts.key);
+  if (opts.owner) {
+    headers.set('x-ms-client-principal', Buffer.from(JSON.stringify({ identityProvider: 'github', userDetails: OWNER })).toString('base64'));
+    if (method === 'POST') headers.set(OWNER_WRITE_HEADER, '1');
+  }
+  const req: Req = { method, url: `https://manager.test${path}`, headers, body: opts.body === undefined ? '' : JSON.stringify(opts.body) };
+  return guarded(handler, () => {})(req, ctx);
+}
+
+const tick = (minutes: number) => (clock = new Date(clock.getTime() + minutes * 60_000));
+const send = (body: Record<string, unknown>) => call(report, 'POST', '/api/v1/report', { key, body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', ...body } });
+const owner = (handler: Handler, path: string, body: unknown) => call(handler, 'POST', path, { owner: true, body });
+const loops = async () => ((await call(listLoops, 'GET', '/api/v1/loops', { owner: true })).body as LoopsResponse).loops;
+const beat = async (subscriptions?: unknown[]) =>
+  ((await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION], ...(subscriptions ? { subscriptions } : {}) } })).body as HeartbeatResponse).resume;
+const week = (usedPercent: number) => ({ usedPercent, resetsAt: '2026-12-14T09:00:00.000Z' });
+const LIST = [
+  { id: 'main', name: 'Main account' },
+  { id: 'second', name: 'Second Ultra' },
+];
+
+beforeEach(async () => {
+  resetAuthState();
+  clock = new Date('2026-12-08T12:00:00Z');
+  ctx = { store: new MemoryStore(undefined, () => clock), now: () => clock, env: { OWNER_LOGINS: OWNER } };
+  key = ((await call(createKey, 'POST', '/api/v1/keys', { owner: true, body: { name: 'pc-studio' } })).body as CreateKeyResponse).secret;
+  await send({ name: 'Beaverlogger', project: 'Twisted Vanworld', state: 'working', turn: 'start' });
+});
+
+describe('subscriptions', () => {
+  it('starts with main alone, and takes a list that keeps main', async () => {
+    const got = (await call(listSubscriptions, 'GET', '/api/v1/subscriptions', { owner: true })).body as SubscriptionsResponse;
+    expect(got.settings.subscriptions).toEqual([{ id: 'main', name: 'Main account' }]);
+    expect((await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: [{ id: 'second', name: 'S' }], failover: true, switchAt: 95 })).status).toBe(400);
+    expect((await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: LIST, failover: true, switchAt: 95 })).status).toBe(200);
+    // A PC can't change them.
+    expect((await call(saveSubscriptions, 'POST', '/api/v1/subscriptions', { key, body: { subscriptions: LIST, failover: true, switchAt: 95 } })).status).toBe(401);
+  });
+
+  it('moves a loop off a full subscription, and back home once home resets', async () => {
+    await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: LIST, failover: true, switchAt: 95 });
+    const { stored } = (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass' } })).body as LoopRunResponse;
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    // Main has room: it stays.
+    expect(await beat([{ subscription: 'main', agentId: SESSION, at: clock.toISOString(), sevenDay: week(80) }])).toBeUndefined();
+    // Main is full: its PC is asked to restart it on the second, at a quiet moment.
+    tick(1);
+    expect(await beat([{ subscription: 'main', agentId: SESSION, at: clock.toISOString(), sevenDay: week(96) }])).toEqual([
+      { loop: stored.id, agentId: SESSION, name: 'Balance pass', cadenceSeconds: null, runSettings: null, restart: true, subscription: 'second' },
+    ]);
+    await call(resumeLoopAck, 'POST', '/api/v1/loops/resume-ack', { key, body: { loop: stored.id, machine: 'pc', status: 'opened' } });
+    expect((await loops())[0]!.subscriptionNow).toMatchObject({ id: 'second', auto: true });
+    const usage = ((await call(listSubscriptions, 'GET', '/api/v1/subscriptions', { owner: true })).body as SubscriptionsResponse).usage;
+    expect(usage).toEqual([expect.objectContaining({ subscription: 'main', machine: 'pc', sevenDay: week(96) })]);
+    // Home resets: back it goes.
+    clock = new Date('2026-12-14T10:00:00Z');
+    expect(await beat()).toEqual([expect.objectContaining({ restart: true, subscription: 'main' })]);
+  });
+
+  it('ends a session stuck at its limit without waiting for a quiet moment', async () => {
+    await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: LIST, failover: true, switchAt: 95 });
+    await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass' } });
+    // Mid-run, and its request stopped at the limit.
+    expect(await beat([{ subscription: 'main', agentId: SESSION, at: clock.toISOString(), hitLimitAt: clock.toISOString() }])).toEqual([
+      expect.objectContaining({ restart: true, subscription: 'second', force: true }),
+    ]);
+  });
+
+  it('moves a loop to the home picked for it, with failover off too', async () => {
+    await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: LIST, failover: false, switchAt: 95 });
+    const { stored } = (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass' } })).body as LoopRunResponse;
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    expect(await beat()).toBeUndefined();
+    expect((await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, subscription: 'Not an id' })).status).toBe(400);
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, subscription: 'second' });
+    expect(await beat([{ subscription: 'second', agentId: 'pc/claude/other', at: clock.toISOString(), sevenDay: week(99) }])).toEqual([
+      expect.objectContaining({ restart: true, subscription: 'second' }),
+    ]);
+  });
+});

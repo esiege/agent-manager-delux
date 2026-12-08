@@ -3,6 +3,7 @@
 
 import type { ProjectSettingsAck } from './projectSettings';
 import { checkLoopRunSettings } from './loopRunSettings';
+import { MAIN_SUBSCRIPTION, SUBSCRIPTION_ID, checkUsageReport, type SubscriptionUsageReport } from './subscriptions';
 import {
   AGENTCTL_UPDATE_STATUSES,
   AGENT_KINDS,
@@ -453,6 +454,9 @@ export function validateHeartbeat(body: unknown): Result<HeartbeatInput> {
     const projectSettings = readProjectSettingsAcks(r.get('projectSettings'));
     const system = readSystemUsage(r.get('system'));
     if (r.get('system') !== undefined && !system) r.warnings.push('system was ignored: it did not read as CPU, memory, GPU and disk use');
+    // Checked one by one where they're kept (recordSubscriptionUsage): a bad one is dropped, not the beat.
+    const limits = r.get('subscriptions');
+    const subscriptions = Array.isArray(limits) ? limits.map(checkUsageReport).filter((u): u is SubscriptionUsageReport => u !== null).slice(0, 50) : [];
     const extra = r.unknownKeys();
     if (extra.length) r.warnings.push(`Unknown field(s) ${extra.join(', ')} were ignored`);
     const value: HeartbeatInput = { machine, kind, agentIds: [...new Set(agentIds)] };
@@ -460,6 +464,7 @@ export function validateHeartbeat(body: unknown): Result<HeartbeatInput> {
     if (at !== undefined) value.at = at;
     if (agentctl) value.agentctl = agentctl;
     if (system) value.system = system;
+    if (subscriptions.length) value.subscriptions = subscriptions;
     if (test !== undefined) value.test = test;
     return value;
   });
@@ -1144,8 +1149,22 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
     }
     const auto = r.optionalBool('autoCadence');
     if (auto !== undefined) value.autoCadence = auto;
-    if (value.instructions === undefined && value.cadenceSeconds === undefined && paused === undefined && value.title === undefined && value.summary === undefined && value.runSettings === undefined && auto === undefined) {
-      throw new Invalid('Give instructions, cadenceSeconds, paused, title, summary, runSettings or autoCadence');
+    const subscription = r.get('subscription');
+    if (subscription !== undefined) {
+      if (subscription !== null && (typeof subscription !== 'string' || !SUBSCRIPTION_ID.test(subscription))) throw new Invalid('subscription must be the id of one on the Subscriptions tab');
+      value.subscription = subscription === MAIN_SUBSCRIPTION ? null : subscription;
+    }
+    if (
+      value.instructions === undefined &&
+      value.cadenceSeconds === undefined &&
+      paused === undefined &&
+      value.title === undefined &&
+      value.summary === undefined &&
+      value.runSettings === undefined &&
+      auto === undefined &&
+      value.subscription === undefined
+    ) {
+      throw new Invalid('Give instructions, cadenceSeconds, paused, title, summary, runSettings, autoCadence or subscription');
     }
     return value;
   });

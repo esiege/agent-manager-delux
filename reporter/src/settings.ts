@@ -101,3 +101,31 @@ export function hasAgentctlHooks(settings: Json): boolean {
     (hooks[event] ?? []).some((g) => Array.isArray(g.hooks) && g.hooks.some(isOurs)),
   );
 }
+
+/** agentctl's status line: it runs some agentctl.js with the "statusline" command. */
+function isOurStatusLine(line: unknown): boolean {
+  const command = (line as Json | undefined)?.command;
+  return typeof command === 'string' && /agentctl\.js["']?\s+statusline$/i.test(command.trim());
+}
+
+/** True when the status line is agentctl's. */
+export function hasAgentctlStatusLine(settings: Json): boolean {
+  return isOurStatusLine(settings.statusLine);
+}
+
+/**
+ * Settings with agentctl's status line (`on`) or without it. It shows the session's subscription
+ * limits and keeps them for the manager (limits.ts). A status line of the person's own is left
+ * alone either way: then the limits come only from usage-limit stops.
+ */
+export function withAgentctlStatusLine(settings: Json, nodePath: string, scriptPath: string, on: boolean): Json {
+  const current = settings.statusLine;
+  if (current !== undefined && !isOurStatusLine(current)) return settings;
+  if (!on) {
+    if (current === undefined) return settings;
+    const out = { ...settings };
+    delete out.statusLine;
+    return out;
+  }
+  return { ...settings, statusLine: { type: 'command', command: `"${nodePath}" "${scriptPath}" statusline` } };
+}

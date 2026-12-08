@@ -11,6 +11,7 @@ import { loopWindowMs, parseCadence, type PermissionDecision, type WorkType } fr
 import { existsSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { readJsonFile, writeJsonFile } from './files';
+import type { LimitsRecord } from './limits';
 import type { ManagerStep } from './managerUsage';
 import { paths } from './paths';
 
@@ -111,6 +112,7 @@ const sessionFile = (sessionId: string) => join(dirOf(sessionId), 'session.json'
 const subFile = (sessionId: string, subId: string) => join(dirOf(sessionId), `sub-${safe(subId)}.json`);
 const contextFile = (sessionId: string) => join(dirOf(sessionId), 'context.json');
 const inboxFile = (sessionId: string) => join(dirOf(sessionId), 'inbox.json');
+const limitsFile = (sessionId: string) => join(dirOf(sessionId), 'limits.json');
 const sendFile = (sessionId: string, agentId: string) =>
   join(dirOf(sessionId), `send-${safe(agentId.split('/').pop() ?? 'main')}.json`);
 
@@ -156,6 +158,18 @@ export function readContext(sessionId: string): SessionContext {
 
 export function writeContext(sessionId: string, context: SessionContext) {
   writeJsonFile(contextFile(sessionId), context);
+}
+
+/** What the session last saw of its subscription's limits (limits.ts). */
+export function readLimits(sessionId: string): LimitsRecord | null {
+  return readJsonFile<LimitsRecord>(limitsFile(sessionId));
+}
+
+/** Kept only for a session agentctl knows: its folder is there. */
+export function writeLimits(sessionId: string, limits: LimitsRecord): boolean {
+  if (!existsSync(dirOf(sessionId))) return false;
+  writeJsonFile(limitsFile(sessionId), limits);
+  return true;
 }
 
 export function readInbox(sessionId: string): InboxRecord | null {

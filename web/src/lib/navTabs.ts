@@ -13,6 +13,7 @@ import {
   IconRepeat,
   IconRobot,
   IconRocket,
+  IconUsers,
   type Icon,
 } from '@tabler/icons-react';
 import { useMemo, useSyncExternalStore } from 'react';
@@ -31,6 +32,7 @@ export const TABS: readonly NavTab[] = [
   { to: '/feedback', label: 'Feedback', icon: IconMessageQuestion },
   { to: '/releases', label: 'Releases', icon: IconRocket },
   { to: '/loops', label: 'Loops', icon: IconRepeat },
+  { to: '/subscriptions', label: 'Subscriptions', icon: IconUsers },
   { to: '/reporting', label: 'Reporting', icon: IconChartHistogram },
   { to: '/performance', label: 'Runtime', icon: IconGauge },
   { to: '/agents', label: 'Agents', icon: IconRobot },
