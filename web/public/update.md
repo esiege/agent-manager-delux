@@ -1,6 +1,6 @@
 # Agent Manager Delux: update to the latest
 
-Updated: **2026-12-07** · Instructions version: **26**
+Updated: **2026-12-08** · Instructions version: **27**
 
 You are an AI agent on a PC that already reports to Agent Manager Delux, and the person wants this PC on the latest version. This page tells you how. It takes a minute and changes nothing else on the PC. (Setting up a new PC? Use `$MANAGER_URL/instructions.md` instead.)
 
@@ -12,7 +12,7 @@ Run:
 node "$HOME/.agent-manager/agentctl.js" version
 ```
 
-- It prints `agentctl, instructions version 26 (2026-12-07)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
+- It prints `agentctl, instructions version 27 (2026-12-08)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
 - It prints an older version, a version without a date, or nothing (the file is missing): follow the steps below. If the file is missing, this PC was never set up: follow `$MANAGER_URL/instructions.md` instead.
 
 - **`$MANAGER_URL`** below means the address you fetched this page from, without `/update.md` (for example `https://agents.example.net`).
@@ -47,7 +47,7 @@ Don't read all of `$MANAGER_URL/instructions.md` for this: `changes` prints just
    node "$HOME/.agent-manager/agentctl.js" install --allow-messages
    ```
 4. Check:
-   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 26`.
+   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 27`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Updates: on`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Hooks: installed`, `Messages: on` and `Connection: OK`.
 5. Update the `## Agent Manager Delux` section (older installs call it `## Agent Manager`) of the user's `~/.claude/CLAUDE.md` (and of the project's `CLAUDE.md`, if it has one) to the text below. Replace the old section rather than adding a second one; add it if there is none. Leave the rest of the file alone.
@@ -87,6 +87,8 @@ Don't read all of `$MANAGER_URL/instructions.md` for this: `changes` prints just
      something another loop has.
      End every run's final message with a line of its own: `Run: <one line: what this run did>`, or
      `Idle: <why>` if there was nothing to do. That line ends the run.
+     A loop never waits on the person: when a run needs their decision or go, ask on the Feedback
+     tab, go with your default, or take the next task. Waiting on an answer is no reason to idle.
    - An agentctl call in a command of its own costs a whole extra request that reads your context
      again. Put each one in the same command as the work next to it, joined with `;`
      (`node "$HOME/.agent-manager/agentctl.js" loop status Build; npm run build`).
@@ -108,4 +110,4 @@ Then do step 5 yourself if you can, or show the person the new section to paste.
 
 ## Any other agent or service
 
-Nothing to install. Version 26 adds an optional `loopEnd` (`{"note", "idle"}`) to a report that ends a loop's request (with `loop` and `"turn": "end"`): it ends the run as `POST /api/v1/loops/end` would, in the same call. Version 14 adds an optional `product` to releases (the game's guide or site, with `project` staying the game) and `POST /api/v1/releases/move`. Version 13 changes two loop rules: send a loop's existing instructions as they are, and while a loop is `paused` run it every 30 minutes. Version 12 adds an optional `type` (`game`, `website`, `artifact`) to releases. Version 11 adds nothing for you (approvals are for Claude Code sessions). Version 10 adds `POST /api/v1/loops/status`. Version 9 adds loops: see "Loops" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 8 adds `releasedAt` and screenshots (`POST /api/v1/releases/screenshot`) to releases, and lets a resend correct only the fields it gives. Version 7 adds releases: see "Releases" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 6 only changes agentctl. Version 5 adds captions, groups, replacements and "n/a" ratings to feedback requests, and `POST /api/v1/feedback/ready`. Version 4 adds feedback requests: see "Feedback" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 3 adds two optional report fields: `workType` (the kind of work you're doing) and `usage` (the tokens you used, if you know them). Version 2 added `story`, `task`, `prompt`, `turn` (`start` and `end` of a request) and `result` (the report of finished work). See "Report" in `$MANAGER_URL/instructions.md` for what each one means, start sending the ones that fit, and send `"instructionsVersion": 14` with your reports.
+Nothing to install. Version 27 changes one loop rule: a loop never waits on the person's answer (it goes with its default, or takes the next task), and `POST /api/v1/loops/run` lists its unanswered questions in `warnings`. Version 26 adds an optional `loopEnd` (`{"note", "idle"}`) to a report that ends a loop's request (with `loop` and `"turn": "end"`): it ends the run as `POST /api/v1/loops/end` would, in the same call. Version 14 adds an optional `product` to releases (the game's guide or site, with `project` staying the game) and `POST /api/v1/releases/move`. Version 13 changes two loop rules: send a loop's existing instructions as they are, and while a loop is `paused` run it every 30 minutes. Version 12 adds an optional `type` (`game`, `website`, `artifact`) to releases. Version 11 adds nothing for you (approvals are for Claude Code sessions). Version 10 adds `POST /api/v1/loops/status`. Version 9 adds loops: see "Loops" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 8 adds `releasedAt` and screenshots (`POST /api/v1/releases/screenshot`) to releases, and lets a resend correct only the fields it gives. Version 7 adds releases: see "Releases" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 6 only changes agentctl. Version 5 adds captions, groups, replacements and "n/a" ratings to feedback requests, and `POST /api/v1/feedback/ready`. Version 4 adds feedback requests: see "Feedback" under "Any other agent or service" in `$MANAGER_URL/instructions.md`. Version 3 adds two optional report fields: `workType` (the kind of work you're doing) and `usage` (the tokens you used, if you know them). Version 2 added `story`, `task`, `prompt`, `turn` (`start` and `end` of a request) and `result` (the report of finished work). See "Report" in `$MANAGER_URL/instructions.md` for what each one means, start sending the ones that fit, and send `"instructionsVersion": 14` with your reports.

@@ -30,6 +30,8 @@ import {
   readFeedbackForm,
   readFeedbackNotes,
   isRunning,
+  loopAsks,
+  shortSpan,
   type Agent,
   type AgentEvent,
   type AgentMessage,
@@ -154,12 +156,34 @@ async function notifyOnce(ctx: Ctx, f: Feedback, origin: string): Promise<Feedba
 
 /** POST /api/v1/feedback: an agent asks for feedback. */
 /** The loop the agent's session ran last (a sub-agent's, its parent's), or null when it ran none. */
-async function sessionLoop(ctx: Ctx, agent: Agent): Promise<FeedbackLoop | null> {
+async function sessionLoopRecord(ctx: Ctx, agent: Agent): Promise<Loop | null> {
   const session = agent.parentId ? await ctx.store.getAgent(agent.parentId) : agent;
   const ran = session?.loopRan;
-  if (!ran) return null;
-  const loop = await ctx.store.getLoop(ran.id);
-  return loop ? { id: loop.id, name: loop.title || loop.name, project: loop.project } : null;
+  return ran ? ctx.store.getLoop(ran.id) : null;
+}
+
+async function sessionLoop(ctx: Ctx, agent: Agent): Promise<FeedbackLoop | null> {
+  const loop = await sessionLoopRecord(ctx, agent);
+  return loop ? loopTag(loop) : null;
+}
+
+/**
+ * A loop's questions still waiting on the person, for its run's output: a loop never waits on
+ * one, so the run is told to go on with its default, or with the next task.
+ */
+export async function loopAsksNote(ctx: Ctx, loop: Loop, keyName: string, now: Date): Promise<string[]> {
+  const asks = loopAsks(loop, await ctx.store.listFeedbackFor(keyName));
+  if (!asks.length) return [];
+  const one = asks.length === 1;
+  const list = asks
+    .slice(0, 5)
+    .map((f) => `"${f.title}" (asked ${shortSpan(Math.max(0, now.getTime() - Date.parse(f.createdAt)) / 1000)} ago)`)
+    .join(', ');
+  return [
+    `${one ? 'Your question' : `Your ${asks.length} questions`} on the Feedback tab ${one ? 'has' : 'have'} no answer yet: ${list}. ` +
+      `A loop never waits on the person: go with the default you named${one ? '' : ' in each'}, or, if that can't start yet, take the next task. ` +
+      "Don't end runs Idle to wait for an answer: it comes into this session when it's given.",
+  ];
 }
 
 export const createFeedback: Handler = async (req, ctx) => {
@@ -187,6 +211,7 @@ export const createFeedback: Handler = async (req, ctx) => {
   const replaced = supersedes ? await ownRequest(ctx, supersedes, key.name) : null;
 
   const at = ctx.now().toISOString();
+  const asking = await sessionLoopRecord(ctx, agent);
   const feedback: Feedback = {
     id: randomUUID(),
     agentId,
@@ -214,10 +239,17 @@ export const createFeedback: Handler = async (req, ctx) => {
     delivery: null,
     messageId: null,
     keyName: key.name,
-    loop: await sessionLoop(ctx, agent),
+    loop: asking ? loopTag(asking) : null,
   };
   const origin = publicOrigin(req, ctx.env);
   const warnings = [...notes, ...(ctx.media ? [] : ["Pictures, clips and sounds aren't set up on this Agent Manager Delux, so only text can be added"])];
+  // Asked during a run of a loop: the loop carries on without the answer.
+  const run = asking?.runs[0];
+  if (asking && run && !run.endedAt && run.agentId === (agent.parentId ?? agent.id)) {
+    warnings.push(
+      `This session is running the loop "${asking.title || asking.name}", and a loop never waits on the person: go with your default and carry on, or take the next task. The answer comes into this session when it's given.`,
+    );
+  }
   const url = feedbackPage(origin, feedback.id);
   // blockerUrl: what agentctl versions from before feedback print.
   const res: FeedbackCreateResponse & { blockerUrl: string } = { ok: true, test, stored: feedback, warnings, feedbackUrl: url, blockerUrl: url };
