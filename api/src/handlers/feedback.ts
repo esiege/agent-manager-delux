@@ -46,6 +46,7 @@ import {
   type FeedbackMediaType,
   type FeedbackStatus,
   type FeedbackStep,
+  type Loop,
   type Release,
 } from '@agent-manager-delux/shared';
 import { feedbackPage, linkMediaUrl, notifyFeedback } from '../alerts';
@@ -535,14 +536,84 @@ async function answer(ctx: Ctx, found: Feedback, by: string, via: 'site' | 'emai
     const message = await queueMessage(ctx, agent, answerText(next, by), by, `${verb} by ${by}: ${preview(found.title)}`, found.id);
     next = { ...next, messageId: message.id, delivery: `Sent to the session as a message. It arrives if messages are on for ${found.machine}.` };
   } else {
-    const why = refused!.charAt(0).toLowerCase() + refused!.slice(1);
-    next = { ...next, delivery: `Not sent as a message: ${why}. The agent sees it when it checks its feedback.` };
+    const why = lowerFirst(refused!);
+    const verb = action === 'send' ? 'Feedback sent' : 'Feedback dismissed';
+    const toLoop = agent ? await answerToLoop(ctx, agent, next, by, verb, why, now) : null;
+    next = toLoop ?? { ...next, delivery: `Not sent as a message: ${why}. The agent sees it when it checks its feedback.` };
   }
   await ctx.store.putFeedback(next);
   await ctx.store.addEvents([
     feedbackEvent(found.agentId, `Feedback ${action === 'send' ? 'sent' : 'dismissed'} by ${by}${via === 'email' ? ' (from an email)' : ''}: ${preview(found.title)}`, at),
   ]);
   return next;
+}
+
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
+/** The request, now the given session's: its answer goes there, and the session moves it on. */
+function readdress(f: Feedback, to: Agent): Feedback {
+  return { ...f, agentId: to.id, agentName: to.name, kind: to.kind, machine: to.machine };
+}
+
+/**
+ * An answer the session that asked can't take (it has stopped, say), from a session that ran a
+ * loop: it goes to the session running the loop now if that one takes messages, or else waits for
+ * the loop's next run (handOverFeedback). Null when the session ran no loop.
+ */
+async function answerToLoop(ctx: Ctx, agent: Agent, f: Feedback, by: string, verb: string, why: string, now: Date): Promise<Feedback | null> {
+  const loop = agent.loopRan ? await ctx.store.getLoop(agent.loopRan.id) : null;
+  if (!loop) return null;
+  const name = loop.title || loop.name;
+  if (loop.agentId !== agent.id && loop.keyName === f.keyName) {
+    const current = await ctx.store.getAgent(loop.agentId);
+    if (current && !whyNoMessages(current, now)) {
+      const moved = readdress(f, current);
+      const message = await queueMessage(ctx, current, answerText(moved, by), by, `${verb} by ${by}: ${preview(f.title)}`, f.id);
+      return {
+        ...moved,
+        messageId: message.id,
+        delivery: `The session that asked can't take it (${why}), so it went to the session running the loop "${name}" now, as a message. It arrives if messages are on for ${current.machine}.`,
+      };
+    }
+  }
+  const waiting = [...new Set([...(loop.feedbackWaiting ?? []), f.id])].slice(-LIMITS.loopCommentsKept);
+  await ctx.store.putLoop({ ...loop, feedbackWaiting: waiting });
+  return { ...f, delivery: `Waiting for the next run of the loop "${name}": ${why}.` };
+}
+
+/**
+ * At a loop's run: answers its earlier sessions couldn't take, and those answered while it had no
+ * session taking messages (Loop.feedbackWaiting), go to the session running it now. Each becomes
+ * that session's, and the answer is printed in the run's output (a line of `warnings`), so the
+ * request shows as viewed. Looked for only when something waits or the loop changed session. Gives
+ * the loop without the waiting list, and the lines to print.
+ */
+export async function handOverFeedback(ctx: Ctx, loop: Loop, before: Loop | null, agent: Agent, keyName: string, now: Date): Promise<{ loop: Loop; lines: string[] }> {
+  const waiting = new Set(loop.feedbackWaiting ?? []);
+  const moved = before !== null && before.agentId !== agent.id;
+  if (!waiting.size && !moved) return { loop, lines: [] };
+  const earlier = new Set([...(before?.runs ?? []).map((r) => r.agentId), ...(before ? [before.agentId] : [])]);
+  earlier.delete(agent.id);
+  const list = await ctx.store.listFeedbackFor(keyName);
+  const answered = list.filter(
+    (f) => (f.status === 'sent' || f.status === 'dismissed') && (waiting.has(f.id) || earlier.has(f.agentId) || f.loop?.id === loop.id),
+  );
+  // An answer already on its way as a message arrives by itself.
+  const sentAs = await ctx.store.getMessages(answered.flatMap((f) => (f.messageId ? [f.messageId] : []))).catch((): AgentMessage[] => []);
+  const onItsWay = new Set(sentAs.filter((m) => m.status === 'pending' && m.expiresAt > now.toISOString()).map((m) => m.feedbackId));
+  const at = now.toISOString();
+  const name = loop.title || loop.name;
+  const lines: string[] = [];
+  for (const f of answered.reverse()) {
+    if (onItsWay.has(f.id)) continue;
+    const by = f.response?.by ?? [...f.history].reverse().find((s) => s.status === 'sent' || s.status === 'dismissed')?.by ?? 'The person';
+    const mine = { ...readdress(f, agent), messageId: null, delivery: `The session that asked had stopped, so the loop "${name}" got it at its next run (${agent.name}).` };
+    await ctx.store.putFeedback(mine);
+    lines.push(`Feedback that came while this loop had no session, for this run to act on.\n${answerText(mine, by)}`);
+    await markViewed(ctx, f.id, at);
+  }
+  const { feedbackWaiting: _done, ...rest } = loop;
+  return { loop: rest, lines };
 }
 
 /**

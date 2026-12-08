@@ -89,6 +89,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { pendingLoopDrafts, takeLoopDraft } from './loopDrafts';
+import { handOverFeedback } from './feedback';
 import { recountAfter } from './loopAfter';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
@@ -599,6 +600,12 @@ export const startLoopRun: Handler = async (req, ctx) => {
     status,
     updatedAt: at,
   };
+  if (!input.test) {
+    // Feedback its earlier sessions couldn't take comes to this one, printed in the run's output.
+    const handed = await handOverFeedback(ctx, loop, existing, agent, key.name, ctx.now());
+    loop = handed.loop;
+    warnings.push(...handed.lines);
+  }
   const loopUrl = loopPage(publicOrigin(req, ctx.env), id);
   const body: LoopRunResponse = {
     ok: true,
