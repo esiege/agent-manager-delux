@@ -958,7 +958,7 @@ async function askedCadence(ctx: Ctx, found: Loop, seconds: number, agent: Agent
 /** What a lead loop is told at each run: its job, and where it sees the other loops' work. */
 export function leadNote(project: string): string {
   return (
-    `This is ${project}'s lead loop (the person picked it on the Loops tab). Give every open task one owner, ` +
+    `This is ${project}'s lead loop (marked on the Loops tab). Give every open task one owner, ` +
     `a "Loop:" line naming one of the project's loops; hand work to the loops that sit idle; and don't build: ` +
     `the other loops do. agentctl loop list --game "${project}" shows each loop's runs and idle runs today, the tasks it owns, ` +
     `the tasks with no owner, and owners that are none of its loops.`
