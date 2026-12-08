@@ -11,7 +11,7 @@
 //    whose session may only have imported it); else the session.
 // 5. The person.
 
-import { doneDateUnknown, type LoopView, type TaskSummary } from '@agent-manager-delux/shared';
+import { doneDateUnknown, loopWords, type LoopView, type TaskSummary } from '@agent-manager-delux/shared';
 import { bucketFor, bucketKey, bucketStart, nextBucket, periodStart, type TaskBucket } from './taskMetrics';
 
 /** Who closed a task: a loop of the project (by id), or someone or something else, by name. */
@@ -26,12 +26,7 @@ export const OTHER = 'other';
 export const FILES = 'files';
 
 const fold = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
-/** "Boss loop", "boss", "BOSS-loop" → "boss". */
-export const loopWords = (s: string): string =>
-  fold(s)
-    .replace(/[\s_-]+/g, ' ')
-    .replace(/ ?loop$/, '')
-    .trim();
+export { loopWords };
 
 export const loopName = (l: Pick<LoopView, 'name' | 'title'>) => l.title?.trim() || l.name;
 
