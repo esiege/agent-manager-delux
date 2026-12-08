@@ -25,7 +25,7 @@ import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api, feedbackMediaUrl, releaseScreenshotUrl } from '../lib/api';
 import { agentPath } from '../lib/labels';
 import { mediaTypeOf, whyNotAttach } from '../lib/media';
-import { notifyError, notifySuccess } from '../lib/notify';
+import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
 
@@ -88,6 +88,9 @@ interface NoteDraft {
   pictures: { file: File; preview: string }[];
 }
 
+/** A note answered that no session has: its session stopped, so it waits (Feedback.delivery says for what). */
+const waiting = (f: Feedback) => (f.status === 'sent' || f.status === 'dismissed') && !f.messageId;
+
 /** A note with only pictures still needs words for the agent. */
 const noteText = (d: NoteDraft) => d.text.trim() || (d.pictures.length ? (d.pictures.length === 1 ? 'See the picture.' : 'See the pictures.') : '');
 
@@ -126,10 +129,12 @@ function PlaytestNotes({ release, sent, onSaved }: { release: Release; sent: Fee
     setBusy(true);
     // Sent so far, so a failure part-way doesn't send those again on the next try.
     const done = new Set<NoteDraft>();
+    // Where the notes went: a note its session can't take yet says what it waits for.
+    let waitingNote: Feedback | undefined;
     try {
       const plain = filled.filter((d) => d.pictures.length === 0);
       if (plain.length) {
-        await api.addReleaseNotes(release.id, plain.map(noteText));
+        waitingNote = (await api.addReleaseNotes(release.id, plain.map(noteText))).feedback.find(waiting);
         plain.forEach((d) => done.add(d));
       }
       // A note with pictures is held open while they upload, then sent, so the agent is told about them.
@@ -138,9 +143,11 @@ function PlaytestNotes({ release, sent, onSaved }: { release: Release; sent: Fee
         if (!held) throw new Error("The note wasn't saved");
         done.add(d);
         for (const p of d.pictures) await api.addAnswerMedia(held.id, p.file, mediaTypeOf(p.file) ?? p.file.type);
-        await api.respondFeedback({ id: held.id, action: 'send', note: noteText(d) });
+        const sent = (await api.respondFeedback({ id: held.id, action: 'send', note: noteText(d) })).feedback;
+        if (waiting(sent)) waitingNote = sent;
       }
-      notifySuccess(filled.length === 1 ? 'Note sent to the agent' : `${filled.length} notes sent to the agent`);
+      if (waitingNote?.delivery) notifyInfo(waitingNote.delivery, filled.length === 1 ? 'Note saved, not delivered yet' : 'Notes saved, not delivered yet');
+      else notifySuccess(filled.length === 1 ? 'Note sent to the agent' : `${filled.length} notes sent to the agent`);
       setDrafts([]);
     } catch (err) {
       notifyError(err, done.size ? "Couldn't finish a note: it's waiting on the Feedback tab, where you can attach its pictures and send it" : "Couldn't save the notes");
@@ -159,13 +166,18 @@ function PlaytestNotes({ release, sent, onSaved }: { release: Release; sent: Fee
         {sent.map((f) => (
           <div key={f.id}>
             <Group gap="xs" wrap="nowrap" align="flex-start">
-              <Badge size="xs" variant="light" color={f.status === 'closed' ? 'green' : 'blue'} tt="none" mt={3} style={{ flexShrink: 0 }}>
-                {FEEDBACK_STATUS_LABEL[f.status]}
+              <Badge size="xs" variant="light" color={f.status === 'closed' ? 'green' : waiting(f) ? 'orange' : 'blue'} tt="none" mt={3} style={{ flexShrink: 0 }}>
+                {waiting(f) ? 'Waiting' : FEEDBACK_STATUS_LABEL[f.status]}
               </Badge>
               <Anchor component={Link} to={`/feedback?id=${encodeURIComponent(f.id)}`} size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                 {f.response?.note ?? f.draft?.note ?? f.title}
               </Anchor>
             </Group>
+            {waiting(f) && f.delivery && (
+              <Text size="xs" c="dimmed" mt={2}>
+                {f.delivery}
+              </Text>
+            )}
             {(f.answerMedia ?? []).length > 0 && (
               <Box mt={4}>
                 <MediaStrip items={f.answerMedia ?? []} mediaUrl={(mediaId) => feedbackMediaUrl(f.id, mediaId)} captions={{}} />

@@ -5,6 +5,8 @@ import {
   type CreateKeyResponse,
   type FeedbackInboxResponse,
   type FeedbackListResponse,
+  type InboxResponse,
+  type LoopRunResponse,
   type ReleaseCreateResponse,
   type ReleaseMoveResponse,
   type ReleaseNotesResponse,
@@ -18,6 +20,8 @@ import { report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { agent } from '../src/handlers/read';
 import { feedbackInbox, feedbackList } from '../src/handlers/feedback';
+import { listLoops, startLoopRun } from '../src/handlers/loops';
+import { inbox } from '../src/handlers/messages';
 import { addReleaseNotes, addReleaseScreenshot, createRelease, deleteRelease, listReleases, listReleaseSettings, moveReleases, releasePlan, releaseScreenshot, saveReleaseSettings } from '../src/handlers/releases';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
@@ -324,6 +328,70 @@ describe('releases', () => {
     const res = await call(listReleases, 'GET', '/api/v1/releases', { key });
     expect(res.status).toBe(200);
     expect((res.body as ReleasesResponse).releases).toHaveLength(1);
+  });
+});
+
+describe('playtest notes when the session that released has stopped', () => {
+  const S2 = 'pc/claude/s2';
+  const as = (agentId: string, body: Record<string, unknown>) =>
+    call(report, 'POST', '/api/v1/report', { key, body: { agentId, kind: 'claude-code', machine: 'pc', name: agentId === SESSION ? 'Beaverlogger' : 'Beaverlogger-2', project: 'Twisted Vanworld', ...body } });
+  const runLoop = async (agentId: string) =>
+    (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId, name: 'Dev loop' } })).body as LoopRunResponse;
+  const note = async (releaseId: string, text: string) =>
+    ((await call(addReleaseNotes, 'POST', '/api/v1/releases/notes', { owner: true, body: { id: releaseId, notes: [text] } })).body as ReleaseNotesResponse).feedback[0]!;
+  const feedback = async (id: string) => ((await call(feedbackList, 'GET', '/api/v1/feedback', { owner: true })).body as FeedbackListResponse).feedback.find((f) => f.id === id)!;
+  const loop = async () => ((await call(listLoops, 'GET', '/api/v1/loops', { key })).body as { loops: { feedbackWaiting?: string[] }[] }).loops[0]!;
+
+  it("waits for the loop's next run, which hands it to its new session", async () => {
+    const { stored: dev } = await runLoop(SESSION);
+    await as(SESSION, { state: 'working', loop: dev.id });
+    const { stored: release } = (await send()).body as ReleaseCreateResponse;
+    await as(SESSION, { state: 'stopped' });
+
+    const made = await note(release.id, 'The jump is floaty');
+    expect(made).toMatchObject({ status: 'sent', agentId: SESSION, messageId: null });
+    expect(made.delivery).toMatch(/^Waiting for the next run of the loop "Dev loop": the session is stopped/);
+    expect((await loop()).feedbackWaiting).toEqual([made.id]);
+
+    clock = new Date(clock.getTime() + 30 * 60_000);
+    await as(S2, { state: 'working', turn: 'start' });
+    const res = await runLoop(S2);
+    const line = res.warnings.find((w) => w.includes(made.id));
+    expect(line).toContain('The jump is floaty');
+    expect(line).toContain('Feedback that came while this loop had no session');
+    expect(await feedback(made.id)).toMatchObject({ status: 'viewed', agentId: S2, agentName: 'Beaverlogger-2' });
+    expect((await loop()).feedbackWaiting).toBeUndefined();
+    // Handed over once.
+    expect((await runLoop(S2)).warnings.some((w) => w.includes(made.id))).toBe(false);
+  });
+
+  it('goes to the session running the loop now, as a message', async () => {
+    const { stored: dev } = await runLoop(SESSION);
+    await as(SESSION, { state: 'working', loop: dev.id });
+    const { stored: release } = (await send()).body as ReleaseCreateResponse;
+    await as(SESSION, { state: 'stopped' });
+    await as(S2, { state: 'working', turn: 'start' });
+    await runLoop(S2);
+
+    const made = await note(release.id, 'Music too loud');
+    expect(made).toMatchObject({ status: 'sent', agentId: S2 });
+    expect(made.delivery).toMatch(/went to the session running the loop "Dev loop" now/);
+    const { messages } = (await call(inbox, 'POST', '/api/v1/inbox', { key, body: { machine: 'pc' } })).body as InboxResponse;
+    expect(messages.find((m) => m.feedbackId === made.id)).toMatchObject({ agentId: S2 });
+  });
+
+  it('picks up notes left before, when a new session takes over the loop', async () => {
+    // The session ran the loop but never reported in a run, so nothing tied it to the loop when the note came.
+    await runLoop(SESSION);
+    const { stored: release } = (await send()).body as ReleaseCreateResponse;
+    await as(SESSION, { state: 'stopped' });
+    const made = await note(release.id, 'Fog pops in');
+    expect(made.delivery).toMatch(/^Not sent as a message/);
+
+    await as(S2, { state: 'working', turn: 'start' });
+    const res = await runLoop(S2);
+    expect(res.warnings.some((w) => w.includes('Fog pops in'))).toBe(true);
+    expect(await feedback(made.id)).toMatchObject({ status: 'viewed', agentId: S2 });
   });
 });
 

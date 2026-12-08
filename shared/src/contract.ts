@@ -2169,6 +2169,11 @@ export interface Loop {
   resultCount: number;
   /** Oldest first, the latest LIMITS.loopCommentsKept. */
   comments: LoopComment[];
+  /**
+   * Feedback answered (a playtest note on its release, say) after the session that asked had
+   * stopped and with no session of the loop taking messages: the loop's next run hands them over.
+   */
+  feedbackWaiting?: string[];
   /** Totals by UTC day ("2026-11-30"), the latest LIMITS.loopDaysKept. Missing on loops from before these were kept. */
   days?: Record<string, LoopDay>;
   /** What it says it's doing now, if it said. Ends with the run. */
