@@ -181,7 +181,9 @@ Each loop has a home account, picked in the Loops table on this tab. With failov
 
 The manager never sees a token. On each PC you save an account's token (from `claude setup-token`) as a Windows user variable, named on this tab, such as `CLAUDE_SUB_SECOND_ULTRA`. The PC reads it when it opens a session. Main is whatever account each PC is signed in to.
 
-The limits come from Claude Code's status line, which `agentctl install` sets up when you don't have one of your own. `agentctl install --no-usage-line` leaves it out.
+The limits come from Claude Code's status line, which `agentctl install` sets up when you don't have one of your own. `agentctl install --no-usage-line` leaves it out. Only sessions in a terminal run the status line: Claude Code in VS Code doesn't, so loops there send no readings.
+
+Last 24 hours charts each account's use hour by hour: how many points of the weekly limit, and of the 5-hour limit, each hour used, as the status line showed them rising.
 
 An account can also be a Claude Console API key, saved on each PC the same way. Loops never run on one, but tick Run reviews on an API key and loop and task reviews do. They run headless, so the monthly API credits that come with your plan pay for them instead of its limits. Those credits don't cover interactive Claude Code, which is how loops run.
 

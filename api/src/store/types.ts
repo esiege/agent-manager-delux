@@ -18,6 +18,7 @@ import {
   type ProjectSettingsRecord,
   type ReleaseSettingsRecord,
   type SubscriptionsRecord,
+  type SubscriptionHistory,
   type SubscriptionUsage,
   type LoopDraft,
   type MessageStatus,
@@ -196,4 +197,7 @@ export interface Store {
   /** The latest seen of each subscription's limits. */
   getSubscriptionUsage(): Promise<SubscriptionUsage[]>;
   putSubscriptionUsage(usage: SubscriptionUsage[]): Promise<void>;
+  /** Each subscription's use hour by hour. */
+  getSubscriptionHistory(): Promise<SubscriptionHistory[]>;
+  putSubscriptionHistory(history: SubscriptionHistory[]): Promise<void>;
 }

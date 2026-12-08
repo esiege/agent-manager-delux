@@ -27,6 +27,7 @@ import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { CopyField } from '../components/Copy';
 import { PageHeader } from '../components/PageHeader';
+import { SubscriptionHours } from '../components/SubscriptionHours';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime } from '../components/Time';
 import { api } from '../lib/api';
@@ -134,6 +135,7 @@ export function SubscriptionsPage() {
   const settings = subs.data?.settings;
   const now = subs.data ? Date.parse(subs.data.now) : Date.now();
   const usage = useMemo(() => new Map((subs.data?.usage ?? []).map((u) => [u.subscription, u])), [subs.data]);
+  const history = useMemo(() => new Map((subs.data?.history ?? []).map((h) => [h.subscription, h])), [subs.data]);
   const names = useMemo(() => Object.fromEntries((settings?.subscriptions ?? []).map((s) => [s.id, s.name])), [settings]);
   const loops = useMemo(
     () =>
@@ -318,6 +320,17 @@ export function SubscriptionsPage() {
             </Button>
           </Group>
         )}
+      </Section>
+
+      <Section
+        title="Last 24 hours"
+        intro="How much of each limit Claude used, hour by hour, as Claude Code's status line shows it. Use shows up in the hour a session's status line next saw it. Only sessions in a terminal send these: Claude Code in VS Code doesn't run the status line."
+      >
+        <Stack gap="xl">
+          {plans.map((s) => (
+            <SubscriptionHours key={s.id} sub={s} history={history.get(s.id)} now={now} />
+          ))}
+        </Stack>
       </Section>
 
       <Section

@@ -64,11 +64,40 @@ export interface SubscriptionUsage extends SubscriptionUsageReport {
   machine: string;
 }
 
+/** One hour of a subscription's use, as Claude Code's status line showed its limits rising. */
+export interface SubscriptionHour {
+  /** The hour's start, on the hour (ISO). */
+  hour: string;
+  /** Percentage points of the 5-hour and of the weekly limit used in the hour: each rise seen, counted once. */
+  fiveHourUsed: number;
+  sevenDayUsed: number;
+  /** Where each window stood at the hour's last reading (percent), or null with none in the hour. */
+  fiveHour: number | null;
+  sevenDay: number | null;
+}
+
+/** A subscription's use hour by hour, and where the next rise counts from. */
+export interface SubscriptionHistory {
+  subscription: string;
+  /** The first reading: the hours before it have no data. */
+  since: string;
+  /** The highest reading so far in each current window, with when that window resets. */
+  fiveHour: SubscriptionWindow | null;
+  sevenDay: SubscriptionWindow | null;
+  /** Oldest first: the hours with a reading, over the last HISTORY_HOURS. */
+  hours: SubscriptionHour[];
+}
+
+/** Hours of history kept. */
+export const HISTORY_HOURS = 8 * 24;
+
 /** GET /api/v1/subscriptions, as the owner. */
 export interface SubscriptionsResponse {
   now: string;
   settings: SubscriptionsRecord;
   usage: SubscriptionUsage[];
+  /** Each subscription's hours over the last day (the hours with a reading). */
+  history: SubscriptionHistory[];
 }
 
 /** POST /api/v1/subscriptions, as the owner: the whole list and settings. */
@@ -224,4 +253,98 @@ export function mergeSubscriptionUsage(current: readonly SubscriptionUsage[], re
     byId.set(r.subscription, { ...base, at: newer ? r.at : old.at, hitLimitAt: hits.at(-1) ?? null });
   }
   return [...byId.values()];
+}
+
+const hourOf = (t: number) => new Date(Math.floor(t / 3_600_000) * 3_600_000).toISOString();
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Folds PCs' readings into each subscription's hours. A window's use in an hour is how far its
+ * percent rose over the highest reading before it; once a window has reset, all of the new
+ * window's percent counts, in the hour it was first seen. A reading taken after its own window
+ * reset (a status line showing an old response) counts for nothing; so does a subscription's
+ * first reading, with nothing to rise from. Keeps HISTORY_HOURS before `now`.
+ */
+export function addToHistory(current: readonly SubscriptionHistory[], reports: readonly SubscriptionUsageReport[], now: Date): SubscriptionHistory[] {
+  const byId = new Map(current.map((h) => [h.subscription, structuredClone(h)]));
+  const sorted = [...reports].filter((r) => r.fiveHour || r.sevenDay).sort((a, b) => a.at.localeCompare(b.at));
+  for (const r of sorted) {
+    const at = Date.parse(r.at);
+    let h = byId.get(r.subscription);
+    if (!h) {
+      h = { subscription: r.subscription, since: r.at, fiveHour: null, sevenDay: null, hours: [] };
+      byId.set(r.subscription, h);
+    }
+    const hour = hourOf(at);
+    let bucket = h.hours.find((b) => b.hour === hour);
+    for (const key of ['fiveHour', 'sevenDay'] as const) {
+      const w = r[key];
+      if (!w || Date.parse(w.resetsAt) <= at) continue;
+      const base = h[key];
+      let rise = 0;
+      if (!base) {
+        h[key] = { ...w };
+      } else {
+        const baseReset = Date.parse(base.resetsAt);
+        const reset = Date.parse(w.resetsAt);
+        const newWindow = at >= baseReset || (reset > baseReset + 10 * 60_000 && w.usedPercent < base.usedPercent);
+        if (newWindow) {
+          rise = w.usedPercent;
+          h[key] = { ...w };
+        } else if (reset < baseReset - 10 * 60_000) {
+          // A window before this one: a PC's late report.
+          continue;
+        } else if (w.usedPercent > base.usedPercent) {
+          rise = w.usedPercent - base.usedPercent;
+          h[key] = { usedPercent: w.usedPercent, resetsAt: base.resetsAt };
+        }
+      }
+      if (!bucket) {
+        bucket = { hour, fiveHourUsed: 0, sevenDayUsed: 0, fiveHour: null, sevenDay: null };
+        h.hours.push(bucket);
+        h.hours.sort((a, b) => a.hour.localeCompare(b.hour));
+      }
+      if (key === 'fiveHour') bucket.fiveHourUsed = round2(bucket.fiveHourUsed + rise);
+      else bucket.sevenDayUsed = round2(bucket.sevenDayUsed + rise);
+      bucket[key] = round2(h[key]!.usedPercent);
+    }
+  }
+  const oldest = hourOf(now.getTime() - HISTORY_HOURS * 3_600_000);
+  return [...byId.values()].map((h) => ({ ...h, hours: h.hours.filter((b) => b.hour >= oldest) }));
+}
+
+/** The history with only its hours from `hours` hours before `now` on, for the page. */
+export function recentHistory(history: readonly SubscriptionHistory[], hours: number, now: Date): SubscriptionHistory[] {
+  const oldest = hourOf(now.getTime() - hours * 3_600_000);
+  return history.map((h) => ({ ...h, hours: h.hours.filter((b) => b.hour >= oldest) }));
+}
+
+/** One of the last hours, for a chart: null where nothing is known (before the first reading). */
+export interface HourOfUse {
+  hour: string;
+  fiveHourUsed: number | null;
+  sevenDayUsed: number | null;
+  fiveHour: number | null;
+  sevenDay: number | null;
+}
+
+/** The last `hours` hours up to the one `now` is in, oldest first: an hour with no reading after the first used nothing seen. */
+export function lastHours(history: SubscriptionHistory | null | undefined, hours: number, now: Date): HourOfUse[] {
+  const end = Math.floor(now.getTime() / 3_600_000) * 3_600_000;
+  const since = history ? Date.parse(history.since) : Infinity;
+  const rows: HourOfUse[] = [];
+  for (let i = hours - 1; i >= 0; i--) {
+    const t = end - i * 3_600_000;
+    const hour = new Date(t).toISOString();
+    const b = history?.hours.find((x) => x.hour === hour);
+    const known = t + 3_600_000 > since;
+    rows.push({
+      hour,
+      fiveHourUsed: b ? b.fiveHourUsed : known ? 0 : null,
+      sevenDayUsed: b ? b.sevenDayUsed : known ? 0 : null,
+      fiveHour: b?.fiveHour ?? null,
+      sevenDay: b?.sevenDay ?? null,
+    });
+  }
+  return rows;
 }
