@@ -396,7 +396,9 @@ function runNow(loop: LoopView, status: LoopStatus, now: number): { name: string
  * the ring fills, in the colors of its statuses, against how long its runs usually take; once it
  * ends the ring is full, and the next run starts a new one.
  */
-function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStatus; now: number; colorOf: ColorOf }) {
+function Ring({ loop, status, now, colorOf, onOpen }: { loop: LoopView; status: LoopStatus; now: number; colorOf: ColorOf; onOpen: (run: string) => void }) {
+  const [hover, setHover] = useState<string | null>(null);
+  const ringBox = useRef<HTMLDivElement>(null);
   const run = loop.runs[0];
   const going = status === 'running' && run && runGoing(loop, run, now);
   // A run its session lost is still the one shown: open, with its time since unnamed.
@@ -453,7 +455,7 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
   let at = 0;
   const arcs = drawn.map(([name, weight]) => {
     const length = drawnTotal > 0 ? (weight / drawnTotal) * fraction * CIRCUMFERENCE : 0;
-    const arc = { name, start: at, length: Math.max(name === IDLE ? 0 : Math.min(length, 2), length - gap) };
+    const arc = { name, start: at, full: length, length: Math.max(name === IDLE ? 0 : Math.min(length, 2), length - gap) };
     at += length;
     return arc;
   });
@@ -465,14 +467,76 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
   const pen = drawing ? (drawing === IDLE ? IDLE_COLOR : colorOf(drawing)) : null;
   const which = going || lost ? 'This run so far' : 'Last run';
   const label = `${STATUS[status].label}: ${big}${small ? ` ${small}` : ''}${parts.length ? `. ${which}: ${describeParts(parts)}` : ''}${hand ? `. ${hand.about}` : ''}`;
+  // Which arc is under the pointer, by its angle round the ring: a sliver gets a few degrees of it.
+  const pick = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (spiral) return;
+    const box = ringBox.current?.getBoundingClientRect();
+    if (!box?.width) return;
+    const scale = box.width / RING;
+    const dx = (e.clientX - box.left - box.width / 2) / scale;
+    const dy = (e.clientY - box.top - box.height / 2) / scale;
+    if (Math.abs(Math.hypot(dx, dy) - RADIUS) > STROKE + 3) return setHover(null);
+    const angle = Math.atan2(dx, -dy);
+    const pos = ((angle < 0 ? angle + 2 * Math.PI : angle) / (2 * Math.PI)) * CIRCUMFERENCE;
+    const hits = arcs.filter((a) => a.full > 0 && Math.abs(pos - (a.start + a.full / 2)) <= Math.max(a.full, 6) / 2).sort((a, b) => a.full - b.full);
+    setHover(hits[0]?.name ?? null);
+  };
+  const hovered = hover && shown ? parts.find(([name]) => name === hover) : undefined;
+  let callout: ReactNode = null;
+  if (hovered && shown) {
+    const [name, seconds] = hovered;
+    const color = name === IDLE ? IDLE_COLOR : colorOf(name);
+    // It starts at the ring's left edge; its pointer goes over the middle of the arc.
+    const width = ringBox.current?.offsetWidth ?? RING;
+    const arc = spiral ? undefined : arcs.find((a) => a.name === name);
+    const x = arc ? ((RING / 2 + RADIUS * Math.sin(((arc.start + arc.full / 2) / CIRCUMFERENCE) * 2 * Math.PI)) / RING) * width : width / 2;
+    const half = RING_CALLOUT_WIDTH / 2;
+    callout = (
+      <div className="am-run-callout am-ring-callout" style={{ left: `${half}px`, ['--am-callout-color' as string]: color, ['--am-pointer-dx' as string]: `${x - half}px` }} role="status">
+        {name === IDLE && idle ? (
+          <>
+            <div className="am-run-callout-head">
+              <span className="am-share-dot" data-idle style={{ background: IDLE_COLOR }} aria-hidden />
+              <strong>{IDLE}</strong>
+              <span className="am-run-callout-time">{span(idle.to - idle.from)}</span>
+            </div>
+            <div className="am-run-callout-note">Since the last run ended, at {clock(idle.from)}</div>
+            {hand && <div className="am-run-callout-note">{hand.about}</div>}
+          </>
+        ) : (
+          <StatusCallout loop={loop} run={shown} name={name} seconds={seconds} share={runSeconds > 0 ? (seconds / runSeconds) * 100 : null} now={now} colorOf={colorOf} more="click the ring to see them" />
+        )}
+      </div>
+    );
+  }
   return (
-    <Tooltip label={`${parts.length ? `${which}: ${describeParts(parts)}` : STATUS[status].about}${hand ? ` ${hand.about}` : ''}`} multiline maw={300} openDelay={150}>
-      <div className="am-loop-timer" role="img" aria-label={label} data-dim={status === 'paused' || status === 'stopped' || undefined}>
-        <div className="am-loop-ring">
+    <Tooltip label={`${parts.length ? `${which}: ${describeParts(parts)}` : STATUS[status].about}${hand ? ` ${hand.about}` : ''}`} multiline maw={300} openDelay={150} disabled={Boolean(callout)}>
+      <div
+        className="am-loop-timer"
+        role="img"
+        aria-label={label}
+        data-dim={status === 'paused' || status === 'stopped' || undefined}
+        data-hovering={callout ? true : undefined}
+        onMouseMove={pick}
+        onMouseLeave={() => setHover(null)}
+        onClick={shown ? () => onOpen(shown.id) : undefined}
+      >
+        <div className="am-loop-ring" ref={ringBox}>
+          {callout}
           <svg width={RING} height={RING} viewBox={`0 0 ${RING} ${RING}`} aria-hidden>
             {!spiral && <circle cx={RING / 2} cy={RING / 2} r={RADIUS} fill="none" stroke="var(--mantine-color-default-border)" strokeWidth={STROKE} />}
             {spiral?.map((a, i) => (
-              <path key={`${a.name}-${i}`} className="am-loop-arc" d={a.d} fill="none" stroke={a.name === IDLE ? IDLE_COLOR : colorOf(a.name)} strokeWidth={a.name === IDLE ? SPIRAL_STROKE : SPIRAL_STROKE * WORK_THICKER} strokeLinecap="butt" />
+              <path
+                key={`${a.name}-${i}`}
+                className="am-loop-arc"
+                d={a.d}
+                fill="none"
+                stroke={a.name === IDLE ? IDLE_COLOR : colorOf(a.name)}
+                strokeWidth={(a.name === IDLE ? SPIRAL_STROKE : SPIRAL_STROKE * WORK_THICKER) * (hover === a.name ? 1.6 : 1)}
+                strokeLinecap="butt"
+                data-hover={hover === a.name || undefined}
+                onMouseEnter={() => setHover(a.name)}
+              />
             ))}
             {!spiral && arcs.map((a) => (
               <circle
@@ -483,7 +547,8 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
                 r={RADIUS}
                 fill="none"
                 stroke={a.name === IDLE ? IDLE_COLOR : colorOf(a.name)}
-                strokeWidth={a.name === IDLE ? STROKE : STROKE * WORK_THICKER}
+                strokeWidth={(a.name === IDLE ? STROKE : STROKE * WORK_THICKER) * (hover === a.name ? 1.6 : 1)}
+                data-hover={hover === a.name || undefined}
                 strokeDasharray={`${a.length} ${CIRCUMFERENCE}`}
                 strokeDashoffset={-a.start}
               />
@@ -608,8 +673,9 @@ function loadRunDetail(loop: LoopView, run: LoopRun, going: boolean): Promise<Lo
   return load;
 }
 
-/** How wide the last-runs chart's callout is (styles.css .am-bars-callout). */
+/** How wide the last-runs chart's callout is (styles.css .am-bars-callout), and the ring's (.am-ring-callout). */
 const BARS_CALLOUT_WIDTH = 260;
+const RING_CALLOUT_WIDTH = 260;
 
 /** Lines of a stretch shown in its callout. */
 const CALLOUT_LINES = 3;
@@ -701,7 +767,7 @@ function RunTimeline({ loop, run, now, colorOf, longest, showIdle }: { loop: Loo
 }
 
 /** What the agent did in a hovered stretch: its first lines, and how many more the opened run shows. */
-function CalloutLines({ lines, loaded, failed, fallback }: { lines: Section['lines']; loaded: boolean; failed: boolean; fallback: string | null }) {
+function CalloutLines({ lines, loaded, failed, fallback, more: moreHint = 'click the bar to see them' }: { lines: Section['lines']; loaded: boolean; failed: boolean; fallback: string | null; more?: string }) {
   if (!loaded) return <div className="am-run-callout-note">{failed ? (fallback ?? "Couldn't load what it did") : 'Loading what it did…'}</div>;
   if (lines.length === 0) return <div className="am-run-callout-note">{fallback ?? 'Nothing reported in this stretch'}</div>;
   const more = lines.length - CALLOUT_LINES;
@@ -709,20 +775,79 @@ function CalloutLines({ lines, loaded, failed, fallback }: { lines: Section['lin
     <div className="am-run-callout-note">
       {lines.slice(0, CALLOUT_LINES).map((l) => (
         <div key={l.key} className="am-run-callout-line">
+          {l.finished && <IconCircleCheck size={12} className="am-run-callout-done" aria-label="Finished" />}
           {l.text}
           {l.times > 1 ? ` ×${l.times}` : ''}
         </div>
       ))}
-      {more > 0 && <div className="am-run-callout-more">and {more} more: click the bar to see them</div>}
+      {more > 0 && (
+        <div className="am-run-callout-more">
+          and {more} more: {moreHint}
+        </div>
+      )}
     </div>
+  );
+}
+
+/** What a run did, loaded while it's hovered: a run that's over once, a run going at each hover. */
+function useRunDetail(loop: LoopView, run: LoopRun, now: number): { detail: LoopRunDetailResponse | null; failed: boolean } {
+  const [got, setGot] = useState<{ run: string; detail: LoopRunDetailResponse | null; failed: boolean } | null>(null);
+  const going = runGoing(loop, run, now);
+  useEffect(() => {
+    let live = true;
+    loadRunDetail(loop, run, going)
+      .then((detail) => live && setGot({ run: run.id, detail, failed: false }))
+      .catch(() => live && setGot({ run: run.id, detail: null, failed: true }));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loop.id, run.id]);
+  return got?.run === run.id ? got : { detail: null, failed: false };
+}
+
+/** When a run was in a status: "10:05–10:12", or "3 stretches, 10:05–10:40"; with the day when it wasn't today. */
+function stretchTimes(sections: Section[], now: number): string | null {
+  const first = sections[0];
+  const last = sections.at(-1);
+  if (!first || !last) return null;
+  const day = new Date(first.from).toDateString() === new Date(now).toDateString() ? '' : `${new Date(first.from).toLocaleDateString([], { month: 'short', day: 'numeric' })}, `;
+  return `${day}${sections.length > 1 ? `${sections.length} stretches, ` : ''}${clock(first.from)}–${clock(last.to)}`;
+}
+
+/**
+ * A callout's say on one status of a run: how long the run was in it, when, and what the agent did
+ * in it, as the run shows it opened on the Runs tab.
+ */
+function StatusCallout({ loop, run, name, seconds, share, now, colorOf, more }: { loop: LoopView; run: LoopRun; name: string; seconds: number; share: number | null; now: number; colorOf: ColorOf; more: string }) {
+  const { detail, failed } = useRunDetail(loop, run, now);
+  const sections = runSections(loop, run, detail?.events ?? [], now).filter((s) => s.name === name && s.to > s.from);
+  const times = stretchTimes(sections, now);
+  return (
+    <>
+      <span className="am-run-callout-head">
+        <span className="am-share-dot" style={{ background: colorOf(name) }} aria-hidden />
+        <strong>{name}</strong>
+        <span className="am-run-callout-time">
+          {span(seconds * 1000)}
+          {share !== null ? ` · ${share < 1 ? '<1' : Math.round(share)}%` : ''}
+        </span>
+      </span>
+      {times && <span className="am-run-callout-note">{times}</span>}
+      {sections.length === 0 && !run.segments && run.statusSeconds ? (
+        <span className="am-run-callout-note">From before the order of its statuses was kept: {more.replace(/ them$/, ' what it did')}</span>
+      ) : (
+        <CalloutLines lines={sections.flatMap((s) => s.lines)} loaded={detail !== null} failed={failed} fallback={null} more={more} />
+      )}
+    </>
   );
 }
 
 /**
  * The latest runs, oldest on the left, each a column split by what it was doing: how tall is how
  * long it took. Hovering a part of a bar lights it up, with a callout above in its color saying
- * which status it was and how long the run spent in it. A click opens the Runs tab, with the run of
- * the bar clicked open in it.
+ * which status it was, how long the run spent in it and what the agent did in it. A click opens the
+ * Runs tab, with the run of the bar clicked open in it.
  */
 function RunHistory({ loop, now, colorOf, onOpen }: { loop: LoopView; now: number; colorOf: ColorOf; onOpen: (run: string | null) => void }) {
   const [hover, setHover] = useState<{ run: string; name: string; x: number } | null>(null);
@@ -731,7 +856,6 @@ function RunHistory({ loop, now, colorOf, onOpen }: { loop: LoopView; now: numbe
   if (shown.length === 0) return null;
   const bars = shown.map((run) => ({ run, parts: runParts(loop, run, now), seconds: runSpanSeconds(loop, run, now), going: runGoing(loop, run, now) }));
   const longest = Math.max(1, ...bars.map((b) => b.seconds));
-  const lost = lostLoopRun(loop, now)?.run;
   // The callout's pointer goes to the middle of the part hovered, as the bar lays it out.
   const enter = (run: string, name: string) => (e: ReactMouseEvent<HTMLElement>) => {
     const part = e.currentTarget.getBoundingClientRect();
@@ -742,12 +866,7 @@ function RunHistory({ loop, now, colorOf, onOpen }: { loop: LoopView; now: numbe
   const part = bar?.parts.find(([name]) => name === hover?.name);
   let callout: ReactNode = null;
   if (hover && bar && part) {
-    const r = bar.run;
-    const total = bar.parts.reduce((sum, [, s]) => sum + s, 0) || 1;
-    const pct = (part[1] / total) * 100;
-    const start = Date.parse(r.startedAt);
-    const when = new Date(start).toDateString() === new Date(now).toDateString() ? clock(start) : new Date(start).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-    const what = r.idle ? 'Nothing to do' : (r.note ?? (r === lost ? 'Not reporting' : bar.going ? 'Running' : r.lostAt ? 'No note: its session lost it' : 'No note'));
+    const total = bar.parts.reduce((sum, [, sec]) => sum + sec, 0) || 1;
     // It stays inside the chart; its pointer moves to stay over the part.
     const width = box.current?.offsetWidth ?? 0;
     const half = BARS_CALLOUT_WIDTH / 2;
@@ -758,18 +877,7 @@ function RunHistory({ loop, now, colorOf, onOpen }: { loop: LoopView; now: numbe
         style={{ left: `${left}px`, ['--am-callout-color' as string]: colorOf(part[0]), ['--am-pointer-dx' as string]: `${hover.x - left}px` }}
         role="status"
       >
-        <span className="am-run-callout-head">
-          <span className="am-share-dot" style={{ background: colorOf(part[0]) }} aria-hidden />
-          <strong>{part[0]}</strong>
-          <span className="am-run-callout-time">
-            {span(part[1] * 1000)} · {pct < 1 ? '<1' : Math.round(pct)}%
-          </span>
-        </span>
-        <span className="am-run-callout-note">
-          {bar.going ? `Run at ${when}, ${span(bar.seconds * 1000)} so far` : `Run at ${when}, ${span(bar.seconds * 1000)} in all`}
-          {enginesText(r) ? ` · ${enginesText(r)}` : ''}
-        </span>
-        <span className="am-run-callout-note">{what}</span>
+        <StatusCallout loop={loop} run={bar.run} name={part[0]} seconds={part[1]} share={(part[1] / total) * 100} now={now} colorOf={colorOf} more="click the bar to see them" />
       </span>
     );
   }
@@ -2165,6 +2273,11 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
   const compact = useMediaQuery('(max-width: 36em)', false, { getInitialValueInEffect: false });
   const [tab, setTab] = useState<string | null>(open ? 'instructions' : null);
   const [runFocus, setRunFocus] = useState<RunFocus | null>(null);
+  // The ring and the last-runs chart open the Runs tab, with the run clicked open in it.
+  const openRun = (run: string | null) => {
+    setTab('runs');
+    if (run) setRunFocus({ run, at: Date.now() });
+  };
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -2247,7 +2360,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
     <Paper ref={ref} id={`loop-${loop.id}`} withBorder radius="md" p={compact ? 'sm' : 'md'} className="am-loop" data-status={status} data-problem={problem?.level} component="article" aria-label={`Loop ${loop.name}`}>
       <div className="am-loop-head">
         <div className="am-loop-head-ring">
-          <Ring loop={loop} status={status} now={now} colorOf={all.colorOf} />
+          <Ring loop={loop} status={status} now={now} colorOf={all.colorOf} onOpen={openRun} />
         </div>
         <div className="am-loop-ident">
           <Group gap={6} wrap="nowrap" align="center" className="am-loop-name-row">
@@ -2364,10 +2477,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
               loop={loop}
               now={now}
               colorOf={all.colorOf}
-              onOpen={(run) => {
-                setTab('runs');
-                if (run) setRunFocus({ run, at: Date.now() });
-              }}
+              onOpen={openRun}
             />
           </Stat>
         )}
