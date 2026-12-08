@@ -2302,6 +2302,24 @@ button.am-review-row:hover {
   border-left: 3px solid var(--mantine-color-default-border);
   background: var(--mantine-color-default-hover);
 }
+/* A loop's open questions: one tight line, folded; the title opens the list. */
+.am-loop-asks.mantine-Alert-root {
+  padding: 5px 10px;
+}
+.am-loop-asks .mantine-Alert-icon {
+  margin-inline-end: 8px;
+}
+.am-loop-asks .mantine-Alert-body {
+  gap: 4px;
+}
+.am-loop-asks-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: inherit;
+  color: inherit;
+}
+
 /* Running: tinted with its status's color, as its ring and bars draw it. */
 .am-loop-activity[data-tinted] {
   border-left-color: var(--am-activity);
