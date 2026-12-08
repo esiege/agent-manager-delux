@@ -488,6 +488,8 @@ export const startLoopRun: Handler = async (req, ctx) => {
       loop = { ...withInstructions(loop, draft.instructions, 'owner', at), summary: draft.goal ? maskSecrets(draft.goal.slice(0, LOOP_SUMMARY_LENGTH)) : (loop.summary ?? null), runSettings: draft.runSettings ?? loop.runSettings ?? null, ...(draft.runSettings ? { runSettingsAt: at, runSettingsAppliedAt: draft.start ? at : null } : {}) };
       // The owner picked how often it runs when they made it.
       loop = { ...loop, cadenceSeconds: draft.cadenceSeconds, cadenceBy: 'owner' };
+      // Made as the project's lead: it takes over from the one before.
+      if (draft.lead) loop = await withLead(ctx, loop, true, at);
     }
   }
   // The agent's instructions are kept only until there are some: after that the manager's are the ones in force.

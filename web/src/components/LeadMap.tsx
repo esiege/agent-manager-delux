@@ -2,12 +2,13 @@
 // left, a ribbon to each of the project's other loops as wide as the open tasks that loop owns (its
 // tasks' Loop: line, from the Tasks tab), and each loop's queue, what it finished in the last 24
 // hours and how much of today it sat idle. Tasks with no owner, or an owner that is none of the
-// loops, wait on the lead: they show as dashed rows in orange.
+// loops, wait on the lead: they show as dashed rows in orange. It starts folded to its header and
+// counts; opening it is remembered for that project on this browser.
 
 import { LOOP_MODELS, formatQueue, loopQueues, openCount, type LoopView, type TaskQueue, type TasksResponse } from '@agent-manager-delux/shared';
 import { Badge, Group, Paper, Text, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconCrown } from '@tabler/icons-react';
-import { useMemo, useState } from 'react';
+import { IconChevronDown, IconCrown } from '@tabler/icons-react';
+import { useId, useMemo, useState } from 'react';
 import { api } from '../lib/api';
 import { usePolling } from '../lib/usePolling';
 
@@ -21,6 +22,7 @@ const IDLE_SHARE = 0.5;
 const IDLE_MIN_RUNS = 4;
 
 const loadTasks = (signal: AbortSignal) => api.tasks(signal);
+const openKey = (project: string) => `am-lead-map-open-${project.trim().toLowerCase()}`;
 const fold = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
 const shown = (l: Pick<LoopView, 'name' | 'title'>) => l.title?.trim() || l.name;
 const modelLabel = (l: LoopView) => {
@@ -49,6 +51,14 @@ function sumQueues(qs: Iterable<TaskQueue>): TaskQueue {
 export function LeadMap({ project, lead, loops, now, look, onOpen }: { project: string; lead: LoopView; loops: LoopView[]; now: number; look: (l: LoopView) => LoopLook; onOpen: (id: string) => void }) {
   const { data } = usePolling<TasksResponse>('loops:lead-tasks', loadTasks, { intervalMs: TASKS_POLL_MS });
   const [hover, setHover] = useState<number | null>(null);
+  const [open, setOpen] = useState(() => localStorage.getItem(openKey(project)) === '1');
+  const mapId = useId();
+  const toggle = () =>
+    setOpen((o) => {
+      if (o) localStorage.removeItem(openKey(project));
+      else localStorage.setItem(openKey(project), '1');
+      return !o;
+    });
   const today = new Date(now).toISOString().slice(0, 10);
 
   const { rows, own, total, done } = useMemo(() => {
@@ -83,13 +93,14 @@ export function LeadMap({ project, lead, loops, now, look, onOpen }: { project: 
 
   return (
     <Paper withBorder radius="md" p="md" mb="md" className="am-lead" component="section" aria-label={`${project}'s lead loop and the work it hands out`}>
-      <Group justify="space-between" align="flex-start" gap="xs" mb="sm" wrap="wrap">
-        <div>
-          <Text fw={600}>{project}: the lead hands out the work</Text>
-          <Text size="sm" c="dimmed">
-            Each ribbon is as wide as the open tasks that loop owns, by the task's Loop: line. Click a loop to open its card.
+      <UnstyledButton className="am-lead-toggle" onClick={toggle} aria-expanded={open} aria-controls={mapId}>
+        <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+          <IconChevronDown size={16} style={{ transform: open ? undefined : 'rotate(-90deg)', transition: 'transform 150ms', flexShrink: 0 }} aria-hidden />
+          <IconCrown size={16} className="am-lead-crown" style={{ flexShrink: 0 }} aria-hidden />
+          <Text fw={600} truncate="end">
+            {project}: the lead hands out the work
           </Text>
-        </div>
+        </Group>
         <Group gap={6} wrap="wrap">
           <Badge variant="light" color="gray" tt="none">
             {total} open
@@ -108,7 +119,12 @@ export function LeadMap({ project, lead, loops, now, look, onOpen }: { project: 
             </Badge>
           )}
         </Group>
-      </Group>
+      </UnstyledButton>
+      {open && (
+      <div id={mapId}>
+      <Text size="sm" c="dimmed" mt={4} mb="sm" ml={44}>
+        Each ribbon is as wide as the open tasks that loop owns, by the task's Loop: line. Click a loop to open its card.
+      </Text>
       {!data && (
         <Text size="sm" c="dimmed" mb="xs">
           Loading the board…
@@ -243,6 +259,8 @@ export function LeadMap({ project, lead, loops, now, look, onOpen }: { project: 
           })}
         </div>
       </div>
+      </div>
+      )}
     </Paper>
   );
 }

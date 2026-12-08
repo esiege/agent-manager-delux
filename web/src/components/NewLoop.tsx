@@ -8,6 +8,7 @@ import {
   LOOP_DRAFT_CADENCES,
   LOOP_DRAFT_NAME,
   formatCadence,
+  leadInstructionsTemplate,
   loopInstructionsTemplate,
   newLoopPrompt,
   type LoopDraft,
@@ -15,8 +16,8 @@ import {
   type LoopDraftResponse,
   type LoopDraftsResponse,
 } from '@agent-manager-delux/shared';
-import { Alert, Badge, Box, Button, Group, List, Loader, Modal, Paper, Radio, ScrollArea, Select, Stack, Stepper, Text, TextInput, Textarea, ThemeIcon } from '@mantine/core';
-import { IconCircleCheck, IconPlayerPlay, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react';
+import { Alert, Badge, Box, Button, Group, List, Loader, Modal, Paper, Radio, ScrollArea, Select, Stack, Stepper, Switch, Text, TextInput, Textarea, ThemeIcon } from '@mantine/core';
+import { IconCircleCheck, IconCrown, IconPlayerPlay, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
@@ -57,6 +58,7 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
   const [name, setName] = useState('');
   const [project, setProject] = useState<string | null>(initialProject);
   const [goal, setGoal] = useState('');
+  const [lead, setLead] = useState(false);
   const [instructions, setInstructions] = useState('');
   const [cadence, setCadence] = useState(1200);
   const [runSettings, setRunSettings] = useState<LoopRunSettings>({});
@@ -93,13 +95,22 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
   const cleanName = name.trim().replace(/\s+/g, ' ');
   const nameOk = LOOP_DRAFT_NAME.test(cleanName);
 
+  const template = (asLead = lead) => (asLead ? leadInstructionsTemplate(goal, chosenProject) : loopInstructionsTemplate(goal));
+  // Made as the lead (or not, again): instructions still as the template wrote them follow the switch.
+  const pickLead = (on: boolean) => {
+    if (instructions.trim() === template(!on).trim()) setInstructions(template(on));
+    // A lead hands out the work for every loop: it gets the strongest model, unless one was picked.
+    if (on && !runSettings.model) setRunSettings((r) => ({ ...r, model: 'claude-fable-5-2' }));
+    setLead(on);
+  };
+
   const canNext = [nameOk && Boolean(chosenProject), instructions.trim().length > 0, true][step] ?? false;
 
   const save = async (machine: string | null) => {
     setBusy(machine ?? 'save');
     setSaveError(null);
     try {
-      const res = await api.saveLoopDraft({ name: cleanName, project: chosenProject!, goal: goal.trim() || null, instructions: instructions.trim(), cadenceSeconds: cadence, runSettings: Object.values(runSettings).some((v) => v !== null && v !== undefined) ? runSettings : null, machine });
+      const res = await api.saveLoopDraft({ name: cleanName, project: chosenProject!, goal: goal.trim() || null, instructions: instructions.trim(), cadenceSeconds: cadence, runSettings: Object.values(runSettings).some((v) => v !== null && v !== undefined) ? runSettings : null, ...(lead ? { lead: true } : {}), machine });
       setSaved(res);
       // The tab shows it as being set up from now on, modal open or not.
       onChanged();
@@ -115,7 +126,7 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
   };
 
   const next = async () => {
-    if (step === 0 && !instructions.trim()) setInstructions(loopInstructionsTemplate(goal));
+    if (step === 0 && !instructions.trim()) setInstructions(template());
     // The last step shows the prompt: the draft is saved on the way, so its first run finds the instructions.
     if (step === 2 && !(await save(null))) return;
     setStep((s) => s + 1);
@@ -164,6 +175,17 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
               value={goal}
               onChange={(e) => setGoal(e.currentTarget.value)}
             />
+            <Switch
+              checked={lead}
+              onChange={(e) => pickLead(e.currentTarget.checked)}
+              label={
+                <Group gap={6} component="span">
+                  <IconCrown size={14} aria-hidden />
+                  Make it the project's lead
+                </Group>
+              }
+              description="The lead hands the project's tasks to its other loops, answers their questions and doesn't build. If the project has a lead, this one takes over at its first run."
+            />
           </Stack>
         </Stepper.Step>
 
@@ -174,7 +196,7 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
             </Text>
             <Textarea autosize minRows={10} maxRows={24} value={instructions} onChange={(e) => setInstructions(e.currentTarget.value)} styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)', fontSize: 13 } }} />
             <Group gap="xs">
-              <Button size="compact-xs" variant="default" onClick={() => setInstructions(loopInstructionsTemplate(goal))}>
+              <Button size="compact-xs" variant="default" onClick={() => setInstructions(template())}>
                 Start again from the template
               </Button>
             </Group>
@@ -438,6 +460,7 @@ function PendingLoopCard({ draft, now, onChanged }: { draft: LoopDraft; now: num
         instructions: draft.instructions,
         cadenceSeconds: draft.cadenceSeconds,
         runSettings: draft.runSettings ?? null,
+        ...(draft.lead ? { lead: true } : {}),
         machine: draft.start!.machine,
       });
       notifySuccess(`Asked ${draft.start!.machine} again to start ${draft.name}`);
@@ -468,6 +491,11 @@ function PendingLoopCard({ draft, now, onChanged }: { draft: LoopDraft; now: num
           <Group gap="xs">
             {!failed && !problem && <Loader size={12} />}
             <Text fw={600}>{draft.name}</Text>
+            {draft.lead && (
+              <Badge variant="filled" color="indigo" tt="none" leftSection={<IconCrown size={12} aria-hidden />}>
+                Lead
+              </Badge>
+            )}
             <Badge variant="light" color={failed ? 'red' : problem ? problem.color : 'blue'} tt="none">
               {failed ? "Couldn't start" : problem ? problem.title : 'Being set up'}
             </Badge>

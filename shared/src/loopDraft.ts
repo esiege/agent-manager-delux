@@ -37,6 +37,8 @@ export interface LoopDraft {
   cadenceSeconds: number;
   /** What its session runs with: the PC starts it with these, and the loop keeps them. */
   runSettings?: LoopRunSettings | null;
+  /** Its first run makes it the project's lead loop (Loop.lead), in place of any other. */
+  lead?: boolean;
   by: string;
   createdAt: string;
   /** Set when the owner asked a PC to start it. */
@@ -54,6 +56,8 @@ export interface LoopDraftInput {
   instructions: string;
   cadenceSeconds: number;
   runSettings?: LoopRunSettings | null;
+  /** Make it the project's lead loop once it runs. */
+  lead?: boolean;
   machine?: string | null;
 }
 
@@ -107,5 +111,24 @@ export function loopInstructionsTemplate(goal: string): string {
     "- If there's nothing to do, end the run as idle at once: don't read around or re-check what hasn't changed.",
     '- Long builds or jobs run in the background; end the run while they go rather than waiting in it.',
     '- Keep a short notes file the next run can pick up from cold: what is open, what it waits on.',
+  ].join('\n');
+}
+
+/** A lead loop's first instructions: it hands the project's work to the other loops, and doesn't build. */
+export function leadInstructionsTemplate(goal: string, project: string | null): string {
+  const p = project?.trim() || 'the project';
+  const what = goal.trim() || `Keep ${p}'s work moving: every open task has one owner, and no loop sits idle while there is work.`;
+  return [
+    `Goal: ${what}`,
+    '',
+    `You are ${p}'s lead loop. You don't build: the other loops do. You hand out the work, answer their questions and check their assumptions.`,
+    '',
+    'Each run:',
+    `- Start with agentctl loop list --game "${p}": each loop's runs and idle runs today, the tasks it owns, the tasks with no owner, and owners that are none of its loops. If nothing changed since the last run, end it as idle.`,
+    `- New tasks and new feedback: turn feedback into tasks, and give each task one owner, a "Loop:" line naming one of ${p}'s loops. Use only those names.`,
+    '- A loop idle in most of its runs: move work to it from the busiest queue. Tasks owned by a loop that no longer runs: move them to one that does.',
+    "- Answer the other loops' questions (comments on your card, the Feedback tab). Read the assumptions they wrote into their tasks and correct the wrong ones.",
+    '- When a release is due (agentctl release plan), run it as a background job and announce it. Never build features yourself.',
+    "- Keep a short notes file the next run picks up from: who owns what, what you're waiting on.",
   ].join('\n');
 }
