@@ -11,6 +11,8 @@ The update log, newest first. After an update, read from the top down to the ver
 ### Version 27 · 2026-12-08
 
 - **A loop never waits on the person.** Loops carry on by themselves. When a run needs the person's decision or go (a restart, a pick, something risky), it asks on the Feedback tab, goes with its default (the option it recommends), and when that can't start yet, takes the next task. Waiting on an answer is no reason for an Idle run. `loop run` now lists the loop's questions that have no answer yet, with that reminder, and the Loops tab shows them on the loop's card, each linked to the Feedback tab. `loop run --json` now also prints its notes (the JSON's `warnings`) on stderr, stdout staying JSON: **if this project wraps `loop run --json` in a script, check it passes those notes on to the agent** (stderr, or `warnings`). **If this project's loop skill, prompt or memory says to wait for the person's go anywhere, change it to go with the default instead** (and the loop's instructions with `agentctl loop set`, if they say so too). The loop line of the `CLAUDE.md` section gains a sentence: see step 5 of `$MANAGER_URL/update.md`.
+- **A run with nothing to do is Orient**: a run that ends `Idle:` without naming a status counts its time as Orient (the check it made), not as unnamed time. No need to name one for it.
+- **Reviews always look at idle runs**: a review (the Review button on the Loops tab) asks about every idle run that wasn't waiting on a job of its own (a build, tests, a lock), and about questions the loop asked the person that still have no answer, and asks what would have kept the loop working.
 
 ### Version 26 · 2026-12-07
 
@@ -397,6 +399,7 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    ended); a run carried on goes back to the status it was in. Orient time a run never names a
    status for isn't counted as Orient: it shows as "No status named". So name a status early, and
    use Orient yourself only for real startup. Time no status covers shows as "No status named".
+   A run that ends `Idle:` without naming one needs none: its time was the check it made, Orient.
    A status is one of these, and nothing else: Orient, Plan, Code, Build, Tests, Debug, Profile,
    Review, Commit, Release, Docs, Design, Art, Feedback, Cleanup, Locked (while you wait for
    something another loop has: an editor, a device, the lock) and Waiting. The manager takes

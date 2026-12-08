@@ -182,10 +182,11 @@ describe('loops', () => {
     expect(review).toMatchObject({ reviewer: 'session', launch: { sentAt: null, status: null } });
     expect(review.findings.map((f) => f.id)).toContain('idle');
     // The findings' questions come first, then the standing one picked, then the owner's own.
-    expect(review.questions[0]).toContain('find nothing to do');
+    expect(review.questions[0]).toContain('did nothing while no job of its own was running. A loop should never sit idle');
     expect(review.questions.at(-1)).toBe('Why so slow?');
     expect(review.metrics).toMatchObject({ runs: 8, workRuns: 1, idleShare: 7 / 8, runSeconds: 240 });
-    expect(review.facts).toContain('Time by status: Build');
+    // The idle runs' checks are Orient.
+    expect(review.facts).toMatch(/Time by status: Orient 64% \(7m\), Build 36% \(4m\)/);
     // One at a time.
     expect((await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: [] })).status).toBe(409);
 
@@ -196,7 +197,8 @@ describe('loops', () => {
     expect((await launch({ status: 'started' })).status).toBe(200);
     const job = (await call(loopReviewJob, 'GET', `/api/v1/loops/review-job?loop=${stored.id}&review=${review.id}`, { key })).body as LoopReviewJob;
     expect(job.prompt).toContain('Your whole reply must be one JSON object');
-    expect(job.prompt).toContain('7 of the last 8 runs had nothing to do');
+    expect(job.prompt).toContain('7 of the last 8 runs did nothing, the last 7 in a row');
+    expect(job.prompt).toContain('- Idle runs, whatever the questions: a loop should never sit idle');
     expect(job.loop.runs).toHaveLength(8);
 
     expect((await answer({ loop: stored.id, review: review.id, answer: { working: [] } })).status).toBe(400);
@@ -747,15 +749,15 @@ describe('loops', () => {
     await send({ loop: stored.id, state: 'idle', turn: 'end' });
     expect((await loops())[0]!.runs[0]!.statusSeconds ?? {}).toEqual({});
 
-    // loop end still asks for a status, and one with nothing to do shows as that.
+    // loop end still asks for a status; one with nothing to do spent its time checking: Orient.
     tick(40);
     await run();
     tick(1);
     expect((await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Done' } })).status).toBe(409);
     await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Nothing to do', idle: true } });
     const [loop] = await loops();
-    expect(loop!.runs[0]!.statusSeconds ?? {}).toEqual({});
-    expect(loop!.days!['2026-11-30']!.statusSeconds).toEqual({ Code: 300 });
+    expect(loop!.runs[0]!.statusSeconds).toEqual({ Orient: 60 });
+    expect(loop!.days!['2026-11-30']!.statusSeconds).toEqual({ Code: 300, Orient: 60 });
   });
 
   it('gives the time a request ended in unnamed to the status the run names when it comes back', async () => {

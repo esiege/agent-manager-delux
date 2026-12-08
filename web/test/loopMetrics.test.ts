@@ -45,10 +45,10 @@ describe('runParts', () => {
     ]);
   });
 
-  it('shows a finished run from before statuses were kept as unnamed, or as nothing to do', () => {
+  it('shows a finished run from before statuses were kept as unnamed, or, with nothing to do, as the check it made (Orient)', () => {
     const old = loop.runs[1]!;
     expect(runParts(loop, old, NOW)).toEqual([['No status named', 600]]);
-    expect(runParts(loop, { ...old, idle: true }, NOW)).toEqual([['Nothing to do', 600]]);
+    expect(runParts(loop, { ...old, idle: true }, NOW)).toEqual([['Orient', 600]]);
   });
 });
 
