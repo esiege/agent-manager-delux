@@ -46,6 +46,9 @@ import {
   type LoopCadenceAllResponse,
   type LoopView,
   type LoopsResponse,
+  type SubscriptionsInput,
+  type SubscriptionsRecord,
+  type SubscriptionsResponse,
   type MachineKey,
   type KeyScope,
   type MeResponse,
@@ -222,6 +225,9 @@ export const api = {
   resumeLoop: (id: string, cancel = false, restart = false) =>
     request<{ loop: LoopView }>('/loops/resume', { method: 'POST', body: { id, ...(cancel ? { cancel } : {}), ...(restart ? { restart } : {}) } }),
   deleteLoop: (id: string) => request<{ ok: true }>('/loops/delete', { method: 'POST', body: { id } }),
+  /** The Claude subscriptions loops run on, and what PCs last saw of each one's limits. */
+  subscriptions: (signal?: AbortSignal) => request<SubscriptionsResponse>('/subscriptions', { signal }),
+  saveSubscriptions: (input: SubscriptionsInput) => request<{ settings: SubscriptionsRecord }>('/subscriptions', { method: 'POST', body: input }),
   /** Every project's tasks, without their descriptions. */
   tasks: (signal?: AbortSignal) => request<TasksResponse>('/tasks', { signal }),
   /** One task with its description and history. */

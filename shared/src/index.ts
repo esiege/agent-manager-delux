@@ -8,6 +8,7 @@ export * from './perf';
 export * from './feedback';
 export * from './loops';
 export * from './loopRunSettings';
+export * from './subscriptions';
 export * from './loopReview';
 export * from './loopAttribution';
 export * from './projectSettings';

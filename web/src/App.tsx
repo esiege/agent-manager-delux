@@ -21,6 +21,7 @@ const CrashPage = lazy(() => import('./pages/CrashesPage').then((m) => ({ defaul
 const FeedbackPage = lazy(() => import('./pages/FeedbackPage').then((m) => ({ default: m.FeedbackPage })));
 const ReleasesPage = lazy(() => import('./pages/ReleasesPage').then((m) => ({ default: m.ReleasesPage })));
 const LoopsPage = lazy(() => import('./pages/LoopsPage').then((m) => ({ default: m.LoopsPage })));
+const SubscriptionsPage = lazy(() => import('./pages/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage })));
 const TasksPage = lazy(() => import('./pages/TasksPage').then((m) => ({ default: m.TasksPage })));
 const InstructionsPage = lazy(() => import('./pages/InstructionsPage').then((m) => ({ default: m.InstructionsPage })));
 
@@ -73,6 +74,14 @@ export function App() {
             element={
               <Suspense fallback={<TableSkeleton rows={10} />}>
                 <LoopsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="subscriptions"
+            element={
+              <Suspense fallback={<TableSkeleton rows={6} />}>
+                <SubscriptionsPage />
               </Suspense>
             }
           />

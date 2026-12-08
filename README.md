@@ -172,6 +172,20 @@ Review makes a loop better. The manager first flags what its own numbers show, s
 </details>
 
 <details>
+<summary><picture><img src="Docs/assets/tab-subscriptions.svg" alt="Subscriptions: The Claude accounts your loops run on, and failover when one is full." width="880" align="top"></picture></summary>
+<br>
+
+When one Claude plan isn't enough, list your other accounts here in failover order. Each one shows how much of its 5-hour and weekly limits is used and when they reset, as your PCs last saw it.
+
+Each loop has a home account, picked in the Loops table on this tab. With failover on, a loop whose account is full (95% of a limit by default, or stopped at one) moves to the first account below it with room, and back home once its own has room again. A move ends the loop's session at a quiet moment between runs and reopens it on the other account, in a console window on its PC. This needs messages turned on there.
+
+The manager never sees a token. On each PC you save an account's token (from `claude setup-token`) as a Windows user variable, named on this tab, such as `CLAUDE_SUB_SECOND_ULTRA`. The PC reads it when it opens a session. Main is whatever account each PC is signed in to.
+
+The limits come from Claude Code's status line, which `agentctl install` sets up when you don't have one of your own. `agentctl install --no-usage-line` leaves it out.
+
+</details>
+
+<details>
 <summary><picture><img src="Docs/assets/tab-reporting.svg" alt="Reporting: Where time and tokens go, by kind of work, project, day and model." width="880" align="top"></picture></summary>
 <br>
 

@@ -1,0 +1,197 @@
+// Claude subscriptions the owner's loops run on. "main" is the account each PC is signed in to
+// (Claude Code's own /login). Each other one is a long-lived token the owner made with
+// `claude setup-token` and saved on each PC in a Windows user variable, CLAUDE_SUB_<ID>: the
+// manager keeps only names, never a token. A loop has a home subscription (Loop.subscription,
+// picked on the Subscriptions tab); with failover on, a loop whose subscription is full moves down
+// the list to the first with room, and back home once home has room again.
+
+export const MAIN_SUBSCRIPTION = 'main';
+
+/** A subscription's id: lowercase letters, digits and dashes, starting with a letter. */
+export const SUBSCRIPTION_ID = /^[a-z][a-z0-9-]{0,29}$/;
+
+/** At most this many subscriptions. */
+export const MAX_SUBSCRIPTIONS = 8;
+
+export interface Subscription {
+  id: string;
+  /** The owner's name for it, such as "Second Ultra". */
+  name: string;
+}
+
+/** The owner's subscriptions and how loops move between them. */
+export interface SubscriptionsRecord {
+  /** In failover order: a loop whose own is full goes to the first one after it here with room. Always holds main. */
+  subscriptions: Subscription[];
+  /** Move loops off a full subscription (and back) by themselves. */
+  failover: boolean;
+  /** Full at this percent of its 5-hour or weekly limit, 50 to 100. */
+  switchAt: number;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+/** One of a subscription's limit windows, as Claude Code's status line gives it. */
+export interface SubscriptionWindow {
+  /** 0 to 100. */
+  usedPercent: number;
+  /** When the window resets (ISO time). */
+  resetsAt: string;
+}
+
+/** What a PC last saw of a subscription's limits, from one of its sessions. */
+export interface SubscriptionUsageReport {
+  subscription: string;
+  /** The session it was seen in. */
+  agentId: string;
+  /** When it was seen (ISO time). */
+  at: string;
+  fiveHour?: SubscriptionWindow | null;
+  sevenDay?: SubscriptionWindow | null;
+  /** When a request on it last stopped at a usage limit. */
+  hitLimitAt?: string | null;
+}
+
+/** The latest seen of a subscription's limits, from any PC. */
+export interface SubscriptionUsage extends SubscriptionUsageReport {
+  machine: string;
+}
+
+/** GET /api/v1/subscriptions, as the owner. */
+export interface SubscriptionsResponse {
+  now: string;
+  settings: SubscriptionsRecord;
+  usage: SubscriptionUsage[];
+}
+
+/** POST /api/v1/subscriptions, as the owner: the whole list and settings. */
+export interface SubscriptionsInput {
+  subscriptions: Subscription[];
+  failover: boolean;
+  switchAt: number;
+}
+
+export function defaultSubscriptions(): SubscriptionsRecord {
+  return { subscriptions: [{ id: MAIN_SUBSCRIPTION, name: 'Main account' }], failover: true, switchAt: 95, updatedAt: null, updatedBy: null };
+}
+
+/** The Windows user variable a subscription's token is saved in on each PC; null for main, which uses the PC's own sign-in. */
+export function subscriptionVar(id: string): string | null {
+  if (id === MAIN_SUBSCRIPTION || !SUBSCRIPTION_ID.test(id)) return null;
+  return `CLAUDE_SUB_${id.toUpperCase().replace(/-/g, '_')}`;
+}
+
+/** An id for a new subscription named this, not one of `taken`. */
+export function subscriptionIdFor(name: string, taken: readonly string[]): string {
+  const base =
+    name
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^[^a-z]+|-+$/g, '')
+      .slice(0, 24) || 'sub';
+  let id = base;
+  for (let n = 2; taken.includes(id); n++) id = `${base}-${n}`;
+  return id;
+}
+
+/** The input as a record, or why not. */
+export function checkSubscriptionsInput(raw: unknown): { ok: true; value: SubscriptionsInput } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'Give subscriptions, failover and switchAt' };
+  const r = raw as Record<string, unknown>;
+  if (!Array.isArray(r.subscriptions) || r.subscriptions.length === 0) return { ok: false, error: 'subscriptions must be a list' };
+  if (r.subscriptions.length > MAX_SUBSCRIPTIONS) return { ok: false, error: `At most ${MAX_SUBSCRIPTIONS} subscriptions` };
+  const list: Subscription[] = [];
+  for (const s of r.subscriptions as unknown[]) {
+    const item = (s ?? {}) as Record<string, unknown>;
+    const id = typeof item.id === 'string' ? item.id : '';
+    const name = typeof item.name === 'string' ? item.name.replace(/\s+/g, ' ').trim() : '';
+    if (!SUBSCRIPTION_ID.test(id)) return { ok: false, error: `"${id}" isn't a subscription id: lowercase letters, digits and dashes, starting with a letter` };
+    if (!name || name.length > 40) return { ok: false, error: `Give ${id} a name of up to 40 characters` };
+    if (list.some((x) => x.id === id)) return { ok: false, error: `${id} is in the list twice` };
+    list.push({ id, name });
+  }
+  if (!list.some((s) => s.id === MAIN_SUBSCRIPTION)) return { ok: false, error: 'The list must keep main: the account each PC is signed in to' };
+  if (typeof r.failover !== 'boolean') return { ok: false, error: 'failover must be true or false' };
+  if (typeof r.switchAt !== 'number' || !Number.isInteger(r.switchAt) || r.switchAt < 50 || r.switchAt > 100) return { ok: false, error: 'switchAt must be a whole percent from 50 to 100' };
+  return { ok: true, value: { subscriptions: list, failover: r.failover, switchAt: r.switchAt } };
+}
+
+/** How long a usage-limit stop counts as full when no window says when it resets. */
+const HIT_LIMIT_MS = 30 * 60_000;
+
+/**
+ * Until when a subscription is full, or null when it has room: a window at or past switchAt that
+ * hasn't reset yet, or a request that stopped at a usage limit (until the latest reset seen, or
+ * for half an hour when none is known). With nothing seen of it, it has room.
+ */
+export function fullUntil(usage: SubscriptionUsageReport | null | undefined, switchAt: number, now: Date): string | null {
+  if (!usage) return null;
+  const t = now.getTime();
+  const ends: number[] = [];
+  for (const w of [usage.fiveHour, usage.sevenDay]) {
+    if (!w) continue;
+    const reset = Date.parse(w.resetsAt);
+    if (reset > t && w.usedPercent >= switchAt) ends.push(reset);
+  }
+  if (usage.hitLimitAt) {
+    const hit = Date.parse(usage.hitLimitAt);
+    const resets = [usage.fiveHour, usage.sevenDay].map((w) => (w ? Date.parse(w.resetsAt) : NaN)).filter((r) => r > hit && r > t);
+    const until = resets.length ? Math.max(...resets) : hit + HIT_LIMIT_MS;
+    if (until > t) ends.push(until);
+  }
+  return ends.length ? new Date(Math.max(...ends)).toISOString() : null;
+}
+
+/**
+ * The subscription a loop with this home should run on now: home when it has room, else the
+ * first after it in the list with room. Null when every one is full. A home the list no longer
+ * has counts as main.
+ */
+export function pickSubscription(home: string | null | undefined, settings: Pick<SubscriptionsRecord, 'subscriptions' | 'switchAt'>, usage: readonly SubscriptionUsageReport[], now: Date): string | null {
+  const ids = settings.subscriptions.map((s) => s.id);
+  const own = home && ids.includes(home) ? home : MAIN_SUBSCRIPTION;
+  const byId = new Map(usage.map((u) => [u.subscription, u]));
+  for (const id of [own, ...ids.filter((id) => id !== own)]) if (!fullUntil(byId.get(id), settings.switchAt, now)) return id;
+  return null;
+}
+
+/** The home a loop's settings name, as an id the list has (main when unset or gone). */
+export function homeSubscription(subscription: string | null | undefined, settings: Pick<SubscriptionsRecord, 'subscriptions'> | null): string {
+  if (!subscription || !settings) return MAIN_SUBSCRIPTION;
+  return settings.subscriptions.some((s) => s.id === subscription) ? subscription : MAIN_SUBSCRIPTION;
+}
+
+/** A usage report from a PC as the manager keeps it, or null when it doesn't hold up. */
+export function checkUsageReport(raw: unknown): SubscriptionUsageReport | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const time = (v: unknown) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
+  const window = (v: unknown): SubscriptionWindow | null => {
+    if (!v || typeof v !== 'object') return null;
+    const w = v as Record<string, unknown>;
+    const resetsAt = time(w.resetsAt);
+    if (typeof w.usedPercent !== 'number' || !Number.isFinite(w.usedPercent) || !resetsAt) return null;
+    return { usedPercent: Math.max(0, Math.min(1000, w.usedPercent)), resetsAt };
+  };
+  const at = time(r.at);
+  if (typeof r.subscription !== 'string' || !SUBSCRIPTION_ID.test(r.subscription) || typeof r.agentId !== 'string' || r.agentId.length > 300 || !at) return null;
+  return { subscription: r.subscription, agentId: r.agentId, at, fiveHour: window(r.fiveHour), sevenDay: window(r.sevenDay), hitLimitAt: time(r.hitLimitAt) };
+}
+
+/** Folds new reports into the latest per subscription: windows and limit stops each keep their newest. */
+export function mergeSubscriptionUsage(current: readonly SubscriptionUsage[], reports: readonly SubscriptionUsage[]): SubscriptionUsage[] {
+  const byId = new Map(current.map((u) => [u.subscription, u]));
+  for (const r of reports) {
+    const old = byId.get(r.subscription);
+    if (!old) {
+      byId.set(r.subscription, r);
+      continue;
+    }
+    const newer = r.at >= old.at;
+    const hits = [old.hitLimitAt, r.hitLimitAt].filter((h): h is string => Boolean(h)).sort();
+    const base = newer && (r.fiveHour || r.sevenDay) ? r : old;
+    byId.set(r.subscription, { ...base, at: newer ? r.at : old.at, hitLimitAt: hits.at(-1) ?? null });
+  }
+  return [...byId.values()];
+}

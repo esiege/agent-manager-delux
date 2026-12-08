@@ -16,6 +16,8 @@ import {
   type MachineRecord,
   type ProjectSettingsRecord,
   type ReleaseSettingsRecord,
+  type SubscriptionsRecord,
+  type SubscriptionUsage,
   type LoopDraft,
   type PerfSample,
   type PerfSession,
@@ -72,6 +74,8 @@ export interface Snapshot {
   projectSettings?: ProjectSettingsRecord[];
   releaseSettings?: ReleaseSettingsRecord[];
   loopDrafts?: LoopDraft[];
+  subscriptions?: SubscriptionsRecord | null;
+  subscriptionUsage?: SubscriptionUsage[];
 }
 
 export class MemoryStore implements Store {
@@ -94,6 +98,8 @@ export class MemoryStore implements Store {
   private projectSettings: ProjectSettingsRecord[] = [];
   private releaseSettings: ReleaseSettingsRecord[] = [];
   private loopDrafts: LoopDraft[] = [];
+  private subscriptions: SubscriptionsRecord | null = null;
+  private subscriptionUsage: SubscriptionUsage[] = [];
 
   constructor(
     private readonly file?: string,
@@ -120,6 +126,8 @@ export class MemoryStore implements Store {
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
       this.loopDrafts = snap.loopDrafts ?? [];
+      this.subscriptions = snap.subscriptions ?? null;
+      this.subscriptionUsage = snap.subscriptionUsage ?? [];
       this.prune();
     }
   }
@@ -158,6 +166,8 @@ export class MemoryStore implements Store {
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
       loopDrafts: this.loopDrafts,
+      subscriptions: this.subscriptions,
+      subscriptionUsage: this.subscriptionUsage,
     };
     writeFileSync(this.file, JSON.stringify(snap));
   }
@@ -434,6 +444,20 @@ export class MemoryStore implements Store {
   }
   async putLoopDrafts(drafts: LoopDraft[]) {
     this.loopDrafts = structuredClone(drafts);
+    this.save();
+  }
+  async getSubscriptions() {
+    return this.subscriptions ? structuredClone(this.subscriptions) : null;
+  }
+  async putSubscriptions(record: SubscriptionsRecord) {
+    this.subscriptions = structuredClone(record);
+    this.save();
+  }
+  async getSubscriptionUsage() {
+    return structuredClone(this.subscriptionUsage);
+  }
+  async putSubscriptionUsage(usage: SubscriptionUsage[]) {
+    this.subscriptionUsage = structuredClone(usage);
     this.save();
   }
 }

@@ -962,7 +962,7 @@ describe('loops', () => {
     expect((await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id })).status).toBe(200);
     const beat = async () =>
       ((await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [] } })).body as HeartbeatResponse).resume;
-    expect(await beat()).toEqual([{ loop: stored.id, agentId: SESSION, name: 'Balance pass', cadenceSeconds: null, runSettings: { model: 'sonnet' } }]);
+    expect(await beat()).toEqual([{ loop: stored.id, agentId: SESSION, name: 'Balance pass', cadenceSeconds: null, runSettings: { model: 'sonnet' }, subscription: 'main' }]);
     // Sent once; not again on the next beat.
     expect(await beat()).toBeUndefined();
     expect((await call(resumeLoopAck, 'POST', '/api/v1/loops/resume-ack', { key, body: { loop: stored.id, machine: 'pc', status: 'opened' } })).status).toBe(200);
@@ -985,7 +985,7 @@ describe('loops', () => {
     expect(await beat()).toBeUndefined();
     // The run's request ends: now it goes out, marked a restart.
     await send({ loop: stored.id, state: 'idle', turn: 'end' });
-    expect(await beat()).toEqual([{ loop: stored.id, agentId: SESSION, name: 'Balance pass', cadenceSeconds: null, runSettings: { model: 'claude-opus-5-5', effort: 'max' }, restart: true }]);
+    expect(await beat()).toEqual([{ loop: stored.id, agentId: SESSION, name: 'Balance pass', cadenceSeconds: null, runSettings: { model: 'claude-opus-5-5', effort: 'max' }, restart: true, subscription: 'main' }]);
     // Not answered (the PC found it busy): a run starting meanwhile keeps the order, and it goes out again later.
     tick(4);
     await send({ state: 'working', turn: 'start' });

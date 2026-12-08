@@ -18,6 +18,7 @@ import { applyProjectSettings, clearProjectSettingsAcks, pendingProjectSettingsA
 import { reviewLoops, reviewTaskProjects } from './review';
 import { post } from './send';
 import { measureSystem } from './system';
+import { markSent, newLimits } from './limits';
 import { listSessions, listSubagents, pruneSessions, removeSubagent, writeSession, type SessionRecord } from './sessions';
 
 const BEAT_MS = 60_000;
@@ -102,13 +103,16 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   }
 
   const agentIds = live.flatMap((s) => [s.agentId, ...listSubagents(s.sessionId).map((sub) => subagentAgentId(s, sub.subagentId))]);
+  const subscriptions = newLimits(live);
   const res = await post<HeartbeatResponse>(config, '/heartbeat', {
     machine: config.machine,
     kind: 'claude-code',
     agentIds,
     ...(runningSha ? { agentctl: agentctlState(config, runningSha) } : {}),
     ...(system ? { system } : {}),
+    ...(subscriptions.length ? { subscriptions } : {}),
   });
+  markSent(live, subscriptions);
 
   // Sessions the manager has never heard of (its first report failed, or it started before
   // agentctl was installed): send everything about them now.

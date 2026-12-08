@@ -17,6 +17,8 @@ import {
   type MachineRecord,
   type ProjectSettingsRecord,
   type ReleaseSettingsRecord,
+  type SubscriptionsRecord,
+  type SubscriptionUsage,
   type LoopDraft,
   type MessageStatus,
   type PerfSample,
@@ -187,4 +189,11 @@ export interface Store {
   /** New loops made on the Loops tab, newest first (loopDraft.ts). */
   getLoopDrafts(): Promise<LoopDraft[]>;
   putLoopDrafts(drafts: LoopDraft[]): Promise<void>;
+
+  /** The owner's subscriptions (subscriptions.ts); null until first saved. */
+  getSubscriptions(): Promise<SubscriptionsRecord | null>;
+  putSubscriptions(record: SubscriptionsRecord): Promise<void>;
+  /** The latest seen of each subscription's limits. */
+  getSubscriptionUsage(): Promise<SubscriptionUsage[]>;
+  putSubscriptionUsage(usage: SubscriptionUsage[]): Promise<void>;
 }

@@ -110,7 +110,8 @@ import {
   writeSession,
   type SessionContext,
 } from './sessions';
-import { PERMIT_EVENT, hasAgentctlHooks, hasPermitHook, withAgentctlHooks, withoutAgentctlHooks } from './settings';
+import { PERMIT_EVENT, hasAgentctlHooks, hasAgentctlStatusLine, hasPermitHook, withAgentctlHooks, withAgentctlStatusLine, withoutAgentctlHooks } from './settings';
+import { keepLimits, markLimitHit, statusLineText, subscriptionFromEnv, type StatusLineInput } from './limits';
 import { clearPermits, decisionOutput, permissionAsk, waitForDecision } from './permit';
 import { splitChecks } from './result';
 import { scanTaskFolder, type ScanResult, type ScannedTask } from './tasks';
@@ -129,6 +130,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       --allow-approvals lets you approve or deny this PC's permission prompts, and answer its
       sessions' questions, from Agent Manager Delux; --no-approvals turns that off again. Off by
       default; the choice is kept on update.
+      It also sets Claude Code's status line, unless you have one: the model and your plan's
+      5-hour and weekly use, which the Subscriptions tab and failover go by. --no-usage-line
+      leaves it out; the choice is kept on update.
   agentctl uninstall          Removes the hooks (the config stays).
   agentctl status "<text>" [--state working|waiting|idle]
       Sets this session's one-line activity. Run it from a Claude Code shell.
@@ -339,6 +343,22 @@ async function deliver(config: Config, sessionId: string, planned: PlannedReport
   await post(config, '/report', report, timeoutMs);
 }
 
+/**
+ * Claude Code's status line: the model and the subscription's 5-hour and weekly use, kept beside
+ * the session's record for the heartbeat to send (limits.ts). Quick, and never fails: at worst it
+ * shows nothing.
+ */
+async function statusLineCommand() {
+  try {
+    const input = JSON.parse(await readStdin()) as StatusLineInput;
+    const subscription = subscriptionFromEnv();
+    keepLimits(input, subscription);
+    process.stdout.write(statusLineText(input, subscription));
+  } catch {
+    // Nothing to show.
+  }
+}
+
 async function hookCommand() {
   // A session agentctl started itself (a loop's reviewer) is not an agent to show: its hooks say nothing.
   if (process.env.AGENT_MANAGER_QUIET === '1') return;
@@ -354,6 +374,8 @@ async function hookCommand() {
     logLine('hook: stdin had no session_id or hook_event_name');
     return;
   }
+  // A request stopped at a usage limit: its subscription is full, for failover to move its loops.
+  if (input.hook_event_name === 'StopFailure' && input.error === 'rate_limit') markLimitHit(input.session_id, subscriptionFromEnv());
   const config = loadConfig();
   const existing = readSession(input.session_id);
   if (input.hook_event_name === PERMIT_EVENT) {
@@ -1796,6 +1818,8 @@ async function installCommand(flags: Record<string, string>) {
   const approvals = 'allow-approvals' in flags ? true : 'no-approvals' in flags ? false : saved?.approvals === true;
   if ('auto-update' in flags && 'no-auto-update' in flags) throw new UsageError('Pass --auto-update or --no-auto-update, not both');
   const autoUpdate = 'auto-update' in flags ? true : 'no-auto-update' in flags ? false : saved?.autoUpdate !== false;
+  if ('usage-line' in flags && 'no-usage-line' in flags) throw new UsageError('Pass --usage-line or --no-usage-line, not both');
+  const usageLine = 'usage-line' in flags ? true : 'no-usage-line' in flags ? false : saved?.usageLine !== false;
   const config: Config = {
     url,
     key,
@@ -1804,6 +1828,7 @@ async function installCommand(flags: Record<string, string>) {
     ...(messages ? { messages: true } : {}),
     ...(approvals ? { approvals: true } : {}),
     ...(autoUpdate ? {} : { autoUpdate: false }),
+    ...(usageLine ? {} : { usageLine: false }),
   };
 
   // Check the URL and key before touching anything.
@@ -1821,7 +1846,13 @@ async function installCommand(flags: Record<string, string>) {
   writeMachineName(machine);
   if (!messages) removeAllInboxes();
 
-  const backup = writeSettings(withAgentctlHooks(readSettings(), process.execPath, paths.script(), { approvals }));
+  const settings = withAgentctlStatusLine(withAgentctlHooks(readSettings(), process.execPath, paths.script(), { approvals }), process.execPath, paths.script(), usageLine);
+  const backup = writeSettings(settings);
+  const statusLine = hasAgentctlStatusLine(settings)
+    ? "agentctl's: the model and the subscription's 5-hour and weekly use (--no-usage-line takes it off)"
+    : usageLine
+      ? "your own, kept: the Subscriptions tab learns a subscription's limits only when a request stops at one"
+      : 'not added (--usage-line adds it)';
   // A heartbeat still running the old agentctl stops; the next hook event starts the new one.
   const daemon = readJsonFile<{ pid: number }>(paths.daemon());
   if (daemon && isAlive(daemon.pid)) process.kill(daemon.pid);
@@ -1841,13 +1872,14 @@ async function installCommand(flags: Record<string, string>) {
   Messages:  ${messages ? 'on: you can send messages to these sessions from Agent Manager Delux' : 'off (--allow-messages turns them on)'}
   Approvals: ${approvals ? 'on: you can resolve these sessions’ permission prompts and questions from Agent Manager Delux' : 'off (--allow-approvals turns them on)'}
   Updates:  ${autoUpdate ? 'on: "Update all PCs" (or Auto-update) in Agent Manager Delux updates agentctl here (--no-auto-update turns it off)' : 'off: update with the update sentence (--auto-update turns them on)'}
+  Status line: ${statusLine}
 New Claude Code sessions on this PC now appear at ${url}/agents within a few seconds.
 Sessions that are already open start reporting once Claude Code reloads its settings.`);
 }
 
 function uninstallCommand() {
   const settings = readSettings();
-  const cleaned = withoutAgentctlHooks(settings);
+  const cleaned = withAgentctlStatusLine(withoutAgentctlHooks(settings), process.execPath, paths.script(), false);
   if (JSON.stringify(cleaned) === JSON.stringify(settings)) {
     console.log('No agentctl hooks found; nothing to remove.');
     return;
@@ -1987,6 +2019,9 @@ async function main(argv: string[]): Promise<number> {
         return 0; // a hook never reports failure to Claude Code; the log has it
       case 'daemon':
         await runDaemon();
+        return 0;
+      case 'statusline':
+        await statusLineCommand();
         return 0;
       case 'install':
         await installCommand(flags);

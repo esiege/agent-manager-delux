@@ -25,6 +25,7 @@ import { countForLoop, resumeOrdersFor, reviewOrdersFor } from './loops';
 import { countAfterRun, loopRanAfter } from './loopAfter';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
+import { placeLoops, recordSubscriptionUsage } from './subscriptions';
 import { linkTaskToWork, startTaskForStory } from './tasks';
 import { deliverProjectComments, taskReviewOrdersSafe } from './taskProjects';
 
@@ -297,6 +298,10 @@ export const heartbeat: Handler = async (req, ctx) => {
     await sweepLost(ctx, publicOrigin(req, ctx.env));
   }
   const update = await agentctlForHeartbeat(req, ctx, input);
+  if (!input.test) {
+    await recordSubscriptionUsage(ctx, input.machine, input.subscriptions);
+    await placeLoops(ctx, input.machine);
+  }
   const resume = await resumeOrdersFor(ctx, input.machine, Boolean(input.test));
   const reviews = await reviewOrdersFor(ctx, input.machine, Boolean(input.test));
   const taskReviews = await taskReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
