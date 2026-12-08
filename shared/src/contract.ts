@@ -2546,6 +2546,8 @@ export interface LoopReviewLaunchInput {
 export interface LoopReviewJob {
   review: LoopReview;
   prompt: string;
+  /** The API key to run the reviewer on (its Windows user variable, from subscriptionVar); missing or null: the PC's own sign-in. */
+  apiKey?: { id: string; name: string } | null;
   loop: { id: string; name: string; agentId: string; runs: { agentId: string; startedAt: string; endedAt: string | null; idle: boolean; note: string | null }[] };
 }
 

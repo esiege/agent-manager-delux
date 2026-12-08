@@ -184,6 +184,8 @@ export interface TaskReviewLaunchInput {
 export interface TaskReviewJob {
   review: TaskReview;
   prompt: string;
+  /** As LoopReviewJob's. */
+  apiKey?: { id: string; name: string } | null;
 }
 
 /** POST /api/v1/tasks/review-answer, with a machine key: the reviewer's answer, or why there is none. */

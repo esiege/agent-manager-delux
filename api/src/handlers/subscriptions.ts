@@ -14,6 +14,8 @@ import {
   homeSubscription,
   mergeSubscriptionUsage,
   pickSubscription,
+  planSubscriptions,
+  reviewsKey,
   MAIN_SUBSCRIPTION,
   type Loop,
   type LoopResume,
@@ -41,12 +43,18 @@ export const listSubscriptions: Handler = async (req, ctx) => {
   return ok(body);
 };
 
-/** POST /api/v1/subscriptions {"subscriptions","failover","switchAt"}, as the owner: the whole list, in failover order. */
+/**
+ * POST /api/v1/subscriptions {"subscriptions","failover","switchAt","reviewsOn"?}, as the owner: the
+ * whole list, in failover order. Without reviewsOn, reviews stay on the key they were on, unless it
+ * left the list.
+ */
 export const saveSubscriptions: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const checked = checkSubscriptionsInput(readJson(req, 16 * 1024));
   if (!checked.ok) throw new HttpError(400, checked.error);
-  const record: SubscriptionsRecord = { ...checked.value, updatedAt: ctx.now().toISOString(), updatedBy: owner.login };
+  const { subscriptions } = checked.value;
+  const reviewsOn = checked.value.reviewsOn !== undefined ? checked.value.reviewsOn : ((await subscriptionsOf(ctx)).reviewsOn ?? null);
+  const record: SubscriptionsRecord = { ...checked.value, reviewsOn: reviewsKey({ subscriptions, reviewsOn })?.id ?? null, updatedAt: ctx.now().toISOString(), updatedBy: owner.login };
   await ctx.store.putSubscriptions(record);
   return ok({ settings: record });
 };
@@ -74,7 +82,7 @@ export async function recordSubscriptionUsage(ctx: Ctx, machine: string, raw: un
 export async function subscriptionFor(ctx: Ctx, loop: Pick<Loop, 'subscription'>): Promise<string> {
   const settings = await subscriptionsOf(ctx);
   const home = homeSubscription(loop.subscription, settings);
-  if (!settings.failover || settings.subscriptions.length < 2) return home;
+  if (!settings.failover || planSubscriptions(settings).length < 2) return home;
   return pickSubscription(home, settings, await ctx.store.getSubscriptionUsage(), ctx.now()) ?? home;
 }
 
@@ -91,7 +99,7 @@ export function placeLoop(
   if (r && (r.status === null || (r.auto && now.getTime() - Date.parse(r.at) < SETTLE_MS))) return null;
   const home = homeSubscription(loop.subscription, settings);
   const current = loop.subscriptionNow?.id ?? MAIN_SUBSCRIPTION;
-  const to = settings.failover && settings.subscriptions.length > 1 ? pickSubscription(home, settings, usage, now) : home;
+  const to = settings.failover && planSubscriptions(settings).length > 1 ? pickSubscription(home, settings, usage, now) : home;
   if (!to || to === current) return null;
   // At (or stopped at) its limit, a session can't go on: no need to wait for a quiet moment.
   const stuck = Boolean(fullUntil(usage.find((u) => u.subscription === current), 100, now));
@@ -116,4 +124,10 @@ export async function placeLoops(ctx: Ctx, machine: string): Promise<void> {
     const resume: LoopResume = { at, by: 'manager', machine, agentId: loop.agentId, sentAt: null, status: null, reason: null, restart: true, subscription: move.to, auto: true, ...(move.stuck ? { force: true } : {}) };
     await ctx.store.putLoop({ ...loop, resume, updatedAt: at });
   }
+}
+
+/** For a reviewer's job: the API key it runs on, or null for its PC's own sign-in. */
+export async function reviewsKeyFor(ctx: Ctx): Promise<{ id: string; name: string } | null> {
+  const key = reviewsKey(await subscriptionsOf(ctx));
+  return key ? { id: key.id, name: key.name } : null;
 }
