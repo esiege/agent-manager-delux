@@ -37,6 +37,7 @@ import {
   subagentPart,
   managerSourceName,
   loopFindings,
+  loopAsks,
   loopReviewMetrics,
   loopStatusTotals,
   shortSpan,
@@ -184,8 +185,12 @@ function closeRun(loop: Loop, at: string, note?: string, idle?: boolean, byTurn 
   else delete run.endedByTurn;
   const becameIdle = (run.idle && !wasIdle ? 1 : 0) - (!run.idle && wasIdle ? 1 : 0);
   const ran = latest.endedAt ? 0 : secondsBetween(latest.resumedAt ?? latest.startedAt, at);
+  // An idle run that named nothing spent its time checking for work: that's Orient, its default.
+  // (A run with work that names nothing keeps its time unnamed: that was mostly work, not startup.)
+  const checked = run.idle && !latest.endedAt && loop.status?.auto && !Object.keys(latest.statusSeconds ?? {}).length;
+  const status = checked ? { name: loop.status!.name, since: loop.status!.since } : loop.status;
   // What it said it was doing ends with the run.
-  const next = settleStatus({ ...loop, runs: [run, ...rest], idleCount: loop.idleCount + becameIdle }, latest.endedAt ?? at);
+  const next = settleStatus({ ...loop, status, runs: [run, ...rest], idleCount: loop.idleCount + becameIdle }, latest.endedAt ?? at);
   const counted = ran || becameIdle ? countDay(next, run.endedAt!, (d) => ({ ...d, runSeconds: d.runSeconds + ran, idleRuns: Math.max(0, d.idleRuns + becameIdle) })) : next;
   return countJobs(counted, at);
 }
@@ -638,7 +643,7 @@ export const endLoopRun: Handler = async (req, ctx) => {
   const at = ctx.now().toISOString();
   const open = found.runs[0]!.endedAt ? null : found.runs[0]!;
   const warnings = [...result.warnings];
-  // A run with nothing to do shows as that: the status it started in by default is never counted.
+  // A run with nothing to do needs no status: its time is Orient, the check it made (closeRun).
   let named = found;
   if (open && !(input.idle ?? open.idle)) {
     // Waiting is the manager's word for its time away, not something the run said.
@@ -1205,6 +1210,8 @@ const REVIEW_RULES =
   `- instructions: only when the wording itself should change. Give the whole text, keep every rule that still applies, and change no more than you can justify. ` +
   `cadenceSeconds: only when you suggest another cadence.\n` +
   `- Measure what a run uses in tokens and time. Never write dollar or cent amounts or prices: your answer is shown as is, and the manager shows tokens, not money.\n` +
+  `- Idle runs, whatever the questions: a loop should never sit idle, unless it waits on a job of its own (a build, tests, a lock). Find its idle runs (in the numbers and the evidence), say what each kind waited on, ` +
+  `and suggest what keeps it working instead: the next task, the default for a question it asked the person, work it can do meanwhile. Waiting on the person's answer is never a reason to idle.\n` +
   `- Write plainly, for the person who owns the project: no filler, no praise for its own sake.`;
 
 /** What a reviewer is asked to do: the loop's instructions, the numbers, what they show, the questions, and the shape of the answer. */
@@ -1263,7 +1270,9 @@ async function startReview(ctx: Ctx, found: Loop, login: string, input: LoopRevi
   const now = ctx.now();
   const at = now.toISOString();
   const others = await ctx.store.listLoops(MAX_LOOPS);
-  const findings = loopFindings(found, others);
+  // Its questions to the person still unanswered: a loop never waits on one.
+  const asks = loopAsks(found, await ctx.store.listFeedbackFor(found.keyName));
+  const findings = loopFindings(found, others, { asks, now: now.getTime() });
   const questions = [
     ...findings.map((f) => f.question),
     ...LOOP_REVIEW_QUESTIONS.filter((q) => input.questions.includes(q.id)).map((q) => q.text),

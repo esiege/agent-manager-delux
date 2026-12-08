@@ -8,6 +8,7 @@ import {
   LOOP_STATUS_LOCKED,
   LOOP_STATUS_WAITING,
   cadenceAllowedGapSeconds,
+  loopJobEnd,
   type Loop,
   type LoopFinding,
   type LoopReviewMetrics,
@@ -181,11 +182,35 @@ export function reviewTokens(before: LoopReviewMetrics, since: LoopReviewMetrics
 /** Runs it takes before a share of them says anything. */
 const ENOUGH_RUNS = 6;
 
+/** A question the loop asked the person on the Feedback tab, still unanswered (loopAsks). */
+export interface LoopAsk {
+  title: string;
+  createdAt: string;
+}
+
+/** An idle run's note that says it waits on the person: their answer, their go, the Feedback tab. */
+const PERSON_WAIT = /feedback|\byour (?:answer|go|ok|call|decision|reply)\b|\b(?:user|person)(?:'s)? (?:go|answer|ok|call|decision|reply|says)\b/i;
+
+/** What idle runs said, most said first: the three commonest notes, each with how many said it. */
+function idleReasons(idle: readonly LoopRun[]): string {
+  const counts = new Map<string, number>();
+  for (const r of idle) {
+    const note = (r.note ?? '').trim().replace(/\s+/g, ' ');
+    // "Nothing to do" is what a run that said nothing more gets: it gives no reason.
+    if (note && !/^nothing to do\.?$/i.test(note)) counts.set(note, (counts.get(note) ?? 0) + 1);
+  }
+  return [...counts]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([note, n]) => `"${note.length > 120 ? `${note.slice(0, 119)}…` : note}"${n > 1 ? ` (${n} runs)` : ''}`)
+    .join('; ');
+}
+
 /**
  * What the loop's numbers show that's worth explaining, worst first. `others` are the other loops
  * (any project): those in its project are named where they may be the cause.
  */
-export function loopFindings(loop: Loop, others: Loop[] = []): LoopFinding[] {
+export function loopFindings(loop: Loop, others: Loop[] = [], extra: { asks?: readonly LoopAsk[]; now?: number } = {}): LoopFinding[] {
   const out: LoopFinding[] = [];
   const add = (f: LoopFinding) => out.push(f);
   const runs = loop.runs.filter((r) => r.endedAt);
@@ -216,16 +241,52 @@ export function loopFindings(loop: Loop, others: Loop[] = []): LoopFinding[] {
     });
   }
 
-  if (runs.length >= ENOUGH_RUNS && m.idleShare !== null && m.idleShare >= 0.4) {
-    const idle = runs.filter((r) => r.idle);
-    const idleTokens = mean(idle.filter(hasUsage).map(runTokens));
-    const idleTime = mean(idle.map(seconds));
+  // Its questions to the person still unanswered: a loop never waits on one.
+  const asks = extra.asks ?? [];
+  const now = extra.now ?? Date.now();
+  if (asks.length) {
+    const one = asks.length === 1;
+    const list = asks.map((a) => `"${a.title}" (asked ${shortSpan(Math.max(0, now - Date.parse(a.createdAt)) / 1000)} ago)`).join(', ');
+    const since = runs.filter((r) => r.startedAt >= asks[0]!.createdAt);
+    add({
+      id: 'asks',
+      severity: since.length >= 2 && since.every((r) => r.idle) ? 'high' : 'medium',
+      title: one ? 'It has a question for the person with no answer yet' : `It has ${asks.length} questions for the person with no answer yet`,
+      detail: `On the Feedback tab: ${list}.${since.length ? ` ${since.filter((r) => r.idle).length} of the ${since.length} runs since ${one ? 'it' : 'the first'} were idle.` : ''}`,
+      question:
+        `The loop asked the person ${list} on the Feedback tab, still unanswered. A loop never waits on the person: what is its default for ${one ? 'it' : 'each'}, ` +
+        'did it go with it and carry on, and if not, what in its instructions, skill or memory makes it hold for an answer?',
+    });
+  }
+
+  // Idle runs. One that waits on a job of its own (a build, tests, a lock) is fine; any other is
+  // the loop sitting there, which it never should: what would have kept it working?
+  const jobs = loop.jobs ?? [];
+  // A job that never said it was done counts until the manager's cap.
+  const onJob = (r: LoopRun) => jobs.some((j) => Date.parse(j.queuedAt) <= Date.parse(r.endedAt!) && (loopJobEnd(j, Infinity) ?? Infinity) >= Date.parse(r.startedAt));
+  const idle = runs.filter((r) => r.idle);
+  const bare = idle.filter((r) => !onJob(r));
+  if (bare.length >= 2) {
+    const share = bare.length / runs.length;
+    const streak = runs.findIndex((r) => !r.idle);
+    const lately = streak === -1 ? runs.length : streak;
+    const idleTokens = mean(bare.filter(hasUsage).map(runTokens));
+    const idleTime = mean(bare.map(seconds));
+    const said = idleReasons(bare);
+    const onPerson = asks.length > 0 || bare.some((r) => PERSON_WAIT.test(r.note ?? ''));
     add({
       id: 'idle',
-      severity: m.idleShare >= 0.7 ? 'high' : 'medium',
-      title: `${idle.length} of the last ${runs.length} runs had nothing to do`,
-      detail: `An idle run takes ${idleTime !== null ? shortSpan(idleTime) : 'a while'}${idleTokens !== null ? ` and uses about ${tokenCount(idleTokens)}` : ''}.`,
-      question: `${percent(m.idleShare)} of runs find nothing to do. How does a run decide that, how much does it do first, and could it check sooner, run less often, or be started by the thing it waits for?`,
+      severity: share >= 0.4 || lately >= 5 || onPerson ? 'high' : 'medium',
+      title: `${bare.length} of the last ${runs.length} runs did nothing${onPerson ? ', some waiting on the person' : ''}${lately >= 2 ? `, the last ${lately} in a row` : ''}`,
+      detail:
+        `No job of its own (a build, tests, a lock) was running then. ` +
+        `${said ? `They said: ${said}. ` : ''}` +
+        `An idle run takes ${idleTime !== null ? shortSpan(idleTime) : 'a while'}${idleTokens !== null ? ` and uses about ${tokenCount(idleTokens)}` : ''}.` +
+        `${idle.length > bare.length ? ` ${idle.length - bare.length} more waited on a job of its own: that's fine.` : ''}`,
+      question:
+        `${bare.length} of the last ${runs.length} runs did nothing while no job of its own was running${said ? ` (${said})` : ''}. A loop should never sit idle: ` +
+        'for each kind, what should those runs have done instead (the next task, the default for a question it asked the person, work it can do meanwhile), ' +
+        'and what change to its instructions, skill or scripts makes it do that? Only where there is truly nothing left to do: should it be started by what it waits for, or run less often?',
     });
   }
 

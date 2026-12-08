@@ -50,9 +50,26 @@ describe('loop review', () => {
     const sibling = loop([], { id: 'b'.repeat(32), name: 'Boss loop' });
     const found = loopFindings(loop(runs), [sibling]);
     expect(found.map((f) => f.id)).toEqual(['idle', 'locked']);
-    expect(found[0]).toMatchObject({ severity: 'high', title: '8 of the last 10 runs had nothing to do' });
+    expect(found[0]).toMatchObject({ severity: 'high', title: '8 of the last 10 runs did nothing, the last 4 in a row' });
     expect(found[1]!.detail).toContain('Boss loop');
     expect(found.every((f) => f.question.endsWith('?'))).toBe(true);
+  });
+
+  it("asks about any idle run that wasn't waiting on its own job, and about questions the person hasn't answered", () => {
+    const idle = (start: number, note: string) => run(start, 1, { idle: true, results: 0, status: {}, note });
+    const runs = [run(0, 20), idle(30, 'Waiting on chain r'), idle(60, 'Still waiting on your Feedback-tab answer'), idle(90, 'Still waiting on your Feedback-tab answer'), run(120, 20)];
+    // Its chain ran through the first idle run: that one is fine.
+    const jobs = [{ id: 'j', runId: 'r0', name: 'Tests', state: 'done', queuedAt: iso(10), startedAt: iso(10), endedAt: iso(45) }] as Loop['jobs'];
+    const found = loopFindings(loop(runs, { jobs }), [], { asks: [{ title: 'Restart the test runs?', createdAt: iso(50) }], now: T0 + 170 * 60_000 });
+    expect(found.find((f) => f.id === 'idle')).toMatchObject({
+      severity: 'high',
+      title: '2 of the last 5 runs did nothing, some waiting on the person',
+      detail: expect.stringContaining('They said: "Still waiting on your Feedback-tab answer" (2 runs).'),
+    });
+    expect(found.find((f) => f.id === 'idle')!.detail).toContain("1 more waited on a job of its own: that's fine.");
+    expect(found.find((f) => f.id === 'asks')).toMatchObject({ severity: 'medium', detail: 'On the Feedback tab: "Restart the test runs?" (asked 2.0h ago). 2 of the 3 runs since it were idle.' });
+    // One idle run, while its job ran, is nothing to ask about.
+    expect(ids(loop([run(0, 20), idle(30, 'Waiting on chain r'), run(60, 20)], { jobs }))).not.toContain('idle');
   });
 
   it('sees runs getting longer, startup taking over, late runs and missing instructions', () => {

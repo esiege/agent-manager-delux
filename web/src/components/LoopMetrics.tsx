@@ -2,7 +2,7 @@
 // name with `agentctl loop status`, "Locked" among them), and the helpers that split one run by
 // status for each loop's ring, run columns and Runs tab.
 
-import { LOOP_STATUSES, loopJobEnd, loopJobStretches, lostLoopRun, shownLoopStatus, standardLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
+import { LOOP_STATUS_DEFAULT, LOOP_STATUSES, loopJobEnd, loopJobStretches, lostLoopRun, shownLoopStatus, standardLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
 import { Anchor, Paper, SegmentedControl, Text, UnstyledButton } from '@mantine/core';
 import { Link } from 'react-router';
 import { useRef, useState } from 'react';
@@ -17,8 +17,6 @@ export const DEFAULT_METRIC_PERIOD = '7';
 
 /** Run time no status was named for. */
 export const UNNAMED = 'No status named';
-/** A run that said there was nothing to do. */
-export const NOTHING = 'Nothing to do';
 
 const GREY = 'var(--am-series-other)';
 
@@ -54,7 +52,7 @@ const OTHER_COLOR = '#c0a36e';
 
 /** A status's color, wherever it shows on the Loops tab. */
 export function statusColor(name: string): string {
-  if (name === UNNAMED || name === NOTHING) return GREY;
+  if (name === UNNAMED) return GREY;
   const standard = standardLoopStatus(name);
   return standard ? STATUS_COLOR[standard] : OTHER_COLOR;
 }
@@ -158,7 +156,8 @@ export function runSections(loop: LoopView, run: LoopRun, events: AgentEvent[], 
   for (const s of loopJobStretches(run, loop.jobs, now)) segments.push({ name: s.name, from: Date.parse(s.from), to: Date.parse(s.to) });
   segments.sort((a, b) => a.from - b.from);
   const sections: Section[] = [];
-  const rest = run.idle && named === 0 ? NOTHING : UNNAMED;
+  // A run with nothing to do that named no status spent it checking for work: Orient.
+  const rest = run.idle && named === 0 ? LOOP_STATUS_DEFAULT : UNNAMED;
   let at = start;
   for (const s of segments) {
     // Time nothing covers is unnamed only while the agent was in the run.
@@ -235,7 +234,7 @@ export function runParts(loop: LoopView, run: LoopRun, now: number): [string, nu
   }
   const parts = Object.entries(statuses).sort((a, b) => b[1] - a[1]);
   const unnamed = total - named - inside;
-  if (unnamed > 1) parts.push([run.idle && named === 0 ? NOTHING : UNNAMED, unnamed]);
+  if (unnamed > 1) parts.push([run.idle && named === 0 ? LOOP_STATUS_DEFAULT : UNNAMED, unnamed]);
   return parts;
 }
 

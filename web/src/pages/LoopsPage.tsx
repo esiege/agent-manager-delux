@@ -21,6 +21,7 @@ import {
   cadenceFlag,
   formatCadence,
   loopJobEnd,
+  loopJobStretches,
   lostLoopRun,
   shownLoopStatus,
   ballparkTokens,
@@ -50,7 +51,7 @@ import { IconChevronDown, IconChevronRight } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow, NOTHING, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
+import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
 import { LoopReviewButton } from '../components/LoopReview';
 import { LoopRunSettingsButton } from '../components/LoopRunSettings';
 import { NewLoopButton, PendingLoops } from '../components/NewLoop';
@@ -379,6 +380,18 @@ function typicalRunSeconds(loop: LoopView, now: number): number | null {
 }
 
 /**
+ * What the loop's going run is in now, and since when: the status its agent named while its request
+ * goes, else what its jobs are doing (Locked while one waits for the lock). Null between runs.
+ */
+function runNow(loop: LoopView, status: LoopStatus, now: number): { name: string; since: number } | null {
+  const run = loop.runs[0];
+  if (status !== 'running' || !run || !runGoing(loop, run, now)) return null;
+  if (!run.endedAt && loop.status) return { name: shownLoopStatus(loop.status.name), since: Date.parse(loop.status.since) };
+  const job = loopJobStretches(run, loop.jobs, now).at(-1);
+  return job && Date.parse(job.to) >= now - 1000 ? { name: job.name, since: Date.parse(job.from) } : null;
+}
+
+/**
  * The loop's ring: the run going now, or the last one, split by what it was doing. While a run goes
  * the ring fills, in the colors of its statuses, against how long its runs usually take; once it
  * ends the ring is full, and the next run starts a new one.
@@ -391,7 +404,7 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
   const shown = going || lost ? run : loop.runs.find((r) => !runGoing(loop, r, now));
   const parts = shown ? runParts(loop, shown, now) : [];
   // What a going run is in now, as the ring's text says it: drawn last, under the hand.
-  const current = going ? (!run.endedAt && loop.status ? shownLoopStatus(loop.status.name) : jobNow(loop, run, now)) : null;
+  const current = runNow(loop, status, now)?.name ?? null;
   const currentAt = current ? parts.findIndex(([name]) => name === current) : -1;
   if (currentAt >= 0) parts.push(...parts.splice(currentAt, 1));
   // Between runs, the ring goes on in black for the time it's been idle since the last one.
@@ -420,7 +433,7 @@ function Ring({ loop, status, now, colorOf }: { loop: LoopView; status: LoopStat
   let small = '';
   if (going) {
     big = span(runSpanSeconds(loop, run, now) * 1000);
-    small = !run.endedAt && loop.status ? shownLoopStatus(loop.status.name) : (jobNow(loop, run, now) ?? 'running');
+    small = current ?? 'running';
   } else if (lost) {
     big = span(runSpanSeconds(loop, lost, now) * 1000);
     small = 'not reporting';
@@ -1595,7 +1608,7 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
   const shownPage = Math.min(page, pages);
   const totals: Record<string, number> = {};
   for (const r of loop.runs) for (const [name, s] of runParts(loop, r, now)) totals[name] = (totals[name] ?? 0) + s;
-  const legend = Object.entries(totals).sort((a, b) => (a[0] === UNNAMED || a[0] === NOTHING ? 1 : b[0] === UNNAMED || b[0] === NOTHING ? -1 : b[1] - a[1]));
+  const legend = Object.entries(totals).sort((a, b) => (a[0] === UNNAMED ? 1 : b[0] === UNNAMED ? -1 : b[1] - a[1]));
   // The time between runs, last: the black line after each bar.
   const idleSeconds = loop.runs.reduce((sum, r) => {
     const idle = idleAfter(loop, r, now);
@@ -1902,6 +1915,51 @@ function ModelSwitchNote({ loop, switched, busy, onKeep }: { loop: LoopView; swi
   );
 }
 
+/** At most this many of a run's finished work on its card; the rest are on its Finished work tab. */
+const FINISHED_SHOWN = 6;
+
+/**
+ * What the loop's latest run finished, as badges over its last-run panel, each linked to its commit:
+ * the work counted on the run (LoopRun.results), in its request or after it, newest first.
+ */
+function RunFinished({ loop, now, onAll }: { loop: LoopView; now: number; onAll: () => void }) {
+  const run = loop.runs[0];
+  const list = run ? loop.results.slice(0, Math.min(run.results, loop.results.length)) : [];
+  if (!list.length) return null;
+  const more = run!.results - Math.min(list.length, FINISHED_SHOWN);
+  return (
+    <Group gap={6} wrap="wrap" aria-label="What its latest run finished">
+      {list.slice(0, FINISHED_SHOWN).map((r, i) => {
+        const badge = (
+          <Badge
+            key={`${r.at}-${i}`}
+            size="sm"
+            variant="light"
+            color="teal"
+            tt="none"
+            maw={360}
+            leftSection={<IconCircleCheck size={12} aria-hidden />}
+            rightSection={r.commitUrl ? <IconExternalLink size={10} aria-hidden /> : undefined}
+            {...(r.commitUrl ? { component: 'a' as const, href: r.commitUrl, target: '_blank', rel: 'noreferrer', style: { cursor: 'pointer' } } : {})}
+          >
+            {r.title}
+          </Badge>
+        );
+        return (
+          <Tooltip key={`${r.at}-${i}`} label={`Finished ${span(now - Date.parse(r.at))} ago: ${r.title}`} multiline maw={360} openDelay={300}>
+            {badge}
+          </Tooltip>
+        );
+      })}
+      {more > 0 && (
+        <Badge component="button" type="button" size="sm" variant="default" tt="none" onClick={onAll} style={{ cursor: 'pointer' }}>
+          +{more} more
+        </Badge>
+      )}
+    </Group>
+  );
+}
+
 /**
  * What the loop is doing now and what its last run said: tinted with the color of the status it's
  * in, as its ring and bars draw it. The note shows two lines, and all of it on a click.
@@ -2083,6 +2141,8 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
   const noted = loop.runs.find((r) => r.note || r.idle);
   const agoOf = (r: LoopRun) => span(now - Date.parse(r.endedAt ?? r.startedAt));
   const said = (r: LoopRun) => (r.idle && !r.note ? 'Nothing to do' : r.note);
+  // What its going run is in now, as its ring draws it: its status, or its job's (Locked while queued).
+  const doing = runNow(loop, status, now);
   const unsaid = ended && ended !== noted ? (ended.lostAt ? 'no note: its session had stopped reporting against it' : ended.endedByTurn ? 'ended with its request, no note yet' : 'ended without a note') : null;
   const unanswered = loop.comments.filter((c) => !c.reply).length;
   // How long a run with work to do takes, with its jobs: on average, and the longest.
@@ -2135,7 +2195,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
         <div className="am-loop-actions">
           {/* With its agent gone, a new session in the project picks it up by its name, history and all. */}
           {status === 'stopped' && !loop.paused && <RestartLoop loop={loop} onChanged={onChanged} />}
-          <LoopReviewButton loop={loop} loops={loops} onChanged={onChanged} />
+          <LoopReviewButton loop={loop} loops={loops} asks={asks} onChanged={onChanged} />
           <Tooltip label="Cost and models: everything it uses (its sub-agents and its session between runs too) and what it gets done, by model, on the Reporting tab" multiline maw={280}>
             <ActionIcon
               component={Link}
@@ -2182,10 +2242,11 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
       )}
       <LoopAsks loop={loop} asks={asks} now={now} />
 
+      <RunFinished loop={loop} now={now} onAll={() => setTab('work')} />
       <LastRunPanel
-        tint={status === 'running' && loop.status ? all.colorOf(shownLoopStatus(loop.status.name)) : null}
-        current={status === 'running' && loop.status ? `${shownLoopStatus(loop.status.name)} · ${span(now - Date.parse(loop.status.since))}` : null}
-        last={ended ? `Last run, ${agoOf(ended)} ago` : null}
+        tint={doing ? all.colorOf(doing.name) : null}
+        current={doing ? `${doing.name} · ${span(now - doing.since)}` : null}
+        last={ended ? `${ended === loop.runs[0] && doing ? 'This run' : 'Last run'}, ${agoOf(ended)} ago` : null}
       >
         {ended ? (
           unsaid ? (

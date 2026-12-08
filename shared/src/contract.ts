@@ -2340,7 +2340,7 @@ export const LOOP_REVIEW_QUESTIONS = [
   { id: 'cost', title: 'Tokens', text: 'What makes a run use the tokens it does (context it carries, files it rereads, output it writes, sub-agents), and where could it use fewer?' },
   { id: 'failures', title: 'Failures and retries', text: 'What fails, gets retried or gives up (builds, tests, locks, tools), and what is the cause in the code or scripts?' },
   { id: 'code', title: 'Code it relies on', text: 'Which code, scripts and config does the loop rely on? Are any fragile, slow, duplicated or out of date?' },
-  { id: 'cadence', title: 'Cadence and idle runs', text: 'Is the cadence right? How does a run find out there is nothing to do, and could it tell sooner, run less often or be triggered instead?' },
+  { id: 'cadence', title: 'Cadence and idle runs', text: 'Is the cadence right? When a run finds nothing to do, what would have kept it working (the next task, a default, work to do meanwhile)? Where there is truly nothing, could it tell sooner, run less often or be triggered instead?' },
   { id: 'overlap', title: 'Other loops', text: 'Does it wait on, block or redo the work of the other loops in the project (locks, shared files, the same checks)?' },
   { id: 'results', title: 'What it delivers', text: 'What has the loop actually delivered lately, and is that worth its time and tokens? What should it stop doing?' },
 ] as const;

@@ -14,6 +14,7 @@ import {
   tokenCount,
   formatCadence,
   loopFindings,
+  type LoopAsk,
   loopReviewMetrics,
   reviewTokens,
   percent,
@@ -60,10 +61,10 @@ const RUNS_TO_COMPARE = 3;
 const reviewOpen = (r: LoopReview) => !r.answeredAt && !r.failed;
 
 /** The Review button on a loop's card, and the modal it opens. */
-export function LoopReviewButton({ loop, loops, onChanged }: { loop: LoopView; loops: LoopView[]; onChanged: () => void }) {
+export function LoopReviewButton({ loop, loops, asks = [], onChanged }: { loop: LoopView; loops: LoopView[]; asks?: readonly LoopAsk[]; onChanged: () => void }) {
   const [opened, setOpened] = useState(false);
   const waiting = (loop.reviews ?? []).some(reviewOpen);
-  const findings = useMemo(() => loopFindings(loop, loops), [loop, loops]);
+  const findings = useMemo(() => loopFindings(loop, loops, { asks }), [loop, loops, asks]);
   // The count is what waits on the owner: review suggestions neither asked for nor skipped yet.
   const undecided = (loop.reviews ?? []).reduce((n, r) => n + (r.undecided ?? 0), 0);
   return (
