@@ -113,3 +113,19 @@ export function parseCadenceInput(text: string): { seconds: number } | { error: 
   if (seconds % 60 !== 0) return { error: 'Whole minutes only: a loop wakes on the minute' };
   return { seconds };
 }
+
+/**
+ * The requests on the Feedback tab a loop waits on the person for: still open, and the loop's:
+ * tagged with it, or, asked before requests kept their loop (untagged), asked by one of its
+ * sessions or their sub-agents. Oldest first.
+ */
+export function loopAsks<F extends { status: string; agentId: string; createdAt: string; loop?: { id: string } | null }>(
+  loop: { id: string; agentId: string; runs: readonly { agentId: string }[] },
+  list: readonly F[],
+): F[] {
+  const sessions = new Set([loop.agentId, ...loop.runs.map((r) => r.agentId)]);
+  const ofSession = (agentId: string) => sessions.has(agentId) || sessions.has(agentId.slice(0, agentId.lastIndexOf('/')));
+  return list
+    .filter((f) => f.status === 'open' && (f.loop ? f.loop.id === loop.id : f.loop === undefined && ofSession(f.agentId)))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}

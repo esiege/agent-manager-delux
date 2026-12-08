@@ -89,7 +89,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { pendingLoopDrafts, takeLoopDraft } from './loopDrafts';
-import { handOverFeedback } from './feedback';
+import { handOverFeedback, loopAsksNote } from './feedback';
 import { recountAfter } from './loopAfter';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
@@ -605,6 +605,8 @@ export const startLoopRun: Handler = async (req, ctx) => {
     const handed = await handOverFeedback(ctx, loop, existing, agent, key.name, ctx.now());
     loop = handed.loop;
     warnings.push(...handed.lines);
+    // Its questions still waiting on the person: it carries on without them.
+    warnings.push(...(await loopAsksNote(ctx, loop, key.name, ctx.now())));
   }
   const loopUrl = loopPage(publicOrigin(req, ctx.env), id);
   const body: LoopRunResponse = {

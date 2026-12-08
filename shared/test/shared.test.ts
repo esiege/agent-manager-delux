@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   mergeUsage,
+  loopAsks,
   reportTitle,
   effectiveState,
   INSTRUCTIONS_UPDATED,
@@ -140,6 +141,22 @@ describe('reportTitle', () => {
     expect(reportTitle('Task loop', summary, ['task loop', null])).toBe('T-2002: planets round 3 queued');
     expect(reportTitle('T-1814: a Vegas footbridge', summary, ['Task loop'])).toBe('T-1814: a Vegas footbridge');
     expect(reportTitle('Task loop', '', ['Task loop'])).toBe('Task loop');
+  });
+});
+
+describe('loopAsks', () => {
+  it("takes the loop's open requests: tagged with it, or untagged from its sessions and their sub-agents", () => {
+    const loop = { id: 'L', agentId: 'pc/claude/s2', runs: [{ agentId: 'pc/claude/s2' }, { agentId: 'pc/claude/s1' }] };
+    const f = (id: string, agentId: string, loopTag: { id: string } | null | undefined, status = 'open') => ({ id, agentId, status, createdAt: `2026-12-0${id.length}T00:00:00Z`, ...(loopTag === undefined ? {} : { loop: loopTag }) });
+    const list = [
+      f('tagged', 'pc/claude/other', { id: 'L' }),
+      f('other', 'pc/claude/s2', { id: 'M' }),
+      f('none', 'pc/claude/s2', null),
+      f('old', 'pc/claude/s1/sub', undefined),
+      f('answered', 'pc/claude/s2', { id: 'L' }, 'sent'),
+      f('stranger', 'pc/claude/s9', undefined),
+    ];
+    expect(loopAsks(loop, list).map((x) => x.id)).toEqual(['old', 'tagged']);
   });
 });
 

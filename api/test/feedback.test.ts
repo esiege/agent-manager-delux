@@ -134,6 +134,21 @@ describe('asking for feedback', () => {
     expect((await list()).agents[SESSION]!.loop).toEqual({ id: run.stored.id, name: 'Balance pass', project: 'Twisted Vanworld' });
   });
 
+  it("tells a loop's run not to wait on what it asks, and lists the questions still unanswered at each run", async () => {
+    const start = async () =>
+      (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass', cadenceSeconds: 1800 } })).body as { stored: { id: string }; warnings: string[] };
+    const run = await start();
+    await call(report, 'POST', '/api/v1/report', { key, body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', loop: run.stored.id, state: 'working' } });
+    const asked = (await ask()).body as FeedbackCreateResponse;
+    expect(asked.warnings.join(' ')).toContain('This session is running the loop "Balance pass", and a loop never waits on the person');
+    clock = new Date(clock.getTime() + 2 * 3600_000);
+    expect((await start()).warnings.join(' ')).toContain('Your question on the Feedback tab has no answer yet: "New Clunk: Beaverlogger" (asked 2.0h ago). A loop never waits');
+    // Answered, it's no longer one the loop waits on.
+    await respond(asked.stored.id);
+    clock = new Date(clock.getTime() + 3600_000);
+    expect((await start()).warnings.join(' ')).not.toContain('no answer yet');
+  });
+
   it('takes the agent, machine and project from the agent, fills in question ids, and lists it as open', async () => {
     const res = await ask();
     expect(res.status).toBe(201);

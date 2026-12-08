@@ -1051,7 +1051,10 @@ async function loopCommand(args: ParsedArgs) {
           `then, from the queue: agentctl loop job start <job id> when it runs, agentctl loop job done <job id> [--failed] when it's over.`,
       );
     }
-    console.log(`\nWhen the run is done, end your final message with a line of its own (it ends the run: no loop end call needed):\n  Run: <one line: what this run did>      (or Idle: <why>, if there was nothing to do)`);
+    console.log(
+      `\nWhen the run is done, end your final message with a line of its own (it ends the run: no loop end call needed):\n  Run: <one line: what this run did>      (or Idle: <why>, if there was nothing to do)\n` +
+        `A loop never waits on the person: when it needs their decision or go, it asks on the Feedback tab and goes with its default, or takes the next task. Waiting on an answer is no reason for an Idle run.`,
+    );
     return;
   }
 

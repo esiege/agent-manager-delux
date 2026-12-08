@@ -38,10 +38,13 @@ import {
   type LoopRunDetailResponse,
   type LoopView,
   type LoopsResponse,
+  type Feedback,
+  type FeedbackListResponse,
+  loopAsks,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Group, Indicator, Loader, Pagination, Paper, Popover, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFileText, IconHistory, IconMessage, IconPencil, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
+import { IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { IconChevronDown, IconChevronRight } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
@@ -71,6 +74,9 @@ const LATE_GRACE_MS = 60_000;
 const NUMERIC = { fontVariantNumeric: 'tabular-nums' } as const;
 
 const loadLoops = (signal: AbortSignal) => api.loops(signal);
+const loadFeedback = (signal: AbortSignal) => api.feedback(signal);
+/** The Feedback tab's list, for the questions each loop waits on the person for: as often as the tab's badge. */
+const FEEDBACK_POLL_MS = 20_000;
 
 type LoopStatus = 'running' | 'lost' | 'waiting' | 'working' | 'paused' | 'stopped' | 'untimed';
 
@@ -1900,6 +1906,69 @@ function ModelSwitchNote({ loop, switched, busy, onKeep }: { loop: LoopView; swi
  * What the loop is doing now and what its last run said: tinted with the color of the status it's
  * in, as its ring and bars draw it. The note shows two lines, and all of it on a click.
  */
+/**
+ * Since when the loop's runs have all been idle, from the newest back, counting only runs after it
+ * asked: two or more, and it's held up on the answer. Null when it isn't.
+ */
+function idleSinceAsked(loop: LoopView, asks: Feedback[]): string | null {
+  const asked = asks[0]?.createdAt;
+  if (!asked) return null;
+  let since: string | null = null;
+  let idle = 0;
+  for (const r of loop.runs) {
+    if (!r.endedAt) continue;
+    if (!r.idle || r.startedAt < asked) break;
+    since = r.startedAt;
+    idle++;
+  }
+  return idle >= 2 ? since : null;
+}
+
+/**
+ * The loop's questions on the Feedback tab still waiting on the person, each a link to answer it
+ * there. Its runs going idle since it asked show it's held up on them: a loop shouldn't be, and
+ * each run is told so.
+ */
+function LoopAsks({ loop, asks, now }: { loop: LoopView; asks: Feedback[]; now: number }) {
+  if (!asks.length) return null;
+  const held = idleSinceAsked(loop, asks);
+  const one = asks.length === 1;
+  const answer = (f: Feedback) => ({ to: `/feedback?${new URLSearchParams({ id: f.id })}`, state: flashState([`feedback-${f.id}`]) });
+  return (
+    <Alert
+      color={held ? 'orange' : 'yellow'}
+      variant="light"
+      radius="sm"
+      mb="sm"
+      icon={<IconMessageQuestion size={18} />}
+      title={held ? `Held up on your answer: its runs have been idle for ${span(now - Date.parse(held))}` : one ? 'It asks you, on the Feedback tab' : `It asks you ${asks.length} things, on the Feedback tab`}
+    >
+      <Stack gap={6}>
+        {asks.map((f) => (
+          <Group key={f.id} gap="xs" wrap="nowrap" justify="space-between">
+            <Anchor component={Link} {...answer(f)} size="sm" fw={600} truncate="end" style={{ minWidth: 0 }}>
+              {f.title}
+            </Anchor>
+            <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
+              <Text size="xs" c="dimmed" style={NUMERIC}>
+                asked {span(now - Date.parse(f.createdAt))} ago
+              </Text>
+              <Button component={Link} {...answer(f)} size="compact-xs" variant="light" color={held ? 'orange' : 'yellow'}>
+                Answer
+              </Button>
+            </Group>
+          </Group>
+        ))}
+        {held && (
+          <Text size="xs" c="dimmed">
+            A loop shouldn't wait on you: each run is now told to go with its default, or take the next task.
+          </Text>
+        )}
+      </Stack>
+    </Alert>
+  );
+}
+
 function LastRunPanel({ tint, current, last, children }: { tint: string | null; current: string | null; last: string | null; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [clamped, setClamped] = useState(false);
@@ -1953,7 +2022,7 @@ function LastRunPanel({ tint, current, last, children }: { tint: string | null; 
   );
 }
 
-function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; loops: LoopView[]; now: number; open: boolean; all: LoopsTotals; onChanged: () => void }) {
+function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: LoopView; loops: LoopView[]; asks: Feedback[]; now: number; open: boolean; all: LoopsTotals; onChanged: () => void }) {
   const status = statusOf(loop, now);
   const problem = loopProblem(loop, status, now);
   const switched = switchedModel(loop);
@@ -2111,6 +2180,7 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
           onKeep={() => void change({ runSettings: { ...(loop.runSettings ?? {}), model: switched.running } }, `Saved: it stays on ${modelLabel(switched.running)}`)}
         />
       )}
+      <LoopAsks loop={loop} asks={asks} now={now} />
 
       <LastRunPanel
         tint={status === 'running' && loop.status ? all.colorOf(shownLoopStatus(loop.status.name)) : null}
@@ -2272,6 +2342,7 @@ export function LoopsPage() {
   const openId = params.get('id');
   const metricDays = Number(METRIC_PERIODS.find((p) => p.value === params.get('days'))?.value ?? DEFAULT_METRIC_PERIOD);
   const { data, error, updatedAt, refresh } = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: POLL_MS });
+  const { data: feedback } = usePolling<FeedbackListResponse>('loops-feedback', loadFeedback, { intervalMs: FEEDBACK_POLL_MS });
   const clientNow = useClientNow();
   // Timers count against the server's clock, so a PC whose clock is off still shows them right.
   const offset = useMemo(() => (data && updatedAt ? Date.parse(data.now) - updatedAt : 0), [data, updatedAt]);
@@ -2288,7 +2359,11 @@ export function LoopsPage() {
   // last, since nothing runs them; the rest keep their order.
   const statuses = new Map(loops.map((l) => [l.id, statusOf(l, now)]));
   const problems = new Map(loops.map((l) => [l.id, loopProblem(l, statuses.get(l.id)!, now)?.level]));
-  const rank = (l: LoopView) => (statuses.get(l.id) === 'stopped' ? 3 : problems.get(l.id) === 'error' ? 0 : problems.get(l.id) === 'warning' ? 1 : 2);
+  // What each loop asks the person on the Feedback tab, still unanswered: those come up with the warnings.
+  const asks = useMemo(() => new Map(loops.map((l) => [l.id, loopAsks(l, feedback?.feedback ?? [])])), [loops, feedback]);
+  const asking = loops.filter((l) => asks.get(l.id)?.length).length;
+  const rank = (l: LoopView) =>
+    statuses.get(l.id) === 'stopped' ? 3 : problems.get(l.id) === 'error' ? 0 : problems.get(l.id) === 'warning' || asks.get(l.id)?.length ? 1 : 2;
   const shownLoops = [...loops].sort((a, b) => rank(a) - rank(b));
   const errors = [...problems.values()].filter((p) => p === 'error').length;
   const warnings = [...problems.values()].filter((p) => p === 'warning').length;
@@ -2338,6 +2413,11 @@ export function LoopsPage() {
                 {warnings} held up
               </Badge>
             )}
+            {asking > 0 && (
+              <Badge component={Link} to="/feedback?status=waiting" variant="light" color="orange" tt="none" leftSection={<IconMessageQuestion size={12} />} style={{ cursor: 'pointer' }}>
+                {asking} {asking === 1 ? 'asks' : 'ask'} you on the Feedback tab
+              </Badge>
+            )}
             {(Object.keys(STATUS) as LoopStatus[])
               .filter((s) => counts[s])
               .map((s) => (
@@ -2356,7 +2436,7 @@ export function LoopsPage() {
           <PendingLoops drafts={pending} now={now} onChanged={refresh} />
           <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md" style={{ alignItems: 'start' }}>
             {shownLoops.map((l) => (
-              <LoopCard key={l.id} loop={l} loops={data?.loops ?? loops} now={now} open={l.id === openId} all={all} onChanged={refresh} />
+              <LoopCard key={l.id} loop={l} loops={data?.loops ?? loops} asks={asks.get(l.id) ?? []} now={now} open={l.id === openId} all={all} onChanged={refresh} />
             ))}
           </SimpleGrid>
         </>
