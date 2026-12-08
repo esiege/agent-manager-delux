@@ -123,24 +123,30 @@ export const loopWords = (s: string): string =>
     .replace(/ ?loop$/, '')
     .trim();
 
-/** Open tasks by where they stand. */
+/** Open tasks by where they stand, and those done since a time (when asked for). */
 export interface TaskQueue {
   new: number;
   doing: number;
   blocked: number;
+  done: number;
 }
 
 const OPEN_STATUSES = ['new', 'doing', 'blocked'] as const;
-const emptyQueue = (): TaskQueue => ({ new: 0, doing: 0, blocked: 0 });
+const emptyQueue = (): TaskQueue => ({ new: 0, doing: 0, blocked: 0, done: 0 });
+
+/** Open tasks in a queue: not started, in progress or blocked. */
+export const openCount = (q: TaskQueue): number => q.new + q.doing + q.blocked;
 
 /**
  * Who owns the project's open tasks, for its lead: each loop's (by its name or the person's, matched
  * with loopWords), those that name no owner ("none" counts as none), and those whose owner is none of
- * these loops (a stopped loop's old name, a free-text note), by what they say.
+ * these loops (a stopped loop's old name, a free-text note), by what they say. With `doneSince` (ms),
+ * each also counts the tasks it finished since then.
  */
 export function loopQueues(
   loops: readonly { name: string; title?: string | null }[],
-  tasks: readonly { status: string; loop?: string | null }[],
+  tasks: readonly { status: string; loop?: string | null; doneAt?: string | null }[],
+  doneSince?: number,
 ): { byLoop: Map<string, TaskQueue>; unowned: TaskQueue; strays: Map<string, TaskQueue> } {
   const byWords = new Map<string, string>();
   const byLoop = new Map<string, TaskQueue>();
@@ -151,7 +157,8 @@ export function loopQueues(
   const unowned = emptyQueue();
   const strays = new Map<string, TaskQueue>();
   for (const t of tasks) {
-    const status = OPEN_STATUSES.find((s) => s === t.status);
+    const finished = doneSince !== undefined && t.status === 'done' && t.doneAt ? Date.parse(t.doneAt) >= doneSince : false;
+    const status = finished ? 'done' : OPEN_STATUSES.find((s) => s === t.status);
     if (!status) continue;
     const words = t.loop ? loopWords(t.loop) : '';
     const owner = byWords.get(words);

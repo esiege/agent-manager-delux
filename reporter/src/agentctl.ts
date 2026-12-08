@@ -275,7 +275,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl loop comment "<loop name or id>" "<text>" [--game <name>]
       Leaves a comment on another loop, marked as from you (not the person). Its agent gets it
       at the loop's next run and answers with loop reply.
-  agentctl loop set "<name>" [--every <cadence>] [--tagline "<line>"] [--asked]
+  agentctl loop set "<name>" [--every <cadence>] [--tagline "<line>"] [--lead | --no-lead] [--asked]
                   [--instructions "<Markdown>"] [--instructions-file <file>] [--game <name>]
       Changes the loop's instructions, or says the cadence it runs at now (after rescheduling
       it, such as when the person set another one). A cadence the person set stays theirs:
@@ -283,8 +283,11 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       --tagline: the line under the loop's name on the Loops tab, written for the person: what
       the loop works on and what they get from it, in plain words (at most ${LOOP_SUMMARY_LENGTH} characters).
       It shows as your proposal until the person keeps it. A tagline the person set stays theirs.
-      --asked: the person asked you for this cadence or tagline, in their own words. It becomes
-      theirs, as if they set it on the Loops tab (and the loop's own session is told to
+      --lead (with --asked): the person asked for this loop to be the project's lead loop: it
+      gives every task an owner, hands work to the other loops, and doesn't build. One per
+      project; --no-lead makes it a loop like the others.
+      --asked: the person asked you for this cadence, tagline or lead, in their own words. It
+      becomes theirs, as if they set it on the Loops tab (and the loop's own session is told to
       reschedule). Never for the interval in a loop's own prompt, skill or schedule.
   agentctl loop reply "<name>" <comment id> "<answer>" [--game <name>]
       Answers one of the person's comments on the loop.
@@ -997,7 +1000,7 @@ async function loopCommand(args: ParsedArgs) {
       const day = l.days?.[today];
       const ranToday = day ? `  today ${day.runs} runs, ${day.idleRuns} idle` : '';
       const owns = queues ? `  tasks: ${formatQueue(queues.byLoop.get(l.name)!)}` : '';
-      console.log(`${l.project ?? l.agentName}  "${l.name}"${theirs}  ${cadence}${l.paused ? '  PAUSED' : ''}  ${l.runCount} runs, last ${l.lastRunAt ? loopStamp(l.lastRunAt) : 'never'}${ranToday}${owns}`);
+      console.log(`${l.project ?? l.agentName}  "${l.name}"${theirs}${l.lead ? '  LEAD' : ''}  ${cadence}${l.paused ? '  PAUSED' : ''}  ${l.runCount} runs, last ${l.lastRunAt ? loopStamp(l.lastRunAt) : 'never'}${ranToday}${owns}`);
     }
     if (queues) {
       const { unowned, strays } = queues;
@@ -1190,8 +1193,11 @@ async function loopCommand(args: ParsedArgs) {
     const instructions = instructionsArg(flags);
     const tagline = flags.tagline?.trim().replace(/\s+/g, ' ') || undefined;
     const asked = 'asked' in flags;
-    if (!name || (cadenceSeconds === undefined && !instructions && !tagline)) throw new UsageError('Usage: agentctl loop set "<name>" [--every <cadence>] [--tagline "<line>"] [--asked] [--instructions "<Markdown>" | --instructions-file <file>]');
-    if (asked && cadenceSeconds === undefined && !tagline) throw new UsageError('--asked goes with --every or --tagline: the cadence or tagline the person asked you for');
+    const lead = 'lead' in flags ? true : 'no-lead' in flags ? false : undefined;
+    if (!name || (cadenceSeconds === undefined && !instructions && !tagline && lead === undefined))
+      throw new UsageError('Usage: agentctl loop set "<name>" [--every <cadence>] [--tagline "<line>"] [--lead | --no-lead] [--asked] [--instructions "<Markdown>" | --instructions-file <file>]');
+    if (asked && cadenceSeconds === undefined && !tagline && lead === undefined) throw new UsageError('--asked goes with --every, --tagline or --lead: the cadence, tagline or lead the person asked you for');
+    if (lead !== undefined && !asked) throw new UsageError("--lead and --no-lead go with --asked: the person picks the project's lead loop, on the Loops tab or by asking you");
     if (tagline && tagline.length > LOOP_SUMMARY_LENGTH) throw new UsageError(`The tagline is ${tagline.length} characters: shorten it to ${LOOP_SUMMARY_LENGTH} at most`);
     const s = findCallingSession();
     const res = await post<WriteResponse<Loop>>(loadConfig(), '/loops/set', {
@@ -1201,6 +1207,7 @@ async function loopCommand(args: ParsedArgs) {
       ...(cadenceSeconds !== undefined ? { cadenceSeconds } : {}),
       ...(instructions ? { instructions } : {}),
       ...(tagline ? { summary: tagline } : {}),
+      ...(lead !== undefined ? { lead } : {}),
       ...(asked ? { asked: true } : {}),
     });
     for (const w of res.warnings) console.log(`Note: ${w}`);
@@ -1214,7 +1221,8 @@ async function loopCommand(args: ParsedArgs) {
         : res.stored.proposedSummary === tagline
           ? 'tagline proposed: it shows on the Loops tab until the person keeps it or writes their own'
           : 'tagline unchanged';
-    const said = [instructions ? `instructions saved (revision ${res.stored.instructionsRev})` : '', cadence, taglineSaid].filter(Boolean);
+    const leadSaid = lead === undefined ? '' : res.stored.lead ? `${res.stored.project}'s lead loop now: it hands work to the other loops, and doesn't build` : 'not the lead';
+    const said = [instructions ? `instructions saved (revision ${res.stored.instructionsRev})` : '', cadence, taglineSaid, leadSaid].filter(Boolean);
     console.log(`Loop "${res.stored.name}": ${said.join(', ')}.`);
     if (theirs) {
       const flag = cadenceFlag(cadenceSeconds!);

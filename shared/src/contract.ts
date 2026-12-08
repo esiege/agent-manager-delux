@@ -2152,6 +2152,12 @@ export interface Loop {
   wantedCadenceSeconds: number | null;
   /** The owner paused it: the agent is told to do nothing at each run until it's resumed. */
   paused: boolean;
+  /**
+   * The project's lead loop: it takes in what the person sends, gives each task an owner (its
+   * Loop: line), hands work to the project's other loops, and doesn't build. One per project, picked
+   * by the owner on the Loops tab, or by an agent they asked (loop set --lead --asked).
+   */
+  lead?: boolean;
   /** The owner's name for it, shown in place of `name`. The agent still runs it by `name`. */
   title?: string | null;
   /** The owner's one line on what it does (its tagline), shown under its name. Unset, the card shows proposedSummary, else one taken from the instructions (loopSummary). */
@@ -2593,6 +2599,8 @@ export interface LoopSetInput {
   instructions?: string;
   /** The loop's tagline, for the person: proposed (proposedSummary), or theirs with `asked`. */
   summary?: string;
+  /** Makes it the project's lead loop (true) or not (false). Only with `asked`: the person picks the lead. */
+  lead?: boolean;
   /**
    * The person asked for this cadence or tagline in the session, in their own words: it becomes
    * theirs, as if they set it on the Loops tab, and no --every changes the cadence. Without it, an
@@ -2642,6 +2650,8 @@ export interface LoopUpdateInput {
   subscription?: string | null;
   /** True sets the cadence its runs take (autoCadenceSeconds), and keeps it there; a cadenceSeconds turns it off. */
   autoCadence?: boolean;
+  /** True makes it the project's lead loop (the one there was stops being it); false makes it a loop like the others. */
+  lead?: boolean;
 }
 
 /** POST /api/v1/loops/cadence, as the owner: one cadence for every loop of a project. */
