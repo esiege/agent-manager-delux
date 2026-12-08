@@ -9,7 +9,7 @@
 // as a Feedback item, already answered, so it shows on the Feedback tab under In progress.
 // Release settings (the header button): each game's cadence and versioning rules (ReleaseSettings.tsx).
 
-import { FEEDBACK_STATUS_LABEL, LIMITS, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackListResponse, type FeedbackMedia, type Release, type ReleasesResponse } from '@agent-manager-delux/shared';
+import { FEEDBACK_STATUS_LABEL, LIMITS, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackListResponse, type FeedbackMedia, type LoopView, type Release, type ReleasesResponse } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, FileButton, Group, Paper, Select, Stack, Switch, Text, Textarea, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconPlus, IconSettings, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -91,6 +91,89 @@ interface NoteDraft {
 /** A note answered that no session has: its session stopped, so it waits (Feedback.delivery says for what). */
 const waiting = (f: Feedback) => (f.status === 'sent' || f.status === 'dismissed') && !f.messageId;
 
+const fold = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+
+/**
+ * Where a release's playtest notes go: the agent that sent it, or the loop it was handed to. Hand
+ * it to a loop (or another one) here; the notes no session has read yet go along.
+ */
+function NotesGoTo({ release, onChanged }: { release: Release; onChanged: () => void }) {
+  const [picking, setPicking] = useState(false);
+  const [loops, setLoops] = useState<LoopView[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!picking || loops) return;
+    const ctl = new AbortController();
+    api
+      .loops(ctl.signal)
+      .then((r) => setLoops(r.loops))
+      .catch((e) => !ctl.signal.aborted && notifyError(e, "Couldn't load the loops"));
+    return () => ctl.abort();
+  }, [picking, loops]);
+  // The game's own loops; every loop when it has none.
+  const choices = useMemo(() => {
+    const all = loops ?? [];
+    const own = all.filter((l) => fold(l.project) === fold(release.project));
+    return (own.length ? own : all)
+      .filter((l) => l.id !== release.loop?.id)
+      .map((l) => ({ value: l.id, label: `${l.title || l.name}${own.length ? '' : ` (${l.project ?? 'no project'})`}${l.agentState && l.agentState !== 'stopped' ? '' : ' · stopped'}` }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [loops, release.project, release.loop?.id]);
+  const hand = async (loop: string) => {
+    setBusy(true);
+    try {
+      const res = await api.setReleaseLoop(release.id, loop);
+      const name = res.release.loop?.name ?? 'the loop';
+      notifySuccess(`${release.version} handed to ${name}: ${res.moved ? `${res.moved === 1 ? 'its unread note went' : `its ${res.moved} unread notes went`} along` : 'new notes go there'}.`);
+      setPicking(false);
+      onChanged();
+    } catch (e) {
+      notifyError(e, "Couldn't hand the release to the loop");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Group gap={6} mb={4} wrap="wrap" align="center">
+      <Text size="xs" c="dimmed">
+        Playtest notes · go to{' '}
+        {release.loop ? (
+          <>
+            the loop{' '}
+            <Text span size="xs" fw={500} c="var(--mantine-color-text)">
+              {release.loop.name}
+            </Text>
+          </>
+        ) : (
+          <>{release.agentName}, which sent it</>
+        )}
+      </Text>
+      {picking ? (
+        <>
+          <Select
+            size="xs"
+            w={240}
+            placeholder={loops ? 'Pick a loop' : 'Loading the loops…'}
+            data={choices}
+            searchable
+            disabled={busy || !loops}
+            onChange={(v) => v && void hand(v)}
+            comboboxProps={{ withinPortal: true }}
+            aria-label="Loop to send the notes to"
+          />
+          <Anchor component="button" type="button" size="xs" c="dimmed" onClick={() => setPicking(false)}>
+            Cancel
+          </Anchor>
+        </>
+      ) : (
+        <Anchor component="button" type="button" size="xs" onClick={() => setPicking(true)}>
+          {release.loop ? 'Change' : 'Send to a loop instead'}
+        </Anchor>
+      )}
+    </Group>
+  );
+}
+
 /** A note with only pictures still needs words for the agent. */
 const noteText = (d: NoteDraft) => d.text.trim() || (d.pictures.length ? (d.pictures.length === 1 ? 'See the picture.' : 'See the pictures.') : '');
 
@@ -159,9 +242,7 @@ function PlaytestNotes({ release, sent, onSaved }: { release: Release; sent: Fee
   };
   return (
     <div>
-      <Text size="xs" c="dimmed" mb={4}>
-        Playtest notes
-      </Text>
+      <NotesGoTo release={release} onChanged={onSaved} />
       <Stack gap="xs">
         {sent.map((f) => (
           <div key={f.id}>
@@ -601,7 +682,10 @@ export function ReleasesPage() {
                   collapsed={isCollapsed(r.id)}
                   onToggle={() => toggle(r.id)}
                   notes={notesByRelease.get(r.id) ?? []}
-                  onNotesSaved={notesPoll.refresh}
+                  onNotesSaved={() => {
+                    notesPoll.refresh();
+                    refresh();
+                  }}
                 />
               ))}
             </Stack>
