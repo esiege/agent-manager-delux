@@ -93,7 +93,7 @@ import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '
 import { pendingLoopDrafts, takeLoopDraft } from './loopDrafts';
 import { handOverFeedback, loopAsksNote } from './feedback';
 import { recountAfter } from './loopAfter';
-import { subscriptionFor } from './subscriptions';
+import { reviewsKeyFor, subscriptionFor } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
 
@@ -1389,6 +1389,7 @@ export const loopReviewJob: Handler = async (req, ctx) => {
   const body: LoopReviewJob = {
     review,
     prompt: reviewPrompt(loop, review),
+    apiKey: await reviewsKeyFor(ctx),
     loop: { id: loop.id, name: loop.name, agentId: loop.agentId, runs: loop.runs.map((r) => ({ agentId: r.agentId, startedAt: r.startedAt, endedAt: r.endedAt, idle: r.idle, note: r.note })) },
   };
   return ok(body);

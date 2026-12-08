@@ -3,8 +3,10 @@ import {
   checkSubscriptionsInput,
   checkUsageReport,
   fullUntil,
+  homeSubscription,
   mergeSubscriptionUsage,
   pickSubscription,
+  reviewsKey,
   subscriptionIdFor,
   subscriptionVar,
   type SubscriptionUsage,
@@ -61,6 +63,21 @@ describe('subscriptions', () => {
     expect(pickSubscription('main', settings, [use('main', 97), use('second', 99), use('third', 100)], NOW)).toBeNull();
     // A home the list no longer has is main.
     expect(pickSubscription('gone', settings, [], NOW)).toBe('main');
+  });
+
+  it('never puts a loop on an API key, and runs reviews only on one', () => {
+    const withKey = { ...settings, subscriptions: [{ id: 'main', name: 'Main' }, { id: 'credits', name: 'Credits', apiKey: true }, ...settings.subscriptions.slice(1)] };
+    expect(pickSubscription('main', withKey, [use('main', 97)], NOW)).toBe('second');
+    expect(pickSubscription('main', withKey, [use('main', 97), use('second', 99), use('third', 99)], NOW)).toBeNull();
+    expect(homeSubscription('credits', withKey)).toBe('main');
+    expect(reviewsKey({ ...withKey, reviewsOn: 'credits' })).toMatchObject({ id: 'credits' });
+    expect(reviewsKey({ ...withKey, reviewsOn: 'second' })).toBeNull();
+    expect(reviewsKey({ ...withKey, reviewsOn: null })).toBeNull();
+    const input = (extra: Record<string, unknown>) => checkSubscriptionsInput({ subscriptions: withKey.subscriptions, failover: true, switchAt: 95, ...extra });
+    expect(input({ reviewsOn: 'credits' })).toMatchObject({ ok: true, value: { reviewsOn: 'credits' } });
+    expect(input({})).toMatchObject({ ok: true, value: { subscriptions: expect.arrayContaining([{ id: 'credits', name: 'Credits', apiKey: true }]) } });
+    expect(input({ reviewsOn: 'second' })).toMatchObject({ ok: false, error: /API key/ });
+    expect(checkSubscriptionsInput({ subscriptions: [{ id: 'main', name: 'M', apiKey: true }], failover: true, switchAt: 95 })).toMatchObject({ ok: false });
   });
 
   it('takes the list only with main in it', () => {

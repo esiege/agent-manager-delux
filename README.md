@@ -183,6 +183,8 @@ The manager never sees a token. On each PC you save an account's token (from `cl
 
 The limits come from Claude Code's status line, which `agentctl install` sets up when you don't have one of your own. `agentctl install --no-usage-line` leaves it out.
 
+An account can also be a Claude Console API key, saved on each PC the same way. Loops never run on one, but tick Run reviews on an API key and loop and task reviews do. They run headless, so the monthly API credits that come with your plan pay for them instead of its limits. Those credits don't cover interactive Claude Code, which is how loops run.
+
 </details>
 
 <details>

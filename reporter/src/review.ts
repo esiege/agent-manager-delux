@@ -4,11 +4,14 @@
 // --allow-messages`): the same trust as Resume. The reviewer gets the manager's questions and
 // numbers, and evidence only this PC has: what the loop's session did in its latest runs, tool by
 // tool (from its transcript), and the project's recent commits. Its answer goes back as JSON.
+// When the Subscriptions tab puts reviews on an API key, the job names it and the reviewer runs
+// on that key (from the PC's user variable), so it draws on the plan's monthly API credits.
 
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { subscriptionVar } from '@agent-manager-delux/shared';
 import type {
   LoopReviewAnswer,
   LoopReviewAnswerInput,
@@ -27,6 +30,7 @@ import { findRepoRoot, repoSummary } from './git';
 import { paths } from './paths';
 import { get, post, SendError } from './send';
 import { listSessions, readContext } from './sessions';
+import { readUserVariable } from './userVariable';
 
 // ---- The heartbeat's side: start a reviewer for each order ----
 
@@ -381,13 +385,24 @@ export function findClaude(env: NodeJS.ProcessEnv = process.env, home = homedir(
   return null;
 }
 
-/** Runs Claude Code once with no window, read-only, the prompt on its input. */
-export function runClaude(prompt: string, cwd: string, resume?: string, timeoutMs = REVIEW_TIMEOUT_MS): Promise<ClaudeResult> {
+/** The environment a reviewer runs in: on `apiKey` when given, else the PC's own sign-in. */
+export function reviewerEnv(env: NodeJS.ProcessEnv, apiKey?: string): NodeJS.ProcessEnv {
+  // The heartbeat was started from inside a session: without these gone, Claude Code takes the
+  // reviewer for a session nested in that one and refuses to start.
+  // AGENT_MANAGER_QUIET: the reviewer is not an agent to show on the Agents tab (agentctl's hooks say nothing).
+  const out: NodeJS.ProcessEnv = { ...Object.fromEntries(Object.entries(env).filter(([name]) => !/^CLAUDE(CODE|_CODE_\w+)$/.test(name))), AGENT_MANAGER_QUIET: '1' };
+  if (apiKey) {
+    // A bearer token outranks an API key in Claude Code: without it gone, the key would go unused.
+    delete out.ANTHROPIC_AUTH_TOKEN;
+    out.ANTHROPIC_API_KEY = apiKey;
+  }
+  return out;
+}
+
+/** Runs Claude Code once with no window, read-only, the prompt on its input; on `apiKey` when given. */
+export function runClaude(prompt: string, cwd: string, resume?: string, timeoutMs = REVIEW_TIMEOUT_MS, apiKey?: string): Promise<ClaudeResult> {
   return new Promise((done) => {
-    // The heartbeat was started from inside a session: without these gone, Claude Code takes the
-    // reviewer for a session nested in that one and refuses to start.
-    // AGENT_MANAGER_QUIET: the reviewer is not an agent to show on the Agents tab (agentctl's hooks say nothing).
-    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^CLAUDE(CODE|_CODE_\w+)$/.test(name))), AGENT_MANAGER_QUIET: '1' };
+    const env = reviewerEnv(process.env, apiKey);
     const args = ['-p', '--output-format', 'json', '--allowedTools', 'Read,Grep,Glob', ...(resume && /^[A-Za-z0-9-]{8,64}$/.test(resume) ? ['--resume', resume] : [])];
     const claude = findClaude();
     if (!claude) return done({ text: '', sessionId: null, usd: null, failed: 'Claude Code was not found on this PC: not on the PATH, and not in a VS Code extension' });
@@ -475,14 +490,17 @@ export function checkRefs(answer: Record<string, unknown>, cwd: string): number 
 interface ReviewTarget {
   /** For the log. */
   review: string;
-  job: () => Promise<{ review: { answer: unknown; failed?: string | null }; prompt: string }>;
+  job: () => Promise<{ review: { answer: unknown; failed?: string | null }; prompt: string; apiKey?: { id: string; name: string } | null }>;
   send: (body: Omit<LoopReviewAnswerInput, 'loop' | 'review'>) => Promise<unknown>;
   /** This PC's evidence, after the prompt. */
   evidence: (job: never, log: string | null) => string;
 }
 
+/** Reads a user variable: the API key a review runs on. */
+type ReadKey = (name: string) => string | null;
+
 /** Gets the job, adds this PC's evidence, runs the reviewer and sends its answer (one retry when it's refused), or why there is none. */
-async function reviewOnce(target: ReviewTarget, cwd: string, ask: typeof runClaude): Promise<void> {
+async function reviewOnce(target: ReviewTarget, cwd: string, ask: typeof runClaude, readKey: ReadKey): Promise<void> {
   const started = Date.now();
   const { review } = target;
   const fail = async (reason: string) => {
@@ -496,6 +514,13 @@ async function reviewOnce(target: ReviewTarget, cwd: string, ask: typeof runClau
     return fail(`Couldn't get the review from the manager: ${(e as Error).message}`);
   }
   if (job.review.answer || job.review.failed) return;
+  // On the API key the Subscriptions tab picked: without it here, no review, rather than one on the plan.
+  let apiKey: string | undefined;
+  if (job.apiKey) {
+    const name = subscriptionVar(job.apiKey.id);
+    apiKey = (name && readKey(name)) || undefined;
+    if (!apiKey) return fail(`No API key for ${job.apiKey.name} on this PC: save it as the user variable ${name ?? job.apiKey.id}, as the Subscriptions tab shows`);
+  }
   const root = findRepoRoot(cwd);
   const repo = root ? repoSummary(root) : { sha: null, fileBase: null, log: null };
   const evidence = target.evidence(job as never, repo.log);
@@ -503,7 +528,7 @@ async function reviewOnce(target: ReviewTarget, cwd: string, ask: typeof runClau
     `${job.prompt}\n\n${evidence ? `${evidence}\n\n` : ''}` +
     `You have no shell here and report to no one: ignore any standing instruction to run commands, commit or report. ` +
     `Now do the review. Your whole reply is the JSON object.`;
-  let run = await ask(prompt, cwd);
+  let run = await ask(prompt, cwd, undefined, undefined, apiKey);
   if (run.failed) return fail(run.failed);
   let usd = run.usd;
   for (let attempt = 0; ; attempt++) {
@@ -528,7 +553,7 @@ async function reviewOnce(target: ReviewTarget, cwd: string, ask: typeof runClau
     }
     // One more go, in the same session, with what was wrong.
     if (attempt >= 1 || !run.sessionId) return fail(`The reviewer's answer couldn't be used. ${problem}`);
-    run = await ask(`${problem} Reply again with the corrected JSON object and nothing else.`, cwd, run.sessionId);
+    run = await ask(`${problem} Reply again with the corrected JSON object and nothing else.`, cwd, run.sessionId, undefined, apiKey);
     if (run.failed) return fail(run.failed);
     if (run.usd !== null) usd = (usd ?? 0) + run.usd;
   }
@@ -539,7 +564,7 @@ async function reviewOnce(target: ReviewTarget, cwd: string, ask: typeof runClau
  * heartbeat: gets the review's job, adds this PC's evidence, runs the reviewer and sends its
  * answer, or why there is none.
  */
-export function runReview(config: Config, loop: string, review: string, cwd: string, sessionId: string | undefined, ask = runClaude): Promise<void> {
+export function runReview(config: Config, loop: string, review: string, cwd: string, sessionId: string | undefined, ask = runClaude, readKey: ReadKey = readUserVariable): Promise<void> {
   return reviewOnce(
     {
       review,
@@ -549,6 +574,7 @@ export function runReview(config: Config, loop: string, review: string, cwd: str
     },
     cwd,
     ask,
+    readKey,
   );
 }
 
@@ -556,7 +582,7 @@ export function runReview(config: Config, loop: string, review: string, cwd: str
  * `agentctl tasks review-run <project> <review> --cwd <folder>`, started by the heartbeat for a
  * review of a project's tasks: the same, with the project's recent commits as its evidence.
  */
-export function runTaskReview(config: Config, project: string, review: string, cwd: string, ask = runClaude): Promise<void> {
+export function runTaskReview(config: Config, project: string, review: string, cwd: string, ask = runClaude, readKey: ReadKey = readUserVariable): Promise<void> {
   const ids = `project=${encodeURIComponent(project)}&review=${encodeURIComponent(review)}`;
   return reviewOnce(
     {
@@ -567,5 +593,6 @@ export function runTaskReview(config: Config, project: string, review: string, c
     },
     cwd,
     ask,
+    readKey,
   );
 }

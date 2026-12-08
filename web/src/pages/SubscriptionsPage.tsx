@@ -1,7 +1,8 @@
 // The Claude subscriptions the owner's loops run on (shared/src/subscriptions.ts): the accounts in
 // failover order with what each PC last saw of their limits, each loop's home account, and how to
 // add one. Loop assignment lives here only, not on the Loops tab. The manager never sees a token:
-// each PC reads it from a Windows user variable when it opens a loop's session.
+// each PC reads it from a Windows user variable when it opens a loop's session. An account can also
+// be an API key: never a loop's home, but loop and task reviews can run on it (the tick box).
 
 import {
   MAIN_SUBSCRIPTION,
@@ -9,6 +10,8 @@ import {
   fullUntil,
   homeSubscription,
   pickSubscription,
+  planSubscriptions,
+  reviewsKey,
   subscriptionIdFor,
   subscriptionVar,
   type LoopView,
@@ -18,7 +21,7 @@ import {
   type SubscriptionUsage,
   type SubscriptionWindow,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Anchor, Badge, Button, Code, Group, List, Paper, Progress, Select, Stack, Switch, Table, Text, TextInput, Title, Tooltip } from '@mantine/core';
+import { ActionIcon, Anchor, Badge, Button, Checkbox, Code, Group, List, Paper, Progress, SegmentedControl, Select, Stack, Switch, Table, Text, TextInput, Title, Tooltip } from '@mantine/core';
 import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from '@tabler/icons-react';
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -127,6 +130,7 @@ export function SubscriptionsPage() {
   const loopsPoll = usePolling('subscriptions-loops', loadLoops, { intervalMs: 60_000 });
   const [saving, setSaving] = useState(false);
   const [newName, setNewName] = useState('');
+  const [newKind, setNewKind] = useState<'plan' | 'key'>('plan');
   const settings = subs.data?.settings;
   const now = subs.data ? Date.parse(subs.data.now) : Date.now();
   const usage = useMemo(() => new Map((subs.data?.usage ?? []).map((u) => [u.subscription, u])), [subs.data]);
@@ -171,11 +175,15 @@ export function SubscriptionsPage() {
   }
 
   const list = settings.subscriptions;
+  // Plans first, in failover order; API keys after them, outside it.
+  const plans = planSubscriptions(settings);
+  const keys = list.filter((s) => s.apiKey);
+  const reviewKey = reviewsKey(settings);
   const move = (i: number, by: number) => {
-    const next = [...list];
+    const next = [...plans];
     const [item] = next.splice(i, 1);
     next.splice(i + by, 0, item!);
-    void save({ subscriptions: next });
+    void save({ subscriptions: [...next, ...keys] });
   };
   const rename = (s: Subscription, name: string) => {
     const trimmed = name.replace(/\s+/g, ' ').trim();
@@ -185,8 +193,10 @@ export function SubscriptionsPage() {
     e.preventDefault();
     const name = newName.replace(/\s+/g, ' ').trim();
     if (!name) return;
-    void save({ subscriptions: [...list, { id: subscriptionIdFor(name, list.map((s) => s.id)), name }] }).then(() => setNewName(''));
+    const id = subscriptionIdFor(name, list.map((s) => s.id));
+    void save({ subscriptions: newKind === 'key' ? [...plans, ...keys, { id, name, apiKey: true }] : [...plans, { id, name }, ...keys] }).then(() => setNewName(''));
   };
+  const remove = (s: Subscription) => void save({ subscriptions: list.filter((x) => x.id !== s.id), ...(reviewKey?.id === s.id ? { reviewsOn: null } : {}) });
   const homeCount = (id: string) => loops.filter((l) => homeSubscription(l.subscription, settings) === id).length;
 
   return (
@@ -195,7 +205,7 @@ export function SubscriptionsPage() {
 
       <Section
         title="Accounts"
-        intro="Each loop runs on one of these. Main is the account each PC is signed in to. With failover on, a loop whose account is full moves to the first one below it with room, and back once its own has room again. Each move restarts its session, which re-reads its conversation once."
+        intro="Each loop runs on one of your Claude plans. Main is the account each PC is signed in to. With failover on, a loop whose account is full moves to the first one below it with room, and back once its own has room again. Each move restarts its session, which re-reads its conversation once. API keys go last: loops never run on them."
       >
         <Group gap="lg" mb="md">
           <Switch label="Failover" checked={settings.failover} disabled={saving} onChange={(e) => void save({ failover: e.currentTarget.checked })} />
@@ -209,20 +219,44 @@ export function SubscriptionsPage() {
             value={String(settings.switchAt)}
             onChange={(v) => v && void save({ switchAt: Number(v) })}
           />
+          <Tooltip label="Add an API key below first" disabled={keys.length > 0}>
+            <div>
+              <Checkbox
+                label="Run reviews on an API key"
+                description="Loop and task reviews run headless, so your plan's monthly API credits can pay for them instead of its limits."
+                maw={380}
+                disabled={saving || keys.length === 0}
+                checked={Boolean(reviewKey)}
+                onChange={(e) => void save({ reviewsOn: e.currentTarget.checked ? (keys[0]?.id ?? null) : null })}
+              />
+            </div>
+          </Tooltip>
+          {reviewKey && keys.length > 1 && (
+            <Select
+              label="Reviews run on"
+              size="xs"
+              w={180}
+              allowDeselect={false}
+              disabled={saving}
+              data={keys.map((k) => ({ value: k.id, label: k.name }))}
+              value={reviewKey.id}
+              onChange={(v) => v && v !== reviewKey.id && void save({ reviewsOn: v })}
+            />
+          )}
         </Group>
         <Table.ScrollContainer minWidth={720}>
           <Table verticalSpacing="xs">
             <Table.Thead>
               <Table.Tr>
                 <Table.Th>Account</Table.Th>
-                <Table.Th>Token on each PC</Table.Th>
+                <Table.Th>Token or key on each PC</Table.Th>
                 <Table.Th>Use</Table.Th>
                 <Table.Th>Loops at home</Table.Th>
                 <Table.Th />
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {list.map((s, i) => (
+              {plans.map((s, i) => (
                 <AccountRow
                   key={s.id}
                   sub={s}
@@ -232,10 +266,27 @@ export function SubscriptionsPage() {
                   loops={homeCount(s.id)}
                   saving={saving}
                   first={i === 0}
-                  last={i === list.length - 1}
+                  last={i === plans.length - 1}
                   onRename={(name) => rename(s, name)}
                   onMove={(by) => move(i, by)}
-                  onRemove={() => void save({ subscriptions: list.filter((x) => x.id !== s.id) })}
+                  onRemove={() => remove(s)}
+                />
+              ))}
+              {keys.map((s) => (
+                <AccountRow
+                  key={s.id}
+                  sub={s}
+                  usage={undefined}
+                  settings={settings}
+                  now={now}
+                  loops={0}
+                  saving={saving}
+                  first
+                  last
+                  reviews={reviewKey?.id === s.id}
+                  onRename={(name) => rename(s, name)}
+                  onMove={() => undefined}
+                  onRemove={() => remove(s)}
                 />
               ))}
             </Table.Tbody>
@@ -243,7 +294,25 @@ export function SubscriptionsPage() {
         </Table.ScrollContainer>
         {list.length < MAX_SUBSCRIPTIONS && (
           <Group component="form" onSubmit={add} gap="sm" mt="sm" align="flex-end">
-            <TextInput label="Add an account" placeholder="Second Ultra" size="xs" w={240} maxLength={40} value={newName} onChange={(e) => setNewName(e.currentTarget.value)} />
+            <TextInput
+              label="Add an account"
+              placeholder={newKind === 'key' ? 'API credits' : 'Second Ultra'}
+              size="xs"
+              w={240}
+              maxLength={40}
+              value={newName}
+              onChange={(e) => setNewName(e.currentTarget.value)}
+            />
+            <SegmentedControl
+              size="xs"
+              aria-label="What kind of account"
+              value={newKind}
+              onChange={(v) => setNewKind(v as 'plan' | 'key')}
+              data={[
+                { value: 'plan', label: 'Claude plan' },
+                { value: 'key', label: 'API key' },
+              ]}
+            />
             <Button type="submit" size="xs" leftSection={<IconPlus size={14} />} disabled={!newName.trim()} loading={saving}>
               Add
             </Button>
@@ -255,9 +324,9 @@ export function SubscriptionsPage() {
         title="Loops"
         intro="Pick each loop's home account. The manager moves its session there at a quiet moment between runs, on PCs with messages on. Failover may run it elsewhere for a while."
       >
-        {list.length < 2 ? (
+        {plans.length < 2 ? (
           <Text size="sm" c="dimmed">
-            Every loop runs on Main. Add an account above to give loops another home.
+            Every loop runs on Main. Add another Claude plan above to give loops another home.
           </Text>
         ) : !loopsPoll.data ? (
           loopsPoll.error ? (
@@ -302,7 +371,7 @@ export function SubscriptionsPage() {
                           w={170}
                           allowDeselect={false}
                           aria-label={`Home account of ${loop.title ?? loop.name}`}
-                          data={list.map((s) => ({ value: s.id, label: s.name }))}
+                          data={plans.map((s) => ({ value: s.id, label: s.name }))}
                           value={home}
                           onChange={(v) => v && v !== home && void setHome(loop, v)}
                         />
@@ -329,6 +398,20 @@ export function SubscriptionsPage() {
           </List.Item>
           <List.Item>Pick it as a loop&apos;s home above, or leave it to failover.</List.Item>
         </List>
+        <Text size="sm" fw={500} mt="md" mb={4}>
+          An API key, for reviews
+        </Text>
+        <List type="ordered" size="sm" spacing="xs">
+          <List.Item>
+            Link a Claude Console organization to your plan, in claude.ai under Settings, Billing, API credits. Its monthly API credits cover headless runs such as reviews, not loops: they don&apos;t
+            apply to interactive Claude Code.
+          </List.Item>
+          <List.Item>Create a key in that organization, and add it above as an API key.</List.Item>
+          <List.Item>
+            Save it on each PC in the user variable its row shows, the same way: <Code>setx CLAUDE_SUB_… &quot;&lt;key&gt;&quot;</Code>. Then tick Run reviews on an API key. A PC without the key
+            fails the review and says so on it.
+          </List.Item>
+        </List>
         <Text size="xs" c="dimmed" mt="sm">
           The manager opens sessions only on PCs with messages on (<Code>agentctl install --allow-messages</Code>). The use numbers come from agentctl&apos;s status line, which it adds unless you have your own status line; without it, an account counts as full only once a request stops at its limit. A PC without the token fails the move and says so here.
         </Text>
@@ -349,6 +432,7 @@ function AccountRow({
   onRename,
   onMove,
   onRemove,
+  reviews = false,
 }: {
   sub: Subscription;
   usage: SubscriptionUsage | undefined;
@@ -361,6 +445,8 @@ function AccountRow({
   onRename: (name: string) => void;
   onMove: (by: number) => void;
   onRemove: () => void;
+  /** An API key that reviews run on. */
+  reviews?: boolean;
 }) {
   const [name, setName] = useState(sub.name);
   const variable = subscriptionVar(sub.id);
@@ -378,10 +464,22 @@ function AccountRow({
           onBlur={() => (name.trim() ? onRename(name) : setName(sub.name))}
           onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
         />
-        {full && (
+        {full && !sub.apiKey && (
           <Badge color="red" variant="light" tt="none" mt={4}>
             Full until {resetsAt(full)}
           </Badge>
+        )}
+        {sub.apiKey && (
+          <Group gap={4} mt={4}>
+            <Badge color="gray" variant="light" tt="none">
+              API key
+            </Badge>
+            {reviews && (
+              <Badge color="blue" variant="light" tt="none">
+                Reviews run on it
+              </Badge>
+            )}
+          </Group>
         )}
       </Table.Td>
       <Table.Td maw={260}>
@@ -394,7 +492,11 @@ function AccountRow({
         )}
       </Table.Td>
       <Table.Td>
-        {usage ? (
+        {sub.apiKey ? (
+          <Text size="xs" c="dimmed">
+            Paid per token by its Console organization: no limits to show
+          </Text>
+        ) : usage ? (
           <Stack gap={6}>
             <Gauge label="5h" window={usage.fiveHour} switchAt={settings.switchAt} now={now} />
             <Gauge label="week" window={usage.sevenDay} switchAt={settings.switchAt} now={now} />
@@ -409,18 +511,24 @@ function AccountRow({
         )}
       </Table.Td>
       <Table.Td>
-        <Text size="sm">{loops}</Text>
+        <Text size="sm" c={sub.apiKey ? 'dimmed' : undefined}>
+          {sub.apiKey ? '—' : loops}
+        </Text>
       </Table.Td>
       <Table.Td>
         <Group gap={2} wrap="nowrap" justify="flex-end">
-          <ActionIcon variant="subtle" color="gray" disabled={first || saving} onClick={() => onMove(-1)} aria-label="Earlier in the failover order">
-            <IconArrowUp size={16} />
-          </ActionIcon>
-          <ActionIcon variant="subtle" color="gray" disabled={last || saving} onClick={() => onMove(1)} aria-label="Later in the failover order">
-            <IconArrowDown size={16} />
-          </ActionIcon>
+          {!sub.apiKey && (
+            <>
+              <ActionIcon variant="subtle" color="gray" disabled={first || saving} onClick={() => onMove(-1)} aria-label="Earlier in the failover order">
+                <IconArrowUp size={16} />
+              </ActionIcon>
+              <ActionIcon variant="subtle" color="gray" disabled={last || saving} onClick={() => onMove(1)} aria-label="Later in the failover order">
+                <IconArrowDown size={16} />
+              </ActionIcon>
+            </>
+          )}
           {sub.id !== MAIN_SUBSCRIPTION && (
-            <Tooltip label={loops ? `Its ${loops} loop${loops === 1 ? '' : 's'} go back to main` : 'Remove it'}>
+            <Tooltip label={reviews ? 'Remove it: reviews go back to each PC\'s own sign-in' : loops ? `Its ${loops} loop${loops === 1 ? '' : 's'} go back to main` : 'Remove it'}>
               <ActionIcon variant="subtle" color="red" disabled={saving} onClick={onRemove} aria-label={`Remove ${sub.name}`}>
                 <IconTrash size={16} />
               </ActionIcon>

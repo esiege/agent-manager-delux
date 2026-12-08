@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { OWNER_WRITE_HEADER, type CreateKeyResponse, type HeartbeatResponse, type LoopRunResponse, type LoopsResponse, type SubscriptionsResponse } from '@agent-manager-delux/shared';
+import { OWNER_WRITE_HEADER, type CreateKeyResponse, type HeartbeatResponse, type LoopReview, type LoopReviewJob, type LoopRunResponse, type LoopsResponse, type SubscriptionsResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { listLoops, resumeLoopAck, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { askLoopReview, listLoops, loopReviewJob, resumeLoopAck, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { listSubscriptions, saveSubscriptions } from '../src/handlers/subscriptions';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -95,5 +95,30 @@ describe('subscriptions', () => {
     expect(await beat([{ subscription: 'second', agentId: 'pc/claude/other', at: clock.toISOString(), sevenDay: week(99) }])).toEqual([
       expect.objectContaining({ restart: true, subscription: 'second' }),
     ]);
+  });
+
+  it('runs reviews on the API key picked, and never a loop', async () => {
+    const withKey = [...LIST, { id: 'credits', name: 'API credits', apiKey: true }];
+    const settings = async () => ((await call(listSubscriptions, 'GET', '/api/v1/subscriptions', { owner: true })).body as SubscriptionsResponse).settings;
+    expect((await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: withKey, failover: true, switchAt: 95, reviewsOn: 'second' })).status).toBe(400);
+    await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: withKey, failover: true, switchAt: 95, reviewsOn: 'credits' });
+    expect((await settings()).reviewsOn).toBe('credits');
+    // Saved without reviewsOn (a rename, say), it stays.
+    await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: withKey, failover: false, switchAt: 95 });
+    expect((await settings()).reviewsOn).toBe('credits');
+
+    const { stored } = (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass' } })).body as LoopRunResponse;
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    // An API key is no home: the loop stays where it is.
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, subscription: 'credits' });
+    expect(await beat()).toBeUndefined();
+
+    const { review } = (await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: ['time'] })).body as { review: LoopReview };
+    const job = async () => ((await call(loopReviewJob, 'GET', `/api/v1/loops/review-job?loop=${stored.id}&review=${review.id}`, { key })).body as LoopReviewJob).apiKey;
+    expect(await job()).toEqual({ id: 'credits', name: 'API credits' });
+    // The key leaves the list: reviews go back to the PC's own sign-in.
+    await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: LIST, failover: true, switchAt: 95 });
+    expect((await settings()).reviewsOn).toBeNull();
+    expect(await job()).toBeNull();
   });
 });

@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { checkRefs, digestRuns, digestText, extractJson, findClaude, reviewTaskProjects, runTaskReview } from '../src/review';
+import { checkRefs, digestRuns, digestText, extractJson, findClaude, reviewerEnv, reviewTaskProjects, runTaskReview } from '../src/review';
+import { registryValue } from '../src/userVariable';
 
 const at = (minute: number, second = 0) => `2026-12-02T10:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}.000Z`;
 const use = (minute: number, second: number, id: string, name: string, input: Record<string, unknown>, usage = { input_tokens: 10, output_tokens: 500, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 0 }) =>
@@ -79,12 +80,12 @@ describe("a review of a project's tasks", () => {
   const config = { url: 'https://manager.test', key: 'k', machine: 'pc', messages: true };
 
   /** The manager, as fetch sees it: answers the job, keeps what is posted. */
-  function manager(answers: number[] = []) {
+  function manager(answers: number[] = [], apiKey: { id: string; name: string } | null = null) {
     const posted: { path: string; body: Record<string, unknown> }[] = [];
     vi.stubGlobal('fetch', async (url: string, init?: { method?: string; body?: string }) => {
       const path = url.replace('https://manager.test/api/v1', '');
       if (!init?.method || init.method === 'GET') {
-        return new Response(JSON.stringify({ review: { answer: null, failed: null }, prompt: 'Review the tasks.' }), { status: 200 });
+        return new Response(JSON.stringify({ review: { answer: null, failed: null }, prompt: 'Review the tasks.', apiKey }), { status: 200 });
       }
       posted.push({ path, body: JSON.parse(init.body ?? '{}') as Record<string, unknown> });
       const status = answers.shift() ?? 200;
@@ -106,6 +107,35 @@ describe("a review of a project's tasks", () => {
     expect(asked[1]).toMatch(/^The answer was refused/);
     expect(posted.map((p) => p.path)).toEqual(['/tasks/review-answer', '/tasks/review-answer']);
     expect(posted[1]!.body).toMatchObject({ project: 'Twisted Vanworld', review: 'ab12cd34', answer: { summary: 'Fine.' }, cost: { usd: 0.2 } });
+  });
+
+  it('runs the reviewer on the API key the job names, and none without that key on the PC', async () => {
+    const posted = manager([], { id: 'api-credits', name: 'API credits' });
+    const keys: (string | undefined)[] = [];
+    const read: string[] = [];
+    const readKey = (name: string) => (read.push(name), 'sk-ant-test');
+    await runTaskReview(config, 'Twisted Vanworld', 'ab12cd34', tmpdir(), async (_prompt, _cwd, _resume, _timeout, apiKey) => {
+      keys.push(apiKey);
+      return { text: '{"summary": "Fine."}', sessionId: 's1', usd: 0.1, failed: null };
+    }, readKey);
+    expect(read).toEqual(['CLAUDE_SUB_API_CREDITS']);
+    expect(keys).toEqual(['sk-ant-test']);
+    expect(posted[0]!.body).toMatchObject({ answer: { summary: 'Fine.' } });
+
+    posted.length = 0;
+    keys.length = 0;
+    await runTaskReview(config, 'Twisted Vanworld', 'ab12cd34', tmpdir(), async (_p, _c, _r, _t, apiKey) => (keys.push(apiKey), { text: '{}', sessionId: null, usd: null, failed: null }), () => null);
+    expect(keys).toEqual([]);
+    expect(posted[0]!.body.failed).toMatch(/^No API key for API credits on this PC: save it as the user variable CLAUDE_SUB_API_CREDITS/);
+  });
+
+  it('puts the key in the reviewer\'s environment, over a bearer token, and reads it from the registry', () => {
+    const base = { PATH: 'p', CLAUDECODE: '1', CLAUDE_CODE_OAUTH_TOKEN: 'oauth', ANTHROPIC_AUTH_TOKEN: 'bearer' };
+    expect(reviewerEnv(base)).toEqual({ PATH: 'p', ANTHROPIC_AUTH_TOKEN: 'bearer', AGENT_MANAGER_QUIET: '1' });
+    expect(reviewerEnv(base, 'sk-ant-test')).toEqual({ PATH: 'p', ANTHROPIC_API_KEY: 'sk-ant-test', AGENT_MANAGER_QUIET: '1' });
+    const out = '\r\nHKEY_CURRENT_USER\\Environment\r\n    CLAUDE_SUB_API_CREDITS    REG_SZ    sk-ant-test\r\n\r\n';
+    expect(registryValue(out, 'CLAUDE_SUB_API_CREDITS')).toBe('sk-ant-test');
+    expect(registryValue(out, 'CLAUDE_SUB_OTHER')).toBeNull();
   });
 
   it("says why when the reviewer can't run, and starts none for a project this PC has no session of", async () => {

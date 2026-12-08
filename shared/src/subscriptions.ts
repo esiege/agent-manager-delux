@@ -4,6 +4,9 @@
 // manager keeps only names, never a token. A loop has a home subscription (Loop.subscription,
 // picked on the Subscriptions tab); with failover on, a loop whose subscription is full moves down
 // the list to the first with room, and back home once home has room again.
+// An account can also be an API key, saved the same way: loops never run on one, but the manager's
+// own headless jobs (loop and task reviews) can, so they draw on the monthly API credits that come
+// with the plan (they don't cover interactive Claude Code) instead of the plan's limits.
 
 export const MAIN_SUBSCRIPTION = 'main';
 
@@ -17,6 +20,8 @@ export interface Subscription {
   id: string;
   /** The owner's name for it, such as "Second Ultra". */
   name: string;
+  /** A Claude Console API key, not a Claude plan: never a loop's home, never failed over to. */
+  apiKey?: boolean;
 }
 
 /** The owner's subscriptions and how loops move between them. */
@@ -27,6 +32,8 @@ export interface SubscriptionsRecord {
   failover: boolean;
   /** Full at this percent of its 5-hour or weekly limit, 50 to 100. */
   switchAt: number;
+  /** The API key loop and task reviews run on; null (or missing, in records from before) for each PC's own sign-in. */
+  reviewsOn?: string | null;
   updatedAt: string | null;
   updatedBy: string | null;
 }
@@ -69,10 +76,23 @@ export interface SubscriptionsInput {
   subscriptions: Subscription[];
   failover: boolean;
   switchAt: number;
+  /** Left out: as before. */
+  reviewsOn?: string | null;
 }
 
 export function defaultSubscriptions(): SubscriptionsRecord {
-  return { subscriptions: [{ id: MAIN_SUBSCRIPTION, name: 'Main account' }], failover: true, switchAt: 95, updatedAt: null, updatedBy: null };
+  return { subscriptions: [{ id: MAIN_SUBSCRIPTION, name: 'Main account' }], failover: true, switchAt: 95, reviewsOn: null, updatedAt: null, updatedBy: null };
+}
+
+/** The accounts loops can run on: the Claude plans, not the API keys. */
+export function planSubscriptions(settings: Pick<SubscriptionsRecord, 'subscriptions'>): Subscription[] {
+  return settings.subscriptions.filter((s) => !s.apiKey);
+}
+
+/** The API key reviews run on, or null for each PC's own sign-in (also when that key is gone from the list). */
+export function reviewsKey(settings: Pick<SubscriptionsRecord, 'subscriptions' | 'reviewsOn'> | null): Subscription | null {
+  if (!settings?.reviewsOn) return null;
+  return settings.subscriptions.find((s) => s.id === settings.reviewsOn && s.apiKey) ?? null;
 }
 
 /** The Windows user variable a subscription's token is saved in on each PC; null for main, which uses the PC's own sign-in. */
@@ -109,12 +129,22 @@ export function checkSubscriptionsInput(raw: unknown): { ok: true; value: Subscr
     if (!SUBSCRIPTION_ID.test(id)) return { ok: false, error: `"${id}" isn't a subscription id: lowercase letters, digits and dashes, starting with a letter` };
     if (!name || name.length > 40) return { ok: false, error: `Give ${id} a name of up to 40 characters` };
     if (list.some((x) => x.id === id)) return { ok: false, error: `${id} is in the list twice` };
-    list.push({ id, name });
+    if (item.apiKey !== undefined && typeof item.apiKey !== 'boolean') return { ok: false, error: `apiKey of ${id} must be true or false` };
+    if (item.apiKey && id === MAIN_SUBSCRIPTION) return { ok: false, error: "main is each PC's own sign-in, not an API key" };
+    list.push(item.apiKey ? { id, name, apiKey: true } : { id, name });
   }
-  if (!list.some((s) => s.id === MAIN_SUBSCRIPTION)) return { ok: false, error: 'The list must keep main: the account each PC is signed in to' };
+  const main = list.find((s) => s.id === MAIN_SUBSCRIPTION);
+  if (!main) return { ok: false, error: 'The list must keep main: the account each PC is signed in to' };
   if (typeof r.failover !== 'boolean') return { ok: false, error: 'failover must be true or false' };
   if (typeof r.switchAt !== 'number' || !Number.isInteger(r.switchAt) || r.switchAt < 50 || r.switchAt > 100) return { ok: false, error: 'switchAt must be a whole percent from 50 to 100' };
-  return { ok: true, value: { subscriptions: list, failover: r.failover, switchAt: r.switchAt } };
+  const value: SubscriptionsInput = { subscriptions: list, failover: r.failover, switchAt: r.switchAt };
+  if (r.reviewsOn !== undefined) {
+    if (r.reviewsOn !== null && (typeof r.reviewsOn !== 'string' || !list.some((s) => s.id === r.reviewsOn && s.apiKey))) {
+      return { ok: false, error: 'reviewsOn must name an API key in the list, or be null' };
+    }
+    value.reviewsOn = r.reviewsOn as string | null;
+  }
+  return { ok: true, value };
 }
 
 /** How long a usage-limit stop counts as full when no window says when it resets. */
@@ -149,17 +179,17 @@ export function fullUntil(usage: SubscriptionUsageReport | null | undefined, swi
  * has counts as main.
  */
 export function pickSubscription(home: string | null | undefined, settings: Pick<SubscriptionsRecord, 'subscriptions' | 'switchAt'>, usage: readonly SubscriptionUsageReport[], now: Date): string | null {
-  const ids = settings.subscriptions.map((s) => s.id);
+  const ids = planSubscriptions(settings).map((s) => s.id);
   const own = home && ids.includes(home) ? home : MAIN_SUBSCRIPTION;
   const byId = new Map(usage.map((u) => [u.subscription, u]));
   for (const id of [own, ...ids.filter((id) => id !== own)]) if (!fullUntil(byId.get(id), settings.switchAt, now)) return id;
   return null;
 }
 
-/** The home a loop's settings name, as an id the list has (main when unset or gone). */
+/** The home a loop's settings name, as a plan the list has (main when unset, gone or an API key). */
 export function homeSubscription(subscription: string | null | undefined, settings: Pick<SubscriptionsRecord, 'subscriptions'> | null): string {
   if (!subscription || !settings) return MAIN_SUBSCRIPTION;
-  return settings.subscriptions.some((s) => s.id === subscription) ? subscription : MAIN_SUBSCRIPTION;
+  return planSubscriptions(settings).some((s) => s.id === subscription) ? subscription : MAIN_SUBSCRIPTION;
 }
 
 /** A usage report from a PC as the manager keeps it, or null when it doesn't hold up. */
