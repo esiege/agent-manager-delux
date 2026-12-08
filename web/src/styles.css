@@ -1628,7 +1628,29 @@ button.am-review-row:hover {
   transition:
     stroke-dasharray 1s linear,
     stroke-dashoffset 1s linear,
+    stroke-width 0.2s,
+    filter 0.2s,
     opacity 0.3s;
+}
+
+/* Hovered, an arc of the ring thickens and lights up, the rest dim, and a callout above says what
+   the run did in it; a click opens the run. */
+.am-loop-timer[data-hovering] {
+  cursor: pointer;
+}
+
+.am-loop-timer[data-hovering] .am-loop-arc:not([data-hover]) {
+  opacity: 0.35;
+}
+
+.am-loop-timer .am-loop-arc[data-hover] {
+  opacity: 1;
+  filter: brightness(1.2);
+}
+
+.am-ring-callout {
+  width: 260px;
+  text-align: left;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1641,6 +1663,7 @@ button.am-review-row:hover {
 .am-loop-ring-text {
   position: absolute;
   inset: 0;
+  pointer-events: none;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1761,8 +1784,15 @@ button.am-review-row:hover {
   text-align: left;
 }
 
-.am-bars-callout .am-run-callout-note {
+.am-bars-callout .am-run-callout-note,
+.am-ring-callout .am-run-callout-note {
   display: block;
+}
+
+.am-run-callout-done {
+  margin-right: 4px;
+  color: var(--mantine-color-teal-5);
+  vertical-align: -2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
