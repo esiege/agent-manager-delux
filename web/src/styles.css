@@ -1173,7 +1173,9 @@ html {
 
 .am-feedback-full {
   max-width: min(90vw, 1600px);
-  max-height: 80vh;
+  /* The dialog's height, less its title and the zoom bar under the picture. */
+  max-height: calc(90vh - 130px);
+  max-height: calc(90dvh - 130px);
   object-fit: contain;
   display: block;
 }
@@ -2562,4 +2564,51 @@ button.am-review-row:hover {
   .am-arrive-new {
     animation: none;
   }
+}
+
+/* A picture in the full-size viewer that zooms: scroll, pinch or click to zoom, drag to move it. */
+.am-zoom {
+  overflow: hidden;
+  touch-action: none;
+  cursor: zoom-in;
+  user-select: none;
+}
+
+.am-zoom[data-zoomed] {
+  cursor: grab;
+}
+
+.am-zoom[data-dragging] {
+  cursor: grabbing;
+}
+
+.am-zoom img {
+  transform-origin: 0 0;
+}
+
+.am-zoom[data-smooth] img {
+  transition: transform 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-zoom[data-smooth] img {
+    transition: none;
+  }
+}
+
+/* An option with a picture: its zoom button sits over the picture's corner. */
+.am-feedback-option-wrap {
+  position: relative;
+}
+
+.am-feedback-option-zoom {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  opacity: 0.75;
+}
+
+.am-feedback-option-zoom:hover,
+.am-feedback-option-zoom:focus-visible {
+  opacity: 1;
 }

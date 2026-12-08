@@ -28,7 +28,6 @@ import {
   Group,
   Image,
   Loader,
-  Modal,
   Paper,
   SimpleGrid,
   Stack,
@@ -42,8 +41,6 @@ import {
 import {
   IconArrowBackUp,
   IconCheck,
-  IconChevronLeft,
-  IconChevronRight,
   IconDeviceDesktop,
   IconDeviceFloppy,
   IconHash,
@@ -56,6 +53,7 @@ import {
   IconReplace,
   IconTag,
   IconVideo,
+  IconZoomIn,
 } from '@tabler/icons-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
@@ -67,6 +65,7 @@ import { MEDIA_ACCEPT, whyNotAttach } from '../lib/media';
 import { notifyError } from '../lib/notify';
 import { formatAbsolute } from '../lib/time';
 import { FeedbackProgress } from './FeedbackProgress';
+import { PictureViewer } from './PictureViewer';
 import { RelativeTime } from './Time';
 
 /** A body longer than this starts folded. */
@@ -137,22 +136,8 @@ function Clip({ m, mediaUrl, caption }: { m: FeedbackMedia; mediaUrl: MediaUrl; 
 export function MediaStrip({ items, mediaUrl, captions }: { items: FeedbackMedia[]; mediaUrl: MediaUrl; captions: Record<string, string> }) {
   // The picture open full size, by its place among the pictures; the arrows page through them.
   const [openAt, setOpenAt] = useState<number | null>(null);
-  const images = items.filter((m) => m.kind === 'image');
-  const open = openAt !== null ? (images[openAt] ?? null) : null;
-  const many = images.length > 1;
-  const step = (by: number) => setOpenAt((i) => (i === null ? i : (i + by + images.length) % images.length));
-  useEffect(() => {
-    if (openAt === null || !many) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowLeft') step(-1);
-      else if (e.key === 'ArrowRight') step(1);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-    // step only reads images.length, which `many` covers.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openAt !== null, many, images.length]);
   if (items.length === 0) return null;
+  const images = items.filter((m) => m.kind === 'image');
   const clips = items.filter((m) => m.kind !== 'image');
   const caption = (m: FeedbackMedia) => (m.name ? captions[m.name] : undefined);
   // One picture shows large; several show as a row of thumbnails, each with its caption.
@@ -179,35 +164,7 @@ export function MediaStrip({ items, mediaUrl, captions }: { items: FeedbackMedia
           ))}
         </Group>
       )}
-      <Modal opened={open !== null} onClose={() => setOpenAt(null)} size="auto" title={open ? (caption(open) ?? open.name ?? 'Picture') : ''} centered>
-        {open && openAt !== null && (
-          <Stack gap="xs" align="center">
-            <div className="am-feedback-viewer">
-              <img className="am-feedback-full" src={mediaUrl(open.id)} alt={caption(open) ?? open.name ?? 'Picture'} />
-              {many && (
-                <>
-                  <ActionIcon className="am-feedback-page" data-side="prev" variant="filled" color="dark" radius="xl" size="lg" onClick={() => step(-1)} aria-label="Previous picture">
-                    <IconChevronLeft size={20} />
-                  </ActionIcon>
-                  <ActionIcon className="am-feedback-page" data-side="next" variant="filled" color="dark" radius="xl" size="lg" onClick={() => step(1)} aria-label="Next picture">
-                    <IconChevronRight size={20} />
-                  </ActionIcon>
-                </>
-              )}
-            </div>
-            <Group gap="md">
-              {many && (
-                <Text size="sm" c="dimmed">
-                  {openAt + 1} of {images.length}
-                </Text>
-              )}
-              <Anchor href={mediaUrl(open.id)} target="_blank" rel="noopener noreferrer" size="sm">
-                Open in a new tab
-              </Anchor>
-            </Group>
-          </Stack>
-        )}
-      </Modal>
+      <PictureViewer pictures={images.map((m) => ({ id: m.id, src: mediaUrl(m.id), title: caption(m) ?? m.name ?? 'Picture' }))} at={openAt} onAt={setOpenAt} />
     </Stack>
   );
 }
@@ -572,6 +529,14 @@ function ChoiceField({
 }) {
   const picked = new Set(Array.isArray(value) ? value : typeof value === 'string' ? [value] : []);
   const withMedia = q.options.some((o) => o.media && media.has(o.media));
+  // The options' pictures, full size: the arrows page from one option's to the next.
+  const [zoomAt, setZoomAt] = useState<number | null>(null);
+  const pictures = q.options.flatMap((o) => {
+    const m = o.media ? media.get(o.media) : undefined;
+    if (!m || m.kind !== 'image') return [];
+    const caption = captions[o.media!];
+    return [{ id: m.id, src: mediaUrl(m.id), title: caption ? `${o.label}: ${caption}` : o.label }];
+  });
   const toggle = (id: string) => {
     if (q.multiple) {
       const next = new Set(picked);
@@ -587,50 +552,60 @@ function ChoiceField({
     const m = o.media ? media.get(o.media) : undefined;
     const caption = o.media ? captions[o.media] : undefined;
     const checked = picked.has(o.id);
+    const pictureAt = m && m.kind === 'image' ? pictures.findIndex((p) => p.id === m.id) : -1;
     return (
       <Stack key={o.id} gap={4}>
         {/* Videos and sounds have their own controls, so they sit above the option, not inside it. */}
         {m && m.kind !== 'image' && <Clip m={m} mediaUrl={mediaUrl} caption={caption} />}
-        <button
-          type="button"
-          className="am-feedback-option"
-          role={q.multiple ? 'checkbox' : 'radio'}
-          aria-checked={checked}
-          data-checked={checked || undefined}
-          disabled={disabled}
-          onClick={() => toggle(o.id)}
-        >
-          {m && m.kind === 'image' && <img className="am-feedback-option-media" src={mediaUrl(m.id)} alt={caption ?? o.label} loading="lazy" />}
-          {m && m.kind === 'image' && caption && (
-            <Text size="xs" c="dimmed" mb={4} style={{ overflowWrap: 'anywhere' }}>
-              {caption}
-            </Text>
-          )}
-          <Group gap="xs" wrap="nowrap" justify="space-between" align="flex-start">
-            <Group gap={6} wrap="nowrap" miw={0} align="flex-start">
-              {checked ? (
-                <IconCheck size={16} color="var(--mantine-color-blue-filled)" style={{ flexShrink: 0, marginTop: 2 }} aria-hidden />
-              ) : (
-                <span style={{ width: 16, flexShrink: 0 }} aria-hidden />
-              )}
-              <Stack gap={0} miw={0}>
-                <Text size="sm" fw={500} style={{ overflowWrap: 'anywhere' }}>
-                  {o.label}
-                </Text>
-                {o.detail && (
-                  <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
-                    {o.detail}
-                  </Text>
-                )}
-              </Stack>
-            </Group>
-            {q.recommended === o.id && (
-              <Badge size="xs" variant="light" color="teal" tt="none" style={{ flexShrink: 0 }}>
-                Recommended
-              </Badge>
+        <div className="am-feedback-option-wrap">
+          <button
+            type="button"
+            className="am-feedback-option"
+            role={q.multiple ? 'checkbox' : 'radio'}
+            aria-checked={checked}
+            data-checked={checked || undefined}
+            disabled={disabled}
+            onClick={() => toggle(o.id)}
+          >
+            {m && m.kind === 'image' && <img className="am-feedback-option-media" src={mediaUrl(m.id)} alt={caption ?? o.label} loading="lazy" />}
+            {m && m.kind === 'image' && caption && (
+              <Text size="xs" c="dimmed" mb={4} style={{ overflowWrap: 'anywhere' }}>
+                {caption}
+              </Text>
             )}
-          </Group>
-        </button>
+            <Group gap="xs" wrap="nowrap" justify="space-between" align="flex-start">
+              <Group gap={6} wrap="nowrap" miw={0} align="flex-start">
+                {checked ? (
+                  <IconCheck size={16} color="var(--mantine-color-blue-filled)" style={{ flexShrink: 0, marginTop: 2 }} aria-hidden />
+                ) : (
+                  <span style={{ width: 16, flexShrink: 0 }} aria-hidden />
+                )}
+                <Stack gap={0} miw={0}>
+                  <Text size="sm" fw={500} style={{ overflowWrap: 'anywhere' }}>
+                    {o.label}
+                  </Text>
+                  {o.detail && (
+                    <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+                      {o.detail}
+                    </Text>
+                  )}
+                </Stack>
+              </Group>
+              {q.recommended === o.id && (
+                <Badge size="xs" variant="light" color="teal" tt="none" style={{ flexShrink: 0 }}>
+                  Recommended
+                </Badge>
+              )}
+            </Group>
+          </button>
+          {pictureAt >= 0 && (
+            <Tooltip label="See it full size">
+              <ActionIcon className="am-feedback-option-zoom" variant="filled" color="dark" radius="xl" size="md" onClick={() => setZoomAt(pictureAt)} aria-label={`See the picture for ${o.label} full size`}>
+                <IconZoomIn size={16} />
+              </ActionIcon>
+            </Tooltip>
+          )}
+        </div>
       </Stack>
     );
   });
@@ -648,6 +623,7 @@ function ChoiceField({
           Pick any number.
         </Text>
       )}
+      <PictureViewer pictures={pictures} at={zoomAt} onAt={setZoomAt} />
     </div>
   );
 }
