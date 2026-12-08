@@ -2,7 +2,8 @@
 // in folders. Agents add and move tasks with agentctl tasks; you can too: drag a card to another
 // column, or open it to change its status, edit it or delete it. A session whose story starts with a
 // task's key ("O-008: ...") shows on that card while it works, and a project tile shows how far its
-// backlog has got. The project, search and sprint filter live in the URL; ?task=<key> opens one.
+// backlog has got (in Metrics, the period's tasks only). The project, search and sprint filter live
+// in the URL; ?task=<key> opens one.
 
 import {
   TASK_LIMITS,
@@ -78,7 +79,7 @@ import {
   type ColumnId,
   type ProjectSummary,
 } from '../lib/tasks';
-import { DEFAULT_TASK_PERIOD, hasTopic, TASK_PERIODS, taskMetrics } from '../lib/taskMetrics';
+import { DEFAULT_TASK_PERIOD, hasTopic, periodStart, TASK_PERIODS, taskMetrics } from '../lib/taskMetrics';
 import { taskLoopMetrics } from '../lib/taskLoops';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
@@ -101,10 +102,19 @@ const byWho = (by: string) => (by === 'owner' ? 'You' : by);
 
 // ---- Projects ----
 
-function ProjectTile({ project, selected, onSelect }: { project: ProjectSummary; selected: boolean; onSelect: () => void }) {
+/** A project's tile: its tasks of all time, or with `periodText`, only those touched in that period (summarizeProjects). */
+function ProjectTile({ project, selected, onSelect, periodText }: { project: ProjectSummary; selected: boolean; onSelect: () => void; periodText?: string }) {
   const { counts } = project;
   const counted = project.total - counts.dropped;
   const pct = (n: number) => (counted ? (n / counted) * 100 : 0);
+  const line =
+    periodText && counted === 0 ? (
+      `Nothing in the last ${periodText}`
+    ) : (
+      <>
+        {counts.done}/{counted} done · {counts.doing + counts.blocked} going · {counts.new} new
+      </>
+    );
   return (
     <UnstyledButton className="am-task-project" data-selected={selected || undefined} onClick={onSelect} aria-pressed={selected}>
       <Group justify="space-between" gap={6} wrap="nowrap">
@@ -122,9 +132,17 @@ function ProjectTile({ project, selected, onSelect }: { project: ProjectSummary;
         <Progress.Section value={pct(counts.doing)} color={TASK_COLOR.doing} />
         <Progress.Section value={pct(counts.blocked)} color={TASK_COLOR.blocked} />
       </Progress.Root>
-      <Text size="xs" c="dimmed" mt={6}>
-        {counts.done}/{counted} done · {counts.doing + counts.blocked} going · {counts.new} new
-      </Text>
+      {periodText ? (
+        <Tooltip label={`Tasks added, started, finished or changed in the last ${periodText}, and ones being worked on now, by where they are now`} multiline maw={300} openDelay={400}>
+          <Text size="xs" c="dimmed" mt={6}>
+            {line}
+          </Text>
+        </Tooltip>
+      ) : (
+        <Text size="xs" c="dimmed" mt={6}>
+          {line}
+        </Text>
+      )}
     </UnstyledButton>
   );
 }
@@ -956,7 +974,11 @@ export function TasksPage() {
 
   const tasks = useMemo(() => (data?.tasks ?? []).map((t) => (moved[t.id] ? { ...t, status: moved[t.id]! } : t)), [data, moved]);
   const on = useMemo(() => sessionsOnTasks(agentsPoll.data?.agents ?? []), [agentsPoll.data]);
-  const projects = useMemo(() => summarizeProjects(tasks, on), [tasks, on]);
+  // The Metrics view's tiles count the period's tasks; the board's, all of them.
+  const projects = useMemo(() => {
+    const now = Date.now();
+    return summarizeProjects(tasks, on, metricsView ? { since: periodStart(Number(period.value), now), now } : undefined);
+  }, [tasks, on, metricsView, period]);
 
   const wanted = params.get('project');
   const chosen = projects.find((p) => fold(p.name) === fold(wanted)) ?? null;
@@ -1067,6 +1089,7 @@ export function TasksPage() {
                   key={isAll ? ' all projects' : p.name}
                   project={p}
                   selected={isAll ? project === null : p === project}
+                  periodText={metricsView ? period.text : undefined}
                   onSelect={() => update({ project: isAll ? null : p.name, group: null, task: null, taskProject: null })}
                 />
               );

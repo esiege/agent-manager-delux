@@ -7,6 +7,7 @@ import {
   WORK_TYPES,
   compareTaskKeys,
   countTasks,
+  doneDateUnknown,
   normalizeTaskKey,
   taskKeyOf,
   taskPriorityRank,
@@ -67,24 +68,51 @@ export function sessionsOnTasks(agents: readonly AgentView[]): Map<string, Agent
   return on;
 }
 
-/** Each project with tasks, the most recently changed first. */
-export function summarizeProjects(tasks: readonly TaskSummary[], on: Map<string, AgentView[]>): ProjectSummary[] {
+/** A stretch of time to count tasks in, as ms: from `since` to `now`. */
+export interface TaskWindow {
+  since: number;
+  now: number;
+}
+
+/**
+ * Whether something happened to a task in the window: added, started, finished or changed in it.
+ * A done or dropped one counts only when it was finished in it (one imported already done, with no
+ * date for that, never does), as the Metrics view's Done does.
+ */
+export function touchedIn(t: TaskSummary, w: TaskWindow): boolean {
+  const inside = (iso: string | null | undefined) => {
+    const ms = iso ? Date.parse(iso) : NaN;
+    return ms >= w.since && ms <= w.now;
+  };
+  if (t.status === 'done' || t.status === 'dropped') return !doneDateUnknown(t) && inside(t.doneAt);
+  return inside(t.createdAt) || inside(t.startedAt) || inside(t.updatedAt);
+}
+
+/**
+ * Each project with tasks, the most recently changed first. Given a window, its counts are only of
+ * the tasks touched in it (touchedIn), and of open ones a session is on now; every project stays,
+ * in the same order, so the one picked doesn't drop out of a short period.
+ */
+export function summarizeProjects(tasks: readonly TaskSummary[], on: Map<string, AgentView[]>, window?: TaskWindow): ProjectSummary[] {
   const by = new Map<string, TaskSummary[]>();
   for (const t of tasks) {
     const k = fold(t.project);
     by.set(k, [...(by.get(k) ?? []), t]);
   }
+  const isLive = (t: TaskSummary) => on.has(taskRef(t.project, t.key));
+  const inWindow = (t: TaskSummary) => !window || touchedIn(t, window) || (t.status !== 'done' && t.status !== 'dropped' && isLive(t));
   return [...by.values()]
-    .map((list) => {
+    .map((all) => {
+      const list = all.filter(inWindow);
       const counts = countTasks(list);
       const counted = list.length - counts.dropped;
       return {
-        name: list[0]!.project,
+        name: all[0]!.project,
         total: list.length,
         counts,
         progress: counted ? counts.done / counted : 0,
-        updatedAt: list.reduce((m, t) => (t.updatedAt > m ? t.updatedAt : m), ''),
-        live: list.filter((t) => on.has(taskRef(t.project, t.key))).length,
+        updatedAt: all.reduce((m, t) => (t.updatedAt > m ? t.updatedAt : m), ''),
+        live: all.filter(isLive).length,
       };
     })
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.name.localeCompare(b.name));
