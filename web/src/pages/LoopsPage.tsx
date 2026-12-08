@@ -46,7 +46,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Group, Indicator, Loader, Pagination, Paper, Popover, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
-import type { ReactNode } from 'react';
+import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { IconChevronDown, IconChevronRight } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -608,6 +608,9 @@ function loadRunDetail(loop: LoopView, run: LoopRun, going: boolean): Promise<Lo
   return load;
 }
 
+/** How wide the last-runs chart's callout is (styles.css .am-bars-callout). */
+const BARS_CALLOUT_WIDTH = 260;
+
 /** Lines of a stretch shown in its callout. */
 const CALLOUT_LINES = 3;
 
@@ -717,38 +720,79 @@ function CalloutLines({ lines, loaded, failed, fallback }: { lines: Section['lin
 
 /**
  * The latest runs, oldest on the left, each a column split by what it was doing: how tall is how
- * long it took. A click opens the Runs tab, with the run of the bar clicked open in it.
+ * long it took. Hovering a part of a bar lights it up, with a callout above in its color saying
+ * which status it was and how long the run spent in it. A click opens the Runs tab, with the run of
+ * the bar clicked open in it.
  */
 function RunHistory({ loop, now, colorOf, onOpen }: { loop: LoopView; now: number; colorOf: ColorOf; onOpen: (run: string | null) => void }) {
+  const [hover, setHover] = useState<{ run: string; name: string; x: number } | null>(null);
+  const box = useRef<HTMLButtonElement>(null);
   const shown = loop.runs.slice(0, 24).reverse();
   if (shown.length === 0) return null;
-  const longest = Math.max(1, ...shown.map((r) => runSpanSeconds(loop, r, now)));
+  const bars = shown.map((run) => ({ run, parts: runParts(loop, run, now), seconds: runSpanSeconds(loop, run, now), going: runGoing(loop, run, now) }));
+  const longest = Math.max(1, ...bars.map((b) => b.seconds));
   const lost = lostLoopRun(loop, now)?.run;
+  // The callout's pointer goes to the middle of the part hovered, as the bar lays it out.
+  const enter = (run: string, name: string) => (e: ReactMouseEvent<HTMLElement>) => {
+    const part = e.currentTarget.getBoundingClientRect();
+    const all = box.current?.getBoundingClientRect();
+    setHover({ run, name, x: all ? part.left + part.width / 2 - all.left : 0 });
+  };
+  const bar = hover ? bars.find((b) => b.run.id === hover.run) : undefined;
+  const part = bar?.parts.find(([name]) => name === hover?.name);
+  let callout: ReactNode = null;
+  if (hover && bar && part) {
+    const r = bar.run;
+    const total = bar.parts.reduce((sum, [, s]) => sum + s, 0) || 1;
+    const pct = (part[1] / total) * 100;
+    const start = Date.parse(r.startedAt);
+    const when = new Date(start).toDateString() === new Date(now).toDateString() ? clock(start) : new Date(start).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const what = r.idle ? 'Nothing to do' : (r.note ?? (r === lost ? 'Not reporting' : bar.going ? 'Running' : r.lostAt ? 'No note: its session lost it' : 'No note'));
+    // It stays inside the chart; its pointer moves to stay over the part.
+    const width = box.current?.offsetWidth ?? 0;
+    const half = BARS_CALLOUT_WIDTH / 2;
+    const left = width > BARS_CALLOUT_WIDTH ? Math.min(Math.max(hover.x, half), width - half) : width / 2;
+    callout = (
+      <span
+        className="am-run-callout am-bars-callout"
+        style={{ left: `${left}px`, ['--am-callout-color' as string]: colorOf(part[0]), ['--am-pointer-dx' as string]: `${hover.x - left}px` }}
+        role="status"
+      >
+        <span className="am-run-callout-head">
+          <span className="am-share-dot" style={{ background: colorOf(part[0]) }} aria-hidden />
+          <strong>{part[0]}</strong>
+          <span className="am-run-callout-time">
+            {span(part[1] * 1000)} · {pct < 1 ? '<1' : Math.round(pct)}%
+          </span>
+        </span>
+        <span className="am-run-callout-note">
+          {bar.going ? `Run at ${when}, ${span(bar.seconds * 1000)} so far` : `Run at ${when}, ${span(bar.seconds * 1000)} in all`}
+          {enginesText(r) ? ` · ${enginesText(r)}` : ''}
+        </span>
+        <span className="am-run-callout-note">{what}</span>
+      </span>
+    );
+  }
   return (
     <UnstyledButton
+      ref={box}
       className="am-loop-bars"
+      data-hovering={callout ? true : undefined}
+      onMouseLeave={() => setHover(null)}
       onClick={(e) => onOpen((e.target as HTMLElement).closest<HTMLElement>('[data-run]')?.dataset.run ?? null)}
       aria-label={`The last ${shown.length} runs: open the runs`}
     >
-      {shown.map((r) => {
-        const parts = runParts(loop, r, now);
-        const seconds = runSpanSeconds(loop, r, now);
-        const going = runGoing(loop, r, now);
-        const what = r.idle ? 'Nothing to do' : (r.note ?? (r === lost ? 'Not reporting' : going ? 'Running' : r.lostAt ? 'No note: its session lost it' : 'No note'));
+      {callout}
+      {bars.map(({ run: r, parts, seconds, going }) => {
+        const total = parts.reduce((sum, [, s]) => sum + s, 0);
         return (
-          <Tooltip
-            key={r.id}
-            label={`${new Date(r.startedAt).toLocaleString()} · ${span(seconds * 1000)}${parts.length ? ` (${describeParts(parts)})` : ''}${enginesText(r) ? ` · ${enginesText(r)}` : ''} · ${what}`}
-            multiline
-            maw={340}
-            openDelay={150}
-          >
-            <span className="am-loop-bar" data-run={r.id} data-running={going || undefined} style={{ height: `${Math.max(12, Math.round((seconds / longest) * 100))}%` }}>
-              {parts.map(([name, s]) => (
-                <span key={name} style={{ flexGrow: s, background: colorOf(name) }} />
-              ))}
-            </span>
-          </Tooltip>
+          <span key={r.id} className="am-loop-bar" data-run={r.id} data-running={going || undefined} style={{ height: `${Math.max(12, Math.round((seconds / longest) * 100))}%` }}>
+            {parts.map(([name, s]) => {
+              const on = hover?.run === r.id && hover.name === name;
+              // The hovered part takes at least a fifth of its bar, so even a sliver can be read.
+              return <span key={name} data-hover={on || undefined} onMouseEnter={enter(r.id, name)} style={{ flexGrow: on ? Math.max(s, total * 0.2) : s, background: colorOf(name) }} />;
+            })}
+          </span>
         );
       })}
     </UnstyledButton>
