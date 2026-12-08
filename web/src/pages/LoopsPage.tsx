@@ -715,14 +715,21 @@ function CalloutLines({ lines, loaded, failed, fallback }: { lines: Section['lin
   );
 }
 
-/** The latest runs, oldest on the left, each a column split by what it was doing: how tall is how long it took. */
-function RunHistory({ loop, now, colorOf, onOpen }: { loop: LoopView; now: number; colorOf: ColorOf; onOpen: () => void }) {
+/**
+ * The latest runs, oldest on the left, each a column split by what it was doing: how tall is how
+ * long it took. A click opens the Runs tab, with the run of the bar clicked open in it.
+ */
+function RunHistory({ loop, now, colorOf, onOpen }: { loop: LoopView; now: number; colorOf: ColorOf; onOpen: (run: string | null) => void }) {
   const shown = loop.runs.slice(0, 24).reverse();
   if (shown.length === 0) return null;
   const longest = Math.max(1, ...shown.map((r) => runSpanSeconds(loop, r, now)));
   const lost = lostLoopRun(loop, now)?.run;
   return (
-    <UnstyledButton className="am-loop-bars" onClick={onOpen} aria-label={`The last ${shown.length} runs: open the runs`}>
+    <UnstyledButton
+      className="am-loop-bars"
+      onClick={(e) => onOpen((e.target as HTMLElement).closest<HTMLElement>('[data-run]')?.dataset.run ?? null)}
+      aria-label={`The last ${shown.length} runs: open the runs`}
+    >
       {shown.map((r) => {
         const parts = runParts(loop, r, now);
         const seconds = runSpanSeconds(loop, r, now);
@@ -736,7 +743,7 @@ function RunHistory({ loop, now, colorOf, onOpen }: { loop: LoopView; now: numbe
             maw={340}
             openDelay={150}
           >
-            <span className="am-loop-bar" data-running={going || undefined} style={{ height: `${Math.max(12, Math.round((seconds / longest) * 100))}%` }}>
+            <span className="am-loop-bar" data-run={r.id} data-running={going || undefined} style={{ height: `${Math.max(12, Math.round((seconds / longest) * 100))}%` }}>
               {parts.map(([name, s]) => (
                 <span key={name} style={{ flexGrow: s, background: colorOf(name) }} />
               ))}
@@ -1592,9 +1599,24 @@ const HIDE_IDLE_KEY = 'am-loop-runs-hide-idle';
  * by what it was doing and empty for the rest. The run going now sits in a panel at the top. A bar
  * opens to what the run did in each stretch.
  */
-function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: ColorOf }) {
+/** A run to open on the Runs tab, from a click on its bar on the card; `at` tells clicks apart. */
+type RunFocus = { run: string; at: number };
+
+function Runs({ loop, now, colorOf, focus }: { loop: LoopView; now: number; colorOf: ColorOf; focus: RunFocus | null }) {
   const [open, setOpen] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+  // A bar clicked on the card: its run open, on its page, in sight.
+  useEffect(() => {
+    if (!focus) return;
+    const i = loop.runs.findIndex((r) => r.id === focus.run);
+    if (i < 0) return;
+    setOpen(focus.run);
+    setPage(Math.floor(i / RUNS_PER_PAGE) + 1);
+    const frame = requestAnimationFrame(() => document.getElementById(`loop-run-${loop.id}-${focus.run}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    return () => cancelAnimationFrame(frame);
+    // Only a new click: the runs' list changes at every poll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus]);
   const [hideIdle, setHideIdle] = useState(() => localStorage.getItem(HIDE_IDLE_KEY) === '1');
   if (loop.runs.length === 0) {
     return (
@@ -1654,7 +1676,7 @@ function Runs({ loop, now, colorOf }: { loop: LoopView; now: number; colorOf: Co
           // With idle hidden, the run fills its bar.
           const scale = Math.max(hideIdle ? 0 : (loop.cadenceSeconds ?? BAR_SECONDS), going ? seconds * 1.15 : seconds, 1);
           return (
-            <div key={r.id} className="am-loop-run" data-open={expanded || undefined} data-current={current ? (lost ? 'lost' : going ? 'going' : 'idle') : undefined}>
+            <div key={r.id} id={`loop-run-${loop.id}-${r.id}`} className="am-loop-run" data-open={expanded || undefined} data-current={current ? (lost ? 'lost' : going ? 'going' : 'idle') : undefined}>
               {current && (
                 <Text size="xs" c={lost ? 'orange' : 'dimmed'} px={8} pt={4} style={NUMERIC}>
                   {going
@@ -2098,6 +2120,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
   // On a phone the card's padding is smaller; the layout itself follows the card's width (styles.css).
   const compact = useMediaQuery('(max-width: 36em)', false, { getInitialValueInEffect: false });
   const [tab, setTab] = useState<string | null>(open ? 'instructions' : null);
+  const [runFocus, setRunFocus] = useState<RunFocus | null>(null);
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -2293,13 +2316,33 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
         </Stat>
         {shownRuns > 0 && (
           <Stat label={`Last ${shownRuns} runs${loop.idleCount ? ` · ${loop.idleCount} of ${loop.runCount} idle` : ''}`} className="am-loop-stat-bars">
-            <RunHistory loop={loop} now={now} colorOf={all.colorOf} onOpen={() => setTab('runs')} />
+            <RunHistory
+              loop={loop}
+              now={now}
+              colorOf={all.colorOf}
+              onOpen={(run) => {
+                setTab('runs');
+                if (run) setRunFocus({ run, at: Date.now() });
+              }}
+            />
           </Stat>
         )}
       </div>
       <CadenceProgress loop={loop} />
 
-      <Tabs value={tab} onChange={setTab} allowTabDeactivation keepMounted={false} variant="pills" radius="sm" className="am-loop-tabs-wrap">
+      <Tabs
+        value={tab}
+        onChange={(t) => {
+          // A tab picked by hand opens as it was, without a run a bar asked for before.
+          setTab(t);
+          setRunFocus(null);
+        }}
+        allowTabDeactivation
+        keepMounted={false}
+        variant="pills"
+        radius="sm"
+        className="am-loop-tabs-wrap"
+      >
         <Tabs.List className="am-loop-tabs">
           <Tabs.Tab value="instructions" leftSection={<IconFileText size={14} />}>
             Instructions
@@ -2331,7 +2374,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           <Comments loop={loop} onSend={comment} />
         </Tabs.Panel>
         <Tabs.Panel value="runs" pt="sm">
-          <Runs loop={loop} now={now} colorOf={all.colorOf} />
+          <Runs loop={loop} now={now} colorOf={all.colorOf} focus={runFocus} />
         </Tabs.Panel>
         <Tabs.Panel value="work" pt="sm">
           <FinishedWork loop={loop} />

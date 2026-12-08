@@ -2384,11 +2384,38 @@ button.am-review-row:hover {
   line-height: 1.3;
 }
 
+/* The latest runs, in a panel of their own across the rest of the strip, as tall as it: the bars
+   share its width (up to a cap, so a few runs don't turn into blocks). */
+.am-loop-stat.am-loop-stat-bars {
+  align-self: stretch;
+  padding: 6px 10px 8px;
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-default-hover);
+  border: 1px solid var(--mantine-color-default-border);
+}
+
+.am-loop-stat-bars .am-loop-stat-value {
+  flex: 1;
+  align-items: flex-end;
+}
+
 .am-loop-stat-bars .am-loop-bars {
   justify-content: flex-start;
   width: 100%;
   min-width: 0;
-  height: 30px;
+  height: 52px;
+  gap: 4px;
+}
+
+.am-loop-stat-bars .am-loop-bar {
+  flex: 1 1 0;
+  width: auto;
+  max-width: 36px;
+  min-width: 4px;
+}
+
+.am-loop-stat-bars .am-loop-bar:hover {
+  transform: scale(1.25, 1.08);
 }
 
 /* A cadence change on its way: small steps in a row, under the stats. */
