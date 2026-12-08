@@ -1961,10 +1961,6 @@ function RunFinished({ loop, now, onAll }: { loop: LoopView; now: number; onAll:
 }
 
 /**
- * What the loop is doing now and what its last run said: tinted with the color of the status it's
- * in, as its ring and bars draw it. The note shows two lines, and all of it on a click.
- */
-/**
  * Since when the loop's runs have all been idle, from the newest back, counting only runs after it
  * asked: two or more, and it's held up on the answer. Null when it isn't.
  */
@@ -1984,10 +1980,11 @@ function idleSinceAsked(loop: LoopView, asks: Feedback[]): string | null {
 
 /**
  * The loop's questions on the Feedback tab still waiting on the person, each a link to answer it
- * there. Its runs going idle since it asked show it's held up on them: a loop shouldn't be, and
- * each run is told so.
+ * there: folded to its title line, which opens the list. Its runs going idle since it asked show
+ * it's held up on them: a loop shouldn't be, and each run is told so.
  */
 function LoopAsks({ loop, asks, now }: { loop: LoopView; asks: Feedback[]; now: number }) {
+  const [open, setOpen] = useState(false);
   if (!asks.length) return null;
   const held = idleSinceAsked(loop, asks);
   const one = asks.length === 1;
@@ -1997,11 +1994,20 @@ function LoopAsks({ loop, asks, now }: { loop: LoopView; asks: Feedback[]; now: 
       color={held ? 'orange' : 'yellow'}
       variant="light"
       radius="sm"
-      mb="sm"
-      icon={<IconMessageQuestion size={18} />}
-      title={held ? `Held up on your answer: its runs have been idle for ${span(now - Date.parse(held))}` : one ? 'It asks you, on the Feedback tab' : `It asks you ${asks.length} things, on the Feedback tab`}
+      icon={<IconMessageQuestion size={16} />}
+      className="am-loop-asks"
+      title={
+        <UnstyledButton onClick={() => setOpen((o) => !o)} aria-expanded={open} className="am-loop-asks-toggle">
+          <span>{held ? `Held up on your answer: its runs have been idle for ${span(now - Date.parse(held))}` : one ? 'It asks you, on the Feedback tab' : `It asks you ${asks.length} things, on the Feedback tab`}</span>
+          <Text span size="xs" c="dimmed" fw={400}>
+            {open ? 'Hide' : one ? 'Show it' : 'Show them'}
+          </Text>
+          <IconChevronDown size={14} style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform 150ms', flexShrink: 0 }} aria-hidden />
+        </UnstyledButton>
+      }
     >
-      <Stack gap={6}>
+      {open && (
+      <Stack gap={4}>
         {asks.map((f) => (
           <Group key={f.id} gap="xs" wrap="nowrap" justify="space-between">
             <Anchor component={Link} {...answer(f)} size="sm" fw={600} truncate="end" style={{ minWidth: 0 }}>
@@ -2023,10 +2029,15 @@ function LoopAsks({ loop, asks, now }: { loop: LoopView; asks: Feedback[]; now: 
           </Text>
         )}
       </Stack>
+      )}
     </Alert>
   );
 }
 
+/**
+ * What the loop is doing now and what its last run said: tinted with the color of the status it's
+ * in, as its ring and bars draw it. The note shows two lines, and all of it on a click.
+ */
 function LastRunPanel({ tint, current, last, children }: { tint: string | null; current: string | null; last: string | null; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [clamped, setClamped] = useState(false);
@@ -2240,8 +2251,6 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           onKeep={() => void change({ runSettings: { ...(loop.runSettings ?? {}), model: switched.running } }, `Saved: it stays on ${modelLabel(switched.running)}`)}
         />
       )}
-      <LoopAsks loop={loop} asks={asks} now={now} />
-
       <RunFinished loop={loop} now={now} onAll={() => setTab('work')} />
       <LastRunPanel
         tint={doing ? all.colorOf(doing.name) : null}
@@ -2273,6 +2282,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           'No runs yet.'
         )}
       </LastRunPanel>
+      <LoopAsks loop={loop} asks={asks} now={now} />
 
       <div className="am-loop-stats">
         {cadence}
