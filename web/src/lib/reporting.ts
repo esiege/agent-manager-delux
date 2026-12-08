@@ -125,12 +125,13 @@ export interface ManagerProjectRow {
   sessionTokens: number;
 }
 
-/** The command lines the agents wrote, what agentctl printed, and the manager's cache reads (calculated). */
+/** The command lines the agents wrote, what agentctl printed, and the manager's cache reads (calculated, and as counted). */
 export interface ManagerDayRow {
   day: string;
   written: number;
   printed: number;
   reads: number;
+  cacheReads: number;
 }
 
 /** What Agent Manager Delux itself cost, from the reports that counted it (agentctl versions since it was added). */
@@ -273,7 +274,7 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
   const manager: ManagerReport = { counted: false, tokens: 0, newTokens: 0, cacheReads: 0, sessionTokens: 0, sessionCacheReads: 0, requests: 0, calls: 0, extraRequests: 0, extraTokens: 0, bySource: [], byProject: [], byDay: [] };
   const managerSources = new Map<string, ManagerRow>();
   const managerProjects = new Map<string, ManagerProjectRow>();
-  const managerDays = new Map<string, ManagerDayRow>([...days.keys()].map((day) => [day, { day, written: 0, printed: 0, reads: 0 }]));
+  const managerDays = new Map<string, ManagerDayRow>([...days.keys()].map((day) => [day, { day, written: 0, printed: 0, reads: 0, cacheReads: 0 }]));
   const stories = new Map<string, StoryRow>();
   /**
    * A request's story is the one its session had when it ended. One with none stays under the
@@ -376,6 +377,7 @@ export function buildReport(data: ReportingResponse, filters: Filters): Report {
           day.written += src.written;
           day.printed += src.added;
           day.reads += managerCacheReads(src) * CACHE_READ_FACTOR;
+          day.cacheReads += managerCacheReads(src);
         }
       }
     }
