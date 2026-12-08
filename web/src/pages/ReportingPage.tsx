@@ -55,6 +55,7 @@ import { Computers } from '../components/Computers';
 import { LoopCosts } from '../components/LoopCosts';
 import { DataTable } from '../components/DataTable';
 import { PageHeader } from '../components/PageHeader';
+import { ReviewExportButton } from '../components/ReviewExport';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
@@ -1095,6 +1096,7 @@ export function ReportingPage() {
   return (
     <>
       <PageHeader title="Reporting">
+        <ReviewExportButton project={project} />
         {/* The PCs' subtabs show each PC's latest reading: none of these filters apply to them. */}
         {!pcView && (
           <>

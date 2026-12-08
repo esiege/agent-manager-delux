@@ -223,7 +223,7 @@ const usageTokens = (list: TokenUsage[]) => list.reduce((sum, u) => sum + totalT
 const usageReads = (list: TokenUsage[]) => list.reduce((sum, u) => sum + u.cacheRead, 0);
 
 /** Looks agents up by id, with the project each one's work counts for. */
-function lookup(list: ReportingAgent[]) {
+export function lookup(list: readonly ReportingAgent[]) {
   const agents = new Map(list.map((a) => [a.id, a]));
   /** The session a sub-agent belongs to carries its project and story. */
   const root = (id: string): ReportingAgent | undefined => {
