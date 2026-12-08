@@ -874,8 +874,10 @@ function ManagerCost({ manager: m, bucket, project }: { manager: ManagerReport; 
   );
 }
 
-/** "40×": how many cache reads there are for every token. */
-const timesText = (reads: number, tokens: number) => (tokens > 0 ? `${reads / tokens < 10 ? (reads / tokens).toFixed(1) : Math.round(reads / tokens)}×` : '–');
+/** "40": how many cache reads there are for every token. */
+const perToken = (reads: number, tokens: number) => (reads / tokens < 10 ? (reads / tokens).toFixed(1) : String(Math.round(reads / tokens)));
+/** "40×", for the tables' Per token columns. */
+const timesText = (reads: number, tokens: number) => (tokens > 0 ? `${perToken(reads, tokens)}×` : '–');
 
 /**
  * Every cache read, apart: the conversation the agents' requests read again from the cache. No other
@@ -894,7 +896,7 @@ function CacheReads({ report }: { report: Report }) {
         description={`The conversation an agent's requests read again from the cache: every request reads all of it again, so they far outnumber the other tokens. No other count on this tab has them. Where a ballpark of cost needs them (Agent Manager Delux, Loops), they count at ${FACTOR_TEXT} of a token, as cache reads (calculated): one number for every page. Agent Manager Delux's own share is on its subtab.`}
       >
         <SimpleGrid cols={{ base: 2, lg: 3 }} spacing="sm" mb="md">
-          <Stat label="Cache reads" value={formatCount(t.cacheReads)} note={`${timesText(t.cacheReads, t.tokens)} the tokens`} />
+          <Stat label="Cache reads" value={formatCount(t.cacheReads)} note={t.tokens > 0 ? `${perToken(t.cacheReads, t.tokens)} for every token counted (${formatCount(t.tokens)} tokens)` : 'no tokens counted'} />
           <Stat label="Cache reads (calculated)" value={formatCount(t.cacheReads * CACHE_READ_FACTOR)} note={`at ${FACTOR_TEXT} of a token`} />
           <Stat label="Tokens" value={formatCount(t.tokens)} note="cache reads left out, as on the other subtabs" />
         </SimpleGrid>
