@@ -2295,11 +2295,42 @@ button.am-review-row:hover {
 /* The latest run, or the run going now. */
 .am-loop-activity {
   display: flex;
-  gap: 8px;
-  align-items: baseline;
-  padding: 6px 10px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 12px 8px;
   border-radius: var(--mantine-radius-sm);
+  border-left: 3px solid var(--mantine-color-default-border);
   background: var(--mantine-color-default-hover);
+}
+/* Running: tinted with its status's color, as its ring and bars draw it. */
+.am-loop-activity[data-tinted] {
+  border-left-color: var(--am-activity);
+  background: color-mix(in srgb, var(--am-activity) 13%, var(--mantine-color-body));
+}
+.am-loop-activity-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: 20px;
+}
+.am-loop-activity-now {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.am-loop-activity-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--am-activity);
+  flex-shrink: 0;
+}
+.am-loop-activity-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
 }
 
 /* One strip of stats: cadence, time per run, and the latest runs as columns. */

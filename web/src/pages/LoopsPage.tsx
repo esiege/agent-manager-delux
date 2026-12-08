@@ -1896,6 +1896,63 @@ function ModelSwitchNote({ loop, switched, busy, onKeep }: { loop: LoopView; swi
   );
 }
 
+/**
+ * What the loop is doing now and what its last run said: tinted with the color of the status it's
+ * in, as its ring and bars draw it. The note shows two lines, and all of it on a click.
+ */
+function LastRunPanel({ tint, current, last, children }: { tint: string | null; current: string | null; last: string | null; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const [clamped, setClamped] = useState(false);
+  const text = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = text.current;
+    if (!el || open) return;
+    const check = () => setClamped(el.scrollHeight > el.clientHeight + 1);
+    check();
+    const watch = new ResizeObserver(check);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [children, open]);
+  const more = open || clamped;
+  return (
+    <div className="am-loop-activity" data-tinted={tint ? '' : undefined} style={tint ? ({ '--am-activity': tint } as React.CSSProperties) : undefined}>
+      {(current || last || more) && (
+        <div className="am-loop-activity-head">
+          {current && (
+            <Text span size="xs" fw={650} className="am-loop-activity-now" style={NUMERIC}>
+              <span className="am-loop-activity-dot" aria-hidden />
+              {current}
+            </Text>
+          )}
+          {last && (
+            <Text span size="xs" c="dimmed" style={NUMERIC}>
+              {last}
+            </Text>
+          )}
+          {more && (
+            <UnstyledButton className="am-loop-activity-more" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+              <Text span size="xs" c="dimmed">
+                {open ? 'Less' : 'All of it'}
+              </Text>
+              <IconChevronDown size={14} style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform 150ms' }} aria-hidden />
+            </UnstyledButton>
+          )}
+        </div>
+      )}
+      <Text
+        ref={text}
+        size="sm"
+        lineClamp={open ? undefined : 2}
+        c={last ? undefined : 'dimmed'}
+        onClick={clamped && !open ? () => setOpen(true) : undefined}
+        style={clamped && !open ? { cursor: 'pointer' } : undefined}
+      >
+        {children}
+      </Text>
+    </div>
+  );
+}
+
 function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; loops: LoopView[]; now: number; open: boolean; all: LoopsTotals; onChanged: () => void }) {
   const status = statusOf(loop, now);
   const problem = loopProblem(loop, status, now);
@@ -2055,44 +2112,36 @@ function LoopCard({ loop, loops, now, open, all, onChanged }: { loop: LoopView; 
         />
       )}
 
-      <div className="am-loop-activity">
-        {status === 'running' && loop.status && (
-          <Badge variant="dot" color={all.colorOf(shownLoopStatus(loop.status.name))} tt="none" size="sm" style={{ flexShrink: 0, ...NUMERIC }}>
-            {shownLoopStatus(loop.status.name)} · {span(now - Date.parse(loop.status.since))}
-          </Badge>
-        )}
-        <Text size="sm" lineClamp={2} c={ended ? undefined : 'dimmed'} style={{ minWidth: 0, flex: 1 }}>
-          {ended ? (
+      <LastRunPanel
+        tint={status === 'running' && loop.status ? all.colorOf(shownLoopStatus(loop.status.name)) : null}
+        current={status === 'running' && loop.status ? `${shownLoopStatus(loop.status.name)} · ${span(now - Date.parse(loop.status.since))}` : null}
+        last={ended ? `Last run, ${agoOf(ended)} ago` : null}
+      >
+        {ended ? (
+          unsaid ? (
             <>
-              <Text span c="dimmed" size="sm">
-                Last run, {agoOf(ended)} ago:{' '}
+              <Text span size="sm" fs="italic">
+                {unsaid}.
               </Text>
-              {unsaid ? (
+              {noted && (
                 <>
-                  <Text span size="sm" fs="italic">
-                    {unsaid}.
+                  {' '}
+                  <Text span c="dimmed" size="sm">
+                    Before, {agoOf(noted)} ago:{' '}
                   </Text>
-                  {noted && (
-                    <>
-                      {' '}
-                      <Text span c="dimmed" size="sm">
-                        Before, {agoOf(noted)} ago:{' '}
-                      </Text>
-                      {said(noted)}
-                    </>
-                  )}
+                  {said(noted)}
                 </>
-              ) : (
-                said(ended)
               )}
             </>
-          ) : loop.runCount ? (
-            'No run has said what it did yet.'
           ) : (
-            'No runs yet.'
-          )}
-        </Text>
-      </div>
+            said(ended)
+          )
+        ) : loop.runCount ? (
+          'No run has said what it did yet.'
+        ) : (
+          'No runs yet.'
+        )}
+      </LastRunPanel>
 
       <div className="am-loop-stats">
         {cadence}
