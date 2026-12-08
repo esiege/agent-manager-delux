@@ -22,6 +22,7 @@ import {
   type FeedbackListResponse,
   type FeedbackMedia,
   type RespondFeedbackInput,
+  type ReleaseLoopResponse,
   type ReleaseNotesResponse,
   type ReleasePlan,
   type ReleaseSettingsInput,
@@ -197,6 +198,8 @@ export const api = {
   /** Playtest notes on a release. `draft` keeps them open, to attach pictures to before sending each (respondFeedback). */
   addReleaseNotes: (id: string, notes: string[], draft = false) =>
     request<ReleaseNotesResponse>('/releases/notes', { method: 'POST', body: { id, notes, ...(draft ? { draft: true } : {}) } }),
+  /** Hands a release to a loop: its playtest notes go to the session running that loop, the unread ones now. */
+  setReleaseLoop: (id: string, loop: string) => request<ReleaseLoopResponse>('/releases/loop', { method: 'POST', body: { id, loop } }),
   loops: (signal?: AbortSignal) => request<LoopsResponse>('/loops', { signal }),
   /** What the agent did during one run of a loop. */
   loopRun: (loop: string, run: string, signal?: AbortSignal) =>

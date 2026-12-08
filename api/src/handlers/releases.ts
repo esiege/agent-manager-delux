@@ -8,6 +8,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   LIMITS,
+  LOOP_ID,
   maskSecrets,
   releasedAtOf,
   releaseTypeOf,
@@ -25,6 +26,7 @@ import {
   type ReleaseSettingsResponse,
   type Release,
   type ReleaseCreateResponse,
+  type ReleaseLoopResponse,
   type ReleaseMoveResponse,
   type ReleaseNotesResponse,
   type ReleaseScreenshot,
@@ -33,7 +35,7 @@ import {
 import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import type { MediaStore } from '../store/media';
-import { fileName, looksLike, parseRange, playtestNote } from './feedback';
+import { fileName, looksLike, moveReleaseNotes, parseRange, playtestNote } from './feedback';
 
 const MAX_RELEASES = 500;
 const DEFAULT_RELEASES = 200;
@@ -125,6 +127,8 @@ export const createRelease: Handler = async (req, ctx) => {
     createdAt: existing?.createdAt ?? at,
     updatedAt: at,
     keyName: key.name,
+    // Handed to a loop by the person: it stays the loop's.
+    ...(existing?.loop ? { loop: existing.loop } : {}),
   };
   const releaseUrl = releasePage(publicOrigin(req, ctx.env), id);
   const versionNotes = existing ? [] : await versionWarnings(ctx, release).catch(() => []);
@@ -255,6 +259,28 @@ export const addReleaseNotes: Handler = async (req, ctx) => {
   for (const note of notes) feedback.push(await playtestNote(ctx, release, owner.login, note, url, raw.draft !== true));
   const body: ReleaseNotesResponse = { feedback };
   return ok(body, 201);
+};
+
+/**
+ * POST /api/v1/releases/loop {"id","loop"}: hands a release to a loop, as the person or with a
+ * machine key: its playtest notes go to the session running that loop from now on, and the notes
+ * no session has read yet go there now. `loop` is the loop's id, as GET /api/v1/loops gives it.
+ */
+export const setReleaseLoop: Handler = async (req, ctx) => {
+  // An agent can hand one over too (the person asked it to): the person's writes need the write header.
+  const by = req.headers.get('x-agent-manager-key') ? `an agent (key ${(await requireKey(req, ctx)).name})` : requireOwnerWrite(req, ctx).login;
+  const raw = readJson(req, 4096) as { id?: unknown; loop?: unknown } | null;
+  const id = idParam(typeof raw?.id === 'string' ? raw.id : null);
+  if (typeof raw?.loop !== 'string' || !LOOP_ID.test(raw.loop)) throw new HttpError(400, 'loop is required: the loop id, as GET /api/v1/loops gives it');
+  const release = await ctx.store.getRelease(id);
+  if (!release) throw new HttpError(404, `No release with id ${id}`);
+  const loop = await ctx.store.getLoop(raw.loop);
+  if (!loop) throw new HttpError(404, `No loop with id ${raw.loop}`);
+  const next: Release = { ...release, loop: { id: loop.id, name: loop.title || loop.name }, updatedAt: ctx.now().toISOString() };
+  await ctx.store.putRelease(next);
+  const moved = await moveReleaseNotes(ctx, next, loop, by);
+  const body: ReleaseLoopResponse = { release: next, moved };
+  return ok(body);
 };
 
 /**

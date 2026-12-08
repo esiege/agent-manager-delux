@@ -1655,6 +1655,18 @@ export interface Release {
   createdAt: string;
   updatedAt: string;
   keyName: string;
+  /**
+   * The loop the release was handed to (POST /api/v1/releases/loop): its playtest notes go to the
+   * session running that loop, whichever it is then, instead of the agent that sent it.
+   */
+  loop?: { id: string; name: string } | null;
+}
+
+/** POST /api/v1/releases/loop {"id","loop"}: hands a release's playtest notes to a loop. */
+export interface ReleaseLoopResponse {
+  release: Release;
+  /** Notes no session had read yet, moved to the loop now. */
+  moved: number;
 }
 
 /** When a release came out: its release date, or when it was sent for one sent before dates existed. */
