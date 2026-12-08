@@ -22,6 +22,7 @@ import {
   type ProjectSettingsRecord,
   type ReleaseSettingsRecord,
   type SubscriptionsRecord,
+  type SubscriptionHistory,
   type SubscriptionUsage,
   type LoopDraft,
   type Feedback,
@@ -551,6 +552,13 @@ export class CosmosStore implements Store {
   async putSubscriptionUsage(usage: SubscriptionUsage[]) {
     await (await this.c('settings')).items.upsert({ id: SUBSCRIPTION_USAGE_ID, usage });
   }
+  async getSubscriptionHistory() {
+    const doc = await this.read<{ id: string; history: SubscriptionHistory[] }>('settings', SUBSCRIPTION_HISTORY_ID, SUBSCRIPTION_HISTORY_ID);
+    return doc?.history ?? [];
+  }
+  async putSubscriptionHistory(history: SubscriptionHistory[]) {
+    await (await this.c('settings')).items.upsert({ id: SUBSCRIPTION_HISTORY_ID, history });
+  }
 }
 
 const UPDATE_REQUEST_ID = 'agentctl-update-request';
@@ -560,4 +568,5 @@ const LOOP_DRAFTS_ID = 'loop-drafts';
 const RELEASE_SETTINGS_ID = 'release-settings';
 const SUBSCRIPTIONS_ID = 'subscriptions';
 const SUBSCRIPTION_USAGE_ID = 'subscription-usage';
+const SUBSCRIPTION_HISTORY_ID = 'subscription-history';
 

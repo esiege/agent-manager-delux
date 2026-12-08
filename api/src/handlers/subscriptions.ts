@@ -7,6 +7,7 @@
 // A session the manager didn't open (or opened before subscriptions) runs on main, the PC's own sign-in.
 
 import {
+  addToHistory,
   checkSubscriptionsInput,
   checkUsageReport,
   defaultSubscriptions,
@@ -15,6 +16,7 @@ import {
   mergeSubscriptionUsage,
   pickSubscription,
   planSubscriptions,
+  recentHistory,
   reviewsKey,
   MAIN_SUBSCRIPTION,
   type Loop,
@@ -39,7 +41,13 @@ export async function subscriptionsOf(ctx: Ctx): Promise<SubscriptionsRecord> {
 /** GET /api/v1/subscriptions, as the owner. */
 export const listSubscriptions: Handler = async (req, ctx) => {
   requireOwner(req, ctx);
-  const body: SubscriptionsResponse = { now: ctx.now().toISOString(), settings: await subscriptionsOf(ctx), usage: await ctx.store.getSubscriptionUsage() };
+  const now = ctx.now();
+  const body: SubscriptionsResponse = {
+    now: now.toISOString(),
+    settings: await subscriptionsOf(ctx),
+    usage: await ctx.store.getSubscriptionUsage(),
+    history: recentHistory(await ctx.store.getSubscriptionHistory(), 24, now),
+  };
   return ok(body);
 };
 
@@ -59,7 +67,7 @@ export const saveSubscriptions: Handler = async (req, ctx) => {
   return ok({ settings: record });
 };
 
-/** Keeps what a PC's heartbeat saw of its subscriptions' limits: the newest of each. */
+/** Keeps what a PC's heartbeat saw of its subscriptions' limits: the newest of each, and how far each rose hour by hour. */
 export async function recordSubscriptionUsage(ctx: Ctx, machine: string, raw: unknown): Promise<void> {
   if (!Array.isArray(raw) || raw.length === 0) return;
   const now = ctx.now().getTime();
@@ -73,6 +81,9 @@ export async function recordSubscriptionUsage(ctx: Ctx, machine: string, raw: un
   const current = await ctx.store.getSubscriptionUsage();
   const next = mergeSubscriptionUsage(current, reports);
   if (JSON.stringify(next) !== JSON.stringify(current)) await ctx.store.putSubscriptionUsage(next);
+  const history = await ctx.store.getSubscriptionHistory();
+  const nextHistory = addToHistory(history, reports, ctx.now());
+  if (JSON.stringify(nextHistory) !== JSON.stringify(history)) await ctx.store.putSubscriptionHistory(nextHistory);
 }
 
 /**

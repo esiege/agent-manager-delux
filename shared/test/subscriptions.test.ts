@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addToHistory,
   checkSubscriptionsInput,
   checkUsageReport,
   fullUntil,
   homeSubscription,
+  lastHours,
   mergeSubscriptionUsage,
   pickSubscription,
   reviewsKey,
@@ -78,6 +80,41 @@ describe('subscriptions', () => {
     expect(input({})).toMatchObject({ ok: true, value: { subscriptions: expect.arrayContaining([{ id: 'credits', name: 'Credits', apiKey: true }]) } });
     expect(input({ reviewsOn: 'second' })).toMatchObject({ ok: false, error: /API key/ });
     expect(checkSubscriptionsInput({ subscriptions: [{ id: 'main', name: 'M', apiKey: true }], failover: true, switchAt: 95 })).toMatchObject({ ok: false });
+  });
+
+  it('counts how far each limit rose, hour by hour', () => {
+    const report = (at: string, five: number | null, week: number | null, fiveReset = '2026-12-08T14:00:00.000Z') => ({
+      subscription: 'main',
+      agentId: 'pc/claude/s',
+      at,
+      fiveHour: five === null ? null : { usedPercent: five, resetsAt: fiveReset },
+      sevenDay: week === null ? null : { usedPercent: week, resetsAt: NEXT_WEEK },
+    });
+    // The first reading has nothing to rise from.
+    let h = addToHistory([], [report('2026-12-08T10:10:00.000Z', 10, 40)], NOW);
+    expect(h[0]!.hours).toEqual([{ hour: '2026-12-08T10:00:00.000Z', fiveHourUsed: 0, sevenDayUsed: 0, fiveHour: 10, sevenDay: 40 }]);
+    // Rises count once, a PC's lower (older) reading counts for nothing, out of order or not.
+    h = addToHistory(h, [report('2026-12-08T10:50:00.000Z', 25, 43), report('2026-12-08T10:40:00.000Z', 20, 42), report('2026-12-08T10:55:00.000Z', 18, 41)], NOW);
+    expect(h[0]!.hours[0]).toMatchObject({ fiveHourUsed: 15, sevenDayUsed: 3, fiveHour: 25, sevenDay: 43 });
+    // The 5-hour window resets at 14:00: all of the new window's use counts, in the hour it's seen.
+    h = addToHistory(h, [report('2026-12-08T13:30:00.000Z', 60, 50), report('2026-12-08T14:20:00.000Z', 5, 51, '2026-12-08T19:00:00.000Z')], NOW);
+    expect(h[0]!.hours.map((b) => [b.hour.slice(11, 13), b.fiveHourUsed, b.sevenDayUsed])).toEqual([
+      ['10', 15, 3],
+      ['13', 35, 7],
+      ['14', 5, 1],
+    ]);
+    // A status line still showing a window that is over counts for nothing.
+    h = addToHistory(h, [report('2026-12-08T14:30:00.000Z', 90, null, '2026-12-08T14:00:00.000Z')], NOW);
+    expect(h[0]!.hours.at(-1)).toMatchObject({ fiveHourUsed: 5, fiveHour: 5 });
+
+    const rows = lastHours(h[0], 24, new Date('2026-12-08T14:40:00Z'));
+    expect(rows).toHaveLength(24);
+    expect(rows.at(-1)).toMatchObject({ hour: '2026-12-08T14:00:00.000Z', fiveHourUsed: 5, sevenDayUsed: 1 });
+    // Before the first reading nothing is known; after it, an hour with no reading used nothing seen.
+    expect(rows.at(-6)).toMatchObject({ hour: '2026-12-08T09:00:00.000Z', sevenDayUsed: null });
+    expect(rows.at(-4)).toMatchObject({ hour: '2026-12-08T11:00:00.000Z', sevenDayUsed: 0, sevenDay: null });
+    // Only the last 8 days are kept.
+    expect(addToHistory(h, [], new Date('2026-12-20T00:00:00Z'))[0]!.hours).toEqual([]);
   });
 
   it('takes the list only with main in it', () => {

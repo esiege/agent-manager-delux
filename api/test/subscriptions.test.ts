@@ -69,8 +69,10 @@ describe('subscriptions', () => {
     ]);
     await call(resumeLoopAck, 'POST', '/api/v1/loops/resume-ack', { key, body: { loop: stored.id, machine: 'pc', status: 'opened' } });
     expect((await loops())[0]!.subscriptionNow).toMatchObject({ id: 'second', auto: true });
-    const usage = ((await call(listSubscriptions, 'GET', '/api/v1/subscriptions', { owner: true })).body as SubscriptionsResponse).usage;
+    const { usage, history } = (await call(listSubscriptions, 'GET', '/api/v1/subscriptions', { owner: true })).body as SubscriptionsResponse;
     expect(usage).toEqual([expect.objectContaining({ subscription: 'main', machine: 'pc', sevenDay: week(96) })]);
+    // The first reading (80%) starts the hour-by-hour history; the rise to 96% counts in its hour.
+    expect(history).toEqual([expect.objectContaining({ subscription: 'main', hours: [expect.objectContaining({ hour: '2026-12-08T12:00:00.000Z', sevenDay: 96, sevenDayUsed: 16 })] })]);
     // Home resets: back it goes.
     clock = new Date('2026-12-14T10:00:00Z');
     expect(await beat()).toEqual([expect.objectContaining({ restart: true, subscription: 'main' })]);

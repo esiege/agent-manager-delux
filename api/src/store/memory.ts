@@ -17,6 +17,7 @@ import {
   type ProjectSettingsRecord,
   type ReleaseSettingsRecord,
   type SubscriptionsRecord,
+  type SubscriptionHistory,
   type SubscriptionUsage,
   type LoopDraft,
   type PerfSample,
@@ -76,6 +77,7 @@ export interface Snapshot {
   loopDrafts?: LoopDraft[];
   subscriptions?: SubscriptionsRecord | null;
   subscriptionUsage?: SubscriptionUsage[];
+  subscriptionHistory?: SubscriptionHistory[];
 }
 
 export class MemoryStore implements Store {
@@ -100,6 +102,7 @@ export class MemoryStore implements Store {
   private loopDrafts: LoopDraft[] = [];
   private subscriptions: SubscriptionsRecord | null = null;
   private subscriptionUsage: SubscriptionUsage[] = [];
+  private subscriptionHistory: SubscriptionHistory[] = [];
 
   constructor(
     private readonly file?: string,
@@ -128,6 +131,7 @@ export class MemoryStore implements Store {
       this.loopDrafts = snap.loopDrafts ?? [];
       this.subscriptions = snap.subscriptions ?? null;
       this.subscriptionUsage = snap.subscriptionUsage ?? [];
+      this.subscriptionHistory = snap.subscriptionHistory ?? [];
       this.prune();
     }
   }
@@ -168,6 +172,7 @@ export class MemoryStore implements Store {
       loopDrafts: this.loopDrafts,
       subscriptions: this.subscriptions,
       subscriptionUsage: this.subscriptionUsage,
+      subscriptionHistory: this.subscriptionHistory,
     };
     writeFileSync(this.file, JSON.stringify(snap));
   }
@@ -458,6 +463,13 @@ export class MemoryStore implements Store {
   }
   async putSubscriptionUsage(usage: SubscriptionUsage[]) {
     this.subscriptionUsage = structuredClone(usage);
+    this.save();
+  }
+  async getSubscriptionHistory() {
+    return structuredClone(this.subscriptionHistory);
+  }
+  async putSubscriptionHistory(history: SubscriptionHistory[]) {
+    this.subscriptionHistory = structuredClone(history);
     this.save();
   }
 }
