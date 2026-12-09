@@ -9,6 +9,7 @@ import {
   mergeSubscriptionUsage,
   nextWeeklyReset,
   pickSubscription,
+  setUpOn,
   rankSubscriptions,
   reviewsKey,
   subscriptionIdFor,
@@ -59,6 +60,14 @@ describe('subscriptions', () => {
     expect(fullUntil(null, 95, NOW)).toBeNull();
   });
 
+  it('knows a PC is set up for main, and for another plan only once it names its token', () => {
+    expect(setUpOn('main', null)).toBe(true);
+    expect(setUpOn('second', ['CLAUDE_SUB_SECOND'])).toBe(true);
+    expect(setUpOn('second', ['CLAUDE_SUB_THIRD'])).toBe(false);
+    // An older agentctl that doesn't say: not as far as anyone knows.
+    expect(setUpOn('second', undefined)).toBe(false);
+  });
+
   it('uses first the plan under its cap whose week resets soonest, then the one with less used', () => {
     const SOON = '2026-12-10T09:00:00.000Z';
     // Nothing seen: the list's order.
@@ -72,6 +81,10 @@ describe('subscriptions', () => {
     expect(pickSubscription(settings, [use('main', 97)], NOW)).toBe('second');
     expect(pickSubscription(settings, [use('main', 97), use('second', 99)], NOW)).toBe('third');
     expect(pickSubscription(settings, [use('main', 97), use('second', 99), use('third', 100)], NOW)).toBeNull();
+    // On a PC set up for main and the third only: the best of those.
+    const has = (id: string) => setUpOn(id, ['CLAUDE_SUB_THIRD']);
+    expect(pickSubscription(settings, [use('main', 97)], NOW, has)).toBe('third');
+    expect(pickSubscription(settings, [use('main', 50), use('second', 10, { sevenDay: { usedPercent: 10, resetsAt: SOON } })], NOW, has)).toBe('main');
     // Each plan's own cap: main keeps 10% back, second runs to 100%.
     const capped = { ...settings, subscriptions: [{ id: 'main', name: 'Main', maxPercent: 90 }, { id: 'second', name: 'Second', maxPercent: 100 }] };
     expect(pickSubscription(capped, [use('main', 91), use('second', 97)], NOW)).toBe('second');

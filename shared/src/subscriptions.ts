@@ -400,9 +400,25 @@ export function rankSubscriptions(settings: Pick<SubscriptionsRecord, 'subscript
 }
 
 /** The plan loops should run on now (the best of rankSubscriptions), or null when every one is at its cap. */
-export function pickSubscription(settings: Pick<SubscriptionsRecord, 'subscriptions' | 'switchAt' | 'priority'>, usage: readonly SubscriptionUsageReport[], now: Date): string | null {
-  const best = rankSubscriptions(settings, usage, now)[0];
+export function pickSubscription(
+  settings: Pick<SubscriptionsRecord, 'subscriptions' | 'switchAt' | 'priority'>,
+  usage: readonly SubscriptionUsageReport[],
+  now: Date,
+  /** Whether the PC can run it: the best plan is the best one set up there. */
+  has: (id: string) => boolean = () => true,
+): string | null {
+  const best = rankSubscriptions(settings, usage, now).find((r) => has(r.id));
   return best && !best.fullUntil ? best.id : null;
+}
+
+/**
+ * Whether a PC can open sessions on a plan: main is its own sign-in; another needs its token saved
+ * there, which the PC's heartbeat names (`tokens`, never their values). A PC that hasn't said (an
+ * older agentctl) has none as far as anyone knows.
+ */
+export function setUpOn(id: string, tokens: readonly string[] | null | undefined): boolean {
+  const variable = subscriptionVar(id);
+  return variable === null ? id === MAIN_SUBSCRIPTION : Boolean(tokens?.includes(variable));
 }
 
 /** The home a loop's settings name, as a plan the list has (main when unset, gone or an API key). */

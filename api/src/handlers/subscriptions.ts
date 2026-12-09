@@ -19,6 +19,7 @@ import {
   planSubscriptions,
   recentHistory,
   reviewsKey,
+  setUpOn,
   MAIN_SUBSCRIPTION,
   type Loop,
   type LoopResume,
@@ -106,15 +107,25 @@ export async function recordSubscriptionUsage(ctx: Ctx, machine: string, raw: un
   if (JSON.stringify(nextHistory) !== JSON.stringify(history)) await ctx.store.putSubscriptionHistory(nextHistory);
 }
 
-/** The plan loops should run on now: with automatic on, the best (rankSubscriptions); off, or with none under its cap, main. */
-export function bestSubscription(settings: SubscriptionsRecord, usage: readonly SubscriptionUsage[], now: Date): string | null {
+/**
+ * The plan loops should run on now: with automatic on, the best (rankSubscriptions) of those the
+ * PC is set up for (`has`); off, main. Null when every one it has is at its cap.
+ */
+export function bestSubscription(settings: SubscriptionsRecord, usage: readonly SubscriptionUsage[], now: Date, has: (id: string) => boolean = () => true): string | null {
   if (!settings.failover || planSubscriptions(settings).length < 2) return MAIN_SUBSCRIPTION;
-  return pickSubscription(settings, usage, now);
+  return pickSubscription(settings, usage, now, has);
 }
 
-/** The subscription a loop's session should open on now (bestSubscription; main when every plan is at its cap). */
-export async function subscriptionFor(ctx: Ctx): Promise<string> {
-  return bestSubscription(await subscriptionsOf(ctx), await ctx.store.getSubscriptionUsage(), ctx.now()) ?? MAIN_SUBSCRIPTION;
+/** Whether this PC can open sessions on a plan, from the token names its heartbeat last gave. */
+async function setUpOnMachine(ctx: Ctx, machine: string): Promise<(id: string) => boolean> {
+  const name = machine.toLowerCase();
+  const m = (await ctx.store.listMachines()).find((x) => x.machine.toLowerCase() === name && x.kind === 'claude-code');
+  return (id) => setUpOn(id, m?.tokens);
+}
+
+/** The subscription a loop's session on this PC should open on now (bestSubscription; main when every plan it has is at its cap). */
+export async function subscriptionFor(ctx: Ctx, machine: string): Promise<string> {
+  return bestSubscription(await subscriptionsOf(ctx), await ctx.store.getSubscriptionUsage(), ctx.now(), await setUpOnMachine(ctx, machine)) ?? MAIN_SUBSCRIPTION;
 }
 
 /** Where the manager would move a loop's session now, and whether it's stuck where it is. Null to leave it. */
@@ -123,6 +134,8 @@ export function placeLoop(
   settings: SubscriptionsRecord,
   usage: readonly SubscriptionUsage[],
   now: Date,
+  /** Whether the loop's PC is set up for a plan (setUpOn): a loop only moves to one it is. */
+  has: (id: string) => boolean = () => true,
 ): { to: string; stuck: boolean } | null {
   if (loop.kind !== 'claude-code' || loop.paused) return null;
   const r = loop.resume;
@@ -130,7 +143,7 @@ export function placeLoop(
   if (r && (r.status === null || (r.auto && now.getTime() - Date.parse(r.at) < SETTLE_MS))) return null;
   const current = loop.subscriptionNow?.id ?? MAIN_SUBSCRIPTION;
   // Every plan at its cap: stay put rather than restart onto another that's full too.
-  const to = bestSubscription(settings, usage, now);
+  const to = bestSubscription(settings, usage, now, has);
   if (!to || to === current) return null;
   // At (or stopped at) its limit, a session can't go on: no need to wait for a quiet moment.
   const stuck = Boolean(fullUntil(usage.find((u) => u.subscription === current), 100, now));
@@ -144,9 +157,17 @@ export async function placeLoops(ctx: Ctx, machine: string): Promise<void> {
   if (!settings) return;
   const usage = await ctx.store.getSubscriptionUsage();
   const now = ctx.now();
-  for (const loop of await ctx.store.listLoops(MAX_LOOPS)) {
+  const has = await setUpOnMachine(ctx, machine);
+  for (let loop of await ctx.store.listLoops(MAX_LOOPS)) {
     if (loop.machine !== machine) continue;
-    const move = placeLoop(loop, settings, usage, now);
+    // A move the manager asked for onto a plan this PC isn't set up for (asked before it checked)
+    // would end the session for nothing: it's dropped, and the loop placed again below.
+    const r = loop.resume;
+    if (r?.auto && r.restart && r.status === null && r.subscription && !has(r.subscription)) {
+      loop = { ...loop, resume: null, updatedAt: now.toISOString() };
+      await ctx.store.putLoop(loop);
+    }
+    const move = placeLoop(loop, settings, usage, now, has);
     if (!move) continue;
     // Only a session still open: a stopped one opens on the right subscription when it's resumed.
     const agent = await ctx.store.getAgent(loop.agentId);

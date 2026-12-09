@@ -27,6 +27,8 @@ import {
   type LoopStartOrder,
 } from '@agent-manager-delux/shared';
 import { findRepoRoot } from './git';
+import { findClaude } from './review';
+import { readUserVariable } from './userVariable';
 import type { Config } from './config';
 import { logLine } from './files';
 import { looksLikeClaude } from './memory';
@@ -38,6 +40,10 @@ import { transcriptOf } from './review';
 /** A loop name safe inside a double-quoted command-line argument: no quotes or shell specials. */
 export function safeLoopName(name: string): string {
   return name.replace(/[^\p{L}\p{N} ()._,:'-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+
+function notFoundReason(machine: string): string {
+  return `Claude Code wasn't found on ${machine}: not on the PATH, nor in a VS Code extension. Set the user variable AGENT_MANAGER_CLAUDE there to its full path`;
 }
 
 function noTokenReason(subscription: string, machine: string): string {
@@ -59,6 +65,19 @@ const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
 
 /** The exit code a launch script ends with when the subscription's token isn't on this PC. */
 export const NO_TOKEN_EXIT = '86';
+
+/** What a launch needs from this PC, checked before anything is ended (tests stand in their own). */
+export const launchDeps = {
+  /** Claude Code's full path: on the PATH, or inside the VS Code extension, which puts nothing there. */
+  claude: (): string | null => findClaude(),
+  /** Whether a subscription's token is saved in this user variable. */
+  hasToken: (variable: string): boolean => readUserVariable(variable) !== null,
+};
+
+/** The line that lets a window's `call claude` find the Claude Code agentctl found, where the PATH alone wouldn't. */
+function claudePathLine(claudeDir: string | null): string[] {
+  return claudeDir ? [`set "PATH=${claudeDir.replace(/["%\r\n]/g, '')};%PATH%"`] : [];
+}
 
 /** The subscription an order opens the session on: the order's, else main. */
 export function orderSubscription(order: { subscription?: string | null }): string {
@@ -101,6 +120,8 @@ export function resumeScript(
   inherited: string[],
   flags: string[] = [],
   subscription: string = MAIN_SUBSCRIPTION,
+  /** The folder of the Claude Code to run, when the PATH may not have it. */
+  claudeDir: string | null = null,
 ): string | null {
   if (!SESSION_ID.test(session.sessionId)) return null;
   const clean = (s: string) => s.replace(/["%^&|<>\r\n]/g, '');
@@ -110,6 +131,7 @@ export function resumeScript(
     ...subscriptionLines(subscription, done),
     `title Loop: ${clean(prompt).slice(0, 60)}`,
     `cd /d "${clean(session.cwd)}"`,
+    ...claudePathLine(claudeDir),
     // `call`, so a claude.cmd (an npm install) comes back here when it ends.
     `call claude --resume ${session.sessionId}${flags.map((f) => ` ${f}`).join('')} "${clean(prompt)}"`,
     `set CODE=%ERRORLEVEL%`,
@@ -369,6 +391,21 @@ export async function resumeLoops(
       await fail(`Resume opens sessions on Windows only for now, not on ${process.platform}`);
       continue;
     }
+    // What the new window needs, checked before a restart ends the session, so a launch that can't
+    // work never takes a running loop down: the plan's token, and Claude Code where a console runs it.
+    const subscription = orderSubscription(order);
+    const variable = subscriptionVar(subscription);
+    if (variable && !launchDeps.hasToken(variable)) {
+      await fail(noTokenReason(subscription, config.machine));
+      continue;
+    }
+    const plain = loopLaunchArgs(order.runSettings, loopSettingsFile(order.runSettings) ? 'settings.json' : null).length === 0;
+    const viaVscode = session.details.surface === 'vscode' && plain && subscription === MAIN_SUBSCRIPTION;
+    const claude = viaVscode ? null : launchDeps.claude();
+    if (!viaVscode && !claude) {
+      await fail(notFoundReason(config.machine));
+      continue;
+    }
     if (!session.endedAt) {
       // A restart: only between runs. Not now, it's not answered, and the next beat brings it again.
       // Forced when its subscription is full: the session is stuck anyway.
@@ -398,11 +435,10 @@ export async function resumeLoops(
     // The extension's link takes no flags, so a loop with its own model and so on opens in a console.
     const flags = launchFlags(dir, key, order.runSettings);
     // The extension's link can't set a subscription's token either.
-    const subscription = orderSubscription(order);
     const inVscode = session.details.surface === 'vscode' && flags.length === 0 && subscription === MAIN_SUBSCRIPTION;
     const script = inVscode
       ? vscodeResumeScript(session, resumePrompt(order), done, Object.keys(process.env))
-      : resumeScript(session, resumePrompt(order), done, Object.keys(process.env), flags, subscription);
+      : resumeScript(session, resumePrompt(order), done, Object.keys(process.env), flags, subscription, claude ? dirname(claude) : null);
     const command = script ? resumeCommand(file, process.platform, inVscode) : null;
     if (!script || !command) {
       await fail('Its session id is not one agentctl can pass on');
@@ -453,7 +489,7 @@ export function spawnWindow(command: { file: string; args: string[]; hidden?: bo
 // ---- New loops: a fresh session in the project's folder ----
 
 /** The batch file that starts a new session with the loop's prompt, in a console of its own. */
-export function newLoopScript(cwd: string, prompt: string, done: string, inherited: string[], flags: string[] = [], subscription: string = MAIN_SUBSCRIPTION): string {
+export function newLoopScript(cwd: string, prompt: string, done: string, inherited: string[], flags: string[] = [], subscription: string = MAIN_SUBSCRIPTION, claudeDir: string | null = null): string {
   const clean = (s: string) => s.replace(/["%^&|<>\r\n]/g, '');
   return [
     '@echo off',
@@ -461,6 +497,7 @@ export function newLoopScript(cwd: string, prompt: string, done: string, inherit
     ...subscriptionLines(subscription, done),
     `title Loop: ${clean(prompt).slice(0, 60)}`,
     `cd /d "${clean(cwd)}"`,
+    ...claudePathLine(claudeDir),
     `call claude${flags.map((f) => ` ${f}`).join('')} "${clean(prompt)}"`,
     `set CODE=%ERRORLEVEL%`,
     `> "${clean(done)}" echo %CODE%`,
@@ -499,6 +536,11 @@ export async function startLoops(config: Config, orders: LoopStartOrder[] | unde
       await fail(order, `Starting sessions works on Windows only for now, not on ${process.platform}`);
       continue;
     }
+    const claude = launchDeps.claude();
+    if (!claude) {
+      await fail(order, notFoundReason(config.machine));
+      continue;
+    }
     const folder = projectFolder(order.project, sessions);
     if (!folder) {
       await fail(order, `${config.machine} has no session in ${order.project} on record, so it doesn't know the project's folder: open one there first`);
@@ -511,7 +553,7 @@ export async function startLoops(config: Config, orders: LoopStartOrder[] | unde
     rmSync(done, { force: true });
     const prompt = newLoopPrompt(safeLoopName(order.name), order.cadenceSeconds);
     try {
-      writeFileSync(file, newLoopScript(folder, prompt, done, Object.keys(process.env), launchFlags(dir, `new-${order.draft}`, order.runSettings)));
+      writeFileSync(file, newLoopScript(folder, prompt, done, Object.keys(process.env), launchFlags(dir, `new-${order.draft}`, order.runSettings), MAIN_SUBSCRIPTION, dirname(claude)));
       const command = resumeCommand(file);
       if (!command) throw new Error('no way to open a window here');
       await open(command, folder);

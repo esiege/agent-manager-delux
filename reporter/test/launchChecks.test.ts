@@ -1,0 +1,79 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { LoopResumeOrder } from '@agent-manager-delux/shared';
+import type { Config } from '../src/config';
+import { launchDeps, newLoopScript, resumeLoops, resumeScript } from '../src/resume';
+import { writeSession, type SessionRecord } from '../src/sessions';
+
+const SID = '5d0c2f8e-7a41-4c1e-9b7e-2f4f3c1d9a10';
+const real = { ...launchDeps };
+
+describe('what a launch needs, checked before a restart ends anything', () => {
+  let home: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'agentctl-launch-checks-'));
+    process.env.AGENT_MANAGER_HOME = home;
+  });
+  afterEach(() => {
+    Object.assign(launchDeps, real);
+    delete process.env.AGENT_MANAGER_HOME;
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  const config: Config = { url: 'http://127.0.0.1:9', key: 'k', machine: 'pc', messages: true };
+  const quiet = () => ({ runGoing: false, helpers: 0, transcriptStillMs: 10 * 60_000 });
+  const run = async (order: LoopResumeOrder, surface: string) => {
+    const session: SessionRecord = { sessionId: SID, agentId: `pc/claude/${SID}`, name: 'Bot loop', project: 'game', cwd: home, pid: 4242, startedAt: '2026-12-09T10:00:00.000Z', endedAt: null, details: { surface } };
+    writeSession(session);
+    const opened: string[] = [];
+    const ended: (number | null)[] = [];
+    await resumeLoops(config, [order], async (c) => void opened.push(c.args.join(' ')), 0, async (pid) => (ended.push(pid), null), quiet);
+    const log = readFileSync(join(home, 'reporter.log'), 'utf8');
+    return { opened, ended, log };
+  };
+  const order: LoopResumeOrder = { loop: 'l1', agentId: `pc/claude/${SID}`, name: 'Bot loop', cadenceSeconds: 1200, restart: true };
+
+  it.runIf(process.platform === 'win32')("leaves the session running when this PC doesn't have the plan's token", async () => {
+    Object.assign(launchDeps, { hasToken: () => false, claude: () => 'C:\\claude\\claude.exe' });
+    const { opened, ended, log } = await run({ ...order, subscription: 'jls' }, 'terminal');
+    expect(ended).toEqual([]);
+    expect(opened).toEqual([]);
+    expect(log).toContain('pc has no token for the subscription jls');
+  });
+
+  it.runIf(process.platform === 'win32')("leaves the session running when Claude Code can't be found for its console", async () => {
+    Object.assign(launchDeps, { hasToken: () => true, claude: () => null });
+    const { opened, ended, log } = await run({ ...order, subscription: 'jls' }, 'vscode');
+    expect(ended).toEqual([]);
+    expect(opened).toEqual([]);
+    expect(log).toContain("Claude Code wasn't found on pc");
+  });
+
+  it.runIf(process.platform === 'win32')('restarts onto the plan, with the found Claude Code on the PATH of its window', async () => {
+    Object.assign(launchDeps, { hasToken: () => true, claude: () => 'C:\\Users\\me\\.vscode\\extensions\\anthropic.claude-code-2.1.340\\resources\\native-binary\\claude.exe' });
+    const { opened, ended } = await run({ ...order, subscription: 'jls' }, 'vscode');
+    expect(ended).toEqual([4242]);
+    expect(opened).toHaveLength(1);
+    const script = readdirSync(join(home, 'resume')).find((n) => /^l1-\w+\.cmd$/.test(n))!;
+    const text = readFileSync(join(home, 'resume', script), 'utf8');
+    expect(text).toContain('set "PATH=C:\\Users\\me\\.vscode\\extensions\\anthropic.claude-code-2.1.340\\resources\\native-binary;%PATH%"');
+    expect(text.indexOf('set "PATH=')).toBeLessThan(text.indexOf('call claude --resume'));
+  });
+
+  it.runIf(process.platform === 'win32')('needs no Claude Code of its own for a main session that goes back to VS Code', async () => {
+    Object.assign(launchDeps, { hasToken: () => false, claude: () => null });
+    const { ended, opened } = await run(order, 'vscode');
+    expect(ended).toEqual([4242]);
+    expect(opened).toHaveLength(1);
+  });
+});
+
+describe('launch scripts', () => {
+  it('put the found Claude Code on the PATH only when given one', () => {
+    expect(resumeScript({ sessionId: SID, cwd: 'C:\\r' }, 'go', 'd', [])).not.toContain('set "PATH=');
+    expect(resumeScript({ sessionId: SID, cwd: 'C:\\r' }, 'go', 'd', [], [], 'main', 'C:\\x"%y')).toContain('set "PATH=C:\\xy;%PATH%"');
+    expect(newLoopScript('C:\\r', 'go', 'd', [], [], 'main', 'C:\\bin')).toContain('set "PATH=C:\\bin;%PATH%"\r\ncall claude "go"');
+  });
+});
