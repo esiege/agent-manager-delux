@@ -61,6 +61,7 @@ import { TaskMetrics } from '../components/TaskMetrics';
 import { ProjectReviewButton } from '../components/TaskProjectReview';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
+import { formatAbsolute, formatStamp, useAgo } from '../lib/time';
 import { agentPath, plural, STATE_COLOR, STATE_LABEL } from '../lib/labels';
 import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
 import {
@@ -266,35 +267,62 @@ function TaskCard({
           ))}
         </Group>
       )}
-      <Group gap={6} mt={6} wrap="wrap" align="center">
-        {task.group && (
-          <Badge size="xs" variant="default" radius="sm" className="am-task-group" title={task.group}>
-            {task.group}
-          </Badge>
-        )}
-        {task.type && (
-          <Badge size="xs" variant="outline" color="gray" radius="sm">
-            {task.type}
-          </Badge>
-        )}
-        {(task.commentCount ?? 0) > 0 && (
-          <Tooltip label={task.openComments ? `${plural(task.openComments, 'comment')} of yours waiting for an answer` : `${plural(task.commentCount!, 'comment')}, all answered`}>
-            <Badge
-              size="xs"
-              radius="sm"
-              variant={task.openComments ? 'filled' : 'light'}
-              color={task.openComments ? 'blue' : 'gray'}
-              leftSection={<IconMessageCircle size={11} />}
-              className="am-task-comment-count"
-              data-open={task.openComments ? true : undefined}
-            >
-              {task.commentCount}
+      {(task.group || task.type || (task.commentCount ?? 0) > 0) && (
+        <Group gap={6} mt={6} wrap="wrap" align="center">
+          {task.group && (
+            <Badge size="xs" variant="default" radius="sm" className="am-task-group" title={task.group}>
+              {task.group}
             </Badge>
-          </Tooltip>
-        )}
-        <RelativeTime iso={task.status === 'done' || task.status === 'dropped' ? (task.doneAt ?? task.updatedAt) : task.updatedAt} size="xs" c="dimmed" />
+          )}
+          {task.type && (
+            <Badge size="xs" variant="outline" color="gray" radius="sm">
+              {task.type}
+            </Badge>
+          )}
+          {(task.commentCount ?? 0) > 0 && (
+            <Tooltip label={task.openComments ? `${plural(task.openComments, 'comment')} of yours waiting for an answer` : `${plural(task.commentCount!, 'comment')}, all answered`}>
+              <Badge
+                size="xs"
+                radius="sm"
+                variant={task.openComments ? 'filled' : 'light'}
+                color={task.openComments ? 'blue' : 'gray'}
+                leftSection={<IconMessageCircle size={11} />}
+                className="am-task-comment-count"
+                data-open={task.openComments ? true : undefined}
+              >
+                {task.commentCount}
+              </Badge>
+            </Tooltip>
+          )}
+        </Group>
+      )}
+      <Group gap={12} mt={6} wrap="wrap">
+        <Stamp label="Created" iso={task.createdAt} />
+        <Stamp label="Modified" iso={task.updatedAt} />
       </Group>
     </div>
+  );
+}
+
+/** How long ago, for a stamp's tooltip: only counts while the tooltip is open. */
+function StampTip({ iso }: { iso: string }) {
+  return (
+    <>
+      {formatAbsolute(iso)} · {useAgo(iso)}
+    </>
+  );
+}
+
+/** "Created Dec 8, 2:05 PM" on a card; the full time and how long ago on hover. */
+function Stamp({ label, iso }: { label: string; iso: string }) {
+  const stamp = formatStamp(iso);
+  if (!stamp) return null;
+  return (
+    <Tooltip label={<StampTip iso={iso} />} openDelay={300}>
+      <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+        {label} <time dateTime={iso}>{stamp}</time>
+      </Text>
+    </Tooltip>
   );
 }
 
@@ -1151,7 +1179,7 @@ export function TasksPage() {
                   key={c.id}
                   id={c.id}
                   label={c.label}
-                  tasks={columnTasks(c.id, filtered, on, showDropped)}
+                  tasks={columnTasks(c.id, filtered, showDropped)}
                   on={on}
                   dragId={dragId}
                   setDragId={setDragId}

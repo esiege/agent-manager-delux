@@ -93,6 +93,16 @@ export function formatAbsolute(iso: string | null | undefined): string {
   return d ? absoluteFormat.format(d) : '';
 }
 
+const stampFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const stampYearFormat = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+/** "Dec 8, 2:05 PM": a short date stamp for cards, with the year only when it isn't this one. */
+export function formatStamp(iso: string | null | undefined, now = new Date()): string {
+  const d = iso ? toDate(iso) : null;
+  if (!d) return '';
+  return (d.getFullYear() === now.getFullYear() ? stampFormat : stampYearFormat).format(d);
+}
+
 /** "Oct 10, 18:22:05.123": for logs and timelines, where order within a second matters. */
 export function formatPrecise(iso: string | null | undefined): string {
   const d = iso ? toDate(iso) : null;
