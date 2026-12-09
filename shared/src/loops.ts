@@ -1,6 +1,7 @@
 // Loop cadences as people write and read them: "5m", "1h", "1h30m", "1d".
 
 import { LOOP_MAX_SECONDS, LOOP_MIN_SECONDS } from './contract';
+import { TASK_PRIORITY_LABEL, TASK_STATUS_LABEL, compareTaskKeys, type TaskPriority, type TaskStatus } from './tasks';
 
 /** The longest line loopSummary takes from the instructions: their whole first sentence, short of a wall of text. */
 export const LOOP_SUMMARY_TAKEN_LENGTH = 280;
@@ -173,6 +174,89 @@ export function loopQueues(
     q[status] += 1;
   }
   return { byLoop, unowned, strays };
+}
+
+/** An open task the person marked High or Extra high, as a loop's run lists it. */
+export interface UrgentTask {
+  key: string;
+  title: string;
+  priority: Extract<TaskPriority, 'high' | 'extra-high'>;
+  status: Extract<TaskStatus, 'new' | 'doing'>;
+}
+
+/** The urgent tasks a loop's run is told about: its own, and those no loop of its project owns. */
+export interface UrgentTasks {
+  mine: UrgentTask[];
+  unowned: UrgentTask[];
+}
+
+type LoopNames = { name: string; title?: string | null };
+type UrgentInput = { key: string; title: string; status: string; priority?: string | null; loop?: string | null };
+
+const isUrgent = (t: UrgentInput): t is UrgentInput & Pick<UrgentTask, 'priority' | 'status'> =>
+  (t.priority === 'high' || t.priority === 'extra-high') && (t.status === 'new' || t.status === 'doing');
+
+/** Extra high first; then one in progress before a new one; then the lower key. */
+const urgentOrder = (a: UrgentTask, b: UrgentTask) =>
+  Number(b.priority === 'extra-high') - Number(a.priority === 'extra-high') || Number(b.status === 'doing') - Number(a.status === 'doing') || compareTaskKeys(a.key, b.key);
+
+/**
+ * For a loop's run: its project's open High and Extra high tasks (blocked ones left out: they wait on
+ * someone) that it owns, by their "Loop:" line matched with loopWords; and, when `loops` (the
+ * project's loops) is given, the New ones no loop of them owns (no line, "none", or a loop that's
+ * gone). An unowned one in progress is someone's already. `tasks` are the project's.
+ */
+export function urgentTasksFor(loop: LoopNames, tasks: readonly UrgentInput[], loops?: readonly LoopNames[]): UrgentTasks {
+  const words = (l: LoopNames) => [l.name, l.title].filter((n): n is string => Boolean(n?.trim())).map(loopWords);
+  const own = new Set(words(loop));
+  const known = loops ? new Set(loops.flatMap(words)) : null;
+  const mine: UrgentTask[] = [];
+  const unowned: UrgentTask[] = [];
+  for (const t of tasks) {
+    if (!isUrgent(t)) continue;
+    const owner = t.loop ? loopWords(t.loop) : '';
+    const task: UrgentTask = { key: t.key, title: t.title, priority: t.priority, status: t.status };
+    if (owner && own.has(owner)) mine.push(task);
+    else if (known && t.status === 'new' && (!owner || owner === 'none' || !known.has(owner))) unowned.push(task);
+  }
+  return { mine: mine.sort(urgentOrder), unowned: unowned.sort(urgentOrder) };
+}
+
+/** Tasks a note lists before "and N more". */
+const URGENT_SHOWN = 8;
+
+function urgentLines(list: readonly UrgentTask[]): string {
+  const shown = list.slice(0, URGENT_SHOWN).map((t) => {
+    const title = t.title.length > 90 ? `${t.title.slice(0, 89)}…` : t.title;
+    return `  ${t.key}  ${TASK_PRIORITY_LABEL[t.priority]}, ${TASK_STATUS_LABEL[t.status].toLowerCase()}: ${title}`;
+  });
+  if (list.length > URGENT_SHOWN) shown.push(`  and ${list.length - URGENT_SHOWN} more (agentctl tasks list shows them all)`);
+  return shown.join('\n');
+}
+
+/**
+ * What a loop's run is told about the urgent tasks, or null when there are none for it: its own to
+ * take first; unowned ones for its project's lead to give owners, or, in a project with no lead, for
+ * any loop whose kind of work they are.
+ */
+export function urgentTasksNote(urgent: UrgentTasks, loop: { lead?: boolean }, projectHasLead: boolean): string | null {
+  const parts: string[] = [];
+  if (urgent.mine.length) {
+    parts.push(
+      `PRIORITY from the person: ${urgent.mine.length === 1 ? 'a task this loop owns is' : `${urgent.mine.length} tasks this loop owns are`} marked High or Extra high on the Tasks tab. ` +
+        `Take ${urgent.mine.length === 1 ? 'it' : 'them'} before the loop's other work, whatever order its instructions give (Extra high first, then one in progress before a new one):\n` +
+        `${urgentLines(urgent.mine)}\n` +
+        `Start one with a story that begins with its key (agentctl story "${urgent.mine[0]!.key}: <title>"), so the Tasks tab shows it in progress. In a task folder, it's the file numbered like its key.`,
+    );
+  }
+  if (urgent.unowned.length && (loop.lead || !projectHasLead)) {
+    parts.push(
+      loop.lead
+        ? `High or Extra high tasks with no owner: give each one an owner (its "Loop:" line) before anything else, so a loop takes it on its next run:\n${urgentLines(urgent.unowned)}`
+        : `High or Extra high tasks no loop owns yet: if one is this loop's kind of work, take it before the loop's other work, and first move it to In progress (agentctl tasks start <key>) so the other loops leave it:\n${urgentLines(urgent.unowned)}`,
+    );
+  }
+  return parts.length ? parts.join('\n') : null;
 }
 
 /** "7 new, 10 in progress, 1 blocked", or "none". */
