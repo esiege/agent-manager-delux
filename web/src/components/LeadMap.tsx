@@ -5,18 +5,18 @@
 // Folded (the default; opening it is remembered for that project on this browser) it's "Dispatch":
 // the map in small, work flowing out from the lead, and two lines on what's moving and what's stuck.
 
-import { LOOP_MODELS, formatQueue, loopQueues, openCount, type LoopView, type TaskQueue, type TasksResponse } from '@agent-manager-delux/shared';
+import { LOOP_MODELS, formatQueue, loopQueues, openCount, type LoopRun, type LoopView, type TaskQueue, type TasksResponse } from '@agent-manager-delux/shared';
 import { Badge, Group, Paper, Text, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconCrown } from '@tabler/icons-react';
 import { useId, useMemo, useState } from 'react';
 import { api } from '../lib/api';
-import { formatAgo } from '../lib/time';
-import { runSpanSeconds } from './LoopMetrics';
+import { runGoing, runSections, runSpanSeconds, UNNAMED } from './LoopMetrics';
 import { usePolling } from '../lib/usePolling';
 
 /** The board changes slowly next to the loops: every two minutes is enough. */
 const TASKS_POLL_MS = 120_000;
-const ROW_H = 56;
+/** A loop's row: its panel, and some air above and below it. */
+const ROW_H = 82;
 /** The widest a ribbon gets: a row's height, less some air. */
 const MAX_RIBBON = ROW_H - 16;
 /** A loop idle in this share of today's runs (with a few runs behind it) could take more work. */
@@ -123,33 +123,66 @@ const STATE_GAP = 14;
 
 const tasksOf = (q: TaskQueue) => q.new + q.doing + q.blocked + q.done;
 
-/** Under a loop's name: what it's doing now, or that it sits idle most runs, or when it last ran. */
-function NowLine({ row, look, now, colorOf }: { row: Row; look: LoopLook; now: number; colorOf: (name: string) => string }) {
-  const loop = row.loop;
-  const doing = look.doing;
-  if (doing) {
-    return (
-      <Group gap={5} wrap="nowrap">
-        <span className="am-lead-doing-dot" style={{ background: colorOf(doing.name) }} aria-hidden />
-        <Text size="xs" fw={500} truncate="end">
-          {doing.name} · {took((now - doing.since) / 1000)}
+/** The statuses a run went through, in order, as its card's timeline has them (unnamed time left out). */
+function runStatuses(loop: LoopView, run: LoopRun, now: number): { name: string; ms: number; to: number }[] {
+  return runSections(loop, run, [], now)
+    .filter((x) => x.name !== UNNAMED)
+    .map((x) => ({ name: x.name, ms: x.to - x.from, to: x.to }));
+}
+
+/**
+ * What a loop is in now and what it was in before. Running: its status now, and the one before it
+ * in this run (or the last of the run before). Between runs: idle since its last run ended, and the
+ * status that run ended in. Paused or stopped: that, and the status its last run ended in.
+ */
+function nowAndBefore(loop: LoopView, look: LoopLook, now: number): { current: { name: string; ms: number | null; idle?: boolean }; before: { name: string; ms: number } | null } {
+  const [last, prior] = loop.runs;
+  const lastOf = (run: LoopRun | undefined) => (run ? (runStatuses(loop, run, now).at(-1) ?? null) : null);
+  if (look.doing) {
+    const doing = look.doing;
+    const earlier = last ? runStatuses(loop, last, now).filter((x) => x.name !== doing.name && x.to <= doing.since + 1000) : [];
+    return { current: { name: doing.name, ms: now - doing.since }, before: earlier.at(-1) ?? lastOf(prior) };
+  }
+  if (look.still) return { current: { name: look.label, ms: null }, before: lastOf(last) };
+  // A run going that hasn't named what it's doing yet.
+  if (last && runGoing(loop, last, now)) return { current: { name: 'Running', ms: now - Date.parse(last.startedAt) }, before: lastOf(last) ?? lastOf(prior) };
+  const end = last ? Date.parse(last.startedAt) + runSpanSeconds(loop, last, now) * 1000 : null;
+  return { current: { name: 'Idle', ms: end ? now - end : null, idle: true }, before: lastOf(last) };
+}
+
+/** A loop's panel lines under its name: its status now, the one before, and its tasks by state. */
+function LoopLines({ row, look, now, colorOf }: { row: Row; look: LoopLook; now: number; colorOf: (name: string) => string }) {
+  const { current, before } = nowAndBefore(row.loop, look, now);
+  const hungry = current.idle && idleMostRuns(row, look.still);
+  const q = row.q;
+  return (
+    <>
+      <Group gap={5} wrap="nowrap" justify="center" className="am-lead-line" title={hungry ? `Idle in ${row.idle} of ${row.runs} runs today` : undefined}>
+        <span className={current.idle ? 'am-lead-doing-dot am-lead-idle-dot' : 'am-lead-doing-dot'} style={current.idle || look.still || current.name === 'Running' ? undefined : { background: colorOf(current.name) }} aria-hidden />
+        <Text size="xs" lh={1.3} fw={600} c={hungry ? 'orange' : current.idle ? 'dimmed' : undefined} truncate="end">
+          {current.name}
+          {current.ms !== null ? ` · ${took(current.ms / 1000)}` : ''}
         </Text>
       </Group>
-    );
-  }
-  if (idleMostRuns(row, look.still)) {
-    return (
-      <Text size="xs" c="orange" truncate="end">
-        Idle in {row.idle} of {row.runs} runs today
-      </Text>
-    );
-  }
-  const last = loop.runs[0];
-  const end = last ? Date.parse(last.startedAt) + runSpanSeconds(loop, last, now) * 1000 : null;
-  return (
-    <Text size="xs" c="dimmed" truncate="end">
-      {end ? `Last ran ${formatAgo(now - end)}` : 'No runs yet'}
-    </Text>
+      {before && (
+        <Group gap={5} wrap="nowrap" justify="center" className="am-lead-line">
+          <Text size="xs" lh={1.3} c="dimmed" truncate="end">
+            before
+          </Text>
+          <span className="am-lead-doing-dot am-lead-dot-small" style={{ background: colorOf(before.name) }} aria-hidden />
+          <Text size="xs" lh={1.3} c="dimmed" truncate="end">
+            {before.name} · {took(before.ms / 1000)}
+          </Text>
+        </Group>
+      )}
+      <div className="am-lead-counts" title={`${q.new} to do, ${q.doing} in progress, ${q.blocked} blocked, ${q.done} done in 24 h`}>
+        {STATES.map((st) => (
+          <span key={st.key} className={`am-lead-count am-lead-count-${st.key}`} data-zero={q[st.key] === 0 || undefined}>
+            {q[st.key]}
+          </span>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -351,8 +384,8 @@ export function LeadMap({
             return (
               <UnstyledButton key={l.id} className={`am-lead-row${lk.still ? ' am-lead-row-still' : ''}`} onClick={() => onOpen(l.id)} onMouseEnter={enter} onMouseLeave={leave} onFocus={enter} onBlur={leave} aria-label={`Open ${shown(l)}'s card`}>
                 <div className="am-lead-row-name">
-                  <Group gap={6} wrap="nowrap">
-                    <Text size="sm" fw={500} truncate="end">
+                  <Group gap={6} wrap="nowrap" justify="center">
+                    <Text size="sm" lh={1.3} fw={600} truncate="end">
                       {shown(l)}
                     </Text>
                     {!QUIET_LABELS.has(lk.label) ? (
@@ -361,7 +394,7 @@ export function LeadMap({
                       </Badge>
                     ) : null}
                   </Group>
-                  <NowLine row={r} look={lk} now={now} colorOf={colorOf} />
+                  <LoopLines row={r} look={lk} now={now} colorOf={colorOf} />
                 </div>
               </UnstyledButton>
             );
