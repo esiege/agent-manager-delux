@@ -485,9 +485,13 @@ export const startLoopRun: Handler = async (req, ctx) => {
   if (!existing) {
     const draft = await takeLoopDraft(ctx, project, input.name, id, at);
     if (draft) {
-      loop = { ...withInstructions(loop, draft.instructions, 'owner', at), summary: draft.goal ? maskSecrets(draft.goal.slice(0, LOOP_SUMMARY_LENGTH)) : (loop.summary ?? null), runSettings: draft.runSettings ?? loop.runSettings ?? null, ...(draft.runSettings ? { runSettingsAt: at, runSettingsAppliedAt: draft.start ? at : null } : {}) };
-      // The owner picked how often it runs when they made it.
-      loop = { ...loop, cadenceSeconds: draft.cadenceSeconds, cadenceBy: 'owner' };
+      // Written on the Loops tab they're the owner's; an agent the person asked for the loop wrote its own.
+      const goal = draft.goal ? maskSecrets(draft.goal.slice(0, LOOP_SUMMARY_LENGTH)) : null;
+      // An agent's goal is its proposed tagline, until the person keeps it.
+      const tagline = draft.byAgent ? { proposedSummary: goal ?? loop.proposedSummary ?? null } : { summary: goal ?? loop.summary ?? null };
+      loop = { ...withInstructions(loop, draft.instructions, draft.byAgent ? 'agent' : 'owner', at), ...tagline, runSettings: draft.runSettings ?? loop.runSettings ?? null, ...(draft.runSettings ? { runSettingsAt: at, runSettingsAppliedAt: draft.start ? at : null } : {}) };
+      // The owner picked how often it runs when they made it; an agent's pick its runs can change.
+      loop = { ...loop, cadenceSeconds: draft.cadenceSeconds, cadenceBy: draft.byAgent ? 'agent' : 'owner' };
       // Made as the project's lead: it takes over from the one before.
       if (draft.lead) loop = await withLead(ctx, loop, true, at);
     }

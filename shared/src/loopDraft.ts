@@ -39,7 +39,10 @@ export interface LoopDraft {
   runSettings?: LoopRunSettings | null;
   /** Its first run makes it the project's lead loop (Loop.lead), in place of any other. */
   lead?: boolean;
+  /** Its maker: the owner's login, or "agent <session>" for one the person asked an agent for. */
   by: string;
+  /** The session that made it when the person asked an agent to (POST /loops/new-asked): its instructions are that agent's. */
+  byAgent?: string;
   createdAt: string;
   /** Set when the owner asked a PC to start it. */
   start: LoopDraftStart | null;

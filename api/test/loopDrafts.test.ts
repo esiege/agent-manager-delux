@@ -3,7 +3,7 @@ import { OWNER_WRITE_HEADER, type CreateKeyResponse, type HeartbeatResponse, typ
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopDraft } from '../src/handlers/loopDrafts';
+import { askLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopDraft } from '../src/handlers/loopDrafts';
 import { listLoops, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -120,6 +120,29 @@ describe('new loops', () => {
     const after = await loops();
     expect(after.find((l) => l.name === 'Lead loop')?.lead).toBe(true);
     expect(after.find((l) => l.id === task.id)?.lead).toBe(false);
+  });
+
+  it("makes a loop the person asked an agent for, started on a PC that takes messages, as the agent's", async () => {
+    const ask = (body: Record<string, unknown>) =>
+      call(askLoopDraft, 'POST', '/api/v1/loops/new-asked', { key, body: { agentId: SESSION, name: 'Lead loop', project: 'Game', goal: 'Hand out the work.', instructions: 'Give every task an owner.', cadenceSeconds: 1200, machine: 'pc', asked: true, lead: true, ...body } });
+    // Only at the person's word, and only with a key.
+    expect((await ask({ asked: undefined })).status).toBe(400);
+    expect((await call(askLoopDraft, 'POST', '/api/v1/loops/new-asked', { body: { agentId: SESSION, asked: true } })).status).toBe(401);
+    // Only to a PC that opens sessions now.
+    expect((await ask({ machine: undefined })).status).toBe(400);
+    await beat(false);
+    const off = await ask({});
+    expect(off.status).toBe(409);
+    expect((off.body as { error: string }).error).toContain('Messages are off');
+    await beat(true);
+    const made = (await ask({ machine: 'PC' })).body as LoopDraftResponse;
+    expect(made.draft).toMatchObject({ by: `agent ${SESSION}`, byAgent: SESSION, lead: true, start: { machine: 'pc', status: 'asked' } });
+    expect((await beat(true)).newLoops).toEqual([{ draft: made.draft.id, project: 'Game', name: 'Lead loop', cadenceSeconds: 1200, runSettings: null }]);
+    // Its first run: the instructions and cadence are the agent's, its goal a proposed tagline, and it leads.
+    await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Lead loop', cadenceSeconds: 1200 } });
+    const loop = ((await call(listLoops, 'GET', '/api/v1/loops', { owner: true })).body as LoopsResponse).loops[0]!;
+    expect(loop).toMatchObject({ instructions: 'Give every task an owner.', instructionsBy: 'agent', cadenceBy: 'agent', proposedSummary: 'Hand out the work.', lead: true });
+    expect(loop.summary ?? null).toBeNull();
   });
 
   it('gives up on a PC that never answers', async () => {

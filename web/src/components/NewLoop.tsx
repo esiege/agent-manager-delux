@@ -501,7 +501,7 @@ function PendingLoopCard({ draft, now, onChanged }: { draft: LoopDraft; now: num
             </Badge>
           </Group>
           <Text size="xs" c="dimmed">
-            {draft.project} · every {formatCadence(draft.cadenceSeconds)} · saved <RelativeTime iso={draft.createdAt} size="xs" />
+            {draft.project} · every {formatCadence(draft.cadenceSeconds)} · {draft.byAgent ? 'made by an agent you asked' : 'saved'} <RelativeTime iso={draft.createdAt} size="xs" />
           </Text>
         </Stack>
         <Group gap="xs">

@@ -14,6 +14,7 @@ import {
   type LoopDraftResponse,
   type LoopDraftsResponse,
   type LoopStartOrder,
+  type MachineRecord,
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerWrite } from '../auth';
 import { HttpError, ok, readJson, type Ctx, type Handler } from '../http';
@@ -83,12 +84,7 @@ export const listLoopDrafts: Handler = async (req, ctx) => {
     .map(([project, set]) => ({
       project,
       machines: [...set].sort().map((machine) => {
-        const m = machines.get(machine);
-        let why: string | null = null;
-        if (!m) why = `${machine} hasn't sent a heartbeat yet`;
-        else if (m.agentctl.messages === undefined) why = `${machine} runs an older agentctl: update it (Keys tab, Update all PCs)`;
-        else if (!m.agentctl.messages) why = `Messages are off on ${machine}: run agentctl install --allow-messages there`;
-        else if (now.getTime() - Date.parse(m.beatAt) > ONLINE_MS) why = `${machine} hasn't been heard from since ${m.beatAt.slice(0, 16).replace('T', ' ')} UTC: it needs a session open for its heartbeat to run`;
+        const why = cantStart(machine, machines.get(machine), now);
         return { machine, canStart: why === null, why };
       }),
     }))
@@ -97,10 +93,43 @@ export const listLoopDrafts: Handler = async (req, ctx) => {
   return ok(body);
 };
 
+/** Why this PC can't open a new loop's session now, or null when it can. */
+function cantStart(machine: string, m: MachineRecord | undefined, now: Date): string | null {
+  if (!m) return `${machine} hasn't sent a heartbeat yet`;
+  if (m.agentctl.messages === undefined) return `${machine} runs an older agentctl: update it (Keys tab, Update all PCs)`;
+  if (!m.agentctl.messages) return `Messages are off on ${machine}: run agentctl install --allow-messages there`;
+  if (now.getTime() - Date.parse(m.beatAt) > ONLINE_MS) return `${machine} hasn't been heard from since ${m.beatAt.slice(0, 16).replace('T', ' ')} UTC: it needs a session open for its heartbeat to run`;
+  return null;
+}
+
 /** POST /api/v1/loops/new, as the owner: saves the new loop, and asks a PC to start it when one is named. */
 export const saveLoopDraft: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const raw = (readJson(req, 64 * 1024) ?? {}) as Record<string, unknown>;
+  return ok(await storeDraft(ctx, raw, owner.login, null));
+};
+
+/**
+ * POST /api/v1/loops/new-asked, with a machine key: a new loop the person asked an agent to make,
+ * in their own words (`asked`), started at once on one of their PCs that takes messages. It shows
+ * on the Loops tab as made by that agent, and its instructions as the agent's.
+ */
+export const askLoopDraft: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const raw = (readJson(req, 64 * 1024) ?? {}) as Record<string, unknown>;
+  const agentId = typeof raw.agentId === 'string' ? raw.agentId.trim() : '';
+  if (!agentId) throw new HttpError(400, 'agentId is required: the session making the loop');
+  if (raw.asked !== true) throw new HttpError(400, 'Only the person makes a new loop: on the Loops tab, or by asking an agent for it in their own words (then send asked: true)');
+  if (!(await ctx.store.getAgent(agentId))) throw new HttpError(404, `No agent with id ${agentId}: report it first`);
+  const machine = typeof raw.machine === 'string' ? raw.machine.trim() : '';
+  if (!machine) throw new HttpError(400, 'Name the PC that starts it (machine): an agent only makes a loop that starts now');
+  const known = (await ctx.store.listMachines()).find((m) => m.machine.toLowerCase() === machine.toLowerCase());
+  const why = cantStart(machine, known, ctx.now());
+  if (why) throw new HttpError(409, why);
+  return ok(await storeDraft(ctx, { ...raw, machine: known!.machine }, `agent ${agentId}`, agentId));
+};
+
+async function storeDraft(ctx: Ctx, raw: Record<string, unknown>, by: string, byAgent: string | null): Promise<LoopDraftResponse> {
   const name = typeof raw.name === 'string' ? raw.name.trim().replace(/\s+/g, ' ') : '';
   if (!LOOP_DRAFT_NAME.test(name)) throw new HttpError(400, "The name needs 1 to 80 letters, numbers, spaces or ( ) . _ , : ' -");
   const project = typeof raw.project === 'string' ? raw.project.trim() : '';
@@ -129,7 +158,8 @@ export const saveLoopDraft: Handler = async (req, ctx) => {
     cadenceSeconds,
     runSettings: settings.value,
     ...(lead ? { lead: true } : {}),
-    by: owner.login,
+    ...(byAgent ? { byAgent } : {}),
+    by,
     createdAt: at,
     start: machine ? { machine, askedAt: at, sentAt: null, status: 'asked', reason: null, at: null } : null,
     usedAt: null,
@@ -138,9 +168,8 @@ export const saveLoopDraft: Handler = async (req, ctx) => {
   // A draft for the same loop that never ran is replaced.
   const others = (await ctx.store.getLoopDrafts()).filter((d) => d.usedAt || d.project !== project || d.name.toLowerCase() !== name.toLowerCase());
   await ctx.store.putLoopDrafts([draft, ...others].slice(0, DRAFTS_KEPT));
-  const body: LoopDraftResponse = { draft, prompt: newLoopPrompt(name, cadenceSeconds) };
-  return ok(body);
-};
+  return { draft, prompt: newLoopPrompt(name, cadenceSeconds) };
+}
 
 /** For a heartbeat: the new loops this PC was asked to start (each sent again after a few minutes until it answers). */
 export async function loopStartOrdersFor(ctx: Ctx, machine: string, test: boolean): Promise<LoopStartOrder[]> {
