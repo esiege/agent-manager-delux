@@ -50,6 +50,7 @@ import {
   type SubscriptionsInput,
   type SignInInput,
   type SignInRequest,
+  type PingRequest,
   type SubscriptionsRecord,
   type SubscriptionsResponse,
   type MachineKey,
@@ -235,6 +236,8 @@ export const api = {
   saveSubscriptions: (input: SubscriptionsInput) => request<{ settings: SubscriptionsRecord }>('/subscriptions', { method: 'POST', body: input }),
   /** Asks a PC to sign an account in: it opens Claude Code's sign-in there and saves the token itself. */
   askSignIn: (input: SignInInput) => request<{ signIn: SignInRequest }>('/subscriptions/sign-in', { method: 'POST', body: input }),
+  /** Check now: a PC that has the account signed in pings it for its use and reset times. */
+  askPing: (subscription: string) => request<{ ping: PingRequest }>('/subscriptions/ping', { method: 'POST', body: { subscription } }),
   /** Every project's tasks, without their descriptions. */
   tasks: (signal?: AbortSignal) => request<TasksResponse>('/tasks', { signal }),
   /** One task with its description and history. */

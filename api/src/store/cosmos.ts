@@ -24,6 +24,7 @@ import {
   type SubscriptionsRecord,
   type SubscriptionHistory,
   type SignInRequest,
+  type PingRequest,
   type SubscriptionUsage,
   type LoopDraft,
   type Feedback,
@@ -581,6 +582,13 @@ export class CosmosStore implements Store {
   async putSignIns(requests: SignInRequest[]) {
     await (await this.c('settings')).items.upsert({ id: SIGN_INS_ID, requests });
   }
+  async getPings() {
+    const doc = await this.read<{ id: string; pings: PingRequest[] }>('settings', PINGS_ID, PINGS_ID);
+    return doc?.pings ?? [];
+  }
+  async putPings(pings: PingRequest[]) {
+    await (await this.c('settings')).items.upsert({ id: PINGS_ID, pings });
+  }
 }
 
 const UPDATE_REQUEST_ID = 'agentctl-update-request';
@@ -592,4 +600,5 @@ const SUBSCRIPTIONS_ID = 'subscriptions';
 const SUBSCRIPTION_USAGE_ID = 'subscription-usage';
 const SUBSCRIPTION_HISTORY_ID = 'subscription-history';
 const SIGN_INS_ID = 'subscription-sign-ins';
+const PINGS_ID = 'subscription-pings';
 

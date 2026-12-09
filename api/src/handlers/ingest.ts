@@ -25,7 +25,7 @@ import { countForLoop, resumeOrdersFor, reviewOrdersFor } from './loops';
 import { countAfterRun, loopRanAfter } from './loopAfter';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
-import { placeLoops, recordSubscriptionUsage, signInOrdersFor } from './subscriptions';
+import { pingOrdersFor, placeLoops, recordSubscriptionUsage, signInOrdersFor } from './subscriptions';
 import { linkTaskToWork, startTaskForStory } from './tasks';
 import { deliverProjectComments, taskReviewOrdersSafe } from './taskProjects';
 
@@ -307,6 +307,7 @@ export const heartbeat: Handler = async (req, ctx) => {
   const taskReviews = await taskReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
   const newLoops = await loopStartOrdersFor(ctx, input.machine, Boolean(input.test));
   const signIns = await signInOrdersFor(ctx, input.machine, Boolean(input.test));
+  const pings = await pingOrdersFor(ctx, input.machine, Boolean(input.test));
   const projectSettings = await projectSettingsFor(ctx, input.machine, input.agentIds, input.projectSettings, Boolean(input.test));
   const body: HeartbeatResponse = {
     ok: true,
@@ -320,6 +321,7 @@ export const heartbeat: Handler = async (req, ctx) => {
     ...(projectSettings.length ? { projectSettings } : {}),
     ...(newLoops.length ? { newLoops } : {}),
     ...(signIns.length ? { signIns } : {}),
+    ...(pings.length ? { pings } : {}),
   };
   return ok(body);
 };

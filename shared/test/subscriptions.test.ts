@@ -81,6 +81,18 @@ describe('subscriptions', () => {
     ]);
   });
 
+  it('puts the least used first when the owner says so', () => {
+    const SOON = '2026-12-10T09:00:00.000Z';
+    const usage = [use('main', 40, { sevenDay: { usedPercent: 40, resetsAt: SOON } }), use('second', 10)];
+    const two = { ...settings, subscriptions: settings.subscriptions.slice(0, 2) };
+    expect(pickSubscription(two, usage, NOW)).toBe('main');
+    expect(pickSubscription({ ...two, priority: 'least-used' }, usage, NOW)).toBe('second');
+    // A plan never seen counts as unused.
+    expect(pickSubscription({ ...settings, priority: 'least-used' }, [use('main', 40), use('second', 10)], NOW)).toBe('third');
+    expect(checkSubscriptionsInput({ subscriptions: [{ id: 'main', name: 'M' }], failover: true, switchAt: 95, priority: 'least-used' })).toMatchObject({ ok: true, value: { priority: 'least-used' } });
+    expect(checkSubscriptionsInput({ subscriptions: [{ id: 'main', name: 'M' }], failover: true, switchAt: 95, priority: 'random' })).toMatchObject({ ok: false });
+  });
+
   it('rolls a weekly reset already past on a week at a time', () => {
     expect(nextWeeklyReset(use('main', 50), NOW)).toBe(Date.parse(NEXT_WEEK));
     expect(nextWeeklyReset(use('main', 50, { sevenDay: { usedPercent: 50, resetsAt: '2026-12-01T09:00:00.000Z' } }), NOW)).toBe(Date.parse('2026-12-15T09:00:00.000Z'));

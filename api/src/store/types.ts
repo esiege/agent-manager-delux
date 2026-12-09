@@ -20,6 +20,7 @@ import {
   type SubscriptionsRecord,
   type SubscriptionHistory,
   type SignInRequest,
+  type PingRequest,
   type SubscriptionUsage,
   type LoopDraft,
   type MessageStatus,
@@ -213,4 +214,7 @@ export interface Store {
   /** Sign-ins asked for from the Subscriptions tab, newest first. */
   getSignIns(): Promise<SignInRequest[]>;
   putSignIns(requests: SignInRequest[]): Promise<void>;
+  /** Pings of accounts for their limits, newest first. */
+  getPings(): Promise<PingRequest[]>;
+  putPings(pings: PingRequest[]): Promise<void>;
 }

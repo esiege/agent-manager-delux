@@ -26,6 +26,10 @@ export interface Subscription {
   maxPercent?: number;
 }
 
+export const SUBSCRIPTION_PRIORITIES = ['soonest-reset', 'least-used'] as const;
+/** Which plan loops use first: the one whose weekly limit resets soonest (its rest is lost then), or the one with the least of its week used. */
+export type SubscriptionPriority = (typeof SUBSCRIPTION_PRIORITIES)[number];
+
 /** The owner's subscriptions and how loops move between them. */
 export interface SubscriptionsRecord {
   /** Plans, then API keys. Among plans that rank the same (rankSubscriptions), the earlier goes first. Always holds main. */
@@ -34,6 +38,8 @@ export interface SubscriptionsRecord {
   failover: boolean;
   /** The cap of a plan without its own maxPercent, 50 to 100. */
   switchAt: number;
+  /** Which plan loops use first (rankSubscriptions). Missing: soonest-reset. */
+  priority?: SubscriptionPriority;
   /** The API key loop and task reviews run on; null (or missing, in records from before) for each PC's own sign-in. */
   reviewsOn?: string | null;
   updatedAt: string | null;
@@ -104,6 +110,45 @@ export interface SubscriptionsResponse {
   signIns?: SignInRequest[];
   /** The PCs a sign-in can be asked of, and why not when one can't. Missing from an older API. */
   machines?: SignInMachine[];
+  /** The latest ping of each account, newest first. Missing from an older API. */
+  pings?: PingRequest[];
+}
+
+// ---- Pinging an account for its limits ----
+// A plan with no reading from the status line (just set up, or nothing runs on it in a terminal)
+// is pinged: a PC that has its token runs Claude Code once with a one-word prompt and no tools or
+// system prompt (a few hundred tokens on Haiku), and sends back the use and reset times Claude
+// Code reports for its 5-hour and weekly limits. Right after a sign-in, when its readings are
+// missing or old, and when the owner presses Check now.
+
+/** One ping asked of a PC. */
+export interface PingRequest {
+  id: string;
+  subscription: string;
+  machine: string;
+  /** The owner's login, or "manager" for one it asked by itself. */
+  by: string;
+  askedAt: string;
+  sentAt: string | null;
+  status: 'asked' | 'done' | 'failed';
+  reason: string | null;
+  at: string | null;
+}
+
+/** In a heartbeat's answer: an account this PC should ping. */
+export interface PingOrder {
+  id: string;
+  subscription: string;
+}
+
+/** POST /api/v1/subscriptions/ping-result, with a machine key: what a ping found, or why it failed. */
+export interface PingResultInput {
+  id: string;
+  machine: string;
+  fiveHour?: SubscriptionWindow | null;
+  sevenDay?: SubscriptionWindow | null;
+  /** Why it failed, in one line; missing when it worked. */
+  failed?: string;
 }
 
 // ---- Signing an account in from the Subscriptions tab ----
@@ -180,6 +225,8 @@ export interface SubscriptionsInput {
   switchAt: number;
   /** Left out: as before. */
   reviewsOn?: string | null;
+  /** Left out: as before. */
+  priority?: SubscriptionPriority;
 }
 
 export function defaultSubscriptions(): SubscriptionsRecord {
@@ -243,6 +290,10 @@ export function checkSubscriptionsInput(raw: unknown): { ok: true; value: Subscr
   if (typeof r.failover !== 'boolean') return { ok: false, error: 'failover must be true or false' };
   if (typeof r.switchAt !== 'number' || !Number.isInteger(r.switchAt) || r.switchAt < 50 || r.switchAt > 100) return { ok: false, error: 'switchAt must be a whole percent from 50 to 100' };
   const value: SubscriptionsInput = { subscriptions: list, failover: r.failover, switchAt: r.switchAt };
+  if (r.priority !== undefined) {
+    if (!(SUBSCRIPTION_PRIORITIES as readonly unknown[]).includes(r.priority)) return { ok: false, error: `priority must be one of ${SUBSCRIPTION_PRIORITIES.join(', ')}` };
+    value.priority = r.priority as SubscriptionPriority;
+  }
   if (r.reviewsOn !== undefined) {
     if (r.reviewsOn !== null && (typeof r.reviewsOn !== 'string' || !list.some((s) => s.id === r.reviewsOn && s.apiKey))) {
       return { ok: false, error: 'reviewsOn must name an API key in the list, or be null' };
@@ -285,15 +336,18 @@ export function capOf(sub: Pick<Subscription, 'maxPercent'>, settings: Pick<Subs
   return sub.maxPercent ?? settings.switchAt;
 }
 
-/** When an account's weekly limit next resets (ms), from its latest reading: a reset already past rolls on a week at a time. Null when never seen. */
-export function nextWeeklyReset(usage: SubscriptionUsageReport | null | undefined, now: Date): number | null {
-  const w = usage?.sevenDay;
-  if (!w) return null;
-  let t = Date.parse(w.resetsAt);
+/** The first time after now that a weekly reset at `iso` comes round (ms): one already past rolls on a week at a time. */
+export function rollWeekly(iso: string | null | undefined, now: Date): number | null {
+  let t = iso ? Date.parse(iso) : NaN;
   if (Number.isNaN(t)) return null;
   const n = now.getTime();
   if (t <= n) t += Math.ceil((n - t + 1) / WEEK_MS) * WEEK_MS;
   return t;
+}
+
+/** When an account's weekly limit next resets (ms), from its latest reading. Null when never seen. */
+export function nextWeeklyReset(usage: SubscriptionUsageReport | null | undefined, now: Date): number | null {
+  return rollWeekly(usage?.sevenDay?.resetsAt, now);
 }
 
 /** How much of its weekly limit an account has used (percent): 0 once the window seen has reset; null when never seen. */
@@ -317,12 +371,13 @@ export interface RankedSubscription {
 }
 
 /**
- * The plans in the order loops should use them, best first. Those under their cap come first, and
- * among them the one whose weekly limit resets soonest, since what's left of it is lost then; then
- * the one with less of its week used; then the list's order. A plan never seen counts as resetting
- * last: its week starts at its first use. Plans at their cap follow, the first to free up first.
+ * The plans in the order loops should use them, best first. Those under their cap come first. Among
+ * them, by the owner's priority: soonest-reset puts first the one whose weekly limit resets soonest,
+ * since what's left of it is lost then, then the one with less of its week used; least-used the
+ * other way round. Then the list's order. A plan never seen counts as resetting last (a week starts
+ * at its first use) and as unused. Plans at their cap follow, the first to free up first.
  */
-export function rankSubscriptions(settings: Pick<SubscriptionsRecord, 'subscriptions' | 'switchAt'>, usage: readonly SubscriptionUsageReport[], now: Date): RankedSubscription[] {
+export function rankSubscriptions(settings: Pick<SubscriptionsRecord, 'subscriptions' | 'switchAt' | 'priority'>, usage: readonly SubscriptionUsageReport[], now: Date): RankedSubscription[] {
   const byId = new Map(usage.map((u) => [u.subscription, u]));
   const ranked = planSubscriptions(settings).map((s, order) => {
     const u = byId.get(s.id);
@@ -336,19 +391,16 @@ export function rankSubscriptions(settings: Pick<SubscriptionsRecord, 'subscript
     const fb = b.item.fullUntil ? Date.parse(b.item.fullUntil) : 0;
     if (Boolean(fa) !== Boolean(fb)) return fa ? 1 : -1;
     if (fa && fb && fa !== fb) return fa - fb;
-    const ra = a.item.weeklyResetsAt ? Date.parse(a.item.weeklyResetsAt) : last;
-    const rb = b.item.weeklyResetsAt ? Date.parse(b.item.weeklyResetsAt) : last;
-    if (ra !== rb) return ra - rb;
-    const ua = a.item.weeklyUsed ?? 0;
-    const ub = b.item.weeklyUsed ?? 0;
-    if (ua !== ub) return ua - ub;
-    return a.order - b.order;
+    const byReset = (a.item.weeklyResetsAt ? Date.parse(a.item.weeklyResetsAt) : last) - (b.item.weeklyResetsAt ? Date.parse(b.item.weeklyResetsAt) : last);
+    const byUse = (a.item.weeklyUsed ?? 0) - (b.item.weeklyUsed ?? 0);
+    const [first, second] = settings.priority === 'least-used' ? [byUse, byReset] : [byReset, byUse];
+    return first || second || a.order - b.order;
   });
   return ranked.map((r) => r.item);
 }
 
 /** The plan loops should run on now (the best of rankSubscriptions), or null when every one is at its cap. */
-export function pickSubscription(settings: Pick<SubscriptionsRecord, 'subscriptions' | 'switchAt'>, usage: readonly SubscriptionUsageReport[], now: Date): string | null {
+export function pickSubscription(settings: Pick<SubscriptionsRecord, 'subscriptions' | 'switchAt' | 'priority'>, usage: readonly SubscriptionUsageReport[], now: Date): string | null {
   const best = rankSubscriptions(settings, usage, now)[0];
   return best && !best.fullUntil ? best.id : null;
 }

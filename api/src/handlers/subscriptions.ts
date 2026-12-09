@@ -25,6 +25,10 @@ import {
   type SignInMachine,
   type SignInOrder,
   type SignInRequest,
+  type MachineRecord,
+  type PingOrder,
+  type PingRequest,
+  subscriptionVar,
   type SubscriptionsRecord,
   type SubscriptionsResponse,
   type SubscriptionUsage,
@@ -54,6 +58,7 @@ export const listSubscriptions: Handler = async (req, ctx) => {
     history: recentHistory(await ctx.store.getSubscriptionHistory(), 24, now),
     signIns: await signInsNow(ctx),
     machines: await signInMachines(ctx),
+    pings: latestPings(await ctx.store.getPings()),
   };
   return ok(body);
 };
@@ -68,8 +73,16 @@ export const saveSubscriptions: Handler = async (req, ctx) => {
   const checked = checkSubscriptionsInput(readJson(req, 16 * 1024));
   if (!checked.ok) throw new HttpError(400, checked.error);
   const { subscriptions } = checked.value;
-  const reviewsOn = checked.value.reviewsOn !== undefined ? checked.value.reviewsOn : ((await subscriptionsOf(ctx)).reviewsOn ?? null);
-  const record: SubscriptionsRecord = { ...checked.value, reviewsOn: reviewsKey({ subscriptions, reviewsOn })?.id ?? null, updatedAt: ctx.now().toISOString(), updatedBy: owner.login };
+  const before = await subscriptionsOf(ctx);
+  const reviewsOn = checked.value.reviewsOn !== undefined ? checked.value.reviewsOn : (before.reviewsOn ?? null);
+  const priority = checked.value.priority ?? before.priority;
+  const record: SubscriptionsRecord = {
+    ...checked.value,
+    ...(priority ? { priority } : {}),
+    reviewsOn: reviewsKey({ subscriptions, reviewsOn })?.id ?? null,
+    updatedAt: ctx.now().toISOString(),
+    updatedBy: owner.login,
+  };
   await ctx.store.putSubscriptions(record);
   return ok({ settings: record });
 };
@@ -262,5 +275,124 @@ export const signInAck: Handler = async (req, ctx) => {
   if (status === 'opened' && (request.status === 'saved' || request.status === 'failed')) return ok({ ok: true });
   const next: SignInRequest = { ...request, status, reason, at: ctx.now().toISOString() };
   await ctx.store.putSignIns(requests.map((r) => (r.id === id ? next : r)));
+  // Saved: ping it there at once, so its row shows its use and when its week resets.
+  if (status === 'saved') await queuePing(ctx, request.subscription, request.machine, 'manager');
+  return ok({ ok: true });
+};
+
+// ---- Pinging an account for its limits (shared/src/subscriptions.ts) ----
+
+/** Pings kept, newest first. */
+const PINGS_KEPT = 40;
+/** Readings older than this, and no ping since, and the account is pinged again. */
+const PING_STALE_MS = 6 * 3_600_000;
+/** An order the PC hasn't answered goes again after this. */
+const PING_RESEND_MS = 3 * 60_000;
+/** Past this with no answer, the ping has failed. */
+const PING_WAIT_MS = 10 * 60_000;
+
+/** Pings that waited too long are failed. */
+function settlePings(pings: PingRequest[], now: Date): { pings: PingRequest[]; changed: boolean } {
+  let changed = false;
+  const out = pings.map((p) => {
+    if (p.status !== 'asked' || now.getTime() - Date.parse(p.askedAt) < PING_WAIT_MS) return p;
+    changed = true;
+    const reason = p.sentAt ? `${p.machine} was handed it but never answered: is agentctl there up to date?` : `${p.machine} didn't pick it up within 10 minutes: is it on, with a session open?`;
+    return { ...p, status: 'failed' as const, reason, at: now.toISOString() };
+  });
+  return { pings: out, changed };
+}
+
+/** The latest ping of each account, newest first. */
+function latestPings(pings: PingRequest[]): PingRequest[] {
+  const seen = new Set<string>();
+  return [...pings]
+    .sort((a, b) => b.askedAt.localeCompare(a.askedAt))
+    .filter((p) => (seen.has(p.subscription) ? false : (seen.add(p.subscription), true)));
+}
+
+/** Whether this PC can ping the account now: on, with messages on, and its token saved there (main is its own sign-in). */
+function canPing(subscription: string, m: MachineRecord | undefined, now: Date): boolean {
+  if (!m || cantStart(m.machine, m, now)) return false;
+  if (subscription === MAIN_SUBSCRIPTION) return true;
+  const variable = subscriptionVar(subscription);
+  return Boolean(variable && m.tokens?.includes(variable));
+}
+
+/** Asks this PC to ping the account, replacing a ping of it still waiting. */
+async function queuePing(ctx: Ctx, subscription: string, machine: string, by: string): Promise<PingRequest> {
+  const at = ctx.now().toISOString();
+  const ping: PingRequest = { id: randomUUID().slice(0, 12), subscription, machine, by, askedAt: at, sentAt: null, status: 'asked', reason: null, at: null };
+  const others = (await ctx.store.getPings()).filter((p) => p.subscription !== subscription || p.status !== 'asked');
+  await ctx.store.putPings([ping, ...others].slice(0, PINGS_KEPT));
+  return ping;
+}
+
+/** POST /api/v1/subscriptions/ping {"subscription"}, as the owner: Check now. A PC that has the account's token pings it. */
+export const askPing: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
+  const id = typeof raw.subscription === 'string' ? raw.subscription : '';
+  const sub = planSubscriptions(await subscriptionsOf(ctx)).find((s) => s.id === id);
+  if (!sub) throw new HttpError(404, 'No such Claude plan: add it on the Subscriptions tab first');
+  const now = ctx.now();
+  const machine = (await ctx.store.listMachines())
+    .filter((m) => m.kind === 'claude-code' && canPing(sub.id, m, now))
+    .sort((a, b) => b.beatAt.localeCompare(a.beatAt))[0];
+  if (!machine) throw new HttpError(409, `No PC can check ${sub.name} now: it needs one that's on, with messages on and the account signed in there`);
+  return ok({ ping: await queuePing(ctx, sub.id, machine.machine, owner.login) });
+};
+
+/**
+ * For a heartbeat: the accounts this PC should ping. Besides those asked for, the manager asks for
+ * a plan by itself when it has no reading from the last few hours and no ping since, of a PC that can.
+ */
+export async function pingOrdersFor(ctx: Ctx, machine: string, test: boolean): Promise<PingOrder[]> {
+  if (test) return [];
+  const now = ctx.now();
+  let { pings, changed } = settlePings(await ctx.store.getPings(), now);
+  const settings = await ctx.store.getSubscriptions();
+  const m = (await ctx.store.listMachines()).find((x) => x.machine === machine && x.kind === 'claude-code');
+  if (settings) {
+    const usage = await ctx.store.getSubscriptionUsage();
+    const recent = (t: string) => now.getTime() - Date.parse(t) < PING_STALE_MS;
+    for (const sub of planSubscriptions(settings)) {
+      if (!canPing(sub.id, m, now)) continue;
+      const seen = usage.find((u) => u.subscription === sub.id);
+      if (seen && recent(seen.at)) continue;
+      if (pings.some((p) => p.subscription === sub.id && recent(p.askedAt))) continue;
+      pings = [{ id: randomUUID().slice(0, 12), subscription: sub.id, machine, by: 'manager', askedAt: now.toISOString(), sentAt: null, status: 'asked', reason: null, at: null }, ...pings];
+      changed = true;
+    }
+  }
+  const due = (p: PingRequest) => p.machine === machine && p.status === 'asked' && (!p.sentAt || now.getTime() - Date.parse(p.sentAt) >= PING_RESEND_MS);
+  const orders = pings.filter(due).map((p) => ({ id: p.id, subscription: p.subscription }));
+  if (orders.length) {
+    pings = pings.map((p) => (due(p) ? { ...p, sentAt: now.toISOString() } : p));
+    changed = true;
+  }
+  if (changed) await ctx.store.putPings(pings.slice(0, PINGS_KEPT));
+  return orders;
+}
+
+/** POST /api/v1/subscriptions/ping-result, with a machine key: the limits a ping found, kept as a reading; or why it failed. */
+export const pingResult: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const raw = (readJson(req, 8192) ?? {}) as Record<string, unknown>;
+  const id = typeof raw.id === 'string' ? raw.id : '';
+  const machine = typeof raw.machine === 'string' ? raw.machine : '';
+  if (!id || !machine) throw new HttpError(400, 'id and machine are required');
+  const pings = await ctx.store.getPings();
+  const ping = pings.find((p) => p.id === id);
+  if (!ping || ping.machine.toLowerCase() !== machine.toLowerCase()) throw new HttpError(404, 'No such ping on this PC');
+  const at = ctx.now().toISOString();
+  let reason = typeof raw.failed === 'string' && raw.failed ? raw.failed.slice(0, 300) : null;
+  if (!reason) {
+    const report = checkUsageReport({ subscription: ping.subscription, agentId: `${ping.machine}/ping`, at, fiveHour: raw.fiveHour, sevenDay: raw.sevenDay });
+    if (report && (report.fiveHour || report.sevenDay)) await recordSubscriptionUsage(ctx, ping.machine, [report]);
+    else reason = 'Claude Code answered, but gave no limits';
+  }
+  const next: PingRequest = { ...ping, status: reason ? 'failed' : 'done', reason, at };
+  await ctx.store.putPings(pings.map((p) => (p.id === id ? next : p)));
   return ok({ ok: true });
 };

@@ -1178,6 +1178,8 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   newLoops?: import('./loopDraft').LoopStartOrder[];
   /** Accounts the owner asked this PC to sign in: agentctl opens Claude Code's sign-in for each (only with messages on). */
   signIns?: import('./subscriptions').SignInOrder[];
+  /** Accounts this PC should ping for their limits: agentctl runs Claude Code once on each, with no window. */
+  pings?: import('./subscriptions').PingOrder[];
 }
 
 /** One loop to resume: agentctl reopens the session that ran it, in its own folder, and asks it to carry on. */

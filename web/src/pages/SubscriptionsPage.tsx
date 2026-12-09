@@ -14,6 +14,8 @@ import {
   subscriptionIdFor,
   subscriptionVar,
   type LoopView,
+  type PingRequest,
+  type SubscriptionPriority,
   type RankedSubscription,
   type SignInMachine,
   type SignInRequest,
@@ -133,7 +135,7 @@ function RunningOn({ loop, names, best }: { loop: LoopView; names: Record<string
 }
 
 /** One sentence on where loops go now and why. */
-function WhereLoopsGo({ automatic, ranked, names }: { automatic: boolean; ranked: RankedSubscription[]; names: Record<string, string> }) {
+function WhereLoopsGo({ automatic, priority, ranked, names }: { automatic: boolean; priority: SubscriptionPriority; ranked: RankedSubscription[]; names: Record<string, string> }) {
   const name = (id: string) => names[id] ?? id;
   if (ranked.length < 2) return <Text size="sm">Every loop runs on {name(MAIN_SUBSCRIPTION)}. Add another Claude plan below to share the load.</Text>;
   if (!automatic) return <Text size="sm">Automatic is off: every loop runs on {name(MAIN_SUBSCRIPTION)}.</Text>;
@@ -146,15 +148,30 @@ function WhereLoopsGo({ automatic, ranked, names }: { automatic: boolean; ranked
       </Text>
     );
   }
-  const why = best.weeklyResetsAt ? `its weekly limit resets soonest (${resetsAt(best.weeklyResetsAt)}), and it's under its ${best.cap}% cap` : `it's under its ${best.cap}% cap`;
+  const cap = `it's under its ${best.cap}% cap`;
+  const why =
+    best.weeklyUsed === null && !best.weeklyResetsAt
+      ? `${cap}, and nothing is known of its use yet`
+      : priority === 'least-used'
+        ? `it has the least of its week used (${Math.round(best.weeklyUsed ?? 0)}%), and ${cap}`
+        : best.weeklyResetsAt
+          ? `its week resets soonest (${resetsAt(best.weeklyResetsAt)}), so what's left of it gets used before it's lost, and ${cap}`
+          : cap;
+  const after = (r: RankedSubscription) =>
+    r.weeklyUsed === null && !r.weeklyResetsAt
+      ? 'nothing known of its use yet'
+      : priority === 'least-used'
+        ? `${Math.round(r.weeklyUsed ?? 0)}% of its week used`
+        : r.weeklyResetsAt
+          ? `its week resets ${resetsAt(r.weeklyResetsAt)}`
+          : 'its week not started';
   return (
     <Text size="sm">
       Loops run on <b>{name(best.id)}</b> now: {why}.
       {next && !next.fullUntil && (
         <>
           {' '}
-          Next: {name(next.id)}
-          {next.weeklyResetsAt ? `, its week resets ${resetsAt(next.weeklyResetsAt)}` : ', not used yet'}.
+          Next, once it reaches its cap: {name(next.id)} ({after(next)}).
         </>
       )}
     </Text>
@@ -183,8 +200,9 @@ export function SubscriptionsPage() {
   );
   const signIns = useMemo(() => [...(subs.data?.signIns ?? [])].sort((a, b) => b.askedAt.localeCompare(a.askedAt)), [subs.data]);
   const machines = subs.data?.machines ?? [];
-  const signing = signIns.some((r) => r.status === 'asked' || r.status === 'opened');
-  useEffect(() => setFast(signing), [signing]);
+  const pings = useMemo(() => new Map((subs.data?.pings ?? []).map((p) => [p.subscription, p])), [subs.data]);
+  const waiting = signIns.some((r) => r.status === 'asked' || r.status === 'opened') || (subs.data?.pings ?? []).some((p) => p.status === 'asked');
+  useEffect(() => setFast(waiting), [waiting]);
 
   const save = async (next: Partial<SubscriptionsInput>) => {
     if (!settings) return;
@@ -205,6 +223,15 @@ export function SubscriptionsPage() {
       subs.refresh();
     } catch (e) {
       notifyError(e, `Couldn't ask ${machine} to sign ${sub.name} in`);
+    }
+  };
+
+  const checkNow = async (sub: Subscription) => {
+    try {
+      await api.askPing(sub.id);
+      subs.refresh();
+    } catch (e) {
+      notifyError(e, `Couldn't check ${sub.name}`);
     }
   };
 
@@ -247,7 +274,7 @@ export function SubscriptionsPage() {
 
       <Section
         title="Accounts"
-        intro="Loops run on one Claude plan at a time, picked by use: the plan whose weekly limit resets soonest, since what's left of it is lost then, as long as it's under its cap. At its cap, of its 5-hour or its weekly limit, loops move to the next plan, and back once it has room. Each move restarts a loop's session between runs. Use and reset times come from Claude Code's status line, by themselves."
+        intro="Loops run on one Claude plan at a time, picked by use (Use first), as long as it's under its cap. At its cap, of its 5-hour or its weekly limit, loops move to the next plan, and back once it has room. Each move restarts a loop's session between runs. Use and reset times come from Claude Code's status line, and a plan with none lately gets a tiny check request (Check now does one)."
       >
         <Group gap="lg" mb="sm" align="flex-start">
           <Switch
@@ -256,6 +283,19 @@ export function SubscriptionsPage() {
             checked={settings.failover}
             disabled={saving}
             onChange={(e) => void save({ failover: e.currentTarget.checked })}
+          />
+          <Select
+            label="Use first"
+            size="xs"
+            w={260}
+            allowDeselect={false}
+            disabled={saving || !settings.failover}
+            data={[
+              { value: 'soonest-reset', label: 'The plan whose week resets soonest' },
+              { value: 'least-used', label: 'The plan with the least used' },
+            ]}
+            value={settings.priority ?? 'soonest-reset'}
+            onChange={(v) => v && v !== (settings.priority ?? 'soonest-reset') && void save({ priority: v as SubscriptionPriority })}
           />
           <Tooltip label="Add an API key below first" disabled={keys.length > 0}>
             <div>
@@ -283,7 +323,7 @@ export function SubscriptionsPage() {
           )}
         </Group>
         <Paper withBorder radius="sm" p="xs" mb="md" bg="var(--mantine-color-default-hover)">
-          <WhereLoopsGo automatic={settings.failover} ranked={ranked} names={names} />
+          <WhereLoopsGo automatic={settings.failover} priority={settings.priority ?? 'soonest-reset'} ranked={ranked} names={names} />
         </Paper>
         <Table.ScrollContainer minWidth={860}>
           <Table verticalSpacing="sm">
@@ -318,6 +358,8 @@ export function SubscriptionsPage() {
                     reviews={reviewKey?.id === s.id}
                     signIns={signIns.filter((x) => x.subscription === s.id)}
                     machines={machines}
+                    ping={pings.get(s.id)}
+                    onCheck={() => void checkNow(s)}
                     onRename={(name) => rename(s, name)}
                     onCap={(cap) => setCap(s, cap)}
                     onRemove={() => remove(s)}
@@ -461,6 +503,8 @@ function AccountRow({
   reviews,
   signIns,
   machines,
+  ping,
+  onCheck,
   onRename,
   onCap,
   onRemove,
@@ -483,6 +527,9 @@ function AccountRow({
   /** The latest sign-in asked for of this account on each PC, newest first. */
   signIns: SignInRequest[];
   machines: SignInMachine[];
+  /** Its latest ping. */
+  ping: PingRequest | undefined;
+  onCheck: () => void;
   onRename: (name: string) => void;
   onCap: (cap: number) => void;
   onRemove: () => void;
@@ -545,20 +592,20 @@ function AccountRow({
           <Text size="xs" c="dimmed">
             Paid per token by its Console organization: no limits to show
           </Text>
-        ) : usage ? (
-          <Stack gap={6}>
-            <Gauge label="5h" window={usage.fiveHour} cap={rank?.cap ?? 100} now={now} />
-            <Gauge label="week" window={usage.sevenDay} cap={rank?.cap ?? 100} now={now} />
-            <Text size="xs" c="dimmed">
-              Seen <RelativeTime iso={usage.at} size="xs" c="dimmed" /> on {usage.machine}
-            </Text>
-          </Stack>
         ) : (
-          <Stack gap={0}>
-            <Text size="xs">No readings yet</Text>
-            <Text size="xs" c="dimmed" maw={220}>
-              They come once a loop runs on it, in a terminal: VS Code sessions don&apos;t send them.
-            </Text>
+          <Stack gap={6}>
+            {usage ? (
+              <>
+                <Gauge label="5h" window={usage.fiveHour} cap={rank?.cap ?? 100} now={now} />
+                <Gauge label="week" window={usage.sevenDay} cap={rank?.cap ?? 100} now={now} />
+                <Text size="xs" c="dimmed">
+                  Seen <RelativeTime iso={usage.at} size="xs" c="dimmed" /> {usage.agentId.endsWith('/ping') ? 'by a check' : 'on'} {usage.machine}
+                </Text>
+              </>
+            ) : (
+              <Text size="xs">No readings yet</Text>
+            )}
+            <CheckLine ping={ping} seenAt={usage?.at ?? null} onCheck={onCheck} />
           </Stack>
         )}
       </Table.Td>
@@ -674,5 +721,37 @@ function ReadyOn({ sub, variable, machines, requests, onSignIn }: { sub: Subscri
         <CopyIcon value={variable} label="Copy the variable's name" size="xs" />
       </Group>
     </Stack>
+  );
+}
+
+/** How the latest check of a plan went, and Check now. */
+function CheckLine({ ping, seenAt, onCheck }: { ping: PingRequest | undefined; seenAt: string | null; onCheck: () => void }) {
+  if (ping?.status === 'asked') {
+    return (
+      <Group gap={4} wrap="nowrap">
+        <IconLoader2 size={14} color="var(--mantine-color-blue-5)" />
+        <Text size="xs" c="blue">
+          Checking it on {ping.machine}…
+        </Text>
+      </Group>
+    );
+  }
+  // A failure since the last reading.
+  const failed = ping?.status === 'failed' && (!seenAt || (ping.at ?? ping.askedAt) > seenAt) ? ping : null;
+  return (
+    <Group gap={6} wrap="nowrap">
+      <Tooltip label="A PC with it signed in sends one tiny request on it (a few hundred tokens on Haiku), for its use and reset times" multiline w={260}>
+        <Button size="compact-xs" variant="subtle" color="gray" leftSection={<IconRefresh size={12} />} onClick={onCheck}>
+          Check now
+        </Button>
+      </Tooltip>
+      {failed && (
+        <Tooltip label={failed.reason} multiline w={280} disabled={!failed.reason}>
+          <Text size="xs" c="red" style={{ textDecoration: 'underline dotted' }}>
+            Check failed on {failed.machine}
+          </Text>
+        </Tooltip>
+      )}
+    </Group>
   );
 }
