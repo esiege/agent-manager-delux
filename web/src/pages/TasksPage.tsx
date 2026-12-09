@@ -6,8 +6,6 @@
 // in the URL. A card opens the task's own page (TaskPage); old ?task=<key> links land there too.
 
 import {
-  TASK_LIMITS,
-  TASK_PRIORITIES,
   TASK_PRIORITY_LABEL,
   TASK_STATUSES,
   TASK_STATUS_LABEL,
@@ -26,7 +24,6 @@ import {
   Code,
   Group,
   Menu,
-  Modal,
   Paper,
   Progress,
   SegmentedControl,
@@ -34,7 +31,6 @@ import {
   Stack,
   Switch,
   Text,
-  Textarea,
   Title,
   Tooltip,
   UnstyledButton,
@@ -43,6 +39,7 @@ import { IconChartBar, IconDots, IconGripVertical, IconLayoutKanban, IconMessage
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { Navigate, useHref, useLocation, useNavigate } from 'react-router';
 import { DebouncedTextInput } from '../components/DebouncedTextInput';
+import { NewTask } from '../components/NewTask';
 import { FilterBar } from '../components/FilterBar';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
@@ -61,7 +58,6 @@ import {
   nextPriority,
   boardSortAt,
   type HeldPlace,
-  draftTask,
   columnOf,
   columnTasks,
   groupsOf,
@@ -441,124 +437,6 @@ function Column({
         )}
       </Stack>
     </Paper>
-  );
-}
-
-// ---- A new task ----
-
-function NewTask({ opened, onClose, project, projects, groups, onAdded }: { opened: boolean; onClose: () => void; project: string | null; projects: string[]; groups: string[]; onAdded: (t: Task) => void }) {
-  const [text, setText] = useState('');
-  const [priority, setPriority] = useState<TaskPriority>('normal');
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    if (opened) {
-      setText('');
-      setPriority('normal');
-    }
-  }, [opened]);
-  // What the text gives, shown as it's typed: the person sees how it was read before adding it.
-  const draft = useMemo(() => draftTask(text, { project, projects, groups }), [text, project, projects, groups]);
-
-  async function add() {
-    if (!draft?.project || saving) return;
-    setSaving(true);
-    try {
-      const res = await api.saveTask({
-        project: draft.project,
-        title: draft.title,
-        create: true,
-        ...(draft.key ? { key: draft.key } : {}),
-        ...(draft.body ? { body: draft.body } : {}),
-        ...(draft.group ? { group: draft.group } : {}),
-        ...(draft.type ? { type: draft.type } : {}),
-        ...(priority !== 'normal' ? { priority } : {}),
-      });
-      notifySuccess(`Added ${res.stored.key}`);
-      onAdded(res.stored);
-      onClose();
-    } catch (e) {
-      notifyError(e, "Couldn't add the task");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <Modal opened={opened} onClose={onClose} title="New task" size="lg">
-      <Stack gap="sm">
-        <Textarea
-          aria-label="The task"
-          placeholder={'What needs doing? The first line is the title, the rest the description.\nSay "Kind: art" or "Group: Sprint 24" on a line of its own to set those.'}
-          autosize
-          minRows={5}
-          maxRows={16}
-          value={text}
-          maxLength={TASK_LIMITS.bodyLength}
-          onChange={(e) => setText(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-              e.preventDefault();
-              void add();
-            }
-          }}
-          data-autofocus
-        />
-        {draft ? (
-          <Paper withBorder radius="md" p="xs" className="am-task-draft" aria-live="polite">
-            <Group gap={6} wrap="wrap">
-              <Text size="xs" c="dimmed">
-                Adds to {draft.project ?? 'no project'} as {draft.key ?? 'the next T-number'}:
-              </Text>
-              {draft.type && (
-                <Badge size="xs" variant="outline" color="gray" radius="sm">
-                  {draft.type}
-                </Badge>
-              )}
-              {draft.group && (
-                <Badge size="xs" variant="default" radius="sm">
-                  {draft.group}
-                </Badge>
-              )}
-              {PRIORITY_COLOR[priority] && (
-                <Badge size="xs" variant="light" color={PRIORITY_COLOR[priority]!} radius="sm">
-                  {TASK_PRIORITY_LABEL[priority]}
-                </Badge>
-              )}
-            </Group>
-            <Text size="sm" fw={600} mt={4}>
-              {draft.title}
-            </Text>
-            {draft.body && (
-              <Text size="xs" c="dimmed" lineClamp={3} style={{ whiteSpace: 'pre-wrap' }}>
-                {draft.body}
-              </Text>
-            )}
-          </Paper>
-        ) : (
-          <Text size="xs" c="dimmed">
-            Ctrl+Enter adds it. Agents pick it up with agentctl tasks list.
-          </Text>
-        )}
-        <Group justify="space-between" align="flex-end" wrap="nowrap" gap="md">
-          <Select
-            label="Priority"
-            data={TASK_PRIORITIES.map((p) => ({ value: p, label: TASK_PRIORITY_LABEL[p] }))}
-            value={priority}
-            onChange={(v) => setPriority((v as TaskPriority | null) ?? 'normal')}
-            allowDeselect={false}
-            w={150}
-          />
-          <Group justify="flex-end" gap="xs">
-            <Button variant="default" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button onClick={() => void add()} loading={saving} disabled={!draft?.project}>
-              Add task
-            </Button>
-          </Group>
-        </Group>
-      </Stack>
-    </Modal>
   );
 }
 
