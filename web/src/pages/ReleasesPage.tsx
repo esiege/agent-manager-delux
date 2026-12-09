@@ -8,10 +8,11 @@
 // Playtest notes: any number of notes on a release. Saving sends each to the agent that released it
 // as a Feedback item, already answered, so it shows on the Feedback tab under In progress. A release
 // lists all its notes, done or not; one filed as a task shows "Filed as task" and links to the task,
-// with where the task is now.
+// with where the task is now. One linked to a task that was there before it shows "Task already
+// exists" and links to that task.
 // Release settings (the header button): each game's cadence and versioning rules (ReleaseSettings.tsx).
 
-import { FEEDBACK_STATUS_LABEL, LIMITS, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type TaskSummary } from '@agent-manager-delux/shared';
+import { LIMITS, feedbackStatusLabel, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type TaskSummary } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, FileButton, Group, Paper, Select, Stack, Switch, Text, Textarea, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconPlus, IconSettings, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -19,7 +20,7 @@ import Markdown from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { MediaStrip } from '../components/FeedbackCard';
-import { FeedbackTaskLinks, taskLinkKey } from '../components/FeedbackProgress';
+import { FeedbackTaskLinks, feedbackStatusColor, taskLinkKey } from '../components/FeedbackProgress';
 import { FilterBar } from '../components/FilterBar';
 import { PageHeader } from '../components/PageHeader';
 import { ReleaseSettings } from '../components/ReleaseSettings';
@@ -250,8 +251,8 @@ function PlaytestNotes({ release, sent, tasks, onSaved }: { release: Release; se
         {sent.map((f) => (
           <div key={f.id}>
             <Group gap="xs" wrap="nowrap" align="flex-start">
-              <Badge size="xs" variant="light" color={f.status === 'closed' ? 'green' : waiting(f) ? 'orange' : 'blue'} tt="none" mt={3} style={{ flexShrink: 0 }}>
-                {waiting(f) ? 'Waiting' : FEEDBACK_STATUS_LABEL[f.status]}
+              <Badge size="xs" variant="light" color={noteColor(f)} tt="none" mt={3} style={{ flexShrink: 0 }}>
+                {waiting(f) ? 'Waiting' : feedbackStatusLabel(f)}
               </Badge>
               <Anchor component={Link} to={`/feedback?id=${encodeURIComponent(f.id)}`} size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                 {f.response?.note ?? f.draft?.note ?? f.title}
@@ -368,11 +369,18 @@ interface ReleaseCardProps {
   onNotesSaved: () => void;
 }
 
+/** A note's status badge color: green once closed, orange while it waits, cyan for "Task already exists", else blue. */
+function noteColor(f: Feedback): string {
+  if (f.status === 'closed') return 'green';
+  if (waiting(f)) return 'orange';
+  return feedbackStatusColor(f) === 'cyan' ? 'cyan' : 'blue';
+}
+
 /** Where a release's notes are, for its folded row: "3 Filed as task, 1 Agent planning". */
 function notesByStatus(notes: Feedback[]): string {
   const counts = new Map<string, number>();
   for (const f of notes) {
-    const label = waiting(f) ? 'Waiting' : FEEDBACK_STATUS_LABEL[f.status];
+    const label = waiting(f) ? 'Waiting' : feedbackStatusLabel(f);
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   return [...counts].map(([label, n]) => `${n} ${label}`).join(', ');

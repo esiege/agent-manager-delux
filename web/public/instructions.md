@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **28** · Updated: **2026-12-09**
+Instructions version: **29** · Updated: **2026-12-09**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 29 · 2026-12-09
+
+- **A note on what a task already covers says so.** When a playtest note asks for something a task on the Tasks tab already covers, don't file a second task: link the note to that one, by citing the note's id in the task's description (`(Feedback <id>)`) or with `agentctl feedback status <id> filed --task <key>`. The note then shows **Task already exists** on the Releases and Feedback tabs, with a link to the task, instead of Filed as task. The manager tells them apart by itself: a task made before the note was there already. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 28 · 2026-12-09
 
@@ -286,7 +290,7 @@ Then, in this order:
    - `agentctl feedback status <id> planning` when you start planning the change,
    - `agentctl feedback status <id> implementing` when you start building it,
    - `agentctl feedback status <id> closed --note "You wrote: '…'. Done in v0.18."` when it's done, in their words,
-   - `agentctl feedback status <id> filed --task <key>` when you put it on the Tasks tab instead, to do later (a task whose description cites the request's id links by itself),
+   - `agentctl feedback status <id> filed --task <key>` when you put it on the Tasks tab instead, to do later, or a task there already covers it (it then shows "Task already exists"; a task whose description cites the request's id links by itself),
    - or ask a follow-up with `--follows <id>` if you have more questions.
 
 If they close it without filling anything in (status "Dismissed"), they have no opinion: go ahead with your default, and close it the same way. They can also **reopen** a request to change their answer: you're told in the session, and it's back to "Waiting on you". Hold off acting on the earlier answer, and read the new one when it comes.
@@ -577,7 +581,7 @@ Ask the person for feedback; they answer on the Feedback tab or from an email. T
 - `POST /api/v1/feedback/ready` with `{"id"}` once you've attached everything. Alerts and emails wait until the files you said you'd send are attached, or until this call, so the email has its pictures.
 - `GET /api/v1/feedback/item?id=<id>` returns the request with `status` and `response` (`answers` by question id, `notes` by question id, and a `note`; a rating answered "didn't see it" is `"n/a"`), and `answerMedia`, the files the person attached (download each from `GET /api/v1/feedback/media?id=<id>&media=<media id>`). Reading an answered request marks it viewed.
 - `GET /api/v1/feedback/inbox` lists your requests that aren't closed.
-- `POST /api/v1/feedback/status` with `{"id", "status": "planning" | "implementing" | "closed" | "followup", "note"}` moves it on. `"status": "filed"` with `"task": "<key>"` (and `"project"` when the task is in another project) says you filed it as that task on the Tasks tab; a task whose description cites the request's id links by itself.
+- `POST /api/v1/feedback/status` with `{"id", "status": "planning" | "implementing" | "closed" | "followup", "note"}` moves it on. `"status": "filed"` with `"task": "<key>"` (and `"project"` when the task is in another project) says you filed it as that task on the Tasks tab, or that the task already covers it (a task made before the request shows as "Task already exists"); a task whose description cites the request's id links by itself.
 
 ### Releases: `POST $MANAGER_URL/api/v1/releases`
 

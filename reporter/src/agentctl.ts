@@ -12,8 +12,8 @@ import {
   WORK_TYPES,
   AGENTCTL_COMMAND,
   FEEDBACK_AGENT_STATUSES,
-  FEEDBACK_STATUS_LABEL,
   describeFeedback,
+  feedbackStatusLabel,
   formatQueue,
   loopQueues,
   normalizeTaskKey,
@@ -186,7 +186,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       it. A task whose description cites the request's id links by itself when it's saved.
   agentctl feedback link-tasks [--json]
       Links playtest notes to the tasks that cite their id, for tasks saved before notes were
-      linked (running it again changes nothing).
+      linked, and marks the ones whose task was there first (running it again changes nothing).
   agentctl feedback list [--group <tag>] [--json]
       Your requests that aren't closed yet, and where each one is (--json: with answered/viewed).
   agentctl release "<version>" --url <link> [--title "<name>"] [--notes "<Markdown>"]
@@ -829,7 +829,7 @@ async function feedbackStatusCommand(positional: string[], flags: Record<string,
     return;
   }
   const filedAs = res.stored.tasks?.length ? ` (${res.stored.tasks.map((t) => t.key).join(', ')})` : '';
-  console.log(`"${res.stored.title}" is now: ${FEEDBACK_STATUS_LABEL[res.stored.status]}${filedAs}.`);
+  console.log(`"${res.stored.title}" is now: ${feedbackStatusLabel(res.stored)}${filedAs}.`);
   if (status === 'followup' && !res.stored.followedBy) {
     console.log(`Ask the follow-up questions with: agentctl feedback ask "<title>" --follows ${id} ...`);
   }
@@ -842,7 +842,8 @@ async function feedbackLinkTasksCommand(flags: Record<string, string>) {
     console.log(JSON.stringify(res));
     return;
   }
-  console.log(`Read ${res.tasks} tasks for ${res.notes} playtest notes: linked ${res.linked} note(s) to their tasks, ${res.filed} of them now Filed as task.`);
+  const existing = res.existing ? ` ${res.existing} link(s) found to a task that was there before its note (Task already exists).` : '';
+  console.log(`Read ${res.tasks} tasks for ${res.notes} playtest notes: linked ${res.linked} note(s) to their tasks, ${res.filed} of them now Filed as task.${existing}`);
 }
 
 /** `agentctl feedback list`: this PC's requests that aren't closed, and what each needs next. */
@@ -880,7 +881,7 @@ async function feedbackListCommand(flags: Record<string, string>) {
           ? `answered: read it with agentctl feedback ${f.id}`
           : `update it with agentctl feedback status ${f.id} <status>`;
     const group = f.group ? ` [${f.group}]` : '';
-    console.log(`${f.id}  ${FEEDBACK_STATUS_LABEL[f.status].padEnd(18)}  ${f.project ?? f.agentName}${group}: ${f.title}  (${next})`);
+    console.log(`${f.id}  ${feedbackStatusLabel(f).padEnd(19)}  ${f.project ?? f.agentName}${group}: ${f.title}  (${next})`);
   }
 }
 

@@ -29,6 +29,15 @@ export const FEEDBACK_STATUS_LABEL: Record<FeedbackStatus, string> = {
   followup: 'Follow-up questions',
 };
 
+/** A filed request whose tasks were all on the board before it was made: it asked for what one already covers. */
+export const FEEDBACK_EXISTING_TASK_LABEL = 'Task already exists';
+
+/** How a request's status reads: "Task already exists" for a filed one whose tasks were all there before it. */
+export function feedbackStatusLabel(f: Pick<Feedback, 'status' | 'tasks'>): string {
+  if (f.status === 'filed' && f.tasks?.length && f.tasks.every((t) => t.existing)) return FEEDBACK_EXISTING_TASK_LABEL;
+  return FEEDBACK_STATUS_LABEL[f.status];
+}
+
 export class FeedbackFormError extends Error {}
 
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
@@ -382,7 +391,7 @@ export function feedbackNextSteps(f: Feedback, agentctl = 'agentctl'): string {
     `  ${cmd} planning                 when you start planning the change`,
     `  ${cmd} implementing             when you start building it`,
     `  ${cmd} closed --note "<what you did, in their words>"   when it's done`,
-    `  ${cmd} filed --task <key>       if you file it as a task instead (a task that cites ${f.id} links by itself)`,
+    `  ${cmd} filed --task <key>       if you file it as a task instead, or a task already covers it (a task that cites ${f.id} links by itself)`,
     `  ${agentctl} feedback ask "<title>" --follows ${f.id} ...   if you have follow-up questions`,
   ].join('\n');
 }
@@ -397,7 +406,7 @@ export function feedbackIdsIn(text: string | null | undefined): string[] {
 
 /** Everything about one request, for `agentctl feedback <id>` and the message to the session. */
 export function describeFeedback(f: Feedback, agentctl = 'agentctl'): string {
-  const head = `Feedback ${f.id}: "${f.title}". Status: ${FEEDBACK_STATUS_LABEL[f.status]}.`;
+  const head = `Feedback ${f.id}: "${f.title}". Status: ${feedbackStatusLabel(f)}.`;
   if (f.status === 'open') {
     const reopened = f.history.slice(1).some((s) => s.status === 'open');
     return reopened
@@ -408,7 +417,7 @@ export function describeFeedback(f: Feedback, agentctl = 'agentctl'): string {
   const by = answer ? `${answer.by} answered at ${answer.at}:` : 'Their answer:';
   const lines = [head, by, describeFeedbackAnswer(f)];
   const last = f.history[f.history.length - 1];
-  if (f.tasks?.length) lines.push(`Filed as ${f.tasks.map((t) => `${t.key} ("${t.title}")`).join(', ')}: the task carries it.`);
+  if (f.tasks?.length) lines.push(`Filed as ${f.tasks.map((t) => `${t.key} ("${t.title}"${t.existing ? ', a task already' : ''})`).join(', ')}: the task carries it.`);
   if (f.status === 'closed' || f.status === 'followup' || f.status === 'filed') {
     if (last?.note) lines.push(`Closing note: ${last.note}`);
     if (f.followedBy) lines.push(`Followed up in ${f.followedBy}.`);

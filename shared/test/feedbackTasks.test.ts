@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canAgentMove, feedbackIdsIn } from '../src';
+import { canAgentMove, feedbackIdsIn, feedbackStatusLabel, type FeedbackTaskLink } from '../src';
 
 describe('feedback filed as tasks', () => {
   it('finds the feedback ids a task cites, once each, in lower case', () => {
@@ -18,5 +18,14 @@ describe('feedback filed as tasks', () => {
     expect(canAgentMove('filed', 'closed')).toBe(true);
     expect(canAgentMove('filed', 'planning')).toBe(false);
     expect(canAgentMove('closed', 'filed')).toBe(false);
+  });
+
+  it('reads Task already exists only for a filed request whose tasks were all there before it', () => {
+    const link = (existing?: boolean): FeedbackTaskLink => ({ project: 'P', key: 'T-1', title: 'x', at: '2026-12-09T00:00:00Z', existing });
+    expect(feedbackStatusLabel({ status: 'filed', tasks: [link(true)] })).toBe('Task already exists');
+    expect(feedbackStatusLabel({ status: 'filed', tasks: [link(true), link(false)] })).toBe('Filed as task');
+    expect(feedbackStatusLabel({ status: 'filed', tasks: [link()] })).toBe('Filed as task');
+    expect(feedbackStatusLabel({ status: 'filed', tasks: [] })).toBe('Filed as task');
+    expect(feedbackStatusLabel({ status: 'closed', tasks: [link(true)] })).toBe('Approved and closed');
   });
 });

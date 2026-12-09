@@ -40,7 +40,7 @@ export interface StoredKey extends Omit<MachineKey, 'scope'> {
 }
 
 /** A task's words, as Store.listTaskTexts gives them. */
-export type TaskText = Pick<Task, 'id' | 'project' | 'key' | 'title' | 'body' | 'agentName'>;
+export type TaskText = Pick<Task, 'id' | 'project' | 'key' | 'title' | 'body' | 'agentName' | 'createdAt'>;
 
 export interface MessageFilter {
   agentId?: string;
