@@ -30,8 +30,16 @@ const tick = (minutes: number) => (clock = new Date(clock.getTime() + minutes * 
 const send = (body: Record<string, unknown>) => call(report, 'POST', '/api/v1/report', { key, body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', ...body } });
 const owner = (handler: Handler, path: string, body: unknown) => call(handler, 'POST', path, { owner: true, body });
 const loops = async () => ((await call(listLoops, 'GET', '/api/v1/loops', { owner: true })).body as LoopsResponse).loops;
-const beat = async (subscriptions?: unknown[]) =>
-  ((await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION], ...(subscriptions ? { subscriptions } : {}) } })).body as HeartbeatResponse).resume;
+// The PC has the second plan's token saved (its name only, never the token), so loops can move there.
+const beat = async (subscriptions?: unknown[], tokens: string[] = ['CLAUDE_SUB_SECOND']) =>
+  (
+    (
+      await call(heartbeat, 'POST', '/api/v1/heartbeat', {
+        key,
+        body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION], agentctl: { sha256: 'a'.repeat(64), autoUpdate: false, messages: true }, tokens, ...(subscriptions ? { subscriptions } : {}) },
+      })
+    ).body as HeartbeatResponse
+  ).resume;
 const week = (usedPercent: number) => ({ usedPercent, resetsAt: '2026-12-14T09:00:00.000Z' });
 const LIST = [
   { id: 'main', name: 'Main account' },
@@ -76,6 +84,22 @@ describe('subscriptions', () => {
     // Home resets: back it goes.
     clock = new Date('2026-12-14T10:00:00Z');
     expect(await beat()).toEqual([expect.objectContaining({ restart: true, subscription: 'main' })]);
+  });
+
+  it("moves a loop only to a plan its PC has the token of, and drops a move to one it's lost", async () => {
+    await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: LIST, failover: true, switchAt: 95 });
+    const { stored } = (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass' } })).body as LoopRunResponse;
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    // Main is full, but this PC has no token for the second: ending the session would only lose it.
+    expect(await beat([{ subscription: 'main', agentId: SESSION, at: clock.toISOString(), sevenDay: week(96) }], [])).toBeUndefined();
+    expect((await loops())[0]!.resume ?? null).toBeNull();
+    // Saved there now: the move is asked for.
+    tick(1);
+    expect(await beat(undefined, ['CLAUDE_SUB_SECOND'])).toEqual([expect.objectContaining({ restart: true, subscription: 'second' })]);
+    // Gone again before the move happened: it's dropped rather than sent again.
+    tick(4);
+    expect(await beat(undefined, [])).toBeUndefined();
+    expect((await loops())[0]!.resume ?? null).toBeNull();
   });
 
   it('ends a session stuck at its limit without waiting for a quiet moment', async () => {

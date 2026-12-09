@@ -9,8 +9,10 @@ import {
   MAIN_SUBSCRIPTION,
   MAX_SUBSCRIPTIONS,
   canSignIn,
+  pickSubscription,
   rankSubscriptions,
   reviewsKey,
+  setUpOn,
   subscriptionIdFor,
   subscriptionVar,
   type LoopView,
@@ -89,18 +91,37 @@ function Gauge({ label, window, cap, now }: { label: string; window: Subscriptio
   );
 }
 
+/** Where a loop's session is, and where it's going. */
+type LoopPlace = {
+  on: string;
+  /** The plan its PC would open it on now: the best of those set up there. */
+  target: string | null;
+  /** Where it moves: asked for already (pending), or at its PC's next heartbeat. */
+  to: string | null;
+  pending: boolean;
+  /** Now, not at a quiet moment: its plan is at its limit. */
+  force: boolean;
+  /** What a pending move waits for, as its PC last said. */
+  waiting: string | null;
+  /** The best plan, which its PC isn't set up for: it stays where it is. */
+  missing: string | null;
+};
+
+/** Why a loop is moving, or isn't. */
+function moveNote(p: LoopPlace, machine: string, name: (id: string) => string): string | null {
+  if (p.to && p.pending) {
+    if (p.force) return `moving to ${name(p.to)} now: ${name(p.on)} is at its limit`;
+    return `moving to ${name(p.to)} at a quiet moment between runs${p.waiting ? ` (waiting: ${p.waiting})` : ''}`;
+  }
+  if (p.to) return `moves to ${name(p.to)} between runs`;
+  if (p.missing) return `stays: ${machine} isn't set up for ${name(p.missing)} (Sign in there on its row)`;
+  return null;
+}
+
 /** Where a loop's session is, or is going. */
-function RunningOn({ loop, names, best }: { loop: LoopView; names: Record<string, string>; best: string | null }) {
+function RunningOn({ loop, place, names }: { loop: LoopView; place: LoopPlace; names: Record<string, string> }) {
   const name = (id: string) => names[id] ?? id;
   const r = loop.resume;
-  if (r?.restart && r.status === null && r.subscription) {
-    return (
-      <Text size="xs" c="blue">
-        Moving to {name(r.subscription)}
-        {r.force ? ' now: its account is at its limit' : ' at a quiet moment between runs'}
-      </Text>
-    );
-  }
   if (r?.status === 'failed' && r.subscription) {
     return (
       <Text size="xs" c="red">
@@ -111,24 +132,24 @@ function RunningOn({ loop, names, best }: { loop: LoopView; names: Record<string
   if (loop.agentState === null || loop.agentState === 'stopped') {
     return (
       <Text size="xs" c="dimmed">
-        Session closed{best ? `: opens on ${name(best)} when resumed` : ''}
+        Session closed{place.target ? `: opens on ${name(place.target)} when resumed` : ''}
       </Text>
     );
   }
-  const now = loop.subscriptionNow?.id ?? MAIN_SUBSCRIPTION;
+  const note = moveNote(place, loop.machine, name);
   return (
     <Group gap={6} wrap="nowrap">
       <Badge variant="light" tt="none" color="gray">
-        {name(now)}
+        {name(place.on)}
       </Badge>
       {loop.subscriptionNow?.auto && (
         <Text size="xs" c="dimmed">
           since <RelativeTime iso={loop.subscriptionNow.at} size="xs" c="dimmed" />
         </Text>
       )}
-      {best && best !== now && !loop.paused && (
-        <Text size="xs" c="dimmed">
-          moves to {name(best)} between runs
+      {note && (
+        <Text size="xs" c={place.pending ? 'blue' : 'dimmed'}>
+          {note}
         </Text>
       )}
     </Group>
@@ -267,9 +288,23 @@ export function SubscriptionsPage() {
     void save({ subscriptions: newKind === 'key' ? [...plans, ...keys, { id, name, apiKey: true }] : [...plans, { id, name }, ...keys] }).then(() => setNewName(''));
   };
   const remove = (s: Subscription) => void save({ subscriptions: list.filter((x) => x.id !== s.id), ...(reviewKey?.id === s.id ? { reviewsOn: null } : {}) });
-  const loopsOn = (id: string) => loops.filter((l) => l.agentState !== null && l.agentState !== 'stopped' && (l.subscriptionNow?.id ?? MAIN_SUBSCRIPTION) === id);
-  // A restart onto the plan it's already on (a new model, say) isn't a move.
-  const movingTo = (id: string) => loops.filter((l) => l.resume?.restart && l.resume.status === null && l.resume.subscription === id && (l.subscriptionNow?.id ?? MAIN_SUBSCRIPTION) !== id);
+  // Each loop on the best plan its own PC is set up for; the page's "best" is the best of all.
+  const tokensOn = new Map(machines.map((m) => [m.machine.toLowerCase(), m.tokens ?? null] as const));
+  const placeOf = (loop: LoopView): LoopPlace => {
+    const on = loop.subscriptionNow?.id ?? MAIN_SUBSCRIPTION;
+    const has = (id: string) => setUpOn(id, tokensOn.get(loop.machine.toLowerCase()));
+    const target = automatic ? pickSubscription(settings, subs.data?.usage ?? [], new Date(now), has) : MAIN_SUBSCRIPTION;
+    const r = loop.resume;
+    if (r?.restart && r.status === null && r.subscription && r.subscription !== on) {
+      return { on, target, to: r.subscription, pending: true, force: Boolean(r.force), waiting: r.waiting?.reason ?? null, missing: null };
+    }
+    const to = target && target !== on && !loop.paused ? target : null;
+    const missing = !to && automatic && best && best !== on && !has(best) ? best : null;
+    return { on, target, to, pending: false, force: false, waiting: null, missing };
+  };
+  // Each loop shows once: on the plan its session runs on now.
+  const loopsOn = (id: string) =>
+    loops.filter((l) => l.agentState !== null && l.agentState !== 'stopped' && (l.subscriptionNow?.id ?? MAIN_SUBSCRIPTION) === id).map((loop) => ({ loop, place: placeOf(loop) }));
 
   return (
     <>
@@ -357,9 +392,7 @@ export function SubscriptionsPage() {
                     next={automatic && Boolean(best) && r?.place === 1 && !r.fullUntil}
                     now={now}
                     loops={s.apiKey ? null : loopsOn(s.id)}
-                    moving={s.apiKey ? [] : movingTo(s.id)}
                     names={names}
-                    bestPlan={best}
                     saving={saving}
                     reviews={reviewKey?.id === s.id}
                     signIns={signIns.filter((x) => x.subscription === s.id)}
@@ -450,7 +483,7 @@ export function SubscriptionsPage() {
                       <Text size="sm">{loop.machine}</Text>
                     </Table.Td>
                     <Table.Td>
-                      <RunningOn loop={loop} names={names} best={best} />
+                      <RunningOn loop={loop} place={placeOf(loop)} names={names} />
                     </Table.Td>
                   </Table.Tr>
                 ))}
@@ -505,9 +538,7 @@ function AccountRow({
   next,
   now,
   loops,
-  moving,
   names,
-  bestPlan,
   saving,
   reviews,
   signIns,
@@ -529,12 +560,8 @@ function AccountRow({
   next: boolean;
   now: number;
   /** Loops whose session runs on it now; null for an API key. */
-  loops: LoopView[] | null;
-  /** Loops on their way to it, at their next quiet moment. */
-  moving: LoopView[];
+  loops: { loop: LoopView; place: LoopPlace }[] | null;
   names: Record<string, string>;
-  /** Where loops go now, if anywhere. */
-  bestPlan: string | null;
   saving: boolean;
   /** An API key that reviews run on. */
   reviews: boolean;
@@ -642,7 +669,7 @@ function AccountRow({
         )}
       </Table.Td>
       <Table.Td maw={320}>
-        <LoopTags loops={loops} moving={moving} names={names} best={bestPlan} />
+        <LoopTags loops={loops} names={names} />
       </Table.Td>
       <Table.Td>
         {sub.id !== MAIN_SUBSCRIPTION && (
@@ -657,8 +684,8 @@ function AccountRow({
   );
 }
 
-/** The loops on a plan as tags that open them, and the ones on their way to it. */
-function LoopTags({ loops, moving, names, best }: { loops: LoopView[] | null; moving: LoopView[]; names: Record<string, string>; best: string | null }) {
+/** The loops on a plan as tags that open them. One that's moving says where to, and its tip why. */
+function LoopTags({ loops, names }: { loops: { loop: LoopView; place: LoopPlace }[] | null; names: Record<string, string> }) {
   if (loops === null) {
     return (
       <Text size="sm" c="dimmed">
@@ -666,7 +693,7 @@ function LoopTags({ loops, moving, names, best }: { loops: LoopView[] | null; mo
       </Text>
     );
   }
-  if (!loops.length && !moving.length) {
+  if (!loops.length) {
     return (
       <Text size="xs" c="dimmed">
         None
@@ -674,27 +701,21 @@ function LoopTags({ loops, moving, names, best }: { loops: LoopView[] | null; mo
     );
   }
   const name = (id: string) => names[id] ?? id;
-  const where = (l: LoopView) => `${l.project ?? 'No project'} on ${l.machine}`;
-  const label = (l: LoopView) => l.title ?? l.name;
   return (
     <Group gap={4}>
-      {loops.map((l) => {
-        const on = l.subscriptionNow?.id ?? MAIN_SUBSCRIPTION;
-        const to = l.resume?.restart && l.resume.status === null && l.resume.subscription ? l.resume.subscription : !l.paused ? best : null;
-        const leaving = to && to !== on ? to : null;
-        const tip = [where(l), l.paused ? 'paused' : null, leaving ? `moves to ${name(leaving)} between runs` : null].filter(Boolean).join(' · ');
-        return <LoopTag key={l.id} loop={l} label={label(l)} maw={200} color={l.paused ? 'gray' : 'violet'} tip={`${tip}. Open it on the Loops tab.`} />;
+      {loops.map(({ loop: l, place }) => {
+        const tip = [`${l.project ?? 'No project'} on ${l.machine}`, l.paused ? 'paused' : null, moveNote(place, l.machine, name)].filter(Boolean).join(' · ');
+        return (
+          <LoopTag
+            key={l.id}
+            loop={l}
+            label={`${l.title ?? l.name}${place.to ? ` → ${name(place.to)}` : ''}`}
+            maw={place.to ? 260 : 200}
+            color={l.paused ? 'gray' : 'violet'}
+            tip={`${tip}. Open it on the Loops tab.`}
+          />
+        );
       })}
-      {moving.map((l) => (
-        <LoopTag
-          key={`moving-${l.id}`}
-          loop={l}
-          label={label(l)}
-          maw={200}
-          variant="outline"
-          tip={`${where(l)} · moving here from ${name(l.subscriptionNow?.id ?? MAIN_SUBSCRIPTION)}${l.resume?.force ? ' now: that account is at its limit' : ' at a quiet moment between runs'}. Open it on the Loops tab.`}
-        />
-      ))}
     </Group>
   );
 }
