@@ -46,6 +46,8 @@ import {
   type LoopRunDetailResponse,
   type LoopUpdateInput,
   type LoopCadenceAllResponse,
+  type LoopSetAllInput,
+  type LoopSetAllResponse,
   type LoopView,
   type LoopsResponse,
   type SubscriptionsInput,
@@ -221,6 +223,7 @@ export const api = {
   updateLoop: (id: string, change: Omit<LoopUpdateInput, 'id'>) => request<{ loop: LoopView }>('/loops/update', { method: 'POST', body: { id, ...change } }),
   /** One cadence for every loop of a project. */
   setProjectCadence: (project: string, cadenceSeconds: number) => request<LoopCadenceAllResponse>('/loops/cadence', { method: 'POST', body: { project, cadenceSeconds } }),
+  setAllLoops: (change: LoopSetAllInput) => request<LoopSetAllResponse>('/loops/set-all', { method: 'POST', body: change }),
   commentOnLoop: (id: string, text: string) => request<LoopCommentResponse>('/loops/comment', { method: 'POST', body: { id, text } }),
   loopDrafts: (signal?: AbortSignal) => request<LoopDraftsResponse>('/loops/new', { signal }),
   saveLoopDraft: (input: LoopDraftInput) => request<LoopDraftResponse>('/loops/new', { method: 'POST', body: input }),
