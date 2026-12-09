@@ -45,7 +45,7 @@ import {
   loopAsks,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Group, Indicator, Loader, Pagination, Paper, Popover, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, Group, Indicator, Loader, Pagination, Paper, Popover, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFilePlus, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { IconChevronDown, IconChevronRight, IconCrown } from '@tabler/icons-react';
@@ -2278,8 +2278,49 @@ function LastRunPanel({ tint, current, last, children }: { tint: string | null; 
   );
 }
 
+/**
+ * Folded cards: only their head shows. Stopped and paused loops start folded, the rest open; the
+ * person's choice is kept per loop and per section, so a loop that runs again comes back open.
+ */
+const FOLDS_KEY = 'am-loops-folded';
+let folds: Record<string, boolean> | null = null;
+function foldsNow(): Record<string, boolean> {
+  if (folds) return folds;
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(FOLDS_KEY) ?? '{}');
+    folds = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, boolean>) : {};
+  } catch {
+    folds = {};
+  }
+  return folds;
+}
+function saveFold(key: string, folded: boolean, byDefault: boolean) {
+  const next = { ...foldsNow() };
+  if (folded === byDefault) delete next[key];
+  else next[key] = folded;
+  folds = next;
+  try {
+    if (Object.keys(next).length) localStorage.setItem(FOLDS_KEY, JSON.stringify(next));
+    else localStorage.removeItem(FOLDS_KEY);
+  } catch {
+    // Storage full or off: the choice lasts until the page reloads.
+  }
+}
+
 function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: LoopView; loops: LoopView[]; asks: Feedback[]; now: number; open: boolean; all: LoopsTotals; onChanged: () => void }) {
   const status = statusOf(loop, now);
+  const still = status === 'stopped' || status === 'paused';
+  const foldKey = `${loop.id}:${still ? 'still' : 'running'}`;
+  const [, refold] = useState(0);
+  const folded = foldsNow()[foldKey] ?? still;
+  const setFolded = (f: boolean) => {
+    saveFold(foldKey, f, still);
+    refold((n) => n + 1);
+  };
+  // Opened from a link or the Dispatch map: it unfolds.
+  useEffect(() => {
+    if (open && folded) setFolded(false);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const problem = loopProblem(loop, status, now);
   const switched = switchedModel(loop);
   // On a phone the card's padding is smaller; the layout itself follows the card's width (styles.css).
@@ -2370,7 +2411,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
   );
 
   return (
-    <Paper ref={ref} id={`loop-${loop.id}`} withBorder radius="md" p={compact ? 'sm' : 'md'} className="am-loop" data-status={status} data-problem={problem?.level} component="article" aria-label={`Loop ${loop.name}`}>
+    <Paper ref={ref} id={`loop-${loop.id}`} withBorder radius="md" p={compact ? 'sm' : 'md'} className="am-loop" data-status={status} data-problem={problem?.level} data-folded={folded || undefined} component="article" aria-label={`Loop ${loop.name}`}>
       <div className="am-loop-head">
         <div className="am-loop-head-ring">
           <Ring loop={loop} status={status} now={now} colorOf={all.colorOf} onOpen={openRun} />
@@ -2462,8 +2503,16 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
               </ActionIcon>
             </Tooltip>
           )}
+          <Tooltip label={folded ? 'Unfold: its last run, stats and tabs' : 'Fold it to this row'}>
+            <ActionIcon variant="subtle" color="gray" size={30} onClick={() => setFolded(!folded)} aria-expanded={!folded} aria-controls={`loop-${loop.id}-body`} aria-label={folded ? `Unfold ${loop.name}` : `Fold ${loop.name}`}>
+              <IconChevronDown size={16} style={{ transform: folded ? 'rotate(-90deg)' : undefined, transition: 'transform 150ms' }} />
+            </ActionIcon>
+          </Tooltip>
         </div>
       </div>
+
+      {!folded && (
+      <div id={`loop-${loop.id}-body`} className="am-loop-body">
 
       {problem ? <ProblemAlert loop={loop} problem={problem} onChanged={onChanged} /> : <ClearedAskWhy loop={loop} now={now} />}
       {switched && (
@@ -2577,6 +2626,8 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           <FinishedWork loop={loop} />
         </Tabs.Panel>
       </Tabs>
+      </div>
+      )}
     </Paper>
   );
 }
@@ -2647,6 +2698,32 @@ function ProjectCadence({ project, loops, onChanged }: { project: string; loops:
   );
 }
 
+/** One of the page's two sections of loop cards: a divider with its name and count, then the cards. */
+function LoopsSection({ title, count, about, mt, children }: { title: string; count: number; about: string; mt?: 'xl'; children: ReactNode }) {
+  return (
+    <Box component="section" aria-label={title} mt={mt}>
+      <Divider
+        mb="sm"
+        labelPosition="left"
+        label={
+          <Group gap={8} wrap="nowrap">
+            <Text size="sm" fw={650} c="var(--mantine-color-text)">
+              {title}
+            </Text>
+            <Badge size="sm" variant="light" color="gray" tt="none" style={NUMERIC}>
+              {count}
+            </Badge>
+            <Text size="xs" c="dimmed" visibleFrom="sm">
+              {about}
+            </Text>
+          </Group>
+        }
+      />
+      {children}
+    </Box>
+  );
+}
+
 export function LoopsPage() {
   const { params, update } = useUrlState();
   const project = params.get('project');
@@ -2678,6 +2755,11 @@ export function LoopsPage() {
   // A project's lead comes right after loops that need the person, ahead of the loops it hands work to.
   const order = (l: LoopView) => (l.lead ? Math.min(rank(l), 1) - 0.5 : rank(l));
   const shownLoops = [...loops].sort((a, b) => order(a) - order(b));
+  // Two sections: loops something runs (idle between runs too) on top; stopped and paused ones below.
+  const still = (l: LoopView) => statuses.get(l.id) === 'stopped' || statuses.get(l.id) === 'paused';
+  const runningLoops = shownLoops.filter((l) => !still(l));
+  const stillLoops = shownLoops.filter(still);
+  const card = (l: LoopView) => <LoopCard key={l.id} loop={l} loops={data?.loops ?? loops} asks={asks.get(l.id) ?? []} now={now} open={l.id === openId} all={all} onChanged={refresh} />;
   // Each project with a lead gets its map of the work the lead hands out, above the cards.
   const leads = loops.filter((l) => l.lead && l.project);
   const look = useCallback(
@@ -2767,11 +2849,24 @@ export function LoopsPage() {
               onOpen={(id) => update({ id })}
             />
           ))}
-          <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md" style={{ alignItems: 'start' }}>
-            {shownLoops.map((l) => (
-              <LoopCard key={l.id} loop={l} loops={data?.loops ?? loops} asks={asks.get(l.id) ?? []} now={now} open={l.id === openId} all={all} onChanged={refresh} />
-            ))}
-          </SimpleGrid>
+          <LoopsSection title="Running" count={runningLoops.length} about="Something runs these, including loops idle between runs.">
+            {runningLoops.length ? (
+              <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md" style={{ alignItems: 'start' }}>
+                {runningLoops.map(card)}
+              </SimpleGrid>
+            ) : (
+              <Text size="sm" c="dimmed">
+                No loop is running.
+              </Text>
+            )}
+          </LoopsSection>
+          {stillLoops.length > 0 && (
+            <LoopsSection title="Stopped or paused" count={stillLoops.length} about="Nothing runs these: their session ended or stopped reporting, or you paused them." mt="xl">
+              <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md" style={{ alignItems: 'start' }}>
+                {stillLoops.map(card)}
+              </SimpleGrid>
+            </LoopsSection>
+          )}
         </>
       )}
     </>

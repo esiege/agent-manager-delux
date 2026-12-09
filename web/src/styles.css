@@ -2296,6 +2296,12 @@ button.am-review-row:hover {
   flex-direction: column;
   gap: 10px;
 }
+/* Everything under the head: hidden while the card is folded. */
+.am-loop-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
 
 .am-loop-head {
   display: grid;
