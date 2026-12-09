@@ -360,6 +360,8 @@ export interface AgentctlState {
   autoUpdate: boolean;
   /** True when messages are on (agentctl install --allow-messages): it may open sessions the owner asks for. Missing from older agentctl. */
   messages?: boolean;
+  /** True when approvals are on (agentctl install --allow-approvals): the owner resolves its sessions' prompts from the site. Missing from older agentctl. */
+  approvals?: boolean;
   /** The last self-update it tried, if any. */
   update?: AgentctlUpdateAttempt;
 }
@@ -417,6 +419,44 @@ export interface MachineRecord {
   system?: SystemUsage;
   /** The accounts' user variables saved on it (CLAUDE_SUB_*), by name, at its last heartbeat. Missing from older agentctl. */
   tokens?: string[];
+  /** The owner's latest ask to turn approvals on here, and how it went. */
+  approvalsAsk?: ApprovalsAsk;
+}
+
+export const APPROVALS_ASK_STATUSES = ['asked', 'opened', 'on', 'declined', 'failed'] as const;
+/** asked: waiting for the PC's heartbeat; opened: its window asks there; on, declined, failed: its answer. */
+export type ApprovalsAskStatus = (typeof APPROVALS_ASK_STATUSES)[number];
+
+/**
+ * The owner asked a PC to turn approvals on. The PC opens a window that asks whoever is at it,
+ * and only a Y there turns them on: the site can't turn them on by itself.
+ */
+export interface ApprovalsAsk {
+  askedAt: string;
+  by: string;
+  status: ApprovalsAskStatus;
+  /** When the status last changed. */
+  at: string;
+  /** Why it failed, in one line. */
+  reason?: string;
+}
+
+/** POST /api/v1/agentctl/approvals, as the owner. */
+export interface ApprovalsAskInput {
+  machine: string;
+}
+
+export interface ApprovalsAskResponse {
+  ok: true;
+  ask: ApprovalsAsk;
+}
+
+/** POST /api/v1/agentctl/approvals-ack, with a machine key: the PC's word on an ask. */
+export interface ApprovalsAckInput {
+  machine: string;
+  askedAt: string;
+  status: Exclude<ApprovalsAskStatus, 'asked'>;
+  reason?: string;
 }
 
 /** GET /api/v1/agentctl, as the owner: the deployed agentctl, the update request, and every PC. */
@@ -1180,6 +1220,8 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   signIns?: import('./subscriptions').SignInOrder[];
   /** Accounts this PC should ping for their limits: agentctl runs Claude Code once on each, with no window. */
   pings?: import('./subscriptions').PingOrder[];
+  /** The owner asked this PC to turn approvals on: agentctl opens a window that asks there (only with messages on). */
+  approvals?: { askedAt: string };
 }
 
 /** One loop to resume: agentctl reopens the session that ran it, in its own folder, and asks it to carry on. */

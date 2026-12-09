@@ -2305,12 +2305,14 @@ button.am-review-row:hover {
 
 .am-loop-head {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  /* The tagline and where it runs get the width under the name and the actions, read whole. */
+  /* The name keeps a floor: many actions (a stopped loop's Resume) wrap rather than squeeze it to a letter a line. */
+  grid-template-columns: auto minmax(12rem, 1fr) auto;
+  /* The tagline, where it runs and how a resume went get the width under the name and the actions, read whole. */
   grid-template-areas:
     'ring ident actions'
     'ring tagline tagline'
-    'ring where where';
+    'ring where where'
+    'ring note note';
   gap: 2px var(--mantine-spacing-md);
   align-items: center;
 }
@@ -2331,6 +2333,11 @@ button.am-review-row:hover {
 
 .am-loop-where {
   grid-area: where;
+  min-width: 0;
+}
+
+.am-loop-resume-note {
+  grid-area: note;
   min-width: 0;
 }
 
@@ -2531,6 +2538,7 @@ button.am-review-row:hover {
       'ring ident'
       'ring tagline'
       'ring where'
+      'ring note'
       'ring actions';
   }
 
@@ -2555,6 +2563,7 @@ button.am-review-row:hover {
       'ring ident'
       'tagline tagline'
       'where where'
+      'note note'
       'actions actions';
     gap: 4px var(--mantine-spacing-sm);
   }

@@ -930,9 +930,10 @@ function Stat({ label, children, note, className }: { label: ReactNode; children
 /**
  * A loop whose agent is gone: copies what to type into a new Claude Code session in the project.
  * The loop is the project's and its name's, so that session carries on with its instructions,
- * comments and history.
+ * comments and history. Gives its buttons, for the card's actions, and a line on how a resume is
+ * going, which the card shows across its width so the name keeps its room.
  */
-function RestartLoop({ loop, onChanged }: { loop: LoopView; onChanged: () => void }) {
+function useRestartLoop(loop: LoopView, onChanged: () => void) {
   const [busy, setBusy] = useState(false);
   const cadence = cadenceFlag(loop.cadenceSeconds ?? 1800);
   const prompt =
@@ -969,8 +970,8 @@ function RestartLoop({ loop, onChanged }: { loop: LoopView; onChanged: () => voi
         : r.sentAt
           ? `${r.machine} is reopening it…`
           : `Waiting for ${r.machine} to pick it up…`;
-  return (
-    <Stack gap={2} align="flex-end" maw={300}>
+  return {
+    buttons: (
       <Group gap={4} wrap="nowrap">
         <Tooltip label={`Reopens the session that ran it on ${loop.machine}, in a window of its own, and asks it to carry on. Needs messages on there (agentctl install --allow-messages).`} multiline maw={280}>
           <Button size="xs" variant="light" loading={busy || Boolean(waiting)} leftSection={<IconPlayerPlayFilled size={14} />} onClick={() => void resume()}>
@@ -983,18 +984,18 @@ function RestartLoop({ loop, onChanged }: { loop: LoopView; onChanged: () => voi
           </ActionIcon>
         </Tooltip>
       </Group>
-      {state && (
-        <Text size="xs" c={r?.status === 'failed' ? 'red' : 'dimmed'} ta="right">
-          {state}{' '}
-          {waiting && (
-            <Anchor component="button" type="button" size="xs" onClick={() => void resume(true)}>
-              Call off
-            </Anchor>
-          )}
-        </Text>
-      )}
-    </Stack>
-  );
+    ),
+    note: state && (
+      <Text size="xs" c={r?.status === 'failed' ? 'red' : 'dimmed'}>
+        {state}{' '}
+        {waiting && (
+          <Anchor component="button" type="button" size="xs" onClick={() => void resume(true)}>
+            Call off
+          </Anchor>
+        )}
+      </Text>
+    ),
+  };
 }
 
 /** The loop's name, which the owner can change: the agent still runs it by its own name, and is shown this one at each run as what the loop is for. */
@@ -2352,6 +2353,9 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const problem = loopProblem(loop, status, now);
   const switched = switchedModel(loop);
+  // With its agent gone, a new session in the project picks it up by its name, history and all.
+  const restart = useRestartLoop(loop, onChanged);
+  const restartable = status === 'stopped' && !loop.paused;
   // On a phone the card's padding is smaller; the layout itself follows the card's width (styles.css).
   const compact = useMediaQuery('(max-width: 36em)', false, { getInitialValueInEffect: false });
   const [tab, setTab] = useState<string | null>(open ? 'instructions' : null);
@@ -2446,7 +2450,8 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           <Ring loop={loop} status={status} now={now} colorOf={all.colorOf} onOpen={openRun} />
         </div>
         <div className="am-loop-ident">
-          <Group gap={6} wrap="nowrap" align="center" className="am-loop-name-row">
+          {/* Short on room, the badges go under the name rather than squeeze it. */}
+          <Group gap={6} wrap="wrap" align="center" className="am-loop-name-row">
             <LoopTitle loop={loop} busy={busy} onRename={(title) => change({ title }, title ? `Renamed to ${title}` : `Back to ${loop.name}`, true)} />
             {loop.lead && (
               <Tooltip label={`${loop.project}'s lead loop: it gives every task an owner and hands work to the other loops, and doesn't build. The panel above the cards shows what it handed out.`} multiline maw={300}>
@@ -2473,9 +2478,9 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           </Anchor>{' '}
           on {loop.machine}
         </Text>
+        {restartable && restart.note && <div className="am-loop-resume-note">{restart.note}</div>}
         <div className="am-loop-actions">
-          {/* With its agent gone, a new session in the project picks it up by its name, history and all. */}
-          {status === 'stopped' && !loop.paused && <RestartLoop loop={loop} onChanged={onChanged} />}
+          {restartable && restart.buttons}
           <LoopReviewButton loop={loop} loops={loops} asks={asks} onChanged={onChanged} />
           {loop.project && (
             <Tooltip

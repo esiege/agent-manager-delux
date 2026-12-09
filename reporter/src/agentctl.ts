@@ -85,6 +85,7 @@ import { parseArgs, UsageError, type ParsedArgs } from './args';
 import { BUILT_UPDATE_LOG, noticeAfterUpdate, noticeDue, noticeText, parseUpdateLog, readNotice, versionOf, writeNotice } from './notice';
 import { ensureDaemon, runDaemon } from './daemon';
 import { signInReportCommand } from './signin';
+import { approvalsReportCommand } from './approvals';
 import { runReview, runTaskReview } from './review';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
@@ -2181,6 +2182,10 @@ async function main(argv: string[]): Promise<number> {
       case 'signin-report':
         // The sign-in window the heartbeat opened says how it went (signin.ts).
         await signInReportCommand(positional, flags);
+        return 0;
+      case 'approvals-report':
+        // The window that asked to turn approvals on says how it went (approvals.ts).
+        await approvalsReportCommand(positional);
         return 0;
       case 'version':
         console.log(`agentctl, instructions version ${INSTRUCTIONS_VERSION} (${INSTRUCTIONS_UPDATED})`);

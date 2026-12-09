@@ -9,7 +9,7 @@ import { heartbeat, report } from './handlers/ingest';
 import { agent, agents, me } from './handlers/read';
 import { createKey, listKeys, revokeKey } from './handlers/keys';
 import { deleteAlert, listAlerts, saveAlert, sweepAlerts, testAlert } from './handlers/alerts';
-import { agentctlStatus, requestAgentctlUpdate } from './handlers/agentctl';
+import { agentctlStatus, approvalsAck, askApprovals, requestAgentctlUpdate } from './handlers/agentctl';
 import { crashDetail, listCrashes, machineNames, postCrash, setMachineName, unrealCrash } from './handlers/crashes';
 import { ackMessage, inbox, sendMessage } from './handlers/messages';
 import { hideAgents } from './handlers/hide';
@@ -199,6 +199,8 @@ register('blocker', 'GET', 'v1/blocker', legacyBlocker);
 
 register('agentctlStatus', 'GET', 'v1/agentctl', agentctlStatus);
 register('requestAgentctlUpdate', 'POST', 'v1/agentctl/update', requestAgentctlUpdate);
+register('askApprovals', 'POST', 'v1/agentctl/approvals', askApprovals);
+register('approvalsAck', 'POST', 'v1/agentctl/approvals-ack', approvalsAck);
 
 register('sendMessage', 'POST', 'v1/messages', sendMessage);
 register('inbox', 'POST', 'v1/inbox', inbox);
