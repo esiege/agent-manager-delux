@@ -33,7 +33,7 @@ import type { Config } from './config';
 import { logLine } from './files';
 import { looksLikeClaude } from './memory';
 import { isAlive, processTable, type Proc } from './proc';
-import { listSessions, listSubagents, readContext, removeSubagent, writeSession, type SessionRecord } from './sessions';
+import { listSessions, listSubagents, readContext, removeSubagent, writeSession, type SessionRecord, type SubagentRecord } from './sessions';
 import { post } from './send';
 import { transcriptOf } from './review';
 
@@ -300,15 +300,45 @@ export function sessionBusy(a: SessionActivity): string | null {
   return null;
 }
 
+/**
+ * How long a helper agent's transcript must have been still before a restart stops waiting for it.
+ * A helper that ended without its stop hook (a background one cut off, say) leaves its record
+ * behind, and a working one writes to its transcript at each step: even a long command is under 10 minutes.
+ */
+const HELPER_STILL_MS = 20 * 60_000;
+
+/** With no transcript of its own to go by, a helper this long since it started is taken as gone. */
+const HELPER_MAX_MS = 2 * 60 * 60_000;
+
+/** Where Claude Code writes a helper agent's transcript: in a folder named for its session's, beside it. */
+export function helperTranscript(sessionTranscript: string, subagentId: string): string {
+  return join(sessionTranscript.replace(/\.jsonl$/, ''), 'subagents', `agent-${subagentId}.jsonl`);
+}
+
+/** Whether a helper's record is of one still working: its transcript changed lately (`changedAt`, ms), else it started lately. */
+export function helperLive(sub: Pick<SubagentRecord, 'startedAt'>, changedAt: number | null, now: number): boolean {
+  if (changedAt !== null) return now - changedAt < HELPER_STILL_MS;
+  const started = Date.parse(sub.startedAt);
+  return Number.isNaN(started) || now - started < HELPER_MAX_MS;
+}
+
+const changedAt = (file: string): number | null => {
+  try {
+    return statSync(file).mtimeMs;
+  } catch {
+    return null;
+  }
+};
+
 function activityOf(session: SessionRecord, now = Date.now()): SessionActivity {
   const context = readContext(session.sessionId);
-  let still: number | null = null;
-  try {
-    if (context.usagePath) still = now - statSync(context.usagePath).mtimeMs;
-  } catch {
-    // No transcript to go by.
-  }
-  const helpers = listSubagents(session.sessionId).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  const transcript = context.usagePath ?? null;
+  const at = transcript ? changedAt(transcript) : null;
+  const still = at === null ? null : now - at;
+  // Records of helpers gone quiet long ago don't hold a restart: their stop never came.
+  const helpers = listSubagents(session.sessionId)
+    .filter((sub) => helperLive(sub, transcript ? changedAt(helperTranscript(transcript, sub.subagentId)) : null, now))
+    .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const oldest = helpers[0] ? { type: helpers[0].agentType, startedAt: helpers[0].startedAt } : null;
   return { runGoing: Boolean(context.loop), helpers: helpers.length, oldestHelper: oldest, transcriptStillMs: still };
 }
