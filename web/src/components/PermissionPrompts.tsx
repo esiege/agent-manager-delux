@@ -2,7 +2,7 @@
 // a permission prompt, or send a question to the Feedback tab to answer. agentctl on the session's
 // PC holds the prompt open for the decision (approvals must be on there).
 
-import { MESSAGE_TTL_SECONDS, isRunning, type AgentPermission, type AgentView, type AgentctlStatusResponse } from '@agent-manager-delux/shared';
+import { MESSAGE_TTL_SECONDS, isRunning, type AgentPermission, type AgentView, type AgentctlStatusResponse, type ApprovalsAsk } from '@agent-manager-delux/shared';
 import { Alert, Anchor, Button, Code, Group, List, Loader, Stack, Text } from '@mantine/core';
 import { IconCheck, IconHandStop, IconMessageQuestion, IconShieldCheck, IconX } from '@tabler/icons-react';
 import { useState } from 'react';
@@ -11,6 +11,7 @@ import { api } from '../lib/api';
 import { notifyError } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
 
+import { ApprovalsLink } from './ApprovalsHelp';
 import { RelativeTime } from './Time';
 
 function feedbackPath(id: string): string {
@@ -150,73 +151,94 @@ export function PermissionPrompts({ agent, onChange, bare = false }: { agent: Pr
 /** An ask the PC hasn't answered in this long: its agentctl may be too old to know it. */
 const NO_WORD_MS = 5 * 60_000;
 
+/** What went wrong with the last ask, and what to do next, or nulls. */
+function askProblem(machine: string, ask: ApprovalsAsk | undefined, error: string | null): { problem: string | null; fix: string | null } {
+  if (error) return { problem: error, fix: null };
+  if (!ask) return { problem: null, fix: null };
+  if (ask.status === 'asked' && Date.now() - Date.parse(ask.askedAt) > NO_WORD_MS) {
+    return {
+      problem: `No word from ${machine} yet.`,
+      fix: `Its agentctl may be older than this: press Update all PCs on the Keys tab, then ask again. It also needs a session open there for its heartbeat to run.`,
+    };
+  }
+  if (ask.status === 'declined') return { problem: `Declined on ${machine}.`, fix: `Someone at ${machine} pressed N, or closed the window. Ask again when someone is there.` };
+  if (ask.status === 'failed') return { problem: ask.reason ?? `It failed on ${machine}.`, fix: `The window on ${machine} shows what went wrong, and stays open until a key is pressed there.` };
+  return { problem: null, fix: null };
+}
+
 /**
  * For a session stopped on a prompt this page can't see: asks its PC to turn approvals on. The PC
- * opens a window that asks whoever is there, Y or N; the site can't turn them on by itself.
+ * opens a window that asks whoever is there, Y or N; the site can't turn them on by itself. Each
+ * line about it opens what approvals are and mean (ApprovalsHelp.tsx).
  */
 function TurnOnApprovals({ machine }: { machine: string }) {
   const pcs = usePolling<AgentctlStatusResponse>('approvals-pcs', (signal) => api.agentctl(signal), { intervalMs: 10_000 });
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const m = pcs.data?.machines.find((x) => x.kind === 'claude-code' && x.machine.toLowerCase() === machine.toLowerCase());
   const ask = m?.approvalsAsk;
-  const how = (
-    <Anchor href="/instructions.md" target="_blank" size="sm">
-      How it works
-    </Anchor>
-  );
+  const messages = m?.agentctl.messages === true;
+  const { problem, fix } = askProblem(machine, ask, error);
+  const help = { machine, messages, problem, fix };
 
   async function askNow() {
     setBusy(true);
+    setError(null);
     try {
       await api.askApprovals(machine);
     } catch (err) {
-      notifyError(err, `Couldn't ask ${machine}`);
+      setError(`Couldn't ask ${machine}: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusy(false);
       pcs.refresh();
     }
   }
 
+  // Not loaded yet: say only what's sure.
+  if (!pcs.data && !pcs.error) {
+    return (
+      <Text size="sm" c="dimmed">
+        Open the session to answer its prompt.
+      </Text>
+    );
+  }
   if (m?.agentctl.approvals || ask?.status === 'on') {
     return (
       <Text size="sm" c="dimmed">
-        Open the session to answer its prompt. Approvals are on for {machine}, but this session started before they were: its prompts show here once it restarts.
+        Open the session to answer its prompt.{' '}
+        <ApprovalsLink {...help}>Approvals are on for {machine}</ApprovalsLink>, but this session started before they were: its prompts show here once it restarts.
       </Text>
     );
   }
-  if (!m || m.agentctl.messages !== true) {
+  if (!messages) {
     return (
       <Text size="sm" c="dimmed">
-        Open the session to answer its prompt. To answer prompts like this from here, turn on approvals on {machine}: <Code>agentctl install --allow-approvals</Code> {how}
+        Open the session to answer its prompt, or <ApprovalsLink {...help}>turn on approvals on {machine}</ApprovalsLink> to answer prompts like this from here.
       </Text>
     );
   }
-  const waiting = ask && (ask.status === 'asked' || ask.status === 'opened');
-  const status = !ask
-    ? null
-    : ask.status === 'asked'
-      ? Date.now() - Date.parse(ask.askedAt) > NO_WORD_MS
-        ? `No word from ${machine} yet. Its agentctl may be older than this: update it with Update all PCs on the Keys tab.`
-        : `Asked ${machine}: a window opens there at its next heartbeat.`
-      : ask.status === 'opened'
-        ? `A window on ${machine} asks to turn approvals on: press Y there.`
-        : ask.status === 'declined'
-          ? `Declined on ${machine}.`
-          : (ask.reason ?? `It failed on ${machine}.`);
+  const waiting = ask && (ask.status === 'asked' || ask.status === 'opened') && !problem;
+  const status = problem ?? (ask?.status === 'asked' ? `Asked ${machine}: a window opens there at its next heartbeat.` : ask?.status === 'opened' ? `A window on ${machine} asks to turn approvals on: press Y there.` : null);
   return (
     <Stack gap={6}>
       <Text size="sm" c="dimmed">
-        Open the session to answer its prompt, or turn on approvals on {machine} to answer prompts like this from here. A window opens there that asks first; nothing changes until someone presses Y. {how}
+        Open the session to answer its prompt, or <ApprovalsLink {...help}>turn on approvals on {machine}</ApprovalsLink> to answer prompts like this from here. A window opens there that asks first;
+        nothing changes until someone presses Y.
       </Text>
       <Group gap="xs">
         <Button size="xs" variant="light" leftSection={waiting ? <Loader size={12} /> : <IconShieldCheck size={14} />} loading={busy} disabled={Boolean(waiting)} onClick={() => void askNow()}>
-          {ask && !waiting ? 'Ask again' : `Turn on approvals on ${machine}`}
+          {ask || error ? 'Ask again' : `Turn on approvals on ${machine}`}
         </Button>
-        {status && (
-          <Text size="xs" c={ask?.status === 'failed' || ask?.status === 'declined' ? 'orange' : 'dimmed'}>
-            {status}
-          </Text>
-        )}
+        {status &&
+          (problem ? (
+            <ApprovalsLink {...help} size="xs" c="orange">
+              {status}
+            </ApprovalsLink>
+          ) : (
+            <Text size="xs" c="dimmed">
+              {status}
+            </Text>
+          ))}
       </Group>
     </Stack>
   );
