@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentView, TaskSummary } from '@agent-manager-delux/shared';
-import { columnTasks, draftTask, groupsOf, matchesSearch, nextPriority, projectSessions, sessionsOnTasks, summarizeProjects, taskRef, workTypeOf } from '../src/lib/tasks';
+import { boardSortAt, columnTasks, draftTask, groupsOf, matchesSearch, nextPriority, projectSessions, sessionsOnTasks, summarizeProjects, taskRef, workTypeOf } from '../src/lib/tasks';
 
 const task = (key: string, status: TaskSummary['status'], extra: Partial<TaskSummary> = {}): TaskSummary => ({
   id: key,
@@ -173,5 +173,23 @@ describe('a new task from one box of text', () => {
 describe('nextPriority', () => {
   it('steps Low, Medium, High and round again; Extra high goes on to Low', () => {
     expect([null, undefined, 'low', 'normal', 'high', 'extra-high'].map((p) => nextPriority(p as never))).toEqual(['high', 'high', 'normal', 'high', 'low', 'low']);
+  });
+});
+
+describe('boardSortAt', () => {
+  const card = (id: string, updatedAt: string) => ({ id, updatedAt }) as TaskSummary;
+  const held = { a: { at: '2026-12-01T00:00:00Z', until: '2026-12-09T12:00:00Z' } };
+
+  it('keeps a card whose priority was clicked where it was, until something changes it later', () => {
+    const sortAt = boardSortAt(held);
+    expect(sortAt(card('a', '2026-12-09T12:00:00Z'))).toBe('2026-12-01T00:00:00Z');
+    expect(sortAt(card('a', '2026-12-09T12:05:00Z'))).toBe('2026-12-09T12:05:00Z');
+    expect(sortAt(card('b', '2026-12-09T12:00:00Z'))).toBe('2026-12-09T12:00:00Z');
+  });
+
+  it('orders a column by it', () => {
+    const tasks = [card('a', '2026-12-09T12:00:00Z'), card('b', '2026-12-05T00:00:00Z')].map((t) => ({ ...t, key: `T-${t.id === 'a' ? 1 : 2}`, status: 'new' }) as TaskSummary);
+    expect(columnTasks('new', tasks, false).map((t) => t.id)).toEqual(['a', 'b']);
+    expect(columnTasks('new', tasks, false, boardSortAt(held)).map((t) => t.id)).toEqual(['b', 'a']);
   });
 });

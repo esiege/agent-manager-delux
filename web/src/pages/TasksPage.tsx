@@ -59,6 +59,8 @@ import {
   PRIORITY_COLOR,
   TASK_COLOR,
   nextPriority,
+  boardSortAt,
+  type HeldPlace,
   draftTask,
   columnOf,
   columnTasks,
@@ -588,6 +590,9 @@ export function TasksPage() {
   const [moved, setMoved] = useState<Record<string, TaskStatus>>({});
   /** Priorities clicked here and not yet in a load, the same way. */
   const [prioritized, setPrioritized] = useState<Record<string, TaskPriority>>({});
+  /** Cards whose priority was clicked here: they keep their place on the board until a reload. */
+  const [held, setHeld] = useState<Record<string, HeldPlace>>({});
+  const sortAt = useMemo(() => boardSortAt(held), [held]);
   /** Each card's save waiting for the clicks on its tag to stop. */
   const prioritySaves = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const [dragId, setDragId] = useState<string | null>(null);
@@ -683,11 +688,13 @@ export function TasksPage() {
   }
 
   /**
-   * A click on a card's tag: the card shows the new priority at once and keeps its place; it's saved
-   * once the clicks stop, and then sorts as the latest change, as any edit does.
+   * A click on a card's tag: the card shows the new priority at once and is saved once the clicks
+   * stop. It keeps its place while the board is open (the person's call: no shuffling under them);
+   * a reload, or a later change by anyone, sorts it as the latest change again.
    */
   function setPriority(task: TaskSummary, priority: TaskPriority) {
     setPrioritized((m) => ({ ...m, [task.id]: priority }));
+    setHeld((h) => (h[task.id] ? h : { ...h, [task.id]: { at: task.updatedAt, until: task.updatedAt } }));
     const saves = prioritySaves.current;
     clearTimeout(saves.get(task.id));
     saves.set(
@@ -695,7 +702,8 @@ export function TasksPage() {
       setTimeout(async () => {
         saves.delete(task.id);
         try {
-          await api.saveTask({ project: task.project, key: task.key, priority });
+          const res = await api.saveTask({ project: task.project, key: task.key, priority });
+          setHeld((h) => (h[task.id] ? { ...h, [task.id]: { ...h[task.id]!, until: res.stored.updatedAt } } : h));
           refresh();
         } catch (e) {
           if (!saves.has(task.id)) setPrioritized(({ [task.id]: _gone, ...rest }) => rest);
@@ -848,7 +856,7 @@ export function TasksPage() {
                   key={c.id}
                   id={c.id}
                   label={c.label}
-                  tasks={columnTasks(c.id, filtered, showDropped)}
+                  tasks={columnTasks(c.id, filtered, showDropped, sortAt)}
                   on={on}
                   dragId={dragId}
                   setDragId={setDragId}

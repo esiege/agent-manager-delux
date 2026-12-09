@@ -123,13 +123,28 @@ export function summarizeProjects(tasks: readonly TaskSummary[], on: Map<string,
 /**
  * A column's tasks in the order shown, every column the same: the latest activity first (the last
  * change of any kind: a move, an edit, a comment, which is the card's Modified stamp), then the
- * newer key.
+ * newer key. `sortAt` can give a card another time to sort by (one whose priority was clicked keeps
+ * its place while the board is open).
  */
-export function columnTasks(column: ColumnId, tasks: readonly TaskSummary[], showDropped: boolean): TaskSummary[] {
+export function columnTasks(column: ColumnId, tasks: readonly TaskSummary[], showDropped: boolean, sortAt: (t: TaskSummary) => string = (t) => t.updatedAt): TaskSummary[] {
   const statuses: readonly TaskStatus[] = COLUMNS.find((c) => c.id === column)!.statuses;
   const list = tasks.filter((t) => statuses.includes(t.status) && (showDropped || t.status !== 'dropped'));
-  return list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || compareTaskKeys(b.key, a.key));
+  return list.sort((a, b) => sortAt(b).localeCompare(sortAt(a)) || compareTaskKeys(b.key, a.key));
 }
+
+/** Where a card whose priority was clicked on the open board sorts: as it did before, until a later change. */
+export interface HeldPlace {
+  /** Its last change before the click. */
+  at: string;
+  /** Its change by the click, once saved: anything later lets it sort as usual. */
+  until: string;
+}
+
+/** The time a card sorts by on the board: its held place's while it has one, else its last change. */
+export const boardSortAt = (held: Readonly<Record<string, HeldPlace>>) => (t: TaskSummary): string => {
+  const h = held[t.id];
+  return h && t.updatedAt <= h.until ? h.at : t.updatedAt;
+};
 
 /** How a priority shows on a card; Normal shows nothing. */
 export const PRIORITY_COLOR: Record<TaskPriority, string | null> = { low: 'gray', normal: null, high: 'orange', 'extra-high': 'red' };
