@@ -9,7 +9,7 @@
 // is left alone), then the session is reopened as above.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { paths } from './paths';
 import {
@@ -33,6 +33,7 @@ import { looksLikeClaude } from './memory';
 import { isAlive, processTable, type Proc } from './proc';
 import { listSessions, listSubagents, readContext, removeSubagent, writeSession, type SessionRecord } from './sessions';
 import { post } from './send';
+import { transcriptOf } from './review';
 
 /** A loop name safe inside a double-quoted command-line argument: no quotes or shell specials. */
 export function safeLoopName(name: string): string {
@@ -202,6 +203,47 @@ export function clearOldLaunches(dir: string, loop: string, keep: string): void 
   }
 }
 
+/** The folder a session ran in, from the start of its transcript: Claude Code writes it on its lines. */
+export function transcriptCwd(file: string, bytes = 256 * 1024): string | null {
+  let text: string;
+  try {
+    const fd = openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(bytes);
+      text = buf.toString('utf8', 0, readSync(fd, buf, 0, bytes, 0));
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+  for (const line of text.split('\n')) {
+    if (!line.includes('"cwd"')) continue;
+    try {
+      const cwd = (JSON.parse(line) as { cwd?: unknown }).cwd;
+      if (typeof cwd === 'string' && cwd) return cwd;
+    } catch {
+      // A line cut off at the end of what was read.
+    }
+  }
+  return null;
+}
+
+/**
+ * A session this PC has no record of any more (older agentctl kept them two days after they ended):
+ * its id is the end of the loop's agent id, and its folder is in its transcript, while Claude Code
+ * still has it. Null when it doesn't.
+ */
+export function forgottenSession(order: Pick<LoopResumeOrder, 'agentId' | 'name'>, find: (sessionId: string) => string | null = transcriptOf): SessionRecord | null {
+  const sessionId = order.agentId.split('/').pop() ?? '';
+  if (!SESSION_ID.test(sessionId)) return null;
+  const file = find(sessionId);
+  const cwd = file ? transcriptCwd(file) : null;
+  if (!cwd) return null;
+  const at = new Date().toISOString();
+  return { sessionId, agentId: order.agentId, name: order.name, project: '', cwd, pid: null, startedAt: at, endedAt: at, details: {} };
+}
+
 /** How long a reopened session must last for Resume to count as working. */
 const SETTLE_MS = 20_000;
 
@@ -296,6 +338,7 @@ export async function resumeLoops(
   settleMs = SETTLE_MS,
   end: (pid: number | null) => Promise<string | null> = endClaude,
   activity: (s: SessionRecord) => SessionActivity = activityOf,
+  findTranscript: (sessionId: string) => string | null = transcriptOf,
 ): Promise<void> {
   const fails = (order: LoopResumeOrder) => (reason: string) => {
     logLine(`resume: ${order.name}: ${reason}`);
@@ -308,9 +351,10 @@ export async function resumeLoops(
       await fail(`Messages are off on ${config.machine}: run agentctl install --allow-messages there to let Resume reopen sessions`);
       continue;
     }
-    let session = listSessions().find((s) => s.agentId === order.agentId);
+    // A stopped session long ended may be on record no more: its conversation, if still there, will do.
+    let session = listSessions().find((s) => s.agentId === order.agentId) ?? (order.restart ? undefined : (forgottenSession(order, findTranscript) ?? undefined));
     if (!session) {
-      await fail(`${config.machine} no longer has a record of the session that ran it`);
+      await fail(`${config.machine} no longer has a record of the session that ran it${order.restart ? '' : ', and Claude Code there no longer has its conversation'}`);
       continue;
     }
     if (!session.endedAt && !order.restart) {

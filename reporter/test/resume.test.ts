@@ -9,6 +9,7 @@ import { isAlive } from '../src/proc';
 import {
   clearOldLaunches,
   endClaude,
+  forgottenSession,
   launchFiles,
   resumeCommand,
   resumeLoops,
@@ -16,11 +17,12 @@ import {
   resumeScript,
   safeLoopName,
   sessionBusy,
+  transcriptCwd,
   vscodeLink,
   vscodeResumeScript,
   type EndDeps,
 } from '../src/resume';
-import { readSession, writeSession, type SessionRecord } from '../src/sessions';
+import { listSessions, pruneSessions, readSession, writeContext, writeSession, type SessionRecord } from '../src/sessions';
 
 const SID = '91439573-c024-4665-8b04-85ac233e290c';
 
@@ -238,5 +240,72 @@ describe('resume', () => {
     expect(seen).not.toContain('CLAUDE_CODE_SESSION_ID=');
     expect(seen).toContain(`ARGS --resume ${SID} "/loop 30m go"`);
     expect(existsSync(done) && readFileSync(done, 'utf8').trim()).toBe('3');
+  });
+});
+
+describe('a session no longer on record', () => {
+  it('takes its folder from the start of its transcript', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agentctl-transcript-'));
+    try {
+      const file = join(dir, `${SID}.jsonl`);
+      const cwd = 'C:\\repos\\game';
+      writeFileSync(file, ['{"type":"summary","summary":"x"}', 'not json', JSON.stringify({ type: 'user', cwd, sessionId: SID }), ''].join('\n'));
+      expect(transcriptCwd(file)).toBe(cwd);
+      expect(transcriptCwd(join(dir, 'gone.jsonl'))).toBeNull();
+      const order = { agentId: `pc/claude/${SID}`, name: 'Dev loop' };
+      expect(forgottenSession(order, () => file)).toMatchObject({ sessionId: SID, agentId: order.agentId, cwd, pid: null, endedAt: expect.any(String) });
+      // Its conversation gone too, or an id that isn't one: nothing to reopen.
+      expect(forgottenSession(order, () => null)).toBeNull();
+      expect(forgottenSession({ ...order, agentId: 'pc/claude/x & calc' }, () => file)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.runIf(process.platform === 'win32')('reopens it from its transcript, but never restarts one it has no record of', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentctl-forgotten-'));
+    process.env.AGENT_MANAGER_HOME = home;
+    try {
+      const transcript = join(home, `${SID}.jsonl`);
+      writeFileSync(transcript, `{"type":"user","cwd":${JSON.stringify(home)}}\n`);
+      const config: Config = { url: 'http://127.0.0.1:9', key: 'k', machine: 'pc', messages: true };
+      const order: LoopResumeOrder = { loop: 'l1', agentId: `pc/claude/${SID}`, name: 'Dev loop', cadenceSeconds: 1200, runSettings: null };
+      const opened: string[] = [];
+      const open = async (command: { args: string[] }) => void opened.push(command.args.join(' '));
+      const quiet = () => ({ runGoing: false, helpers: 0, transcriptStillMs: null });
+      const end = async () => null;
+      await resumeLoops(config, [{ ...order, restart: true }], open, 0, end, quiet, () => transcript);
+      expect(opened).toEqual([]);
+      await resumeLoops(config, [order], open, 0, end, quiet, () => transcript);
+      expect(opened).toHaveLength(1);
+      const script = readdirSync(join(home, 'resume')).find((n) => n.endsWith('.cmd'))!;
+      const text = readFileSync(join(home, 'resume', script), 'utf8');
+      expect(text).toContain(`cd /d "${home}"`);
+      expect(text).toContain(`call claude --resume ${SID} "/loop 20m`);
+    } finally {
+      delete process.env.AGENT_MANAGER_HOME;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a session that ran a loop for 30 days after it ended, others for the days given', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentctl-prune-'));
+    process.env.AGENT_MANAGER_HOME = home;
+    try {
+      const now = Date.parse('2026-12-09T18:00:00.000Z');
+      const ended = (days: number) => new Date(now - days * 86_400_000).toISOString();
+      const record = (id: string, endedAt: string | null): SessionRecord => ({ sessionId: id, agentId: `pc/claude/${id}`, name: id, project: 'game', cwd: home, pid: null, startedAt: ended(40), endedAt, details: {} });
+      writeSession(record('plain-session-3d', ended(3)));
+      writeSession(record('loop-session-3d', ended(3)));
+      writeContext('loop-session-3d', { loopRan: { id: 'l1', name: 'Dev loop', every: null, at: ended(3) } });
+      writeSession(record('loop-session-31d', ended(31)));
+      writeContext('loop-session-31d', { loopRan: { id: 'l1', name: 'Dev loop', every: null, at: ended(31) } });
+      writeSession(record('open-session-01', null));
+      pruneSessions(2, 30, now);
+      expect(listSessions().map((s) => s.sessionId).sort()).toEqual(['loop-session-3d', 'open-session-01']);
+    } finally {
+      delete process.env.AGENT_MANAGER_HOME;
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
