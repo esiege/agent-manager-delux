@@ -1,7 +1,7 @@
 // A project's lead loop and the work it hands out, at the top of the Loops tab: the lead on the
 // left, a ribbon to each of the project's other loops as wide as the open tasks that loop owns (its
 // tasks' Loop: line, from the Tasks tab), and each loop's queue, what it finished in the last 24
-// hours and its latest run, as the bar its card draws. Folded (the default; opening it is
+// hours and its last runs, as its card's chart draws them, with what it's doing now. Folded (the default; opening it is
 // remembered for that project on this browser) it's "Dispatch": the map in small, work flowing
 // out from the lead, and two lines on what's moving and what's stuck.
 
@@ -37,6 +37,8 @@ export interface LoopLook {
   color: string;
   /** Nothing runs it now: paused, or its session is gone. */
   still: boolean;
+  /** What its run going now is doing, and since when (ms), as its card's ring says. */
+  doing?: { name: string; since: number } | null;
 }
 
 interface Row {
@@ -107,42 +109,62 @@ function took(seconds: number): string {
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 }
 
+/** How many of a loop's runs its row draws, newest on the right. */
+const RECENT_RUNS = 12;
+
+/** The runs a row draws: its last RECENT_RUNS, oldest first. */
+const recentRuns = (loop: LoopView) => loop.runs.slice(0, RECENT_RUNS).reverse();
+
 /**
- * A loop's latest run as the bar its card draws: split by what it was doing. Its length goes by the
- * square root of its time against the longest here, so a run of seconds is still a bar to read.
+ * A loop's last runs, as its card's chart draws them but small: a bar a run, as tall as the run
+ * against its longest one shown, and split by what it was doing. Under it, what the loop is doing
+ * now, or when it last ran.
  */
-function LatestRun({ loop, now, colorOf, longest }: { loop: LoopView; now: number; colorOf: (name: string) => string; longest: number }) {
-  const run = loop.runs[0];
-  if (!run) {
-    return (
-      <div className="am-lead-run">
-        <Text size="xs" c="dimmed">
-          No runs yet
-        </Text>
-      </div>
-    );
-  }
-  const parts = runParts(loop, run, now);
-  const seconds = runSpanSeconds(loop, run, now);
-  const going = runGoing(loop, run, now);
-  const ended = Date.parse(run.startedAt) + seconds * 1000;
-  const about = going ? `Running now, ${took(seconds)} so far` : `${run.idle ? 'Idle run' : 'Last run'}, ${took(seconds)}, ended ${formatAgo(now - ended)}`;
+function RecentRuns({ row, look, now, colorOf }: { row: Row; look: LoopLook; now: number; colorOf: (name: string) => string }) {
+  const loop = row.loop;
+  const runs = recentRuns(loop);
+  const longest = Math.max(1, ...runs.map((r) => runSpanSeconds(loop, r, now)));
+  const last = loop.runs[0];
+  const hungry = idleMostRuns(row, look.still);
+  const doing = look.doing;
+  const lastEnd = last ? Date.parse(last.startedAt) + runSpanSeconds(loop, last, now) * 1000 : null;
+  const line = doing ? (
+    <Group gap={5} wrap="nowrap">
+      <span className="am-lead-doing-dot" style={{ background: colorOf(doing.name) }} aria-hidden />
+      <Text size="xs" fw={500} style={{ whiteSpace: 'nowrap' }}>
+        {doing.name} · {took((now - doing.since) / 1000)}
+      </Text>
+    </Group>
+  ) : hungry ? (
+    <Text size="xs" c="orange" style={{ whiteSpace: 'nowrap' }}>
+      Idle in {row.idle} of {row.runs} runs today
+    </Text>
+  ) : (
+    <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+      {lastEnd ? `Last ran ${formatAgo(now - lastEnd)}` : 'No runs yet'}
+    </Text>
+  );
   return (
     <div className="am-lead-run">
-      <div className="am-loop-statusbar" data-running={going || undefined} style={{ width: `${Math.max(20, Math.sqrt(seconds / longest) * 100)}%` }} role="img" aria-label={`${about}: ${parts.map(([name, s]) => `${name} ${took(s)}`).join(', ')}`}>
-        {parts.length ? (
-          parts.map(([name, s]) => (
-            <Tooltip key={name} label={`${name}: ${took(s)}`} openDelay={100}>
-              <span style={{ flexGrow: s, background: colorOf(name) }} />
-            </Tooltip>
-          ))
-        ) : (
-          <span style={{ flexGrow: 1, background: 'var(--am-series-other)' }} />
-        )}
-      </div>
-      <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
-        {about}
-      </Text>
+      {runs.length > 0 && (
+        <div className="am-lead-runs" role="img" aria-label={`${shown(loop)}'s last ${runs.length} runs`}>
+          {runs.map((r) => {
+            const parts = runParts(loop, r, now);
+            const seconds = runSpanSeconds(loop, r, now);
+            const going = runGoing(loop, r, now);
+            const end = Date.parse(r.startedAt) + seconds * 1000;
+            const label = [`${r.idle ? 'Idle run' : 'Run'}, ${took(seconds)}, ${going ? 'going now' : `ended ${formatAgo(now - end)}`}`, ...parts.map(([name, sec]) => `${name} ${took(sec)}`)].join('\n');
+            return (
+              <Tooltip key={r.id} label={label} multiline style={{ whiteSpace: 'pre-line' }} openDelay={100}>
+                <span className="am-loop-bar" data-running={going || undefined} style={{ height: `${Math.max(12, Math.round((seconds / longest) * 100))}%` }}>
+                  {parts.length ? parts.map(([name, sec]) => <span key={name} style={{ flexGrow: sec, background: colorOf(name) }} />) : <span style={{ flexGrow: 1, background: 'var(--am-series-other)' }} />}
+                </span>
+              </Tooltip>
+            );
+          })}
+        </div>
+      )}
+      {line}
     </div>
   );
 }
@@ -198,8 +220,6 @@ export function LeadMap({
   const widths = counts.map((c) => (c ? Math.max(3, c * scale) : 1.5));
   const span = widths.reduce((a, b) => a + b, 0);
   let at = H / 2 - span / 2;
-  // Each loop's latest run is drawn against the longest of them.
-  const longestRun = Math.max(1, ...rows.map((r) => (r.loop.runs[0] ? runSpanSeconds(r.loop, r.loop.runs[0], now) : 0)));
   const leadLook = look(lead);
   const leadRuns = lead.days?.[today];
   const hungry = rows.filter((r) => idleMostRuns(r, look(r.loop).still)).map((r) => shown(r.loop));
@@ -328,7 +348,7 @@ export function LeadMap({
                     {r.q.done ? `, ${r.q.done} done in 24 h` : ''}
                   </Text>
                 </div>
-                <LatestRun loop={l} now={now} colorOf={colorOf} longest={longestRun} />
+                <RecentRuns row={r} look={lk} now={now} colorOf={colorOf} />
               </UnstyledButton>
             );
           })}
