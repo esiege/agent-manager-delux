@@ -475,6 +475,14 @@ export class CosmosStore implements Store {
     const fields = TASK_SUMMARY_FIELDS.map((f) => `c["${f}"]`).join(', ');
     return this.query<TaskSummary>('tasks', `SELECT ${fields} FROM c WHERE ARRAY_CONTAINS(@ids, c.id)`, [{ name: '@ids', value: [...new Set(ids)] }]);
   }
+  listUrgentTasks() {
+    const fields = TASK_SUMMARY_FIELDS.map((f) => `c["${f}"]`).join(', ');
+    return this.query<TaskSummary>(
+      'tasks',
+      `SELECT ${fields} FROM c WHERE (c.priority = 'high' OR c.priority = 'extra-high') AND (c.status = 'new' OR c.status = 'doing' OR c.status = 'blocked')`,
+      [],
+    );
+  }
   listTaskTexts() {
     return this.query<TaskText>('tasks', 'SELECT c.id, c.project, c["key"], c.title, c.body, c.agentName, c.createdAt FROM c', []);
   }

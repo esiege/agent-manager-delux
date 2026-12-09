@@ -177,6 +177,8 @@ export interface Store {
   listTasks(limit: number): Promise<TaskSummary[]>;
   /** These tasks (by id), without their body and history; ids with no task are left out. */
   getTaskSummaries(ids: string[]): Promise<TaskSummary[]>;
+  /** Every project's open tasks (New, In progress, Blocked) whose priority is High or Extra high, without their body and history. */
+  listUrgentTasks(): Promise<TaskSummary[]>;
   /** Every task's key, title and description, to find what they cite. */
   listTaskTexts(): Promise<TaskText[]>;
   deleteTask(id: string): Promise<void>;

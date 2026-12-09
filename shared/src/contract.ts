@@ -2401,6 +2401,12 @@ export interface LoopRunResponse extends WriteResponse<Loop> {
   cadenceLate?: { seconds: number; gapSeconds: number; runs?: number };
   /** Reviews asked and not handed over yet, oldest first, each with what to do. */
   reviews?: { id: string; prompt: string }[];
+  /**
+   * The open tasks of its project the person marked High or Extra high: its own, and those no loop
+   * owns (listed for its project's lead, or for every loop when there's none). Its warnings say the same.
+   * Missing when there are none.
+   */
+  urgentTasks?: import('./loops').UrgentTasks;
 }
 
 /** Who set a loop's cadence: the owner (on the Loops tab, or by asking an agent), auto (from its runs, which the owner turned on), or its agent's --every. */

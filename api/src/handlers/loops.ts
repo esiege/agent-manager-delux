@@ -7,6 +7,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   LIMITS,
+  urgentTasksFor,
+  urgentTasksNote,
+  type UrgentTasks,
   LOOP_ID,
   LOOP_STATUS_DEFAULT,
   LOOP_STATUS_MAX_SECONDS,
@@ -628,6 +631,8 @@ export const startLoopRun: Handler = async (req, ctx) => {
     warnings.push(...(await loopAsksNote(ctx, loop, key.name, ctx.now())));
   }
   if (loop.lead && loop.project) warnings.push(leadNote(loop.project));
+  const urgent = await urgentFor(ctx, loop);
+  if (urgent) warnings.push(urgent.note);
   const loopUrl = loopPage(publicOrigin(req, ctx.env), id);
   const body: LoopRunResponse = {
     ok: true,
@@ -639,6 +644,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
     comments: waiting,
     ...(cadenceLate ? { cadenceLate } : {}),
     ...(reviewsWaiting.length ? { reviews: reviewsWaiting.map((r) => ({ id: r.id, prompt: reviewPrompt(loop, r) })) } : {}),
+    ...(urgent ? { urgentTasks: urgent.tasks } : {}),
     warnings,
   };
   if (input.test) return ok(body);
@@ -968,6 +974,34 @@ async function askedCadence(ctx: Ctx, found: Loop, seconds: number, agent: Agent
 }
 
 /** What a lead loop is told at each run: its job, and where it sees the other loops' work. */
+/**
+ * The tasks of the loop's project the person marked High or Extra high that its run is told about
+ * (urgentTasksFor), and the note that tells it; null when there are none for it. The project's loops
+ * are read only when some of those tasks aren't this loop's. Best effort: a run never fails over it.
+ */
+async function urgentFor(ctx: Ctx, loop: Loop): Promise<{ tasks: UrgentTasks; note: string } | null> {
+  if (!loop.project) return null;
+  const project = loop.project.trim().toLowerCase();
+  try {
+    const tasks = (await ctx.store.listUrgentTasks()).filter((t) => t.project.trim().toLowerCase() === project);
+    if (!tasks.length) return null;
+    let urgent = urgentTasksFor(loop, tasks);
+    let hasLead = Boolean(loop.lead);
+    const mine = new Set(urgent.mine.map((t) => t.key));
+    if (tasks.some((t) => t.status === 'new' && !mine.has(t.key))) {
+      const loops = [loop, ...(await ctx.store.listLoops(MAX_LOOPS)).filter((l) => l.id !== loop.id && (l.project ?? '').trim().toLowerCase() === project)];
+      urgent = urgentTasksFor(loop, tasks, loops);
+      hasLead = loops.some((l) => l.lead);
+      // With a lead, the unowned ones are the lead's to give owners: the others aren't told.
+      if (hasLead && !loop.lead) urgent = { ...urgent, unowned: [] };
+    }
+    const note = urgentTasksNote(urgent, loop, hasLead);
+    return note ? { tasks: urgent, note } : null;
+  } catch {
+    return null;
+  }
+}
+
 export function leadNote(project: string): string {
   return (
     `This is ${project}'s lead loop (marked on the Loops tab). Give every open task one owner, ` +

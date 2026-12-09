@@ -4,6 +4,7 @@ import {
   type CreateKeyResponse,
   type HeartbeatResponse,
   type Loop,
+  type Task,
   type LoopCommentResponse,
   type LoopRunDetailResponse,
   type LoopCadenceAllResponse,
@@ -93,6 +94,62 @@ describe('lead loops', () => {
     const asked = await set({ lead: true, asked: true });
     expect(asked.status).toBe(200);
     expect((asked.body as WriteResponse<Loop>).stored.lead).toBe(true);
+  });
+});
+
+describe('urgent tasks at a run', () => {
+  const putTask = (key: string, priority: string | null, status: string, loop: string | null) =>
+    ctx.store.putTask({
+      id: `id-${key}`,
+      project: 'Twisted Vanworld',
+      key,
+      title: `Task ${key}`,
+      body: null,
+      bodyChars: 0,
+      status,
+      type: null,
+      group: null,
+      source: null,
+      note: null,
+      agentId: null,
+      agentName: null,
+      createdAt: clock.toISOString(),
+      updatedAt: clock.toISOString(),
+      startedAt: null,
+      doneAt: null,
+      history: [],
+      keyName: null,
+      ...(loop ? { loop } : {}),
+      ...(priority ? { priority } : {}),
+    } as Task);
+
+  it("tells a loop its own High and Extra high tasks to take first, and no loop when there are none", async () => {
+    expect((await run()).urgentTasks).toBeUndefined();
+    await putTask('T-1', 'high', 'new', 'Balance pass');
+    await putTask('T-2', 'extra-high', 'doing', 'balance pass loop');
+    await putTask('T-3', null, 'new', 'Balance pass');
+    await putTask('T-4', 'high', 'new', 'Boss pass');
+    tick(20);
+    const res = await run();
+    expect(res.urgentTasks?.mine.map((t) => t.key)).toEqual(['T-2', 'T-1']);
+    expect(res.warnings.find((w) => w.startsWith('PRIORITY'))).toContain('T-2  Extra high, in progress: Task T-2');
+    // T-4 is another loop's, once that loop exists.
+    await run({ name: 'Boss pass' });
+    tick(20);
+    expect((await run()).urgentTasks?.unowned).toEqual([]);
+  });
+
+  it("gives the unowned ones to the project's lead, or to every loop when it has none", async () => {
+    await putTask('T-7', 'high', 'new', null);
+    const first = await run();
+    expect(first.urgentTasks?.unowned.map((t) => t.key)).toEqual(['T-7']);
+    expect(first.warnings.join(' ')).toContain('agentctl tasks start <key>');
+    const lead = (await run({ name: 'Lead' })).stored;
+    await owner(updateLoop, '/api/v1/loops/update', { id: lead.id, lead: true });
+    tick(20);
+    expect((await run()).urgentTasks).toBeUndefined();
+    tick(20);
+    expect((await run({ name: 'Lead' })).warnings.join(' ')).toContain('give each one an owner');
   });
 });
 

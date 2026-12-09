@@ -383,6 +383,10 @@ export class MemoryStore implements Store {
     const wanted = new Set(ids);
     return (await this.listTasks(Number.MAX_SAFE_INTEGER)).filter((t) => wanted.has(t.id));
   }
+  async listUrgentTasks() {
+    const open = new Set(['new', 'doing', 'blocked']);
+    return (await this.listTasks(Number.MAX_SAFE_INTEGER)).filter((t) => (t.priority === 'high' || t.priority === 'extra-high') && open.has(t.status));
+  }
   async listTaskTexts() {
     return [...this.tasks.values()].map(({ id, project, key, title, body, agentName, createdAt }): TaskText => ({ id, project, key, title, body, agentName, createdAt }));
   }

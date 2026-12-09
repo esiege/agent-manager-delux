@@ -1097,6 +1097,8 @@ async function loopCommand(args: ParsedArgs) {
           instructions: loop.instructions,
           instructionsChanged: res.instructionsChanged,
           comments: res.comments,
+          // The person's High and Extra high tasks to take first (the warnings say the same).
+          urgentTasks: res.urgentTasks ?? null,
           warnings: res.warnings,
         }),
       );
