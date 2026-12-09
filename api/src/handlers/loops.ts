@@ -1100,17 +1100,21 @@ export const setAllLoops: Handler = async (req, ctx) => {
       if (input.effort === null) delete next.effort;
       else if (input.effort !== undefined) next.effort = input.effort;
       const settings = Object.keys(next).length ? next : null;
-      if (JSON.stringify(settings) !== JSON.stringify(loop.runSettings ?? null)) {
-        loop = { ...loop, runSettings: settings, runSettingsAt: at };
-        const agent = input.restart && loop.kind === 'claude-code' ? await ctx.store.getAgent(loop.agentId) : null;
-        if (agent && agent.state !== 'stopped') {
-          loop = { ...loop, resume: await resumeFor(ctx, loop, owner.login, at, true, false) };
-          restarting++;
-        }
+      if (JSON.stringify(settings) !== JSON.stringify(loop.runSettings ?? null)) loop = { ...loop, runSettings: settings, runSettingsAt: at };
+    }
+    // Saved settings reach a session only when it (re)starts: restart each open one that doesn't
+    // run with them yet, whether they changed now or earlier, unless a restart is already on its way.
+    const pending = Boolean(loop.runSettingsAt && !(loop.runSettingsAppliedAt && loop.runSettingsAppliedAt >= loop.runSettingsAt));
+    const ordered = Boolean(loop.resume && loop.resume.status === null);
+    if (input.restart && pending && !ordered && loop.kind === 'claude-code') {
+      const agent = await ctx.store.getAgent(loop.agentId);
+      if (agent && agent.state !== 'stopped') {
+        loop = { ...loop, resume: await resumeFor(ctx, loop, owner.login, at, true, false) };
+        restarting++;
       }
     }
     if (input.paused !== undefined) loop = { ...loop, paused: input.paused };
-    const shown = (l: Loop) => JSON.stringify([l.cadenceSeconds, l.autoCadence ?? false, l.runSettings ?? null, l.paused]);
+    const shown = (l: Loop) => JSON.stringify([l.cadenceSeconds, l.autoCadence ?? false, l.runSettings ?? null, l.paused, l.resume ?? null]);
     if (shown(loop) === shown(before)) {
       loops.push(before);
       continue;

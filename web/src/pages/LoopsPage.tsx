@@ -2675,8 +2675,20 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
 const DEFAULT_PICK = 'default';
 
 /**
+ * A loop whose saved model or effort its open session doesn't run with yet, and no restart is on its
+ * way for: what Set all loops' restart picks up (the API's rule).
+ */
+const settingsWaiting = (l: LoopView) =>
+  l.kind === 'claude-code' &&
+  l.agentState !== null &&
+  l.agentState !== 'stopped' &&
+  Boolean(l.runSettingsAt && !(l.runSettingsAppliedAt && l.runSettingsAppliedAt >= l.runSettingsAt)) &&
+  !(l.resume && l.resume.status === null);
+
+/**
  * Set all loops: the same cadence, model, effort or pause for every loop shown, each set as its
- * card would set it. A field left as is stays as each loop has it.
+ * card would set it. A field left as is stays as each loop has it. A session keeps the model and
+ * effort it started with, so restart (on unless unticked) puts them in between its runs.
  */
 function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project: string | null; onChanged: () => void }) {
   const [opened, setOpened] = useState(false);
@@ -2684,7 +2696,7 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
   const [model, setModel] = useState<string | null>(null);
   const [effort, setEffort] = useState<string | null>(null);
   const [running, setRunning] = useState<'keep' | 'pause' | 'resume'>('keep');
-  const [restart, setRestart] = useState(false);
+  const [restart, setRestart] = useState(true);
   const [busy, setBusy] = useState(false);
   const read = typed.trim() ? parseCadenceInput(typed) : null;
   const seconds = read && 'seconds' in read ? read.seconds : null;
@@ -2696,7 +2708,11 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
     ...(running !== 'keep' ? { paused: running === 'pause' } : {}),
   };
   const settings = model !== null || effort !== null;
-  const ready = Object.keys(change).length > 0 && !cadenceError;
+  // Open sessions whose saved model or effort they don't run with yet: a restart alone puts it in.
+  const waiting = loops.filter(settingsWaiting).length;
+  const restarts = restart && (settings || waiting > 0);
+  const onlyRestart = Object.keys(change).length === 0 && restarts;
+  const ready = (Object.keys(change).length > 0 || restarts) && !cadenceError;
   const paused = loops.filter((l) => l.paused).length;
   const which = project ? `all ${loops.length} loops of ${project}` : `all ${loops.length} loops`;
   const close = () => {
@@ -2705,17 +2721,21 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
     setModel(null);
     setEffort(null);
     setRunning('keep');
-    setRestart(false);
+    setRestart(true);
   };
   const apply = async () => {
     if (!ready) return;
     setBusy(true);
     try {
-      const res = await api.setAllLoops({ ids: loops.map((l) => l.id), ...change, ...(settings && restart ? { restart: true } : {}) });
+      const res = await api.setAllLoops({ ids: loops.map((l) => l.id), ...change, ...(restarts ? { restart: true } : {}) });
       const notes = [
-        `${res.changed} of ${loops.length} loops changed`,
+        ...(onlyRestart ? [] : [`${res.changed} of ${loops.length} loops changed`]),
         ...(seconds !== null ? ['their agents are told to reschedule'] : []),
-        ...(res.restarting ? [`${res.restarting} ${res.restarting === 1 ? 'session restarts' : 'sessions restart'} between runs to use the new model or effort`] : settings ? ['each session uses the new model or effort the next time it starts, resumes or restarts'] : []),
+        ...(res.restarting
+          ? [`${res.restarting} ${res.restarting === 1 ? 'session restarts' : 'sessions restart'} between runs to use its model and effort`]
+          : settings || onlyRestart
+            ? ['no open session restarts: each uses the model and effort the next time it starts or resumes']
+            : []),
       ];
       notifySuccess(notes.join('; '));
       close();
@@ -2776,10 +2796,13 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
               onChange={setEffort}
             />
           </Group>
-          {settings && (
+          {(settings || waiting > 0) && (
             <Checkbox
-              label="Restart their open sessions between runs, so they use it now"
-              description="Otherwise each session uses it the next time it starts, resumes or restarts."
+              label="Restart their open sessions between runs, so they use the model and effort now"
+              description={
+                (waiting > 0 ? `${waiting} of them ${waiting === 1 ? "has a model or effort its session doesn't" : "have a model or effort their sessions don't"} use yet. ` : '') +
+                'A session keeps the model and effort it started with; unticked, each takes them the next time it starts or resumes.'
+              }
               checked={restart}
               onChange={(e) => setRestart(e.currentTarget.checked)}
             />
@@ -2808,7 +2831,7 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
               Cancel
             </Button>
             <Button loading={busy} disabled={!ready} onClick={() => void apply()}>
-              {`Set ${loops.length} ${loops.length === 1 ? 'loop' : 'loops'}`}
+              {onlyRestart ? `Restart ${waiting} ${waiting === 1 ? 'session' : 'sessions'}` : `Set ${loops.length} ${loops.length === 1 ? 'loop' : 'loops'}`}
             </Button>
           </Group>
         </Stack>
