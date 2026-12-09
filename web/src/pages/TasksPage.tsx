@@ -3,7 +3,7 @@
 // column, or open it to change its status, edit it or delete it. A session whose story starts with a
 // task's key ("O-008: ...") shows on that card while it works, and a project tile shows how far its
 // backlog has got (in Metrics, the period's tasks only). The project, search and sprint filter live
-// in the URL; ?task=<key> opens one.
+// in the URL. A card opens the task's own page (TaskPage); old ?task=<key> links land there too.
 
 import {
   TASK_LIMITS,
@@ -11,26 +11,19 @@ import {
   TASK_PRIORITY_LABEL,
   TASK_STATUSES,
   TASK_STATUS_LABEL,
-  WORK_TYPES,
   type AgentView,
   type LoopsResponse,
   type TaskEffortResponse,
   type Task,
-  type TaskComment,
   type TaskPriority,
   type TaskStatus,
   type TaskSummary,
-  type WorkType,
 } from '@agent-manager-delux/shared';
 import {
   ActionIcon,
-  Anchor,
-  Autocomplete,
   Badge,
-  Box,
   Button,
   Code,
-  Drawer,
   Group,
   Menu,
   Modal,
@@ -42,29 +35,25 @@ import {
   Switch,
   Text,
   Textarea,
-  TextInput,
-  Timeline,
   Title,
   Tooltip,
-  Typography,
   UnstyledButton,
 } from '@mantine/core';
-import { IconChartBar, IconDots, IconGripVertical, IconLayoutKanban, IconMessageCircle, IconPencil, IconPlus, IconSearch, IconSend, IconTrash, IconX } from '@tabler/icons-react';
+import { IconChartBar, IconDots, IconGripVertical, IconLayoutKanban, IconMessageCircle, IconPlus, IconSearch, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
-import Markdown from 'react-markdown';
-import { Link } from 'react-router';
-import remarkGfm from 'remark-gfm';
+import { Navigate, useHref, useLocation, useNavigate } from 'react-router';
 import { DebouncedTextInput } from '../components/DebouncedTextInput';
 import { FilterBar } from '../components/FilterBar';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { TaskMetrics } from '../components/TaskMetrics';
 import { ProjectReviewButton } from '../components/TaskProjectReview';
-import { RelativeTime, UpdatedAgo } from '../components/Time';
+import { SessionPill } from '../components/TaskSessionPill';
+import { UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
 import { formatAbsolute, formatStamp, useAgo } from '../lib/time';
-import { agentPath, plural, STATE_COLOR, STATE_LABEL } from '../lib/labels';
-import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
+import { plural } from '../lib/labels';
+import { notifyError, notifySuccess } from '../lib/notify';
 import {
   COLUMNS,
   PRIORITY_COLOR,
@@ -75,9 +64,9 @@ import {
   columnTasks,
   groupsOf,
   matchesSearch,
-  projectSessions as projectSessionsOf,
   sessionsOnTasks,
   summarizeProjects,
+  taskPath,
   taskRef,
   type ColumnId,
   type ProjectSummary,
@@ -86,6 +75,7 @@ import { DEFAULT_TASK_PERIOD, hasTopic, periodStart, TASK_PERIODS, taskMetrics }
 import { taskLoopMetrics } from '../lib/taskLoops';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
+import type { TaskPageState } from './TaskPage';
 import './TasksPage.css';
 
 const POLL_MS = 30_000;
@@ -106,7 +96,6 @@ const EFFORT_POLL_MS = 5 * 60_000;
 const noEffort = async (): Promise<TaskEffortResponse | null> => null;
 
 const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
-const byWho = (by: string) => (by === 'owner' ? 'You' : by);
 
 // ---- Projects ----
 
@@ -156,26 +145,6 @@ function ProjectTile({ project, selected, onSelect, periodText }: { project: Pro
 }
 
 // ---- Cards ----
-
-function SessionPill({ agent }: { agent: AgentView }) {
-  const color = STATE_COLOR[agent.effectiveState];
-  return (
-    <Tooltip label={`${agent.name} on ${agent.machine}: ${STATE_LABEL[agent.effectiveState]}${agent.activity ? `. ${agent.activity}` : ''}`} multiline maw={320}>
-      <Anchor
-        component={Link}
-        to={agentPath(agent.id)}
-        className="am-task-session"
-        data-state={agent.effectiveState}
-        style={{ '--am-session-color': `var(--mantine-color-${color}-filled)` } as CSSProperties}
-        onClick={(e) => e.stopPropagation()}
-        draggable={false}
-      >
-        <span className="am-task-session-dot" />
-        {agent.name}
-      </Anchor>
-    </Tooltip>
-  );
-}
 
 function MoveMenu({ task, onMove }: { task: TaskSummary; onMove: (status: TaskStatus) => void }) {
   return (
@@ -228,6 +197,7 @@ function PriorityTag({ task, onPriority }: { task: TaskSummary; onPriority: (p: 
 function TaskCard({
   task,
   sessions,
+  href,
   onOpen,
   onMove,
   onPriority,
@@ -237,6 +207,8 @@ function TaskCard({
 }: {
   task: TaskSummary;
   sessions: AgentView[];
+  /** The task's page, for Ctrl+click and middle-click to open in a new tab. */
+  href: string;
   onOpen: () => void;
   onMove: (status: TaskStatus) => void;
   onPriority: (p: TaskPriority) => void;
@@ -245,6 +217,8 @@ function TaskCard({
   onDragEnd: () => void;
 }) {
   const working = sessions.some((s) => s.effectiveState === 'working');
+  const url = useHref(href);
+  const open = (newTab: boolean) => (newTab ? window.open(url, '_blank', 'noopener') : onOpen());
   return (
     <div
       className="am-task-card"
@@ -254,16 +228,21 @@ function TaskCard({
       draggable
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      onClick={onOpen}
+      onClick={(e) => open(e.ctrlKey || e.metaKey)}
+      onAuxClick={(e) => {
+        if (e.button !== 1) return;
+        e.preventDefault();
+        open(true);
+      }}
       onKeyDown={(e) => {
         // Not when the key went to the menu button or a session link inside the card.
         if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onOpen();
+          open(e.ctrlKey || e.metaKey);
         }
       }}
-      role="button"
+      role="link"
       tabIndex={0}
       aria-label={`${task.key}: ${task.title}, ${TASK_STATUS_LABEL[task.status]}`}
     >
@@ -435,6 +414,7 @@ function Column({
             key={t.id}
             task={t}
             sessions={on.get(taskRef(t.project, t.key)) ?? []}
+            href={taskPath(t.project, t.key)}
             onOpen={() => onOpen(t)}
             onMove={(s) => onMove(t, s)}
             onPriority={(p) => onPriority(t, p)}
@@ -459,424 +439,6 @@ function Column({
         )}
       </Stack>
     </Paper>
-  );
-}
-
-// ---- Comments ----
-
-const AUTO = 'auto';
-
-/** Where one of your comments got to: which session has it, whether it answered. */
-function commentStatus(c: TaskComment): string {
-  if (c.answeredAt) return `Answered by ${c.answeredBy ?? 'an agent'}`;
-  if (c.deliveredAt) return `Sent to ${c.sentToName ?? 'an agent'}`;
-  return 'Waiting for an agent to start on the task';
-}
-
-/**
- * The task's comments, oldest first, as a conversation: yours on the right, agents' on the left.
- * Yours goes into an agent's session: the one on the task (or that last changed it) unless you pick one.
- */
-function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: AgentView[]; onPosted: (t: Task) => void }) {
-  const [text, setText] = useState('');
-  const [to, setTo] = useState<string>(AUTO);
-  const [sending, setSending] = useState(false);
-  const comments = task.comments ?? [];
-  const thread = useRef<HTMLDivElement>(null);
-  // The newest is at the bottom: show it when the task opens and when one comes in.
-  useEffect(() => {
-    if (thread.current) thread.current.scrollTop = thread.current.scrollHeight;
-  }, [task.id, comments.length]);
-  // A session picked that has stopped since falls back to automatic.
-  const target = to !== AUTO && sessions.some((s) => s.id === to) ? to : AUTO;
-
-  async function send() {
-    const body = text.trim();
-    if (!body || sending) return;
-    setSending(true);
-    try {
-      const res = await api.commentOnTask({ id: task.id, text: body, ...(target !== AUTO ? { to: target } : {}) });
-      setText('');
-      onPosted(res.task);
-      if (res.comment.deliveredAt) notifySuccess(res.delivery);
-      else notifyInfo(res.delivery, 'Saved: nobody has it yet');
-    } catch (e) {
-      notifyError(e, "Couldn't post the comment");
-    } finally {
-      setSending(false);
-    }
-  }
-
-  return (
-    <Box>
-      <Text size="sm" fw={600} mb="xs">
-        Comments{comments.length > 0 && ` (${comments.length})`}
-      </Text>
-      {comments.length > 0 && (
-        <Stack gap={8} mb="sm" className="am-task-comments" ref={thread}>
-          {comments.map((c) => (
-            <div key={c.id} className="am-task-comment" data-by={c.byAgent ? 'agent' : 'person'} data-open={(!c.byAgent && !c.answeredAt) || undefined}>
-              <Group gap={6} justify="space-between" wrap="nowrap">
-                <Text size="xs" fw={600} truncate>
-                  {c.byAgent ? c.from : 'You'}
-                </Text>
-                <RelativeTime iso={c.at} size="xs" c="dimmed" />
-              </Group>
-              <Typography className="am-markdown" fz="sm">
-                <Markdown remarkPlugins={[remarkGfm]} skipHtml>
-                  {c.text}
-                </Markdown>
-              </Typography>
-              {!c.byAgent && (
-                <Text size="xs" c="dimmed">
-                  {commentStatus(c)}
-                </Text>
-              )}
-            </div>
-          ))}
-        </Stack>
-      )}
-      <Stack gap={6}>
-        <Textarea
-          placeholder={sessions.length ? 'Ask the agent something, or say what to change' : 'Ask about it, or say what to change: it goes to the next agent that starts on it'}
-          autosize
-          minRows={2}
-          maxRows={10}
-          maxLength={TASK_LIMITS.commentLength}
-          value={text}
-          onChange={(e) => setText(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-          aria-label={`Comment on ${task.key}`}
-        />
-        <Group gap={8} justify="space-between" wrap="nowrap">
-          <Select
-            size="xs"
-            aria-label="Send it to"
-            value={target}
-            onChange={(v) => setTo(v ?? AUTO)}
-            allowDeselect={false}
-            data={[
-              { value: AUTO, label: 'To the agent on it' },
-              ...sessions.map((s) => ({ value: s.id, label: `To ${s.name} (${STATE_LABEL[s.effectiveState].toLowerCase()}, ${s.machine})` })),
-            ]}
-            style={{ flex: 1, minWidth: 0 }}
-          />
-          <Tooltip label="Ctrl+Enter">
-            <Button size="xs" leftSection={<IconSend size={14} />} loading={sending} disabled={!text.trim()} onClick={() => void send()}>
-              Send
-            </Button>
-          </Tooltip>
-        </Group>
-      </Stack>
-    </Box>
-  );
-}
-
-// ---- One task ----
-
-function TaskDrawer({
-  summary,
-  sessions,
-  projectSessions,
-  groups,
-  onClose,
-  onChanged,
-}: {
-  summary: TaskSummary | null;
-  sessions: AgentView[];
-  /** The project's running sessions, to send a comment to. */
-  projectSessions: AgentView[];
-  groups: string[];
-  onClose: () => void;
-  onChanged: () => void;
-}) {
-  const [task, setTask] = useState<Task | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState({ title: '', body: '', group: '', type: '' as WorkType | '', note: '' });
-  const [saving, setSaving] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const id = summary?.id ?? null;
-  const version = summary?.updatedAt;
-  const editingRef = useRef(editing);
-  editingRef.current = editing;
-
-  useEffect(() => {
-    setEditing(false);
-    setConfirmDelete(false);
-    if (!id) setTask(null);
-  }, [id]);
-
-  // Loaded when it opens, and again when the list shows it changed (an agent moved it), unless
-  // you're editing it.
-  useEffect(() => {
-    if (!id || editingRef.current) return;
-    const controller = new AbortController();
-    api
-      .task(id, controller.signal)
-      .then((r) => setTask(r.task))
-      .catch((e) => {
-        if (!controller.signal.aborted) notifyError(e, "Couldn't load the task");
-      });
-    return () => controller.abort();
-  }, [id, version]);
-
-  const shown: Task | null = task && task.id === id ? task : null;
-
-  async function save(change: Partial<Pick<Task, 'title' | 'body' | 'group' | 'type' | 'note' | 'status' | 'priority'>>, done?: string) {
-    if (!shown) return;
-    setSaving(true);
-    try {
-      const res = await api.saveTask({ project: shown.project, key: shown.key, ...change });
-      setTask(res.stored);
-      setEditing(false);
-      onChanged();
-      if (done) notifySuccess(done);
-    } catch (e) {
-      notifyError(e, "Couldn't save the task");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function startEditing(t: Task) {
-    setDraft({ title: t.title, body: t.body ?? '', group: t.group ?? '', type: t.type ?? '', note: t.note ?? '' });
-    setEditing(true);
-  }
-
-  async function remove() {
-    if (!shown) return;
-    try {
-      await api.deleteTask(shown.id);
-      notifySuccess(`Deleted ${shown.key}`);
-      onChanged();
-      onClose();
-    } catch (e) {
-      notifyError(e, "Couldn't delete the task");
-    }
-  }
-
-  const head = shown ?? summary;
-  return (
-    <Drawer
-      opened={Boolean(summary)}
-      onClose={onClose}
-      position="right"
-      size="lg"
-      title={
-        head && (
-          <Group gap={8}>
-            <Code className="am-task-key">{head.key}</Code>
-            <Text size="sm" c="dimmed">
-              {head.project}
-            </Text>
-          </Group>
-        )
-      }
-    >
-      {head && (
-        <Stack gap="md">
-          {editing && shown ? (
-            <Stack gap="sm">
-              <TextInput label="Title" value={draft.title} maxLength={TASK_LIMITS.titleLength} onChange={(e) => setDraft({ ...draft, title: e.currentTarget.value })} data-autofocus />
-              <Textarea label="Description" description="Markdown" autosize minRows={6} maxRows={20} value={draft.body} maxLength={TASK_LIMITS.bodyLength} onChange={(e) => setDraft({ ...draft, body: e.currentTarget.value })} />
-              <Group grow>
-                <Autocomplete label="Sprint or group" data={groups} value={draft.group} maxLength={TASK_LIMITS.groupLength} onChange={(v) => setDraft({ ...draft, group: v })} />
-                <Select label="Kind of work" data={[...WORK_TYPES]} value={draft.type || null} clearable onChange={(v) => setDraft({ ...draft, type: (v ?? '') as WorkType | '' })} />
-              </Group>
-              <TextInput label="Note" description="What it's waiting on, or what's left" value={draft.note} maxLength={TASK_LIMITS.noteLength} onChange={(e) => setDraft({ ...draft, note: e.currentTarget.value })} />
-              <Group justify="flex-end">
-                <Button variant="default" onClick={() => setEditing(false)}>
-                  Cancel
-                </Button>
-                <Button
-                  loading={saving}
-                  disabled={!draft.title.trim()}
-                  onClick={() =>
-                    save({
-                      title: draft.title.trim(),
-                      body: draft.body.trim() || null,
-                      group: draft.group.trim() || null,
-                      type: draft.type || null,
-                      note: draft.note.trim() || null,
-                    })
-                  }
-                >
-                  Save
-                </Button>
-              </Group>
-            </Stack>
-          ) : (
-            <>
-              <Group justify="space-between" align="flex-start" wrap="nowrap">
-                <Title order={2} size="h3">
-                  {head.title}
-                </Title>
-                {shown && (
-                  <Tooltip label="Edit">
-                    <ActionIcon variant="subtle" onClick={() => startEditing(shown)} aria-label="Edit the task">
-                      <IconPencil size={18} />
-                    </ActionIcon>
-                  </Tooltip>
-                )}
-              </Group>
-              <SegmentedControl
-                fullWidth
-                size="xs"
-                value={head.status}
-                disabled={!shown || saving}
-                onChange={(v) => save({ status: v as TaskStatus })}
-                data={TASK_STATUSES.map((s) => ({ value: s, label: TASK_STATUS_LABEL[s] }))}
-                color={TASK_COLOR[head.status]}
-              />
-              <Group gap={6}>
-                <Select
-                  aria-label="Priority"
-                  size="xs"
-                  w={140}
-                  data={TASK_PRIORITIES.map((p) => ({ value: p, label: `${TASK_PRIORITY_LABEL[p]} priority` }))}
-                  value={head.priority ?? 'normal'}
-                  disabled={!shown || saving}
-                  allowDeselect={false}
-                  onChange={(v) => v && v !== (head.priority ?? 'normal') && save({ priority: v as TaskPriority })}
-                />
-                {head.group && (
-                  <Badge variant="default" radius="sm">
-                    {head.group}
-                  </Badge>
-                )}
-                {head.type && (
-                  <Badge variant="outline" color="gray" radius="sm">
-                    {head.type}
-                  </Badge>
-                )}
-              </Group>
-              {head.note && (
-                <Paper withBorder p="xs" radius="md" className="am-task-note" data-status={head.status}>
-                  <Text size="sm">{head.note}</Text>
-                </Paper>
-              )}
-              {sessions.length > 0 && (
-                <Group gap={6}>
-                  <Text size="sm" c="dimmed">
-                    On it now:
-                  </Text>
-                  {sessions.map((s) => (
-                    <SessionPill key={s.id} agent={s} />
-                  ))}
-                </Group>
-              )}
-              {shown?.body ? (
-                <Typography className="am-markdown" fz="sm">
-                  <Markdown remarkPlugins={[remarkGfm]} skipHtml>
-                    {shown.body}
-                  </Markdown>
-                </Typography>
-              ) : (
-                shown && (
-                  <Text size="sm" c="dimmed">
-                    No description.
-                  </Text>
-                )
-              )}
-            </>
-          )}
-
-          {shown && !editing && (
-            <TaskComments
-              task={shown}
-              sessions={projectSessions}
-              onPosted={(t) => {
-                setTask(t);
-                onChanged();
-              }}
-            />
-          )}
-
-          {shown && shown.history.length > 0 && (
-            <Box>
-              <Text size="sm" fw={600} mb="xs">
-                History
-              </Text>
-              <Timeline bulletSize={12} lineWidth={2} active={shown.history.length - 1}>
-                {[...shown.history].reverse().map((step, i) => (
-                  <Timeline.Item key={`${step.at}-${i}`} color={TASK_COLOR[step.status]} title={<Text size="sm">{TASK_STATUS_LABEL[step.status]}</Text>}>
-                    <Text size="xs" c="dimmed">
-                      {byWho(step.by)} · <RelativeTime iso={step.at} inherit />
-                    </Text>
-                    {step.note && <Text size="xs">{step.note}</Text>}
-                  </Timeline.Item>
-                ))}
-              </Timeline>
-            </Box>
-          )}
-
-          {shown && (shown.loop || shown.commit) && (
-            <Text size="sm">
-              {shown.loop && (
-                <>
-                  Loop: <b>{shown.loop}</b>
-                  {shown.commit ? ' · ' : ''}
-                </>
-              )}
-              {shown.commit && (
-                <>
-                  Commit:{' '}
-                  {shown.commitUrl ? (
-                    <Anchor href={shown.commitUrl} target="_blank" rel="noreferrer">
-                      <Code fz="xs">{shown.commit.slice(0, 7)}</Code>
-                    </Anchor>
-                  ) : (
-                    <Code fz="xs">{shown.commit.slice(0, 7)}</Code>
-                  )}{' '}
-                  <Text span size="xs" c="dimmed">
-                    (the work: <Code fz="xs">git show {shown.commit.slice(0, 7)}</Code>)
-                  </Text>
-                </>
-              )}
-            </Text>
-          )}
-
-          {shown && (
-            <Text size="xs" c="dimmed">
-              Added <RelativeTime iso={shown.createdAt} inherit />
-              {shown.keyName ? ` by ${shown.keyName}` : ' by you'}
-              {shown.source && (
-                <>
-                  {' '}
-                  from <Code fz="xs">{shown.source}</Code>
-                </>
-              )}
-              . Agents start it with <Code fz="xs">agentctl story "{shown.key}: …"</Code>
-            </Text>
-          )}
-
-          {shown && !editing && (
-            <Group justify="flex-end">
-              {confirmDelete ? (
-                <>
-                  <Text size="sm">Delete {shown.key} for good?</Text>
-                  <Button size="xs" variant="default" onClick={() => setConfirmDelete(false)}>
-                    Keep it
-                  </Button>
-                  <Button size="xs" color="red" onClick={remove}>
-                    Delete
-                  </Button>
-                </>
-              ) : (
-                <Button size="xs" variant="subtle" color="red" leftSection={<IconTrash size={14} />} onClick={() => setConfirmDelete(true)}>
-                  Delete
-                </Button>
-              )}
-            </Group>
-          )}
-        </Stack>
-      )}
-    </Drawer>
   );
 }
 
@@ -1018,6 +580,8 @@ function allProjectsSummary(projects: ProjectSummary[]): ProjectSummary {
 
 export function TasksPage() {
   const { params, update } = useUrlState();
+  const here = useLocation();
+  const navigate = useNavigate();
   const { data, error, loading, updatedAt, refresh } = usePolling('tasks', loadTasks, { intervalMs: POLL_MS });
   const agentsPoll = usePolling('tasks:agents', loadAgents, { intervalMs: POLL_MS });
   /** Moves made here and not yet in a load: the board shows them at once. */
@@ -1080,6 +644,7 @@ export function TasksPage() {
   const group = params.get('group');
   const topic = params.get('topic');
   const showDropped = params.get('dropped') === '1';
+  // Links from before tasks had a page of their own: ?task=<key>, in ?taskProject= or the board's project.
   const openKey = params.get('task');
   const openIn = params.get('taskProject') ?? project?.name ?? null;
 
@@ -1089,8 +654,7 @@ export function TasksPage() {
     () => projectTasks.filter((t) => matchesSearch(t, search) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic))),
     [projectTasks, search, group, topic],
   );
-  const open = openKey ? (tasks.find((t) => t.key === openKey.toUpperCase() && (!openIn || fold(t.project) === fold(openIn))) ?? null) : null;
-  const openGroups = useMemo(() => (open ? groupsOf(tasks.filter((t) => fold(t.project) === fold(open.project))) : groups), [open, tasks, groups]);
+  const oldLink = openKey ? (tasks.find((t) => t.key === openKey.toUpperCase() && (!openIn || fold(t.project) === fold(openIn))) ?? null) : null;
   const metrics = useMemo(() => (metricsView ? taskMetrics(filtered, Number(period.value), Date.now()) : null), [metricsView, filtered, period]);
   const loopsPoll = usePolling(metricsView ? 'tasks:loops' : 'tasks:no-loops', metricsView ? loadLoops : noLoops, { intervalMs: metricsView ? LOOPS_POLL_MS : null });
   const effortPoll = usePolling(
@@ -1144,6 +708,19 @@ export function TasksPage() {
   const activeFilters = (search ? 1 : 0) + (group ? 1 : 0) + (topic ? 1 : 0);
   const shownProjects = metricsView ? [allProjects, ...projects] : projects;
 
+  /** Opens a task's page; Back there returns to the board as it is now. */
+  function openTask(t: { project: string; key: string }) {
+    const state: TaskPageState = { board: here.search };
+    navigate(taskPath(t.project, t.key), { state });
+  }
+
+  // An old link to a task: its page, once it's known which project the task is in.
+  if (openKey) {
+    const linkProject = params.get('taskProject') ?? params.get('project');
+    const target = oldLink ?? (linkProject || data ? { project: linkProject ?? openIn ?? '', key: openKey } : null);
+    if (target) return <Navigate to={taskPath(target.project, target.key)} replace />;
+  }
+
   return (
     <>
       <PageHeader title="Tasks">
@@ -1181,7 +758,7 @@ export function TasksPage() {
             },
           ]}
         />
-        {project && <ProjectReviewButton project={project.name} tasks={projectTasks} onOpenTask={(key) => update({ task: key, taskProject: null })} />}
+        {project && <ProjectReviewButton project={project.name} tasks={projectTasks} onOpenTask={(key) => openTask({ project: project.name, key })} />}
         <Button leftSection={<IconPlus size={16} />} onClick={() => setAdding(true)}>
           New task
         </Button>
@@ -1209,7 +786,7 @@ export function TasksPage() {
                   project={p}
                   selected={isAll ? project === null : p === project}
                   periodText={metricsView ? period.text : undefined}
-                  onSelect={() => update({ project: isAll ? null : p.name, group: null, task: null, taskProject: null })}
+                  onSelect={() => update({ project: isAll ? null : p.name, group: null })}
                 />
               );
             })}
@@ -1262,7 +839,7 @@ export function TasksPage() {
               onTopic={(stem) => update({ topic: stem })}
               onGroup={(g) => update({ group: g === group ? null : g })}
               onProject={(name) => update({ project: name, group: null })}
-              onOpen={(t) => update({ task: t.key, taskProject: project ? null : t.project })}
+              onOpen={openTask}
             />
           ) : (
             <div className="am-task-board">
@@ -1275,7 +852,7 @@ export function TasksPage() {
                   on={on}
                   dragId={dragId}
                   setDragId={setDragId}
-                  onOpen={(t) => update({ task: t.key })}
+                  onOpen={openTask}
                   onMove={(t, s) => void move(t, s)}
                   onPriority={setPriority}
                 />
@@ -1285,14 +862,6 @@ export function TasksPage() {
         </>
       )}
 
-      <TaskDrawer
-        summary={open}
-        sessions={open ? (on.get(taskRef(open.project, open.key)) ?? []) : []}
-        projectSessions={open ? projectSessionsOf(agentsPoll.data?.agents ?? [], open.project) : []}
-        groups={openGroups}
-        onClose={() => update({ task: null, taskProject: null })}
-        onChanged={refresh}
-      />
       <NewTask
         opened={adding}
         onClose={() => setAdding(false)}
@@ -1301,7 +870,7 @@ export function TasksPage() {
         groups={groups}
         onAdded={(t) => {
           refresh();
-          update({ project: t.project, task: t.key });
+          update({ project: t.project });
         }}
       />
     </>

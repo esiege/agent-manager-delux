@@ -23,6 +23,7 @@ const ReleasesPage = lazy(() => import('./pages/ReleasesPage').then((m) => ({ de
 const LoopsPage = lazy(() => import('./pages/LoopsPage').then((m) => ({ default: m.LoopsPage })));
 const SubscriptionsPage = lazy(() => import('./pages/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage })));
 const TasksPage = lazy(() => import('./pages/TasksPage').then((m) => ({ default: m.TasksPage })));
+const TaskPage = lazy(() => import('./pages/TaskPage').then((m) => ({ default: m.TaskPage })));
 const InstructionsPage = lazy(() => import('./pages/InstructionsPage').then((m) => ({ default: m.InstructionsPage })));
 
 /** The Feedback tab was Blockers: old alert links (/blockers?id=…) land on the same request. */
@@ -49,6 +50,14 @@ export function App() {
             element={
               <Suspense fallback={<TableSkeleton rows={10} />}>
                 <TasksPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="tasks/task"
+            element={
+              <Suspense fallback={<TableSkeleton rows={10} />}>
+                <TaskPage />
               </Suspense>
             }
           />

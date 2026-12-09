@@ -70,7 +70,7 @@ describe('tasks', () => {
     expect(a.created).toBe(true);
     expect(a.stored).toMatchObject({ project: 'Twisted Vanworld', key: 'T-1', status: 'new', bodyChars: 20, agentName: 'Beaverlogger', keyName: 'pc-studio' });
     expect(a.stored.history).toEqual([{ at: '2026-12-04T12:00:00.000Z', status: 'new', by: 'Beaverlogger' }]);
-    expect(a.taskUrl).toBe('https://manager.test/tasks?project=Twisted+Vanworld&task=T-1');
+    expect(a.taskUrl).toBe('https://manager.test/tasks/task?project=Twisted+Vanworld&key=T-1');
 
     const b = (await save({ title: 'Beaverlogger gets gold teeth' })).body as TaskWriteResponse;
     expect(b.stored.key).toBe('T-2');

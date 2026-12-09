@@ -55,7 +55,7 @@ export function taskId(project: string, key: string): string {
 }
 
 export function taskPage(origin: string, project: string, key: string): string {
-  return `${origin}/tasks?${new URLSearchParams({ project, task: key })}`;
+  return `${origin}/tasks/task?${new URLSearchParams({ project, key })}`;
 }
 
 /** Who is changing a task: an agent (with its session), a machine key alone, or the owner. */

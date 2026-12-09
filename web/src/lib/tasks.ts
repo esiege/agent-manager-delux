@@ -41,6 +41,9 @@ const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
 /** A key for a task within the whole site: its project and key. */
 export const taskRef = (project: string, key: string) => `${fold(project)}\n${key.toUpperCase()}`;
 
+/** A task's own page. */
+export const taskPath = (project: string, key: string) => `/tasks/task?${new URLSearchParams({ project, key: key.toUpperCase() }).toString()}`;
+
 export interface ProjectSummary {
   name: string;
   total: number;
