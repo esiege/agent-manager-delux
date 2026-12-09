@@ -2762,7 +2762,10 @@ export interface LoopSetAllInput {
   effort?: import('./loopRunSettings').LoopEffort | null;
   /** True pauses them all; false resumes them. */
   paused?: boolean;
-  /** Restarts each open session whose model or effort changed, at a quiet moment between its runs, so it runs with them now. */
+  /**
+   * Restarts each open session whose saved model or effort it doesn't run with yet (changed now or
+   * before), at a quiet moment between its runs, so it runs with them. Can be given on its own.
+   */
   restart?: boolean;
 }
 

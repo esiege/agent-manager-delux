@@ -501,6 +501,10 @@ describe('loops', () => {
     ]);
     // The same again changes nothing.
     expect(((await setAll({ paused: false })).body as LoopSetAllResponse).changed).toBe(0);
+    // Saved with no restart on its way, the settings wait: a restart alone orders one, once.
+    for (const l of [a, b]) expect((await owner(resumeLoop, '/api/v1/loops/resume', { id: l.id, cancel: true })).status).toBe(200);
+    expect((await setAll({ restart: true })).body).toMatchObject({ changed: 2, restarting: 2 });
+    expect((await setAll({ restart: true })).body).toMatchObject({ changed: 0, restarting: 0 });
     expect((await setAll({})).status).toBe(400);
     expect((await setAll({ effort: 'huge' })).status).toBe(400);
     expect((await owner(setAllLoops, '/api/v1/loops/set-all', { ids: ['f'.repeat(32)], paused: true })).status).toBe(404);
