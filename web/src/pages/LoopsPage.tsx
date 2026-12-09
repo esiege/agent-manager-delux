@@ -2988,6 +2988,7 @@ export function LoopsPage() {
               loops={loops.filter((l) => l.project === lead.project)}
               now={now}
               look={look}
+              colorOf={all.colorOf}
               onOpen={(id) => update({ id })}
             />
           ))}
