@@ -98,7 +98,9 @@ const IDLE_NOTIFICATIONS = new Set(['idle_prompt']);
 const USAGE_EVENTS = new Set(['Stop', 'UserPromptSubmit', 'SessionEnd']);
 
 /** Events that end a run of a loop: the request is over, or another began. */
-const LOOP_END_EVENTS = new Set(['Stop', 'UserPromptSubmit', 'SessionEnd']);
+// StopFailure too: a request an API error stopped (a usage limit, say) is over as well, and a run
+// still marked going keeps a restart from its quiet moment.
+const LOOP_END_EVENTS = new Set(['Stop', 'StopFailure', 'UserPromptSubmit', 'SessionEnd']);
 
 const END_REASONS: Record<string, string> = {
   clear: 'Session cleared',

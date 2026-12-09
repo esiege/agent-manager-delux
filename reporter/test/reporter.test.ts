@@ -81,6 +81,10 @@ describe('planHook', () => {
     const stop = planHook(ev('Stop'), started(), [], inLoop);
     expect(stop.reports[0]!.report.loop).toBe('a'.repeat(32));
     expect(stop.context).toEqual({ loop: undefined });
+    // A request an API error stopped is over too.
+    const failed = planHook(ev('StopFailure', { error: 'rate_limit' }), started(), [], inLoop);
+    expect(failed.reports[0]!.report.loop).toBe('a'.repeat(32));
+    expect(failed.context).toEqual({ loop: undefined });
     expect(planHook(ev('Stop'), started(), [], ctx).reports[0]!.report).not.toHaveProperty('loop');
     // The loop it ran notes when the run's request ended: what comes after still counts for it a while.
     const ran = { id: 'a'.repeat(32), name: 'Balance pass', every: '30m', at: '2026-12-07T10:00:00.000Z' };
