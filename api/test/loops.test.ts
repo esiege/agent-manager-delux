@@ -363,6 +363,26 @@ describe('loops', () => {
     expect((await run({ cadenceSeconds: 900 })).stored).toMatchObject({ cadenceSeconds: 900, cadenceBy: 'agent' });
   });
 
+  it('takes a paused loop running on time as its cadence taken, and holds no late run against it', async () => {
+    const end = (id: string) => call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: id, note: 'Paused', idle: true } });
+    const confirm = () => call(setLoop, 'POST', '/api/v1/loops/set', { key, body: { agentId: SESSION, name: 'Balance pass', cadenceSeconds: 3600 } });
+    const steps = async () => (await loops())[0]!.cadenceChange?.steps.map((s) => s.step);
+    const { stored } = await run({ cadenceSeconds: 1200 });
+    await end(stored.id);
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, cadenceSeconds: 3600, paused: true });
+    await confirm();
+    expect(await steps()).toEqual(['asked', 'rescheduled']);
+    // Paused, its agent stopped its schedule: a run hours later isn't marked late.
+    tick(300);
+    expect((await run({ cadenceSeconds: 3600 })).cadenceLate).toBeUndefined();
+    expect(await steps()).toEqual(['asked', 'rescheduled']);
+    await end(stored.id);
+    // Its next run, still paused, on time: it took.
+    tick(55);
+    await run({ cadenceSeconds: 3600 });
+    expect(await steps()).toEqual(['asked', 'rescheduled', 'onTime']);
+  });
+
   it('takes a cadence asked for before it was the one in force as set, and one confirmed then as the owner\'s', async () => {
     const { stored } = await run({ cadenceSeconds: 3600 });
     await call(endLoopRun, 'POST', '/api/v1/loops/end', { key, body: { agentId: SESSION, loop: stored.id, note: 'Done', status: 'Build' } });

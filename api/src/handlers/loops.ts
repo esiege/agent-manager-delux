@@ -304,7 +304,7 @@ const gapText = (seconds: number) => (seconds < 120 ? `${seconds}s` : seconds < 
 function checkCadence(loop: Loop, prev: LoopRun | undefined, startedAt: string): { loop: Loop; late?: { seconds: number; gapSeconds: number; runs: number } } {
   const c = loop.cadenceChange;
   // A change since taken over by another cadence isn't the one to keep.
-  if (!c || !prev || loop.paused || c.seconds !== loop.cadenceSeconds) return { loop };
+  if (!c || !prev || c.seconds !== loop.cadenceSeconds) return { loop };
   const lastStep = c.steps[c.steps.length - 1]!;
   if (lastStep.step === 'asked' || lastStep.step === 'onTime') return { loop };
   const told = [...c.steps].reverse().find((s) => s.step === 'rescheduled' || s.step === 'seen');
@@ -314,7 +314,10 @@ function checkCadence(loop: Loop, prev: LoopRun | undefined, startedAt: string):
   if (startedAt <= from) return { loop };
   const gap = Math.round((Date.parse(startedAt) - Date.parse(from)) / 1000);
   const note = `The next run came ${gapText(gap)} after`;
+  // A paused loop's runs still come on its schedule, so one on time shows it took. A late one isn't
+  // held against it: its agent may have stopped its schedule while there was nothing to do.
   if (gap <= cadenceAllowedGapSeconds(c.seconds)) return { loop: withCadenceStep(loop, { step: 'onTime', at: startedAt, note }) };
+  if (loop.paused) return { loop };
   const runs = lastStep.step === 'late' ? (lastStep.runs ?? 1) + 1 : 1;
   const late = { seconds: c.seconds, gapSeconds: gap, runs };
   const step: CadenceStep = { step: 'late', at: startedAt, runs, note: `${note}, not ${gapText(c.seconds)}: its schedule didn't change${runs > 1 ? ` (${runs} runs in a row)` : ''}` };
