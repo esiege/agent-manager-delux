@@ -2900,16 +2900,29 @@ button.am-review-row:hover {
 .am-lead-row-still {
   opacity: 0.6;
 }
-/* Each loop's latest run, as its card draws it: as long as its time against the longest here. */
+/* Each loop's last runs, as its card's chart draws them but small, and what it's doing now. */
 .am-lead-run {
   display: grid;
   gap: 4px;
-  justify-items: start;
-  width: 220px;
+  justify-items: end;
+  min-width: 150px;
 }
-.am-lead-run .am-loop-statusbar {
-  height: 10px;
-  border-radius: 5px;
+.am-lead-runs {
+  display: flex;
+  gap: 3px;
+  align-items: flex-end;
+  justify-content: flex-end;
+  height: 30px;
+}
+.am-lead-runs .am-loop-bar {
+  width: 8px;
+  min-height: 4px;
+}
+.am-lead-doing-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 @media (max-width: 48em) {
   .am-lead-map {

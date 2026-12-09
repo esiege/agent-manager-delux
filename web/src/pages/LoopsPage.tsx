@@ -2907,7 +2907,7 @@ export function LoopsPage() {
   const look = useCallback(
     (l: LoopView): LoopLook => {
       const s = statusOf(l, now);
-      return { label: STATUS[s].label, color: STATUS[s].color, still: s === 'stopped' || s === 'paused' };
+      return { label: STATUS[s].label, color: STATUS[s].color, still: s === 'stopped' || s === 'paused', doing: runNow(l, s, now) };
     },
     [now],
   );
