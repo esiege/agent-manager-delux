@@ -147,6 +147,10 @@ The Model button on a card sets the loop's own model, effort, fast mode and when
 
 ![The Loops tab for one project: where loop time goes, and a card per loop with its timer, model and latest run.](Docs/screenshots/v2/loops/loops.png)
 
+Dispatch, at the top of a project's loops: the project's lead loop on the left, with a ribbon to each of its other loops as wide as the open tasks that loop owns. Each loop shows its queue, what it finished in the last 24 hours and how many of today's runs had nothing to do. A loop that sits idle most runs is flagged so you can give it work. Click a loop to open its card.
+
+![Dispatch: a lead loop routing 423 open tasks to ten loops, with two of them flagged as idle most runs.](Docs/screenshots/v2/loops/loop-dispatch.png)
+
 A loop's Runs tab: each run as a bar, coloured by what the agent was doing, with the time spent on each kind of work above. A table shows the models and effort its runs really ran on, with the average run time and tokens for each.
 
 ![Two loop cards opened to their Runs tab: time by status, runs by model and effort, and a bar per run.](Docs/screenshots/v2/loops/loop-runs.png)
