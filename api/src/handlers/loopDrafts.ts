@@ -93,8 +93,8 @@ export const listLoopDrafts: Handler = async (req, ctx) => {
   return ok(body);
 };
 
-/** Why this PC can't open a new loop's session now, or null when it can. */
-function cantStart(machine: string, m: MachineRecord | undefined, now: Date): string | null {
+/** Why this PC can't open a session (or a sign-in) the owner asks for now, or null when it can. */
+export function cantStart(machine: string, m: MachineRecord | undefined, now: Date): string | null {
   if (!m) return `${machine} hasn't sent a heartbeat yet`;
   if (m.agentctl.messages === undefined) return `${machine} runs an older agentctl: update it (Keys tab, Update all PCs)`;
   if (!m.agentctl.messages) return `Messages are off on ${machine}: run agentctl install --allow-messages there`;

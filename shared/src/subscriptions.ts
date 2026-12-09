@@ -98,6 +98,73 @@ export interface SubscriptionsResponse {
   usage: SubscriptionUsage[];
   /** Each subscription's hours over the last day (the hours with a reading). */
   history: SubscriptionHistory[];
+  /** The latest sign-in asked for of each account on each PC, newest first. Missing from an older API. */
+  signIns?: SignInRequest[];
+  /** The PCs a sign-in can be asked of, and why not when one can't. Missing from an older API. */
+  machines?: SignInMachine[];
+}
+
+// ---- Signing an account in from the Subscriptions tab ----
+// The owner presses Sign in on an account's row and picks a PC. That PC's heartbeat gets the
+// order and opens a window running Claude Code's own sign-in (`claude setup-token`), which opens
+// Claude's page in the browser there. When it ends, the window reads the token off its own screen,
+// saves it in the account's user variable on that PC and says how it went. The token never leaves
+// the PC: the manager only hears "saved" or why not.
+
+export const SIGN_IN_STATUSES = ['asked', 'opened', 'saved', 'failed'] as const;
+/** asked: waiting for the PC; opened: its window is up, waiting for the person to sign in; saved: the token is in its user variable there. */
+export type SignInStatus = (typeof SIGN_IN_STATUSES)[number];
+
+/** One sign-in the owner asked a PC for. */
+export interface SignInRequest {
+  id: string;
+  subscription: string;
+  machine: string;
+  /** Who asked. */
+  by: string;
+  askedAt: string;
+  /** When a heartbeat last handed it to the PC; null before that. */
+  sentAt: string | null;
+  status: SignInStatus;
+  /** Why it failed, in one line. */
+  reason: string | null;
+  /** When the status last changed after askedAt. */
+  at: string | null;
+}
+
+/** A PC on the Subscriptions tab's Sign in menu. */
+export interface SignInMachine {
+  machine: string;
+  canSignIn: boolean;
+  /** Why it can't now; null when it can. */
+  why: string | null;
+}
+
+/** POST /api/v1/subscriptions/sign-in, as the owner. */
+export interface SignInInput {
+  subscription: string;
+  machine: string;
+}
+
+/** In a heartbeat's answer: a sign-in this PC should open a window for. */
+export interface SignInOrder {
+  id: string;
+  subscription: string;
+  /** The account's name, for the window. */
+  name: string;
+}
+
+/** POST /api/v1/subscriptions/sign-in-ack, with a machine key: how a sign-in went. */
+export interface SignInAckInput {
+  id: string;
+  machine: string;
+  status: 'opened' | 'saved' | 'failed';
+  reason?: string;
+}
+
+/** The accounts a sign-in can be asked for: Claude plans other than main (API keys are pasted from the Console). */
+export function canSignIn(sub: Pick<Subscription, 'id' | 'apiKey'>): boolean {
+  return sub.id !== MAIN_SUBSCRIPTION && !sub.apiKey && subscriptionVar(sub.id) !== null;
 }
 
 /** POST /api/v1/subscriptions, as the owner: the whole list and settings. */

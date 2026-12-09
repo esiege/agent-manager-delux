@@ -6,8 +6,10 @@
 //
 // A session the manager didn't open (or opened before subscriptions) runs on main, the PC's own sign-in.
 
+import { randomUUID } from 'node:crypto';
 import {
   addToHistory,
+  canSignIn,
   checkSubscriptionsInput,
   checkUsageReport,
   defaultSubscriptions,
@@ -21,12 +23,16 @@ import {
   MAIN_SUBSCRIPTION,
   type Loop,
   type LoopResume,
+  type SignInMachine,
+  type SignInOrder,
+  type SignInRequest,
   type SubscriptionsRecord,
   type SubscriptionsResponse,
   type SubscriptionUsage,
 } from '@agent-manager-delux/shared';
-import { requireOwner, requireOwnerWrite } from '../auth';
+import { requireKey, requireOwner, requireOwnerWrite } from '../auth';
 import { HttpError, ok, readJson, type Ctx, type Handler } from '../http';
+import { cantStart } from './loopDrafts';
 
 /** The loops failover looks at, at most. */
 const MAX_LOOPS = 500;
@@ -47,6 +53,8 @@ export const listSubscriptions: Handler = async (req, ctx) => {
     settings: await subscriptionsOf(ctx),
     usage: await ctx.store.getSubscriptionUsage(),
     history: recentHistory(await ctx.store.getSubscriptionHistory(), 24, now),
+    signIns: await signInsNow(ctx),
+    machines: await signInMachines(ctx),
   };
   return ok(body);
 };
@@ -142,3 +150,118 @@ export async function reviewsKeyFor(ctx: Ctx): Promise<{ id: string; name: strin
   const key = reviewsKey(await subscriptionsOf(ctx));
   return key ? { id: key.id, name: key.name } : null;
 }
+
+// ---- Sign in from the Subscriptions tab (shared/src/subscriptions.ts) ----
+
+/** Sign-ins kept, newest first: the latest of each account on each PC. */
+const SIGN_INS_KEPT = 40;
+/** An order the PC hasn't answered goes again after this. */
+const SIGN_IN_RESEND_MS = 3 * 60_000;
+/** Past this with no word from the PC, asking it has failed. */
+const SIGN_IN_PICKUP_MS = 10 * 60_000;
+/** Past this after its window opened with no token saved, the sign-in has failed. */
+const SIGN_IN_WAIT_MS = 30 * 60_000;
+/** PCs heard from this recently are on the Sign in menu. */
+const SIGN_IN_MACHINES_SINCE_MS = 30 * 86_400_000;
+
+/** Sign-ins that waited too long are failed. */
+export function settleSignIns(requests: SignInRequest[], now: Date): { requests: SignInRequest[]; changed: boolean } {
+  let changed = false;
+  const t = now.getTime();
+  const out = requests.map((r) => {
+    let reason: string | null = null;
+    if (r.status === 'asked' && t - Date.parse(r.askedAt) >= SIGN_IN_PICKUP_MS) {
+      reason = r.sentAt
+        ? `${r.machine} was handed it but never opened the sign-in: is agentctl there up to date, with messages on?`
+        : `${r.machine} didn't pick it up within 10 minutes: is it on, with a session open so its heartbeat runs?`;
+    } else if (r.status === 'opened' && t - Date.parse(r.at ?? r.askedAt) >= SIGN_IN_WAIT_MS) {
+      reason = `The sign-in window on ${r.machine} saved no token within 30 minutes: it was closed, or is still waiting`;
+    }
+    if (!reason) return r;
+    changed = true;
+    return { ...r, status: 'failed' as const, reason, at: now.toISOString() };
+  });
+  return { requests: out, changed };
+}
+
+async function signInsNow(ctx: Ctx): Promise<SignInRequest[]> {
+  const settled = settleSignIns(await ctx.store.getSignIns(), ctx.now());
+  if (settled.changed) await ctx.store.putSignIns(settled.requests);
+  return settled.requests;
+}
+
+/** The PCs heard from lately, each with whether it can open a sign-in now. */
+async function signInMachines(ctx: Ctx): Promise<SignInMachine[]> {
+  const now = ctx.now();
+  const since = now.getTime() - SIGN_IN_MACHINES_SINCE_MS;
+  return (await ctx.store.listMachines())
+    .filter((m) => m.kind === 'claude-code' && Date.parse(m.beatAt) >= since)
+    .sort((a, b) => a.machine.localeCompare(b.machine))
+    .map((m) => {
+      const why = cantStart(m.machine, m, now);
+      return { machine: m.machine, canSignIn: why === null, why };
+    });
+}
+
+/** POST /api/v1/subscriptions/sign-in {"subscription","machine"}, as the owner: asks that PC to sign the account in. */
+export const askSignIn: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
+  const id = typeof raw.subscription === 'string' ? raw.subscription : '';
+  const sub = (await subscriptionsOf(ctx)).subscriptions.find((s) => s.id === id);
+  if (!sub) throw new HttpError(404, 'No such account: add it on the Subscriptions tab first');
+  if (!canSignIn(sub)) throw new HttpError(400, sub.apiKey ? 'An API key comes from the Claude Console, not a sign-in: save it on each PC as its row shows' : "Main is each PC's own sign-in: nothing to save");
+  const name = typeof raw.machine === 'string' ? raw.machine.trim() : '';
+  const known = (await ctx.store.listMachines()).find((m) => m.kind === 'claude-code' && m.machine.toLowerCase() === name.toLowerCase());
+  if (!name) throw new HttpError(400, 'Pick the PC to sign it in on');
+  const why = cantStart(name, known, ctx.now());
+  if (why) throw new HttpError(409, why);
+  const at = ctx.now().toISOString();
+  const request: SignInRequest = { id: randomUUID().slice(0, 12), subscription: sub.id, machine: known!.machine, by: owner.login, askedAt: at, sentAt: null, status: 'asked', reason: null, at: null };
+  // The latest for this account on this PC replaces the one before.
+  const others = (await ctx.store.getSignIns()).filter((r) => r.subscription !== sub.id || r.machine !== request.machine);
+  await ctx.store.putSignIns([request, ...others].slice(0, SIGN_INS_KEPT));
+  return ok({ signIn: request });
+};
+
+/** For a heartbeat: the sign-ins this PC was asked for (each sent again after a few minutes until it answers). */
+export async function signInOrdersFor(ctx: Ctx, machine: string, test: boolean): Promise<SignInOrder[]> {
+  const now = ctx.now();
+  let { requests, changed } = settleSignIns(await ctx.store.getSignIns(), now);
+  const due = (r: SignInRequest) => r.machine === machine && r.status === 'asked' && (!r.sentAt || now.getTime() - Date.parse(r.sentAt) >= SIGN_IN_RESEND_MS);
+  if (!requests.some(due)) {
+    if (changed && !test) await ctx.store.putSignIns(requests);
+    return [];
+  }
+  const subs = new Map((await subscriptionsOf(ctx)).subscriptions.map((s) => [s.id, s]));
+  const orders: SignInOrder[] = [];
+  requests = requests.map((r) => {
+    if (!due(r)) return r;
+    const sub = subs.get(r.subscription);
+    if (!sub || !canSignIn(sub)) return { ...r, status: 'failed' as const, reason: 'The account was removed from the list', at: now.toISOString() };
+    orders.push({ id: r.id, subscription: sub.id, name: sub.name });
+    return { ...r, sentAt: now.toISOString() };
+  });
+  if (test) return [];
+  await ctx.store.putSignIns(requests);
+  return orders;
+}
+
+/** POST /api/v1/subscriptions/sign-in-ack, with a machine key: the window opened, or the token was saved, or why not. */
+export const signInAck: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
+  const id = typeof raw.id === 'string' ? raw.id : '';
+  const machine = typeof raw.machine === 'string' ? raw.machine : '';
+  const status = raw.status === 'opened' || raw.status === 'saved' || raw.status === 'failed' ? raw.status : null;
+  if (!id || !machine || !status) throw new HttpError(400, 'id, machine and status (opened, saved or failed) are required');
+  const reason = status === 'failed' && typeof raw.reason === 'string' ? raw.reason.slice(0, 300) : null;
+  const requests = await ctx.store.getSignIns();
+  const request = requests.find((r) => r.id === id);
+  if (!request || request.machine.toLowerCase() !== machine.toLowerCase()) throw new HttpError(404, 'No such sign-in on this PC');
+  // The window's own word comes last: a late "opened" doesn't undo it.
+  if (status === 'opened' && (request.status === 'saved' || request.status === 'failed')) return ok({ ok: true });
+  const next: SignInRequest = { ...request, status, reason, at: ctx.now().toISOString() };
+  await ctx.store.putSignIns(requests.map((r) => (r.id === id ? next : r)));
+  return ok({ ok: true });
+};
