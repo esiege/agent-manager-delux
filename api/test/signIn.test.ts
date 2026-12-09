@@ -25,8 +25,8 @@ function call(handler: Handler, method: string, path: string, opts: { body?: unk
   return guarded(handler, () => {})(req, ctx);
 }
 const tick = (minutes: number) => (clock = new Date(clock.getTime() + minutes * 60_000));
-const beat = async (messages = true) =>
-  (await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION], agentctl: { sha256: SHA, autoUpdate: true, messages } } })).body as HeartbeatResponse;
+const beat = async (messages = true, tokens?: unknown) =>
+  (await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION], agentctl: { sha256: SHA, autoUpdate: true, messages }, ...(tokens ? { tokens } : {}) } })).body as HeartbeatResponse;
 const list = async () => (await call(listSubscriptions, 'GET', '/api/v1/subscriptions', { owner: true })).body as SubscriptionsResponse;
 const ask = (body: unknown) => call(askSignIn, 'POST', '/api/v1/subscriptions/sign-in', { owner: true, body });
 const ack = (body: Record<string, unknown>) => call(signInAck, 'POST', '/api/v1/subscriptions/sign-in-ack', { key, body: { machine: 'pc', ...body } });
@@ -54,10 +54,10 @@ beforeEach(async () => {
 describe('signing an account in from the Subscriptions tab', () => {
   it('lists the PCs, and asks only of one that takes messages', async () => {
     await beat(false);
-    expect((await list()).machines).toEqual([{ machine: 'pc', canSignIn: false, why: expect.stringContaining('Messages are off') }]);
+    expect((await list()).machines).toEqual([expect.objectContaining({ machine: 'pc', canSignIn: false, why: expect.stringContaining('Messages are off'), tokens: null })]);
     expect((await ask({ subscription: 'second', machine: 'pc' })).status).toBe(409);
     await beat(true);
-    expect((await list()).machines).toEqual([{ machine: 'pc', canSignIn: true, why: null }]);
+    expect((await list()).machines).toEqual([expect.objectContaining({ machine: 'pc', canSignIn: true, why: null })]);
     // Not main, not an API key, not an account that isn't there.
     expect((await ask({ subscription: 'main', machine: 'pc' })).status).toBe(400);
     expect((await ask({ subscription: 'credits', machine: 'pc' })).status).toBe(400);
@@ -106,6 +106,14 @@ describe('signing an account in from the Subscriptions tab', () => {
     tick(31);
     const got = (await list()).signIns![0] as SignInRequest;
     expect(got).toMatchObject({ status: 'failed', reason: expect.stringContaining('saved no token') });
+  });
+
+  it("shows which accounts each PC has saved, by name only", async () => {
+    await beat(true, ['CLAUDE_SUB_SECOND', 'not a variable', 'CLAUDE_SUB_SECOND']);
+    expect((await list()).machines![0]).toMatchObject({ machine: 'pc', tokens: ['CLAUDE_SUB_SECOND'] });
+    // A beat from an older agentctl says nothing: not known.
+    await beat(true);
+    expect((await list()).machines![0]!.tokens).toBeNull();
   });
 
   it('keeps the reason a window gives', async () => {

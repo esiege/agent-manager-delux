@@ -1552,7 +1552,7 @@ export const resumeLoop: Handler = async (req, ctx) => {
     const open = Boolean(agent && agent.state !== 'stopped');
     if (open && raw.restart !== true) throw new HttpError(409, 'Its session is still open: comment on the loop instead, and it reads that at its next run');
     if (found.kind !== 'claude-code') throw new HttpError(409, 'Only loops run by Claude Code sessions can be resumed from here');
-    const subscription = await subscriptionFor(ctx, found);
+    const subscription = await subscriptionFor(ctx);
     const resume: LoopResume = { at, by: owner.login, machine: found.machine, agentId: found.agentId, sentAt: null, status: null, reason: null, subscription, ...(open ? { restart: true } : {}) };
     loop = { ...found, paused: open ? found.paused : false, resume, updatedAt: at };
   }

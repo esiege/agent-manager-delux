@@ -28,3 +28,31 @@ export function registryValue(out: string, name: string): string | null {
   }
   return null;
 }
+
+/** `reg query` of all the user's variables, or null when it can't run. */
+function queryUserEnvironment(): string | null {
+  try {
+    return execFileSync('reg', ['query', 'HKCU\\Environment'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The names of the accounts' tokens and keys saved on this PC (user variables CLAUDE_SUB_* with a
+ * value), never the values: the Subscriptions tab shows which PCs each account is ready on. On
+ * Windows as saved now, in the registry; elsewhere, this process's environment.
+ */
+export function savedAccountVariables(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, query: () => string | null = queryUserEnvironment): string[] {
+  const names = new Set<string>();
+  if (platform === 'win32') {
+    for (const line of (query() ?? '').split(/\r?\n/)) {
+      // Windows doesn't mind a name's case: setx claude_sub_x counts too.
+      const m = /^\s+(CLAUDE_SUB_[A-Z0-9_]+)\s+REG_(?:EXPAND_)?SZ\s+\S/i.exec(line);
+      if (m) names.add(m[1]!.toUpperCase());
+    }
+  } else {
+    for (const [name, value] of Object.entries(env)) if (/^CLAUDE_SUB_[A-Za-z0-9_]+$/.test(name) && value?.trim()) names.add(name.toUpperCase());
+  }
+  return [...names].sort().slice(0, 20);
+}

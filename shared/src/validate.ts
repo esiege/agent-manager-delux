@@ -457,6 +457,9 @@ export function validateHeartbeat(body: unknown): Result<HeartbeatInput> {
     // Checked one by one where they're kept (recordSubscriptionUsage): a bad one is dropped, not the beat.
     const limits = r.get('subscriptions');
     const subscriptions = Array.isArray(limits) ? limits.map(checkUsageReport).filter((u): u is SubscriptionUsageReport => u !== null).slice(0, 50) : [];
+    // Names only: one that doesn't look like an account's variable is dropped.
+    const saved = r.get('tokens');
+    const tokens = Array.isArray(saved) ? [...new Set(saved.filter((t): t is string => typeof t === 'string' && /^CLAUDE_SUB_[A-Z0-9_]{1,60}$/.test(t)))].slice(0, 20) : undefined;
     const extra = r.unknownKeys();
     if (extra.length) r.warnings.push(`Unknown field(s) ${extra.join(', ')} were ignored`);
     const value: HeartbeatInput = { machine, kind, agentIds: [...new Set(agentIds)] };
@@ -465,6 +468,7 @@ export function validateHeartbeat(body: unknown): Result<HeartbeatInput> {
     if (agentctl) value.agentctl = agentctl;
     if (system) value.system = system;
     if (subscriptions.length) value.subscriptions = subscriptions;
+    if (tokens) value.tokens = tokens;
     if (test !== undefined) value.test = test;
     return value;
   });

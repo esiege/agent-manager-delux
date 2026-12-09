@@ -87,16 +87,25 @@ describe('subscriptions', () => {
     ]);
   });
 
-  it('moves a loop to the home picked for it, with failover off too', async () => {
-    await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: LIST, failover: false, switchAt: 95 });
+  it("leaves a plan at its own cap, and with automatic off runs every loop on main", async () => {
+    // Main keeps 10% back for the owner; the second runs to 100%.
+    const capped = [
+      { id: 'main', name: 'Main account', maxPercent: 90 },
+      { id: 'second', name: 'Second Ultra', maxPercent: 100 },
+    ];
+    await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: capped, failover: true, switchAt: 95 });
     const { stored } = (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass' } })).body as LoopRunResponse;
     await send({ loop: stored.id, state: 'idle', turn: 'end' });
-    expect(await beat()).toBeUndefined();
-    expect((await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, subscription: 'Not an id' })).status).toBe(400);
-    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, subscription: 'second' });
-    expect(await beat([{ subscription: 'second', agentId: 'pc/claude/other', at: clock.toISOString(), sevenDay: week(99) }])).toEqual([
+    expect(await beat([{ subscription: 'main', agentId: SESSION, at: clock.toISOString(), sevenDay: week(91) }])).toEqual([
       expect.objectContaining({ restart: true, subscription: 'second' }),
     ]);
+    await call(resumeLoopAck, 'POST', '/api/v1/loops/resume-ack', { key, body: { loop: stored.id, machine: 'pc', status: 'opened' } });
+    // The second at 97% still has room under its 100% cap: it stays.
+    tick(20);
+    expect(await beat([{ subscription: 'second', agentId: SESSION, at: clock.toISOString(), sevenDay: week(97) }])).toBeUndefined();
+    // Automatic off: back to main.
+    await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: capped, failover: false, switchAt: 95 });
+    expect(await beat()).toEqual([expect.objectContaining({ restart: true, subscription: 'main' })]);
   });
 
   it('runs reviews on the API key picked, and never a loop', async () => {

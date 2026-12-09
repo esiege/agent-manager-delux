@@ -79,6 +79,7 @@ export async function agentctlForHeartbeat(req: Req, ctx: Ctx, input: HeartbeatI
     agentctl: state,
     ...(agentctlSince ? { agentctlSince } : {}),
     ...(input.system ? { system: input.system } : {}),
+    ...(input.tokens ? { tokens: input.tokens } : {}),
   });
 
   const latest = latestAgentctl(ctx);

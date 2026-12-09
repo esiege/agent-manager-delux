@@ -175,9 +175,9 @@ Review makes a loop better. The manager first flags what its own numbers show, s
 <summary><picture><img src="Docs/assets/tab-subscriptions.svg" alt="Subscriptions: The Claude accounts your loops run on, and failover when one is full." width="880" align="top"></picture></summary>
 <br>
 
-When one Claude plan isn't enough, list your other accounts here in failover order. Each one shows how much of its 5-hour and weekly limits is used and when they reset, as your PCs last saw it.
+When one Claude plan isn't enough, list your other accounts here. Each one shows which of your PCs it's ready on, how much of its 5-hour and weekly limits is used and when they reset, as your PCs last saw it, and its cap.
 
-Each loop has a home account, picked in the Loops table on this tab. With failover on, a loop whose account is full (95% of a limit by default, or stopped at one) moves to the first account below it with room, and back home once its own has room again. A move ends the loop's session at a quiet moment between runs and reopens it on the other account, in a console window on its PC. This needs messages turned on there.
+There's nothing to assign: with Move loops automatically on, every loop runs on the plan whose weekly limit resets soonest, since what's left of it is lost then, as long as it's under its cap. A plan that hasn't been used yet counts as resetting last. At its cap, of its 5-hour or weekly limit (each plan has its own, such as 90% to keep some for yourself, or 100%), loops move to the next plan, and back once it has room. A move ends the loop's session at a quiet moment between runs and reopens it on the other account, in a console window on its PC. This needs messages turned on there.
 
 The manager never sees a token. To add an account, press Sign in on its row and pick the PC you're at. That PC opens a window running Claude Code's own sign-in, and Claude's page opens in your browser. Once you've signed in, the window saves the token in a Windows user variable named on this tab, such as `CLAUDE_SUB_SECOND_ULTRA`, and the row says Saved. Do it once on each PC that runs loops; it needs messages on. By hand, save the token from `claude setup-token` with `setx` instead. The PC reads it when it opens a session. Main is whatever account each PC is signed in to.
 

@@ -7,7 +7,9 @@ import {
   homeSubscription,
   lastHours,
   mergeSubscriptionUsage,
+  nextWeeklyReset,
   pickSubscription,
+  rankSubscriptions,
   reviewsKey,
   subscriptionIdFor,
   subscriptionVar,
@@ -57,20 +59,49 @@ describe('subscriptions', () => {
     expect(fullUntil(null, 95, NOW)).toBeNull();
   });
 
-  it('keeps a loop home while home has room, else moves it down the list', () => {
-    expect(pickSubscription('main', settings, [use('main', 50)], NOW)).toBe('main');
-    expect(pickSubscription('main', settings, [use('main', 97)], NOW)).toBe('second');
-    expect(pickSubscription('main', settings, [use('main', 97), use('second', 99)], NOW)).toBe('third');
-    expect(pickSubscription('second', settings, [use('second', 99)], NOW)).toBe('main');
-    expect(pickSubscription('main', settings, [use('main', 97), use('second', 99), use('third', 100)], NOW)).toBeNull();
-    // A home the list no longer has is main.
-    expect(pickSubscription('gone', settings, [], NOW)).toBe('main');
+  it('uses first the plan under its cap whose week resets soonest, then the one with less used', () => {
+    const SOON = '2026-12-10T09:00:00.000Z';
+    // Nothing seen: the list's order.
+    expect(pickSubscription(settings, [], NOW)).toBe('main');
+    // A plan never seen counts as resetting last: its week starts at its first use.
+    expect(pickSubscription(settings, [use('main', 50)], NOW)).toBe('main');
+    expect(pickSubscription(settings, [use('main', 50), use('second', 10, { sevenDay: { usedPercent: 10, resetsAt: SOON } })], NOW)).toBe('second');
+    // Same reset: the one with less of its week used.
+    expect(pickSubscription(settings, [use('main', 50), use('second', 20)], NOW)).toBe('second');
+    // At its cap: the next.
+    expect(pickSubscription(settings, [use('main', 97)], NOW)).toBe('second');
+    expect(pickSubscription(settings, [use('main', 97), use('second', 99)], NOW)).toBe('third');
+    expect(pickSubscription(settings, [use('main', 97), use('second', 99), use('third', 100)], NOW)).toBeNull();
+    // Each plan's own cap: main keeps 10% back, second runs to 100%.
+    const capped = { ...settings, subscriptions: [{ id: 'main', name: 'Main', maxPercent: 90 }, { id: 'second', name: 'Second', maxPercent: 100 }] };
+    expect(pickSubscription(capped, [use('main', 91), use('second', 97)], NOW)).toBe('second');
+    expect(rankSubscriptions(capped, [use('main', 91), use('second', 97)], NOW)).toEqual([
+      { id: 'second', cap: 100, fullUntil: null, weeklyResetsAt: NEXT_WEEK, weeklyUsed: 97 },
+      { id: 'main', cap: 90, fullUntil: NEXT_WEEK, weeklyResetsAt: NEXT_WEEK, weeklyUsed: 91 },
+    ]);
+  });
+
+  it('rolls a weekly reset already past on a week at a time', () => {
+    expect(nextWeeklyReset(use('main', 50), NOW)).toBe(Date.parse(NEXT_WEEK));
+    expect(nextWeeklyReset(use('main', 50, { sevenDay: { usedPercent: 50, resetsAt: '2026-12-01T09:00:00.000Z' } }), NOW)).toBe(Date.parse('2026-12-15T09:00:00.000Z'));
+    expect(nextWeeklyReset(null, NOW)).toBeNull();
+    // A week that reset since its reading has its whole limit back.
+    const old = use('main', 99, { sevenDay: { usedPercent: 99, resetsAt: '2026-12-08T09:00:00.000Z' } });
+    expect(rankSubscriptions(settings, [old], NOW)[0]).toMatchObject({ id: 'main', weeklyUsed: 0, weeklyResetsAt: '2026-12-15T09:00:00.000Z', fullUntil: null });
+  });
+
+  it('takes a cap per plan, from 50 to 100', () => {
+    const input = (maxPercent: unknown) => checkSubscriptionsInput({ subscriptions: [{ id: 'main', name: 'M', maxPercent }], failover: true, switchAt: 95 });
+    expect(input(90)).toMatchObject({ ok: true, value: { subscriptions: [{ id: 'main', name: 'M', maxPercent: 90 }] } });
+    expect(input(undefined)).toMatchObject({ ok: true, value: { subscriptions: [{ id: 'main', name: 'M' }] } });
+    expect(input(101)).toMatchObject({ ok: false });
+    expect(input(49.5)).toMatchObject({ ok: false });
   });
 
   it('never puts a loop on an API key, and runs reviews only on one', () => {
     const withKey = { ...settings, subscriptions: [{ id: 'main', name: 'Main' }, { id: 'credits', name: 'Credits', apiKey: true }, ...settings.subscriptions.slice(1)] };
-    expect(pickSubscription('main', withKey, [use('main', 97)], NOW)).toBe('second');
-    expect(pickSubscription('main', withKey, [use('main', 97), use('second', 99), use('third', 99)], NOW)).toBeNull();
+    expect(pickSubscription(withKey, [use('main', 97)], NOW)).toBe('second');
+    expect(pickSubscription(withKey, [use('main', 97), use('second', 99), use('third', 99)], NOW)).toBeNull();
     expect(homeSubscription('credits', withKey)).toBe('main');
     expect(reviewsKey({ ...withKey, reviewsOn: 'credits' })).toMatchObject({ id: 'credits' });
     expect(reviewsKey({ ...withKey, reviewsOn: 'second' })).toBeNull();

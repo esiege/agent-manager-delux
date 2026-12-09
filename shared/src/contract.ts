@@ -254,6 +254,8 @@ export interface HeartbeatInput {
   system?: SystemUsage;
   /** What its sessions saw of their subscriptions' limits since the beat before (status line and usage-limit stops). */
   subscriptions?: import('./subscriptions').SubscriptionUsageReport[];
+  /** The accounts' user variables saved on this PC (CLAUDE_SUB_*), by name only: never a value. Missing from older agentctl. */
+  tokens?: string[];
   test?: boolean;
 }
 
@@ -413,6 +415,8 @@ export interface MachineRecord {
   agentctlSince?: string;
   /** Its CPU, memory, GPU and disk use at its last heartbeat. Missing from older agentctl. */
   system?: SystemUsage;
+  /** The accounts' user variables saved on it (CLAUDE_SUB_*), by name, at its last heartbeat. Missing from older agentctl. */
+  tokens?: string[];
 }
 
 /** GET /api/v1/agentctl, as the owner: the deployed agentctl, the update request, and every PC. */
