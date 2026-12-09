@@ -31,6 +31,7 @@ import {
   type LoopComment,
   type LoopReview,
   type LoopJob,
+  type LoopDraftResponse,
   type LoopRunResponse,
   type LoopsResponse,
   type WriteResponse,
@@ -275,6 +276,12 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl loop comment "<loop name or id>" "<text>" [--game <name>]
       Leaves a comment on another loop, marked as from you (not the person). Its agent gets it
       at the loop's next run and answers with loop reply.
+  agentctl loop new "<name>" --on <PC> --asked [--game <name>] [--every 20m] [--goal "<line>"] [--lead]
+                  [--model <model>] [--effort <level>] (--instructions "<Markdown>" | --instructions-file <file>)
+      Only when the person asked you for a new loop, in their own words: it's made with these
+      instructions and its session opens on that PC (one with messages on) at its next
+      heartbeat, as if they made it on the Loops tab, which shows it as made by you. --lead: its
+      first run makes it the project's lead loop.
   agentctl loop set "<name>" [--every <cadence>] [--tagline "<line>"] [--lead | --no-lead] [--asked]
                   [--instructions "<Markdown>"] [--instructions-file <file>] [--game <name>]
       Changes the loop's instructions, or says the cadence it runs at now (after rescheduling
@@ -1185,6 +1192,36 @@ async function loopCommand(args: ParsedArgs) {
       return;
     }
     throw new UsageError(jobUsage);
+  }
+
+  if (verb === 'new') {
+    const name = rest.join(' ').trim();
+    const instructions = instructionsArg(flags);
+    const machine = flags.on?.trim();
+    if (!name || !instructions || !machine)
+      throw new UsageError('Usage: agentctl loop new "<name>" --on <PC> --asked [--game <name>] [--every 20m] [--goal "<line>"] [--lead] [--model <model>] [--effort <level>] (--instructions "<Markdown>" | --instructions-file <file>)');
+    if (!('asked' in flags)) throw new UsageError('Only the person makes a new loop: run this when they asked you for it in their own words, with --asked. Otherwise they make it on the Loops tab (New loop)');
+    const cadenceSeconds = cadenceArg(flags.every) ?? 1200;
+    const s = findCallingSession();
+    const runSettings = { ...(flags.model?.trim() ? { model: flags.model.trim() } : {}), ...(flags.effort?.trim() ? { effort: flags.effort.trim() } : {}) };
+    const res = await post<LoopDraftResponse>(loadConfig(), '/loops/new-asked', {
+      agentId: s.agentId,
+      asked: true,
+      name,
+      project: project ?? s.project,
+      goal: flags.goal?.trim() || null,
+      instructions,
+      cadenceSeconds,
+      runSettings: Object.keys(runSettings).length ? runSettings : null,
+      ...('lead' in flags ? { lead: true } : {}),
+      machine,
+    });
+    const d = res.draft;
+    console.log(
+      `New loop "${d.name}" in ${d.project}, every ${formatCadence(d.cadenceSeconds)}: ${d.start?.machine ?? machine} opens its session at its next heartbeat. ` +
+        `The Loops tab shows it as being set up until its first run${d.lead ? ", which makes it the project's lead" : ''}; then agentctl loop list --game "${d.project}" lists it.`,
+    );
+    return;
   }
 
   if (verb === 'set') {
