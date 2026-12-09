@@ -252,16 +252,22 @@ export function writeSendState(sessionId: string, agentId: string, state: SendSt
   writeJsonFile(sendFile(sessionId, agentId), state);
 }
 
-/** Deletes the folders of sessions that ended more than `days` ago. */
-export function pruneSessions(days: number) {
+/**
+ * Deletes the folders of sessions that ended more than `days` ago. One that ran a loop is kept
+ * `loopDays`, as long as Claude Code keeps its conversation by default: Resume on the Loops tab
+ * reopens it from this record.
+ */
+export function pruneSessions(days: number, loopDays = 30, now = Date.now()) {
   if (!existsSync(paths.sessions())) return;
-  const cutoff = Date.now() - days * 86_400_000;
+  const cutoff = now - days * 86_400_000;
+  const loopCutoff = now - loopDays * 86_400_000;
   for (const d of readdirSync(paths.sessions())) {
     const dir = join(paths.sessions(), d);
     const s = readJsonFile<SessionRecord>(join(dir, 'session.json'));
     const ended = s?.endedAt ? Date.parse(s.endedAt) : null;
     const orphan = !s && statSync(dir).mtimeMs < cutoff;
-    if ((ended !== null && ended < cutoff) || orphan) rmSync(dir, { recursive: true, force: true });
+    const ranLoop = s ? Boolean(readContext(s.sessionId).loopRan?.id) : false;
+    if ((ended !== null && ended < (ranLoop ? loopCutoff : cutoff)) || orphan) rmSync(dir, { recursive: true, force: true });
   }
 }
 
