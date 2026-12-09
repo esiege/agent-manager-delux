@@ -20,6 +20,7 @@ import { reviewLoops, reviewTaskProjects } from './review';
 import { post } from './send';
 import { measureSystem } from './system';
 import { markSent, newLimits } from './limits';
+import { savedAccountVariables } from './userVariable';
 import { listSessions, listSubagents, pruneSessions, removeSubagent, writeSession, type SessionRecord } from './sessions';
 
 const BEAT_MS = 60_000;
@@ -105,6 +106,12 @@ export async function beat(config: Config, runningSha: string | null = null, sys
 
   const agentIds = live.flatMap((s) => [s.agentId, ...listSubagents(s.sessionId).map((sub) => subagentAgentId(s, sub.subagentId))]);
   const subscriptions = newLimits(live);
+  let tokens: string[] | undefined;
+  try {
+    tokens = savedAccountVariables();
+  } catch (e) {
+    logLine(`heartbeat: could not list the saved accounts: ${(e as Error).message}`);
+  }
   const res = await post<HeartbeatResponse>(config, '/heartbeat', {
     machine: config.machine,
     kind: 'claude-code',
@@ -112,6 +119,7 @@ export async function beat(config: Config, runningSha: string | null = null, sys
     ...(runningSha ? { agentctl: agentctlState(config, runningSha) } : {}),
     ...(system ? { system } : {}),
     ...(subscriptions.length ? { subscriptions } : {}),
+    ...(tokens ? { tokens } : {}),
   });
   markSent(live, subscriptions);
 

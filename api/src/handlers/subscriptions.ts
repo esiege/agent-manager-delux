@@ -1,8 +1,8 @@
-// The owner's Claude subscriptions (shared/src/subscriptions.ts): the list, each loop's home and the
-// failover settings the Subscriptions tab edits, what PCs' heartbeats report of each one's limits,
-// and placing loops: the manager keeps each loop's session on the subscription it should be on (its
-// home, or with failover on the first with room from there down the list), asking its PC to
-// restart the session there at a quiet moment between runs. The manager never sees a token.
+// The owner's Claude subscriptions (shared/src/subscriptions.ts): the list, each one's cap and the
+// automatic switch the Subscriptions tab edits, what PCs' heartbeats report of each one's limits,
+// and placing loops: with automatic on, the manager keeps every loop's session on the best plan now
+// (rankSubscriptions: under its cap, its weekly limit resetting soonest), asking its PC to restart
+// the session there at a quiet moment between runs; off, on main. The manager never sees a token.
 //
 // A session the manager didn't open (or opened before subscriptions) runs on main, the PC's own sign-in.
 
@@ -14,7 +14,6 @@ import {
   checkUsageReport,
   defaultSubscriptions,
   fullUntil,
-  homeSubscription,
   mergeSubscriptionUsage,
   pickSubscription,
   planSubscriptions,
@@ -94,20 +93,20 @@ export async function recordSubscriptionUsage(ctx: Ctx, machine: string, raw: un
   if (JSON.stringify(nextHistory) !== JSON.stringify(history)) await ctx.store.putSubscriptionHistory(nextHistory);
 }
 
-/**
- * The subscription a loop's session should open on now: with failover on, the first with room
- * from its home down the list; else (or when all are full) its home.
- */
-export async function subscriptionFor(ctx: Ctx, loop: Pick<Loop, 'subscription'>): Promise<string> {
-  const settings = await subscriptionsOf(ctx);
-  const home = homeSubscription(loop.subscription, settings);
-  if (!settings.failover || planSubscriptions(settings).length < 2) return home;
-  return pickSubscription(home, settings, await ctx.store.getSubscriptionUsage(), ctx.now()) ?? home;
+/** The plan loops should run on now: with automatic on, the best (rankSubscriptions); off, or with none under its cap, main. */
+export function bestSubscription(settings: SubscriptionsRecord, usage: readonly SubscriptionUsage[], now: Date): string | null {
+  if (!settings.failover || planSubscriptions(settings).length < 2) return MAIN_SUBSCRIPTION;
+  return pickSubscription(settings, usage, now);
+}
+
+/** The subscription a loop's session should open on now (bestSubscription; main when every plan is at its cap). */
+export async function subscriptionFor(ctx: Ctx): Promise<string> {
+  return bestSubscription(await subscriptionsOf(ctx), await ctx.store.getSubscriptionUsage(), ctx.now()) ?? MAIN_SUBSCRIPTION;
 }
 
 /** Where the manager would move a loop's session now, and whether it's stuck where it is. Null to leave it. */
 export function placeLoop(
-  loop: Pick<Loop, 'subscription' | 'subscriptionNow' | 'resume' | 'paused' | 'kind'>,
+  loop: Pick<Loop, 'subscriptionNow' | 'resume' | 'paused' | 'kind'>,
   settings: SubscriptionsRecord,
   usage: readonly SubscriptionUsage[],
   now: Date,
@@ -116,9 +115,9 @@ export function placeLoop(
   const r = loop.resume;
   // One asked for already, or the manager moved it a moment ago: let that play out.
   if (r && (r.status === null || (r.auto && now.getTime() - Date.parse(r.at) < SETTLE_MS))) return null;
-  const home = homeSubscription(loop.subscription, settings);
   const current = loop.subscriptionNow?.id ?? MAIN_SUBSCRIPTION;
-  const to = settings.failover && planSubscriptions(settings).length > 1 ? pickSubscription(home, settings, usage, now) : home;
+  // Every plan at its cap: stay put rather than restart onto another that's full too.
+  const to = bestSubscription(settings, usage, now);
   if (!to || to === current) return null;
   // At (or stopped at) its limit, a session can't go on: no need to wait for a quiet moment.
   const stuck = Boolean(fullUntil(usage.find((u) => u.subscription === current), 100, now));
@@ -199,7 +198,7 @@ async function signInMachines(ctx: Ctx): Promise<SignInMachine[]> {
     .sort((a, b) => a.machine.localeCompare(b.machine))
     .map((m) => {
       const why = cantStart(m.machine, m, now);
-      return { machine: m.machine, canSignIn: why === null, why };
+      return { machine: m.machine, canSignIn: why === null, why, tokens: m.tokens ?? null, beatAt: m.beatAt };
     });
 }
 

@@ -20,17 +20,19 @@ export interface Subscription {
   id: string;
   /** The owner's name for it, such as "Second Ultra". */
   name: string;
-  /** A Claude Console API key, not a Claude plan: never a loop's home, never failed over to. */
+  /** A Claude Console API key, not a Claude plan: loops never run on it. */
   apiKey?: boolean;
+  /** Its cap: loops leave it at this percent of its 5-hour or weekly limit, 50 to 100. Missing: the record's switchAt. */
+  maxPercent?: number;
 }
 
 /** The owner's subscriptions and how loops move between them. */
 export interface SubscriptionsRecord {
-  /** In failover order: a loop whose own is full goes to the first one after it here with room. Always holds main. */
+  /** Plans, then API keys. Among plans that rank the same (rankSubscriptions), the earlier goes first. Always holds main. */
   subscriptions: Subscription[];
-  /** Move loops off a full subscription (and back) by themselves. */
+  /** Automatic: loops run on the best plan now (rankSubscriptions), moving as its use changes. Off: every loop runs on main. */
   failover: boolean;
-  /** Full at this percent of its 5-hour or weekly limit, 50 to 100. */
+  /** The cap of a plan without its own maxPercent, 50 to 100. */
   switchAt: number;
   /** The API key loop and task reviews run on; null (or missing, in records from before) for each PC's own sign-in. */
   reviewsOn?: string | null;
@@ -132,12 +134,16 @@ export interface SignInRequest {
   at: string | null;
 }
 
-/** A PC on the Subscriptions tab's Sign in menu. */
+/** A PC on the Subscriptions tab: which accounts are saved on it, and whether it can sign one in now. */
 export interface SignInMachine {
   machine: string;
   canSignIn: boolean;
   /** Why it can't now; null when it can. */
   why: string | null;
+  /** The accounts' user variables saved on it (subscriptionVar), as of its last heartbeat; null when its agentctl doesn't say. */
+  tokens?: string[] | null;
+  /** Its last heartbeat. */
+  beatAt?: string;
 }
 
 /** POST /api/v1/subscriptions/sign-in, as the owner. */
@@ -227,7 +233,10 @@ export function checkSubscriptionsInput(raw: unknown): { ok: true; value: Subscr
     if (list.some((x) => x.id === id)) return { ok: false, error: `${id} is in the list twice` };
     if (item.apiKey !== undefined && typeof item.apiKey !== 'boolean') return { ok: false, error: `apiKey of ${id} must be true or false` };
     if (item.apiKey && id === MAIN_SUBSCRIPTION) return { ok: false, error: "main is each PC's own sign-in, not an API key" };
-    list.push(item.apiKey ? { id, name, apiKey: true } : { id, name });
+    const max = item.maxPercent;
+    if (max !== undefined && max !== null && (typeof max !== 'number' || !Number.isInteger(max) || max < 50 || max > 100)) return { ok: false, error: `The cap of ${id} must be a whole percent from 50 to 100` };
+    if (item.apiKey) list.push({ id, name, apiKey: true });
+    else list.push(typeof max === 'number' ? { id, name, maxPercent: max } : { id, name });
   }
   const main = list.find((s) => s.id === MAIN_SUBSCRIPTION);
   if (!main) return { ok: false, error: 'The list must keep main: the account each PC is signed in to' };
@@ -269,17 +278,79 @@ export function fullUntil(usage: SubscriptionUsageReport | null | undefined, swi
   return ends.length ? new Date(Math.max(...ends)).toISOString() : null;
 }
 
+const WEEK_MS = 7 * 86_400_000;
+
+/** An account's cap: the percent of a limit at which loops leave it. */
+export function capOf(sub: Pick<Subscription, 'maxPercent'>, settings: Pick<SubscriptionsRecord, 'switchAt'>): number {
+  return sub.maxPercent ?? settings.switchAt;
+}
+
+/** When an account's weekly limit next resets (ms), from its latest reading: a reset already past rolls on a week at a time. Null when never seen. */
+export function nextWeeklyReset(usage: SubscriptionUsageReport | null | undefined, now: Date): number | null {
+  const w = usage?.sevenDay;
+  if (!w) return null;
+  let t = Date.parse(w.resetsAt);
+  if (Number.isNaN(t)) return null;
+  const n = now.getTime();
+  if (t <= n) t += Math.ceil((n - t + 1) / WEEK_MS) * WEEK_MS;
+  return t;
+}
+
+/** How much of its weekly limit an account has used (percent): 0 once the window seen has reset; null when never seen. */
+export function weeklyUsed(usage: SubscriptionUsageReport | null | undefined, now: Date): number | null {
+  const w = usage?.sevenDay;
+  if (!w) return null;
+  return Date.parse(w.resetsAt) > now.getTime() ? w.usedPercent : 0;
+}
+
+/** One plan as the manager ranks it for loops. */
+export interface RankedSubscription {
+  id: string;
+  /** Its cap (percent). */
+  cap: number;
+  /** Until when it's at its cap; null when it has room. */
+  fullUntil: string | null;
+  /** When its weekly limit next resets (ISO); null when never seen. */
+  weeklyResetsAt: string | null;
+  /** Percent of its week used; null when never seen. */
+  weeklyUsed: number | null;
+}
+
 /**
- * The subscription a loop with this home should run on now: home when it has room, else the
- * first after it in the list with room. Null when every one is full. A home the list no longer
- * has counts as main.
+ * The plans in the order loops should use them, best first. Those under their cap come first, and
+ * among them the one whose weekly limit resets soonest, since what's left of it is lost then; then
+ * the one with less of its week used; then the list's order. A plan never seen counts as resetting
+ * last: its week starts at its first use. Plans at their cap follow, the first to free up first.
  */
-export function pickSubscription(home: string | null | undefined, settings: Pick<SubscriptionsRecord, 'subscriptions' | 'switchAt'>, usage: readonly SubscriptionUsageReport[], now: Date): string | null {
-  const ids = planSubscriptions(settings).map((s) => s.id);
-  const own = home && ids.includes(home) ? home : MAIN_SUBSCRIPTION;
+export function rankSubscriptions(settings: Pick<SubscriptionsRecord, 'subscriptions' | 'switchAt'>, usage: readonly SubscriptionUsageReport[], now: Date): RankedSubscription[] {
   const byId = new Map(usage.map((u) => [u.subscription, u]));
-  for (const id of [own, ...ids.filter((id) => id !== own)]) if (!fullUntil(byId.get(id), settings.switchAt, now)) return id;
-  return null;
+  const ranked = planSubscriptions(settings).map((s, order) => {
+    const u = byId.get(s.id);
+    const cap = capOf(s, settings);
+    const reset = nextWeeklyReset(u, now);
+    return { order, item: { id: s.id, cap, fullUntil: fullUntil(u, cap, now), weeklyResetsAt: reset === null ? null : new Date(reset).toISOString(), weeklyUsed: weeklyUsed(u, now) } };
+  });
+  const last = Number.MAX_SAFE_INTEGER;
+  ranked.sort((a, b) => {
+    const fa = a.item.fullUntil ? Date.parse(a.item.fullUntil) : 0;
+    const fb = b.item.fullUntil ? Date.parse(b.item.fullUntil) : 0;
+    if (Boolean(fa) !== Boolean(fb)) return fa ? 1 : -1;
+    if (fa && fb && fa !== fb) return fa - fb;
+    const ra = a.item.weeklyResetsAt ? Date.parse(a.item.weeklyResetsAt) : last;
+    const rb = b.item.weeklyResetsAt ? Date.parse(b.item.weeklyResetsAt) : last;
+    if (ra !== rb) return ra - rb;
+    const ua = a.item.weeklyUsed ?? 0;
+    const ub = b.item.weeklyUsed ?? 0;
+    if (ua !== ub) return ua - ub;
+    return a.order - b.order;
+  });
+  return ranked.map((r) => r.item);
+}
+
+/** The plan loops should run on now (the best of rankSubscriptions), or null when every one is at its cap. */
+export function pickSubscription(settings: Pick<SubscriptionsRecord, 'subscriptions' | 'switchAt'>, usage: readonly SubscriptionUsageReport[], now: Date): string | null {
+  const best = rankSubscriptions(settings, usage, now)[0];
+  return best && !best.fullUntil ? best.id : null;
 }
 
 /** The home a loop's settings name, as a plan the list has (main when unset, gone or an API key). */

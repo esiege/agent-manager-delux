@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../src/config';
 import { extensionClaude, findClaude, signInAccounts, signInReason, signInScript } from '../src/signin';
+import { savedAccountVariables } from '../src/userVariable';
 
 const posts = vi.hoisted(() => [] as { path: string; body: unknown }[]);
 vi.mock('../src/send', () => ({
@@ -80,6 +81,22 @@ describe('the sign-in window', () => {
       { encoding: 'utf8', windowsHide: true },
     );
     expect(out.trim()).toBe('0');
+  });
+});
+
+describe("the accounts saved on this PC", () => {
+  it('lists the CLAUDE_SUB_ variables with a value, by name only', () => {
+    const reg = [
+      'HKEY_CURRENT_USER\\Environment',
+      '    Path    REG_EXPAND_SZ    C:\\bin',
+      '    CLAUDE_SUB_JLS    REG_SZ    sk-ant-oat01-x',
+      '    CLAUDE_SUB_EMPTY    REG_SZ    ',
+      '    claude_sub_api_credits    REG_SZ    sk-ant-api03-y',
+      '',
+    ].join('\r\n');
+    expect(savedAccountVariables({}, 'win32', () => reg)).toEqual(['CLAUDE_SUB_API_CREDITS', 'CLAUDE_SUB_JLS']);
+    expect(savedAccountVariables({}, 'win32', () => null)).toEqual([]);
+    expect(savedAccountVariables({ CLAUDE_SUB_X: 'token', CLAUDE_SUB_Y: ' ', HOME: '/h' }, 'linux')).toEqual(['CLAUDE_SUB_X']);
   });
 });
 
