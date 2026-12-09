@@ -9,7 +9,7 @@
 // is left alone), then the session is reopened as above.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { paths } from './paths';
 import {
@@ -174,6 +174,34 @@ export function launchFlags(dir: string, key: string, settings: LoopRunSettings 
   return loopLaunchArgs(settings, file);
 }
 
+/**
+ * The files of one launch of a loop's session, named for that launch. cmd reads a batch file a line
+ * at a time as it runs it, so a restart must never rewrite the script the session it ends was
+ * started from: that window reads on into the new one, and writes into its exit file.
+ */
+export function launchFiles(dir: string, loop: string, stamp = Date.now().toString(36)): { key: string; script: string; done: string } {
+  const key = `${loop}-${stamp}`;
+  return { key, script: join(dir, `${key}.cmd`), done: join(dir, `${key}.exit`) };
+}
+
+/** Removes a loop's files from its earlier launches (older agentctl named them by the loop alone). */
+export function clearOldLaunches(dir: string, loop: string, keep: string): void {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!(name.startsWith(`${loop}.`) || name.startsWith(`${loop}-`)) || name.startsWith(`${keep}.`)) continue;
+    try {
+      rmSync(join(dir, name), { force: true });
+    } catch {
+      // Still open somewhere: the next launch tries again.
+    }
+  }
+}
+
 /** How long a reopened session must last for Resume to count as working. */
 const SETTLE_MS = 20_000;
 
@@ -305,12 +333,12 @@ export async function resumeLoops(
     }
     const dir = join(dirname(paths.config()), 'resume');
     mkdirSync(dir, { recursive: true });
-    const done = join(dir, `${order.loop}.exit`);
-    const file = join(dir, `${order.loop}.cmd`);
-    rmSync(done, { force: true });
+    // New files each time: the window of a session just ended may still be running its script.
+    const { key, script: file, done } = launchFiles(dir, order.loop);
+    clearOldLaunches(dir, order.loop, key);
     // A session that ran in VS Code comes back there, through the extension; others in a console.
     // The extension's link takes no flags, so a loop with its own model and so on opens in a console.
-    const flags = launchFlags(dir, order.loop, order.runSettings);
+    const flags = launchFlags(dir, key, order.runSettings);
     // The extension's link can't set a subscription's token either.
     const subscription = orderSubscription(order);
     const inVscode = session.details.surface === 'vscode' && flags.length === 0 && subscription === MAIN_SUBSCRIPTION;

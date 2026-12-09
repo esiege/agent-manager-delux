@@ -1,11 +1,25 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { LoopResumeOrder } from '@agent-manager-delux/shared';
 import type { Config } from '../src/config';
-import { endClaude, resumeCommand, resumeLoops, resumePrompt, resumeScript, safeLoopName, sessionBusy, vscodeLink, vscodeResumeScript, type EndDeps } from '../src/resume';
+import { isAlive } from '../src/proc';
+import {
+  clearOldLaunches,
+  endClaude,
+  launchFiles,
+  resumeCommand,
+  resumeLoops,
+  resumePrompt,
+  resumeScript,
+  safeLoopName,
+  sessionBusy,
+  vscodeLink,
+  vscodeResumeScript,
+  type EndDeps,
+} from '../src/resume';
 import { readSession, writeSession, type SessionRecord } from '../src/sessions';
 
 const SID = '91439573-c024-4665-8b04-85ac233e290c';
@@ -82,12 +96,90 @@ describe('restart', () => {
       expect(readSession(SID)?.endedAt).toEqual(expect.any(String));
       expect(opened).toHaveLength(1);
       expect(opened[0]).toContain('start "Loop"');
-      expect(readFileSync(join(home, 'resume', 'l1.cmd'), 'utf8')).toContain(`call claude --resume ${SID} --model claude-opus-5-5 --effort max "/loop 20m`);
+      const script = readdirSync(join(home, 'resume')).find((n) => /^l1-\w+\.cmd$/.test(n))!;
+      expect(readFileSync(join(home, 'resume', script), 'utf8')).toContain(`call claude --resume ${SID} --model claude-opus-5-5 --effort max "/loop 20m`);
     } finally {
       delete process.env.AGENT_MANAGER_HOME;
       rmSync(home, { recursive: true, force: true });
     }
   });
+
+  it("names each launch's files its own, and clears the loop's older ones", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agentctl-launch-'));
+    try {
+      const a = launchFiles(dir, 'l1', 'aaa');
+      expect(a).toEqual({ key: 'l1-aaa', script: join(dir, 'l1-aaa.cmd'), done: join(dir, 'l1-aaa.exit') });
+      for (const name of ['l1.cmd', 'l1.exit', 'l1.settings.json', 'l1-old.cmd', 'l1-old.exit', 'l1-aaa.cmd', 'l1-aaa.settings.json', 'l10-x.cmd', 'l2.cmd', 'new-l1.cmd']) {
+        writeFileSync(join(dir, name), '');
+      }
+      clearOldLaunches(dir, 'l1', a.key);
+      expect(readdirSync(dir).sort()).toEqual(['l1-aaa.cmd', 'l1-aaa.settings.json', 'l10-x.cmd', 'l2.cmd', 'new-l1.cmd']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // What went wrong before: a restart rewrote the script the ended session's window was still
+  // running, with a shorter command line (Sonnet to Opus). That window read on into the new script
+  // and wrote "ECHO is off." into the exit file, so a restart that worked was reported as failed.
+  it.runIf(process.platform === 'win32')("restarts a session it opened itself without taking the old window's end for the new one's", async () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentctl-relaunch-'));
+    const bin = join(home, 'bin');
+    mkdirSync(bin);
+    // A stand-in claude: writes its PID in the session's folder, then stays, as a session does.
+    writeFileSync(join(bin, 'claude.cmd'), `@echo off\r\nnode -e "require('fs').writeFileSync('claude.pid', String(process.pid)); setTimeout(() => {}, 60000)"\r\n`);
+    const path = process.env.PATH;
+    process.env.AGENT_MANAGER_HOME = home;
+    process.env.PATH = `${bin};${path}`;
+    const windows: ChildProcess[] = [];
+    const pidFile = join(home, 'claude.pid');
+    const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    const nextPid = async (not: number | null) => {
+      for (let i = 0; i < 100; i++) {
+        const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8')) : null;
+        if (pid && pid !== not) return pid;
+        await wait(100);
+      }
+      throw new Error('the stand-in claude never started');
+    };
+    let last: number | null = null;
+    try {
+      const session: SessionRecord = { sessionId: SID, agentId: `pc/claude/${SID}`, name: 'Boss loop', project: 'game', cwd: home, pid: null, startedAt: '2026-12-09T18:00:00.000Z', endedAt: '2026-12-09T18:10:00.000Z', details: {} };
+      writeSession(session);
+      const config: Config = { url: 'http://127.0.0.1:9', key: 'k', machine: 'pc', messages: true };
+      const order: LoopResumeOrder = { loop: 'l1', agentId: session.agentId, name: 'Boss loop', cadenceSeconds: 1800, runSettings: { model: 'claude-sonnet-5-5', effort: 'medium' } };
+      // Its window, hidden: cmd runs the script the start command names.
+      const open = async (command: { args: string[] }) => {
+        const script = /"([^"]+\.cmd)"$/.exec(command.args[0]!)![1]!;
+        windows.push(spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', script], { cwd: home, stdio: 'ignore', windowsHide: true }));
+      };
+      const quiet = () => ({ runGoing: false, helpers: 0, transcriptStillMs: null });
+      const end = (pid: number | null) =>
+        endClaude(pid, { table: () => new Map([[pid!, { pid: pid!, ppid: 0, name: 'node.exe' }]]), alive: isAlive, kill: (p) => process.kill(p), wait, self: process.pid });
+
+      // Resumed on Sonnet, from the manager's own script.
+      await resumeLoops(config, [order], open, 1000, end, quiet);
+      const first = await nextPid(null);
+      last = first;
+      writeSession({ ...session, pid: first, endedAt: null });
+
+      // Restarted on Opus: the first session's window ends, and the new one opens and stays.
+      await resumeLoops(config, [{ ...order, restart: true, runSettings: { model: 'claude-opus-5-5', effort: 'medium' } }], open, 3000, end, quiet);
+      last = await nextPid(first);
+      expect(isAlive(first)).toBe(false);
+      const log = readFileSync(join(home, 'reporter.log'), 'utf8');
+      expect(log).not.toMatch(/ended at once/);
+      expect(log.match(/resume: reopened/g)).toHaveLength(2);
+      const script = readFileSync(join(home, 'resume', readdirSync(join(home, 'resume')).find((n) => n.endsWith('.cmd'))!), 'utf8');
+      expect(script).toContain('--model claude-opus-5-5 --effort medium');
+    } finally {
+      if (last && isAlive(last)) process.kill(last);
+      await Promise.all(windows.map((w) => (w.exitCode === null ? new Promise((r) => w.once('exit', r)) : null)));
+      process.env.PATH = path;
+      delete process.env.AGENT_MANAGER_HOME;
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
 
 describe('resume', () => {
