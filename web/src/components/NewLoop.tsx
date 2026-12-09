@@ -307,7 +307,7 @@ function StartStep({
           Copy the prompt
         </Text>
         <Text size="xs" c="dimmed" mb="xs">
-          Open a new Claude Code session in the project's folder ({draft.project}) and paste this as its first message. Until its first run starts, it shows on this tab as being set up: you can close this.
+          Open a new Claude Code session in the project's folder ({draft.project}) and paste this as its first message. Until its first run starts, it shows on this tab as not started, where you can still copy the prompt or start it on a PC: you can close this.
         </Text>
         <CopyField value={prompt} label="Copy the prompt" />
         <Group mt="xs">
@@ -408,10 +408,8 @@ function StartProgress({ draft }: { draft: LoopDraft }) {
 
 /** A session opened this long ago with no first run in means something went wrong. */
 const NO_FIRST_RUN_MS = 10 * 60_000;
-/** A new loop no PC was asked to start, waiting this long for its prompt to be pasted, gets a nudge. */
-const NOT_PASTED_MS = 30 * 60_000;
 
-/** What looks wrong with a new loop still being set up, if anything. */
+/** What looks wrong with a new loop a PC was asked to start, if anything. One nothing started says so on its card. */
 export function pendingLoopProblem(draft: LoopDraft, now: number): { color: 'red' | 'orange'; title: string; text: string } | null {
   const s = draft.start;
   if (s?.status === 'failed') return null; // StartProgress says why
@@ -422,36 +420,45 @@ export function pendingLoopProblem(draft: LoopDraft, now: number): { color: 'red
       text: `${s.machine} said it opened the session, but no run of a loop named ${draft.name} has come in from ${draft.project}. Look at that window: a loop run under another name or from another folder doesn't pick up these instructions.`,
     };
   }
-  if (!s && now - Date.parse(draft.createdAt) > NOT_PASTED_MS) {
-    return {
-      color: 'orange',
-      title: 'Waiting for you',
-      text: `Nothing has started it yet. Copy the prompt and paste it into a new Claude Code session in ${draft.project}, or discard it.`,
-    };
-  }
   return null;
 }
 
+type ProjectMachines = LoopDraftsResponse['projects'][number]['machines'];
+
 /** New loops made on this tab that haven't had their first run: a placeholder card each. */
 export function PendingLoops({ drafts, now, onChanged }: { drafts: LoopDraft[]; now: number; onChanged: () => void }) {
+  // A loop nothing has started yet offers its project's PCs, to start it from its card.
+  const [projects, setProjects] = useState<LoopDraftsResponse['projects'] | null>(null);
+  const notStarted = drafts.some((d) => !d.start);
+  useEffect(() => {
+    if (!notStarted) return;
+    const ctl = new AbortController();
+    api
+      .loopDrafts(ctl.signal)
+      .then((res) => setProjects(res.projects))
+      .catch(() => undefined);
+    return () => ctl.abort();
+  }, [notStarted]);
   if (drafts.length === 0) return null;
   return (
     <Stack gap="sm" mb="md">
       {drafts.map((d) => (
-        <PendingLoopCard key={d.id} draft={d} now={now} onChanged={onChanged} />
+        <PendingLoopCard key={d.id} draft={d} now={now} machines={projects?.find((p) => p.project === d.project)?.machines ?? null} onChanged={onChanged} />
       ))}
     </Stack>
   );
 }
 
-function PendingLoopCard({ draft, now, onChanged }: { draft: LoopDraft; now: number; onChanged: () => void }) {
-  const [busy, setBusy] = useState<'retry' | 'discard' | null>(null);
+function PendingLoopCard({ draft, now, machines, onChanged }: { draft: LoopDraft; now: number; machines: ProjectMachines | null; onChanged: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
   const prompt = newLoopPrompt(draft.name, draft.cadenceSeconds);
   const problem = pendingLoopProblem(draft, now);
   const failed = draft.start?.status === 'failed';
+  // Nothing starts it by itself: it waits for the prompt to be pasted, or a PC to be asked.
+  const notStarted = !draft.start;
 
-  const retry = async () => {
-    setBusy('retry');
+  const start = async (machine: string, again: boolean) => {
+    setBusy(machine);
     try {
       await api.saveLoopDraft({
         name: draft.name,
@@ -461,12 +468,12 @@ function PendingLoopCard({ draft, now, onChanged }: { draft: LoopDraft; now: num
         cadenceSeconds: draft.cadenceSeconds,
         runSettings: draft.runSettings ?? null,
         ...(draft.lead ? { lead: true } : {}),
-        machine: draft.start!.machine,
+        machine,
       });
-      notifySuccess(`Asked ${draft.start!.machine} again to start ${draft.name}`);
+      notifySuccess(`Asked ${machine}${again ? ' again' : ''} to start ${draft.name}`);
       onChanged();
     } catch (err) {
-      notifyError(err, "Couldn't ask it again");
+      notifyError(err, again ? "Couldn't ask it again" : "Couldn't ask it to start");
     } finally {
       setBusy(null);
     }
@@ -485,19 +492,19 @@ function PendingLoopCard({ draft, now, onChanged }: { draft: LoopDraft; now: num
   };
 
   return (
-    <Paper withBorder radius="md" p="md" style={{ borderStyle: 'dashed' }} aria-label={`${draft.name}: being set up`}>
+    <Paper withBorder radius="md" p="md" style={{ borderStyle: 'dashed' }} aria-label={`${draft.name}: ${notStarted ? 'not started yet' : 'being set up'}`}>
       <Group justify="space-between" align="flex-start" gap="sm">
         <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
           <Group gap="xs">
-            {!failed && !problem && <Loader size={12} />}
+            {!notStarted && !failed && !problem && <Loader size={12} />}
             <Text fw={600}>{draft.name}</Text>
             {draft.lead && (
               <Badge variant="filled" color="indigo" tt="none" leftSection={<IconCrown size={12} aria-hidden />}>
                 Lead
               </Badge>
             )}
-            <Badge variant="light" color={failed ? 'red' : problem ? problem.color : 'blue'} tt="none">
-              {failed ? "Couldn't start" : problem ? problem.title : 'Being set up'}
+            <Badge variant="light" color={failed ? 'red' : problem ? problem.color : notStarted ? 'orange' : 'blue'} tt="none">
+              {failed ? "Couldn't start" : problem ? problem.title : notStarted ? 'Not started' : 'Being set up'}
             </Badge>
           </Group>
           <Text size="xs" c="dimmed">
@@ -509,7 +516,7 @@ function PendingLoopCard({ draft, now, onChanged }: { draft: LoopDraft; now: num
             Copy prompt
           </CopyTextButton>
           {failed && (
-            <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} loading={busy === 'retry'} disabled={busy !== null} onClick={() => void retry()}>
+            <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} loading={busy === draft.start!.machine} disabled={busy !== null} onClick={() => void start(draft.start!.machine, true)}>
               Try {draft.start!.machine} again
             </Button>
           )}
@@ -521,10 +528,28 @@ function PendingLoopCard({ draft, now, onChanged }: { draft: LoopDraft; now: num
       <Box mt="sm">
         {draft.start ? (
           <StartProgress draft={draft} />
-        ) : problem ? null : (
-          <Text size="xs" c="dimmed">
-            Waiting for its first run: paste the prompt into a new Claude Code session in {draft.project}. It turns into a loop card here when that run starts.
-          </Text>
+        ) : (
+          <Stack gap={6}>
+            <Text size="xs" c="dimmed">
+              Nothing starts it by itself: paste the prompt into a new Claude Code session in {draft.project}, or start it on a PC. It turns into a loop card here once its first run starts. Pasted it already? Look at that session: it may be stopped on a question or a permission prompt.
+            </Text>
+            {machines && machines.length > 0 && (
+              <Group gap="sm">
+                {machines.map((m) => (
+                  <Group key={m.machine} gap={6} wrap="nowrap">
+                    <Button size="xs" leftSection={<IconPlayerPlay size={14} />} disabled={!m.canStart || busy !== null} loading={busy === m.machine} onClick={() => void start(m.machine, false)}>
+                      Start on {m.machine}
+                    </Button>
+                    {m.why && (
+                      <Text size="xs" c="dimmed">
+                        {m.why}
+                      </Text>
+                    )}
+                  </Group>
+                ))}
+              </Group>
+            )}
+          </Stack>
         )}
         {problem && (
           <Alert color={problem.color} variant="light" p="sm" mt={draft.start ? 'xs' : 0}>
