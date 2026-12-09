@@ -107,7 +107,7 @@ describe('GET /api/v1/tasks/effort', () => {
     await store.putTask({ ...task('T-9', { doneAt: '2026-10-01T00:00:00Z', createdAt: '2026-09-30T00:00:00Z', startedAt: null }), body: null, history: [] } as Task);
     const event = (over: Partial<AgentEvent>): AgentEvent => ({ id: Math.random().toString(36).slice(2), agentId: LOOP, type: 'turn', at: '', receivedAt: clock.toISOString(), state: null, activity: null, link: null, details: null, ...over });
     await store.addEvents([
-      event({ type: 'turn', at: '2026-12-09T10:30:00Z', story: 'T-1: the ring', turn: { prompt: null, startedAt: '2026-12-09T10:00:00Z', endedAt: '2026-12-09T10:30:00Z', outcome: 'done', reason: null } } as Partial<AgentEvent>),
+      event({ type: 'turn', at: '2026-12-09T10:30:00Z', story: 'T-1: the ring', turn: { prompt: null, startedAt: '2026-12-09T10:00:00Z', endedAt: '2026-12-09T10:30:00Z', outcome: 'finished', reason: null } }),
     ]);
 
     const headers = new Headers({ host: 'manager.test', 'x-forwarded-proto': 'https' });

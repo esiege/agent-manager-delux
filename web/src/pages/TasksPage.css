@@ -167,6 +167,28 @@
   cursor: grabbing;
 }
 
+/* A card's priority: a tag a click steps on (Low, Medium, High). */
+.am-task-priority {
+  flex: none;
+  cursor: pointer;
+  transition: filter 120ms ease, box-shadow 120ms ease;
+}
+
+.am-task-priority:hover {
+  filter: brightness(1.15);
+  box-shadow: 0 0 0 1px var(--mantine-color-default-border);
+}
+
+.am-task-priority:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 1px;
+}
+
+/* Medium is most tasks: it stays quiet next to Low, High and Extra high. */
+.am-task-priority[data-priority='normal'] {
+  color: var(--mantine-color-dimmed);
+}
+
 .am-task-grip {
   flex: none;
   color: var(--mantine-color-dimmed);
