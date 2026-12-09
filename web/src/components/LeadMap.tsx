@@ -2,8 +2,9 @@
 // left, a ribbon to each of the project's other loops as wide as the open tasks that loop owns (its
 // tasks' Loop: line, from the Tasks tab), and each loop's queue, what it finished in the last 24
 // hours and how much of today it sat idle. Tasks with no owner, or an owner that is none of the
-// loops, wait on the lead: they show as dashed rows in orange. It starts folded to its header and
-// counts; opening it is remembered for that project on this browser.
+// loops, wait on the lead: they show as dashed rows in orange. Folded (the default; opening it is
+// remembered for that project on this browser) it's "Dispatch": the map in small, work flowing
+// out from the lead, and two lines on what's moving and what's stuck.
 
 import { LOOP_MODELS, formatQueue, loopQueues, openCount, type LoopView, type TaskQueue, type TasksResponse } from '@agent-manager-delux/shared';
 import { Badge, Group, Paper, Text, Tooltip, UnstyledButton } from '@mantine/core';
@@ -41,6 +42,58 @@ type Row =
   | { kind: 'loop'; loop: LoopView; q: TaskQueue; runs: number; idle: number }
   | { kind: 'unowned'; q: TaskQueue }
   | { kind: 'stray'; q: TaskQueue; names: string[] };
+
+const idleMostRuns = (r: Row, still: boolean) => r.kind === 'loop' && !still && r.runs >= IDLE_MIN_RUNS && r.idle / r.runs >= IDLE_SHARE;
+const listed = (names: string[]) => (names.length <= 2 ? names.join(' and ') : `${names.length} loops`);
+
+/** Mini map geometry: the lead's node on the left, a strand to each row's dot on the right. */
+const MINI_W = 176;
+const MINI_H = 72;
+const MINI_X0 = 18;
+const MINI_X1 = MINI_W - 8;
+
+/** The map in small, for the folded panel: a strand from the lead to each loop as thick as its queue, work flowing along it. */
+function MiniDispatch({ rows, counts, look }: { rows: Row[]; counts: number[]; look: (l: LoopView) => LoopLook }) {
+  const n = rows.length;
+  const most = Math.max(1, ...counts);
+  const sum = counts.reduce((a, b) => a + b, 0) || 1;
+  // Out of the lead's node the strands leave as one bundle, then fan out.
+  const scale = Math.min(7 / most, 20 / sum);
+  const widths = counts.map((c) => (c ? Math.max(1.2, c * scale) : 0.8));
+  const slot = n > 1 ? (MINI_H - 8) / (n - 1) : 0;
+  const span = widths.reduce((a, b) => a + b, 0);
+  const mid = MINI_X0 + (MINI_X1 - MINI_X0) * 0.45;
+  let at = MINI_H / 2 - span / 2;
+  return (
+    <span className="am-dispatch-mini">
+      <svg className="am-dispatch-mini-map" viewBox={`0 0 ${MINI_W} ${MINI_H}`} aria-hidden>
+        <circle className="am-dispatch-pulse" cx={MINI_X0 - 6} cy={MINI_H / 2} r={11} />
+        {rows.map((r, i) => {
+          const w = widths[i]!;
+          const s0 = at;
+          at += w;
+          const cy = n > 1 ? 4 + i * slot : MINI_H / 2;
+          // The strand narrows to fit its slot at the dot.
+          const e = n > 1 ? Math.min(w, slot * 0.7) : w;
+          const band = `M${MINI_X0} ${s0} C${mid} ${s0} ${mid} ${cy - e / 2} ${MINI_X1} ${cy - e / 2} L${MINI_X1} ${cy + e / 2} C${mid} ${cy + e / 2} ${mid} ${at} ${MINI_X0} ${at} Z`;
+          const line = `M${MINI_X0} ${(s0 + at) / 2} C${mid} ${(s0 + at) / 2} ${mid} ${cy} ${MINI_X1} ${cy}`;
+          const still = r.kind === 'loop' && look(r.loop).still;
+          const tone = r.kind !== 'loop' ? 'wait' : still ? 'still' : 'go';
+          const hungry = idleMostRuns(r, still);
+          return (
+            <g key={r.kind === 'loop' ? r.loop.id : r.kind}>
+              <path d={band} className={`am-dispatch-band am-dispatch-${tone}`} />
+              {tone === 'go' && Math.min(w, e) >= 2.2 && <path d={line} className="am-dispatch-flow" style={{ strokeWidth: Math.min(w, e) * 0.55, animationDelay: `${-((i * 0.37) % 2.4)}s` }} />}
+              <circle cx={MINI_W - 4} cy={cy} r={2.4} className={`am-dispatch-end am-dispatch-${tone}${hungry ? ' am-dispatch-hungry' : ''}`} />
+            </g>
+          );
+        })}
+        <circle className="am-dispatch-source" cx={MINI_X0 - 6} cy={MINI_H / 2} r={10.5} />
+      </svg>
+      <IconCrown size={13} stroke={2.2} className="am-dispatch-crown" aria-hidden />
+    </span>
+  );
+}
 
 function sumQueues(qs: Iterable<TaskQueue>): TaskQueue {
   const out: TaskQueue = { new: 0, doing: 0, blocked: 0, done: 0 };
@@ -90,46 +143,57 @@ export function LeadMap({ project, lead, loops, now, look, onOpen }: { project: 
   const leadRuns = lead.days?.[today];
   const unowned = rows.find((r) => r.kind === 'unowned');
   const stray = rows.find((r) => r.kind === 'stray');
+  const workers = rows.filter((r) => r.kind === 'loop');
+  const hungry = workers.filter((r) => r.kind === 'loop' && idleMostRuns(r, look(r.loop).still)).map((r) => (r.kind === 'loop' ? shown(r.loop) : ''));
+  const stuck = [
+    unowned ? `${openCount(unowned.q)} need an owner` : '',
+    stray ? `${openCount(stray.q)} name no loop` : '',
+    hungry.length ? `${listed(hungry)} ${hungry.length === 1 ? 'sits' : 'sit'} idle most runs` : '',
+  ].filter(Boolean);
 
   return (
-    <Paper withBorder radius="md" p="md" mb="md" className="am-lead" component="section" aria-label={`${project}'s lead loop and the work it hands out`}>
-      <UnstyledButton className="am-lead-toggle" onClick={toggle} aria-expanded={open} aria-controls={mapId}>
-        <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-          <IconChevronDown size={16} style={{ transform: open ? undefined : 'rotate(-90deg)', transition: 'transform 150ms', flexShrink: 0 }} aria-hidden />
-          <IconCrown size={16} className="am-lead-crown" style={{ flexShrink: 0 }} aria-hidden />
-          <Text fw={600} truncate="end">
-            {project}: the lead hands out the work
-          </Text>
-        </Group>
-        <Group gap={6} wrap="wrap">
-          <Badge variant="light" color="gray" tt="none">
-            {total} open
-          </Badge>
-          <Badge variant="light" color="gray" tt="none">
-            {done} done in 24 h
-          </Badge>
-          {unowned && (
-            <Badge variant="light" color="orange" tt="none">
-              {openCount(unowned.q)} with no owner
-            </Badge>
+    <Paper withBorder radius="md" p="md" mb="md" className="am-lead" component="section" aria-label={`Dispatch: ${project}'s lead loop and the work it hands out`}>
+      <UnstyledButton className="am-dispatch-toggle" onClick={toggle} aria-expanded={open} aria-controls={mapId} data-open={open || undefined}>
+        <IconChevronDown size={16} className="am-dispatch-chevron" aria-hidden />
+        {!open && <MiniDispatch rows={rows} counts={counts} look={look} />}
+        <div className="am-dispatch-text">
+          <Group gap={8} align="baseline" wrap="nowrap">
+            <Text fw={750} size="lg" className="am-dispatch-title">
+              Dispatch
+            </Text>
+            <Text size="xs" c="dimmed" truncate="end">
+              {project}
+            </Text>
+          </Group>
+          {data ? (
+            <>
+              <Text size="sm" className="am-dispatch-line">
+                <b>{shown(lead)}</b> routes <b>{total}</b> open {total === 1 ? 'task' : 'tasks'} to <b>{workers.length}</b> {workers.length === 1 ? 'loop' : 'loops'}{' '}
+                <span style={{ whiteSpace: 'nowrap' }}>
+                  · <b>{done}</b> done in 24 h
+                </span>
+              </Text>
+              {stuck.length > 0 && (
+                <Text size="sm" c="orange" className="am-dispatch-line">
+                  {stuck.join(' · ')}
+                </Text>
+              )}
+            </>
+          ) : (
+            <Text size="sm" c="dimmed">
+              Reading the board…
+            </Text>
           )}
-          {stray && (
-            <Badge variant="light" color="orange" tt="none">
-              {openCount(stray.q)} owned by no loop
-            </Badge>
-          )}
-        </Group>
+        </div>
+        <Text size="xs" c="dimmed" className="am-dispatch-hint">
+          {open ? 'Fold it' : 'Open the map'}
+        </Text>
       </UnstyledButton>
       {open && (
       <div id={mapId}>
-      <Text size="sm" c="dimmed" mt={4} mb="sm" ml={44}>
+      <Text size="sm" c="dimmed" mt="xs" mb="sm">
         Each ribbon is as wide as the open tasks that loop owns, by the task's Loop: line. Click a loop to open its card.
       </Text>
-      {!data && (
-        <Text size="sm" c="dimmed" mb="xs">
-          Loading the board…
-        </Text>
-      )}
       <div className="am-lead-map" style={{ ['--am-lead-h' as string]: `${H}px` }}>
         <div className="am-lead-node-wrap">
           <UnstyledButton className="am-lead-node" onClick={() => onOpen(lead.id)} aria-label={`Open ${shown(lead)}'s card`}>
