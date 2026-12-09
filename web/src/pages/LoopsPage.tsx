@@ -1935,8 +1935,12 @@ function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: L
     }
   };
   const reviewDone = review && (review.answeredAt || review.failed);
-  // Only a question about this very problem holds Ask again back while it waits.
-  const waiting = (asked && !asked.reply && asked.problem?.key === key) || (!asked && review && !reviewDone && review.problem?.key === key);
+  // The newer of the two shows: a fresh session asked after its own session couldn't answer.
+  const showReview = Boolean(review && (!asked || review.askedAt > asked.at));
+  const showAsked = Boolean(asked && !showReview);
+  const stuck = asked ? askStuck(loop, asked, now) : null;
+  // Only a question about this very problem holds Ask again back while it waits, and only while an answer can come.
+  const waiting = (showAsked && !asked!.reply && asked!.problem?.key === key && !stuck) || (showReview && !reviewDone && review!.problem?.key === key);
   return (
     <Alert
       color={PROBLEM_COLOR[problem.level]}
@@ -1957,11 +1961,11 @@ function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: L
             <PermissionPrompts bare agent={{ id: loop.agentId, kind: loop.kind, machine: loop.machine, effectiveState: 'waiting', permissions: loop.agentPermissions ?? [] }} onChange={onChanged} />
           </Box>
         )}
-        {asked && <AskWhyAnswer loop={loop} asked={asked} />}
-        {!asked && review && (
+        {showAsked && <AskWhyAnswer loop={loop} asked={asked!} stuck={stuck} />}
+        {showReview && review && (
           <Paper withBorder radius="sm" p="xs" mt={4} className="am-problem-answer">
             <Text size="xs" c="dimmed">
-              Its session couldn't take the question, so a fresh read-only session looked into it, asked <RelativeTime iso={review.askedAt} size="xs" c="dimmed" />
+              Its session couldn't take the question, so a fresh read-only session on {loop.machine} looked into it, asked <RelativeTime iso={review.askedAt} size="xs" c="dimmed" />
             </Text>
             {review.failed ? (
               <Text size="sm" c="red">
@@ -1989,8 +1993,19 @@ function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: L
   );
 }
 
+/** Unanswered this long, a question to the loop's session stops holding Ask again back. */
+const ASK_UNANSWERED_MS = 30 * 60_000;
+
+/** Why an unanswered question to the loop's session won't get its answer, or null while it still can. */
+function askStuck(loop: LoopView, asked: LoopComment, now: number): string | null {
+  if (asked.reply) return null;
+  if (loop.agentState === 'waiting') return 'Not answered: its session is stopped on a prompt, so the question waits behind it. Ask again sends a fresh read-only session instead.';
+  if (now - Date.parse(asked.at) > ASK_UNANSWERED_MS) return 'No answer in half an hour: Ask again to ask once more.';
+  return null;
+}
+
 /** The question Ask why put to the loop's agent, and its answer when it came. */
-function AskWhyAnswer({ loop, asked }: { loop: LoopView; asked: LoopComment }) {
+function AskWhyAnswer({ loop, asked, stuck = null }: { loop: LoopView; asked: LoopComment; stuck?: string | null }) {
   const answered = asked.reply;
   return (
           <Paper withBorder radius="sm" p="xs" mt={4} className="am-problem-answer">
@@ -2007,6 +2022,10 @@ function AskWhyAnswer({ loop, asked }: { loop: LoopView; asked: LoopComment }) {
                   {answered}
                 </Text>
               </>
+            ) : stuck ? (
+              <Text size="xs" mt={4}>
+                {stuck}
+              </Text>
             ) : (
               <Group gap={6} mt={4}>
                 <Loader size={12} />
