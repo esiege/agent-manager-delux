@@ -1543,7 +1543,7 @@ export const actOnReviewSuggestion: Handler = async (req, ctx) => {
  */
 export const resumeLoop: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
-  const raw = readJson(req, 4096) as { id?: unknown; cancel?: unknown; restart?: unknown };
+  const raw = readJson(req, 4096) as { id?: unknown; cancel?: unknown; restart?: unknown; force?: unknown };
   if (typeof raw?.id !== 'string' || !LOOP_ID.test(raw.id)) throw new HttpError(400, 'id is required: the loop to resume');
   const found = await loopOr404(ctx, raw.id);
   const at = ctx.now().toISOString();
@@ -1551,35 +1551,46 @@ export const resumeLoop: Handler = async (req, ctx) => {
   if (raw.cancel === true) loop = { ...found, resume: null, updatedAt: at };
   else {
     const agent = await ctx.store.getAgent(found.agentId);
-    // An open session is restarted only when asked to (to take the loop's settings), and between runs.
+    // An open session is restarted only when asked to (to take the loop's settings), and between
+    // runs, unless the owner says now (force): what it's doing then is cut off.
     const open = Boolean(agent && agent.state !== 'stopped');
     if (open && raw.restart !== true) throw new HttpError(409, 'Its session is still open: comment on the loop instead, and it reads that at its next run');
     if (found.kind !== 'claude-code') throw new HttpError(409, 'Only loops run by Claude Code sessions can be resumed from here');
     const subscription = await subscriptionFor(ctx);
-    const resume: LoopResume = { at, by: owner.login, machine: found.machine, agentId: found.agentId, sentAt: null, status: null, reason: null, subscription, ...(open ? { restart: true } : {}) };
+    const force = open && raw.force === true ? { force: true } : {};
+    const resume: LoopResume = { at, by: owner.login, machine: found.machine, agentId: found.agentId, sentAt: null, status: null, reason: null, subscription, ...(open ? { restart: true } : {}), ...force };
     loop = { ...found, paused: open ? found.paused : false, resume, updatedAt: at };
   }
   await ctx.store.putLoop(loop);
   return ok({ loop: (await view(ctx, [loop]))[0]! });
 };
 
-/** POST /api/v1/loops/resume-ack, with a machine key: the PC says whether it reopened the session. */
+/**
+ * POST /api/v1/loops/resume-ack, with a machine key: the PC says whether it reopened the session,
+ * or (waiting) what a restart still waits for, so the card can say.
+ */
 export const resumeLoopAck: Handler = async (req, ctx) => {
   await requireKey(req, ctx);
   const raw = readJson(req, 4096) as Partial<LoopResumeAckInput> | null;
-  if (typeof raw?.loop !== 'string' || !LOOP_ID.test(raw.loop) || typeof raw.machine !== 'string' || (raw.status !== 'opened' && raw.status !== 'failed')) {
-    throw new HttpError(400, 'Give loop, machine and status (opened or failed)');
+  if (typeof raw?.loop !== 'string' || !LOOP_ID.test(raw.loop) || typeof raw.machine !== 'string' || (raw.status !== 'opened' && raw.status !== 'failed' && raw.status !== 'waiting')) {
+    throw new HttpError(400, 'Give loop, machine and status (opened, failed or waiting)');
   }
   const found = await loopOr404(ctx, raw.loop);
   if (!found.resume || found.resume.machine !== raw.machine) throw new HttpError(409, 'No resume of this loop is waiting for this PC');
   const reason = typeof raw.reason === 'string' ? maskSecrets(raw.reason.slice(0, 300)) : null;
   const at = ctx.now().toISOString();
+  if (raw.status === 'waiting') {
+    // Only while it's still to do: a late word doesn't undo what the PC said it did.
+    if (found.resume.status !== null) return ok({ ok: true });
+    await ctx.store.putLoop({ ...found, resume: { ...found.resume, waiting: { reason: reason ?? 'its session is busy', at } }, updatedAt: at });
+    return ok({ ok: true });
+  }
   // The session reopened with the settings the order carried: applied, unless they changed since it was sent.
   const sent = found.resume.sentAt;
   const applied = raw.status === 'opened' && found.runSettingsAt && sent && sent >= found.runSettingsAt ? { runSettingsAppliedAt: at } : {};
   // The subscription it opened on: the order's (main for older resumes, which had none).
   const subscriptionNow = raw.status === 'opened' ? { subscriptionNow: { id: found.resume.subscription ?? MAIN_SUBSCRIPTION, at, auto: Boolean(found.resume.auto) } } : {};
-  const loop: Loop = { ...found, ...applied, ...subscriptionNow, resume: { ...found.resume, status: raw.status, reason }, updatedAt: at };
+  const loop: Loop = { ...found, ...applied, ...subscriptionNow, resume: { ...found.resume, status: raw.status, reason, waiting: null }, updatedAt: at };
   await ctx.store.putLoop(loop);
   return ok({ ok: true });
 };

@@ -214,14 +214,24 @@ export interface SessionActivity {
   runGoing: boolean;
   /** Helper agents still running. */
   helpers: number;
+  /** The kind and start of the oldest of them, to say which. */
+  oldestHelper?: { type: string; startedAt: string } | null;
   /** How long since its transcript last changed; null when there's none to look at. */
   transcriptStillMs: number | null;
 }
 
+const clockOf = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`;
+};
+
 /** Why the session isn't at a quiet moment between runs, or null when it is. */
 export function sessionBusy(a: SessionActivity): string | null {
   if (a.runGoing) return 'a run is going';
-  if (a.helpers > 0) return 'a helper agent is working';
+  if (a.helpers > 0) {
+    const oldest = a.oldestHelper ? ` (${a.oldestHelper.type}, since ${clockOf(a.oldestHelper.startedAt)})` : '';
+    return a.helpers === 1 ? `a helper agent is working${oldest}` : `${a.helpers} helper agents are working${oldest ? `, the oldest${oldest}` : ''}`;
+  }
   if (a.transcriptStillMs !== null && a.transcriptStillMs < QUIET_MS) return 'it wrote to its transcript in the last minute and a half';
   return null;
 }
@@ -234,7 +244,9 @@ function activityOf(session: SessionRecord, now = Date.now()): SessionActivity {
   } catch {
     // No transcript to go by.
   }
-  return { runGoing: Boolean(context.loop), helpers: listSubagents(session.sessionId).length, transcriptStillMs: still };
+  const helpers = listSubagents(session.sessionId).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  const oldest = helpers[0] ? { type: helpers[0].agentType, startedAt: helpers[0].startedAt } : null;
+  return { runGoing: Boolean(context.loop), helpers: helpers.length, oldestHelper: oldest, transcriptStillMs: still };
 }
 
 export interface EndDeps {
@@ -319,6 +331,8 @@ export async function resumeLoops(
       const busy = order.force ? null : sessionBusy(activity(session));
       if (busy) {
         logLine(`resume: ${order.name}: restart waits: ${busy}`);
+        // Said each time the order comes, so the loop's card says what it waits for.
+        await ack(config, { loop: order.loop, machine: config.machine, status: 'waiting', reason: busy });
         continue;
       }
       const why = await end(session.pid);

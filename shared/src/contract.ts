@@ -1248,7 +1248,8 @@ export interface LoopResumeOrder {
 export interface LoopResumeAckInput {
   loop: string;
   machine: string;
-  status: 'opened' | 'failed';
+  /** waiting: a restart not done yet, `reason` saying what it waits for (its session isn't between runs). */
+  status: 'opened' | 'failed' | 'waiting';
   reason?: string;
 }
 
@@ -2315,8 +2316,10 @@ export interface LoopResume {
   subscription?: string | null;
   /** The manager asked for it, to move the loop off a full subscription or back home. */
   auto?: boolean;
-  /** Ends its session without waiting for a quiet moment (its subscription is full). */
+  /** Ends its session without waiting for a quiet moment (its subscription is full, or the owner said Restart now). */
   force?: boolean;
+  /** A restart its PC hasn't done yet: what the PC said it waits for, and when it last said so. */
+  waiting?: { reason: string; at: string } | null;
 }
 
 /** How long a resume order waits for its PC before it's given up. */

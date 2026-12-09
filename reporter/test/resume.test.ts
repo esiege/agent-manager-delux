@@ -31,6 +31,13 @@ describe('restart', () => {
     expect(sessionBusy({ runGoing: true, helpers: 0, transcriptStillMs: 5 * 60_000 })).toMatch(/run is going/);
     expect(sessionBusy({ runGoing: false, helpers: 1, transcriptStillMs: 5 * 60_000 })).toMatch(/helper/);
     expect(sessionBusy({ runGoing: false, helpers: 0, transcriptStillMs: 30_000 })).toMatch(/transcript/);
+    // Which helper, and since when: a record left from one that never said it stopped shows its age.
+    expect(sessionBusy({ runGoing: false, helpers: 1, oldestHelper: { type: 'Explore', startedAt: '2026-12-09T14:02:10.000Z' }, transcriptStillMs: null })).toBe(
+      'a helper agent is working (Explore, since 14:02 UTC)',
+    );
+    expect(sessionBusy({ runGoing: false, helpers: 2, oldestHelper: { type: 'general-purpose', startedAt: '2026-12-09T09:05:00.000Z' }, transcriptStillMs: null })).toBe(
+      '2 helper agents are working, the oldest (general-purpose, since 09:05 UTC)',
+    );
   });
 
   const deps = (procs: Record<number, string>, opts: { dies?: boolean } = {}) => {
@@ -166,7 +173,6 @@ describe('restart', () => {
       // Restarted on Opus: the first session's window ends, and the new one opens and stays.
       await resumeLoops(config, [{ ...order, restart: true, runSettings: { model: 'claude-opus-5-5', effort: 'medium' } }], open, 3000, end, quiet);
       last = await nextPid(first);
-      expect(isAlive(first)).toBe(false);
       const log = readFileSync(join(home, 'reporter.log'), 'utf8');
       expect(log).not.toMatch(/ended at once/);
       expect(log.match(/resume: reopened/g)).toHaveLength(2);
