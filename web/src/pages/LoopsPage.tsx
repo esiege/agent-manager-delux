@@ -51,7 +51,7 @@ import {
 import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, FocusTrap, Group, Indicator, Loader, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAdjustmentsHorizontal, IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFilePlus, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { IconChevronDown, IconChevronRight, IconCrown } from '@tabler/icons-react';
+import { IconChevronDown, IconChevronRight, IconCrown, IconPlaylistAdd } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -59,6 +59,7 @@ import { LeadMap, type LoopLook } from '../components/LeadMap';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
 import { LoopReviewButton } from '../components/LoopReview';
 import { LoopRunSettingsButton } from '../components/LoopRunSettings';
+import { NewTask } from '../components/NewTask';
 import { NewLoopButton, PendingLoops } from '../components/NewLoop';
 import { PermissionPrompts } from '../components/PermissionPrompts';
 import { PageHeader } from '../components/PageHeader';
@@ -2354,6 +2355,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
   useEffect(() => {
     if (open && folded) setFolded(false);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [addingTask, setAddingTask] = useState(false);
   const problem = loopProblem(loop, status, now);
   const switched = switchedModel(loop);
   // With its agent gone, a new session in the project picks it up by its name, history and all.
@@ -2486,6 +2488,13 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
         {restartable && restart.note && <div className="am-loop-resume-note">{restart.note}</div>}
         <div className="am-loop-actions">
           {restartable && restart.buttons}
+          {loop.project && (
+            <Tooltip label="Add a task for this loop: it owns it, and its runs find it among their tasks" multiline maw={260}>
+              <ActionIcon variant="default" size={30} onClick={() => setAddingTask(true)} aria-label={`Add a task for ${loop.title?.trim() || loop.name}`}>
+                <IconPlaylistAdd size={14} />
+              </ActionIcon>
+            </Tooltip>
+          )}
           <LoopReviewButton loop={loop} loops={loops} asks={asks} onChanged={onChanged} />
           {loop.project && (
             <Tooltip
@@ -2666,6 +2675,17 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
         </Tabs.Panel>
       </Tabs>
       </div>
+      )}
+      {loop.project && (
+        <NewTask
+          opened={addingTask}
+          onClose={() => setAddingTask(false)}
+          project={loop.project}
+          projects={[loop.project]}
+          groups={[]}
+          loop={{ name: loop.name, label: loop.title?.trim() || loop.name }}
+          onAdded={onChanged}
+        />
       )}
     </Paper>
   );
