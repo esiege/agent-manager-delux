@@ -1,7 +1,7 @@
 // New loop: a step-by-step modal on the Loops tab. The owner names the loop, picks its project,
 // writes what each run does and how often it runs; the manager keeps that as a draft, and the
-// loop's first run takes its instructions from it. The last step copies the prompt that starts it
-// in Claude Code, or asks a PC with messages on to open the session itself. Until its first run
+// loop's first run takes its instructions from it. Saving asks a PC with messages on in that project
+// to open the session itself, by default; the prompt to paste into Claude Code is the fallback. Until its first run
 // comes in, the tab shows it as a placeholder card (PendingLoops), with how far starting it got.
 
 import {
@@ -62,6 +62,8 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
   const [instructions, setInstructions] = useState('');
   const [cadence, setCadence] = useState(1200);
   const [runSettings, setRunSettings] = useState<LoopRunSettings>({});
+  // The PC that starts it when it's saved: '' to paste the prompt instead; null until picked (the first PC that can).
+  const [startOn, setStartOn] = useState<string | null>(null);
   const [saved, setSaved] = useState<LoopDraftResponse | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -92,6 +94,9 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
   const projects = info?.projects ?? [];
   const chosenProject = project ?? (projects.length === 1 ? projects[0]!.project : null);
   const machines = projects.find((p) => p.project === chosenProject)?.machines ?? [];
+  const startable = machines.filter((m) => m.canStart);
+  // Started on a PC by default; pasting the prompt is the fallback.
+  const startMachine = startOn === '' ? null : startable.find((m) => m.machine === startOn)?.machine ?? startable[0]?.machine ?? null;
   const cleanName = name.trim().replace(/\s+/g, ' ');
   const nameOk = LOOP_DRAFT_NAME.test(cleanName);
 
@@ -127,8 +132,8 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
 
   const next = async () => {
     if (step === 0 && !instructions.trim()) setInstructions(template());
-    // The last step shows the prompt: the draft is saved on the way, so its first run finds the instructions.
-    if (step === 2 && !(await save(null))) return;
+    // Saved on the way to the last step, so its first run finds the instructions, and started on the PC picked.
+    if (step === 2 && !(await save(startMachine))) return;
     setStep((s) => s + 1);
   };
 
@@ -236,6 +241,27 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
               </Text>
               <LoopRunSettingsFields value={runSettings} onChange={setRunSettings} />
             </Paper>
+            <Paper withBorder p="sm" radius="md">
+              <Text size="sm" fw={600} mb={4}>
+                Start it
+              </Text>
+              {startable.length > 0 ? (
+                <Select
+                  description="A PC with messages on opens a new Claude Code window in the project's folder and starts the loop as soon as it's saved. Windows only for now."
+                  data={[...startable.map((m) => ({ value: m.machine, label: `On ${m.machine}, now` })), { value: '', label: "Don't start it: I'll paste the prompt myself" }]}
+                  value={startMachine ?? ''}
+                  onChange={(v) => setStartOn(v ?? '')}
+                  allowDeselect={false}
+                  aria-label="Start it"
+                />
+              ) : (
+                <Text size="xs" c="dimmed">
+                  {machines.length === 0
+                    ? `No PC has reported from ${chosenProject ?? 'this project'} yet: you'll paste the prompt into a session there yourself.`
+                    : `No PC can start it from here (${machines.map((m) => m.why).join('; ')}): you'll paste the prompt into a session there yourself.`}
+                </Text>
+              )}
+            </Paper>
             {saveError && (
               <Alert color="red" variant="light" p="sm">
                 {saveError}
@@ -263,8 +289,8 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
           {step === 0 ? 'Cancel' : 'Back'}
         </Button>
         {step < 3 ? (
-          <Button onClick={() => void next()} disabled={!canNext} loading={busy === 'save'}>
-            {step === 2 ? 'Save and show the prompt' : 'Next'}
+          <Button onClick={() => void next()} disabled={!canNext} loading={busy !== null}>
+            {step !== 2 ? 'Next' : startMachine ? `Save and start on ${startMachine}` : 'Save and show the prompt'}
           </Button>
         ) : (
           <Button variant="default" onClick={onClose}>
@@ -291,6 +317,24 @@ function StartStep({
   error: string | null;
   onStart: (machine: string) => void;
 }) {
+  const copy = (
+    <Paper withBorder radius="md" p="md" key="copy">
+      <Text fw={600} size="sm">
+        {draft.start ? 'Or paste the prompt yourself' : 'Copy the prompt'}
+      </Text>
+      <Text size="xs" c="dimmed" mb="xs">
+        {draft.start
+          ? `If the PC can't start it: open a new Claude Code session in the project's folder (${draft.project}) and paste this as its first message.`
+          : `Open a new Claude Code session in the project's folder (${draft.project}) and paste this as its first message. Until its first run starts, it shows on this tab as not started, where you can still copy the prompt or start it on a PC: you can close this.`}
+      </Text>
+      <CopyField value={prompt} label="Copy the prompt" />
+      <Group mt="xs">
+        <CopyTextButton value={prompt} size="xs">
+          Copy prompt
+        </CopyTextButton>
+      </Group>
+    </Paper>
+  );
   return (
     <Stack gap="md" mt="md">
       <Group gap={6}>
@@ -302,27 +346,16 @@ function StartStep({
         </Text>
       </Group>
 
-      <Paper withBorder radius="md" p="md">
-        <Text fw={600} size="sm">
-          Copy the prompt
-        </Text>
-        <Text size="xs" c="dimmed" mb="xs">
-          Open a new Claude Code session in the project's folder ({draft.project}) and paste this as its first message. Until its first run starts, it shows on this tab as not started, where you can still copy the prompt or start it on a PC: you can close this.
-        </Text>
-        <CopyField value={prompt} label="Copy the prompt" />
-        <Group mt="xs">
-          <CopyTextButton value={prompt} size="xs">
-            Copy prompt
-          </CopyTextButton>
-        </Group>
-      </Paper>
+      {!draft.start && copy}
 
       <Paper withBorder radius="md" p="md">
         <Text fw={600} size="sm">
-          Or start it on a PC
+          {draft.start ? `Starting it on ${draft.start.machine}` : 'Or start it on a PC'}
         </Text>
         <Text size="xs" c="dimmed" mb="xs">
-          A PC with messages on opens a new Claude Code window in the project's folder and starts the loop. Windows only for now.
+          {draft.start
+            ? "It opens a new Claude Code window in the project's folder and starts the loop. You can close this: until its first run comes in, the tab shows how far it got."
+            : "A PC with messages on opens a new Claude Code window in the project's folder and starts the loop. Windows only for now."}
         </Text>
         {draft.start ? (
           <StartProgress draft={draft} />
@@ -352,6 +385,8 @@ function StartStep({
           </Text>
         )}
       </Paper>
+
+      {draft.start && copy}
     </Stack>
   );
 }
