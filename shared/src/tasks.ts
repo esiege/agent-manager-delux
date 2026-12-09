@@ -358,6 +358,33 @@ export interface TasksResponse {
   truncated: boolean;
 }
 
+/**
+ * A finished task's agent time: the requests (an agent's turns) that named it, in the session's
+ * story ("T-12: ...") or in a report of finished work sent during them ("T-12: the ring built").
+ * A request that named several tasks is shared out between them.
+ */
+export interface TaskEffort {
+  seconds: number;
+  /** The requests that named it, and the sessions they were in. */
+  requests: number;
+  sessions: number;
+  /** It may have had requests from before `since`, which weren't read: the time is at least this. */
+  partial?: boolean;
+}
+
+/** GET /api/v1/tasks/effort?days=N, as the owner: the agent time of the tasks done in the last N days. */
+export interface TaskEffortResponse {
+  /** By task id; tasks no request named are left out. */
+  effort: Record<string, TaskEffort>;
+  /** The requests read start here. */
+  since: string;
+  /** Tasks done before this aren't counted (a long period is cut to TASK_EFFORT_MAX_DAYS). */
+  doneSince: string;
+}
+
+/** The longest period agent time is counted for: each day more reads every request of it. */
+export const TASK_EFFORT_MAX_DAYS = 31;
+
 export interface TaskDetailResponse {
   task: Task;
 }

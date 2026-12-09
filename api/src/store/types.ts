@@ -68,6 +68,22 @@ export type UsageEvent = Pick<AgentEvent, 'agentId' | 'at' | 'loop'> & { usage: 
 /** A report of finished work, for counting it on the loop run it came in or after. */
 export type ResultEvent = Pick<AgentEvent, 'agentId' | 'at' | 'loop'>;
 
+/**
+ * A request (turn) or a report of finished work, as listWorkEvents gives them: who, when, the story
+ * then, and the request's span or the report's title. For counting the time spent on each task.
+ */
+export interface WorkEvent {
+  agentId: string;
+  type: 'turn' | 'result';
+  at: string;
+  story: string | null;
+  /** A turn's. */
+  startedAt?: string | null;
+  endedAt?: string | null;
+  /** A report's. */
+  title?: string | null;
+}
+
 /** Whether an agent is one of these sessions or a sub-agent of one ("<session>/<sub-agent>"). */
 export function ofSessions(agentId: string, sessions: readonly string[]): boolean {
   return sessions.some((s) => agentId === s || agentId.startsWith(`${s}/`));
@@ -113,6 +129,8 @@ export interface Store {
   listUsageEvents(sessions: string[], since: string): Promise<UsageEvent[]>;
   /** The reports of finished work by these sessions and their sub-agents since then. */
   listResultEvents(sessions: string[], since: string): Promise<ResultEvent[]>;
+  /** Every agent's requests and reports of finished work at or after `since`, in no order. */
+  listWorkEvents(since: string): Promise<WorkEvent[]>;
 
   getAlert(id: string): Promise<AlertSubscription | null>;
   listAlerts(): Promise<AlertSubscription[]>;

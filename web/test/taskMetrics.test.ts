@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { doneDateUnknown, type TaskSummary } from '@agent-manager-delux/shared';
-import { formatSpan, hasTopic, taskKind, taskMetrics, topicStem, topicWords } from '../src/lib/taskMetrics';
+import { formatSpan, hasTopic, inProgressHoursOf, taskKind, taskMetrics, topicStem, topicWords, waitHoursOf } from '../src/lib/taskMetrics';
 
 /** Local times, so day buckets don't depend on the time zone the tests run in. */
 const local = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).toISOString();
@@ -156,5 +156,24 @@ describe('areas of focus', () => {
 describe('formatSpan', () => {
   it('reads as minutes, hours, days or weeks', () => {
     expect([null, 0.25, 5.5, 30, 72, 24 * 30].map(formatSpan)).toEqual(['–', '15 min', '5.5 h', '1.3 days', '3.0 days', '4 weeks']);
+  });
+
+  it("doesn't call no time at all a minute", () => {
+    expect([0, 0.005, 0.01].map(formatSpan)).toEqual(['<1 min', '<1 min', '1 min']);
+  });
+});
+
+describe('waitHoursOf and inProgressHoursOf', () => {
+  const t = { createdAt: '2026-12-06T20:00:00Z', startedAt: '2026-12-07T04:00:00Z', doneAt: '2026-12-09T16:00:00Z' };
+
+  it('split added to done at the start', () => {
+    expect(waitHoursOf(t)).toBe(8);
+    expect(inProgressHoursOf(t)).toBe(60);
+  });
+
+  it('give nothing for a task that went straight to Done', () => {
+    const straight = { ...t, startedAt: null, doneAt: t.createdAt };
+    expect(waitHoursOf(straight)).toBeNull();
+    expect(inProgressHoursOf(straight)).toBeNull();
   });
 });

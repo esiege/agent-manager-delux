@@ -64,6 +64,7 @@ import {
   type ResolvePermissionInput,
   type ResolvePermissionResponse,
   type TaskDetailResponse,
+  type TaskEffortResponse,
   type TaskCommentInput,
   type TaskCommentResponse,
   type TaskProject,
@@ -245,6 +246,8 @@ export const api = {
   tasks: (signal?: AbortSignal) => request<TasksResponse>('/tasks', { signal }),
   /** One task with its description and history. */
   task: (id: string, signal?: AbortSignal) => request<TaskDetailResponse>(`/tasks/item?${new URLSearchParams({ id }).toString()}`, { signal }),
+  /** The agent time of the tasks done in the last `days` days (at most TASK_EFFORT_MAX_DAYS). */
+  taskEffort: (days: number, signal?: AbortSignal) => request<TaskEffortResponse>(`/tasks/effort?days=${days}`, { signal }),
   /** Adds a task, or changes the one with this project and key. Only what's given changes. */
   saveTask: (input: TaskInput) => request<TaskWriteResponse>('/tasks', { method: 'POST', body: input }),
   deleteTask: (id: string) => request<{ ok: true }>('/tasks/delete', { method: 'POST', body: { id } }),
