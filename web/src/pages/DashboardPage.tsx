@@ -113,7 +113,7 @@ export function DashboardPage() {
   const { data, error, updatedAt, refresh, flashing } = useAgentsFeed();
   const [hideError, setHideError] = useState<string | null>(null);
   const { loopsByAgent, activeLoops, loops } = useLoopWork();
-  const feedback = usePolling<FeedbackListResponse>('dashboard-feedback', loadFeedback, { intervalMs: 15_000 });
+  const feedback = usePolling<FeedbackListResponse>('feedback', loadFeedback, { intervalMs: 15_000 });
   const { params, update } = useUrlState();
   const showParam = params.get('show');
   const show = isBucket(showParam) ? showParam : null;

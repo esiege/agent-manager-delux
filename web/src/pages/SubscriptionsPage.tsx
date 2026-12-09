@@ -204,7 +204,7 @@ export function SubscriptionsPage() {
   // Every few seconds while a sign-in is under way, so its row says when the token is saved.
   const [fast, setFast] = useState(false);
   const subs = usePolling('subscriptions', loadSubscriptions, { intervalMs: fast ? 5_000 : 60_000 });
-  const loopsPoll = usePolling('subscriptions-loops', loadLoops, { intervalMs: 60_000 });
+  const loopsPoll = usePolling('loops', loadLoops, { intervalMs: 60_000 });
   const [saving, setSaving] = useState(false);
   const [newName, setNewName] = useState('');
   const [newKind, setNewKind] = useState<'plan' | 'key'>('plan');

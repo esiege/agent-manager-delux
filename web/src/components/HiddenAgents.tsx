@@ -21,7 +21,7 @@ function hiddenAt(g: AgentGroup): string {
 }
 
 export function HiddenAgents() {
-  const { data, error, refresh } = usePolling('hidden-agents', loadAgents, { intervalMs: null });
+  const { data, error, refresh } = usePolling('agents', loadAgents, { intervalMs: null });
   const [busy, setBusy] = useState<string | null>(null);
   // Hidden top-level sessions; their sub-agents come back with them.
   const groups = data

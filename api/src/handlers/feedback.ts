@@ -466,14 +466,21 @@ async function readFeedbackList(ctx: Ctx): Promise<FeedbackListResponse> {
   const since = new Date(now.getTime() - FEEDBACK_RECENT_DAYS * 86_400_000).toISOString();
   const list = await ctx.store.listFeedback(since);
   const ids = [...new Set(list.flatMap((f) => (f.messageId ? [f.messageId] : [])))];
-  const messages = await ctx.store.getMessages(ids).catch((): AgentMessage[] => []);
-  const agents: Record<string, FeedbackAgentInfo> = {};
   const agentIds = [...new Set(list.filter((f) => !FEEDBACK_DONE_STATUSES.includes(f.status)).map((f) => f.agentId))];
   // Requests from before their loop was kept take their session's.
   const untagged = new Set(list.filter((f) => f.loop === undefined).map((f) => f.agentId));
-  for (const a of await Promise.all(agentIds.map((id) => ctx.store.getAgent(id)))) {
-    if (a) agents[a.id] = { state: effectiveState(a, now.getTime()), noMessages: whyNoMessages(a, now), ...(untagged.has(a.id) ? { loop: await sessionLoop(ctx, a) } : {}) };
-  }
+  // All at once: the messages, and each session with its loop.
+  const [messages, infos] = await Promise.all([
+    ctx.store.getMessages(ids).catch((): AgentMessage[] => []),
+    Promise.all(
+      agentIds.map(async (id): Promise<[string, FeedbackAgentInfo] | null> => {
+        const a = await ctx.store.getAgent(id);
+        if (!a) return null;
+        return [a.id, { state: effectiveState(a, now.getTime()), noMessages: whyNoMessages(a, now), ...(untagged.has(a.id) ? { loop: await sessionLoop(ctx, a) } : {}) }];
+      }),
+    ),
+  ]);
+  const agents: Record<string, FeedbackAgentInfo> = Object.fromEntries(infos.filter((x) => x !== null));
   return { now: now.toISOString(), feedback: list, messages, agents };
 }
 

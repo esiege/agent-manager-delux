@@ -56,14 +56,14 @@ function needsYou(agent: AgentView, now: number): boolean {
 // ---- The feeds behind the cards ----
 
 function useFeeds() {
-  const loops = usePolling<LoopsResponse>('overview-loops', (s) => api.loops(s), { intervalMs: 15_000 });
-  const feedback = usePolling<FeedbackListResponse>('overview-feedback', (s) => api.feedback(s), { intervalMs: 15_000 });
-  const releases = usePolling<ReleasesResponse>('overview-releases', (s) => api.releases(s), { intervalMs: 2 * MINUTE });
-  const reporting = usePolling<ReportingResponse>('overview-reporting', (s) => api.reporting(WEEK, s), { intervalMs: 2 * MINUTE });
-  const sessions = usePolling<PerfSessionsResponse>('overview-sessions', (s) => api.perfSessions(WEEK, s), { intervalMs: MINUTE });
-  const crashes = usePolling<CrashesResponse>('overview-crashes', (s) => api.crashes(WEEK, s), { intervalMs: MINUTE });
-  const pcs = usePolling<AgentctlStatusResponse>('overview-agentctl', (s) => api.agentctl(s), { intervalMs: MINUTE });
-  const keys = usePolling<KeysResponse>('overview-keys', (s) => api.keys(s), { intervalMs: 5 * MINUTE });
+  const loops = usePolling<LoopsResponse>('loops', (s) => api.loops(s), { intervalMs: 15_000 });
+  const feedback = usePolling<FeedbackListResponse>('feedback', (s) => api.feedback(s), { intervalMs: 15_000 });
+  const releases = usePolling<ReleasesResponse>('releases', (s) => api.releases(s), { intervalMs: 2 * MINUTE });
+  const reporting = usePolling<ReportingResponse>(`reporting:${WEEK}`, (s) => api.reporting(WEEK, s), { intervalMs: 2 * MINUTE });
+  const sessions = usePolling<PerfSessionsResponse>(`perf:${WEEK}:false`, (s) => api.perfSessions(WEEK, s), { intervalMs: MINUTE });
+  const crashes = usePolling<CrashesResponse>(`crashes:${WEEK}:false`, (s) => api.crashes(WEEK, s), { intervalMs: MINUTE });
+  const pcs = usePolling<AgentctlStatusResponse>('agentctl', (s) => api.agentctl(s), { intervalMs: MINUTE });
+  const keys = usePolling<KeysResponse>('keys', (s) => api.keys(s), { intervalMs: 5 * MINUTE });
   return { loops, feedback, releases, reporting, sessions, crashes, pcs, keys };
 }
 

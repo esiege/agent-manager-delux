@@ -16,7 +16,7 @@ const LIVE_MS = 3 * 60_000;
 
 /** The PCs and what their heartbeats measured, reloaded every 30 s. */
 export function useComputers(): Polled<AgentctlStatusResponse> {
-  return usePolling<AgentctlStatusResponse>('computer-usage', (signal) => api.agentctl(signal), { intervalMs: POLL_MS });
+  return usePolling<AgentctlStatusResponse>('agentctl', (signal) => api.agentctl(signal), { intervalMs: POLL_MS });
 }
 
 export type MeasuredMachine = MachineRecord & { system: SystemUsage };

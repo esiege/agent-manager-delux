@@ -165,7 +165,7 @@ export function LeadMap({
   colorOf: (name: string) => string;
   onOpen: (id: string) => void;
 }) {
-  const { data } = usePolling<TasksResponse>('loops:lead-tasks', loadTasks, { intervalMs: TASKS_POLL_MS });
+  const { data } = usePolling<TasksResponse>('tasks', loadTasks, { intervalMs: TASKS_POLL_MS });
   const [hover, setHover] = useState<number | null>(null);
   const [open, setOpen] = useState(() => localStorage.getItem(openKey(project)) === '1');
   const mapId = useId();
