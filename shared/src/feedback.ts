@@ -24,6 +24,7 @@ export const FEEDBACK_STATUS_LABEL: Record<FeedbackStatus, string> = {
   viewed: 'Agent viewed',
   planning: 'Agent planning',
   implementing: 'Agent implementing',
+  filed: 'Filed as task',
   closed: 'Approved and closed',
   followup: 'Follow-up questions',
 };
@@ -266,6 +267,8 @@ export function readFeedbackNotes(questions: FeedbackQuestion[], raw: unknown): 
 /** Whether an agent may move a request from one status to the next. */
 export function canAgentMove(from: FeedbackStatus, to: FeedbackStatus): boolean {
   if (!(FEEDBACK_AGENT_STATUSES as readonly string[]).includes(to)) return false;
+  // A filed one can be filed as another task too, and closed once its work is done.
+  if (from === 'filed') return to === 'filed' || to === 'closed';
   if (from === 'closed' || from === 'followup') return false;
   // The agent can withdraw a request nobody has answered yet, or say it has more questions.
   if (from === 'open') return to === 'closed' || to === 'followup';
@@ -379,8 +382,17 @@ export function feedbackNextSteps(f: Feedback, agentctl = 'agentctl'): string {
     `  ${cmd} planning                 when you start planning the change`,
     `  ${cmd} implementing             when you start building it`,
     `  ${cmd} closed --note "<what you did, in their words>"   when it's done`,
+    `  ${cmd} filed --task <key>       if you file it as a task instead (a task that cites ${f.id} links by itself)`,
     `  ${agentctl} feedback ask "<title>" --follows ${f.id} ...   if you have follow-up questions`,
   ].join('\n');
+}
+
+/** A request's id, as feedback ids are made (a UUID). */
+const FEEDBACK_ID_IN_TEXT = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+
+/** The feedback ids a text cites (a task's description: "(Feedback 55f94c27-…)"), each once, in lower case. */
+export function feedbackIdsIn(text: string | null | undefined): string[] {
+  return [...new Set((text ?? '').match(FEEDBACK_ID_IN_TEXT)?.map((id) => id.toLowerCase()) ?? [])];
 }
 
 /** Everything about one request, for `agentctl feedback <id>` and the message to the session. */
@@ -396,7 +408,8 @@ export function describeFeedback(f: Feedback, agentctl = 'agentctl'): string {
   const by = answer ? `${answer.by} answered at ${answer.at}:` : 'Their answer:';
   const lines = [head, by, describeFeedbackAnswer(f)];
   const last = f.history[f.history.length - 1];
-  if (f.status === 'closed' || f.status === 'followup') {
+  if (f.tasks?.length) lines.push(`Filed as ${f.tasks.map((t) => `${t.key} ("${t.title}")`).join(', ')}: the task carries it.`);
+  if (f.status === 'closed' || f.status === 'followup' || f.status === 'filed') {
     if (last?.note) lines.push(`Closing note: ${last.note}`);
     if (f.followedBy) lines.push(`Followed up in ${f.followedBy}.`);
   } else {

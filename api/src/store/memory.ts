@@ -40,6 +40,7 @@ import {
   type MessageFilter,
   type Store,
   type StoredKey,
+  type TaskText,
   type ResultEvent,
   type UsageEvent,
 } from './types';
@@ -296,6 +297,15 @@ export class MemoryStore implements Store {
     );
   }
 
+  async listReleaseNotes() {
+    return structuredClone(
+      [...this.feedback.values()]
+        .map(feedbackFromStored)
+        .filter((f) => f.release)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    );
+  }
+
   async getPerfSession(id: string) {
     return structuredClone(this.perfSessions.get(id) ?? null);
   }
@@ -344,6 +354,13 @@ export class MemoryStore implements Store {
   async listTasks(limit: number) {
     const list = [...this.tasks.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit);
     return list.map(({ body: _body, history: _history, comments: _comments, ...summary }): TaskSummary => structuredClone(summary));
+  }
+  async getTaskSummaries(ids: string[]) {
+    const wanted = new Set(ids);
+    return (await this.listTasks(Number.MAX_SAFE_INTEGER)).filter((t) => wanted.has(t.id));
+  }
+  async listTaskTexts() {
+    return [...this.tasks.values()].map(({ id, project, key, title, body, agentName }): TaskText => ({ id, project, key, title, body, agentName }));
   }
   async deleteTask(id: string) {
     this.tasks.delete(id);

@@ -22,7 +22,8 @@ import { commentOnTask, deleteTask, importTasks, listTasks, saveTask, taskItem }
 import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskReview, commentOnProject, replyOnProject, taskProject, taskReviewJob, taskReviewLaunchAck } from './handlers/taskProjects';
 import { askLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopDraft } from './handlers/loopDrafts';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
-import { addReleaseNotes, addReleaseScreenshot, createRelease, setReleaseLoop, deleteRelease, listReleases, listReleaseSettings, moveReleases, releasePlan, releaseScreenshot, saveReleaseSettings } from './handlers/releases';
+import { addReleaseNotes, addReleaseScreenshot, createRelease, setReleaseLoop, deleteRelease, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, releasePlan, releaseScreenshot, saveReleaseSettings } from './handlers/releases';
+import { linkFeedbackTasks } from './handlers/feedbackTasks';
 import {
   addAnswerMedia,
   addFeedbackMedia,
@@ -104,6 +105,7 @@ register('releaseSettings', 'GET', 'v1/releases/settings', listReleaseSettings);
 register('saveReleaseSettings', 'POST', 'v1/releases/settings', saveReleaseSettings);
 register('releasePlan', 'GET', 'v1/releases/plan', releasePlan);
 register('addReleaseNotes', 'POST', 'v1/releases/notes', addReleaseNotes);
+register('listReleaseNotes', 'GET', 'v1/releases/notes', listReleaseNotes);
 register('setReleaseLoop', 'POST', 'v1/releases/loop', setReleaseLoop);
 register('addReleaseScreenshot', 'POST', 'v1/releases/screenshot', addReleaseScreenshot);
 register('releaseScreenshot', 'GET', 'v1/releases/screenshot', releaseScreenshot);
@@ -174,6 +176,7 @@ register('feedbackItem', 'GET', 'v1/feedback/item', feedbackItem);
 register('feedbackInbox', 'GET', 'v1/feedback/inbox', feedbackInbox);
 register('feedbackMedia', 'GET', 'v1/feedback/media', feedbackMedia);
 register('feedbackStatus', 'POST', 'v1/feedback/status', feedbackStatus);
+register('linkFeedbackTasks', 'POST', 'v1/feedback/link-tasks', linkFeedbackTasks);
 register('respondFeedback', 'POST', 'v1/feedback/respond', respondFeedback);
 register('closeManyFeedback', 'POST', 'v1/feedback/close-many', closeManyFeedback);
 register('feedbackReady', 'POST', 'v1/feedback/ready', feedbackReady);

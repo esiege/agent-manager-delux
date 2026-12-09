@@ -6,7 +6,7 @@
 // AnalyzeVision", or "Task 1763: ...") is shown on the task, and starting such a story moves a New
 // task to In progress.
 
-import type { WorkType } from './contract';
+import type { Feedback, WorkType } from './contract';
 
 /** Blocked tasks show in the In progress column, marked; dropped ones only when asked for. */
 export const TASK_STATUSES = ['new', 'doing', 'blocked', 'done', 'dropped'] as const;
@@ -360,6 +360,16 @@ export interface TasksResponse {
 
 export interface TaskDetailResponse {
   task: Task;
+}
+
+/**
+ * GET /api/v1/releases/notes, as the owner: every playtest note on every release (kept as long as
+ * feedback is), with the tasks they were filed as, as they are now.
+ */
+export interface ReleaseNotesListResponse {
+  now: string;
+  feedback: Feedback[];
+  tasks: TaskSummary[];
 }
 
 /** The tasks of each project, counted by status. */

@@ -23,6 +23,7 @@ import {
   type FeedbackMedia,
   type RespondFeedbackInput,
   type ReleaseLoopResponse,
+  type ReleaseNotesListResponse,
   type ReleaseNotesResponse,
   type ReleasePlan,
   type ReleaseSettingsInput,
@@ -198,6 +199,8 @@ export const api = {
   sendMessage: (input: SendMessageInput) => request<SendMessageResponse>('/messages', { method: 'POST', body: input }),
   feedback: (signal?: AbortSignal) => request<FeedbackListResponse>('/feedback', { signal }),
   releases: (signal?: AbortSignal) => request<ReleasesResponse>('/releases?limit=500', { signal }),
+  /** Every playtest note on every release, whatever its status or age, with the tasks they were filed as. */
+  releaseNotes: (signal?: AbortSignal) => request<ReleaseNotesListResponse>('/releases/notes', { signal }),
   /** Playtest notes on a release. `draft` keeps them open, to attach pictures to before sending each (respondFeedback). */
   addReleaseNotes: (id: string, notes: string[], draft = false) =>
     request<ReleaseNotesResponse>('/releases/notes', { method: 'POST', body: { id, notes, ...(draft ? { draft: true } : {}) } }),

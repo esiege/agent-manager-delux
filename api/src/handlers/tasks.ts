@@ -41,6 +41,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req } from '../http';
+import { linkCitedNotes } from './feedbackTasks';
 import { queueMessage, whyNoMessages } from './messages';
 
 /** An import carries up to TASK_LIMITS.importTasks bodies. */
@@ -196,6 +197,20 @@ function sameTask(a: Task, b: Task): boolean {
   return fields.every((f) => (a[f] ?? null) === (b[f] ?? null));
 }
 
+/**
+ * Links the playtest notes these tasks cite to them ("Filed as task"). A save never fails over
+ * it: what goes wrong is a warning.
+ */
+async function linkNotes(ctx: Ctx, tasks: Task[], who: Who, at: string, warnings: string[]): Promise<void> {
+  for (const task of tasks) {
+    try {
+      await linkCitedNotes(ctx, task, who.agentName ?? who.by, at);
+    } catch (e) {
+      warnings.push(`${task.key} was saved, but the notes it cites weren't linked to it: ${(e as Error).message}`);
+    }
+  }
+}
+
 /** POST /api/v1/tasks: add a task, or change the one with this key. */
 export const saveTask: Handler = async (req, ctx) => {
   const result = validateTask(readJson(req, LIMITS.reportBytes * 2));
@@ -221,7 +236,10 @@ export const saveTask: Handler = async (req, ctx) => {
   }
   key ??= nextKey((await projectTasks(ctx, project)).map((t) => t.key));
   const task = applyInput(existing, project, key, input, who, at);
-  if (!input.test && !(existing && sameTask(existing, task))) await ctx.store.putTask(task);
+  if (!input.test && !(existing && sameTask(existing, task))) {
+    await ctx.store.putTask(task);
+    if (existing?.body !== task.body) await linkNotes(ctx, [task], who, at, result.warnings);
+  }
   const body: TaskWriteResponse = {
     ok: true,
     test: Boolean(input.test),
@@ -254,6 +272,8 @@ export const importTasks: Handler = async (req, ctx) => {
   const taken = new Set([...known.map((t) => t.key), ...input.tasks.flatMap((t) => (t.key ? [t.key] : []))]);
   const response: TaskImportResponse = { ok: true, test, project, created: [], updated: [], unchanged: [], warnings: result.warnings, rekeyed: [] };
   const seen = new Set<string>();
+  /** Tasks whose description is new or changed: the playtest notes they cite get linked. */
+  const citing: Task[] = [];
 
   /** The task under another key: the same task (history, comments) with the id that key gives. */
   const move = async (from: TaskSummary, key: string): Promise<Task | null> => {
@@ -313,8 +333,10 @@ export const importTasks: Handler = async (req, ctx) => {
       continue;
     }
     if (!test) await ctx.store.putTask(task);
+    if (!test && existing?.body !== task.body) citing.push(task);
     (existing ? response.updated : response.created).push(key);
   }
+  await linkNotes(ctx, citing, who, at, response.warnings);
   if (!response.rekeyed!.length) delete response.rekeyed;
   return ok(response);
 };

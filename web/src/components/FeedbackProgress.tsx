@@ -2,9 +2,11 @@
 // viewed, planning, implementing, closed), then the step expected next, dashed. Steps that arrive
 // while the page is open slide in, so you notice when the agent picks your answer up.
 
-import { FEEDBACK_STATUS_LABEL, type Feedback, type FeedbackStatus, type FeedbackStep } from '@agent-manager-delux/shared';
-import { Text, Tooltip } from '@mantine/core';
+import { FEEDBACK_STATUS_LABEL, TASK_STATUS_LABEL, type Feedback, type FeedbackStatus, type FeedbackStep, type TaskSummary } from '@agent-manager-delux/shared';
+import { Badge, Group, Text, Tooltip } from '@mantine/core';
+import { IconFilePlus } from '@tabler/icons-react';
 import { useEffect, useRef } from 'react';
+import { Link } from 'react-router';
 import { formatAbsolute } from '../lib/time';
 import { RelativeTime } from './Time';
 
@@ -16,6 +18,7 @@ export const FEEDBACK_STATUS_COLOR: Record<FeedbackStatus, string> = {
   viewed: 'blue',
   planning: 'violet',
   implementing: 'violet',
+  filed: 'blue',
   closed: 'teal',
   followup: 'violet',
 };
@@ -37,6 +40,45 @@ const NEXT: Partial<Record<FeedbackStatus, FeedbackStatus>> = {
 
 const stepKey = (s: FeedbackStep) => `${s.status}@${s.at}`;
 
+/** How a task a request was filed as is found among task summaries: its project and key, any case. */
+export const taskLinkKey = (project: string, key: string) => `${project.trim().toLowerCase()}
+${key.trim().toLowerCase()}`;
+
+/**
+ * The tasks a request was filed as, each a link to it on the Tasks tab, with where the task is now
+ * when `tasks` has it (the Releases tab reads them), so a note on an old release shows its progress.
+ */
+export function FeedbackTaskLinks({ feedback, tasks }: { feedback: Feedback; tasks?: ReadonlyMap<string, TaskSummary> }) {
+  const links = feedback.tasks ?? [];
+  if (links.length === 0) return null;
+  return (
+    <Group gap={4} wrap="wrap" aria-label="Filed as tasks">
+      {links.map((l) => {
+        const task = tasks?.get(taskLinkKey(l.project, l.key));
+        const status = task ? TASK_STATUS_LABEL[task.status] : null;
+        const color = task?.status === 'done' ? 'teal' : task?.status === 'dropped' ? 'gray' : 'blue';
+        return (
+          <Tooltip key={taskLinkKey(l.project, l.key)} label={`${l.key}: ${task?.title ?? l.title} (${l.project}${status ? `, ${status}` : ''})`} multiline maw={360} openDelay={300}>
+            <Badge
+              component={Link}
+              to={`/tasks?${new URLSearchParams({ project: l.project, task: l.key }).toString()}`}
+              size="xs"
+              variant="outline"
+              color={color}
+              tt="none"
+              leftSection={<IconFilePlus size={11} aria-hidden />}
+              style={{ cursor: 'pointer' }}
+            >
+              {l.key}
+              {status ? ` · ${status}` : ''}
+            </Badge>
+          </Tooltip>
+        );
+      })}
+    </Group>
+  );
+}
+
 export function FeedbackProgress({ feedback }: { feedback: Feedback }) {
   // The steps there on first render are old news; anything later is new and animates.
   const seen = useRef<Set<string> | null>(null);
@@ -49,6 +91,7 @@ export function FeedbackProgress({ feedback }: { feedback: Feedback }) {
   });
 
   return (
+    <>
     <div className="am-feedback-steps" role="list" aria-label="Progress">
       {steps.map((s) => {
         const key = stepKey(s);
@@ -80,5 +123,7 @@ export function FeedbackProgress({ feedback }: { feedback: Feedback }) {
         </div>
       )}
     </div>
+    <FeedbackTaskLinks feedback={feedback} />
+    </>
   );
 }

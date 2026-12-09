@@ -29,7 +29,7 @@ import {
   type FeedbackAction,
   type FeedbackAnswer,
 } from '../components/FeedbackCard';
-import { FEEDBACK_STATUS_COLOR } from '../components/FeedbackProgress';
+import { FEEDBACK_STATUS_COLOR, FeedbackTaskLinks } from '../components/FeedbackProgress';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -184,6 +184,7 @@ function DoneRow({ f, fresh, onReopen }: { f: Feedback; fresh: boolean; onReopen
           {last.note}
         </Text>
       )}
+      <FeedbackTaskLinks feedback={f} />
       {f.followedBy && (
         <Anchor component="button" type="button" size="xs" onClick={() => scrollToFeedback(f.followedBy!)} style={{ alignSelf: 'flex-start' }}>
           {f.history.some((s) => s.status === 'followup') ? 'See the follow-up' : 'See what replaced it'}
