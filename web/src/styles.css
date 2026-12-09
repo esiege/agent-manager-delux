@@ -2886,23 +2886,70 @@ button.am-review-row:hover {
 }
 .am-lead-rows {
   display: grid;
-  grid-auto-rows: 56px;
+  grid-auto-rows: 82px;
 }
+/* Each loop as a panel, its words centered: name, status now, the one before, its tasks by state. */
 .am-lead-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  align-items: center;
-  padding: 0 10px;
-  border-radius: 6px;
-  border-left: 3px solid transparent;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  margin: 4px 0;
+  padding: 4px 10px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 8px;
+  background: var(--mantine-color-body);
+  text-align: center;
   min-width: 0;
+  transition: border-color 0.15s, background 0.15s;
 }
 .am-lead-row:hover {
   background: var(--mantine-color-default-hover);
+  border-color: var(--mantine-color-indigo-filled);
 }
 .am-lead-row-name {
+  display: grid;
+  gap: 1px;
   min-width: 0;
+}
+.am-lead-line {
+  min-width: 0;
+  line-height: 1.25;
+}
+.am-lead-doing-dot:not([style]) {
+  background: var(--mantine-color-dimmed);
+}
+.am-lead-doing-dot.am-lead-idle-dot {
+  background: transparent;
+  border: 1.5px solid var(--mantine-color-dimmed);
+}
+.am-lead-dot-small {
+  width: 6px;
+  height: 6px;
+}
+/* A loop's tasks by state, in the states' colors: small, under its statuses. */
+.am-lead-counts {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.3;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.am-lead-count-new {
+  color: var(--mantine-color-dimmed);
+}
+.am-lead-count-doing {
+  color: var(--mantine-color-blue-filled);
+}
+.am-lead-count-blocked {
+  color: var(--mantine-color-orange-filled);
+}
+.am-lead-count-done {
+  color: var(--mantine-color-teal-filled);
+}
+.am-lead-count[data-zero] {
+  opacity: 0.35;
 }
 .am-lead-row-still {
   opacity: 0.6;
@@ -2977,8 +3024,6 @@ button.am-review-row:hover {
     grid-auto-rows: auto;
   }
   .am-lead-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
     padding: 8px 10px;
   }
   .am-lead-states {
