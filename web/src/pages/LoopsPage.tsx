@@ -48,7 +48,7 @@ import {
   loopAsks,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, Group, Indicator, Loader, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, FocusTrap, Group, Indicator, Loader, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAdjustmentsHorizontal, IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFilePlus, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { IconChevronDown, IconChevronRight, IconCrown } from '@tabler/icons-react';
@@ -2732,6 +2732,8 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
         Set all loops
       </Button>
       <Modal opened={opened} onClose={close} title={`Set ${which}`} size="md">
+        {/* Nothing focused on opening: a focused cadence field opens its list over the rest. */}
+        <FocusTrap.InitialFocus />
         <Stack gap="md">
           <Text size="sm" c="dimmed">
             Each change goes to every one of them, as its card would set it. Anything left as is stays as each loop has it.
@@ -2741,11 +2743,10 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
             description="How often each runs, such as 20m or 2h. Its agent is told to reschedule."
             placeholder="Leave as is"
             size="sm"
-            data-autofocus
             data={LOOP_CADENCES.map((c) => cadenceFlag(c))}
             // Every choice shows while typing: what's typed is read as a cadence, not a search.
             filter={({ options }) => options}
-            comboboxProps={{ withinPortal: false }}
+            maxDropdownHeight={220}
             value={typed}
             error={cadenceError}
             onChange={setTyped}
@@ -2759,7 +2760,7 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
               placeholder="Leave as is"
               size="sm"
               clearable
-              comboboxProps={{ withinPortal: false }}
+              maxDropdownHeight={220}
               data={[{ value: DEFAULT_PICK, label: "Default (the project's, else your account's)" }, ...LOOP_MODELS]}
               value={model}
               onChange={setModel}
@@ -2769,7 +2770,7 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
               placeholder="Leave as is"
               size="sm"
               clearable
-              comboboxProps={{ withinPortal: false }}
+              maxDropdownHeight={220}
               data={[{ value: DEFAULT_PICK, label: 'Default' }, ...LOOP_EFFORTS.map((e) => ({ value: e, label: e }))]}
               value={effort}
               onChange={setEffort}
