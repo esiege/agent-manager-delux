@@ -50,6 +50,7 @@ import {
   type StoredKey,
   type TaskText,
   type ResultEvent,
+  type WorkEvent,
   type UsageEvent,
 } from './types';
 
@@ -286,6 +287,24 @@ export class CosmosStore implements Store {
       })
       .fetchAll();
     return resources.map((r) => ({ agentId: r.agentId, at: r.at, ...(r.loop ? { loop: r.loop } : {}) }));
+  }
+
+  async listWorkEvents(since: string): Promise<WorkEvent[]> {
+    const container = await this.c('events');
+    const { resources } = await container.items
+      .query<WorkEvent>({
+        query:
+          "SELECT c.agentId, c.type, c.at, c.story, c.turn.startedAt AS startedAt, c.turn.endedAt AS endedAt, c.result.title AS title FROM c WHERE c.at >= @since AND (c.type = 'turn' OR c.type = 'result')",
+        parameters: [{ name: '@since', value: since }],
+      })
+      .fetchAll();
+    return resources.map((r) => ({
+      agentId: r.agentId,
+      type: r.type,
+      at: r.at,
+      story: r.story ?? null,
+      ...(r.type === 'turn' ? { startedAt: r.startedAt ?? null, endedAt: r.endedAt ?? null } : { title: r.title ?? null }),
+    }));
   }
 
   getAlert(id: string) {

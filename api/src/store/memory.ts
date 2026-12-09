@@ -44,6 +44,7 @@ import {
   type StoredKey,
   type TaskText,
   type ResultEvent,
+  type WorkEvent,
   type UsageEvent,
 } from './types';
 
@@ -237,6 +238,19 @@ export class MemoryStore implements Store {
     return this.events
       .filter((e) => e.at >= since && e.usage?.length && ofSessions(e.agentId, sessions))
       .map((e) => structuredClone({ agentId: e.agentId, at: e.at, usage: e.usage!, ...(e.loop ? { loop: e.loop } : {}) }));
+  }
+
+  async listWorkEvents(since: string): Promise<WorkEvent[]> {
+    return this.events
+      .filter((e) => e.at >= since && (e.type === 'turn' || e.type === 'result'))
+      .map((e) => ({
+        agentId: e.agentId,
+        type: e.type as WorkEvent['type'],
+        at: e.at,
+        story: e.story ?? null,
+        ...(e.turn ? { startedAt: e.turn.startedAt, endedAt: e.turn.endedAt } : {}),
+        ...(e.result ? { title: e.result.title } : {}),
+      }));
   }
 
   async listResultEvents(sessions: string[], since: string): Promise<ResultEvent[]> {

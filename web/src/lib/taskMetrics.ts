@@ -434,7 +434,8 @@ export function taskMetrics(tasks: readonly TaskSummary[], days: number, now: nu
 /** How long a task took, from added (or started) to done, in words: "40 min", "5.5 h", "3 days", "6 weeks". */
 export function formatSpan(hours: number | null): string {
   if (hours === null) return '–';
-  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))} min`;
+  if (hours * 60 < 0.5) return '<1 min';
+  if (hours < 1) return `${Math.round(hours * 60)} min`;
   if (hours < 24) return `${hours < 10 ? hours.toFixed(1) : Math.round(hours)} h`;
   const d = hours / 24;
   if (d < 14) return `${d < 10 ? d.toFixed(1) : Math.round(d)} days`;
@@ -446,6 +447,22 @@ export const leadHoursOf = (t: Pick<TaskSummary, 'createdAt' | 'doneAt'>): numbe
   const from = at(t.createdAt);
   const to = at(t.doneAt);
   return from === null || to === null ? null : Math.max(0, (to - from) / HOUR);
+};
+
+/** How long a finished task waited in New: from added to started, in hours. Null when it was never started here. */
+export const waitHoursOf = (t: Pick<TaskSummary, 'createdAt' | 'startedAt' | 'doneAt'>): number | null => {
+  const from = at(t.createdAt);
+  const to = at(t.startedAt);
+  const done = at(t.doneAt);
+  if (from === null || to === null || (done !== null && to > done)) return null;
+  return Math.max(0, (to - from) / HOUR);
+};
+
+/** How long a finished task was In progress, by the clock: from started (the last time) to done, in hours. */
+export const inProgressHoursOf = (t: Pick<TaskSummary, 'startedAt' | 'doneAt'>): number | null => {
+  const from = at(t.startedAt);
+  const to = at(t.doneAt);
+  return from === null || to === null || from > to ? null : (to - from) / HOUR;
 };
 
 /** An hour, day or week as charts label it: "14:00", "Dec 4", or "Wk of Nov 30". */

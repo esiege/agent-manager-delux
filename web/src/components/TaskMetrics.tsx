@@ -5,13 +5,13 @@
 import '@mantine/charts/styles.css';
 
 import { BarChart, ChartLegend, ChartTooltip } from '@mantine/charts';
-import { WORK_GROUP_LABEL, WORK_TYPE_INFO, type TaskSummary, type WorkGroup } from '@agent-manager-delux/shared';
+import { TASK_EFFORT_MAX_DAYS, WORK_GROUP_LABEL, WORK_TYPE_INFO, type TaskEffort, type TaskEffortResponse, type TaskSummary, type WorkGroup } from '@agent-manager-delux/shared';
 import { Alert, Anchor, Button, Code, Group, Paper, SimpleGrid, Stack, Table, Text, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconInfoCircle } from '@tabler/icons-react';
 import { useState, type ReactNode } from 'react';
 import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis } from 'recharts';
 import { plural } from '../lib/labels';
-import { formatSpan, leadHoursOf, periodLabel, taskKind, totalOf, type NamedRow, type StateCounts, type TaskMetrics as Metrics, type TopicRow } from '../lib/taskMetrics';
+import { formatSpan, inProgressHoursOf, leadHoursOf, periodLabel, waitHoursOf, taskKind, totalOf, type NamedRow, type StateCounts, type TaskMetrics as Metrics, type TopicRow } from '../lib/taskMetrics';
 import { closerName, type Closer, type TaskLoopMetrics } from '../lib/taskLoops';
 import { TaskLoops } from './TaskLoops';
 import { RelativeTime } from './Time';
@@ -309,15 +309,67 @@ function CommitLink({ t }: { t: Pick<TaskSummary, 'commit' | 'commitUrl'> }) {
   );
 }
 
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const plainSpan = (hours: number) => formatSpan(hours).replace('<1 min', 'under a minute');
+
+/** A finished task's agent time: counted, none named it, not counted (done too long ago), or still loading. */
+type AgentTime = { kind: 'counted'; e: TaskEffort } | { kind: 'none' } | { kind: 'old' } | { kind: 'loading' };
+
+function agentTimeOf(t: TaskSummary, effort: TaskEffortResponse | null): AgentTime {
+  if (!effort) return { kind: 'loading' };
+  const e = effort.effort[t.id];
+  if (e) return { kind: 'counted', e };
+  return t.doneAt && t.doneAt < effort.doneSince ? { kind: 'old' } : { kind: 'none' };
+}
+
+const agentTimeText = (a: AgentTime) => (a.kind === 'counted' ? `${a.e.partial ? '≥ ' : ''}${formatSpan(a.e.seconds / 3600)}` : '–');
+
+/** What a finished task's time columns come from: when it was added, started and done, and its agent time. */
+function TimeLine({ t, agent }: { t: TaskSummary; agent: AgentTime }) {
+  const wait = waitHoursOf(t);
+  const doing = inProgressHoursOf(t);
+  const lead = leadHoursOf(t);
+  return (
+    <Stack gap={2}>
+      <Text size="xs">Added {when(t.createdAt)}</Text>
+      {t.startedAt && wait !== null ? (
+        <Text size="xs">
+          Started {when(t.startedAt)}, after waiting {plainSpan(wait)}
+        </Text>
+      ) : (
+        <Text size="xs">Never started here: it went straight to Done</Text>
+      )}
+      {t.doneAt && (
+        <Text size="xs">
+          Done {when(t.doneAt)}
+          {doing !== null ? `, ${plainSpan(doing)} after it was started` : ''}
+        </Text>
+      )}
+      {lead !== null && <Text size="xs">{plainSpan(lead)} from added to done in all</Text>}
+      <Text size="xs" mt={4}>
+        {agent.kind === 'counted'
+          ? `Agents worked on it ${agent.e.partial ? 'at least ' : ''}${plainSpan(agent.e.seconds / 3600)}: ${plural(agent.e.requests, 'request')}${agent.e.sessions > 1 ? ` in ${plural(agent.e.sessions, 'session')}` : ''} named ${t.key}.`
+          : agent.kind === 'none'
+            ? `No agent's request named ${t.key} (in its story or a report of finished work), so its agent time isn't known.`
+            : agent.kind === 'old'
+              ? `Agent time is counted for tasks done in the last ${TASK_EFFORT_MAX_DAYS} days.`
+              : 'Counting its agent time…'}
+      </Text>
+    </Stack>
+  );
+}
+
 function RecentlyDone({
   m,
   closers,
+  effort,
   allProjects,
   periodText,
   onOpen,
 }: {
   m: Metrics;
   closers: Map<string, Closer> | null;
+  effort: TaskEffortResponse | null;
   allProjects: boolean;
   periodText: string;
   onOpen: (t: TaskSummary) => void;
@@ -325,7 +377,14 @@ function RecentlyDone({
   const [all, setAll] = useState(false);
   const rows = all ? m.recent : m.recent.slice(0, RECENT_SHOWN);
   return (
-    <Section title="Recently done" description={m.recent.length ? `${tasksText(m.recent.length)} finished in the last ${periodText}, the latest first.` : undefined}>
+    <Section
+      title="Recently done"
+      description={
+        m.recent.length
+          ? `${tasksText(m.recent.length)} finished in the last ${periodText}, the latest first. Waited and In progress are its time on the board; Agent time is how long agents actually worked on it.`
+          : undefined
+      }
+    >
       {m.recent.length === 0 ? (
         <Text size="sm" c="dimmed" py="md" ta="center">
           Nothing finished in the last {periodText}.
@@ -341,13 +400,42 @@ function RecentlyDone({
                   <Table.Th>Kind of work</Table.Th>
                   <Table.Th>Closed by</Table.Th>
                   <Table.Th>Commit</Table.Th>
-                  <Table.Th ta="right">Took</Table.Th>
+                  <Table.Th ta="right" style={{ whiteSpace: 'nowrap' }}>
+                    <Tooltip multiline w={260} label="From added to started: how long it sat in New before an agent or you took it up.">
+                      <span>Waited</span>
+                    </Tooltip>
+                  </Table.Th>
+                  <Table.Th ta="right" style={{ whiteSpace: 'nowrap' }}>
+                    <Tooltip multiline w={280} label="From started to done, by the clock. It counts the time between a loop's firings and waiting on builds or on you, not only work.">
+                      <span>In progress</span>
+                    </Tooltip>
+                  </Table.Th>
+                  <Table.Th ta="right" style={{ whiteSpace: 'nowrap' }}>
+                    <Tooltip
+                      multiline
+                      w={300}
+                      label="How long agents worked on it: their requests whose story or report of finished work named the task. A request that named several tasks is shared between them."
+                    >
+                      <span>Agent time</span>
+                    </Tooltip>
+                  </Table.Th>
                   <Table.Th ta="right">Done</Table.Th>
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
                 {rows.map((t) => {
                   const kind = taskKind(t);
+                  const agent = agentTimeOf(t, effort);
+                  const timeLine = <TimeLine t={t} agent={agent} />;
+                  const span = (text: string, dim: boolean) => (
+                    <Tooltip multiline w={320} label={timeLine}>
+                      <Text span size="sm" c={dim ? 'dimmed' : undefined}>
+                        {text}
+                      </Text>
+                    </Tooltip>
+                  );
+                  const wait = waitHoursOf(t);
+                  const doing = inProgressHoursOf(t);
                   return (
                     <Table.Tr key={t.id}>
                       <Table.Td maw={460}>
@@ -374,9 +462,13 @@ function RecentlyDone({
                         <CommitLink t={t} />
                       </Table.Td>
                       <Table.Td ta="right" style={{ ...NUMERIC, whiteSpace: 'nowrap' }}>
-                        <Tooltip label="From added to done">
-                          <span>{formatSpan(leadHoursOf(t))}</span>
-                        </Tooltip>
+                        {span(formatSpan(wait), wait === null)}
+                      </Table.Td>
+                      <Table.Td ta="right" style={{ ...NUMERIC, whiteSpace: 'nowrap' }}>
+                        {span(formatSpan(doing), doing === null)}
+                      </Table.Td>
+                      <Table.Td ta="right" style={{ ...NUMERIC, whiteSpace: 'nowrap' }} fw={agent.kind === 'counted' ? 600 : undefined}>
+                        {span(agent.kind === 'loading' ? '…' : agentTimeText(agent), agent.kind !== 'counted')}
                       </Table.Td>
                       <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
                         <RelativeTime iso={t.doneAt} size="sm" c="dimmed" />
@@ -521,6 +613,7 @@ function Ages({ m }: { m: Metrics }) {
 export function TaskMetrics({
   m,
   loops,
+  effort,
   periodText,
   allProjects,
   topic,
@@ -532,6 +625,8 @@ export function TaskMetrics({
   m: Metrics;
   /** By loop, once the loops are loaded. */
   loops: TaskLoopMetrics | null;
+  /** The finished tasks' agent time, once loaded. */
+  effort: TaskEffortResponse | null;
   periodText: string;
   allProjects: boolean;
   topic: string | null;
@@ -548,7 +643,7 @@ export function TaskMetrics({
       <OverTime m={m} />
       <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md" mb="md">
         <div className="am-span-2">
-          <RecentlyDone m={m} closers={loops?.closers ?? null} allProjects={allProjects} periodText={periodText} onOpen={onOpen} />
+          <RecentlyDone m={m} closers={loops?.closers ?? null} effort={effort} allProjects={allProjects} periodText={periodText} onOpen={onOpen} />
         </div>
         <TimeToDone m={m} periodText={periodText} />
       </SimpleGrid>

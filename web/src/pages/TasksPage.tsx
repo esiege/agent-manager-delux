@@ -14,6 +14,7 @@ import {
   WORK_TYPES,
   type AgentView,
   type LoopsResponse,
+  type TaskEffortResponse,
   type Task,
   type TaskComment,
   type TaskPriority,
@@ -97,6 +98,9 @@ const noLoops = async (): Promise<LoopsResponse | null> => null;
 /** Loops change slower than the board, and their list is big: the Metrics view loads them less often. */
 const LOOPS_POLL_MS = 60_000;
 const loadAgents = (signal: AbortSignal) => api.agents(2, signal);
+/** Agent time reads every request of the period: the Metrics view asks for it now and then. */
+const EFFORT_POLL_MS = 5 * 60_000;
+const noEffort = async (): Promise<TaskEffortResponse | null> => null;
 
 const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
 const byWho = (by: string) => (by === 'owner' ? 'You' : by);
@@ -1030,6 +1034,11 @@ export function TasksPage() {
   const openGroups = useMemo(() => (open ? groupsOf(tasks.filter((t) => fold(t.project) === fold(open.project))) : groups), [open, tasks, groups]);
   const metrics = useMemo(() => (metricsView ? taskMetrics(filtered, Number(period.value), Date.now()) : null), [metricsView, filtered, period]);
   const loopsPoll = usePolling(metricsView ? 'tasks:loops' : 'tasks:no-loops', metricsView ? loadLoops : noLoops, { intervalMs: metricsView ? LOOPS_POLL_MS : null });
+  const effortPoll = usePolling(
+    metricsView ? `tasks:effort:${period.value}` : 'tasks:no-effort',
+    metricsView ? (signal) => api.taskEffort(Number(period.value), signal) : noEffort,
+    { intervalMs: metricsView ? EFFORT_POLL_MS : null },
+  );
   const loopMetrics = useMemo(
     () => (metricsView && loopsPoll.data ? taskLoopMetrics(filtered, loopsPoll.data.loops, Number(period.value), Date.now()) : null),
     [metricsView, loopsPoll.data, filtered, period],
@@ -1164,6 +1173,7 @@ export function TasksPage() {
             <TaskMetrics
               m={metrics}
               loops={loopMetrics}
+              effort={effortPoll.data ?? null}
               periodText={period.text}
               allProjects={!project}
               topic={topic}
