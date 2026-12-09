@@ -1,15 +1,17 @@
 // A project's lead loop and the work it hands out, at the top of the Loops tab: the lead on the
 // left, a ribbon to each of the project's other loops as wide as the open tasks that loop owns (its
 // tasks' Loop: line, from the Tasks tab), and each loop's queue, what it finished in the last 24
-// hours and how much of today it sat idle. Folded (the default; opening it is
+// hours and its latest run, as the bar its card draws. Folded (the default; opening it is
 // remembered for that project on this browser) it's "Dispatch": the map in small, work flowing
 // out from the lead, and two lines on what's moving and what's stuck.
 
 import { LOOP_MODELS, formatQueue, loopQueues, openCount, type LoopView, type TaskQueue, type TasksResponse } from '@agent-manager-delux/shared';
-import { Badge, Group, Paper, Text, UnstyledButton } from '@mantine/core';
+import { Badge, Group, Paper, Text, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconCrown } from '@tabler/icons-react';
 import { useId, useMemo, useState } from 'react';
 import { api } from '../lib/api';
+import { formatAgo } from '../lib/time';
+import { runGoing, runParts, runSpanSeconds } from './LoopMetrics';
 import { usePolling } from '../lib/usePolling';
 
 /** The board changes slowly next to the loops: every two minutes is enough. */
@@ -96,7 +98,73 @@ function MiniDispatch({ rows, counts, look }: { rows: Row[]; counts: number[]; l
   );
 }
 
-export function LeadMap({ project, lead, loops, now, look, onOpen }: { project: string; lead: LoopView; loops: LoopView[]; now: number; look: (l: LoopView) => LoopLook; onOpen: (id: string) => void }) {
+/** "42s", "12m 04s", "3h 12m". */
+function took(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+/**
+ * A loop's latest run as the bar its card draws: split by what it was doing. Its length goes by the
+ * square root of its time against the longest here, so a run of seconds is still a bar to read.
+ */
+function LatestRun({ loop, now, colorOf, longest }: { loop: LoopView; now: number; colorOf: (name: string) => string; longest: number }) {
+  const run = loop.runs[0];
+  if (!run) {
+    return (
+      <div className="am-lead-run">
+        <Text size="xs" c="dimmed">
+          No runs yet
+        </Text>
+      </div>
+    );
+  }
+  const parts = runParts(loop, run, now);
+  const seconds = runSpanSeconds(loop, run, now);
+  const going = runGoing(loop, run, now);
+  const ended = Date.parse(run.startedAt) + seconds * 1000;
+  const about = going ? `Running now, ${took(seconds)} so far` : `${run.idle ? 'Idle run' : 'Last run'}, ${took(seconds)}, ended ${formatAgo(now - ended)}`;
+  return (
+    <div className="am-lead-run">
+      <div className="am-loop-statusbar" data-running={going || undefined} style={{ width: `${Math.max(20, Math.sqrt(seconds / longest) * 100)}%` }} role="img" aria-label={`${about}: ${parts.map(([name, s]) => `${name} ${took(s)}`).join(', ')}`}>
+        {parts.length ? (
+          parts.map(([name, s]) => (
+            <Tooltip key={name} label={`${name}: ${took(s)}`} openDelay={100}>
+              <span style={{ flexGrow: s, background: colorOf(name) }} />
+            </Tooltip>
+          ))
+        ) : (
+          <span style={{ flexGrow: 1, background: 'var(--am-series-other)' }} />
+        )}
+      </div>
+      <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+        {about}
+      </Text>
+    </div>
+  );
+}
+
+export function LeadMap({
+  project,
+  lead,
+  loops,
+  now,
+  look,
+  colorOf,
+  onOpen,
+}: {
+  project: string;
+  lead: LoopView;
+  loops: LoopView[];
+  now: number;
+  look: (l: LoopView) => LoopLook;
+  /** The color of each status, as the cards draw them. */
+  colorOf: (name: string) => string;
+  onOpen: (id: string) => void;
+}) {
   const { data } = usePolling<TasksResponse>('loops:lead-tasks', loadTasks, { intervalMs: TASKS_POLL_MS });
   const [hover, setHover] = useState<number | null>(null);
   const [open, setOpen] = useState(() => localStorage.getItem(openKey(project)) === '1');
@@ -130,6 +198,8 @@ export function LeadMap({ project, lead, loops, now, look, onOpen }: { project: 
   const widths = counts.map((c) => (c ? Math.max(3, c * scale) : 1.5));
   const span = widths.reduce((a, b) => a + b, 0);
   let at = H / 2 - span / 2;
+  // Each loop's latest run is drawn against the longest of them.
+  const longestRun = Math.max(1, ...rows.map((r) => (r.loop.runs[0] ? runSpanSeconds(r.loop, r.loop.runs[0], now) : 0)));
   const leadLook = look(lead);
   const leadRuns = lead.days?.[today];
   const hungry = rows.filter((r) => idleMostRuns(r, look(r.loop).still)).map((r) => shown(r.loop));
@@ -240,8 +310,6 @@ export function LeadMap({ project, lead, loops, now, look, onOpen }: { project: 
             const leave = () => setHover(null);
             const l = r.loop;
             const lk = look(l);
-            const idleShare = r.runs ? r.idle / r.runs : 0;
-            const idleHigh = !lk.still && r.runs >= IDLE_MIN_RUNS && idleShare >= IDLE_SHARE;
             return (
               <UnstyledButton key={l.id} className={`am-lead-row${lk.still ? ' am-lead-row-still' : ''}`} onClick={() => onOpen(l.id)} onMouseEnter={enter} onMouseLeave={leave} onFocus={enter} onBlur={leave} aria-label={`Open ${shown(l)}'s card`}>
                 <div className="am-lead-row-name">
@@ -260,22 +328,7 @@ export function LeadMap({ project, lead, loops, now, look, onOpen }: { project: 
                     {r.q.done ? `, ${r.q.done} done in 24 h` : ''}
                   </Text>
                 </div>
-                <div className="am-lead-row-idle">
-                  {r.runs ? (
-                    <>
-                      <div className="am-lead-idle-bar" aria-hidden>
-                        <span style={{ width: `${100 - Math.round(idleShare * 100)}%` }} />
-                      </div>
-                      <Text size="xs" c={idleHigh ? 'orange' : 'dimmed'} style={{ whiteSpace: 'nowrap' }}>
-                        {idleHigh ? `Idle in ${Math.round(idleShare * 100)}% of runs: give it work` : `${r.idle} of ${r.runs} runs idle today`}
-                      </Text>
-                    </>
-                  ) : (
-                    <Text size="xs" c="dimmed">
-                      No runs today
-                    </Text>
-                  )}
-                </div>
+                <LatestRun loop={l} now={now} colorOf={colorOf} longest={longestRun} />
               </UnstyledButton>
             );
           })}

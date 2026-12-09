@@ -2900,22 +2900,16 @@ button.am-review-row:hover {
 .am-lead-row-still {
   opacity: 0.6;
 }
-.am-lead-row-idle {
+/* Each loop's latest run, as its card draws it: as long as its time against the longest here. */
+.am-lead-run {
   display: grid;
-  gap: 3px;
-  justify-items: end;
+  gap: 4px;
+  justify-items: start;
+  width: 220px;
 }
-.am-lead-idle-bar {
-  width: 120px;
-  height: 5px;
-  border-radius: 3px;
-  overflow: hidden;
-  background: repeating-linear-gradient(135deg, var(--am-series-other) 0 2px, transparent 2px 4px);
-}
-.am-lead-idle-bar span {
-  display: block;
-  height: 100%;
-  background: var(--mantine-color-indigo-filled);
+.am-lead-run .am-loop-statusbar {
+  height: 10px;
+  border-radius: 5px;
 }
 @media (max-width: 48em) {
   .am-lead-map {
@@ -2936,8 +2930,8 @@ button.am-review-row:hover {
     gap: 4px;
     padding: 8px 10px;
   }
-  .am-lead-row-idle {
-    justify-items: start;
+  .am-lead-run {
+    width: 100%;
   }
 }
 @media (prefers-reduced-motion: reduce) {
