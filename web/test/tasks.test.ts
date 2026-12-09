@@ -54,11 +54,27 @@ describe('the board', () => {
   ];
   const on = sessionsOnTasks([agent('busy', 'T-5: tests', 'working')]);
 
-  it('orders each column: new by key, worked-on first and blocked last, latest done first', () => {
-    expect(columnTasks('new', tasks, on, false).map((t) => t.key)).toEqual(['T-2', 'T-10']);
-    expect(columnTasks('doing', tasks, on, false).map((t) => t.key)).toEqual(['T-5', 'T-4', 'T-3']);
-    expect(columnTasks('done', tasks, on, false).map((t) => t.key)).toEqual(['T-7', 'T-6']);
-    expect(columnTasks('done', tasks, on, true).map((t) => t.key)).toEqual(['T-8', 'T-7', 'T-6']);
+  it('orders every column by the latest activity, then the newer key', () => {
+    // Same activity: the newer key first.
+    expect(columnTasks('new', tasks, false).map((t) => t.key)).toEqual(['T-10', 'T-2']);
+    const at = (d: number) => `2026-12-0${d}T00:00:00Z`;
+    const touched = [
+      task('T-1', 'new', { updatedAt: at(3) }),
+      task('T-2', 'new', { updatedAt: at(5) }),
+      task('T-3', 'new', { updatedAt: at(4), priority: 'extra-high' }),
+      task('T-4', 'blocked', { startedAt: at(1), updatedAt: at(6) }),
+      task('T-5', 'doing', { startedAt: at(4), updatedAt: at(4) }),
+      task('T-6', 'doing', { startedAt: at(2), updatedAt: at(5) }),
+      // Finished first, commented on since: its activity is the comment.
+      task('T-7', 'done', { doneAt: at(2), updatedAt: at(7) }),
+      task('T-8', 'done', { doneAt: at(5), updatedAt: at(5) }),
+      task('T-9', 'dropped', { doneAt: at(6), updatedAt: at(6) }),
+    ];
+    // Neither priority nor a session on it puts a task ahead of one changed later.
+    expect(columnTasks('new', touched, false).map((t) => t.key)).toEqual(['T-2', 'T-3', 'T-1']);
+    expect(columnTasks('doing', touched, false).map((t) => t.key)).toEqual(['T-4', 'T-6', 'T-5']);
+    expect(columnTasks('done', touched, false).map((t) => t.key)).toEqual(['T-7', 'T-8']);
+    expect(columnTasks('done', touched, true).map((t) => t.key)).toEqual(['T-7', 'T-9', 'T-8']);
   });
 
   it('sums up each project: done out of all but dropped, and how many are being worked on', () => {
@@ -151,11 +167,5 @@ describe('a new task from one box of text', () => {
     expect(r.title.endsWith('…')).toBe(true);
     expect(r.title.length).toBeLessThanOrEqual(101);
     expect(r.body).toBe(run);
-  });
-
-  it('puts higher priorities first in New', () => {
-    const t = (key: string, priority?: TaskSummary['priority']) => ({ id: key, project: 'Vanworld', key, title: key, status: 'new', priority }) as TaskSummary;
-    const order = columnTasks('new', [t('T-1', 'low'), t('T-2'), t('T-3', 'extra-high'), t('T-4', 'high')], new Map(), false).map((x) => x.key);
-    expect(order).toEqual(['T-3', 'T-4', 'T-2', 'T-1']);
   });
 });

@@ -10,7 +10,6 @@ import {
   doneDateUnknown,
   normalizeTaskKey,
   taskKeyOf,
-  taskPriorityRank,
   type AgentView,
   type TaskPriority,
   type TaskStatus,
@@ -119,17 +118,14 @@ export function summarizeProjects(tasks: readonly TaskSummary[], on: Map<string,
 }
 
 /**
- * A column's tasks in the order shown. New: by key, as they were added. In progress: ones a session
- * is on now first, then the latest started, blocked ones last. Done: the latest finished first.
+ * A column's tasks in the order shown, every column the same: the latest activity first (the last
+ * change of any kind: a move, an edit, a comment, which is the card's Modified stamp), then the
+ * newer key.
  */
-export function columnTasks(column: ColumnId, tasks: readonly TaskSummary[], on: Map<string, AgentView[]>, showDropped: boolean): TaskSummary[] {
+export function columnTasks(column: ColumnId, tasks: readonly TaskSummary[], showDropped: boolean): TaskSummary[] {
   const statuses: readonly TaskStatus[] = COLUMNS.find((c) => c.id === column)!.statuses;
   const list = tasks.filter((t) => statuses.includes(t.status) && (showDropped || t.status !== 'dropped'));
-  const priority = (a: TaskSummary, b: TaskSummary) => taskPriorityRank(a.priority) - taskPriorityRank(b.priority);
-  if (column === 'new') return list.sort((a, b) => priority(a, b) || compareTaskKeys(a.key, b.key));
-  if (column === 'done') return list.sort((a, b) => (b.doneAt ?? b.updatedAt).localeCompare(a.doneAt ?? a.updatedAt) || compareTaskKeys(b.key, a.key));
-  const rank = (t: TaskSummary) => (on.has(taskRef(t.project, t.key)) ? 0 : t.status === 'blocked' ? 2 : 1);
-  return list.sort((a, b) => rank(a) - rank(b) || priority(a, b) || (b.startedAt ?? b.updatedAt).localeCompare(a.startedAt ?? a.updatedAt));
+  return list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || compareTaskKeys(b.key, a.key));
 }
 
 /** How a priority shows on a card; Normal shows nothing. */
