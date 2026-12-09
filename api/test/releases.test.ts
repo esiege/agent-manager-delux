@@ -25,8 +25,8 @@ import { report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { agent } from '../src/handlers/read';
 import { feedbackInbox, feedbackList, feedbackStatus } from '../src/handlers/feedback';
-import { linkFeedbackTasks } from '../src/handlers/feedbackTasks';
-import { importTasks, saveTask } from '../src/handlers/tasks';
+import { LINKS_KEPT, linkFeedbackTasks } from '../src/handlers/feedbackTasks';
+import { importTasks, saveTask, taskId } from '../src/handlers/tasks';
 import { listLoops, startLoopRun } from '../src/handlers/loops';
 import { inbox } from '../src/handlers/messages';
 import { addReleaseNotes, addReleaseScreenshot, createRelease, setReleaseLoop, deleteRelease, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, releasePlan, releaseScreenshot, saveReleaseSettings } from '../src/handlers/releases';
@@ -591,6 +591,18 @@ describe('playtest notes filed as tasks', () => {
 
     expect((await status({ id: note.id, status: 'planning' })).status).toBe(409);
     expect((await status({ id: note.id, status: 'closed', note: 'Both done' })).status).toBe(200);
+  });
+
+  it('keeps the first tasks of a note cited by more than it links, so catching up again changes nothing', async () => {
+    const note = await noteOnRelease('Every area gets a boss');
+    const first = await ctx.store.getTask((await addTask({ title: 'Boss 0' })).id);
+    for (let i = 0; i < LINKS_KEPT + 3; i++) {
+      await ctx.store.putTask({ ...first!, id: taskId('Twisted Vanworld', `B-${i}`), key: `B-${i}`, title: `Boss ${i}`, body: `Asked in Feedback ${note.id}` });
+    }
+    const run = async () => (await call(linkFeedbackTasks, 'POST', '/api/v1/feedback/link-tasks', { key })).body as FeedbackLinkTasksResponse;
+    expect((await run()).linked).toBe(1);
+    expect((await notes()).feedback[0]!.tasks).toHaveLength(LINKS_KEPT);
+    expect((await run()).linked).toBe(0);
   });
 
   it('catches up the tasks saved before notes were linked, once', async () => {
