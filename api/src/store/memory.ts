@@ -19,6 +19,7 @@ import {
   type SubscriptionsRecord,
   type SubscriptionHistory,
   type SignInRequest,
+  type PingRequest,
   type SubscriptionUsage,
   type LoopDraft,
   type PerfSample,
@@ -81,6 +82,7 @@ export interface Snapshot {
   subscriptionUsage?: SubscriptionUsage[];
   subscriptionHistory?: SubscriptionHistory[];
   signIns?: SignInRequest[];
+  pings?: PingRequest[];
 }
 
 export class MemoryStore implements Store {
@@ -107,6 +109,7 @@ export class MemoryStore implements Store {
   private subscriptionUsage: SubscriptionUsage[] = [];
   private subscriptionHistory: SubscriptionHistory[] = [];
   private signIns: SignInRequest[] = [];
+  private pings: PingRequest[] = [];
 
   constructor(
     private readonly file?: string,
@@ -137,6 +140,7 @@ export class MemoryStore implements Store {
       this.subscriptionUsage = snap.subscriptionUsage ?? [];
       this.subscriptionHistory = snap.subscriptionHistory ?? [];
       this.signIns = snap.signIns ?? [];
+      this.pings = snap.pings ?? [];
       this.prune();
     }
   }
@@ -179,6 +183,7 @@ export class MemoryStore implements Store {
       subscriptionUsage: this.subscriptionUsage,
       subscriptionHistory: this.subscriptionHistory,
       signIns: this.signIns,
+      pings: this.pings,
     };
     writeFileSync(this.file, JSON.stringify(snap));
   }
@@ -499,6 +504,13 @@ export class MemoryStore implements Store {
   }
   async putSignIns(requests: SignInRequest[]) {
     this.signIns = structuredClone(requests);
+    this.save();
+  }
+  async getPings() {
+    return structuredClone(this.pings);
+  }
+  async putPings(pings: PingRequest[]) {
+    this.pings = structuredClone(pings);
     this.save();
   }
 }

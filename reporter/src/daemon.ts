@@ -15,6 +15,7 @@ import { agentctlState, fileSha256, selfUpdate, settleAttempt, shouldUpdate } fr
 import { isAlive } from './proc';
 import { resumeLoops, startLoops } from './resume';
 import { signInAccounts } from './signin';
+import { pingAccounts } from './ping';
 import { applyProjectSettings, clearProjectSettingsAcks, pendingProjectSettingsAcks } from './projectSettings';
 import { reviewLoops, reviewTaskProjects } from './review';
 import { post } from './send';
@@ -135,6 +136,9 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   if (res.newLoops?.length) await startLoops(config, res.newLoops);
   // The owner pressed Sign in on an account on the Subscriptions tab and picked this PC.
   if (res.signIns?.length) await signInAccounts(config, res.signIns);
+  // An account with no recent reading, just signed in, or Check now: ping it for its limits.
+  // Not awaited: Claude Code takes a few seconds, and the next beat shouldn't wait on it.
+  if (res.pings?.length) void pingAccounts(config, res.pings);
   // The owner asked for a review of a loop whose session was here: a reviewer starts for it.
   if (res.reviews?.length) await reviewLoops(config, res.reviews);
   // The owner asked for a review of a project's tasks, and this PC had its latest session.
