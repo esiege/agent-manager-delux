@@ -196,3 +196,21 @@ export function loopAsks<F extends { status: string; agentId: string; createdAt:
     .filter((f) => f.status === 'open' && (f.loop ? f.loop.id === loop.id : f.loop === undefined && ofSession(f.agentId)))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
+
+/** Words that make a result real work even when it also filed a task ("T-2005: filed, coded in the tree"). */
+const WORK_DONE = /\b(done|fixed|fix|landed|landing|coded|committed|proving|proved|closed|shipped|released|built)\b/i;
+
+/**
+ * A loop result whose point is a task filed (put on the board for later), not work finished:
+ * "T-2116 filed: ...", "Task filed: ...", "Clunk: filed the ...", "Boss 2036: filed from Feedback ...".
+ * Only the first part counts (before a ";"), and a status that also says work was done stays work.
+ */
+export function isFiledResult(title: string): boolean {
+  const head = title.split(';')[0]!;
+  const m = /^[^:(]{0,24}?\bfiled\b|^[^:(]{0,24}:\s*filed\b/i.exec(head);
+  if (!m) return false;
+  // The status clause: up to the next ":" or "(" after "filed", where the task's own words start.
+  const rest = head.slice(m[0].length);
+  const status = m[0] + rest.slice(0, rest.search(/[:(]|$/));
+  return !WORK_DONE.test(status);
+}

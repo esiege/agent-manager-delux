@@ -12,6 +12,7 @@ import {
   LOOP_TITLE_LENGTH,
   LOOP_SUMMARY_LENGTH,
   loopSummary,
+  isFiledResult,
   autoCadenceSeconds,
   parseCadenceInput,
   cadenceAllowedGapSeconds,
@@ -45,7 +46,7 @@ import {
   type TokenUsage,
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Group, Indicator, Loader, Pagination, Paper, Popover, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
+import { IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFilePlus, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { IconChevronDown, IconChevronRight, IconCrown } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
@@ -1868,6 +1869,7 @@ function FinishedWork({ loop }: { loop: LoopView }) {
       {loop.results.map((r, i) => (
         <Group key={`${r.at}-${i}`} gap="xs" wrap="nowrap" align="baseline">
           <RelativeTime iso={r.at} size="xs" c="dimmed" style={{ flexShrink: 0, whiteSpace: 'nowrap' }} />
+          <ResultMark title={r.title} />
           {r.commitUrl ? (
             <Anchor href={r.commitUrl} target="_blank" rel="noreferrer" size="sm" style={{ overflowWrap: 'anywhere' }}>
               {r.title} <IconExternalLink size={12} style={{ verticalAlign: 'middle' }} aria-hidden />
@@ -2090,6 +2092,15 @@ function ModelSwitchNote({ loop, switched, busy, onKeep }: { loop: LoopView; swi
   );
 }
 
+/** A filed task (put on the board) next to finished work: its own icon and color, so neither reads as the other. */
+function ResultMark({ title }: { title: string }) {
+  return isFiledResult(title) ? (
+    <IconFilePlus size={13} color="var(--mantine-color-blue-filled)" style={{ flexShrink: 0, alignSelf: 'center' }} aria-label="Filed a task" />
+  ) : (
+    <IconCircleCheck size={13} color="var(--mantine-color-teal-filled)" style={{ flexShrink: 0, alignSelf: 'center' }} aria-label="Finished" />
+  );
+}
+
 /** At most this many of a run's finished work on its card; the rest are on its Finished work tab. */
 const FINISHED_SHOWN = 6;
 
@@ -2105,15 +2116,16 @@ function RunFinished({ loop, now, onAll }: { loop: LoopView; now: number; onAll:
   return (
     <Group gap={6} wrap="wrap" aria-label="What its latest run finished">
       {list.slice(0, FINISHED_SHOWN).map((r, i) => {
+        const filed = isFiledResult(r.title);
         const badge = (
           <Badge
             key={`${r.at}-${i}`}
             size="sm"
-            variant="light"
-            color="teal"
+            variant={filed ? 'outline' : 'light'}
+            color={filed ? 'blue' : 'teal'}
             tt="none"
             maw={360}
-            leftSection={<IconCircleCheck size={12} aria-hidden />}
+            leftSection={filed ? <IconFilePlus size={12} aria-hidden /> : <IconCircleCheck size={12} aria-hidden />}
             rightSection={r.commitUrl ? <IconExternalLink size={10} aria-hidden /> : undefined}
             {...(r.commitUrl ? { component: 'a' as const, href: r.commitUrl, target: '_blank', rel: 'noreferrer', style: { cursor: 'pointer' } } : {})}
           >
@@ -2121,7 +2133,7 @@ function RunFinished({ loop, now, onAll }: { loop: LoopView; now: number; onAll:
           </Badge>
         );
         return (
-          <Tooltip key={`${r.at}-${i}`} label={`Finished ${span(now - Date.parse(r.at))} ago: ${r.title}`} multiline maw={360} openDelay={300}>
+          <Tooltip key={`${r.at}-${i}`} label={`${filed ? 'Filed a task' : 'Finished'} ${span(now - Date.parse(r.at))} ago: ${r.title}`} multiline maw={360} openDelay={300}>
             {badge}
           </Tooltip>
         );
