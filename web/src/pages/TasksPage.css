@@ -400,3 +400,8 @@ button.am-tm-name:focus-visible {
 .am-tm-task:hover .mantine-Text-root {
   text-decoration: underline;
 }
+
+/* On a task's own page the conversation has room to grow before it scrolls. */
+.am-task-page .am-task-comments {
+  max-height: 60vh;
+}

@@ -7,6 +7,7 @@ import { Badge, Group, Text, Tooltip } from '@mantine/core';
 import { IconFilePlus } from '@tabler/icons-react';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
+import { taskPath } from '../lib/tasks';
 import { formatAbsolute } from '../lib/time';
 import { RelativeTime } from './Time';
 
@@ -61,7 +62,7 @@ export function FeedbackTaskLinks({ feedback, tasks }: { feedback: Feedback; tas
           <Tooltip key={taskLinkKey(l.project, l.key)} label={`${l.key}: ${task?.title ?? l.title} (${l.project}${status ? `, ${status}` : ''})`} multiline maw={360} openDelay={300}>
             <Badge
               component={Link}
-              to={`/tasks?${new URLSearchParams({ project: l.project, task: l.key }).toString()}`}
+              to={taskPath(l.project, l.key)}
               size="xs"
               variant="outline"
               color={color}

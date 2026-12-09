@@ -1,0 +1,550 @@
+// One task on a page of its own: /tasks/task?project=<project>&key=<key>. Its description, status,
+// priority, comments and history; edit it or delete it here. The board's cards open it, and so do
+// the links agentctl prints and the Feedback and Releases tabs show (old /tasks?task=<key> links
+// land here too).
+
+import {
+  TASK_LIMITS,
+  TASK_PRIORITIES,
+  TASK_PRIORITY_LABEL,
+  TASK_STATUSES,
+  TASK_STATUS_LABEL,
+  WORK_TYPES,
+  type AgentView,
+  type Task,
+  type TaskComment,
+  type TaskPriority,
+  type TaskStatus,
+  type TasksResponse,
+  type WorkType,
+} from '@agent-manager-delux/shared';
+import {
+  Anchor,
+  Autocomplete,
+  Badge,
+  Box,
+  Button,
+  Code,
+  Grid,
+  Group,
+  Paper,
+  SegmentedControl,
+  Select,
+  Stack,
+  Text,
+  Textarea,
+  TextInput,
+  Timeline,
+  Title,
+  Tooltip,
+  Typography,
+} from '@mantine/core';
+import { IconArrowLeft, IconPencil, IconSend, IconTrash } from '@tabler/icons-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import Markdown from 'react-markdown';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
+import remarkGfm from 'remark-gfm';
+import { EmptyState, LoadError, TableSkeleton } from '../components/States';
+import { SessionPill } from '../components/TaskSessionPill';
+import { RelativeTime, UpdatedAgo } from '../components/Time';
+import { api } from '../lib/api';
+import { STATE_LABEL } from '../lib/labels';
+import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
+import { TASK_COLOR, groupsOf, projectSessions, sessionsOnTasks, taskRef } from '../lib/tasks';
+import { usePolling } from '../lib/usePolling';
+import './TasksPage.css';
+
+const POLL_MS = 30_000;
+const loadAgents = (signal: AbortSignal) => api.agents(2, signal);
+const loadTasks = (signal: AbortSignal): Promise<TasksResponse | null> => api.tasks(signal);
+const noTasks = async (): Promise<TasksResponse | null> => null;
+
+const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
+const byWho = (by: string) => (by === 'owner' ? 'You' : by);
+
+/** What the board passes when it opens a task: its query string, so Back returns to the same view. */
+export interface TaskPageState {
+  board?: string;
+}
+
+// ---- Comments ----
+
+const AUTO = 'auto';
+
+/** Where one of your comments got to: which session has it, whether it answered. */
+function commentStatus(c: TaskComment): string {
+  if (c.answeredAt) return `Answered by ${c.answeredBy ?? 'an agent'}`;
+  if (c.deliveredAt) return `Sent to ${c.sentToName ?? 'an agent'}`;
+  return 'Waiting for an agent to start on the task';
+}
+
+/**
+ * The task's comments, oldest first, as a conversation: yours on the right, agents' on the left.
+ * Yours goes into an agent's session: the one on the task (or that last changed it) unless you pick one.
+ */
+function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: AgentView[]; onPosted: (t: Task) => void }) {
+  const [text, setText] = useState('');
+  const [to, setTo] = useState<string>(AUTO);
+  const [sending, setSending] = useState(false);
+  const comments = task.comments ?? [];
+  const thread = useRef<HTMLDivElement>(null);
+  // The newest is at the bottom: show it when the task opens and when one comes in.
+  useEffect(() => {
+    if (thread.current) thread.current.scrollTop = thread.current.scrollHeight;
+  }, [task.id, comments.length]);
+  // A session picked that has stopped since falls back to automatic.
+  const target = to !== AUTO && sessions.some((s) => s.id === to) ? to : AUTO;
+
+  async function send() {
+    const body = text.trim();
+    if (!body || sending) return;
+    setSending(true);
+    try {
+      const res = await api.commentOnTask({ id: task.id, text: body, ...(target !== AUTO ? { to: target } : {}) });
+      setText('');
+      onPosted(res.task);
+      if (res.comment.deliveredAt) notifySuccess(res.delivery);
+      else notifyInfo(res.delivery, 'Saved: nobody has it yet');
+    } catch (e) {
+      notifyError(e, "Couldn't post the comment");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <Box>
+      <Title order={2} size="h5" mb="xs">
+        Comments{comments.length > 0 && ` (${comments.length})`}
+      </Title>
+      {comments.length > 0 && (
+        <Stack gap={8} mb="sm" className="am-task-comments" ref={thread}>
+          {comments.map((c) => (
+            <div key={c.id} className="am-task-comment" data-by={c.byAgent ? 'agent' : 'person'} data-open={(!c.byAgent && !c.answeredAt) || undefined}>
+              <Group gap={6} justify="space-between" wrap="nowrap">
+                <Text size="xs" fw={600} truncate>
+                  {c.byAgent ? c.from : 'You'}
+                </Text>
+                <RelativeTime iso={c.at} size="xs" c="dimmed" />
+              </Group>
+              <Typography className="am-markdown" fz="sm">
+                <Markdown remarkPlugins={[remarkGfm]} skipHtml>
+                  {c.text}
+                </Markdown>
+              </Typography>
+              {!c.byAgent && (
+                <Text size="xs" c="dimmed">
+                  {commentStatus(c)}
+                </Text>
+              )}
+            </div>
+          ))}
+        </Stack>
+      )}
+      <Stack gap={6}>
+        <Textarea
+          placeholder={sessions.length ? 'Ask the agent something, or say what to change' : 'Ask about it, or say what to change: it goes to the next agent that starts on it'}
+          autosize
+          minRows={2}
+          maxRows={10}
+          maxLength={TASK_LIMITS.commentLength}
+          value={text}
+          onChange={(e) => setText(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              void send();
+            }
+          }}
+          aria-label={`Comment on ${task.key}`}
+        />
+        <Group gap={8} justify="space-between" wrap="nowrap">
+          <Select
+            size="xs"
+            aria-label="Send it to"
+            value={target}
+            onChange={(v) => setTo(v ?? AUTO)}
+            allowDeselect={false}
+            data={[
+              { value: AUTO, label: 'To the agent on it' },
+              ...sessions.map((s) => ({ value: s.id, label: `To ${s.name} (${STATE_LABEL[s.effectiveState].toLowerCase()}, ${s.machine})` })),
+            ]}
+            style={{ flex: 1, minWidth: 0 }}
+          />
+          <Tooltip label="Ctrl+Enter">
+            <Button size="xs" leftSection={<IconSend size={14} />} loading={sending} disabled={!text.trim()} onClick={() => void send()}>
+              Send
+            </Button>
+          </Tooltip>
+        </Group>
+      </Stack>
+    </Box>
+  );
+}
+
+// ---- The page ----
+
+/** One fact in the side column: a small label over its value. */
+function Detail({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <Text size="xs" c="dimmed" mb={2}>
+        {label}
+      </Text>
+      {children}
+    </div>
+  );
+}
+
+export function TaskPage() {
+  const [params] = useSearchParams();
+  const project = (params.get('project') ?? '').trim();
+  const key = (params.get('key') ?? '').trim().toUpperCase();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const fromBoard = (location.state as TaskPageState | null)?.board;
+  const boardPath = fromBoard !== undefined ? `/tasks${fromBoard}` : project ? `/tasks?${new URLSearchParams({ project }).toString()}` : '/tasks';
+
+  const load = useCallback((signal: AbortSignal) => api.taskByKey(project, key, signal), [project, key]);
+  const poll = usePolling(`task:${fold(project)}\n${key}`, load, { intervalMs: project && key ? POLL_MS : null, quietStatuses: [404] });
+  const agentsPoll = usePolling('task:agents', loadAgents, { intervalMs: POLL_MS });
+
+  /** A save's answer, shown until the next load (which has it) arrives. */
+  const [saved, setSaved] = useState<Task | null>(null);
+  useEffect(() => setSaved(null), [poll.data]);
+  const loaded = poll.data?.task ?? null;
+  const task = saved && loaded && saved.id === loaded.id ? saved : loaded;
+
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState({ title: '', body: '', group: '', type: '' as WorkType | '', note: '' });
+  const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  useEffect(() => {
+    setEditing(false);
+    setConfirmDelete(false);
+  }, [project, key]);
+
+  // The project's sprints, for the edit form's suggestions: read only while editing.
+  const tasksPoll = usePolling(editing ? 'task:groups' : 'task:no-groups', editing ? loadTasks : noTasks, { intervalMs: null });
+  const groups = useMemo(() => groupsOf((tasksPoll.data?.tasks ?? []).filter((t) => fold(t.project) === fold(project))), [tasksPoll.data, project]);
+
+  const agents = agentsPoll.data?.agents ?? [];
+  const sessions = useMemo(() => (task ? (sessionsOnTasks(agentsPoll.data?.agents ?? []).get(taskRef(task.project, task.key)) ?? []) : []), [agentsPoll.data, task]);
+  const commentTo = useMemo(() => (task ? projectSessions(agents, task.project) : []), [agents, task]);
+
+  function back() {
+    // Came from the board: go back to it, scrolled and filtered as it was.
+    if (fromBoard !== undefined) navigate(-1);
+    else navigate(boardPath);
+  }
+
+  async function save(change: Partial<Pick<Task, 'title' | 'body' | 'group' | 'type' | 'note' | 'status' | 'priority'>>, done?: string) {
+    if (!task) return;
+    setSaving(true);
+    try {
+      const res = await api.saveTask({ project: task.project, key: task.key, ...change });
+      setSaved(res.stored);
+      setEditing(false);
+      poll.refresh();
+      if (done) notifySuccess(done);
+    } catch (e) {
+      notifyError(e, "Couldn't save the task");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function startEditing(t: Task) {
+    setDraft({ title: t.title, body: t.body ?? '', group: t.group ?? '', type: t.type ?? '', note: t.note ?? '' });
+    setEditing(true);
+  }
+
+  async function remove() {
+    if (!task) return;
+    try {
+      await api.deleteTask(task.id);
+      notifySuccess(`Deleted ${task.key}`);
+      navigate(fromBoard !== undefined ? `/tasks${fromBoard}` : `/tasks?${new URLSearchParams({ project: task.project }).toString()}`, { replace: true });
+    } catch (e) {
+      notifyError(e, "Couldn't delete the task");
+    }
+  }
+
+  const backLink = (
+    <Anchor
+      component={Link}
+      to={boardPath}
+      size="sm"
+      onClick={(e) => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        back();
+      }}
+    >
+      <Group gap={4} wrap="nowrap">
+        <IconArrowLeft size={14} /> Tasks{project ? ` · ${task?.project ?? project}` : ''}
+      </Group>
+    </Anchor>
+  );
+
+  if (!project || !key) {
+    return (
+      <>
+        <title>Task · Agent Manager Delux</title>
+        <Box mb="md">{backLink}</Box>
+        <EmptyState title="No task chosen">Open one from the board on the Tasks tab.</EmptyState>
+      </>
+    );
+  }
+
+  if (!task) {
+    return (
+      <>
+        <title>{`${key} · Agent Manager Delux`}</title>
+        <Box mb="md">{backLink}</Box>
+        {poll.error?.status === 404 ? (
+          <EmptyState title="Task not found">
+            {project} has no task {key}. It may have been deleted.
+          </EmptyState>
+        ) : poll.error ? (
+          <LoadError message={poll.error.message} onRetry={poll.refresh} />
+        ) : (
+          <TableSkeleton rows={8} />
+        )}
+      </>
+    );
+  }
+
+  return (
+    <div className="am-task-page">
+      <title>{`${task.key}: ${task.title} · Agent Manager Delux`}</title>
+      <Group justify="space-between" mb="md">
+        {backLink}
+        <UpdatedAgo updatedAt={poll.updatedAt} error={poll.error} />
+      </Group>
+
+      <Code className="am-task-key" mb={6} display="inline-block">
+        {task.key}
+      </Code>
+
+      {editing ? (
+        <Paper withBorder radius="md" p="md" mb="lg">
+          <Stack gap="sm">
+            <TextInput label="Title" value={draft.title} maxLength={TASK_LIMITS.titleLength} onChange={(e) => setDraft({ ...draft, title: e.currentTarget.value })} data-autofocus autoFocus />
+            <Textarea label="Description" description="Markdown" autosize minRows={8} maxRows={30} value={draft.body} maxLength={TASK_LIMITS.bodyLength} onChange={(e) => setDraft({ ...draft, body: e.currentTarget.value })} />
+            <Group grow>
+              <Autocomplete label="Sprint or group" data={groups} value={draft.group} maxLength={TASK_LIMITS.groupLength} onChange={(v) => setDraft({ ...draft, group: v })} />
+              <Select label="Kind of work" data={[...WORK_TYPES]} value={draft.type || null} clearable onChange={(v) => setDraft({ ...draft, type: (v ?? '') as WorkType | '' })} />
+            </Group>
+            <TextInput label="Note" description="What it's waiting on, or what's left" value={draft.note} maxLength={TASK_LIMITS.noteLength} onChange={(e) => setDraft({ ...draft, note: e.currentTarget.value })} />
+            <Group justify="flex-end">
+              <Button variant="default" onClick={() => setEditing(false)}>
+                Cancel
+              </Button>
+              <Button
+                loading={saving}
+                disabled={!draft.title.trim()}
+                onClick={() =>
+                  save({
+                    title: draft.title.trim(),
+                    body: draft.body.trim() || null,
+                    group: draft.group.trim() || null,
+                    type: draft.type || null,
+                    note: draft.note.trim() || null,
+                  })
+                }
+              >
+                Save
+              </Button>
+            </Group>
+          </Stack>
+        </Paper>
+      ) : (
+        <Group justify="space-between" align="flex-start" wrap="nowrap" mb="md">
+          <Title order={1} size="h2" td={task.status === 'dropped' ? 'line-through' : undefined}>
+            {task.title}
+          </Title>
+          <Button variant="default" leftSection={<IconPencil size={16} />} onClick={() => startEditing(task)}>
+            Edit
+          </Button>
+        </Group>
+      )}
+
+      <Grid gutter="xl">
+        <Grid.Col span={{ base: 12, md: 8 }}>
+          <Stack gap="lg">
+            <SegmentedControl
+              fullWidth
+              value={task.status}
+              disabled={saving}
+              onChange={(v) => save({ status: v as TaskStatus })}
+              data={TASK_STATUSES.map((s) => ({ value: s, label: TASK_STATUS_LABEL[s] }))}
+              color={TASK_COLOR[task.status]}
+              aria-label="Status"
+            />
+            {task.note && (
+              <Paper withBorder p="sm" radius="md" className="am-task-note" data-status={task.status}>
+                <Text size="sm">{task.note}</Text>
+              </Paper>
+            )}
+            {!editing && (
+              <Paper withBorder radius="md" p="lg">
+                {task.body ? (
+                  <Typography className="am-markdown">
+                    <Markdown remarkPlugins={[remarkGfm]} skipHtml>
+                      {task.body}
+                    </Markdown>
+                  </Typography>
+                ) : (
+                  <Text size="sm" c="dimmed">
+                    No description.{' '}
+                    <Anchor component="button" type="button" size="sm" onClick={() => startEditing(task)}>
+                      Add one
+                    </Anchor>
+                  </Text>
+                )}
+              </Paper>
+            )}
+            {!editing && (
+              <TaskComments
+                task={task}
+                sessions={commentTo}
+                onPosted={(t) => {
+                  setSaved(t);
+                  poll.refresh();
+                }}
+              />
+            )}
+          </Stack>
+        </Grid.Col>
+
+        <Grid.Col span={{ base: 12, md: 4 }}>
+          <Stack gap="lg">
+            <Paper withBorder radius="md" p="md">
+              <Stack gap="md">
+                <Detail label="Priority">
+                  <Select
+                    aria-label="Priority"
+                    size="xs"
+                    data={TASK_PRIORITIES.map((p) => ({ value: p, label: TASK_PRIORITY_LABEL[p] }))}
+                    value={task.priority ?? 'normal'}
+                    disabled={saving}
+                    allowDeselect={false}
+                    onChange={(v) => v && v !== (task.priority ?? 'normal') && save({ priority: v as TaskPriority })}
+                  />
+                </Detail>
+                <Detail label="On it now">
+                  {sessions.length > 0 ? (
+                    <Group gap={6}>
+                      {sessions.map((s) => (
+                        <SessionPill key={s.id} agent={s} />
+                      ))}
+                    </Group>
+                  ) : (
+                    <Text size="sm" c="dimmed">
+                      Nobody
+                    </Text>
+                  )}
+                </Detail>
+                {(task.group || task.type) && (
+                  <Group gap="xl">
+                    {task.group && (
+                      <Detail label="Sprint or group">
+                        <Badge variant="default" radius="sm">
+                          {task.group}
+                        </Badge>
+                      </Detail>
+                    )}
+                    {task.type && (
+                      <Detail label="Kind of work">
+                        <Badge variant="outline" color="gray" radius="sm">
+                          {task.type}
+                        </Badge>
+                      </Detail>
+                    )}
+                  </Group>
+                )}
+                {task.loop && (
+                  <Detail label="Loop">
+                    <Text size="sm" fw={500}>
+                      {task.loop}
+                    </Text>
+                  </Detail>
+                )}
+                {task.commit && (
+                  <Detail label="Commit">
+                    <Text size="sm">
+                      {task.commitUrl ? (
+                        <Anchor href={task.commitUrl} target="_blank" rel="noreferrer">
+                          <Code fz="xs">{task.commit.slice(0, 7)}</Code>
+                        </Anchor>
+                      ) : (
+                        <Code fz="xs">{task.commit.slice(0, 7)}</Code>
+                      )}{' '}
+                      <Text span size="xs" c="dimmed">
+                        (the work: <Code fz="xs">git show {task.commit.slice(0, 7)}</Code>)
+                      </Text>
+                    </Text>
+                  </Detail>
+                )}
+                <Detail label="Added">
+                  <Text size="sm">
+                    <RelativeTime iso={task.createdAt} inherit />
+                    {task.keyName ? ` by ${task.keyName}` : ' by you'}
+                    {task.source && (
+                      <>
+                        {' '}
+                        from <Code fz="xs">{task.source}</Code>
+                      </>
+                    )}
+                  </Text>
+                </Detail>
+                <Text size="xs" c="dimmed">
+                  Agents start it with <Code fz="xs">agentctl story "{task.key}: …"</Code>
+                </Text>
+              </Stack>
+            </Paper>
+
+            {task.history.length > 0 && (
+              <Box>
+                <Title order={2} size="h5" mb="xs">
+                  History
+                </Title>
+                <Timeline bulletSize={12} lineWidth={2} active={task.history.length - 1}>
+                  {[...task.history].reverse().map((step, i) => (
+                    <Timeline.Item key={`${step.at}-${i}`} color={TASK_COLOR[step.status]} title={<Text size="sm">{TASK_STATUS_LABEL[step.status]}</Text>}>
+                      <Text size="xs" c="dimmed">
+                        {byWho(step.by)} · <RelativeTime iso={step.at} inherit />
+                      </Text>
+                      {step.note && <Text size="xs">{step.note}</Text>}
+                    </Timeline.Item>
+                  ))}
+                </Timeline>
+              </Box>
+            )}
+
+            {!editing && (
+              <Group justify="flex-start" gap="xs">
+                {confirmDelete ? (
+                  <>
+                    <Text size="sm">Delete {task.key} for good?</Text>
+                    <Button size="xs" variant="default" onClick={() => setConfirmDelete(false)}>
+                      Keep it
+                    </Button>
+                    <Button size="xs" color="red" onClick={remove}>
+                      Delete
+                    </Button>
+                  </>
+                ) : (
+                  <Button size="xs" variant="subtle" color="red" leftSection={<IconTrash size={14} />} onClick={() => setConfirmDelete(true)}>
+                    Delete task
+                  </Button>
+                )}
+              </Group>
+            )}
+          </Stack>
+        </Grid.Col>
+      </Grid>
+    </div>
+  );
+}
