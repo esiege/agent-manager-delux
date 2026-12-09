@@ -49,7 +49,6 @@ import {
   IconMessageCircleOff,
   IconMusic,
   IconPaperclip,
-  IconRepeat,
   IconReplace,
   IconTag,
   IconVideo,
@@ -59,12 +58,12 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
-import { flashState } from '../lib/flash';
 import { agentPath, STATE_COLOR, STATE_LABEL } from '../lib/labels';
 import { MEDIA_ACCEPT, whyNotAttach } from '../lib/media';
 import { notifyError } from '../lib/notify';
 import { formatAbsolute } from '../lib/time';
 import { FeedbackProgress } from './FeedbackProgress';
+import { LoopTag } from './LoopTag';
 import { PictureViewer } from './PictureViewer';
 import { RelativeTime } from './Time';
 
@@ -222,27 +221,7 @@ function CardHeader({ feedback, agent, linkAgent }: { feedback: Feedback; agent:
         </Group>
         <Group gap="sm" wrap="wrap">
           {loop && (
-            <Tooltip label={linkAgent ? `Asked from the loop ${loop.name}: open it on the Loops tab` : `Asked from the loop ${loop.name}`}>
-              {linkAgent ? (
-                <Badge
-                  component={Link}
-                  to={`/loops?${new URLSearchParams({ ...(loop.project ? { project: loop.project } : {}), id: loop.id })}`}
-                  state={flashState([`loop-${loop.id}`])}
-                  size="sm"
-                  variant="light"
-                  color="violet"
-                  tt="none"
-                  leftSection={<IconRepeat size={11} aria-hidden />}
-                  style={{ cursor: 'pointer' }}
-                >
-                  {loop.name}
-                </Badge>
-              ) : (
-                <Badge size="sm" variant="light" color="violet" tt="none" leftSection={<IconRepeat size={11} aria-hidden />}>
-                  {loop.name}
-                </Badge>
-              )}
-            </Tooltip>
+            <LoopTag loop={loop} link={linkAgent} tip={linkAgent ? `Asked from the loop ${loop.name}: open it on the Loops tab` : `Asked from the loop ${loop.name}`} />
           )}
           {feedback.group && (
             <Badge size="sm" variant="outline" color="gray" tt="none" leftSection={<IconTag size={11} aria-hidden />}>

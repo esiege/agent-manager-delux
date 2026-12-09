@@ -29,6 +29,7 @@ import { IconAlertCircle, IconCircleCheck, IconCircleDashed, IconLoader2, IconPl
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { CopyIcon } from '../components/Copy';
+import { LoopTag } from '../components/LoopTag';
 import { PageHeader } from '../components/PageHeader';
 import { SubscriptionHours } from '../components/SubscriptionHours';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
@@ -266,7 +267,9 @@ export function SubscriptionsPage() {
     void save({ subscriptions: newKind === 'key' ? [...plans, ...keys, { id, name, apiKey: true }] : [...plans, { id, name }, ...keys] }).then(() => setNewName(''));
   };
   const remove = (s: Subscription) => void save({ subscriptions: list.filter((x) => x.id !== s.id), ...(reviewKey?.id === s.id ? { reviewsOn: null } : {}) });
-  const loopsOn = (id: string) => loops.filter((l) => l.agentState !== null && l.agentState !== 'stopped' && (l.subscriptionNow?.id ?? MAIN_SUBSCRIPTION) === id).length;
+  const loopsOn = (id: string) => loops.filter((l) => l.agentState !== null && l.agentState !== 'stopped' && (l.subscriptionNow?.id ?? MAIN_SUBSCRIPTION) === id);
+  // A restart onto the plan it's already on (a new model, say) isn't a move.
+  const movingTo = (id: string) => loops.filter((l) => l.resume?.restart && l.resume.status === null && l.resume.subscription === id && (l.subscriptionNow?.id ?? MAIN_SUBSCRIPTION) !== id);
 
   return (
     <>
@@ -354,6 +357,9 @@ export function SubscriptionsPage() {
                     next={automatic && Boolean(best) && r?.place === 1 && !r.fullUntil}
                     now={now}
                     loops={s.apiKey ? null : loopsOn(s.id)}
+                    moving={s.apiKey ? [] : movingTo(s.id)}
+                    names={names}
+                    bestPlan={best}
                     saving={saving}
                     reviews={reviewKey?.id === s.id}
                     signIns={signIns.filter((x) => x.subscription === s.id)}
@@ -499,6 +505,9 @@ function AccountRow({
   next,
   now,
   loops,
+  moving,
+  names,
+  bestPlan,
   saving,
   reviews,
   signIns,
@@ -520,7 +529,12 @@ function AccountRow({
   next: boolean;
   now: number;
   /** Loops whose session runs on it now; null for an API key. */
-  loops: number | null;
+  loops: LoopView[] | null;
+  /** Loops on their way to it, at their next quiet moment. */
+  moving: LoopView[];
+  names: Record<string, string>;
+  /** Where loops go now, if anywhere. */
+  bestPlan: string | null;
   saving: boolean;
   /** An API key that reviews run on. */
   reviews: boolean;
@@ -627,14 +641,12 @@ function AccountRow({
           </Text>
         )}
       </Table.Td>
-      <Table.Td>
-        <Text size="sm" c={loops === null ? 'dimmed' : undefined}>
-          {loops === null ? '—' : loops}
-        </Text>
+      <Table.Td maw={320}>
+        <LoopTags loops={loops} moving={moving} names={names} best={bestPlan} />
       </Table.Td>
       <Table.Td>
         {sub.id !== MAIN_SUBSCRIPTION && (
-          <Tooltip label={reviews ? "Remove it: reviews go back to each PC's own sign-in" : loops ? `Remove it: its ${loops} loop${loops === 1 ? '' : 's'} move to another plan` : 'Remove it'}>
+          <Tooltip label={reviews ? "Remove it: reviews go back to each PC's own sign-in" : loops?.length ? `Remove it: its ${loops.length} loop${loops.length === 1 ? '' : 's'} move to another plan` : 'Remove it'}>
             <ActionIcon variant="subtle" color="red" disabled={saving} onClick={onRemove} aria-label={`Remove ${sub.name}`}>
               <IconTrash size={16} />
             </ActionIcon>
@@ -642,6 +654,48 @@ function AccountRow({
         )}
       </Table.Td>
     </Table.Tr>
+  );
+}
+
+/** The loops on a plan as tags that open them, and the ones on their way to it. */
+function LoopTags({ loops, moving, names, best }: { loops: LoopView[] | null; moving: LoopView[]; names: Record<string, string>; best: string | null }) {
+  if (loops === null) {
+    return (
+      <Text size="sm" c="dimmed">
+        —
+      </Text>
+    );
+  }
+  if (!loops.length && !moving.length) {
+    return (
+      <Text size="xs" c="dimmed">
+        None
+      </Text>
+    );
+  }
+  const name = (id: string) => names[id] ?? id;
+  const where = (l: LoopView) => `${l.project ?? 'No project'} on ${l.machine}`;
+  const label = (l: LoopView) => l.title ?? l.name;
+  return (
+    <Group gap={4}>
+      {loops.map((l) => {
+        const on = l.subscriptionNow?.id ?? MAIN_SUBSCRIPTION;
+        const to = l.resume?.restart && l.resume.status === null && l.resume.subscription ? l.resume.subscription : !l.paused ? best : null;
+        const leaving = to && to !== on ? to : null;
+        const tip = [where(l), l.paused ? 'paused' : null, leaving ? `moves to ${name(leaving)} between runs` : null].filter(Boolean).join(' · ');
+        return <LoopTag key={l.id} loop={l} label={label(l)} maw={200} color={l.paused ? 'gray' : 'violet'} tip={`${tip}. Open it on the Loops tab.`} />;
+      })}
+      {moving.map((l) => (
+        <LoopTag
+          key={`moving-${l.id}`}
+          loop={l}
+          label={label(l)}
+          maw={200}
+          variant="outline"
+          tip={`${where(l)} · moving here from ${name(l.subscriptionNow?.id ?? MAIN_SUBSCRIPTION)}${l.resume?.force ? ' now: that account is at its limit' : ' at a quiet moment between runs'}. Open it on the Loops tab.`}
+        />
+      ))}
+    </Group>
   );
 }
 
