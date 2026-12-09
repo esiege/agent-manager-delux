@@ -19,6 +19,7 @@ import {
   type ReleaseSettingsResponse,
   type ReleasesResponse,
   DEFAULT_RELEASE_SETTINGS,
+  feedbackStatusLabel,
 } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
 import { report } from '../src/handlers/ingest';
@@ -605,6 +606,50 @@ describe('playtest notes filed as tasks', () => {
     expect((await run()).linked).toBe(0);
   });
 
+  it('says a note is a task already when it cites a task made before it, and links to that task', async () => {
+    const old = await addTask({ title: 'Jungle highways that wind' });
+    clock = new Date('2026-11-16T13:00:00Z');
+    const note = await noteOnRelease();
+    clock = new Date('2026-11-16T14:00:00Z');
+    await addTask({ key: old.key, title: old.title, body: `Also asked in Feedback ${note.id}` });
+
+    const [listed] = (await notes()).feedback;
+    expect(listed).toMatchObject({ status: 'filed', tasks: [{ key: old.key, existing: true }] });
+    expect(feedbackStatusLabel(listed!)).toBe('Task already exists');
+    expect(listed!.history.at(-1)!.note).toBe(`${old.key} (a task already): Jungle highways that wind`);
+
+    // Filed as a new task too: it reads Filed as task, with both tasks linked.
+    const fresh = await addTask({ title: 'Jungle set pieces', body: `(Feedback ${note.id})` });
+    const [both] = (await notes()).feedback;
+    expect(both!.tasks!.map((t) => [t.key, t.existing])).toEqual([[old.key, true], [fresh.key, false]]);
+    expect(feedbackStatusLabel(both!)).toBe('Filed as task');
+  });
+
+  it('tells a task the agent names apart by when it was made', async () => {
+    const old = await addTask({ title: 'Bendier roads' });
+    clock = new Date('2026-11-16T13:00:00Z');
+    const note = await noteOnRelease();
+    const res = (await status({ id: note.id, status: 'filed', task: old.key })).body as { stored: Feedback };
+    expect(res.stored.tasks).toMatchObject([{ key: old.key, existing: true }]);
+    expect(feedbackStatusLabel(res.stored)).toBe('Task already exists');
+  });
+
+  it('checks links made before "already a task" was kept, once', async () => {
+    const old = await addTask({ title: 'Old task' });
+    clock = new Date('2026-11-16T13:00:00Z');
+    const note = await noteOnRelease();
+    const newer = await addTask({ title: 'Newer task' });
+    // Linked the way they were before: no existing on the links.
+    const stored = (await ctx.store.getFeedback(note.id))!;
+    const link = (t: { key: string; title: string }) => ({ project: 'Twisted Vanworld', key: t.key, title: t.title, at: '2026-11-16T13:00:00.000Z' });
+    await ctx.store.putFeedback({ ...stored, status: 'filed', tasks: [link(old), link(newer), { ...link(old), key: 'GONE-1' }] });
+
+    const run = async () => (await call(linkFeedbackTasks, 'POST', '/api/v1/feedback/link-tasks', { key })).body as FeedbackLinkTasksResponse;
+    expect(await run()).toMatchObject({ linked: 0, filed: 0, existing: 1 });
+    expect((await notes()).feedback[0]!.tasks!.map((t) => [t.key, t.existing])).toEqual([[old.key, true], [newer.key, false], ['GONE-1', undefined]]);
+    expect(await run()).toMatchObject({ linked: 0, existing: 0 });
+  });
+
   it('catches up the tasks saved before notes were linked, once', async () => {
     const note = await noteOnRelease();
     // A task stored before linking existed: straight into the store.
@@ -613,8 +658,8 @@ describe('playtest notes filed as tasks', () => {
     expect((await notes()).feedback[0]!.status).toBe('sent');
 
     const run = async () => (await call(linkFeedbackTasks, 'POST', '/api/v1/feedback/link-tasks', { key })).body as FeedbackLinkTasksResponse;
-    expect(await run()).toEqual({ notes: 1, tasks: 1, linked: 1, filed: 1 });
-    expect((await notes()).feedback[0]).toMatchObject({ status: 'filed', tasks: [{ key: old.key }] });
-    expect(await run()).toEqual({ notes: 1, tasks: 1, linked: 0, filed: 0 });
+    expect(await run()).toEqual({ notes: 1, tasks: 1, linked: 1, filed: 1, existing: 0 });
+    expect((await notes()).feedback[0]).toMatchObject({ status: 'filed', tasks: [{ key: old.key, existing: false }] });
+    expect(await run()).toEqual({ notes: 1, tasks: 1, linked: 0, filed: 0, existing: 0 });
   });
 });

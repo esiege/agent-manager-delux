@@ -4,7 +4,7 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 28;
+export const INSTRUCTIONS_VERSION = 29;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-09';
 
@@ -885,6 +885,8 @@ export interface FeedbackLinkTasksResponse {
   /** Notes that got a task link, and how many of those moved to Filed as task. */
   linked: number;
   filed: number;
+  /** Links found to be to a task that was there before its note (Task already exists), of the links not checked before. */
+  existing: number;
 }
 
 /** A task a request was filed as, on the project's Tasks tab. */
@@ -894,6 +896,11 @@ export interface FeedbackTaskLink {
   /** The task's title when it was linked. */
   title: string;
   at: string;
+  /**
+   * True: the task was on the board before the request was made (a note asking for what a task
+   * already covers), so the request reads "Task already exists". Missing on links not checked yet.
+   */
+  existing?: boolean;
 }
 
 /** What a request can show. Anything else is refused, so the page never renders unknown types. */

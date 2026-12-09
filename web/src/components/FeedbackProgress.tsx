@@ -2,9 +2,9 @@
 // viewed, planning, implementing, closed), then the step expected next, dashed. Steps that arrive
 // while the page is open slide in, so you notice when the agent picks your answer up.
 
-import { FEEDBACK_STATUS_LABEL, TASK_STATUS_LABEL, type Feedback, type FeedbackStatus, type FeedbackStep, type TaskSummary } from '@agent-manager-delux/shared';
+import { FEEDBACK_STATUS_LABEL, TASK_STATUS_LABEL, feedbackStatusLabel, type Feedback, type FeedbackStatus, type FeedbackStep, type TaskSummary } from '@agent-manager-delux/shared';
 import { Badge, Group, Text, Tooltip } from '@mantine/core';
-import { IconFilePlus } from '@tabler/icons-react';
+import { IconFilePlus, IconLink } from '@tabler/icons-react';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { taskPath } from '../lib/tasks';
@@ -23,6 +23,11 @@ export const FEEDBACK_STATUS_COLOR: Record<FeedbackStatus, string> = {
   closed: 'teal',
   followup: 'violet',
 };
+
+/** A request's badge color: its status's, and cyan for a filed one whose tasks were all there before it ("Task already exists"). */
+export function feedbackStatusColor(f: Pick<Feedback, 'status' | 'tasks'>): string {
+  return feedbackStatusLabel(f) === FEEDBACK_STATUS_LABEL[f.status] ? FEEDBACK_STATUS_COLOR[f.status] : 'cyan';
+}
 
 /** The step's panel color: the ones styles.css has a tone for. Blue is the default. */
 function tone(status: FeedbackStatus): string | undefined {
@@ -48,18 +53,25 @@ ${key.trim().toLowerCase()}`;
 /**
  * The tasks a request was filed as, each a link to it on the Tasks tab, with where the task is now
  * when `tasks` has it (the Releases tab reads them), so a note on an old release shows its progress.
+ * A task that was there before the request has a link icon and says so; one made from it, a new-file icon.
  */
 export function FeedbackTaskLinks({ feedback, tasks }: { feedback: Feedback; tasks?: ReadonlyMap<string, TaskSummary> }) {
   const links = feedback.tasks ?? [];
   if (links.length === 0) return null;
   return (
-    <Group gap={4} wrap="wrap" aria-label="Filed as tasks">
+    <Group gap={4} wrap="wrap" aria-label="Its tasks">
       {links.map((l) => {
         const task = tasks?.get(taskLinkKey(l.project, l.key));
         const status = task ? TASK_STATUS_LABEL[task.status] : null;
         const color = task?.status === 'done' ? 'teal' : task?.status === 'dropped' ? 'gray' : 'blue';
         return (
-          <Tooltip key={taskLinkKey(l.project, l.key)} label={`${l.key}: ${task?.title ?? l.title} (${l.project}${status ? `, ${status}` : ''})`} multiline maw={360} openDelay={300}>
+          <Tooltip
+            key={taskLinkKey(l.project, l.key)}
+            label={`${l.existing ? 'Already a task before this: ' : ''}${l.key}: ${task?.title ?? l.title} (${l.project}${status ? `, ${status}` : ''})`}
+            multiline
+            maw={360}
+            openDelay={300}
+          >
             <Badge
               component={Link}
               to={taskPath(l.project, l.key)}
@@ -67,7 +79,7 @@ export function FeedbackTaskLinks({ feedback, tasks }: { feedback: Feedback; tas
               variant="outline"
               color={color}
               tt="none"
-              leftSection={<IconFilePlus size={11} aria-hidden />}
+              leftSection={l.existing ? <IconLink size={11} aria-hidden /> : <IconFilePlus size={11} aria-hidden />}
               style={{ cursor: 'pointer' }}
             >
               {l.key}

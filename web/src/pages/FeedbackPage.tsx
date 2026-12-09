@@ -8,7 +8,7 @@
 import {
   FEEDBACK_DONE_STATUSES,
   FEEDBACK_RECENT_DAYS,
-  FEEDBACK_STATUS_LABEL,
+  feedbackStatusLabel,
   type Feedback,
   type FeedbackListResponse,
 } from '@agent-manager-delux/shared';
@@ -29,7 +29,7 @@ import {
   type FeedbackAction,
   type FeedbackAnswer,
 } from '../components/FeedbackCard';
-import { FEEDBACK_STATUS_COLOR, FeedbackTaskLinks } from '../components/FeedbackProgress';
+import { FeedbackTaskLinks, feedbackStatusColor } from '../components/FeedbackProgress';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -59,7 +59,7 @@ function searchText(f: Feedback): string {
     f.project,
     f.machine,
     f.group,
-    FEEDBACK_STATUS_LABEL[f.status],
+    feedbackStatusLabel(f),
     ...f.questions.flatMap((q) => [q.prompt, ...(q.type === 'choice' ? q.options.map((o) => o.label) : [])]),
     answer?.note,
     ...Object.values(answer?.notes ?? {}),
@@ -157,8 +157,8 @@ function DoneRow({ f, fresh, onReopen }: { f: Feedback; fresh: boolean; onReopen
   return (
     <Stack gap={2} py={6} className={fresh ? 'am-feedback-done am-arrive-new' : 'am-feedback-done'} id={`feedback-${f.id}`}>
       <Group gap="xs" wrap="nowrap" align="baseline">
-        <Badge size="sm" variant="light" color={FEEDBACK_STATUS_COLOR[f.status]} tt="none" style={{ flexShrink: 0 }}>
-          {FEEDBACK_STATUS_LABEL[f.status]}
+        <Badge size="sm" variant="light" color={feedbackStatusColor(f)} tt="none" style={{ flexShrink: 0 }}>
+          {feedbackStatusLabel(f)}
         </Badge>
         <Text size="sm" fw={500} style={{ overflowWrap: 'anywhere' }}>
           {f.title}

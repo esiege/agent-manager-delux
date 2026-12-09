@@ -17,6 +17,7 @@ import {
   FEEDBACK_MEDIA_TYPES,
   FEEDBACK_RECENT_DAYS,
   FEEDBACK_STATUS_LABEL,
+  feedbackStatusLabel,
   FeedbackFormError,
   LIMITS,
   canAgentMove,
@@ -438,7 +439,7 @@ export const feedbackStatus: Handler = async (req, ctx) => {
     next = step(found, status as FeedbackStatus, found.agentName, note === null ? null : maskSecrets(note), at);
   }
   if (next !== found) await ctx.store.putFeedback(next);
-  const label = FEEDBACK_STATUS_LABEL[next.status];
+  const label = feedbackStatusLabel(next);
   await ctx.store.addEvents([feedbackEvent(found.agentId, `${label}: ${preview(found.title)}${note ? ` (${preview(note)})` : ''}`, at)]);
   return ok({ ok: true, test: false, stored: next, warnings: [] });
 };

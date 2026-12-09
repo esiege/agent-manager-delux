@@ -476,7 +476,7 @@ export class CosmosStore implements Store {
     return this.query<TaskSummary>('tasks', `SELECT ${fields} FROM c WHERE ARRAY_CONTAINS(@ids, c.id)`, [{ name: '@ids', value: [...new Set(ids)] }]);
   }
   listTaskTexts() {
-    return this.query<TaskText>('tasks', 'SELECT c.id, c.project, c["key"], c.title, c.body, c.agentName FROM c', []);
+    return this.query<TaskText>('tasks', 'SELECT c.id, c.project, c["key"], c.title, c.body, c.agentName, c.createdAt FROM c', []);
   }
   async deleteTask(id: string) {
     try {
