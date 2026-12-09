@@ -2872,7 +2872,7 @@ export function LoopsPage() {
   const openId = params.get('id');
   const metricDays = Number(METRIC_PERIODS.find((p) => p.value === params.get('days'))?.value ?? DEFAULT_METRIC_PERIOD);
   const { data, error, updatedAt, refresh } = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: POLL_MS });
-  const { data: feedback } = usePolling<FeedbackListResponse>('loops-feedback', loadFeedback, { intervalMs: FEEDBACK_POLL_MS });
+  const { data: feedback } = usePolling<FeedbackListResponse>('feedback', loadFeedback, { intervalMs: FEEDBACK_POLL_MS });
   const clientNow = useClientNow();
   // Timers count against the server's clock, so a PC whose clock is off still shows them right.
   const offset = useMemo(() => (data && updatedAt ? Date.parse(data.now) - updatedAt : 0), [data, updatedAt]);

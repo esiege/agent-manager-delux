@@ -20,6 +20,7 @@ import { FlashTargets } from '../lib/flash';
 import { useRememberedFilters } from '../lib/urlState';
 import { api, FEEDBACK_CHANGED_EVENT, LOGOUT_URL } from '../lib/api';
 import { useNavTabs } from '../lib/navTabs';
+import { primePolling } from '../lib/usePolling';
 import { useSiteTheme } from '../lib/siteTheme';
 import { useMe } from './AuthGate';
 import { Logo } from './Logo';
@@ -29,7 +30,8 @@ const FEEDBACK_COUNT_MS = 20_000;
 
 /**
  * How many feedback requests wait on you, for the tab's badge. Quiet on errors: the pages say when the API
- * is unreachable. Reloads on navigation and as soon as you answer, close or reopen a request.
+ * is unreachable. Reloads on navigation and as soon as you answer, close or reopen a request. What it loads
+ * is kept for the Feedback tab and the others that show requests.
  */
 function useOpenFeedback(pathname: string): number {
   const [count, setCount] = useState(0);
@@ -43,7 +45,10 @@ function useOpenFeedback(pathname: string): number {
       api
         .feedback(controller.signal)
         .then((r) => {
-          if (mine === latest) setCount(r.feedback.filter((f) => f.status === 'open').length);
+          if (mine !== latest) return;
+          setCount(r.feedback.filter((f) => f.status === 'open').length);
+          // The same list the Feedback tab polls: it opens with this at once.
+          primePolling('feedback', r);
         })
         .catch(() => {});
     };

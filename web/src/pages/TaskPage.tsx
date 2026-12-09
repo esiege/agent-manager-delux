@@ -207,7 +207,7 @@ export function TaskPage() {
 
   const load = useCallback((signal: AbortSignal) => api.taskByKey(project, key, signal), [project, key]);
   const poll = usePolling(`task:${fold(project)}\n${key}`, load, { intervalMs: project && key ? POLL_MS : null, quietStatuses: [404] });
-  const agentsPoll = usePolling('task:agents', loadAgents, { intervalMs: POLL_MS });
+  const agentsPoll = usePolling('agents:2', loadAgents, { intervalMs: POLL_MS });
 
   /** A save's answer, shown until the next load (which has it) arrives. */
   const [saved, setSaved] = useState<Task | null>(null);
@@ -225,7 +225,7 @@ export function TaskPage() {
   }, [project, key]);
 
   // The project's sprints, for the edit form's suggestions: read only while editing.
-  const tasksPoll = usePolling(editing ? 'task:groups' : 'task:no-groups', editing ? loadTasks : noTasks, { intervalMs: null });
+  const tasksPoll = usePolling(editing ? 'tasks' : 'task:no-groups', editing ? loadTasks : noTasks, { intervalMs: null });
   const groups = useMemo(() => groupsOf((tasksPoll.data?.tasks ?? []).filter((t) => fold(t.project) === fold(project))), [tasksPoll.data, project]);
 
   const agents = agentsPoll.data?.agents ?? [];

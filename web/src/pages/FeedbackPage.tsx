@@ -215,7 +215,7 @@ function SectionTitle({ title, hint }: { title: string; hint?: { short: string; 
 }
 
 export function FeedbackPage() {
-  const { data, error, updatedAt, refresh } = usePolling<FeedbackListResponse>('feedback', loadFeedback, { intervalMs: POLL_MS });
+  const { data, error, updatedAt, stale, refresh } = usePolling<FeedbackListResponse>('feedback', loadFeedback, { intervalMs: POLL_MS });
   const { params, update } = useUrlState();
   const focusId = params.get('id');
   const navigate = useNavigate();
@@ -254,7 +254,8 @@ export function FeedbackPage() {
   const resetKey = [tab, sort, game, agentName, machine, group, q].join('|');
   // A temporary order while you're on the page: a request that arrives (or moves into a section) goes at the
   // end and fades in, instead of pushing the ones you're reading around. Another sort, filter or tab sorts again.
-  const ready = Boolean(data);
+  // Not on what an earlier visit loaded: what came in since then sorts in, rather than going at the end.
+  const ready = Boolean(data) && !stale;
   const byFeedbackId = (f: Feedback) => f.id;
   const waitingNow = matching.filter((f) => f.status === 'open' && shown(f));
   const progressNow = matching.filter((f) => f.status !== 'open' && !isDone(f) && shown(f));

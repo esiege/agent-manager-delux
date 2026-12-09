@@ -585,7 +585,7 @@ export function TasksPage() {
   const here = useLocation();
   const navigate = useNavigate();
   const { data, error, loading, updatedAt, refresh } = usePolling('tasks', loadTasks, { intervalMs: POLL_MS });
-  const agentsPoll = usePolling('tasks:agents', loadAgents, { intervalMs: POLL_MS });
+  const agentsPoll = usePolling('agents:2', loadAgents, { intervalMs: POLL_MS });
   /** Moves made here and not yet in a load: the board shows them at once. */
   const [moved, setMoved] = useState<Record<string, TaskStatus>>({});
   /** Priorities clicked here and not yet in a load, the same way. */
@@ -661,7 +661,7 @@ export function TasksPage() {
   );
   const oldLink = openKey ? (tasks.find((t) => t.key === openKey.toUpperCase() && (!openIn || fold(t.project) === fold(openIn))) ?? null) : null;
   const metrics = useMemo(() => (metricsView ? taskMetrics(filtered, Number(period.value), Date.now()) : null), [metricsView, filtered, period]);
-  const loopsPoll = usePolling(metricsView ? 'tasks:loops' : 'tasks:no-loops', metricsView ? loadLoops : noLoops, { intervalMs: metricsView ? LOOPS_POLL_MS : null });
+  const loopsPoll = usePolling(metricsView ? 'loops' : 'tasks:no-loops', metricsView ? loadLoops : noLoops, { intervalMs: metricsView ? LOOPS_POLL_MS : null });
   const effortPoll = usePolling(
     metricsView ? `tasks:effort:${period.value}` : 'tasks:no-effort',
     metricsView ? (signal) => api.taskEffort(Number(period.value), signal) : noEffort,

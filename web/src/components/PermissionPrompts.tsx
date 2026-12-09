@@ -172,7 +172,7 @@ function askProblem(machine: string, ask: ApprovalsAsk | undefined, error: strin
  * line about it opens what approvals are and mean (ApprovalsHelp.tsx).
  */
 function TurnOnApprovals({ machine }: { machine: string }) {
-  const pcs = usePolling<AgentctlStatusResponse>('approvals-pcs', (signal) => api.agentctl(signal), { intervalMs: 10_000 });
+  const pcs = usePolling<AgentctlStatusResponse>('agentctl', (signal) => api.agentctl(signal), { intervalMs: 10_000 });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const m = pcs.data?.machines.find((x) => x.kind === 'claude-code' && x.machine.toLowerCase() === machine.toLowerCase());

@@ -1049,8 +1049,8 @@ function LoopsView({
   minutes: number;
   period: string;
 }) {
-  const loopsPoll = usePolling('reporting:loops', loadLoops, { intervalMs: LONG_POLL_MS });
-  const tasksPoll = usePolling('reporting:tasks', loadTasks, { intervalMs: LONG_POLL_MS });
+  const loopsPoll = usePolling('loops', loadLoops, { intervalMs: LONG_POLL_MS });
+  const tasksPoll = usePolling('tasks', loadTasks, { intervalMs: LONG_POLL_MS });
   const loopCosts = useMemo(
     () => (loopsPoll.data ? buildLoopCosts(data, loopsPoll.data.loops, tasksPoll.data?.tasks ?? null, { project, minutes }) : null),
     [data, loopsPoll.data, tasksPoll.data, project, minutes],

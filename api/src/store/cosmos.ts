@@ -6,7 +6,7 @@
 // infra/main.bicep creates the same containers; ensure() creates them too when they're missing.
 
 import { createHash } from 'node:crypto';
-import { CosmosClient, type Container, type SqlParameter } from '@azure/cosmos';
+import { CosmosClient, type Container, type FeedOptions, type SqlParameter } from '@azure/cosmos';
 import {
   FEEDBACK_DONE_STATUSES,
   feedbackFromStored,
@@ -55,6 +55,14 @@ import {
 } from './types';
 
 const TTL_SECONDS = RETENTION_DAYS * 86_400;
+
+/**
+ * Query options with 1,000 items per round trip. Without them the SDK fetches a query that spans
+ * partitions (every list here) 10 items at a time, one call after another: the Tasks list took about
+ * 5 s, the Feedback list 2.6 s. A page still stops at 4 MB. Not -1: the SDK's paging loop never runs
+ * with it. A new object each time, as the SDK writes to the options it's given.
+ */
+const paged = (partitionKey?: string): FeedOptions => ({ maxItemCount: 1000, ...(partitionKey ? { partitionKey } : {}) });
 /** Per-item TTL on reporting events, which overrides the events container's default. */
 const REPORTING_TTL_SECONDS = REPORTING_RETENTION_DAYS * 86_400;
 
@@ -168,7 +176,7 @@ export class CosmosStore implements Store {
   private async query<T>(name: Name, sql: string, parameters: SqlParameter[], partitionKey?: string): Promise<T[]> {
     const container = await this.c(name);
     const { resources } = await container.items
-      .query<T & Record<string, unknown>>({ query: sql, parameters }, partitionKey ? { partitionKey } : {})
+      .query<T & Record<string, unknown>>({ query: sql, parameters }, paged(partitionKey))
       .fetchAll();
     return resources.map(clean<T>);
   }
@@ -241,7 +249,7 @@ export class CosmosStore implements Store {
       .query<AgentEvent & { ttl?: number } & Record<string, unknown>>({
         query: "SELECT * FROM c WHERE c.at >= @since AND (c.type = 'turn' OR c.type = 'result' OR ARRAY_LENGTH(c.usage) > 0 OR IS_OBJECT(c.managerUsage))",
         parameters: [{ name: '@since', value: since }],
-      })
+      }, paged())
       .fetchAll();
     // Events stored before reporting kept them longer still expire with the container's default:
     // write them once more with the longer TTL (the clock restarts from the write).
@@ -267,7 +275,7 @@ export class CosmosStore implements Store {
           { name: '@ids', value: sessions },
           ...sessions.map((s, i) => ({ name: `@p${i}`, value: `${s}/` })),
         ],
-      })
+      }, paged())
       .fetchAll();
     return resources.map((r) => ({ agentId: r.agentId, at: r.at, usage: r.usage, ...(r.loop ? { loop: r.loop } : {}) }));
   }
@@ -284,7 +292,7 @@ export class CosmosStore implements Store {
           { name: '@ids', value: sessions },
           ...sessions.map((s, i) => ({ name: `@p${i}`, value: `${s}/` })),
         ],
-      })
+      }, paged())
       .fetchAll();
     return resources.map((r) => ({ agentId: r.agentId, at: r.at, ...(r.loop ? { loop: r.loop } : {}) }));
   }
@@ -296,7 +304,7 @@ export class CosmosStore implements Store {
         query:
           "SELECT c.agentId, c.type, c.at, c.story, c.turn.startedAt AS startedAt, c.turn.endedAt AS endedAt, c.result.title AS title FROM c WHERE c.at >= @since AND (c.type = 'turn' OR c.type = 'result')",
         parameters: [{ name: '@since', value: since }],
-      })
+      }, paged())
       .fetchAll();
     return resources.map((r) => ({
       agentId: r.agentId,
