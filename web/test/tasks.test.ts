@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentView, TaskSummary } from '@agent-manager-delux/shared';
-import { columnTasks, draftTask, groupsOf, matchesSearch, projectSessions, sessionsOnTasks, summarizeProjects, taskRef, workTypeOf } from '../src/lib/tasks';
+import { columnTasks, draftTask, groupsOf, matchesSearch, nextPriority, projectSessions, sessionsOnTasks, summarizeProjects, taskRef, workTypeOf } from '../src/lib/tasks';
 
 const task = (key: string, status: TaskSummary['status'], extra: Partial<TaskSummary> = {}): TaskSummary => ({
   id: key,
@@ -167,5 +167,11 @@ describe('a new task from one box of text', () => {
     expect(r.title.endsWith('…')).toBe(true);
     expect(r.title.length).toBeLessThanOrEqual(101);
     expect(r.body).toBe(run);
+  });
+});
+
+describe('nextPriority', () => {
+  it('steps Low, Medium, High and round again; Extra high goes on to Low', () => {
+    expect([null, undefined, 'low', 'normal', 'high', 'extra-high'].map((p) => nextPriority(p as never))).toEqual(['high', 'high', 'normal', 'high', 'low', 'low']);
   });
 });

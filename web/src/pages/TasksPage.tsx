@@ -50,7 +50,7 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import { IconChartBar, IconDots, IconGripVertical, IconLayoutKanban, IconMessageCircle, IconPencil, IconPlus, IconSearch, IconSend, IconTrash, IconX } from '@tabler/icons-react';
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
@@ -69,6 +69,7 @@ import {
   COLUMNS,
   PRIORITY_COLOR,
   TASK_COLOR,
+  nextPriority,
   draftTask,
   columnOf,
   columnTasks,
@@ -91,6 +92,8 @@ const POLL_MS = 30_000;
 /** Done cards shown before "Show all". */
 const DONE_SHOWN = 15;
 const DRAG_TYPE = 'application/x-am-task';
+/** A priority clicked on a card is saved once the clicks have stopped this long. */
+const PRIORITY_SAVE_MS = 800;
 
 const loadTasks = (signal: AbortSignal) => api.tasks(signal);
 const loadLoops = (signal: AbortSignal): Promise<LoopsResponse | null> => api.loops(signal);
@@ -194,11 +197,40 @@ function MoveMenu({ task, onMove }: { task: TaskSummary; onMove: (status: TaskSt
   );
 }
 
+/** A card's priority, always shown: a click steps it on (Low, Medium, High). */
+function PriorityTag({ task, onPriority }: { task: TaskSummary; onPriority: (p: TaskPriority) => void }) {
+  const p = task.priority ?? 'normal';
+  const next = nextPriority(p);
+  return (
+    <Tooltip label={`${TASK_PRIORITY_LABEL[p]} priority: click for ${TASK_PRIORITY_LABEL[next]}`} openDelay={400}>
+      <Badge
+        component="button"
+        type="button"
+        size="xs"
+        radius="sm"
+        color={PRIORITY_COLOR[p] ?? 'gray'}
+        variant={p === 'low' ? 'outline' : p === 'normal' ? 'default' : 'light'}
+        className="am-task-priority"
+        data-priority={p}
+        aria-label={`${task.key}: ${TASK_PRIORITY_LABEL[p]} priority. Set it to ${TASK_PRIORITY_LABEL[next]}`}
+        onClick={(e: MouseEvent) => {
+          e.stopPropagation();
+          onPriority(next);
+        }}
+        onKeyDown={(e: KeyboardEvent) => e.stopPropagation()}
+      >
+        {TASK_PRIORITY_LABEL[p]}
+      </Badge>
+    </Tooltip>
+  );
+}
+
 function TaskCard({
   task,
   sessions,
   onOpen,
   onMove,
+  onPriority,
   dragging,
   onDragStart,
   onDragEnd,
@@ -207,6 +239,7 @@ function TaskCard({
   sessions: AgentView[];
   onOpen: () => void;
   onMove: (status: TaskStatus) => void;
+  onPriority: (p: TaskPriority) => void;
   dragging: boolean;
   onDragStart: (e: DragEvent) => void;
   onDragEnd: () => void;
@@ -248,11 +281,7 @@ function TaskCard({
               Dropped
             </Badge>
           )}
-          {task.priority && PRIORITY_COLOR[task.priority] && (
-            <Badge size="xs" color={PRIORITY_COLOR[task.priority]!} variant={task.priority === 'low' ? 'outline' : 'light'}>
-              {TASK_PRIORITY_LABEL[task.priority]}
-            </Badge>
-          )}
+          <PriorityTag task={task} onPriority={onPriority} />
         </Group>
         <MoveMenu task={task} onMove={onMove} />
       </Group>
@@ -341,6 +370,7 @@ function Column({
   setDragId,
   onOpen,
   onMove,
+  onPriority,
 }: {
   id: ColumnId;
   label: string;
@@ -350,6 +380,7 @@ function Column({
   setDragId: (id: string | null) => void;
   onOpen: (t: TaskSummary) => void;
   onMove: (t: TaskSummary, status: TaskStatus) => void;
+  onPriority: (t: TaskSummary, p: TaskPriority) => void;
 }) {
   const [over, setOver] = useState(false);
   const [all, setAll] = useState(false);
@@ -406,6 +437,7 @@ function Column({
             sessions={on.get(taskRef(t.project, t.key)) ?? []}
             onOpen={() => onOpen(t)}
             onMove={(s) => onMove(t, s)}
+            onPriority={(p) => onPriority(t, p)}
             dragging={dragId === t.id}
             onDragStart={(e) => {
               e.dataTransfer.setData(DRAG_TYPE, t.id);
@@ -990,6 +1022,10 @@ export function TasksPage() {
   const agentsPoll = usePolling('tasks:agents', loadAgents, { intervalMs: POLL_MS });
   /** Moves made here and not yet in a load: the board shows them at once. */
   const [moved, setMoved] = useState<Record<string, TaskStatus>>({});
+  /** Priorities clicked here and not yet in a load, the same way. */
+  const [prioritized, setPrioritized] = useState<Record<string, TaskPriority>>({});
+  /** Each card's save waiting for the clicks on its tag to stop. */
+  const prioritySaves = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const [dragId, setDragId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const metricsView = params.get('view') === 'metrics';
@@ -1004,7 +1040,30 @@ export function TasksPage() {
     });
   }, [data]);
 
-  const tasks = useMemo(() => (data?.tasks ?? []).map((t) => (moved[t.id] ? { ...t, status: moved[t.id]! } : t)), [data, moved]);
+  // A load that has the priority drops it too, unless more clicks are still to be saved.
+  useEffect(() => {
+    if (!data) return;
+    setPrioritized((m) => {
+      const left = Object.fromEntries(
+        Object.entries(m).filter(([id, p]) => prioritySaves.current.has(id) || (data.tasks.find((t) => t.id === id)?.priority ?? 'normal') !== p),
+      );
+      return Object.keys(left).length === Object.keys(m).length ? m : left;
+    });
+  }, [data]);
+  useEffect(() => {
+    const saves = prioritySaves.current;
+    return () => saves.forEach((timer) => clearTimeout(timer));
+  }, []);
+
+  const tasks = useMemo(
+    () =>
+      (data?.tasks ?? []).map((t) => {
+        const status = moved[t.id];
+        const priority = prioritized[t.id];
+        return status || priority ? { ...t, ...(status ? { status } : {}), ...(priority ? { priority } : {}) } : t;
+      }),
+    [data, moved, prioritized],
+  );
   const on = useMemo(() => sessionsOnTasks(agentsPoll.data?.agents ?? []), [agentsPoll.data]);
   // The Metrics view's tiles count the period's tasks; the board's, all of them.
   const projects = useMemo(() => {
@@ -1057,6 +1116,29 @@ export function TasksPage() {
       setMoved(({ [current.id]: _gone, ...rest }) => rest);
       notifyError(e, `Couldn't move ${current.key}`);
     }
+  }
+
+  /**
+   * A click on a card's tag: the card shows the new priority at once and keeps its place; it's saved
+   * once the clicks stop, and then sorts as the latest change, as any edit does.
+   */
+  function setPriority(task: TaskSummary, priority: TaskPriority) {
+    setPrioritized((m) => ({ ...m, [task.id]: priority }));
+    const saves = prioritySaves.current;
+    clearTimeout(saves.get(task.id));
+    saves.set(
+      task.id,
+      setTimeout(async () => {
+        saves.delete(task.id);
+        try {
+          await api.saveTask({ project: task.project, key: task.key, priority });
+          refresh();
+        } catch (e) {
+          if (!saves.has(task.id)) setPrioritized(({ [task.id]: _gone, ...rest }) => rest);
+          notifyError(e, `Couldn't change the priority of ${task.key}`);
+        }
+      }, PRIORITY_SAVE_MS),
+    );
   }
 
   const activeFilters = (search ? 1 : 0) + (group ? 1 : 0) + (topic ? 1 : 0);
@@ -1195,6 +1277,7 @@ export function TasksPage() {
                   setDragId={setDragId}
                   onOpen={(t) => update({ task: t.key })}
                   onMove={(t, s) => void move(t, s)}
+                  onPriority={setPriority}
                 />
               ))}
             </div>

@@ -63,7 +63,7 @@ export function taskStatusOf(word: string | null | undefined): TaskStatus | null
 /** How much a task matters next to the others; a task that doesn't say is Normal. */
 export const TASK_PRIORITIES = ['low', 'normal', 'high', 'extra-high'] as const;
 export type TaskPriority = (typeof TASK_PRIORITIES)[number];
-export const TASK_PRIORITY_LABEL: Record<TaskPriority, string> = { low: 'Low', normal: 'Normal', high: 'High', 'extra-high': 'Extra high' };
+export const TASK_PRIORITY_LABEL: Record<TaskPriority, string> = { low: 'Low', normal: 'Medium', high: 'High', 'extra-high': 'Extra high' };
 
 const PRIORITY_WORDS: Record<string, TaskPriority> = {
   low: 'low', minor: 'low', p3: 'low', p4: 'low',

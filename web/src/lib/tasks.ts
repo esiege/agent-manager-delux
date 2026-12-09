@@ -131,6 +131,14 @@ export function columnTasks(column: ColumnId, tasks: readonly TaskSummary[], sho
 /** How a priority shows on a card; Normal shows nothing. */
 export const PRIORITY_COLOR: Record<TaskPriority, string | null> = { low: 'gray', normal: null, high: 'orange', 'extra-high': 'red' };
 
+/**
+ * The priority a click on a card's tag gives: Low, Medium, High and round again. Extra high (set in
+ * the task) goes on to Low too.
+ */
+export function nextPriority(p: TaskPriority | null | undefined): TaskPriority {
+  return ({ low: 'normal', normal: 'high', high: 'low', 'extra-high': 'low' } as const)[p ?? 'normal'];
+}
+
 // ---- A new task from one box of text ----
 
 export interface TaskDraft {
