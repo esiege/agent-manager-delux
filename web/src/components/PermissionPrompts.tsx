@@ -21,7 +21,10 @@ function inFlight(p: AgentPermission): boolean {
   return Boolean(p.decision && p.decidedAt && Date.now() - Date.parse(p.decidedAt) < MESSAGE_TTL_SECONDS * 1000);
 }
 
-function Prompt({ agent, p, onChange }: { agent: AgentView; p: AgentPermission; onChange: () => void }) {
+/** The session's fields these need: an agent's page has them all, a loop's card these. */
+export type PromptAgent = Pick<AgentView, 'id' | 'kind' | 'machine' | 'effectiveState' | 'permissions'>;
+
+function Prompt({ agent, p, onChange }: { agent: PromptAgent; p: AgentPermission; onChange: () => void }) {
   const navigate = useNavigate();
   const [busy, setBusy] = useState<'approve' | 'deny' | null>(null);
   const question = Boolean(p.questions?.length);
@@ -116,8 +119,8 @@ function Prompt({ agent, p, onChange }: { agent: AgentView; p: AgentPermission; 
   );
 }
 
-/** For a top-level Claude Code session; shows nothing when it isn't stopped on anything. */
-export function PermissionPrompts({ agent, onChange }: { agent: AgentView; onChange: () => void }) {
+/** For a top-level Claude Code session; shows nothing when it isn't stopped on anything. `bare`: no box of its own, inside another alert. */
+export function PermissionPrompts({ agent, onChange, bare = false }: { agent: PromptAgent; onChange: () => void; bare?: boolean }) {
   if (agent.kind !== 'claude-code' || !isRunning(agent.effectiveState)) return null;
   const prompts = agent.permissions ?? [];
   if (prompts.length === 0) {
@@ -133,16 +136,20 @@ export function PermissionPrompts({ agent, onChange }: { agent: AgentView; onCha
       </Text>
     );
   }
+  const list = (
+    <Stack gap="md">
+      {prompts.map((p) => (
+        <Prompt key={p.id} agent={agent} p={p} onChange={onChange} />
+      ))}
+      <Text size="xs" c="dimmed">
+        Only the tool&apos;s name and its own description leave {agent.machine}, never the command or file. The prompt in the session stays open too: whichever is answered first wins.
+      </Text>
+    </Stack>
+  );
+  if (bare) return list;
   return (
     <Alert id="permission-prompts" color="yellow" variant="light" icon={<IconHandStop size={18} />} title={prompts.length === 1 ? 'Stopped, waiting on you' : `Stopped on ${prompts.length} prompts, waiting on you`}>
-      <Stack gap="md">
-        {prompts.map((p) => (
-          <Prompt key={p.id} agent={agent} p={p} onChange={onChange} />
-        ))}
-        <Text size="xs" c="dimmed">
-          Only the tool&apos;s name and its own description leave {agent.machine}, never the command or file. The prompt in the session stays open too: whichever is answered first wins.
-        </Text>
-      </Stack>
+      {list}
     </Alert>
   );
 }

@@ -57,6 +57,7 @@ import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow
 import { LoopReviewButton } from '../components/LoopReview';
 import { LoopRunSettingsButton } from '../components/LoopRunSettings';
 import { NewLoopButton, PendingLoops } from '../components/NewLoop';
+import { PermissionPrompts } from '../components/PermissionPrompts';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -188,8 +189,12 @@ function loopProblem(loop: LoopView, status: LoopStatus, now: number): LoopProbl
   const behind = `No run for ${span(sinceRun)}: it runs every ${formatCadence(cadence)}, so about ${Math.floor(sinceRun / due)} runs were missed.`;
   const pending =
     set && !following ? [`It was set to every ${formatCadence(set.change.seconds)} ${setAgo}, and its agent ${set.last.step === 'asked' ? 'is told at its next run' : set.last.step === 'seen' ? 'was told at its last run' : "hasn't followed it yet"}.`] : [];
-  if (loop.agentState === 'waiting')
-    return { level: 'warning', title: 'Waiting on you', why: [behind, 'Its session is stopped at a permission prompt or a question: it carries on once that is answered.', ...pending] };
+  if (loop.agentState === 'waiting') {
+    // Its session's own words for what it's stopped on, when it said.
+    const on = loop.agentWaitingOn?.trim();
+    const stopped = on && on !== 'Waiting for you' ? `Its session on ${loop.machine} is stopped on: "${on}".` : `Its session on ${loop.machine} is stopped at a permission prompt or a question.`;
+    return { level: 'warning', title: 'Waiting on you', why: [behind, `${stopped} It carries on once that is answered.`, ...pending] };
+  }
   if (loop.agentState === 'working')
     return { level: 'warning', title: 'Busy elsewhere', why: [behind, 'Its session is busy with other work: the next run comes when that request ends.', ...pending] };
   return {
@@ -1947,6 +1952,11 @@ function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: L
             {line}
           </Text>
         ))}
+        {loop.agentState === 'waiting' && loop.kind === 'claude-code' && (
+          <Box mt={4}>
+            <PermissionPrompts bare agent={{ id: loop.agentId, kind: loop.kind, machine: loop.machine, effectiveState: 'waiting', permissions: loop.agentPermissions ?? [] }} onChange={onChanged} />
+          </Box>
+        )}
         {asked && <AskWhyAnswer loop={loop} asked={asked} />}
         {!asked && review && (
           <Paper withBorder radius="sm" p="xs" mt={4} className="am-problem-answer">
