@@ -2835,7 +2835,7 @@ button.am-review-row:hover {
 }
 .am-lead-map {
   display: grid;
-  grid-template-columns: minmax(170px, 220px) minmax(60px, 1fr) minmax(0, 2.2fr);
+  grid-template-columns: minmax(160px, 210px) minmax(40px, 1fr) minmax(150px, 200px) minmax(60px, 1.4fr) minmax(110px, 130px);
   align-items: stretch;
 }
 .am-lead-node-wrap {
@@ -2883,7 +2883,7 @@ button.am-review-row:hover {
 }
 .am-lead-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   align-items: center;
   padding: 0 10px;
@@ -2900,23 +2900,54 @@ button.am-review-row:hover {
 .am-lead-row-still {
   opacity: 0.6;
 }
-/* Each loop's last runs, as its card's chart draws them but small, and what it's doing now. */
-.am-lead-run {
-  display: grid;
-  gap: 4px;
-  justify-items: end;
-  min-width: 150px;
+/* The ribbons out of each loop, colored by where its tasks stand, and the states they flow into. */
+.am-lead-out {
+  fill-opacity: 0.3;
+  transition: fill-opacity 0.15s;
 }
-.am-lead-runs {
+.am-lead-out-new,
+.am-lead-state-new .am-lead-state-bar {
+  fill: var(--am-series-other);
+  background: var(--am-series-other);
+}
+.am-lead-out-doing,
+.am-lead-state-doing .am-lead-state-bar {
+  fill: var(--mantine-color-blue-filled);
+  background: var(--mantine-color-blue-filled);
+}
+.am-lead-out-blocked,
+.am-lead-state-blocked .am-lead-state-bar {
+  fill: var(--mantine-color-orange-filled);
+  background: var(--mantine-color-orange-filled);
+}
+.am-lead-out-done,
+.am-lead-state-done .am-lead-state-bar {
+  fill: var(--mantine-color-teal-filled);
+  background: var(--mantine-color-teal-filled);
+}
+.am-lead-out.am-lead-ribbon-hot {
+  fill-opacity: 0.65;
+}
+.am-lead-states {
+  position: relative;
+  height: var(--am-lead-h);
+}
+.am-lead-state {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--am-state-top);
+  height: var(--am-state-h);
   display: flex;
-  gap: 3px;
-  align-items: flex-end;
-  justify-content: flex-end;
-  height: 30px;
+  align-items: center;
+  padding-left: 12px;
+  cursor: default;
 }
-.am-lead-runs .am-loop-bar {
-  width: 8px;
-  min-height: 4px;
+.am-lead-state-bar {
+  position: absolute;
+  left: 0;
+  width: 6px;
+  border-radius: 0 3px 3px 0;
 }
 .am-lead-doing-dot {
   width: 8px;
@@ -2943,12 +2974,28 @@ button.am-review-row:hover {
     gap: 4px;
     padding: 8px 10px;
   }
-  .am-lead-run {
-    width: 100%;
+  .am-lead-states {
+    height: auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin-top: 10px;
+    padding: 0 10px;
+  }
+  .am-lead-state {
+    position: relative;
+    top: auto;
+    height: auto;
+    padding: 2px 0 2px 12px;
+  }
+  .am-lead-state-bar {
+    top: 0 !important;
+    height: 100% !important;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .am-lead-ribbon {
+  .am-lead-ribbon,
+  .am-lead-out {
     transition: none;
   }
 }
