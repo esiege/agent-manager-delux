@@ -179,7 +179,7 @@ When one Claude plan isn't enough, list your other accounts here in failover ord
 
 Each loop has a home account, picked in the Loops table on this tab. With failover on, a loop whose account is full (95% of a limit by default, or stopped at one) moves to the first account below it with room, and back home once its own has room again. A move ends the loop's session at a quiet moment between runs and reopens it on the other account, in a console window on its PC. This needs messages turned on there.
 
-The manager never sees a token. On each PC you save an account's token (from `claude setup-token`) as a Windows user variable, named on this tab, such as `CLAUDE_SUB_SECOND_ULTRA`. The PC reads it when it opens a session. Main is whatever account each PC is signed in to.
+The manager never sees a token. To add an account, press Sign in on its row and pick the PC you're at. That PC opens a window running Claude Code's own sign-in, and Claude's page opens in your browser. Once you've signed in, the window saves the token in a Windows user variable named on this tab, such as `CLAUDE_SUB_SECOND_ULTRA`, and the row says Saved. Do it once on each PC that runs loops; it needs messages on. By hand, save the token from `claude setup-token` with `setx` instead. The PC reads it when it opens a session. Main is whatever account each PC is signed in to.
 
 The limits come from Claude Code's status line, which `agentctl install` sets up when you don't have one of your own. `agentctl install --no-usage-line` leaves it out. Only sessions in a terminal run the status line: Claude Code in VS Code doesn't, so loops there send no readings.
 

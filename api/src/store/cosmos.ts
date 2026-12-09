@@ -23,6 +23,7 @@ import {
   type ReleaseSettingsRecord,
   type SubscriptionsRecord,
   type SubscriptionHistory,
+  type SignInRequest,
   type SubscriptionUsage,
   type LoopDraft,
   type Feedback,
@@ -573,6 +574,13 @@ export class CosmosStore implements Store {
   async putSubscriptionHistory(history: SubscriptionHistory[]) {
     await (await this.c('settings')).items.upsert({ id: SUBSCRIPTION_HISTORY_ID, history });
   }
+  async getSignIns() {
+    const doc = await this.read<{ id: string; requests: SignInRequest[] }>('settings', SIGN_INS_ID, SIGN_INS_ID);
+    return doc?.requests ?? [];
+  }
+  async putSignIns(requests: SignInRequest[]) {
+    await (await this.c('settings')).items.upsert({ id: SIGN_INS_ID, requests });
+  }
 }
 
 const UPDATE_REQUEST_ID = 'agentctl-update-request';
@@ -583,4 +591,5 @@ const RELEASE_SETTINGS_ID = 'release-settings';
 const SUBSCRIPTIONS_ID = 'subscriptions';
 const SUBSCRIPTION_USAGE_ID = 'subscription-usage';
 const SUBSCRIPTION_HISTORY_ID = 'subscription-history';
+const SIGN_INS_ID = 'subscription-sign-ins';
 

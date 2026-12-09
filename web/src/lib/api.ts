@@ -48,6 +48,8 @@ import {
   type LoopView,
   type LoopsResponse,
   type SubscriptionsInput,
+  type SignInInput,
+  type SignInRequest,
   type SubscriptionsRecord,
   type SubscriptionsResponse,
   type MachineKey,
@@ -231,6 +233,8 @@ export const api = {
   /** The Claude subscriptions loops run on, and what PCs last saw of each one's limits. */
   subscriptions: (signal?: AbortSignal) => request<SubscriptionsResponse>('/subscriptions', { signal }),
   saveSubscriptions: (input: SubscriptionsInput) => request<{ settings: SubscriptionsRecord }>('/subscriptions', { method: 'POST', body: input }),
+  /** Asks a PC to sign an account in: it opens Claude Code's sign-in there and saves the token itself. */
+  askSignIn: (input: SignInInput) => request<{ signIn: SignInRequest }>('/subscriptions/sign-in', { method: 'POST', body: input }),
   /** Every project's tasks, without their descriptions. */
   tasks: (signal?: AbortSignal) => request<TasksResponse>('/tasks', { signal }),
   /** One task with its description and history. */

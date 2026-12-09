@@ -353,7 +353,7 @@ export async function resumeLoops(
   }
 }
 
-function spawnWindow(command: { file: string; args: string[]; hidden?: boolean }, cwd: string): Promise<void> {
+export function spawnWindow(command: { file: string; args: string[]; hidden?: boolean }, cwd: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(command.file, command.args, { cwd, detached: true, stdio: 'ignore', windowsVerbatimArguments: true, windowsHide: !!command.hidden });
     child.once('error', reject);

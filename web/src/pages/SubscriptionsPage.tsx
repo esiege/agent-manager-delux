@@ -3,10 +3,12 @@
 // add one. Loop assignment lives here only, not on the Loops tab. The manager never sees a token:
 // each PC reads it from a Windows user variable when it opens a loop's session. An account can also
 // be an API key: never a loop's home, but loop and task reviews can run on it (the tick box).
+// Sign in on an account's row asks a PC to run Claude Code's sign-in and save the token itself.
 
 import {
   MAIN_SUBSCRIPTION,
   MAX_SUBSCRIPTIONS,
+  canSignIn,
   fullUntil,
   homeSubscription,
   pickSubscription,
@@ -15,15 +17,17 @@ import {
   subscriptionIdFor,
   subscriptionVar,
   type LoopView,
+  type SignInMachine,
+  type SignInRequest,
   type Subscription,
   type SubscriptionsInput,
   type SubscriptionsRecord,
   type SubscriptionUsage,
   type SubscriptionWindow,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Anchor, Badge, Button, Checkbox, Code, Group, List, Paper, Progress, SegmentedControl, Select, Stack, Switch, Table, Text, TextInput, Title, Tooltip } from '@mantine/core';
-import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from '@tabler/icons-react';
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { ActionIcon, Anchor, Badge, Button, Checkbox, Code, Group, List, Menu, Paper, Progress, SegmentedControl, Select, Stack, Switch, Table, Text, TextInput, Title, Tooltip } from '@mantine/core';
+import { IconArrowDown, IconArrowUp, IconChevronDown, IconLogin, IconPlus, IconTrash } from '@tabler/icons-react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { CopyField } from '../components/Copy';
 import { PageHeader } from '../components/PageHeader';
@@ -127,7 +131,9 @@ function RunningOn({ loop, names, home, next }: { loop: LoopView; names: Record<
 }
 
 export function SubscriptionsPage() {
-  const subs = usePolling('subscriptions', loadSubscriptions, { intervalMs: 60_000 });
+  // Every few seconds while a sign-in is under way, so its row says when the token is saved.
+  const [fast, setFast] = useState(false);
+  const subs = usePolling('subscriptions', loadSubscriptions, { intervalMs: fast ? 5_000 : 60_000 });
   const loopsPoll = usePolling('subscriptions-loops', loadLoops, { intervalMs: 60_000 });
   const [saving, setSaving] = useState(false);
   const [newName, setNewName] = useState('');
@@ -144,6 +150,10 @@ export function SubscriptionsPage() {
         .sort((a, b) => (a.project ?? '').localeCompare(b.project ?? '') || (a.title ?? a.name).localeCompare(b.title ?? b.name)),
     [loopsPoll.data],
   );
+  const signIns = useMemo(() => [...(subs.data?.signIns ?? [])].sort((a, b) => b.askedAt.localeCompare(a.askedAt)), [subs.data]);
+  const machines = subs.data?.machines ?? [];
+  const signing = signIns.some((r) => r.status === 'asked' || r.status === 'opened');
+  useEffect(() => setFast(signing), [signing]);
 
   const save = async (next: Partial<SubscriptionsInput>) => {
     if (!settings) return;
@@ -155,6 +165,15 @@ export function SubscriptionsPage() {
       notifyError(e, "Couldn't save the subscriptions");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const signIn = async (sub: Subscription, machine: string) => {
+    try {
+      await api.askSignIn({ subscription: sub.id, machine });
+      subs.refresh();
+    } catch (e) {
+      notifyError(e, `Couldn't ask ${machine} to sign ${sub.name} in`);
     }
   };
 
@@ -272,6 +291,9 @@ export function SubscriptionsPage() {
                   onRename={(name) => rename(s, name)}
                   onMove={(by) => move(i, by)}
                   onRemove={() => remove(s)}
+                  signIns={signIns.filter((r) => r.subscription === s.id)}
+                  machines={machines}
+                  onSignIn={(machine) => void signIn(s, machine)}
                 />
               ))}
               {keys.map((s) => (
@@ -289,6 +311,9 @@ export function SubscriptionsPage() {
                   onRename={(name) => rename(s, name)}
                   onMove={() => undefined}
                   onRemove={() => remove(s)}
+                  signIns={[]}
+                  machines={machines}
+                  onSignIn={() => undefined}
                 />
               ))}
             </Table.Tbody>
@@ -404,13 +429,17 @@ export function SubscriptionsPage() {
       <Section title="Adding an account">
         <List type="ordered" size="sm" spacing="xs">
           <List.Item>
-            Add it above, then in a terminal run <Code>claude setup-token</Code>. Sign in with that account in the browser it opens. It prints a token that lasts a year.
+            Add it above, then press Sign in on its row and pick the PC you&apos;re at. A window opens there with Claude Code&apos;s sign-in, and Claude&apos;s page opens in your browser: check it names the new account, then authorize.
           </List.Item>
           <List.Item>
-            On each PC that runs loops, save the token in the user variable its row shows, in PowerShell or a command prompt: <Code>setx CLAUDE_SUB_… &quot;&lt;token&gt;&quot;</Code>. Paste it nowhere else: the manager never sees it, and each PC reads it when it opens a loop&apos;s session there.
+            The window saves the token on that PC by itself, in the user variable its row shows, and the row says Saved. The token lasts a year and stays on the PC: the manager never sees it.
           </List.Item>
+          <List.Item>Do the same on each PC that runs loops. A PC needs messages on and a session open, so its heartbeat runs.</List.Item>
           <List.Item>Pick it as a loop&apos;s home above, or leave it to failover.</List.Item>
         </List>
+        <Text size="xs" c="dimmed" mt="xs">
+          By hand instead: run <Code>claude setup-token</Code> in a terminal, sign in, and save the token it prints with <Code>setx CLAUDE_SUB_… &quot;&lt;token&gt;&quot;</Code>. With Claude Code only in VS Code, <Code>claude</Code> isn&apos;t on the PATH: run the <Code>claude.exe</Code> in the extension&apos;s <Code>resources\native-binary</Code> folder.
+        </Text>
         <Text size="sm" fw={500} mt="md" mb={4}>
           An API key, for reviews
         </Text>
@@ -445,6 +474,9 @@ function AccountRow({
   onRename,
   onMove,
   onRemove,
+  signIns,
+  machines,
+  onSignIn,
   reviews = false,
 }: {
   sub: Subscription;
@@ -458,6 +490,10 @@ function AccountRow({
   onRename: (name: string) => void;
   onMove: (by: number) => void;
   onRemove: () => void;
+  /** The latest sign-in asked for of this account on each PC, newest first. */
+  signIns: SignInRequest[];
+  machines: SignInMachine[];
+  onSignIn: (machine: string) => void;
   /** An API key that reviews run on. */
   reviews?: boolean;
 }) {
@@ -495,7 +531,7 @@ function AccountRow({
           </Group>
         )}
       </Table.Td>
-      <Table.Td maw={260}>
+      <Table.Td maw={300}>
         {variable ? (
           <CopyField value={variable} label="Copy the variable's name" />
         ) : (
@@ -503,6 +539,7 @@ function AccountRow({
             None: each PC&apos;s own sign-in
           </Text>
         )}
+        {canSignIn(sub) && <SignIn requests={signIns} machines={machines} onSignIn={onSignIn} />}
       </Table.Td>
       <Table.Td>
         {sub.apiKey ? (
@@ -551,4 +588,68 @@ function AccountRow({
       </Table.Td>
     </Table.Tr>
   );
+}
+
+/** Sign in on an account's row: pick a PC, and how each PC's latest sign-in of it went. */
+function SignIn({ requests, machines, onSignIn }: { requests: SignInRequest[]; machines: SignInMachine[]; onSignIn: (machine: string) => void }) {
+  return (
+    <Stack gap={4} mt={6}>
+      <Tooltip label="No PC has sent a heartbeat in the last 30 days" disabled={machines.length > 0}>
+        <div>
+          <Menu position="bottom-start" withinPortal>
+            <Menu.Target>
+              <Button size="compact-xs" variant="light" leftSection={<IconLogin size={14} />} rightSection={<IconChevronDown size={12} />} disabled={machines.length === 0}>
+                Sign in
+              </Button>
+            </Menu.Target>
+            <Menu.Dropdown maw={320}>
+              <Menu.Label>On the PC you&apos;re at: Claude&apos;s page opens in its browser</Menu.Label>
+              {machines.map((m) => (
+                <Menu.Item key={m.machine} disabled={!m.canSignIn} onClick={() => onSignIn(m.machine)}>
+                  <Text size="sm">{m.machine}</Text>
+                  {m.why && (
+                    <Text size="xs" c="dimmed">
+                      {m.why}
+                    </Text>
+                  )}
+                </Menu.Item>
+              ))}
+            </Menu.Dropdown>
+          </Menu>
+        </div>
+      </Tooltip>
+      {requests.map((r) => (
+        <SignInStatus key={r.id} request={r} />
+      ))}
+    </Stack>
+  );
+}
+
+function SignInStatus({ request: r }: { request: SignInRequest }) {
+  switch (r.status) {
+    case 'asked':
+      return (
+        <Text size="xs" c="blue">
+          Asking {r.machine} to open the sign-in…
+        </Text>
+      );
+    case 'opened':
+      return (
+        <Text size="xs" c="blue">
+          Sign in on {r.machine}: Claude&apos;s page is open in its browser, and a window there waits for you
+        </Text>
+      );
+    case 'saved':
+      return (
+        <Text size="xs" c="teal">
+          Saved on {r.machine} <RelativeTime iso={r.at ?? r.askedAt} size="xs" c="teal" />
+        </Text>
+      );
+    default:
+      return (
+        <Text size="xs" c="red">
+          Not saved on {r.machine}: {r.reason}
+        </Text>
+      );
+  }
 }

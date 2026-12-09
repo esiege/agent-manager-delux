@@ -18,6 +18,7 @@ import {
   type ReleaseSettingsRecord,
   type SubscriptionsRecord,
   type SubscriptionHistory,
+  type SignInRequest,
   type SubscriptionUsage,
   type LoopDraft,
   type PerfSample,
@@ -79,6 +80,7 @@ export interface Snapshot {
   subscriptions?: SubscriptionsRecord | null;
   subscriptionUsage?: SubscriptionUsage[];
   subscriptionHistory?: SubscriptionHistory[];
+  signIns?: SignInRequest[];
 }
 
 export class MemoryStore implements Store {
@@ -104,6 +106,7 @@ export class MemoryStore implements Store {
   private subscriptions: SubscriptionsRecord | null = null;
   private subscriptionUsage: SubscriptionUsage[] = [];
   private subscriptionHistory: SubscriptionHistory[] = [];
+  private signIns: SignInRequest[] = [];
 
   constructor(
     private readonly file?: string,
@@ -133,6 +136,7 @@ export class MemoryStore implements Store {
       this.subscriptions = snap.subscriptions ?? null;
       this.subscriptionUsage = snap.subscriptionUsage ?? [];
       this.subscriptionHistory = snap.subscriptionHistory ?? [];
+      this.signIns = snap.signIns ?? [];
       this.prune();
     }
   }
@@ -174,6 +178,7 @@ export class MemoryStore implements Store {
       subscriptions: this.subscriptions,
       subscriptionUsage: this.subscriptionUsage,
       subscriptionHistory: this.subscriptionHistory,
+      signIns: this.signIns,
     };
     writeFileSync(this.file, JSON.stringify(snap));
   }
@@ -487,6 +492,13 @@ export class MemoryStore implements Store {
   }
   async putSubscriptionHistory(history: SubscriptionHistory[]) {
     this.subscriptionHistory = structuredClone(history);
+    this.save();
+  }
+  async getSignIns() {
+    return structuredClone(this.signIns);
+  }
+  async putSignIns(requests: SignInRequest[]) {
+    this.signIns = structuredClone(requests);
     this.save();
   }
 }

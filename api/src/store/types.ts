@@ -19,6 +19,7 @@ import {
   type ReleaseSettingsRecord,
   type SubscriptionsRecord,
   type SubscriptionHistory,
+  type SignInRequest,
   type SubscriptionUsage,
   type LoopDraft,
   type MessageStatus,
@@ -209,4 +210,7 @@ export interface Store {
   /** Each subscription's use hour by hour. */
   getSubscriptionHistory(): Promise<SubscriptionHistory[]>;
   putSubscriptionHistory(history: SubscriptionHistory[]): Promise<void>;
+  /** Sign-ins asked for from the Subscriptions tab, newest first. */
+  getSignIns(): Promise<SignInRequest[]>;
+  putSignIns(requests: SignInRequest[]): Promise<void>;
 }

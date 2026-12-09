@@ -14,6 +14,7 @@ import { paths } from './paths';
 import { agentctlState, fileSha256, selfUpdate, settleAttempt, shouldUpdate } from './selfupdate';
 import { isAlive } from './proc';
 import { resumeLoops, startLoops } from './resume';
+import { signInAccounts } from './signin';
 import { applyProjectSettings, clearProjectSettingsAcks, pendingProjectSettingsAcks } from './projectSettings';
 import { reviewLoops, reviewTaskProjects } from './review';
 import { post } from './send';
@@ -124,6 +125,8 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   if (res.resume?.length) await resumeLoops(config, res.resume);
   // The owner made a new loop on the Loops tab and asked this PC to start it.
   if (res.newLoops?.length) await startLoops(config, res.newLoops);
+  // The owner pressed Sign in on an account on the Subscriptions tab and picked this PC.
+  if (res.signIns?.length) await signInAccounts(config, res.signIns);
   // The owner asked for a review of a loop whose session was here: a reviewer starts for it.
   if (res.reviews?.length) await reviewLoops(config, res.reviews);
   // The owner asked for a review of a project's tasks, and this PC had its latest session.
