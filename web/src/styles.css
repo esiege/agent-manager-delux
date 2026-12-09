@@ -2402,6 +2402,13 @@ button.am-review-row:hover {
   border-left-color: var(--am-activity);
   background: color-mix(in srgb, var(--am-activity) 13%, var(--mantine-color-body));
 }
+/* Idle, no run going: black, so the panel says at a glance that nothing runs now. */
+.am-loop-activity[data-idle] {
+  border-left-color: var(--mantine-color-dark-4);
+  background: #000;
+  color: var(--mantine-color-gray-1);
+  --mantine-color-dimmed: var(--mantine-color-gray-5);
+}
 .am-loop-activity-head {
   display: flex;
   align-items: center;

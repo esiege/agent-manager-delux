@@ -2257,9 +2257,10 @@ function LoopAsks({ loop, asks, now }: { loop: LoopView; asks: Feedback[]; now: 
 
 /**
  * What the loop is doing now and what its last run said: tinted with the color of the status it's
- * in, as its ring and bars draw it. The note shows two lines, and all of it on a click.
+ * in, as its ring and bars draw it, and black while it's idle (no run going). The note shows two
+ * lines, and all of it on a click.
  */
-function LastRunPanel({ tint, current, last, children }: { tint: string | null; current: string | null; last: string | null; children: ReactNode }) {
+function LastRunPanel({ tint, idle, current, last, children }: { tint: string | null; idle: boolean; current: string | null; last: string | null; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [clamped, setClamped] = useState(false);
   const text = useRef<HTMLDivElement>(null);
@@ -2274,7 +2275,7 @@ function LastRunPanel({ tint, current, last, children }: { tint: string | null; 
   }, [children, open]);
   const more = open || clamped;
   return (
-    <div className="am-loop-activity" data-tinted={tint ? '' : undefined} style={tint ? ({ '--am-activity': tint } as React.CSSProperties) : undefined}>
+    <div className="am-loop-activity" data-tinted={tint ? '' : undefined} data-idle={idle && !tint ? '' : undefined} style={tint ? ({ '--am-activity': tint } as React.CSSProperties) : undefined}>
       {(current || last || more) && (
         <div className="am-loop-activity-head">
           {current && (
@@ -2574,6 +2575,8 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
       <RunFinished loop={loop} now={now} onAll={() => setTab('work')} />
       <LastRunPanel
         tint={doing ? all.colorOf(doing.name) : null}
+        // No run going (a lost one is a run its session went on from, not idle).
+        idle={status !== 'running' && status !== 'lost'}
         current={doing ? `${doing.name} · ${span(now - doing.since)}` : null}
         last={ended ? `${ended === loop.runs[0] && doing ? 'This run' : 'Last run'}, ${agoOf(ended)} ago` : null}
       >
