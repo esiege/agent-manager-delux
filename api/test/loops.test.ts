@@ -1060,6 +1060,29 @@ describe('loops', () => {
     expect((await beat())?.[0]).toMatchObject({ loop: stored.id, restart: true });
   });
 
+  it('keeps what a restart waits for, as its PC says, and restarts now when the owner says so', async () => {
+    const { stored } = await run();
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id, restart: true });
+    const beat = async () =>
+      ((await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION] } })).body as HeartbeatResponse).resume;
+    expect((await beat())?.[0]).toMatchObject({ restart: true });
+    expect((await beat())?.[0]?.force).toBeUndefined();
+    // The PC finds it busy and says why: still to do, with the reason.
+    const waiting = { loop: stored.id, machine: 'pc', status: 'waiting', reason: 'a helper agent is working (Explore, since 14:02 UTC)' };
+    expect((await call(resumeLoopAck, 'POST', '/api/v1/loops/resume-ack', { key, body: waiting })).status).toBe(200);
+    expect((await loops())[0]!.resume).toMatchObject({ status: null, waiting: { reason: waiting.reason, at: expect.any(String) } });
+    // Restart now: the order goes out forced, past the PC's wait for a quiet moment, even mid-request.
+    await send({ state: 'working', turn: 'start' });
+    expect((await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id, restart: true, force: true })).status).toBe(200);
+    expect((await beat())?.[0]).toMatchObject({ loop: stored.id, restart: true, force: true });
+    expect((await call(resumeLoopAck, 'POST', '/api/v1/loops/resume-ack', { key, body: { loop: stored.id, machine: 'pc', status: 'opened' } })).status).toBe(200);
+    expect((await loops())[0]!.resume).toMatchObject({ status: 'opened', waiting: null });
+    // A late "waiting" doesn't undo it.
+    await call(resumeLoopAck, 'POST', '/api/v1/loops/resume-ack', { key, body: waiting });
+    expect((await loops())[0]!.resume).toMatchObject({ status: 'opened', waiting: null });
+  });
+
   it('refuses bad input and unknown loops, and deletes a loop', async () => {
     expect((await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'x', cadenceSeconds: 5 } })).status).toBe(400);
     expect((await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: 'nobody', name: 'x' } })).status).toBe(404);

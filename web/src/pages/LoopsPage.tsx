@@ -2384,17 +2384,19 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
       setBusy(false);
     }
   };
-  // Its session reopened with the loop's settings: a running one between runs, a stopped one now.
-  const restartSession = async (cancel = false) => {
+  // Its session reopened with the loop's settings: a running one between runs (or now, forced), a stopped one now.
+  const restartSession = async (cancel = false, force = false) => {
     const open = loop.agentState !== null && loop.agentState !== 'stopped';
     try {
-      await api.resumeLoop(loop.id, cancel, !cancel && open);
+      await api.resumeLoop(loop.id, cancel, !cancel && open, force);
       notifySuccess(
         cancel
           ? 'Restart called off'
-          : open
-            ? `${loop.machine} restarts its session with these at a quiet moment between its runs, in a console window there`
-            : `Asked ${loop.machine} to reopen its session with these: it opens in a window there within a minute or so`,
+          : open && force
+            ? `${loop.machine} ends its session at its next beat, within a minute or so, and reopens it with these`
+            : open
+              ? `${loop.machine} restarts its session with these at a quiet moment between its runs, in a console window there`
+              : `Asked ${loop.machine} to reopen its session with these: it opens in a window there within a minute or so`,
       );
       onChanged();
     } catch (err) {

@@ -123,15 +123,30 @@ export function runSettingsPending(loop: LoopView): boolean {
 const canRestart = (loop: LoopView) => loop.kind === 'claude-code' && loop.agentState !== null;
 const sessionOpen = (loop: LoopView) => loop.agentState !== null && loop.agentState !== 'stopped';
 
-/** Where a restart (or resume) asked from here has got to, or null when none is. */
-function restartState(loop: LoopView): { text: string; color: string; waiting: boolean } | null {
+const clockOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/**
+ * Where a restart (or resume) asked from here has got to, or null when none is. `forceable`: a
+ * restart still waiting for a quiet moment, which Restart now can cut short.
+ */
+export function restartState(loop: Pick<LoopView, 'resume'>): { text: string; color: string; waiting: boolean; forceable: boolean } | null {
   const r = loop.resume;
   if (!r) return null;
   const verb = r.restart ? 'restart' : 'resume';
-  if (r.status === 'failed') return { text: `Couldn't ${verb} it: ${r.reason ?? 'no reason given'}`, color: 'red', waiting: false };
-  if (r.status === 'opened') return { text: `${r.restart ? 'Restarted' : 'Reopened'} on ${r.machine}: its next run shows what it runs on.`, color: 'dimmed', waiting: false };
-  if (r.restart) return { text: `Waiting for a quiet moment between its runs: then ${r.machine} ends its session and reopens it with these, in a console window.`, color: 'blue', waiting: true };
-  return { text: r.sentAt ? `${r.machine} is reopening it…` : `Waiting for ${r.machine} to pick it up…`, color: 'dimmed', waiting: true };
+  if (r.status === 'failed') return { text: `Couldn't ${verb} it: ${r.reason ?? 'no reason given'}`, color: 'red', waiting: false, forceable: false };
+  if (r.status === 'opened') return { text: `${r.restart ? 'Restarted' : 'Reopened'} on ${r.machine}: its next run shows what it runs on.`, color: 'dimmed', waiting: false, forceable: false };
+  if (r.restart && r.force) return { text: `Restarting now: ${r.machine} ends its session at its next beat and reopens it with these, in a console window.`, color: 'blue', waiting: true, forceable: false };
+  if (r.restart) {
+    // What the PC said it waits for (an up-to-date agentctl says), else what it's waiting for in general.
+    const why = r.waiting ? ` ${r.machine} said at ${clockOf(r.waiting.at)}: ${r.waiting.reason}.` : '';
+    return {
+      text: `Waiting for a quiet moment between its runs: then ${r.machine} ends its session and reopens it with these, in a console window.${why} Restart now doesn't wait, and cuts off what it's doing.`,
+      color: 'blue',
+      waiting: true,
+      forceable: true,
+    };
+  }
+  return { text: r.sentAt ? `${r.machine} is reopening it…` : `Waiting for ${r.machine} to pick it up…`, color: 'dimmed', waiting: true, forceable: false };
 }
 
 /** The button on the card: what the loop runs with, and a popover to change it. */
@@ -144,8 +159,8 @@ export function LoopRunSettingsButton({
   loop: LoopView;
   busy: boolean;
   onSave: (settings: LoopRunSettings | null) => Promise<void>;
-  /** Restarts its session with the settings saved (resumes a stopped one); cancel calls it off. */
-  onRestart: (cancel?: boolean) => Promise<void>;
+  /** Restarts its session with the settings saved (resumes a stopped one); cancel calls it off; force doesn't wait for a quiet moment. */
+  onRestart: (cancel?: boolean, force?: boolean) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<LoopRunSettings>({});
@@ -191,7 +206,7 @@ export function LoopRunSettingsButton({
   return (
     <>
       <Tooltip
-        label={`${pending ? `${pendingText} ` : ''}${saved ? `Set: ${saved}` : 'Model, effort, fast mode and compact-at: the defaults'}${used.length ? `. Its last run used ${used.join(', ')}` : ''}`}
+        label={`${restart?.waiting ? `${restart.text} ` : pending ? `${pendingText} ` : ''}${saved ? `Set: ${saved}` : 'Model, effort, fast mode and compact-at: the defaults'}${used.length ? `. Its last run used ${used.join(', ')}` : ''}`}
         multiline
         maw={300}
         openDelay={300}
@@ -231,6 +246,14 @@ export function LoopRunSettingsButton({
           {restart ? (
             <Text size="xs" c={restart.color}>
               {restart.text}{' '}
+              {restart.forceable && (
+                <>
+                  <Anchor component="button" type="button" size="xs" onClick={() => void onRestart(false, true).catch(() => undefined)}>
+                    Restart now
+                  </Anchor>
+                  {' · '}
+                </>
+              )}
               {restart.waiting && (
                 <Anchor component="button" type="button" size="xs" onClick={() => void onRestart(true).catch(() => undefined)}>
                   Call off
