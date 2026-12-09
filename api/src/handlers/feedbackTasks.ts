@@ -12,8 +12,8 @@ import { FEEDBACK_DONE_STATUSES, feedbackIdsIn, type Feedback, type FeedbackLink
 import { requireKey, requireOwnerWrite } from '../auth';
 import { ok, type Ctx, type Handler } from '../http';
 
-/** A request keeps this many task links, the latest. */
-const LINKS_KEPT = 12;
+/** A request links at most this many tasks, the first ones (a design note can become many tasks). */
+export const LINKS_KEPT = 40;
 /** A task's description links at most this many notes (it cites them by id). */
 const CITED_PER_TASK = 40;
 
@@ -25,7 +25,9 @@ export function fileAsTask(f: Feedback, task: Pick<Task, 'project' | 'key' | 'ti
   if (f.status === 'open') return null;
   const links = f.tasks ?? [];
   if (links.some((l) => fold(l.project) === fold(task.project) && fold(l.key) === fold(task.key))) return null;
-  const linked: Feedback = { ...f, tasks: [...links, { project: task.project, key: task.key, title: task.title, at }].slice(-LINKS_KEPT) };
+  // Full: the first ones stay, so linking again never trades one for another.
+  if (links.length >= LINKS_KEPT) return null;
+  const linked: Feedback = { ...f, tasks: [...links, { project: task.project, key: task.key, title: task.title, at }] };
   // Closed, followed up or filed already: it keeps its status, and shows this task too.
   if (FEEDBACK_DONE_STATUSES.includes(f.status)) return linked;
   const step: FeedbackStep = { status: 'filed', at, by, note: `${task.key}: ${note?.trim() || task.title}` };
