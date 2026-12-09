@@ -21,6 +21,7 @@ import {
   type FeedbackCreateResponse,
   type FeedbackDetailResponse,
   type FeedbackInboxResponse,
+  type FeedbackLinkTasksResponse,
   type FeedbackMedia,
   type FeedbackQuestion,
   type ReleaseCreateResponse,
@@ -178,6 +179,12 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       --save downloads the files they attached to their answer.
   agentctl feedback status <id> planning|implementing|closed|followup [--note "<text>"]
       Tells the person what you're doing with their answer. Close it with a note in their words.
+  agentctl feedback status <id> filed --task <key> [--game <name>] [--note "<text>"]
+      Says you filed it as a task: the Releases and Feedback tabs show "Filed as task" and link to
+      it. A task whose description cites the request's id links by itself when it's saved.
+  agentctl feedback link-tasks [--json]
+      Links playtest notes to the tasks that cite their id, for tasks saved before notes were
+      linked (running it again changes nothing).
   agentctl feedback list [--group <tag>] [--json]
       Your requests that aren't closed yet, and where each one is (--json: with answered/viewed).
   agentctl release "<version>" --url <link> [--title "<name>"] [--notes "<Markdown>"]
@@ -801,20 +808,39 @@ async function askFeedback(args: ParsedArgs, legacy: boolean) {
 
 /** `agentctl feedback status <id> <status> [--note]`: says what the agent is doing with the answer. */
 async function feedbackStatusCommand(positional: string[], flags: Record<string, string>) {
-  const usage = `Usage: agentctl feedback status <id> ${FEEDBACK_AGENT_STATUSES.filter((x) => x !== 'viewed').join('|')} [--note "<text>"]`;
+  const usage = `Usage: agentctl feedback status <id> ${FEEDBACK_AGENT_STATUSES.filter((x) => x !== 'viewed').join('|')} [--note "<text>"] (filed takes --task <key> [--game <name>])`;
   const id = feedbackIdArg(positional[0], usage);
   const status = positional[1];
   if (!status || !(FEEDBACK_AGENT_STATUSES as readonly string[]).includes(status)) throw new UsageError(usage);
+  const task = flags.task?.trim() || null;
+  if (status === 'filed' && !task) throw new UsageError(`filed needs the task it went onto: agentctl feedback status ${id} filed --task <key, such as T-12> [--game <name>]`);
+  if (task && status !== 'filed') throw new UsageError('--task goes with filed');
   const note = [flags.note, ...positional.slice(2)].filter(Boolean).join(' ').trim() || null;
-  const res = await post<{ stored: FeedbackDetailResponse['feedback'] }>(loadConfig(), '/feedback/status', { id, status, note });
+  const res = await post<{ stored: FeedbackDetailResponse['feedback'] }>(loadConfig(), '/feedback/status', {
+    id,
+    status,
+    note,
+    ...(task ? { task, ...(flags.game ? { project: flags.game } : {}) } : {}),
+  });
   if ('json' in flags) {
-    console.log(JSON.stringify({ id, status: res.stored.status }));
+    console.log(JSON.stringify({ id, status: res.stored.status, tasks: (res.stored.tasks ?? []).map((t) => t.key) }));
     return;
   }
-  console.log(`"${res.stored.title}" is now: ${FEEDBACK_STATUS_LABEL[res.stored.status]}.`);
+  const filedAs = res.stored.tasks?.length ? ` (${res.stored.tasks.map((t) => t.key).join(', ')})` : '';
+  console.log(`"${res.stored.title}" is now: ${FEEDBACK_STATUS_LABEL[res.stored.status]}${filedAs}.`);
   if (status === 'followup' && !res.stored.followedBy) {
     console.log(`Ask the follow-up questions with: agentctl feedback ask "<title>" --follows ${id} ...`);
   }
+}
+
+/** `agentctl feedback link-tasks`: links playtest notes to the tasks that cite them, for tasks saved before that was done. */
+async function feedbackLinkTasksCommand(flags: Record<string, string>) {
+  const res = await post<FeedbackLinkTasksResponse>(loadConfig(), '/feedback/link-tasks', {});
+  if ('json' in flags) {
+    console.log(JSON.stringify(res));
+    return;
+  }
+  console.log(`Read ${res.tasks} tasks for ${res.notes} playtest notes: linked ${res.linked} note(s) to their tasks, ${res.filed} of them now Filed as task.`);
 }
 
 /** `agentctl feedback list`: this PC's requests that aren't closed, and what each needs next. */
@@ -861,6 +887,7 @@ async function feedbackCommand(args: ParsedArgs) {
   if (sub === 'ask') return askFeedback({ ...args, positional: rest }, false);
   if (sub === 'status') return feedbackStatusCommand(rest, args.flags);
   if (sub === 'list') return feedbackListCommand(args.flags);
+  if (sub === 'link-tasks') return feedbackLinkTasksCommand(args.flags);
   if (sub && FEEDBACK_ID.test(sub) && rest.length === 0) return showFeedback(loadConfig(), sub, waitSeconds(args.flags), args.flags);
   throw new UsageError('Usage: agentctl feedback ask "<title>" ... | feedback <id> [--wait <seconds>] [--save <folder>] | feedback status <id> <status> | feedback list');
 }

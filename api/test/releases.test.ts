@@ -10,7 +10,11 @@ import {
   type ReleaseCreateResponse,
   type ReleaseLoopResponse,
   type ReleaseMoveResponse,
+  type Feedback,
+  type FeedbackLinkTasksResponse,
+  type ReleaseNotesListResponse,
   type ReleaseNotesResponse,
+  type TaskWriteResponse,
   type ReleasePlan,
   type ReleaseSettingsResponse,
   type ReleasesResponse,
@@ -20,10 +24,12 @@ import { resetAuthState } from '../src/auth';
 import { report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { agent } from '../src/handlers/read';
-import { feedbackInbox, feedbackList } from '../src/handlers/feedback';
+import { feedbackInbox, feedbackList, feedbackStatus } from '../src/handlers/feedback';
+import { linkFeedbackTasks } from '../src/handlers/feedbackTasks';
+import { importTasks, saveTask } from '../src/handlers/tasks';
 import { listLoops, startLoopRun } from '../src/handlers/loops';
 import { inbox } from '../src/handlers/messages';
-import { addReleaseNotes, addReleaseScreenshot, createRelease, setReleaseLoop, deleteRelease, listReleases, listReleaseSettings, moveReleases, releasePlan, releaseScreenshot, saveReleaseSettings } from '../src/handlers/releases';
+import { addReleaseNotes, addReleaseScreenshot, createRelease, setReleaseLoop, deleteRelease, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, releasePlan, releaseScreenshot, saveReleaseSettings } from '../src/handlers/releases';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
 import { MemoryStore } from '../src/store/memory';
@@ -510,5 +516,93 @@ describe('release settings and the plan', () => {
     expect(((await send({ version: 'v1.1.0' })).body as ReleaseCreateResponse).warnings.join(' ')).toMatch(/minor release/);
     clock = new Date('2026-11-19T12:00:00Z');
     expect(((await send({ version: 'v1.1.1' })).body as ReleaseCreateResponse).warnings).toEqual([]);
+  });
+});
+
+describe('playtest notes filed as tasks', () => {
+  /** A release with one note on it; the note as stored. */
+  async function noteOnRelease(text = 'The jungle highways are boring'): Promise<Feedback> {
+    const { stored } = (await send()).body as ReleaseCreateResponse;
+    const res = await call(addReleaseNotes, 'POST', '/api/v1/releases/notes', { owner: true, body: { id: stored.id, notes: [text] } });
+    return (res.body as ReleaseNotesResponse).feedback[0]!;
+  }
+  const notes = async () => (await call(listReleaseNotes, 'GET', '/api/v1/releases/notes', { owner: true })).body as ReleaseNotesListResponse;
+  const addTask = async (body: Record<string, unknown>) =>
+    ((await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, ...body } })).body as TaskWriteResponse).stored;
+  const status = (body: Record<string, unknown>) => call(feedbackStatus, 'POST', '/api/v1/feedback/status', { key, body });
+
+  it('files a note as the task that cites its id, and lists it with the task as it is now', async () => {
+    const note = await noteOnRelease();
+    clock = new Date('2026-11-16T13:00:00Z');
+    const task = await addTask({ title: 'Jungle highways that wind', body: `## Asked\n\nThe user, playtest v0.20.0 (Feedback ${note.id.toUpperCase()}): "boring"` });
+
+    const listed = await notes();
+    expect(listed.feedback).toHaveLength(1);
+    expect(listed.feedback[0]).toMatchObject({
+      status: 'filed',
+      updatedAt: '2026-11-16T13:00:00.000Z',
+      tasks: [{ project: 'Twisted Vanworld', key: task.key, title: 'Jungle highways that wind' }],
+    });
+    expect(listed.feedback[0]!.history.at(-1)).toMatchObject({ status: 'filed', by: 'Beaverlogger', note: `${task.key}: Jungle highways that wind` });
+    expect(listed.tasks.map((t) => [t.key, t.status])).toEqual([[task.key, 'new']]);
+    // Filed is done: the agent's inbox no longer lists it; only the owner reads the notes list.
+    expect(((await call(feedbackInbox, 'GET', '/api/v1/feedback/inbox', { key })).body as FeedbackInboxResponse).feedback).toEqual([]);
+    expect((await call(listReleaseNotes, 'GET', '/api/v1/releases/notes', { key })).status).toBe(401);
+
+    // Saving the task again changes nothing on the note.
+    await addTask({ key: task.key, title: 'Jungle highways that wind', status: 'doing' });
+    const again = await notes();
+    expect(again.feedback[0]!.history).toHaveLength(listed.feedback[0]!.history.length);
+    expect(again.tasks[0]!.status).toBe('doing');
+  });
+
+  it('keeps a closed note closed and still shows the task that cites it', async () => {
+    const note = await noteOnRelease();
+    expect((await status({ id: note.id, status: 'closed', note: 'Done in v0.21' })).status).toBe(200);
+    const task = await addTask({ title: 'More bends', body: `Follows Feedback ${note.id}` });
+    const [listed] = (await notes()).feedback;
+    expect(listed).toMatchObject({ status: 'closed', tasks: [{ key: task.key }] });
+  });
+
+  it('links notes cited by imported task files', async () => {
+    const note = await noteOnRelease();
+    await call(importTasks, 'POST', '/api/v1/tasks/import', {
+      key,
+      body: { project: 'Twisted Vanworld', agentId: SESSION, tasks: [{ key: 'T-801', source: 'Tasks/todo/801-jungle.md', title: 'Jungle highways weirder', body: `(Feedback ${note.id})` }] },
+    });
+    expect((await notes()).feedback[0]).toMatchObject({ status: 'filed', tasks: [{ key: 'T-801' }] });
+  });
+
+  it('lets the agent file a note as a task, as more than one, and close it later', async () => {
+    const note = await noteOnRelease();
+    expect((await status({ id: note.id, status: 'filed' })).status).toBe(400);
+    expect((await status({ id: note.id, status: 'filed', task: 'T-99' })).status).toBe(404);
+    const first = await addTask({ title: 'Bendier roads' });
+    const second = await addTask({ title: 'Jungle set pieces' });
+
+    const res = await status({ id: note.id, status: 'filed', task: first.key.toLowerCase(), note: 'the roads part' });
+    expect(res.status).toBe(200);
+    expect((res.body as { stored: Feedback }).stored).toMatchObject({ status: 'filed', tasks: [{ key: first.key }] });
+    expect((res.body as { stored: Feedback }).stored.history.at(-1)!.note).toBe(`${first.key}: the roads part`);
+
+    const both = (await status({ id: note.id, status: 'filed', task: second.key })).body as { stored: Feedback };
+    expect(both.stored.tasks!.map((t) => t.key)).toEqual([first.key, second.key]);
+    expect(both.stored.history.filter((s) => s.status === 'filed')).toHaveLength(1);
+
+    expect((await status({ id: note.id, status: 'planning' })).status).toBe(409);
+    expect((await status({ id: note.id, status: 'closed', note: 'Both done' })).status).toBe(200);
+  });
+
+  it('catches up the tasks saved before notes were linked, once', async () => {
+    const note = await noteOnRelease();
+    // A task stored before linking existed: straight into the store.
+    const old = await addTask({ title: 'Old task' });
+    await ctx.store.putTask({ ...(await ctx.store.getTask(old.id))!, body: `Asked in Feedback ${note.id}` });
+    expect((await notes()).feedback[0]!.status).toBe('sent');
+
+    const run = async () => (await call(linkFeedbackTasks, 'POST', '/api/v1/feedback/link-tasks', { key })).body as FeedbackLinkTasksResponse;
+    expect(await run()).toEqual({ notes: 1, tasks: 1, linked: 1, filed: 1 });
+    expect((await notes()).feedback[0]).toMatchObject({ status: 'filed', tasks: [{ key: old.key }] });
+    expect(await run()).toEqual({ notes: 1, tasks: 1, linked: 0, filed: 0 });
   });
 });

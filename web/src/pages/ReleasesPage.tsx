@@ -6,10 +6,12 @@
 // open them all. Filters pick a project, type (game, website or artifact), agent or PC; they live in
 // the URL, and ?id= opens on one.
 // Playtest notes: any number of notes on a release. Saving sends each to the agent that released it
-// as a Feedback item, already answered, so it shows on the Feedback tab under In progress.
+// as a Feedback item, already answered, so it shows on the Feedback tab under In progress. A release
+// lists all its notes, done or not; one filed as a task shows "Filed as task" and links to the task,
+// with where the task is now.
 // Release settings (the header button): each game's cadence and versioning rules (ReleaseSettings.tsx).
 
-import { FEEDBACK_STATUS_LABEL, LIMITS, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackListResponse, type FeedbackMedia, type LoopView, type Release, type ReleasesResponse } from '@agent-manager-delux/shared';
+import { FEEDBACK_STATUS_LABEL, LIMITS, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type TaskSummary } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, FileButton, Group, Paper, Select, Stack, Switch, Text, Textarea, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconPlus, IconSettings, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -17,6 +19,7 @@ import Markdown from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { MediaStrip } from '../components/FeedbackCard';
+import { FeedbackTaskLinks, taskLinkKey } from '../components/FeedbackProgress';
 import { FilterBar } from '../components/FilterBar';
 import { PageHeader } from '../components/PageHeader';
 import { ReleaseSettings } from '../components/ReleaseSettings';
@@ -34,7 +37,7 @@ const FOLD_CHARS = 900;
 const FOLD_LINES = 14;
 
 const loadReleases = (signal: AbortSignal) => api.releases(signal);
-const loadFeedback = (signal: AbortSignal) => api.feedback(signal);
+const loadNotes = (signal: AbortSignal) => api.releaseNotes(signal);
 
 const projectOf = (r: Release) => r.project ?? r.agentName;
 
@@ -178,7 +181,7 @@ function NotesGoTo({ release, onChanged }: { release: Release; onChanged: () => 
 const noteText = (d: NoteDraft) => d.text.trim() || (d.pictures.length ? (d.pictures.length === 1 ? 'See the picture.' : 'See the pictures.') : '');
 
 /** The notes sent on a release, and a form to write more, each with pictures if you like. */
-function PlaytestNotes({ release, sent, onSaved }: { release: Release; sent: Feedback[]; onSaved: () => void }) {
+function PlaytestNotes({ release, sent, tasks, onSaved }: { release: Release; sent: Feedback[]; tasks: ReadonlyMap<string, TaskSummary>; onSaved: () => void }) {
   const [drafts, setDrafts] = useState<NoteDraft[]>([]);
   const [busy, setBusy] = useState(false);
   const filled = drafts.filter((d) => noteText(d));
@@ -258,6 +261,11 @@ function PlaytestNotes({ release, sent, onSaved }: { release: Release; sent: Fee
               <Text size="xs" c="dimmed" mt={2}>
                 {f.delivery}
               </Text>
+            )}
+            {(f.tasks ?? []).length > 0 && (
+              <Box mt={4}>
+                <FeedbackTaskLinks feedback={f} tasks={tasks} />
+              </Box>
             )}
             {(f.answerMedia ?? []).length > 0 && (
               <Box mt={4}>
@@ -355,7 +363,19 @@ interface ReleaseCardProps {
   collapsed: boolean;
   onToggle: () => void;
   notes: Feedback[];
+  /** The tasks notes were filed as, by taskLinkKey. */
+  tasks: ReadonlyMap<string, TaskSummary>;
   onNotesSaved: () => void;
+}
+
+/** Where a release's notes are, for its folded row: "3 Filed as task, 1 Agent planning". */
+function notesByStatus(notes: Feedback[]): string {
+  const counts = new Map<string, number>();
+  for (const f of notes) {
+    const label = waiting(f) ? 'Waiting' : FEEDBACK_STATUS_LABEL[f.status];
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts].map(([label, n]) => `${n} ${label}`).join(', ');
 }
 
 /** A folded release: one row with its project, version, name and date. */
@@ -402,9 +422,11 @@ function ReleaseRow({ release: r, latest, highlighted, onToggle, notes }: Releas
           </Tooltip>
         )}
         {notes.length > 0 && (
-          <Badge size="xs" variant="light" tt="none" visibleFrom="xs" style={{ flexShrink: 0 }}>
-            {notes.length} note{notes.length === 1 ? '' : 's'}
-          </Badge>
+          <Tooltip label={notesByStatus(notes)} multiline maw={320}>
+            <Badge size="xs" variant="light" tt="none" visibleFrom="xs" style={{ flexShrink: 0 }}>
+              {notes.length} note{notes.length === 1 ? '' : 's'}
+            </Badge>
+          </Tooltip>
         )}
         <Text size="xs" c="dimmed" visibleFrom="sm" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
           {releaseDate(releasedAtOf(r))}
@@ -420,7 +442,7 @@ function ReleaseRow({ release: r, latest, highlighted, onToggle, notes }: Releas
 }
 
 function ReleaseCard(props: ReleaseCardProps) {
-  const { release: r, latest, highlighted, collapsed, onToggle, notes, onNotesSaved } = props;
+  const { release: r, latest, highlighted, collapsed, onToggle, notes, tasks, onNotesSaved } = props;
   if (collapsed) return <ReleaseRow {...props} />;
   const shots = asMedia(r);
   return (
@@ -504,7 +526,7 @@ function ReleaseCard(props: ReleaseCardProps) {
           </Box>
         )}
 
-        <PlaytestNotes release={r} sent={notes} onSaved={onNotesSaved} />
+        <PlaytestNotes release={r} sent={notes} tasks={tasks} onSaved={onNotesSaved} />
 
         <Text size="xs" c="dimmed" component="div">
           Released{' '}
@@ -530,7 +552,7 @@ function ReleaseCard(props: ReleaseCardProps) {
 
 export function ReleasesPage() {
   const { data, error, updatedAt, refresh } = usePolling<ReleasesResponse>('releases', loadReleases, { intervalMs: POLL_MS });
-  const notesPoll = usePolling<FeedbackListResponse>('release-notes', loadFeedback, { intervalMs: POLL_MS });
+  const notesPoll = usePolling<ReleaseNotesListResponse>('release-notes', loadNotes, { intervalMs: POLL_MS });
   const { params, update } = useUrlState();
   const focusId = params.get('id');
   const latestOnly = params.get('show') === 'latest';
@@ -552,14 +574,15 @@ export function ReleasesPage() {
     });
 
   const everything = useMemo(() => data?.releases ?? [], [data]);
-  // Playtest notes by release, oldest first. The Feedback list holds what isn't done and what
-  // finished lately, so notes closed long ago drop off here.
+  // Playtest notes by release, oldest first: all of them, done or not, for as long as feedback is kept.
   const notesByRelease = useMemo(() => {
     const by = new Map<string, Feedback[]>();
     for (const f of notesPoll.data?.feedback ?? []) if (f.release) by.set(f.release, [...(by.get(f.release) ?? []), f]);
     for (const list of by.values()) list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return by;
   }, [notesPoll.data]);
+  // The tasks notes were filed as, as they are now.
+  const notesTasks = useMemo(() => new Map((notesPoll.data?.tasks ?? []).map((t) => [taskLinkKey(t.project, t.key), t])), [notesPoll.data]);
   const games = useMemo(() => choices(everything, projectOf), [everything]);
   // Only the types some release has, in their own order.
   const types = useMemo(() => {
@@ -682,6 +705,7 @@ export function ReleasesPage() {
                   collapsed={isCollapsed(r.id)}
                   onToggle={() => toggle(r.id)}
                   notes={notesByRelease.get(r.id) ?? []}
+                  tasks={notesTasks}
                   onNotesSaved={() => {
                     notesPoll.refresh();
                     refresh();

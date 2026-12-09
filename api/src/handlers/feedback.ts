@@ -31,6 +31,7 @@ import {
   readFeedbackNotes,
   isRunning,
   loopAsks,
+  normalizeTaskKey,
   shortSpan,
   type Agent,
   type AgentEvent,
@@ -56,8 +57,10 @@ import { requireKey, requireOwner, requireOwnerWrite } from '../auth';
 import { HttpError, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req, type Res } from '../http';
 import { readLink } from '../links';
 import type { MediaRange, MediaStore } from '../store/media';
+import { fileAsTask } from './feedbackTasks';
 import { preview, queueMessage, whyNoMessages } from './messages';
 import { openPermission, queueDecision, questionAnswers } from './permissions';
+import { taskId } from './tasks';
 
 const MAX_BODY = 64 * 1024;
 const FILE_NAME_LENGTH = 120;
@@ -412,14 +415,29 @@ export const feedbackStatus: Handler = async (req, ctx) => {
     const why =
       found.status === 'open'
         ? "The person hasn't answered yet: you can only close it (withdraw it) or follow it up"
-        : FEEDBACK_DONE_STATUSES.includes(found.status)
-          ? `It's ${FEEDBACK_STATUS_LABEL[found.status].toLowerCase()} already`
-          : 'status must be planning, implementing, closed or followup';
+        : found.status === 'filed'
+          ? "It's filed as a task already: file it as another one, or close it once the work is done"
+          : FEEDBACK_DONE_STATUSES.includes(found.status)
+            ? `It's ${FEEDBACK_STATUS_LABEL[found.status].toLowerCase()} already`
+            : 'status must be planning, implementing, filed (with task), closed or followup';
     throw new HttpError(409, `Can't move it from ${found.status} to ${String(status)}: ${why}`);
   }
   const at = ctx.now().toISOString();
-  const next = step(found, status as FeedbackStatus, found.agentName, note === null ? null : maskSecrets(note), at);
-  await ctx.store.putFeedback(next);
+  let next: Feedback;
+  if (status === 'filed') {
+    // Filed as a task: the task's key, in the request's project unless another is given.
+    const given = field(body, 'task');
+    if (typeof given !== 'string' || !given.trim()) throw new HttpError(400, 'task is required with filed: the key of the task it went onto, such as T-12');
+    const other = field(body, 'project');
+    const project = typeof other === 'string' && other.trim() ? other.trim() : found.project;
+    if (!project) throw new HttpError(400, 'project is required: the game or app the task belongs to (agentctl takes --game)');
+    const task = await ctx.store.getTask(taskId(project, normalizeTaskKey(given)));
+    if (!task) throw new HttpError(404, `${project} has no task ${normalizeTaskKey(given)}: add it first (agentctl tasks add), then file the feedback as it`);
+    next = fileAsTask(found, task, found.agentName, at, note === null ? null : maskSecrets(note)) ?? found;
+  } else {
+    next = step(found, status as FeedbackStatus, found.agentName, note === null ? null : maskSecrets(note), at);
+  }
+  if (next !== found) await ctx.store.putFeedback(next);
   const label = FEEDBACK_STATUS_LABEL[next.status];
   await ctx.store.addEvents([feedbackEvent(found.agentId, `${label}: ${preview(found.title)}${note ? ` (${preview(note)})` : ''}`, at)]);
   return ok({ ok: true, test: false, stored: next, warnings: [] });

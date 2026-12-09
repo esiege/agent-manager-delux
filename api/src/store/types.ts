@@ -37,6 +37,9 @@ export interface StoredKey extends Omit<MachineKey, 'scope'> {
   hash: string;
 }
 
+/** A task's words, as Store.listTaskTexts gives them. */
+export type TaskText = Pick<Task, 'id' | 'project' | 'key' | 'title' | 'body' | 'agentName'>;
+
 export interface MessageFilter {
   agentId?: string;
   status?: MessageStatus;
@@ -128,6 +131,8 @@ export interface Store {
   listFeedback(since: string): Promise<Feedback[]>;
   /** One machine key's requests that aren't closed or followed up, newest first. */
   listFeedbackFor(keyName: string): Promise<Feedback[]>;
+  /** Every playtest note (a request with a release), whatever its status or age, oldest first. */
+  listReleaseNotes(): Promise<Feedback[]>;
 
   getPerfSession(id: string): Promise<PerfSession | null>;
   putPerfSession(session: PerfSession): Promise<void>;
@@ -150,6 +155,10 @@ export interface Store {
   putTask(task: Task): Promise<void>;
   /** Every project's tasks without their body and history, latest change first. */
   listTasks(limit: number): Promise<TaskSummary[]>;
+  /** These tasks (by id), without their body and history; ids with no task are left out. */
+  getTaskSummaries(ids: string[]): Promise<TaskSummary[]>;
+  /** Every task's key, title and description, to find what they cite. */
+  listTaskTexts(): Promise<TaskText[]>;
   deleteTask(id: string): Promise<void>;
 
   /** Each project's comments and reviews on the Tasks tab, one document per project. */

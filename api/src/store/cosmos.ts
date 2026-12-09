@@ -46,6 +46,7 @@ import {
   type MessageFilter,
   type Store,
   type StoredKey,
+  type TaskText,
   type ResultEvent,
   type UsageEvent,
 } from './types';
@@ -365,6 +366,11 @@ export class CosmosStore implements Store {
     return docs.map(feedbackFromStored);
   }
 
+  async listReleaseNotes() {
+    const docs = await this.query<Feedback>('blockers', 'SELECT * FROM c WHERE IS_DEFINED(c.release) AND NOT IS_NULL(c.release) ORDER BY c.createdAt ASC', []);
+    return docs.map(feedbackFromStored);
+  }
+
   getPerfSession(id: string) {
     return this.read<PerfSession>('perfSessions', id, id);
   }
@@ -442,6 +448,14 @@ export class CosmosStore implements Store {
     // Field names in brackets: some ("group", "key") are words of the query language.
     const fields = TASK_SUMMARY_FIELDS.map((f) => `c["${f}"]`).join(', ');
     return this.query<TaskSummary>('tasks', `SELECT TOP @limit ${fields} FROM c ORDER BY c.updatedAt DESC`, [{ name: '@limit', value: limit }]);
+  }
+  async getTaskSummaries(ids: string[]) {
+    if (ids.length === 0) return [];
+    const fields = TASK_SUMMARY_FIELDS.map((f) => `c["${f}"]`).join(', ');
+    return this.query<TaskSummary>('tasks', `SELECT ${fields} FROM c WHERE ARRAY_CONTAINS(@ids, c.id)`, [{ name: '@ids', value: [...new Set(ids)] }]);
+  }
+  listTaskTexts() {
+    return this.query<TaskText>('tasks', 'SELECT c.id, c.project, c["key"], c.title, c.body, c.agentName FROM c', []);
   }
   async deleteTask(id: string) {
     try {

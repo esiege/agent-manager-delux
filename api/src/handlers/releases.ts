@@ -28,6 +28,7 @@ import {
   type ReleaseCreateResponse,
   type ReleaseLoopResponse,
   type ReleaseMoveResponse,
+  type ReleaseNotesListResponse,
   type ReleaseNotesResponse,
   type ReleaseScreenshot,
   type ReleasesResponse,
@@ -36,6 +37,7 @@ import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import type { MediaStore } from '../store/media';
 import { fileName, looksLike, moveReleaseNotes, parseRange, playtestNote } from './feedback';
+import { taskId } from './tasks';
 
 const MAX_RELEASES = 500;
 const DEFAULT_RELEASES = 200;
@@ -259,6 +261,18 @@ export const addReleaseNotes: Handler = async (req, ctx) => {
   for (const note of notes) feedback.push(await playtestNote(ctx, release, owner.login, note, url, raw.draft !== true));
   const body: ReleaseNotesResponse = { feedback };
   return ok(body, 201);
+};
+
+/**
+ * GET /api/v1/releases/notes, as the owner: every playtest note, whatever its status or age (the
+ * Feedback list drops finished ones after a week), with the tasks they were filed as, as they are now.
+ */
+export const listReleaseNotes: Handler = async (req, ctx) => {
+  requireOwner(req, ctx);
+  const feedback = await ctx.store.listReleaseNotes();
+  const tasks = await ctx.store.getTaskSummaries(feedback.flatMap((f) => (f.tasks ?? []).map((t) => taskId(t.project, t.key))));
+  const body: ReleaseNotesListResponse = { now: ctx.now().toISOString(), feedback, tasks };
+  return ok(body);
 };
 
 /**

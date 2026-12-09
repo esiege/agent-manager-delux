@@ -4,9 +4,9 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 27;
+export const INSTRUCTIONS_VERSION = 28;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
-export const INSTRUCTIONS_UPDATED = '2026-12-08';
+export const INSTRUCTIONS_UPDATED = '2026-12-09';
 
 export const AGENT_KINDS = ['claude-code', 'openclaw', 'service', 'other'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
@@ -820,17 +820,37 @@ export interface HideAgentsResponse {
  * Where a feedback request is. The owner moves it from "open" to "sent" (answered) or "dismissed"
  * (no opinion: use your default), and can reopen it (back to "open") to change the answer. The agent then moves it on: "viewed" (it read the answer: set on
  * its own when it does), "planning", "implementing", and finally "closed" (done as asked) or
- * "followup" (it has more questions, in a new request that follows this one).
+ * "followup" (it has more questions, in a new request that follows this one). "filed" (Filed as
+ * task): it went onto the project's Tasks tab, and the task carries it from there (Feedback.tasks).
  */
-export const FEEDBACK_STATUSES = ['open', 'sent', 'dismissed', 'viewed', 'planning', 'implementing', 'closed', 'followup'] as const;
+export const FEEDBACK_STATUSES = ['open', 'sent', 'dismissed', 'viewed', 'planning', 'implementing', 'filed', 'closed', 'followup'] as const;
 export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number];
 
 /** The statuses an agent sets with POST /feedback/status. "viewed" is also set on its own. */
-export const FEEDBACK_AGENT_STATUSES = ['viewed', 'planning', 'implementing', 'closed', 'followup'] as const;
+export const FEEDBACK_AGENT_STATUSES = ['viewed', 'planning', 'implementing', 'filed', 'closed', 'followup'] as const;
 export type FeedbackAgentStatus = (typeof FEEDBACK_AGENT_STATUSES)[number];
 
-/** Nothing more happens to a request in these. */
-export const FEEDBACK_DONE_STATUSES: readonly FeedbackStatus[] = ['closed', 'followup'];
+/** Nothing more happens to a request in these. A filed one lives on as its task (it can still be closed). */
+export const FEEDBACK_DONE_STATUSES: readonly FeedbackStatus[] = ['closed', 'followup', 'filed'];
+
+/** POST /api/v1/feedback/link-tasks: what catching up the notes' task links did. */
+export interface FeedbackLinkTasksResponse {
+  /** Playtest notes looked at, and tasks read. */
+  notes: number;
+  tasks: number;
+  /** Notes that got a task link, and how many of those moved to Filed as task. */
+  linked: number;
+  filed: number;
+}
+
+/** A task a request was filed as, on the project's Tasks tab. */
+export interface FeedbackTaskLink {
+  project: string;
+  key: string;
+  /** The task's title when it was linked. */
+  title: string;
+  at: string;
+}
 
 /** What a request can show. Anything else is refused, so the page never renders unknown types. */
 export const FEEDBACK_MEDIA_TYPES = {
@@ -994,6 +1014,11 @@ export interface Feedback {
   keyName: string;
   /** The loop its session ran when it asked, for its tag on the card. Missing on requests from before it was kept. */
   loop?: FeedbackLoop | null;
+  /**
+   * The tasks it was filed as, oldest first: a task that cites its id (a playtest note), or the
+   * agent's `feedback status <id> filed --task <key>`. Missing when none.
+   */
+  tasks?: FeedbackTaskLink[];
 }
 
 /** A loop a feedback request came from: its session ran it. */

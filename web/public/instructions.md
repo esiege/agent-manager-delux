@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **27** · Updated: **2026-12-08**
+Instructions version: **28** · Updated: **2026-12-09**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 28 · 2026-12-09
+
+- **A playtest note filed as a task says so.** When you file a playtest note (or any answer) as a task on the Tasks tab, the note now shows **Filed as task** on the Releases and Feedback tabs, with a link to the task and where the task is now, so the person can see it wasn't lost. A task whose description cites the note's id (`(Feedback <id>)`) links by itself when it's saved or imported. Otherwise say it: `agentctl feedback status <id> filed --task <key>` (`--game` when the task is in another project). A filed note can still be closed with `closed --note "..."` once its task is done. **If this project files notes as tasks without citing the note's id, cite it from now on**, in the task's description (under "Asked", say), and the task links to it.
 
 ### Version 27 · 2026-12-08
 
@@ -282,6 +286,7 @@ Then, in this order:
    - `agentctl feedback status <id> planning` when you start planning the change,
    - `agentctl feedback status <id> implementing` when you start building it,
    - `agentctl feedback status <id> closed --note "You wrote: '…'. Done in v0.18."` when it's done, in their words,
+   - `agentctl feedback status <id> filed --task <key>` when you put it on the Tasks tab instead, to do later (a task whose description cites the request's id links by itself),
    - or ask a follow-up with `--follows <id>` if you have more questions.
 
 If they close it without filling anything in (status "Dismissed"), they have no opinion: go ahead with your default, and close it the same way. They can also **reopen** a request to change their answer: you're told in the session, and it's back to "Waiting on you". Hold off acting on the earlier answer, and read the new one when it comes.
@@ -572,7 +577,7 @@ Ask the person for feedback; they answer on the Feedback tab or from an email. T
 - `POST /api/v1/feedback/ready` with `{"id"}` once you've attached everything. Alerts and emails wait until the files you said you'd send are attached, or until this call, so the email has its pictures.
 - `GET /api/v1/feedback/item?id=<id>` returns the request with `status` and `response` (`answers` by question id, `notes` by question id, and a `note`; a rating answered "didn't see it" is `"n/a"`), and `answerMedia`, the files the person attached (download each from `GET /api/v1/feedback/media?id=<id>&media=<media id>`). Reading an answered request marks it viewed.
 - `GET /api/v1/feedback/inbox` lists your requests that aren't closed.
-- `POST /api/v1/feedback/status` with `{"id", "status": "planning" | "implementing" | "closed" | "followup", "note"}` moves it on.
+- `POST /api/v1/feedback/status` with `{"id", "status": "planning" | "implementing" | "closed" | "followup", "note"}` moves it on. `"status": "filed"` with `"task": "<key>"` (and `"project"` when the task is in another project) says you filed it as that task on the Tasks tab; a task whose description cites the request's id links by itself.
 
 ### Releases: `POST $MANAGER_URL/api/v1/releases`
 
