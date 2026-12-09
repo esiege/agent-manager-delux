@@ -17,6 +17,8 @@ import {
   resumeScript,
   safeLoopName,
   sessionBusy,
+  helperLive,
+  helperTranscript,
   transcriptCwd,
   vscodeLink,
   vscodeResumeScript,
@@ -40,6 +42,19 @@ describe('restart', () => {
     expect(sessionBusy({ runGoing: false, helpers: 2, oldestHelper: { type: 'general-purpose', startedAt: '2026-12-09T09:05:00.000Z' }, transcriptStillMs: null })).toBe(
       '2 helper agents are working, the oldest (general-purpose, since 09:05 UTC)',
     );
+  });
+
+  it("doesn't wait for helpers whose records outlived them", () => {
+    expect(helperTranscript('C:/u/.claude/projects/p/abc.jsonl', 'a2c5bf33')).toBe(join('C:/u/.claude/projects/p/abc', 'subagents', 'agent-a2c5bf33.jsonl'));
+    const now = Date.parse('2026-12-09T21:13:00Z');
+    const sub = { startedAt: '2026-12-09T18:50:00Z' };
+    // Its transcript changed a minute ago: working, however long since it started.
+    expect(helperLive(sub, now - 60_000, now)).toBe(true);
+    // Still for 20 minutes: its stop never came.
+    expect(helperLive(sub, now - 20 * 60_000, now)).toBe(false);
+    // No transcript: it goes by when it started.
+    expect(helperLive(sub, null, now)).toBe(false);
+    expect(helperLive({ startedAt: '2026-12-09T20:30:00Z' }, null, now)).toBe(true);
   });
 
   const deps = (procs: Record<number, string>, opts: { dies?: boolean } = {}) => {
