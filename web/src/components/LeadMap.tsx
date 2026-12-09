@@ -1,13 +1,12 @@
 // A project's lead loop and the work it hands out, at the top of the Loops tab: the lead on the
 // left, a ribbon to each of the project's other loops as wide as the open tasks that loop owns (its
 // tasks' Loop: line, from the Tasks tab), and each loop's queue, what it finished in the last 24
-// hours and how much of today it sat idle. Tasks with no owner, or an owner that is none of the
-// loops, wait on the lead: they show as dashed rows in orange. Folded (the default; opening it is
+// hours and how much of today it sat idle. Folded (the default; opening it is
 // remembered for that project on this browser) it's "Dispatch": the map in small, work flowing
 // out from the lead, and two lines on what's moving and what's stuck.
 
 import { LOOP_MODELS, formatQueue, loopQueues, openCount, type LoopView, type TaskQueue, type TasksResponse } from '@agent-manager-delux/shared';
-import { Badge, Group, Paper, Text, Tooltip, UnstyledButton } from '@mantine/core';
+import { Badge, Group, Paper, Text, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconCrown } from '@tabler/icons-react';
 import { useId, useMemo, useState } from 'react';
 import { api } from '../lib/api';
@@ -38,12 +37,14 @@ export interface LoopLook {
   still: boolean;
 }
 
-type Row =
-  | { kind: 'loop'; loop: LoopView; q: TaskQueue; runs: number; idle: number }
-  | { kind: 'unowned'; q: TaskQueue }
-  | { kind: 'stray'; q: TaskQueue; names: string[] };
+interface Row {
+  loop: LoopView;
+  q: TaskQueue;
+  runs: number;
+  idle: number;
+}
 
-const idleMostRuns = (r: Row, still: boolean) => r.kind === 'loop' && !still && r.runs >= IDLE_MIN_RUNS && r.idle / r.runs >= IDLE_SHARE;
+const idleMostRuns = (r: Row, still: boolean) => !still && r.runs >= IDLE_MIN_RUNS && r.idle / r.runs >= IDLE_SHARE;
 const listed = (names: string[]) => (names.length <= 2 ? names.join(' and ') : `${names.length} loops`);
 
 /** Mini map geometry: the lead's node on the left, a strand to each row's dot on the right. */
@@ -77,11 +78,11 @@ function MiniDispatch({ rows, counts, look }: { rows: Row[]; counts: number[]; l
           const e = n > 1 ? Math.min(w, slot * 0.7) : w;
           const band = `M${MINI_X0} ${s0} C${mid} ${s0} ${mid} ${cy - e / 2} ${MINI_X1} ${cy - e / 2} L${MINI_X1} ${cy + e / 2} C${mid} ${cy + e / 2} ${mid} ${at} ${MINI_X0} ${at} Z`;
           const line = `M${MINI_X0} ${(s0 + at) / 2} C${mid} ${(s0 + at) / 2} ${mid} ${cy} ${MINI_X1} ${cy}`;
-          const still = r.kind === 'loop' && look(r.loop).still;
-          const tone = r.kind !== 'loop' ? 'wait' : still ? 'still' : 'go';
+          const still = look(r.loop).still;
+          const tone = still ? 'still' : 'go';
           const hungry = idleMostRuns(r, still);
           return (
-            <g key={r.kind === 'loop' ? r.loop.id : r.kind}>
+            <g key={r.loop.id}>
               <path d={band} className={`am-dispatch-band am-dispatch-${tone}`} />
               {tone === 'go' && Math.min(w, e) >= 2.2 && <path d={line} className="am-dispatch-flow" style={{ strokeWidth: Math.min(w, e) * 0.55, animationDelay: `${-((i * 0.37) % 2.4)}s` }} />}
               <circle cx={MINI_W - 4} cy={cy} r={2.4} className={`am-dispatch-end am-dispatch-${tone}${hungry ? ' am-dispatch-hungry' : ''}`} />
@@ -93,12 +94,6 @@ function MiniDispatch({ rows, counts, look }: { rows: Row[]; counts: number[]; l
       <IconCrown size={13} stroke={2.2} className="am-dispatch-crown" aria-hidden />
     </span>
   );
-}
-
-function sumQueues(qs: Iterable<TaskQueue>): TaskQueue {
-  const out: TaskQueue = { new: 0, doing: 0, blocked: 0, done: 0 };
-  for (const q of qs) for (const k of ['new', 'doing', 'blocked', 'done'] as const) out[k] += q[k];
-  return out;
 }
 
 export function LeadMap({ project, lead, loops, now, look, onOpen }: { project: string; lead: LoopView; loops: LoopView[]; now: number; look: (l: LoopView) => LoopLook; onOpen: (id: string) => void }) {
@@ -117,18 +112,14 @@ export function LeadMap({ project, lead, loops, now, look, onOpen }: { project: 
   const { rows, own, total, done } = useMemo(() => {
     const tasks = (data?.tasks ?? []).filter((t) => fold(t.project) === fold(project));
     const q = loopQueues(loops, tasks, now - 86_400_000);
-    const workers: Row[] = loops
+    const rows: Row[] = loops
       .filter((l) => l.id !== lead.id)
-      .map((l) => ({ kind: 'loop' as const, loop: l, q: q.byLoop.get(l.name)!, runs: l.days?.[today]?.runs ?? 0, idle: l.days?.[today]?.idleRuns ?? 0 }))
+      .map((l) => ({ loop: l, q: q.byLoop.get(l.name)!, runs: l.days?.[today]?.runs ?? 0, idle: l.days?.[today]?.idleRuns ?? 0 }))
       // The busiest first; those nothing runs go last.
       .sort((a, b) => Number(look(a.loop).still) - Number(look(b.loop).still) || openCount(b.q) - openCount(a.q) || shown(a.loop).localeCompare(shown(b.loop)));
-    const strays = [...q.strays].sort((a, b) => openCount(b[1]) - openCount(a[1]));
-    const extra: Row[] = [
-      ...(openCount(q.unowned) ? [{ kind: 'unowned' as const, q: q.unowned }] : []),
-      ...(strays.length ? [{ kind: 'stray' as const, q: sumQueues(strays.map((s) => s[1])), names: strays.map(([n, sq]) => `"${n}": ${formatQueue(sq)}`) }] : []),
-    ];
-    const all = [...q.byLoop.values(), q.unowned, ...q.strays.values()];
-    return { rows: [...workers, ...extra], own: q.byLoop.get(lead.name)!, total: all.reduce((n, x) => n + openCount(x), 0), done: all.reduce((n, x) => n + x.done, 0) };
+    // Only what the loops own: tasks with no owner, or one that's none of the loops, aren't shown.
+    const all = [...q.byLoop.values()];
+    return { rows, own: q.byLoop.get(lead.name)!, total: all.reduce((n, x) => n + openCount(x), 0), done: all.reduce((n, x) => n + x.done, 0) };
   }, [data, project, loops, lead, now, today, look]);
 
   const H = Math.max(rows.length, 1) * ROW_H;
@@ -141,13 +132,8 @@ export function LeadMap({ project, lead, loops, now, look, onOpen }: { project: 
   let at = H / 2 - span / 2;
   const leadLook = look(lead);
   const leadRuns = lead.days?.[today];
-  const unowned = rows.find((r) => r.kind === 'unowned');
-  const stray = rows.find((r) => r.kind === 'stray');
-  const workers = rows.filter((r) => r.kind === 'loop');
-  const hungry = workers.filter((r) => r.kind === 'loop' && idleMostRuns(r, look(r.loop).still)).map((r) => (r.kind === 'loop' ? shown(r.loop) : ''));
+  const hungry = rows.filter((r) => idleMostRuns(r, look(r.loop).still)).map((r) => shown(r.loop));
   const stuck = [
-    unowned ? `${openCount(unowned.q)} need an owner` : '',
-    stray ? `${openCount(stray.q)} name no loop` : '',
     hungry.length ? `${listed(hungry)} ${hungry.length === 1 ? 'sits' : 'sit'} idle most runs` : '',
   ].filter(Boolean);
 
@@ -168,7 +154,7 @@ export function LeadMap({ project, lead, loops, now, look, onOpen }: { project: 
           {data ? (
             <>
               <Text size="sm" className="am-dispatch-line">
-                <b>{shown(lead)}</b> routes <b>{total}</b> open {total === 1 ? 'task' : 'tasks'} to <b>{workers.length}</b> {workers.length === 1 ? 'loop' : 'loops'}{' '}
+                <b>{shown(lead)}</b> routes <b>{total}</b> open {total === 1 ? 'task' : 'tasks'} to <b>{rows.length}</b> {rows.length === 1 ? 'loop' : 'loops'}{' '}
                 <span style={{ whiteSpace: 'nowrap' }}>
                   · <b>{done}</b> done in 24 h
                 </span>
@@ -237,13 +223,12 @@ export function LeadMap({ project, lead, loops, now, look, onOpen }: { project: 
             const t0 = cy - w / 2;
             const t1 = cy + w / 2;
             const d = `M0 ${s0} C55 ${s0} 45 ${t0} 100 ${t0} L100 ${t1} C45 ${t1} 55 ${at} 0 ${at} Z`;
-            const waiting = r.kind !== 'loop';
-            const still = r.kind === 'loop' && look(r.loop).still;
+            const still = look(r.loop).still;
             return (
               <path
-                key={r.kind === 'loop' ? r.loop.id : r.kind}
+                key={r.loop.id}
                 d={d}
-                className={`am-lead-ribbon${waiting ? ' am-lead-ribbon-wait' : ''}${still ? ' am-lead-ribbon-still' : ''}${hover === i ? ' am-lead-ribbon-hot' : ''}`}
+                className={`am-lead-ribbon${still ? ' am-lead-ribbon-still' : ''}${hover === i ? ' am-lead-ribbon-hot' : ''}`}
                 vectorEffect="non-scaling-stroke"
               />
             );
@@ -253,33 +238,6 @@ export function LeadMap({ project, lead, loops, now, look, onOpen }: { project: 
           {rows.map((r, i) => {
             const enter = () => setHover(i);
             const leave = () => setHover(null);
-            if (r.kind !== 'loop') {
-              const label = r.kind === 'unowned' ? 'No owner' : 'Owned by no loop';
-              const why =
-                r.kind === 'unowned'
-                  ? 'No Loop: line, or "none". The lead gives each one an owner.'
-                  : `Their Loop: line names none of ${project}'s loops (a stopped loop's name, or notes). The lead moves each one to a loop that runs.`;
-              const row = (
-                <div key={r.kind} className="am-lead-row am-lead-row-wait" onMouseEnter={enter} onMouseLeave={leave}>
-                  <div className="am-lead-row-name">
-                    <Text size="sm" fw={500} c="orange">
-                      {label}
-                    </Text>
-                    <Text size="xs" c="dimmed" truncate="end">
-                      {formatQueue(r.q)}
-                    </Text>
-                  </div>
-                  <Text size="xs" c="dimmed" className="am-lead-row-why">
-                    {r.kind === 'unowned' ? 'Waiting on the lead' : 'Waiting on the lead to move them'}
-                  </Text>
-                </div>
-              );
-              return (
-                <Tooltip key={r.kind} label={r.kind === 'stray' ? [why, ...r.names.slice(0, 8), ...(r.names.length > 8 ? [`and ${r.names.length - 8} more`] : [])].join('\n') : why} multiline maw={360} style={{ whiteSpace: 'pre-line' }}>
-                  {row}
-                </Tooltip>
-              );
-            }
             const l = r.loop;
             const lk = look(l);
             const idleShare = r.runs ? r.idle / r.runs : 0;
