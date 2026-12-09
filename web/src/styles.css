@@ -2769,16 +2769,9 @@ button.am-review-row:hover {
 .am-dispatch-end.am-dispatch-go {
   fill: var(--mantine-color-indigo-filled);
 }
-.am-dispatch-band.am-dispatch-wait,
-.am-dispatch-end.am-dispatch-wait {
-  fill: var(--mantine-color-orange-filled);
-}
 .am-dispatch-band.am-dispatch-still,
 .am-dispatch-end.am-dispatch-still {
   fill: var(--mantine-color-gray-5);
-}
-.am-dispatch-band.am-dispatch-wait {
-  fill-opacity: 0.3;
 }
 /* A loop idle in most runs: an empty dot, waiting to be fed. */
 .am-dispatch-end.am-dispatch-hungry {
@@ -2881,13 +2874,6 @@ button.am-review-row:hover {
 .am-lead-ribbon-still {
   fill: var(--am-series-other);
 }
-.am-lead-ribbon-wait {
-  fill: var(--mantine-color-orange-filled);
-  fill-opacity: 0.16;
-  stroke: var(--mantine-color-orange-filled);
-  stroke-width: 1;
-  stroke-dasharray: 4 3;
-}
 .am-lead-ribbon-hot {
   fill-opacity: 0.6;
 }
@@ -2910,9 +2896,6 @@ button.am-review-row:hover {
 }
 .am-lead-row-name {
   min-width: 0;
-}
-.am-lead-row-wait {
-  border-left: 3px dashed var(--mantine-color-orange-filled);
 }
 .am-lead-row-still {
   opacity: 0.6;
