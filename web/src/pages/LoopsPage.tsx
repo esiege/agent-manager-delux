@@ -37,6 +37,9 @@ import {
   type LoopRun,
   type RunEngine,
   LOOP_MODELS,
+  LOOP_EFFORTS,
+  type LoopEffort,
+  type LoopSetAllInput,
   type LoopRunDetailResponse,
   type LoopView,
   type LoopsResponse,
@@ -45,8 +48,8 @@ import {
   loopAsks,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, Group, Indicator, Loader, Pagination, Paper, Popover, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFilePlus, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
+import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, Group, Indicator, Loader, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { IconAdjustmentsHorizontal, IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFilePlus, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { IconChevronDown, IconChevronRight, IconCrown } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
@@ -2668,69 +2671,148 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
   );
 }
 
+/** "Default" in Set all loops' pickers: back to the project's setting, else the account's. */
+const DEFAULT_PICK = 'default';
+
 /**
- * Sets one cadence for every loop of a project, typed or picked, as each card's picker does: each
- * becomes the cadence in force, and the agents that change are told to reschedule.
+ * Set all loops: the same cadence, model, effort or pause for every loop shown, each set as its
+ * card would set it. A field left as is stays as each loop has it.
  */
-function ProjectCadence({ project, loops, onChanged }: { project: string; loops: LoopView[]; onChanged: () => void }) {
+function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project: string | null; onChanged: () => void }) {
   const [opened, setOpened] = useState(false);
   const [typed, setTyped] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [model, setModel] = useState<string | null>(null);
+  const [effort, setEffort] = useState<string | null>(null);
+  const [running, setRunning] = useState<'keep' | 'pause' | 'resume'>('keep');
+  const [restart, setRestart] = useState(false);
   const [busy, setBusy] = useState(false);
   const read = typed.trim() ? parseCadenceInput(typed) : null;
   const seconds = read && 'seconds' in read ? read.seconds : null;
+  const cadenceError = read && 'error' in read ? read.error : null;
+  const change: Omit<LoopSetAllInput, 'ids'> = {
+    ...(seconds !== null ? { cadenceSeconds: seconds } : {}),
+    ...(model !== null ? { model: model === DEFAULT_PICK ? null : model } : {}),
+    ...(effort !== null ? { effort: effort === DEFAULT_PICK ? null : (effort as LoopEffort) } : {}),
+    ...(running !== 'keep' ? { paused: running === 'pause' } : {}),
+  };
+  const settings = model !== null || effort !== null;
+  const ready = Object.keys(change).length > 0 && !cadenceError;
+  const paused = loops.filter((l) => l.paused).length;
+  const which = project ? `all ${loops.length} loops of ${project}` : `all ${loops.length} loops`;
+  const close = () => {
+    setOpened(false);
+    setTyped('');
+    setModel(null);
+    setEffort(null);
+    setRunning('keep');
+    setRestart(false);
+  };
   const apply = async () => {
-    if (seconds === null) return setError(read && 'error' in read ? read.error : 'Type how often, such as 20m or 2h');
+    if (!ready) return;
     setBusy(true);
     try {
-      const res = await api.setProjectCadence(project, seconds);
-      notifySuccess(`Every loop of ${project} runs every ${formatCadence(seconds)} now${res.changed ? `: ${res.changed} changed, and their agents are told to reschedule` : ''}`);
-      setOpened(false);
-      setTyped('');
+      const res = await api.setAllLoops({ ids: loops.map((l) => l.id), ...change, ...(settings && restart ? { restart: true } : {}) });
+      const notes = [
+        `${res.changed} of ${loops.length} loops changed`,
+        ...(seconds !== null ? ['their agents are told to reschedule'] : []),
+        ...(res.restarting ? [`${res.restarting} ${res.restarting === 1 ? 'session restarts' : 'sessions restart'} between runs to use the new model or effort`] : settings ? ['each session uses the new model or effort the next time it starts, resumes or restarts'] : []),
+      ];
+      notifySuccess(notes.join('; '));
+      close();
       onChanged();
     } catch (err) {
-      notifyError(err, "Couldn't set the cadence");
+      notifyError(err, "Couldn't set the loops");
     } finally {
       setBusy(false);
     }
   };
   return (
-    <Popover opened={opened} onChange={setOpened} position="bottom-end" withArrow shadow="md" trapFocus>
-      <Popover.Target>
-        <Button size="compact-sm" variant="default" ml="auto" leftSection={<IconClock size={14} />} onClick={() => setOpened((o) => !o)}>
-          Cadence for all
-        </Button>
-      </Popover.Target>
-      <Popover.Dropdown>
-        <Stack gap="xs" w={250}>
-          <Text size="sm">
-            Every loop of {project} ({loops.length}) runs every:
+    <>
+      <Button size="compact-sm" variant="default" ml="auto" leftSection={<IconAdjustmentsHorizontal size={14} />} onClick={() => setOpened(true)}>
+        Set all loops
+      </Button>
+      <Modal opened={opened} onClose={close} title={`Set ${which}`} size="md">
+        <Stack gap="md">
+          <Text size="sm" c="dimmed">
+            Each change goes to every one of them, as its card would set it. Anything left as is stays as each loop has it.
           </Text>
           <Autocomplete
-            aria-label={`How often every loop of ${project} runs, such as 20m or 2h`}
-            size="xs"
-            placeholder="20m"
+            label="Cadence"
+            description="How often each runs, such as 20m or 2h. Its agent is told to reschedule."
+            placeholder="Leave as is"
+            size="sm"
             data-autofocus
-            data={LOOP_CADENCES.map((s) => cadenceFlag(s))}
+            data={LOOP_CADENCES.map((c) => cadenceFlag(c))}
             // Every choice shows while typing: what's typed is read as a cadence, not a search.
             filter={({ options }) => options}
             comboboxProps={{ withinPortal: false }}
             value={typed}
-            error={error}
-            onChange={(v) => {
-              setTyped(v);
-              setError(null);
-            }}
+            error={cadenceError}
+            onChange={setTyped}
             onKeyDown={(e) => {
               if (e.key === 'Enter') void apply();
             }}
           />
-          <Button size="xs" loading={busy} disabled={seconds === null} onClick={() => void apply()}>
-            {seconds === null ? 'Set all' : `Set all ${loops.length} to every ${formatCadence(seconds)}`}
-          </Button>
+          <Group grow align="flex-start">
+            <Select
+              label="Model"
+              placeholder="Leave as is"
+              size="sm"
+              clearable
+              comboboxProps={{ withinPortal: false }}
+              data={[{ value: DEFAULT_PICK, label: "Default (the project's, else your account's)" }, ...LOOP_MODELS]}
+              value={model}
+              onChange={setModel}
+            />
+            <Select
+              label="Effort"
+              placeholder="Leave as is"
+              size="sm"
+              clearable
+              comboboxProps={{ withinPortal: false }}
+              data={[{ value: DEFAULT_PICK, label: 'Default' }, ...LOOP_EFFORTS.map((e) => ({ value: e, label: e }))]}
+              value={effort}
+              onChange={setEffort}
+            />
+          </Group>
+          {settings && (
+            <Checkbox
+              label="Restart their open sessions between runs, so they use it now"
+              description="Otherwise each session uses it the next time it starts, resumes or restarts."
+              checked={restart}
+              onChange={(e) => setRestart(e.currentTarget.checked)}
+            />
+          )}
+          <Stack gap={4}>
+            <Text size="sm" fw={500}>
+              Runs
+            </Text>
+            <SegmentedControl
+              aria-label="Pause or resume them all"
+              value={running}
+              onChange={(v) => setRunning(v as typeof running)}
+              data={[
+                { value: 'keep', label: 'Leave as is' },
+                { value: 'pause', label: 'Pause all' },
+                { value: 'resume', label: 'Resume all' },
+              ]}
+            />
+            <Text size="xs" c="dimmed">
+              {paused ? `${paused} of them ${paused === 1 ? 'is' : 'are'} paused now. ` : 'None of them is paused now. '}
+              A paused loop does nothing at its runs until it's resumed.
+            </Text>
+          </Stack>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={close}>
+              Cancel
+            </Button>
+            <Button loading={busy} disabled={!ready} onClick={() => void apply()}>
+              {`Set ${loops.length} ${loops.length === 1 ? 'loop' : 'loops'}`}
+            </Button>
+          </Group>
         </Stack>
-      </Popover.Dropdown>
-    </Popover>
+      </Modal>
+    </>
   );
 }
 
@@ -2870,7 +2952,7 @@ export function LoopsPage() {
                 {pending.length} being set up
               </Badge>
             )}
-            {oneProject && <ProjectCadence project={oneProject} loops={loops} onChanged={refresh} />}
+            {loops.length > 0 && <SetAllLoops loops={loops} project={oneProject} onChanged={refresh} />}
           </Group>
           <LoopMetrics all={all} onDays={(value) => update({ days: value === DEFAULT_METRIC_PERIOD ? null : value })} />
           <PendingLoops drafts={pending} now={now} onChanged={refresh} />

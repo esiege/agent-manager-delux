@@ -73,7 +73,10 @@ import {
   validateLoopSet,
   validateLoopUpdate,
   validateLoopCadenceAll,
+  validateLoopSetAll,
   type LoopCadenceAllResponse,
+  type LoopRunSettings,
+  type LoopSetAllResponse,
   type Agent,
   type AgentEvent,
   type Loop,
@@ -1072,6 +1075,56 @@ export const setProjectCadence: Handler = async (req, ctx) => {
 };
 
 /**
+ * POST /api/v1/loops/set-all: the owner sets the same cadence, model, effort or pause on many loops
+ * at once (Set all loops on the Loops tab), each as its card would. With restart, an open session
+ * whose model or effort changed restarts between its runs to take them.
+ */
+export const setAllLoops: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const result = validateLoopSetAll(readJson(req, MAX_BODY));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const found = (await Promise.all(input.ids.map((id) => ctx.store.getLoop(id)))).filter((l): l is Loop => l !== null).map(settleWanted);
+  if (!found.length) throw new HttpError(404, 'None of those loops is kept');
+  const at = ctx.now().toISOString();
+  const loops: Loop[] = [];
+  let changed = 0;
+  let restarting = 0;
+  for (const before of found) {
+    let loop = before;
+    if (input.cadenceSeconds !== undefined) loop = await ownerCadence(ctx, loop, input.cadenceSeconds, owner.login, at);
+    if (input.model !== undefined || input.effort !== undefined) {
+      const next: LoopRunSettings = { ...(loop.runSettings ?? {}) };
+      if (input.model === null) delete next.model;
+      else if (input.model !== undefined) next.model = input.model;
+      if (input.effort === null) delete next.effort;
+      else if (input.effort !== undefined) next.effort = input.effort;
+      const settings = Object.keys(next).length ? next : null;
+      if (JSON.stringify(settings) !== JSON.stringify(loop.runSettings ?? null)) {
+        loop = { ...loop, runSettings: settings, runSettingsAt: at };
+        const agent = input.restart && loop.kind === 'claude-code' ? await ctx.store.getAgent(loop.agentId) : null;
+        if (agent && agent.state !== 'stopped') {
+          loop = { ...loop, resume: await resumeFor(ctx, loop, owner.login, at, true, false) };
+          restarting++;
+        }
+      }
+    }
+    if (input.paused !== undefined) loop = { ...loop, paused: input.paused };
+    const shown = (l: Loop) => JSON.stringify([l.cadenceSeconds, l.autoCadence ?? false, l.runSettings ?? null, l.paused]);
+    if (shown(loop) === shown(before)) {
+      loops.push(before);
+      continue;
+    }
+    changed++;
+    const saved = { ...loop, updatedAt: at };
+    await ctx.store.putLoop(saved);
+    loops.push(saved);
+  }
+  const body: LoopSetAllResponse = { loops: await view(ctx, loops), changed, restarting };
+  return ok(body);
+};
+
+/**
  * Posts a cadence the owner set into the loop's session now, when it takes messages, so the agent
  * reschedules without waiting for its next run. The first step says where it went either way.
  * `from` is the owner's login, or with `inSession` the session the person asked for it.
@@ -1578,6 +1631,15 @@ export const actOnReviewSuggestion: Handler = async (req, ctx) => {
  * heartbeat reopens that session, in its own folder, and asks it to carry on the loop. With
  * `restart`, a session still open is ended first, between runs, so it reopens with the loop's settings.
  */
+/**
+ * An order to the loop's PC to reopen its session with the loop's settings: a stopped one now, an
+ * open one (restart) at a quiet moment between its runs, unless force says now.
+ */
+async function resumeFor(ctx: Ctx, found: Loop, login: string, at: string, open: boolean, force: boolean): Promise<LoopResume> {
+  const subscription = await subscriptionFor(ctx, found.machine);
+  return { at, by: login, machine: found.machine, agentId: found.agentId, sentAt: null, status: null, reason: null, subscription, ...(open ? { restart: true } : {}), ...(open && force ? { force: true } : {}) };
+}
+
 export const resumeLoop: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const raw = readJson(req, 4096) as { id?: unknown; cancel?: unknown; restart?: unknown; force?: unknown };
@@ -1593,9 +1655,7 @@ export const resumeLoop: Handler = async (req, ctx) => {
     const open = Boolean(agent && agent.state !== 'stopped');
     if (open && raw.restart !== true) throw new HttpError(409, 'Its session is still open: comment on the loop instead, and it reads that at its next run');
     if (found.kind !== 'claude-code') throw new HttpError(409, 'Only loops run by Claude Code sessions can be resumed from here');
-    const subscription = await subscriptionFor(ctx, found.machine);
-    const force = open && raw.force === true ? { force: true } : {};
-    const resume: LoopResume = { at, by: owner.login, machine: found.machine, agentId: found.agentId, sentAt: null, status: null, reason: null, subscription, ...(open ? { restart: true } : {}), ...force };
+    const resume = await resumeFor(ctx, found, owner.login, at, open, raw.force === true);
     loop = { ...found, paused: open ? found.paused : false, resume, updatedAt: at };
   }
   await ctx.store.putLoop(loop);

@@ -8,6 +8,7 @@ import {
   type LoopCommentResponse,
   type LoopRunDetailResponse,
   type LoopCadenceAllResponse,
+  type LoopSetAllResponse,
   type LoopComment,
   type LoopJob,
   type LoopReview,
@@ -24,7 +25,7 @@ import {
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setAllLoops, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { inbox } from '../src/handlers/messages';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -477,6 +478,32 @@ describe('loops', () => {
     expect(((await owner(setProjectCadence, '/api/v1/loops/cadence', { project: 'Twisted Vanworld', cadenceSeconds: 1200 })).body as LoopCadenceAllResponse).changed).toBe(0);
     expect((await owner(setProjectCadence, '/api/v1/loops/cadence', { project: 'Nowhere', cadenceSeconds: 1200 })).status).toBe(404);
     expect((await owner(setProjectCadence, '/api/v1/loops/cadence', { project: 'Twisted Vanworld', cadenceSeconds: 5 })).status).toBe(400);
+  });
+
+  it('sets the same cadence, model, effort or pause on many loops at once, and restarts open sessions for new settings when asked', async () => {
+    const a = (await run({ cadenceSeconds: 3600 })).stored;
+    await owner(updateLoop, '/api/v1/loops/update', { id: a.id, runSettings: { model: 'opus', compactAt: 200_000 } });
+    const b = (await run({ name: 'Level pass', cadenceSeconds: 120 })).stored;
+    const setAll = async (body: Record<string, unknown>) => owner(setAllLoops, '/api/v1/loops/set-all', { ids: [a.id, b.id], ...body });
+    const res = await setAll({ cadenceSeconds: 1200, model: 'claude-sonnet-5-5', effort: 'medium', paused: true, restart: true });
+    expect(res.status).toBe(200);
+    const body = res.body as LoopSetAllResponse;
+    expect(body).toMatchObject({ changed: 2, restarting: 2 });
+    expect(body.loops.map((l) => [l.name, l.cadenceSeconds, l.cadenceBy, l.runSettings, l.paused, l.resume?.restart]).sort()).toEqual([
+      ['Balance pass', 1200, 'owner', { model: 'claude-sonnet-5-5', effort: 'medium', compactAt: 200_000 }, true, true],
+      ['Level pass', 1200, 'owner', { model: 'claude-sonnet-5-5', effort: 'medium' }, true, true],
+    ]);
+    // Back to the defaults, and resumed; what's left as is stays.
+    const back = (await setAll({ model: null, effort: '', paused: false })).body as LoopSetAllResponse;
+    expect(back.loops.map((l) => [l.name, l.cadenceSeconds, l.runSettings ?? null, l.paused]).sort()).toEqual([
+      ['Balance pass', 1200, { compactAt: 200_000 }, false],
+      ['Level pass', 1200, null, false],
+    ]);
+    // The same again changes nothing.
+    expect(((await setAll({ paused: false })).body as LoopSetAllResponse).changed).toBe(0);
+    expect((await setAll({})).status).toBe(400);
+    expect((await setAll({ effort: 'huge' })).status).toBe(400);
+    expect((await owner(setAllLoops, '/api/v1/loops/set-all', { ids: ['f'.repeat(32)], paused: true })).status).toBe(404);
   });
 
   it("takes a cadence the person asked an agent for (asked) as theirs, from the loop's own session or another", async () => {

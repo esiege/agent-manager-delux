@@ -2748,6 +2748,32 @@ export interface LoopUpdateInput {
   lead?: boolean;
 }
 
+/**
+ * POST /api/v1/loops/set-all, as the owner (the Loops tab's Set all loops): the same change to
+ * many loops at once. Each field given is set on every one; a field left out stays as each has it.
+ */
+export interface LoopSetAllInput {
+  ids: string[];
+  /** The cadence in force for each, as the card's picker sets it: each agent is told to reschedule. */
+  cadenceSeconds?: number;
+  /** A model name or id; null goes back to the default (the project's setting, else the account's). */
+  model?: string | null;
+  /** Null goes back to the default. */
+  effort?: import('./loopRunSettings').LoopEffort | null;
+  /** True pauses them all; false resumes them. */
+  paused?: boolean;
+  /** Restarts each open session whose model or effort changed, at a quiet moment between its runs, so it runs with them now. */
+  restart?: boolean;
+}
+
+export interface LoopSetAllResponse {
+  loops: LoopView[];
+  /** How many of them changed. */
+  changed: number;
+  /** How many open sessions restart between runs to take a new model or effort. */
+  restarting: number;
+}
+
 /** POST /api/v1/loops/cadence, as the owner: one cadence for every loop of a project. */
 export interface LoopCadenceAllInput {
   project: string;

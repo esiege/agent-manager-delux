@@ -64,6 +64,7 @@ import {
   type LoopSetInput,
   type LoopUpdateInput,
   type LoopCadenceAllInput,
+  type LoopSetAllInput,
   type CrashInput,
   type PerfCrashInput,
   type PerfErrorEvent,
@@ -1191,6 +1192,38 @@ export function validateLoopCadenceAll(body: unknown): Result<LoopCadenceAllInpu
     if (!project) throw new Invalid('project is required');
     if (seconds === undefined) throw new Invalid('cadenceSeconds is required');
     return { project, cadenceSeconds: seconds };
+  });
+}
+
+/** As the owner: the same cadence, model, effort or pause for many loops at once. */
+export function validateLoopSetAll(body: unknown): Result<LoopSetAllInput> {
+  return run(body, 'a change to many loops', (r) => {
+    const ids = r.array('ids');
+    if (!ids.length) throw new Invalid('ids must name at least one loop');
+    if (ids.length > 500) throw new Invalid('ids takes at most 500 loops');
+    for (const id of ids) if (typeof id !== 'string' || !LOOP_ID.test(id)) throw new Invalid('ids must be loop ids, as POST /api/v1/loops/run returned them');
+    const value: LoopSetAllInput = { ids: [...new Set(ids as string[])] };
+    const seconds = cadence(r, 'cadenceSeconds');
+    if (seconds !== undefined) value.cadenceSeconds = seconds;
+    for (const key of ['model', 'effort'] as const) {
+      const given = r.get(key);
+      if (given === undefined) continue;
+      if (given === null || given === '') {
+        value[key] = null;
+        continue;
+      }
+      const checked = checkLoopRunSettings({ [key]: given });
+      if (!checked.ok) throw new Invalid(checked.error);
+      if (key === 'model') value.model = checked.value!.model!;
+      else value.effort = checked.value!.effort!;
+    }
+    const paused = r.optionalBool('paused');
+    if (paused !== undefined) value.paused = paused;
+    if (r.optionalBool('restart')) value.restart = true;
+    if (value.cadenceSeconds === undefined && value.model === undefined && value.effort === undefined && value.paused === undefined) {
+      throw new Invalid('Give at least one of cadenceSeconds, model, effort or paused');
+    }
+    return value;
   });
 }
 
