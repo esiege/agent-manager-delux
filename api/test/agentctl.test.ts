@@ -7,7 +7,7 @@ import {
   type HeartbeatResponse,
 } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
-import { agentctlStatus, requestAgentctlUpdate } from '../src/handlers/agentctl';
+import { agentctlStatus, approvalsAck, askApprovals, requestAgentctlUpdate } from '../src/handlers/agentctl';
 import { heartbeat } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
@@ -229,5 +229,55 @@ describe('updating agentctl on every PC', () => {
       body: { machine: 'pc', kind: 'claude-code', agentIds: [], agentctl: { sha256: 'nope' } },
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe('turning approvals on from the site', () => {
+  const on = { sha256: LATEST, autoUpdate: true, messages: true };
+  const ask = (machine = 'pc-studio') => call(askApprovals, 'POST', '/api/v1/agentctl/approvals', { owner: true, body: { machine } });
+  const answer = (askedAt: string, status: string) => call(approvalsAck, 'POST', '/api/v1/agentctl/approvals-ack', { key, body: { machine: 'pc-studio', askedAt, status } });
+  const asked = async () => (await status()).machines.find((m) => m.machine === 'pc-studio')?.approvalsAsk;
+
+  it('hands the ask to the PC once, which opens a window, and keeps its answer across heartbeats', async () => {
+    await beat(on);
+    const res = await ask();
+    expect(res.status).toBe(200);
+    const askedAt = clock.toISOString();
+    expect((await beat(on)).approvals).toEqual({ askedAt });
+    expect((await answer(askedAt, 'opened')).status).toBe(200);
+    expect(await asked()).toMatchObject({ status: 'opened', by: OWNER });
+    expect((await beat(on)).approvals).toBeUndefined();
+    expect((await answer(askedAt, 'declined')).status).toBe(200);
+    await answer(askedAt, 'opened'); // late: doesn't undo the answer
+    await beat(on);
+    expect(await asked()).toMatchObject({ status: 'declined' });
+  });
+
+  it('is done once the PC beats with approvals on', async () => {
+    await beat(on);
+    await ask();
+    await beat(on);
+    await answer(clock.toISOString(), 'opened');
+    await beat({ ...on, approvals: true });
+    expect(await asked()).toMatchObject({ status: 'on' });
+    expect((await ask()).status).toBe(409); // already on
+  });
+
+  it('refuses a PC that takes no messages, an unknown one, and a stale or foreign answer', async () => {
+    await beat({ sha256: LATEST, autoUpdate: true, messages: false });
+    expect((await ask()).status).toBe(409);
+    expect((await ask('pc-nowhere')).status).toBe(409);
+    await beat(on);
+    await ask();
+    expect((await answer('2026-01-01T00:00:00.000Z', 'on')).status).toBe(404);
+    expect((await answer(clock.toISOString(), 'maybe')).status).toBe(400);
+    expect((await call(askApprovals, 'POST', '/api/v1/agentctl/approvals', { key, body: { machine: 'pc-studio' } })).status).toBe(401);
+  });
+
+  it("stops handing over an ask nobody picked up within the hour", async () => {
+    await beat(on);
+    await ask();
+    clock = new Date(clock.getTime() + 61 * 60_000);
+    expect((await beat(on)).approvals).toBeUndefined();
   });
 });

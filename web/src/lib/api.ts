@@ -6,6 +6,7 @@ import {
   type CrashesResponse,
   type MachineNamesResponse,
   type AgentctlUpdateResponse,
+  type ApprovalsAskResponse,
   API_BASE,
   OWNER_WRITE_HEADER,
   type SendMessageInput,
@@ -198,6 +199,8 @@ export const api = {
   resolvePermission: (input: ResolvePermissionInput) => request<ResolvePermissionResponse>('/agents/permission', { method: 'POST', body: input }),
   agentctl: (signal?: AbortSignal) => request<AgentctlStatusResponse>('/agentctl', { signal }),
   /** "Update all PCs": each PC with self-updates on moves to the agentctl deployed now. `auto` turns auto-update on or off. */
+  /** Asks one PC to turn approvals on: a window there asks whoever is at it, Y or N. */
+  askApprovals: (machine: string) => request<ApprovalsAskResponse>('/agentctl/approvals', { method: 'POST', body: { machine } }),
   updateAllPcs: (auto?: boolean) => request<AgentctlUpdateResponse>('/agentctl/update', { method: 'POST', body: auto === undefined ? {} : { auto } }),
   sendMessage: (input: SendMessageInput) => request<SendMessageResponse>('/messages', { method: 'POST', body: input }),
   feedback: (signal?: AbortSignal) => request<FeedbackListResponse>('/feedback', { signal }),

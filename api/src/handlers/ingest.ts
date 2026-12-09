@@ -18,7 +18,7 @@ import {
   type ReportResponse,
 } from '@agent-manager-delux/shared';
 import { notify, sweepLost } from '../alerts';
-import { agentctlForHeartbeat } from './agentctl';
+import { agentctlForHeartbeat, approvalsOrderFor } from './agentctl';
 import { requireKey } from '../auth';
 import { fail, ok, publicOrigin, readJson, type Handler } from '../http';
 import { countForLoop, resumeOrdersFor, reviewOrdersFor } from './loops';
@@ -308,6 +308,7 @@ export const heartbeat: Handler = async (req, ctx) => {
   const newLoops = await loopStartOrdersFor(ctx, input.machine, Boolean(input.test));
   const signIns = await signInOrdersFor(ctx, input.machine, Boolean(input.test));
   const pings = await pingOrdersFor(ctx, input.machine, Boolean(input.test));
+  const approvals = await approvalsOrderFor(ctx, input);
   const projectSettings = await projectSettingsFor(ctx, input.machine, input.agentIds, input.projectSettings, Boolean(input.test));
   const body: HeartbeatResponse = {
     ok: true,
@@ -322,6 +323,7 @@ export const heartbeat: Handler = async (req, ctx) => {
     ...(newLoops.length ? { newLoops } : {}),
     ...(signIns.length ? { signIns } : {}),
     ...(pings.length ? { pings } : {}),
+    ...(approvals ? { approvals } : {}),
   };
   return ok(body);
 };
