@@ -1,12 +1,17 @@
 node_modules/
 dist/
 .deploy/
+.deploy-*/
 *.log
 .DS_Store
 
-# Azure Functions local settings hold secrets
+# Worktrees kept inside the repo
+.wt-*/
+
+# Azure Functions local settings hold secrets; the local store and its
+# backups (scripts/move-data.ps1 writes .local-store.json.bak) hold real data
 api/local.settings.json
-api/.local-store.json
+api/.local-store.json*
 api/.local-media/
 api/.local-release-media/
 
