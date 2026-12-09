@@ -434,7 +434,10 @@ async function view(ctx: Ctx, loops: Loop[]): Promise<LoopView[]> {
     const comments = asked.size ? l.comments.map((c) => (c.review || !asked.has(c.id) ? c : { ...c, review: asked.get(c.id)! })) : l.comments;
     // When its agent last went idle and began a request: they tell a run still going from one its session lost (lostLoopRun).
     const timing = agent ? { agentIdleAt: agent.idleAt ?? null, agentTurnStartedAt: agent.turn?.startedAt ?? null } : {};
-    return { ...l, comments, ...(reviews ? { reviews } : {}), agentState: agent ? effectiveState(agent, now) : null, ...timing };
+    const state = agent ? effectiveState(agent, now) : null;
+    // Stopped on the person: what on, so the card can say it (and answer it, with approvals on).
+    const waiting = agent && state === 'waiting' ? { agentWaitingOn: agent.activity, ...(agent.permissions?.length ? { agentPermissions: agent.permissions } : {}) } : {};
+    return { ...l, comments, ...(reviews ? { reviews } : {}), agentState: state, ...timing, ...waiting };
   });
 }
 
@@ -1581,6 +1584,9 @@ export const resumeLoopAck: Handler = async (req, ctx) => {
   return ok({ ok: true });
 };
 
+/** A restart stops waiting for a session stopped on a prompt (Agent.state "waiting") this long into its request. */
+const STUCK_ON_PROMPT_MS = 30 * 60_000;
+
 /** The resume orders waiting for a PC's heartbeat; each is marked sent. Orders past LOOP_RESUME_WAIT_MS (a restart's, LOOP_RESTART_WAIT_MS) are given up. */
 export async function resumeOrdersFor(ctx: Ctx, machine: string, test: boolean): Promise<LoopResumeOrder[]> {
   const now = ctx.now();
@@ -1600,9 +1606,11 @@ export async function resumeOrdersFor(ctx: Ctx, machine: string, test: boolean):
       continue;
     }
     if (r.restart && !r.force) {
-      // Only between runs: a request still going is left to finish.
+      // Only between runs: a request still going is left to finish. One stopped on a prompt for a
+      // while isn't going anywhere: nobody is answering it, and a loop doesn't wait on the person.
       const agent = await ctx.store.getAgent(r.agentId);
-      if (agent && agent.state !== 'stopped' && (agent.state === 'working' || agent.turn?.outcome === 'running')) continue;
+      const stuck = agent?.state === 'waiting' && agent.turn?.startedAt && now.getTime() - Date.parse(agent.turn.startedAt) > STUCK_ON_PROMPT_MS;
+      if (agent && !stuck && agent.state !== 'stopped' && (agent.state === 'working' || agent.turn?.outcome === 'running')) continue;
     }
     orders.push({
       loop: loop.id,
@@ -1717,7 +1725,9 @@ export const askWhy: Handler = async (req, ctx) => {
   const found = await loopOr404(ctx, id);
   const now = ctx.now();
   const agent = await ctx.store.getAgent(found.agentId);
-  const refused = agent ? whyNoMessages(agent, now) : 'The agent that ran it is gone';
+  // A session stopped on a prompt takes a message only after the prompt: the question would wait behind it.
+  const atPrompt = agent && effectiveState(agent, now.getTime()) === 'waiting' ? 'Its session is stopped on a prompt, so a question posted into it would wait behind that' : null;
+  const refused = agent ? (atPrompt ?? whyNoMessages(agent, now)) : 'The agent that ran it is gone';
   if (!refused) {
     const { loop, comment } = await postOwnerComment(ctx, found, owner.login, text, now, problem);
     await ctx.store.putLoop(loop);

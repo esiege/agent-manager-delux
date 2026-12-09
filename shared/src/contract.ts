@@ -2289,6 +2289,9 @@ export interface LoopView extends Loop {
   /** When its agent last went idle (Agent.idleAt), and when its latest request started: they tell a run still going from one its session lost. */
   agentIdleAt?: string | null;
   agentTurnStartedAt?: string | null;
+  /** While its session is stopped on the person ("waiting"): what it said it waits on, and the prompts it's stopped on (with approvals on its PC). */
+  agentWaitingOn?: string | null;
+  agentPermissions?: AgentPermission[];
 }
 
 /** A run counts as lost this long after its request ended without it: the report that ends it can come a little after. */

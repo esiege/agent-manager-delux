@@ -1041,6 +1041,25 @@ describe('loops', () => {
     expect((await loops())[0]!.resume).toMatchObject({ status: 'failed', reason: expect.stringContaining('may have stayed busy') });
   });
 
+  it('says what a session stopped on a prompt waits on, asks a fresh session why, and restarts it after half an hour', async () => {
+    const { stored } = await run();
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    tick(5);
+    await send({ state: 'working', turn: 'start' });
+    await send({ state: 'waiting', activity: 'Claude needs your permission to use Bash' });
+    expect((await loops())[0]).toMatchObject({ agentState: 'waiting', agentWaitingOn: 'Claude needs your permission to use Bash' });
+    // A question posted into it would wait behind the prompt: a fresh read-only session looks instead.
+    const asked = await owner(askWhy, '/api/v1/loops/ask-why', { id: stored.id, problem: { key: 'Waiting on you|r1', title: 'Waiting on you' }, question: 'Why?' });
+    expect(asked.body).toMatchObject({ via: 'session', delivery: expect.stringContaining('stopped on a prompt') });
+    // A restart holds while the prompt is new, and goes once nobody has answered it for half an hour.
+    await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id, restart: true });
+    const beat = async () =>
+      ((await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION] } })).body as HeartbeatResponse).resume;
+    expect(await beat()).toBeUndefined();
+    tick(31);
+    expect((await beat())?.[0]).toMatchObject({ loop: stored.id, restart: true });
+  });
+
   it('refuses bad input and unknown loops, and deletes a loop', async () => {
     expect((await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'x', cadenceSeconds: 5 } })).status).toBe(400);
     expect((await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: 'nobody', name: 'x' } })).status).toBe(404);
