@@ -17,11 +17,16 @@ export function withoutZeros<T extends Payload[number]>(payload: readonly T[] | 
   return (payload ?? []).filter((p) => valueOf(p) !== 0);
 }
 
-/** A Mantine chart's tooltipProps: its usual tooltip, less the rows that are 0. */
-export function nonZeroTooltip(series: ChartTooltipProps['series'], valueFormatter?: (value: number) => string) {
+/**
+ * A Mantine chart's tooltipProps: its usual tooltip, less the rows that are 0. With `total`, a
+ * stacked chart's label says its rows' sum too: "Dec 4 · 34 points".
+ */
+export function nonZeroTooltip(series: ChartTooltipProps['series'], valueFormatter?: (value: number) => string, total?: (sum: number) => string) {
   return {
-    content: ({ label, payload }: { label?: string | number; payload?: Payload }) => (
-      <ChartTooltip label={label} payload={withoutZeros(payload)} series={series} valueFormatter={valueFormatter} />
-    ),
+    content: ({ label, payload }: { label?: string | number; payload?: Payload }) => {
+      const rows = withoutZeros(payload);
+      const sum = rows.reduce((s, p) => s + valueOf(p), 0);
+      return <ChartTooltip label={total && sum ? `${label} · ${total(sum)}` : label} payload={rows} series={series} valueFormatter={valueFormatter} />;
+    },
   };
 }

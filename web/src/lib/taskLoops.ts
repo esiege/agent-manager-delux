@@ -1,4 +1,4 @@
-// Which loop closed each task, and what each loop did over a period: tasks closed (per hour, too),
+// Which loop closed each task, and what each loop did over a period: tasks closed (by bucket, too),
 // what it has in progress, its run time and tokens. For the Tasks tab's Metrics view.
 //
 // Who closed a task, in order:
@@ -180,7 +180,7 @@ export interface TaskLoopMetrics {
   others: { key: string; name: string; closed: number }[];
   closedByLoops: number;
   closedByOthers: number;
-  /** The chart: minutes up to 6 hours, hours up to a week, then days or weeks. */
+  /** The chart's bucket, the Metrics view's for the period: 5 or 15 minutes, hours up to 2 days, then days or weeks. */
   unit: TaskBucket;
   series: LoopSeries[];
   buckets: LoopBucket[];
@@ -314,7 +314,7 @@ export function taskLoopMetrics(tasks: readonly TaskSummary[], loops: readonly L
   const seriesOf = new Map(colored.map((r, i) => [r.loop.id, { key: r.loop.id, label: loopName(r.loop), color: `var(--am-loop-${i + 1})` }]));
   const keyOf = (c: Closer) => (c.kind === 'loop' && seriesOf.has(c.loop.id) ? c.loop.id : OTHER);
 
-  const unit: TaskBucket = bucketFor(days) === 'day' && days <= 7 ? 'hour' : bucketFor(days);
+  const unit: TaskBucket = bucketFor(days);
   const buckets: LoopBucket[] = [];
   for (let from = bucketStart(since, unit); from <= now; from = nextBucket(from, unit)) buckets.push({ key: bucketKey(from, unit), from, counts: {} });
   let i = 0;

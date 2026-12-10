@@ -1,6 +1,6 @@
-// The Tasks tab's Metrics view, by loop: what each loop closed over the period (per hour as it went,
-// and per hour of its runs), what it's on now, and the run time and tokens it took. The math is in
-// lib/taskLoops. Each loop keeps its color whatever the period: the loops that closed the most ever
+// The Tasks tab's Metrics view, by loop: what each loop closed over the period (a stacked bar for each
+// of the view's buckets, the same as its other charts', and per hour of its runs), what it's on now,
+// and the run time and tokens it took. The math is in lib/taskLoops. Each loop keeps its color whatever the period: the loops that closed the most ever
 // get the palette's first colors, and the rest are Other.
 
 import { BarChart } from '@mantine/charts';
@@ -90,10 +90,10 @@ export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days:
             valueFormatter={n}
             gridAxis="y"
             yAxisProps={{ allowDecimals: false }}
-            xAxisProps={{ minTickGap: 24 }}
-            maxBarWidth={data.length > 60 ? 8 : 24}
+            xAxisProps={{ interval: 'equidistantPreserveStart', minTickGap: 24 }}
+            maxBarWidth={24}
             {...BAR_LOOK}
-            tooltipProps={nonZeroTooltip(series, n)}
+            tooltipProps={nonZeroTooltip(series, n, (sum) => `${n(sum)} ${sum === 1 ? what.slice(0, -1) : what}`)}
             mb="md"
           />
         </>
