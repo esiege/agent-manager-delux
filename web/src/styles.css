@@ -2786,12 +2786,19 @@ button.am-review-row:hover {
   transform-origin: center;
   animation: am-dispatch-pulse 3.2s ease-out infinite;
 }
+/* Out of the lead: each loop's strand in its statuses' colors (set on it), fainter for a loop nothing runs. */
 .am-dispatch-band {
-  fill-opacity: 0.4;
+  fill-opacity: 0.6;
   transition: fill-opacity 200ms;
 }
 .am-dispatch-toggle:hover .am-dispatch-band {
-  fill-opacity: 0.6;
+  fill-opacity: 0.85;
+}
+.am-dispatch-band.am-dispatch-still {
+  fill-opacity: 0.3;
+}
+.am-dispatch-toggle:hover .am-dispatch-band.am-dispatch-still {
+  fill-opacity: 0.45;
 }
 .am-dispatch-out {
   fill-opacity: 0.4;
@@ -2800,11 +2807,9 @@ button.am-review-row:hover {
 .am-dispatch-toggle:hover .am-dispatch-out {
   fill-opacity: 0.6;
 }
-.am-dispatch-band.am-dispatch-go,
 .am-dispatch-end.am-dispatch-go {
   fill: var(--mantine-color-indigo-filled);
 }
-.am-dispatch-band.am-dispatch-still,
 .am-dispatch-end.am-dispatch-still {
   fill: var(--mantine-color-gray-5);
 }
@@ -2956,6 +2961,8 @@ button.am-review-row:hover {
 .am-lead-rows {
   display: grid;
   grid-auto-rows: 82px;
+  /* When the lead's box or the states are taller than the rows, the rows sit in the middle. */
+  align-content: center;
 }
 /* Each loop as a panel, its words centered: name, status now, the one before, its tasks by state. */
 .am-lead-row {
