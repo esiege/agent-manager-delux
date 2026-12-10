@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LoopView, TaskSummary } from '@agent-manager-delux/shared';
-import { closerName, closerOf, loopIndex, loopWords, taskLoopMetrics } from '../src/lib/taskLoops';
+import { closerName, closerOf, loopIndex, loopWords, taskLoopMetrics, taskWorkers } from '../src/lib/taskLoops';
 
 const NOW = Date.parse('2026-12-04T18:30:00Z');
 const iso = (hoursAgo: number) => new Date(NOW - hoursAgo * 3_600_000).toISOString();
@@ -145,5 +145,28 @@ describe('what each loop did', () => {
     const older = loop('boss', 'Boss loop', { runs: runs.slice(0, 1) as unknown as LoopView['runs'], runCount: 50, days });
     const byDay = taskLoopMetrics([task({ loop: 'boss', doneAt: iso(0.2) })], [older], 1 / 24, NOW).rows[0]!;
     expect(byDay.runs).toBe(Math.round(10 * (55 / 60 / 18.5)));
+  });
+});
+
+describe('the loops that worked on a task, for its page', () => {
+  const dev = loop('dev', 'Dev loop', { title: 'Dev-Optimize loop', agentId: 's-dev', results: [{ at: iso(2), agentId: 's-dev', title: 'T-900: the tree build hung', commitUrl: null }] } as Partial<LoopView>);
+  const bot = loop('bot', 'Bot loop', { agentId: 's-bot', results: [{ at: iso(5), agentId: 's-bot', title: 'T-900 tests pass again', commitUrl: null }] } as Partial<LoopView>);
+  const other = loop('other', 'Other loop', { agentId: 's-other', project: 'Elsewhere', results: [{ at: iso(1), agentId: 's-other', title: 'T-900: not this project', commitUrl: null }] } as Partial<LoopView>);
+  const idx = loopIndex([dev, bot, other]);
+
+  it('puts the loop it names first, then other loops whose finished work names it', () => {
+    const w = taskWorkers(task({ key: 'T-900', status: 'doing', doneAt: null, loop: 'dev' }), idx, NOW);
+    expect(w.map((x) => x.loop.id)).toEqual(['dev', 'bot']);
+    expect(w[0]!.work).toMatchObject({ title: 'T-900: the tree build hung' });
+  });
+
+  it("finds the loop by the session that last changed it, when the task names none", () => {
+    const w = taskWorkers(task({ key: 'T-901', status: 'doing', doneAt: null, agentId: 's-bot', agentName: 'Vanworld-b0t' }), idx, NOW);
+    expect(w.map((x) => x.loop.id)).toEqual(['bot']);
+    expect(w[0]!.work).toBeNull();
+  });
+
+  it("doesn't take the session's loop for a task from a file, nor loops of other projects", () => {
+    expect(taskWorkers(task({ key: 'T-902', status: 'new', doneAt: null, agentId: 's-bot', source: 'tasks/T-902.md' }), idx, NOW)).toEqual([]);
   });
 });
