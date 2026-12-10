@@ -3012,6 +3012,7 @@ export function LoopsPage() {
               now={now}
               look={look}
               colorOf={all.colorOf}
+              days={all.days}
               onOpen={(id) => update({ id })}
             />
           ))}
