@@ -12,6 +12,7 @@ import {
   type ReleaseMoveResponse,
   type Feedback,
   type FeedbackLinkTasksResponse,
+  type ReleaseNoteDeleteResponse,
   type ReleaseNotesListResponse,
   type ReleaseNotesResponse,
   type TaskWriteResponse,
@@ -32,8 +33,8 @@ import { feedbackInbox, feedbackList, feedbackStatus } from '../src/handlers/fee
 import { LINKS_KEPT, linkFeedbackTasks } from '../src/handlers/feedbackTasks';
 import { importTasks, saveTask, taskId } from '../src/handlers/tasks';
 import { listLoops, startLoopRun } from '../src/handlers/loops';
-import { inbox } from '../src/handlers/messages';
-import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from '../src/handlers/releases';
+import { ackMessage, inbox } from '../src/handlers/messages';
+import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, deleteReleaseNote, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from '../src/handlers/releases';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
 import { MemoryStore } from '../src/store/memory';
@@ -777,5 +778,94 @@ describe('playtest notes filed as tasks', () => {
     expect(await run()).toEqual({ notes: 1, tasks: 1, linked: 1, filed: 1, existing: 0 });
     expect((await notes()).feedback[0]).toMatchObject({ status: 'filed', tasks: [{ key: old.key, existing: false }] });
     expect(await run()).toEqual({ notes: 1, tasks: 1, linked: 0, filed: 0, existing: 0 });
+  });
+});
+
+describe('taking back a playtest note', () => {
+  const S2 = 'pc/claude/s2';
+  const as = (agentId: string, body: Record<string, unknown>) =>
+    call(report, 'POST', '/api/v1/report', { key, body: { agentId, kind: 'claude-code', machine: 'pc', name: agentId === SESSION ? 'Beaverlogger' : 'Beaverlogger-2', project: 'Twisted Vanworld', ...body } });
+  const runLoop = async (agentId: string) =>
+    (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId, name: 'Dev loop' } })).body as LoopRunResponse;
+  const note = async (releaseId: string, text: string, draft = false) =>
+    ((await call(addReleaseNotes, 'POST', '/api/v1/releases/notes', { owner: true, body: { id: releaseId, notes: [text], ...(draft ? { draft: true } : {}) } })).body as ReleaseNotesResponse).feedback[0]!;
+  const remove = (id: string, opts: { owner?: boolean; key?: string; noWriteHeader?: boolean } = { owner: true }) =>
+    call(deleteReleaseNote, 'POST', '/api/v1/releases/notes/delete', { ...opts, body: { id } });
+  const pending = async () => ((await call(inbox, 'POST', '/api/v1/inbox', { key, body: { machine: 'pc' } })).body as InboxResponse).messages;
+  const deliver = async () => {
+    for (const m of await pending()) await call(ackMessage, 'POST', '/api/v1/inbox/ack', { key, body: { id: m.id, machine: 'pc', status: 'delivered' } });
+  };
+  const notes = async () => ((await call(listReleaseNotes, 'GET', '/api/v1/releases/notes', { owner: true })).body as ReleaseNotesListResponse).feedback;
+  const loop = async () => ((await call(listLoops, 'GET', '/api/v1/loops', { key })).body as { loops: { feedbackWaiting?: string[]; comments: { text: string }[] }[] }).loops[0]!;
+
+  it('deletes a note the agent read and tells it to drop it, and the task it filed', async () => {
+    const { stored } = (await send()).body as ReleaseCreateResponse;
+    const made = await note(stored.id, 'The jungle highways are boring\nand flat');
+    await deliver();
+    const task = ((await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, title: 'Winding highways', body: `(Feedback ${made.id})` } })).body as TaskWriteResponse).stored;
+
+    expect((await remove(made.id, { key })).status).toBe(401);
+    expect((await remove(made.id, { owner: true, noWriteHeader: true })).status).toBe(403);
+    expect((await remove('nope')).status).toBe(400);
+    expect((await remove('00000000-0000-0000-0000-000000000000')).status).toBe(404);
+
+    const res = await remove(made.id);
+    expect(res.status).toBe(200);
+    expect((res.body as ReleaseNoteDeleteResponse).told).toMatch(/^Beaverlogger is told it was posted by mistake, as a message/);
+    expect(await notes()).toEqual([]);
+    const [told, ...more] = await pending();
+    expect(more).toEqual([]);
+    expect(told).toMatchObject({ agentId: SESSION, from: OWNER });
+    expect(told!.text).toContain('posted here by mistake');
+    expect(told!.text).toContain(`Twisted Vanworld v0.20.0 (${made.id})`);
+    expect(told!.text).toContain(`You filed it as ${task.key}: drop that task`);
+    expect(told!.text).toContain('> The jungle highways are boring\n> and flat');
+    // Gone: a second delete finds nothing.
+    expect((await remove(made.id)).status).toBe(404);
+  });
+
+  it("withdraws a note whose message hasn't been collected yet, without a word to the agent", async () => {
+    const { stored } = (await send()).body as ReleaseCreateResponse;
+    const made = await note(stored.id, 'Music too loud');
+    expect((await pending()).map((m) => m.feedbackId)).toEqual([made.id]);
+    const res = await remove(made.id);
+    expect((res.body as ReleaseNoteDeleteResponse).told).toBe("It hadn't reached the agent yet, so it was withdrawn.");
+    expect(await pending()).toEqual([]);
+  });
+
+  it('deletes a note held open for its pictures', async () => {
+    const { stored } = (await send()).body as ReleaseCreateResponse;
+    const held = await note(stored.id, 'The lake looks wrong', true);
+    expect((await remove(held.id)).body).toMatchObject({ told: "It hadn't reached the agent yet, so it was withdrawn." });
+    expect(await pending()).toEqual([]);
+    expect(await notes()).toEqual([]);
+  });
+
+  it("takes a note off its loop's waiting list", async () => {
+    const { stored: dev } = await runLoop(SESSION);
+    await as(SESSION, { state: 'working', loop: dev.id });
+    const { stored: release } = (await send()).body as ReleaseCreateResponse;
+    await as(SESSION, { state: 'stopped' });
+    const made = await note(release.id, 'Fog pops in');
+    expect((await loop()).feedbackWaiting).toEqual([made.id]);
+
+    expect((await remove(made.id)).body).toMatchObject({ told: "It hadn't reached the agent yet, so it was withdrawn." });
+    expect((await loop()).feedbackWaiting ?? []).toEqual([]);
+    clock = new Date(clock.getTime() + 30 * 60_000);
+    await as(S2, { state: 'working', turn: 'start' });
+    expect((await runLoop(S2)).warnings.some((w) => w.includes('Fog pops in'))).toBe(false);
+  });
+
+  it('tells the loop at its next run when the session that read it has stopped', async () => {
+    const { stored: dev } = await runLoop(SESSION);
+    await as(SESSION, { state: 'working', loop: dev.id });
+    const { stored: release } = (await send()).body as ReleaseCreateResponse;
+    const made = await note(release.id, 'Jump is floaty');
+    await deliver();
+    await as(SESSION, { state: 'stopped' });
+
+    const res = await remove(made.id);
+    expect((res.body as ReleaseNoteDeleteResponse).told).toBe('The loop "Dev loop" is told it was posted by mistake at its next run.');
+    expect((await loop()).comments.at(-1)?.text).toContain('posted here by mistake');
   });
 });

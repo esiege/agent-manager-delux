@@ -373,6 +373,13 @@ export class CosmosStore implements Store {
   async putFeedback(feedback: Feedback) {
     await (await this.c('blockers')).items.upsert(feedback);
   }
+  async deleteFeedback(id: string) {
+    try {
+      await (await this.c('blockers')).item(id, id).delete();
+    } catch (e) {
+      if ((e as { code?: number }).code !== 404) throw e; // already gone
+    }
+  }
   // Blockers stored before feedback have no history: open ones are still open, answered ones done.
   async listFeedback(since: string) {
     const docs = await this.query<Feedback>(

@@ -1819,6 +1819,18 @@ export interface ReleaseNotesResponse {
   feedback: Feedback[];
 }
 
+/**
+ * POST /api/v1/releases/notes/delete {"id"}, as the owner: takes back a playtest note (posted on
+ * the wrong release, say). It's deleted with its pictures. One that hasn't reached the agent yet is
+ * withdrawn; the agent that may have read one is told it was posted by mistake.
+ */
+export interface ReleaseNoteDeleteResponse {
+  /** The note's id. */
+  id: string;
+  /** What became of it for the agent, in a sentence, for the page to show. */
+  told: string;
+}
+
 export interface ReleaseCreateResponse extends WriteResponse<Release> {
   /** True when this game and version were sent before, so this updated it. */
   updated: boolean;

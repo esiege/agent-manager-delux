@@ -149,6 +149,8 @@ export interface Store {
   /** Requests stored as blockers, before feedback, come back as Feedback (feedbackFromStored). */
   getFeedback(id: string): Promise<Feedback | null>;
   putFeedback(feedback: Feedback): Promise<void>;
+  /** Gone for good: a playtest note the owner took back. Its files are the caller's to delete. */
+  deleteFeedback(id: string): Promise<void>;
   /** Requests not closed or followed up, and those changed at or after `since`, newest first. */
   listFeedback(since: string): Promise<Feedback[]>;
   /** One machine key's requests that aren't closed or followed up, newest first. */

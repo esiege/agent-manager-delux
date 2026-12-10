@@ -11,6 +11,7 @@ import {
   LOOP_ID,
   maskSecrets,
   releasedAtOf,
+  releaseNameOf,
   releaseTypeOf,
   RELEASE_TYPES,
   validateRelease,
@@ -27,8 +28,10 @@ import {
   taskKeysInMarkdown,
   type Agent,
   type AgentEvent,
+  type Feedback,
   type IncomingRelease,
   type IncomingReleasesResponse,
+  type Loop,
   type PlanStory,
   type ReleasePlan,
   type ReleaseCancelResponse,
@@ -41,6 +44,7 @@ import {
   type ReleaseLoopResponse,
   type ReleaseMoveResponse,
   type ReleaseNotesListResponse,
+  type ReleaseNoteDeleteResponse,
   type ReleaseNotesResponse,
   type ReleaseScreenshot,
   type ReleasesResponse,
@@ -49,9 +53,9 @@ import {
 import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import type { MediaStore } from '../store/media';
-import { fileName, looksLike, moveReleaseNotes, parseRange, playtestNote } from './feedback';
+import { dropMedia, fileName, looksLike, moveReleaseNotes, parseRange, playtestNote } from './feedback';
 import { postOwnerComment } from './loops';
-import { queueMessage, whyNoMessages } from './messages';
+import { preview, queueMessage, whyNoMessages } from './messages';
 import { postComment, projectOf, taskProjectId } from './taskProjects';
 import { addOwnerTask, finishTask, taskId, taskPage } from './tasks';
 
@@ -302,6 +306,95 @@ export const addReleaseNotes: Handler = async (req, ctx) => {
   for (const note of notes) feedback.push(await playtestNote(ctx, release, owner.login, note, url, raw.draft !== true));
   const body: ReleaseNotesResponse = { feedback };
   return ok(body, 201);
+};
+
+/** Playtest notes are feedback requests: their ids are UUIDs. */
+const NOTE_ID = /^[0-9a-f-]{36}$/;
+
+/**
+ * Withdraws a playtest note that hasn't reached the agent: its message not collected yet, or it
+ * waits for its loop's next run. True when it hadn't reached the agent (or never went: held open
+ * for its pictures). Gives the loop as it is after, for the caller to tell.
+ */
+async function withdrawNote(ctx: Ctx, f: Feedback, at: string): Promise<{ unread: boolean; loop: Loop | null }> {
+  let unread = f.status === 'open';
+  if (f.status === 'sent' && f.messageId) {
+    const [m] = await ctx.store.getMessages([f.messageId]).catch(() => []);
+    // Expired, it may have been read from the agent's feedback list instead: not withdrawn.
+    if (m && m.status === 'pending' && m.expiresAt > at) {
+      await ctx.store.putMessage({ ...m, status: 'failed', doneAt: at, reason: 'Withdrawn: the playtest note it carried was deleted' });
+      unread = true;
+    }
+  }
+  let loop = f.loop ? await ctx.store.getLoop(f.loop.id) : null;
+  if (loop?.feedbackWaiting?.includes(f.id)) {
+    loop = { ...loop, feedbackWaiting: loop.feedbackWaiting.filter((id) => id !== f.id) };
+    await ctx.store.putLoop(loop);
+    if (f.status === 'sent') unread = true;
+  }
+  return { unread, loop };
+}
+
+/** Tells the agent that has a deleted note to drop it: its session, or else its loop. Gives what happened, for the page. */
+async function tellNoteDeleted(ctx: Ctx, f: Feedback, loop: Loop | null, by: string, now: Date): Promise<string> {
+  const release = f.release ? await ctx.store.getRelease(f.release) : null;
+  const where = release ? `${releaseNameOf(release)} ${release.version}` : (f.group ?? 'a release');
+  const note = f.response?.note ?? f.draft?.note ?? f.title;
+  const quoted = note.length > 300 ? `${note.slice(0, 299)}…` : note;
+  const tasks = (f.tasks ?? []).filter((t) => !t.existing).map((t) => t.key);
+  const text =
+    `${by} deleted a playtest note they posted on ${where} (${f.id}): it was meant for another release, posted here by mistake. ` +
+    `Drop it: don't act on it any further, and stop any work you started for it.` +
+    (tasks.length ? ` You filed it as ${tasks.join(', ')}: drop ${tasks.length === 1 ? 'that task' : 'those tasks'} (agentctl tasks drop <key> --note "Playtest note posted on the wrong release").` : '') +
+    ` If it belongs on another release, they'll post it there and it reaches you as a new note.\n\nThe note was:\n> ${quoted.replace(/\r?\n/g, '\n> ')}`;
+  const agent = await ctx.store.getAgent(f.agentId);
+  const refused = agent ? whyNoMessages(agent, now) : 'the session that had it is gone';
+  if (agent && !refused) {
+    await queueMessage(ctx, agent, text, by, `Playtest note deleted by ${by}: ${preview(f.title)}`);
+    return `${agent.name} is told it was posted by mistake, as a message. It arrives if messages are on for ${agent.machine}.`;
+  }
+  // Its loop, or the one its session ran, as answers go (answerToLoop).
+  const ran = loop ?? (agent?.loopRan ? await ctx.store.getLoop(agent.loopRan.id) : null);
+  if (ran) {
+    const posted = await postOwnerComment(ctx, ran, by, text, now);
+    await ctx.store.putLoop(posted.loop);
+    const name = ran.title || ran.name;
+    return posted.comment.sentNow ? `The loop "${name}" is told it was posted by mistake, as a message.` : `The loop "${name}" is told it was posted by mistake at its next run.`;
+  }
+  return `The agent wasn't told: ${refused!.charAt(0).toLowerCase()}${refused!.slice(1)}. It won't get the note from now on.`;
+}
+
+/**
+ * POST /api/v1/releases/notes/delete {"id"}: the owner takes back a playtest note, posted on the
+ * wrong release, say. It goes for good, with its pictures. One that hasn't reached the agent yet is
+ * withdrawn; the agent that may have read it is told it was posted by mistake and to drop it.
+ */
+export const deleteReleaseNote: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = readJson(req, 4096) as { id?: unknown } | null;
+  if (typeof raw?.id !== 'string' || !NOTE_ID.test(raw.id)) throw new HttpError(400, 'id is required: the playtest note to delete');
+  const f = await ctx.store.getFeedback(raw.id);
+  if (!f?.release) throw new HttpError(404, `No playtest note with id ${raw.id}`);
+  const now = ctx.now();
+  const at = now.toISOString();
+  const { unread, loop } = await withdrawNote(ctx, f, at);
+  const told = unread ? "It hadn't reached the agent yet, so it was withdrawn." : await tellNoteDeleted(ctx, f, loop, owner.login, now);
+  await ctx.store.deleteFeedback(f.id);
+  await dropMedia(ctx, f.id, [...f.media, ...(f.answerMedia ?? [])]);
+  const event: AgentEvent = {
+    id: randomUUID(),
+    agentId: f.agentId,
+    type: 'feedback',
+    at,
+    receivedAt: at,
+    state: null,
+    activity: `Playtest note deleted by ${owner.login} (posted on the wrong release): ${preview(f.title)}`,
+    link: null,
+    details: null,
+  };
+  await ctx.store.addEvents([event]);
+  const body: ReleaseNoteDeleteResponse = { id: f.id, told };
+  return ok(body);
 };
 
 /**

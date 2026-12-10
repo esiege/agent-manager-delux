@@ -316,6 +316,10 @@ export class MemoryStore implements Store {
     this.prune();
     this.save();
   }
+  async deleteFeedback(id: string) {
+    this.feedback.delete(id);
+    this.save();
+  }
   async listFeedback(since: string) {
     return structuredClone(
       [...this.feedback.values()]
