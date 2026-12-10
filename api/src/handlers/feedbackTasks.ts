@@ -41,6 +41,9 @@ const sameTask = (a: Pick<FeedbackTaskLink, 'project' | 'key'>, b: Pick<Feedback
 /** The statuses a note is being worked in: it should have a task. */
 const WORKING: readonly FeedbackStatus[] = ['sent', 'viewed', 'planning', 'implementing'];
 
+/** The last line of a made task's description: how a catch-up knows one whose note lost its link. */
+const MADE_LINE = '- Made by Agent Manager Delux when the note was sent, so the note never waits without a task.';
+
 /** The manager, when it changes a task on its own. */
 const MANAGER: Who = { by: 'Agent Manager Delux', agentId: null, agentName: null, keyName: null };
 
@@ -91,7 +94,7 @@ export function noteTaskInput(f: Feedback): TaskInput {
     '',
     '## Notes',
     '',
-    '- Made by Agent Manager Delux when the note was sent, so the note never waits without a task.',
+    MADE_LINE,
   ].join('\n');
   return {
     title,
@@ -147,6 +150,18 @@ export async function dropNoteTask(ctx: Ctx, f: Feedback, why: string): Promise<
   return (await finishTask(ctx, made.project, made.key, MANAGER, why, 'dropped')) ? made.key : null;
 }
 
+/**
+ * A task that cites a note, linked to it: as its made task when the manager made it for the note and
+ * the note lost the link (a catch-up cut short before it stored the note), else as fileAsTask does.
+ * A made task of a note that has another made task isn't linked. Null when nothing changes.
+ */
+function linkCited(f: Feedback, task: Pick<Task, 'project' | 'key' | 'title' | 'body' | 'createdAt'>, by: string, at: string): Feedback | null {
+  if (!task.body?.includes(MADE_LINE)) return fileAsTask(f, task, by, at);
+  if (madeTaskOf(f) || f.tasks?.some((l) => sameTask(l, task)) || f.replacedTasks?.some((l) => sameTask(l, task))) return null;
+  if (f.tasks?.length || !WORKING.includes(f.status)) return fileAsTask(f, task, by, at);
+  return { ...f, tasks: [{ project: task.project, key: task.key, title: task.title, at, existing: false, made: true }] };
+}
+
 /** Links the playtest notes a saved task cites. Returns how many it linked. */
 export async function linkCitedNotes(ctx: Ctx, task: Pick<Task, 'project' | 'key' | 'title' | 'body' | 'createdAt'>, by: string, at: string): Promise<number> {
   let linked = 0;
@@ -154,7 +169,7 @@ export async function linkCitedNotes(ctx: Ctx, task: Pick<Task, 'project' | 'key
     const found = await ctx.store.getFeedback(id);
     // Only notes: a task citing an agent's own question (a before/after check) wasn't filed from it.
     if (!found?.release) continue;
-    const next = fileAsTask(found, task, by, at);
+    const next = linkCited(found, task, by, at);
     if (!next) continue;
     await ctx.store.putFeedback(await giveWay(ctx, next));
     linked++;
@@ -181,7 +196,7 @@ export const linkFeedbackTasks: Handler = async (req, ctx) => {
     for (const id of feedbackIdsIn(task.body).slice(0, CITED_PER_TASK)) {
       const note = notes.get(id);
       if (!note) continue;
-      const next = fileAsTask(note, task, task.agentName ?? 'Agent Manager Delux', at);
+      const next = linkCited(note, task, task.agentName ?? 'Agent Manager Delux', at);
       if (!next) continue;
       if (next.status === 'filed' && note.status !== 'filed') filed++;
       notes.set(id, next);
@@ -207,17 +222,17 @@ export const linkFeedbackTasks: Handler = async (req, ctx) => {
     notes.set(id, { ...note, tasks: tasksNow });
     changed.add(id);
   }
-  // Notes still being worked on with no task: theirs now, as a sent note gets one.
+  for (const id of changed) await ctx.store.putFeedback(notes.get(id)!);
+  // Notes still being worked on with no task: theirs now, as a sent note gets one. Each is stored
+  // with its task, so a run cut short leaves no task without its note (and the next run links any).
   const book: TaskKeyBook = new Map();
   let given = 0;
-  for (const [id, note] of notes) {
+  for (const note of notes.values()) {
     const next = await giveNoteTask(ctx, note, at, book);
     if (next === note) continue;
-    notes.set(id, next);
-    changed.add(id);
+    await ctx.store.putFeedback(next);
     given++;
   }
-  for (const id of changed) await ctx.store.putFeedback(notes.get(id)!);
   const body: FeedbackLinkTasksResponse = { notes: notes.size, tasks: tasks.length, linked, filed, existing, made: given };
   return ok(body);
 };

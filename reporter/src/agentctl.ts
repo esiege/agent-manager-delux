@@ -865,7 +865,8 @@ async function feedbackStatusCommand(positional: string[], flags: Record<string,
 
 /** `agentctl feedback link-tasks`: links playtest notes to the tasks that cite them, for tasks saved before that was done. */
 async function feedbackLinkTasksCommand(flags: Record<string, string>) {
-  const res = await post<FeedbackLinkTasksResponse>(loadConfig(), '/feedback/link-tasks', {});
+  // It reads every note and task, and may add tasks: longer than a usual call.
+  const res = await post<FeedbackLinkTasksResponse>(loadConfig(), '/feedback/link-tasks', {}, 120_000);
   if ('json' in flags) {
     console.log(JSON.stringify(res));
     return;
