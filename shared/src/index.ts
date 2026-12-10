@@ -13,6 +13,7 @@ export * from './loopReview';
 export * from './loopAttribution';
 export * from './projectSettings';
 export * from './releaseSettings';
+export * from './incomingRelease';
 export * from './loopDraft';
 export * from './tasks';
 export * from './taskReview';

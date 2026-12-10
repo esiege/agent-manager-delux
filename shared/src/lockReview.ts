@@ -261,7 +261,7 @@ export function lockOnly(report: LocksResponse, key: string): LocksResponse {
 }
 
 /** Whether a review is about this lock: one of the groups it had then is one of the lock's now. */
-export function lockReviewIsOn(review: Pick<LockReview, 'lock' | 'lockGroups'>, lock: Pick<LockTotal, 'key' | 'groups'>): boolean {
+export function lockReviewIsOn(review: Pick<LockReview, 'lock' | 'lockGroups'>, lock: { key: string; groups: readonly LockGroup[] }): boolean {
   if (!review.lock) return false;
   if (lockKey(review.lock) === lock.key) return true;
   const now = new Set(lock.groups.map(lockKey));

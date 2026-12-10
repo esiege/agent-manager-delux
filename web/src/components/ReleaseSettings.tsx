@@ -98,7 +98,20 @@ function Preview({ plan, loading }: { plan: ReleasePlan | null; loading: boolean
   );
 }
 
-export function ReleaseSettings({ opened, onClose, games, initialGame }: { opened: boolean; onClose: () => void; games: string[]; initialGame: string | null }) {
+export function ReleaseSettings({
+  opened,
+  onClose,
+  games,
+  initialGame,
+  onRequested,
+}: {
+  opened: boolean;
+  onClose: () => void;
+  games: string[];
+  initialGame: string | null;
+  /** After Request one now: the Releases tab shows it as incoming. */
+  onRequested?: () => void;
+}) {
   const [records, setRecords] = useState<ReleaseSettingsRecord[] | null>(null);
   const [game, setGame] = useState<string>(EVERY_GAME);
   const [draft, setDraft] = useState<ReleaseSettingsValues>(DEFAULT_RELEASE_SETTINGS);
@@ -176,6 +189,7 @@ export function ReleaseSettings({ opened, onClose, games, initialGame }: { opene
     try {
       const res = await api.requestRelease(game);
       setPlan(res.plan);
+      onRequested?.();
       if (res.created) notifySuccess(res.delivery);
       else notifyInfo(res.delivery, 'Already asked for');
     } catch (e) {

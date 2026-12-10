@@ -17,6 +17,7 @@ import {
   type TaskWriteResponse,
   type ReleasePlan,
   type ReleaseRequestResponse,
+  type IncomingReleasesResponse,
   type ReleaseSettingsResponse,
   type ReleasesResponse,
   DEFAULT_RELEASE_SETTINGS,
@@ -31,7 +32,7 @@ import { LINKS_KEPT, linkFeedbackTasks } from '../src/handlers/feedbackTasks';
 import { importTasks, saveTask, taskId } from '../src/handlers/tasks';
 import { listLoops, startLoopRun } from '../src/handlers/loops';
 import { inbox } from '../src/handlers/messages';
-import { addReleaseNotes, addReleaseScreenshot, createRelease, setReleaseLoop, deleteRelease, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from '../src/handlers/releases';
+import { addReleaseNotes, addReleaseScreenshot, createRelease, setReleaseLoop, deleteRelease, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from '../src/handlers/releases';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
 import { MemoryStore } from '../src/store/memory';
@@ -551,6 +552,36 @@ describe('release settings and the plan', () => {
     expect((await plan()).due).toBe(true);
     await call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project: 'Twisted Vanworld', key: 'T-2', status: 'dropped' } });
     expect(await plan()).toMatchObject({ due: false, requested: null });
+  });
+
+  it('lists a requested release as incoming, with where it is and when it should be out, until it goes out', async () => {
+    const incoming = async () => (await call(listIncomingReleases, 'GET', '/api/v1/releases/incoming', { owner: true })).body as IncomingReleasesResponse;
+    const ask = () => call(requestRelease, 'POST', '/api/v1/releases/request', { owner: true, body: { game: 'Twisted Vanworld' } });
+    await send({ version: 'v0.20.0' });
+    expect((await incoming()).incoming).toEqual([]);
+
+    clock = new Date('2026-11-17T12:00:00Z');
+    await ask();
+    let got = (await incoming()).incoming;
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ game: 'Twisted Vanworld', next: 'v0.20.1', stage: 'waiting', pickup: null, eta: null, task: { key: 'T-1', status: 'new' }, workMinutes: 30, workMeasured: false });
+    expect(got[0]!.basis).toMatch(/it has no loops/);
+
+    clock = new Date('2026-11-17T12:10:00Z');
+    await call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project: 'Twisted Vanworld', key: 'T-1', status: 'doing' } });
+    got = (await incoming()).incoming;
+    expect(got[0]).toMatchObject({ stage: 'releasing', eta: '2026-11-17T12:40:00.000Z', task: { status: 'doing', startedAt: '2026-11-17T12:10:00.000Z' } });
+
+    clock = new Date('2026-11-17T12:50:00Z');
+    await send({ version: 'v0.20.1' });
+    expect((await incoming()).incoming).toEqual([]);
+
+    // The next one is timed by the one that went out: 40 minutes from start to release.
+    clock = new Date('2026-11-18T12:00:00Z');
+    await ask();
+    await call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project: 'Twisted Vanworld', key: 'T-2', status: 'doing' } });
+    expect((await incoming()).incoming[0]).toMatchObject({ workMinutes: 40, workMeasured: true, eta: '2026-11-18T12:40:00.000Z' });
+    expect((await call(listIncomingReleases, 'GET', '/api/v1/releases/incoming?game=Elsewhere', { owner: true })).body).toMatchObject({ incoming: [] });
   });
 
   it('warns about a new release that raises the major version, or a minor one too early', async () => {

@@ -11,8 +11,10 @@
 // with where the task is now. One linked to a task that was there before it shows "Task already
 // exists" and links to that task.
 // Release settings (the header button): each game's cadence and versioning rules (ReleaseSettings.tsx).
+// Incoming releases, above the list: the ones asked for with Request one now that haven't gone out,
+// with when each should be out (IncomingReleases.tsx).
 
-import { LIMITS, feedbackStatusLabel, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type TaskSummary } from '@agent-manager-delux/shared';
+import { LIMITS, feedbackStatusLabel, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type TaskSummary } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, FileButton, Group, Paper, Select, Stack, Switch, Text, Textarea, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconPlus, IconSettings, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -22,6 +24,7 @@ import remarkGfm from 'remark-gfm';
 import { MediaStrip } from '../components/FeedbackCard';
 import { FeedbackTaskLinks, feedbackStatusColor, taskLinkKey } from '../components/FeedbackProgress';
 import { FilterBar } from '../components/FilterBar';
+import { IncomingReleases } from '../components/IncomingReleases';
 import { PageHeader } from '../components/PageHeader';
 import { ReleaseSettings } from '../components/ReleaseSettings';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
@@ -39,6 +42,7 @@ const FOLD_LINES = 14;
 
 const loadReleases = (signal: AbortSignal) => api.releases(signal);
 const loadNotes = (signal: AbortSignal) => api.releaseNotes(signal);
+const loadIncoming = (signal: AbortSignal) => api.incomingReleases(signal);
 
 const projectOf = (r: Release) => r.project ?? r.agentName;
 
@@ -561,6 +565,7 @@ function ReleaseCard(props: ReleaseCardProps) {
 export function ReleasesPage() {
   const { data, error, updatedAt, refresh } = usePolling<ReleasesResponse>('releases', loadReleases, { intervalMs: POLL_MS });
   const notesPoll = usePolling<ReleaseNotesListResponse>('release-notes', loadNotes, { intervalMs: POLL_MS });
+  const incomingPoll = usePolling<IncomingReleasesResponse>('releases-incoming', loadIncoming, { intervalMs: POLL_MS });
   const { params, update } = useUrlState();
   const focusId = params.get('id');
   const latestOnly = params.get('show') === 'latest';
@@ -618,6 +623,7 @@ export function ReleasesPage() {
   const agentName = pickIn('agent', agentNames);
   const machine = pickIn('pc', machines);
   const activeCount = [game, type, agentName, machine].filter(Boolean).length;
+  const incoming = (incomingPoll.data?.incoming ?? []).filter((i) => !game || i.game.toLowerCase() === game.toLowerCase());
   const shown = everything.filter(
     (r) =>
       (!latestOnly || latestIds.has(r.id)) &&
@@ -652,7 +658,12 @@ export function ReleasesPage() {
           Release settings
         </Button>
       </PageHeader>
-      <ReleaseSettings opened={settingsOpen} onClose={() => setSettingsOpen(false)} games={games} initialGame={game} />
+      <ReleaseSettings opened={settingsOpen} onClose={() => setSettingsOpen(false)} games={games} initialGame={game} onRequested={incomingPoll.refresh} />
+      {Boolean(incoming.length) && (
+        <Box maw={960} mb="md">
+          <IncomingReleases items={incoming} />
+        </Box>
+      )}
       {!data ? (
         error ? (
           <LoadError message={error.message} onRetry={refresh} />
