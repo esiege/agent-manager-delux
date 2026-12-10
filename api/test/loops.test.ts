@@ -1105,6 +1105,33 @@ describe('loops', () => {
     expect((await call(agentCommentOnLoop, 'POST', '/api/v1/loops/agent-comment', { key, body: { agentId: SESSION, loop: stored.id, text: ' ' } })).status).toBe(400);
   });
 
+  it("posts a loop's answer to an agent's comment back into that agent's session", async () => {
+    const messages = async () => ((await call(inbox, 'POST', '/api/v1/inbox', { key, body: { machine: 'pc' } })).body as { messages: { text: string; agentId: string }[] }).messages;
+    const { stored } = await run({ cadenceSeconds: 1800 });
+    const asker = 'pc/claude/s2';
+    await call(report, 'POST', '/api/v1/report', { key, body: { agentId: asker, kind: 'claude-code', machine: 'pc', name: 'Otter', project: 'Agent Manager', state: 'working' } });
+    const comment = ((await call(agentCommentOnLoop, 'POST', '/api/v1/loops/agent-comment', { key, body: { agentId: asker, loop: stored.id, text: 'Which process do the Build jobs wait for?' } })).body as { stored: LoopComment }).stored;
+    expect(comment).toMatchObject({ from: 'Otter', byAgent: true, fromAgentId: asker });
+    tick(1);
+    const res = await call(replyLoopComment, 'POST', '/api/v1/loops/reply', { key, body: { loop: stored.id, comment: comment.id, text: 'The Unreal Engine build.' } });
+    expect((res.body as WriteResponse<Loop>).warnings).toEqual([]);
+    const back = (await messages()).filter((m) => m.agentId === asker);
+    expect(back.map((m) => m.text)).toEqual([
+      `The loop "Balance pass" (Twisted Vanworld) answered your comment ${comment.id} (Agent Manager Delux, Loops tab).
+
+You asked: Which process do the Build jobs wait for?
+
+Its answer:
+The Unreal Engine build.`,
+    ]);
+    expect((await loops())[0]!.comments.find((c) => c.id === comment.id)).toMatchObject({ reply: 'The Unreal Engine build.', replySentAt: '2026-11-30T12:01:00.000Z' });
+    // A session that's gone gets nothing; the answer waits on the Loops tab, and the loop is told so.
+    await call(report, 'POST', '/api/v1/report', { key, body: { agentId: asker, kind: 'claude-code', machine: 'pc', state: 'stopped' } });
+    const later = await call(replyLoopComment, 'POST', '/api/v1/loops/reply', { key, body: { loop: stored.id, comment: comment.id, text: 'And the Tests jobs too.' } });
+    expect((later.body as WriteResponse<Loop>).warnings).toEqual(["Otter's session doesn't take messages now, so your answer waits on the Loops tab."]);
+    expect((await messages()).filter((m) => m.agentId === asker)).toHaveLength(1);
+  });
+
   it('counts a run from the start of the request it was started in', async () => {
     tick(30);
     await send({ state: 'working', turn: 'start' });

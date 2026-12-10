@@ -301,7 +301,8 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       job takes the story the loop's session is on, which may be another of its tasks.
   agentctl loop comment "<loop name or id>" "<text>" [--game <name>]
       Leaves a comment on another loop, marked as from you (not the person). Its agent gets it
-      at the loop's next run and answers with loop reply.
+      at the loop's next run and answers with loop reply; the answer comes back into your
+      session as a message, so carry on meanwhile.
   agentctl loop new "<name>" --on <PC> --asked [--game <name>] [--every 20m] [--goal "<line>"] [--lead]
                   [--model <model>] [--effort <level>] (--instructions "<Markdown>" | --instructions-file <file>)
       Only when the person asked you for a new loop, in their own words: it's made with these
@@ -1213,7 +1214,10 @@ async function loopCommand(args: ParsedArgs) {
     const s = findCallingSession();
     const loop = await jobLoop(config, name, project);
     const res = await post<WriteResponse<LoopComment>>(config, '/loops/agent-comment', { agentId: s.agentId, loop, text });
-    console.log(`Comment ${res.stored.id} left on the loop, marked as from you (${res.stored.from}). It's handed over at the loop's next run.`);
+    console.log(
+      `Comment ${res.stored.id} left on the loop, marked as from you (${res.stored.from}). It's handed over at the loop's next run; ` +
+        `its answer comes back into this session as a message (if messages are on for this PC) and shows on the Loops tab. No need to wait for it.`,
+    );
     return;
   }
 

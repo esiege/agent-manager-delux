@@ -920,17 +920,36 @@ export const replyLoopComment: Handler = async (req, ctx) => {
   if (!result.ok) return fail(400, result.error);
   const input = result.value;
   const found = await loopOr404(ctx, input.loop);
-  if (!found.comments.some((c) => c.id === input.comment)) throw new HttpError(404, `No comment with id ${input.comment} on this loop`);
-  const at = ctx.now().toISOString();
+  const asked = found.comments.find((c) => c.id === input.comment);
+  if (!asked) throw new HttpError(404, `No comment with id ${input.comment} on this loop`);
+  const now = ctx.now();
+  const at = now.toISOString();
+  const text = maskSecrets(input.text);
+  // An agent's question is answered in its own session too, so it needn't watch the Loops tab.
+  const replySentAt = asked.fromAgentId ? await sendReplyBack(ctx, found, asked, text, now) : null;
   const loop: Loop = {
     ...found,
-    comments: found.comments.map((c) => (c.id === input.comment ? { ...c, reply: addReply(c.reply, maskSecrets(input.text)), repliedAt: at, deliveredAt: c.deliveredAt ?? at } : c)),
+    comments: found.comments.map((c) =>
+      c.id === input.comment ? { ...c, reply: addReply(c.reply, text), repliedAt: at, deliveredAt: c.deliveredAt ?? at, ...(replySentAt ? { replySentAt } : {}) } : c,
+    ),
     updatedAt: at,
   };
   await ctx.store.putLoop(loop);
-  const body: WriteResponse<Loop> = { ok: true, test: false, stored: loop, warnings: result.warnings };
+  const warnings = asked.fromAgentId && !replySentAt ? [...result.warnings, `${asked.from}'s session doesn't take messages now, so your answer waits on the Loops tab.`] : result.warnings;
+  const body: WriteResponse<Loop> = { ok: true, test: false, stored: loop, warnings };
   return ok(body);
 };
+
+/** Posts a loop's answer into the session of the agent that asked, when it takes messages: when it was sent, or null. */
+async function sendReplyBack(ctx: Ctx, loop: Loop, asked: LoopComment, reply: string, now: Date): Promise<string | null> {
+  const agent = await ctx.store.getAgent(asked.fromAgentId!);
+  if (!agent || agent.id === loop.agentId || whyNoMessages(agent, now)) return null;
+  const message =
+    `The loop "${loop.name}"${loop.project ? ` (${loop.project})` : ''} answered your comment ${asked.id} (Agent Manager Delux, Loops tab).\n\n` +
+    `You asked: ${preview(asked.text)}\n\nIts answer:\n${reply}`;
+  await queueMessage(ctx, agent, message, loop.name, `Answer from the loop ${loop.name}: ${preview(reply)}`);
+  return now.toISOString();
+}
 
 /** GET /api/v1/loops: every loop, latest run first. */
 export const listLoops: Handler = async (req, ctx) => {
@@ -1222,6 +1241,7 @@ export const agentCommentOnLoop: Handler = async (req, ctx) => {
     text: maskSecrets(raw.text.trim()),
     from: agent.name,
     byAgent: true,
+    fromAgentId: agent.id,
     at,
     sentNow: false,
     deliveredAt: null,

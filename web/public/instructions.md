@@ -11,6 +11,7 @@ The update log, newest first. After an update, read from the top down to the ver
 ### Version 32 · 2026-12-09
 
 - **Say which task a queued job is for.** The **Locks** tab now shows, for each lock, what holds it now and for which task, and the tasks that held it most. A job takes the task its queue names: `agentctl loop job queue Build --lock "unreal build" --task T-12` (or `AGENT_MANAGER_TASK` in the queue script's environment). Without one, it takes the story the loop's session is on when it queues the job, which is wrong when the loop has several tasks going. **If this project has a queue or lock script that reports jobs, have it pass the task each job is for**, as well as the process it waits for (`--lock`). The person can also name a lock's process on the tab ("Unreal Engine build") and say what it is.
+- **A loop's answer to your comment comes back to you.** When you ask another loop something (`agentctl loop comment`), its answer is posted into your session as a message, if messages are on for this PC. Don't wait or check the Loops tab for it: carry on, and act on the answer when it arrives.
 
 ### Version 31 · 2026-12-09
 
@@ -377,8 +378,9 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    - **What the person says the loop is for**: the name they gave it on the tab and their one
      line on what it does. Keep the loop's work to that. A duty that doesn't fit (another loop's
      job, an errand for one, a new kind of work) goes to the loop it belongs to
-     (`agentctl loop comment`) or to the person on the Feedback tab, not into this loop's
-     instructions. If the instructions already ask for work outside it, ask the person once.
+     (`agentctl loop comment`, whose answer comes back into your session as a message) or to
+     the person on the Feedback tab, not into this loop's instructions. If the instructions
+     already ask for work outside it, ask the person once.
    - **No tagline**, while the loop has none: write the line under its name on the Loops tab,
      for the person, in plain words (one or two short sentences, at most 200 characters): what
      the loop works on and what it makes or fixes, then how it goes about it or what they see
