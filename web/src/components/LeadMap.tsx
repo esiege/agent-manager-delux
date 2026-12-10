@@ -4,13 +4,14 @@
 // now; and from each loop a ribbon as wide as the effort points of the tasks it owns (its tasks' Loop:
 // line, from the Tasks tab) on to where they stand: to do, in progress, blocked, or done in 24 hours.
 // Folded (always, on each visit to the tab: the cards come first) it's "Dispatch":
-// the map in small (out from the lead, fanned to each loop, gathered by where the tasks stand), and
-// two lines on what's moving and what's stuck.
+// the map in small (out from the lead in the loops' status colors, fanned to each loop, gathered by
+// where the tasks stand), and two lines on what's moving and what's stuck. Open, the ribbons from the
+// lead all leave from inside its box: their bundle is squeezed there to fit, and fans out to the loops.
 
 import { LOOP_MODELS, formatQueue, loopQueues, openCount, pointsText, type LoopRun, type LoopView, type TaskQueue, type TasksResponse } from '@agent-manager-delux/shared';
 import { Badge, Group, Paper, Text, UnstyledButton } from '@mantine/core';
 import { IconCrown } from '@tabler/icons-react';
-import { useId, useMemo, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { METRIC_PERIODS, loopTotals, runGoing, runSections, runSpanSeconds, UNNAMED } from './LoopMetrics';
 import { formatHours } from '../lib/reporting';
@@ -22,6 +23,8 @@ const TASKS_POLL_MS = 120_000;
 const ROW_H = 82;
 /** The widest a ribbon gets: a row's height, less some air. */
 const MAX_RIBBON = ROW_H - 16;
+/** The ribbons out of the lead's box keep this far from its top and bottom edges, clear of its rounded corners. */
+const NODE_INSET = 12;
 /** A loop idle in this share of today's runs (with a few runs behind it) could take more work. */
 const IDLE_SHARE = 0.5;
 const IDLE_MIN_RUNS = 4;
@@ -80,39 +83,55 @@ function FoldIcon() {
 
 /**
  * The open map in small, for the folded panel: one bundle out of the lead fans out to a dot for each
- * loop, as thick as the effort points of the tasks it owns, and gathers again on the right by where those tasks stand
- * (to do, in progress, blocked, done in 24 h), each strand split by state as the open map's ribbons are.
+ * loop, each strand as thick as the time that loop ran in the chart's period and split into the colors
+ * of its statuses, as the open map's are; from the dots, strands as thick as the effort points of the
+ * tasks each loop owns gather again on the right by where those tasks stand (to do, in progress,
+ * blocked, done in 24 h), each split by state.
  */
-function MiniDispatch({ rows, look }: { rows: Row[]; look: (l: LoopView) => LoopLook }) {
+function MiniDispatch({ rows, look, colorOf }: { rows: Row[]; look: (l: LoopView) => LoopLook; colorOf: (name: string) => string }) {
   const n = rows.length;
-  const totals = rows.map((r) => tasksOf(r.pts));
-  const most = Math.max(1, ...totals);
-  const sum = totals.reduce((a, b) => a + b, 0) || 1;
-  const scale = Math.min(7 / most, 20 / sum);
-  // Each loop's strand is its pieces, one a state, by effort points; a loop with no tasks keeps a hairline to its dot.
-  const pieces = rows.map((r) => STATES.map((st) => (r.q[st.key] ? Math.max(0.8, r.pts[st.key] * scale) : 0)));
-  const widths = pieces.map((p) => p.reduce((a, b) => a + b, 0) || 0.8);
   const slot = n > 1 ? (MINI_H - 8) / (n - 1) : 0;
   const dots = rows.map((_, i) => (n > 1 ? 4 + i * slot : MINI_H / 2));
   // At its dot a strand narrows to fit its slot.
-  const necks = widths.map((w) => (n > 1 ? Math.min(w, slot * 0.7) : w));
+  const neck = (w: number) => (n > 1 ? Math.min(w, slot * 0.7) : w);
   const c1 = (MINI_X0 + MINI_XM) / 2;
   const c2 = (MINI_XM + MINI_X2) / 2;
 
-  // Left: the bundle out of the lead, centered on it.
-  const span = widths.reduce((a, b) => a + b, 0);
+  // Left: the bundle out of the lead, centered on it, a strand a loop by its time in runs, a piece a status; no runs keeps a hairline.
+  const secs = rows.map((r) => r.seconds);
+  const scaleIn = Math.min(7 / Math.max(1, ...secs), 20 / (secs.reduce((a, b) => a + b, 0) || 1));
+  const inWidths = secs.map((sec) => Math.max(0.8, sec * scaleIn));
+  const span = inWidths.reduce((a, b) => a + b, 0);
   let at = MINI_H / 2 - span / 2;
   const fans = rows.map((r, i) => {
+    const w = inWidths[i]!;
+    const e = neck(w);
     const s0 = at;
-    at += widths[i]!;
+    at += w;
     const cy = dots[i]!;
-    const e = necks[i]!;
+    const parts = r.seconds > 0 ? r.statuses.map(([name, sec]) => ({ name, w: sec * scaleIn })) : [{ name: '', w }];
+    let a = s0;
+    let b = cy - e / 2;
+    const bands = parts.map((pc, k) => {
+      const a0 = a;
+      const b0 = b;
+      a += pc.w;
+      b += (pc.w / w) * e;
+      return { key: `${k}-${pc.name}`, name: pc.name, d: `M${MINI_X0} ${a0} C${c1} ${a0} ${c1} ${b0} ${MINI_XM} ${b0} L${MINI_XM} ${b} C${c1} ${b} ${c1} ${a} ${MINI_X0} ${a} Z` };
+    });
     return {
-      band: `M${MINI_X0} ${s0} C${c1} ${s0} ${c1} ${cy - e / 2} ${MINI_XM} ${cy - e / 2} L${MINI_XM} ${cy + e / 2} C${c1} ${cy + e / 2} ${c1} ${at} ${MINI_X0} ${at} Z`,
+      bands,
       line: `M${MINI_X0} ${(s0 + at) / 2} C${c1} ${(s0 + at) / 2} ${c1} ${cy} ${MINI_XM} ${cy}`,
-      thin: Math.min(widths[i]!, e),
+      thin: Math.min(w, e),
     };
   });
+
+  // Right: by effort points, each loop's strand its pieces, one a state; a loop with tasks but no points keeps a hairline to its dot.
+  const totals = rows.map((r) => tasksOf(r.pts));
+  const scale = Math.min(7 / Math.max(1, ...totals), 20 / (totals.reduce((a, b) => a + b, 0) || 1));
+  const pieces = rows.map((r) => STATES.map((st) => (r.q[st.key] ? Math.max(0.8, r.pts[st.key] * scale) : 0)));
+  const widths = pieces.map((p) => p.reduce((a, b) => a + b, 0) || 0.8);
+  const necks = widths.map(neck);
 
   // Right: each state's bundle as thick as the pieces into it, the states stacked and centered together.
   const bands = STATES.map((_, k) => pieces.reduce((t, p) => t + p[k]!, 0));
@@ -157,7 +176,9 @@ function MiniDispatch({ rows, look }: { rows: Row[]; look: (l: LoopView) => Loop
           const f = fans[i]!;
           return (
             <g key={r.loop.id}>
-              <path d={f.band} className={`am-dispatch-band am-dispatch-${tone}`} />
+              {f.bands.map((b) => (
+                <path key={b.key} d={b.d} className={`am-dispatch-band am-dispatch-${tone}`} style={{ fill: b.name ? colorOf(b.name) : 'var(--am-series-other)' }} />
+              ))}
               {tone === 'go' && f.thin >= 2.2 && <path d={f.line} className="am-dispatch-flow" style={{ strokeWidth: f.thin * 0.55, animationDelay: `${-((i * 0.37) % 2.4)}s` }} />}
             </g>
           );
@@ -290,6 +311,18 @@ export function LeadMap({
   const [hoverState, setHoverState] = useState<StateKey | null>(null);
   const [open, setOpen] = useState(false);
   const mapId = useId();
+  // The lead's box, measured: the ribbons out of it are squeezed to leave from inside it.
+  const nodeRef = useRef<HTMLButtonElement>(null);
+  const [nodeH, setNodeH] = useState(0);
+  useLayoutEffect(() => {
+    const el = nodeRef.current;
+    if (!el) return;
+    const measure = () => setNodeH(el.offsetHeight);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [open]);
   const toggle = () => setOpen((o) => !o);
   const today = new Date(now).toISOString().slice(0, 10);
 
@@ -331,33 +364,6 @@ export function LeadMap({
   const period = METRIC_PERIODS.find((p) => p.value === String(days))?.label ?? `${days} days`;
 
   const H = Math.max(rows.length, 1) * ROW_H;
-  // In from the lead: each loop's time in runs over the period, a piece for each status it was in.
-  const hours = rows.map((r) => r.seconds);
-  const scaleIn = Math.min(MAX_RIBBON / Math.max(1, ...hours), (H * 0.8) / (hours.reduce((a, b) => a + b, 0) || 1));
-  const inPieces = rows.map((r) => r.statuses.map(([name, sec]) => ({ name, sec, w: sec * scaleIn })));
-  const inWidths = inPieces.map((p) => p.reduce((a, b) => a + b.w, 0) || 1.5);
-  const inSpan = inWidths.reduce((a, b) => a + b, 0);
-  const ins = rows.flatMap((r, i) => {
-    // At the lead the loops' ribbons stack into one bundle; at each loop its ribbon is centered on its row.
-    const s0 = H / 2 - inSpan / 2 + inWidths.slice(0, i).reduce((a, b) => a + b, 0);
-    const t0 = i * ROW_H + ROW_H / 2 - inWidths[i]! / 2;
-    const parts = inPieces[i]!.length ? inPieces[i]! : [{ name: '', sec: 0, w: 1.5 }];
-    let off = 0;
-    return parts.map((pc) => {
-      const a = s0 + off;
-      const b = t0 + off;
-      off += pc.w;
-      const share = r.seconds ? Math.round((pc.sec / r.seconds) * 100) : 0;
-      return {
-        i,
-        key: `${r.loop.id}-${pc.name}`,
-        name: pc.name,
-        d: `M0 ${a} C55 ${a} 45 ${b} 100 ${b} L100 ${b + pc.w} C45 ${b + pc.w} 55 ${a + pc.w} 0 ${a + pc.w} Z`,
-        title: pc.name ? `${shown(r.loop)}: ${pc.name}, ${took(pc.sec)} (${share}%)` : `${shown(r.loop)}: no runs in the last ${period}`,
-      };
-    });
-  });
-  const allSeconds = hours.reduce((a, b) => a + b, 0);
   // Out to where its tasks stand: their effort points, done in 24 h too (the folded map's as well).
   const totals = rows.map((r) => tasksOf(r.pts));
   const most = Math.max(1, ...totals);
@@ -371,17 +377,49 @@ export function LeadMap({
   const shownStates = STATES.map((st, k) => ({ ...st, k, band: bands[k]!, count: rows.reduce((n, r) => n + r.q[st.key], 0), points: rows.reduce((n, r) => n + r.pts[st.key], 0) })).filter((st) => st.count > 0);
   const boxes = shownStates.map((st) => Math.max(STATE_MIN_H, st.band));
   const stack = boxes.reduce((a, b) => a + b, 0) + STATE_GAP * Math.max(0, boxes.length - 1);
-  const HR = Math.max(H, stack);
+  // The map is as tall as the loops' rows, the states' boxes or the lead's box, whichever is most; the rows are centered in it.
+  const HR = Math.max(H, stack, nodeH);
+  const rowMid = (i: number) => (HR - H) / 2 + i * ROW_H + ROW_H / 2;
   let top = Math.max(0, (HR - stack) / 2);
   const states = shownStates.map((st, j) => {
     const box = { ...st, top, height: boxes[j]!, bandTop: top + (boxes[j]! - st.band) / 2 };
     top += boxes[j]! + STATE_GAP;
     return box;
   });
+
+  // In from the lead: each loop's time in runs over the period, a piece for each status it was in.
+  const hours = rows.map((r) => r.seconds);
+  const scaleIn = Math.min(MAX_RIBBON / Math.max(1, ...hours), (H * 0.8) / (hours.reduce((a, b) => a + b, 0) || 1));
+  const inPieces = rows.map((r) => r.statuses.map(([name, sec]) => ({ name, sec, w: sec * scaleIn })));
+  const inWidths = inPieces.map((p) => p.reduce((a, b) => a + b.w, 0) || 1.5);
+  const inSpan = inWidths.reduce((a, b) => a + b, 0);
+  // At the lead the loops' ribbons stack into one bundle, squeezed to fit inside its box, clear of its
+  // rounded corners (until it's measured, not at all); at each loop its ribbon is full width, centered on its row.
+  const squeeze = nodeH > 0 ? Math.min(1, Math.max(8, nodeH - 2 * NODE_INSET) / (inSpan || 1)) : 1;
+  const ins = rows.flatMap((r, i) => {
+    const s0 = HR / 2 - (inSpan * squeeze) / 2 + inWidths.slice(0, i).reduce((a, b) => a + b, 0) * squeeze;
+    const t0 = rowMid(i) - inWidths[i]! / 2;
+    const parts = inPieces[i]!.length ? inPieces[i]! : [{ name: '', sec: 0, w: 1.5 }];
+    let off = 0;
+    return parts.map((pc) => {
+      const a = s0 + off * squeeze;
+      const b = t0 + off;
+      off += pc.w;
+      const share = r.seconds ? Math.round((pc.sec / r.seconds) * 100) : 0;
+      return {
+        i,
+        key: `${r.loop.id}-${pc.name}`,
+        name: pc.name,
+        d: `M0 ${a} C55 ${a} 45 ${b} 100 ${b} L100 ${b + pc.w} C45 ${b + pc.w} 55 ${a + pc.w * squeeze} 0 ${a + pc.w * squeeze} Z`,
+        title: pc.name ? `${shown(r.loop)}: ${pc.name}, ${took(pc.sec)} (${share}%)` : `${shown(r.loop)}: no runs in the last ${period}`,
+      };
+    });
+  });
+  const allSeconds = hours.reduce((a, b) => a + b, 0);
   // The ribbons out: from each loop's row, its pieces stacked in the states' order, into each state's band, in the loops' order.
   const into = new Map(states.map((st) => [st.key, st.bandTop]));
   const outs = rows.flatMap((r, i) => {
-    let from = i * ROW_H + ROW_H / 2 - widths[i]! / 2;
+    let from = rowMid(i) - widths[i]! / 2;
     return STATES.flatMap((st, k) => {
       const w = pieces[i]![k]!;
       if (!w) return [];
@@ -403,7 +441,7 @@ export function LeadMap({
     <Paper withBorder radius="md" p="md" mb="md" className="am-lead" component="section" aria-label={`Dispatch: ${project}'s lead loop and the work it hands out`}>
       <UnstyledButton className="am-dispatch-toggle" onClick={toggle} aria-expanded={open} aria-controls={mapId} data-open={open || undefined}>
         <FoldIcon />
-        {!open && <MiniDispatch rows={rows} look={look} />}
+        {!open && <MiniDispatch rows={rows} look={look} colorOf={colorOf} />}
         <div className="am-dispatch-text">
           <Group gap={8} align="baseline" wrap="nowrap">
             <Text fw={750} size="lg" className="am-dispatch-title">
@@ -444,7 +482,7 @@ export function LeadMap({
       </Text>
       <div className="am-lead-map" style={{ ['--am-lead-h' as string]: `${HR}px` }}>
         <div className="am-lead-node-wrap">
-          <UnstyledButton className="am-lead-node" onClick={() => onOpen(lead.id)} aria-label={`Open ${shown(lead)}'s card`}>
+          <UnstyledButton ref={nodeRef} className="am-lead-node" onClick={() => onOpen(lead.id)} aria-label={`Open ${shown(lead)}'s card`}>
             <Group gap={6} wrap="nowrap">
               <IconCrown size={16} className="am-lead-crown" aria-hidden />
               <Text fw={600} truncate="end">
@@ -482,7 +520,7 @@ export function LeadMap({
           </UnstyledButton>
         </div>
         <div className="am-lead-in">
-        <svg className="am-lead-ribbons" viewBox={`0 0 100 ${H}`} preserveAspectRatio="none" aria-hidden>
+        <svg className="am-lead-ribbons" viewBox={`0 0 100 ${HR}`} preserveAspectRatio="none" aria-hidden>
           {ins.map((o) => (
             <path
               key={o.key}
@@ -501,7 +539,7 @@ export function LeadMap({
             key={r.loop.id}
             className={`am-lead-in-count${look(r.loop).still ? ' am-lead-in-count-still' : ''}${hover === i ? ' am-lead-in-count-hot' : ''}`}
             data-zero={r.seconds < 1 || undefined}
-            style={{ top: `${((i * ROW_H + ROW_H / 2) / H) * 100}%` }}
+            style={{ top: `${rowMid(i)}px` }}
             title={`${shown(r.loop)} ran ${took(r.seconds)} in the last ${period}${r.statuses.length ? `: ${r.statuses.slice(0, 4).map(([name, sec]) => `${name} ${took(sec)}`).join(', ')}` : ''}`}
           >
             {formatHours(r.seconds / 3600)}
