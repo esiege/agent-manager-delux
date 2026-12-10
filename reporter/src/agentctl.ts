@@ -277,8 +277,8 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       there was nothing to do: that line ends the run, without a call to loop end.
   agentctl loop status "<what it's doing now>" [--lock <name>]
       Required: says what the run is doing now, as a short category you reuse: "Build", "Tests",
-      "Playtest", "Locked" (waiting for something another loop has: name it with --lock "unreal build",
-      so the Locks tab shows which lock holds the loops up). Three words at most, no
+      "Playtest", "Locked" (waiting for something another loop has: name it with --lock, the same
+      name its jobs use, so the Locks tab shows which lock holds the loops up). Three words at most, no
       details: those go in the run's "Run:" line. The Loops tab adds up the
       time in each. It lasts until the next status or the end of the run; --clear ends it.
   agentctl loop end "<what this run did>" [--idle] [--status <name>]
@@ -295,8 +295,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       that queued it: queued as Locked, running as its name. In a run, the loop is the open one;
       a queue script outside the session gives --loop (or AGENT_MANAGER_LOOP), and can take the
       job id from AGENT_MANAGER_JOB. --lock (or AGENT_MANAGER_LOCK) names the lock the job waits
-      for: the process jobs take turns at ("unreal build", "unreal editor"). The Locks tab groups
-      waits by it and shows which jobs held each lock; unnamed, each kind of job is one lock.
+      for: the process jobs take turns at ("build", "editor"), one name per process, the same in
+      every loop and script. The Locks tab groups waits by it and shows which jobs held each
+      lock; unnamed, each kind of job is one lock.
       --task (or AGENT_MANAGER_TASK) names the task the job is for ("T-12"); without it, the
       job takes the story the loop's session is on, which may be another of its tasks.
   agentctl loop comment "<loop name or id>" "<text>" [--game <name>]
