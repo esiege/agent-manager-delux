@@ -2094,6 +2094,10 @@ export interface LoopComment {
   from: string;
   /** Left by an agent (agentctl loop comment), not the person. */
   byAgent?: boolean;
+  /** The session that left it, when `byAgent`: the loop's answer is posted back into it. Missing on comments from before. */
+  fromAgentId?: string;
+  /** When the answer was posted back into that session as a message. */
+  replySentAt?: string | null;
   at: string;
   /** True when it was also posted into the session as a message when it was written. */
   sentNow: boolean;
