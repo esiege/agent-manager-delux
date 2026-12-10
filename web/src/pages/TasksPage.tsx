@@ -44,6 +44,7 @@ import { FilterBar } from '../components/FilterBar';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { TaskMetrics } from '../components/TaskMetrics';
+import { TaskPeriodPicker } from '../components/TaskPeriodPicker';
 import { ProjectReviewButton } from '../components/TaskProjectReview';
 import { SessionPill } from '../components/TaskSessionPill';
 import { UpdatedAgo } from '../components/Time';
@@ -69,7 +70,7 @@ import {
   type ColumnId,
   type ProjectSummary,
 } from '../lib/tasks';
-import { DEFAULT_TASK_PERIOD, hasTopic, periodStart, TASK_PERIODS, taskMetrics } from '../lib/taskMetrics';
+import { DEFAULT_TASK_PERIOD, hasTopic, parsePeriod, periodStart, taskMetrics } from '../lib/taskMetrics';
 import { taskLoopMetrics } from '../lib/taskLoops';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
@@ -476,7 +477,9 @@ export function TasksPage() {
   const [dragId, setDragId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const metricsView = params.get('view') === 'metrics';
-  const period = TASK_PERIODS.find((p) => p.value === params.get('period')) ?? TASK_PERIODS.find((p) => p.value === DEFAULT_TASK_PERIOD)!;
+  const period = parsePeriod(params.get('period')) ?? parsePeriod(DEFAULT_TASK_PERIOD)!;
+  // Agent time is asked for by whole days: a day for any period shorter.
+  const effortDays = Math.max(1, Math.ceil(period.days));
 
   // A load that has the move drops it from the pending ones.
   useEffect(() => {
@@ -515,7 +518,7 @@ export function TasksPage() {
   // The Metrics view's tiles count the period's tasks; the board's, all of them.
   const projects = useMemo(() => {
     const now = Date.now();
-    return summarizeProjects(tasks, on, metricsView ? { since: periodStart(Number(period.value), now), now } : undefined);
+    return summarizeProjects(tasks, on, metricsView ? { since: periodStart(period.days, now), now } : undefined);
   }, [tasks, on, metricsView, period]);
 
   const wanted = params.get('project');
@@ -538,15 +541,15 @@ export function TasksPage() {
     [projectTasks, search, group, topic],
   );
   const oldLink = openKey ? (tasks.find((t) => t.key === openKey.toUpperCase() && (!openIn || fold(t.project) === fold(openIn))) ?? null) : null;
-  const metrics = useMemo(() => (metricsView ? taskMetrics(filtered, Number(period.value), Date.now()) : null), [metricsView, filtered, period]);
+  const metrics = useMemo(() => (metricsView ? taskMetrics(filtered, period.days, Date.now()) : null), [metricsView, filtered, period]);
   const loopsPoll = usePolling(metricsView ? 'loops' : 'tasks:no-loops', metricsView ? loadLoops : noLoops, { intervalMs: metricsView ? LOOPS_POLL_MS : null });
   const effortPoll = usePolling(
-    metricsView ? `tasks:effort:${period.value}` : 'tasks:no-effort',
-    metricsView ? (signal) => api.taskEffort(Number(period.value), signal) : noEffort,
+    metricsView ? `tasks:effort:${effortDays}` : 'tasks:no-effort',
+    metricsView ? (signal) => api.taskEffort(effortDays, signal) : noEffort,
     { intervalMs: metricsView ? EFFORT_POLL_MS : null },
   );
   const loopMetrics = useMemo(
-    () => (metricsView && loopsPoll.data ? taskLoopMetrics(filtered, loopsPoll.data.loops, Number(period.value), Date.now()) : null),
+    () => (metricsView && loopsPoll.data ? taskLoopMetrics(filtered, loopsPoll.data.loops, period.days, Date.now()) : null),
     [metricsView, loopsPoll.data, filtered, period],
   );
 
@@ -612,12 +615,7 @@ export function TasksPage() {
       <PageHeader title="Tasks">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
         {metricsView && (
-          <SegmentedControl
-            aria-label="Period"
-            data={TASK_PERIODS.map(({ value, label }) => ({ value, label }))}
-            value={period.value}
-            onChange={(v) => update({ period: v === DEFAULT_TASK_PERIOD ? null : v })}
-          />
+          <TaskPeriodPicker period={period} onChange={(v) => update({ period: v === DEFAULT_TASK_PERIOD ? null : v })} />
         )}
         <SegmentedControl
           aria-label="View"

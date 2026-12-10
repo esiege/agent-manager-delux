@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { doneDateUnknown, type TaskSummary } from '@agent-manager-delux/shared';
-import { formatSpan, hasTopic, inProgressHoursOf, taskKind, taskMetrics, topicStem, topicWords, waitHoursOf } from '../src/lib/taskMetrics';
+import { bucketFor, formatSpan, hasTopic, inProgressHoursOf, parsePeriod, periodLabel, periodParts, taskKind, taskMetrics, topicStem, topicWords, waitHoursOf } from '../src/lib/taskMetrics';
 
 /** Local times, so day buckets don't depend on the time zone the tests run in. */
 const local = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).toISOString();
@@ -175,5 +175,53 @@ describe('waitHoursOf and inProgressHoursOf', () => {
     const straight = { ...t, startedAt: null, doneAt: t.createdAt };
     expect(waitHoursOf(straight)).toBeNull();
     expect(inProgressHoursOf(straight)).toBeNull();
+  });
+});
+
+describe('periods', () => {
+  it('reads a preset or a custom length from the URL, a preset for a custom one it has', () => {
+    expect(parsePeriod('1h')).toMatchObject({ value: '1h', text: 'hour' });
+    expect(parsePeriod('1h')!.days).toBeCloseTo(1 / 24);
+    expect(parsePeriod('45m')).toMatchObject({ value: '45m', label: '45 min', text: '45 minutes' });
+    expect(parsePeriod('6h')).toMatchObject({ value: '6h', label: '6 h', text: '6 hours', days: 0.25 });
+    expect(parsePeriod('3d')).toMatchObject({ value: '3d', label: '3 days', text: '3 days', days: 3 });
+    expect(['60m', '24h', '1d', '7d'].map((v) => parsePeriod(v)!.value)).toEqual(['1h', '1', '1', '7']);
+  });
+
+  it('takes 5 minutes to a year, and nothing else', () => {
+    expect(parsePeriod('5m')!.value).toBe('5m');
+    expect(['4m', '0h', '366d', '1.5h', 'x', '', null].map((v) => parsePeriod(v))).toEqual([null, null, null, null, null, null, null]);
+  });
+
+  it('splits a custom period into the biggest whole unit, to edit it', () => {
+    expect(['90m', '120m', '48h', '3d'].map((v) => periodParts(parsePeriod(v)!))).toEqual([
+      { amount: 90, unit: 'm' },
+      { amount: 2, unit: 'h' },
+      { amount: 2, unit: 'd' },
+      { amount: 3, unit: 'd' },
+    ]);
+  });
+
+  it('shows 5 minutes at a time up to an hour, 15 up to 6 hours, then hours up to 2 days', () => {
+    expect([5 / 1440, 1 / 24, 3 / 24, 0.25, 0.5, 1, 2, 3].map(bucketFor)).toEqual(['min5', 'min5', 'min15', 'min15', 'hour', 'hour', 'hour', 'day']);
+  });
+
+  it('counts the last hour by 5 minutes, against the hour before', () => {
+    const at = (h: number, min: number) => new Date(2026, 11, 4, h, min).toISOString();
+    const tasks = [
+      task('T-1', 'done', { createdAt: at(14, 10), startedAt: at(14, 12), doneAt: at(14, 20) }),
+      task('T-2', 'done', { createdAt: at(14, 10), doneAt: at(14, 52) }),
+      task('T-3', 'done', { createdAt: at(13, 0), doneAt: at(13, 30) }),
+      task('T-4', 'new', { createdAt: at(14, 40) }),
+    ];
+    const m = taskMetrics(tasks, 1 / 24, NOW);
+    expect(m.bucket).toBe('min5');
+    expect(m.periods).toHaveLength(12);
+    expect(m.periods[0]!.key).toBe('2026-12-04T14:05');
+    expect(m.periods.at(-1)!.key).toBe('2026-12-04T15:00');
+    expect(m.totals).toMatchObject({ done: 2, donePrev: 1, added: 3, started: 1 });
+    expect(m.periods.find((p) => p.key === '2026-12-04T14:20')).toMatchObject({ done: 1 });
+    expect(m.periods.find((p) => p.key === '2026-12-04T14:10')).toMatchObject({ added: 2 });
+    expect(periodLabel('2026-12-04T14:05', 'min5')).toMatch(/05/);
   });
 });

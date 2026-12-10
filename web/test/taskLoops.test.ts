@@ -117,4 +117,26 @@ describe('what each loop did', () => {
     const m = taskLoopMetrics([task({ loop: 'boss', doneAt: iso(1) })], [boss], 1, NOW);
     expect(m.rows[0]!.tokens).toBe(1_500_000);
   });
+
+  it('counts the last hour from the runs kept, by 5 minutes, when they reach back that far', () => {
+    const today = new Date(NOW).toISOString().slice(0, 10);
+    const usage = (input: number) => [{ model: 'claude-sonnet-5-5', input, output: 0, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 99_999 }];
+    const runs = [
+      // All inside the hour; half in it (it started 1.5 h ago); before it.
+      { ...run('s1', 0.5, 0.25), usage: usage(2000) },
+      { ...run('s1', 1.5, 0.75), usage: usage(4500) },
+      { ...run('s1', 3, 2), usage: usage(7000) },
+    ];
+    const days = { [today]: { runs: 10, idleRuns: 0, runSeconds: 36_000, statusSeconds: {}, statusCounts: {}, tokens: 9_000_000 } };
+    const boss = loop('boss', 'Boss loop', { runs: runs as unknown as LoopView['runs'], runCount: 3, days });
+    const m = taskLoopMetrics([task({ loop: 'boss', doneAt: iso(0.2) })], [boss], 1 / 24, NOW);
+    expect(m.unit).toBe('min5');
+    expect(m.buckets).toHaveLength(12);
+    // 55 minutes back: the 1.5 h run counts for its last 10 of 45 minutes.
+    expect(m.rows[0]).toMatchObject({ runs: 1, runSeconds: 1500, tokens: 3000, tokensPartial: false });
+    // Kept runs that don't reach back: the day, for its share of the part gone by.
+    const older = loop('boss', 'Boss loop', { runs: runs.slice(0, 1) as unknown as LoopView['runs'], runCount: 50, days });
+    const byDay = taskLoopMetrics([task({ loop: 'boss', doneAt: iso(0.2) })], [older], 1 / 24, NOW).rows[0]!;
+    expect(byDay.runs).toBe(Math.round(10 * (55 / 60 / 18.5)));
+  });
 });

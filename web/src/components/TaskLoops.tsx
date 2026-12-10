@@ -7,6 +7,7 @@ import { BarChart } from '@mantine/charts';
 import { Anchor, Group, Paper, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
 import { Link } from 'react-router';
 import { formatCount, formatHours } from '../lib/reporting';
+import { BUCKET_TEXT } from '../lib/taskMetrics';
 import { loopBucketLabel, loopName, type LoopRow, type TaskLoopMetrics } from '../lib/taskLoops';
 import { nonZeroTooltip } from './NonZeroTooltip';
 import { RelativeTime } from './Time';
@@ -56,7 +57,7 @@ function tokensCell(r: LoopRow) {
 
 export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days: number; periodText: string }) {
   const colorOf = new Map(lm.series.map((s) => [s.key, s.color]));
-  const per = lm.unit;
+  const per = BUCKET_TEXT[lm.unit];
   const data = lm.buckets.map((b) => ({ when: loopBucketLabel(b.from, lm.unit, days), ...Object.fromEntries(lm.series.map((s) => [s.key, b.counts[s.key] ?? 0])) }));
   const closed = lm.closedByLoops + lm.closedByOthers;
   const series = lm.series.map((s) => ({ name: s.key, label: s.label, color: s.color }));

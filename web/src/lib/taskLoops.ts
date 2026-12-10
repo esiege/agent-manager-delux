@@ -11,8 +11,8 @@
 //    whose session may only have imported it); else the session.
 // 5. The person.
 
-import { doneDateUnknown, loopWords, type LoopView, type TaskSummary } from '@agent-manager-delux/shared';
-import { bucketFor, bucketKey, bucketStart, nextBucket, periodStart, type TaskBucket } from './taskMetrics';
+import { doneDateUnknown, loopWords, totalTokens, wholeRunUsage, type LoopView, type TaskSummary } from '@agent-manager-delux/shared';
+import { bucketFor, bucketKey, bucketMs, bucketStart, nextBucket, periodStart, type TaskBucket } from './taskMetrics';
 
 /** Who closed a task: a loop of the project (by id), or someone or something else, by name. */
 export type Closer = { kind: 'loop'; loop: LoopView } | { kind: 'other'; key: string; name: string };
@@ -145,7 +145,7 @@ export interface TaskLoopMetrics {
   others: { key: string; name: string; closed: number }[];
   closedByLoops: number;
   closedByOthers: number;
-  /** The chart: hours up to a week, then days or weeks. */
+  /** The chart: minutes up to 6 hours, hours up to a week, then days or weeks. */
   unit: TaskBucket;
   series: LoopSeries[];
   buckets: LoopBucket[];
@@ -153,11 +153,11 @@ export interface TaskLoopMetrics {
   closers: Map<string, Closer>;
 }
 
-/** A chart bucket as its axis labels it: "14:00", "Dec 4 14:00", "Dec 4", "Wk of Dec 1". */
+/** A chart bucket as its axis labels it: "14:05", "14:00", "Dec 4 14:00", "Dec 4", "Wk of Dec 1". */
 export function loopBucketLabel(from: number, unit: TaskBucket, days: number): string {
   const d = new Date(from);
   const date = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  if (unit === 'hour') {
+  if (bucketMs(unit)) {
     const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     return days <= 1 ? time : `${date} ${time}`;
   }
@@ -165,10 +165,42 @@ export function loopBucketLabel(from: number, unit: TaskBucket, days: number): s
 }
 
 /**
- * One loop's runs, run time and tokens over the period, the run going now counted up to now. Its
- * days are UTC days: one the period starts in counts for the part of it inside the period.
+ * A loop's runs, run time and tokens over a period under a day, from its kept runs: each run's time
+ * inside the period, and its tokens in that share. Null when the kept runs don't reach back to the
+ * period's start, for the days to say instead.
  */
-function effort(loop: LoopView, since: number, now: number): Pick<LoopRow, 'runs' | 'runSeconds' | 'tokens' | 'tokensPartial'> {
+function runsEffort(loop: LoopView, since: number, now: number): Pick<LoopRow, 'runs' | 'runSeconds' | 'tokens' | 'tokensPartial'> | null {
+  const oldest = loop.runs.at(-1);
+  const all = loop.runs.length >= loop.runCount;
+  if (!all && !(oldest && Date.parse(oldest.startedAt) <= since)) return null;
+  let runs = 0;
+  let runSeconds = 0;
+  let tokens = 0;
+  for (const r of loop.runs) {
+    const start = Date.parse(r.startedAt);
+    // Only the latest run can be going now; an older one never ended counts no time.
+    const end = r.endedAt ? Date.parse(r.endedAt) : r === loop.runs[0] ? now : start;
+    if (Number.isNaN(start) || end < since || start > now) continue;
+    const inside = Math.max(0, Math.min(end, now) - Math.max(start, since));
+    if (start >= since) runs++;
+    runSeconds += inside / 1000;
+    const used = wholeRunUsage(r).reduce((sum, u) => sum + totalTokens(u), 0);
+    tokens += end > start ? used * (inside / (end - start)) : start >= since ? used : 0;
+  }
+  return { runs, runSeconds, tokens: Math.round(tokens), tokensPartial: false };
+}
+
+/**
+ * One loop's runs, run time and tokens over the period, the run going now counted up to now. For a
+ * period under a day (`short`), from its kept runs when they reach back that far (runsEffort). Else
+ * from its days, which are UTC days: one the period starts in counts for its share of the part of
+ * that day gone by.
+ */
+function effort(loop: LoopView, since: number, now: number, short: boolean): Pick<LoopRow, 'runs' | 'runSeconds' | 'tokens' | 'tokensPartial'> {
+  if (short) {
+    const fromRuns = runsEffort(loop, since, now);
+    if (fromRuns) return fromRuns;
+  }
   let runs = 0;
   let runSeconds = 0;
   let tokens = 0;
@@ -176,7 +208,8 @@ function effort(loop: LoopView, since: number, now: number): Pick<LoopRow, 'runs
   let uncounted = 0;
   for (const [day, d] of Object.entries(loop.days ?? {})) {
     const start = Date.parse(`${day}T00:00:00Z`);
-    const share = Math.min(1, Math.max(0, (start + DAY - since) / DAY));
+    const gone = Math.min(DAY, now - start);
+    const share = gone <= 0 ? 0 : Math.min(1, Math.max(0, (start + gone - since) / gone));
     if (share <= 0) continue;
     runs += d.runs * share;
     runSeconds += d.runSeconds * share;
@@ -203,7 +236,7 @@ export function taskLoopMetrics(tasks: readonly TaskSummary[], loops: readonly L
   const inPeriod = (t: number) => t >= since && t <= now;
 
   const rows = new Map<string, LoopRow>(
-    idx.loops.map((l) => [l.id, { loop: l, closed: 0, closedEver: 0, doing: 0, lastClosed: null, ...effort(l, since, now) }]),
+    idx.loops.map((l) => [l.id, { loop: l, closed: 0, closedEver: 0, doing: 0, lastClosed: null, ...effort(l, since, now, days < 1) }]),
   );
   const others = new Map<string, { key: string; name: string; closed: number }>();
   const closers = new Map<string, Closer>();
@@ -244,7 +277,7 @@ export function taskLoopMetrics(tasks: readonly TaskSummary[], loops: readonly L
   const seriesOf = new Map(colored.map((r, i) => [r.loop.id, { key: r.loop.id, label: loopName(r.loop), color: `var(--am-loop-${i + 1})` }]));
   const keyOf = (c: Closer) => (c.kind === 'loop' && seriesOf.has(c.loop.id) ? c.loop.id : OTHER);
 
-  const unit: TaskBucket = days <= 7 ? 'hour' : bucketFor(days);
+  const unit: TaskBucket = bucketFor(days) === 'day' && days <= 7 ? 'hour' : bucketFor(days);
   const buckets: LoopBucket[] = [];
   for (let from = bucketStart(since, unit); from <= now; from = nextBucket(from, unit)) buckets.push({ key: bucketKey(from, unit), from, counts: {} });
   let i = 0;
