@@ -58,6 +58,18 @@ describe('the plan', () => {
     expect(planRelease({ ...base, settings, last, stories: stories(5) }).due).toBe(true);
   });
 
+  it('is due when the person asked for one, until a release goes out after it', () => {
+    const settings = { ...DEFAULT_RELEASE_SETTINGS, cadence: 'progress' as const, progressStories: 5 };
+    const last = { version: 'v1.46.2', releasedAt: '2026-12-01T09:00:00Z', id: 'r1' };
+    const request = { at: '2026-12-02T09:00:00Z', by: 'owner', task: 'T-9' };
+    const asked = planRelease({ ...base, settings, last, stories: stories(1), request });
+    expect(asked).toMatchObject({ due: true, requested: request, next: 'v1.46.3' });
+    expect(asked.why).toMatch(/asked for a release now .*T-9/);
+    const after = { ...last, releasedAt: '2026-12-02T10:00:00Z' };
+    expect(planRelease({ ...base, settings, last: after, stories: stories(1), request })).toMatchObject({ due: false, requested: null });
+    expect(planRelease({ ...base, settings, last: null, stories: [], request })).toMatchObject({ due: true, requested: request });
+  });
+
   it('is due when a scheduled time passed since the last release, with something to release', () => {
     const settings = { ...DEFAULT_RELEASE_SETTINGS, cadence: 'scheduled' as const, days: [0, 1, 2, 3, 4, 5, 6], time: '08:00', timeZone: 'UTC' };
     expect(planRelease({ ...base, settings, last, stories: stories(2) })).toMatchObject({ due: true, nextAt: '2026-12-04T08:00:00.000Z' });

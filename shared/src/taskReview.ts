@@ -131,6 +131,8 @@ export interface TaskProject {
   estimate?: TaskEstimateState;
   /** Reviews of its locks (lockReview.ts), newest first, the latest LOCK_REVIEW_LIMITS.reviewsKept. Missing until one is asked. */
   lockReviews?: import('./lockReview').LockReview[];
+  /** The person's latest request for a release now (Releases tab), on the project as a game. Missing until one is asked. */
+  releaseRequest?: import('./releaseSettings').ReleaseRequest | null;
 }
 
 export const TASK_REVIEW_LIMITS = {

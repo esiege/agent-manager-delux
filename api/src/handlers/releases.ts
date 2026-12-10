@@ -17,11 +17,14 @@ import {
   checkReleaseSettings,
   planRelease,
   releaseSettingsFor,
+  requestOpen,
   versionBump,
   type Agent,
   type AgentEvent,
   type PlanStory,
   type ReleasePlan,
+  type ReleaseRequest,
+  type ReleaseRequestResponse,
   type ReleaseSettingsRecord,
   type ReleaseSettingsResponse,
   type Release,
@@ -37,7 +40,9 @@ import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import type { MediaStore } from '../store/media';
 import { fileName, looksLike, moveReleaseNotes, parseRange, playtestNote } from './feedback';
-import { taskId } from './tasks';
+import { postOwnerComment } from './loops';
+import { postComment, projectOf, taskProjectId } from './taskProjects';
+import { addOwnerTask, finishTask, taskId, taskPage } from './tasks';
 
 const MAX_RELEASES = 500;
 const DEFAULT_RELEASES = 200;
@@ -158,6 +163,10 @@ export const createRelease: Handler = async (req, ctx) => {
     details: null,
   };
   await ctx.store.addEvents([event]);
+  // The game's main build went out: the person's request for one is done.
+  if (!existing && project && !product) {
+    await closeRequest(ctx, project, release, { by: agent.name, agentId: agent.id, agentName: agent.name, keyName: key.name }).catch(() => {});
+  }
   return ok(body, existing ? 200 : 201);
 };
 
@@ -411,6 +420,25 @@ async function storiesSince(ctx: Ctx, game: string, releases: readonly Release[]
   return [...stories.values()];
 }
 
+/**
+ * The person's request for a release of the game now, while its task is open: a task moved to Done
+ * or Dropped ends it (planRelease also drops one older than the last release).
+ */
+async function releaseRequestOf(ctx: Ctx, game: string): Promise<ReleaseRequest | null> {
+  const found = await ctx.store.getTaskProject(taskProjectId(game));
+  const request = found?.releaseRequest ?? null;
+  if (!request?.task) return request;
+  const task = await ctx.store.getTask(taskId(game, request.task));
+  return task && (task.status === 'done' || task.status === 'dropped') ? null : request;
+}
+
+/** A release of the game's main build went out after the person asked for one: its task goes to Done. */
+async function closeRequest(ctx: Ctx, game: string, release: Release, who: Parameters<typeof finishTask>[3]): Promise<void> {
+  const request = (await ctx.store.getTaskProject(taskProjectId(game)))?.releaseRequest;
+  if (!request?.task || requestOpen(request, { releasedAt: release.releasedAt })) return;
+  await finishTask(ctx, game, request.task, who, `Released ${release.version}`);
+}
+
 export async function planFor(ctx: Ctx, game: string, product: string | null): Promise<ReleasePlan> {
   const releases = (await ctx.store.listReleases(MAX_RELEASES)).map((r) => ({ ...r, releasedAt: releasedAtOf(r) }));
   const last = releases
@@ -427,8 +455,74 @@ export async function planFor(ctx: Ctx, game: string, product: string | null): P
     last: last ? { version: last.version, releasedAt: last.releasedAt, id: last.id } : null,
     stories: await storiesSince(ctx, game, releases, since),
     now,
+    // A request is for the game's main build, not a guide or site that belongs to it.
+    request: product ? null : await releaseRequestOf(ctx, game),
   });
 }
+
+/**
+ * POST /api/v1/releases/request {"game"}, as the owner (Request one now, in Release settings): asks
+ * for a release of the game now. Adds a High priority task to its board, which loops take before
+ * their other work, and asks the project's lead loop to see to it now (a session of the project
+ * when it has none). `release plan` says a release is due until one goes out, and announcing it
+ * moves the task to Done. Asking again while one is open gives that one back.
+ */
+export const requestRelease: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = readJson(req, 4096) as { game?: unknown } | null;
+  const game = typeof raw?.game === 'string' ? raw.game.trim() : '';
+  if (!game || game.length > LIMITS.idLength) throw new HttpError(400, 'game is required: the project to release');
+  const origin = publicOrigin(req, ctx.env);
+  const before = await planFor(ctx, game, null);
+  if (before.requested) {
+    const body: ReleaseRequestResponse = {
+      request: before.requested,
+      created: false,
+      taskUrl: before.requested.task ? taskPage(origin, game, before.requested.task) : null,
+      plan: before,
+      delivery: `Already asked for at ${before.requested.at.slice(0, 16).replace('T', ' ')} UTC${before.requested.task ? `: ${before.requested.task} is still open` : ''}. It stands until a release goes out.`,
+    };
+    return ok(body);
+  }
+
+  const now = ctx.now();
+  const at = now.toISOString();
+  const name = (await projectOf(ctx, game)).project;
+  const plan = `agentctl release plan --game "${name}"`;
+  const task = await addOwnerTask(ctx, name, {
+    title: 'Release a new build',
+    body:
+      `The person asked for a release now, from Release settings on the Releases tab (${at.slice(0, 16).replace('T', ' ')} UTC). Take it before other work.\n\n` +
+      `1. \`${plan}\` gives the version; it says a release is due until one goes out.\n` +
+      `2. Build and ship it the way this project ships.\n` +
+      `3. Announce it: \`agentctl release "<version>" --game "${name}" --url <where it is> --notes "<change notes>" --comment "<what to try first>"\`. That moves this task to Done.\n\n` +
+      `If something stops a release (a broken build, work half-done), block this task with the reason instead (\`agentctl tasks block <key> --game "${name}" --note "<why>"\`).`,
+    priority: 'high',
+    type: 'infra',
+    points: 2,
+  });
+  const request: ReleaseRequest = { at, by: owner.login, task: task.key };
+  const text =
+    `Please release a new build of ${name} now: I asked for one on the Releases tab. It's the High priority task ${task.key} (${taskPage(origin, name, task.key)}). ` +
+    `Take it now, not at the next run: do it yourself, or hand it to the loop that ships builds (its "Loop:" line). ` +
+    `${plan} gives the version; announcing the release with agentctl release moves ${task.key} to Done. If something stops a release, block ${task.key} with the reason and say what it is.`;
+  const lead = (await ctx.store.listLoops(500)).find((l) => l.lead && fold(l.project) === fold(name)) ?? null;
+  // Read after adding the task, which can note the project too.
+  let found = await projectOf(ctx, game);
+  let delivery: string;
+  if (lead) {
+    const posted = await postOwnerComment(ctx, lead, owner.login, text, now);
+    await ctx.store.putLoop(posted.loop);
+    delivery = `Added ${task.key} (High) to ${name}'s tasks and asked ${lead.title ?? lead.name}, the lead loop. ${posted.delivery}`;
+  } else {
+    const posted = await postComment(ctx, found, owner.login, text, now, origin);
+    found = posted.project;
+    delivery = `Added ${task.key} (High) to ${name}'s tasks; loops take it before their other work. ${name} has no lead loop, so a session of it was asked too: ${posted.delivery}`;
+  }
+  await ctx.store.putTaskProject({ ...found, releaseRequest: request, updatedAt: at });
+  const body: ReleaseRequestResponse = { request, created: true, taskUrl: taskPage(origin, name, task.key), plan: await planFor(ctx, game, null), delivery };
+  return ok(body, 201);
+};
 
 /**
  * GET /api/v1/releases/plan?game=<name>[&product=<name>] (or &agentId=<id>, for its project), as the
