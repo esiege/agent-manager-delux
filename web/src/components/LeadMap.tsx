@@ -1,17 +1,19 @@
 // A project's lead loop and the work it hands out, at the top of the Loops tab, as a flow: the lead
-// on the left, a ribbon to each of the project's other loops as wide as the tasks that loop owns (its
-// tasks' Loop: line, from the Tasks tab), each loop with what it's doing now, and from each loop the
-// same ribbon on to where its tasks stand: to do, in progress, blocked, or done in the last 24 hours.
+// on the left, a ribbon to each of the project's other loops as wide as the time that loop ran in the
+// period the tab's chart shows, in the colors of its statuses then; each loop with what it's doing
+// now; and from each loop a ribbon as wide as the effort points of the tasks it owns (its tasks' Loop:
+// line, from the Tasks tab) on to where they stand: to do, in progress, blocked, or done in 24 hours.
 // Folded (always, on each visit to the tab: the cards come first) it's "Dispatch":
 // the map in small (out from the lead, fanned to each loop, gathered by where the tasks stand), and
 // two lines on what's moving and what's stuck.
 
-import { LOOP_MODELS, formatQueue, loopQueues, openCount, type LoopRun, type LoopView, type TaskQueue, type TasksResponse } from '@agent-manager-delux/shared';
+import { LOOP_MODELS, formatQueue, loopQueues, openCount, pointsText, type LoopRun, type LoopView, type TaskQueue, type TasksResponse } from '@agent-manager-delux/shared';
 import { Badge, Group, Paper, Text, UnstyledButton } from '@mantine/core';
 import { IconCrown } from '@tabler/icons-react';
 import { useId, useMemo, useState } from 'react';
 import { api } from '../lib/api';
-import { runGoing, runSections, runSpanSeconds, UNNAMED } from './LoopMetrics';
+import { METRIC_PERIODS, loopTotals, runGoing, runSections, runSpanSeconds, UNNAMED } from './LoopMetrics';
+import { formatHours } from '../lib/reporting';
 import { usePolling } from '../lib/usePolling';
 
 /** The board changes slowly next to the loops: every two minutes is enough. */
@@ -43,9 +45,14 @@ export interface LoopLook {
 
 interface Row {
   loop: LoopView;
+  /** Its tasks by where they stand, counted, and by their effort points. */
   q: TaskQueue;
+  pts: TaskQueue;
   runs: number;
   idle: number;
+  /** Its time in runs over the chart's period, and that time by status, most first (unnamed time last). */
+  seconds: number;
+  statuses: [string, number][];
 }
 
 const idleMostRuns = (r: Row, still: boolean) => !still && r.runs >= IDLE_MIN_RUNS && r.idle / r.runs >= IDLE_SHARE;
@@ -73,17 +80,17 @@ function FoldIcon() {
 
 /**
  * The open map in small, for the folded panel: one bundle out of the lead fans out to a dot for each
- * loop, as thick as the tasks it owns, and gathers again on the right by where those tasks stand
+ * loop, as thick as the effort points of the tasks it owns, and gathers again on the right by where those tasks stand
  * (to do, in progress, blocked, done in 24 h), each strand split by state as the open map's ribbons are.
  */
 function MiniDispatch({ rows, look }: { rows: Row[]; look: (l: LoopView) => LoopLook }) {
   const n = rows.length;
-  const totals = rows.map((r) => tasksOf(r.q));
+  const totals = rows.map((r) => tasksOf(r.pts));
   const most = Math.max(1, ...totals);
   const sum = totals.reduce((a, b) => a + b, 0) || 1;
   const scale = Math.min(7 / most, 20 / sum);
-  // Each loop's strand is its pieces, one a state; a loop with no tasks keeps a hairline to its dot.
-  const pieces = rows.map((r) => STATES.map((st) => (r.q[st.key] ? Math.max(0.8, r.q[st.key] * scale) : 0)));
+  // Each loop's strand is its pieces, one a state, by effort points; a loop with no tasks keeps a hairline to its dot.
+  const pieces = rows.map((r) => STATES.map((st) => (r.q[st.key] ? Math.max(0.8, r.pts[st.key] * scale) : 0)));
   const widths = pieces.map((p) => p.reduce((a, b) => a + b, 0) || 0.8);
   const slot = n > 1 ? (MINI_H - 8) / (n - 1) : 0;
   const dots = rows.map((_, i) => (n > 1 ? 4 + i * slot : MINI_H / 2));
@@ -222,6 +229,7 @@ function LoopLines({ row, look, now, colorOf }: { row: Row; look: LoopLook; now:
   const { current, before } = nowAndBefore(row.loop, look, now);
   const hungry = current.idle && idleMostRuns(row, look.still);
   const q = row.q;
+  const p = row.pts;
   return (
     <>
       <Group gap={5} wrap="nowrap" justify="center" className="am-lead-line" title={hungry ? `Idle in ${row.idle} of ${row.runs} runs today` : undefined}>
@@ -242,10 +250,10 @@ function LoopLines({ row, look, now, colorOf }: { row: Row; look: LoopLook; now:
           </Text>
         </Group>
       )}
-      <div className="am-lead-counts" title={`${q.new} to do, ${q.doing} in progress, ${q.blocked} blocked, ${q.done} done in 24 h`}>
+      <div className="am-lead-counts" title={`Effort points (tasks): ${STATES.map((st) => `${p[st.key]} (${q[st.key]}) ${st.label.toLowerCase()}`).join(', ')}`}>
         {STATES.map((st) => (
           <span key={st.key} className={`am-lead-count am-lead-count-${st.key}`} data-zero={q[st.key] === 0 || undefined}>
-            {q[st.key]}
+            {p[st.key]}
           </span>
         ))}
       </div>
@@ -263,12 +271,15 @@ export function LeadMap({
   now,
   look,
   colorOf,
+  days,
   onOpen,
 }: {
   project: string;
   lead: LoopView;
   loops: LoopView[];
   now: number;
+  /** The period of the tab's chart, in days: the time the ribbons from the lead show. */
+  days: number;
   look: (l: LoopView) => LoopLook;
   /** The color of each status, as the cards draw them. */
   colorOf: (name: string) => string;
@@ -282,33 +293,82 @@ export function LeadMap({
   const toggle = () => setOpen((o) => !o);
   const today = new Date(now).toISOString().slice(0, 10);
 
-  const { rows, own, total, done } = useMemo(() => {
+  const { rows, own, total, done, totalPts, donePts } = useMemo(() => {
     const tasks = (data?.tasks ?? []).filter((t) => fold(t.project) === fold(project));
-    const q = loopQueues(loops, tasks, now - 86_400_000);
+    const since = now - 86_400_000;
+    const q = loopQueues(loops, tasks, since);
+    // Effort points: a task not estimated yet counts 0.
+    const pq = loopQueues(loops, tasks, since, (t) => t.points ?? 0);
     const rows: Row[] = loops
       .filter((l) => l.id !== lead.id)
-      .map((l) => ({ loop: l, q: q.byLoop.get(l.name)!, runs: l.days?.[today]?.runs ?? 0, idle: l.days?.[today]?.idleRuns ?? 0 }))
-      // The busiest first; those nothing runs go last.
-      .sort((a, b) => Number(look(a.loop).still) - Number(look(b.loop).still) || openCount(b.q) - openCount(a.q) || shown(a.loop).localeCompare(shown(b.loop)));
+      .map((l) => {
+        const t = loopTotals(l, days, now);
+        const statuses = Object.entries(t.statuses)
+          .filter(([, sec]) => sec > 0)
+          .sort((a, b) => Number(a[0] === UNNAMED) - Number(b[0] === UNNAMED) || b[1] - a[1]);
+        return { loop: l, q: q.byLoop.get(l.name)!, pts: pq.byLoop.get(l.name)!, runs: l.days?.[today]?.runs ?? 0, idle: l.days?.[today]?.idleRuns ?? 0, seconds: t.runSeconds, statuses };
+      })
+      // The most work first; those nothing runs go last.
+      .sort(
+        (a, b) =>
+          Number(look(a.loop).still) - Number(look(b.loop).still) ||
+          openCount(b.pts) - openCount(a.pts) ||
+          openCount(b.q) - openCount(a.q) ||
+          shown(a.loop).localeCompare(shown(b.loop)),
+      );
     // Only what the loops own: tasks with no owner, or one that's none of the loops, aren't shown.
     const all = [...q.byLoop.values()];
-    return { rows, own: q.byLoop.get(lead.name)!, total: all.reduce((n, x) => n + openCount(x), 0), done: all.reduce((n, x) => n + x.done, 0) };
-  }, [data, project, loops, lead, now, today, look]);
+    const allPts = [...pq.byLoop.values()];
+    return {
+      rows,
+      own: q.byLoop.get(lead.name)!,
+      total: all.reduce((n, x) => n + openCount(x), 0),
+      done: all.reduce((n, x) => n + x.done, 0),
+      totalPts: allPts.reduce((n, x) => n + openCount(x), 0),
+      donePts: allPts.reduce((n, x) => n + x.done, 0),
+    };
+  }, [data, project, loops, lead, now, today, look, days]);
+  const period = METRIC_PERIODS.find((p) => p.value === String(days))?.label ?? `${days} days`;
 
   const H = Math.max(rows.length, 1) * ROW_H;
-  // The ribbons go by all a loop's tasks, done in 24 h too (the folded map's as well).
-  const totals = rows.map((r) => tasksOf(r.q));
+  // In from the lead: each loop's time in runs over the period, a piece for each status it was in.
+  const hours = rows.map((r) => r.seconds);
+  const scaleIn = Math.min(MAX_RIBBON / Math.max(1, ...hours), (H * 0.8) / (hours.reduce((a, b) => a + b, 0) || 1));
+  const inPieces = rows.map((r) => r.statuses.map(([name, sec]) => ({ name, sec, w: sec * scaleIn })));
+  const inWidths = inPieces.map((p) => p.reduce((a, b) => a + b.w, 0) || 1.5);
+  const inSpan = inWidths.reduce((a, b) => a + b, 0);
+  const ins = rows.flatMap((r, i) => {
+    // At the lead the loops' ribbons stack into one bundle; at each loop its ribbon is centered on its row.
+    const s0 = H / 2 - inSpan / 2 + inWidths.slice(0, i).reduce((a, b) => a + b, 0);
+    const t0 = i * ROW_H + ROW_H / 2 - inWidths[i]! / 2;
+    const parts = inPieces[i]!.length ? inPieces[i]! : [{ name: '', sec: 0, w: 1.5 }];
+    let off = 0;
+    return parts.map((pc) => {
+      const a = s0 + off;
+      const b = t0 + off;
+      off += pc.w;
+      const share = r.seconds ? Math.round((pc.sec / r.seconds) * 100) : 0;
+      return {
+        i,
+        key: `${r.loop.id}-${pc.name}`,
+        name: pc.name,
+        d: `M0 ${a} C55 ${a} 45 ${b} 100 ${b} L100 ${b + pc.w} C45 ${b + pc.w} 55 ${a + pc.w} 0 ${a + pc.w} Z`,
+        title: pc.name ? `${shown(r.loop)}: ${pc.name}, ${took(pc.sec)} (${share}%)` : `${shown(r.loop)}: no runs in the last ${period}`,
+      };
+    });
+  });
+  const allSeconds = hours.reduce((a, b) => a + b, 0);
+  // Out to where its tasks stand: their effort points, done in 24 h too (the folded map's as well).
+  const totals = rows.map((r) => tasksOf(r.pts));
   const most = Math.max(1, ...totals);
   const sum = totals.reduce((a, b) => a + b, 0) || 1;
   const scale = Math.min(MAX_RIBBON / most, (H * 0.8) / sum);
-  // Each loop's ribbon is its pieces, one a state, so it leaves the loop as wide as it came in.
-  const pieces = rows.map((r) => STATES.map((st) => (r.q[st.key] ? Math.max(1.5, r.q[st.key] * scale) : 0)));
+  // Each loop's ribbon is its pieces, one a state; tasks with no points yet keep a hairline.
+  const pieces = rows.map((r) => STATES.map((st) => (r.q[st.key] ? Math.max(1.5, r.pts[st.key] * scale) : 0)));
   const widths = pieces.map((p) => p.reduce((a, b) => a + b, 0) || 1.5);
-  const span = widths.reduce((a, b) => a + b, 0);
-  let at = H / 2 - span / 2;
   // The states' boxes on the right: each as tall as the ribbons into it (or STATE_MIN_H), centered together.
   const bands = STATES.map((_, k) => pieces.reduce((n, p) => n + p[k]!, 0));
-  const shownStates = STATES.map((st, k) => ({ ...st, k, band: bands[k]!, count: rows.reduce((n, r) => n + r.q[st.key], 0) })).filter((st) => st.count > 0);
+  const shownStates = STATES.map((st, k) => ({ ...st, k, band: bands[k]!, count: rows.reduce((n, r) => n + r.q[st.key], 0), points: rows.reduce((n, r) => n + r.pts[st.key], 0) })).filter((st) => st.count > 0);
   const boxes = shownStates.map((st) => Math.max(STATE_MIN_H, st.band));
   const stack = boxes.reduce((a, b) => a + b, 0) + STATE_GAP * Math.max(0, boxes.length - 1);
   const HR = Math.max(H, stack);
@@ -356,9 +416,9 @@ export function LeadMap({
           {data ? (
             <>
               <Text size="sm" className="am-dispatch-line">
-                <b>{shown(lead)}</b> routes <b>{total}</b> open {total === 1 ? 'task' : 'tasks'} to <b>{rows.length}</b> {rows.length === 1 ? 'loop' : 'loops'}{' '}
+                <b>{shown(lead)}</b> routes <b>{pointsText(totalPts)}</b> ({total} open {total === 1 ? 'task' : 'tasks'}) to <b>{rows.length}</b> {rows.length === 1 ? 'loop' : 'loops'}{' '}
                 <span style={{ whiteSpace: 'nowrap' }}>
-                  · <b>{done}</b> done in 24 h
+                  · <b>{pointsText(donePts)}</b> ({done} {done === 1 ? 'task' : 'tasks'}) done in 24 h
                 </span>
               </Text>
               {stuck.length > 0 && (
@@ -380,7 +440,7 @@ export function LeadMap({
       {open && (
       <div id={mapId}>
       <Text size="sm" c="dimmed" mt="xs" mb="sm">
-        Each ribbon is as wide as the tasks a loop owns, by the task's Loop: line: from the lead to the loop, then on to where those tasks stand. Click a loop to open its card.
+        From the lead, each ribbon is as wide as the time the loop ran in the last {period} (the chart's period above), in the colors of what it was doing; the number says how long. On from the loop, it's as wide as the effort points of the tasks it owns (by the task's Loop: line), open and done in 24 hours, to where they stand. A task with no points yet counts 0. Click a loop to open its card.
       </Text>
       <div className="am-lead-map" style={{ ['--am-lead-h' as string]: `${HR}px` }}>
         <div className="am-lead-node-wrap">
@@ -410,32 +470,44 @@ export function LeadMap({
               </Text>
             )}
             {data && (
+              <Text size="xs" mt={6} className="am-lead-node-sum">
+                Its loops ran <b>{formatHours(allSeconds / 3600)}</b> in the last {period}
+              </Text>
+            )}
+            {data && (
               <Text size="xs" mt={4} c={openCount(own) ? 'orange' : 'dimmed'}>
                 {openCount(own) ? `Still holds ${formatQueue(own)}: a lead hands these out` : 'Holds no tasks of its own'}
               </Text>
             )}
           </UnstyledButton>
         </div>
+        <div className="am-lead-in">
         <svg className="am-lead-ribbons" viewBox={`0 0 100 ${H}`} preserveAspectRatio="none" aria-hidden>
-          {rows.map((r, i) => {
-            const w = widths[i]!;
-            const s0 = at;
-            at += w;
-            const cy = i * ROW_H + ROW_H / 2;
-            const t0 = cy - w / 2;
-            const t1 = cy + w / 2;
-            const d = `M0 ${s0} C55 ${s0} 45 ${t0} 100 ${t0} L100 ${t1} C45 ${t1} 55 ${at} 0 ${at} Z`;
-            const still = look(r.loop).still;
-            return (
-              <path
-                key={r.loop.id}
-                d={d}
-                className={`am-lead-ribbon${still ? ' am-lead-ribbon-still' : ''}${hover === i ? ' am-lead-ribbon-hot' : ''}`}
-                vectorEffect="non-scaling-stroke"
-              />
-            );
-          })}
+          {ins.map((o) => (
+            <path
+              key={o.key}
+              d={o.d}
+              className={`am-lead-ribbon${look(rows[o.i]!.loop).still ? ' am-lead-ribbon-still' : ''}${hover === o.i ? ' am-lead-ribbon-hot' : ''}`}
+              style={o.name ? { fill: colorOf(o.name) } : undefined}
+              vectorEffect="non-scaling-stroke"
+            >
+              <title>{o.title}</title>
+            </path>
+          ))}
         </svg>
+        {/* Each ribbon's number, where it meets its loop: what its width stands for. */}
+        {rows.map((r, i) => (
+          <span
+            key={r.loop.id}
+            className={`am-lead-in-count${look(r.loop).still ? ' am-lead-in-count-still' : ''}${hover === i ? ' am-lead-in-count-hot' : ''}`}
+            data-zero={r.seconds < 1 || undefined}
+            style={{ top: `${((i * ROW_H + ROW_H / 2) / H) * 100}%` }}
+            title={`${shown(r.loop)} ran ${took(r.seconds)} in the last ${period}${r.statuses.length ? `: ${r.statuses.slice(0, 4).map(([name, sec]) => `${name} ${took(sec)}`).join(', ')}` : ''}`}
+          >
+            {formatHours(r.seconds / 3600)}
+          </span>
+        ))}
+        </div>
         <div className="am-lead-rows">
           {rows.map((r, i) => {
             const enter = () => setHover(i);
@@ -482,8 +554,11 @@ export function LeadMap({
             >
               <span className="am-lead-state-bar" style={{ top: `${st.bandTop - st.top}px`, height: `${Math.max(3, st.band)}px` }} aria-hidden />
               <div className="am-lead-state-text">
-                <Text size="sm" fw={600} lh={1.2}>
-                  {st.count}
+                <Text size="sm" fw={600} lh={1.2} style={{ whiteSpace: 'nowrap' }} title={`${pointsText(st.points)} in ${st.count} ${st.count === 1 ? 'task' : 'tasks'}`}>
+                  {st.points} pts{' '}
+                  <Text span size="xs" c="dimmed" fw={400}>
+                    ({st.count} {st.count === 1 ? 'task' : 'tasks'})
+                  </Text>
                 </Text>
                 <Text size="xs" c="dimmed" lh={1.2} style={{ whiteSpace: 'nowrap' }}>
                   {st.label}

@@ -142,12 +142,14 @@ export const openCount = (q: TaskQueue): number => q.new + q.doing + q.blocked;
  * Who owns the project's open tasks, for its lead: each loop's (by its name or the person's, matched
  * with loopWords), those that name no owner ("none" counts as none), and those whose owner is none of
  * these loops (a stopped loop's old name, a free-text note), by what they say. With `doneSince` (ms),
- * each also counts the tasks it finished since then.
+ * each also counts the tasks it finished since then. `weight` says what a task counts for (its effort
+ * points, say); each counts 1 without it.
  */
-export function loopQueues(
+export function loopQueues<T extends { status: string; loop?: string | null; doneAt?: string | null }>(
   loops: readonly { name: string; title?: string | null }[],
-  tasks: readonly { status: string; loop?: string | null; doneAt?: string | null }[],
+  tasks: readonly T[],
   doneSince?: number,
+  weight: (t: T) => number = () => 1,
 ): { byLoop: Map<string, TaskQueue>; unowned: TaskQueue; strays: Map<string, TaskQueue> } {
   const byWords = new Map<string, string>();
   const byLoop = new Map<string, TaskQueue>();
@@ -171,7 +173,7 @@ export function loopQueues(
       q = strays.get(said) ?? emptyQueue();
       strays.set(said, q);
     }
-    q[status] += 1;
+    q[status] += weight(t);
   }
   return { byLoop, unowned, strays };
 }

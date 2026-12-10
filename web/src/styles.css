@@ -2901,16 +2901,57 @@ button.am-review-row:hover {
   width: 100%;
   height: var(--am-lead-h);
 }
+/* The ribbons from the lead, with each one's number where it meets its loop. */
+.am-lead-in {
+  position: relative;
+  height: var(--am-lead-h);
+}
+.am-lead-in .am-lead-ribbons {
+  height: 100%;
+}
+.am-lead-in-count {
+  position: absolute;
+  right: 4px;
+  transform: translateY(-50%);
+  min-width: 22px;
+  padding: 0 6px;
+  border-radius: 10px;
+  font-size: var(--mantine-font-size-xs);
+  font-weight: 650;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  background: var(--mantine-color-indigo-filled);
+  pointer-events: auto;
+  cursor: default;
+  transition: box-shadow 0.15s;
+}
+.am-lead-in-count-still {
+  background: var(--mantine-color-gray-6);
+}
+.am-lead-in-count[data-zero] {
+  color: var(--mantine-color-dimmed);
+  background: var(--mantine-color-default);
+  border: 1px solid var(--mantine-color-default-border);
+}
+.am-lead-in-count-hot {
+  box-shadow: 0 0 0 2px var(--mantine-color-indigo-light-color);
+}
+.am-lead-node-sum b {
+  font-variant-numeric: tabular-nums;
+}
+/* In from the lead: each piece in its status's color (set on it); a loop with no runs keeps a gray hairline. */
 .am-lead-ribbon {
-  fill: var(--mantine-color-indigo-filled);
-  fill-opacity: 0.28;
+  fill: var(--am-series-other);
+  fill-opacity: 0.6;
   transition: fill-opacity 0.15s;
 }
 .am-lead-ribbon-still {
-  fill: var(--am-series-other);
+  fill-opacity: 0.3;
 }
 .am-lead-ribbon-hot {
-  fill-opacity: 0.6;
+  fill-opacity: 0.9;
 }
 .am-lead-rows {
   display: grid;
@@ -3041,7 +3082,8 @@ button.am-review-row:hover {
   .am-lead-map {
     grid-template-columns: minmax(0, 1fr);
   }
-  .am-lead-ribbons {
+  .am-lead-ribbons,
+  .am-lead-in {
     display: none;
   }
   .am-lead-node-wrap {
