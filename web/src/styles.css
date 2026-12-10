@@ -2710,8 +2710,29 @@ button.am-review-row:hover {
 .am-dispatch-chevron {
   flex: none;
   transform: rotate(-90deg);
-  transition: transform 150ms;
+  transition: transform 150ms, color 150ms;
   color: var(--mantine-color-dimmed);
+}
+.am-dispatch-chevron-ring {
+  fill: var(--mantine-color-default-hover);
+  stroke: var(--mantine-color-default-border);
+  stroke-width: 1.5;
+  transition: stroke 150ms;
+}
+.am-dispatch-chevron-mark {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.am-dispatch-toggle:hover .am-dispatch-chevron,
+.am-dispatch-toggle:focus-visible .am-dispatch-chevron {
+  color: var(--mantine-color-indigo-filled);
+}
+.am-dispatch-toggle:hover .am-dispatch-chevron-ring,
+.am-dispatch-toggle:focus-visible .am-dispatch-chevron-ring {
+  stroke: var(--mantine-color-indigo-filled);
 }
 .am-dispatch-toggle[data-open] .am-dispatch-chevron {
   transform: none;
@@ -2740,7 +2761,7 @@ button.am-review-row:hover {
 .am-dispatch-mini {
   position: relative;
   flex: none;
-  width: 176px;
+  width: 216px;
   height: 72px;
   line-height: 0;
 }
@@ -2770,6 +2791,13 @@ button.am-review-row:hover {
   transition: fill-opacity 200ms;
 }
 .am-dispatch-toggle:hover .am-dispatch-band {
+  fill-opacity: 0.6;
+}
+.am-dispatch-out {
+  fill-opacity: 0.4;
+  transition: fill-opacity 200ms;
+}
+.am-dispatch-toggle:hover .am-dispatch-out {
   fill-opacity: 0.6;
 }
 .am-dispatch-band.am-dispatch-go,
@@ -2820,7 +2848,7 @@ button.am-review-row:hover {
     row-gap: 8px;
   }
   .am-dispatch-mini {
-    width: 147px;
+    width: 180px;
     height: 60px;
   }
   .am-dispatch-text {

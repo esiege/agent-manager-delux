@@ -2,12 +2,13 @@
 // on the left, a ribbon to each of the project's other loops as wide as the tasks that loop owns (its
 // tasks' Loop: line, from the Tasks tab), each loop with what it's doing now, and from each loop the
 // same ribbon on to where its tasks stand: to do, in progress, blocked, or done in the last 24 hours.
-// Folded (the default; opening it is remembered for that project on this browser) it's "Dispatch":
-// the map in small, work flowing out from the lead, and two lines on what's moving and what's stuck.
+// Folded (always, on each visit to the tab: the cards come first) it's "Dispatch":
+// the map in small (out from the lead, fanned to each loop, gathered by where the tasks stand), and
+// two lines on what's moving and what's stuck.
 
 import { LOOP_MODELS, formatQueue, loopQueues, openCount, type LoopRun, type LoopView, type TaskQueue, type TasksResponse } from '@agent-manager-delux/shared';
 import { Badge, Group, Paper, Text, UnstyledButton } from '@mantine/core';
-import { IconChevronDown, IconCrown } from '@tabler/icons-react';
+import { IconCrown } from '@tabler/icons-react';
 import { useId, useMemo, useState } from 'react';
 import { api } from '../lib/api';
 import { runGoing, runSections, runSpanSeconds, UNNAMED } from './LoopMetrics';
@@ -24,7 +25,6 @@ const IDLE_SHARE = 0.5;
 const IDLE_MIN_RUNS = 4;
 
 const loadTasks = (signal: AbortSignal) => api.tasks(signal);
-const openKey = (project: string) => `am-lead-map-open-${project.trim().toLowerCase()}`;
 const fold = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
 const shown = (l: Pick<LoopView, 'name' | 'title'>) => l.title?.trim() || l.name;
 const modelLabel = (l: LoopView) => {
@@ -51,47 +51,114 @@ interface Row {
 const idleMostRuns = (r: Row, still: boolean) => !still && r.runs >= IDLE_MIN_RUNS && r.idle / r.runs >= IDLE_SHARE;
 const listed = (names: string[]) => (names.length <= 2 ? names.join(' and ') : `${names.length} loops`);
 
-/** Mini map geometry: the lead's node on the left, a strand to each row's dot on the right. */
-const MINI_W = 176;
+/** Mini map geometry: the lead's node on the left, each loop's dot in the middle, where its tasks stand on the right. */
+const MINI_W = 216;
 const MINI_H = 72;
 const MINI_X0 = 18;
-const MINI_X1 = MINI_W - 8;
+const MINI_XM = 112;
+const MINI_X2 = MINI_W - 10;
+/** Air between the states' bundles on the right, and how wide each state's bar is there. */
+const MINI_GAP = 2;
+const MINI_BAR = 3.5;
 
-/** The map in small, for the folded panel: a strand from the lead to each loop as thick as its queue, work flowing along it. */
-function MiniDispatch({ rows, counts, look }: { rows: Row[]; counts: number[]; look: (l: LoopView) => LoopLook }) {
+/** The panel's handle: a chevron in a ring, big enough to read as the thing to click. It points right folded, down open. */
+function FoldIcon() {
+  return (
+    <svg className="am-dispatch-chevron" viewBox="0 0 34 34" width={34} height={34} aria-hidden>
+      <circle cx={17} cy={17} r={15.5} className="am-dispatch-chevron-ring" />
+      <path d="M10.5 14 L17 20.5 L23.5 14" className="am-dispatch-chevron-mark" />
+    </svg>
+  );
+}
+
+/**
+ * The open map in small, for the folded panel: one bundle out of the lead fans out to a dot for each
+ * loop, as thick as the tasks it owns, and gathers again on the right by where those tasks stand
+ * (to do, in progress, blocked, done in 24 h), each strand split by state as the open map's ribbons are.
+ */
+function MiniDispatch({ rows, look }: { rows: Row[]; look: (l: LoopView) => LoopLook }) {
   const n = rows.length;
-  const most = Math.max(1, ...counts);
-  const sum = counts.reduce((a, b) => a + b, 0) || 1;
-  // Out of the lead's node the strands leave as one bundle, then fan out.
+  const totals = rows.map((r) => tasksOf(r.q));
+  const most = Math.max(1, ...totals);
+  const sum = totals.reduce((a, b) => a + b, 0) || 1;
   const scale = Math.min(7 / most, 20 / sum);
-  const widths = counts.map((c) => (c ? Math.max(1.2, c * scale) : 0.8));
+  // Each loop's strand is its pieces, one a state; a loop with no tasks keeps a hairline to its dot.
+  const pieces = rows.map((r) => STATES.map((st) => (r.q[st.key] ? Math.max(0.8, r.q[st.key] * scale) : 0)));
+  const widths = pieces.map((p) => p.reduce((a, b) => a + b, 0) || 0.8);
   const slot = n > 1 ? (MINI_H - 8) / (n - 1) : 0;
+  const dots = rows.map((_, i) => (n > 1 ? 4 + i * slot : MINI_H / 2));
+  // At its dot a strand narrows to fit its slot.
+  const necks = widths.map((w) => (n > 1 ? Math.min(w, slot * 0.7) : w));
+  const c1 = (MINI_X0 + MINI_XM) / 2;
+  const c2 = (MINI_XM + MINI_X2) / 2;
+
+  // Left: the bundle out of the lead, centered on it.
   const span = widths.reduce((a, b) => a + b, 0);
-  const mid = MINI_X0 + (MINI_X1 - MINI_X0) * 0.45;
   let at = MINI_H / 2 - span / 2;
+  const fans = rows.map((r, i) => {
+    const s0 = at;
+    at += widths[i]!;
+    const cy = dots[i]!;
+    const e = necks[i]!;
+    return {
+      band: `M${MINI_X0} ${s0} C${c1} ${s0} ${c1} ${cy - e / 2} ${MINI_XM} ${cy - e / 2} L${MINI_XM} ${cy + e / 2} C${c1} ${cy + e / 2} ${c1} ${at} ${MINI_X0} ${at} Z`,
+      line: `M${MINI_X0} ${(s0 + at) / 2} C${c1} ${(s0 + at) / 2} ${c1} ${cy} ${MINI_XM} ${cy}`,
+      thin: Math.min(widths[i]!, e),
+    };
+  });
+
+  // Right: each state's bundle as thick as the pieces into it, the states stacked and centered together.
+  const bands = STATES.map((_, k) => pieces.reduce((t, p) => t + p[k]!, 0));
+  const shownStates = STATES.map((st, k) => ({ key: st.key, k, band: bands[k]! })).filter((st) => st.band > 0);
+  const stack = shownStates.reduce((t, st) => t + st.band, 0) + MINI_GAP * Math.max(0, shownStates.length - 1);
+  let top = MINI_H / 2 - stack / 2;
+  const into = new Map<number, number>();
+  const bars = shownStates.map((st) => {
+    into.set(st.k, top);
+    const bar = { key: st.key, y: top, h: st.band };
+    top += st.band + MINI_GAP;
+    return bar;
+  });
+  const gathers = rows.flatMap((_, i) => {
+    const w = widths[i]!;
+    const e = necks[i]!;
+    let from = dots[i]! - e / 2;
+    return STATES.flatMap((st, k) => {
+      const piece = pieces[i]![k]!;
+      if (!piece) return [];
+      const a0 = from;
+      from += (piece / w) * e;
+      const b0 = into.get(k)!;
+      into.set(k, b0 + piece);
+      return [{ key: `${i}-${st.key}`, state: st.key, d: `M${MINI_XM} ${a0} C${c2} ${a0} ${c2} ${b0} ${MINI_X2} ${b0} L${MINI_X2} ${b0 + piece} C${c2} ${b0 + piece} ${c2} ${from} ${MINI_XM} ${from} Z` }];
+    });
+  });
+
   return (
     <span className="am-dispatch-mini">
       <svg className="am-dispatch-mini-map" viewBox={`0 0 ${MINI_W} ${MINI_H}`} aria-hidden>
         <circle className="am-dispatch-pulse" cx={MINI_X0 - 6} cy={MINI_H / 2} r={11} />
+        {gathers.map((g) => (
+          <path key={g.key} d={g.d} className={`am-dispatch-out am-lead-out-${g.state}`} />
+        ))}
+        {bars.map((b) => (
+          <rect key={b.key} x={MINI_X2} y={b.y} width={MINI_BAR} height={Math.max(b.h, 1.5)} rx={1} className={`am-lead-out-${b.key}`} />
+        ))}
         {rows.map((r, i) => {
-          const w = widths[i]!;
-          const s0 = at;
-          at += w;
-          const cy = n > 1 ? 4 + i * slot : MINI_H / 2;
-          // The strand narrows to fit its slot at the dot.
-          const e = n > 1 ? Math.min(w, slot * 0.7) : w;
-          const band = `M${MINI_X0} ${s0} C${mid} ${s0} ${mid} ${cy - e / 2} ${MINI_X1} ${cy - e / 2} L${MINI_X1} ${cy + e / 2} C${mid} ${cy + e / 2} ${mid} ${at} ${MINI_X0} ${at} Z`;
-          const line = `M${MINI_X0} ${(s0 + at) / 2} C${mid} ${(s0 + at) / 2} ${mid} ${cy} ${MINI_X1} ${cy}`;
           const still = look(r.loop).still;
           const tone = still ? 'still' : 'go';
-          const hungry = idleMostRuns(r, still);
+          const f = fans[i]!;
           return (
             <g key={r.loop.id}>
-              <path d={band} className={`am-dispatch-band am-dispatch-${tone}`} />
-              {tone === 'go' && Math.min(w, e) >= 2.2 && <path d={line} className="am-dispatch-flow" style={{ strokeWidth: Math.min(w, e) * 0.55, animationDelay: `${-((i * 0.37) % 2.4)}s` }} />}
-              <circle cx={MINI_W - 4} cy={cy} r={2.4} className={`am-dispatch-end am-dispatch-${tone}${hungry ? ' am-dispatch-hungry' : ''}`} />
+              <path d={f.band} className={`am-dispatch-band am-dispatch-${tone}`} />
+              {tone === 'go' && f.thin >= 2.2 && <path d={f.line} className="am-dispatch-flow" style={{ strokeWidth: f.thin * 0.55, animationDelay: `${-((i * 0.37) % 2.4)}s` }} />}
             </g>
           );
+        })}
+        {rows.map((r, i) => {
+          const still = look(r.loop).still;
+          const hungry = idleMostRuns(r, still);
+          return <circle key={r.loop.id} cx={MINI_XM} cy={dots[i]} r={2.4} className={`am-dispatch-end am-dispatch-${still ? 'still' : 'go'}${hungry ? ' am-dispatch-hungry' : ''}`} />;
         })}
         <circle className="am-dispatch-source" cx={MINI_X0 - 6} cy={MINI_H / 2} r={10.5} />
       </svg>
@@ -210,14 +277,9 @@ export function LeadMap({
   const { data } = usePolling<TasksResponse>('tasks', loadTasks, { intervalMs: TASKS_POLL_MS });
   const [hover, setHover] = useState<number | null>(null);
   const [hoverState, setHoverState] = useState<StateKey | null>(null);
-  const [open, setOpen] = useState(() => localStorage.getItem(openKey(project)) === '1');
+  const [open, setOpen] = useState(false);
   const mapId = useId();
-  const toggle = () =>
-    setOpen((o) => {
-      if (o) localStorage.removeItem(openKey(project));
-      else localStorage.setItem(openKey(project), '1');
-      return !o;
-    });
+  const toggle = () => setOpen((o) => !o);
   const today = new Date(now).toISOString().slice(0, 10);
 
   const { rows, own, total, done } = useMemo(() => {
@@ -234,8 +296,7 @@ export function LeadMap({
   }, [data, project, loops, lead, now, today, look]);
 
   const H = Math.max(rows.length, 1) * ROW_H;
-  // The folded map's strands go by open tasks; the open map's ribbons by all a loop's tasks, done in 24 h too.
-  const counts = rows.map((r) => openCount(r.q));
+  // The ribbons go by all a loop's tasks, done in 24 h too (the folded map's as well).
   const totals = rows.map((r) => tasksOf(r.q));
   const most = Math.max(1, ...totals);
   const sum = totals.reduce((a, b) => a + b, 0) || 1;
@@ -281,8 +342,8 @@ export function LeadMap({
   return (
     <Paper withBorder radius="md" p="md" mb="md" className="am-lead" component="section" aria-label={`Dispatch: ${project}'s lead loop and the work it hands out`}>
       <UnstyledButton className="am-dispatch-toggle" onClick={toggle} aria-expanded={open} aria-controls={mapId} data-open={open || undefined}>
-        <IconChevronDown size={16} className="am-dispatch-chevron" aria-hidden />
-        {!open && <MiniDispatch rows={rows} counts={counts} look={look} />}
+        <FoldIcon />
+        {!open && <MiniDispatch rows={rows} look={look} />}
         <div className="am-dispatch-text">
           <Group gap={8} align="baseline" wrap="nowrap">
             <Text fw={750} size="lg" className="am-dispatch-title">
