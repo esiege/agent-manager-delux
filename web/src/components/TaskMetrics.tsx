@@ -266,10 +266,25 @@ function Unestimated({ m, onEstimate }: { m: Metrics; onEstimate: (() => Promise
   );
 }
 
+/** Set once the person closes the undated-import note: it stays closed in this browser. */
+const NOTES_CLOSED_KEY = 'am-tasks-undated-note-closed';
+
 function Notes({ m }: { m: Metrics }) {
-  if (!m.totals.undated) return null;
+  const [closed, setClosed] = useState(() => localStorage.getItem(NOTES_CLOSED_KEY) === '1');
+  if (!m.totals.undated || closed) return null;
   return (
-    <Alert variant="light" color="blue" icon={<IconInfoCircle size={18} />} mb="md">
+    <Alert
+      variant="light"
+      color="blue"
+      icon={<IconInfoCircle size={18} />}
+      mb="md"
+      withCloseButton
+      closeButtonLabel="Close"
+      onClose={() => {
+        localStorage.setItem(NOTES_CLOSED_KEY, '1');
+        setClosed(true);
+      }}
+    >
       <Text size="sm">
         <b>{tasksText(m.totals.undated)} came in already done</b> from an import that didn't say when they were finished. They count as done from when
         they arrived, but not in what got done when. Run <Code>agentctl tasks import</Code> on the folder again to date them from the files' history.
