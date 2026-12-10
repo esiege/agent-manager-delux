@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentView, TaskSummary } from '@agent-manager-delux/shared';
-import { boardSortAt, columnTasks, draftTask, groupsOf, inTaskWindow, matchesSearch, nextPriority, projectSessions, sessionsOnTasks, summarizeProjects, taskRef, workTypeOf } from '../src/lib/tasks';
+import { boardSortAt, columnTasks, draftTask, groupsOf, inTaskWindow, matchesSearch, nextPriority, projectSessions, sessionsOnTasks, summarizeProjects, taskRef, workTypeOf, tasksNamedIn } from '../src/lib/tasks';
 
 const task = (key: string, status: TaskSummary['status'], extra: Partial<TaskSummary> = {}): TaskSummary => ({
   id: key,
@@ -204,5 +204,27 @@ describe('boardSortAt', () => {
     const tasks = [card('a', '2026-12-09T12:00:00Z'), card('b', '2026-12-05T00:00:00Z')].map((t) => ({ ...t, key: `T-${t.id === 'a' ? 1 : 2}`, status: 'new' }) as TaskSummary);
     expect(columnTasks('new', tasks, false).map((t) => t.id)).toEqual(['a', 'b']);
     expect(columnTasks('new', tasks, false, boardSortAt(held)).map((t) => t.id)).toEqual(['b', 'a']);
+  });
+});
+
+describe('the task a loop\'s finished work names', () => {
+  const tasks = new Set(['T-2414', 'T-1445', 'T-1472', 'T-1571', 'T-90', 'T-240', 'O-008', 'T-1659']);
+  const has = (key: string) => tasks.has(key);
+
+  it('finds a bare number as T-<n>, not the run\'s number', () => {
+    expect(tasksNamedIn('Lead loop run 90: Epic hosting fixed (2414), the roadmap to a new page', has)).toEqual(['T-2414']);
+    expect(tasksNamedIn('Weapon 1472, 1571 done: Bubble Wand cleared', has)).toEqual(['T-1472', 'T-1571']);
+    expect(tasksNamedIn('Bots 1445: try 1 (PutBackMemory 240) not yet', has)[0]).toBe('T-1445');
+    expect(tasksNamedIn('Task 1659: the yard film', has)).toEqual(['T-1659']);
+  });
+
+  it('puts keys first, and leaves out tasks the project lacks, versions and commits', () => {
+    expect(tasksNamedIn('built 3141 then O-008: one call', has)).toEqual(['O-008']);
+    expect(tasksNamedIn('v1.52.13 shipped, landed 89e1d16f9 on 2026-12-10', has)).toEqual([]);
+  });
+
+  it('takes only the key it starts with until the tasks are known', () => {
+    expect(tasksNamedIn('T-2366: the new tree build hung', null)).toEqual(['T-2366']);
+    expect(tasksNamedIn('Epic hosting fixed (2414)', null)).toEqual([]);
   });
 });

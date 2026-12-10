@@ -45,8 +45,8 @@ import {
   type LoopsResponse,
   type Feedback,
   type FeedbackListResponse,
+  type TasksResponse,
   loopAsks,
-  taskKeyOf,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, FocusTrap, Group, Indicator, Loader, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
@@ -54,7 +54,7 @@ import { IconAdjustmentsHorizontal, IconAlertOctagon, IconAlertTriangle, IconCha
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { IconChevronDown, IconChevronRight, IconCrown, IconPlaylistAdd } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { LeadMap, type LoopLook } from '../components/LeadMap';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
@@ -71,7 +71,7 @@ import { flashState } from '../lib/flash';
 import { agentPath, modelLabel } from '../lib/labels';
 import { settingLabel, switchedModel, type ModelSwitch } from '../lib/loopModel';
 import { notifyError, notifySuccess } from '../lib/notify';
-import { taskPath } from '../lib/tasks';
+import { taskPath, taskRef, tasksNamedIn } from '../lib/tasks';
 import { formatCount } from '../lib/reporting';
 import { useClientNow } from '../lib/time';
 import { usePolling } from '../lib/usePolling';
@@ -84,6 +84,19 @@ const LATE_GRACE_MS = 60_000;
 const NUMERIC = { fontVariantNumeric: 'tabular-nums' } as const;
 
 const loadLoops = (signal: AbortSignal) => api.loops(signal);
+const loadTasks = (signal: AbortSignal) => api.tasks(signal);
+/** The board changes slowly next to the loops: every two minutes is enough to know which tasks there are. */
+const TASKS_POLL_MS = 120_000;
+
+/** Whether a project has a task, by key; null until the tasks are loaded. Read once by the page, for every card's finished work. */
+const TaskKeysContext = createContext<((project: string, key: string) => boolean) | null>(null);
+
+/** The task a loop's finished work names (tasksNamedIn), the first if several, or null. */
+function useNamedTask(loop: LoopView): (title: string) => string | null {
+  const has = useContext(TaskKeysContext);
+  const project = loop.project;
+  return (title) => (project ? (tasksNamedIn(title, has ? (key) => has(project, key) : null)[0] ?? null) : null);
+}
 const loadFeedback = (signal: AbortSignal) => api.feedback(signal);
 /** The Feedback tab's list, for the questions each loop waits on the person for: as often as the tab's badge. */
 const FEEDBACK_POLL_MS = 20_000;
@@ -1869,6 +1882,7 @@ function Runs({ loop, now, colorOf, focus }: { loop: LoopView; now: number; colo
 }
 
 function FinishedWork({ loop }: { loop: LoopView }) {
+  const named = useNamedTask(loop);
   if (loop.results.length === 0) {
     return (
       <Text size="sm" c="dimmed">
@@ -1878,14 +1892,16 @@ function FinishedWork({ loop }: { loop: LoopView }) {
   }
   return (
     <Stack gap={6}>
-      {loop.results.map((r, i) => (
+      {loop.results.map((r, i) => {
+        const key = named(r.title);
+        return (
         <Group key={`${r.at}-${i}`} gap="xs" wrap="nowrap" align="baseline">
           <RelativeTime iso={r.at} size="xs" c="dimmed" style={{ flexShrink: 0, whiteSpace: 'nowrap' }} />
           <ResultMark title={r.title} />
-          {loop.project && taskKeyOf(r.title) ? (
+          {loop.project && key ? (
             // Work on a task opens the task; its commit is the icon after it.
             <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
-              <Anchor component={Link} to={taskPath(loop.project, taskKeyOf(r.title)!)} inherit>
+              <Anchor component={Link} to={taskPath(loop.project, key)} inherit title={`Open ${key}`}>
                 {r.title}
               </Anchor>
               {r.commitUrl && (
@@ -1904,7 +1920,8 @@ function FinishedWork({ loop }: { loop: LoopView }) {
             </Text>
           )}
         </Group>
-      ))}
+        );
+      })}
       {loop.resultCount > loop.results.length && (
         <Text size="xs" c="dimmed">
           The latest {loop.results.length} of {loop.resultCount}.
@@ -2158,6 +2175,7 @@ const FINISHED_SHOWN = 6;
  * with the task's key) opens the task; other work opens its commit.
  */
 function RunFinished({ loop, now, onAll }: { loop: LoopView; now: number; onAll: () => void }) {
+  const named = useNamedTask(loop);
   const run = loop.runs[0];
   const list = run ? loop.results.slice(0, Math.min(run.results, loop.results.length)) : [];
   if (!list.length) return null;
@@ -2166,7 +2184,7 @@ function RunFinished({ loop, now, onAll }: { loop: LoopView; now: number; onAll:
     <Group gap={6} wrap="wrap" aria-label="What its latest run finished">
       {list.slice(0, FINISHED_SHOWN).map((r, i) => {
         const filed = isFiledResult(r.title);
-        const key = loop.project ? taskKeyOf(r.title) : null;
+        const key = named(r.title);
         const look = {
           size: 'sm',
           variant: filed ? 'outline' : 'light',
@@ -2184,7 +2202,7 @@ function RunFinished({ loop, now, onAll }: { loop: LoopView; now: number; onAll:
           <Badge {...look} />
         );
         return (
-          <Tooltip key={`${r.at}-${i}`} label={`${filed ? 'Filed a task' : 'Finished'} ${span(now - Date.parse(r.at))} ago: ${r.title}`} multiline maw={360} openDelay={300}>
+          <Tooltip key={`${r.at}-${i}`} label={`${filed ? 'Filed a task' : 'Finished'} ${span(now - Date.parse(r.at))} ago: ${r.title}${key ? `. Opens ${key}` : r.commitUrl ? '. Opens its commit' : ''}`} multiline maw={360} openDelay={300}>
             {badge}
           </Tooltip>
         );
@@ -2913,6 +2931,13 @@ export function LoopsPage() {
   const metricDays = Number(METRIC_PERIODS.find((p) => p.value === params.get('days'))?.value ?? DEFAULT_METRIC_PERIOD);
   const { data, error, updatedAt, refresh } = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: POLL_MS });
   const { data: feedback } = usePolling<FeedbackListResponse>('feedback', loadFeedback, { intervalMs: FEEDBACK_POLL_MS });
+  // The tasks there are, so a card's finished work can open the task it names.
+  const { data: tasks } = usePolling<TasksResponse>('tasks', loadTasks, { intervalMs: TASKS_POLL_MS });
+  const hasTask = useMemo(() => {
+    if (!tasks) return null;
+    const refs = new Set(tasks.tasks.map((t) => taskRef(t.project, t.key)));
+    return (p: string, key: string) => refs.has(taskRef(p, key));
+  }, [tasks]);
   const clientNow = useClientNow();
   // Timers count against the server's clock, so a PC whose clock is off still shows them right.
   const offset = useMemo(() => (data && updatedAt ? Date.parse(data.now) - updatedAt : 0), [data, updatedAt]);
@@ -2957,7 +2982,7 @@ export function LoopsPage() {
   const oneProject = loops[0]?.project && loops.every((l) => l.project === loops[0]!.project) ? loops[0].project : null;
 
   return (
-    <>
+    <TaskKeysContext.Provider value={hasTask}>
       <PageHeader title="Loops">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
         <NewLoopButton project={project} onChanged={refresh} />
@@ -3053,6 +3078,6 @@ export function LoopsPage() {
           )}
         </>
       )}
-    </>
+    </TaskKeysContext.Provider>
   );
 }

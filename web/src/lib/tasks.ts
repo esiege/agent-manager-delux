@@ -10,6 +10,7 @@ import {
   doneDateUnknown,
   hasWords,
   normalizeTaskKey,
+  numberedTaskKey,
   searchWords,
   taskSearchText,
   taskKeyOf,
@@ -45,6 +46,25 @@ const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
 
 /** A key for a task within the whole site: its project and key. */
 export const taskRef = (project: string, key: string) => `${fold(project)}\n${key.toUpperCase()}`;
+
+/**
+ * The tasks a loop's finished work names, the one to open first: keys anywhere ("T-2414: ...",
+ * "o-008"), then bare numbers of 3 to 6 digits as T-<n> ("Epic hosting fixed (2414)", "Weapon 1472,
+ * 1571 done", "Task 1659: ..."), not a run's number ("run 90"); each only if the project has it
+ * (`has`). Until its tasks are known (`has` null), only the key the title starts with.
+ */
+export function tasksNamedIn(title: string, has: ((key: string) => boolean) | null): string[] {
+  if (!has) {
+    const key = taskKeyOf(title);
+    return key ? [key] : [];
+  }
+  const keys: string[] = [];
+  for (const m of title.matchAll(/(?<![A-Za-z0-9-])([A-Za-z][A-Za-z0-9]{0,15}-\d{1,6})(?![A-Za-z0-9])/g)) keys.push(normalizeTaskKey(m[1]!));
+  for (const m of title.matchAll(/(?<![A-Za-z0-9.-])(\d{3,6})(?![A-Za-z0-9-]|\.\d)/g)) {
+    if (!/\brun\s*#?\s*$/i.test(title.slice(0, m.index))) keys.push(numberedTaskKey(m[1]!));
+  }
+  return [...new Set(keys)].filter(has);
+}
 
 /** A task's own page. */
 export const taskPath = (project: string, key: string) => `/tasks/task?${new URLSearchParams({ project, key: key.toUpperCase() }).toString()}`;
