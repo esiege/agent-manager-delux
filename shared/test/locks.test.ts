@@ -53,18 +53,27 @@ function loop(id: string, name: string, jobs: LoopJob[], extra: Partial<Loop> = 
 
 describe('lock waits', () => {
   it("splits a wait among what ran on the lock then, and counts the rest as unheld", () => {
-    // A waits 0–60. B's build runs 0–30 alone, then 30–40 alongside C's tests; nothing runs 40–60.
+    // A waits 0–60. B's build runs 0–30 alone, then 30–40 alongside C's build; nothing runs 40–60.
     const a = loop('a', 'A loop', [job('1', 'Build', 0, 60, 70)]);
     const b = loop('b', 'B loop', [job('2', 'Build', 0, 0, 40)]);
-    const c = loop('c', 'C loop', [job('3', 'Tests', 30, 30, 40)]);
+    const c = loop('c', 'C loop', [job('3', 'Build', 30, 30, 40)]);
     const report = locksReport([a, b, c], [], NOW, 1);
     const w = report.waits.find((x) => x.loopId === a.id)!;
     expect(w.seconds).toBe(3600);
     expect(w.holders.map((h) => [h.loop, h.job, Math.round(h.seconds)])).toEqual([
       ['B loop', 'Build', 30 * 60 + 5 * 60],
-      ['C loop', 'Tests', 5 * 60],
+      ['C loop', 'Build', 5 * 60],
     ]);
     expect(Math.round(w.unheld)).toBe(20 * 60);
+  });
+
+  it('takes each kind of job of a project as its own process while the lock has no name', () => {
+    // A's build waits 0–30 while B runs tests: another process, so nothing held A's build.
+    const a = loop('a', 'A loop', [job('1', 'Build', 0, 30, 40)]);
+    const b = loop('b', 'B loop', [job('2', 'Tests', 0, 0, 30)]);
+    const w = locksReport([a, b], [], NOW, 1).waits.find((x) => x.loopId === a.id)!;
+    expect(w.holders).toEqual([]);
+    expect(Math.round(w.unheld)).toBe(30 * 60);
   });
 
   it('leaves out waits shorter than the queue round trip', () => {
@@ -140,11 +149,11 @@ describe('lock waits', () => {
 
 describe('lock totals', () => {
   it("adds up each lock, the jobs that held them, and each loop's held-up time with overlaps once", () => {
-    const a = loop('a', 'A loop', [job('1', 'Build', 0, 60, 70), job('2', 'Tests', 30, 60, 70), job('4', 'Build', -400, null, null)]);
+    const a = loop('a', 'A loop', [job('1', 'Build', 0, 60, 70), job('2', 'Build', 30, 60, 70), job('4', 'Build', -400, null, null)]);
     const b = loop('b', 'B loop', [job('3', 'Build', 0, 0, 60)]);
     const s = summarizeLocks(locksReport([a, b], [], NOW, 1), null);
     expect(s.locks).toHaveLength(1);
-    expect(s.locks[0]).toMatchObject({ machine: 'PC', project: 'Game', lock: null, waits: 2, seconds: 90 * 60, longest: 3600 });
+    expect(s.locks[0]).toMatchObject({ machine: 'PC', project: 'Game', job: 'Build', lock: null, waits: 2, seconds: 90 * 60, longest: 3600 });
     expect(s.holders[0]).toMatchObject({ loop: 'B loop', job: 'Build', seconds: 90 * 60, waits: 2 });
     const aTotal = s.loops.find((l) => l.name === 'A loop')!;
     expect(aTotal).toMatchObject({ heldUpSeconds: 3600, waits: 2, neverStarted: 1 });
