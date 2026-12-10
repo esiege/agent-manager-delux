@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentView, TaskSummary } from '@agent-manager-delux/shared';
-import { boardSortAt, columnTasks, draftTask, groupsOf, matchesSearch, nextPriority, projectSessions, sessionsOnTasks, summarizeProjects, taskRef, workTypeOf } from '../src/lib/tasks';
+import { boardSortAt, columnTasks, draftTask, groupsOf, inTaskWindow, matchesSearch, nextPriority, projectSessions, sessionsOnTasks, summarizeProjects, taskRef, workTypeOf } from '../src/lib/tasks';
 
 const task = (key: string, status: TaskSummary['status'], extra: Partial<TaskSummary> = {}): TaskSummary => ({
   id: key,
@@ -102,6 +102,10 @@ describe('the board', () => {
     expect(other).toMatchObject({ name: 'Shroomancer', total: 0, progress: 0 });
     // Without a window, all of them.
     expect(summarizeProjects(more, on)[0]).toMatchObject({ total: 11 });
+    // The board's cards in the period are the tile's tasks.
+    const shown = more.filter(inTaskWindow(window, on)).filter((t) => t.project === 'Vanworld');
+    expect(shown).toHaveLength(5);
+    expect(more.filter(inTaskWindow(undefined, on))).toHaveLength(more.length);
   });
 
   it('searches keys, titles and groups, and lists groups in reading order', () => {
