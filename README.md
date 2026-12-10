@@ -141,15 +141,15 @@ Each loop's card shows whether it's running or waiting, what its last runs did a
 
 The Model button on a card sets the loop's own model, effort, fast mode and when it compacts. A running session keeps the model and effort it started with, so the button shows an orange dot while the loop's last run used something else. Save and restart waits for a quiet moment between runs. Then it ends the loop's session and reopens it with the new settings, in a console window on its PC. This needs messages turned on there.
 
-![The Loops tab for one project: where loop time goes, and a card per loop with its timer, model and latest run.](Docs/screenshots/v2/loops/loops.png)
+![The Loops tab for one project: where loop time goes, Dispatch folded up, and a card per loop with its timer, model and latest run.](Docs/screenshots/v2/loops/loops.png)
 
-Dispatch, at the top of a project's loops: the project's lead loop on the left, with a ribbon to each of its other loops as wide as the open tasks that loop owns. Each loop shows its queue, what it finished in the last 24 hours and how many of today's runs had nothing to do. A loop that sits idle most runs is flagged so you can give it work. Click a loop to open its card.
+Dispatch, at the top of a project's loops: the project's lead loop on the left, with a ribbon to each of its other loops as wide as the open tasks that loop owns. The ribbons carry on to where those tasks stand: to do, in progress, blocked, or done in the last 24 hours. Each loop shows what it's doing now and for how long, what it did before that, and its own count of each. A loop that sits idle most runs is flagged so you can give it work. Click a loop to open its card.
 
-![Dispatch: a lead loop routing 423 open tasks to ten loops, with two of them flagged as idle most runs.](Docs/screenshots/v2/loops/loop-dispatch.png)
+![Dispatch: a lead loop routing 432 open tasks to eleven loops, and on to where those tasks stand, with the loops that sit idle most runs flagged.](Docs/screenshots/v2/loops/loop-dispatch.png)
 
-A loop's Runs tab: each run as a bar, coloured by what the agent was doing, with the time spent on each kind of work above. A table shows the models and effort its runs really ran on, with the average run time and tokens for each.
+A loop's Runs tab: each run as a bar, coloured by what the agent was doing, with the time spent on each kind of work above. Hide idle stretches each bar to just its run.
 
-![Two loop cards opened to their Runs tab: time by status, runs by model and effort, and a bar per run.](Docs/screenshots/v2/loops/loop-runs.png)
+![Two loop cards opened to their Runs tab: time by status, and a bar per run.](Docs/screenshots/v2/loops/loop-runs.png)
 
 When a loop stops running on time, its card says so and why. The manager works it out from the loop's numbers: how many runs were missed, what its session is doing now, and how its last run ended. The counts at the top show how many loops need you.
 
