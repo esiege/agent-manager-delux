@@ -22,6 +22,7 @@ import { listProjectSettings, saveProjectSettings } from './handlers/projects';
 import { askPing, askSignIn, listSubscriptions, pingResult, saveSubscriptions, signInAck } from './handlers/subscriptions';
 import { commentOnTask, deleteTask, importTasks, listTasks, saveTask, taskItem } from './handlers/tasks';
 import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskReview, commentOnProject, replyOnProject, taskProject, taskReviewJob, taskReviewLaunchAck } from './handlers/taskProjects';
+import { askTaskEstimate, saveTaskPoints, taskEstimateDone, unestimatedTasks } from './handlers/taskPoints';
 import { askLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopDraft } from './handlers/loopDrafts';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, createRelease, setReleaseLoop, deleteRelease, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, releasePlan, releaseScreenshot, saveReleaseSettings } from './handlers/releases';
@@ -167,6 +168,10 @@ register('taskReviewJob', 'GET', 'v1/tasks/review-job', taskReviewJob);
 register('answerTaskReview', 'POST', 'v1/tasks/review-answer', answerTaskReview);
 register('cancelTaskReview', 'POST', 'v1/tasks/review-cancel', cancelTaskReview);
 register('actOnTaskReviewSuggestion', 'POST', 'v1/tasks/review-suggestion', actOnTaskReviewSuggestion);
+register('unestimatedTasks', 'GET', 'v1/tasks/unestimated', unestimatedTasks);
+register('saveTaskPoints', 'POST', 'v1/tasks/points', saveTaskPoints);
+register('askTaskEstimate', 'POST', 'v1/tasks/estimate', askTaskEstimate);
+register('taskEstimateDone', 'POST', 'v1/tasks/estimate-done', taskEstimateDone);
 
 register('listKeys', 'GET', 'v1/keys', listKeys);
 register('createKey', 'POST', 'v1/keys', createKey);

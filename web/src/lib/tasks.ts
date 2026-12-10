@@ -10,7 +10,9 @@ import {
   doneDateUnknown,
   normalizeTaskKey,
   taskKeyOf,
+  taskPointsOf,
   type AgentView,
+  type TaskPoints,
   type TaskPriority,
   type TaskStatus,
   type TaskSummary,
@@ -175,6 +177,8 @@ export interface TaskDraft {
   body: string | null;
   type: WorkType | null;
   group: string | null;
+  /** What an "Effort: 3" (or "Points: 5") line says; null when the text doesn't say. */
+  points: TaskPoints | null;
 }
 
 /** The kind of work a title's words name, the more telling first. */
@@ -213,15 +217,20 @@ const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function draftTask(text: string, opts: { project: string | null; projects: readonly string[]; groups: readonly string[] }): TaskDraft | null {
   let type: WorkType | null = null;
   let group: string | null = null;
-  // Lines that say the kind or group outright are taken out of the text.
+  let points: TaskPoints | null = null;
+  // Lines that say the kind, group or effort outright are taken out of the text.
   const lines = text
     .replace(/\r\n?/g, '\n')
     .split('\n')
     .filter((line) => {
-      const said = /^\s*(kind|type|group|sprint)\s*:\s*(.+?)\s*$/i.exec(line);
+      const said = /^\s*(kind|type|group|sprint|effort|points|story points|estimate)\s*:\s*(.+?)\s*$/i.exec(line);
       if (!said) return true;
       const value = said[2]!;
-      if (/^(kind|type)$/i.test(said[1]!)) {
+      if (/^(effort|points|story points|estimate)$/i.test(said[1]!)) {
+        const known = taskPointsOf(value);
+        if (!known) return true;
+        points = known;
+      } else if (/^(kind|type)$/i.test(said[1]!)) {
         const known = WORK_TYPES.find((w) => w === value.toLowerCase().replace(/\s+/g, '-'));
         if (!known) return true;
         type = known;
@@ -257,7 +266,7 @@ export function draftTask(text: string, opts: { project: string | null; projects
   const named = (name: string) => name.length >= 3 && new RegExp(`[^a-z0-9]${escapeRegExp(name.toLowerCase())}[^a-z0-9]`).test(lower);
   const project = opts.project ?? opts.projects.find(named) ?? opts.projects[0] ?? null;
   group ??= [...opts.groups].sort((a, b) => b.length - a.length).find(named) ?? null;
-  return { project, key, title, body: rest ? rest.slice(0, TASK_LIMITS.bodyLength) : null, type: type ?? workTypeOf(title), group };
+  return { project, key, title, body: rest ? rest.slice(0, TASK_LIMITS.bodyLength) : null, type: type ?? workTypeOf(title), group, points };
 }
 
 /** Whether a task matches the search: its key, title, group or note, any words in any order. */

@@ -145,6 +145,7 @@ describe('a new task from one box of text', () => {
       body: 'It happens on the lake level.\n\nDone when it skids.',
       type: 'bugfix',
       group: null,
+      points: null,
     });
     expect(draftTask('   \n  ', opts)).toBeNull();
     expect(workTypeOf('Add a horn to the van')).toBe('feature');
@@ -159,6 +160,14 @@ describe('a new task from one box of text', () => {
     // No project picked: one the text names, else the first.
     expect(draftTask('Shroomancer: spore cloud is too big', { ...opts, project: null })!.project).toBe('Shroomancer');
     expect(draftTask('Spore cloud is too big', { ...opts, project: null })!.project).toBe('Vanworld');
+  });
+
+  it('takes an "Effort:" line as the points, the next step up when between two', () => {
+    expect(draftTask('Snow on the roofs\nEffort: 3', opts)).toMatchObject({ title: 'Snow on the roofs', points: 3, body: null });
+    expect(draftTask('Points: 4\nSnow on the roofs', opts)!.points).toBe(5);
+    expect(draftTask('Snow on the roofs\nEstimate: L', opts)!.points).toBe(5);
+    // Not points: kept as text.
+    expect(draftTask('Snow on the roofs\nEffort: lots', opts)).toMatchObject({ points: null, body: 'Effort: lots' });
   });
 
   it('cuts a long first line at its first sentence, or keeps it all as the description when it has none', () => {

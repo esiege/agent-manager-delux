@@ -5,6 +5,8 @@
 
 import {
   TASK_LIMITS,
+  TASK_POINTS,
+  TASK_POINTS_ABOUT,
   TASK_PRIORITIES,
   TASK_PRIORITY_LABEL,
   TASK_STATUSES,
@@ -13,6 +15,7 @@ import {
   type AgentView,
   type Task,
   type TaskComment,
+  type TaskPoints,
   type TaskPriority,
   type TaskStatus,
   type TasksResponse,
@@ -238,7 +241,7 @@ export function TaskPage() {
     else navigate(boardPath);
   }
 
-  async function save(change: Partial<Pick<Task, 'title' | 'body' | 'group' | 'type' | 'note' | 'status' | 'priority'>>, done?: string) {
+  async function save(change: Partial<Pick<Task, 'title' | 'body' | 'group' | 'type' | 'note' | 'status' | 'priority' | 'points'>>, done?: string) {
     if (!task) return;
     setSaving(true);
     try {
@@ -432,6 +435,23 @@ export function TaskPage() {
                     allowDeselect={false}
                     onChange={(v) => v && v !== (task.priority ?? 'normal') && save({ priority: v as TaskPriority })}
                   />
+                </Detail>
+                <Detail label="Effort">
+                  <Select
+                    aria-label="Effort points"
+                    size="xs"
+                    placeholder="Not set: counts 0 points"
+                    data={TASK_POINTS.map((p) => ({ value: String(p), label: `${p} · ${TASK_POINTS_ABOUT[p]}` }))}
+                    value={task.points ? String(task.points) : null}
+                    disabled={saving}
+                    allowDeselect={false}
+                    onChange={(v) => v && (Number(v) !== task.points || task.pointsGuessed) && save({ points: Number(v) as TaskPoints })}
+                  />
+                  {task.pointsGuessed && (
+                    <Text size="xs" c="dimmed" mt={4}>
+                      A guess from its title and description. Pick the points it is to replace it.
+                    </Text>
+                  )}
                 </Detail>
                 <Detail label="On it now">
                   {sessions.length > 0 ? (

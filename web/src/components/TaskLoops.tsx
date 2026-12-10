@@ -25,7 +25,7 @@ function Swatch({ color }: { color: string }) {
   return <span aria-hidden className="am-tm-swatch" style={{ background: color }} />;
 }
 
-/** Tasks closed per hour of the loop's runs: "2.4", "0.3", or a dash with no run time. */
+/** Points (or tasks) closed per hour of the loop's runs: "2.4", "0.3", or a dash with no run time. */
 function perRunHour(r: LoopRow): string {
   const hours = r.runSeconds / 3600;
   if (!r.closed || hours < 0.05) return '–';
@@ -56,6 +56,8 @@ function tokensCell(r: LoopRow) {
 }
 
 export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days: number; periodText: string }) {
+  const points = lm.measure === 'points';
+  const what = points ? 'points' : 'tasks';
   const colorOf = new Map(lm.series.map((s) => [s.key, s.color]));
   const per = BUCKET_TEXT[lm.unit];
   const data = lm.buckets.map((b) => ({ when: loopBucketLabel(b.from, lm.unit, days), ...Object.fromEntries(lm.series.map((s) => [s.key, b.counts[s.key] ?? 0])) }));
@@ -68,14 +70,14 @@ export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days:
           Loops
         </Title>
         <Text size="xs" c="dimmed">
-          What each loop closed in the last {periodText}, what it's on now, and the run time and tokens it took. A task is a loop's when a run of it moved
+          What each loop closed in the last {periodText}{points ? ', in effort points' : ''}, what it's on now, and the run time and tokens it took. A task is a loop's when a run of it moved
           the task or reported a commit for it, when its file says so (<code>Loop: boss</code>), or when its commit is one the loop reported.
         </Text>
       </Stack>
       {closed > 0 && (
         <>
           <Text size="sm" fw={600} mt="xs">
-            Closed per {per}, by loop
+            {points ? 'Points closed' : 'Closed'} per {per}, by loop
           </Text>
           <BarChart
             h={220}
@@ -106,9 +108,9 @@ export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days:
             <Table.Thead>
               <Table.Tr>
                 <Table.Th>Loop</Table.Th>
-                <Table.Th ta="right">Closed</Table.Th>
+                <Table.Th ta="right">{points ? 'Points closed' : 'Closed'}</Table.Th>
                 <Table.Th ta="right">
-                  <Tooltip label="Tasks closed per hour its runs took">
+                  <Tooltip label={`${points ? 'Effort points' : 'Tasks'} closed per hour its runs took`}>
                     <span>Per run hour</span>
                   </Tooltip>
                 </Table.Th>
@@ -116,7 +118,7 @@ export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days:
                 <Table.Th ta="right">Runs</Table.Th>
                 <Table.Th ta="right">Run time</Table.Th>
                 <Table.Th ta="right">Tokens</Table.Th>
-                <Table.Th ta="right">Tokens per task</Table.Th>
+                <Table.Th ta="right">Tokens per {points ? 'point' : 'task'}</Table.Th>
                 <Table.Th ta="right">Last closed</Table.Th>
               </Table.Tr>
             </Table.Thead>
@@ -132,7 +134,13 @@ export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days:
                     </Group>
                   </Table.Td>
                   <Table.Td ta="right" style={NUMERIC} fw={r.closed ? 600 : undefined}>
-                    {n(r.closed)}
+                    {points ? (
+                      <Tooltip label={`${r.closedTasks === 1 ? '1 task' : `${n(r.closedTasks)} tasks`}`}>
+                        <span>{n(r.closed)}</span>
+                      </Tooltip>
+                    ) : (
+                      n(r.closed)
+                    )}
                   </Table.Td>
                   <Table.Td ta="right" style={NUMERIC}>
                     {perRunHour(r)}
@@ -163,7 +171,7 @@ export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days:
       )}
       {lm.closedByOthers > 0 && (
         <Text size="xs" c="dimmed" mt="xs">
-          Closed outside a loop: {n(lm.closedByOthers)} ({lm.others.map((o) => `${o.name} ${n(o.closed)}`).join(', ')}).
+          Closed outside a loop: {n(lm.closedByOthers)} {what} ({lm.others.map((o) => `${o.name} ${n(o.closed)}`).join(', ')}).
         </Text>
       )}
     </Paper>

@@ -2,8 +2,9 @@
 // All of it comes from the task list (no bodies or histories): when each task was added, last
 // started and finished. A task imported already done has no finish date (doneDateUnknown): it counts
 // as done from when it arrived, but not in what got done when.
+// Everything is counted in effort points by default (a task with none yet counts 0), or in tasks.
 
-import { WORK_TYPE_INFO, doneDateUnknown, workType, type TaskSummary, type WorkGroup, type WorkType } from '@agent-manager-delux/shared';
+import { WORK_TYPE_INFO, doneDateUnknown, taskWeight, workType, type TaskMeasure, type TaskSummary, type WorkGroup, type WorkType } from '@agent-manager-delux/shared';
 
 /** A period the Metrics view looks back over: `days` may be a part of one (an hour is 1/24). */
 export interface TaskPeriod {
@@ -166,9 +167,11 @@ interface Timed {
   finished: number | null;
   /** Done or Dropped with no date for it: its finish is when it was imported. */
   undated: boolean;
+  /** What it counts for: its points, or 1. */
+  w: number;
 }
 
-function timed(t: TaskSummary): Timed {
+function timed(t: TaskSummary, measure: TaskMeasure): Timed {
   const finished = t.status === 'done' || t.status === 'dropped' ? at(t.doneAt) : null;
   const created = at(t.createdAt) ?? finished ?? 0;
   return {
@@ -177,6 +180,7 @@ function timed(t: TaskSummary): Timed {
     started: t.status === 'new' ? null : at(t.startedAt),
     finished,
     undated: doneDateUnknown(t),
+    w: taskWeight(t, measure),
   };
 }
 
@@ -201,7 +205,7 @@ export interface FlowRow {
   waiting: number;
 }
 
-/** Tasks by state: one kind of work, topic, group or project. */
+/** Tasks by state (in points or tasks, as measured): one kind of work, topic, group or project. */
 export interface StateCounts {
   done: number;
   doing: number;
@@ -209,6 +213,8 @@ export interface StateCounts {
   waiting: number;
   /** Done in the period, with a date. */
   doneInPeriod: number;
+  /** How many tasks, whatever they weigh. */
+  tasks: number;
 }
 
 export interface KindRow extends StateCounts {
@@ -244,6 +250,8 @@ export interface AgeBin {
 }
 
 export interface TaskMetrics {
+  /** Points or tasks: what every number here counts. */
+  measure: TaskMeasure;
   days: number;
   bucket: TaskBucket;
   /** The period's start (local midnight) and now. */
@@ -264,6 +272,11 @@ export interface TaskMetrics {
     counted: number;
     /** Done or dropped with no date for when (imported already done). */
     undated: number;
+    /** Tasks (not points) done in the period, for beside the points. */
+    doneTasks: number;
+    /** Tasks not dropped with no points yet (they count 0 points), and with guessed ones. */
+    unestimated: number;
+    guessed: number;
     /** Median hours from added to done, and from last started to done, of what got done in the period. */
     leadHours: number | null;
     cycleHours: number | null;
@@ -302,18 +315,21 @@ const AGES: [string, number][] = [
   ['Longer', Infinity],
 ];
 
-const emptyCounts = (): StateCounts => ({ done: 0, doing: 0, blocked: 0, waiting: 0, doneInPeriod: 0 });
+const emptyCounts = (): StateCounts => ({ done: 0, doing: 0, blocked: 0, waiting: 0, doneInPeriod: 0, tasks: 0 });
 
 /** Adds a task to its row's counts; dropped ones aren't counted. */
 function count(row: StateCounts, t: Timed, inPeriod: (ms: number) => boolean) {
   const s = t.task.status;
   if (s === 'dropped') return;
-  if (s === 'done') row.done++;
-  else if (s === 'doing') row.doing++;
-  else if (s === 'blocked') row.blocked++;
-  else row.waiting++;
-  if (doneWithDate(t) && inPeriod(t.finished!)) row.doneInPeriod++;
+  row.tasks++;
+  if (s === 'done') row.done += t.w;
+  else if (s === 'doing') row.doing += t.w;
+  else if (s === 'blocked') row.blocked += t.w;
+  else row.waiting += t.w;
+  if (doneWithDate(t) && inPeriod(t.finished!)) row.doneInPeriod += t.w;
 }
+
+const sum = (list: readonly Timed[]) => list.reduce((s, t) => s + t.w, 0);
 
 export const totalOf = (r: StateCounts) => r.done + r.doing + r.blocked + r.waiting;
 
@@ -385,7 +401,7 @@ function topicsOf(list: Timed[], inPeriod: (ms: number) => boolean): TopicRow[] 
       stem,
       ...counts,
     }))
-    .filter((r) => totalOf(r) >= TOPIC_MIN)
+    .filter((r) => r.tasks >= TOPIC_MIN)
     .sort((a, b) => totalOf(b) - totalOf(a) || a.name.localeCompare(b.name))
     .slice(0, TOPICS_SHOWN);
 }
@@ -400,35 +416,38 @@ function namedRows(list: Timed[], nameOf: (t: TaskSummary) => string | null, inP
     count(row, t, inPeriod);
     rows.set(key, row);
   }
-  return [...rows.values()].filter((r) => totalOf(r) > 0);
+  return [...rows.values()].filter((r) => r.tasks > 0);
 }
 
 // ---- Everything ----
 
-/** The metrics of some tasks over the last `days` days (today included), as of `now`. */
-export function taskMetrics(tasks: readonly TaskSummary[], days: number, now: number): TaskMetrics {
+/** The metrics of some tasks over the last `days` days (today included), as of `now`, in points or tasks. */
+export function taskMetrics(tasks: readonly TaskSummary[], days: number, now: number, measure: TaskMeasure = 'points'): TaskMetrics {
   const bucket = bucketFor(days);
   const since = periodStart(days, now);
   const before = bucketMs(bucket) ? since - days * DAY : addDays(since, -Math.ceil(days));
   const inPeriod = (ms: number) => ms >= since && ms <= now;
-  const list = tasks.map(timed);
+  const list = tasks.map((t) => timed(t, measure));
 
   // ---- Totals ----
   const done = list.filter((t) => doneWithDate(t) && inPeriod(t.finished!));
   const lead = done.map((t) => (t.finished! - t.created) / HOUR);
   const withStart = done.filter((t) => t.started !== null && t.started <= t.finished!);
   const totals: TaskMetrics['totals'] = {
-    done: done.length,
-    donePrev: list.filter((t) => doneWithDate(t) && t.finished! >= before && t.finished! < since).length,
-    added: list.filter((t) => !t.undated && inPeriod(t.created)).length,
-    dropped: list.filter((t) => t.task.status === 'dropped' && !t.undated && t.finished !== null && inPeriod(t.finished)).length,
-    started: list.filter((t) => t.started !== null && inPeriod(t.started)).length,
-    waiting: list.filter((t) => t.task.status === 'new').length,
-    doing: list.filter((t) => t.task.status === 'doing').length,
-    blocked: list.filter((t) => t.task.status === 'blocked').length,
-    allDone: list.filter((t) => t.task.status === 'done').length,
-    counted: list.filter((t) => t.task.status !== 'dropped').length,
+    done: sum(done),
+    donePrev: sum(list.filter((t) => doneWithDate(t) && t.finished! >= before && t.finished! < since)),
+    added: sum(list.filter((t) => !t.undated && inPeriod(t.created))),
+    dropped: sum(list.filter((t) => t.task.status === 'dropped' && !t.undated && t.finished !== null && inPeriod(t.finished))),
+    started: sum(list.filter((t) => t.started !== null && inPeriod(t.started))),
+    waiting: sum(list.filter((t) => t.task.status === 'new')),
+    doing: sum(list.filter((t) => t.task.status === 'doing')),
+    blocked: sum(list.filter((t) => t.task.status === 'blocked')),
+    allDone: sum(list.filter((t) => t.task.status === 'done')),
+    counted: sum(list.filter((t) => t.task.status !== 'dropped')),
     undated: list.filter((t) => t.undated).length,
+    doneTasks: done.length,
+    unestimated: list.filter((t) => t.task.status !== 'dropped' && !t.task.points).length,
+    guessed: list.filter((t) => t.task.status !== 'dropped' && t.task.points && t.task.pointsGuessed).length,
     leadHours: median(lead),
     cycleHours: median(withStart.map((t) => (t.finished! - t.started!) / HOUR)),
     cycleCount: withStart.length,
@@ -445,11 +464,11 @@ export function taskMetrics(tasks: readonly TaskSummary[], days: number, now: nu
   for (const t of list) {
     if (!t.undated && inPeriod(t.created)) {
       const row = rowOf(t.created);
-      if (row) row.added++;
+      if (row) row.added += t.w;
     }
     if (doneWithDate(t) && inPeriod(t.finished!)) {
       const row = rowOf(t.finished!);
-      if (row) row.done++;
+      if (row) row.done += t.w;
     }
   }
 
@@ -461,9 +480,9 @@ export function taskMetrics(tasks: readonly TaskSummary[], days: number, now: nu
     for (const t of list) {
       if (t.created > end) continue;
       if (t.finished !== null && t.finished <= end) {
-        if (t.task.status === 'done') row.done++;
-      } else if (t.started !== null && t.started <= end) row.doing++;
-      else row.waiting++;
+        if (t.task.status === 'done') row.done += t.w;
+      } else if (t.started !== null && t.started <= end) row.doing += t.w;
+      else row.waiting += t.w;
     }
     return row;
   });
@@ -480,19 +499,20 @@ export function taskMetrics(tasks: readonly TaskSummary[], days: number, now: nu
   }
 
   const spans: SpanBin[] = SPANS.map(([label, upTo]) => ({ label, upTo, count: 0 }));
-  for (const hours of lead) spans.find((b) => hours < b.upTo)!.count++;
+  done.forEach((t, i) => (spans.find((b) => lead[i]! < b.upTo)!.count += t.w));
 
   const ages: AgeBin[] = AGES.map(([label, upTo]) => ({ label, upTo, waiting: 0, doing: 0, blocked: 0 }));
   for (const t of list) {
     const s = t.task.status;
     if (s !== 'new' && s !== 'doing' && s !== 'blocked') continue;
     const bin = ages.find((b) => (now - t.created) / HOUR < b.upTo)!;
-    if (s === 'new') bin.waiting++;
-    else if (s === 'doing') bin.doing++;
-    else bin.blocked++;
+    if (s === 'new') bin.waiting += t.w;
+    else if (s === 'doing') bin.doing += t.w;
+    else bin.blocked += t.w;
   }
 
   return {
+    measure,
     days,
     bucket,
     since,

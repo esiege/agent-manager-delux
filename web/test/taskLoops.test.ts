@@ -86,7 +86,7 @@ describe('what each loop did', () => {
       task({ status: 'doing', agentId: 's3', doneAt: null }),
       task({ doneAt: iso(2) }),
     ];
-    const m = taskLoopMetrics(tasks, [boss, taskLoop], 1, NOW);
+    const m = taskLoopMetrics(tasks, [boss, taskLoop], 1, NOW, 'tasks');
     expect(m.rows.map((r) => [r.loop.id, r.closed, r.closedEver, r.doing])).toEqual([
       ['boss', 2, 2, 0],
       ['task', 1, 3, 1],
@@ -107,6 +107,13 @@ describe('what each loop did', () => {
     const total = m.buckets.reduce((s, b) => s + Object.values(b.counts).reduce((a, c) => a + c, 0), 0);
     expect(total).toBe(4);
     expect(m.buckets.at(-2)!.counts).toEqual({ boss: 2 });
+    // In points, the same tasks: boss's two weigh 5 and 3, the rest have none.
+    const pts = taskLoopMetrics(tasks.map((t, i) => (i === 0 ? { ...t, points: 5 as const } : i === 1 ? { ...t, points: 3 as const } : t)), [boss, taskLoop], 1, NOW);
+    expect(pts.rows.map((r) => [r.loop.id, r.closed, r.closedTasks])).toEqual([
+      ['boss', 8, 2],
+      ['task', 0, 1],
+    ]);
+    expect(pts.buckets.at(-2)!.counts).toEqual({ boss: 8 });
     // A month: by day.
     expect(taskLoopMetrics(tasks, [boss, taskLoop], 30, NOW).unit).toBe('day');
   });

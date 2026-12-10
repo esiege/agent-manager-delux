@@ -318,11 +318,29 @@ function Numbers({ m }: { m: TaskReviewMetrics }) {
     m.undated ? ` ${plural(m.undated, 'task')} came in already done with no date, and count in neither.` : '',
     m.imported ? ` ${plural(m.imported, 'task')} came in by an import that didn't say when they were added, and count as added in neither.` : '',
   ].join('');
+  const unpointed = m.unestimated ? ` ${plural(m.unestimated, 'task')} have no points yet and count 0.` : '';
   return (
     <SimpleGrid cols={{ base: 2, sm: 3, md: 6 }} spacing="xs">
       <Tile label="Open" value={m.open.toLocaleString()} hint={`New ${m.newCount}, in progress ${m.doing}, blocked ${m.blocked}`} />
-      <Tile label="Closed in 7 days" value={m.done7.toLocaleString()} hint={`${m.added7} added in the same 7 days.${unseen}`} />
-      <Tile label="Closed in 30 days" value={m.done30.toLocaleString()} hint={`${m.added30} added and ${m.dropped30} dropped in the same 30 days.${unseen}`} />
+      {m.points7 !== undefined && m.points30 !== undefined ? (
+        <>
+          <Tile
+            label="Points closed in 7 days"
+            value={m.points7.toLocaleString()}
+            hint={`Effort points of the ${plural(m.done7, 'task')} closed; ${m.added7} added in the same 7 days.${unpointed}${unseen}`}
+          />
+          <Tile
+            label="Points closed in 30 days"
+            value={m.points30.toLocaleString()}
+            hint={`Effort points of the ${plural(m.done30, 'task')} closed; ${m.added30} added and ${m.dropped30} dropped in the same 30 days.${unpointed}${unseen}`}
+          />
+        </>
+      ) : (
+        <>
+          <Tile label="Closed in 7 days" value={m.done7.toLocaleString()} hint={`${m.added7} added in the same 7 days.${unseen}`} />
+          <Tile label="Closed in 30 days" value={m.done30.toLocaleString()} hint={`${m.added30} added and ${m.dropped30} dropped in the same 30 days.${unseen}`} />
+        </>
+      )}
       <Tile label="Added to done" value={lead} hint="From added to done, the median over the tasks done in 30 days" />
       <Tile label="Stuck" value={m.stuck.toLocaleString()} hint="In progress with no change for 3 days or more" />
       <Tile label="Blocked" value={m.blocked.toLocaleString()} />

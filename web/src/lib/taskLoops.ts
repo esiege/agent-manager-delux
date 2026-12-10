@@ -11,7 +11,7 @@
 //    whose session may only have imported it); else the session.
 // 5. The person.
 
-import { doneDateUnknown, loopWords, totalTokens, wholeRunUsage, type LoopView, type TaskSummary } from '@agent-manager-delux/shared';
+import { doneDateUnknown, loopWords, taskWeight, totalTokens, wholeRunUsage, type LoopView, type TaskMeasure, type TaskSummary } from '@agent-manager-delux/shared';
 import { bucketFor, bucketKey, bucketMs, bucketStart, nextBucket, periodStart, type TaskBucket } from './taskMetrics';
 
 /** Who closed a task: a loop of the project (by id), or someone or something else, by name. */
@@ -110,8 +110,10 @@ export function workerOf(t: TaskSummary, idx: LoopIndex, now: number): LoopView 
 
 export interface LoopRow {
   loop: LoopView;
-  /** Tasks it closed in the period, and ever (of the tasks listed). */
+  /** What it closed in the period (points or tasks, as measured), and how many tasks that was. */
   closed: number;
+  closedTasks: number;
+  /** Tasks it closed ever (of the tasks listed): its color goes by this. */
   closedEver: number;
   /** Open tasks it's on now. */
   doing: number;
@@ -141,7 +143,9 @@ export interface LoopBucket {
 export interface TaskLoopMetrics {
   /** The loops that closed or are on something, or ran, in the period: the most closed first. */
   rows: LoopRow[];
-  /** Tasks closed in the period by no loop (the files, sessions, the person), by who. */
+  /** Points or tasks, as measured. */
+  measure: TaskMeasure;
+  /** Closed in the period by no loop (the files, sessions, the person), by who. */
   others: { key: string; name: string; closed: number }[];
   closedByLoops: number;
   closedByOthers: number;
@@ -229,18 +233,18 @@ function effort(loop: LoopView, since: number, now: number, short: boolean): Pic
  * What each loop of these tasks' projects did over the last `days` days (today included): see the
  * top. `loops` may hold other projects' loops too; only those of the tasks' projects count.
  */
-export function taskLoopMetrics(tasks: readonly TaskSummary[], loops: readonly LoopView[], days: number, now: number): TaskLoopMetrics {
+export function taskLoopMetrics(tasks: readonly TaskSummary[], loops: readonly LoopView[], days: number, now: number, measure: TaskMeasure = 'points'): TaskLoopMetrics {
   const projects = new Set(tasks.map((t) => fold(t.project)));
   const idx = loopIndex(loops.filter((l) => projects.has(fold(l.project))));
   const since = periodStart(days, now);
   const inPeriod = (t: number) => t >= since && t <= now;
 
   const rows = new Map<string, LoopRow>(
-    idx.loops.map((l) => [l.id, { loop: l, closed: 0, closedEver: 0, doing: 0, lastClosed: null, ...effort(l, since, now, days < 1) }]),
+    idx.loops.map((l) => [l.id, { loop: l, closed: 0, closedTasks: 0, closedEver: 0, doing: 0, lastClosed: null, ...effort(l, since, now, days < 1) }]),
   );
   const others = new Map<string, { key: string; name: string; closed: number }>();
   const closers = new Map<string, Closer>();
-  const closedIn: { at: number; closer: Closer }[] = [];
+  const closedIn: { at: number; closer: Closer; w: number }[] = [];
 
   for (const t of tasks) {
     if (t.status === 'done') {
@@ -250,13 +254,15 @@ export function taskLoopMetrics(tasks: readonly TaskSummary[], loops: readonly L
       const row = closer.kind === 'loop' ? rows.get(closer.loop.id)! : null;
       if (row) row.closedEver++;
       if (at === null || !inPeriod(at)) continue;
-      closedIn.push({ at, closer });
+      const w = taskWeight(t, measure);
+      closedIn.push({ at, closer, w });
       if (row) {
-        row.closed++;
+        row.closed += w;
+        row.closedTasks++;
         row.lastClosed = Math.max(row.lastClosed ?? 0, at);
       } else if (closer.kind === 'other') {
         const o = others.get(closer.key) ?? { key: closer.key, name: closer.name, closed: 0 };
-        o.closed++;
+        o.closed += w;
         others.set(closer.key, o);
       }
     } else if (t.status === 'doing' || t.status === 'blocked') {
@@ -266,12 +272,12 @@ export function taskLoopMetrics(tasks: readonly TaskSummary[], loops: readonly L
   }
 
   const shown = [...rows.values()]
-    .filter((r) => r.closed || r.doing || r.runSeconds > 0)
+    .filter((r) => r.closedTasks || r.doing || r.runSeconds > 0)
     .sort((a, b) => b.closed - a.closed || b.doing - a.doing || b.runSeconds - a.runSeconds || loopName(a.loop).localeCompare(loopName(b.loop)));
 
   // Colors follow the loop, not this period's ranking: the most tasks closed ever, then the oldest.
   const colored = [...rows.values()]
-    .filter((r) => r.closedEver > 0 || r.closed > 0)
+    .filter((r) => r.closedEver > 0 || r.closedTasks > 0)
     .sort((a, b) => b.closedEver - a.closedEver || a.loop.createdAt.localeCompare(b.loop.createdAt))
     .slice(0, LOOP_COLORS);
   const seriesOf = new Map(colored.map((r, i) => [r.loop.id, { key: r.loop.id, label: loopName(r.loop), color: `var(--am-loop-${i + 1})` }]));
@@ -286,7 +292,7 @@ export function taskLoopMetrics(tasks: readonly TaskSummary[], loops: readonly L
     const b = buckets[i];
     if (!b) continue;
     const key = keyOf(c.closer);
-    b.counts[key] = (b.counts[key] ?? 0) + 1;
+    b.counts[key] = (b.counts[key] ?? 0) + c.w;
   }
   const used = new Set(buckets.flatMap((b) => Object.keys(b.counts)));
   const series = [...seriesOf.values()].filter((s) => used.has(s.key));
@@ -294,6 +300,7 @@ export function taskLoopMetrics(tasks: readonly TaskSummary[], loops: readonly L
 
   const otherRows = [...others.values()].sort((a, b) => b.closed - a.closed || a.name.localeCompare(b.name));
   return {
+    measure,
     rows: shown,
     others: otherRows,
     closedByLoops: shown.reduce((s, r) => s + r.closed, 0),

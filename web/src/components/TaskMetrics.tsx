@@ -1,11 +1,12 @@
 // The Tasks tab's Metrics view: what got done and when, how the backlog moved, how long tasks take,
 // and what they're about (kind of work, topics, sprints, projects). The math is in lib/taskMetrics;
 // colors follow the board's columns: Done teal, In progress blue, Blocked red, New muted grey.
+// Every number counts effort points (a task with none yet counts 0), or tasks when asked.
 
 import '@mantine/charts/styles.css';
 
 import { BarChart, ChartLegend, ChartTooltip } from '@mantine/charts';
-import { TASK_EFFORT_MAX_DAYS, WORK_GROUP_LABEL, WORK_TYPE_INFO, type TaskEffort, type TaskEffortResponse, type TaskSummary, type WorkGroup } from '@agent-manager-delux/shared';
+import { TASK_EFFORT_MAX_DAYS, WORK_GROUP_LABEL, WORK_TYPE_INFO, type TaskEffort, type TaskEffortResponse, type TaskMeasure, type TaskSummary, type WorkGroup } from '@agent-manager-delux/shared';
 import { Alert, Anchor, Button, Code, Group, Paper, SimpleGrid, Stack, Table, Text, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconInfoCircle } from '@tabler/icons-react';
 import { useState, type ReactNode } from 'react';
@@ -44,6 +45,10 @@ const GROUP_COLOR: Record<WorkGroup, string> = {
 
 const n = (v: number) => v.toLocaleString();
 const tasksText = (v: number) => (v === 1 ? '1 task' : `${n(v)} tasks`);
+/** An amount in what's measured: "1 point", "12 points", "3 tasks". */
+const amount = (v: number, measure: TaskMeasure) => (measure === 'tasks' ? tasksText(v) : v === 1 ? '1 point' : `${n(v)} points`);
+/** What's measured, as a heading's first word: "Points", "Tasks". */
+const Unit = (measure: TaskMeasure) => (measure === 'tasks' ? 'Tasks' : 'Points');
 const NUMERIC = { fontVariantNumeric: 'tabular-nums' } as const;
 
 function Section({ title, description, className, children }: { title: string; description?: ReactNode; className?: string; children: ReactNode }) {
@@ -104,13 +109,13 @@ function StateLegend({ states }: { states: State[] }) {
 const statesIn = (rows: StateCounts[]): State[] => STATES.filter((s) => rows.some((r) => r[s] > 0));
 
 /** A row's tasks as one bar, as long as its share of the longest row; each state a segment. */
-function StateBar({ row, longest, name }: { row: StateCounts; longest: number; name: string }) {
+function StateBar({ row, longest, name, measure }: { row: StateCounts; longest: number; name: string; measure: TaskMeasure }) {
   const total = totalOf(row);
   return (
-    <div className="am-tm-track" role="img" aria-label={`${name}: ${STATES.filter((s) => row[s]).map((s) => `${row[s]} ${STATE_LABEL[s].toLowerCase()}`).join(', ')}`}>
+    <div className="am-tm-track" role="img" aria-label={`${name}: ${STATES.filter((s) => row[s]).map((s) => `${amount(row[s], measure)} ${STATE_LABEL[s].toLowerCase()}`).join(', ')}`}>
       <div className="am-tm-bar" style={{ width: `${Math.max(2, (total / longest) * 100)}%` }}>
         {STATES.filter((s) => row[s] > 0).map((s) => (
-          <Tooltip key={s} label={`${STATE_LABEL[s]}: ${tasksText(row[s])}`}>
+          <Tooltip key={s} label={`${STATE_LABEL[s]}: ${amount(row[s], measure)}`}>
             <span className="am-tm-seg" style={{ flexGrow: row[s], background: COLOR[s] }} />
           </Tooltip>
         ))}
@@ -130,7 +135,9 @@ function BarList<R extends StateCounts>({
   onPick,
   pickLabel,
   periodText,
+  measure,
 }: {
+  measure: TaskMeasure;
   rows: R[];
   name: (r: R) => string;
   label?: (r: R) => ReactNode;
@@ -155,8 +162,8 @@ function BarList<R extends StateCounts>({
               ) : (
                 <div className="am-tm-name">{head}</div>
               )}
-              <StateBar row={r} longest={longest} name={name(r)} />
-              <Tooltip label={`${n(r.done)} of ${tasksText(total)} done; ${n(r.doneInPeriod)} in the last ${periodText}`}>
+              <StateBar row={r} longest={longest} name={name(r)} measure={measure} />
+              <Tooltip label={`${n(r.done)} of ${amount(total, measure)} done; ${n(r.doneInPeriod)} in the last ${periodText}${measure === 'points' ? ` (${tasksText(r.tasks)} in all)` : ''}`}>
                 <Text size="xs" c="dimmed" className="am-tm-count" style={NUMERIC}>
                   {n(r.done)}/{n(total)}
                   {r.doneInPeriod > 0 && <span className="am-tm-recent"> +{n(r.doneInPeriod)}</span>}
@@ -180,27 +187,82 @@ function Tiles({ m, periodText }: { m: Metrics; periodText: string }) {
   const change = t.donePrev ? Math.round(((t.done - t.donePrev) / t.donePrev) * 100) : null;
   const net = t.added - t.done - t.dropped;
   const open = t.waiting + t.doing + t.blocked;
+  const points = m.measure === 'points';
   return (
     <SimpleGrid cols={{ base: 2, sm: 3, lg: 5 }} spacing="sm" mb="md">
       <Stat
-        label="Done"
+        label={points ? 'Points done' : 'Done'}
         value={n(t.done)}
         note={
           <>
             {rate >= 10 ? Math.round(rate) : rate.toFixed(1)} {hourly ? 'an hour' : 'a day'}
+            {points ? ` · ${tasksText(t.doneTasks)}` : ''}
             {change !== null ? ` · ${change >= 0 ? '+' : ''}${change}% on the ${periodText} before` : t.done ? ' · none the period before' : ''}
           </>
         }
       />
-      <Stat label="Added" value={n(t.added)} note={net === 0 ? 'the backlog held steady' : `the backlog ${net > 0 ? 'grew' : 'shrank'} by ${n(Math.abs(net))}`} />
-      <Stat label="Open now" value={n(open)} note={`${n(t.doing)} in progress${t.blocked ? `, ${n(t.blocked)} blocked` : ''}, ${n(t.waiting)} new`} />
+      <Stat
+        label={points ? 'Points added' : 'Added'}
+        value={n(t.added)}
+        note={net === 0 ? 'the backlog held steady' : `the backlog ${net > 0 ? 'grew' : 'shrank'} by ${amount(Math.abs(net), m.measure)}`}
+      />
+      <Stat label={points ? 'Points open now' : 'Open now'} value={n(open)} note={`${n(t.doing)} in progress${t.blocked ? `, ${n(t.blocked)} blocked` : ''}, ${n(t.waiting)} new`} />
       <Stat
         label="Time to done"
         value={formatSpan(t.leadHours)}
         note={t.leadHours === null ? 'nothing done yet' : t.cycleCount ? `median from added; ${formatSpan(t.cycleHours)} once started` : 'median, from added'}
       />
-      <Stat label="Progress" value={t.counted ? `${Math.round((t.allDone / t.counted) * 100)}%` : '–'} note={`${n(t.allDone)} of ${tasksText(t.counted)} done`} />
+      <Stat label="Progress" value={t.counted ? `${Math.round((t.allDone / t.counted) * 100)}%` : '–'} note={`${n(t.allDone)} of ${amount(t.counted, m.measure)} done`} />
     </SimpleGrid>
+  );
+}
+
+/** Tasks with no points yet count 0: a PC guesses them a while after they come, or now when asked. */
+function Unestimated({ m, onEstimate }: { m: Metrics; onEstimate: (() => Promise<void>) | null }) {
+  const [asking, setAsking] = useState(false);
+  const [asked, setAsked] = useState(false);
+  const { unestimated, guessed } = m.totals;
+  if (m.measure !== 'points' || (!unestimated && !guessed)) return null;
+  return (
+    <Alert variant="light" color={unestimated ? 'yellow' : 'blue'} icon={<IconInfoCircle size={18} />} mb="md">
+      <Group justify="space-between" wrap="nowrap" align="flex-start" gap="md">
+        <Text size="sm">
+          {unestimated > 0 && (
+            <>
+              <b>{tasksText(unestimated)} have no effort points yet</b>, so they count 0 here. Agents give new tasks points (
+              <Code>agentctl tasks add --effort</Code>); for the rest, a PC with a session of the project guesses them from their title and description, a
+              while after they come in.{' '}
+            </>
+          )}
+          {guessed > 0 && (
+            <>
+              {tasksText(guessed)}' points are guesses: marked <b>~</b> on the cards. Setting the points on a task replaces its guess.
+            </>
+          )}
+        </Text>
+        {unestimated > 0 && onEstimate && (
+          <Button
+            size="xs"
+            variant="light"
+            color="yellow"
+            loading={asking}
+            disabled={asked}
+            style={{ flexShrink: 0 }}
+            onClick={async () => {
+              setAsking(true);
+              try {
+                await onEstimate();
+                setAsked(true);
+              } finally {
+                setAsking(false);
+              }
+            }}
+          >
+            {asked ? 'Asked' : 'Guess them now'}
+          </Button>
+        )}
+      </Group>
+    </Alert>
   );
 }
 
@@ -276,7 +338,10 @@ function OverTime({ m }: { m: Metrics }) {
   const flow = m.flow.map((f) => ({ when: periodLabel(f.key, m.bucket), done: f.done, doing: f.doing, waiting: f.waiting }));
   return (
     <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md" mb="md">
-      <Section title={`Added and done per ${per}`} description={`Tasks added to the backlog, and tasks finished, each ${per}.`}>
+      <Section
+        title={`${m.measure === 'points' ? 'Points added' : 'Added'} and done per ${per}`}
+        description={m.measure === 'points' ? `Effort points of the tasks added to the backlog, and of the tasks finished, each ${per}.` : `Tasks added to the backlog, and tasks finished, each ${per}.`}
+      >
         <BarChart
           h={240}
           data={bars}
@@ -292,7 +357,10 @@ function OverTime({ m }: { m: Metrics }) {
           tooltipProps={nonZeroTooltip(barSeries, n)}
         />
       </Section>
-      <Section title="Backlog over time" description={`The tasks at the end of each ${per}: done, in progress (blocked too) and new. Dropped ones leave it.`}>
+      <Section
+        title="Backlog over time"
+        description={`The ${m.measure === 'points' ? 'effort points of the tasks' : 'tasks'} at the end of each ${per}: done, in progress (blocked too) and new. Dropped ones leave it.`}
+      >
         <FlowChart data={flow} />
       </Section>
     </SimpleGrid>
@@ -403,6 +471,11 @@ function RecentlyDone({
                   <Table.Th>Task</Table.Th>
                   {allProjects && <Table.Th>Project</Table.Th>}
                   <Table.Th>Kind of work</Table.Th>
+                  <Table.Th ta="right">
+                    <Tooltip multiline w={260} label="Its effort points: ~ marks a guess from its title and description.">
+                      <span>Points</span>
+                    </Tooltip>
+                  </Table.Th>
                   <Table.Th>Closed by</Table.Th>
                   <Table.Th>Commit</Table.Th>
                   <Table.Th ta="right" style={{ whiteSpace: 'nowrap' }}>
@@ -460,6 +533,9 @@ function RecentlyDone({
                           </Text>
                         </Group>
                       </Table.Td>
+                      <Table.Td ta="right" style={{ ...NUMERIC, whiteSpace: 'nowrap' }} c={t.points && !t.pointsGuessed ? undefined : 'dimmed'}>
+                        {t.points ? `${t.pointsGuessed ? '~' : ''}${t.points}` : '–'}
+                      </Table.Td>
                       <Table.Td style={{ whiteSpace: 'nowrap' }} c="dimmed">
                         {closers ? closerName(closers.get(t.id)) : (t.agentName ?? 'You')}
                       </Table.Td>
@@ -514,6 +590,7 @@ function Kinds({ m, periodText }: { m: Metrics; periodText: string }) {
         </Text>
       ) : (
         <BarList
+          measure={m.measure}
           rows={m.kinds}
           name={(k) => k.label}
           periodText={periodText}
@@ -542,6 +619,7 @@ function Topics({ m, periodText, topic, onTopic }: { m: Metrics; periodText: str
         </Text>
       ) : (
         <BarList
+          measure={m.measure}
           rows={m.topics}
           name={(r: TopicRow) => r.name}
           periodText={periodText}
@@ -556,8 +634,11 @@ function Topics({ m, periodText, topic, onTopic }: { m: Metrics; periodText: str
 function TimeToDone({ m, periodText }: { m: Metrics; periodText: string }) {
   const data = m.spans.map((b) => ({ span: b.label, tasks: b.count }));
   return (
-    <Section title="Time to done" description={`How long the tasks finished in the last ${periodText} took, from added to done.`}>
-      {m.totals.done === 0 ? (
+    <Section
+      title="Time to done"
+      description={`How long the tasks finished in the last ${periodText} took, from added to done${m.measure === 'points' ? ', in their effort points' : ''}.`}
+    >
+      {m.totals.doneTasks === 0 ? (
         <Text size="sm" c="dimmed" py="md" ta="center">
           Nothing finished in the last {periodText}.
         </Text>
@@ -566,7 +647,7 @@ function TimeToDone({ m, periodText }: { m: Metrics; periodText: string }) {
           h={220}
           data={data}
           dataKey="span"
-          series={[{ name: 'tasks', label: 'Tasks', color: COLOR.done }]}
+          series={[{ name: 'tasks', label: Unit(m.measure), color: COLOR.done }]}
           valueFormatter={n}
           gridAxis="y"
           yAxisProps={{ allowDecimals: false }}
@@ -580,7 +661,7 @@ function TimeToDone({ m, periodText }: { m: Metrics; periodText: string }) {
 
 function Ages({ m }: { m: Metrics }) {
   const data = m.ages.map((b) => ({ age: b.label, waiting: b.waiting, doing: b.doing, blocked: b.blocked }));
-  const open = m.totals.waiting + m.totals.doing + m.totals.blocked;
+  const open = m.ages.reduce((s, b) => s + b.waiting + b.doing + b.blocked, 0);
   const series = (
     [
       { name: 'doing', label: 'In progress', color: COLOR.doing },
@@ -589,10 +670,13 @@ function Ages({ m }: { m: Metrics }) {
     ] as const
   ).filter((s) => m.ages.some((b) => b[s.name] > 0));
   return (
-    <Section title="Open tasks by age" description="How long ago the tasks still open were added.">
+    <Section
+      title="Open tasks by age"
+      description={`How long ago the tasks still open were added${m.measure === 'points' ? ', in their effort points' : ''}.`}
+    >
       {open === 0 ? (
         <Text size="sm" c="dimmed" py="md" ta="center">
-          Nothing open.
+          {m.measure === 'points' && m.totals.unestimated ? 'Nothing open with effort points.' : 'Nothing open.'}
         </Text>
       ) : (
         <BarChart
@@ -627,7 +711,10 @@ export function TaskMetrics({
   onGroup,
   onProject,
   onOpen,
+  onEstimate,
 }: {
+  /** Asks a PC to guess the points of the tasks shown that have none; null when that can't be asked here. */
+  onEstimate: (() => Promise<void>) | null;
   m: Metrics;
   /** By loop, once the loops are loaded. */
   loops: TaskLoopMetrics | null;
@@ -643,6 +730,7 @@ export function TaskMetrics({
 }) {
   return (
     <>
+      <Unestimated m={m} onEstimate={onEstimate} />
       <Notes m={m} />
       <Tiles m={m} periodText={periodText} />
       {loops && (loops.rows.length > 0 || loops.closedByLoops > 0) && <TaskLoops lm={loops} days={m.days} periodText={periodText} />}
@@ -661,12 +749,12 @@ export function TaskMetrics({
         <Ages m={m} />
         {m.groups.length > 0 && (
           <Section title="Sprints and groups" description={`Each sprint, epic or milestone's tasks. Pick one to see only its tasks.`}>
-            <BarList rows={m.groups} name={(r: NamedRow) => r.name} periodText={periodText} onPick={(r) => onGroup(r.name)} pickLabel={(r) => `Only ${r.name}`} />
+            <BarList measure={m.measure} rows={m.groups} name={(r: NamedRow) => r.name} periodText={periodText} onPick={(r) => onGroup(r.name)} pickLabel={(r) => `Only ${r.name}`} />
           </Section>
         )}
         {allProjects && m.projects.length > 1 && (
           <Section title="Projects" description={`Each project's tasks. ${plural(m.projects.length, 'project')} have tasks; pick one to see only its own.`}>
-            <BarList rows={m.projects} name={(r: NamedRow) => r.name} periodText={periodText} onPick={(r) => onProject(r.name)} pickLabel={(r) => `Only ${r.name}`} />
+            <BarList measure={m.measure} rows={m.projects} name={(r: NamedRow) => r.name} periodText={periodText} onPick={(r) => onProject(r.name)} pickLabel={(r) => `Only ${r.name}`} />
           </Section>
         )}
       </SimpleGrid>

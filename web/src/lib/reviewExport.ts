@@ -644,12 +644,16 @@ function tasksSection(c: Ctx): ExportSection {
   const { from, to, project } = c.opts;
   const list = project === null ? c.tasks : c.tasks.filter((t) => t.project === project);
   const days = Math.max(1, Math.round((to - from) / DAY_MS));
-  const m = taskMetrics(list, days, to);
+  const m = taskMetrics(list, days, to, 'tasks');
+  const pts = taskMetrics(list, days, to, 'points').totals;
   const tt = m.totals;
   const t = c.report.totals;
   const facts: ExportFact[] = [
     { label: 'Done in the range', value: tt.done },
     { label: 'Done in the range before, as long', value: tt.donePrev },
+    { label: 'Effort points done in the range', value: pts.done, note: pts.guessed ? `${pts.guessed} tasks' points are guesses` : undefined },
+    { label: 'Effort points done in the range before, as long', value: pts.donePrev },
+    { label: 'Tasks with no effort points yet', value: pts.unestimated, note: 'they count 0 points' },
     { label: 'Added', value: tt.added },
     { label: 'Dropped', value: tt.dropped },
     { label: 'Started', value: tt.started },
@@ -660,6 +664,7 @@ function tasksSection(c: Ctx): ExportSection {
     { label: 'Median cycle time, started to done (hours)', value: tt.cycleHours === null ? null : r1(tt.cycleHours), note: `of the ${tt.cycleCount} that had a start` },
     { label: 'Agent hours per task done', value: ratio(t.hours, tt.done, r2), note: 'all agent time, tasks or not' },
     { label: 'Tokens per task done', value: ratio(t.tokens, tt.done), note: 'all tokens, tasks or not' },
+    { label: 'Tokens per effort point done', value: ratio(t.tokens, pts.done), note: 'all tokens, tasks or not' },
     { label: 'Imported already done, no date', value: tt.undated },
   ];
   const tables = [

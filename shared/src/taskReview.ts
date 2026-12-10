@@ -5,7 +5,7 @@
 // no one asked, and a review sends the same to its reviewer.
 
 import type { LoopFinding, LoopReviewItem, LoopReviewSource } from './contract';
-import { TASK_PRIORITY_LABEL, doneDateUnknown, type TaskSummary } from './tasks';
+import { TASK_PRIORITY_LABEL, doneDateUnknown, type TaskEstimateState, type TaskSummary } from './tasks';
 
 export const TASK_REVIEW_QUESTIONS = [
   { id: 'direction', title: 'Direction', text: 'Is the work heading where the project needs to go? Do the recent and open tasks match its goals and plans (its docs, roadmap, design), or is effort drifting?' },
@@ -40,6 +40,10 @@ export interface TaskReviewMetrics {
   undated?: number;
   /** Brought in by an import that didn't say when they were added: in neither added count. Missing on reviews from before. */
   imported?: number;
+  /** The effort points of the tasks done in 7 and 30 days, and the tasks (not dropped) with no points yet. Missing on reviews from before. */
+  points7?: number;
+  points30?: number;
+  unestimated?: number;
 }
 
 /** A change the review suggests, most worth doing first. */
@@ -123,6 +127,8 @@ export interface TaskProject {
   /** Newest first, the latest TASK_REVIEW_LIMITS.reviewsKept. */
   reviews: TaskReview[];
   updatedAt: string;
+  /** Guessing the effort points of its tasks that have none. Missing until that's first needed. */
+  estimate?: TaskEstimateState;
 }
 
 export const TASK_REVIEW_LIMITS = {
@@ -247,12 +253,13 @@ const since = (t: TaskSummary) => Date.parse(t.updatedAt > (t.startedAt ?? '') ?
 export function taskReviewMetrics(tasks: readonly TaskSummary[], now: number): TaskReviewMetrics {
   const lead: number[] = [];
   const moments = importMoments(tasks);
-  const m: TaskReviewMetrics = { open: 0, newCount: 0, doing: 0, blocked: 0, done7: 0, added7: 0, done30: 0, added30: 0, dropped30: 0, leadHours: null, stuck: 0, undated: 0, imported: 0 };
+  const m: TaskReviewMetrics = { open: 0, newCount: 0, doing: 0, blocked: 0, done7: 0, added7: 0, done30: 0, added30: 0, dropped30: 0, leadHours: null, stuck: 0, undated: 0, imported: 0, points7: 0, points30: 0, unestimated: 0 };
   for (const t of tasks) {
     const unknown = addedUnknown(t, moments);
     if (unknown) m.imported!++;
     if (finishedUndated(t)) m.undated!++;
     if (isOpen(t)) m.open++;
+    if (t.status !== 'dropped' && !t.points) m.unestimated!++;
     if (t.status === 'new') m.newCount++;
     if (t.status === 'blocked') m.blocked++;
     if (t.status === 'doing') {
@@ -262,9 +269,13 @@ export function taskReviewMetrics(tasks: readonly TaskSummary[], now: number): T
     const age = now - Date.parse(t.createdAt);
     if (!unknown && age <= 7 * DAY) m.added7++;
     if (!unknown && age <= 30 * DAY) m.added30++;
-    if (doneWithin(t, now, 7)) m.done7++;
+    if (doneWithin(t, now, 7)) {
+      m.done7++;
+      m.points7! += t.points ?? 0;
+    }
     if (doneWithin(t, now, 30)) {
       m.done30++;
+      m.points30! += t.points ?? 0;
       if (!unknown) lead.push((Date.parse(t.doneAt!) - Date.parse(t.createdAt)) / 3_600_000);
     }
     if (t.status === 'dropped' && t.doneAt && !doneDateUnknown(t) && now - Date.parse(t.doneAt) <= 30 * DAY) m.dropped30++;
@@ -398,11 +409,13 @@ export function taskReviewFacts(project: string, tasks: readonly TaskSummary[], 
   const m = taskReviewMetrics(tasks, now);
   const by = (t: TaskSummary) => [t.loop ? `loop ${t.loop}` : t.agentName, t.commit ? `commit ${t.commit.slice(0, 9)}` : null].filter(Boolean).join(' · ');
   const priority = (t: TaskSummary) => (t.priority && t.priority !== 'normal' ? `${TASK_PRIORITY_LABEL[t.priority]} priority` : '');
-  const row = (t: TaskSummary, extra: string) => `- ${t.key} · ${line(t.title, 90)}${[priority(t), extra].filter(Boolean).map((x) => ` · ${x}`).join('')}`;
+  const row = (t: TaskSummary, extra: string) => `- ${t.key} · ${line(t.title, 90)}${[priority(t), t.points ? `${t.pointsGuessed ? '~' : ''}${t.points} pts` : '', extra].filter(Boolean).map((x) => ` · ${x}`).join('')}`;
   const parts: string[] = [
     `Project: ${project}. As of ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
     `Open: ${m.open} (New ${m.newCount}, in progress ${m.doing}, blocked ${m.blocked}). Closed in 7 days: ${m.done7} (added ${m.added7}). In 30 days: closed ${m.done30}, added ${m.added30}, dropped ${m.dropped30}.` +
       (m.leadHours !== null ? ` From added to done (30 days, median): ${hoursText(m.leadHours)}.` : ''),
+    `Effort points closed (1 tiny to 13 too big): ${m.points7} in 7 days, ${m.points30} in 30 days.` +
+      (m.unestimated ? ` ${plural(m.unestimated, 'task')} have no points yet and count 0.` : ''),
   ];
   if (m.imported || m.undated) {
     parts.push(

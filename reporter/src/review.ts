@@ -399,17 +399,33 @@ export function reviewerEnv(env: NodeJS.ProcessEnv, apiKey?: string): NodeJS.Pro
   return out;
 }
 
+/** How a run differs from a reviewer's: another model, no tools at all, a short system prompt of its own. */
+export interface ClaudeOptions {
+  model?: string;
+  tools?: 'none';
+  systemPrompt?: string;
+}
+
 /** Runs Claude Code once with no window, read-only, the prompt on its input; on `apiKey` when given. */
-export function runClaude(prompt: string, cwd: string, resume?: string, timeoutMs = REVIEW_TIMEOUT_MS, apiKey?: string): Promise<ClaudeResult> {
+export function runClaude(prompt: string, cwd: string, resume?: string, timeoutMs = REVIEW_TIMEOUT_MS, apiKey?: string, opts: ClaudeOptions = {}): Promise<ClaudeResult> {
   return new Promise((done) => {
     const env = reviewerEnv(process.env, apiKey);
-    const args = ['-p', '--output-format', 'json', '--allowedTools', 'Read,Grep,Glob', ...(resume && /^[A-Za-z0-9-]{8,64}$/.test(resume) ? ['--resume', resume] : [])];
+    const args = [
+      '-p',
+      '--output-format',
+      'json',
+      ...(opts.tools === 'none' ? ['--tools', ''] : ['--allowedTools', 'Read,Grep,Glob']),
+      ...(opts.model ? ['--model', opts.model] : []),
+      ...(opts.systemPrompt ? ['--system-prompt', opts.systemPrompt] : []),
+      ...(resume && /^[A-Za-z0-9-]{8,64}$/.test(resume) ? ['--resume', resume] : []),
+    ];
     const claude = findClaude();
     if (!claude) return done({ text: '', sessionId: null, usd: null, failed: 'Claude Code was not found on this PC: not on the PATH, and not in a VS Code extension' });
-    // A claude.cmd (an npm install) needs the shell; the arguments have nothing to quote.
+    // A claude.cmd (an npm install) needs the shell: an empty argument or one with spaces goes in quotes (none has quotes of its own).
     const viaShell = /\.cmd$/i.test(claude);
+    const quoted = args.map((a) => (a === '' || /\s/.test(a) ? `"${a}"` : a));
     const child = viaShell
-      ? spawn(`"${claude}" ${args.join(' ')}`, { cwd, env, shell: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+      ? spawn(`"${claude}" ${quoted.join(' ')}`, { cwd, env, shell: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
       : spawn(claude, args, { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
