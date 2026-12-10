@@ -433,7 +433,7 @@ export const feedbackStatus: Handler = async (req, ctx) => {
     const project = typeof other === 'string' && other.trim() ? other.trim() : found.project;
     if (!project) throw new HttpError(400, 'project is required: the game or app the task belongs to (agentctl takes --game)');
     const task = await ctx.store.getTask(taskId(project, normalizeTaskKey(given)));
-    if (!task) throw new HttpError(404, `${project} has no task ${normalizeTaskKey(given)}: add it first (agentctl tasks add), then file the feedback as it`);
+    if (!task) throw new HttpError(404, `${project} has no task ${normalizeTaskKey(given)}: add it first (agentctl tasks add --effort <points>), then file the feedback as it`);
     next = fileAsTask(found, task, found.agentName, at, note === null ? null : maskSecrets(note)) ?? found;
   } else {
     next = step(found, status as FeedbackStatus, found.agentName, note === null ? null : maskSecrets(note), at);

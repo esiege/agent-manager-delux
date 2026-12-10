@@ -270,6 +270,8 @@ export const api = {
     request<TaskProjectResponse>(`/tasks/project?${new URLSearchParams({ project, ...(brief ? { brief: '1' } : {}) }).toString()}`, { signal }),
   /** Your comment on a project's tasks: posted into a running session of the project. */
   commentOnProject: (project: string, text: string) => request<TaskProjectCommentResponse>('/tasks/project-comment', { method: 'POST', body: { project, text } }),
+  /** Asks a PC with a session of the project to guess the effort points of its tasks that have none. */
+  askTaskEstimate: (project: string) => request<{ ok: true; project: string; remaining: number }>('/tasks/estimate', { method: 'POST', body: { project } }),
   askTaskReview: (input: TaskReviewAskInput) => request<{ project: TaskProject; review: TaskReview; delivery: string }>('/tasks/review', { method: 'POST', body: input }),
   cancelTaskReview: (project: string, review: string) => request<TaskProjectResponse>('/tasks/review-cancel', { method: 'POST', body: { project, review } }),
   taskReviewSuggestion: (input: TaskReviewSuggestionInput) => request<{ project: TaskProject; delivery: string }>('/tasks/review-suggestion', { method: 'POST', body: input }),

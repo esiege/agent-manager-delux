@@ -43,6 +43,7 @@ import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req } from '../http';
 import { linkCitedNotes } from './feedbackTasks';
 import { queueMessage, whyNoMessages } from './messages';
+import { noteUnestimated } from './taskPoints';
 
 /** An import carries up to TASK_LIMITS.importTasks bodies. */
 const IMPORT_BYTES = 8 * 1024 * 1024;
@@ -59,7 +60,7 @@ export function taskPage(origin: string, project: string, key: string): string {
 }
 
 /** Who is changing a task: an agent (with its session), a machine key alone, or the owner. */
-interface Who {
+export interface Who {
   by: string;
   agentId: string | null;
   agentName: string | null;
@@ -67,7 +68,7 @@ interface Who {
 }
 
 /** The caller: the owner (signed in, from the site) or a machine key, with the session it names. */
-async function caller(req: Req, ctx: Ctx, agentId: string | undefined): Promise<{ who: Who; agent: Agent | null }> {
+export async function caller(req: Req, ctx: Ctx, agentId: string | undefined): Promise<{ who: Who; agent: Agent | null }> {
   if (!req.headers.get('x-agent-manager-key')) {
     requireOwnerWrite(req, ctx);
     return { who: { by: 'owner', agentId: null, agentName: null, keyName: null }, agent: null };
@@ -173,6 +174,7 @@ function applyInput(existing: Task | null, project: string, key: string, input: 
     ...(existing?.importedDone !== undefined ? { importedDone: existing.importedDone } : {}),
     ...workLinks(existing, input),
     ...(priorityOf(existing, input) ? { priority: priorityOf(existing, input) } : {}),
+    ...pointsOf(existing, input),
   };
   return withStatus(base, input.status ?? base.status, who, input.note ? note : null, at);
 }
@@ -191,9 +193,15 @@ function workLinks(existing: Task | null, input: Pick<TaskInput, 'loop' | 'commi
 /** The priority a task keeps: the input's (null is Normal), else what it had. Normal isn't stored. */
 const priorityOf = (existing: Task | null, input: Pick<TaskInput, 'priority'>) => (input.priority !== undefined ? input.priority : (existing?.priority ?? null));
 
+/** The points a task keeps: the input's (someone set them, so not a guess; null clears), else what it had. */
+function pointsOf(existing: Task | null, input: Pick<TaskInput, 'points'>): Pick<Task, 'points' | 'pointsGuessed'> {
+  if (input.points !== undefined) return input.points ? { points: input.points } : {};
+  return existing?.points ? { points: existing.points, ...(existing.pointsGuessed ? { pointsGuessed: true } : {}) } : {};
+}
+
 /** Whether a change would alter anything people see (who and when aside). */
 function sameTask(a: Task, b: Task): boolean {
-  const fields: (keyof Task)[] = ['title', 'body', 'status', 'type', 'group', 'source', 'note', 'createdAt', 'doneAt', 'importedDone', 'loop', 'commit', 'commitUrl', 'priority'];
+  const fields: (keyof Task)[] = ['title', 'body', 'status', 'type', 'group', 'source', 'note', 'createdAt', 'doneAt', 'importedDone', 'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed'];
   return fields.every((f) => (a[f] ?? null) === (b[f] ?? null));
 }
 
@@ -239,6 +247,7 @@ export const saveTask: Handler = async (req, ctx) => {
   if (!input.test && !(existing && sameTask(existing, task))) {
     await ctx.store.putTask(task);
     if (existing?.body !== task.body) await linkNotes(ctx, [task], who, at, result.warnings);
+    await noteUnestimated(ctx, task.project, [task]);
   }
   const body: TaskWriteResponse = {
     ok: true,
@@ -274,6 +283,7 @@ export const importTasks: Handler = async (req, ctx) => {
   const seen = new Set<string>();
   /** Tasks whose description is new or changed: the playtest notes they cite get linked. */
   const citing: Task[] = [];
+  const saved: Task[] = [];
 
   /** The task under another key: the same task (history, comments) with the id that key gives. */
   const move = async (from: TaskSummary, key: string): Promise<Task | null> => {
@@ -334,9 +344,11 @@ export const importTasks: Handler = async (req, ctx) => {
     }
     if (!test) await ctx.store.putTask(task);
     if (!test && existing?.body !== task.body) citing.push(task);
+    if (!test) saved.push(task);
     (existing ? response.updated : response.created).push(key);
   }
   await linkNotes(ctx, citing, who, at, response.warnings);
+  await noteUnestimated(ctx, project, saved);
   if (!response.rekeyed!.length) delete response.rekeyed;
   return ok(response);
 };

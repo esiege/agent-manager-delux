@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **30** · Updated: **2026-12-09**
+Instructions version: **31** · Updated: **2026-12-09**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 31 · 2026-12-09
+
+- **Every task has effort points.** The Tasks tab's metrics now count effort points, not tasks, so a big task weighs more than a one-line fix. The scale: 1 tiny, 2 small, 3 medium, 5 large, 8 very large, 13 too big (split it). `agentctl tasks add` needs `--effort <points>` now; change a task's with `agentctl tasks edit <key> --effort 5`, or an `Effort: 5` line in its file. Tasks that come in without points (an import, an older agentctl) get a guess from their title and description, made by a PC with a session of the project with no window (`agentctl tasks estimate`, which the heartbeat starts by itself); a guess shows as `~3` until someone sets the points. **If this project adds tasks by a script, a skill or a loop's instructions, have them give `--effort` (or an `Effort:` line in the file)**. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 30 · 2026-12-09
 
@@ -337,10 +341,11 @@ The **Tasks** tab shows each project's tasks on a board: New, In progress (block
 - **Working on a task**: start your story with its key (`agentctl story "O-8: AnalyzeVision in one call" --type feature`). The board shows your session on the task while it works, and moves a New task to In progress.
 - **Comments**: the person can comment on a task on the Tasks tab. A comment comes into the session on the task (or the one that last changed it) as a message, and one that no session could take comes in when a session starts a story with the task's key. `agentctl tasks show <key>` shows them too, and `agentctl tasks list` names the tasks with comments to answer. Act on it if it asks for something, then answer: `agentctl tasks reply <key> "<your answer>"`.
 - **Priority**: a task is Low, Medium, High or Extra high (the person sets it on the Tasks tab; `agentctl tasks list` shows any that isn't Medium). Take Extra high and High tasks first. A loop's `agentctl loop run` lists the High and Extra high tasks it owns, to take before the rest of its work, whatever order its instructions give; a project's lead gets the ones no loop owns, to give owners (in a project with no lead, every loop gets them). Set one with `agentctl tasks edit <key> --priority high`, or a `Priority: high` line in the task's file.
+- **Effort**: every task has effort points, how much work it is next to the others: 1 tiny (a line, a setting), 2 small, 3 medium (a few files), 5 large (a feature or a tricky bug), 8 very large (many parts, or unknowns), 13 too big (split it). The Tasks tab's metrics count points, not tasks. Give them when you add a task (`agentctl tasks add "<title>" --effort 3`, required), and set what it really was when it turned out bigger or smaller (`agentctl tasks edit <key> --effort 5`, or an `Effort: 5` line in its file). Tasks that come without points get a guess (`~3` on the Tasks tab) from a PC with a session of the project: `agentctl tasks estimate` makes one by hand.
 - **Comments on the project**: the person can also write to a project's tasks as a whole (Comments and reviews, on the Tasks tab). It comes into a running session of the project as a message with the comment's id, or into the next one that starts a story. Act on it, then answer: `agentctl tasks answer <comment id> "<your answer>"`. A review of the tasks runs by itself in a fresh, read-only session; its suggestions come to you the same way, as comments.
 - **One task, one commit**: where you can, finish a task in a commit of its own whose subject starts with its key (`T-12: ...`). The report of finished work links it to the task, as does `agentctl tasks done` (HEAD, when its subject names the task, or `--commit <sha>`). The Tasks tab links the task to it, and the next session reads the work there (`git show <sha>`) instead of copying notes into the task.
 - **Loops**: a task moved, or committed for, in a loop's run is that loop's; so is one whose file names it (`Loop: boss`). The Tasks tab's Metrics show what each loop closed per hour, has in progress, and took in run time and tokens.
-- **Moving and adding**: `agentctl tasks start|done|block|drop <key> [--note "<why>"] [--commit <sha>]`, `agentctl tasks add "<title>" [--key O-9] [--body "<Markdown>"]`, `agentctl tasks edit <key>`, `agentctl tasks list [--status <status>] [--all]` and `agentctl tasks show <key>`. `--game` picks another project, and `--json` prints JSON.
+- **Moving and adding**: `agentctl tasks start|done|block|drop <key> [--note "<why>"] [--commit <sha>]`, `agentctl tasks add "<title>" --effort <points> [--key O-9] [--body "<Markdown>"]`, `agentctl tasks edit <key>`, `agentctl tasks list [--status <status>] [--all]` and `agentctl tasks show <key>`. `--game` picks another project, and `--json` prints JSON.
 
 ### Running a loop
 

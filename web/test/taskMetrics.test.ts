@@ -53,7 +53,7 @@ describe('taskMetrics', () => {
     // Imported already done today: no date for when.
     task('T-8', 'done', { source: 'Tasks/8.md', createdAt: local(2026, 12, 4, 11), doneAt: local(2026, 12, 4, 11) }),
   ];
-  const m = taskMetrics(tasks, 7, NOW);
+  const m = taskMetrics(tasks, 7, NOW, 'tasks');
 
   it('counts what got done, added and is open', () => {
     expect(m.totals.done).toBe(2);
@@ -103,7 +103,7 @@ describe('taskMetrics', () => {
   });
 
   it('goes by week over longer periods', () => {
-    const year = taskMetrics(tasks, 365, NOW);
+    const year = taskMetrics(tasks, 365, NOW, 'tasks');
     expect(year.bucket).toBe('week');
     // Weeks start on Monday: Dec 4, 2026 is a Friday.
     expect(year.periods.at(-1)!.key).toBe('2026-11-30');
@@ -133,8 +133,9 @@ describe('areas of focus', () => {
       ],
       7,
       NOW,
+      'tasks',
     );
-    expect(m.topics).toEqual([{ name: 'dens', stem: 'den', done: 1, doing: 1, blocked: 0, waiting: 1, doneInPeriod: 1 }]);
+    expect(m.topics).toEqual([{ name: 'dens', stem: 'den', done: 1, doing: 1, blocked: 0, waiting: 1, doneInPeriod: 1, tasks: 3 }]);
     expect(hasTopic('A den for the Swandalo', 'den')).toBe(true);
     expect(hasTopic('A garden for the Swandalo', 'den')).toBe(false);
   });
@@ -144,12 +145,39 @@ describe('areas of focus', () => {
       [task('T-1', 'done', { group: 'Sprint 2', doneAt: local(2026, 12, 3) }), task('T-2', 'new', { group: 'Sprint 10' }), task('T-3', 'new', { group: 'Sprint 2', project: 'Shroomancer' })],
       7,
       NOW,
+      'tasks',
     );
     expect(m.groups.map((g) => [g.name, g.done, g.waiting])).toEqual([
       ['Sprint 2', 1, 1],
       ['Sprint 10', 0, 1],
     ]);
     expect(m.projects.map((p) => p.name)).toEqual(['Vanworld', 'Shroomancer']);
+  });
+});
+
+describe('effort points', () => {
+  const tasks = [
+    task('T-1', 'done', { points: 5, startedAt: local(2026, 12, 2), doneAt: local(2026, 12, 3) }),
+    task('T-2', 'done', { points: 1, pointsGuessed: true, createdAt: local(2026, 12, 4, 9), doneAt: local(2026, 12, 4, 10) }),
+    task('T-3', 'done', { createdAt: local(2026, 12, 2), doneAt: local(2026, 12, 3) }),
+    task('T-4', 'doing', { points: 8, startedAt: local(2026, 12, 4, 8) }),
+    task('T-5', 'new', { points: 3 }),
+    task('T-6', 'dropped', { doneAt: local(2026, 12, 2) }),
+  ];
+
+  it('counts points by default, a task with none as 0, and says how many have none or a guess', () => {
+    const m = taskMetrics(tasks, 7, NOW);
+    expect(m.measure).toBe('points');
+    expect(m.totals).toMatchObject({ done: 6, doneTasks: 3, doing: 8, waiting: 3, allDone: 6, counted: 17, unestimated: 1, guessed: 1 });
+    expect(m.periods.reduce((s, p) => s + p.done, 0)).toBe(6);
+    expect(m.flow.at(-1)).toMatchObject({ done: 6, doing: 8, waiting: 3 });
+    expect(m.spans.reduce((s, b) => s + b.count, 0)).toBe(6);
+    expect(m.projects[0]).toMatchObject({ name: 'Vanworld', done: 6, doing: 8, waiting: 3, tasks: 5 });
+  });
+
+  it('counts tasks when asked', () => {
+    const m = taskMetrics(tasks, 7, NOW, 'tasks');
+    expect(m.totals).toMatchObject({ done: 3, doneTasks: 3, doing: 1, waiting: 1, counted: 5, unestimated: 1 });
   });
 });
 
@@ -214,7 +242,7 @@ describe('periods', () => {
       task('T-3', 'done', { createdAt: at(13, 0), doneAt: at(13, 30) }),
       task('T-4', 'new', { createdAt: at(14, 40) }),
     ];
-    const m = taskMetrics(tasks, 1 / 24, NOW);
+    const m = taskMetrics(tasks, 1 / 24, NOW, 'tasks');
     expect(m.bucket).toBe('min5');
     expect(m.periods).toHaveLength(12);
     expect(m.periods[0]!.key).toBe('2026-12-04T14:05');

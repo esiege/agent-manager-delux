@@ -7,6 +7,7 @@
 // sprint filter live in the URL. A card opens the task's own page (TaskPage); old ?task=<key> links land there too.
 
 import {
+  TASK_POINTS_ABOUT,
   TASK_PRIORITY_LABEL,
   TASK_STATUSES,
   TASK_STATUS_LABEL,
@@ -14,6 +15,7 @@ import {
   type LoopsResponse,
   type TaskEffortResponse,
   type Task,
+  type TaskMeasure,
   type TaskPriority,
   type TaskStatus,
   type TaskSummary,
@@ -280,8 +282,16 @@ function TaskCard({
           ))}
         </Group>
       )}
-      {(task.group || task.type || (task.commentCount ?? 0) > 0) && (
+      {(task.group || task.type || task.points || (task.commentCount ?? 0) > 0) && (
         <Group gap={6} mt={6} wrap="wrap" align="center">
+          {task.points && (
+            <Tooltip label={`${task.points} effort ${task.points === 1 ? 'point' : 'points'}: ${TASK_POINTS_ABOUT[task.points]}${task.pointsGuessed ? '. A guess from its title and description.' : ''}`}>
+              <Badge size="xs" variant="light" color="grape" radius="sm" className="am-task-points">
+                {task.pointsGuessed ? '~' : ''}
+                {task.points} pt{task.points === 1 ? '' : 's'}
+              </Badge>
+            </Tooltip>
+          )}
           {task.group && (
             <Badge size="xs" variant="default" radius="sm" className="am-task-group" title={task.group}>
               {task.group}
@@ -484,6 +494,8 @@ export function TasksPage() {
   // Metrics always has a period (30 days unless one is picked); the board only when one is: All shows every card.
   const period = useMemo(() => picked ?? parsePeriod(DEFAULT_TASK_PERIOD)!, [picked]);
   const shownPeriod = metricsView ? period : picked;
+  // Metrics count effort points, unless asked to count tasks.
+  const measure: TaskMeasure = params.get('measure') === 'tasks' ? 'tasks' : 'points';
   // Agent time is asked for by whole days: a day for any period shorter.
   const effortDays = Math.max(1, Math.ceil(period.days));
 
@@ -551,7 +563,22 @@ export function TasksPage() {
     return projectTasks.filter((t) => inPeriod(t) && matchesSearch(t, search) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic)));
   }, [projectTasks, search, group, topic, metricsView, periodWindow, on]);
   const oldLink = openKey ? (tasks.find((t) => t.key === openKey.toUpperCase() && (!openIn || fold(t.project) === fold(openIn))) ?? null) : null;
-  const metrics = useMemo(() => (metricsView ? taskMetrics(filtered, period.days, Date.now()) : null), [metricsView, filtered, period]);
+  const metrics = useMemo(() => (metricsView ? taskMetrics(filtered, period.days, Date.now(), measure) : null), [metricsView, filtered, period, measure]);
+  // The projects shown with tasks that have no points yet: Guess them now asks a PC for each.
+  const unestimatedProjects = useMemo(
+    () => [...new Set(filtered.filter((t) => t.status !== 'dropped' && !t.points).map((t) => t.project))],
+    [filtered],
+  );
+  async function estimate() {
+    try {
+      for (const p of unestimatedProjects) await api.askTaskEstimate(p);
+      notifySuccess(
+        `A PC with a session of ${unestimatedProjects.length === 1 ? unestimatedProjects[0] : 'each project'} guesses them at its next heartbeat; the points show here as they come.`,
+      );
+    } catch (e) {
+      notifyError(e, "Couldn't ask for the guesses");
+    }
+  }
   const loopsPoll = usePolling(metricsView ? 'loops' : 'tasks:no-loops', metricsView ? loadLoops : noLoops, { intervalMs: metricsView ? LOOPS_POLL_MS : null });
   const effortPoll = usePolling(
     metricsView ? `tasks:effort:${effortDays}` : 'tasks:no-effort',
@@ -559,8 +586,8 @@ export function TasksPage() {
     { intervalMs: metricsView ? EFFORT_POLL_MS : null },
   );
   const loopMetrics = useMemo(
-    () => (metricsView && loopsPoll.data ? taskLoopMetrics(filtered, loopsPoll.data.loops, period.days, Date.now()) : null),
-    [metricsView, loopsPoll.data, filtered, period],
+    () => (metricsView && loopsPoll.data ? taskLoopMetrics(filtered, loopsPoll.data.loops, period.days, Date.now(), measure) : null),
+    [metricsView, loopsPoll.data, filtered, period, measure],
   );
 
   async function move(task: TaskSummary, status: TaskStatus) {
@@ -625,6 +652,17 @@ export function TasksPage() {
       <PageHeader title="Tasks">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
         {metricsView && (
+          <SegmentedControl
+            aria-label="Count"
+            value={measure}
+            onChange={(v) => update({ measure: v === 'tasks' ? 'tasks' : null })}
+            data={[
+              { value: 'points', label: 'Points' },
+              { value: 'tasks', label: 'Tasks' },
+            ]}
+          />
+        )}
+        {metricsView && (
           <TaskPeriodPicker period={period} onChange={(v) => update({ period: v === DEFAULT_TASK_PERIOD ? null : v })} />
         )}
         {!metricsView && (
@@ -669,7 +707,7 @@ export function TasksPage() {
         <EmptyState title="No tasks yet">
           <Text size="sm" c="dimmed" maw={560} ta="center">
             Each project's backlog shows here as a board: New, In progress and Done. Add one with New task, or have an agent do it with{' '}
-            <Code>agentctl tasks add "&lt;title&gt;"</Code>, or bring in a folder of task files with <Code>agentctl tasks import &lt;folder&gt;</Code>.
+            <Code>agentctl tasks add "&lt;title&gt;" --effort 3</Code>, or bring in a folder of task files with <Code>agentctl tasks import &lt;folder&gt;</Code>.
           </Text>
         </EmptyState>
       ) : (
@@ -737,6 +775,7 @@ export function TasksPage() {
               onGroup={(g) => update({ group: g === group ? null : g })}
               onProject={(name) => update({ project: name, group: null })}
               onOpen={openTask}
+              onEstimate={unestimatedProjects.length ? estimate : null}
             />
           ) : (
             <div className="am-task-board">

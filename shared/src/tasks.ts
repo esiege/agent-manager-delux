@@ -81,6 +81,48 @@ export function taskPriorityOf(raw: string): TaskPriority | null {
 /** Extra high first, Low last: for sorting. */
 export const taskPriorityRank = (p: TaskPriority | null | undefined): number => ({ 'extra-high': 0, high: 1, normal: 2, low: 3 })[p ?? 'normal'];
 
+/**
+ * Effort points: how much work a task is next to the others, on a Fibonacci scale. Metrics count
+ * these instead of tasks, so a big task weighs more than a one-line fix. 13 is too big: split it.
+ */
+export const TASK_POINTS = [1, 2, 3, 5, 8, 13] as const;
+export type TaskPoints = (typeof TASK_POINTS)[number];
+
+export const TASK_POINTS_ABOUT: Record<TaskPoints, string> = {
+  1: 'Tiny: a line, a setting, a typo',
+  2: 'Small: one place, clear what to do',
+  3: 'Medium: a few files, some thought',
+  5: 'Large: a feature or a tricky bug',
+  8: 'Very large: many parts, or unknowns',
+  13: 'Too big: split it',
+};
+
+const SIZE_WORDS: Record<string, TaskPoints> = {
+  xs: 1, tiny: 1, trivial: 1, s: 2, small: 2, m: 3, medium: 3, l: 5, large: 5, xl: 8, 'very large': 8, xxl: 13, huge: 13,
+};
+
+/** A number on the scale, rounding up to the next step (4 → 5); null for none. */
+const snapPoints = (n: number): TaskPoints | null => (!Number.isFinite(n) || n <= 0 ? null : (TASK_POINTS.find((p) => n <= p) ?? 13));
+
+/** Points from a number or a size: 3, "3 points", "4" (→ 5, the next step up), "M" (→ 3); null for anything else. */
+export function taskPointsOf(raw: unknown): TaskPoints | null {
+  if (typeof raw === 'number') return snapPoints(raw);
+  if (typeof raw !== 'string') return null;
+  const text = raw.trim().toLowerCase();
+  const num = /^(\d{1,3}(?:\.\d+)?)\s*(?:points?|pts?|sp)?$/.exec(text);
+  if (num) return snapPoints(Number(num[1]));
+  return SIZE_WORDS[text.replace(/[\s_-]+/g, ' ')] ?? null;
+}
+
+/** "1 point", "5 points". */
+export const pointsText = (n: number): string => `${Number.isInteger(n) ? n.toLocaleString() : n.toFixed(1)} ${n === 1 ? 'point' : 'points'}`;
+
+/** What metrics count: effort points (a task with none yet counts 0), or tasks (each counts 1). */
+export type TaskMeasure = 'points' | 'tasks';
+
+/** What a task weighs in metrics. */
+export const taskWeight = (t: Pick<TaskSummary, 'points'>, measure: TaskMeasure): number => (measure === 'tasks' ? 1 : (t.points ?? 0));
+
 export const TASK_LIMITS = {
   keyLength: 24,
   titleLength: 200,
@@ -230,6 +272,10 @@ export interface Task {
   commitUrl?: string | null;
   /** Missing or null is Normal. */
   priority?: TaskPriority | null;
+  /** Effort points (TASK_POINTS). Missing or null: not estimated yet; metrics count it as 0. */
+  points?: TaskPoints | null;
+  /** The points are the estimator's guess from the title and description; set by someone, this goes. */
+  pointsGuessed?: boolean;
 }
 
 /** A task as lists carry it: without its body, history and comments. */
@@ -298,6 +344,8 @@ export interface TaskInput {
   commitUrl?: string | null;
   /** low, normal, high or extra-high; null goes back to Normal. */
   priority?: TaskPriority | null;
+  /** Effort points: 1, 2, 3, 5, 8 or 13 (another number goes up to the next). New tasks should say. */
+  points?: TaskPoints | null;
   /** True: only a new task; a key that's taken is refused instead of changed. */
   create?: boolean;
   test?: boolean;
@@ -387,6 +435,98 @@ export const TASK_EFFORT_MAX_DAYS = 31;
 
 export interface TaskDetailResponse {
   task: Task;
+}
+
+/** A task with no points yet, as the estimator reads it: a bit of its description, not all. */
+export interface TaskToEstimate {
+  key: string;
+  title: string;
+  type: WorkType | null;
+  group: string | null;
+  status: TaskStatus;
+  /** The description's start (TASK_ESTIMATE.excerpt characters), or null for none. */
+  excerpt: string | null;
+}
+
+export const TASK_ESTIMATE = {
+  /** Tasks the estimator gets at once. */
+  batch: 100,
+  excerpt: 240,
+  /** Tasks with points someone set, sent along so guesses match how the project sizes work. */
+  examples: 16,
+  /** How long a project's estimate order waits for a PC to finish before another is sent. */
+  retryMinutes: 30,
+} as const;
+
+/**
+ * GET /api/v1/tasks/unestimated?project=X, as the owner or with a machine key: the next tasks of a
+ * project with no points (open ones first, dropped ones left out), and examples sized by someone.
+ */
+export interface UnestimatedTasksResponse {
+  project: string;
+  tasks: TaskToEstimate[];
+  /** Every task of the project with no points, these included. */
+  remaining: number;
+  examples: (Pick<TaskToEstimate, 'key' | 'title' | 'type'> & { points: TaskPoints })[];
+}
+
+/** POST /api/v1/tasks/points, as the owner or with a machine key: points for many tasks of a project at once. */
+export interface TaskPointsInput {
+  project: string;
+  /** By key. */
+  points: Record<string, number>;
+  /** They're guesses (the estimator's): a task given points by someone keeps those. */
+  guessed?: boolean;
+  agentId?: string;
+  test?: boolean;
+}
+
+export interface TaskPointsResponse {
+  ok: true;
+  test: boolean;
+  project: string;
+  /** Keys given points. */
+  set: string[];
+  /** Keys not found, or with points someone set (for guesses). */
+  skipped: string[];
+  /** Tasks of the project still with no points. */
+  remaining: number;
+}
+
+/** POST /api/v1/tasks/estimate, as the owner: guess the points of a project's tasks that have none, on a PC with one of its sessions. */
+export interface TaskEstimateAskInput {
+  project: string;
+}
+
+/**
+ * A project's estimates, kept on its TaskProject document: tasks that came in with no points (an
+ * import, an older agentctl) get guessed by a PC with a session of the project, a while after they
+ * came, or at once when the person asks.
+ */
+export interface TaskEstimateState {
+  /** When tasks with no points came in, or null when none wait. */
+  wantedAt: string | null;
+  /** The person asked: it goes out at the next heartbeat. */
+  asked: boolean;
+  /** When an order last went out, and to which PC. */
+  sentAt: string | null;
+  machine: string | null;
+  /** When the last estimate ended, and how many it set; or why it couldn't. */
+  doneAt: string | null;
+  set: number;
+  failed: string | null;
+}
+
+/** POST /api/v1/tasks/estimate-done, with a machine key: how an estimate went (the points came by POST /tasks/points). */
+export interface TaskEstimateDoneInput {
+  project: string;
+  set: number;
+  failed?: string | null;
+}
+
+/** In a heartbeat's answer: estimate this project's tasks with no points (agentctl tasks estimate). */
+export interface TaskEstimateOrder {
+  project: string;
 }
 
 /**

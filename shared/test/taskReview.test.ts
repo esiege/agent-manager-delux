@@ -34,14 +34,14 @@ const run = (agentId: string, daysAgo: number, idle = false) => ({ agentId, star
 describe("what a project's tasks show", () => {
   it('counts what is open, closed and added, and the median time from added to done', () => {
     const tasks = [
-      task({ status: 'done', createdAt: iso(3), doneAt: iso(1), updatedAt: iso(1) }),
-      task({ status: 'done', createdAt: iso(20), doneAt: iso(10), updatedAt: iso(10) }),
+      task({ status: 'done', createdAt: iso(3), doneAt: iso(1), updatedAt: iso(1), points: 3 }),
+      task({ status: 'done', createdAt: iso(20), doneAt: iso(10), updatedAt: iso(10), points: 8 }),
       // Imported already done, with no date: not counted as closed.
       task({ status: 'done', source: 'tasks/a.md', importedDone: true, createdAt: iso(2), doneAt: iso(2) }),
       task({ status: 'doing', startedAt: iso(5), updatedAt: iso(5) }),
       task({ status: 'blocked', createdAt: iso(1), updatedAt: iso(1) }),
     ];
-    expect(taskReviewMetrics(tasks, NOW)).toEqual({ open: 2, newCount: 0, doing: 1, blocked: 1, done7: 1, added7: 3, done30: 2, added30: 4, dropped30: 0, leadHours: 240, stuck: 1, undated: 1, imported: 0 });
+    expect(taskReviewMetrics(tasks, NOW)).toEqual({ open: 2, newCount: 0, doing: 1, blocked: 1, done7: 1, added7: 3, done30: 2, added30: 4, dropped30: 0, leadHours: 240, stuck: 1, undated: 1, imported: 0, points7: 3, points30: 11, unestimated: 3 });
   });
 
   it('names a growing backlog, old New tasks, and a loop that ran without closing a task', () => {

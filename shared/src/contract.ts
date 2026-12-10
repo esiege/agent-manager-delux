@@ -4,7 +4,7 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 30;
+export const INSTRUCTIONS_VERSION = 31;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-09';
 
@@ -1221,6 +1221,8 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   reviews?: LoopReviewOrder[];
   /** Reviews the owner asked for of projects' tasks, on this PC: agentctl starts a reviewer in a session's folder (only with messages on). */
   taskReviews?: import('./taskReview').TaskReviewOrder[];
+  /** Projects whose tasks with no effort points this PC should guess: agentctl tasks estimate, with no window (only with messages on). */
+  taskEstimates?: import('./tasks').TaskEstimateOrder[];
   /** Settings for the projects of this PC's sessions: agentctl writes them into each project's .claude/settings.local.json. */
   projectSettings?: import('./projectSettings').ProjectSettingsOrder[];
   /** New loops the owner asked this PC to start: agentctl opens a session for each (only with messages on). */

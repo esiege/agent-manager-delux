@@ -62,7 +62,7 @@ export function taskProjectId(project: string): string {
 const projectPage = (origin: string, project: string) => `${origin}/tasks?${new URLSearchParams({ project })}`;
 
 /** The project's document, or an empty one. */
-async function projectOf(ctx: Ctx, project: string): Promise<TaskProject> {
+export async function projectOf(ctx: Ctx, project: string): Promise<TaskProject> {
   const found = await ctx.store.getTaskProject(taskProjectId(project));
   if (found) return found;
   // Named as its tasks name it, else as its sessions do.

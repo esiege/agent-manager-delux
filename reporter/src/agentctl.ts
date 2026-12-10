@@ -37,11 +37,14 @@ import {
   type LoopsResponse,
   type WriteResponse,
   TASK_LIMITS,
+  TASK_POINTS,
+  TASK_POINTS_ABOUT,
   TASK_PRIORITIES,
   TASK_PRIORITY_LABEL,
   TASK_STATUS_LABEL,
   TASK_STATUSES,
   compareTaskKeys,
+  taskPointsOf,
   taskPriorityOf,
   taskStatusOf,
   type Task,
@@ -87,6 +90,7 @@ import { ensureDaemon, runDaemon } from './daemon';
 import { signInReportCommand } from './signin';
 import { approvalsReportCommand } from './approvals';
 import { runReview, runTaskReview } from './review';
+import { runEstimate } from './estimate';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
 import { commitInfo, commitWebUrl, findRepoRoot, hasUncommittedChanges, originUrl, projectName, readBranch, readHead, resolveCommit, resolveOwnCommit } from './git';
@@ -218,10 +222,12 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl tasks [list] [--status <status>] [--all] [--game <name>] [--json]
       The project's tasks, from the Tasks tab: In progress and New, and how many are Done (--all
       lists those too). The project is this session's, or --game.
-  agentctl tasks add "<title>" [--key <O-009>] [--body "<Markdown>" | --body-file <file>]
+  agentctl tasks add "<title>" --effort <points> [--key <O-009>] [--body "<Markdown>" | --body-file <file>]
                   [--type <kind of work>] [--group "<sprint or epic>"] [--status <status>] [--game <name>]
       Adds a task. Without --key it gets the next free T-<n>. Name your story after its key
       (agentctl story "T-12: <title>") and it goes to In progress by itself.
+      --effort is required: how much work it is, in points, 1 tiny, 2 small, 3 medium, 5 large,
+      8 very large, 13 too big (split it). The Tasks tab's metrics count points, not tasks.
   agentctl tasks start|done|block|drop <key> [--note "<text>"] [--commit <sha>]
   agentctl tasks move <key> new|doing|blocked|done|dropped [--note "<text>"] [--commit <sha>]
       Moves a task on the board; the note says why (what it's blocked on, what's left). In a
@@ -229,8 +235,14 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       starting with the key ("T-12: ..."): done links HEAD when its subject names the task, or
       --commit links the one given, and later sessions read the work there (git show).
   agentctl tasks edit <key> [--title "<title>"] [--body "<Markdown>" | --body-file <file>]
-                  [--type <kind of work>] [--group "<name>"] [--priority low|normal|high|extra-high] [--note "<text>"]
-      The person sets a priority on the Tasks tab; take Extra high and High first.
+                  [--type <kind of work>] [--group "<name>"] [--priority low|normal|high|extra-high]
+                  [--effort <points>] [--note "<text>"]
+      The person sets a priority on the Tasks tab; take Extra high and High first. A task whose
+      size turned out other than its points said: set the points it was.
+  agentctl tasks estimate [--game <name>] [--limit <n>] [--dry-run]
+      Guesses the effort points of the project's tasks that have none (an import, an older
+      agentctl), from their title and description, with Claude Code here, and marks them as
+      guesses. The heartbeat runs it by itself when tasks come in without points.
   agentctl tasks show <key> [--json]
       One task with its description, history and comments.
   agentctl tasks reply <key> "<your answer>" [--game <name>]
@@ -1510,7 +1522,7 @@ async function releaseMoveCommand(from: string, flags: Record<string, string>) {
 
 // ---- tasks ----
 
-const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'drop', 'move', 'edit', 'import', 'sync', 'reply', 'comment', 'answer'];
+const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'drop', 'move', 'edit', 'import', 'sync', 'reply', 'comment', 'answer', 'estimate'];
 const TASK_VERBS: Record<string, TaskStatus> = { start: 'doing', done: 'done', block: 'blocked', drop: 'dropped' };
 
 /** The calling session, or null when agentctl isn't run from one. */
@@ -1548,8 +1560,8 @@ function taskStatusArg(value: string | undefined): TaskStatus {
   return status;
 }
 
-const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments' | 'priority'>) =>
-  `${t.key.padEnd(8)} ${TASK_STATUS_LABEL[t.status].padEnd(11)} ${t.priority && t.priority !== 'normal' ? `(${TASK_PRIORITY_LABEL[t.priority]} priority) ` : ''}${t.title}${t.group ? `  [${t.group}]` : ''}${t.status === 'blocked' && t.note ? `  (blocked: ${t.note})` : ''}` +
+const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments' | 'priority' | 'points'>) =>
+  `${t.key.padEnd(8)} ${TASK_STATUS_LABEL[t.status].padEnd(11)} ${t.points ? `[${t.points} pt${t.points === 1 ? '' : 's'}] ` : ''}${t.priority && t.priority !== 'normal' ? `(${TASK_PRIORITY_LABEL[t.priority]} priority) ` : ''}${t.title}${t.group ? `  [${t.group}]` : ''}${t.status === 'blocked' && t.note ? `  (blocked: ${t.note})` : ''}` +
   (t.openComments ? `  (${t.openComments === 1 ? 'a comment' : `${t.openComments} comments`} from the person to answer)` : '');
 
 async function tasksListCommand(flags: Record<string, string>) {
@@ -1563,7 +1575,7 @@ async function tasksListCommand(flags: Record<string, string>) {
     return;
   }
   if (!tasks.length) {
-    console.log(`${project} has no tasks${status ? ` ${TASK_STATUS_LABEL[status]}` : ''} yet. Add one with agentctl tasks add "<title>".`);
+    console.log(`${project} has no tasks${status ? ` ${TASK_STATUS_LABEL[status]}` : ''} yet. Add one with agentctl tasks add "<title>" --effort <points>.`);
     return;
   }
   const shown: TaskStatus[] = status ? [status] : 'all' in flags ? [...TASK_STATUSES] : ['doing', 'blocked', 'new'];
@@ -1638,7 +1650,8 @@ async function tasksSaveCommand(sub: string, rest: string[], flags: Record<strin
   const body: Record<string, unknown> = { ...target };
   if (sub === 'add') {
     const title = rest.join(' ').trim();
-    if (!title) throw new UsageError('Usage: agentctl tasks add "<title>" [--key <O-009>] [--body "<Markdown>"] [--type <kind of work>] [--group "<name>"]');
+    if (!title) throw new UsageError('Usage: agentctl tasks add "<title>" --effort <points> [--key <O-009>] [--body "<Markdown>"] [--type <kind of work>] [--group "<name>"]');
+    if (flags.effort === undefined && flags.points === undefined) throw new UsageError(`--effort is required: how much work the task is, in points:\n${pointsScale()}`);
     body.title = title;
     body.create = true;
     if (flags.key?.trim()) body.key = flags.key.trim();
@@ -1661,6 +1674,12 @@ async function tasksSaveCommand(sub: string, rest: string[], flags: Record<strin
     if (!priority) throw new UsageError(`--priority must be one of ${TASK_PRIORITIES.join(', ')}`);
     body.priority = priority;
   }
+  const effort = flags.effort ?? flags.points;
+  if (effort !== undefined) {
+    const points = effort.trim() ? taskPointsOf(effort) : null;
+    if (effort.trim() && !points) throw new UsageError(`--effort must be points on the scale:\n${pointsScale()}`);
+    body.points = points;
+  }
   if (flags.note !== undefined) body.note = flags.note.trim() || null;
   const s = callingSessionOrNull();
   // Moved in a loop's run, or by its session or a sub-agent of it after the run: the loop is on it,
@@ -1678,6 +1697,27 @@ async function tasksSaveCommand(sub: string, rest: string[], flags: Record<strin
   console.log(res.created ? `Added ${t.key} to ${t.project} (${TASK_STATUS_LABEL[t.status]}): ${res.taskUrl}` : `${t.key} is ${TASK_STATUS_LABEL[t.status]}: ${t.title} (${res.taskUrl})`);
   if (res.created && sub === 'add') console.log(`Starting on it? agentctl story "${t.key}: ${t.title}" puts it In progress.`);
   for (const w of res.warnings) console.log(`Note: ${w}`);
+}
+
+/** The points scale, a line each, for usage errors. */
+const pointsScale = () => TASK_POINTS.map((p) => `  ${String(p).padStart(2)}  ${TASK_POINTS_ABOUT[p]}`).join('\n');
+
+async function tasksEstimateCommand(flags: Record<string, string>) {
+  const { project } = taskTarget(flags);
+  const limit = flags.limit ? Number(flags.limit) : undefined;
+  if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) throw new UsageError('--limit must be a number of tasks');
+  const order = 'order' in flags;
+  const dry = 'dry-run' in flags;
+  const res = await runEstimate(loadConfig(), project, { limit, dry, report: order, log: order ? undefined : (line) => console.log(line) });
+  if (order) return;
+  if (res.failed) throw new Error(`Guessed ${res.set} task${res.set === 1 ? '' : 's'}' points, then: ${res.failed}`);
+  console.log(
+    dry
+      ? `Would give these points (a first batch; nothing sent).`
+      : res.set
+        ? `Guessed effort points for ${res.set} of ${res.project}'s tasks; ${res.remaining ? `${res.remaining} still have none (run it again)` : 'every task has points now'}.`
+        : `Every task of ${res.project} has points already.`,
+  );
 }
 
 /**
@@ -1858,6 +1898,8 @@ async function tasksCommand(args: ParsedArgs) {
       return tasksReplyCommand(rest, flags);
     case 'answer':
       return tasksAnswerCommand(rest, flags);
+    case 'estimate':
+      return tasksEstimateCommand(flags);
     case 'review-run': {
       // Started by the heartbeat for a review the person asked for: no session is calling.
       const [project, review] = rest;

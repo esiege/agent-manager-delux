@@ -21,7 +21,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
-import { TASK_KEY, TASK_LIMITS, normalizeTaskKey, numberedTaskKey, taskPriorityOf, taskStatusOf, type TaskPriority, type TaskStatus, type WorkType } from '@agent-manager-delux/shared';
+import { TASK_KEY, TASK_LIMITS, normalizeTaskKey, numberedTaskKey, taskPointsOf, taskPriorityOf, taskStatusOf, type TaskPoints, type TaskPriority, type TaskStatus, type WorkType } from '@agent-manager-delux/shared';
 
 export interface ScannedTask {
   key?: string;
@@ -38,6 +38,8 @@ export interface ScannedTask {
   loop?: string;
   /** What its "Priority:" line says, when it isn't Normal. */
   priority?: TaskPriority;
+  /** What its "Effort:" (or "Points:", "Story points:", "Estimate:") line says. */
+  points?: TaskPoints;
   /** With `dates`, for one Done or Dropped: the commit that finished it, and its web link (agentctl adds it). */
   commit?: string;
   commitUrl?: string;
@@ -89,6 +91,13 @@ export function loopFromDoc(text: string): string | null {
     if (!latest || at >= latest.at) latest = { at, loop: m[2]!.trim() };
   }
   return latest?.loop ?? null;
+}
+
+/** The effort points a task file's "Effort: 3" line gives ("Points: 5", "**Story points:** 8", "Estimate: M"), or null. */
+export function pointsFromDoc(text: string): TaskPoints | null {
+  const line = /^[ \t]*(?:[-*>][ \t]*)?\*{0,2}(?:effort(?:[ \t]+points)?|story[ \t]+points|points|estimate|size)\*{0,2}[ \t]*:\*{0,2}[ \t]*([^\n]+)$/im.exec(text)?.[1];
+  const word = line?.replace(/[`*_()[\]]+/g, ' ').trim();
+  return word ? (taskPointsOf(word) ?? taskPointsOf(word.split(/[\s,;]+/)[0] ?? '')) : null;
 }
 
 /** The priority a task file's "Priority:" line names ("Priority: high", "**Priority:** P1"), or null. */
@@ -322,6 +331,7 @@ export function scanTaskFolder(folder: string, base: string, skip: readonly stri
     const group = f.trail.length ? groupName(f.trail[0]!) : null;
     const loop = loopFromDoc(text);
     const priority = priorityFromDoc(text);
+    const points = pointsFromDoc(text);
     const draft = {
       id,
       title: title.slice(0, TASK_LIMITS.titleLength),
@@ -332,6 +342,7 @@ export function scanTaskFolder(folder: string, base: string, skip: readonly stri
       source,
       ...(loop ? { loop } : {}),
       ...(priority && priority !== 'normal' ? { priority } : {}),
+      ...(points ? { points } : {}),
     };
     if (!options.dates) return draft;
     const own = history?.byPath.get(rel.join('/'));

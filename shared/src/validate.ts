@@ -86,7 +86,7 @@ import {
   type WorkResultInput,
   type WorkType,
 } from './contract';
-import { COMMIT_SHA, TASK_KEY, TASK_LIMITS, TASK_PRIORITIES, TASK_STATUSES, normalizeTaskKey, taskPriorityOf, taskStatusOf, type TaskCommentInput, type TaskImportInput, type TaskInput } from './tasks';
+import { COMMIT_SHA, TASK_KEY, TASK_LIMITS, TASK_POINTS, TASK_PRIORITIES, TASK_STATUSES, normalizeTaskKey, taskPointsOf, taskPriorityOf, taskStatusOf, type TaskCommentInput, type TaskEstimateAskInput, type TaskEstimateDoneInput, type TaskImportInput, type TaskInput, type TaskPointsInput } from './tasks';
 import {
   TASK_REVIEW_KINDS,
   TASK_REVIEW_LIMITS,
@@ -1527,6 +1527,13 @@ function taskFields(r: Reader, value: TaskInput): TaskInput {
     if (!parsed) throw new Invalid(`${r.where('priority')} must be one of ${TASK_PRIORITIES.join(', ')}`);
     value.priority = parsed === 'normal' ? null : parsed;
   }
+  const points = r.get('points');
+  if (points === null || points === '') value.points = null;
+  else if (points !== undefined) {
+    const parsed = taskPointsOf(points);
+    if (!parsed) throw new Invalid(`${r.where('points')} must be effort points: ${TASK_POINTS.join(', ')}`);
+    value.points = parsed;
+  }
   const commitUrl = r.optionalString('commitUrl', TASK_LIMITS.commitUrlLength);
   if (commitUrl !== undefined) {
     const url = commitUrl?.trim() || null;
@@ -1582,6 +1589,58 @@ export function validateTaskImport(body: unknown): Result<TaskImportInput> {
     if (agentId) value.agentId = agentId;
     const test = r.optionalBool('test');
     if (test !== undefined) value.test = test;
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+export function validateTaskPoints(body: unknown): Result<TaskPointsInput> {
+  return run(body, 'effort points for tasks', (r) => {
+    const project = taskProject(r, true)!;
+    const raw = r.get('points');
+    if (!isObject(raw)) throw new Invalid('points must be a JSON object: effort points by task key');
+    const entries = Object.entries(raw);
+    if (entries.length > TASK_LIMITS.importTasks) throw new Invalid(`points holds at most ${TASK_LIMITS.importTasks} tasks; send the rest in another call`);
+    const points: Record<string, number> = {};
+    for (const [key, v] of entries) {
+      if (!TASK_KEY.test(key.trim())) {
+        r.warnings.push(`points.${key} isn't a task key; it was ignored`);
+        continue;
+      }
+      const parsed = taskPointsOf(v);
+      if (!parsed) {
+        r.warnings.push(`points.${key} must be one of ${TASK_POINTS.join(', ')}; it was ignored`);
+        continue;
+      }
+      points[normalizeTaskKey(key)] = parsed;
+    }
+    const value: TaskPointsInput = { project, points };
+    if (r.optionalBool('guessed')) value.guessed = true;
+    const agentId = r.optionalString('agentId', LIMITS.idLength)?.trim();
+    if (agentId) value.agentId = agentId;
+    const test = r.optionalBool('test');
+    if (test !== undefined) value.test = test;
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+export function validateTaskEstimateAsk(body: unknown): Result<TaskEstimateAskInput> {
+  return run(body, 'an estimate of tasks', (r) => {
+    const project = taskProject(r, true)!;
+    ignoreExtra(r);
+    return { project };
+  });
+}
+
+export function validateTaskEstimateDone(body: unknown): Result<TaskEstimateDoneInput> {
+  return run(body, 'how an estimate went', (r) => {
+    const project = taskProject(r, true)!;
+    const set = r.get('set');
+    if (typeof set !== 'number' || !Number.isInteger(set) || set < 0) throw new Invalid(`${r.where('set')} must be how many tasks it gave points`);
+    const value: TaskEstimateDoneInput = { project, set };
+    const failed = r.optionalString('failed', 1000)?.trim();
+    if (failed) value.failed = failed;
     ignoreExtra(r);
     return value;
   });
