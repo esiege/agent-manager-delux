@@ -1,25 +1,30 @@
-// A project's locks reviewed, from the Locks tab, like its loops and tasks: what the manager's
-// numbers show with no one asked (findings), then a fresh, read-only session in the project's
-// folder that reads its lock and queue scripts and answers what holds the loops up. Its
-// suggestions are asked of the project's lead loop (a comment it answers), applied here when they
-// name groups of jobs as one lock, or skipped. See shared/src/lockReview.ts.
+// One lock reviewed, from its row on the Locks tab, like a loop: what the manager's numbers on it
+// show with no one asked (findings), then a fresh, read-only session in the folder of the project
+// whose loops wait for it, which reads its lock and queue scripts and answers what holds the loops
+// up there. Its suggestions are asked of the project's lead loop (a comment it answers), applied
+// here when they name groups of jobs as one lock, or skipped. See shared/src/lockReview.ts.
 
 import {
   LOCK_REVIEW_KINDS,
   LOCK_REVIEW_QUESTIONS,
+  lockDisplayName,
   lockFindings,
   lockGroupText,
+  lockOnly,
+  lockReviewIsOn,
   lockSpan,
   shortSpan,
   summarizeLocks,
   withoutMoney,
   withoutMoneyDeep,
+  type LockGroup,
   type LockReview,
   type LockReviewGroup,
   type LockReviewKind,
   type LockReviewQuestionId,
   type LockReviewSuggestion,
   type LocksResponse,
+  type LockTotal,
 } from '@agent-manager-delux/shared';
 import { Accordion, Alert, Anchor, Badge, Button, Checkbox, Code, Group, Loader, Modal, Paper, ScrollArea, SimpleGrid, Stack, Tabs, Text, Textarea, ThemeIcon, Tooltip } from '@mantine/core';
 import { IconAlertTriangle, IconBug, IconBulb, IconCircleCheck, IconZoomQuestion } from '@tabler/icons-react';
@@ -54,35 +59,29 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const undecided = (r: LockReview) => (r.answer?.suggestions ?? []).filter((s) => !s.state).length;
 /** A name suggestion the page can apply: it gives a name and groups the review knows. */
 const nameable = (r: LockReview, s: LockReviewSuggestion) => Boolean(s.kind === 'name' && s.name && s.groups?.some((id) => r.groups.some((g) => g.id === id)));
+const lockOf = (l: LockTotal): LockGroup => ({ machine: l.machine, lock: l.lock, project: l.project, job: l.job });
 
-/** The project a review is about: the one picked, else the one whose loops waited most. */
-export function lockReviewProject(data: LocksResponse | null, picked: string | null): string | null {
-  if (picked) return picked;
-  if (!data) return null;
-  const waited = new Map<string, number>();
-  for (const w of summarizeLocks(data, null).waits) if (w.project) waited.set(w.project, (waited.get(w.project) ?? 0) + w.inPeriod);
-  const busiest = [...waited].sort((a, b) => b[1] - a[1])[0]?.[0];
-  return busiest ?? data.loops.find((l) => l.project)?.project ?? null;
-}
-
-/** The button in the Locks tab's header, for one project, and the modal it opens. */
-export function LockReviewButton({ project, data, days, onNamed }: { project: string; data: LocksResponse; days: number; onNamed: () => void }) {
+/** The Review button on a lock's row in What's locked, and the modal it opens: reviews of that lock alone. */
+export function LockReviewButton({ lock, project, data, days, onNamed }: { lock: LockTotal; project: string; data: LocksResponse; days: number; onNamed: () => void }) {
   const [opened, setOpened] = useState(false);
+  // One poll per project, shared by its locks' rows.
   const poll = usePolling(`locks:reviews:${project.toLowerCase()}`, (signal) => api.lockReviews(project, signal), { intervalMs: POLL_MS });
-  const reviews = poll.data?.reviews ?? [];
-  const waiting = reviews.some(reviewOpen);
-  const toDecide = reviews.reduce((n, r) => n + undecided(r), 0);
+  const mine = (poll.data?.reviews ?? []).filter((r) => lockReviewIsOn(r, lock));
+  const waiting = mine.some(reviewOpen);
+  const toDecide = mine.reduce((n, r) => n + undecided(r), 0);
+  const name = lockDisplayName(lock);
   const hint = waiting
-    ? `A review of ${project}'s locks is under way`
+    ? `A review of ${name} is under way`
     : toDecide
-      ? `${plural(toDecide, 'suggestion')} from a review to do or skip`
-      : `Have ${project}'s locks reviewed: what they are, what holds the loops up, and what to change`;
+      ? `${plural(toDecide, 'suggestion')} from a review of ${name} to do or skip`
+      : `Have ${name} reviewed: what it is, what holds the loops up on it, and what to change`;
   return (
     <>
       <Tooltip label={hint} multiline maw={260}>
         <Button
+          size="compact-xs"
           variant={waiting ? 'light' : 'default'}
-          leftSection={waiting ? <Loader size={12} /> : <IconZoomQuestion size={16} />}
+          leftSection={waiting ? <Loader size={10} /> : <IconZoomQuestion size={13} />}
           rightSection={
             toDecide > 0 && !waiting ? (
               <Badge size="xs" circle color="orange">
@@ -92,12 +91,14 @@ export function LockReviewButton({ project, data, days, onNamed }: { project: st
           }
           onClick={() => setOpened(true)}
           className={waiting ? 'am-review-waiting' : undefined}
+          aria-label={`Review ${name}`}
+          style={{ flex: 'none' }}
         >
           Review
         </Button>
       </Tooltip>
-      <Modal opened={opened} onClose={() => setOpened(false)} title={`${project}: lock reviews`} size="min(1280px, 94vw)" scrollAreaComponent={ScrollArea.Autosize}>
-        {opened && poll.data && <LockReviewPanel project={project} data={data} days={days} reviews={reviews} onReviews={poll.refresh} onNamed={onNamed} />}
+      <Modal opened={opened} onClose={() => setOpened(false)} title={`${name}: reviews`} size="min(1280px, 94vw)" scrollAreaComponent={ScrollArea.Autosize}>
+        {opened && poll.data && <LockReviewPanel lock={lock} project={project} data={data} days={days} all={poll.data.reviews} onReviews={poll.refresh} onNamed={onNamed} />}
         {opened && !poll.data && (poll.error ? <Text c="red">Couldn't load them: {poll.error.message}</Text> : <Loader size="sm" />)}
       </Modal>
     </>
@@ -105,27 +106,30 @@ export function LockReviewButton({ project, data, days, onNamed }: { project: st
 }
 
 function LockReviewPanel({
+  lock,
   project,
   data,
   days,
-  reviews: polled,
+  all: polled,
   onReviews,
   onNamed,
 }: {
+  lock: LockTotal;
   project: string;
   data: LocksResponse;
   days: number;
-  reviews: LockReview[];
+  all: LockReview[];
   onReviews: () => void;
   onNamed: () => void;
 }) {
-  // What an action answered with, until the next poll brings the same.
+  // What an action answered with (the project's reviews), until the next poll brings the same.
   const [latest, setLatest] = useState<{ reviews: LockReview[]; from: LockReview[] } | null>(null);
-  const reviews = latest && latest.from === polled ? latest.reviews : polled;
+  const all = latest && latest.from === polled ? latest.reviews : polled;
   const set = (next: LockReview[]) => {
     setLatest({ reviews: next, from: polled });
     onReviews();
   };
+  const reviews = all.filter((r) => lockReviewIsOn(r, lock));
   const answered = reviews.filter((r) => r.answer);
   const pending = reviews.find(reviewOpen) ?? null;
   const broken = !pending && reviews[0]?.failed ? reviews[0] : null;
@@ -133,7 +137,8 @@ function LockReviewPanel({
   const review = answered.find((r) => r.id === shown) ?? answered[0];
   const [tab, setTab] = useState<string | null>(null);
   const active = tab ?? 'now';
-  const findings = useMemo(() => lockFindings(summarizeLocks(data, project), Date.parse(data.now)), [data, project]);
+  const findings = useMemo(() => lockFindings(summarizeLocks(lockOnly(data, lock.key), null), Date.parse(data.now)), [data, lock.key]);
+  const name = lockDisplayName(lock);
 
   const remove = async (r: LockReview, done: string) => {
     try {
@@ -157,9 +162,9 @@ function LockReviewPanel({
       <Tabs.Panel value="now">
         <Stack gap="md">
           <Text size="xs" c="dimmed">
-            What the numbers of {PERIOD_TEXT[days] ?? `the last ${days} days`} show for {project}, with no one asked.
+            What the numbers of {PERIOD_TEXT[days] ?? `the last ${days} days`} show for {name}, with no one asked.
           </Text>
-          <Findings findings={findings} empty="Nothing stands out in the numbers. A review can still read the lock scripts and say what holds the loops up." />
+          <Findings findings={findings} empty="Nothing stands out in its numbers. A review can still read the lock scripts and say what holds the loops up on it." />
           {pending ? (
             <Pending review={pending} onCancel={() => void remove(pending, 'Review called off')} />
           ) : (
@@ -174,6 +179,8 @@ function LockReviewPanel({
               )}
               <AskForm
                 project={project}
+                lock={lockOf(lock)}
+                name={name}
                 days={days}
                 findings={findings.length}
                 again={answered.length > 0}
@@ -199,7 +206,7 @@ function LockReviewPanel({
 
 // ---- Asking and waiting ----
 
-function AskForm({ project, days, findings, again, onAsked }: { project: string; days: number; findings: number; again: boolean; onAsked: (reviews: LockReview[]) => void }) {
+function AskForm({ project, lock, name, days, findings, again, onAsked }: { project: string; lock: LockGroup; name: string; days: number; findings: number; again: boolean; onAsked: (reviews: LockReview[]) => void }) {
   const [picked, setPickedState] = useState<string[]>(savedQuestions);
   const setPicked = (next: string[]) => {
     setPickedState(next);
@@ -214,7 +221,7 @@ function AskForm({ project, days, findings, again, onAsked }: { project: string;
   const ask = async () => {
     setBusy(true);
     try {
-      const res = await api.askLockReview({ project, days, questions: picked as LockReviewQuestionId[], ...(extra.trim() ? { extra: extra.trim() } : {}) });
+      const res = await api.askLockReview({ project, lock, days, questions: picked as LockReviewQuestionId[], ...(extra.trim() ? { extra: extra.trim() } : {}) });
       notifySuccess(res.delivery);
       setExtra('');
       onAsked(res.reviews);
@@ -228,10 +235,10 @@ function AskForm({ project, days, findings, again, onAsked }: { project: string;
     <Paper withBorder p="sm" radius="md">
       <Stack gap="sm">
         <Text fw={600} size="sm">
-          {again ? 'Review the locks again' : 'Have the locks reviewed'}
+          {again ? 'Review it again' : 'Have it reviewed'}
         </Text>
         <Text size="sm">
-          A fresh Claude Code session reviews {project}'s locks from the project's folder, on the PC of its latest session. It can only read: it changes nothing. It gets the
+          A fresh Claude Code session reviews {name} from {project}'s folder, on the PC of its latest session. It can only read: it changes nothing. It gets the lock's
           numbers of {PERIOD_TEXT[days] ?? `the last ${days} days`} and the project's recent commits, and reads the lock and queue scripts and the loops' instructions.
           {findings > 0 ? ` It is asked about each of the ${plural(findings, 'thing')} above.` : ''}
         </Text>

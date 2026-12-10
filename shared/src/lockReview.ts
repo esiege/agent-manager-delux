@@ -1,29 +1,29 @@
-// A project's locks, reviewed like its loops and tasks: what the manager's numbers show (findings,
-// worked out here so the Locks tab shows them with no one asked), then a fresh, read-only session
-// in the project's folder that reads its lock and queue scripts and answers questions about what
-// holds the loops up. Reviews are kept on the project's record (TaskProject.lockReviews), beside
-// its task reviews. A suggestion is asked of the project's lead loop (a comment), or applied here
-// when it names groups of jobs as one lock.
+// A lock, reviewed on its own like a loop: what the manager's numbers on it show (findings, worked
+// out here so the Locks tab shows them with no one asked), then a fresh, read-only session in the
+// folder of the project whose loops wait for it, which reads its lock and queue scripts and answers
+// questions about what holds the loops up there. Reviews are kept on that project's record
+// (TaskProject.lockReviews), beside its task reviews. A suggestion is asked of the project's lead
+// loop (a comment), or applied here when it names groups of jobs as one lock.
 
 import type { LoopFinding, LoopReviewItem, LoopReviewSource } from './contract';
-import { lockGroupOf, lockKey, type LockGroup, type LockJob, type LockLabel, type LockSummary, type LockTotal } from './locks';
+import { lockGroupOf, lockKey, summarizeLocks, type LockGroup, type LockJob, type LockLabel, type LocksResponse, type LockSummary, type LockTotal } from './locks';
 
 export const LOCK_REVIEW_QUESTIONS = [
   {
     id: 'processes',
-    title: 'What the locks are',
-    text: 'What processes do the jobs take turns at (read the lock and queue scripts)? Is each named the same in every loop and script, and which groups of jobs below are really one lock?',
+    title: 'What it is',
+    text: 'What process do these jobs take turns at (read the lock and queue scripts)? Is it named the same in every loop and script, and do other groups of jobs below take turns at it too?',
   },
-  { id: 'bottlenecks', title: 'Bottlenecks', text: 'What holds the loops up most, and why: which jobs hold a lock long, or hold it while doing nothing that needs it?' },
+  { id: 'bottlenecks', title: 'Bottlenecks', text: 'What holds the loops up on it most, and why: which jobs hold it long, or hold it while doing nothing that needs it?' },
   {
     id: 'gaps',
     title: 'Gaps in the reporting',
-    text: 'Where do the numbers miss: jobs that never say they started or ended, waits with nothing reported running, loops saying Locked without naming the lock? What in the scripts causes each?',
+    text: 'Where do the numbers on it miss: jobs that never say they started or ended, waits with nothing reported running, loops saying Locked without naming it? What in the scripts causes each?',
   },
   {
     id: 'waiting',
     title: 'Less waiting',
-    text: 'How could the loops wait less: run work off the lock (from a build snapshot), split or batch it, order the queue differently, or run a second copy of the process?',
+    text: 'How could the loops wait less for it: run work off it (from a build snapshot), split or batch it, order the queue differently, or run a second copy of the process?',
   },
   { id: 'next', title: 'What next', text: 'What should change first, in order, and why?' },
 ] as const;
@@ -100,7 +100,12 @@ export interface LockReview {
   id: string;
   by: string;
   askedAt: string;
+  /** The project whose folder it's reviewed from: the one whose loops wait for the lock. */
   project: string;
+  /** The lock it's about, as the tab had it then; its name; and its groups of jobs, which find it on the tab after it's renamed or joined to another. */
+  lock: LockGroup;
+  lockName: string;
+  lockGroups: LockGroup[];
   /** The period its numbers cover. */
   days: number;
   questions: string[];
@@ -125,7 +130,8 @@ export interface LockReview {
 }
 
 export const LOCK_REVIEW_LIMITS = {
-  reviewsKept: 5,
+  /** On a project, all its locks' together. */
+  reviewsKept: 20,
   extraLength: 4000,
 } as const;
 
@@ -138,6 +144,8 @@ export interface LockReviewsResponse {
 /** POST /api/v1/locks/review, as the owner. */
 export interface LockReviewAskInput {
   project: string;
+  /** The lock: {"machine", "lock"}, or for an unnamed one {"machine", "project", "job"}. */
+  lock: LockGroup;
   questions: LockReviewQuestionId[];
   extra?: string;
   /** The period the numbers cover: 1, 7 or 30 days. Default 7. */
@@ -238,8 +246,40 @@ export function lockJobGroups(jobs: readonly LockJob[], project: string, since: 
   return [...out.values()];
 }
 
-/** The groups of jobs a review names by id: those of every lock in the summary, the most waited first, then the project's other jobs. */
-export function lockReviewGroups(summary: LockSummary, others: readonly (LockGroup & { name: string | null })[] = []): LockReviewGroup[] {
+/** A lock as the tab shows it: its name, or the project's kind of job taken as its process ("TwistedVanworld · Build"). */
+export function lockDisplayName(l: { name?: string | null; lock: string | null; project: string | null; job: string | null }): string {
+  return l.name ?? l.lock ?? `${l.project ?? 'No project'} · ${l.job ?? 'Locked (the loop said)'}`;
+}
+
+/** The locks report cut to one lock: its waits, the jobs on it now, and the loops that waited for it. */
+export function lockOnly(report: LocksResponse, key: string): LocksResponse {
+  const lock = summarizeLocks(report, null).locks.find((l) => l.key === key);
+  const holding = new Set(lock?.holding.map((r) => r.jobId) ?? []);
+  const waits = report.waits.filter((w) => lockKey(w) === key);
+  const loops = new Set(waits.map((w) => w.loopId));
+  return { ...report, waits, running: (report.running ?? []).filter((r) => holding.has(r.jobId)), loops: report.loops.filter((l) => loops.has(l.id)) };
+}
+
+/** Whether a review is about this lock: one of the groups it had then is one of the lock's now. */
+export function lockReviewIsOn(review: Pick<LockReview, 'lock' | 'lockGroups'>, lock: Pick<LockTotal, 'key' | 'groups'>): boolean {
+  if (!review.lock) return false;
+  if (lockKey(review.lock) === lock.key) return true;
+  const now = new Set(lock.groups.map(lockKey));
+  return (review.lockGroups ?? []).some((g) => now.has(lockKey(g)));
+}
+
+/** The project a lock is reviewed from: the one whose loops waited for it most, else whose jobs hold it or make it up. */
+export function lockProjectOf(lock: Pick<LockTotal, 'key' | 'project' | 'groups' | 'holding'>, waits: readonly { project: string | null; lock: string | null; machine: string; job: string | null; inPeriod: number }[]): string | null {
+  const by = new Map<string, number>();
+  for (const w of waits) if (w.project && lockKey(w) === lock.key) by.set(w.project, (by.get(w.project) ?? 0) + w.inPeriod);
+  return [...by].sort((a, b) => b[1] - a[1])[0]?.[0] ?? lock.project ?? lock.holding[0]?.project ?? lock.groups.find((g) => g.project)?.project ?? null;
+}
+
+/**
+ * The groups of jobs a review names by id: the lock's own, the most waited first, then the
+ * project's others (other locks' groups on the PC, and kinds of jobs that never waited).
+ */
+export function lockReviewGroups(summary: LockSummary, others: readonly (LockGroup & { name: string | null; seconds?: number; waits?: number })[] = []): LockReviewGroup[] {
   const seen = new Map<string, Omit<LockReviewGroup, 'id'>>();
   for (const l of summary.locks) {
     for (const g of l.groups) {
@@ -250,8 +290,9 @@ export function lockReviewGroups(summary: LockSummary, others: readonly (LockGro
   const waited = [...seen.values()].sort((a, b) => b.seconds - a.seconds);
   const rest = others
     .filter((g) => !seen.has(lockKey(g)))
-    .map((g) => ({ machine: g.machine, lock: g.lock, project: g.project, job: g.job, name: g.name, seconds: 0, waits: 0 }))
-    .sort((a, b) => (a.job ?? a.lock ?? '').localeCompare(b.job ?? b.lock ?? ''));
+    .filter((g, i, all) => all.findIndex((x) => lockKey(x) === lockKey(g)) === i)
+    .map((g) => ({ machine: g.machine, lock: g.lock, project: g.project, job: g.job, name: g.name, seconds: g.seconds ?? 0, waits: g.waits ?? 0 }))
+    .sort((a, b) => b.seconds - a.seconds || (a.job ?? a.lock ?? '').localeCompare(b.job ?? b.lock ?? ''));
   return [...waited, ...rest].map((g, i) => ({ id: `G${i + 1}`, ...g }));
 }
 
@@ -259,12 +300,20 @@ export function lockReviewGroups(summary: LockSummary, others: readonly (LockGro
 export function lockFindings(summary: LockSummary, now: number): LoopFinding[] {
   const out: LoopFinding[] = [];
   const locks = summary.locks.filter((l) => l.waits > 0);
-  if (locks.length && locks.every((l) => !l.name)) {
+  if (locks.length === 1 && !locks[0]!.name) {
+    out.push({
+      id: 'unnamed',
+      severity: 'medium',
+      title: 'It has no name',
+      detail: `Its jobs are taken as a lock of their own, so other jobs that wait for the same process show apart.`,
+      question: 'No queued job names the lock it waits for. Which process do these jobs take their turn at, what is it called in the lock and queue scripts, and which other groups of jobs below take turns at it too?',
+    });
+  } else if (locks.length > 1 && locks.every((l) => !l.name)) {
     out.push({
       id: 'unnamed',
       severity: 'medium',
       title: 'No lock has a name',
-      detail: `${plural(locks.length, 'group')} of jobs ${locks.length === 1 ? 'is' : 'are'} each taken as a lock of ${locks.length === 1 ? 'its' : 'their'} own, so jobs that wait for one process may show apart.`,
+      detail: `${plural(locks.length, 'group')} of jobs are each taken as a lock of their own, so jobs that wait for one process may show apart.`,
       question: 'No queued job names the lock it waits for. Which process does each group of jobs take its turn at, what is it called in the lock and queue scripts, and which groups are one lock?',
     });
   }
@@ -357,11 +406,11 @@ const line = (s: string, n: number) => {
 };
 
 /** The manager's numbers on a project's locks, for its reviewer: kept short (a few thousand characters). */
-export function lockReviewFacts(project: string, summary: LockSummary, groups: readonly LockReviewGroup[], days: number, now: number): string {
+export function lockReviewFacts(project: string, summary: LockSummary, groups: readonly LockReviewGroup[], days: number, now: number, lockName?: string): string {
   const m = lockReviewMetrics(summary, days);
   const idOf = new Map(groups.map((g) => [lockKey(g), g.id]));
   const parts: string[] = [
-    `Project: ${project}. The last ${plural(days, 'day')}, as of ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
+    `${lockName ? `Lock: ${lockName}, as the Locks tab calls it. ` : ''}Project: ${project}. The last ${plural(days, 'day')}, as of ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
     `A wait is a job queued before it ran (it waits for its lock), or a loop saying it was Locked. What ran on the lock meanwhile shares each wait, evenly at each moment.`,
     `Waits: ${m.waits}, added up ${lockSpan(m.seconds)}; nothing reported running for ${share(m.unheld, m.seconds)} of it. Longest: ${lockSpan(m.longest)}. ` +
       `Loops that waited: ${m.loops}. Locks: ${m.locks}, ${m.named} named.`,
@@ -401,7 +450,7 @@ export function lockReviewFacts(project: string, summary: LockSummary, groups: r
   if (locks.length) parts.push(`Locks, the most waited for first:\n${locks.join('\n')}`);
   if (groups.length) {
     parts.push(
-      `Groups of jobs (a suggestion of kind "name" gives the ids of the groups that are one process):\n${groups
+      `Groups of jobs${lockName ? ", this lock's first, then the project's others on the PC" : ''} (a suggestion of kind "name" gives the ids of the groups that are one process):\n${groups
         .map((g) => `- ${g.id}: ${lockGroupText(g)} of ${g.project ?? project} on ${g.machine}${g.name ? `, counted as "${g.name}"` : ', not named'} · ${g.waits ? `${plural(g.waits, 'wait')}, ${lockSpan(g.seconds)}` : 'never waited'}`)
         .join('\n')}`,
     );

@@ -8,6 +8,7 @@ import {
   LOCK_PERIODS,
   LOOP_JOB_MAX_SECONDS,
   lockKey,
+  lockProjectOf,
   summarizeLocks,
   type LockGroup,
   type LockHolderTotal,
@@ -44,7 +45,7 @@ import {
 import { IconAlertTriangle, IconInfoCircle, IconLock, IconPencil } from '@tabler/icons-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { LockReviewButton, lockReviewProject } from '../components/LockReview';
+import { LockReviewButton } from '../components/LockReview';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -565,7 +566,7 @@ function Reason({ reason }: { reason?: string }) {
   );
 }
 
-function WhatsLocked({ locks, waits, now, onName }: { locks: LockTotal[]; waits: LockWait[]; now: number; onName: (lock: LockTotal) => void }) {
+function WhatsLocked({ locks, waits, now, data, days, onName, onNamed }: { locks: LockTotal[]; waits: LockWait[]; now: number; data: LocksResponse; days: number; onName: (lock: LockTotal) => void; onNamed: () => void }) {
   if (locks.length === 0) return <Text size="sm" c="dimmed">No lock was waited for or held in this period.</Text>;
   return (
     <Table.ScrollContainer minWidth={820}>
@@ -599,6 +600,10 @@ function WhatsLocked({ locks, waits, now, onName }: { locks: LockTotal[]; waits:
                           <IconPencil size={14} />
                         </ActionIcon>
                       </Tooltip>
+                      {(() => {
+                        const project = lockProjectOf(l, waits);
+                        return project ? <LockReviewButton lock={l} project={project} data={data} days={days} onNamed={onNamed} /> : null;
+                      })()}
                     </Group>
                     {l.about ? (
                       <Text size="sm">{l.about}</Text>
@@ -874,7 +879,6 @@ export function LocksPage() {
   // Loops that waited whose jobs are known one by one only from after the period's start.
   const partial = (summary?.loops ?? []).filter((l) => l.waits > 0 && l.historySince && Date.parse(l.historySince) > since);
   const [naming, setNaming] = useState<LockTotal | null>(null);
-  const reviewed = useMemo(() => lockReviewProject(data ?? null, project), [data, project]);
 
   return (
     <>
@@ -887,7 +891,6 @@ export function LocksPage() {
           data={LOCK_PERIODS.map((d) => ({ value: String(d), label: PERIOD_LABEL[d]! }))}
         />
         {projects.length > 1 && <Select aria-label="Project" placeholder="All projects" data={projects} value={project} onChange={(value) => update({ project: value })} clearable searchable w={200} />}
-        {data && reviewed && <LockReviewButton project={reviewed} data={data} days={days} onNamed={refresh} />}
       </PageHeader>
       {!data || !summary ? (
         error ? (
@@ -933,7 +936,7 @@ export function LocksPage() {
             title="What's locked"
             about="Each process the loops take turns at: what it is, what holds it now, what that job is doing there (as its queue said) and for which task, and who waits for it. A job's task is the one its queue named, else the story its loop was on when it queued the job."
           >
-            <WhatsLocked locks={summary.locks} waits={summary.waits} now={now} onName={setNaming} />
+            <WhatsLocked locks={summary.locks} waits={summary.waits} now={now} data={data} days={days} onName={setNaming} onNamed={refresh} />
           </Section>
           <Box mt="md">
             <When waits={summary.waits} since={since} now={now} days={days} />
