@@ -1,18 +1,17 @@
 // The top of the Loops tab: a meter of what the runs were doing over a period (the statuses loops
 // name with `agentctl loop status`, "Locked" among them), and the helpers that split one run by
-// status for each loop's ring, run columns and Runs tab.
+// status for each loop's ring, run columns and Runs tab. The period is the Tasks tab's (its picker,
+// with Custom): a day or more is counted by UTC day, a shorter one from the runs, cut to it.
 
-import { LOOP_STATUS_DEFAULT, LOOP_STATUSES, loopJobEnd, loopJobStretches, lostLoopRun, shownLoopStatus, standardLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
-import { Anchor, Paper, SegmentedControl, Text, UnstyledButton } from '@mantine/core';
+import { LIMITS, LOOP_STATUS_DEFAULT, LOOP_STATUSES, loopJobEnd, loopJobStretches, lostLoopRun, shownLoopStatus, standardLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
+import { Anchor, Paper, Text, UnstyledButton } from '@mantine/core';
 import { Link } from 'react-router';
 import { useRef, useState } from 'react';
 import { formatHours } from '../lib/reporting';
+import type { TaskPeriod } from '../lib/taskMetrics';
+import { TaskPeriodPicker } from './TaskPeriodPicker';
 
-export const METRIC_PERIODS = [
-  { value: '1', label: '24 hours' },
-  { value: '7', label: '7 days' },
-  { value: '30', label: '30 days' },
-];
+/** The period the tab opens on (TaskPeriodPicker's value): 7 days. */
 export const DEFAULT_METRIC_PERIOD = '7';
 
 /** Run time no status was named for. */
@@ -95,8 +94,12 @@ function liveSeconds(loop: LoopView, run: LoopRun, now: number): number | null {
   return seconds === 0 && end < now ? null : seconds;
 }
 
-/** One loop's totals over the last `days` days (UTC days, today included), with what's going on now counted up to now. */
+/**
+ * One loop's totals over the last `days` days (UTC days, today included), with what's going on now
+ * counted up to now. Under a day, from its runs instead (loopTotalsOfRuns).
+ */
 export function loopTotals(loop: LoopView, days: number, now: number): LoopTotals {
+  if (days < 1) return loopTotalsOfRuns(loop, now - days * 86_400_000, now);
   const firstDay = new Date(now - (days - 1) * 86_400_000).toISOString().slice(0, 10);
   const since = Date.parse(`${firstDay}T00:00:00Z`);
   let runs = 0;
@@ -130,6 +133,34 @@ export function loopTotals(loop: LoopView, days: number, now: number): LoopTotal
     aliveSeconds: Math.max(0, (now - Math.max(since, Date.parse(loop.createdAt))) / 1000),
     medianRunSeconds: median(ended),
   };
+}
+
+/**
+ * One loop's totals since a time less than a day ago, which whole UTC days can't give: from the runs
+ * it keeps, each stretch of each run (runSections, its jobs' time and the unnamed time included) cut
+ * to the period.
+ */
+function loopTotalsOfRuns(loop: LoopView, since: number, now: number): LoopTotals {
+  let runs = 0;
+  let idleRuns = 0;
+  let runSeconds = 0;
+  const statuses: Record<string, number> = {};
+  const ended: number[] = [];
+  for (const run of loop.runs) {
+    const sections = runSections(loop, run, [], now);
+    const end = Math.max(run.endedAt ? Date.parse(run.endedAt) : now, ...sections.map((s) => s.to));
+    if (end < since) continue;
+    runs++;
+    if (run.idle) idleRuns++;
+    for (const s of sections) {
+      const seconds = Math.max(0, Math.min(s.to, now) - Math.max(s.from, since)) / 1000;
+      if (seconds <= 0) continue;
+      statuses[s.name] = (statuses[s.name] ?? 0) + seconds;
+      runSeconds += seconds;
+    }
+    if (run.endedAt && Date.parse(run.startedAt) >= since) ended.push((Date.parse(run.endedAt) - Date.parse(run.startedAt)) / 1000);
+  }
+  return { loop, runs, idleRuns, runSeconds, statuses, aliveSeconds: Math.max(0, (now - Math.max(since, Date.parse(loop.createdAt))) / 1000), medianRunSeconds: median(ended) };
 }
 
 export interface Section {
@@ -342,8 +373,6 @@ function Shares({ parts, label, note }: { parts: Part[]; label: string; note?: s
   );
 }
 
-const periodLabel = (days: number) => METRIC_PERIODS.find((p) => p.value === String(days))?.label ?? `${days} days`;
-
 export interface LoopsTotals {
   days: number;
   /** The loops that ran in the period. */
@@ -368,8 +397,8 @@ export function loopsTotals(loops: LoopView[], days: number, now: number): Loops
   return { days, totals, byStatus, names, colorOf: statusColor, longest: Math.max(1, ...totals.map((t) => t.runSeconds)) };
 }
 
-export function LoopMetrics({ all, onDays }: { all: LoopsTotals; onDays: (value: string) => void }) {
-  const { days, totals, byStatus, names, colorOf } = all;
+export function LoopMetrics({ all, period, onDays }: { all: LoopsTotals; period: TaskPeriod; onDays: (value: string) => void }) {
+  const { totals, byStatus, names, colorOf } = all;
   const statusParts: Part[] = [...names, ...(byStatus[UNNAMED] ? [UNNAMED] : [])].map((name) => ({ name, seconds: byStatus[name]!, color: colorOf(name) }));
 
   return (
@@ -378,14 +407,19 @@ export function LoopMetrics({ all, onDays }: { all: LoopsTotals; onDays: (value:
         <Anchor component={Link} to="/reporting?period=10080&view=loops" state={{ flash: ['loops'] }} size="xs" mr="auto">
           What loops cost, with their sub-agents, by model
         </Anchor>
-        <SegmentedControl aria-label="Period" size="xs" data={METRIC_PERIODS} value={String(days)} onChange={onDays} />
+        <TaskPeriodPicker period={period} onChange={onDays} />
       </div>
+      {period.days > LIMITS.loopDaysKept && (
+        <Text size="xs" c="dimmed" mb="xs">
+          Loops keep their totals for {LIMITS.loopDaysKept} days: this counts those.
+        </Text>
+      )}
       {totals.length === 0 ? (
         <Text size="sm" c="dimmed">
-          No runs in the last {periodLabel(days)}.
+          No runs in the last {period.text}.
         </Text>
       ) : (
-        <Shares parts={statusParts} label="What the runs were doing" note={`Of all loops' run time in the last ${periodLabel(days)}`} />
+        <Shares parts={statusParts} label="What the runs were doing" note={`Of all loops' run time in the last ${period.text}`} />
       )}
     </Paper>
   );

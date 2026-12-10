@@ -32,6 +32,24 @@ describe('loopTotals', () => {
     expect(t).toMatchObject({ runs: 2, runSeconds: 1200, aliveSeconds: 12 * 3600, medianRunSeconds: 600 });
     expect(loopTotals(loop, 30, NOW).runs).toBe(13);
   });
+
+  it('counts a period under a day from the runs, cut to it', () => {
+    const l = {
+      ...loop,
+      status: null,
+      runs: [
+        { ...run('2026-11-30T11:30:00Z', '2026-11-30T11:50:00Z'), segments: [{ name: 'Code', from: '2026-11-30T11:30:00Z', to: '2026-11-30T11:40:00Z' }, { name: 'Locked', from: '2026-11-30T11:40:00Z', to: '2026-11-30T11:50:00Z' }] },
+        { ...run('2026-11-30T09:00:00Z', '2026-11-30T09:30:00Z'), idle: true, segments: [{ name: 'Orient', from: '2026-11-30T09:00:00Z', to: '2026-11-30T09:30:00Z' }] },
+      ],
+    } as unknown as LoopView;
+    // The last 45 minutes: from 11:15, only the later run, and all of it.
+    expect(loopTotals(l, 45 / 1440, NOW)).toMatchObject({ runs: 1, idleRuns: 0, runSeconds: 1200, statuses: { Code: 600, Locked: 600 }, medianRunSeconds: 1200 });
+    // The last hour, from 11:00: still that run alone. Three hours: both, the earlier one idle.
+    expect(loopTotals(l, 1 / 24, NOW).runs).toBe(1);
+    expect(loopTotals(l, 3 / 24, NOW)).toMatchObject({ runs: 2, idleRuns: 1, runSeconds: 3000, statuses: { Code: 600, Locked: 600, Orient: 1800 } });
+    // Cut: the last 15 minutes (from 11:45) hold 5 of its Locked minutes.
+    expect(loopTotals(l, 15 / 1440, NOW).statuses).toEqual({ Locked: 300 });
+  });
 });
 
 describe('runParts', () => {

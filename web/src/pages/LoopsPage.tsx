@@ -57,7 +57,7 @@ import { useMediaQuery } from '@mantine/hooks';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { LeadMap, type LoopLook } from '../components/LeadMap';
-import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, METRIC_PERIODS, jobNow, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
+import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, jobNow, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
 import { LoopReviewButton } from '../components/LoopReview';
 import { LoopRunSettingsButton } from '../components/LoopRunSettings';
 import { NewTask } from '../components/NewTask';
@@ -72,6 +72,7 @@ import { agentPath, modelLabel } from '../lib/labels';
 import { settingLabel, switchedModel, type ModelSwitch } from '../lib/loopModel';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { taskPath, taskRef, tasksNamedIn } from '../lib/tasks';
+import { parsePeriod } from '../lib/taskMetrics';
 import { formatCount } from '../lib/reporting';
 import { useClientNow } from '../lib/time';
 import { usePolling } from '../lib/usePolling';
@@ -2928,7 +2929,9 @@ export function LoopsPage() {
   const { params, update } = useUrlState();
   const project = params.get('project');
   const openId = params.get('id');
-  const metricDays = Number(METRIC_PERIODS.find((p) => p.value === params.get('days'))?.value ?? DEFAULT_METRIC_PERIOD);
+  // The chart's and Dispatch's period, the Tasks tab's kind (?days=: a preset, or a custom "45m", "6h", "3d").
+  const metricPeriod = useMemo(() => parsePeriod(params.get('days')) ?? parsePeriod(DEFAULT_METRIC_PERIOD)!, [params]);
+  const metricDays = metricPeriod.days;
   const { data, error, updatedAt, refresh } = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: POLL_MS });
   const { data: feedback } = usePolling<FeedbackListResponse>('feedback', loadFeedback, { intervalMs: FEEDBACK_POLL_MS });
   // The tasks there are, so a card's finished work can open the task it names.
@@ -3043,7 +3046,7 @@ export function LoopsPage() {
             )}
             {loops.length > 0 && <SetAllLoops loops={loops} project={oneProject} onChanged={refresh} />}
           </Group>
-          <LoopMetrics all={all} onDays={(value) => update({ days: value === DEFAULT_METRIC_PERIOD ? null : value })} />
+          <LoopMetrics all={all} period={metricPeriod} onDays={(value) => update({ days: value === DEFAULT_METRIC_PERIOD ? null : value })} />
           <PendingLoops drafts={pending} now={now} onChanged={refresh} />
           {leads.map((lead) => (
             <LeadMap
@@ -3055,6 +3058,7 @@ export function LoopsPage() {
               look={look}
               colorOf={all.colorOf}
               days={all.days}
+              periodText={metricPeriod.text}
               onOpen={(id) => update({ id })}
             />
           ))}
