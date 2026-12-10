@@ -99,7 +99,7 @@ function AgentHeader({ agent, flash, onChange }: { agent: AgentView; flash: bool
                 {agent.name || agent.id}
               </Title>
               <StateBadge state={agent.effectiveState} />
-              {isOldSetup(agent) && <OldSetupBadge version={agent.instructionsVersion} />}
+              {isOldSetup(agent) && <OldSetupBadge agent={agent} />}
             </Group>
             <Group gap={4} wrap="nowrap" miw={0}>
               <Text size="xs" ff="monospace" c="dimmed" style={{ overflowWrap: 'anywhere' }}>

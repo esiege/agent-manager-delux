@@ -10,8 +10,18 @@ export function StateBadge({ state }: { state: AgentState }) {
   );
 }
 
-/** I-05: set up from an older instructions page. */
-export function OldSetupBadge({ version }: { version: number | null }) {
+/** I-05: set up from an older instructions page. A sub-agent only ran once and is never updated, so it shows the version it ran on. */
+export function OldSetupBadge({ agent }: { agent: { instructionsVersion: number | null; parentId: string | null } }) {
+  const version = agent.instructionsVersion;
+  if (agent.parentId) {
+    return (
+      <Tooltip label={`Ran on instructions v${version ?? '?'}. The current version is v${INSTRUCTIONS_VERSION}.`} multiline maw={320}>
+        <Badge color="gray" variant="outline" radius="sm" size="sm" tt="none" style={{ flexShrink: 0, minWidth: 'max-content' }}>
+          v{version ?? '?'}
+        </Badge>
+      </Tooltip>
+    );
+  }
   return (
     <Tooltip
       label={`Set up from instructions v${version ?? '?'}. The current version is v${INSTRUCTIONS_VERSION}: press Update all PCs on the Instructions tab, or send its agent the update sentence (PCs set up before v6 need the sentence once).`}
