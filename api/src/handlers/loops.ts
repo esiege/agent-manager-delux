@@ -871,7 +871,7 @@ export const loopJob: Handler = async (req, ctx) => {
   if (input.job) {
     const had = jobs.find((j) => j.id === input.job);
     if (!had) throw new HttpError(404, `No job ${input.job} on this loop: it may be one of the oldest, past the ${LIMITS.loopJobsKept} kept`);
-    job = { ...had };
+    job = { ...had, ...(input.reason ? { reason: maskSecrets(input.reason) } : {}) };
     if (!had.endedAt) {
       if (input.state === 'running') job = { ...job, state: 'running', startedAt: had.startedAt ?? at };
       if (input.state === 'done' || input.state === 'failed') job = { ...job, state: input.state, endedAt: at };
@@ -886,6 +886,7 @@ export const loopJob: Handler = async (req, ctx) => {
       name: maskSecrets(input.name!),
       ...(input.lock ? { lock: maskSecrets(input.lock) } : {}),
       ...task,
+      ...(input.reason ? { reason: maskSecrets(input.reason) } : {}),
       state: input.state,
       queuedAt: at,
       startedAt: input.state === 'running' ? at : null,

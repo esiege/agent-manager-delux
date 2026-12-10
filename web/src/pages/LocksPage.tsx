@@ -394,7 +394,14 @@ function WaitsTable({ waits }: { waits: LockWait[] }) {
                     {w.loop}
                   </Anchor>
                 </Table.Td>
-                <Table.Td>{w.job ?? 'Locked (the loop said)'}</Table.Td>
+                <Table.Td maw={220}>
+                  {w.job ?? 'Locked (the loop said)'}
+                  {w.reason && (
+                    <Text size="xs" c="dimmed" fs="italic" style={{ overflowWrap: 'anywhere' }}>
+                      {w.reason}
+                    </Text>
+                  )}
+                </Table.Td>
                 <Table.Td maw={260}>{w.task ? <TaskRef task={w.task} project={w.project} /> : <Text span size="sm" c="dimmed">–</Text>}</Table.Td>
                 <Table.Td ta="right" style={NUMERIC}>
                   {span(w.seconds)}
@@ -537,7 +544,7 @@ const heldFor = (since: string, now: number) => span(Math.max(0, (now - Date.par
 function holdingGroups(running: LockRunning[]): (LockRunning & { count: number })[] {
   const groups = new Map<string, LockRunning & { count: number }>();
   for (const r of running) {
-    const key = `${r.loopId} ${r.job} ${r.task?.key ?? r.task?.title ?? ''}`;
+    const key = `${r.loopId}\u0000${r.job}\u0000${r.task?.key ?? r.task?.title ?? ''}\u0000${r.reason ?? ''}`;
     const g = groups.get(key);
     if (g) {
       g.count += 1;
@@ -548,7 +555,17 @@ function holdingGroups(running: LockRunning[]): (LockRunning & { count: number }
 }
 
 /** What each lock is: the process's name and what it is, who holds it now and for which task, and the tasks that held it most. */
-function WhatsLocked({ locks, now, onName }: { locks: LockTotal[]; now: number; onName: (lock: LockTotal) => void }) {
+/** What a job does with the lock, where it said: "records the trailer". */
+function Reason({ reason }: { reason?: string }) {
+  if (!reason) return null;
+  return (
+    <Text size="sm" fs="italic" style={{ overflowWrap: 'anywhere' }}>
+      {reason}
+    </Text>
+  );
+}
+
+function WhatsLocked({ locks, waits, now, onName }: { locks: LockTotal[]; waits: LockWait[]; now: number; onName: (lock: LockTotal) => void }) {
   if (locks.length === 0) return <Text size="sm" c="dimmed">No lock was waited for or held in this period.</Text>;
   return (
     <Table.ScrollContainer minWidth={820}>
@@ -613,6 +630,7 @@ function WhatsLocked({ locks, now, onName }: { locks: LockTotal[]; now: number; 
                           </Anchor>
                           {r.count > 1 ? ` · ${r.count} ${r.job} jobs, the first for ${heldFor(r.since, now)}` : ` · ${r.job}, for ${heldFor(r.since, now)}`}
                         </Text>
+                        <Reason reason={r.reason} />
                         <Text size="sm" c={r.task ? undefined : 'dimmed'}>
                           {r.task ? <TaskRef task={r.task} project={r.project} /> : 'Task not known'}
                         </Text>
@@ -625,11 +643,7 @@ function WhatsLocked({ locks, now, onName }: { locks: LockTotal[]; now: number; 
                     )}
                   </Stack>
                 )}
-                {l.open > 0 && (
-                  <Badge size="sm" variant="light" color="yellow" tt="none" mt={6}>
-                    {l.open} waiting for it
-                  </Badge>
-                )}
+                {l.open > 0 && <WaitingFor waits={waits.filter((w) => w.open && lockKey(w) === l.key)} count={l.open} now={now} />}
               </Table.Td>
               <Table.Td valign="top">
                 {l.tasks.length === 0 ? (
@@ -663,6 +677,29 @@ function WhatsLocked({ locks, now, onName }: { locks: LockTotal[]; now: number; 
         </Table.Tbody>
       </Table>
     </Table.ScrollContainer>
+  );
+}
+
+/** The jobs waiting for a lock now: who, for how long, and what for. */
+function WaitingFor({ waits, count, now }: { waits: LockWait[]; count: number; now: number }) {
+  const shown = [...waits].sort((a, b) => a.from.localeCompare(b.from)).slice(0, 3);
+  return (
+    <Stack gap={2} mt={6} align="flex-start">
+      <Badge size="sm" variant="light" color="yellow" tt="none">
+        {count} waiting for it
+      </Badge>
+      {shown.map((w) => (
+        <Text key={w.id} size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+          {w.loop} · {w.job ?? 'Locked'}, for {heldFor(w.from, now)}
+          {w.reason ? `: ${w.reason}` : ''}
+        </Text>
+      ))}
+      {waits.length > shown.length && (
+        <Text size="xs" c="dimmed">
+          and {waits.length - shown.length} more
+        </Text>
+      )}
+    </Stack>
   );
 }
 
@@ -894,9 +931,9 @@ export function LocksPage() {
           <WaitingNow waits={summary.waits} />
           <Section
             title="What's locked"
-            about="Each process the loops take turns at: what it is, what holds it now and for which task. A job's task is the one its queue named, else the story its loop was on when it queued the job."
+            about="Each process the loops take turns at: what it is, what holds it now, what that job is doing there (as its queue said) and for which task, and who waits for it. A job's task is the one its queue named, else the story its loop was on when it queued the job."
           >
-            <WhatsLocked locks={summary.locks} now={now} onName={setNaming} />
+            <WhatsLocked locks={summary.locks} waits={summary.waits} now={now} onName={setNaming} />
           </Section>
           <Box mt="md">
             <When waits={summary.waits} since={since} now={now} days={days} />

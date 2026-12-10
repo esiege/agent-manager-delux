@@ -286,8 +286,8 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       needed when the final message ends with a "Run:" or "Idle:" line, which ends it for free.
       --status names the run's time no status covered. A run that did something and named
       no status can't end without it.
-  agentctl loop job queue "<Build|Tests|Tour>" [--lock <name>] [--task <key>] [--running] [--loop <loop id or name>] [--game <name>]
-  agentctl loop job start <job id>
+  agentctl loop job queue "<Build|Tests|Tour>" [--lock <name>] [--task <key>] [--reason "<what it does>"] [--running] [--loop <loop id or name>] [--game <name>]
+  agentctl loop job start <job id> [--reason "<what it does>"]
   agentctl loop job done <job id> [--failed]
       Work a run hands to a queue (a build, a test run, a tour waiting for a lock): queue prints
       the job's id (and only that, so a script can keep it); the queue says start when the job
@@ -300,6 +300,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       lock; unnamed, each kind of job is one lock.
       --task (or AGENT_MANAGER_TASK) names the task the job is for ("T-12"); without it, the
       job takes the story the loop's session is on, which may be another of its tasks.
+      --reason (or AGENT_MANAGER_REASON) says in a few words what the job does with the lock
+      ("records the trailer", "runs the level tests", "checks the build's output"): the Locks
+      tab shows it beside the job holding or waiting for the lock.
   agentctl loop comment "<loop name or id>" "<text>" [--game <name>]
       Leaves a comment on another loop, marked as from you (not the person). Its agent gets it
       at the loop's next run and answers with loop reply; the answer comes back into your
@@ -1225,8 +1228,8 @@ async function loopCommand(args: ParsedArgs) {
   if (verb === 'job') {
     const [action, ...args] = rest;
     const jobUsage =
-      'Usage: agentctl loop job queue "<Build|Tests|Tour>" [--lock <name>] [--task <key>] [--running] [--loop <loop id or name>] [--game <name>]  (prints the job id)\n' +
-      '       agentctl loop job start <job id>\n' +
+      'Usage: agentctl loop job queue "<Build|Tests|Tour>" [--lock <name>] [--task <key>] [--reason "<what it does>"] [--running] [--loop <loop id or name>] [--game <name>]  (prints the job id)\n' +
+      '       agentctl loop job start <job id> [--reason "<what it does>"]\n' +
       '       agentctl loop job done <job id> [--failed]';
     const config = loadConfig();
     if (action === 'queue') {
@@ -1235,12 +1238,14 @@ async function loopCommand(args: ParsedArgs) {
       const loop = await jobLoop(config, flags.loop ?? process.env.AGENT_MANAGER_LOOP, project);
       const lock = (flags.lock ?? process.env.AGENT_MANAGER_LOCK ?? '').trim();
       const task = (flags.task ?? process.env.AGENT_MANAGER_TASK ?? '').trim();
+      const reason = (flags.reason ?? process.env.AGENT_MANAGER_REASON ?? '').trim();
       const res = await post<WriteResponse<LoopJob>>(config, '/loops/job', {
         loop,
         name,
         state: 'running' in flags ? 'running' : 'queued',
         ...(lock ? { lock } : {}),
         ...(task ? { task } : {}),
+        ...(reason ? { reason } : {}),
       });
       for (const w of res.warnings) console.error(`Note: ${w}`);
       // Only the id on stdout, so a script can keep it: id=$(agentctl loop job queue Build)
@@ -1251,7 +1256,8 @@ async function loopCommand(args: ParsedArgs) {
       const job = (args[0] ?? process.env.AGENT_MANAGER_JOB ?? '').trim();
       if (!job) throw new UsageError(jobUsage);
       const state = action === 'start' ? 'running' : 'failed' in flags ? 'failed' : 'done';
-      const res = await post<WriteResponse<LoopJob>>(config, '/loops/job', { job, state });
+      const reason = action === 'start' ? (flags.reason ?? '').trim() : '';
+      const res = await post<WriteResponse<LoopJob>>(config, '/loops/job', { job, state, ...(reason ? { reason } : {}) });
       console.log(`Job ${res.stored.name} (${job}): ${res.stored.state}.`);
       return;
     }
