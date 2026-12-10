@@ -58,7 +58,7 @@ import { UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
 import { formatAbsolute, formatStamp, useAgo } from '../lib/time';
 import { plural } from '../lib/labels';
-import { notifyError, notifySuccess } from '../lib/notify';
+import { notifyError } from '../lib/notify';
 import {
   COLUMNS,
   PRIORITY_COLOR,
@@ -607,21 +607,6 @@ export function TasksPage() {
   }, [tasks, matched, metricsView, project, periodWindow, on, found, group, topic]);
   const oldLink = openKey ? (tasks.find((t) => t.key === openKey.toUpperCase() && (!openIn || fold(t.project) === fold(openIn))) ?? null) : null;
   const metrics = useMemo(() => (metricsView ? taskMetrics(filtered, period.days, Date.now(), measure) : null), [metricsView, filtered, period, measure]);
-  // The projects shown with tasks that have no points yet: Guess them now asks a PC for each.
-  const unestimatedProjects = useMemo(
-    () => [...new Set(filtered.filter((t) => t.status !== 'dropped' && !t.points).map((t) => t.project))],
-    [filtered],
-  );
-  async function estimate() {
-    try {
-      for (const p of unestimatedProjects) await api.askTaskEstimate(p);
-      notifySuccess(
-        `A PC with a session of ${unestimatedProjects.length === 1 ? unestimatedProjects[0] : 'each project'} guesses them at its next heartbeat; the points show here as they come.`,
-      );
-    } catch (e) {
-      notifyError(e, "Couldn't ask for the guesses");
-    }
-  }
   const loopsPoll = usePolling(metricsView ? 'loops' : 'tasks:no-loops', metricsView ? loadLoops : noLoops, { intervalMs: metricsView ? LOOPS_POLL_MS : null });
   const effortPoll = usePolling(
     metricsView ? `tasks:effort:${effortDays}` : 'tasks:no-effort',
@@ -833,7 +818,6 @@ export function TasksPage() {
               onGroup={(g) => update({ group: g === group ? null : g })}
               onProject={(name) => update({ project: name, group: null })}
               onOpen={openTask}
-              onEstimate={unestimatedProjects.length ? estimate : null}
             />
           ) : (
             <div className="am-task-board">
