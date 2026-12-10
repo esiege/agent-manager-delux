@@ -400,7 +400,7 @@ export class MemoryStore implements Store {
     return (await this.listTasks(Number.MAX_SAFE_INTEGER)).filter((t) => (t.priority === 'high' || t.priority === 'extra-high') && open.has(t.status));
   }
   async listTaskTexts() {
-    return [...this.tasks.values()].map(({ id, project, key, title, body, agentName, createdAt }): TaskText => ({ id, project, key, title, body, agentName, createdAt }));
+    return [...this.tasks.values()].map(({ id, project, key, title, body, agentName, createdAt, group, note }): TaskText => ({ id, project, key, title, body, agentName, createdAt, group, note }));
   }
   async deleteTask(id: string) {
     this.tasks.delete(id);

@@ -498,7 +498,7 @@ export class CosmosStore implements Store {
     );
   }
   listTaskTexts() {
-    return this.query<TaskText>('tasks', 'SELECT c.id, c.project, c["key"], c.title, c.body, c.agentName, c.createdAt FROM c', []);
+    return this.query<TaskText>('tasks', 'SELECT c.id, c.project, c["key"], c.title, c.body, c.agentName, c.createdAt, c["group"], c.note FROM c', []);
   }
   async deleteTask(id: string) {
     try {

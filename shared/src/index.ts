@@ -18,3 +18,4 @@ export * from './tasks';
 export * from './taskReview';
 export * from './machineGroups';
 export * from './locks';
+export * from './taskSearch';

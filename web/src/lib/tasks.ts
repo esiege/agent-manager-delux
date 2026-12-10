@@ -8,7 +8,10 @@ import {
   compareTaskKeys,
   countTasks,
   doneDateUnknown,
+  hasWords,
   normalizeTaskKey,
+  searchWords,
+  taskSearchText,
   taskKeyOf,
   taskPointsOf,
   type AgentView,
@@ -269,12 +272,12 @@ export function draftTask(text: string, opts: { project: string | null; projects
   return { project, key, title, body: rest ? rest.slice(0, TASK_LIMITS.bodyLength) : null, type: type ?? workTypeOf(title), group, points };
 }
 
-/** Whether a task matches the search: its key, title, group or note, any words in any order. */
+/**
+ * Whether a task's summary matches the search: every word in its key, title, group or note, in any
+ * order, case and accents aside ("quoted words" together). The API searches descriptions too.
+ */
 export function matchesSearch(t: TaskSummary, search: string): boolean {
-  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return true;
-  const text = `${t.key} ${t.title} ${t.group ?? ''} ${t.note ?? ''}`.toLowerCase();
-  return words.every((w) => text.includes(w));
+  return hasWords(taskSearchText(t), searchWords(search));
 }
 
 /** Groups (sprints, epics) of some tasks, in reading order ("Sprint 2" before "Sprint 10"). */

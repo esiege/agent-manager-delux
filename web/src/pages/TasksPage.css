@@ -405,3 +405,15 @@ button.am-tm-name:focus-visible {
 .am-task-page .am-task-comments {
   max-height: 60vh;
 }
+
+/* A search's matches away from the board: one row each, the whole row opens the task. */
+.am-task-search-row {
+  display: block;
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: var(--mantine-radius-sm);
+}
+.am-task-search-row:hover,
+.am-task-search-row:focus-visible {
+  background: var(--mantine-color-default-hover);
+}
