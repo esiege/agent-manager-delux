@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   lockFindings,
   lockJobGroups,
+  lockKey,
+  lockOnly,
+  lockProjectOf,
+  lockReviewIsOn,
   lockReviewFacts,
   lockReviewGroups,
   lockReviewMetrics,
@@ -69,9 +73,12 @@ describe('lock reviews', () => {
   });
 
   it('checks what the owner asks, what the reviewer answers, and what the owner does with a suggestion', () => {
-    expect(validateLockReviewAsk({ project: 'Game', questions: ['processes', 'next'], days: 30 })).toMatchObject({ ok: true, value: { project: 'Game', questions: ['processes', 'next'], days: 30 } });
-    expect(validateLockReviewAsk({ project: 'Game', questions: ['nope'] }).ok).toBe(false);
-    expect(validateLockReviewAsk({ project: 'Game', questions: [], days: 3 }).ok).toBe(false);
+    const lock = { machine: 'PC', project: 'Game', job: 'Build' };
+    expect(validateLockReviewAsk({ project: 'Game', lock, questions: ['processes', 'next'], days: 30 })).toMatchObject({ ok: true, value: { project: 'Game', lock: { ...lock, lock: null }, questions: ['processes', 'next'], days: 30 } });
+    expect(validateLockReviewAsk({ project: 'Game', lock: { machine: 'PC', lock: 'Unreal  Build' }, questions: [] })).toMatchObject({ ok: true, value: { lock: { machine: 'PC', lock: 'unreal build', project: null, job: null } } });
+    expect(validateLockReviewAsk({ project: 'Game', questions: [] }).ok).toBe(false);
+    expect(validateLockReviewAsk({ project: 'Game', lock, questions: ['nope'] }).ok).toBe(false);
+    expect(validateLockReviewAsk({ project: 'Game', lock, questions: [], days: 3 }).ok).toBe(false);
     const answered = validateLockReviewAnswer({
       project: 'Game',
       review: 'ab12cd34',
@@ -81,5 +88,20 @@ describe('lock reviews', () => {
     expect(answered.ok && answered.value.answer!.suggestions[1]!.kind).toBeUndefined();
     expect(validateLockReviewSuggestion({ project: 'Game', review: 'ab12cd34', index: 0, action: 'name' }).ok).toBe(true);
     expect(validateLockReviewSuggestion({ project: 'Game', review: 'ab12cd34', index: 0, action: 'merge' }).ok).toBe(false);
+  });
+
+  it('cuts the report to one lock, finds the project it is reviewed from, and finds its reviews after it is renamed', () => {
+    const two = locksReport([...loops, loop('c', 'Other loop', [job('o1', 'Tests', 60, 70, 80), job('o2', 'Tests', 65, 80, 90)])], [], NOW, 1);
+    const build = summarizeLocks(two, null).locks.find((l) => l.job === 'Build')!;
+    const only = lockOnly(two, build.key);
+    expect(only.waits.every((w) => lockKey(w) === build.key)).toBe(true);
+    expect(only.loops.map((l) => l.name)).toEqual(['Build loop']);
+    expect(summarizeLocks(only, null).locks.map((l) => l.job)).toEqual(['Build']);
+    expect(lockProjectOf(build, two.waits)).toBe('Game');
+    const review = { lock: { machine: 'PC', lock: null, project: 'Game', job: 'Build' }, lockGroups: [{ machine: 'PC', lock: null, project: 'Game', job: 'Build' }] };
+    expect(lockReviewIsOn(review, build)).toBe(true);
+    // Named with the tests as one lock, the Build group is in the new lock: the review goes with it.
+    expect(lockReviewIsOn(review, { key: 'PC\u0000lock\u0000unreal build', groups: [{ machine: 'PC', lock: null, project: 'Game', job: 'Tests' }, ...review.lockGroups] })).toBe(true);
+    expect(lockReviewIsOn(review, { key: 'other', groups: [{ machine: 'PC', lock: null, project: 'Game', job: 'Tests' }] })).toBe(false);
   });
 });

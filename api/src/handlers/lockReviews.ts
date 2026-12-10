@@ -1,7 +1,7 @@
-// Reviews of a project's locks, from the Locks tab: the owner asks, the heartbeat on the PC of the
-// project's latest session starts a fresh read-only reviewer in its folder (agentctl locks
-// review-run), and its answer comes back here. Kept on the project's record beside its task
-// reviews. See shared/src/lockReview.ts.
+// Reviews of one lock each, from its row on the Locks tab: the owner asks, the heartbeat on the PC
+// of the latest session of the project whose loops wait for it starts a fresh read-only reviewer
+// in its folder (agentctl locks review-run), and its answer comes back here. Kept on that
+// project's record beside its task reviews. See shared/src/lockReview.ts.
 
 import { randomUUID } from 'node:crypto';
 import {
@@ -9,8 +9,11 @@ import {
   LOCK_REVIEW_LIMITS,
   LOCK_REVIEW_QUESTIONS,
   LOOP_JOB_MAX_SECONDS,
+  lockDisplayName,
   lockFindings,
   lockJobGroups,
+  lockKey,
+  lockOnly,
   lockReviewFacts,
   lockReviewGroups,
   lockReviewMetrics,
@@ -104,8 +107,8 @@ export const lockReviews: Handler = async (req, ctx) => {
 
 const REVIEW_SHAPE = JSON.stringify(
   {
-    summary: 'Three or four sentences: what holds the loops up, and the one or two changes that matter most.',
-    working: [{ text: 'What works in how the locks are run and should be kept, and why.', refs: ['Scripts/lock.ps1:12'] }],
+    summary: 'Three or four sentences: what the lock is, what holds the loops up on it, and the one or two changes that matter most.',
+    working: [{ text: 'What works in how the lock is run and should be kept, and why.', refs: ['Scripts/lock.ps1:12'] }],
     notWorking: [{ text: "What isn't working, as the person would see it.", refs: [] }],
     issues: [{ text: 'A concrete problem (a job that never says done, a lock held while idle) and its cause.', severity: 'high', refs: ['Scripts/lock.ps1:40-58'] }],
     suggestions: [
@@ -141,28 +144,29 @@ const REVIEW_RULES =
 /** What a lock reviewer is asked: the numbers, what they show, the questions, and the shape of the answer. */
 export function lockReviewPrompt(review: LockReview): string {
   return (
-    `You are reviewing the locks of ${review.project}: the processes its AI agents' loops take turns at (a build, the editor, a device) and the scripts that ` +
-    `queue jobs for them. You are none of those agents, and you change nothing: you can only read (Read, Grep, Glob). The goal is loops that wait less ` +
-    `for each other: look for what holds them up and why, and for gaps in what the scripts report, not for things to praise.\n\n` +
+    `You are reviewing one lock of ${review.project}, "${review.lockName ?? 'its locks'}": a process its AI agents' loops take turns at (a build, the editor, ` +
+    `a device), and the scripts that queue jobs for it. You are none of those agents, and you change nothing: you can only read (Read, Grep, Glob). The goal ` +
+    `is loops that wait less for it: look for what holds them up on it and why, and for gaps in what the scripts report, not for things to praise.\n\n` +
     `How to do it: read the manager's numbers below, then find the project's lock and queue scripts (search for "agentctl loop job", "lock" and "queue") ` +
-    `and read how a job gets, holds and gives back each lock, and the loops' instructions where the project keeps them. Set what the scripts do against ` +
+    `and read how a job gets, holds and gives back this lock, and the loops' instructions where the project keeps them. Set what the scripts do against ` +
     `what the numbers show. After the questions come the project's recent commits on this PC.\n\nYour whole reply must be one JSON object in the shape ` +
     `shown at the end, and nothing else: no words before or after it.\n\n` +
-    `## What the manager has on the locks\n${review.facts}\n\n` +
+    `## What the manager has on the lock\n${review.facts}\n\n` +
     `## What the numbers show\n${review.findings.length ? review.findings.map((f, i) => `${i + 1}. [${f.severity}] ${f.title}. ${f.detail}`).join('\n') : 'Nothing stands out.'}\n\n` +
     `## Questions\n${review.questions.length ? review.questions.map((q, i) => `${i + 1}. ${q}`).join('\n') : 'None beyond the review itself.'}\n\n` +
     `## Rules\n${REVIEW_RULES}\n\n## The answer's shape (every list may be empty)\n${REVIEW_SHAPE}`
   );
 }
 
-/** POST /api/v1/locks/review {"project","questions","extra","days"}: the owner asks for a review of a project's locks. */
+/** POST /api/v1/locks/review {"project","lock","questions","extra","days"}: the owner asks for a review of one lock, from the folder of a project whose loops wait for it. */
 export const askLockReview: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const result = validateLockReviewAsk(readJson(req, MAX_BODY));
   if (!result.ok) return fail(400, result.error);
   const input = result.value;
   const found = await projectOf(ctx, input.project);
-  if (reviewsOf(found).some(reviewOpen)) throw new HttpError(409, 'A review of these locks is still waiting: call it off first, or wait for its answer');
+  const key = lockKey(input.lock);
+  if (reviewsOf(found).some((r) => reviewOpen(r) && r.lock && lockKey(r.lock) === key)) throw new HttpError(409, 'A review of this lock is still waiting: call it off first, or wait for its answer');
   const now = ctx.now();
   const at = now.toISOString();
   const session = await reviewerSession(ctx, found.project, now);
@@ -173,20 +177,31 @@ export const askLockReview: Handler = async (req, ctx) => {
   const report = locksReport(loops, history, now.getTime(), days, labels);
   // The project as its loops name it: the waits are matched by that.
   const project = report.loops.find((l) => fold(l.project) === fold(found.project))?.project ?? found.project;
-  const summary = summarizeLocks(report, project);
-  if (!summary.waits.length && !summary.neverStarted.length) throw new HttpError(409, `No loop of ${project} waited for a lock in the last ${days === 1 ? '24 hours' : `${days} days`}: nothing to review`);
-  const groups = lockReviewGroups(summary, lockJobGroups(mergeLockJobs(loops, history), project, Date.parse(report.since), labels));
+  const all = summarizeLocks(report, null);
+  const lock = all.locks.find((l) => l.key === key);
+  if (!lock) throw new HttpError(409, `No loop waited for or holds this lock in the last ${days === 1 ? '24 hours' : `${days} days`}: nothing to review`);
+  const summary = summarizeLocks(lockOnly(report, key), null);
+  const lockName = lockDisplayName(lock);
+  // Its own groups first, then the project's others on the PC: another lock's, or a kind of job that never waited, may be the same process.
+  const others = [
+    ...all.locks.filter((l) => l.key !== key && l.machine === lock.machine).flatMap((l) => l.groups.filter((g) => !g.project || fold(g.project) === fold(project)).map((g) => ({ ...g, name: l.name }))),
+    ...lockJobGroups(mergeLockJobs(loops, history), project, Date.parse(report.since), labels).filter((g) => g.machine === lock.machine),
+  ];
+  const groups = lockReviewGroups(summary, others);
   const findings = lockFindings(summary, now.getTime());
   const review: LockReview = {
     id: randomUUID().slice(0, 8),
     by: owner.login,
     askedAt: at,
     project,
+    lock: input.lock,
+    lockName,
+    lockGroups: lock.groups.map((g) => ({ machine: g.machine, lock: g.lock, project: g.project, job: g.job })),
     days,
     questions: [...findings.map((f) => f.question), ...LOCK_REVIEW_QUESTIONS.filter((q) => input.questions.includes(q.id)).map((q) => q.text), ...(input.extra ? [maskSecrets(input.extra)] : [])],
     findings,
     metrics: lockReviewMetrics(summary, days),
-    facts: maskSecrets(lockReviewFacts(project, summary, groups, days, now.getTime())),
+    facts: maskSecrets(lockReviewFacts(project, summary, groups, days, now.getTime(), lockName)),
     groups,
     machine: session.machine,
     agentId: session.id,
@@ -199,7 +214,7 @@ export const askLockReview: Handler = async (req, ctx) => {
   };
   const next: TaskProject = { ...found, lockReviews: [review, ...reviewsOf(found)].slice(0, LOCK_REVIEW_LIMITS.reviewsKept), updatedAt: at };
   await ctx.store.putTaskProject(next);
-  const delivery = `A fresh session on ${session.machine} reviews the locks from the project's folder, read-only. It starts within a minute, when that PC next checks in.`;
+  const delivery = `A fresh session on ${session.machine} reviews ${lockName} from ${project}'s folder, read-only. It starts within a minute, when that PC next checks in.`;
   const body: LockReviewsResponse & { review: LockReview; delivery: string } = { project: next.project, reviews: reviewsOf(next), review, delivery };
   return ok(body, 201);
 };
@@ -212,25 +227,34 @@ export async function lockReviewOrdersFor(ctx: Ctx, machine: string, test: boole
   const now = ctx.now();
   const at = now.toISOString();
   const orders: LockReviewOrder[] = [];
-  for (const p of await ctx.store.listTaskProjects()) {
-    const review = reviewsOf(p).find((r) => reviewOpen(r) && r.machine === machine);
-    if (!review) continue;
-    const launch = review.launch;
-    if (launch.status === 'started') {
-      if (now.getTime() - Date.parse(review.startedAt ?? launch.sentAt ?? review.askedAt) > REVIEW_ANSWER_WAIT_MS && !test) {
-        await ctx.store.putTaskProject(withReview(p, { ...review, failed: `The reviewer on ${machine} started and gave no answer in ${REVIEW_ANSWER_WAIT_MS / 60_000} minutes` }, at));
+  for (const listed of await ctx.store.listTaskProjects()) {
+    let p = listed;
+    // A review for each lock asked about: several can wait at once.
+    for (const review of reviewsOf(listed).filter((r) => reviewOpen(r) && r.machine === machine)) {
+      const launch = review.launch;
+      if (launch.status === 'started') {
+        if (now.getTime() - Date.parse(review.startedAt ?? launch.sentAt ?? review.askedAt) > REVIEW_ANSWER_WAIT_MS && !test) {
+          p = withReview(p, { ...review, failed: `The reviewer on ${machine} started and gave no answer in ${REVIEW_ANSWER_WAIT_MS / 60_000} minutes` }, at);
+          await ctx.store.putTaskProject(p);
+        }
+        continue;
       }
-      continue;
+      if (launch.status !== null) continue;
+      if (now.getTime() - Date.parse(review.askedAt) > REVIEW_LAUNCH_WAIT_MS) {
+        if (!test) {
+          p = withReview(p, { ...review, failed: `${machine} didn't start a reviewer in ${REVIEW_LAUNCH_WAIT_MS / 60_000} minutes: its agentctl may need an update` }, at);
+          await ctx.store.putTaskProject(p);
+        }
+        continue;
+      }
+      // Sent and not answered within a couple of beats: send it again.
+      if (launch.sentAt && now.getTime() - Date.parse(launch.sentAt) < 3 * 60_000) continue;
+      orders.push({ project: p.project, review: review.id, agentId: review.agentId });
+      if (!test) {
+        p = withReview(p, { ...review, launch: { ...launch, sentAt: at } }, at);
+        await ctx.store.putTaskProject(p);
+      }
     }
-    if (launch.status !== null) continue;
-    if (now.getTime() - Date.parse(review.askedAt) > REVIEW_LAUNCH_WAIT_MS) {
-      if (!test) await ctx.store.putTaskProject(withReview(p, { ...review, failed: `${machine} didn't start a reviewer in ${REVIEW_LAUNCH_WAIT_MS / 60_000} minutes: its agentctl may need an update` }, at));
-      continue;
-    }
-    // Sent and not answered within a couple of beats: send it again.
-    if (launch.sentAt && now.getTime() - Date.parse(launch.sentAt) < 3 * 60_000) continue;
-    orders.push({ project: p.project, review: review.id, agentId: review.agentId });
-    if (!test) await ctx.store.putTaskProject(withReview(p, { ...review, launch: { ...launch, sentAt: at } }, at));
   }
   return orders;
 }
@@ -355,7 +379,7 @@ export const actOnLockReviewSuggestion: Handler = async (req, ctx) => {
   if (input.action === 'do') {
     if (suggestion.state === 'asked') throw new HttpError(409, 'This one was already asked for');
     const text =
-      `From the review of ${review.project}'s locks (Locks tab) of ${review.answeredAt?.slice(0, 10) ?? 'late'}, please do this:\n\n${suggestion.text}` +
+      `From the review of the lock "${review.lockName ?? 'locks'}" (Locks tab) of ${review.answeredAt?.slice(0, 10) ?? 'late'}, please do this:\n\n${suggestion.text}` +
       `${suggestion.loops?.length ? `\nLoops: ${suggestion.loops.join(', ')}` : ''}` +
       `${suggestion.why ? `\n\nWhy: ${suggestion.why}` : ''}${suggestion.saves ? `\nIt should gain: ${suggestion.saves}` : ''}` +
       `${suggestion.refs?.length ? `\nWhere: ${suggestion.refs.join(', ')}` : ''}` +

@@ -1435,21 +1435,24 @@ function lockField(r: Reader): string | undefined {
   return lockName(r.optionalString('lock', 200, { truncate: true }));
 }
 
+/** A group of jobs, or a lock: {"machine", "lock"}, or for an unnamed one {"machine", "project", "job"}. */
+function lockGroupField(g: unknown, where: string): LockGroup {
+  if (!isObject(g)) throw new Invalid(`${where} must be an object`);
+  const gr = new Reader(g, where);
+  const machine = gr.requiredString('machine', LIMITS.idLength);
+  const lock = lockName(gr.optionalString('lock', 200, { truncate: true })) ?? null;
+  const project = gr.optionalString('project', LIMITS.idLength)?.trim() || null;
+  const job = gr.optionalString('job', LIMITS.loopStatusLength)?.trim() || null;
+  if (!lock && !project) throw new Invalid(`${where} needs a lock, or the project (and kind of job) of an unnamed one`);
+  return lock ? { machine, lock, project: null, job: null } : { machine, lock: null, project, job };
+}
+
 /** POST /api/v1/locks/label: the groups of jobs to name (one lock), the name ("" forgets theirs), and what it is. */
 export function validateLockLabel(body: unknown): Result<LockLabelInput> {
   return run(body, 'a lock name', (r) => {
     const raw = r.get('groups');
     if (!Array.isArray(raw) || raw.length === 0 || raw.length > 50) throw new Invalid('groups must list 1 to 50 groups of jobs: {"machine", "lock"} or {"machine", "project", "job"}');
-    const groups: LockGroup[] = raw.map((g, i) => {
-      if (!isObject(g)) throw new Invalid(`groups[${i}] must be an object`);
-      const gr = new Reader(g, `groups[${i}]`);
-      const machine = gr.requiredString('machine', LIMITS.idLength);
-      const lock = lockName(gr.optionalString('lock', 200, { truncate: true })) ?? null;
-      const project = gr.optionalString('project', LIMITS.idLength)?.trim() || null;
-      const job = gr.optionalString('job', LIMITS.loopStatusLength)?.trim() || null;
-      if (!lock && !project) throw new Invalid(`groups[${i}] needs a lock, or the project (and kind of job) of an unnamed one`);
-      return lock ? { machine, lock, project: null, job: null } : { machine, lock: null, project, job };
-    });
+    const groups: LockGroup[] = raw.map((g, i) => lockGroupField(g, `groups[${i}]`));
     const name = (r.optionalString('name', LIMITS.lockNameLength) ?? '').trim().replace(/\s+/g, ' ');
     const about = r.optionalString('about', LIMITS.storyLength, { truncate: true })?.trim() || null;
     ignoreExtra(r);
@@ -1844,13 +1847,14 @@ function lockReviewAnswer(raw: Record<string, unknown>, warnings: string[]): Loc
 }
 
 export function validateLockReviewAsk(body: unknown): Result<LockReviewAskInput> {
-  return run(body, "a review of a project's locks", (r) => {
+  return run(body, 'a review of a lock', (r) => {
     const known = LOCK_REVIEW_QUESTIONS.map((q) => q.id) as string[];
     const questions = r.get('questions') === undefined ? [] : r.array('questions');
     for (const q of questions) {
       if (typeof q !== 'string' || !known.includes(q)) throw new Invalid(`questions must be from: ${known.join(', ')}`);
     }
-    const value: LockReviewAskInput = { project: taskProject(r, true)!, questions: [...new Set(questions as LockReviewQuestionId[])] };
+    if (r.get('lock') === undefined) throw new Invalid('lock is required: the lock to review, {"machine", "lock"} or {"machine", "project", "job"}');
+    const value: LockReviewAskInput = { project: taskProject(r, true)!, lock: lockGroupField(r.get('lock'), 'lock'), questions: [...new Set(questions as LockReviewQuestionId[])] };
     const extra = r.optionalString('extra', LOCK_REVIEW_LIMITS.extraLength)?.trim();
     if (extra) value.extra = extra;
     const days = r.optionalInt('days', 1, 30);

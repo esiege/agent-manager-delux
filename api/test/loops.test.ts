@@ -945,13 +945,15 @@ describe('loops', () => {
     expect(body.labels).toEqual([]);
   });
 
-  it("reviews a project's locks: findings, an order for its PC, groups a suggestion names as one lock, and the lead loop asked for the rest", async () => {
+  it('reviews one lock: findings, an order for its PC, groups a suggestion names as one lock, and the lead loop asked for the rest', async () => {
+    const BUILD = { machine: 'pc', project: 'Twisted Vanworld', job: 'Build' };
     const job = (body: Record<string, unknown>) => call(loopJob, 'POST', '/api/v1/loops/job', { key, body });
     const beat = async () =>
       ((await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION], agentctl: { sha256: 'a'.repeat(64), autoUpdate: true, messages: true } } })).body as HeartbeatResponse)
         .lockReviews;
-    // Nothing waited yet: nothing to review.
-    expect((await owner(askLockReview, '/api/v1/locks/review', { project: 'Twisted Vanworld', questions: [] })).status).toBe(409);
+    // Which lock is required; nothing waited for it yet: nothing to review.
+    expect((await owner(askLockReview, '/api/v1/locks/review', { project: 'Twisted Vanworld', questions: [] })).status).toBe(400);
+    expect((await owner(askLockReview, '/api/v1/locks/review', { project: 'Twisted Vanworld', lock: BUILD, questions: [] })).status).toBe(409);
     const { stored } = await run({ cadenceSeconds: 3600, status: 'Code' });
     const lead = (await run({ name: 'Boss pass', status: 'Code' })).stored;
     await owner(updateLoop, '/api/v1/loops/update', { id: lead.id, lead: true });
@@ -965,11 +967,11 @@ describe('loops', () => {
     tick(5);
     await job({ job: build.id, state: 'done' });
 
-    expect((await owner(askLockReview, '/api/v1/locks/review', { project: 'Twisted Vanworld', questions: ['nope'] })).status).toBe(400);
-    const asked = await owner(askLockReview, '/api/v1/locks/review', { project: 'twisted vanworld', questions: ['processes'], extra: 'Do the tests need the build lock?', days: 1 });
+    expect((await owner(askLockReview, '/api/v1/locks/review', { project: 'Twisted Vanworld', lock: BUILD, questions: ['nope'] })).status).toBe(400);
+    const asked = await owner(askLockReview, '/api/v1/locks/review', { project: 'twisted vanworld', lock: BUILD, questions: ['processes'], extra: 'Do the tests need the build lock?', days: 1 });
     expect(asked.status).toBe(201);
     const { review } = asked.body as { review: LockReview };
-    expect(review).toMatchObject({ project: 'Twisted Vanworld', days: 1, machine: 'pc', agentId: SESSION, metrics: { waits: 1, seconds: 1500, unheld: 1500, locks: 1, named: 0 } });
+    expect(review).toMatchObject({ project: 'Twisted Vanworld', lock: BUILD, lockName: 'Twisted Vanworld · Build', lockGroups: [{ ...BUILD, lock: null }], days: 1, machine: 'pc', agentId: SESSION, metrics: { waits: 1, seconds: 1500, unheld: 1500, locks: 1, named: 0 } });
     expect(review.findings.map((f) => f.id)).toEqual(['unnamed']);
     // The tests never waited, and are still a group a name can join to the build's.
     expect(review.groups).toEqual([
@@ -978,14 +980,17 @@ describe('loops', () => {
     ]);
     expect(review.facts).toContain('G2: the Tests jobs of Twisted Vanworld on pc, not named · never waited');
     expect(review.questions.at(-1)).toBe('Do the tests need the build lock?');
-    expect((await owner(askLockReview, '/api/v1/locks/review', { project: 'Twisted Vanworld', questions: [] })).status).toBe(409);
+    // One review of a lock at a time; the tests never waited, so they're no lock to review.
+    expect((await owner(askLockReview, '/api/v1/locks/review', { project: 'Twisted Vanworld', lock: BUILD, questions: [] })).status).toBe(409);
+    expect((await owner(askLockReview, '/api/v1/locks/review', { project: 'Twisted Vanworld', lock: { ...BUILD, job: 'Tests' }, questions: [] })).status).toBe(409);
 
     // The PC's heartbeat gets the order once; the reviewer starts, gets its job and answers.
     expect(await beat()).toEqual([{ project: 'Twisted Vanworld', review: review.id, agentId: SESSION }]);
     expect(await beat()).toBeUndefined();
     await call(lockReviewLaunchAck, 'POST', '/api/v1/locks/review-launch', { key, body: { project: 'Twisted Vanworld', review: review.id, machine: 'pc', status: 'started' } });
     const work = (await call(lockReviewJob, 'GET', `/api/v1/locks/review-job?project=Twisted%20Vanworld&review=${review.id}`, { key })).body as LockReviewJob;
-    expect(work.prompt).toContain('You are reviewing the locks of Twisted Vanworld');
+    expect(work.prompt).toContain('You are reviewing one lock of Twisted Vanworld, "Twisted Vanworld · Build"');
+    expect(work.review.facts).toMatch(/^Lock: Twisted Vanworld · Build, as the Locks tab calls it\./);
     expect(work.prompt).toContain('Do the tests need the build lock?');
     const answer = (body: Record<string, unknown>) => call(answerLockReview, 'POST', '/api/v1/locks/review-answer', { key, body: { project: 'Twisted Vanworld', review: review.id, ...body } });
     expect((await answer({ answer: { working: [] } })).status).toBe(400);
