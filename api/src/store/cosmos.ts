@@ -2,7 +2,8 @@
 // Containers: agents (/id), keys (/id), alerts (/id), events (/agentId, 30-day TTL),
 // messages (/machine, 1-day TTL), perfSessions (/id, 1-year TTL), perfSamples (/sessionId, 30-day TTL),
 // blockers (/id, 90-day TTL from the last change; feedback requests, named for the blockers they replaced),
-// releases (/id, kept until deleted), loops (/id, kept until deleted), tasks (/id, kept until deleted).
+// releases (/id, kept until deleted), loops (/id, kept until deleted), tasks (/id, kept until deleted),
+// lockJobs (/loopId, LOCK_HISTORY_DAYS TTL).
 // infra/main.bicep creates the same containers; ensure() creates them too when they're missing.
 
 import { createHash } from 'node:crypto';
@@ -10,6 +11,7 @@ import { CosmosClient, type Container, type FeedOptions, type SqlParameter } fro
 import {
   FEEDBACK_DONE_STATUSES,
   feedbackFromStored,
+  LOCK_HISTORY_DAYS,
   type Agent,
   type AgentEvent,
   type AgentKind,
@@ -28,6 +30,7 @@ import {
   type SubscriptionUsage,
   type LoopDraft,
   type Feedback,
+  type LockJob,
   type Loop,
   type PerfSample,
   type PerfSession,
@@ -90,6 +93,8 @@ const CONTAINERS = {
   // Loops agents run, with their instructions, latest runs and totals: kept until the owner deletes one.
   loops: { partitionKey: '/id' },
   crashes: { partitionKey: '/id', defaultTtl: CRASH_RETENTION_SECONDS },
+  // Loops' jobs, kept past the latest few each loop holds, for the Locks tab.
+  lockJobs: { partitionKey: '/loopId', defaultTtl: LOCK_HISTORY_DAYS * 86_400 },
   // Each project's backlog: kept until the owner deletes a task.
   tasks: { partitionKey: '/id' },
   // Each project's comments and reviews on the Tasks tab.
@@ -546,6 +551,13 @@ export class CosmosStore implements Store {
   }
   async putUpdateRequest(request: AgentctlUpdateRequest) {
     await (await this.c('settings')).items.upsert({ ...request, id: UPDATE_REQUEST_ID });
+  }
+
+  async putLockJob(job: LockJob) {
+    await (await this.c('lockJobs')).items.upsert(job);
+  }
+  listLockJobs(since: string) {
+    return this.query<LockJob>('lockJobs', 'SELECT * FROM c WHERE c.queuedAt >= @since', [{ name: '@since', value: since }]);
   }
 
   getCrash(id: string) {

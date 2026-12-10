@@ -4,7 +4,7 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 29;
+export const INSTRUCTIONS_VERSION = 30;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-09';
 
@@ -173,6 +173,8 @@ export const LIMITS = {
   loopStatusesPerDay: 30,
   loopSegmentsKept: 40,
   loopJobsKept: 60,
+  /** The name of a lock a job or a Locked status waits for ("editor", "gpu"). */
+  lockNameLength: 40,
   loopInstructionsKept: 30,
   /** Permission prompts a session can be stopped on at once; a tool's name; a question dialog's questions and options. */
   permissionsKept: 8,
@@ -1971,6 +1973,8 @@ export interface LoopJob {
   runId: string | null;
   /** A short category, like a status: "Build", "Tests", "Tour". */
   name: string;
+  /** The lock (or queue) it waits for, when the queue names it: "editor", "gpu". Jobs on one PC with one lock name wait for each other. */
+  lock?: string;
   state: LoopJobState;
   queuedAt: string;
   startedAt: string | null;
@@ -2031,6 +2035,8 @@ export interface LoopJobInput {
   /** The job's id, from when it was queued: to change its state. */
   job?: string;
   name?: string;
+  /** The lock it waits for ("editor"), given when it's queued. */
+  lock?: string;
   state: LoopJobState;
 }
 
@@ -2047,6 +2053,8 @@ export interface LoopSegment {
   name: string;
   from: string;
   to: string;
+  /** For Locked: the lock it waited for, when the loop named it. */
+  lock?: string;
 }
 
 /** GET /api/v1/loops/run?loop=<id>&run=<runId>, as the owner: what the agent did during one run, oldest first. */
@@ -2110,6 +2118,8 @@ export interface LoopDay {
 export interface LoopStatusNow {
   name: string;
   since: string;
+  /** For Locked: the lock it waits for ("editor"), when the loop named it. */
+  lock?: string;
   /**
    * The status a run starts in when it names none (LOOP_STATUS_DEFAULT). The first status the run
    * names replaces it, from the run's start; it counts only when the run is over without naming one.
@@ -2713,6 +2723,8 @@ export interface LoopStatusInput {
   loop: string;
   /** Null or left out ends the current status without starting another. */
   status?: string | null;
+  /** With Locked: the lock it waits for ("editor"). */
+  lock?: string;
 }
 
 /** POST /api/v1/loops/reply, with a machine key: the agent answers a comment. */

@@ -3079,3 +3079,77 @@ button.am-review-row:hover {
     transition: none;
   }
 }
+
+/* Locks tab: wait time as bars of one hue (the Locked color, stepped for each theme so it holds 3:1
+   on the surface), and gray for time nothing reported running. */
+:root {
+  --am-lock: #b88600;
+}
+
+[data-mantine-color-scheme='dark'] {
+  --am-lock: #bf9000;
+}
+
+.am-lock-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.am-lock-row-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.am-lock-track {
+  height: 10px;
+  margin-top: 3px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--mantine-color-text) 7%, transparent);
+  outline-offset: 2px;
+}
+
+.am-lock-bar {
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+  background: var(--am-lock);
+}
+
+.am-lock-bar-muted {
+  background: var(--am-series-other);
+}
+
+.am-lock-track:hover .am-lock-bar,
+.am-lock-track:focus-visible .am-lock-bar {
+  filter: brightness(1.12);
+}
+
+.am-lock-columns {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 120px;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+.am-lock-column {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  outline-offset: 1px;
+}
+
+.am-lock-column-bar {
+  width: 100%;
+  max-width: 24px;
+  border-radius: 4px 4px 0 0;
+  background: var(--am-lock);
+}
+
+.am-lock-column:hover .am-lock-column-bar,
+.am-lock-column:focus-visible .am-lock-column-bar {
+  filter: brightness(1.12);
+}
