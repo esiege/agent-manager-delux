@@ -595,10 +595,7 @@ export function LeadMap({
         </Text>
       </UnstyledButton>
       {open && (
-      <div id={mapId}>
-      <Text size="sm" c="dimmed" mt="xs" mb="sm">
-        From the lead, each ribbon is as wide as the time the loop ran in the last {period} (the chart's period above), in the colors of what it was doing. On from the loop, it's as wide as the effort points of the tasks it owns (by the task's Loop: line) that were added, started, changed or done in that time, to where they stand. A task with no points yet counts 0. Hover a ribbon for what's in it; click a loop to open its card.
-      </Text>
+      <div id={mapId} style={{ marginTop: 'var(--mantine-spacing-md)' }}>
       <div className="am-lead-map" ref={mapRef} style={{ ['--am-lead-h' as string]: `${HR}px` }}>
         {tip && rows[tip.i] && <RibbonTip tip={tip} row={rows[tip.i]!} rows={rows} mapW={mapW} period={period} colorOf={colorOf} />}
         <div className="am-lead-node-wrap">
