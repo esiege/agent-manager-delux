@@ -266,6 +266,22 @@ describe('releases', () => {
     expect((await call(listReleases, 'GET', '/api/v1/releases?type=mod', { owner: true })).status).toBe(400);
   });
 
+  it('with tasks=1, gives the tasks the change notes name that are on the project board', async () => {
+    await send({ notes: '## Every task in this release\n\n- 1020: UFOs only in Las Vegas\n- 1031: The boss\n- Also T-7 and UTF-8 text' });
+    const save = (body: Record<string, unknown>) => call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body });
+    await save({ project: 'Twisted Vanworld', key: 'T-1020', title: 'UFOs only in Las Vegas', status: 'done' });
+    await save({ project: 'Twisted Vanworld', key: 'T-7', title: 'Seven', status: 'doing' });
+    // Another project's T-1031 isn't this release's.
+    await save({ project: 'Shroomancer', key: 'T-1031', title: 'Not this one' });
+
+    expect((await list()).tasks).toBeUndefined();
+    const { tasks } = await list('/api/v1/releases?tasks=1');
+    expect(tasks?.sort((a, b) => a.key.localeCompare(b.key))).toEqual([
+      { project: 'Twisted Vanworld', key: 'T-1020', title: 'UFOs only in Las Vegas', status: 'done' },
+      { project: 'Twisted Vanworld', key: 'T-7', title: 'Seven', status: 'doing' },
+    ]);
+  });
+
   it('refuses a missing link, a link that is not http, and an unknown agent', async () => {
     expect((await send({ url: undefined })).status).toBe(400);
     const notHttp = await send({ url: 'ftp://example.com/x' });

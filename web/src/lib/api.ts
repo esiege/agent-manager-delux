@@ -224,7 +224,8 @@ export const api = {
   updateAllPcs: (auto?: boolean) => request<AgentctlUpdateResponse>('/agentctl/update', { method: 'POST', body: auto === undefined ? {} : { auto } }),
   sendMessage: (input: SendMessageInput) => request<SendMessageResponse>('/messages', { method: 'POST', body: input }),
   feedback: (signal?: AbortSignal) => request<FeedbackListResponse>('/feedback', { signal }),
-  releases: (signal?: AbortSignal) => request<ReleasesResponse>('/releases?limit=500', { signal }),
+  /** With tasks, the tasks their change notes name too, for the Releases tab's links. */
+  releases: (signal?: AbortSignal, opts: { tasks?: boolean } = {}) => request<ReleasesResponse>(`/releases?limit=500${opts.tasks ? '&tasks=1' : ''}`, { signal }),
   /** Every playtest note on every release, whatever its status or age, with the tasks they were filed as. */
   releaseNotes: (signal?: AbortSignal) => request<ReleaseNotesListResponse>('/releases/notes', { signal }),
   /** Playtest notes on a release. `draft` keeps them open, to attach pictures to before sending each (respondFeedback). */
