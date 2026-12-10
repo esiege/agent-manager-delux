@@ -53,7 +53,8 @@ ${key.trim().toLowerCase()}`;
 /**
  * The tasks a request was filed as, each a link to it on the Tasks tab, with where the task is now
  * when `tasks` has it (the Releases tab reads them), so a note on an old release shows its progress.
- * A task that was there before the request has a link icon and says so; one made from it, a new-file icon.
+ * A task that was there before the request has a link icon and says so; one made from it, a new-file
+ * icon. A playtest note has one from the moment it's sent: the task the manager made for it.
  */
 export function FeedbackTaskLinks({ feedback, tasks }: { feedback: Feedback; tasks?: ReadonlyMap<string, TaskSummary> }) {
   const links = feedback.tasks ?? [];
@@ -67,7 +68,7 @@ export function FeedbackTaskLinks({ feedback, tasks }: { feedback: Feedback; tas
         return (
           <Tooltip
             key={taskLinkKey(l.project, l.key)}
-            label={`${l.existing ? 'Already a task before this: ' : ''}${l.key}: ${task?.title ?? l.title} (${l.project}${status ? `, ${status}` : ''})`}
+            label={`${l.existing ? 'Already a task before this: ' : l.made ? 'Made for this note when it was sent: ' : ''}${l.key}: ${task?.title ?? l.title} (${l.project}${status ? `, ${status}` : ''})`}
             multiline
             maw={360}
             openDelay={300}

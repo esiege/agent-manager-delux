@@ -29,7 +29,7 @@ import { resetAuthState } from '../src/auth';
 import { report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { agent } from '../src/handlers/read';
-import { feedbackInbox, feedbackList, feedbackStatus } from '../src/handlers/feedback';
+import { feedbackInbox, feedbackList, feedbackStatus, respondFeedback } from '../src/handlers/feedback';
 import { LINKS_KEPT, linkFeedbackTasks } from '../src/handlers/feedbackTasks';
 import { importTasks, saveTask, taskId } from '../src/handlers/tasks';
 import { listLoops, startLoopRun } from '../src/handlers/loops';
@@ -648,6 +648,13 @@ describe('playtest notes filed as tasks', () => {
   const addTask = async (body: Record<string, unknown>) =>
     ((await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, ...body } })).body as TaskWriteResponse).stored;
   const status = (body: Record<string, unknown>) => call(feedbackStatus, 'POST', '/api/v1/feedback/status', { key, body });
+  /** The note as one sent before notes got their task: the made task gone, its link off. */
+  async function forgetMadeTask(note: Feedback): Promise<Feedback> {
+    for (const t of note.tasks ?? []) await ctx.store.deleteTask(taskId(t.project, t.key));
+    const { tasks: _tasks, ...rest } = (await ctx.store.getFeedback(note.id))!;
+    await ctx.store.putFeedback(rest);
+    return rest;
+  }
 
   it('files a note as the task that cites its id, and lists it with the task as it is now', async () => {
     const note = await noteOnRelease();
@@ -678,8 +685,10 @@ describe('playtest notes filed as tasks', () => {
     const note = await noteOnRelease();
     expect((await status({ id: note.id, status: 'closed', note: 'Done in v0.21' })).status).toBe(200);
     const task = await addTask({ title: 'More bends', body: `Follows Feedback ${note.id}` });
-    const [listed] = (await notes()).feedback;
-    expect(listed).toMatchObject({ status: 'closed', tasks: [{ key: task.key }] });
+    const listed = await notes();
+    // Its made task, done with the note, stays beside it.
+    expect(listed.feedback[0]).toMatchObject({ status: 'closed', tasks: [{ key: note.tasks![0]!.key, made: true }, { key: task.key }] });
+    expect(listed.tasks.find((t) => t.key === note.tasks![0]!.key)?.status).toBe('done');
   });
 
   it('links notes cited by imported task files', async () => {
@@ -754,7 +763,7 @@ describe('playtest notes filed as tasks', () => {
   it('checks links made before "already a task" was kept, once', async () => {
     const old = await addTask({ title: 'Old task' });
     clock = new Date('2026-11-16T13:00:00Z');
-    const note = await noteOnRelease();
+    const note = await forgetMadeTask(await noteOnRelease());
     const newer = await addTask({ title: 'Newer task' });
     // Linked the way they were before: no existing on the links.
     const stored = (await ctx.store.getFeedback(note.id))!;
@@ -775,9 +784,99 @@ describe('playtest notes filed as tasks', () => {
     expect((await notes()).feedback[0]!.status).toBe('sent');
 
     const run = async () => (await call(linkFeedbackTasks, 'POST', '/api/v1/feedback/link-tasks', { key })).body as FeedbackLinkTasksResponse;
-    expect(await run()).toEqual({ notes: 1, tasks: 1, linked: 1, filed: 1, existing: 0 });
-    expect((await notes()).feedback[0]).toMatchObject({ status: 'filed', tasks: [{ key: old.key, existing: false }] });
-    expect(await run()).toEqual({ notes: 1, tasks: 1, linked: 0, filed: 0, existing: 0 });
+    // The task made for the note gives way to the one that cites it, and stays off.
+    expect(await run()).toEqual({ notes: 1, tasks: 2, linked: 1, filed: 1, existing: 0, made: 0 });
+    const [listed] = (await notes()).feedback;
+    expect(listed).toMatchObject({ status: 'filed', tasks: [{ key: old.key, existing: false }], replacedTasks: [{ key: note.tasks![0]!.key, made: true }] });
+    expect(await run()).toEqual({ notes: 1, tasks: 2, linked: 0, filed: 0, existing: 0, made: 0 });
+  });
+
+  it('gives a sent note its task right away, named in the message to the agent', async () => {
+    const { stored } = (await send()).body as ReleaseCreateResponse;
+    const res = await call(addReleaseNotes, 'POST', '/api/v1/releases/notes', { owner: true, body: { id: stored.id, notes: ['Jump feels floaty\nespecially on ice', 'Music too loud'] } });
+    const [first, second] = (res.body as ReleaseNotesResponse).feedback;
+    expect(first).toMatchObject({ status: 'sent', tasks: [{ project: 'Twisted Vanworld', key: 'T-1', title: 'Jump feels floaty', made: true, existing: false }] });
+    expect(second!.tasks).toMatchObject([{ key: 'T-2', title: 'Music too loud', made: true }]);
+
+    const task = (await ctx.store.getTask(taskId('Twisted Vanworld', 'T-1')))!;
+    expect(task).toMatchObject({ status: 'new', group: 'Playtest v0.20.0', agentId: null });
+    expect(task.body).toContain(`(Feedback ${first!.id})`);
+    expect(task.body).toContain('> Jump feels floaty\n> especially on ice');
+    // The Releases tab lists it with the task as it is now: the badge.
+    expect((await notes()).tasks.map((t) => [t.key, t.status])).toEqual([['T-1', 'new'], ['T-2', 'new']]);
+
+    const { messages } = (await call(inbox, 'POST', '/api/v1/inbox', { key, body: { machine: 'pc' } })).body as InboxResponse;
+    const text = messages.find((m) => m.feedbackId === first!.id)!.text;
+    expect(text).toContain('Its task is T-1 ("Jump feels floaty") on the Tasks tab');
+    expect(text).toContain('T-1-<a few words>.md');
+  });
+
+  it('gives a note held for its pictures its task when it is sent', async () => {
+    const { stored } = (await send()).body as ReleaseCreateResponse;
+    const [held] = ((await call(addReleaseNotes, 'POST', '/api/v1/releases/notes', { owner: true, body: { id: stored.id, notes: ['The lake looks wrong'], draft: true } })).body as ReleaseNotesResponse).feedback;
+    expect(held!.tasks).toBeUndefined();
+    const sent = ((await call(respondFeedback, 'POST', '/api/v1/feedback/respond', { owner: true, body: { id: held!.id, action: 'send', note: 'The lake looks wrong' } })).body as { feedback: Feedback }).feedback;
+    expect(sent).toMatchObject({ status: 'sent', tasks: [{ key: 'T-1', made: true }] });
+  });
+
+  it("moves the note's task with it: implementing starts it, closed finishes it", async () => {
+    const note = await noteOnRelease();
+    const made = note.tasks![0]!.key;
+    const taskNow = async () => (await ctx.store.getTask(taskId('Twisted Vanworld', made)))!;
+    await status({ id: note.id, status: 'planning' });
+    expect((await taskNow()).status).toBe('new');
+    await status({ id: note.id, status: 'implementing', note: 'bending the roads' });
+    expect(await taskNow()).toMatchObject({ status: 'doing', agentName: 'Beaverlogger', agentId: null });
+    expect((await taskNow()).history.at(-1)).toMatchObject({ status: 'doing', by: 'Beaverlogger' });
+    const res = (await status({ id: note.id, status: 'closed', note: 'Bendier in v0.21' })).body as { stored: Feedback };
+    expect(res.stored).toMatchObject({ status: 'closed', tasks: [{ key: made, made: true }] });
+    expect(await taskNow()).toMatchObject({ status: 'done', note: 'Bendier in v0.21' });
+  });
+
+  it('drops the made task when the agent files the note as its own, unless someone worked on it', async () => {
+    const note = await noteOnRelease();
+    const made = note.tasks![0]!.key;
+    await status({ id: note.id, status: 'implementing' });
+    const own = await addTask({ title: 'Winding jungle highways', body: `## Asked\n\n(Feedback ${note.id})` });
+    const [listed] = (await notes()).feedback;
+    expect(listed).toMatchObject({ status: 'filed', tasks: [{ key: own.key }], replacedTasks: [{ key: made }] });
+    expect(await ctx.store.getTask(taskId('Twisted Vanworld', made))).toMatchObject({ status: 'dropped', note: `The note was filed as ${own.key} instead` });
+    // Catching up never links it again, though it cites the note.
+    const caught = (await call(linkFeedbackTasks, 'POST', '/api/v1/feedback/link-tasks', { key })).body as FeedbackLinkTasksResponse;
+    expect(caught).toMatchObject({ linked: 0, made: 0 });
+    expect((await notes()).feedback[0]!.tasks!.map((t) => t.key)).toEqual([own.key]);
+
+    // One an agent took on itself stays beside the new one.
+    const other = await noteOnRelease('The fog pops in');
+    const otherMade = other.tasks![0]!.key;
+    await addTask({ key: otherMade, status: 'doing' });
+    const res = (await status({ id: other.id, status: 'filed', task: own.key })).body as { stored: Feedback };
+    expect(res.stored.tasks!.map((t) => t.key)).toEqual([otherMade, own.key]);
+    expect((await ctx.store.getTask(taskId('Twisted Vanworld', otherMade)))!.status).toBe('doing');
+  });
+
+  it('files a note as the task made for it when the agent says so', async () => {
+    const note = await noteOnRelease();
+    const made = note.tasks![0]!.key;
+    const res = (await status({ id: note.id, status: 'filed', task: made })).body as { stored: Feedback };
+    expect(res.stored).toMatchObject({ status: 'filed', tasks: [{ key: made, made: true }] });
+    expect(feedbackStatusLabel(res.stored)).toBe('Filed as task');
+    expect(res.stored.history.at(-1)!.note).toBe(`${made}: The jungle highways are boring`);
+  });
+
+  it('gives each note still being worked on a task when catching up, once', async () => {
+    const working = await forgetMadeTask(await noteOnRelease('Bendier roads'));
+    await status({ id: working.id, status: 'implementing' });
+    const done = await forgetMadeTask(await noteOnRelease('Louder horns'));
+    await status({ id: done.id, status: 'closed', note: 'Louder in v0.21' });
+    const run = async () => (await call(linkFeedbackTasks, 'POST', '/api/v1/feedback/link-tasks', { key })).body as FeedbackLinkTasksResponse;
+    expect(await run()).toMatchObject({ linked: 0, made: 1 });
+    const listed = await notes();
+    const got = listed.feedback.find((f) => f.id === working.id)!;
+    expect(got).toMatchObject({ status: 'implementing', tasks: [{ made: true }] });
+    expect(listed.tasks.find((t) => t.key === got.tasks![0]!.key)?.status).toBe('doing');
+    expect(listed.feedback.find((f) => f.id === done.id)!.tasks).toBeUndefined();
+    expect(await run()).toMatchObject({ linked: 0, made: 0 });
   });
 });
 
@@ -819,6 +918,8 @@ describe('taking back a playtest note', () => {
     expect(told!.text).toContain('posted here by mistake');
     expect(told!.text).toContain(`Twisted Vanworld v0.20.0 (${made.id})`);
     expect(told!.text).toContain(`You filed it as ${task.key}: drop that task`);
+    // The made task gave way to the agent's own when that was filed: nothing more to drop.
+    expect((res.body as ReleaseNoteDeleteResponse).told).not.toContain('Its task');
     expect(told!.text).toContain('> The jungle highways are boring\n> and flat');
     // Gone: a second delete finds nothing.
     expect((await remove(made.id)).status).toBe(404);
@@ -829,7 +930,8 @@ describe('taking back a playtest note', () => {
     const made = await note(stored.id, 'Music too loud');
     expect((await pending()).map((m) => m.feedbackId)).toEqual([made.id]);
     const res = await remove(made.id);
-    expect((res.body as ReleaseNoteDeleteResponse).told).toBe("It hadn't reached the agent yet, so it was withdrawn.");
+    expect((res.body as ReleaseNoteDeleteResponse).told).toBe("It hadn't reached the agent yet, so it was withdrawn. Its task T-1 is dropped.");
+    expect(await ctx.store.getTask(taskId('Twisted Vanworld', 'T-1'))).toMatchObject({ status: 'dropped', note: 'Playtest note deleted: posted on the wrong release' });
     expect(await pending()).toEqual([]);
   });
 
@@ -849,7 +951,7 @@ describe('taking back a playtest note', () => {
     const made = await note(release.id, 'Fog pops in');
     expect((await loop()).feedbackWaiting).toEqual([made.id]);
 
-    expect((await remove(made.id)).body).toMatchObject({ told: "It hadn't reached the agent yet, so it was withdrawn." });
+    expect((await remove(made.id)).body).toMatchObject({ told: "It hadn't reached the agent yet, so it was withdrawn. Its task T-1 is dropped." });
     expect((await loop()).feedbackWaiting ?? []).toEqual([]);
     clock = new Date(clock.getTime() + 30 * 60_000);
     await as(S2, { state: 'working', turn: 'start' });
@@ -865,7 +967,7 @@ describe('taking back a playtest note', () => {
     await as(SESSION, { state: 'stopped' });
 
     const res = await remove(made.id);
-    expect((res.body as ReleaseNoteDeleteResponse).told).toBe('The loop "Dev loop" is told it was posted by mistake at its next run.');
+    expect((res.body as ReleaseNoteDeleteResponse).told).toBe('The loop "Dev loop" is told it was posted by mistake at its next run. Its task T-1 is dropped.');
     expect((await loop()).comments.at(-1)?.text).toContain('posted here by mistake');
   });
 });

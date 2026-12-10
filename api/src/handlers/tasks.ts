@@ -100,6 +100,21 @@ function nextKey(taken: Iterable<string>): string {
   return `${AUTO_TASK_PREFIX}-${max + 1}`;
 }
 
+/** The keys a request has taken so far, by project, so adding many tasks in one request reads each board once. */
+export type TaskKeyBook = Map<string, Set<string>>;
+
+/** The next free T-<n> in a project, taken: kept in the book, when there is one, for the next call. */
+async function takeKey(ctx: Ctx, project: string, book?: TaskKeyBook): Promise<string> {
+  let taken = book?.get(fold(project));
+  if (!taken) {
+    taken = new Set((await projectTasks(ctx, project)).map((t) => t.key));
+    book?.set(fold(project), taken);
+  }
+  const key = nextKey(taken);
+  taken.add(key);
+  return key;
+}
+
 const isFinished = (status: TaskStatus) => status === 'done' || status === 'dropped';
 
 /** Status changes set when it started and finished, and add a step to its history. */
@@ -224,14 +239,27 @@ async function linkNotes(ctx: Ctx, tasks: Task[], who: Who, at: string, warnings
   }
 }
 
-/** Adds a task for the owner from another tab (Request one now, on the Releases tab), with the next free key. */
-export async function addOwnerTask(ctx: Ctx, project: string, input: TaskInput): Promise<Task> {
+/**
+ * Adds a task for the owner from another tab (Request one now, or a playtest note, on the Releases
+ * tab), with the next free key. A book shares the keys taken among the tasks one request adds.
+ */
+export async function addOwnerTask(ctx: Ctx, project: string, input: TaskInput, book?: TaskKeyBook): Promise<Task> {
   const who: Who = { by: 'owner', agentId: null, agentName: null, keyName: null };
-  const key = nextKey((await projectTasks(ctx, project)).map((t) => t.key));
+  const key = await takeKey(ctx, project, book);
   const task = applyInput(null, project, key, input, who, ctx.now().toISOString());
   await ctx.store.putTask(task);
   await noteUnestimated(ctx, task.project, [task]);
   return task;
+}
+
+/** Moves a New or Blocked task to In progress. Null when it's gone, in progress already, or finished. */
+export async function startTask(ctx: Ctx, project: string, key: string, who: Who, note: string | null): Promise<Task | null> {
+  const task = await ctx.store.getTask(taskId(project, key));
+  if (!task || task.status === 'doing' || isFinished(task.status)) return null;
+  const at = ctx.now().toISOString();
+  const started: Task = { ...withStatus(task, 'doing', who, note, at), ...(note ? { note } : {}), agentId: who.agentId, agentName: who.agentName, updatedAt: at };
+  await ctx.store.putTask(started);
+  return started;
 }
 
 /**

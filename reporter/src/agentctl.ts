@@ -185,12 +185,16 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       --save downloads the files they attached to their answer.
   agentctl feedback status <id> planning|implementing|closed|followup [--note "<text>"]
       Tells the person what you're doing with their answer. Close it with a note in their words.
+      A playtest note gets its task when it's sent; it follows: implementing starts it, closed
+      finishes it.
   agentctl feedback status <id> filed --task <key> [--game <name>] [--note "<text>"]
       Says you filed it as a task: the Releases and Feedback tabs show "Filed as task" and link to
-      it. A task whose description cites the request's id links by itself when it's saved.
+      it. A task whose description cites the request's id links by itself when it's saved. A
+      note's own task is dropped then, while nobody has worked on it.
   agentctl feedback link-tasks [--json]
       Links playtest notes to the tasks that cite their id, for tasks saved before notes were
-      linked, and marks the ones whose task was there first (running it again changes nothing).
+      linked, marks the ones whose task was there first, and gives each note still being worked
+      on that has no task the one a sent note gets (running it again changes nothing).
   agentctl feedback list [--group <tag>] [--json]
       Your requests that aren't closed yet, and where each one is (--json: with answered/viewed).
   agentctl release "<version>" --url <link> [--title "<name>"] [--notes "<Markdown>"]
@@ -867,7 +871,8 @@ async function feedbackLinkTasksCommand(flags: Record<string, string>) {
     return;
   }
   const existing = res.existing ? ` ${res.existing} link(s) found to a task that was there before its note (Task already exists).` : '';
-  console.log(`Read ${res.tasks} tasks for ${res.notes} playtest notes: linked ${res.linked} note(s) to their tasks, ${res.filed} of them now Filed as task.${existing}`);
+  const made = res.made ? ` Gave ${res.made} note(s) still being worked on the task they lacked.` : '';
+  console.log(`Read ${res.tasks} tasks for ${res.notes} playtest notes: linked ${res.linked} note(s) to their tasks, ${res.filed} of them now Filed as task.${existing}${made}`);
 }
 
 /** `agentctl feedback list`: this PC's requests that aren't closed, and what each needs next. */

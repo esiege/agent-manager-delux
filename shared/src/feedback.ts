@@ -10,6 +10,7 @@ import {
   type FeedbackQuestion,
   type FeedbackStatus,
   type FeedbackStep,
+  type FeedbackTaskLink,
 } from './contract';
 import { maskSecrets } from './mask';
 
@@ -383,15 +384,31 @@ export function describeFeedbackAnswer(f: Feedback): string {
   return lines.join('\n');
 }
 
+/** The task the manager made for a note when it was sent, while it's still the note's. */
+export function madeTaskOf(f: Pick<Feedback, 'tasks'>): FeedbackTaskLink | null {
+  return f.tasks?.find((t) => t.made) ?? null;
+}
+
 /** What to run next, so the person can see where their feedback got to. */
 export function feedbackNextSteps(f: Feedback, agentctl = 'agentctl'): string {
   const cmd = `${agentctl} feedback status ${f.id}`;
+  const made = madeTaskOf(f);
+  const task = made
+    ? [
+        `Its task is ${made.key} ("${made.title}") on the Tasks tab, made for it when it was sent: work it as that task, and don't file another (${agentctl} tasks show ${made.key} --game "${made.project}").`,
+        `If you keep task files, name the file after its key (${made.key}-<a few words>.md), so an import updates ${made.key} instead of adding a task.`,
+        '',
+      ]
+    : [];
   return [
+    ...task,
     'Keep the person posted on this feedback as you go:',
     `  ${cmd} planning                 when you start planning the change`,
-    `  ${cmd} implementing             when you start building it`,
-    `  ${cmd} closed --note "<what you did, in their words>"   when it's done`,
-    `  ${cmd} filed --task <key>       if you file it as a task instead, or a task already covers it (a task that cites ${f.id} links by itself)`,
+    `  ${cmd} implementing             when you start building it${made ? ` (${made.key} goes to In progress)` : ''}`,
+    `  ${cmd} closed --note "<what you did, in their words>"   when it's done${made ? ` (${made.key} goes to Done)` : ''}`,
+    made
+      ? `  ${cmd} filed --task <key>       if a task you have already covers it (${made.key} is dropped, while nobody has worked on it)`
+      : `  ${cmd} filed --task <key>       if you file it as a task instead, or a task already covers it (a task that cites ${f.id} links by itself)`,
     `  ${agentctl} feedback ask "<title>" --follows ${f.id} ...   if you have follow-up questions`,
   ].join('\n');
 }
@@ -417,7 +434,10 @@ export function describeFeedback(f: Feedback, agentctl = 'agentctl'): string {
   const by = answer ? `${answer.by} answered at ${answer.at}:` : 'Their answer:';
   const lines = [head, by, describeFeedbackAnswer(f)];
   const last = f.history[f.history.length - 1];
-  if (f.tasks?.length) lines.push(`Filed as ${f.tasks.map((t) => `${t.key} ("${t.title}"${t.existing ? ', a task already' : ''})`).join(', ')}: the task carries it.`);
+  const made = madeTaskOf(f);
+  const filed = (f.tasks ?? []).filter((t) => !t.made);
+  if (made) lines.push(`Its task: ${made.key} ("${made.title}"), made for it when it was sent.`);
+  if (filed.length) lines.push(`Filed as ${filed.map((t) => `${t.key} ("${t.title}"${t.existing ? ', a task already' : ''})`).join(', ')}: the task carries it.`);
   if (f.status === 'closed' || f.status === 'followup' || f.status === 'filed') {
     if (last?.note) lines.push(`Closing note: ${last.note}`);
     if (f.followedBy) lines.push(`Followed up in ${f.followedBy}.`);
