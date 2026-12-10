@@ -9,7 +9,8 @@
 // as a Feedback item, already answered, so it shows on the Feedback tab under In progress. A release
 // lists all its notes, done or not; one filed as a task shows "Filed as task" and links to the task,
 // with where the task is now. One linked to a task that was there before it shows "Task already
-// exists" and links to that task.
+// exists" and links to that task. A note posted on the wrong release can be deleted (the bin beside
+// it): if the agent has it, it's told the note was posted there by mistake and to drop it.
 // Release settings (the header button): each game's cadence and versioning rules (ReleaseSettings.tsx).
 // Incoming releases, above the list: the ones asked for with Request one now that haven't gone out,
 // with when each should be out (IncomingReleases.tsx).
@@ -18,7 +19,7 @@
 
 import { LIMITS, TASK_STATUS_LABEL, feedbackStatusLabel, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type TaskSummary } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, FileButton, Group, Paper, Select, Stack, Switch, Text, Textarea, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
-import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconPlus, IconSettings, IconX } from '@tabler/icons-react';
+import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconPlus, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Markdown, { type Components, type Options } from 'react-markdown';
 import { Link } from 'react-router';
@@ -216,6 +217,9 @@ const noteText = (d: NoteDraft) => d.text.trim() || (d.pictures.length ? (d.pict
 function PlaytestNotes({ release, sent, tasks, onSaved }: { release: Release; sent: Feedback[]; tasks: ReadonlyMap<string, TaskSummary>; onSaved: () => void }) {
   const [drafts, setDrafts] = useState<NoteDraft[]>([]);
   const [busy, setBusy] = useState(false);
+  // The sent note asked about before it's deleted, and the one being deleted.
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const filled = drafts.filter((d) => noteText(d));
   const change = (i: number, next: (d: NoteDraft) => NoteDraft) => setDrafts((prev) => prev.map((d, j) => (j === i ? next(d) : d)));
   // Previews are object URLs: let them go with the card.
@@ -275,6 +279,19 @@ function PlaytestNotes({ release, sent, tasks, onSaved }: { release: Release; se
       onSaved();
     }
   };
+  const remove = async (f: Feedback) => {
+    setDeleting(f.id);
+    try {
+      const { told } = await api.deleteReleaseNote(f.id);
+      notifyInfo(told, 'Note deleted');
+      setConfirming(null);
+    } catch (err) {
+      notifyError(err, "Couldn't delete the note");
+    } finally {
+      setDeleting(null);
+      onSaved();
+    }
+  };
   return (
     <div>
       <NotesGoTo release={release} onChanged={onSaved} />
@@ -285,10 +302,32 @@ function PlaytestNotes({ release, sent, tasks, onSaved }: { release: Release; se
               <Badge size="xs" variant="light" color={noteColor(f)} tt="none" mt={3} style={{ flexShrink: 0 }}>
                 {waiting(f) ? 'Waiting' : feedbackStatusLabel(f)}
               </Badge>
-              <Anchor component={Link} to={`/feedback?id=${encodeURIComponent(f.id)}`} size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-                {f.response?.note ?? f.draft?.note ?? f.title}
-              </Anchor>
+              <Box style={{ flex: 1, minWidth: 0 }}>
+                <Anchor component={Link} to={`/feedback?id=${encodeURIComponent(f.id)}`} size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                  {f.response?.note ?? f.draft?.note ?? f.title}
+                </Anchor>
+              </Box>
+              {confirming !== f.id && (
+                <Tooltip label="Delete this note: posted on the wrong release?">
+                  <ActionIcon variant="subtle" color="gray" size="sm" onClick={() => setConfirming(f.id)} disabled={deleting !== null} aria-label="Delete this note">
+                    <IconTrash size={14} />
+                  </ActionIcon>
+                </Tooltip>
+              )}
             </Group>
+            {confirming === f.id && (
+              <Group gap="xs" mt={4} wrap="wrap">
+                <Text size="xs" c="dimmed">
+                  {f.status === 'open' ? 'Delete this note? It was never sent.' : "Delete this note? If the agent has it, it's told the note was posted here by mistake."}
+                </Text>
+                <Button size="compact-xs" variant="default" onClick={() => setConfirming(null)} disabled={deleting === f.id}>
+                  Keep it
+                </Button>
+                <Button size="compact-xs" color="red" onClick={() => void remove(f)} loading={deleting === f.id}>
+                  Delete
+                </Button>
+              </Group>
+            )}
             {waiting(f) && f.delivery && (
               <Text size="xs" c="dimmed" mt={2}>
                 {f.delivery}

@@ -27,7 +27,7 @@ import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskR
 import { askTaskEstimate, saveTaskPoints, taskEstimateDone, unestimatedTasks } from './handlers/taskPoints';
 import { askLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopDraft } from './handlers/loopDrafts';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
-import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from './handlers/releases';
+import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, deleteReleaseNote, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from './handlers/releases';
 import { linkFeedbackTasks } from './handlers/feedbackTasks';
 import {
   addAnswerMedia,
@@ -114,6 +114,7 @@ register('incomingReleases', 'GET', 'v1/releases/incoming', listIncomingReleases
 register('cancelReleaseRequest', 'POST', 'v1/releases/cancel', cancelReleaseRequest);
 register('addReleaseNotes', 'POST', 'v1/releases/notes', addReleaseNotes);
 register('listReleaseNotes', 'GET', 'v1/releases/notes', listReleaseNotes);
+register('deleteReleaseNote', 'POST', 'v1/releases/notes/delete', deleteReleaseNote);
 register('setReleaseLoop', 'POST', 'v1/releases/loop', setReleaseLoop);
 register('addReleaseScreenshot', 'POST', 'v1/releases/screenshot', addReleaseScreenshot);
 register('releaseScreenshot', 'GET', 'v1/releases/screenshot', releaseScreenshot);
