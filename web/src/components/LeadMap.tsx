@@ -6,8 +6,9 @@
 // go by the period of the tab's chart: its runs then, and its tasks added, started, changed or done
 // then, as the Tasks tab counts them.
 // Folded (always, on each visit to the tab: the cards come first) it's "Dispatch":
-// the map in small (out from the lead in the loops' status colors, fanned to each loop, gathered by
-// where the tasks stand), and two lines on what's moving and what's stuck. Open, the ribbons from the
+// the map in small (out from the lead's square in the loops' status colors, fanned to each loop,
+// gathered by where the tasks stand), a line on what's routed, and the lead's latest update: the
+// line its last run ended with, which its run guidance (leadNote) asks to say how the loops are doing. Open, the ribbons from the
 // lead all leave from inside its box: their bundle is squeezed there to fit, and fans out to the loops.
 // Hovering a ribbon shows a callout, as the status bar above does: from the lead, the status, its time
 // and share; on from a loop, its tasks in that state, the biggest first.
@@ -21,6 +22,7 @@ import { loopTotals, runGoing, runSections, runSpanSeconds, UNNAMED } from './Lo
 import { formatHours } from '../lib/reporting';
 import { touchedIn } from '../lib/tasks';
 import { usePolling } from '../lib/usePolling';
+import { RelativeTime } from './Time';
 
 /** The board changes slowly next to the loops: every two minutes is enough. */
 const TASKS_POLL_MS = 120_000;
@@ -66,12 +68,19 @@ interface Row {
 }
 
 const idleMostRuns = (r: Row, still: boolean) => !still && r.runs >= IDLE_MIN_RUNS && r.idle / r.runs >= IDLE_SHARE;
-const listed = (names: string[]) => (names.length <= 2 ? names.join(' and ') : `${names.length} loops`);
 
-/** Mini map geometry: the lead's node on the left, each loop's dot in the middle, where its tasks stand on the right. */
+/** The lead's latest update: the line its latest run that did something ended with, else its latest idle one's. */
+function leadUpdate(lead: LoopView): { note: string; at: string } | null {
+  const run = lead.runs.find((r) => r.note?.trim() && !r.idle) ?? lead.runs.find((r) => r.note?.trim());
+  return run ? { note: run.note!.trim(), at: run.endedAt ?? run.startedAt } : null;
+}
+
+/** Mini map geometry: the lead's square on the left, each loop's dot in the middle, where its tasks stand on the right. */
 const MINI_W = 216;
 const MINI_H = 72;
-const MINI_X0 = 18;
+/** The lead's square, its right edge where the strands leave it. */
+const MINI_LEAD = 22;
+const MINI_X0 = 2 + MINI_LEAD;
 const MINI_XM = 112;
 const MINI_X2 = MINI_W - 10;
 /** Air between the states' bundles on the right, and how wide each state's bar is there. */
@@ -104,10 +113,11 @@ function MiniDispatch({ rows, look, colorOf }: { rows: Row[]; look: (l: LoopView
   const c1 = (MINI_X0 + MINI_XM) / 2;
   const c2 = (MINI_XM + MINI_X2) / 2;
 
-  // Left: the bundle out of the lead, centered on it, a strand a loop by its time in runs, a piece a status; no runs keeps a hairline.
-  const secs = rows.map((r) => r.seconds);
-  const scaleIn = Math.min(7 / Math.max(1, ...secs), 20 / (secs.reduce((a, b) => a + b, 0) || 1));
-  const inWidths = secs.map((sec) => Math.max(0.8, sec * scaleIn));
+  // Left: the bundle out of the lead's square, centered on it, a strand a loop by its time in runs, a piece a status. By the
+  // square root of the time, so the busiest loop doesn't leave the rest as threads; no runs keeps a hairline.
+  const roots = rows.map((r) => Math.sqrt(r.seconds));
+  const scaleIn = Math.min(6 / Math.max(1, ...roots), (MINI_LEAD - 3) / (roots.reduce((a, b) => a + b, 0) || 1));
+  const inWidths = roots.map((v) => Math.max(0.8, v * scaleIn));
   const span = inWidths.reduce((a, b) => a + b, 0);
   let at = MINI_H / 2 - span / 2;
   const fans = rows.map((r, i) => {
@@ -116,7 +126,7 @@ function MiniDispatch({ rows, look, colorOf }: { rows: Row[]; look: (l: LoopView
     const s0 = at;
     at += w;
     const cy = dots[i]!;
-    const parts = r.seconds > 0 ? r.statuses.map(([name, sec]) => ({ name, w: sec * scaleIn })) : [{ name: '', w }];
+    const parts = r.seconds > 0 ? r.statuses.map(([name, sec]) => ({ name, w: (sec / r.seconds) * w })) : [{ name: '', w }];
     let a = s0;
     let b = cy - e / 2;
     const bands = parts.map((pc, k) => {
@@ -126,11 +136,7 @@ function MiniDispatch({ rows, look, colorOf }: { rows: Row[]; look: (l: LoopView
       b += (pc.w / w) * e;
       return { key: `${k}-${pc.name}`, name: pc.name, d: `M${MINI_X0} ${a0} C${c1} ${a0} ${c1} ${b0} ${MINI_XM} ${b0} L${MINI_XM} ${b} C${c1} ${b} ${c1} ${a} ${MINI_X0} ${a} Z` };
     });
-    return {
-      bands,
-      line: `M${MINI_X0} ${(s0 + at) / 2} C${c1} ${(s0 + at) / 2} ${c1} ${cy} ${MINI_XM} ${cy}`,
-      thin: Math.min(w, e),
-    };
+    return { bands };
   });
 
   // Right: by effort points, each loop's strand its pieces, one a state; a loop with tasks but no points keeps a hairline to its dot.
@@ -170,7 +176,6 @@ function MiniDispatch({ rows, look, colorOf }: { rows: Row[]; look: (l: LoopView
   return (
     <span className="am-dispatch-mini">
       <svg className="am-dispatch-mini-map" viewBox={`0 0 ${MINI_W} ${MINI_H}`} aria-hidden>
-        <circle className="am-dispatch-pulse" cx={MINI_X0 - 6} cy={MINI_H / 2} r={11} />
         {gathers.map((g) => (
           <path key={g.key} d={g.d} className={`am-dispatch-out am-lead-out-${g.state}`} />
         ))}
@@ -178,15 +183,12 @@ function MiniDispatch({ rows, look, colorOf }: { rows: Row[]; look: (l: LoopView
           <rect key={b.key} x={MINI_X2} y={b.y} width={MINI_BAR} height={Math.max(b.h, 1.5)} rx={1} className={`am-lead-out-${b.key}`} />
         ))}
         {rows.map((r, i) => {
-          const still = look(r.loop).still;
-          const tone = still ? 'still' : 'go';
-          const f = fans[i]!;
+          const tone = look(r.loop).still ? 'still' : 'go';
           return (
             <g key={r.loop.id}>
-              {f.bands.map((b) => (
+              {fans[i]!.bands.map((b) => (
                 <path key={b.key} d={b.d} className={`am-dispatch-band am-dispatch-${tone}`} style={{ fill: b.name ? colorOf(b.name) : 'var(--am-series-other)' }} />
               ))}
-              {tone === 'go' && f.thin >= 2.2 && <path d={f.line} className="am-dispatch-flow" style={{ strokeWidth: f.thin * 0.55, animationDelay: `${-((i * 0.37) % 2.4)}s` }} />}
             </g>
           );
         })}
@@ -195,9 +197,8 @@ function MiniDispatch({ rows, look, colorOf }: { rows: Row[]; look: (l: LoopView
           const hungry = idleMostRuns(r, still);
           return <circle key={r.loop.id} cx={MINI_XM} cy={dots[i]} r={2.4} className={`am-dispatch-end am-dispatch-${still ? 'still' : 'go'}${hungry ? ' am-dispatch-hungry' : ''}`} />;
         })}
-        <circle className="am-dispatch-source" cx={MINI_X0 - 6} cy={MINI_H / 2} r={10.5} />
+        <rect className="am-dispatch-source" x={MINI_X0 - MINI_LEAD} y={MINI_H / 2 - MINI_LEAD / 2} width={MINI_LEAD} height={MINI_LEAD} rx={3} />
       </svg>
-      <IconCrown size={13} stroke={2.2} className="am-dispatch-crown" aria-hidden />
     </span>
   );
 }
@@ -552,10 +553,7 @@ export function LeadMap({
   });
   const leadLook = look(lead);
   const leadRuns = lead.days?.[today];
-  const hungry = rows.filter((r) => idleMostRuns(r, look(r.loop).still)).map((r) => shown(r.loop));
-  const stuck = [
-    hungry.length ? `${listed(hungry)} ${hungry.length === 1 ? 'sits' : 'sit'} idle most runs` : '',
-  ].filter(Boolean);
+  const update = leadUpdate(lead);
 
   return (
     <Paper withBorder radius="md" p="md" mb="md" className="am-lead" component="section" aria-label={`Dispatch: ${project}'s lead loop and the work it hands out`}>
@@ -580,9 +578,9 @@ export function LeadMap({
                 </span>{' '}
                 <span style={{ whiteSpace: 'nowrap' }}>in the last {period}</span>
               </Text>
-              {stuck.length > 0 && (
-                <Text size="sm" c="orange" className="am-dispatch-line">
-                  {stuck.join(' · ')}
+              {update && (
+                <Text size="sm" c="dimmed" className="am-dispatch-line am-dispatch-update" lineClamp={2} title={update.note}>
+                  <RelativeTime iso={update.at} inherit />: {update.note}
                 </Text>
               )}
             </>

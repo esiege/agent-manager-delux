@@ -2791,21 +2791,8 @@ button.am-review-row:hover {
   height: 100%;
   overflow: visible;
 }
-.am-dispatch-crown {
-  position: absolute;
-  left: 6px;
-  top: calc(50% - 6.5px);
-  color: var(--mantine-color-white);
-}
 .am-dispatch-source {
   fill: var(--mantine-color-indigo-filled);
-}
-.am-dispatch-pulse {
-  fill: var(--mantine-color-indigo-filled);
-  opacity: 0;
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: am-dispatch-pulse 3.2s ease-out infinite;
 }
 /* Out of the lead: each loop's strand in its statuses' colors (set on it), fainter for a loop nothing runs. */
 .am-dispatch-band {
@@ -2840,34 +2827,6 @@ button.am-review-row:hover {
   stroke: var(--mantine-color-indigo-filled);
   stroke-width: 1.4;
 }
-.am-dispatch-flow {
-  fill: none;
-  stroke: var(--mantine-color-body);
-  stroke-opacity: 0.9;
-  stroke-linecap: round;
-  stroke-dasharray: 0 10;
-  animation: am-dispatch-flow 2.4s linear infinite;
-}
-[data-mantine-color-scheme='dark'] .am-dispatch-flow {
-  stroke: var(--mantine-color-white);
-  stroke-opacity: 0.6;
-}
-@keyframes am-dispatch-flow {
-  to {
-    stroke-dashoffset: -20;
-  }
-}
-@keyframes am-dispatch-pulse {
-  0% {
-    opacity: 0.45;
-    transform: scale(0.7);
-  }
-  70%,
-  100% {
-    opacity: 0;
-    transform: scale(1.9);
-  }
-}
 @media (max-width: 36em) {
   .am-dispatch-toggle {
     flex-wrap: wrap;
@@ -2880,18 +2839,8 @@ button.am-review-row:hover {
   .am-dispatch-text {
     flex-basis: 100%;
   }
-  .am-dispatch-crown {
-    left: 3px;
-    top: calc(50% - 6.5px);
-  }
   .am-dispatch-hint {
     display: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .am-dispatch-flow,
-  .am-dispatch-pulse {
-    animation: none;
   }
 }
 .am-lead-map {
