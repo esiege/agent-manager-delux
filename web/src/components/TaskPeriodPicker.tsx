@@ -1,6 +1,6 @@
-// The Tasks tab's Metrics period: the presets (1 h to a year), and Custom, any length from 5
-// minutes to a year, typed in minutes, hours or days. A custom period shows its length on its button;
-// a click on it opens the box again to change it.
+// The Tasks tab's period: the presets (1 h to a year), and Custom, any length from 5 minutes to a
+// year, typed in minutes, hours or days. A custom period shows its length on its button; a click on
+// it opens the box again to change it. The board has All too: no period, every card.
 
 import { Button, Group, NumberInput, Popover, SegmentedControl, Select, Text } from '@mantine/core';
 import { IconAdjustmentsHorizontal } from '@tabler/icons-react';
@@ -8,18 +8,21 @@ import { useState, type FormEvent } from 'react';
 import { customPeriod, PERIOD_UNITS, periodParts, TASK_PERIODS, type PeriodUnit, type TaskPeriod } from '../lib/taskMetrics';
 
 const CUSTOM = 'custom';
+/** The board's every-card choice, for a null period. */
+export const ALL_PERIOD = 'all';
 /** What the box starts at when no custom period is set. */
 const START: { amount: number; unit: PeriodUnit } = { amount: 30, unit: 'm' };
 
-export function TaskPeriodPicker({ period, onChange }: { period: TaskPeriod; onChange: (value: string) => void }) {
-  const isCustom = !TASK_PERIODS.includes(period);
+/** `withAll` offers All, which a null `period` is; `onChange` gets ALL_PERIOD for it. */
+export function TaskPeriodPicker({ period, onChange, withAll = false }: { period: TaskPeriod | null; onChange: (value: string) => void; withAll?: boolean }) {
+  const isCustom = period !== null && !TASK_PERIODS.includes(period);
   const [opened, setOpened] = useState(false);
   const [amount, setAmount] = useState<number | string>(START.amount);
   const [unit, setUnit] = useState<PeriodUnit>(START.unit);
   const picked = typeof amount === 'number' ? customPeriod(amount, unit) : null;
 
   function open() {
-    const parts = isCustom ? periodParts(period) : START;
+    const parts = isCustom && period ? periodParts(period) : START;
     setAmount(parts.amount);
     setUnit(parts.unit);
     setOpened(true);
@@ -38,6 +41,7 @@ export function TaskPeriodPicker({ period, onChange }: { period: TaskPeriod; onC
         <SegmentedControl
           aria-label="Period"
           data={[
+            ...(withAll ? [{ value: ALL_PERIOD, label: 'All' }] : []),
             ...TASK_PERIODS.map(({ value, label }) => ({ value, label })),
             {
               value: CUSTOM,
@@ -45,12 +49,12 @@ export function TaskPeriodPicker({ period, onChange }: { period: TaskPeriod; onC
                 // A click on it opens the box, even when it's the period already.
                 <Group gap={4} wrap="nowrap" onClick={open} title={isCustom ? 'Change the custom period' : 'Pick any period'}>
                   <IconAdjustmentsHorizontal size={14} />
-                  {isCustom ? period.label : 'Custom'}
+                  {isCustom && period ? period.label : 'Custom'}
                 </Group>
               ),
             },
           ]}
-          value={isCustom ? CUSTOM : period.value}
+          value={period === null ? ALL_PERIOD : isCustom ? CUSTOM : period.value}
           onChange={(v) => {
             if (v !== CUSTOM) onChange(v);
           }}

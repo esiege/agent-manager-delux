@@ -91,9 +91,17 @@ export function touchedIn(t: TaskSummary, w: TaskWindow): boolean {
 }
 
 /**
+ * Whether a task belongs to a period, as the board and the project tiles go by: touched in it
+ * (touchedIn), or open with a session on it now. Every task does with no window.
+ */
+export function inTaskWindow(window: TaskWindow | undefined, on: Map<string, AgentView[]>): (t: TaskSummary) => boolean {
+  return (t) => !window || touchedIn(t, window) || (t.status !== 'done' && t.status !== 'dropped' && on.has(taskRef(t.project, t.key)));
+}
+
+/**
  * Each project with tasks, the most recently changed first. Given a window, its counts are only of
- * the tasks touched in it (touchedIn), and of open ones a session is on now; every project stays,
- * in the same order, so the one picked doesn't drop out of a short period.
+ * the tasks in it (inTaskWindow); every project stays, in the same order, so the one picked doesn't
+ * drop out of a short period.
  */
 export function summarizeProjects(tasks: readonly TaskSummary[], on: Map<string, AgentView[]>, window?: TaskWindow): ProjectSummary[] {
   const by = new Map<string, TaskSummary[]>();
@@ -102,7 +110,7 @@ export function summarizeProjects(tasks: readonly TaskSummary[], on: Map<string,
     by.set(k, [...(by.get(k) ?? []), t]);
   }
   const isLive = (t: TaskSummary) => on.has(taskRef(t.project, t.key));
-  const inWindow = (t: TaskSummary) => !window || touchedIn(t, window) || (t.status !== 'done' && t.status !== 'dropped' && isLive(t));
+  const inWindow = inTaskWindow(window, on);
   return [...by.values()]
     .map((all) => {
       const list = all.filter(inWindow);

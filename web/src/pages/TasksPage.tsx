@@ -2,8 +2,9 @@
 // in folders. Agents add and move tasks with agentctl tasks; you can too: drag a card to another
 // column, or open it to change its status, edit it or delete it. A session whose story starts with a
 // task's key ("O-008: ...") shows on that card while it works, and a project tile shows how far its
-// backlog has got (in Metrics, the period's tasks only). The project, search and sprint filter live
-// in the URL. A card opens the task's own page (TaskPage); old ?task=<key> links land there too.
+// backlog has got. A period (1 h to a year, or a custom length) shows only the tasks touched in it,
+// on the board too, where All is the default; Metrics always has one. The project, period, search and
+// sprint filter live in the URL. A card opens the task's own page (TaskPage); old ?task=<key> links land there too.
 
 import {
   TASK_PRIORITY_LABEL,
@@ -44,7 +45,7 @@ import { FilterBar } from '../components/FilterBar';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { TaskMetrics } from '../components/TaskMetrics';
-import { TaskPeriodPicker } from '../components/TaskPeriodPicker';
+import { ALL_PERIOD, TaskPeriodPicker } from '../components/TaskPeriodPicker';
 import { ProjectReviewButton } from '../components/TaskProjectReview';
 import { SessionPill } from '../components/TaskSessionPill';
 import { UpdatedAgo } from '../components/Time';
@@ -63,6 +64,7 @@ import {
   columnTasks,
   groupsOf,
   matchesSearch,
+  inTaskWindow,
   sessionsOnTasks,
   summarizeProjects,
   taskPath,
@@ -477,7 +479,11 @@ export function TasksPage() {
   const [dragId, setDragId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const metricsView = params.get('view') === 'metrics';
-  const period = parsePeriod(params.get('period')) ?? parsePeriod(DEFAULT_TASK_PERIOD)!;
+  const periodParam = params.get('period');
+  const picked = useMemo(() => parsePeriod(periodParam), [periodParam]);
+  // Metrics always has a period (30 days unless one is picked); the board only when one is: All shows every card.
+  const period = useMemo(() => picked ?? parsePeriod(DEFAULT_TASK_PERIOD)!, [picked]);
+  const shownPeriod = metricsView ? period : picked;
   // Agent time is asked for by whole days: a day for any period shorter.
   const effortDays = Math.max(1, Math.ceil(period.days));
 
@@ -515,11 +521,14 @@ export function TasksPage() {
     [data, moved, prioritized],
   );
   const on = useMemo(() => sessionsOnTasks(agentsPoll.data?.agents ?? []), [agentsPoll.data]);
-  // The Metrics view's tiles count the period's tasks; the board's, all of them.
-  const projects = useMemo(() => {
+  // The period's window, as of the latest load: each load (tasks) moves it on to now.
+  const periodWindow = useMemo(() => {
+    if (!shownPeriod || !tasks) return undefined;
     const now = Date.now();
-    return summarizeProjects(tasks, on, metricsView ? { since: periodStart(period.days, now), now } : undefined);
-  }, [tasks, on, metricsView, period]);
+    return { since: periodStart(shownPeriod.days, now), now };
+  }, [shownPeriod, tasks]);
+  // The tiles count the period's tasks, when there is one.
+  const projects = useMemo(() => summarizeProjects(tasks, on, periodWindow), [tasks, on, periodWindow]);
 
   const wanted = params.get('project');
   const chosen = projects.find((p) => fold(p.name) === fold(wanted)) ?? null;
@@ -536,10 +545,11 @@ export function TasksPage() {
 
   const projectTasks = useMemo(() => (project ? tasks.filter((t) => fold(t.project) === fold(project.name)) : metricsView ? tasks : []), [tasks, project, metricsView]);
   const groups = useMemo(() => groupsOf(projectTasks), [projectTasks]);
-  const filtered = useMemo(
-    () => projectTasks.filter((t) => matchesSearch(t, search) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic))),
-    [projectTasks, search, group, topic],
-  );
+  // The board's cards are the period's too; Metrics weighs the period itself (open ones count whenever they came).
+  const filtered = useMemo(() => {
+    const inPeriod = metricsView ? () => true : inTaskWindow(periodWindow, on);
+    return projectTasks.filter((t) => inPeriod(t) && matchesSearch(t, search) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic)));
+  }, [projectTasks, search, group, topic, metricsView, periodWindow, on]);
   const oldLink = openKey ? (tasks.find((t) => t.key === openKey.toUpperCase() && (!openIn || fold(t.project) === fold(openIn))) ?? null) : null;
   const metrics = useMemo(() => (metricsView ? taskMetrics(filtered, period.days, Date.now()) : null), [metricsView, filtered, period]);
   const loopsPoll = usePolling(metricsView ? 'loops' : 'tasks:no-loops', metricsView ? loadLoops : noLoops, { intervalMs: metricsView ? LOOPS_POLL_MS : null });
@@ -617,6 +627,9 @@ export function TasksPage() {
         {metricsView && (
           <TaskPeriodPicker period={period} onChange={(v) => update({ period: v === DEFAULT_TASK_PERIOD ? null : v })} />
         )}
+        {!metricsView && (
+          <TaskPeriodPicker period={picked} withAll onChange={(v) => update({ period: v === ALL_PERIOD ? null : v })} />
+        )}
         <SegmentedControl
           aria-label="View"
           value={metricsView ? 'metrics' : 'board'}
@@ -669,7 +682,7 @@ export function TasksPage() {
                   key={isAll ? ' all projects' : p.name}
                   project={p}
                   selected={isAll ? project === null : p === project}
-                  periodText={metricsView ? period.text : undefined}
+                  periodText={shownPeriod?.text}
                   onSelect={() => update({ project: isAll ? null : p.name, group: null })}
                 />
               );
