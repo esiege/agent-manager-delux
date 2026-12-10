@@ -370,10 +370,26 @@ function AttachmentList({
   );
 }
 
-/** Your answer, question by question, with your notes and files. */
+/**
+ * Your answer, question by question, with your notes and files. With `lines`, each part shows that
+ * many lines, and a "Show more" link under them shows all of it when any part is cut off.
+ */
 export function AnswerSummary({ feedback, lines, mediaUrl }: { feedback: Feedback; lines?: number; mediaUrl?: MediaUrl }) {
   const r = feedback.response;
   const files = feedback.answerMedia ?? [];
+  const [open, setOpen] = useState(false);
+  const [clamped, setClamped] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || lines === undefined || open) return;
+    const check = () => setClamped([...el.querySelectorAll<HTMLElement>('[data-line-clamp]')].some((t) => t.scrollHeight > t.clientHeight + 1));
+    check();
+    const watch = new ResizeObserver(check);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [r, lines, open]);
+  const clamp = open ? undefined : lines;
   if (!r) {
     return feedback.history.some((s) => s.status === 'dismissed') ? (
       <Text size="sm" c="dimmed">
@@ -383,13 +399,13 @@ export function AnswerSummary({ feedback, lines, mediaUrl }: { feedback: Feedbac
   }
   const shown = feedback.questions.filter((q) => r.answers[q.id] !== undefined || r.notes?.[q.id]);
   return (
-    <Stack gap={4}>
+    <Stack gap={4} ref={box}>
       {shown.map((q) => {
         const text = answerText(q, r.answers[q.id]);
         const note = r.notes?.[q.id];
         return (
           <div key={q.id}>
-            <Text size="sm" lineClamp={lines} style={{ overflowWrap: 'anywhere' }}>
+            <Text size="sm" lineClamp={clamp} style={{ overflowWrap: 'anywhere' }}>
               <Text span c="dimmed" size="sm">
                 {q.prompt}{' '}
               </Text>
@@ -400,7 +416,7 @@ export function AnswerSummary({ feedback, lines, mediaUrl }: { feedback: Feedbac
               )}
             </Text>
             {note && (
-              <Text size="xs" c="dimmed" lineClamp={lines} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              <Text size="xs" c="dimmed" lineClamp={clamp} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                 Note: {note}
               </Text>
             )}
@@ -408,9 +424,14 @@ export function AnswerSummary({ feedback, lines, mediaUrl }: { feedback: Feedbac
         );
       })}
       {r.note && (
-        <Text size="sm" lineClamp={lines} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+        <Text size="sm" lineClamp={clamp} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
           {r.note}
         </Text>
+      )}
+      {lines !== undefined && (open || clamped) && (
+        <Anchor component="button" type="button" size="xs" onClick={() => setOpen((o) => !o)} aria-expanded={open} style={{ alignSelf: 'flex-start' }}>
+          {open ? 'Show less' : 'Show more'}
+        </Anchor>
       )}
       {mediaUrl && <AttachmentList items={files} mediaUrl={mediaUrl} />}
       {!mediaUrl && files.length > 0 && (
