@@ -3,20 +3,45 @@
 // loops are held up and which jobs hold them. The numbers come from shared/src/locks.ts.
 
 import {
+  LIMITS,
   LOCK_HISTORY_DAYS,
   LOCK_PERIODS,
   LOOP_JOB_MAX_SECONDS,
   lockKey,
   summarizeLocks,
+  type LockGroup,
   type LockHolderTotal,
   type LockLoopTotal,
+  type LockRunning,
   type LocksResponse,
   type LockSummary,
+  type LockTask,
   type LockTotal,
   type LockWait,
 } from '@agent-manager-delux/shared';
-import { Alert, Anchor, Badge, Box, Button, Group, Paper, SegmentedControl, Select, SimpleGrid, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
-import { IconAlertTriangle, IconInfoCircle, IconLock } from '@tabler/icons-react';
+import {
+  ActionIcon,
+  Alert,
+  Anchor,
+  Autocomplete,
+  Badge,
+  Box,
+  Button,
+  Checkbox,
+  Group,
+  Modal,
+  Paper,
+  SegmentedControl,
+  Select,
+  SimpleGrid,
+  Stack,
+  Table,
+  Text,
+  Textarea,
+  Title,
+  Tooltip,
+} from '@mantine/core';
+import { IconAlertTriangle, IconInfoCircle, IconLock, IconPencil } from '@tabler/icons-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { PageHeader } from '../components/PageHeader';
@@ -24,6 +49,7 @@ import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
 import { formatHours } from '../lib/reporting';
+import { taskPath } from '../lib/tasks';
 import { formatStamp } from '../lib/time';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
@@ -45,9 +71,52 @@ const share = (part: number, whole: number) => (whole > 0 ? `${Math.round((part 
 
 const loopPath = (l: { loopId: string; project: string | null }) => `/loops?${new URLSearchParams({ ...(l.project ? { project: l.project } : {}), id: l.loopId })}`;
 
-/** A lock's name, or for one the queue doesn't name, the project's kind of job taken as its process: "TwistedVanworld · Build". */
-function lockTitle(l: { lock: string | null; project: string | null; job: string | null }): string {
-  return l.lock ?? `${l.project ?? 'No project'} · ${l.job ?? 'Locked (the loop said)'}`;
+/** A lock's name, or for one no one named, the project's kind of job taken as its process: "TwistedVanworld · Build". */
+function lockTitle(l: { name?: string | null; lock: string | null; project: string | null; job: string | null }): string {
+  return l.name ?? l.lock ?? `${l.project ?? 'No project'} · ${l.job ?? 'Locked (the loop said)'}`;
+}
+
+/** A group of jobs as the queue left it: "TwistedVanworld · Build jobs", or the queue's name for it. */
+function groupText(g: LockGroup): string {
+  if (g.lock) return `jobs the queue calls "${g.lock}"`;
+  return g.job ? `${g.project ?? 'No project'} · ${g.job} jobs` : `${g.project ?? 'No project'} · loops saying Locked`;
+}
+
+/** The jobs a lock is made of: "Build, Tests and Art jobs of TwistedVanworld". */
+function groupsText(groups: LockGroup[]): string {
+  const unnamed = groups.filter((g) => !g.lock);
+  const projects = [...new Set(unnamed.map((g) => g.project))];
+  if (groups.length > 1 && unnamed.length === groups.length && projects.length === 1) {
+    const kinds = unnamed.map((g) => g.job ?? 'Locked');
+    const list = kinds.length > 1 ? `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}` : kinds[0];
+    return `${list} jobs of ${projects[0] ?? 'no project'}`;
+  }
+  return groups.map(groupText).join('; ');
+}
+
+/** "T-12 the boss arena", linked to the task. */
+function TaskRef({ task, project }: { task: LockTask; project: string | null }) {
+  const title = task.title.length > 70 ? `${task.title.slice(0, 68)}…` : task.title;
+  const tip =
+    task.from === 'queue'
+      ? 'The queue named this task when it queued the job.'
+      : "The story the loop's session was on when it queued the job. A loop on several tasks at once may have queued it for another.";
+  return (
+    <Tooltip label={tip} multiline maw={320} openDelay={300}>
+      <span>
+        {task.key && project ? (
+          <Anchor component={Link} to={taskPath(project, task.key)} inherit fw={600}>
+            {task.key}
+          </Anchor>
+        ) : task.key ? (
+          <Text span inherit fw={600}>
+            {task.key}
+          </Text>
+        ) : null}
+        {title && `${task.key ? ' ' : ''}${title}`}
+      </span>
+    </Tooltip>
+  );
 }
 
 function holderName(h: { loop: string; job: string }): string {
@@ -140,6 +209,12 @@ function Bottlenecks({ summary }: { summary: LockSummary }) {
           detail={
             <>
               Held up {heldList(h.heldUp)} · {h.waits} {h.waits === 1 ? 'wait' : 'waits'}
+              {h.tasks[0] && (
+                <>
+                  {' · mostly for '}
+                  <TaskRef task={h.tasks[0]} project={h.tasks[0].project} />
+                </>
+              )}
               {h.unendedSeconds >= 60 && (
                 <Text span size="xs" c="orange">
                   {' '}
@@ -297,13 +372,14 @@ function WaitsTable({ waits }: { waits: LockWait[] }) {
   const shown = all ? waits : waits.slice(0, WAITS_SHOWN);
   return (
     <>
-      <Table.ScrollContainer minWidth={640}>
+      <Table.ScrollContainer minWidth={760}>
         <Table verticalSpacing={6} fz="sm" highlightOnHover>
           <Table.Thead>
             <Table.Tr>
               <Table.Th>Got the lock</Table.Th>
               <Table.Th>Loop</Table.Th>
               <Table.Th>Job</Table.Th>
+              <Table.Th>For task</Table.Th>
               <Table.Th ta="right">Waited</Table.Th>
               <Table.Th>Running on the lock meanwhile</Table.Th>
             </Table.Tr>
@@ -318,6 +394,7 @@ function WaitsTable({ waits }: { waits: LockWait[] }) {
                   </Anchor>
                 </Table.Td>
                 <Table.Td>{w.job ?? 'Locked (the loop said)'}</Table.Td>
+                <Table.Td maw={260}>{w.task ? <TaskRef task={w.task} project={w.project} /> : <Text span size="sm" c="dimmed">–</Text>}</Table.Td>
                 <Table.Td ta="right" style={NUMERIC}>
                   {span(w.seconds)}
                 </Table.Td>
@@ -343,6 +420,7 @@ function WaitsTable({ waits }: { waits: LockWait[] }) {
 function LockCard({ lock, waits, total }: { lock: LockTotal; waits: LockWait[]; total: number }) {
   const [open, setOpen] = useState(false);
   const mine = waits.filter((w) => lockKey(w) === lock.key);
+  if (lock.waits === 0) return null;
   return (
     <Paper withBorder radius="md" p="md">
       <Group justify="space-between" align="flex-start" wrap="nowrap">
@@ -350,11 +428,11 @@ function LockCard({ lock, waits, total }: { lock: LockTotal; waits: LockWait[]; 
           <Group gap={8}>
             <IconLock size={16} aria-hidden />
             <Text fw={650}>{lockTitle(lock)}</Text>
-            {!lock.lock && (
+            {!lock.name && (
               <Tooltip
                 multiline
                 maw={320}
-                label={'The queue doesn\'t name the process this lock is (the Unreal Engine build, the editor), so each kind of job of a project on a PC is taken as one. Queue jobs with --lock "unreal build" to name it.'}
+                label={'No one named the process this lock is (the Unreal Engine build, the editor), so each kind of job of a project on a PC is taken as one. Name it under What\'s locked, or queue jobs with --lock "unreal build".'}
               >
                 <Badge size="sm" variant="light" color="gray" tt="none">
                   Not named
@@ -451,10 +529,259 @@ function WaitingNow({ waits }: { waits: LockWait[] }) {
   );
 }
 
+/** "12 min", or for a job past an hour "1.6 h": how long a job has held its lock. */
+const heldFor = (since: string, now: number) => span(Math.max(0, (now - Date.parse(since)) / 1000));
+
+/** The jobs on a lock now, one loop's jobs of one kind for one task together, the longest running first. */
+function holdingGroups(running: LockRunning[]): (LockRunning & { count: number })[] {
+  const groups = new Map<string, LockRunning & { count: number }>();
+  for (const r of running) {
+    const key = `${r.loopId} ${r.job} ${r.task?.key ?? r.task?.title ?? ''}`;
+    const g = groups.get(key);
+    if (g) {
+      g.count += 1;
+      if (r.since < g.since) g.since = r.since;
+    } else groups.set(key, { ...r, count: 1 });
+  }
+  return [...groups.values()].sort((a, b) => a.since.localeCompare(b.since));
+}
+
+/** What each lock is: the process's name and what it is, who holds it now and for which task, and the tasks that held it most. */
+function WhatsLocked({ locks, now, onName }: { locks: LockTotal[]; now: number; onName: (lock: LockTotal) => void }) {
+  if (locks.length === 0) return <Text size="sm" c="dimmed">No lock was waited for or held in this period.</Text>;
+  return (
+    <Table.ScrollContainer minWidth={820}>
+      <Table verticalSpacing="sm" fz="sm" className="am-locks-what">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th w="32%">Process</Table.Th>
+            <Table.Th w="28%">Holding it now</Table.Th>
+            <Table.Th w="30%">Tasks that held it most</Table.Th>
+            <Table.Th ta="right">Waited for</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {locks.map((l) => (
+            <Table.Tr key={l.key}>
+              <Table.Td valign="top">
+                <Group gap={6} wrap="nowrap" align="flex-start">
+                  <IconLock size={16} aria-hidden style={{ marginTop: 3, flex: 'none' }} />
+                  <div style={{ minWidth: 0 }}>
+                    <Group gap={6} wrap="nowrap">
+                      <Text size="sm" fw={650}>
+                        {lockTitle(l)}
+                      </Text>
+                      {!l.name && (
+                        <Badge size="xs" variant="light" color="gray" tt="none" style={{ flex: 'none' }}>
+                          Not named
+                        </Badge>
+                      )}
+                      <Tooltip label={l.name ? 'Rename it, or say what it is' : 'Name the process these jobs take turns at'}>
+                        <ActionIcon variant="subtle" color="gray" size="sm" aria-label={`Name ${lockTitle(l)}`} onClick={() => onName(l)}>
+                          <IconPencil size={14} />
+                        </ActionIcon>
+                      </Tooltip>
+                    </Group>
+                    {l.about ? (
+                      <Text size="sm">{l.about}</Text>
+                    ) : (
+                      !l.name && (
+                        <Anchor component="button" type="button" size="sm" onClick={() => onName(l)}>
+                          What process is this?
+                        </Anchor>
+                      )
+                    )}
+                    <Text size="xs" c="dimmed">
+                      On {l.machine} · {groupsText(l.groups)}
+                    </Text>
+                  </div>
+                </Group>
+              </Table.Td>
+              <Table.Td valign="top">
+                {l.holding.length === 0 ? (
+                  <Text size="sm" c="dimmed">
+                    Nothing reported running
+                  </Text>
+                ) : (
+                  <Stack gap={6}>
+                    {holdingGroups(l.holding).slice(0, 3).map((r) => (
+                      <div key={r.jobId}>
+                        <Text size="sm">
+                          <Anchor component={Link} to={loopPath(r)} inherit>
+                            {r.loop}
+                          </Anchor>
+                          {r.count > 1 ? ` · ${r.count} ${r.job} jobs, the first for ${heldFor(r.since, now)}` : ` · ${r.job}, for ${heldFor(r.since, now)}`}
+                        </Text>
+                        <Text size="sm" c={r.task ? undefined : 'dimmed'}>
+                          {r.task ? <TaskRef task={r.task} project={r.project} /> : 'Task not known'}
+                        </Text>
+                      </div>
+                    ))}
+                    {holdingGroups(l.holding).length > 3 && (
+                      <Text size="xs" c="dimmed">
+                        and {holdingGroups(l.holding).length - 3} more
+                      </Text>
+                    )}
+                  </Stack>
+                )}
+                {l.open > 0 && (
+                  <Badge size="sm" variant="light" color="yellow" tt="none" mt={6}>
+                    {l.open} waiting for it
+                  </Badge>
+                )}
+              </Table.Td>
+              <Table.Td valign="top">
+                {l.tasks.length === 0 ? (
+                  <Text size="sm" c="dimmed">
+                    {l.seconds > 0 ? 'Not known: the jobs that held it didn\'t say' : '–'}
+                  </Text>
+                ) : (
+                  <Stack gap={4}>
+                    {l.tasks.slice(0, 3).map((t) => (
+                      <Text size="sm" key={t.key ?? t.title}>
+                        <TaskRef task={t} project={t.project} />
+                        <Text span size="xs" c="dimmed" style={NUMERIC}>
+                          {' '}
+                          · {span(t.seconds)} · {t.loops.join(', ')}
+                        </Text>
+                      </Text>
+                    ))}
+                  </Stack>
+                )}
+              </Table.Td>
+              <Table.Td valign="top" ta="right" style={NUMERIC}>
+                <Text size="sm" fw={600}>
+                  {l.waits ? span(l.seconds) : '–'}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {l.waits} {l.waits === 1 ? 'wait' : 'waits'}
+                </Text>
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
+  );
+}
+
+/** Every group of jobs on a PC the tab knows of: the period's waits, the jobs running now, and the names already given. */
+function groupsOn(data: LocksResponse, machine: string): LockGroup[] {
+  const all = new Map<string, LockGroup>();
+  for (const g of [...data.waits.map((w) => w.group), ...(data.running ?? []).map((r) => r.group), ...(data.labels ?? [])]) {
+    if (!g || g.machine !== machine) continue;
+    const plain = { machine: g.machine, lock: g.lock, project: g.project, job: g.job };
+    all.set(lockKey(plain), plain);
+  }
+  return [...all.values()].sort((a, b) => groupText(a).localeCompare(groupText(b)));
+}
+
+/** Name a lock's process, and say what it is. Ticking more groups makes them one lock. */
+function NameLock({ lock, data, onClose, onSaved }: { lock: LockTotal; data: LocksResponse; onClose: () => void; onSaved: () => void }) {
+  const groups = useMemo(() => groupsOn(data, lock.machine), [data, lock.machine]);
+  const labels = (data.labels ?? []).filter((l) => l.machine === lock.machine);
+  const labeled = new Set(labels.map((l) => lockKey(l)));
+  const [picked, setPicked] = useState<string[]>(lock.groups.map((g) => lockKey(g)));
+  const [name, setName] = useState(lock.name ?? '');
+  const [about, setAbout] = useState(lock.about ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const names = [...new Set(labels.map((l) => l.name))];
+  const chosen = groups.filter((g) => picked.includes(lockKey(g)));
+
+  const save = async (clear: boolean) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await api.labelLocks({ groups: chosen, name: clear ? '' : name.trim(), about: clear ? null : about.trim() || null });
+      onSaved();
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal opened onClose={onClose} title={<Text fw={650}>What process is this?</Text>} size="lg">
+      <Stack gap="md">
+        <Text size="sm" c="dimmed">
+          Name the process these jobs take turns at on {lock.machine}. Jobs you give the same name are one lock: if the Build and Tests jobs both wait for the Unreal build, tick both.
+        </Text>
+        <Autocomplete
+          label="Process"
+          placeholder="Unreal Engine build"
+          data={names}
+          value={name}
+          onChange={setName}
+          maxLength={LIMITS.lockNameLength}
+        />
+        <Textarea
+          label="What it is"
+          placeholder="Builds and cooks the game; one at a time on this PC, so the loops' builds, tests and films queue for it"
+          value={about}
+          onChange={(e) => setAbout(e.currentTarget.value)}
+          autosize
+          minRows={2}
+          maxLength={LIMITS.storyLength}
+        />
+        <Checkbox.Group label="The jobs that take turns at it" value={picked} onChange={setPicked}>
+          <Stack gap={6} mt={6}>
+            {groups.map((g) => {
+              const key = lockKey(g);
+              const label = labels.find((l) => lockKey(l) === key);
+              return (
+                <Checkbox
+                  key={key}
+                  value={key}
+                  label={
+                    <>
+                      {groupText(g)}
+                      {label && label.name !== name.trim() && (
+                        <Text span size="xs" c="dimmed">
+                          {' '}
+                          (now {label.name})
+                        </Text>
+                      )}
+                    </>
+                  }
+                />
+              );
+            })}
+          </Stack>
+        </Checkbox.Group>
+        {error && (
+          <Alert color="red" variant="light" icon={<IconAlertTriangle size={18} />}>
+            {error}
+          </Alert>
+        )}
+        <Group justify="space-between">
+          {chosen.some((g) => labeled.has(lockKey(g))) ? (
+            <Button variant="subtle" color="gray" onClick={() => void save(true)} loading={saving}>
+              Forget the name
+            </Button>
+          ) : (
+            <span />
+          )}
+          <Group gap="xs">
+            <Button variant="default" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button onClick={() => void save(false)} loading={saving} disabled={!name.trim() || chosen.length === 0}>
+              Save
+            </Button>
+          </Group>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
 function Gaps({ summary }: { summary: LockSummary }) {
   const never = summary.neverStarted;
   const unended = summary.unendedSeconds;
-  const unnamed = summary.locks.length > 0 && summary.locks.every((l) => !l.lock);
+  const unnamed = summary.locks.length > 0 && summary.locks.every((l) => !l.name);
   if (never.length === 0 && unended < 60 && !unnamed) return null;
   return (
     <Section title="What the numbers miss" about="Fix these in the queue scripts and the numbers above get sharper.">
@@ -482,9 +809,10 @@ function Gaps({ summary }: { summary: LockSummary }) {
         {unnamed && (
           <Alert variant="light" color="blue" icon={<IconInfoCircle size={18} />} title="No lock has a name yet">
             <Text size="sm">
-              A lock is the process jobs take turns at, such as the Unreal Engine build. Until the queue names it, each kind of job of a project on a PC (its Build jobs, its
-              Tests jobs) is taken as one. A queue script names the process each job waits for: <code>agentctl loop job queue Build --lock "unreal build"</code>, and a loop
-              waiting itself: <code>agentctl loop status Locked --lock "unreal editor"</code>. Jobs with the same name then wait for each other, whatever their kind.
+              A lock is the process jobs take turns at, such as the Unreal Engine build. Until it has a name, each kind of job of a project on a PC (its Build jobs, its Tests
+              jobs) is taken as one. Name it under What's locked (give its Build and Tests jobs one name, and they're one lock), or have the queue script name the process each
+              job waits for: <code>agentctl loop job queue Build --lock "unreal build"</code>, and a loop waiting itself:{' '}
+              <code>agentctl loop status Locked --lock "unreal editor"</code>.
             </Text>
           </Alert>
         )}
@@ -507,6 +835,7 @@ export function LocksPage() {
   const openCount = summary?.waits.filter((w) => w.open).length ?? 0;
   // Loops that waited whose jobs are known one by one only from after the period's start.
   const partial = (summary?.loops ?? []).filter((l) => l.waits > 0 && l.historySince && Date.parse(l.historySince) > since);
+  const [naming, setNaming] = useState<LockTotal | null>(null);
 
   return (
     <>
@@ -560,6 +889,12 @@ export function LocksPage() {
             />
           </SimpleGrid>
           <WaitingNow waits={summary.waits} />
+          <Section
+            title="What's locked"
+            about="Each process the loops take turns at: what it is, what holds it now and for which task. A job's task is the one its queue named, else the story its loop was on when it queued the job."
+          >
+            <WhatsLocked locks={summary.locks} now={now} onName={setNaming} />
+          </Section>
           <Box mt="md">
             <When waits={summary.waits} since={since} now={now} days={days} />
           </Box>
@@ -585,6 +920,7 @@ export function LocksPage() {
             )}
           </Section>
           <Gaps summary={summary} />
+          {naming && <NameLock lock={naming} data={data} onClose={() => setNaming(null)} onSaved={refresh} />}
         </>
       )}
     </>

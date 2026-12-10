@@ -177,7 +177,7 @@ Review makes a loop better. The manager first flags what its own numbers show, s
 
 Each time a loop waited for a lock in the last 24 hours, 7 days or 30 days: a build or test run it queued that waited before it ran, or the loop saying it was Locked. The jobs running on the lock meanwhile share each wait, so the Bottlenecks list shows whose jobs hold the others up the most, and Held up shows how long each loop waited and behind what. Each lock has its waits listed one by one, and the jobs waiting right now are at the top.
 
-A lock is the process jobs take turns at, such as the Unreal Engine build. Queue scripts name it with `agentctl loop job queue Build --lock "unreal build"`; until they do, each kind of job of a project on a PC (its Build jobs, its Tests jobs) counts as one lock. The tab also lists what its numbers miss: jobs that were queued and never said they ran or ended, which the Loops tab counts as hours of Locked.
+A lock is the process jobs take turns at, such as the Unreal Engine build. What's locked lists each one: its name and what it is, the jobs holding it now and the tasks they're for, and the tasks that held it most. Queue scripts name the process and the task with `agentctl loop job queue Build --lock "unreal build" --task T-12`, or you name it on the tab (give a project's Build and Tests jobs one name and they're one lock); until then, each kind of job of a project on a PC counts as one lock. The tab also lists what its numbers miss: jobs that were queued and never said they ran or ended, which the Loops tab counts as hours of Locked.
 
 ![The Locks tab over 7 days: time waiting, the jobs waiting now, wait time per 6 hours, and the bottlenecks beside the loops they held up.](Docs/screenshots/v2/locks/locks.png)
 

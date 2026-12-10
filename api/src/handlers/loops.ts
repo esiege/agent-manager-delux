@@ -877,11 +877,15 @@ export const loopJob: Handler = async (req, ctx) => {
       if (input.state === 'done' || input.state === 'failed') job = { ...job, state: input.state, endedAt: at };
     }
   } else {
+    // The task it's for: the queue's word, else the story its loop's session is on now.
+    const story = input.task ? null : ((await ctx.store.getAgent(found.agentId))?.story ?? null);
+    const task = input.task ? { task: maskSecrets(input.task), taskFrom: 'queue' as const } : story ? { task: maskSecrets(story), taskFrom: 'story' as const } : {};
     job = {
       id: `${found.id}-${randomUUID().replace(/-/g, '').slice(0, 8)}`,
       runId: found.runs[0]?.id ?? null,
       name: maskSecrets(input.name!),
       ...(input.lock ? { lock: maskSecrets(input.lock) } : {}),
+      ...task,
       state: input.state,
       queuedAt: at,
       startedAt: input.state === 'running' ? at : null,

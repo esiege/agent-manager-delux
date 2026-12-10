@@ -6,8 +6,13 @@
 // its name where the queue or the loop gave one (`--lock "unreal build"`), on one PC: jobs on that PC
 // with that name wait for each other. Without a name, each kind of job of one project on one PC
 // (its Build jobs, its Tests jobs) is taken as one process, since a kind of job runs one.
+//
+// The person can name a group of jobs (LockLabel): "Unreal Engine build", and what it is. Groups
+// they give one name on one PC are one lock, as if the queue had named them so.
 
 import { LOOP_STATUS_LOCKED, loopJobEnd, shownLoopStatus, type Loop, type LoopJob } from './contract';
+import { taskKeyOf } from './tasks';
+import { lockName } from './validate';
 
 /** A job as the lock history keeps it, with the loop that queued it (as it was then). */
 export interface LockJob extends LoopJob {
@@ -24,6 +29,66 @@ export const LOCK_PERIODS = [1, 7, 30] as const;
 /** How long the history keeps a job: the longest period, and its longest wait (a job's cap) before it. */
 export const LOCK_HISTORY_DAYS = 31;
 
+/** A group of jobs as the queue left them: one PC's jobs with one lock name, or (unnamed) one project's jobs of one kind. */
+export interface LockGroup {
+  machine: string;
+  /** The name the queue or the loop gave it; null for an unnamed group. */
+  lock: string | null;
+  /** For an unnamed group: its project and kind of job ("Build"; null for a loop saying Locked). Null for a named one. */
+  project: string | null;
+  job: string | null;
+}
+
+/** The person's name for a group of jobs: the process they take turns at. Groups with one name on one PC are one lock. */
+export interface LockLabel extends LockGroup {
+  /** As the person wrote it: "Unreal Engine build". */
+  name: string;
+  /** What it is, in a line. */
+  about: string | null;
+  at: string;
+}
+
+/** POST /api/v1/locks/label, as the owner: give groups one name (one lock), or with an empty name, forget their names. */
+export interface LockLabelInput {
+  groups: LockGroup[];
+  name: string;
+  about: string | null;
+}
+
+/** The person's names, kept at most this many (the oldest go first). */
+export const LOCK_LABELS_KEPT = 200;
+
+/** The task a job was for. */
+export interface LockTask {
+  /** "T-12", where the story starts with a task's key. */
+  key: string | null;
+  /** The story, less its key: "the boss arena". */
+  title: string;
+  /** The queue said so, or it's the story the loop's session was on when it queued the job. */
+  from: 'queue' | 'story';
+}
+
+/** The task a job says it's for, if it says. */
+export function lockTaskOf(j: Pick<LoopJob, 'task' | 'taskFrom'>): LockTask | undefined {
+  if (!j.task) return undefined;
+  const key = taskKeyOf(j.task);
+  const title = key ? j.task.replace(/^\s*(?:\[?[A-Za-z][A-Za-z0-9]{0,15}-\d{1,6}\]?|task\s*#?\s*\d{1,6})\s*[:.,;)\]\u2014\u2013-]?\s*/i, '').trim() : j.task.trim();
+  return { key, title, from: j.taskFrom ?? 'story' };
+}
+
+/** A job's group: its lock name, else its project and kind. */
+export function lockGroupOf(machine: string, lock: string | null | undefined, project: string | null, job: string | null): LockGroup {
+  return lock ? { machine, lock, project: null, job: null } : { machine, lock: null, project, job };
+}
+
+/** The lock a group counts as: the person's name for it, else the queue's, else none (its project and kind stand for it). */
+function labeledLock(g: LockGroup, labels: ReadonlyMap<string, LockLabel>): string | null {
+  const label = labels.get(lockKey(g));
+  return (label && lockName(label.name)) || g.lock;
+}
+
+const labelMap = (labels: readonly LockLabel[]): Map<string, LockLabel> => new Map(labels.map((l) => [lockKey(l), l]));
+
 /** What held a wait up: a job that was running on the lock then, and its share of the wait. */
 export interface LockHolder {
   jobId: string;
@@ -36,6 +101,8 @@ export interface LockHolder {
   seconds: number;
   /** The job never said it ended: it's counted as running until its cap (LOOP_JOB_MAX_SECONDS). */
   unended?: boolean;
+  /** The task it was for, where the job says. */
+  task?: LockTask;
 }
 
 export interface LockWait {
@@ -48,8 +115,12 @@ export interface LockWait {
   machine: string;
   /** The job that waited ("Build"); null for a Locked status. */
   job: string | null;
-  /** The lock's name, when the queue or the loop named it. */
+  /** The lock's name: the person's for its group, else the one the queue or the loop gave. */
   lock: string | null;
+  /** Its group as the queue left it, before the person's names: what a name is given to. */
+  group: LockGroup;
+  /** The task the job was for, where it says. */
+  task?: LockTask;
   from: string;
   /** When it got the lock, or now while it still waits. */
   to: string;
@@ -93,6 +164,24 @@ export interface LocksResponse {
   loops: LockLoop[];
   /** Newest first. */
   waits: LockWait[];
+  /** Jobs running now, the longest running first. */
+  running: LockRunning[];
+  /** The person's names for groups of jobs. */
+  labels: LockLabel[];
+}
+
+/** A job running now, on the lock it counts as. */
+export interface LockRunning {
+  jobId: string;
+  loopId: string;
+  loop: string;
+  project: string | null;
+  machine: string;
+  job: string;
+  lock: string | null;
+  group: LockGroup;
+  since: string;
+  task?: LockTask;
 }
 
 /** The key a lock goes by: its PC and name, or for an unnamed one, its PC, project and kind of job. */
@@ -122,21 +211,32 @@ export function mergeLockJobs(loops: readonly Loop[], history: readonly LockJob[
   return [...byId.values()];
 }
 
+/** A job with the lock it counts as, once the person's names are given. */
+interface Job extends LockJob {
+  eff: string | null;
+}
+
+function withLocks(jobs: readonly LockJob[], labels: ReadonlyMap<string, LockLabel>): Job[] {
+  return jobs.map((j) => ({ ...j, eff: labeledLock(lockGroupOf(j.machine, j.lock, j.project, j.name), labels) }));
+}
+
 interface Span {
-  job: LockJob;
+  job: Job;
   from: number;
   to: number;
   unended: boolean;
 }
 
 /**
- * Whether a job runs on the lock a wait waits for. Unnamed, that's the project's jobs of the same
- * kind; a loop saying Locked without a name could be waiting for any of its project's jobs.
+ * Whether a job runs on the lock a wait waits for (`lock` as named, by the person or the queue).
+ * Unnamed, that's the project's jobs of the same kind; a loop saying Locked without a name could be
+ * waiting for any of its project's jobs the queue didn't name.
  */
-function sameLock(w: { machine: string; lock: string | null; project: string | null; job: string | null }, j: LockJob): boolean {
+function sameLock(w: { machine: string; lock: string | null; project: string | null; job: string | null }, j: Job): boolean {
   if (j.machine !== w.machine) return false;
-  if (w.lock) return j.lock === w.lock;
-  return !j.lock && j.project === w.project && (w.job === null || j.name === w.job);
+  if (w.lock) return j.eff === w.lock;
+  if (w.job === null) return !j.lock && j.project === w.project;
+  return j.eff === null && j.project === w.project && j.name === w.job;
 }
 
 /**
@@ -167,16 +267,24 @@ function holdersOf(from: number, to: number, running: Span[], exclude: string | 
       job: s.job.name,
       seconds: share.get(s.job.id)!,
       ...(s.unended ? { unended: true } : {}),
+      ...withTask(s.job),
     }))
     .sort((x, y) => y.seconds - x.seconds);
   return { holders, unheld };
+}
+
+function withTask(j: LoopJob): { task?: LockTask } {
+  const task = lockTaskOf(j);
+  return task ? { task } : {};
 }
 
 /**
  * The waits that ended in the period or still go on, newest first: each job's time in the queue,
  * and each stretch a loop said it was Locked (where it isn't its own job's wait already).
  */
-export function lockWaits(loops: readonly Loop[], jobs: readonly LockJob[], now: number, since: number): LockWait[] {
+export function lockWaits(loops: readonly Loop[], history: readonly LockJob[], now: number, since: number, labelList: readonly LockLabel[] = []): LockWait[] {
+  const labels = labelMap(labelList);
+  const jobs = withLocks(history, labels);
   const running: Span[] = jobs
     .filter((j) => j.startedAt)
     .map((j) => {
@@ -191,7 +299,7 @@ export function lockWaits(loops: readonly Loop[], jobs: readonly LockJob[], now:
     const neverStarted = !j.startedAt && end < now;
     const to = j.startedAt ? Math.min(Date.parse(j.startedAt), end) : end;
     if (to <= since || (to - from) / 1000 < LOCK_WAIT_MIN_SECONDS) continue;
-    const lock = j.lock ?? null;
+    const lock = j.eff;
     const { holders, unheld } = holdersOf(Math.max(from, since), to, running.filter((s) => sameLock({ machine: j.machine, lock, project: j.project, job: j.name }, s.job)), j.id);
     waits.push({
       id: j.id,
@@ -202,6 +310,8 @@ export function lockWaits(loops: readonly Loop[], jobs: readonly LockJob[], now:
       machine: j.machine,
       job: j.name,
       lock,
+      group: lockGroupOf(j.machine, j.lock, j.project, j.name),
+      ...withTask(j),
       from: j.queuedAt,
       to: new Date(to).toISOString(),
       seconds: (to - from) / 1000,
@@ -228,7 +338,9 @@ export function lockWaits(loops: readonly Loop[], jobs: readonly LockJob[], now:
     for (const s of stretches) {
       if (s.to <= since || (s.to - s.from) / 1000 < LOCK_WAIT_MIN_SECONDS) continue;
       if ((jobWaits.get(l.id) ?? []).some((w) => w.from <= s.from && w.to >= s.to)) continue;
-      const { holders, unheld } = holdersOf(Math.max(s.from, since), s.to, running.filter((x) => sameLock({ machine: l.machine, lock: s.lock, project: l.project, job: null }, x.job)), null);
+      const group = lockGroupOf(l.machine, s.lock, l.project, null);
+      const lock = labeledLock(group, labels);
+      const { holders, unheld } = holdersOf(Math.max(s.from, since), s.to, running.filter((x) => sameLock({ machine: l.machine, lock, project: l.project, job: null }, x.job)), null);
       waits.push({
         id: `${l.id}@${new Date(s.from).toISOString()}`,
         kind: 'status',
@@ -237,7 +349,8 @@ export function lockWaits(loops: readonly Loop[], jobs: readonly LockJob[], now:
         project: l.project,
         machine: l.machine,
         job: null,
-        lock: s.lock,
+        lock,
+        group,
         from: new Date(s.from).toISOString(),
         to: new Date(s.to).toISOString(),
         seconds: (s.to - s.from) / 1000,
@@ -273,8 +386,27 @@ export function lockLoops(loops: readonly Loop[], jobs: readonly LockJob[], now:
   });
 }
 
-/** Everything the Locks tab shows, from the loops and the job history. */
-export function locksReport(loops: readonly Loop[], history: readonly LockJob[], now: number, days: number): LocksResponse {
+/** The jobs running now (started, not ended, not past their cap), the longest running first. */
+export function lockRunning(history: readonly LockJob[], now: number, labelList: readonly LockLabel[] = []): LockRunning[] {
+  return withLocks(history, labelMap(labelList))
+    .filter((j) => j.startedAt && loopJobEnd(j, now) === null)
+    .map((j) => ({
+      jobId: j.id,
+      loopId: j.loopId,
+      loop: j.loop,
+      project: j.project,
+      machine: j.machine,
+      job: j.name,
+      lock: j.eff,
+      group: lockGroupOf(j.machine, j.lock, j.project, j.name),
+      since: j.startedAt!,
+      ...withTask(j),
+    }))
+    .sort((a, b) => a.since.localeCompare(b.since));
+}
+
+/** Everything the Locks tab shows, from the loops, the job history and the person's names. */
+export function locksReport(loops: readonly Loop[], history: readonly LockJob[], now: number, days: number, labels: readonly LockLabel[] = []): LocksResponse {
   const since = now - days * 86_400_000;
   const jobs = mergeLockJobs(loops, history);
   const oldest = jobs.reduce<string | null>((min, j) => (min === null || j.queuedAt < min ? j.queuedAt : min), null);
@@ -284,8 +416,17 @@ export function locksReport(loops: readonly Loop[], history: readonly LockJob[],
     since: new Date(since).toISOString(),
     historySince: oldest,
     loops: lockLoops(loops, jobs, now, days).filter((l) => l.lockedSeconds > 0 || l.historySince !== null),
-    waits: lockWaits(loops, jobs, now, since),
+    waits: lockWaits(loops, jobs, now, since, labels),
+    running: lockRunning(jobs, now, labels),
+    labels: [...labels],
   };
+}
+
+/** The name a lock goes by on the tab and what it is: the person's latest for it, else the queue's name. */
+export function lockTitleOf(t: { machine: string; lock: string | null }, labels: readonly LockLabel[]): { name: string | null; about: string | null } {
+  if (!t.lock) return { name: null, about: null };
+  const mine = labels.filter((l) => l.machine === t.machine && lockName(l.name) === t.lock).sort((a, b) => b.at.localeCompare(a.at));
+  return { name: mine[0]?.name ?? t.lock, about: mine.find((l) => l.about)?.about ?? null };
 }
 
 // ---- Totals, for the tab ----
@@ -304,6 +445,17 @@ export interface LockHolderTotal {
   heldUp: { loopId: string; loop: string; seconds: number }[];
   /** Of `seconds`, the part from its jobs that never said they ended. */
   unendedSeconds: number;
+  /** The tasks its jobs were for, the most held first. */
+  tasks: LockTaskTotal[];
+}
+
+/** A task, and the others' wait its jobs held. */
+export interface LockTaskTotal extends LockTask {
+  /** The project of the jobs that were for it. */
+  project: string | null;
+  seconds: number;
+  /** The loops whose jobs were for it. */
+  loops: string[];
 }
 
 export interface LockTotal {
@@ -313,6 +465,16 @@ export interface LockTotal {
   project: string | null;
   job: string | null;
   lock: string | null;
+  /** What the tab calls it: the person's name, else the queue's; null while it has none. */
+  name: string | null;
+  /** What it is, where the person said. */
+  about: string | null;
+  /** The groups of jobs it's made of (the person can name each), the most waited first. */
+  groups: (LockGroup & { seconds: number; waits: number })[];
+  /** The jobs on it now. */
+  holding: LockRunning[];
+  /** The tasks of the jobs that held it, the most first. */
+  tasks: LockTaskTotal[];
   waits: number;
   open: number;
   /** All its waits added up (in the period). */
@@ -344,6 +506,7 @@ export interface LockSummary {
   waits: LockWait[];
   /** Jobs the queue never said ran: the Loops tab counts each as Locked until its cap. */
   neverStarted: LockWait[];
+  /** Every lock waited for in the period, the most first, then those held now that no one waited for. */
   locks: LockTotal[];
   holders: LockHolderTotal[];
   /** Loops that waited or were Locked by their days, the most held up first. */
@@ -362,13 +525,27 @@ function median(values: number[]): number {
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
+function addTask(into: LockTaskTotal[], task: LockTask | undefined, seconds: number, loop: string, project: string | null): void {
+  if (!task) return;
+  const had = into.find((t) => t.project === project && (task.key ? t.key === task.key : !t.key && t.title === task.title));
+  if (had) {
+    had.seconds += seconds;
+    if (!had.loops.includes(loop)) had.loops.push(loop);
+    if (task.from === 'queue') had.from = 'queue';
+    if (!had.title && task.title) had.title = task.title;
+  } else into.push({ ...task, project, seconds, loops: [loop] });
+}
+
+const sortedTasks = (list: LockTaskTotal[]): LockTaskTotal[] => list.sort((a, b) => b.seconds - a.seconds);
+
 function addHolders(into: Map<string, LockHolderTotal>, w: LockWait): void {
   for (const h of w.holders) {
     const key = `${h.loopId}\u0000${h.job}`;
-    const t = into.get(key) ?? { key, loopId: h.loopId, loop: h.loop, job: h.job, seconds: 0, waits: 0, heldUp: [], unendedSeconds: 0 };
+    const t = into.get(key) ?? { key, loopId: h.loopId, loop: h.loop, job: h.job, seconds: 0, waits: 0, heldUp: [], unendedSeconds: 0, tasks: [] };
     t.seconds += h.seconds;
     t.waits += 1;
     if (h.unended) t.unendedSeconds += h.seconds;
+    addTask(t.tasks, h.task, h.seconds, h.loop, h.project);
     const held = t.heldUp.find((x) => x.loopId === w.loopId);
     if (held) held.seconds += h.seconds;
     else t.heldUp.push({ loopId: w.loopId, loop: w.loop, seconds: h.seconds });
@@ -378,7 +555,10 @@ function addHolders(into: Map<string, LockHolderTotal>, w: LockWait): void {
 
 function sortedHolders(m: Map<string, LockHolderTotal>): LockHolderTotal[] {
   const list = [...m.values()];
-  for (const t of list) t.heldUp.sort((a, b) => b.seconds - a.seconds);
+  for (const t of list) {
+    t.heldUp.sort((a, b) => b.seconds - a.seconds);
+    sortedTasks(t.tasks);
+  }
   return list.sort((a, b) => b.seconds - a.seconds);
 }
 
@@ -395,6 +575,14 @@ function unionSeconds(spans: { from: number; to: number }[], since: number): num
   return total / 1000;
 }
 
+/** Whether a job running now is on a lock (as sameLock, for the totals). */
+function runsOn(t: Pick<LockTotal, 'machine' | 'lock' | 'project' | 'job'>, r: LockRunning): boolean {
+  if (r.machine !== t.machine) return false;
+  if (t.lock) return r.lock === t.lock;
+  if (t.job === null) return !r.group.lock && r.project === t.project;
+  return r.lock === null && r.project === t.project && r.job === t.job;
+}
+
 /** The totals the tab shows, for one project or all of them. */
 export function summarizeLocks(report: LocksResponse, project: string | null): LockSummary {
   const since = Date.parse(report.since);
@@ -402,17 +590,46 @@ export function summarizeLocks(report: LocksResponse, project: string | null): L
   const waits = mine.filter((w) => !w.neverStarted);
   const neverStarted = mine.filter((w) => w.neverStarted);
   const loops = report.loops.filter((l) => !project || l.project === project);
-  const locks = new Map<string, { total: LockTotal; holders: Map<string, LockHolderTotal>; seconds: number[] }>();
+  type Entry = { total: LockTotal; holders: Map<string, LockHolderTotal>; seconds: number[]; groups: Map<string, LockGroup & { seconds: number; waits: number }> };
+  const locks = new Map<string, Entry>();
   const holders = new Map<string, LockHolderTotal>();
   const byLoop = new Map<string, { waits: number; longest: number; holders: Map<string, LockHolderTotal>; spans: { from: number; to: number }[] }>();
   for (const w of waits) {
     const key = lockKey(w);
-    const entry = locks.get(key) ?? {
-      total: { key, machine: w.machine, project: w.lock ? null : w.project, job: w.lock ? null : w.job, lock: w.lock, waits: 0, open: 0, seconds: 0, longest: 0, median: 0, waiting: [], holders: [], unheld: 0, jobs: [] },
+    const entry: Entry = locks.get(key) ?? {
+      total: {
+        key,
+        machine: w.machine,
+        project: w.lock ? null : w.project,
+        job: w.lock ? null : w.job,
+        lock: w.lock,
+        ...lockTitleOf(w, report.labels ?? []),
+        groups: [],
+        holding: [],
+        tasks: [],
+        waits: 0,
+        open: 0,
+        seconds: 0,
+        longest: 0,
+        median: 0,
+        waiting: [],
+        holders: [],
+        unheld: 0,
+        jobs: [],
+      },
       holders: new Map<string, LockHolderTotal>(),
       seconds: [],
+      groups: new Map(),
     };
     const t = entry.total;
+    // Waits from before groups were kept stand for their own.
+    const wg = w.group ?? lockGroupOf(w.machine, w.lock, w.project, w.job);
+    const groupKey = lockKey(wg);
+    const group = entry.groups.get(groupKey) ?? { ...wg, seconds: 0, waits: 0 };
+    group.seconds += w.inPeriod;
+    group.waits += 1;
+    entry.groups.set(groupKey, group);
+    for (const h of w.holders) addTask(t.tasks, h.task, h.seconds, h.loop, h.project);
     t.waits += 1;
     if (w.open) t.open += 1;
     t.seconds += w.inPeriod;
@@ -440,15 +657,42 @@ export function summarizeLocks(report: LocksResponse, project: string | null): L
     addHolders(l.holders, w);
     byLoop.set(w.loopId, l);
   }
-  const lockTotals = [...locks.values()]
-    .map(({ total, holders: h, seconds }) => ({
+  const running = (report.running ?? []).filter((r) => !project || r.project === project);
+  const lockTotals: LockTotal[] = [...locks.values()]
+    .map(({ total, holders: h, seconds, groups }) => ({
       ...total,
+      groups: [...groups.values()].sort((a, b) => b.seconds - a.seconds),
+      holding: running.filter((r) => runsOn(total, r)),
+      tasks: sortedTasks(total.tasks),
       median: median(seconds),
       waiting: total.waiting.sort((a, b) => b.seconds - a.seconds),
       jobs: total.jobs.sort((a, b) => b.seconds - a.seconds),
       holders: sortedHolders(h),
     }))
     .sort((a, b) => b.seconds - a.seconds);
+  // Locks held now that no one waited for in the period: the tab still shows what's taken.
+  for (const r of running) {
+    const t = { machine: r.machine, lock: r.lock, project: r.lock ? null : r.project, job: r.lock ? null : r.job };
+    const key = lockKey(t);
+    if (lockTotals.some((x) => x.key === key)) continue;
+    lockTotals.push({
+      key,
+      ...t,
+      ...lockTitleOf(t, report.labels ?? []),
+      groups: [{ ...r.group, seconds: 0, waits: 0 }],
+      holding: running.filter((x) => runsOn(t, x)),
+      tasks: [],
+      waits: 0,
+      open: 0,
+      seconds: 0,
+      longest: 0,
+      median: 0,
+      waiting: [],
+      holders: [],
+      unheld: 0,
+      jobs: [],
+    });
+  }
   const loopTotals: LockLoopTotal[] = loops
     .map((l) => {
       const b = byLoop.get(l.id);

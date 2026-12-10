@@ -7,6 +7,7 @@ import {
   feedbackFromStored,
   LOCK_HISTORY_DAYS,
   type LockJob,
+  type LockLabel,
   type Agent,
   type AgentEvent,
   type AgentKind,
@@ -79,6 +80,7 @@ export interface Snapshot {
   crashes?: CrashRecord[];
   /** Missing in files saved before the Locks tab existed. */
   lockJobs?: LockJob[];
+  lockLabels?: LockLabel[];
   machineNames?: Record<string, string>;
   projectSettings?: ProjectSettingsRecord[];
   releaseSettings?: ReleaseSettingsRecord[];
@@ -107,6 +109,7 @@ export class MemoryStore implements Store {
   private taskProjects = new Map<string, TaskProject>();
   private crashes = new Map<string, CrashRecord>();
   private lockJobs = new Map<string, LockJob>();
+  private lockLabels: LockLabel[] = [];
   private machineNames: Record<string, string> = {};
   private projectSettings: ProjectSettingsRecord[] = [];
   private releaseSettings: ReleaseSettingsRecord[] = [];
@@ -140,6 +143,7 @@ export class MemoryStore implements Store {
       for (const c of snap.crashes ?? []) this.crashes.set(c.id, c);
       for (const j of snap.lockJobs ?? []) this.lockJobs.set(j.id, j);
       this.machineNames = snap.machineNames ?? {};
+      this.lockLabels = snap.lockLabels ?? [];
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
       this.loopDrafts = snap.loopDrafts ?? [];
@@ -184,6 +188,7 @@ export class MemoryStore implements Store {
       crashes: [...this.crashes.values()],
       lockJobs: [...this.lockJobs.values()],
       machineNames: this.machineNames,
+      lockLabels: this.lockLabels,
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
       loopDrafts: this.loopDrafts,
@@ -491,6 +496,13 @@ export class MemoryStore implements Store {
   }
   async putMachineNames(names: Record<string, string>) {
     this.machineNames = { ...names };
+    this.save();
+  }
+  async getLockLabels() {
+    return this.lockLabels.map((l) => ({ ...l }));
+  }
+  async putLockLabels(labels: LockLabel[]) {
+    this.lockLabels = labels.map((l) => ({ ...l }));
     this.save();
   }
   async getProjectSettings() {

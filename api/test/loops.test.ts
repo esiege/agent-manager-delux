@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   OWNER_WRITE_HEADER,
+  summarizeLocks,
   type CreateKeyResponse,
   type HeartbeatResponse,
   type Loop,
@@ -27,7 +28,7 @@ import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setAllLoops, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from '../src/handlers/loops';
-import { listLocks } from '../src/handlers/locks';
+import { labelLocks, listLocks } from '../src/handlers/locks';
 import { inbox } from '../src/handlers/messages';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -892,6 +893,48 @@ describe('loops', () => {
     expect(loop!.runs[0]!.segments!.find((s) => s.name === 'Locked')).toMatchObject({ lock: 'the device' });
     const body = (await call(listLocks, 'GET', '/api/v1/locks?days=1', { owner: true })).body as LocksResponse;
     expect(body.waits).toEqual([expect.objectContaining({ kind: 'status', lock: 'the device', seconds: 240 })]);
+  });
+
+  it('keeps the task a job is for, and the names the person gives groups of jobs', async () => {
+    const job = (body: Record<string, unknown>) => call(loopJob, 'POST', '/api/v1/loops/job', { key, body });
+    await send({ state: 'working', story: 'T-12: the boss arena' });
+    const { stored } = await run({ cadenceSeconds: 3600, status: 'Code' });
+    const other = (await run({ name: 'Boss pass', status: 'Code' })).stored;
+    // Boss pass tests 12:00–12:20 (for the task its queue names); Balance pass's build waits from 12:05.
+    const holder = ((await job({ loop: other.id, name: 'Tests', state: 'running', task: 'T-40' })).body as { stored: LoopJob }).stored;
+    expect(holder).toMatchObject({ task: 'T-40', taskFrom: 'queue' });
+    tick(5);
+    const waiter = ((await job({ loop: stored.id, name: 'Build', state: 'queued' })).body as { stored: LoopJob }).stored;
+    expect(waiter).toMatchObject({ task: 'T-12: the boss arena', taskFrom: 'story' });
+    tick(15);
+    await job({ job: holder.id, state: 'done' });
+    await job({ job: waiter.id, state: 'running' });
+    tick(5);
+    await job({ job: waiter.id, state: 'done' });
+    // Unnamed, Build and Tests are two locks: nothing held the build.
+    let body = (await call(listLocks, 'GET', '/api/v1/locks?days=1', { owner: true })).body as LocksResponse;
+    expect(body.waits.find((w) => w.id === waiter.id)).toMatchObject({ lock: null, holders: [], task: { key: 'T-12', title: 'the boss arena', from: 'story' } });
+    // Named one process, they're one lock: the tests held the build.
+    const groups = [
+      { machine: 'pc', project: null, job: 'Build' },
+      { machine: 'pc', project: null, job: 'Tests' },
+    ];
+    expect((await call(labelLocks, 'POST', '/api/v1/locks/label', { key, body: { groups, name: 'Unreal build' } })).status).toBe(401);
+    const res = await owner(labelLocks, '/api/v1/locks/label', { groups, name: 'Unreal  Engine build', about: 'Builds the game' });
+    expect(res.status).toBe(400);
+    const named = await owner(labelLocks, '/api/v1/locks/label', { groups: groups.map((g) => ({ ...g, project: 'Twisted Vanworld' })), name: 'Unreal  Engine build', about: 'Builds the game' });
+    expect(named.status).toBe(200);
+    body = (await call(listLocks, 'GET', '/api/v1/locks?days=1', { owner: true })).body as LocksResponse;
+    expect(body.labels).toHaveLength(2);
+    const wait = body.waits.find((w) => w.id === waiter.id)!;
+    expect(wait).toMatchObject({ lock: 'unreal engine build', group: { machine: 'pc', lock: null, project: 'Twisted Vanworld', job: 'Build' } });
+    expect(wait.holders).toEqual([expect.objectContaining({ loop: 'Boss pass', job: 'Tests', seconds: 900, task: { key: 'T-40', title: '', from: 'queue' } })]);
+    const lock = summarizeLocks(body, null).locks[0]!;
+    expect(lock).toMatchObject({ name: 'Unreal Engine build', about: 'Builds the game', tasks: [expect.objectContaining({ key: 'T-40', seconds: 900, loops: ['Boss pass'] })] });
+    // An empty name forgets them.
+    await owner(labelLocks, '/api/v1/locks/label', { groups: groups.map((g) => ({ ...g, project: 'Twisted Vanworld' })), name: '' });
+    body = (await call(listLocks, 'GET', '/api/v1/locks?days=1', { owner: true })).body as LocksResponse;
+    expect(body.labels).toEqual([]);
   });
 
   it("shows a job instead of Waiting while the agent is away from its run", async () => {

@@ -12,6 +12,7 @@ import {
   type Feedback,
   type KeyScope,
   type LockJob,
+  type LockLabel,
   type Loop,
   type MachineKey,
   type MachineHardware,
@@ -215,6 +216,10 @@ export interface Store {
   /** Nicknames by machine name. */
   getMachineNames(): Promise<Record<string, string>>;
   putMachineNames(names: Record<string, string>): Promise<void>;
+
+  /** The person's names for groups of jobs on the Locks tab (locks.ts). */
+  getLockLabels(): Promise<LockLabel[]>;
+  putLockLabels(labels: LockLabel[]): Promise<void>;
 
   /** Claude Code settings by project (projectSettings.ts). */
   getProjectSettings(): Promise<ProjectSettingsRecord[]>;

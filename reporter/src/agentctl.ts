@@ -286,7 +286,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       needed when the final message ends with a "Run:" or "Idle:" line, which ends it for free.
       --status names the run's time no status covered. A run that did something and named
       no status can't end without it.
-  agentctl loop job queue "<Build|Tests|Tour>" [--lock <name>] [--running] [--loop <loop id or name>] [--game <name>]
+  agentctl loop job queue "<Build|Tests|Tour>" [--lock <name>] [--task <key>] [--running] [--loop <loop id or name>] [--game <name>]
   agentctl loop job start <job id>
   agentctl loop job done <job id> [--failed]
       Work a run hands to a queue (a build, a test run, a tour waiting for a lock): queue prints
@@ -297,6 +297,8 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       job id from AGENT_MANAGER_JOB. --lock (or AGENT_MANAGER_LOCK) names the lock the job waits
       for: the process jobs take turns at ("unreal build", "unreal editor"). The Locks tab groups
       waits by it and shows which jobs held each lock; unnamed, each kind of job is one lock.
+      --task (or AGENT_MANAGER_TASK) names the task the job is for ("T-12"); without it, the
+      job takes the story the loop's session is on, which may be another of its tasks.
   agentctl loop comment "<loop name or id>" "<text>" [--game <name>]
       Leaves a comment on another loop, marked as from you (not the person). Its agent gets it
       at the loop's next run and answers with loop reply.
@@ -1218,7 +1220,7 @@ async function loopCommand(args: ParsedArgs) {
   if (verb === 'job') {
     const [action, ...args] = rest;
     const jobUsage =
-      'Usage: agentctl loop job queue "<Build|Tests|Tour>" [--lock <name>] [--running] [--loop <loop id or name>] [--game <name>]  (prints the job id)\n' +
+      'Usage: agentctl loop job queue "<Build|Tests|Tour>" [--lock <name>] [--task <key>] [--running] [--loop <loop id or name>] [--game <name>]  (prints the job id)\n' +
       '       agentctl loop job start <job id>\n' +
       '       agentctl loop job done <job id> [--failed]';
     const config = loadConfig();
@@ -1227,7 +1229,14 @@ async function loopCommand(args: ParsedArgs) {
       if (!name) throw new UsageError(jobUsage);
       const loop = await jobLoop(config, flags.loop ?? process.env.AGENT_MANAGER_LOOP, project);
       const lock = (flags.lock ?? process.env.AGENT_MANAGER_LOCK ?? '').trim();
-      const res = await post<WriteResponse<LoopJob>>(config, '/loops/job', { loop, name, state: 'running' in flags ? 'running' : 'queued', ...(lock ? { lock } : {}) });
+      const task = (flags.task ?? process.env.AGENT_MANAGER_TASK ?? '').trim();
+      const res = await post<WriteResponse<LoopJob>>(config, '/loops/job', {
+        loop,
+        name,
+        state: 'running' in flags ? 'running' : 'queued',
+        ...(lock ? { lock } : {}),
+        ...(task ? { task } : {}),
+      });
       for (const w of res.warnings) console.error(`Note: ${w}`);
       // Only the id on stdout, so a script can keep it: id=$(agentctl loop job queue Build)
       console.log(res.stored.id);

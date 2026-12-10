@@ -4,7 +4,7 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 31;
+export const INSTRUCTIONS_VERSION = 32;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-09';
 
@@ -1977,6 +1977,13 @@ export interface LoopJob {
   name: string;
   /** The lock it waits for, when the queue names it: the process jobs take turns at ("unreal build"). Jobs on one PC with one lock name wait for each other. */
   lock?: string;
+  /**
+   * The task it's for, as a story ("T-12: the boss arena"): the queue's `--task`, else the story its
+   * loop's session was on when it was queued. Missing on jobs from before these were kept.
+   */
+  task?: string;
+  /** Where `task` came from: the queue said so, or the session's story then. */
+  taskFrom?: 'queue' | 'story';
   state: LoopJobState;
   queuedAt: string;
   startedAt: string | null;
@@ -2039,6 +2046,8 @@ export interface LoopJobInput {
   name?: string;
   /** The lock it waits for ("unreal build"), given when it's queued. */
   lock?: string;
+  /** The task it's for ("T-12" or "T-12: the boss arena"), given when it's queued. */
+  task?: string;
   state: LoopJobState;
 }
 
