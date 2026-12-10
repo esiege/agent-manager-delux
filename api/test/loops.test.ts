@@ -905,14 +905,17 @@ describe('loops', () => {
     const { stored } = await run({ cadenceSeconds: 3600, status: 'Code' });
     const other = (await run({ name: 'Boss pass', status: 'Code' })).stored;
     // Boss pass tests 12:00–12:20 (for the task its queue names); Balance pass's build waits from 12:05.
-    const holder = ((await job({ loop: other.id, name: 'Tests', state: 'running', task: 'T-40' })).body as { stored: LoopJob }).stored;
-    expect(holder).toMatchObject({ task: 'T-40', taskFrom: 'queue' });
+    const holder = ((await job({ loop: other.id, name: 'Tests', state: 'running', task: 'T-40', reason: '  runs the   boss tests ' })).body as { stored: LoopJob }).stored;
+    expect(holder).toMatchObject({ task: 'T-40', taskFrom: 'queue', reason: 'runs the boss tests' });
     tick(5);
     const waiter = ((await job({ loop: stored.id, name: 'Build', state: 'queued' })).body as { stored: LoopJob }).stored;
     expect(waiter).toMatchObject({ task: 'T-12: the boss arena', taskFrom: 'story' });
+    expect(waiter.reason).toBeUndefined();
     tick(15);
+    // Running now, with what it does there; the waiter says what it does when it starts.
+    expect(((await call(listLocks, 'GET', '/api/v1/locks?days=1', { owner: true })).body as LocksResponse).running).toEqual([expect.objectContaining({ job: 'Tests', reason: 'runs the boss tests' })]);
     await job({ job: holder.id, state: 'done' });
-    await job({ job: waiter.id, state: 'running' });
+    expect(((await job({ job: waiter.id, state: 'running', reason: 'builds the arena' })).body as { stored: LoopJob }).stored.reason).toBe('builds the arena');
     tick(5);
     await job({ job: waiter.id, state: 'done' });
     // Unnamed, Build and Tests are two locks: nothing held the build.
@@ -932,7 +935,8 @@ describe('loops', () => {
     expect(body.labels).toHaveLength(2);
     const wait = body.waits.find((w) => w.id === waiter.id)!;
     expect(wait).toMatchObject({ lock: 'unreal engine build', group: { machine: 'pc', lock: null, project: 'Twisted Vanworld', job: 'Build' } });
-    expect(wait.holders).toEqual([expect.objectContaining({ loop: 'Boss pass', job: 'Tests', seconds: 900, task: { key: 'T-40', title: '', from: 'queue' } })]);
+    expect(wait).toMatchObject({ reason: 'builds the arena' });
+    expect(wait.holders).toEqual([expect.objectContaining({ loop: 'Boss pass', job: 'Tests', seconds: 900, task: { key: 'T-40', title: '', from: 'queue' }, reason: 'runs the boss tests' })]);
     const lock = summarizeLocks(body, null).locks[0]!;
     expect(lock).toMatchObject({ name: 'Unreal Engine build', about: 'Builds the game', tasks: [expect.objectContaining({ key: 'T-40', seconds: 900, loops: ['Boss pass'] })] });
     // An empty name forgets them.

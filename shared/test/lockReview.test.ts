@@ -59,6 +59,10 @@ describe('lock reviews', () => {
     const facts = lockReviewFacts('Game', summary, groups, 1, NOW);
     expect(facts).toContain('G2: the Tests jobs of Game on PC, not named · never waited');
     expect(facts).toContain('Jobs queued that never said they started');
+    // What the jobs said they do goes with them.
+    const said = locksReport([loop('a', 'Build loop', [{ ...builds[0]!, reason: 'records the trailer' }, builds[1]!])], [], NOW, 1);
+    const s = summarizeLocks(said, 'Game');
+    expect(lockReviewFacts('Game', s, lockReviewGroups(s), 1, NOW)).toContain('What its jobs said they do: Build: records the trailer.');
     // A job of another project, or one done before the period, isn't a group.
     expect(lockJobGroups(mergeLockJobs(loops, []), 'Other', 0)).toEqual([]);
     expect(lockJobGroups(mergeLockJobs(loops, []), 'Game', NOW)).toEqual([]);

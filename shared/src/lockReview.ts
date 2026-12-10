@@ -379,11 +379,23 @@ export function lockReviewFacts(project: string, summary: LockSummary, groups: r
       .slice(0, 3)
       .map((t) => `${t.key ? `${t.key} ` : ''}${line(t.title, 60)} ${lockSpan(t.seconds)}`)
       .join('; ');
-    const holdingNow = l.holding.map((r) => `${r.loop} · ${r.job} for ${lockSpan((now - Date.parse(r.since)) / 1000)}${r.task?.key ? ` (${r.task.key})` : ''}`).join(', ');
+    const holdingNow = l.holding
+      .map((r) => `${r.loop} · ${r.job} for ${lockSpan((now - Date.parse(r.since)) / 1000)}${r.task?.key ? ` (${r.task.key})` : ''}${r.reason ? `: ${line(r.reason, 80)}` : ''}`)
+      .join(', ');
+    // What the jobs on it said they do, the jobs that held it and those that waited.
+    const reasons = new Map<string, Set<string>>();
+    for (const w of summary.waits) {
+      if (lockKey(w) !== l.key) continue;
+      for (const x of [{ job: w.job, reason: w.reason }, ...w.holders]) {
+        if (x.job && x.reason) reasons.set(x.job, (reasons.get(x.job) ?? new Set()).add(line(x.reason, 80)));
+      }
+    }
+    for (const r of l.holding) if (r.reason) reasons.set(r.job, (reasons.get(r.job) ?? new Set()).add(line(r.reason, 80)));
+    const said = [...reasons].map(([job, set]) => `${job}: ${[...set].slice(0, 4).join('; ')}`).join(' | ');
     return (
       `- ${lockTotalText(l)}${l.name ? '' : ' (not named)'} on ${l.machine}${l.about ? `: ${line(l.about, 160)}` : ''}. Groups: ${l.groups.map((g) => `${idOf.get(lockKey(g)) ?? '?'} (${lockGroupText(g)})`).join(', ')}.\n` +
       `  ${plural(l.waits, 'wait')}, ${lockSpan(l.seconds)} in all, typical ${lockSpan(l.median)}, longest ${lockSpan(l.longest)}, nothing reported running ${share(l.unheld, l.seconds)}.` +
-      `${held ? `\n  Held most by: ${held}.` : ''}${waiting ? `\n  Who waited: ${waiting}.` : ''}${tasks ? `\n  Tasks of the jobs that held it: ${tasks}.` : ''}${holdingNow ? `\n  Holding it now: ${holdingNow}.` : ''}`
+      `${held ? `\n  Held most by: ${held}.` : ''}${waiting ? `\n  Who waited: ${waiting}.` : ''}${tasks ? `\n  Tasks of the jobs that held it: ${tasks}.` : ''}${holdingNow ? `\n  Holding it now: ${holdingNow}.` : ''}${said ? `\n  What its jobs said they do: ${said}.` : ''}`
     );
   });
   if (locks.length) parts.push(`Locks, the most waited for first:\n${locks.join('\n')}`);

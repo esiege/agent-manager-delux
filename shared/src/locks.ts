@@ -103,6 +103,8 @@ export interface LockHolder {
   unended?: boolean;
   /** The task it was for, where the job says. */
   task?: LockTask;
+  /** What it did with the lock, where the job says: "records the trailer". */
+  reason?: string;
 }
 
 export interface LockWait {
@@ -121,6 +123,8 @@ export interface LockWait {
   group: LockGroup;
   /** The task the job was for, where it says. */
   task?: LockTask;
+  /** What the job does with the lock, where it says. */
+  reason?: string;
   from: string;
   /** When it got the lock, or now while it still waits. */
   to: string;
@@ -182,6 +186,8 @@ export interface LockRunning {
   group: LockGroup;
   since: string;
   task?: LockTask;
+  /** What it does with the lock, where it says: "records the trailer". */
+  reason?: string;
 }
 
 /** The key a lock goes by: its PC and name, or for an unnamed one, its PC, project and kind of job. */
@@ -273,9 +279,10 @@ function holdersOf(from: number, to: number, running: Span[], exclude: string | 
   return { holders, unheld };
 }
 
-function withTask(j: LoopJob): { task?: LockTask } {
+/** The task a job is for and what it does with the lock, where it says. */
+function withTask(j: LoopJob): { task?: LockTask; reason?: string } {
   const task = lockTaskOf(j);
-  return task ? { task } : {};
+  return { ...(task ? { task } : {}), ...(j.reason ? { reason: j.reason } : {}) };
 }
 
 /**

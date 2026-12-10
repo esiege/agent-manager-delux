@@ -4,7 +4,7 @@
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 33;
+export const INSTRUCTIONS_VERSION = 34;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-09';
 
@@ -1986,11 +1986,16 @@ export interface LoopJob {
   task?: string;
   /** Where `task` came from: the queue said so, or the session's story then. */
   taskFrom?: 'queue' | 'story';
+  /** What it does with the lock, in a few words: "records the trailer", "runs the level tests", "checks the build's output". */
+  reason?: string;
   state: LoopJobState;
   queuedAt: string;
   startedAt: string | null;
   endedAt: string | null;
 }
+
+/** The most a job's reason keeps: a few words on what it does with the lock. */
+export const LOOP_JOB_REASON_LENGTH = 120;
 
 /** A job that never said it ended is counted as ended this long after it was queued. */
 export const LOOP_JOB_MAX_SECONDS = 6 * 3600;
@@ -2050,6 +2055,8 @@ export interface LoopJobInput {
   lock?: string;
   /** The task it's for ("T-12" or "T-12: the boss arena"), given when it's queued. */
   task?: string;
+  /** What it does with the lock ("records the trailer"), given when it's queued or starts. */
+  reason?: string;
   state: LoopJobState;
 }
 

@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **33** · Updated: **2026-12-09**
+Instructions version: **34** · Updated: **2026-12-09**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 34 · 2026-12-09
+
+- **Say what a queued job does with the lock.** The **Locks** tab now shows, beside each job holding or waiting for a lock, what it's doing there: running the tests, recording media, checking the build's output. Give it when you queue the job, in a few words: `agentctl loop job queue Tests --lock build --task T-12 --reason "runs the level tests"` (a script it starts can take it from `AGENT_MANAGER_REASON`, or give it when the job starts: `loop job start "$job" --reason "..."`). **If this project has a queue or lock script that reports jobs, have it pass the reason on**, with the lock and the task. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 33 · 2026-12-09
 
@@ -442,7 +446,7 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    runs on its own (a build, tests, a tour, a profile), report it, so the tab shows that time on
    the run instead of an empty bar: queued as "Locked", running as the job's name.
    ```bash
-   job=$(node "$HOME/.agent-manager/agentctl.js" loop job queue Build --lock build --task T-12)   # prints only the job id
+   job=$(node "$HOME/.agent-manager/agentctl.js" loop job queue Build --lock build --task T-12 --reason "builds the level for the tour")   # prints only the job id
    ```
    `--lock` (or `AGENT_MANAGER_LOCK`) names the lock the job waits for: the process jobs take
    turns at, such as the Unreal Engine build, the editor or a device. Give each process one
@@ -453,6 +457,9 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    names it too, with the name its jobs use: `loop status Locked --lock build`. `--task` (or
    `AGENT_MANAGER_TASK`) gives the key of the task the job is for; without it, the job takes
    the story the session is on when it's queued, which may be another of the loop's tasks.
+   `--reason` (or `AGENT_MANAGER_REASON`) says in a few words what the job does with the lock
+   ("runs the level tests", "records the trailer", "checks the build's output"): the tab shows
+   it beside the job, so the person sees why the lock is held.
    Then whatever runs the job (the lock or queue script) says when it gets the lock and starts,
    and when it's over:
    ```bash

@@ -7,6 +7,7 @@ import { LOCK_REVIEW_KINDS, LOCK_REVIEW_LIMITS, LOCK_REVIEW_QUESTIONS, type Lock
 import { checkLoopRunSettings } from './loopRunSettings';
 import { MAIN_SUBSCRIPTION, SUBSCRIPTION_ID, checkUsageReport, type SubscriptionUsageReport } from './subscriptions';
 import {
+  LOOP_JOB_REASON_LENGTH,
   AGENTCTL_UPDATE_STATUSES,
   AGENT_KINDS,
   ALERT_CHANNELS,
@@ -1501,6 +1502,8 @@ export function validateLoopJob(body: unknown): Result<LoopJobInput> {
       if (task) value.task = task;
       if (state === 'done' || state === 'failed') throw new Invalid('queue a job as queued or running; say it ended with its id');
     }
+    const reason = r.optionalString('reason', LOOP_JOB_REASON_LENGTH, { truncate: true })?.trim().replace(/\s+/g, ' ');
+    if (reason) value.reason = reason;
     ignoreExtra(r);
     return value;
   });
