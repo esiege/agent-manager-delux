@@ -637,7 +637,7 @@ Report work you repeat on a schedule to the Loops tab. At the start of every run
 - `POST /api/v1/loops/status` with `{"loop": "<id>", "status": "Build"}` (required: name one as each kind of work starts) says what the run is doing now, as a short category you reuse ("Build", "Tests", "Locked" while waiting for something another loop has, with `"lock": "editor"` to name what it waits for). The tab adds up the time in each. It lasts until the next status or the end of the run; `"status": null` ends it.
 - `POST /api/v1/loops/reply` with `{"loop": "<id>", "comment": "<comment id>", "text"}` answers a comment.
 - `GET /api/v1/loops` lists the loops.
-- `GET /api/v1/locks?days=1|7|30` lists the period's waits for locks (each with what ran on the lock meanwhile) and each loop's Locked time: what the Locks tab shows.
+- `GET /api/v1/locks?days=<days>` (5 minutes to 365 days; a part of a day for less, 0.0417 for an hour) lists the period's waits for locks (each with what ran on the lock meanwhile) and each loop's Locked time: what the Locks tab shows.
 
 ### Heartbeat for many agents: `POST $MANAGER_URL/api/v1/heartbeat`
 

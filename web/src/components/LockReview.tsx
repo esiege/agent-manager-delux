@@ -11,6 +11,7 @@ import {
   lockFindings,
   lockGroupText,
   lockOnly,
+  lockPeriodText,
   lockReviewIsOn,
   lockSpan,
   shortSpan,
@@ -40,7 +41,6 @@ const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
 const EFFORT_LABEL = { small: 'Small', medium: 'Medium', large: 'Large' } as const;
 const KIND_LABEL: Record<LockReviewKind, string> = { name: 'Name a lock', script: 'Script', loop: 'Loop', schedule: 'Schedule', other: 'Other' };
 const PICKED_KEY = 'am-lock-review-questions';
-const PERIOD_TEXT: Record<number, string> = { 1: 'the last 24 hours', 7: 'the last 7 days', 30: 'the last 30 days' };
 
 function savedQuestions(): string[] {
   const known = LOCK_REVIEW_QUESTIONS.map((q) => q.id as string);
@@ -162,7 +162,7 @@ function LockReviewPanel({
       <Tabs.Panel value="now">
         <Stack gap="md">
           <Text size="xs" c="dimmed">
-            What the numbers of {PERIOD_TEXT[days] ?? `the last ${days} days`} show for {name}, with no one asked.
+            What the numbers of the last {lockPeriodText(days)} show for {name}, with no one asked.
           </Text>
           <Findings findings={findings} empty="Nothing stands out in its numbers. A review can still read the lock scripts and say what holds the loops up on it." />
           {pending ? (
@@ -239,7 +239,7 @@ function AskForm({ project, lock, name, days, findings, again, onAsked }: { proj
         </Text>
         <Text size="sm">
           A fresh Claude Code session reviews {name} from {project}'s folder, on the PC of its latest session. It can only read: it changes nothing. It gets the lock's
-          numbers of {PERIOD_TEXT[days] ?? `the last ${days} days`} and the project's recent commits, and reads the lock and queue scripts and the loops' instructions.
+          numbers of the last {lockPeriodText(days)} and the project's recent commits, and reads the lock and queue scripts and the loops' instructions.
           {findings > 0 ? ` It is asked about each of the ${plural(findings, 'thing')} above.` : ''}
         </Text>
         <Accordion variant="contained" chevronPosition="left">
@@ -367,7 +367,7 @@ function ReviewList({ reviews, shown, onShow }: { reviews: LockReview[]; shown: 
                 {stamp(r.answeredAt ?? r.askedAt)}
               </Text>
               <Text span size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
-                {lockSpan(r.metrics.seconds)} waiting in {r.days === 1 ? '24 hours' : `${r.days} days`} · {plural(r.metrics.locks, 'lock')}
+                {lockSpan(r.metrics.seconds)} waiting in the last {lockPeriodText(r.days)} · {plural(r.metrics.locks, 'lock')}
               </Text>
               {r.failed ? (
                 <Text span size="xs" c="dimmed">

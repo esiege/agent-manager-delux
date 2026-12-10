@@ -2,7 +2,7 @@
 // Small mistakes that lose nothing important (too long, unknown fields) are warnings.
 
 import type { ProjectSettingsAck } from './projectSettings';
-import type { LockGroup, LockLabelInput } from './locks';
+import { lockPeriodDays, type LockGroup, type LockLabelInput } from './locks';
 import { LOCK_REVIEW_KINDS, LOCK_REVIEW_LIMITS, LOCK_REVIEW_QUESTIONS, type LockReviewAnswer, type LockReviewAnswerInput, type LockReviewAskInput, type LockReviewLaunchInput, type LockReviewQuestionId, type LockReviewSuggestion, type LockReviewSuggestionInput } from './lockReview';
 import { checkLoopRunSettings } from './loopRunSettings';
 import { MAIN_SUBSCRIPTION, SUBSCRIPTION_ID, checkUsageReport, type SubscriptionUsageReport } from './subscriptions';
@@ -1857,9 +1857,9 @@ export function validateLockReviewAsk(body: unknown): Result<LockReviewAskInput>
     const value: LockReviewAskInput = { project: taskProject(r, true)!, lock: lockGroupField(r.get('lock'), 'lock'), questions: [...new Set(questions as LockReviewQuestionId[])] };
     const extra = r.optionalString('extra', LOCK_REVIEW_LIMITS.extraLength)?.trim();
     if (extra) value.extra = extra;
-    const days = r.optionalInt('days', 1, 30);
+    const days = r.optionalNumber('days', 0, 366);
     if (days !== undefined) {
-      if (![1, 7, 30].includes(days)) throw new Invalid('days must be 1, 7 or 30');
+      if (lockPeriodDays(days) === null) throw new Invalid('days must be from 5 minutes (0.0035) to 365');
       value.days = days;
     }
     ignoreExtra(r);

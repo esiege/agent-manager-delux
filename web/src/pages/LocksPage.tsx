@@ -5,7 +5,6 @@
 import {
   LIMITS,
   LOCK_HISTORY_DAYS,
-  LOCK_PERIODS,
   LOOP_JOB_MAX_SECONDS,
   lockKey,
   lockProjectOf,
@@ -32,7 +31,6 @@ import {
   Group,
   Modal,
   Paper,
-  SegmentedControl,
   Select,
   SimpleGrid,
   Stack,
@@ -47,18 +45,20 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { LockReviewButton } from '../components/LockReview';
 import { PageHeader } from '../components/PageHeader';
+import { TaskPeriodPicker } from '../components/TaskPeriodPicker';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
 import { formatHours } from '../lib/reporting';
+import { parsePeriod, type TaskPeriod } from '../lib/taskMetrics';
 import { taskPath } from '../lib/tasks';
 import { formatStamp } from '../lib/time';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
 
 const POLL_MS = 60_000;
-const DEFAULT_DAYS = 7;
-const PERIOD_LABEL: Record<number, string> = { 1: '24 hours', 7: '7 days', 30: '30 days' };
+/** The period the tab opens on (TaskPeriodPicker's value): 7 days. */
+const DEFAULT_PERIOD = '7';
 const NUMERIC = { fontVariantNumeric: 'tabular-nums' } as const;
 /** Waits shown in a lock's list before "Show all". */
 const WAITS_SHOWN = 12;
@@ -241,7 +241,7 @@ function Bottlenecks({ summary }: { summary: LockSummary }) {
   );
 }
 
-function HeldUp({ summary, since, days }: { summary: LockSummary; since: number; days: number }) {
+function HeldUp({ summary, since, periodText }: { summary: LockSummary; since: number; periodText: string }) {
   // Loops with no wait known one by one: Locked only by their days, or only jobs that never ran (under What the numbers miss).
   const rows = summary.loops.filter((l) => l.waits > 0);
   const max = rows[0]?.heldUpSeconds ?? 0;
@@ -267,7 +267,7 @@ function HeldUp({ summary, since, days }: { summary: LockSummary; since: number;
             }
             seconds={l.heldUpSeconds}
             max={max}
-            tip={`${l.name} waited for a lock ${span(l.heldUpSeconds)} of the last ${PERIOD_LABEL[days]}`}
+            tip={`${l.name} waited for a lock ${span(l.heldUpSeconds)} of the last ${periodText}`}
             detail={
               <>
                 {l.waits} {l.waits === 1 ? 'wait' : 'waits'}
@@ -300,10 +300,30 @@ function HeldUp({ summary, since, days }: { summary: LockSummary; since: number;
   );
 }
 
-/** Wait time per hour (24 hours), per 6 hours (7 days) or per day (30 days): when the locks are busiest. */
+/** The chart's columns for a period: a minute each up to 15 minutes, then 5 or 15 minutes, an hour, 6 hours, a day, a week. */
+function whenStep(days: number): { ms: number; unit: string } {
+  const minutes = days * 1440;
+  const [step, unit] =
+    minutes <= 15 + 1e-6
+      ? [1, 'minute']
+      : minutes <= 60 + 1e-6
+        ? [5, '5 minutes']
+        : minutes <= 360 + 1e-6
+          ? [15, '15 minutes']
+          : days <= 2 + 1e-9
+            ? [60, 'hour']
+            : days <= 7 + 1e-9
+              ? [360, '6 hours']
+              : days <= 31 + 1e-9
+                ? [1440, 'day']
+                : [10_080, 'week'];
+  return { ms: (step as number) * 60_000, unit: unit as string };
+}
+
+/** Wait time per part of the period (whenStep): when the locks are busiest. */
 function When({ waits, since, now, days }: { waits: LockWait[]; since: number; now: number; days: number }) {
-  const step = (days === 1 ? 1 : days === 7 ? 6 : 24) * 3_600_000;
-  const count = Math.ceil((now - since) / step);
+  const { ms: step, unit } = whenStep(days);
+  const count = Math.max(1, Math.ceil((now - since) / step - 1e-9));
   const buckets = Array.from({ length: count }, (_, i) => ({ from: since + i * step, to: Math.min(now, since + (i + 1) * step), seconds: 0, loops: new Set<string>() }));
   for (const w of waits) {
     const from = Math.max(Date.parse(w.from), since);
@@ -318,7 +338,6 @@ function When({ waits, since, now, days }: { waits: LockWait[]; since: number; n
   }
   const max = Math.max(...buckets.map((b) => b.seconds), 0);
   if (max === 0) return null;
-  const unit = days === 1 ? 'hour' : days === 7 ? '6 hours' : 'day';
   return (
     <Paper withBorder radius="md" p="md">
       <Group justify="space-between" mb={6}>
@@ -867,9 +886,11 @@ function Gaps({ summary }: { summary: LockSummary }) {
 export function LocksPage() {
   const { params, update } = useUrlState();
   const project = params.get('project');
-  const asked = Number(params.get('days'));
-  const days = (LOCK_PERIODS as readonly number[]).includes(asked) ? asked : DEFAULT_DAYS;
-  const { data, error, updatedAt, refresh } = usePolling<LocksResponse>(`locks:${days}`, (signal) => api.locks(days, signal), { intervalMs: POLL_MS });
+  // The period as on the Tasks tab (1 h to a year, or a custom length); an old link's ?days=1|7|30 still works.
+  const periodParam = params.get('period') ?? params.get('days');
+  const period: TaskPeriod = useMemo(() => parsePeriod(periodParam) ?? parsePeriod(DEFAULT_PERIOD)!, [periodParam]);
+  const days = period.days;
+  const { data, error, updatedAt, refresh } = usePolling<LocksResponse>(`locks:${period.value}`, (signal) => api.locks(days, signal), { intervalMs: POLL_MS });
   const projects = useMemo(() => [...new Set((data?.loops ?? []).map((l) => l.project).filter((p): p is string => Boolean(p)))].sort((a, b) => a.localeCompare(b)), [data]);
   const summary = useMemo(() => (data ? summarizeLocks(data, project) : null), [data, project]);
   const since = data ? Date.parse(data.since) : 0;
@@ -878,18 +899,15 @@ export function LocksPage() {
   const openCount = summary?.waits.filter((w) => w.open).length ?? 0;
   // Loops that waited whose jobs are known one by one only from after the period's start.
   const partial = (summary?.loops ?? []).filter((l) => l.waits > 0 && l.historySince && Date.parse(l.historySince) > since);
+  // Longer than the manager keeps jobs: the waits go back only that far.
+  const pastHistory = days > LOCK_HISTORY_DAYS;
   const [naming, setNaming] = useState<LockTotal | null>(null);
 
   return (
     <>
       <PageHeader title="Locks">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
-        <SegmentedControl
-          aria-label="Period"
-          value={String(days)}
-          onChange={(v) => update({ days: v === String(DEFAULT_DAYS) ? null : v })}
-          data={LOCK_PERIODS.map((d) => ({ value: String(d), label: PERIOD_LABEL[d]! }))}
-        />
+        <TaskPeriodPicker period={period} onChange={(v) => update({ period: v === DEFAULT_PERIOD ? null : v, days: null })} />
         {projects.length > 1 && <Select aria-label="Project" placeholder="All projects" data={projects} value={project} onChange={(value) => update({ project: value })} clearable searchable w={200} />}
       </PageHeader>
       {!data || !summary ? (
@@ -910,10 +928,17 @@ export function LocksPage() {
       ) : (
         <>
           <Text size="sm" c="dimmed" mb="md">
-            Each time a loop waited for a lock in the last {PERIOD_LABEL[days]}: a job it queued before the job ran, or the loop saying it was Locked. What ran on the lock
+            Each time a loop waited for a lock in the last {period.text}: a job it queued before the job ran, or the loop saying it was Locked. What ran on the lock
             meanwhile shares the wait, evenly at each moment.
           </Text>
-          {partial.length > 0 && (
+          {pastHistory ? (
+            <Alert variant="light" color="gray" icon={<IconInfoCircle size={18} />} mb="md" p="xs">
+              <Text size="sm">
+                The manager keeps each job for {LOCK_HISTORY_DAYS} days, so the waits here go back only that far
+                {data.historySince ? `, to ${formatStamp(data.historySince)}` : ''}. Each loop's Locked time on the Loops tab covers the whole period, by day.
+              </Text>
+            </Alert>
+          ) : partial.length > 0 && (
             <Alert variant="light" color="gray" icon={<IconInfoCircle size={18} />} mb="md" p="xs">
               <Text size="sm">
                 Some loops' waits go back only as far as the latest 60 jobs each loop keeps ({partial.map((l) => `${l.name} since ${formatStamp(l.historySince)}`).slice(0, 4).join(', ')}
@@ -946,7 +971,7 @@ export function LocksPage() {
               <Bottlenecks summary={summary} />
             </Section>
             <Section title="Held up" about="How long each loop waited for a lock (waits at the same time count once).">
-              <HeldUp summary={summary} since={since} days={days} />
+              <HeldUp summary={summary} since={since} periodText={period.text} />
             </Section>
           </SimpleGrid>
           <Section title="Locks" about="Every lock waited for in the period, the busiest first.">

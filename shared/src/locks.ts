@@ -24,8 +24,25 @@ export interface LockJob extends LoopJob {
 
 /** A wait shorter than this is the queue's own round trip, not a loop held up. */
 export const LOCK_WAIT_MIN_SECONDS = 10;
-/** Periods the tab offers, in days. */
-export const LOCK_PERIODS = [1, 7, 30] as const;
+/** The shortest and longest period the tab looks back over, in days (5 minutes to a year, as the Tasks tab). */
+export const LOCK_MIN_DAYS = 5 / 1440;
+export const LOCK_MAX_DAYS = 365;
+
+/** A period asked for, in days, if it's one the tab offers: any length from 5 minutes to a year. */
+export function lockPeriodDays(asked: unknown): number | null {
+  const days = typeof asked === 'string' && asked.trim() ? Number(asked) : asked;
+  return typeof days === 'number' && Number.isFinite(days) && days >= LOCK_MIN_DAYS - 1e-9 && days <= LOCK_MAX_DAYS + 1e-9 ? days : null;
+}
+
+/** A period in words, after "the last": "hour", "45 minutes", "24 hours", "7 days", "year". */
+export function lockPeriodText(days: number): string {
+  const minutes = Math.round(days * 1440);
+  if (minutes === 1440) return '24 hours';
+  if (minutes === 365 * 1440) return 'year';
+  if (minutes % 1440 === 0) return `${minutes / 1440} days`;
+  if (minutes % 60 === 0) return minutes === 60 ? 'hour' : `${minutes / 60} hours`;
+  return minutes === 1 ? 'minute' : `${minutes} minutes`;
+}
 /** How long the history keeps a job: the longest period, and its longest wait (a job's cap) before it. */
 export const LOCK_HISTORY_DAYS = 31;
 
@@ -157,9 +174,10 @@ export interface LockLoop {
   historySince: string | null;
 }
 
-/** GET /api/v1/locks?days=<1|7|30>, as the owner. */
+/** GET /api/v1/locks?days=<days, 5 minutes to a year: 0.0416 for an hour>, as the owner. */
 export interface LocksResponse {
   now: string;
+  /** The period, in days: a part of one for less (an hour is 1/24). */
   days: number;
   /** The start of the period. */
   since: string;
@@ -371,24 +389,29 @@ export function lockWaits(loops: readonly Loop[], history: readonly LockJob[], n
   return waits.sort((a, b) => b.to.localeCompare(a.to) || b.from.localeCompare(a.from));
 }
 
-/** The first UTC day ("2026-12-09") of a period of `days` days ending today, as the Loops tab counts days. */
+/** The first UTC day ("2026-12-09") of a period of `days` days ending today (whole days, rounded up), as the Loops tab counts days. */
 export function lockFirstDay(now: number, days: number): string {
-  return new Date(now - (days - 1) * 86_400_000).toISOString().slice(0, 10);
+  return new Date(now - (Math.max(1, Math.ceil(days - 1e-9)) - 1) * 86_400_000).toISOString().slice(0, 10);
 }
 
-/** Each loop's Locked time over the period by its days, with a Locked status going on now, and how far back its jobs are known. */
+/**
+ * Each loop's Locked time over the period by its days, with a Locked status going on now (its part
+ * in the period), and how far back its jobs are known. A period under a day counts only the status
+ * going on now: a day's total can't tell which of its hours it was in.
+ */
 export function lockLoops(loops: readonly Loop[], jobs: readonly LockJob[], now: number, days: number): LockLoop[] {
   const firstDay = lockFirstDay(now, days);
+  const byDay = days >= 1 - 1e-9;
   const oldest = new Map<string, string>();
   for (const j of jobs) if (!oldest.has(j.loopId) || j.queuedAt < oldest.get(j.loopId)!) oldest.set(j.loopId, j.queuedAt);
   return loops.map((l) => {
     let lockedSeconds = 0;
-    for (const [day, d] of Object.entries(l.days ?? {})) {
+    for (const [day, d] of byDay ? Object.entries(l.days ?? {}) : []) {
       if (day < firstDay) continue;
       for (const [name, seconds] of Object.entries(d.statusSeconds)) if (shownLoopStatus(name) === LOOP_STATUS_LOCKED) lockedSeconds += seconds;
     }
     const open = l.runs[0] && !l.runs[0].endedAt ? l.runs[0] : null;
-    if (open && l.status && !l.status.auto && shownLoopStatus(l.status.name) === LOOP_STATUS_LOCKED) lockedSeconds += Math.max(0, (now - Date.parse(l.status.since)) / 1000);
+    if (open && l.status && !l.status.auto && shownLoopStatus(l.status.name) === LOOP_STATUS_LOCKED) lockedSeconds += Math.max(0, Math.min(now - Date.parse(l.status.since), days * 86_400_000) / 1000);
     return { id: l.id, name: l.name, project: l.project, machine: l.machine, lockedSeconds, historySince: oldest.get(l.id) ?? null };
   });
 }
