@@ -2,6 +2,7 @@
 // Small mistakes that lose nothing important (too long, unknown fields) are warnings.
 
 import type { ProjectSettingsAck } from './projectSettings';
+import type { LockGroup, LockLabelInput } from './locks';
 import { checkLoopRunSettings } from './loopRunSettings';
 import { MAIN_SUBSCRIPTION, SUBSCRIPTION_ID, checkUsageReport, type SubscriptionUsageReport } from './subscriptions';
 import {
@@ -1432,6 +1433,28 @@ function lockField(r: Reader): string | undefined {
   return lockName(r.optionalString('lock', 200, { truncate: true }));
 }
 
+/** POST /api/v1/locks/label: the groups of jobs to name (one lock), the name ("" forgets theirs), and what it is. */
+export function validateLockLabel(body: unknown): Result<LockLabelInput> {
+  return run(body, 'a lock name', (r) => {
+    const raw = r.get('groups');
+    if (!Array.isArray(raw) || raw.length === 0 || raw.length > 50) throw new Invalid('groups must list 1 to 50 groups of jobs: {"machine", "lock"} or {"machine", "project", "job"}');
+    const groups: LockGroup[] = raw.map((g, i) => {
+      if (!isObject(g)) throw new Invalid(`groups[${i}] must be an object`);
+      const gr = new Reader(g, `groups[${i}]`);
+      const machine = gr.requiredString('machine', LIMITS.idLength);
+      const lock = lockName(gr.optionalString('lock', 200, { truncate: true })) ?? null;
+      const project = gr.optionalString('project', LIMITS.idLength)?.trim() || null;
+      const job = gr.optionalString('job', LIMITS.loopStatusLength)?.trim() || null;
+      if (!lock && !project) throw new Invalid(`groups[${i}] needs a lock, or the project (and kind of job) of an unnamed one`);
+      return lock ? { machine, lock, project: null, job: null } : { machine, lock: null, project, job };
+    });
+    const name = (r.optionalString('name', LIMITS.lockNameLength) ?? '').trim().replace(/\s+/g, ' ');
+    const about = r.optionalString('about', LIMITS.storyLength, { truncate: true })?.trim() || null;
+    ignoreExtra(r);
+    return { groups, name, about: name ? about : null };
+  });
+}
+
 /** A loop status, cut to its category; a sentence is refused, or with `lenient` dropped with a warning. */
 function statusField(r: Reader, field = 'status', lenient = false): string | undefined {
   const status = r.optionalString(field, LIMITS.loopStatusLength, { truncate: true })?.trim();
@@ -1473,6 +1496,8 @@ export function validateLoopJob(body: unknown): Result<LoopJobInput> {
       value.name = name;
       const lock = lockField(r);
       if (lock) value.lock = lock;
+      const task = r.optionalString('task', LIMITS.storyLength, { truncate: true })?.trim().replace(/\s+/g, ' ');
+      if (task) value.task = task;
       if (state === 'done' || state === 'failed') throw new Invalid('queue a job as queued or running; say it ended with its id');
     }
     ignoreExtra(r);

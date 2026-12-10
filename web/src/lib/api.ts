@@ -51,6 +51,8 @@ import {
   type LoopView,
   type LoopsResponse,
   type LocksResponse,
+  type LockLabel,
+  type LockLabelInput,
   type SubscriptionsInput,
   type SignInInput,
   type SignInRequest,
@@ -219,6 +221,7 @@ export const api = {
   loops: (signal?: AbortSignal) => request<LoopsResponse>('/loops', { signal }),
   /** The waits for locks over the last `days` days (1, 7 or 30), and each loop's Locked time. */
   locks: (days: number, signal?: AbortSignal) => request<LocksResponse>(`/locks?days=${days}`, { signal }),
+  labelLocks: (input: LockLabelInput) => request<{ labels: LockLabel[] }>('/locks/label', { method: 'POST', body: input }),
   /** What the agent did during one run of a loop. */
   loopRun: (loop: string, run: string, signal?: AbortSignal) =>
     request<LoopRunDetailResponse>(`/loops/run?loop=${encodeURIComponent(loop)}&run=${encodeURIComponent(run)}`, { signal }),

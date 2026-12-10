@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lockName, locksReport, summarizeLocks, validateLoopJob, validateLoopStatus, type Loop, type LoopJob } from '../src';
+import { lockName, lockTaskOf, locksReport, summarizeLocks, validateLockLabel, validateLoopJob, validateLoopStatus, type LockLabel, type Loop, type LoopJob } from '../src';
 
 const T0 = Date.parse('2026-12-09T10:00:00Z');
 const at = (min: number) => new Date(T0 + min * 60_000).toISOString();
@@ -200,5 +200,76 @@ describe('lock names', () => {
     expect(bare.ok && bare.value.lock).toBeUndefined();
     const other = validateLoopStatus({ loop: loopId, status: 'Build', lock: 'editor' });
     expect(other.ok && other.value.lock).toBeUndefined();
+  });
+});
+
+describe("the person's names and the tasks", () => {
+  const label = (job: string | null, name: string, about: string | null = null): LockLabel => ({ machine: 'PC', lock: null, project: 'Game', job, name, about, at: at(0) });
+
+  it('makes the groups given one name one lock, called by that name', () => {
+    // A's build waits 0–30 while B's tests run: named one process, the tests held the build.
+    const a = loop('a', 'A loop', [{ ...job('1', 'Build', 0, 30, 40), task: 'T-12: the arena', taskFrom: 'story' }]);
+    const b = loop('b', 'B loop', [{ ...job('2', 'Tests', 0, 0, 30), task: 'T-40', taskFrom: 'queue' }]);
+    const labels = [label('Build', 'Unreal Engine build', 'Builds the game'), label('Tests', 'Unreal Engine build')];
+    const report = locksReport([a, b], [], NOW, 1, labels);
+    const w = report.waits.find((x) => x.loopId === a.id)!;
+    expect(w).toMatchObject({ lock: 'unreal engine build', group: { lock: null, project: 'Game', job: 'Build' }, task: { key: 'T-12', title: 'the arena', from: 'story' } });
+    expect(w.holders).toEqual([expect.objectContaining({ loop: 'B loop', job: 'Tests', task: { key: 'T-40', title: '', from: 'queue' } })]);
+    const [lock] = summarizeLocks(report, null).locks;
+    expect(lock).toMatchObject({ name: 'Unreal Engine build', about: 'Builds the game', lock: 'unreal engine build', project: null, job: null });
+    expect(lock!.groups.map((g) => g.job)).toEqual(['Build']);
+    expect(lock!.tasks).toEqual([expect.objectContaining({ key: 'T-40', project: 'Game', seconds: 1800, loops: ['B loop'] })]);
+  });
+
+  it("merges a group into a lock the queue named, and keeps a loop's unnamed Locked waiting on any of its project's jobs", () => {
+    const a = loop('a', 'A loop', [job('1', 'Build', 0, 30, 40)]);
+    const b = loop('b', 'B loop', [job('2', 'Tests', 0, 0, 30, 'unreal build')]);
+    const c = loop('c', 'C loop', [], {
+      runs: [{ id: 'r', agentId: 'x', startedAt: at(0), endedAt: at(40), note: null, idle: false, usage: [], segments: [{ name: 'Locked', from: at(0), to: at(20) }] }] as unknown as Loop['runs'],
+    });
+    const report = locksReport([a, b, c], [], NOW, 1, [label('Build', 'Unreal build')]);
+    expect(report.waits.find((x) => x.loopId === a.id)!.holders.map((h) => h.loop)).toEqual(['B loop']);
+    // C said Locked with no name: Build is named now, but it may still have waited for it.
+    const cw = report.waits.find((x) => x.loopId === c.id)!;
+    expect(cw.lock).toBeNull();
+    expect(cw.holders.map((h) => h.loop)).toEqual([]);
+    expect(Math.round(cw.unheld)).toBe(20 * 60);
+  });
+
+  it('shows what holds each lock now, also one no one waited for', () => {
+    const a = loop('a', 'A loop', [{ ...job('1', 'Build', 260, 260, null), task: 'Task 1763: films' }]);
+    const report = locksReport([a], [], NOW, 1);
+    expect(report.running).toEqual([expect.objectContaining({ loop: 'A loop', job: 'Build', lock: null, since: at(260), task: { key: 'T-1763', title: 'films', from: 'story' } })]);
+    const [lock] = summarizeLocks(report, null).locks;
+    expect(lock).toMatchObject({ waits: 0, name: null, project: 'Game', job: 'Build' });
+    expect(lock!.holding.map((r) => r.loop)).toEqual(['A loop']);
+  });
+
+  it('reads the task from a story', () => {
+    expect(lockTaskOf({ task: 'O-008: one call for AnalyzeVision' })).toEqual({ key: 'O-008', title: 'one call for AnalyzeVision', from: 'story' });
+    expect(lockTaskOf({ task: 'Polish the arena', taskFrom: 'queue' })).toEqual({ key: null, title: 'Polish the arena', from: 'queue' });
+    expect(lockTaskOf({})).toBeUndefined();
+  });
+
+  it('checks a name the person gives', () => {
+    const ok = validateLockLabel({ groups: [{ machine: 'PC', project: 'Game', job: 'Build' }, { machine: 'PC', lock: ' Unreal  Build ' }], name: ' Unreal  Engine build ', about: 'x' });
+    expect(ok.ok && ok.value).toEqual({
+      groups: [
+        { machine: 'PC', lock: null, project: 'Game', job: 'Build' },
+        { machine: 'PC', lock: 'unreal build', project: null, job: null },
+      ],
+      name: 'Unreal Engine build',
+      about: 'x',
+    });
+    expect(validateLockLabel({ groups: [], name: 'x' }).ok).toBe(false);
+    expect(validateLockLabel({ groups: [{ machine: 'PC' }], name: 'x' }).ok).toBe(false);
+    expect(validateLockLabel({ groups: [{ machine: 'PC', lock: 'a' }], name: 'x'.repeat(41) }).ok).toBe(false);
+    const cleared = validateLockLabel({ groups: [{ machine: 'PC', lock: 'a' }], name: '', about: 'kept?' });
+    expect(cleared.ok && cleared.value).toMatchObject({ name: '', about: null });
+  });
+
+  it('takes the task a queue gives with the job', () => {
+    const r = validateLoopJob({ loop: 'a'.repeat(32), name: 'Build', state: 'queued', task: '  T-12:  the arena ' });
+    expect(r.ok && r.value.task).toBe('T-12: the arena');
   });
 });

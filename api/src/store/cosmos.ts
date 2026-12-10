@@ -31,6 +31,7 @@ import {
   type LoopDraft,
   type Feedback,
   type LockJob,
+  type LockLabel,
   type Loop,
   type PerfSample,
   type PerfSession,
@@ -580,6 +581,13 @@ export class CosmosStore implements Store {
   async putMachineNames(names: Record<string, string>) {
     await (await this.c('settings')).items.upsert({ id: MACHINE_NAMES_ID, names });
   }
+  async getLockLabels() {
+    const doc = await this.read<{ id: string; labels: LockLabel[] }>('settings', LOCK_LABELS_ID, LOCK_LABELS_ID);
+    return doc?.labels ?? [];
+  }
+  async putLockLabels(labels: LockLabel[]) {
+    await (await this.c('settings')).items.upsert({ id: LOCK_LABELS_ID, labels });
+  }
   async getProjectSettings() {
     const doc = await this.read<{ id: string; records: ProjectSettingsRecord[] }>('settings', PROJECT_SETTINGS_ID, PROJECT_SETTINGS_ID);
     return doc?.records ?? [];
@@ -640,6 +648,7 @@ export class CosmosStore implements Store {
 
 const UPDATE_REQUEST_ID = 'agentctl-update-request';
 const MACHINE_NAMES_ID = 'machine-names';
+const LOCK_LABELS_ID = 'lock-labels';
 const PROJECT_SETTINGS_ID = 'project-settings';
 const LOOP_DRAFTS_ID = 'loop-drafts';
 const RELEASE_SETTINGS_ID = 'release-settings';
