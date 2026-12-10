@@ -864,6 +864,19 @@ describe('playtest notes filed as tasks', () => {
     expect(res.stored.history.at(-1)!.note).toBe(`${made}: The jungle highways are boring`);
   });
 
+  it('links a task made for a note back to it as its own when the note lost the link, and no stray second one', async () => {
+    const note = await noteOnRelease();
+    const made = note.tasks![0]!;
+    // A catch-up cut short: the task stored, the note not.
+    const { tasks: _t, ...lost } = (await ctx.store.getFeedback(note.id))!;
+    await ctx.store.putFeedback(lost);
+    const madeTask = (await ctx.store.getTask(taskId('Twisted Vanworld', made.key)))!;
+    await ctx.store.putTask({ ...madeTask, id: taskId('Twisted Vanworld', 'T-77'), key: 'T-77' });
+    const res = (await call(linkFeedbackTasks, 'POST', '/api/v1/feedback/link-tasks', { key })).body as FeedbackLinkTasksResponse;
+    expect(res).toMatchObject({ linked: 1, filed: 0, made: 0 });
+    expect((await notes()).feedback[0]).toMatchObject({ status: 'sent', tasks: [{ key: made.key, made: true }] });
+  });
+
   it('gives each note still being worked on a task when catching up, once', async () => {
     const working = await forgetMadeTask(await noteOnRelease('Bendier roads'));
     await status({ id: working.id, status: 'implementing' });
