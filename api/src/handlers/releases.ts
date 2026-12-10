@@ -30,6 +30,7 @@ import {
   type IncomingReleasesResponse,
   type PlanStory,
   type ReleasePlan,
+  type ReleaseCancelResponse,
   type ReleaseRequest,
   type ReleaseRequestResponse,
   type ReleaseSettingsRecord,
@@ -48,6 +49,7 @@ import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Hand
 import type { MediaStore } from '../store/media';
 import { fileName, looksLike, moveReleaseNotes, parseRange, playtestNote } from './feedback';
 import { postOwnerComment } from './loops';
+import { queueMessage, whyNoMessages } from './messages';
 import { postComment, projectOf, taskProjectId } from './taskProjects';
 import { addOwnerTask, finishTask, taskId, taskPage } from './tasks';
 
@@ -543,6 +545,50 @@ export const releasePlan: Handler = async (req, ctx) => {
   if (!game && agentId) game = (await ctx.store.getAgent(agentId))?.project ?? null;
   if (!game || game.length > LIMITS.idLength) throw new HttpError(400, 'game is required: the game or app to plan the next release of');
   return ok(await planFor(ctx, game, params.get('product')?.trim() || null));
+};
+
+/**
+ * POST /api/v1/releases/cancel {"game"}, as the owner (Cancel, on an incoming release): takes back a
+ * request for a release. Its task is dropped, and those asked are told not to release: the lead loop
+ * (a session of the project when it has none), and the agent on the task when one had started it.
+ */
+export const cancelReleaseRequest: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = readJson(req, 4096) as { game?: unknown } | null;
+  const game = typeof raw?.game === 'string' ? raw.game.trim() : '';
+  if (!game || game.length > LIMITS.idLength) throw new HttpError(400, 'game is required: the project whose release to cancel');
+  const request = (await planFor(ctx, game, null)).requested;
+  if (!request) throw new HttpError(404, `No release of ${game} is asked for: it went out, or was cancelled already`);
+  const now = ctx.now();
+  const at = now.toISOString();
+  const origin = publicOrigin(req, ctx.env);
+  const name = (await projectOf(ctx, game)).project;
+  const before = request.task ? await ctx.store.getTask(taskId(name, request.task)) : null;
+  if (request.task) await finishTask(ctx, name, request.task, { by: owner.login, agentId: null, agentName: null, keyName: null }, 'Cancelled from the Releases tab', 'dropped');
+  const text =
+    `Cancelled: no need to release ${name} now. I took back the release I asked for on the Releases tab${request.task ? `, and ${request.task} was dropped` : ''}. ` +
+    `If you've started on it, stop where it's safe to, and don't announce a release.`;
+  const told: string[] = [];
+  // The agent already on it, if it isn't the one asked below.
+  const lead = (await ctx.store.listLoops(500)).find((l) => l.lead && fold(l.project) === fold(name)) ?? null;
+  const worker = before?.status === 'doing' && before.agentId ? await ctx.store.getAgent(before.agentId) : null;
+  if (worker && worker.id !== lead?.agentId && !whyNoMessages(worker, now)) {
+    await queueMessage(ctx, worker, text, owner.login, `Release of ${name} cancelled by ${owner.login}`);
+    told.push(`${worker.name}, which was on it`);
+  }
+  let found = await projectOf(ctx, game);
+  if (lead) {
+    const posted = await postOwnerComment(ctx, lead, owner.login, text, now);
+    await ctx.store.putLoop(posted.loop);
+    told.push(`${lead.title ?? lead.name}, the lead loop (${posted.comment.sentNow ? 'sent now' : 'at its next run'})`);
+  } else {
+    const posted = await postComment(ctx, found, owner.login, text, now, origin);
+    found = posted.project;
+    told.push(posted.comment.sentToName ? `${posted.comment.sentToName}, a session of ${name}` : `the next session of ${name} to start`);
+  }
+  await ctx.store.putTaskProject({ ...found, releaseRequest: null, updatedAt: at });
+  const body: ReleaseCancelResponse = { cancelled: request, delivery: `Cancelled the release of ${name}${request.task ? ` and dropped ${request.task}` : ''}. Told ${told.join(' and ')}.` };
+  return ok(body);
 };
 
 /**

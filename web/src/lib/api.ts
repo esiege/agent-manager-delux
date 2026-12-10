@@ -28,6 +28,7 @@ import {
   type ReleaseNotesResponse,
   type ReleasePlan,
   type ReleaseRequestResponse,
+  type ReleaseCancelResponse,
   type IncomingReleasesResponse,
   type ReleaseSettingsInput,
   type ReleaseSettingsRecord,
@@ -200,6 +201,8 @@ export const api = {
   releasePlan: (game: string, signal?: AbortSignal) => request<ReleasePlan>(`/releases/plan?${new URLSearchParams({ game }).toString()}`, { signal }),
   /** Request one now: a High priority release task for the game, and its lead loop asked. */
   requestRelease: (game: string) => request<ReleaseRequestResponse>('/releases/request', { method: 'POST', body: { game } }),
+  /** Cancel, on an incoming release: drops its task and tells those asked not to release. */
+  cancelReleaseRequest: (game: string) => request<ReleaseCancelResponse>('/releases/cancel', { method: 'POST', body: { game } }),
   /** Releases asked for that haven't gone out, with a guess of when they will. */
   incomingReleases: (signal?: AbortSignal) => request<IncomingReleasesResponse>('/releases/incoming', { signal }),
   keys: (signal?: AbortSignal) => request<KeysResponse>('/keys', { signal }),

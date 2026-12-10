@@ -229,12 +229,15 @@ export async function addOwnerTask(ctx: Ctx, project: string, input: TaskInput):
   return task;
 }
 
-/** Moves an open task to Done with a note (a release went out for the request it was). Null when it's gone or already finished. */
-export async function finishTask(ctx: Ctx, project: string, key: string, who: Who, note: string): Promise<Task | null> {
+/**
+ * Moves an open task to Done (a release went out for the request it was) or Dropped (the request was
+ * cancelled), with a note. Null when it's gone or already finished.
+ */
+export async function finishTask(ctx: Ctx, project: string, key: string, who: Who, note: string, status: 'done' | 'dropped' = 'done'): Promise<Task | null> {
   const task = await ctx.store.getTask(taskId(project, key));
   if (!task || isFinished(task.status)) return null;
   const at = ctx.now().toISOString();
-  const done: Task = { ...withStatus(task, 'done', who, note, at), note, agentId: who.agentId, agentName: who.agentName, updatedAt: at };
+  const done: Task = { ...withStatus(task, status, who, note, at), note, agentId: who.agentId, agentName: who.agentName, updatedAt: at };
   await ctx.store.putTask(done);
   return done;
 }
