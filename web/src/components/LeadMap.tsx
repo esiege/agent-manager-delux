@@ -2,7 +2,9 @@
 // on the left, a ribbon to each of the project's other loops as wide as the time that loop ran in the
 // period the tab's chart shows, in the colors of its statuses then; each loop with what it's doing
 // now; and from each loop a ribbon as wide as the effort points of the tasks it owns (its tasks' Loop:
-// line, from the Tasks tab) on to where they stand: to do, in progress, blocked, or done in 24 hours.
+// line, from the Tasks tab) on to where they stand: to do, in progress, blocked, or done. Both sides
+// go by the period of the tab's chart: its runs then, and its tasks added, started, changed or done
+// then, as the Tasks tab counts them.
 // Folded (always, on each visit to the tab: the cards come first) it's "Dispatch":
 // the map in small (out from the lead in the loops' status colors, fanned to each loop, gathered by
 // where the tasks stand), and two lines on what's moving and what's stuck. Open, the ribbons from the
@@ -15,8 +17,9 @@ import { Badge, Group, Paper, Text, UnstyledButton } from '@mantine/core';
 import { IconCrown } from '@tabler/icons-react';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { api } from '../lib/api';
-import { METRIC_PERIODS, loopTotals, runGoing, runSections, runSpanSeconds, UNNAMED } from './LoopMetrics';
+import { loopTotals, runGoing, runSections, runSpanSeconds, UNNAMED } from './LoopMetrics';
 import { formatHours } from '../lib/reporting';
+import { touchedIn } from '../lib/tasks';
 import { usePolling } from '../lib/usePolling';
 
 /** The board changes slowly next to the loops: every two minutes is enough. */
@@ -90,7 +93,7 @@ function FoldIcon() {
  * loop, each strand as thick as the time that loop ran in the chart's period and split into the colors
  * of its statuses, as the open map's are; from the dots, strands as thick as the effort points of the
  * tasks each loop owns gather again on the right by where those tasks stand (to do, in progress,
- * blocked, done in 24 h), each split by state.
+ * blocked, done in the period), each split by state.
  */
 function MiniDispatch({ rows, look, colorOf }: { rows: Row[]; look: (l: LoopView) => LoopLook; colorOf: (name: string) => string }) {
   const n = rows.length;
@@ -213,7 +216,7 @@ const STATES = [
   { key: 'new', label: 'To do' },
   { key: 'doing', label: 'In progress' },
   { key: 'blocked', label: 'Blocked' },
-  { key: 'done', label: 'Done in 24 h' },
+  { key: 'done', label: 'Done' },
 ] as const;
 type StateKey = (typeof STATES)[number]['key'];
 /** Each state's color, as its ribbons and bar have it (styles.css .am-lead-out-*). */
@@ -389,14 +392,17 @@ export function LeadMap({
   look,
   colorOf,
   days,
+  periodText,
   onOpen,
 }: {
   project: string;
   lead: LoopView;
   loops: LoopView[];
   now: number;
-  /** The period of the tab's chart, in days: the time the ribbons from the lead show. */
+  /** The period of the tab's chart, in days: the time the ribbons from the lead show, and the tasks the ribbons on from the loops do. */
   days: number;
+  /** It after "in the last": "7 days", "hour". */
+  periodText: string;
   look: (l: LoopView) => LoopLook;
   /** The color of each status, as the cards draw them. */
   colorOf: (name: string) => string;
@@ -432,8 +438,9 @@ export function LeadMap({
   const today = new Date(now).toISOString().slice(0, 10);
 
   const { rows, own, total, done, totalPts, donePts } = useMemo(() => {
-    const tasks = (data?.tasks ?? []).filter((t) => fold(t.project) === fold(project));
-    const since = now - 86_400_000;
+    // The project's tasks touched in the period (added, started, changed, or done in it), as the Tasks tab counts them.
+    const since = now - days * 86_400_000;
+    const tasks = (data?.tasks ?? []).filter((t) => fold(t.project) === fold(project) && touchedIn(t, { since, now }));
     const q = loopQueues(loops, tasks, since);
     // Effort points: a task not estimated yet counts 0.
     const pq = loopQueues(loops, tasks, since, (t) => t.points ?? 0);
@@ -476,10 +483,10 @@ export function LeadMap({
       donePts: allPts.reduce((n, x) => n + x.done, 0),
     };
   }, [data, project, loops, lead, now, today, look, days]);
-  const period = METRIC_PERIODS.find((p) => p.value === String(days))?.label ?? `${days} days`;
+  const period = periodText;
 
   const H = Math.max(rows.length, 1) * ROW_H;
-  // Out to where its tasks stand: their effort points, done in 24 h too (the folded map's as well).
+  // Out to where its tasks stand: their effort points (the folded map's as well).
   const totals = rows.map((r) => tasksOf(r.pts));
   const most = Math.max(1, ...totals);
   const sum = totals.reduce((a, b) => a + b, 0) || 1;
@@ -569,8 +576,9 @@ export function LeadMap({
               <Text size="sm" className="am-dispatch-line">
                 <b>{shown(lead)}</b> routes <b>{pointsText(totalPts)}</b> ({total} open {total === 1 ? 'task' : 'tasks'}) to <b>{rows.length}</b> {rows.length === 1 ? 'loop' : 'loops'}{' '}
                 <span style={{ whiteSpace: 'nowrap' }}>
-                  · <b>{pointsText(donePts)}</b> ({done} {done === 1 ? 'task' : 'tasks'}) done in 24 h
-                </span>
+                  · <b>{pointsText(donePts)}</b> ({done} {done === 1 ? 'task' : 'tasks'}) done
+                </span>{' '}
+                <span style={{ whiteSpace: 'nowrap' }}>in the last {period}</span>
               </Text>
               {stuck.length > 0 && (
                 <Text size="sm" c="orange" className="am-dispatch-line">
@@ -591,7 +599,7 @@ export function LeadMap({
       {open && (
       <div id={mapId}>
       <Text size="sm" c="dimmed" mt="xs" mb="sm">
-        From the lead, each ribbon is as wide as the time the loop ran in the last {period} (the chart's period above), in the colors of what it was doing. On from the loop, it's as wide as the effort points of the tasks it owns (by the task's Loop: line), open and done in 24 hours, to where they stand. A task with no points yet counts 0. Hover a ribbon for what's in it; click a loop to open its card.
+        From the lead, each ribbon is as wide as the time the loop ran in the last {period} (the chart's period above), in the colors of what it was doing. On from the loop, it's as wide as the effort points of the tasks it owns (by the task's Loop: line) that were added, started, changed or done in that time, to where they stand. A task with no points yet counts 0. Hover a ribbon for what's in it; click a loop to open its card.
       </Text>
       <div className="am-lead-map" ref={mapRef} style={{ ['--am-lead-h' as string]: `${HR}px` }}>
         {tip && rows[tip.i] && <RibbonTip tip={tip} row={rows[tip.i]!} rows={rows} mapW={mapW} period={period} colorOf={colorOf} />}
