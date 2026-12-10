@@ -106,7 +106,7 @@ const CONTAINERS = {
 const TASK_SUMMARY_FIELDS: readonly (keyof TaskSummary)[] = [
   'id', 'project', 'key', 'title', 'bodyChars', 'status', 'type', 'group', 'source', 'note',
   'agentId', 'agentName', 'createdAt', 'updatedAt', 'startedAt', 'doneAt', 'keyName', 'commentCount', 'openComments', 'importedDone',
-  'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed',
+  'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed', 'mediaCount',
 ];
 
 type Name = keyof typeof CONTAINERS;

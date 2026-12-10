@@ -3,7 +3,7 @@
 
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import {
   INSTRUCTIONS_UPDATED,
@@ -97,7 +97,7 @@ import { commitInfo, commitWebUrl, findRepoRoot, hasUncommittedChanges, originUr
 import { compactLoopReminder, planHook, type HookInput, type PlannedReport } from './hook';
 import { cadenceNotice } from './loopCadence';
 import { removeAllInboxes, syncInbox } from './inbox';
-import { paths } from './paths';
+import { home, paths } from './paths';
 import { ancestors, isAlive } from './proc';
 import { get, getFile, post, postFile, SendError } from './send';
 import { crashesCommand, perfCommand, PerfUsageError } from './perfcmd';
@@ -243,8 +243,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Guesses the effort points of the project's tasks that have none (an import, an older
       agentctl), from their title and description, with Claude Code here, and marks them as
       guesses. The heartbeat runs it by itself when tasks come in without points.
-  agentctl tasks show <key> [--json]
-      One task with its description, history and comments.
+  agentctl tasks show <key> [--save <folder>] [--json]
+      One task with its description, history and comments. Its pictures are saved to a folder
+      (under the agentctl folder, or --save's) and their paths printed: look at them.
   agentctl tasks reply <key> "<your answer>" [--game <name>]
       Answers the person's comments on a task (they come into the session as a message, and
       show in tasks show and tasks list). Also for saying something about the task unasked.
@@ -1582,9 +1583,32 @@ function taskStatusArg(value: string | undefined): TaskStatus {
   return status;
 }
 
-const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments' | 'priority' | 'points'>) =>
+const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments' | 'priority' | 'points' | 'mediaCount'>) =>
   `${t.key.padEnd(8)} ${TASK_STATUS_LABEL[t.status].padEnd(11)} ${t.points ? `[${t.points} pt${t.points === 1 ? '' : 's'}] ` : ''}${t.priority && t.priority !== 'normal' ? `(${TASK_PRIORITY_LABEL[t.priority]} priority) ` : ''}${t.title}${t.group ? `  [${t.group}]` : ''}${t.status === 'blocked' && t.note ? `  (blocked: ${t.note})` : ''}` +
-  (t.openComments ? `  (${t.openComments === 1 ? 'a comment' : `${t.openComments} comments`} from the person to answer)` : '');
+  (t.openComments ? `  (${t.openComments === 1 ? 'a comment' : `${t.openComments} comments`} from the person to answer)` : '') +
+  (t.mediaCount ? `  (${t.mediaCount === 1 ? 'a picture' : `${t.mediaCount} pictures`}: tasks show saves them)` : '');
+
+/**
+ * Saves a task's pictures into `dir` (default: task-pictures/<project>/<key> in the agentctl folder)
+ * and gives their paths. One already there, the same size, isn't fetched again.
+ */
+async function saveTaskMedia(config: Config, task: TaskDetailResponse['task'], dir?: string): Promise<string[]> {
+  const files = task.media ?? [];
+  if (files.length === 0) return [];
+  const safe = (s: string) => s.replace(/[\\/:*?"<>|\s]+/g, '_');
+  const folder = resolve(dir ?? resolve(home(), 'task-pictures', safe(task.project), safe(task.key)));
+  mkdirSync(folder, { recursive: true });
+  const saved: string[] = [];
+  for (const m of files) {
+    // Never a path from the server: the name alone, after the file's id so two "image.png" don't clash.
+    const path = resolve(folder, `${m.id.slice(0, 8)}-${safe(m.name ?? 'picture')}`);
+    if (!existsSync(path) || statSync(path).size !== m.bytes) {
+      writeFileSync(path, await getFile(config, `/tasks/media?${new URLSearchParams({ project: task.project, key: task.key, media: m.id })}`));
+    }
+    saved.push(path);
+  }
+  return saved;
+}
 
 async function tasksListCommand(flags: Record<string, string>) {
   const { project } = taskTarget(flags);
@@ -1615,9 +1639,11 @@ async function tasksListCommand(flags: Record<string, string>) {
 
 async function tasksShowCommand(key: string, flags: Record<string, string>) {
   const { project } = taskTarget(flags);
-  const { task } = await get<TaskDetailResponse>(loadConfig(), `/tasks/item?${new URLSearchParams({ project, key })}`);
+  const config = loadConfig();
+  const { task } = await get<TaskDetailResponse>(config, `/tasks/item?${new URLSearchParams({ project, key })}`);
+  const saved = await saveTaskMedia(config, task, flags.save);
   if ('json' in flags) {
-    console.log(JSON.stringify(task, null, 2));
+    console.log(JSON.stringify({ ...task, ...(saved.length ? { saved } : {}) }, null, 2));
     return;
   }
   console.log(`${task.key}: ${task.title}`);
@@ -1626,6 +1652,7 @@ async function tasksShowCommand(key: string, flags: Record<string, string>) {
   if (task.loop) console.log(`Loop: ${task.loop}`);
   if (task.commit) console.log(`Commit: ${task.commit}${task.commitUrl ? ` (${task.commitUrl})` : ''}: git show ${task.commit.slice(0, 12)} has the work`);
   if (task.body) console.log(`\n${task.body}\n`);
+  if (saved.length) console.log(`${saved.length === 1 ? 'A picture' : `${saved.length} pictures`} from the person, saved here (look at ${saved.length === 1 ? 'it' : 'them'}):\n${saved.map((p) => `  ${p}`).join('\n')}\n`);
   for (const step of task.history) console.log(`  ${step.at.slice(0, 16).replace('T', ' ')}  ${TASK_STATUS_LABEL[step.status]} (${step.by === 'owner' ? 'the person' : step.by})${step.note ? `: ${step.note}` : ''}`);
   const comments = task.comments ?? [];
   if (comments.length) {

@@ -6,6 +6,8 @@
 // that last changed it, else one that last changed another of the project's tasks); one no session
 // could take waits, and is handed over when a session starts a story with the task's key. Agents
 // answer with agentctl tasks reply.
+// Pictures: the owner attaches them (POST /tasks/media), as they paste them into a new task; they're
+// kept in the feedback media store under the task's id, and agentctl tasks show saves them.
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -33,6 +35,7 @@ import {
   type TaskImportDates,
   type TaskImportResponse,
   type TaskInput,
+  type TaskMediaResponse,
   type TaskStatus,
   type TaskSummary,
   type TasksResponse,
@@ -41,6 +44,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req } from '../http';
+import { dropMedia, receiveFile, serveMedia } from './feedback';
 import { linkCitedNotes } from './feedbackTasks';
 import { queueMessage, whyNoMessages } from './messages';
 import { noteUnestimated } from './taskPoints';
@@ -172,6 +176,7 @@ function applyInput(existing: Task | null, project: string, key: string, input: 
     keyName: existing ? existing.keyName : who.keyName,
     ...(existing?.comments ? { comments: existing.comments, commentCount: existing.commentCount, openComments: existing.openComments } : {}),
     ...(existing?.importedDone !== undefined ? { importedDone: existing.importedDone } : {}),
+    ...(existing?.media?.length ? { media: existing.media, mediaCount: existing.media.length } : {}),
     ...workLinks(existing, input),
     ...(priorityOf(existing, input) ? { priority: priorityOf(existing, input) } : {}),
     ...pointsOf(existing, input),
@@ -394,23 +399,55 @@ export const listTasks: Handler = async (req, ctx) => {
 /** GET /api/v1/tasks/item?id=... or ?project=...&key=...: one task, with its body and history. */
 export const taskItem: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
-  const params = query(req);
-  const id = params.get('id')?.trim();
-  const project = params.get('project')?.trim();
-  const key = params.get('key')?.trim();
-  if (!id && !(project && key)) return fail(400, 'Give id, or project and key (O-008)');
-  const task = await ctx.store.getTask(id ?? taskId(project!, normalizeTaskKey(key!)));
-  if (!task) return fail(404, id ? `No task with id ${id}` : `${project} has no task ${normalizeTaskKey(key!)}`);
-  const body: TaskDetailResponse = { task };
+  const body: TaskDetailResponse = { task: await taskIn(ctx, query(req)) };
   return ok(body);
 };
 
-/** POST /api/v1/tasks/delete, as the owner: removes a task for good. */
+/** The task a query names, by id or by project and key; 400 or 404 when it doesn't. */
+async function taskIn(ctx: Ctx, params: URLSearchParams): Promise<Task> {
+  const id = params.get('id')?.trim();
+  const project = params.get('project')?.trim();
+  const key = params.get('key')?.trim();
+  if (!id && !(project && key)) throw new HttpError(400, 'Give id, or project and key (O-008)');
+  const task = await ctx.store.getTask(id ?? taskId(project!, normalizeTaskKey(key!)));
+  if (!task) throw new HttpError(404, id ? `No task with id ${id}` : `${project} has no task ${normalizeTaskKey(key!)}`);
+  return task;
+}
+
+/**
+ * POST /api/v1/tasks/media?project=&key=&name=<file name> (or id=), as the owner: attaches a
+ * picture or clip to a task. The body is the file itself, with its Content-Type.
+ */
+export const addTaskMedia: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const task = await taskIn(ctx, query(req));
+  if ((task.media ?? []).length >= TASK_LIMITS.media) throw new HttpError(409, `A task holds at most ${TASK_LIMITS.media} pictures`);
+  const stored = await receiveFile(req, ctx, task.id);
+  // Read again: another picture may have gone on while this one uploaded.
+  const latest = (await ctx.store.getTask(task.id)) ?? task;
+  const media = [...(latest.media ?? []), stored];
+  const next: Task = { ...latest, media, mediaCount: media.length, updatedAt: ctx.now().toISOString() };
+  await ctx.store.putTask(next);
+  const body: TaskMediaResponse = { task: next, stored };
+  return ok(body, 201);
+};
+
+/** GET /api/v1/tasks/media?project=&key=&media=<id> (or id=): one of a task's pictures, for the owner or a machine key. */
+export const taskMedia: Handler = async (req, ctx) => {
+  await requireOwnerOrKey(req, ctx);
+  const params = query(req);
+  const task = await taskIn(ctx, params);
+  return serveMedia(req, ctx, task.id, task.media ?? [], params.get('media') ?? '');
+};
+
+/** POST /api/v1/tasks/delete, as the owner: removes a task for good, with its pictures. */
 export const deleteTask: Handler = async (req, ctx) => {
   requireOwnerWrite(req, ctx);
   const body = readJson(req, 4096) as { id?: unknown };
   if (typeof body?.id !== 'string' || !/^[0-9a-f]{32}$/.test(body.id)) return fail(400, 'id is required: the task to delete');
+  const found = await ctx.store.getTask(body.id);
   await ctx.store.deleteTask(body.id);
+  if (found?.media?.length) await dropMedia(ctx, found.id, found.media);
   return ok({ ok: true });
 };
 

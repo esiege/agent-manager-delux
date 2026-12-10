@@ -7,6 +7,7 @@ import {
   type TaskCommentResponse,
   type TaskDetailResponse,
   type TaskImportResponse,
+  type TaskMediaResponse,
   type TaskProject,
   type TaskProjectCommentResponse,
   type TaskProjectResponse,
@@ -20,9 +21,10 @@ import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { startLoopRun } from '../src/handlers/loops';
-import { commentOnTask, deleteTask, importTasks, listTasks, saveTask, taskItem } from '../src/handlers/tasks';
+import { addTaskMedia, commentOnTask, deleteTask, importTasks, listTasks, saveTask, taskItem, taskMedia } from '../src/handlers/tasks';
 import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskReview, commentOnProject, replyOnProject, taskProject, taskReviewJob, taskReviewLaunchAck } from '../src/handlers/taskProjects';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
+import { MemoryMediaStore } from '../src/store/media';
 import { MemoryStore } from '../src/store/memory';
 
 const OWNER = 'owner@example.com';
@@ -470,5 +472,56 @@ describe("a project's comments and reviews", () => {
     expect((await project()).reviews[0]).toMatchObject({ id: review.id, failed: expect.stringContaining("pc didn't start a reviewer in 10 minutes") });
     // Another can be asked now.
     expect((await owner(askTaskReview, '/api/v1/tasks/review', { project: 'Twisted Vanworld', questions: [] })).status).toBe(201);
+  });
+});
+
+describe('task pictures', () => {
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 7)]);
+  const upload = (path: string, bytes = PNG, contentType = 'image/png', owner = true) => {
+    const headers = new Headers({ host: 'manager.test', 'x-forwarded-proto': 'https', 'content-type': contentType });
+    if (owner) {
+      headers.set('x-ms-client-principal', Buffer.from(JSON.stringify({ identityProvider: 'github', userDetails: OWNER })).toString('base64'));
+      headers.set(OWNER_WRITE_HEADER, '1');
+    } else headers.set('x-agent-manager-key', key);
+    const req: Req = { method: 'POST', url: `https://manager.test${path}`, headers, body: '', raw: bytes };
+    return guarded(addTaskMedia, () => {})(req, ctx);
+  };
+
+  it('keeps pictures the owner attaches, serves them to the owner and agents, keeps them on a save and drops them with the task', async () => {
+    const media = new MemoryMediaStore();
+    ctx = { ...ctx, media };
+    const created = ((await save({ title: 'Listed on the Epic store' })).body as TaskWriteResponse).stored;
+
+    clock = new Date('2026-12-04T12:05:00Z');
+    const res = await upload('/api/v1/tasks/media?project=Twisted%20Vanworld&key=T-1&name=store.png');
+    expect(res.status).toBe(201);
+    const { task, stored } = res.body as TaskMediaResponse;
+    expect(stored).toMatchObject({ contentType: 'image/png', kind: 'image', bytes: PNG.length, name: 'store.png' });
+    expect(task.media).toEqual([stored]);
+    expect(task.updatedAt).toBe('2026-12-04T12:05:00.000Z');
+    expect(media.files.has(`${created.id}/${stored.id}`)).toBe(true);
+
+    // Not in lists; on the task.
+    expect((await list()).tasks[0]).not.toHaveProperty('media');
+    expect((await list()).tasks[0]?.mediaCount).toBe(1);
+    expect((await item('Twisted Vanworld', 'T-1')).media).toEqual([stored]);
+
+    const served = await call(taskMedia, 'GET', `/api/v1/tasks/media?project=Twisted%20Vanworld&key=T-1&media=${stored.id}`, { key });
+    expect(served.status).toBe(200);
+    expect(served.bytes).toEqual(PNG);
+    expect(served.headers?.['content-type']).toBe('image/png');
+    expect((await call(taskMedia, 'GET', '/api/v1/tasks/media?project=Twisted%20Vanworld&key=T-1&media=nope', { owner: true })).status).toBe(404);
+
+    // A later save keeps them.
+    await save({ key: 'T-1', status: 'doing' });
+    expect((await item('Twisted Vanworld', 'T-1')).media).toEqual([stored]);
+
+    // Only the owner attaches, and only what looks like a picture or clip.
+    expect((await upload('/api/v1/tasks/media?project=Twisted%20Vanworld&key=T-1', PNG, 'image/png', false)).status).toBe(401);
+    expect((await upload('/api/v1/tasks/media?project=Twisted%20Vanworld&key=T-1', Buffer.from('hello'), 'text/plain')).status).toBe(415);
+    expect((await upload('/api/v1/tasks/media?project=Twisted%20Vanworld&key=T-9')).status).toBe(404);
+
+    await call(deleteTask, 'POST', '/api/v1/tasks/delete', { owner: true, body: { id: created.id } });
+    expect(media.files.size).toBe(0);
   });
 });
