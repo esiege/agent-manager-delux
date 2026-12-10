@@ -1557,15 +1557,25 @@ function ReviewComments({ loop, review, comments }: { loop: LoopView; review: st
   );
 }
 
+/** Comments (or a review's folded line) a page of the Comments tab shows. */
+const COMMENTS_PER_PAGE = 10;
+
+/** A loop's comments, newest first, in pages: the latest page opens first, and the box to write one is above them. */
 function Comments({ loop, onSend }: { loop: LoopView; onSend: (text: string) => Promise<void> }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [page, setPage] = useState(1);
+  const entries = useMemo(() => commentEntries(loop.comments).reverse(), [loop.comments]);
+  const pages = Math.max(1, Math.ceil(entries.length / COMMENTS_PER_PAGE));
+  const shownPage = Math.min(page, pages);
   const send = async () => {
     if (!text.trim() || busy) return;
     setBusy(true);
     try {
       await onSend(text.trim());
       setText('');
+      // What was just sent is on top of the first page.
+      setPage(1);
     } catch {
       // onSend said why; the text stays to try again.
     } finally {
@@ -1574,15 +1584,6 @@ function Comments({ loop, onSend }: { loop: LoopView; onSend: (text: string) => 
   };
   return (
     <Stack gap="sm">
-      {loop.comments.length === 0 && (
-        <Text size="sm" c="dimmed">
-          Nothing written yet. Ask how it's going, tell it what to change, or give it something to do: the agent gets it at once if its session takes messages, and at its next run either way.
-          It may change the loop's instructions because of it.
-        </Text>
-      )}
-      {commentEntries(loop.comments).map((e) =>
-        e.kind === 'one' ? <CommentItem key={e.comment.id} loop={loop} c={e.comment} /> : <ReviewComments key={`review-${e.review}`} loop={loop} review={e.review} comments={e.comments} />,
-      )}
       <Textarea
         aria-label={`Comment on ${loop.name}`}
         value={text}
@@ -1603,6 +1604,21 @@ function Comments({ loop, onSend }: { loop: LoopView; onSend: (text: string) => 
           Send to the agent
         </Button>
       </Group>
+      {loop.comments.length === 0 && (
+        <Text size="sm" c="dimmed">
+          Nothing written yet. Ask how it's going, tell it what to change, or give it something to do: the agent gets it at once if its session takes messages, and at its next run either way.
+          It may change the loop's instructions because of it.
+        </Text>
+      )}
+      {entries.slice((shownPage - 1) * COMMENTS_PER_PAGE, shownPage * COMMENTS_PER_PAGE).map((e) =>
+        e.kind === 'one' ? <CommentItem key={e.comment.id} loop={loop} c={e.comment} /> : <ReviewComments key={`review-${e.review}`} loop={loop} review={e.review} comments={e.comments} />,
+      )}
+      {pages > 1 && <Pagination size="sm" total={pages} value={shownPage} onChange={setPage} aria-label="Pages of comments" />}
+      {loop.comments.length >= LIMITS.loopCommentsKept && (
+        <Text size="xs" c="dimmed">
+          The latest {LIMITS.loopCommentsKept} comments are kept.
+        </Text>
+      )}
     </Stack>
   );
 }
