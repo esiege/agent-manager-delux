@@ -2,11 +2,14 @@
 // opens it for the project shown; a loop's card opens it for that loop, which then owns the task.
 // It has no effort field: an agent estimates the points of a task added without them (agentctl
 // tasks estimate). An "Effort: 3" line in the text still sets them.
+// Pictures pasted into the text (or added with Add pictures) go on the task once it's added.
 
-import { Badge, Button, Group, Modal, Paper, Select, Stack, Text, Textarea } from '@mantine/core';
-import { useEffect, useMemo, useState } from 'react';
+import { ActionIcon, Badge, Button, FileButton, Group, Modal, Paper, Select, Stack, Text, Textarea } from '@mantine/core';
+import { IconPhoto, IconX } from '@tabler/icons-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { TASK_LIMITS, TASK_PRIORITIES, TASK_PRIORITY_LABEL, type Task, type TaskPriority } from '@agent-manager-delux/shared';
 import { api } from '../lib/api';
+import { mediaTypeOf, whyNotAttach } from '../lib/media';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { PRIORITY_COLOR, draftTask } from '../lib/tasks';
 
@@ -37,12 +40,42 @@ export function NewTask({
   const [text, setText] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('normal');
   const [saving, setSaving] = useState(false);
+  const [pictures, setPictures] = useState<{ file: File; preview: string }[]>([]);
+  // Previews are object URLs: let them go when the dialog opens again or goes.
+  const previews = useRef(new Set<string>());
+  const dropPreviews = () => {
+    previews.current.forEach((u) => URL.revokeObjectURL(u));
+    previews.current.clear();
+  };
+  useEffect(() => dropPreviews, []);
   useEffect(() => {
     if (opened) {
       setText('');
       setPriority('normal');
+      setPictures([]);
+      dropPreviews();
     }
   }, [opened]);
+
+  const addPictures = (files: File[]) => {
+    const taken: typeof pictures = [];
+    for (const file of files) {
+      const type = mediaTypeOf(file);
+      const why = !type?.startsWith('image/') ? `${file.name}: attach a picture (PNG, JPEG, WebP or GIF)` : whyNotAttach(file);
+      if (why) {
+        notifyError(new Error(why), "Can't attach that file");
+        continue;
+      }
+      if (pictures.length + taken.length >= TASK_LIMITS.media) {
+        notifyError(new Error(`A task holds at most ${TASK_LIMITS.media} pictures`), "Can't attach more pictures");
+        break;
+      }
+      const preview = URL.createObjectURL(file);
+      previews.current.add(preview);
+      taken.push({ file, preview });
+    }
+    if (taken.length) setPictures((prev) => [...prev, ...taken]);
+  };
   // What the text gives, shown as it's typed: the person sees how it was read before adding it.
   const draft = useMemo(() => draftTask(text, { project, projects, groups }), [text, project, projects, groups]);
   // A loop's task stays in the loop's project, whatever project the text names.
@@ -66,8 +99,21 @@ export function NewTask({
         ...(points ? { points } : {}),
         ...(loop ? { loop: loop.name } : {}),
       });
-      notifySuccess(loop ? `Added ${res.stored.key} for ${loop.label}: its next run finds it among its tasks` : `Added ${res.stored.key}`);
-      onAdded(res.stored);
+      let added = res.stored;
+      // The task is in; its pictures follow. One that fails says so, and the task stays.
+      let failed = 0;
+      for (const p of pictures) {
+        try {
+          added = (await api.addTaskMedia(added.project, added.key, p.file, mediaTypeOf(p.file) ?? p.file.type)).task;
+        } catch (e) {
+          failed++;
+          notifyError(e, `Added ${added.key}, but ${p.file.name} didn't attach`);
+        }
+      }
+      const attached = pictures.length - failed;
+      const withPictures = attached ? ` with ${attached} picture${attached === 1 ? '' : 's'}` : '';
+      notifySuccess(loop ? `Added ${added.key}${withPictures} for ${loop.label}: its next run finds it among its tasks` : `Added ${added.key}${withPictures}`);
+      onAdded(added);
       onClose();
     } catch (e) {
       notifyError(e, "Couldn't add the task");
@@ -81,7 +127,7 @@ export function NewTask({
       <Stack gap="sm">
         <Textarea
           aria-label="The task"
-          placeholder={'What needs doing? The first line is the title, the rest the description.\nSay "Kind: art" or "Group: Sprint 24" on a line of its own to set those.'}
+          placeholder={'What needs doing? The first line is the title, the rest the description.\nSay "Kind: art" or "Group: Sprint 24" on a line of its own to set those. Paste a screenshot to attach it.'}
           autosize
           minRows={5}
           maxRows={16}
@@ -94,8 +140,40 @@ export function NewTask({
               void add();
             }
           }}
+          onPaste={(e) => {
+            // A screenshot comes as a file with no text; text copied with a picture of it pastes as text.
+            const files = [...e.clipboardData.files];
+            if (files.length === 0 || saving || e.clipboardData.getData('text/plain')) return;
+            e.preventDefault();
+            addPictures(files);
+          }}
           data-autofocus
         />
+        <Group gap="xs" wrap="wrap" align="center">
+          {pictures.map((p) => (
+            <div key={p.preview} className="am-note-picture">
+              <img src={p.preview} alt={p.file.name} />
+              <ActionIcon
+                size="xs"
+                radius="xl"
+                variant="filled"
+                color="dark"
+                disabled={saving}
+                onClick={() => setPictures((prev) => prev.filter((x) => x !== p))}
+                aria-label={`Remove ${p.file.name}`}
+              >
+                <IconX size={10} />
+              </ActionIcon>
+            </div>
+          ))}
+          <FileButton onChange={addPictures} accept="image/png,image/jpeg,image/webp,image/gif" multiple disabled={saving}>
+            {(props) => (
+              <Button {...props} variant="subtle" size="compact-xs" leftSection={<IconPhoto size={14} />}>
+                Add pictures
+              </Button>
+            )}
+          </FileButton>
+        </Group>
         {draft ? (
           <Paper withBorder radius="md" p="xs" className="am-task-draft" aria-live="polite">
             <Group gap={6} wrap="wrap">

@@ -6,7 +6,7 @@
 // AnalyzeVision", or "Task 1763: ...") is shown on the task, and starting such a story moves a New
 // task to In progress.
 
-import type { Feedback, WorkType } from './contract';
+import type { Feedback, FeedbackMedia, WorkType } from './contract';
 
 /** Blocked tasks show in the In progress column, marked; dropped ones only when asked for. */
 export const TASK_STATUSES = ['new', 'doing', 'blocked', 'done', 'dropped'] as const;
@@ -141,6 +141,8 @@ export const TASK_LIMITS = {
   commentLength: 4000,
   /** Comments kept on a task; the oldest drop off. */
   commentsKept: 100,
+  /** Pictures (or clips) attached to one task. */
+  media: 10,
 } as const;
 
 /** "O-008", "AC-01", "KEY-123", "T-7": letters and digits, a dash, then a number. */
@@ -338,10 +340,17 @@ export interface Task {
   points?: TaskPoints | null;
   /** The points are the estimator's guess from the title and description; set by someone, this goes. */
   pointsGuessed?: boolean;
+  /**
+   * Pictures (or clips) the person attached, oldest first, at most TASK_LIMITS.media: GET
+   * /tasks/media gives each, and agentctl tasks show saves them. Not in lists.
+   */
+  media?: FeedbackMedia[];
+  /** How many media holds, for lists (which leave media out). */
+  mediaCount?: number;
 }
 
-/** A task as lists carry it: without its body, history and comments. */
-export type TaskSummary = Omit<Task, 'body' | 'history' | 'comments'>;
+/** A task as lists carry it: without its body, history, comments and pictures. */
+export type TaskSummary = Omit<Task, 'body' | 'history' | 'comments' | 'media'>;
 
 /**
  * Whether a finished task's doneAt isn't when it was finished: it was imported already Done or
@@ -497,6 +506,12 @@ export const TASK_EFFORT_MAX_DAYS = 31;
 
 export interface TaskDetailResponse {
   task: Task;
+}
+
+/** POST /tasks/media: the task with the file added, and the file. */
+export interface TaskMediaResponse {
+  task: Task;
+  stored: FeedbackMedia;
 }
 
 /** A task with no points yet, as the estimator reads it: a bit of its description, not all. */

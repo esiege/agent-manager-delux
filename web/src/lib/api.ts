@@ -76,6 +76,7 @@ import {
   type ResolvePermissionInput,
   type ResolvePermissionResponse,
   type TaskDetailResponse,
+  type TaskMediaResponse,
   type TaskEffortResponse,
   type TaskCommentInput,
   type TaskCommentResponse,
@@ -287,6 +288,9 @@ export const api = {
   /** Adds a task, or changes the one with this project and key. Only what's given changes. */
   saveTask: (input: TaskInput) => request<TaskWriteResponse>('/tasks', { method: 'POST', body: input }),
   deleteTask: (id: string) => request<{ ok: true }>('/tasks/delete', { method: 'POST', body: { id } }),
+  /** Attaches a picture to a task (one pasted into a new task). */
+  addTaskMedia: (project: string, key: string, file: File, contentType: string) =>
+    request<TaskMediaResponse>(`/tasks/media?${new URLSearchParams({ project, key, name: file.name }).toString()}`, {}, { bytes: file, contentType }),
   /** Your comment on a task: posted into an agent's session (`to`, or the one on the task). */
   commentOnTask: (input: TaskCommentInput) => request<TaskCommentResponse>('/tasks/comment', { method: 'POST', body: input }),
   /** A project's comments and reviews; brief leaves the reviews' facts and answers out. */
@@ -321,6 +325,11 @@ export const FEEDBACK_CHANGED_EVENT = 'agent-manager:feedback-changed';
 function feedbackChanged<T>(result: T): T {
   window.dispatchEvent(new Event(FEEDBACK_CHANGED_EVENT));
   return result;
+}
+
+/** A task's picture, for <img> (same origin, so the sign-in cookie goes along). */
+export function taskMediaUrl(project: string, key: string, mediaId: string): string {
+  return `${API_BASE}/tasks/media?${new URLSearchParams({ project, key, media: mediaId }).toString()}`;
 }
 
 /** A request's picture, clip or sound, for <img>, <video> or <audio> (same origin, so the sign-in cookie goes along). */

@@ -47,10 +47,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import Markdown from 'react-markdown';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import remarkGfm from 'remark-gfm';
+import { MediaStrip } from '../components/FeedbackCard';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { SessionPill } from '../components/TaskSessionPill';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
-import { api } from '../lib/api';
+import { api, taskMediaUrl } from '../lib/api';
 import { STATE_LABEL } from '../lib/labels';
 import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
 import { TASK_COLOR, groupsOf, projectSessions, sessionsOnTasks, taskRef } from '../lib/tasks';
@@ -405,6 +406,11 @@ export function TaskPage() {
                       Add one
                     </Anchor>
                   </Text>
+                )}
+                {(task.media ?? []).length > 0 && (
+                  <Box mt="md">
+                    <MediaStrip items={task.media ?? []} mediaUrl={(mediaId) => taskMediaUrl(task.project, task.key, mediaId)} captions={{}} />
+                  </Box>
                 )}
               </Paper>
             )}

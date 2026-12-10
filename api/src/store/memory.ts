@@ -389,7 +389,7 @@ export class MemoryStore implements Store {
   }
   async listTasks(limit: number) {
     const list = [...this.tasks.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit);
-    return list.map(({ body: _body, history: _history, comments: _comments, ...summary }): TaskSummary => structuredClone(summary));
+    return list.map(({ body: _body, history: _history, comments: _comments, media: _media, ...summary }): TaskSummary => structuredClone(summary));
   }
   async getTaskSummaries(ids: string[]) {
     const wanted = new Set(ids);

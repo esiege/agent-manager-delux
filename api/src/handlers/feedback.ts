@@ -125,6 +125,12 @@ function media(ctx: Ctx): MediaStore {
   return ctx.media;
 }
 
+/** Deletes files stored under `<ownerId>/<id>` (receiveFile), when there's a store. Best effort. */
+export async function dropMedia(ctx: Ctx, ownerId: string, items: readonly FeedbackMedia[]): Promise<void> {
+  if (!ctx.media) return;
+  for (const m of items) await ctx.media.delete(`${ownerId}/${m.id}`).catch(() => {});
+}
+
 /** The key's own request, or 404: other keys can't see it exists. */
 async function ownRequest(ctx: Ctx, id: string, keyName: string): Promise<Feedback> {
   const found = await ctx.store.getFeedback(id);
@@ -323,8 +329,11 @@ export function fileName(value: string | null): string | null {
   return name ? name.slice(0, FILE_NAME_LENGTH) : null;
 }
 
-/** Checks an uploaded file and stores its bytes. The caller adds the returned item to the request. */
-async function receiveFile(req: Req, ctx: Ctx, id: string): Promise<FeedbackMedia> {
+/**
+ * Checks an uploaded file and stores its bytes under `<id>/<its id>`. The caller adds the returned
+ * item to the request (or the task) whose id that is.
+ */
+export async function receiveFile(req: Req, ctx: Ctx, id: string): Promise<FeedbackMedia> {
   const contentType = (req.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
   if (!(contentType in FEEDBACK_MEDIA_TYPES)) {
     throw new HttpError(415, `Content-Type must be one of ${Object.keys(FEEDBACK_MEDIA_TYPES).join(', ')}`);
@@ -502,11 +511,16 @@ export function parseRange(header: string | null, size: number): MediaRange | nu
 }
 
 /** One of a request's files, or of its answer's, with Range support so clips can seek. */
-async function serveFile(req: Req, ctx: Ctx, f: Feedback | null, mediaId: string): Promise<Res> {
-  const item = f ? [...f.media, ...(f.answerMedia ?? [])].find((m) => m.id === mediaId) : undefined;
-  if (!f || !item) throw new HttpError(404, 'No such file');
+function serveFile(req: Req, ctx: Ctx, f: Feedback | null, mediaId: string): Promise<Res> {
+  return serveMedia(req, ctx, f?.id ?? null, f ? [...f.media, ...(f.answerMedia ?? [])] : [], mediaId);
+}
+
+/** One of `items`, stored under `<ownerId>/<its id>` (receiveFile), with Range support so clips can seek. */
+export async function serveMedia(req: Req, ctx: Ctx, ownerId: string | null, items: readonly FeedbackMedia[], mediaId: string): Promise<Res> {
+  const item = items.find((m) => m.id === mediaId);
+  if (!ownerId || !item) throw new HttpError(404, 'No such file');
   const range = parseRange(req.headers.get('range'), item.bytes);
-  const file = await media(ctx).get(`${f.id}/${item.id}`, range ?? undefined);
+  const file = await media(ctx).get(`${ownerId}/${item.id}`, range ?? undefined);
   if (!file) throw new HttpError(404, 'The file is gone: it may have aged out');
   const headers: Record<string, string> = {
     'content-type': item.contentType,
