@@ -11,6 +11,7 @@ import {
   type AlertSubscription,
   type Feedback,
   type KeyScope,
+  type LockJob,
   type Loop,
   type MachineKey,
   type MachineHardware,
@@ -200,6 +201,11 @@ export interface Store {
   /** The owner's latest "Auto-update all PCs", or null. */
   getUpdateRequest(): Promise<AgentctlUpdateRequest | null>;
   putUpdateRequest(request: AgentctlUpdateRequest): Promise<void>;
+
+  /** A loop job as the lock history keeps it (LOCK_HISTORY_DAYS), written as it's queued, runs and ends. */
+  putLockJob(job: LockJob): Promise<void>;
+  /** Jobs queued at or after `since`, in no order. */
+  listLockJobs(since: string): Promise<LockJob[]>;
 
   getCrash(id: string): Promise<CrashRecord | null>;
   putCrash(crash: CrashRecord): Promise<void>;

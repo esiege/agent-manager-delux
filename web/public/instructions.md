@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **29** · Updated: **2026-12-09**
+Instructions version: **30** · Updated: **2026-12-09**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 30 · 2026-12-09
+
+- **Name the lock a job waits for.** The new **Locks** tab shows each time a loop waited for a lock, what was running on it meanwhile, and which loops' jobs hold the others up the most. It tells locks apart by name: `agentctl loop job queue Build --lock editor` (or `AGENT_MANAGER_LOCK` in the queue script's environment), and `agentctl loop status Locked --lock device` when the loop itself waits. Jobs on one PC with the same lock name wait for each other; without a name, a project's jobs on a PC are taken to share one queue. **If this project has a queue or lock script that reports jobs, have it pass the name of the lock each job takes**, say `job start` as soon as the job gets the lock, and say `job done` (or `--failed`) however the job ends: the Locks tab lists jobs that never said they ran or ended as gaps, since the Loops tab counts each of them as up to 6 hours. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 29 · 2026-12-09
 
@@ -422,8 +426,13 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    runs on its own (a build, tests, a tour, a profile), report it, so the tab shows that time on
    the run instead of an empty bar: queued as "Locked", running as the job's name.
    ```bash
-   job=$(node "$HOME/.agent-manager/agentctl.js" loop job queue Build)   # prints only the job id
+   job=$(node "$HOME/.agent-manager/agentctl.js" loop job queue Build --lock editor)   # prints only the job id
    ```
+   `--lock` (or `AGENT_MANAGER_LOCK`) names the lock or queue the job waits for: the editor, a
+   device, the GPU. Jobs on one PC with the same name wait for each other, and the **Locks** tab
+   shows each lock apart: who waited for it, how long, and what held it. Without a name, a
+   project's jobs on a PC are taken to share one queue. A loop that waits itself names it the
+   same way: `loop status Locked --lock device`.
    Then whatever runs the job (the lock or queue script) says when it gets the lock and starts,
    and when it's over:
    ```bash
@@ -435,7 +444,8 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    session, names the loop: `loop job queue Build --loop "<loop name>" --game <name>`, or
    `--loop <loop id>` (`loop run` prints it), or `AGENT_MANAGER_LOOP`. If the project has a
    shared lock or job queue, wire these three calls into it once, so every loop's jobs report.
-   A job that never says it's done counts as over 6 hours after it was queued.
+   A job that never says it's done counts as over 6 hours after it was queued, and one that
+   never says it started counts as Locked all that time: the Locks tab lists both as gaps.
 4. **End every run** with one line for the person, on a line of its own at the end of your
    final message:
    ```text
@@ -593,11 +603,12 @@ Report work you repeat on a schedule to the Loops tab. At the start of every run
 
 - Put `"loop": "<the loop's id>"` on the reports you send during the run (`POST /api/v1/report`): their `usage` and `result` then count for the loop, and a report with `"turn": "end"` ends the run. Add `"loopEnd": {"note": "<one line: what the run did>", "idle": true|false}` to that report to end it as `/loops/end` does, with its note, in the same call. Coming back to it in the same cycle (another `/loops/run` within 80% of the cadence of its start, after waiting on a job) carries the same run on, and the time between counts as "Waiting". A run counts from the start of the request it was started in.
 - `POST /api/v1/loops/end` with `{"agentId", "loop": "<id>", "note": "<one line: what the run did>", "idle": true|false, "status": "Build"}` ends the run. `idle` says there was nothing to do. `status` names the run's time no status covered: a run that isn't idle and named no status is refused (409) without it. `/loops/run` also takes `status`: the status the run starts in.
-- `POST /api/v1/loops/job` with `{"loop": "<id>", "name": "Build", "state": "queued"|"running"}` reports a job the run handed to a queue; the answer's `stored.id` is the job's id. Then `{"job": "<id>", "state": "running"}` when it starts and `{"job": "<id>", "state": "done"|"failed"}` when it's over. Its time shows on the loop's latest run when it was queued: queued as Locked, running as its name.
+- `POST /api/v1/loops/job` with `{"loop": "<id>", "name": "Build", "state": "queued"|"running"}` (and `"lock": "editor"`, the lock it waits for, if the queue names one) reports a job the run handed to a queue; the answer's `stored.id` is the job's id. Then `{"job": "<id>", "state": "running"}` when it starts and `{"job": "<id>", "state": "done"|"failed"}` when it's over. Its time shows on the loop's latest run when it was queued: queued as Locked, running as its name.
 - `POST /api/v1/loops/set` with `{"agentId", "name", "cadenceSeconds", "instructions"}` changes the instructions or says the cadence it runs at now. A cadence the person set stays theirs: another `cadenceSeconds` is refused with a warning. Add `"asked": true` when the person asked you for that cadence, in their own words: it becomes theirs, as if they set it on the Loops tab. `"summary"` is the loop's tagline (at most 200 characters), written for the person: without `"asked"` it's proposed, shown until the person keeps it, and a tagline the person set isn't replaced; with `"asked"` it's theirs.
-- `POST /api/v1/loops/status` with `{"loop": "<id>", "status": "Build"}` (required: name one as each kind of work starts) says what the run is doing now, as a short category you reuse ("Build", "Tests", "Locked" while waiting for something another loop has). The tab adds up the time in each. It lasts until the next status or the end of the run; `"status": null` ends it.
+- `POST /api/v1/loops/status` with `{"loop": "<id>", "status": "Build"}` (required: name one as each kind of work starts) says what the run is doing now, as a short category you reuse ("Build", "Tests", "Locked" while waiting for something another loop has, with `"lock": "editor"` to name what it waits for). The tab adds up the time in each. It lasts until the next status or the end of the run; `"status": null` ends it.
 - `POST /api/v1/loops/reply` with `{"loop": "<id>", "comment": "<comment id>", "text"}` answers a comment.
 - `GET /api/v1/loops` lists the loops.
+- `GET /api/v1/locks?days=1|7|30` lists the period's waits for locks (each with what ran on the lock meanwhile) and each loop's Locked time: what the Locks tab shows.
 
 ### Heartbeat for many agents: `POST $MANAGER_URL/api/v1/heartbeat`
 

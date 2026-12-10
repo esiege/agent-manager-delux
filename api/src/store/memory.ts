@@ -5,6 +5,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import {
   FEEDBACK_DONE_STATUSES,
   feedbackFromStored,
+  LOCK_HISTORY_DAYS,
+  type LockJob,
   type Agent,
   type AgentEvent,
   type AgentKind,
@@ -75,6 +77,8 @@ export interface Snapshot {
   tasks?: Task[];
   taskProjects?: TaskProject[];
   crashes?: CrashRecord[];
+  /** Missing in files saved before the Locks tab existed. */
+  lockJobs?: LockJob[];
   machineNames?: Record<string, string>;
   projectSettings?: ProjectSettingsRecord[];
   releaseSettings?: ReleaseSettingsRecord[];
@@ -102,6 +106,7 @@ export class MemoryStore implements Store {
   private tasks = new Map<string, Task>();
   private taskProjects = new Map<string, TaskProject>();
   private crashes = new Map<string, CrashRecord>();
+  private lockJobs = new Map<string, LockJob>();
   private machineNames: Record<string, string> = {};
   private projectSettings: ProjectSettingsRecord[] = [];
   private releaseSettings: ReleaseSettingsRecord[] = [];
@@ -133,6 +138,7 @@ export class MemoryStore implements Store {
       for (const t of snap.tasks ?? []) this.tasks.set(t.id, t);
       for (const p of snap.taskProjects ?? []) this.taskProjects.set(p.id, p);
       for (const c of snap.crashes ?? []) this.crashes.set(c.id, c);
+      for (const j of snap.lockJobs ?? []) this.lockJobs.set(j.id, j);
       this.machineNames = snap.machineNames ?? {};
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
@@ -176,6 +182,7 @@ export class MemoryStore implements Store {
       tasks: [...this.tasks.values()],
       taskProjects: [...this.taskProjects.values()],
       crashes: [...this.crashes.values()],
+      lockJobs: [...this.lockJobs.values()],
       machineNames: this.machineNames,
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
@@ -450,6 +457,17 @@ export class MemoryStore implements Store {
   async putUpdateRequest(request: AgentctlUpdateRequest) {
     this.updateRequest = structuredClone(request);
     this.save();
+  }
+
+  async putLockJob(job: LockJob) {
+    this.lockJobs.set(job.id, structuredClone(job));
+    // Kept as long as the history in Azure keeps them.
+    const cutoff = new Date(this.now().getTime() - LOCK_HISTORY_DAYS * 86_400_000).toISOString();
+    for (const [id, j] of this.lockJobs) if (j.queuedAt < cutoff) this.lockJobs.delete(id);
+    this.save();
+  }
+  async listLockJobs(since: string) {
+    return structuredClone([...this.lockJobs.values()].filter((j) => j.queuedAt >= since));
   }
 
   async getCrash(id: string) {

@@ -15,6 +15,7 @@ import {
   type LoopReviewJob,
   type LoopRunResponse,
   type LoopsResponse,
+  type LocksResponse,
   type LoopView,
   type WriteResponse,
   autoCadenceSeconds,
@@ -26,6 +27,7 @@ import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setAllLoops, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { listLocks } from '../src/handlers/locks';
 import { inbox } from '../src/handlers/messages';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -847,6 +849,49 @@ describe('loops', () => {
     expect((await job({ job: `${stored.id}-00000000`, state: 'done' })).status).toBe(404);
     expect((await job({ loop: stored.id, state: 'queued' })).status).toBe(400);
     expect((await job({ loop: stored.id, name: 'Build', state: 'done' })).status).toBe(400);
+  });
+
+  it('keeps jobs for the Locks tab past those the loop holds, with the lock they wait for and what held them', async () => {
+    const job = (body: Record<string, unknown>) => call(loopJob, 'POST', '/api/v1/loops/job', { key, body });
+    const { stored } = await run({ cadenceSeconds: 3600, status: 'Code' });
+    const other = (await run({ name: 'Boss pass', status: 'Code' })).stored;
+    // The boss loop builds 12:00–12:20 on the editor; the balance loop's build waits for it from 12:05.
+    const holder = ((await job({ loop: other.id, name: 'Build', state: 'running', lock: 'Editor' })).body as { stored: LoopJob }).stored;
+    expect(holder.lock).toBe('editor');
+    tick(5);
+    const waiter = ((await job({ loop: stored.id, name: 'Build', state: 'queued', lock: 'editor' })).body as { stored: LoopJob }).stored.id;
+    tick(15);
+    await job({ job: holder.id, state: 'done' });
+    await job({ job: waiter, state: 'running' });
+    tick(5);
+    await job({ job: waiter, state: 'done' });
+    // The loop's own list keeps the latest LIMITS.loopJobsKept; the history keeps them all.
+    for (let i = 0; i < 70; i++) {
+      tick(1);
+      expect((await job({ loop: stored.id, name: 'Tests', state: 'running' })).body).toMatchObject({ ok: true });
+    }
+    expect((await loops()).find((l) => l.id === stored.id)!.jobs!.some((j) => j.id === waiter)).toBe(false);
+
+    const res = await call(listLocks, 'GET', '/api/v1/locks?days=1', { owner: true });
+    expect(res.status).toBe(200);
+    const body = res.body as LocksResponse;
+    const wait = body.waits.find((w) => w.id === waiter)!;
+    expect(wait).toMatchObject({ loop: 'Balance pass', job: 'Build', lock: 'editor', seconds: 900, unheld: 0 });
+    expect(wait.holders).toEqual([expect.objectContaining({ loop: 'Boss pass', job: 'Build', seconds: 900 })]);
+    expect(body.days).toBe(1);
+    expect((await call(listLocks, 'GET', '/api/v1/locks?days=12', { owner: true })).body).toMatchObject({ days: 7 });
+  });
+
+  it("names the lock a loop says it's Locked on", async () => {
+    const { stored } = await run({ cadenceSeconds: 3600, status: 'Code' });
+    tick(1);
+    await call(setLoopStatus, 'POST', '/api/v1/loops/status', { key, body: { loop: stored.id, status: 'Locked: the device' } });
+    tick(4);
+    await call(setLoopStatus, 'POST', '/api/v1/loops/status', { key, body: { loop: stored.id, status: 'Code' } });
+    const [loop] = await loops();
+    expect(loop!.runs[0]!.segments!.find((s) => s.name === 'Locked')).toMatchObject({ lock: 'the device' });
+    const body = (await call(listLocks, 'GET', '/api/v1/locks?days=1', { owner: true })).body as LocksResponse;
+    expect(body.waits).toEqual([expect.objectContaining({ kind: 'status', lock: 'the device', seconds: 240 })]);
   });
 
   it("shows a job instead of Waiting while the agent is away from its run", async () => {

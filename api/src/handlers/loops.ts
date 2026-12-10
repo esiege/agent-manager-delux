@@ -411,7 +411,7 @@ function settleStatus(loop: Loop, at: string): Loop {
       {
         ...run,
         statusSeconds: { ...own, [name]: (own[name] ?? 0) + spent },
-        segments: segments.length < LIMITS.loopSegmentsKept ? [...segments, { name, from: status.since, to: at }] : segments,
+        segments: segments.length < LIMITS.loopSegmentsKept ? [...segments, { name, from: status.since, to: at, ...(status.lock ? { lock: status.lock } : {}) }] : segments,
       },
       ...rest,
     ];
@@ -840,12 +840,14 @@ export const setLoopStatus: Handler = async (req, ctx) => {
   const found = await loopOr404(ctx, input.loop);
   const at = ctx.now().toISOString();
   const name = input.status ? maskSecrets(input.status) : null;
-  // Saying the same status again changes nothing: it's still in it.
+  const lock = input.lock ? maskSecrets(input.lock) : undefined;
+  // Saying the same status again changes nothing: it's still in it. Locked on another lock is a new wait.
   let loop = found;
-  if (found.status?.name !== name || found.status?.auto) {
+  if (found.status?.name !== name || found.status?.auto || (lock && found.status?.lock !== lock)) {
     loop = settleStatus(found, at);
     // Out of the default it takes the time before; after a --clear, that gap stays the run's own.
     if (name) loop = found.status?.auto ? enterStatus(loop, name, at) : { ...loop, status: { name, since: at } };
+    if (lock && loop.status) loop = { ...loop, status: { ...loop.status, lock } };
   }
   loop = { ...loop, updatedAt: at };
   await ctx.store.putLoop(loop);
@@ -879,6 +881,7 @@ export const loopJob: Handler = async (req, ctx) => {
       id: `${found.id}-${randomUUID().replace(/-/g, '').slice(0, 8)}`,
       runId: found.runs[0]?.id ?? null,
       name: maskSecrets(input.name!),
+      ...(input.lock ? { lock: maskSecrets(input.lock) } : {}),
       state: input.state,
       queuedAt: at,
       startedAt: input.state === 'running' ? at : null,
@@ -888,6 +891,13 @@ export const loopJob: Handler = async (req, ctx) => {
   let loop: Loop = { ...found, jobs: [job, ...jobs.filter((j) => j.id !== job.id)].slice(0, LIMITS.loopJobsKept), updatedAt: at };
   loop = countJobs(loop, at);
   await ctx.store.putLoop(loop);
+  // The loop keeps its latest few; the Locks tab reads the rest from here. Missing one there costs
+  // the tab one job, so it doesn't fail the queue's call.
+  try {
+    await ctx.store.putLockJob({ ...job, loopId: found.id, loop: found.name, project: found.project, machine: found.machine });
+  } catch (e) {
+    console.error(`lock history: job ${job.id} not kept`, e);
+  }
   const body: WriteResponse<LoopJob> = { ok: true, test: false, stored: job, warnings: result.warnings };
   return ok(body, input.job ? 200 : 201);
 };

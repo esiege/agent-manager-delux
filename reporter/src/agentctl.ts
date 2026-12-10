@@ -263,9 +263,10 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Until the request ends, its tokens and finished work count for the loop. End the run's
       final message with a line of its own, "Run: <what this run did>", or "Idle: <why>" when
       there was nothing to do: that line ends the run, without a call to loop end.
-  agentctl loop status "<what it's doing now>"
+  agentctl loop status "<what it's doing now>" [--lock <name>]
       Required: says what the run is doing now, as a short category you reuse: "Build", "Tests",
-      "Playtest", "Locked" (waiting for something another loop has). Three words at most, no
+      "Playtest", "Locked" (waiting for something another loop has: name it with --lock editor,
+      so the Locks tab shows which lock holds the loops up). Three words at most, no
       details: those go in the run's "Run:" line. The Loops tab adds up the
       time in each. It lasts until the next status or the end of the run; --clear ends it.
   agentctl loop end "<what this run did>" [--idle] [--status <name>]
@@ -273,7 +274,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       needed when the final message ends with a "Run:" or "Idle:" line, which ends it for free.
       --status names the run's time no status covered. A run that did something and named
       no status can't end without it.
-  agentctl loop job queue "<Build|Tests|Tour>" [--running] [--loop <loop id or name>] [--game <name>]
+  agentctl loop job queue "<Build|Tests|Tour>" [--lock <name>] [--running] [--loop <loop id or name>] [--game <name>]
   agentctl loop job start <job id>
   agentctl loop job done <job id> [--failed]
       Work a run hands to a queue (a build, a test run, a tour waiting for a lock): queue prints
@@ -281,7 +282,8 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       gets the lock and runs, and done when it's over. The Loops tab shows its time on the run
       that queued it: queued as Locked, running as its name. In a run, the loop is the open one;
       a queue script outside the session gives --loop (or AGENT_MANAGER_LOOP), and can take the
-      job id from AGENT_MANAGER_JOB.
+      job id from AGENT_MANAGER_JOB. --lock (or AGENT_MANAGER_LOCK) names the lock the job waits
+      for ("editor", "gpu"): the Locks tab groups waits by it and shows which jobs held each lock.
   agentctl loop comment "<loop name or id>" "<text>" [--game <name>]
       Leaves a comment on another loop, marked as from you (not the person). Its agent gets it
       at the loop's next run and answers with loop reply.
@@ -1155,13 +1157,15 @@ async function loopCommand(args: ParsedArgs) {
 
   if (verb === 'status') {
     const status = rest.join(' ').trim();
-    if (!status && !('clear' in flags)) throw new UsageError('Usage: agentctl loop status "<what it\'s doing now: Build, Tests, Locked>" | agentctl loop status --clear');
+    if (!status && !('clear' in flags)) throw new UsageError('Usage: agentctl loop status "<what it\'s doing now: Build, Tests, Locked>" [--lock <name>] | agentctl loop status --clear');
     const s = findCallingSession();
     const context = readContext(s.sessionId);
     if (!context.loop) throw new UsageError('No run of a loop is open in this session: start one with agentctl loop run "<name>"');
-    const res = await post<WriteResponse<Loop>>(loadConfig(), '/loops/status', { loop: context.loop.id, status: status || null });
+    const lock = flags.lock?.trim();
+    const res = await post<WriteResponse<Loop>>(loadConfig(), '/loops/status', { loop: context.loop.id, status: status || null, ...(lock ? { lock } : {}) });
     for (const w of res.warnings) console.log(`Note: ${w}`);
-    console.log(status ? `"${context.loop.name}" is now: ${status}` : `Status cleared for "${context.loop.name}".`);
+    const on = res.stored.status?.lock ? ` (on ${res.stored.status.lock})` : '';
+    console.log(status ? `"${context.loop.name}" is now: ${status}${on}` : `Status cleared for "${context.loop.name}".`);
     return;
   }
 
@@ -1201,7 +1205,7 @@ async function loopCommand(args: ParsedArgs) {
   if (verb === 'job') {
     const [action, ...args] = rest;
     const jobUsage =
-      'Usage: agentctl loop job queue "<Build|Tests|Tour>" [--running] [--loop <loop id or name>] [--game <name>]  (prints the job id)\n' +
+      'Usage: agentctl loop job queue "<Build|Tests|Tour>" [--lock <name>] [--running] [--loop <loop id or name>] [--game <name>]  (prints the job id)\n' +
       '       agentctl loop job start <job id>\n' +
       '       agentctl loop job done <job id> [--failed]';
     const config = loadConfig();
@@ -1209,7 +1213,8 @@ async function loopCommand(args: ParsedArgs) {
       const name = args.join(' ').trim();
       if (!name) throw new UsageError(jobUsage);
       const loop = await jobLoop(config, flags.loop ?? process.env.AGENT_MANAGER_LOOP, project);
-      const res = await post<WriteResponse<LoopJob>>(config, '/loops/job', { loop, name, state: 'running' in flags ? 'running' : 'queued' });
+      const lock = (flags.lock ?? process.env.AGENT_MANAGER_LOCK ?? '').trim();
+      const res = await post<WriteResponse<LoopJob>>(config, '/loops/job', { loop, name, state: 'running' in flags ? 'running' : 'queued', ...(lock ? { lock } : {}) });
       for (const w of res.warnings) console.error(`Note: ${w}`);
       // Only the id on stdout, so a script can keep it: id=$(agentctl loop job queue Build)
       console.log(res.stored.id);

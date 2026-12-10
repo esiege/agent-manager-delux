@@ -11,6 +11,7 @@ import {
   ALERT_EVENTS,
   LIMITS,
   LOOP_STATUSES,
+  LOOP_STATUS_LOCKED,
   standardLoopStatus,
   LOOP_JOB_STATES,
   type LoopJobInput,
@@ -1408,10 +1409,27 @@ export function validateLoopReviewSuggestion(body: unknown): Result<LoopReviewSu
 export function validateLoopStatus(body: unknown): Result<LoopStatusInput> {
   return run(body, "what a loop is doing now", (r) => {
     const value: LoopStatusInput = { loop: loopId(r, 'loop') };
+    // "Locked: editor" names the lock too, as --lock editor would.
+    const raw = r.optionalString('status', LIMITS.loopStatusLength, { truncate: true })?.trim() ?? '';
     value.status = statusField(r) ?? null;
+    const lock = lockField(r) ?? (value.status === LOOP_STATUS_LOCKED ? lockName(raw.replace(/^[^:;(—–]*[:;(—–]\s*/, '').replace(/\)\s*$/, ''), raw) : undefined);
+    if (lock && value.status === LOOP_STATUS_LOCKED) value.lock = lock;
+    else if (lock) r.warnings.push(`lock "${lock}" was left out: only Locked waits for a lock`);
     ignoreExtra(r);
     return value;
   });
+}
+
+/** A lock's name as kept: trimmed, spaces folded, lower case, at most LIMITS.lockNameLength. */
+export function lockName(raw: string | null | undefined, whole?: string): string | undefined {
+  const name = (raw ?? '').trim().replace(/\s+/g, ' ').toLowerCase().slice(0, LIMITS.lockNameLength).trim();
+  // Nothing after the status ("Locked") names no lock.
+  if (!name || (whole !== undefined && name === whole.trim().toLowerCase())) return undefined;
+  return name;
+}
+
+function lockField(r: Reader): string | undefined {
+  return lockName(r.optionalString('lock', 200, { truncate: true }));
 }
 
 /** A loop status, cut to its category; a sentence is refused, or with `lenient` dropped with a warning. */
@@ -1453,6 +1471,8 @@ export function validateLoopJob(body: unknown): Result<LoopJobInput> {
       const name = statusField(r, 'name');
       if (!name) throw new Invalid('name is required to queue a job: what it does, as a short category ("Build", "Tests", "Tour")');
       value.name = name;
+      const lock = lockField(r);
+      if (lock) value.lock = lock;
       if (state === 'done' || state === 'failed') throw new Invalid('queue a job as queued or running; say it ended with its id');
     }
     ignoreExtra(r);
