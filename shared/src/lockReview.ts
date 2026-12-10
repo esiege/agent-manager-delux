@@ -6,7 +6,7 @@
 // loop (a comment), or applied here when it names groups of jobs as one lock.
 
 import type { LoopFinding, LoopReviewItem, LoopReviewSource } from './contract';
-import { lockGroupOf, lockKey, summarizeLocks, type LockGroup, type LockJob, type LockLabel, type LocksResponse, type LockSummary, type LockTotal } from './locks';
+import { lockGroupOf, lockKey, lockPeriodText, summarizeLocks, type LockGroup, type LockJob, type LockLabel, type LocksResponse, type LockSummary, type LockTotal } from './locks';
 
 export const LOCK_REVIEW_QUESTIONS = [
   {
@@ -148,7 +148,7 @@ export interface LockReviewAskInput {
   lock: LockGroup;
   questions: LockReviewQuestionId[];
   extra?: string;
-  /** The period the numbers cover: 1, 7 or 30 days. Default 7. */
+  /** The period the numbers cover, in days: 5 minutes (5/1440) to a year. Default 7. */
   days?: number;
 }
 
@@ -410,7 +410,7 @@ export function lockReviewFacts(project: string, summary: LockSummary, groups: r
   const m = lockReviewMetrics(summary, days);
   const idOf = new Map(groups.map((g) => [lockKey(g), g.id]));
   const parts: string[] = [
-    `${lockName ? `Lock: ${lockName}, as the Locks tab calls it. ` : ''}Project: ${project}. The last ${plural(days, 'day')}, as of ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
+    `${lockName ? `Lock: ${lockName}, as the Locks tab calls it. ` : ''}Project: ${project}. The last ${lockPeriodText(days)}, as of ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
     `A wait is a job queued before it ran (it waits for its lock), or a loop saying it was Locked. What ran on the lock meanwhile shares each wait, evenly at each moment.`,
     `Waits: ${m.waits}, added up ${lockSpan(m.seconds)}; nothing reported running for ${share(m.unheld, m.seconds)} of it. Longest: ${lockSpan(m.longest)}. ` +
       `Loops that waited: ${m.loops}. Locks: ${m.locks}, ${m.named} named.`,

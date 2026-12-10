@@ -235,7 +235,7 @@ export const api = {
   /** Hands a release to a loop: its playtest notes go to the session running that loop, the unread ones now. */
   setReleaseLoop: (id: string, loop: string) => request<ReleaseLoopResponse>('/releases/loop', { method: 'POST', body: { id, loop } }),
   loops: (signal?: AbortSignal) => request<LoopsResponse>('/loops', { signal }),
-  /** The waits for locks over the last `days` days (1, 7 or 30), and each loop's Locked time. */
+  /** The waits for locks over the last `days` days (5 minutes to a year: 1/24 for an hour), and each loop's Locked time. */
   locks: (days: number, signal?: AbortSignal) => request<LocksResponse>(`/locks?days=${days}`, { signal }),
   labelLocks: (input: LockLabelInput) => request<{ labels: LockLabel[] }>('/locks/label', { method: 'POST', body: input }),
   lockReviews: (project: string, signal?: AbortSignal) => request<LockReviewsResponse>(`/locks/reviews?${new URLSearchParams({ project })}`, { signal }),

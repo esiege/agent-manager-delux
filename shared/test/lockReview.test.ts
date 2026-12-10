@@ -78,7 +78,10 @@ describe('lock reviews', () => {
     expect(validateLockReviewAsk({ project: 'Game', lock: { machine: 'PC', lock: 'Unreal  Build' }, questions: [] })).toMatchObject({ ok: true, value: { lock: { machine: 'PC', lock: 'unreal build', project: null, job: null } } });
     expect(validateLockReviewAsk({ project: 'Game', questions: [] }).ok).toBe(false);
     expect(validateLockReviewAsk({ project: 'Game', lock, questions: ['nope'] }).ok).toBe(false);
-    expect(validateLockReviewAsk({ project: 'Game', lock, questions: [], days: 3 }).ok).toBe(false);
+    // Any period the tab offers, 5 minutes to a year.
+    expect(validateLockReviewAsk({ project: 'Game', lock, questions: [], days: 1 / 24 })).toMatchObject({ ok: true, value: { days: 1 / 24 } });
+    expect(validateLockReviewAsk({ project: 'Game', lock, questions: [], days: 3 })).toMatchObject({ ok: true, value: { days: 3 } });
+    for (const days of [0, 1 / 1440, 400]) expect(validateLockReviewAsk({ project: 'Game', lock, questions: [], days }).ok).toBe(false);
     const answered = validateLockReviewAnswer({
       project: 'Game',
       review: 'ab12cd34',

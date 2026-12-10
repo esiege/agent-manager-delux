@@ -5,7 +5,6 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  LOCK_PERIODS,
   LOCK_REVIEW_LIMITS,
   LOCK_REVIEW_QUESTIONS,
   LOOP_JOB_MAX_SECONDS,
@@ -14,6 +13,8 @@ import {
   lockJobGroups,
   lockKey,
   lockOnly,
+  lockPeriodDays,
+  lockPeriodText,
   lockReviewFacts,
   lockReviewGroups,
   lockReviewMetrics,
@@ -171,7 +172,7 @@ export const askLockReview: Handler = async (req, ctx) => {
   const at = now.toISOString();
   const session = await reviewerSession(ctx, found.project, now);
   if (!session) throw new HttpError(409, `No session of ${found.project} was seen lately: a review starts in the folder of one, on its PC`);
-  const days = input.days && (LOCK_PERIODS as readonly number[]).includes(input.days) ? input.days : DEFAULT_DAYS;
+  const days = lockPeriodDays(input.days) ?? DEFAULT_DAYS;
   const from = new Date(now.getTime() - days * 86_400_000 - LOOP_JOB_MAX_SECONDS * 1000).toISOString();
   const [loops, history, labels] = await Promise.all([ctx.store.listLoops(500), ctx.store.listLockJobs(from), ctx.store.getLockLabels()]);
   const report = locksReport(loops, history, now.getTime(), days, labels);
@@ -179,7 +180,7 @@ export const askLockReview: Handler = async (req, ctx) => {
   const project = report.loops.find((l) => fold(l.project) === fold(found.project))?.project ?? found.project;
   const all = summarizeLocks(report, null);
   const lock = all.locks.find((l) => l.key === key);
-  if (!lock) throw new HttpError(409, `No loop waited for or holds this lock in the last ${days === 1 ? '24 hours' : `${days} days`}: nothing to review`);
+  if (!lock) throw new HttpError(409, `No loop waited for or holds this lock in the last ${lockPeriodText(days)}: nothing to review`);
   const summary = summarizeLocks(lockOnly(report, key), null);
   const lockName = lockDisplayName(lock);
   // Its own groups first, then the project's others on the PC: another lock's, or a kind of job that never waited, may be the same process.

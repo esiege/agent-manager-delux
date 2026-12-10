@@ -933,7 +933,15 @@ describe('loops', () => {
     expect(wait).toMatchObject({ loop: 'Balance pass', job: 'Build', lock: 'editor', seconds: 900, unheld: 0 });
     expect(wait.holders).toEqual([expect.objectContaining({ loop: 'Boss pass', job: 'Build', seconds: 900 })]);
     expect(body.days).toBe(1);
-    expect((await call(listLocks, 'GET', '/api/v1/locks?days=12', { owner: true })).body).toMatchObject({ days: 7 });
+    // Any period from 5 minutes to a year, as on the Tasks tab; anything else is 7 days.
+    expect((await call(listLocks, 'GET', '/api/v1/locks?days=12', { owner: true })).body).toMatchObject({ days: 12 });
+    for (const asked of ['0', '0.001', '400', 'soon']) expect((await call(listLocks, 'GET', `/api/v1/locks?days=${asked}`, { owner: true })).body).toMatchObject({ days: 7 });
+    // The wait ended at 12:20; it's 13:35 now: not in the last hour, all of it in the last 2.
+    const hour = (await call(listLocks, 'GET', `/api/v1/locks?days=${1 / 24}`, { owner: true })).body as LocksResponse;
+    expect(hour.waits.some((w) => w.id === waiter)).toBe(false);
+    expect(Date.parse(hour.now) - Date.parse(hour.since)).toBe(3_600_000);
+    const twoHours = (await call(listLocks, 'GET', `/api/v1/locks?days=${2 / 24}`, { owner: true })).body as LocksResponse;
+    expect(twoHours.waits.find((w) => w.id === waiter)).toMatchObject({ seconds: 900, inPeriod: 900 });
   });
 
   it("names the lock a loop says it's Locked on", async () => {

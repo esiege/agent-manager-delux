@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lockName, lockTaskOf, locksReport, summarizeLocks, validateLockLabel, validateLoopJob, validateLoopStatus, type LockLabel, type Loop, type LoopJob } from '../src';
+import { lockLoops, lockName, lockPeriodDays, lockPeriodText, lockTaskOf, locksReport, summarizeLocks, validateLockLabel, validateLoopJob, validateLoopStatus, type LockLabel, type Loop, type LoopJob } from '../src';
 
 const T0 = Date.parse('2026-12-09T10:00:00Z');
 const at = (min: number) => new Date(T0 + min * 60_000).toISOString();
@@ -271,5 +271,30 @@ describe("the person's names and the tasks", () => {
   it('takes the task a queue gives with the job', () => {
     const r = validateLoopJob({ loop: 'a'.repeat(32), name: 'Build', state: 'queued', task: '  T-12:  the arena ' });
     expect(r.ok && r.value.task).toBe('T-12: the arena');
+  });
+});
+
+describe('periods', () => {
+  it('takes any period from 5 minutes to a year, as the Tasks tab offers', () => {
+    expect(lockPeriodDays('7')).toBe(7);
+    expect(lockPeriodDays(String(1 / 24))).toBe(1 / 24);
+    expect(lockPeriodDays(5 * (1 / 1440))).not.toBeNull();
+    for (const asked of [null, '', 'week', '0', 1 / 1440, 366]) expect(lockPeriodDays(asked)).toBeNull();
+    expect([1 / 24, 45 / 1440, 1, 6 / 24, 3, 365, 2 / 1440].map(lockPeriodText)).toEqual(['hour', '45 minutes', '24 hours', '6 hours', '3 days', 'year', '2 minutes']);
+  });
+
+  it("counts a loop's Locked days only for a day or more: less goes by the waits and the status going on now", () => {
+    const today = new Date(NOW).toISOString().slice(0, 10);
+    const statusSince = NOW - 3 * 3_600_000;
+    const l = loop('a', 'Level loop', [], {
+      days: { [today]: { statusSeconds: { Locked: 1800 } } },
+      runs: [{ id: 'r', startedAt: at(0), endedAt: null }],
+      status: { name: 'Locked', since: new Date(statusSince).toISOString() },
+    } as unknown as Partial<Loop>);
+    expect(lockLoops([l], [], NOW, 1)[0]!.lockedSeconds).toBe(1800 + 3 * 3600);
+    // The last hour: only the status's last hour, not the day's half hour from before.
+    expect(lockLoops([l], [], NOW, 1 / 24)[0]!.lockedSeconds).toBe(3600);
+    const report = locksReport([l], [], NOW, 1 / 24);
+    expect(Date.parse(report.now) - Date.parse(report.since)).toBe(3_600_000);
   });
 });
