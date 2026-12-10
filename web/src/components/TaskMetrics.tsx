@@ -11,7 +11,7 @@ import { IconInfoCircle } from '@tabler/icons-react';
 import { useState, type ReactNode } from 'react';
 import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis } from 'recharts';
 import { plural } from '../lib/labels';
-import { formatSpan, inProgressHoursOf, leadHoursOf, periodLabel, waitHoursOf, taskKind, totalOf, type NamedRow, type StateCounts, type TaskMetrics as Metrics, type TopicRow } from '../lib/taskMetrics';
+import { BUCKET_TEXT, formatSpan, inProgressHoursOf, leadHoursOf, periodLabel, waitHoursOf, taskKind, totalOf, type NamedRow, type StateCounts, type TaskMetrics as Metrics, type TopicRow } from '../lib/taskMetrics';
 import { closerName, type Closer, type TaskLoopMetrics } from '../lib/taskLoops';
 import { nonZeroTooltip, withoutZeros } from './NonZeroTooltip';
 import { TaskLoops } from './TaskLoops';
@@ -174,7 +174,9 @@ function BarList<R extends StateCounts>({
 
 function Tiles({ m, periodText }: { m: Metrics; periodText: string }) {
   const t = m.totals;
-  const perDay = t.done / m.days;
+  // Under a day, the rate is per hour.
+  const hourly = m.days < 1;
+  const rate = t.done / (hourly ? m.days * 24 : m.days);
   const change = t.donePrev ? Math.round(((t.done - t.donePrev) / t.donePrev) * 100) : null;
   const net = t.added - t.done - t.dropped;
   const open = t.waiting + t.doing + t.blocked;
@@ -185,7 +187,7 @@ function Tiles({ m, periodText }: { m: Metrics; periodText: string }) {
         value={n(t.done)}
         note={
           <>
-            {perDay >= 10 ? Math.round(perDay) : perDay.toFixed(1)} a day
+            {rate >= 10 ? Math.round(rate) : rate.toFixed(1)} {hourly ? 'an hour' : 'a day'}
             {change !== null ? ` · ${change >= 0 ? '+' : ''}${change}% on the ${periodText} before` : t.done ? ' · none the period before' : ''}
           </>
         }
@@ -265,7 +267,7 @@ function FlowChart({ data }: { data: { when: string; done: number; doing: number
 }
 
 function OverTime({ m }: { m: Metrics }) {
-  const per = m.bucket;
+  const per = BUCKET_TEXT[m.bucket];
   const bars = m.periods.map((p) => ({ when: periodLabel(p.key, m.bucket), added: p.added, done: p.done }));
   const barSeries = [
     { name: 'added', label: 'Added', color: COLOR.waiting },
@@ -290,7 +292,7 @@ function OverTime({ m }: { m: Metrics }) {
           tooltipProps={nonZeroTooltip(barSeries, n)}
         />
       </Section>
-      <Section title="Backlog over time" description={`The tasks at each ${per}'s end: done, in progress (blocked too) and new. Dropped ones leave it.`}>
+      <Section title="Backlog over time" description={`The tasks at the end of each ${per}: done, in progress (blocked too) and new. Dropped ones leave it.`}>
         <FlowChart data={flow} />
       </Section>
     </SimpleGrid>
