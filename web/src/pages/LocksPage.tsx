@@ -6,6 +6,7 @@ import {
   LOCK_HISTORY_DAYS,
   LOCK_PERIODS,
   LOOP_JOB_MAX_SECONDS,
+  lockKey,
   summarizeLocks,
   type LockHolderTotal,
   type LockLoopTotal,
@@ -44,9 +45,9 @@ const share = (part: number, whole: number) => (whole > 0 ? `${Math.round((part 
 
 const loopPath = (l: { loopId: string; project: string | null }) => `/loops?${new URLSearchParams({ ...(l.project ? { project: l.project } : {}), id: l.loopId })}`;
 
-/** A lock's name, or for one the queue doesn't name, whose jobs share it. */
-function lockTitle(l: { lock: string | null; project: string | null }): string {
-  return l.lock ?? `${l.project ?? 'No project'}'s queue`;
+/** A lock's name, or for one the queue doesn't name, the project's kind of job taken as its process: "TwistedVanworld · Build". */
+function lockTitle(l: { lock: string | null; project: string | null; job: string | null }): string {
+  return l.lock ?? `${l.project ?? 'No project'} · ${l.job ?? 'Locked (the loop said)'}`;
 }
 
 function holderName(h: { loop: string; job: string }): string {
@@ -341,7 +342,7 @@ function WaitsTable({ waits }: { waits: LockWait[] }) {
 
 function LockCard({ lock, waits, total }: { lock: LockTotal; waits: LockWait[]; total: number }) {
   const [open, setOpen] = useState(false);
-  const mine = waits.filter((w) => (lock.lock ? w.lock === lock.lock : !w.lock && w.project === lock.project) && w.machine === lock.machine);
+  const mine = waits.filter((w) => lockKey(w) === lock.key);
   return (
     <Paper withBorder radius="md" p="md">
       <Group justify="space-between" align="flex-start" wrap="nowrap">
@@ -350,7 +351,11 @@ function LockCard({ lock, waits, total }: { lock: LockTotal; waits: LockWait[]; 
             <IconLock size={16} aria-hidden />
             <Text fw={650}>{lockTitle(lock)}</Text>
             {!lock.lock && (
-              <Tooltip label="The queue doesn't name this lock, so the jobs of one project on one PC are taken to share it. Queue jobs with --lock <name> to tell locks apart.">
+              <Tooltip
+                multiline
+                maw={320}
+                label={'The queue doesn\'t name the process this lock is (the Unreal Engine build, the editor), so each kind of job of a project on a PC is taken as one. Queue jobs with --lock "unreal build" to name it.'}
+              >
                 <Badge size="sm" variant="light" color="gray" tt="none">
                   Not named
                 </Badge>
@@ -363,7 +368,8 @@ function LockCard({ lock, waits, total }: { lock: LockTotal; waits: LockWait[]; 
             )}
           </Group>
           <Text size="xs" c="dimmed">
-            On {lock.machine} · waits by {lock.jobs.map((j) => `${j.job} ${span(j.seconds)}`).join(', ')}
+            On {lock.machine}
+            {lock.jobs.length > 1 && ` · waits by ${lock.jobs.map((j) => `${j.job} ${span(j.seconds)}`).join(', ')}`}
           </Text>
         </div>
         <Text fw={650} style={NUMERIC}>
@@ -405,6 +411,12 @@ function LockCard({ lock, waits, total }: { lock: LockTotal; waits: LockWait[]; 
           <Text size="sm">{lock.holders.length ? lock.holders.slice(0, 4).map((h) => `${holderName(h)} ${span(h.seconds)}`).join(', ') : 'Nothing that reports'}</Text>
         </div>
       </SimpleGrid>
+      {!lock.lock && lock.job && lock.seconds > 0 && lock.unheld / lock.seconds >= 0.3 && (
+        <Text size="xs" c="dimmed" mt="sm">
+          No other {lock.job} job was running for {share(lock.unheld, lock.seconds)} of these waits, so they likely wait for another process too, such as the Unreal build.
+          Naming the lock in the queue script (<code>--lock "unreal build"</code>) shows which.
+        </Text>
+      )}
       <Button variant="subtle" size="compact-sm" mt="xs" onClick={() => setOpen(!open)} aria-expanded={open}>
         {open ? 'Hide the waits' : `Show the ${mine.length} ${mine.length === 1 ? 'wait' : 'waits'}`}
       </Button>
@@ -470,8 +482,9 @@ function Gaps({ summary }: { summary: LockSummary }) {
         {unnamed && (
           <Alert variant="light" color="blue" icon={<IconInfoCircle size={18} />} title="No lock has a name yet">
             <Text size="sm">
-              Each project's jobs on a PC are taken to share one queue. If a project has more than one lock (the editor, a device, the GPU), its queue script can name the one each
-              job waits for: <code>agentctl loop job queue Build --lock editor</code>, and a loop waiting itself: <code>agentctl loop status Locked --lock device</code>.
+              A lock is the process jobs take turns at, such as the Unreal Engine build. Until the queue names it, each kind of job of a project on a PC (its Build jobs, its
+              Tests jobs) is taken as one. A queue script names the process each job waits for: <code>agentctl loop job queue Build --lock "unreal build"</code>, and a loop
+              waiting itself: <code>agentctl loop status Locked --lock "unreal editor"</code>. Jobs with the same name then wait for each other, whatever their kind.
             </Text>
           </Alert>
         )}

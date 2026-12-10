@@ -173,7 +173,7 @@ export const LIMITS = {
   loopStatusesPerDay: 30,
   loopSegmentsKept: 40,
   loopJobsKept: 60,
-  /** The name of a lock a job or a Locked status waits for ("editor", "gpu"). */
+  /** The name of a lock a job or a Locked status waits for: the process they take turns at ("unreal build"). */
   lockNameLength: 40,
   loopInstructionsKept: 30,
   /** Permission prompts a session can be stopped on at once; a tool's name; a question dialog's questions and options. */
@@ -1975,7 +1975,7 @@ export interface LoopJob {
   runId: string | null;
   /** A short category, like a status: "Build", "Tests", "Tour". */
   name: string;
-  /** The lock (or queue) it waits for, when the queue names it: "editor", "gpu". Jobs on one PC with one lock name wait for each other. */
+  /** The lock it waits for, when the queue names it: the process jobs take turns at ("unreal build"). Jobs on one PC with one lock name wait for each other. */
   lock?: string;
   state: LoopJobState;
   queuedAt: string;
@@ -2037,7 +2037,7 @@ export interface LoopJobInput {
   /** The job's id, from when it was queued: to change its state. */
   job?: string;
   name?: string;
-  /** The lock it waits for ("editor"), given when it's queued. */
+  /** The lock it waits for ("unreal build"), given when it's queued. */
   lock?: string;
   state: LoopJobState;
 }

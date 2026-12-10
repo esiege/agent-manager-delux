@@ -2,9 +2,10 @@
 // loop saying Locked), what was running on that lock meanwhile, and the totals that show which locks
 // and which loops' jobs hold the others up.
 //
-// A lock is known by its name where the queue or the loop gave one (`--lock editor`), on one PC: jobs
-// on that PC with that name wait for each other. Without a name, the jobs of one project on one PC
-// are taken to share one queue, as a project's queue script usually is.
+// A lock is a process jobs take turns at (the Unreal Engine build, the editor, a device), known by
+// its name where the queue or the loop gave one (`--lock "unreal build"`), on one PC: jobs on that PC
+// with that name wait for each other. Without a name, each kind of job of one project on one PC
+// (its Build jobs, its Tests jobs) is taken as one process, since a kind of job runs one.
 
 import { LOOP_STATUS_LOCKED, loopJobEnd, shownLoopStatus, type Loop, type LoopJob } from './contract';
 
@@ -94,9 +95,9 @@ export interface LocksResponse {
   waits: LockWait[];
 }
 
-/** The key a lock goes by: its PC and name, or for an unnamed one, its PC and project. */
-export function lockKey(w: { machine: string; lock: string | null; project: string | null }): string {
-  return w.lock ? `${w.machine}\u0000lock\u0000${w.lock}` : `${w.machine}\u0000project\u0000${w.project ?? ''}`;
+/** The key a lock goes by: its PC and name, or for an unnamed one, its PC, project and kind of job. */
+export function lockKey(w: { machine: string; lock: string | null; project: string | null; job: string | null }): string {
+  return w.lock ? `${w.machine}\u0000lock\u0000${w.lock}` : `${w.machine}\u0000job\u0000${w.project ?? ''}\u0000${w.job ?? LOOP_STATUS_LOCKED}`;
 }
 
 /** When a job counts as ended (loopJobEnd), or now while it runs. */
@@ -128,10 +129,14 @@ interface Span {
   unended: boolean;
 }
 
-/** Whether a job runs on the lock a wait waits for. */
-function sameLock(w: { machine: string; lock: string | null; project: string | null }, j: LockJob): boolean {
+/**
+ * Whether a job runs on the lock a wait waits for. Unnamed, that's the project's jobs of the same
+ * kind; a loop saying Locked without a name could be waiting for any of its project's jobs.
+ */
+function sameLock(w: { machine: string; lock: string | null; project: string | null; job: string | null }, j: LockJob): boolean {
   if (j.machine !== w.machine) return false;
-  return w.lock ? j.lock === w.lock : !j.lock && j.project === w.project;
+  if (w.lock) return j.lock === w.lock;
+  return !j.lock && j.project === w.project && (w.job === null || j.name === w.job);
 }
 
 /**
@@ -187,7 +192,7 @@ export function lockWaits(loops: readonly Loop[], jobs: readonly LockJob[], now:
     const to = j.startedAt ? Math.min(Date.parse(j.startedAt), end) : end;
     if (to <= since || (to - from) / 1000 < LOCK_WAIT_MIN_SECONDS) continue;
     const lock = j.lock ?? null;
-    const { holders, unheld } = holdersOf(Math.max(from, since), to, running.filter((s) => sameLock({ machine: j.machine, lock, project: j.project }, s.job)), j.id);
+    const { holders, unheld } = holdersOf(Math.max(from, since), to, running.filter((s) => sameLock({ machine: j.machine, lock, project: j.project, job: j.name }, s.job)), j.id);
     waits.push({
       id: j.id,
       kind: 'job',
@@ -223,7 +228,7 @@ export function lockWaits(loops: readonly Loop[], jobs: readonly LockJob[], now:
     for (const s of stretches) {
       if (s.to <= since || (s.to - s.from) / 1000 < LOCK_WAIT_MIN_SECONDS) continue;
       if ((jobWaits.get(l.id) ?? []).some((w) => w.from <= s.from && w.to >= s.to)) continue;
-      const { holders, unheld } = holdersOf(Math.max(s.from, since), s.to, running.filter((x) => sameLock({ machine: l.machine, lock: s.lock, project: l.project }, x.job)), null);
+      const { holders, unheld } = holdersOf(Math.max(s.from, since), s.to, running.filter((x) => sameLock({ machine: l.machine, lock: s.lock, project: l.project, job: null }, x.job)), null);
       waits.push({
         id: `${l.id}@${new Date(s.from).toISOString()}`,
         kind: 'status',
@@ -304,8 +309,9 @@ export interface LockHolderTotal {
 export interface LockTotal {
   key: string;
   machine: string;
-  /** For a lock with no name: the project whose jobs share it. */
+  /** For a lock with no name: the project and kind of job ("Build"; null for a loop saying Locked) whose jobs share it. */
   project: string | null;
+  job: string | null;
   lock: string | null;
   waits: number;
   open: number;
@@ -402,7 +408,7 @@ export function summarizeLocks(report: LocksResponse, project: string | null): L
   for (const w of waits) {
     const key = lockKey(w);
     const entry = locks.get(key) ?? {
-      total: { key, machine: w.machine, project: w.lock ? null : w.project, lock: w.lock, waits: 0, open: 0, seconds: 0, longest: 0, median: 0, waiting: [], holders: [], unheld: 0, jobs: [] },
+      total: { key, machine: w.machine, project: w.lock ? null : w.project, job: w.lock ? null : w.job, lock: w.lock, waits: 0, open: 0, seconds: 0, longest: 0, median: 0, waiting: [], holders: [], unheld: 0, jobs: [] },
       holders: new Map<string, LockHolderTotal>(),
       seconds: [],
     };

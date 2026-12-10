@@ -14,7 +14,7 @@ The update log, newest first. After an update, read from the top down to the ver
 
 ### Version 30 · 2026-12-09
 
-- **Name the lock a job waits for.** The new **Locks** tab shows each time a loop waited for a lock, what was running on it meanwhile, and which loops' jobs hold the others up the most. It tells locks apart by name: `agentctl loop job queue Build --lock editor` (or `AGENT_MANAGER_LOCK` in the queue script's environment), and `agentctl loop status Locked --lock device` when the loop itself waits. Jobs on one PC with the same lock name wait for each other; without a name, a project's jobs on a PC are taken to share one queue. **If this project has a queue or lock script that reports jobs, have it pass the name of the lock each job takes**, say `job start` as soon as the job gets the lock, and say `job done` (or `--failed`) however the job ends: the Locks tab lists jobs that never said they ran or ended as gaps, since the Loops tab counts each of them as up to 6 hours. Nothing changes in the `CLAUDE.md` section.
+- **Name the lock a job waits for.** The new **Locks** tab shows each time a loop waited for a lock, what was running on it meanwhile, and which loops' jobs hold the others up the most. A lock is the process jobs take turns at (the Unreal Engine build, the editor, a device), and the tab tells them apart by name: `agentctl loop job queue Build --lock "unreal build"` (or `AGENT_MANAGER_LOCK` in the queue script's environment), and `agentctl loop status Locked --lock "unreal editor"` when the loop itself waits. Jobs on one PC with the same lock name wait for each other, whatever their kind; without a name, each kind of job of a project on a PC (its Build jobs, its Tests jobs) is taken as one process. **If this project has a queue or lock script that reports jobs, have it pass the name of the process each job takes the lock for**, say `job start` as soon as the job gets the lock, and say `job done` (or `--failed`) however the job ends: the Locks tab lists jobs that never said they ran or ended as gaps, since the Loops tab counts each of them as up to 6 hours. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 29 · 2026-12-09
 
@@ -431,13 +431,14 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    runs on its own (a build, tests, a tour, a profile), report it, so the tab shows that time on
    the run instead of an empty bar: queued as "Locked", running as the job's name.
    ```bash
-   job=$(node "$HOME/.agent-manager/agentctl.js" loop job queue Build --lock editor)   # prints only the job id
+   job=$(node "$HOME/.agent-manager/agentctl.js" loop job queue Build --lock "unreal build")   # prints only the job id
    ```
-   `--lock` (or `AGENT_MANAGER_LOCK`) names the lock or queue the job waits for: the editor, a
-   device, the GPU. Jobs on one PC with the same name wait for each other, and the **Locks** tab
-   shows each lock apart: who waited for it, how long, and what held it. Without a name, a
-   project's jobs on a PC are taken to share one queue. A loop that waits itself names it the
-   same way: `loop status Locked --lock device`.
+   `--lock` (or `AGENT_MANAGER_LOCK`) names the lock the job waits for: the process jobs take
+   turns at, such as the Unreal Engine build, the editor or a device. Jobs on one PC with the
+   same name wait for each other, whatever their kind, and the **Locks** tab shows each lock
+   apart: who waited for it, how long, and what held it. Without a name, each kind of job of a
+   project on a PC (its Build jobs, its Tests jobs) is taken as one process. A loop that waits
+   itself names it the same way: `loop status Locked --lock "unreal editor"`.
    Then whatever runs the job (the lock or queue script) says when it gets the lock and starts,
    and when it's over:
    ```bash
