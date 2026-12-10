@@ -13,12 +13,14 @@
 // Release settings (the header button): each game's cadence and versioning rules (ReleaseSettings.tsx).
 // Incoming releases, above the list: the ones asked for with Request one now that haven't gone out,
 // with when each should be out (IncomingReleases.tsx).
+// Change notes link the tasks they name ("1020: UFOs only in Las Vegas", "T-12") that are on the
+// project's board, with the task's status and title on hover.
 
-import { LIMITS, feedbackStatusLabel, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type TaskSummary } from '@agent-manager-delux/shared';
+import { LIMITS, TASK_STATUS_LABEL, feedbackStatusLabel, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type TaskSummary } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, FileButton, Group, Paper, Select, Stack, Switch, Text, Textarea, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconPlus, IconSettings, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import Markdown from 'react-markdown';
+import Markdown, { type Components, type Options } from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { MediaStrip } from '../components/FeedbackCard';
@@ -33,6 +35,8 @@ import { api, feedbackMediaUrl, releaseScreenshotUrl } from '../lib/api';
 import { agentPath } from '../lib/labels';
 import { mediaTypeOf, whyNotAttach } from '../lib/media';
 import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
+import { remarkTaskLinks, type TaskLinkOf } from '../lib/taskLinks';
+import { taskPath } from '../lib/tasks';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
 
@@ -40,7 +44,7 @@ const POLL_MS = 30_000;
 const FOLD_CHARS = 900;
 const FOLD_LINES = 14;
 
-const loadReleases = (signal: AbortSignal) => api.releases(signal);
+const loadReleases = (signal: AbortSignal) => api.releases(signal, { tasks: true });
 const loadNotes = (signal: AbortSignal) => api.releaseNotes(signal);
 const loadIncoming = (signal: AbortSignal) => api.incomingReleases(signal);
 
@@ -71,13 +75,36 @@ function choices(list: readonly Release[], pick: (r: Release) => string | null):
   return [...new Set(list.map(pick).filter((v): v is string => Boolean(v)))].sort((a, b) => a.localeCompare(b));
 }
 
-function Notes({ text }: { text: string }) {
+/** Links in change notes: a task's opens in the site, others as before. */
+const NOTES_COMPONENTS: Components = {
+  a({ href, title, children }) {
+    return href?.startsWith('/') ? (
+      <Link to={href} title={title}>
+        {children}
+      </Link>
+    ) : (
+      <a href={href} title={title}>
+        {children}
+      </a>
+    );
+  },
+};
+
+/** Change notes, with the tasks they name that are on the project's board linked. */
+function Notes({ text, project, tasks }: { text: string; project: string | null; tasks: ReadonlyMap<string, ReleaseTask> }) {
   const long = text.length > FOLD_CHARS || text.split('\n').length > FOLD_LINES;
   const [expanded, setExpanded] = useState(false);
+  const plugins = useMemo<Options['remarkPlugins']>(() => {
+    const linkOf: TaskLinkOf = (key) => {
+      const t = project ? tasks.get(taskLinkKey(project, key)) : undefined;
+      return t ? { url: taskPath(t.project, t.key), title: `${t.key} · ${TASK_STATUS_LABEL[t.status]}: ${t.title}` } : null;
+    };
+    return [remarkGfm, [remarkTaskLinks, linkOf]];
+  }, [project, tasks]);
   return (
     <div>
       <Typography className="am-markdown am-release-notes" data-folded={long && !expanded ? true : undefined} fz="sm">
-        <Markdown remarkPlugins={[remarkGfm]} skipHtml>
+        <Markdown remarkPlugins={plugins} components={NOTES_COMPONENTS} skipHtml>
           {text}
         </Markdown>
       </Typography>
@@ -370,6 +397,8 @@ interface ReleaseCardProps {
   notes: Feedback[];
   /** The tasks notes were filed as, by taskLinkKey. */
   tasks: ReadonlyMap<string, TaskSummary>;
+  /** The tasks change notes name, by taskLinkKey. */
+  namedTasks: ReadonlyMap<string, ReleaseTask>;
   onNotesSaved: () => void;
 }
 
@@ -454,7 +483,7 @@ function ReleaseRow({ release: r, latest, highlighted, onToggle, notes }: Releas
 }
 
 function ReleaseCard(props: ReleaseCardProps) {
-  const { release: r, latest, highlighted, collapsed, onToggle, notes, tasks, onNotesSaved } = props;
+  const { release: r, latest, highlighted, collapsed, onToggle, notes, tasks, namedTasks, onNotesSaved } = props;
   if (collapsed) return <ReleaseRow {...props} />;
   const shots = asMedia(r);
   return (
@@ -523,7 +552,7 @@ function ReleaseCard(props: ReleaseCardProps) {
             <Text size="xs" c="dimmed" mb={4}>
               Change notes
             </Text>
-            <Notes text={r.notes} />
+            <Notes text={r.notes} project={r.project} tasks={namedTasks} />
           </div>
         )}
 
@@ -596,6 +625,8 @@ export function ReleasesPage() {
   }, [notesPoll.data]);
   // The tasks notes were filed as, as they are now.
   const notesTasks = useMemo(() => new Map((notesPoll.data?.tasks ?? []).map((t) => [taskLinkKey(t.project, t.key), t])), [notesPoll.data]);
+  // The tasks change notes name, to link.
+  const namedTasks = useMemo(() => new Map((data?.tasks ?? []).map((t) => [taskLinkKey(t.project, t.key), t])), [data]);
   const games = useMemo(() => choices(everything, projectOf), [everything]);
   // Only the types some release has, in their own order.
   const types = useMemo(() => {
@@ -725,6 +756,7 @@ export function ReleasesPage() {
                   onToggle={() => toggle(r.id)}
                   notes={notesByRelease.get(r.id) ?? []}
                   tasks={notesTasks}
+                  namedTasks={namedTasks}
                   onNotesSaved={() => {
                     notesPoll.refresh();
                     refresh();

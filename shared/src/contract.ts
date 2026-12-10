@@ -1,6 +1,8 @@
 // The data contract shared by the API, the web UI and the reporter.
 // Spec: Docs/Spec-v2.md, "Reporting API".
 
+import type { ReleaseTask } from './tasks';
+
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
@@ -1829,6 +1831,11 @@ export interface ReleasesResponse {
   releases: Release[];
   /** True when there are more than one answer holds: these are the newest. */
   truncated: boolean;
+  /**
+   * With ?tasks=1: the tasks these releases' change notes name (taskKeysInMarkdown) that are on the
+   * release's project's board, as they are now, so the page can link them.
+   */
+  tasks?: ReleaseTask[];
 }
 
 // ---- Loops: work an agent repeats on a schedule (web/public/instructions.md, "Loops") ----

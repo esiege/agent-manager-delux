@@ -24,6 +24,7 @@ import {
   releaseSettingsFor,
   requestOpen,
   versionBump,
+  taskKeysInMarkdown,
   type Agent,
   type AgentEvent,
   type IncomingRelease,
@@ -43,6 +44,7 @@ import {
   type ReleaseNotesResponse,
   type ReleaseScreenshot,
   type ReleasesResponse,
+  type ReleaseTask,
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
@@ -55,6 +57,8 @@ import { addOwnerTask, finishTask, taskId, taskPage } from './tasks';
 
 const MAX_RELEASES = 500;
 const DEFAULT_RELEASES = 200;
+/** The most tasks GET /releases?tasks=1 looks up: the newest releases' first. */
+const MAX_NAMED_TASKS = 2000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
@@ -179,7 +183,10 @@ export const createRelease: Handler = async (req, ctx) => {
   return ok(body, existing ? 200 : 201);
 };
 
-/** GET /api/v1/releases[?game=<name>][&type=<game|website|artifact>][&limit=<n>]: newest release date first. */
+/**
+ * GET /api/v1/releases[?game=<name>][&type=<game|website|artifact>][&limit=<n>][&tasks=1]: newest
+ * release date first. tasks=1 adds the tasks their change notes name, for the page to link.
+ */
 export const listReleases: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
   const params = query(req);
@@ -197,13 +204,29 @@ export const listReleases: Handler = async (req, ctx) => {
   const matching = found
     .filter((r) => (!game || (r.project ?? '').toLowerCase() === game) && (!type || releaseTypeOf(r) === type))
     .sort((a, b) => b.releasedAt.localeCompare(a.releasedAt) || b.createdAt.localeCompare(a.createdAt));
+  const releases = matching.slice(0, limit);
   const body: ReleasesResponse = {
     now: ctx.now().toISOString(),
-    releases: matching.slice(0, limit),
+    releases,
     truncated: matching.length > limit,
+    ...(params.get('tasks') === '1' ? { tasks: await namedTasks(ctx, releases) } : {}),
   };
   return ok(body);
 };
+
+/** The tasks releases' change notes name that are on their project's board, so the page can link them. */
+async function namedTasks(ctx: Ctx, releases: readonly Release[]): Promise<ReleaseTask[]> {
+  const ids = new Set<string>();
+  for (const r of releases) {
+    if (!r.project) continue;
+    for (const key of taskKeysInMarkdown(r.notes)) {
+      if (ids.size >= MAX_NAMED_TASKS) break;
+      ids.add(taskId(r.project, key));
+    }
+  }
+  const found = await ctx.store.getTaskSummaries([...ids]);
+  return found.map((t) => ({ project: t.project, key: t.key, title: t.title, status: t.status }));
+}
 
 /**
  * POST /api/v1/releases/move {"from","project"[,"product"][,"fromProduct"]}: puts the releases sent

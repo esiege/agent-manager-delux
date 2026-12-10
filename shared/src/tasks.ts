@@ -182,6 +182,68 @@ export function taskKeysIn(text: string | null | undefined): string[] {
   return [...keys].slice(0, 10);
 }
 
+/** A task a release's change notes name, as GET /releases?tasks=1 gives it for the page's links. */
+export type ReleaseTask = Pick<TaskSummary, 'project' | 'key' | 'title' | 'status'>;
+
+/** A task some text names: where in the text (end not included), and the task's key. */
+export interface TaskMention {
+  start: number;
+  end: number;
+  key: string;
+}
+
+/** A key written out anywhere: "T-12", "O-008", "KEY-123", not part of a longer word. */
+const KEY_IN_TEXT = /(?<![\w-])[A-Za-z][A-Za-z0-9]{0,15}-\d{1,6}(?![\w-])/g;
+/** "task 1763", "tasks 1690, 1688 and 1705", "task #12". */
+const TASK_NUMBERS = /\btasks?\s*#?\s*(\d{1,6}(?:\s*(?:,|&|and)\s*#?\d{1,6})*)\b/gi;
+/** A number a list item starts with, before a colon or dash: "1020: UFOs only in Las Vegas", "**#1020** — ...". */
+const LEADING_NUMBER = /^(?:\*\*|__|[*_])?(#?\d{1,6})(?=[*_]*(?:$|\s*[:—–]|\s+-\s))/;
+/** A list item's marker (and a checkbox), within quotes too. */
+const LIST_MARKER = /^\s*(?:>\s*)*(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?/;
+
+/**
+ * The tasks a piece of text names, in order and not overlapping: keys written out ("T-12"),
+ * "task 1763" (T-1763), and with `leading`, for the start of a list item, the number it starts
+ * with ("1020: ..." is T-1020). Not every one is a task: look them up before linking them.
+ */
+export function taskMentionsIn(text: string, opts: { leading?: boolean } = {}): TaskMention[] {
+  const found: TaskMention[] = [];
+  if (opts.leading) {
+    const m = LEADING_NUMBER.exec(text);
+    if (m) {
+      const start = m[0].length - m[1]!.length;
+      found.push({ start, end: m[0].length, key: numberedTaskKey(m[1]!.replace('#', '')) });
+    }
+  }
+  for (const m of text.matchAll(KEY_IN_TEXT)) found.push({ start: m.index, end: m.index + m[0].length, key: normalizeTaskKey(m[0]) });
+  for (const m of text.matchAll(TASK_NUMBERS)) {
+    const at = m.index + m[0].length - m[1]!.length;
+    for (const n of m[1]!.matchAll(/#?(\d+)/g)) found.push({ start: at + n.index, end: at + n.index + n[0].length, key: numberedTaskKey(n[1]!) });
+  }
+  found.sort((a, b) => a.start - b.start);
+  let taken = 0;
+  return found.filter((f) => {
+    if (f.start < taken) return false;
+    taken = f.end;
+    return true;
+  });
+}
+
+/**
+ * Every task Markdown text names (taskMentionsIn), line by line, with the number a list item starts
+ * with. More than the page links where a line's Markdown hides a mention (in code, a link): only a
+ * look-up, so that's fine.
+ */
+export function taskKeysInMarkdown(text: string | null | undefined): string[] {
+  const keys = new Set<string>();
+  for (const line of (text ?? '').split(/\r?\n/)) {
+    const marker = LIST_MARKER.exec(line);
+    const rest = marker ? line.slice(marker[0].length) : line;
+    for (const m of taskMentionsIn(rest, { leading: Boolean(marker) })) keys.add(m.key);
+  }
+  return [...keys];
+}
+
 /** One change of status, with who made it: an agent's name, or "you" for the owner. */
 export interface TaskStep {
   at: string;
