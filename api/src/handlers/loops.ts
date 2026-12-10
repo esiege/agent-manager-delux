@@ -634,6 +634,8 @@ export const startLoopRun: Handler = async (req, ctx) => {
     warnings.push(...(await loopAsksNote(ctx, loop, key.name, ctx.now())));
   }
   if (loop.lead && loop.project) warnings.push(leadNote(loop.project));
+  const endNote = loop.paused ? null : loopEndNote(loop, run.id);
+  if (endNote) warnings.push(endNote);
   const urgent = await urgentFor(ctx, loop);
   if (urgent) warnings.push(urgent.note);
   const loopUrl = loopPage(publicOrigin(req, ctx.env), id);
@@ -1037,6 +1039,36 @@ async function urgentFor(ctx: Ctx, loop: Loop): Promise<{ tasks: UrgentTasks; no
   } catch {
     return null;
   }
+}
+
+/**
+ * Cache reads of `agentctl loop end` in one run past which it ran on its own: the model was asked
+ * again only to carry on after it, reading the whole conversation (at least the system prompt, some
+ * 15K). Run in a command with other work it costs only its own line read again, a few thousand at most.
+ */
+const LOOP_END_ALONE_READS = 10_000;
+
+/** Runs looked back on for loop end calls. */
+const LOOP_END_LOOKBACK = 10;
+
+/**
+ * Said at a run's start when the loop's last runs ended with `agentctl loop end` on its own: a
+ * whole extra request each, where the final message's "Run:" line ends the run for nothing. Its
+ * runs' counts show it (managerReads), so the note goes once the loop stops calling it.
+ */
+export function loopEndNote(loop: Loop, runId: string): string | null {
+  const past = loop.runs.filter((r) => r.id !== runId && r.endedAt).slice(0, LOOP_END_LOOKBACK);
+  const reads = past.map((r) => r.managerReads?.['loop end'] ?? 0).filter((n) => n > LOOP_END_ALONE_READS);
+  if (!reads.length) return null;
+  const each = reads.reduce((a, b) => a + b, 0) / reads.length;
+  const said = /\bloop end\b/.test(loop.instructions ?? '');
+  const where = said
+    ? `The loop's instructions say to call it: take that step out (agentctl loop set ${JSON.stringify(loop.name)} --instructions-file <file>), and out of any skill, prompt or file of the loop that says it too.`
+    : `The loop's instructions don't say to call it, so its skill, prompt, memory or a file it reads does: take that step out there.`;
+  return (
+    `${reads.length} of the loop's last ${past.length} runs called agentctl loop end on its own: a whole extra request each, reading the conversation again (about ${tokenCount(each)} of cache reads a run). ` +
+    `Don't call it: end the run's final message with its "Run: <what it did>" line (or "Idle: <why>"), which ends the run with no call. ${where}`
+  );
 }
 
 export function leadNote(project: string): string {
