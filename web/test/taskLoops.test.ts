@@ -114,7 +114,11 @@ describe('what each loop did', () => {
       ['task', 0, 1],
     ]);
     expect(pts.buckets.at(-2)!.counts).toEqual({ boss: 8 });
-    // A month: by day.
+    // A week or a month: a bar a day, as the Metrics view's other charts.
+    const week = taskLoopMetrics(tasks, [boss, taskLoop], 7, NOW, 'tasks');
+    expect(week.unit).toBe('day');
+    expect(week.buckets).toHaveLength(7);
+    expect(week.buckets.reduce((s, b) => s + Object.values(b.counts).reduce((a, c) => a + c, 0), 0)).toBe(6);
     expect(taskLoopMetrics(tasks, [boss, taskLoop], 30, NOW).unit).toBe('day');
   });
 
