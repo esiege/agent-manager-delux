@@ -9,11 +9,12 @@ import {
   lockKey,
   locksReport,
   validateLockLabel,
+  type LockGroup,
   type LockLabel,
   type LocksResponse,
 } from '@agent-manager-delux/shared';
 import { requireOwnerOrKey, requireOwnerWrite } from '../auth';
-import { fail, ok, query, readJson, type Handler } from '../http';
+import { fail, ok, query, readJson, type Ctx, type Handler } from '../http';
 
 const MAX_LOOPS = 500;
 const DEFAULT_DAYS = 7;
@@ -41,11 +42,17 @@ export const labelLocks: Handler = async (req, ctx) => {
   const result = validateLockLabel(readJson(req, MAX_BODY));
   if (!result.ok) return fail(400, result.error);
   const { groups, name, about } = result.value;
+  const labels = await saveLockLabels(ctx, groups, name, about);
+  return ok({ ok: true, labels, warnings: result.warnings });
+};
+
+/** Gives the groups one name (one lock) and a line on what it is, or with an empty name forgets theirs: the names kept after. */
+export async function saveLockLabels(ctx: Ctx, groups: LockGroup[], name: string, about: string | null): Promise<LockLabel[]> {
   const at = ctx.now().toISOString();
   const keys = new Set(groups.map(lockKey));
   const kept = (await ctx.store.getLockLabels()).filter((l) => !keys.has(lockKey(l)));
-  const added: LockLabel[] = name ? groups.map((g) => ({ ...g, name, about, at })) : [];
+  const added: LockLabel[] = name ? groups.map((g) => ({ machine: g.machine, lock: g.lock, project: g.project, job: g.job, name, about, at })) : [];
   const labels = [...kept, ...added].sort((a, b) => b.at.localeCompare(a.at)).slice(0, LOCK_LABELS_KEPT);
   await ctx.store.putLockLabels(labels);
-  return ok({ ok: true, labels, warnings: result.warnings });
-};
+  return labels;
+}

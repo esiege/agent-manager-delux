@@ -44,6 +44,7 @@ import {
 import { IconAlertTriangle, IconInfoCircle, IconLock, IconPencil } from '@tabler/icons-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { LockReviewButton, lockReviewProject } from '../components/LockReview';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -836,6 +837,7 @@ export function LocksPage() {
   // Loops that waited whose jobs are known one by one only from after the period's start.
   const partial = (summary?.loops ?? []).filter((l) => l.waits > 0 && l.historySince && Date.parse(l.historySince) > since);
   const [naming, setNaming] = useState<LockTotal | null>(null);
+  const reviewed = useMemo(() => lockReviewProject(data ?? null, project), [data, project]);
 
   return (
     <>
@@ -848,6 +850,7 @@ export function LocksPage() {
           data={LOCK_PERIODS.map((d) => ({ value: String(d), label: PERIOD_LABEL[d]! }))}
         />
         {projects.length > 1 && <Select aria-label="Project" placeholder="All projects" data={projects} value={project} onChange={(value) => update({ project: value })} clearable searchable w={200} />}
+        {data && reviewed && <LockReviewButton project={reviewed} data={data} days={days} onNamed={refresh} />}
       </PageHeader>
       {!data || !summary ? (
         error ? (

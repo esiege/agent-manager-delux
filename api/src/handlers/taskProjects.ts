@@ -121,7 +121,7 @@ function commentMessage(p: TaskProject, comments: TaskProjectComment[], origin: 
 }
 
 /** A comment from the owner on the project: posted into a running session of it now, or kept until one starts a story. Not saved here. */
-async function postComment(ctx: Ctx, found: TaskProject, login: string, raw: string, now: Date, origin: string, review: string | null = null): Promise<{ project: TaskProject; comment: TaskProjectComment; delivery: string }> {
+export async function postComment(ctx: Ctx, found: TaskProject, login: string, raw: string, now: Date, origin: string, review: string | null = null): Promise<{ project: TaskProject; comment: TaskProjectComment; delivery: string }> {
   const at = now.toISOString();
   let comment: TaskProjectComment = { id: randomUUID().slice(0, 8), text: maskSecrets(raw), from: login, at, sentTo: null, sentToName: null, deliveredAt: null, reply: null, repliedAt: null, repliedBy: null, ...(review ? { review } : {}) };
   let to: Agent | null = null;
@@ -204,7 +204,7 @@ export const replyOnProject: Handler = async (req, ctx) => {
 // ---- Reviews ----
 
 /** The session whose folder a reviewer reads: the project's latest, on a PC that takes messages where there is one. */
-async function reviewerSession(ctx: Ctx, project: string, now: Date): Promise<Agent | null> {
+export async function reviewerSession(ctx: Ctx, project: string, now: Date): Promise<Agent | null> {
   const seen = (await ctx.store.listAgentsSeenSince(new Date(now.getTime() - REVIEWER_SESSION_DAYS * 86_400_000).toISOString()))
     .filter((a) => a.kind === 'claude-code' && !a.parentId && !a.hiddenAt && fold(a.project) === fold(project))
     .sort((a, b) => b.lastSeen.localeCompare(a.lastSeen));

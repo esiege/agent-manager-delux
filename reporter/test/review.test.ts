@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { checkRefs, digestRuns, digestText, extractJson, findClaude, reviewerEnv, reviewTaskProjects, runTaskReview } from '../src/review';
+import { checkRefs, digestRuns, digestText, extractJson, findClaude, reviewerEnv, reviewLockProjects, reviewTaskProjects, runLockReview, runTaskReview } from '../src/review';
 import { registryValue } from '../src/userVariable';
 
 const at = (minute: number, second = 0) => `2026-12-02T10:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}.000Z`;
@@ -150,5 +150,38 @@ describe("a review of a project's tasks", () => {
     expect(posted[0]).toMatchObject({ path: '/tasks/review-launch', body: { status: 'failed', machine: 'pc' } });
     await reviewTaskProjects({ ...config, messages: false }, [{ project: 'X', review: 'ab12cd34', agentId: 'a' }], async (args) => void started.push(args));
     expect(posted[1]!.body.reason).toMatch(/Messages are off/);
+  });
+});
+
+describe("a review of a project's locks", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const config = { url: 'https://manager.test', key: 'k', machine: 'pc', messages: true };
+
+  it('runs the reviewer on the lock job and sends its answer there, and acks its start on the lock path', async () => {
+    const posted: { path: string; body: Record<string, unknown> }[] = [];
+    const got: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: { method?: string; body?: string }) => {
+      const path = url.replace('https://manager.test/api/v1', '');
+      if (!init?.method || init.method === 'GET') {
+        got.push(path);
+        return new Response(JSON.stringify({ review: { answer: null, failed: null }, prompt: 'Review the locks.', apiKey: null }), { status: 200 });
+      }
+      posted.push({ path, body: JSON.parse(init.body ?? '{}') as Record<string, unknown> });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    const asked: string[] = [];
+    await runLockReview(config, 'Twisted Vanworld', 'ab12cd34', tmpdir(), async (prompt) => {
+      asked.push(prompt);
+      return { text: '{"summary": "One lock."}', sessionId: 's1', usd: 0.1, failed: null };
+    });
+    expect(got).toEqual(['/locks/review-job?project=Twisted%20Vanworld&review=ab12cd34']);
+    expect(asked[0]).toMatch(/^Review the locks\./);
+    expect(posted).toEqual([expect.objectContaining({ path: '/locks/review-answer', body: expect.objectContaining({ project: 'Twisted Vanworld', review: 'ab12cd34', answer: { summary: 'One lock.' } }) })]);
+
+    posted.length = 0;
+    const started: string[][] = [];
+    await reviewLockProjects(config, [{ project: 'No Such Project 7f3a', review: 'ab12cd34', agentId: 'pc/claude/none' }], async (args) => void started.push(args));
+    expect(started).toEqual([]);
+    expect(posted[0]).toMatchObject({ path: '/locks/review-launch', body: { status: 'failed', machine: 'pc' } });
   });
 });

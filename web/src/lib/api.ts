@@ -53,6 +53,10 @@ import {
   type LocksResponse,
   type LockLabel,
   type LockLabelInput,
+  type LockReview,
+  type LockReviewAskInput,
+  type LockReviewsResponse,
+  type LockReviewSuggestionInput,
   type SubscriptionsInput,
   type SignInInput,
   type SignInRequest,
@@ -223,6 +227,10 @@ export const api = {
   /** The waits for locks over the last `days` days (1, 7 or 30), and each loop's Locked time. */
   locks: (days: number, signal?: AbortSignal) => request<LocksResponse>(`/locks?days=${days}`, { signal }),
   labelLocks: (input: LockLabelInput) => request<{ labels: LockLabel[] }>('/locks/label', { method: 'POST', body: input }),
+  lockReviews: (project: string, signal?: AbortSignal) => request<LockReviewsResponse>(`/locks/reviews?${new URLSearchParams({ project })}`, { signal }),
+  askLockReview: (input: LockReviewAskInput) => request<LockReviewsResponse & { review: LockReview; delivery: string }>('/locks/review', { method: 'POST', body: input }),
+  cancelLockReview: (project: string, review: string) => request<LockReviewsResponse>('/locks/review-cancel', { method: 'POST', body: { project, review } }),
+  lockReviewSuggestion: (input: LockReviewSuggestionInput) => request<LockReviewsResponse & { delivery: string }>('/locks/review-suggestion', { method: 'POST', body: input }),
   /** What the agent did during one run of a loop. */
   loopRun: (loop: string, run: string, signal?: AbortSignal) =>
     request<LoopRunDetailResponse>(`/loops/run?loop=${encodeURIComponent(loop)}&run=${encodeURIComponent(run)}`, { signal }),

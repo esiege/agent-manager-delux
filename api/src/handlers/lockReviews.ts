@@ -1,0 +1,401 @@
+// Reviews of a project's locks, from the Locks tab: the owner asks, the heartbeat on the PC of the
+// project's latest session starts a fresh read-only reviewer in its folder (agentctl locks
+// review-run), and its answer comes back here. Kept on the project's record beside its task
+// reviews. See shared/src/lockReview.ts.
+
+import { randomUUID } from 'node:crypto';
+import {
+  LOCK_PERIODS,
+  LOCK_REVIEW_LIMITS,
+  LOCK_REVIEW_QUESTIONS,
+  LOOP_JOB_MAX_SECONDS,
+  lockFindings,
+  lockJobGroups,
+  lockReviewFacts,
+  lockReviewGroups,
+  lockReviewMetrics,
+  locksReport,
+  mergeLockJobs,
+  maskSecrets,
+  summarizeLocks,
+  validateLockReviewAnswer,
+  validateLockReviewAsk,
+  validateLockReviewLaunch,
+  validateLockReviewSuggestion,
+  type LockReview,
+  type LockReviewJob,
+  type LockReviewOrder,
+  type LockReviewsResponse,
+  type LockReviewSuggestion,
+  type Loop,
+  type LoopReviewItem,
+  type TaskProject,
+  type WriteResponse,
+} from '@agent-manager-delux/shared';
+import { requireKey, requireOwner, requireOwnerWrite } from '../auth';
+import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
+import { saveLockLabels } from './locks';
+import { postOwnerComment } from './loops';
+import { reviewsKeyFor } from './subscriptions';
+import { postComment, projectOf, reviewerSession } from './taskProjects';
+
+const MAX_BODY = 64 * 1024;
+const REVIEW_MAX_BODY = 256 * 1024;
+/** A review no PC started within this long has failed; one that started and never answered, after the next. */
+const REVIEW_LAUNCH_WAIT_MS = 10 * 60_000;
+const REVIEW_ANSWER_WAIT_MS = 45 * 60_000;
+const DEFAULT_DAYS = 7;
+
+const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
+const reviewOpen = (r: LockReview) => !r.answer && !r.failed;
+const reviewsOf = (p: TaskProject) => p.lockReviews ?? [];
+
+function reviewOr404(p: TaskProject, id: string): LockReview {
+  const review = reviewsOf(p).find((r) => r.id === id);
+  if (!review) throw new HttpError(404, `No lock review ${id} of ${p.project}`);
+  return review;
+}
+
+const withReview = (p: TaskProject, review: LockReview, at: string): TaskProject => ({ ...p, lockReviews: reviewsOf(p).map((r) => (r.id === review.id ? review : r)), updatedAt: at });
+
+/** The project's lead loop: the one its suggestions are asked of. */
+async function leadLoop(ctx: Ctx, project: string): Promise<Loop | null> {
+  return (await ctx.store.listLoops(500)).find((l) => l.lead && fold(l.project) === fold(project)) ?? null;
+}
+
+/** Each asked suggestion with the answer to the comment it was asked in, where there is one yet. */
+async function withReplies(ctx: Ctx, p: TaskProject): Promise<LockReview[]> {
+  const reviews = reviewsOf(p);
+  const asked = reviews.flatMap((r) => r.answer?.suggestions ?? []).filter((s) => s.state === 'asked' && s.commentId);
+  if (!asked.length) return reviews;
+  const loops = new Map<string, Loop | null>();
+  const replyOf = async (s: LockReviewSuggestion): Promise<{ reply: string | null; repliedBy: string | null }> => {
+    if (s.askedLoop) {
+      if (!loops.has(s.askedLoop)) loops.set(s.askedLoop, await ctx.store.getLoop(s.askedLoop));
+      const loop = loops.get(s.askedLoop);
+      const c = loop?.comments.find((x) => x.id === s.commentId);
+      return { reply: c?.reply ?? null, repliedBy: c?.reply ? (loop!.title ?? loop!.name) : null };
+    }
+    const c = p.comments.find((x) => x.id === s.commentId);
+    return { reply: c?.reply ?? null, repliedBy: c?.repliedBy ?? null };
+  };
+  const out: LockReview[] = [];
+  for (const r of reviews) {
+    if (!r.answer) {
+      out.push(r);
+      continue;
+    }
+    const suggestions: LockReviewSuggestion[] = [];
+    for (const s of r.answer.suggestions) suggestions.push(s.state === 'asked' && s.commentId ? { ...s, ...(await replyOf(s)) } : s);
+    out.push({ ...r, answer: { ...r.answer, suggestions } });
+  }
+  return out;
+}
+
+/** GET /api/v1/locks/reviews?project=: the project's lock reviews, newest first. */
+export const lockReviews: Handler = async (req, ctx) => {
+  requireOwner(req, ctx);
+  const name = query(req).get('project')?.trim();
+  if (!name) throw new HttpError(400, 'project is required');
+  const found = await projectOf(ctx, name);
+  const body: LockReviewsResponse = { project: found.project, reviews: await withReplies(ctx, found) };
+  return ok(body);
+};
+
+const REVIEW_SHAPE = JSON.stringify(
+  {
+    summary: 'Three or four sentences: what holds the loops up, and the one or two changes that matter most.',
+    working: [{ text: 'What works in how the locks are run and should be kept, and why.', refs: ['Scripts/lock.ps1:12'] }],
+    notWorking: [{ text: "What isn't working, as the person would see it.", refs: [] }],
+    issues: [{ text: 'A concrete problem (a job that never says done, a lock held while idle) and its cause.', severity: 'high', refs: ['Scripts/lock.ps1:40-58'] }],
+    suggestions: [
+      {
+        text: 'The change to make, specific enough to do.',
+        why: 'The evidence: what you read or the number that shows it.',
+        saves: 'cuts about 6 h of waiting a week',
+        effort: 'small',
+        kind: 'script',
+        loops: ['Level loop'],
+        refs: ['Scripts/lock.ps1:40'],
+      },
+      { text: 'Name the Build and Import jobs as one lock, "build": both wait for the one Unreal process.', why: 'The lock script lets one Unreal process run.', effort: 'small', kind: 'name', groups: ['G1', 'G4'], name: 'build', about: 'One Unreal process at a time: builds, editor steps, tours' },
+    ],
+    answers: [{ question: 'The question, as asked', answer: 'Your answer.', refs: [] }],
+  },
+  null,
+  2,
+);
+
+const REVIEW_RULES =
+  `- Every point rests on something you read or a number given here. Where you could not check, say so in the text; never guess.\n` +
+  `- refs are files you opened, as paths from the project root with a line or range: "Scripts/lock.ps1:40-58". No ref is better than a wrong one.\n` +
+  `- Name loops by name, in the text and in a suggestion's loops; groups of jobs by their id ("G1").\n` +
+  `- At most 5 points each in working and notWorking, 8 issues (severity high, medium or low), and 7 suggestions.\n` +
+  `- Suggestions are ranked: the one that matters most first. Each says what it gains, its effort (small: minutes; medium: an hour or two; large: more), and its kind: ` +
+  `name (these groups of jobs are one process: give the groups' ids, the name the scripts use or should use, lower case, and a line on what it is), script (change a lock ` +
+  `or queue script), loop (what a loop does), schedule (when or how work runs: off the lock, split, batched, reordered), other. Three that cut waiting beat seven that tidy.\n` +
+  `- Explain each thing the numbers show (below) by its cause, and answer each question in answers, with the question as asked.\n` +
+  `- Never write dollar or cent amounts or prices: your answer is shown as is.\n` +
+  `- Write plainly, for the person who owns the project: no filler, no praise for its own sake.`;
+
+/** What a lock reviewer is asked: the numbers, what they show, the questions, and the shape of the answer. */
+export function lockReviewPrompt(review: LockReview): string {
+  return (
+    `You are reviewing the locks of ${review.project}: the processes its AI agents' loops take turns at (a build, the editor, a device) and the scripts that ` +
+    `queue jobs for them. You are none of those agents, and you change nothing: you can only read (Read, Grep, Glob). The goal is loops that wait less ` +
+    `for each other: look for what holds them up and why, and for gaps in what the scripts report, not for things to praise.\n\n` +
+    `How to do it: read the manager's numbers below, then find the project's lock and queue scripts (search for "agentctl loop job", "lock" and "queue") ` +
+    `and read how a job gets, holds and gives back each lock, and the loops' instructions where the project keeps them. Set what the scripts do against ` +
+    `what the numbers show. After the questions come the project's recent commits on this PC.\n\nYour whole reply must be one JSON object in the shape ` +
+    `shown at the end, and nothing else: no words before or after it.\n\n` +
+    `## What the manager has on the locks\n${review.facts}\n\n` +
+    `## What the numbers show\n${review.findings.length ? review.findings.map((f, i) => `${i + 1}. [${f.severity}] ${f.title}. ${f.detail}`).join('\n') : 'Nothing stands out.'}\n\n` +
+    `## Questions\n${review.questions.length ? review.questions.map((q, i) => `${i + 1}. ${q}`).join('\n') : 'None beyond the review itself.'}\n\n` +
+    `## Rules\n${REVIEW_RULES}\n\n## The answer's shape (every list may be empty)\n${REVIEW_SHAPE}`
+  );
+}
+
+/** POST /api/v1/locks/review {"project","questions","extra","days"}: the owner asks for a review of a project's locks. */
+export const askLockReview: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const result = validateLockReviewAsk(readJson(req, MAX_BODY));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const found = await projectOf(ctx, input.project);
+  if (reviewsOf(found).some(reviewOpen)) throw new HttpError(409, 'A review of these locks is still waiting: call it off first, or wait for its answer');
+  const now = ctx.now();
+  const at = now.toISOString();
+  const session = await reviewerSession(ctx, found.project, now);
+  if (!session) throw new HttpError(409, `No session of ${found.project} was seen lately: a review starts in the folder of one, on its PC`);
+  const days = input.days && (LOCK_PERIODS as readonly number[]).includes(input.days) ? input.days : DEFAULT_DAYS;
+  const from = new Date(now.getTime() - days * 86_400_000 - LOOP_JOB_MAX_SECONDS * 1000).toISOString();
+  const [loops, history, labels] = await Promise.all([ctx.store.listLoops(500), ctx.store.listLockJobs(from), ctx.store.getLockLabels()]);
+  const report = locksReport(loops, history, now.getTime(), days, labels);
+  // The project as its loops name it: the waits are matched by that.
+  const project = report.loops.find((l) => fold(l.project) === fold(found.project))?.project ?? found.project;
+  const summary = summarizeLocks(report, project);
+  if (!summary.waits.length && !summary.neverStarted.length) throw new HttpError(409, `No loop of ${project} waited for a lock in the last ${days === 1 ? '24 hours' : `${days} days`}: nothing to review`);
+  const groups = lockReviewGroups(summary, lockJobGroups(mergeLockJobs(loops, history), project, Date.parse(report.since), labels));
+  const findings = lockFindings(summary, now.getTime());
+  const review: LockReview = {
+    id: randomUUID().slice(0, 8),
+    by: owner.login,
+    askedAt: at,
+    project,
+    days,
+    questions: [...findings.map((f) => f.question), ...LOCK_REVIEW_QUESTIONS.filter((q) => input.questions.includes(q.id)).map((q) => q.text), ...(input.extra ? [maskSecrets(input.extra)] : [])],
+    findings,
+    metrics: lockReviewMetrics(summary, days),
+    facts: maskSecrets(lockReviewFacts(project, summary, groups, days, now.getTime())),
+    groups,
+    machine: session.machine,
+    agentId: session.id,
+    agentName: session.name,
+    launch: { sentAt: null, status: null, reason: null },
+    startedAt: null,
+    failed: null,
+    answeredAt: null,
+    answer: null,
+  };
+  const next: TaskProject = { ...found, lockReviews: [review, ...reviewsOf(found)].slice(0, LOCK_REVIEW_LIMITS.reviewsKept), updatedAt: at };
+  await ctx.store.putTaskProject(next);
+  const delivery = `A fresh session on ${session.machine} reviews the locks from the project's folder, read-only. It starts within a minute, when that PC next checks in.`;
+  const body: LockReviewsResponse & { review: LockReview; delivery: string } = { project: next.project, reviews: reviewsOf(next), review, delivery };
+  return ok(body, 201);
+};
+
+/**
+ * The lock reviews waiting for a PC's heartbeat to start a reviewer for; each is marked sent. One
+ * the PC never started, or that started and never answered, has failed.
+ */
+export async function lockReviewOrdersFor(ctx: Ctx, machine: string, test: boolean): Promise<LockReviewOrder[]> {
+  const now = ctx.now();
+  const at = now.toISOString();
+  const orders: LockReviewOrder[] = [];
+  for (const p of await ctx.store.listTaskProjects()) {
+    const review = reviewsOf(p).find((r) => reviewOpen(r) && r.machine === machine);
+    if (!review) continue;
+    const launch = review.launch;
+    if (launch.status === 'started') {
+      if (now.getTime() - Date.parse(review.startedAt ?? launch.sentAt ?? review.askedAt) > REVIEW_ANSWER_WAIT_MS && !test) {
+        await ctx.store.putTaskProject(withReview(p, { ...review, failed: `The reviewer on ${machine} started and gave no answer in ${REVIEW_ANSWER_WAIT_MS / 60_000} minutes` }, at));
+      }
+      continue;
+    }
+    if (launch.status !== null) continue;
+    if (now.getTime() - Date.parse(review.askedAt) > REVIEW_LAUNCH_WAIT_MS) {
+      if (!test) await ctx.store.putTaskProject(withReview(p, { ...review, failed: `${machine} didn't start a reviewer in ${REVIEW_LAUNCH_WAIT_MS / 60_000} minutes: its agentctl may need an update` }, at));
+      continue;
+    }
+    // Sent and not answered within a couple of beats: send it again.
+    if (launch.sentAt && now.getTime() - Date.parse(launch.sentAt) < 3 * 60_000) continue;
+    orders.push({ project: p.project, review: review.id, agentId: review.agentId });
+    if (!test) await ctx.store.putTaskProject(withReview(p, { ...review, launch: { ...launch, sentAt: at } }, at));
+  }
+  return orders;
+}
+
+/** Each heartbeat checks the lock reviews: a failure here never fails the heartbeat. */
+export async function lockReviewOrdersSafe(ctx: Ctx, machine: string, test: boolean): Promise<LockReviewOrder[]> {
+  try {
+    return await lockReviewOrdersFor(ctx, machine, test);
+  } catch {
+    return [];
+  }
+}
+
+/** POST /api/v1/locks/review-launch, with a machine key: the PC started the reviewer, or couldn't. */
+export const lockReviewLaunchAck: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const result = validateLockReviewLaunch(readJson(req, 4096));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const found = await projectOf(ctx, input.project);
+  const review = reviewOr404(found, input.review);
+  if (!reviewOpen(review)) throw new HttpError(409, 'This review is not waiting for a reviewer to start');
+  const at = ctx.now().toISOString();
+  const launch = { ...review.launch, status: input.status, reason: input.reason ? maskSecrets(input.reason) : null };
+  const next: LockReview =
+    input.status === 'started' ? { ...review, launch, startedAt: at } : { ...review, launch, failed: `The reviewer couldn't be started on ${input.machine}: ${launch.reason ?? 'no reason given'}` };
+  await ctx.store.putTaskProject(withReview(found, next, at));
+  return ok({ ok: true });
+};
+
+/** GET /api/v1/locks/review-job?project=&review=, with a machine key: what the reviewer on the PC needs. */
+export const lockReviewJob: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const params = query(req);
+  const name = params.get('project')?.trim();
+  if (!name) throw new HttpError(400, 'project and review are required');
+  const found = await projectOf(ctx, name);
+  const review = reviewOr404(found, params.get('review') ?? '');
+  const body: LockReviewJob = { review, prompt: lockReviewPrompt(review), apiKey: await reviewsKeyFor(ctx) };
+  return ok(body);
+};
+
+/** POST /api/v1/locks/review-answer, with a machine key: the reviewer answers, or gave up. */
+export const answerLockReview: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const result = validateLockReviewAnswer(readJson(req, REVIEW_MAX_BODY));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const found = await projectOf(ctx, input.project);
+  const review = reviewOr404(found, input.review);
+  const at = ctx.now().toISOString();
+  const refs = (item: { refs?: string[] }) => (item.refs ? { refs: item.refs.map(maskSecrets) } : {});
+  const mask = (item: LoopReviewItem): LoopReviewItem => ({ ...item, text: maskSecrets(item.text), ...refs(item) });
+  const known = new Set(review.groups.map((g) => g.id));
+  const a = input.answer;
+  let next: LockReview = { ...review, startedAt: review.startedAt ?? at };
+  if (input.source) next.source = input.source;
+  if (input.cost) next.cost = input.cost;
+  if (input.refsDropped) next.refsDropped = input.refsDropped;
+  if (a) {
+    next = {
+      ...next,
+      failed: null,
+      answeredAt: at,
+      answer: {
+        summary: maskSecrets(a.summary),
+        working: a.working.map(mask),
+        notWorking: a.notWorking.map(mask),
+        issues: a.issues.map(mask),
+        suggestions: a.suggestions.map((s) => {
+          const groups = s.groups?.filter((g) => known.has(g));
+          return {
+            ...s,
+            text: maskSecrets(s.text),
+            ...(s.why ? { why: maskSecrets(s.why) } : {}),
+            ...(s.saves ? { saves: maskSecrets(s.saves) } : {}),
+            ...(s.about ? { about: maskSecrets(s.about) } : {}),
+            ...(groups ? { groups } : {}),
+            ...refs(s),
+          };
+        }),
+        answers: a.answers.map((x) => ({ ...x, question: maskSecrets(x.question), answer: maskSecrets(x.answer), ...refs(x) })),
+      },
+    };
+  } else if (input.failed) next = { ...next, failed: maskSecrets(input.failed) };
+  await ctx.store.putTaskProject(withReview(found, next, at));
+  const body: WriteResponse<LockReview> = { ok: true, test: false, stored: next, warnings: result.warnings };
+  return ok(body);
+};
+
+/** POST /api/v1/locks/review-cancel {"project","review"}: the owner takes a review off (one still waiting, or an old one). */
+export const cancelLockReview: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const raw = readJson(req, 4096) as { project?: unknown; review?: unknown };
+  if (typeof raw?.project !== 'string' || !raw.project.trim() || typeof raw.review !== 'string') throw new HttpError(400, 'project and review are required');
+  const found = await projectOf(ctx, raw.project);
+  reviewOr404(found, raw.review);
+  const next: TaskProject = { ...found, lockReviews: reviewsOf(found).filter((r) => r.id !== raw.review), updatedAt: ctx.now().toISOString() };
+  await ctx.store.putTaskProject(next);
+  const body: LockReviewsResponse = { project: next.project, reviews: await withReplies(ctx, next) };
+  return ok(body);
+};
+
+/**
+ * POST /api/v1/locks/review-suggestion {"project","review","index","action"}: ask the project's lead
+ * loop to do a suggestion (a comment; a session of the project when it has none), name the groups
+ * a name suggestion gives as one lock, skip it, or take that back.
+ */
+export const actOnLockReviewSuggestion: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const result = validateLockReviewSuggestion(readJson(req, 4096));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  let found = await projectOf(ctx, input.project);
+  const review = reviewOr404(found, input.review);
+  const suggestion = review.answer?.suggestions[input.index];
+  if (!review.answer || !suggestion) throw new HttpError(404, 'No such suggestion on this review');
+  const now = ctx.now();
+  const at = now.toISOString();
+  let delivery = '';
+  let changed: LockReviewSuggestion;
+  if (input.action === 'do') {
+    if (suggestion.state === 'asked') throw new HttpError(409, 'This one was already asked for');
+    const text =
+      `From the review of ${review.project}'s locks (Locks tab) of ${review.answeredAt?.slice(0, 10) ?? 'late'}, please do this:\n\n${suggestion.text}` +
+      `${suggestion.loops?.length ? `\nLoops: ${suggestion.loops.join(', ')}` : ''}` +
+      `${suggestion.why ? `\n\nWhy: ${suggestion.why}` : ''}${suggestion.saves ? `\nIt should gain: ${suggestion.saves}` : ''}` +
+      `${suggestion.refs?.length ? `\nWhere: ${suggestion.refs.join(', ')}` : ''}` +
+      `\n\nCheck it against the scripts and the loops first; if it turns out wrong or not worth it, say why instead. When it's done, answer with what changed.`;
+    const lead = await leadLoop(ctx, review.project);
+    if (lead) {
+      const posted = await postOwnerComment(ctx, lead, owner.login, text, now);
+      await ctx.store.putLoop(posted.loop);
+      delivery = `Asked ${lead.title ?? lead.name}, the project's lead loop. ${posted.delivery}`;
+      changed = { ...suggestion, state: 'asked', stateAt: at, commentId: posted.comment.id, askedLoop: lead.id };
+    } else {
+      const posted = await postComment(ctx, found, owner.login, text, now, publicOrigin(req, ctx.env), review.id);
+      found = posted.project;
+      delivery = `${review.project} has no lead loop, so a session of it was asked. ${posted.delivery}`;
+      changed = { ...suggestion, state: 'asked', stateAt: at, commentId: posted.comment.id, askedLoop: null };
+    }
+  } else if (input.action === 'name') {
+    const groups = review.groups.filter((g) => suggestion.groups?.includes(g.id));
+    if (!suggestion.name || !groups.length) throw new HttpError(409, 'This suggestion names no groups of jobs to give one name');
+    await saveLockLabels(
+      ctx,
+      groups.map((g) => ({ machine: g.machine, lock: g.lock, project: g.project, job: g.job })),
+      suggestion.name,
+      suggestion.about ?? null,
+    );
+    delivery = `Named ${groups.length === 1 ? 'the group' : `the ${groups.length} groups`} "${suggestion.name}": the Locks tab counts them as one lock, past waits too.`;
+    changed = { ...suggestion, state: 'named', stateAt: at };
+  } else if (input.action === 'skip') changed = { ...suggestion, state: 'skipped', stateAt: at };
+  else {
+    changed = { ...suggestion };
+    delete changed.state;
+    delete changed.stateAt;
+    delete changed.commentId;
+    delete changed.askedLoop;
+  }
+  delete changed.reply;
+  delete changed.repliedBy;
+  const answer = { ...review.answer, suggestions: review.answer.suggestions.map((s, i) => (i === input.index ? changed : s)) };
+  const next = withReview(found, { ...review, answer }, at);
+  await ctx.store.putTaskProject(next);
+  const body: LockReviewsResponse & { delivery: string } = { project: next.project, reviews: await withReplies(ctx, next), delivery };
+  return ok(body);
+};

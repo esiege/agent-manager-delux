@@ -179,6 +179,8 @@ Each time a loop waited for a lock in the last 24 hours, 7 days or 30 days: a bu
 
 A lock is the process jobs take turns at, such as the Unreal Engine build. What's locked lists each one: its name and what it is, the jobs holding it now and the tasks they're for, and the tasks that held it most. Queue scripts name the process and the task with `agentctl loop job queue Build --lock "unreal build" --task T-12`, or you name it on the tab (give a project's Build and Tests jobs one name and they're one lock); until then, each kind of job of a project on a PC counts as one lock. The tab also lists what its numbers miss: jobs that were queued and never said they ran or ended, which the Loops tab counts as hours of Locked.
 
+Review, at the top of the tab, does for a project's locks what it does for a loop. The manager first flags what its numbers show, such as locks with no name, jobs that never said they started, or waits with nothing reported running. A fresh, read-only session in the project's folder then reads its lock and queue scripts and says what holds the loops up and what to change first. A suggestion to give groups of jobs one name has Name them, which names them on the tab; Do it asks the project's lead loop to make the change, and its answer shows under the suggestion.
+
 ![The Locks tab over 7 days: time waiting, the jobs waiting now, wait time per 6 hours, and the bottlenecks beside the loops they held up.](Docs/screenshots/v2/locks/locks.png)
 
 </details>
@@ -197,7 +199,7 @@ A plan with no reading lately (one just signed in, or one nothing runs on in a t
 
 Last 24 hours charts each account's use hour by hour: how many points of the weekly limit, and of the 5-hour limit, each hour used, as the status line showed them rising.
 
-An account can also be a Claude Console API key, saved on each PC the same way. Loops never run on one, but tick Run reviews on an API key and loop and task reviews do. They run headless, so the monthly API credits that come with your plan pay for them instead of its limits. Those credits don't cover interactive Claude Code, which is how loops run.
+An account can also be a Claude Console API key, saved on each PC the same way. Loops never run on one, but tick Run reviews on an API key and loop, task and lock reviews do. They run headless, so the monthly API credits that come with your plan pay for them instead of its limits. Those credits don't cover interactive Claude Code, which is how loops run.
 
 </details>
 

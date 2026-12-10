@@ -13,6 +13,10 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { subscriptionVar } from '@agent-manager-delux/shared';
 import type {
+  LockReviewAnswerInput,
+  LockReviewJob,
+  LockReviewLaunchInput,
+  LockReviewOrder,
   LoopReviewAnswer,
   LoopReviewAnswerInput,
   LoopReviewJob,
@@ -72,12 +76,26 @@ export async function reviewLoops(config: Config, orders: LoopReviewOrder[] | un
  * Acts on the heartbeat's orders for reviews of a project's tasks: starts a reviewer in the folder
  * of the session named (one of the same project will do), and says how that went.
  */
-export async function reviewTaskProjects(config: Config, orders: TaskReviewOrder[] | undefined, start: Start = startReviewer): Promise<void> {
+export function reviewTaskProjects(config: Config, orders: TaskReviewOrder[] | undefined, start: Start = startReviewer): Promise<void> {
+  return reviewProjects(config, orders, { what: 'task review', launch: '/tasks/review-launch', command: 'tasks' }, start);
+}
+
+/** The same for reviews of a project's locks: agentctl locks review-run. */
+export function reviewLockProjects(config: Config, orders: LockReviewOrder[] | undefined, start: Start = startReviewer): Promise<void> {
+  return reviewProjects(config, orders, { what: 'lock review', launch: '/locks/review-launch', command: 'locks' }, start);
+}
+
+async function reviewProjects(
+  config: Config,
+  orders: (TaskReviewOrder | LockReviewOrder)[] | undefined,
+  kind: { what: string; launch: string; command: 'tasks' | 'locks' },
+  start: Start,
+): Promise<void> {
   for (const order of orders ?? []) {
     const ack = (status: TaskReviewLaunchInput['status'], reason?: string) => {
-      if (reason) logLine(`task review: ${order.project}: ${reason}`);
-      return post(config, '/tasks/review-launch', { project: order.project, review: order.review, machine: config.machine, status, ...(reason ? { reason } : {}) } satisfies TaskReviewLaunchInput).catch(
-        (e: Error) => logLine(`task review: could not report on ${order.project}: ${e.message}`),
+      if (reason) logLine(`${kind.what}: ${order.project}: ${reason}`);
+      return post(config, kind.launch, { project: order.project, review: order.review, machine: config.machine, status, ...(reason ? { reason } : {}) } satisfies TaskReviewLaunchInput & LockReviewLaunchInput).catch(
+        (e: Error) => logLine(`${kind.what}: could not report on ${order.project}: ${e.message}`),
       );
     };
     if (!config.messages) {
@@ -94,12 +112,12 @@ export async function reviewTaskProjects(config: Config, orders: TaskReviewOrder
       continue;
     }
     try {
-      await start(['tasks', 'review-run', order.project, order.review, '--cwd', session.cwd], session.cwd);
+      await start([kind.command, 'review-run', order.project, order.review, '--cwd', session.cwd], session.cwd);
     } catch (e) {
       await ack('failed', `Couldn't start the reviewer: ${(e as Error).message}`);
       continue;
     }
-    logLine(`task review: started a reviewer for ${order.project}`);
+    logLine(`${kind.what}: started a reviewer for ${order.project}`);
     await ack('started');
   }
 }
@@ -587,6 +605,26 @@ export function runReview(config: Config, loop: string, review: string, cwd: str
       job: () => get<LoopReviewJob>(config, `/loops/review-job?loop=${encodeURIComponent(loop)}&review=${encodeURIComponent(review)}`),
       send: (body) => post<WriteResponse<unknown>>(config, '/loops/review-answer', { loop, review, ...body }, 20_000),
       evidence: (job: LoopReviewJob, log) => reviewEvidence(job, cwd, sessionId, log),
+    },
+    cwd,
+    ask,
+    readKey,
+  );
+}
+
+/**
+ * `agentctl locks review-run <project> <review> --cwd <folder>`, started by the heartbeat for a
+ * review of a project's locks: the same, with the project's recent commits as its evidence.
+ */
+export function runLockReview(config: Config, project: string, review: string, cwd: string, ask = runClaude, readKey: ReadKey = readUserVariable): Promise<void> {
+  const ids = `project=${encodeURIComponent(project)}&review=${encodeURIComponent(review)}`;
+  return reviewOnce(
+    {
+      review,
+      job: () => get<LockReviewJob>(config, `/locks/review-job?${ids}`),
+      send: (body) => post<WriteResponse<unknown>>(config, '/locks/review-answer', { project, review, ...(body as Omit<LockReviewAnswerInput, 'project' | 'review'>) }, 20_000),
+      evidence: (_job, log) => (log ? `## The project's latest commits (hash, month-day time, subject)
+${log}` : ''),
     },
     cwd,
     ask,

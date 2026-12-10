@@ -129,6 +129,8 @@ export interface TaskProject {
   updatedAt: string;
   /** Guessing the effort points of its tasks that have none. Missing until that's first needed. */
   estimate?: TaskEstimateState;
+  /** Reviews of its locks (lockReview.ts), newest first, the latest LOCK_REVIEW_LIMITS.reviewsKept. Missing until one is asked. */
+  lockReviews?: import('./lockReview').LockReview[];
 }
 
 export const TASK_REVIEW_LIMITS = {
