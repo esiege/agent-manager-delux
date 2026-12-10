@@ -111,11 +111,7 @@ Requests waiting on you sit at the top. Once you answer, each one shows how far 
 
 Scroll down and you answer right on the card: pick an option, give a rating, add a note under any question, or write whatever you like in the comment box. To show the agent something, paste a screenshot straight onto the card, drop files on it, or attach pictures, clips and sounds. Save keeps a half-finished answer for later (the agent doesn't see it yet), and Close (or Ctrl+Enter) sends it. Close with nothing filled in, and the agent goes ahead with its default.
 
-![One request opened on its own, scrolled to its answer choices.](Docs/screenshots/v2/feedback/feedback-one-request.png)
-
 In progress: your answer, and how far the agent has got with it (sent, viewed, planning, implementing), with the next step outlined.
-
-![The In progress tab: answered requests with their progress steps.](Docs/screenshots/v2/feedback/feedback-in-progress.png)
 
 </details>
 
