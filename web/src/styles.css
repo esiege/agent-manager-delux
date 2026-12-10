@@ -2874,6 +2874,7 @@ button.am-review-row:hover {
   }
 }
 .am-lead-map {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(160px, 210px) minmax(40px, 1fr) minmax(150px, 200px) minmax(60px, 1.4fr) minmax(110px, 130px);
   align-items: stretch;
@@ -2914,37 +2915,29 @@ button.am-review-row:hover {
 .am-lead-in .am-lead-ribbons {
   height: 100%;
 }
-.am-lead-in-count {
-  position: absolute;
-  right: 4px;
-  transform: translateY(-50%);
-  min-width: 22px;
-  padding: 0 6px;
-  border-radius: 10px;
-  font-size: var(--mantine-font-size-xs);
-  font-weight: 650;
-  line-height: 18px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  color: #fff;
-  background: var(--mantine-color-indigo-filled);
-  pointer-events: auto;
-  cursor: default;
-  transition: box-shadow 0.15s;
-}
-.am-lead-in-count-still {
-  background: var(--mantine-color-gray-6);
-}
-.am-lead-in-count[data-zero] {
-  color: var(--mantine-color-dimmed);
-  background: var(--mantine-color-default);
-  border: 1px solid var(--mantine-color-default-border);
-}
-.am-lead-in-count-hot {
-  box-shadow: 0 0 0 2px var(--mantine-color-indigo-light-color);
-}
 .am-lead-node-sum b {
   font-variant-numeric: tabular-nums;
+}
+/* A ribbon's callout: a point at the pointer, the callout above it (.am-run-callout), clear of the pointer. */
+.am-lead-tip-at {
+  position: absolute;
+  width: 0;
+  height: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+.am-lead-tip {
+  left: 0;
+  text-align: left;
+  transition: none;
+}
+.am-lead-tip-key {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.am-lead-ribbon,
+.am-lead-out {
+  cursor: default;
 }
 /* In from the lead: each piece in its status's color (set on it); a loop with no runs keeps a gray hairline. */
 .am-lead-ribbon {

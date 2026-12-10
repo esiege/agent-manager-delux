@@ -7,11 +7,13 @@
 // the map in small (out from the lead in the loops' status colors, fanned to each loop, gathered by
 // where the tasks stand), and two lines on what's moving and what's stuck. Open, the ribbons from the
 // lead all leave from inside its box: their bundle is squeezed there to fit, and fans out to the loops.
+// Hovering a ribbon shows a callout, as the status bar above does: from the lead, the status, its time
+// and share; on from a loop, its tasks in that state, the biggest first.
 
-import { LOOP_MODELS, formatQueue, loopQueues, openCount, pointsText, type LoopRun, type LoopView, type TaskQueue, type TasksResponse } from '@agent-manager-delux/shared';
+import { LOOP_MODELS, formatQueue, loopQueues, loopWords, openCount, pointsText, type LoopRun, type LoopView, type TaskQueue, type TaskSummary, type TasksResponse } from '@agent-manager-delux/shared';
 import { Badge, Group, Paper, Text, UnstyledButton } from '@mantine/core';
 import { IconCrown } from '@tabler/icons-react';
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { api } from '../lib/api';
 import { METRIC_PERIODS, loopTotals, runGoing, runSections, runSpanSeconds, UNNAMED } from './LoopMetrics';
 import { formatHours } from '../lib/reporting';
@@ -51,6 +53,8 @@ interface Row {
   /** Its tasks by where they stand, counted, and by their effort points. */
   q: TaskQueue;
   pts: TaskQueue;
+  /** Its tasks in each state, the most points first. */
+  lists: Record<StateKey, TaskSummary[]>;
   runs: number;
   idle: number;
   /** Its time in runs over the chart's period, and that time by status, most first (unnamed time last). */
@@ -212,6 +216,22 @@ const STATES = [
   { key: 'done', label: 'Done in 24 h' },
 ] as const;
 type StateKey = (typeof STATES)[number]['key'];
+/** Each state's color, as its ribbons and bar have it (styles.css .am-lead-out-*). */
+const STATE_COLOR: Record<StateKey, string> = {
+  new: 'var(--am-series-other)',
+  doing: 'var(--mantine-color-blue-filled)',
+  blocked: 'var(--mantine-color-orange-filled)',
+  done: 'var(--mantine-color-teal-filled)',
+};
+/** How wide a ribbon's callout is, and how many of its tasks it lists. */
+const TIP_W = 280;
+const TIP_TASKS = 4;
+
+/** What the pointer is on: a status in a ribbon from the lead, or a state in a ribbon on from a loop; and where (px in the map). */
+type TipOn = ({ side: 'in'; name: string } | { side: 'out'; key: StateKey }) & { i: number };
+type Tip = TipOn & { x: number; y: number };
+
+const share = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '0%');
 /** A state's box is at least this tall, for its words; and this much air between boxes. */
 const STATE_MIN_H = 44;
 const STATE_GAP = 14;
@@ -282,6 +302,82 @@ function LoopLines({ row, look, now, colorOf }: { row: Row; look: LoopLook; now:
   );
 }
 
+/**
+ * A ribbon's callout, over the pointer, as the status bar above draws them. From the lead: a status,
+ * its share of the loop's run time and how long, and the loop's part of all the loops' time in it.
+ * On from a loop: a state, its points and tasks, their share, and its tasks, the most points first.
+ */
+function RibbonTip({ tip, row, rows, mapW, period, colorOf }: { tip: Tip; row: Row; rows: Row[]; mapW: number; period: string; colorOf: (name: string) => string }) {
+  const name = shown(row.loop);
+  const half = TIP_W / 2;
+  const left = mapW > TIP_W ? Math.min(Math.max(tip.x, half), mapW - half) : tip.x;
+  const color = tip.side === 'in' ? (tip.name ? colorOf(tip.name) : 'var(--am-series-other)') : STATE_COLOR[tip.key];
+  let body;
+  if (tip.side === 'in') {
+    const sec = row.statuses.find(([n]) => n === tip.name)?.[1] ?? 0;
+    const all = rows.reduce((t, r) => t + (r.statuses.find(([n]) => n === tip.name)?.[1] ?? 0), 0);
+    body = tip.name ? (
+      <>
+        <div className="am-run-callout-head">
+          <span className="am-share-dot" style={{ background: color }} aria-hidden />
+          <strong>{tip.name}</strong>
+          <span className="am-run-callout-time">
+            {share(sec, row.seconds)} · {formatHours(sec / 3600)}
+          </span>
+        </div>
+        <div className="am-run-callout-line">
+          of {name}'s run time in the last {period} ({formatHours(row.seconds / 3600)})
+        </div>
+        {all > sec && (
+          <div className="am-run-callout-note">
+            {share(sec, all)} of the loops' {tip.name} time ({formatHours(all / 3600)})
+          </div>
+        )}
+      </>
+    ) : (
+      <div className="am-run-callout-head">
+        <strong>{name}</strong>
+        <span className="am-run-callout-time">no runs in the last {period}</span>
+      </div>
+    );
+  } else {
+    const st = STATES.find((x) => x.key === tip.key)!;
+    const pts = row.pts[tip.key];
+    const count = row.q[tip.key];
+    const allPts = rows.reduce((t, r) => t + r.pts[tip.key], 0);
+    const list = row.lists[tip.key];
+    body = (
+      <>
+        <div className="am-run-callout-head">
+          <span className="am-share-dot" style={{ background: color }} aria-hidden />
+          <strong>
+            {name} · {st.label}
+          </strong>
+          <span className="am-run-callout-time">
+            {pts} pts ({count} {count === 1 ? 'task' : 'tasks'})
+          </span>
+        </div>
+        <div className="am-run-callout-note">
+          {share(pts, tasksOf(row.pts))} of its points · {share(pts, allPts)} of all {st.label.toLowerCase()}
+        </div>
+        {list.slice(0, TIP_TASKS).map((t) => (
+          <div key={t.id} className="am-run-callout-line">
+            <span className="am-lead-tip-key">{t.key}</span> {t.points ? `${t.points} pts` : 'no pts'} · {t.title}
+          </div>
+        ))}
+        {list.length > TIP_TASKS && <div className="am-run-callout-note">and {list.length - TIP_TASKS} more</div>}
+      </>
+    );
+  }
+  return (
+    <div className="am-lead-tip-at" style={{ left: `${left}px`, top: `${tip.y - 6}px` }} aria-hidden>
+      <div className="am-run-callout am-lead-tip" style={{ width: TIP_W, ['--am-callout-color' as string]: color, ['--am-pointer-dx' as string]: `${tip.x - left}px` }}>
+        {body}
+      </div>
+    </div>
+  );
+}
+
 /** A loop's own badge, when its line under the name doesn't already say it. */
 const QUIET_LABELS = new Set(['Running', 'Waiting', 'Working']);
 
@@ -309,6 +405,15 @@ export function LeadMap({
   const { data } = usePolling<TasksResponse>('tasks', loadTasks, { intervalMs: TASKS_POLL_MS });
   const [hover, setHover] = useState<number | null>(null);
   const [hoverState, setHoverState] = useState<StateKey | null>(null);
+  const [tip, setTip] = useState<Tip | null>(null);
+  const mapRef = useRef<HTMLDivElement>(null);
+  const [mapW, setMapW] = useState(0);
+  const point = (e: MouseEvent, at: TipOn) => {
+    const box = mapRef.current?.getBoundingClientRect();
+    if (!box) return;
+    setMapW(box.width);
+    setTip({ ...at, x: e.clientX - box.left, y: e.clientY - box.top });
+  };
   const [open, setOpen] = useState(false);
   const mapId = useId();
   // The lead's box, measured: the ribbons out of it are squeezed to leave from inside it.
@@ -332,6 +437,16 @@ export function LeadMap({
     const q = loopQueues(loops, tasks, since);
     // Effort points: a task not estimated yet counts 0.
     const pq = loopQueues(loops, tasks, since, (t) => t.points ?? 0);
+    // Each loop's tasks by state, matched to it as loopQueues does, for the ribbons' callouts.
+    const owner = new Map<string, string>();
+    for (const l of loops) for (const n of [l.name, l.title]) if (n?.trim()) owner.set(loopWords(n), l.name);
+    const lists = new Map<string, Record<StateKey, TaskSummary[]>>(loops.map((l) => [l.name, { new: [], doing: [], blocked: [], done: [] }]));
+    for (const t of tasks) {
+      const name = t.loop ? owner.get(loopWords(t.loop)) : undefined;
+      const state: StateKey | null = t.status === 'done' ? (t.doneAt && Date.parse(t.doneAt) >= since ? 'done' : null) : t.status === 'new' || t.status === 'doing' || t.status === 'blocked' ? t.status : null;
+      if (name && state) lists.get(name)![state].push(t);
+    }
+    for (const byState of lists.values()) for (const list of Object.values(byState)) list.sort((a, b) => (b.points ?? 0) - (a.points ?? 0));
     const rows: Row[] = loops
       .filter((l) => l.id !== lead.id)
       .map((l) => {
@@ -339,7 +454,7 @@ export function LeadMap({
         const statuses = Object.entries(t.statuses)
           .filter(([, sec]) => sec > 0)
           .sort((a, b) => Number(a[0] === UNNAMED) - Number(b[0] === UNNAMED) || b[1] - a[1]);
-        return { loop: l, q: q.byLoop.get(l.name)!, pts: pq.byLoop.get(l.name)!, runs: l.days?.[today]?.runs ?? 0, idle: l.days?.[today]?.idleRuns ?? 0, seconds: t.runSeconds, statuses };
+        return { loop: l, q: q.byLoop.get(l.name)!, pts: pq.byLoop.get(l.name)!, lists: lists.get(l.name)!, runs: l.days?.[today]?.runs ?? 0, idle: l.days?.[today]?.idleRuns ?? 0, seconds: t.runSeconds, statuses };
       })
       // The most work first; those nothing runs go last.
       .sort(
@@ -405,13 +520,11 @@ export function LeadMap({
       const a = s0 + off * squeeze;
       const b = t0 + off;
       off += pc.w;
-      const share = r.seconds ? Math.round((pc.sec / r.seconds) * 100) : 0;
       return {
         i,
         key: `${r.loop.id}-${pc.name}`,
         name: pc.name,
         d: `M0 ${a} C55 ${a} 45 ${b} 100 ${b} L100 ${b + pc.w} C45 ${b + pc.w} 55 ${a + pc.w * squeeze} 0 ${a + pc.w * squeeze} Z`,
-        title: pc.name ? `${shown(r.loop)}: ${pc.name}, ${took(pc.sec)} (${share}%)` : `${shown(r.loop)}: no runs in the last ${period}`,
       };
     });
   });
@@ -478,9 +591,10 @@ export function LeadMap({
       {open && (
       <div id={mapId}>
       <Text size="sm" c="dimmed" mt="xs" mb="sm">
-        From the lead, each ribbon is as wide as the time the loop ran in the last {period} (the chart's period above), in the colors of what it was doing; the number says how long. On from the loop, it's as wide as the effort points of the tasks it owns (by the task's Loop: line), open and done in 24 hours, to where they stand. A task with no points yet counts 0. Click a loop to open its card.
+        From the lead, each ribbon is as wide as the time the loop ran in the last {period} (the chart's period above), in the colors of what it was doing. On from the loop, it's as wide as the effort points of the tasks it owns (by the task's Loop: line), open and done in 24 hours, to where they stand. A task with no points yet counts 0. Hover a ribbon for what's in it; click a loop to open its card.
       </Text>
-      <div className="am-lead-map" style={{ ['--am-lead-h' as string]: `${HR}px` }}>
+      <div className="am-lead-map" ref={mapRef} style={{ ['--am-lead-h' as string]: `${HR}px` }}>
+        {tip && rows[tip.i] && <RibbonTip tip={tip} row={rows[tip.i]!} rows={rows} mapW={mapW} period={period} colorOf={colorOf} />}
         <div className="am-lead-node-wrap">
           <UnstyledButton ref={nodeRef} className="am-lead-node" onClick={() => onOpen(lead.id)} aria-label={`Open ${shown(lead)}'s card`}>
             <Group gap={6} wrap="nowrap">
@@ -525,26 +639,14 @@ export function LeadMap({
             <path
               key={o.key}
               d={o.d}
-              className={`am-lead-ribbon${look(rows[o.i]!.loop).still ? ' am-lead-ribbon-still' : ''}${hover === o.i ? ' am-lead-ribbon-hot' : ''}`}
+              className={`am-lead-ribbon${look(rows[o.i]!.loop).still ? ' am-lead-ribbon-still' : ''}${hover === o.i || (tip?.side === 'in' && tip.i === o.i && tip.name === o.name) ? ' am-lead-ribbon-hot' : ''}`}
               style={o.name ? { fill: colorOf(o.name) } : undefined}
               vectorEffect="non-scaling-stroke"
-            >
-              <title>{o.title}</title>
-            </path>
+              onMouseMove={(e) => point(e, { side: 'in', i: o.i, name: o.name })}
+              onMouseLeave={() => setTip(null)}
+            />
           ))}
         </svg>
-        {/* Each ribbon's number, where it meets its loop: what its width stands for. */}
-        {rows.map((r, i) => (
-          <span
-            key={r.loop.id}
-            className={`am-lead-in-count${look(r.loop).still ? ' am-lead-in-count-still' : ''}${hover === i ? ' am-lead-in-count-hot' : ''}`}
-            data-zero={r.seconds < 1 || undefined}
-            style={{ top: `${rowMid(i)}px` }}
-            title={`${shown(r.loop)} ran ${took(r.seconds)} in the last ${period}${r.statuses.length ? `: ${r.statuses.slice(0, 4).map(([name, sec]) => `${name} ${took(sec)}`).join(', ')}` : ''}`}
-          >
-            {formatHours(r.seconds / 3600)}
-          </span>
-        ))}
         </div>
         <div className="am-lead-rows">
           {rows.map((r, i) => {
@@ -576,8 +678,10 @@ export function LeadMap({
             <path
               key={`${o.i}-${o.key}`}
               d={o.d}
-              className={`am-lead-out am-lead-out-${o.key}${hover === o.i || hoverState === o.key ? ' am-lead-ribbon-hot' : ''}`}
+              className={`am-lead-out am-lead-out-${o.key}${hover === o.i || hoverState === o.key || (tip?.side === 'out' && tip.i === o.i && tip.key === o.key) ? ' am-lead-ribbon-hot' : ''}`}
               vectorEffect="non-scaling-stroke"
+              onMouseMove={(e) => point(e, { side: 'out', i: o.i, key: o.key })}
+              onMouseLeave={() => setTip(null)}
             />
           ))}
         </svg>
