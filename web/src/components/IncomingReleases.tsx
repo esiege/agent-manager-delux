@@ -1,11 +1,15 @@
 // Incoming releases, on the Releases tab: the releases the person asked for (Request one now, in
 // Release settings) that haven't gone out yet, each with where it is and when it should be out
-// (shared/src/incomingRelease.ts). One disappears once its release is announced.
+// (shared/src/incomingRelease.ts). One disappears once its release is announced. Cancel, after a
+// confirmation, takes the request back: its task is dropped and those asked are told not to release.
 
 import { TASK_STATUS_LABEL, type IncomingRelease } from '@agent-manager-delux/shared';
-import { Anchor, Badge, Group, Paper, Stack, Text, Tooltip } from '@mantine/core';
-import { IconRocket } from '@tabler/icons-react';
+import { Anchor, Badge, Button, Group, Paper, Popover, Stack, Text, Tooltip } from '@mantine/core';
+import { IconRocket, IconX } from '@tabler/icons-react';
+import { useState } from 'react';
 import { Link } from 'react-router';
+import { api } from '../lib/api';
+import { notifyError, notifySuccess } from '../lib/notify';
 import { taskPath } from '../lib/tasks';
 import { formatAbsolute, formatStamp, useSince } from '../lib/time';
 import { RelativeTime } from './Time';
@@ -30,7 +34,60 @@ function stageText(item: IncomingRelease): string {
   return item.pickup.running ? `${item.pickup.loop} is running` : `Waiting for ${item.pickup.loop}`;
 }
 
-function IncomingCard({ item }: { item: IncomingRelease }) {
+/** Who a cancel tells not to release, as the confirmation says it. */
+function whoIsTold(item: IncomingRelease): string {
+  const on = item.stage === 'releasing' && item.task?.agentName ? `${item.task.agentName}, which is on it` : null;
+  const asked = item.pickup?.lead ? item.pickup.loop : 'the lead loop (or a session, without one)';
+  return on ? `${on}, and ${asked}` : asked;
+}
+
+function CancelButton({ item, onCancelled }: { item: IncomingRelease; onCancelled: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const cancel = async () => {
+    setBusy(true);
+    try {
+      const res = await api.cancelReleaseRequest(item.game);
+      notifySuccess(res.delivery);
+      setOpen(false);
+    } catch (e) {
+      notifyError(e, "Couldn't cancel the release");
+    } finally {
+      setBusy(false);
+      onCancelled();
+    }
+  };
+  return (
+    <Popover opened={open} onChange={setOpen} position="bottom-end" withArrow shadow="md" width={280}>
+      <Popover.Target>
+        <Button size="compact-xs" variant="subtle" color="red" leftSection={<IconX size={12} />} onClick={() => setOpen((o) => !o)} mt={6}>
+          Cancel
+        </Button>
+      </Popover.Target>
+      <Popover.Dropdown>
+        <Stack gap="xs">
+          <Text size="sm" fw={600}>
+            Cancel the release of {item.game}?
+          </Text>
+          <Text size="xs" c="dimmed">
+            {item.task ? `${item.task.key} is dropped, and ` : ''}
+            {whoIsTold(item)} {item.stage === 'releasing' && item.task?.agentName ? 'are' : 'is'} told not to release.
+          </Text>
+          <Group justify="flex-end" gap="xs">
+            <Button size="xs" variant="default" onClick={() => setOpen(false)} disabled={busy}>
+              Keep it
+            </Button>
+            <Button size="xs" color="red" onClick={() => void cancel()} loading={busy}>
+              Cancel release
+            </Button>
+          </Group>
+        </Stack>
+      </Popover.Dropdown>
+    </Popover>
+  );
+}
+
+function IncomingCard({ item, onCancelled }: { item: IncomingRelease; onCancelled: () => void }) {
   const until = useSince(item.eta, untilOrLate);
   const late = until.endsWith('late');
   return (
@@ -86,13 +143,14 @@ function IncomingCard({ item }: { item: IncomingRelease }) {
               No estimate
             </Text>
           )}
+          <CancelButton item={item} onCancelled={onCancelled} />
         </Stack>
       </Group>
     </Paper>
   );
 }
 
-export function IncomingReleases({ items }: { items: readonly IncomingRelease[] }) {
+export function IncomingReleases({ items, onCancelled }: { items: readonly IncomingRelease[]; onCancelled: () => void }) {
   if (!items.length) return null;
   return (
     <Stack gap="xs">
@@ -100,7 +158,7 @@ export function IncomingReleases({ items }: { items: readonly IncomingRelease[] 
         {items.length === 1 ? 'Incoming release' : `Incoming releases (${items.length})`}
       </Text>
       {items.map((i) => (
-        <IncomingCard key={i.game} item={i} />
+        <IncomingCard key={i.game} item={i} onCancelled={onCancelled} />
       ))}
     </Stack>
   );

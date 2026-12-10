@@ -241,6 +241,13 @@ export interface ReleaseRequestResponse {
   delivery: string;
 }
 
+/** POST /api/v1/releases/cancel {"game"}, as the owner: the request that was cancelled. */
+export interface ReleaseCancelResponse {
+  cancelled: ReleaseRequest;
+  /** Who was told not to release, in a sentence for the person. */
+  delivery: string;
+}
+
 /** GET /api/v1/releases/plan?game=<name>[&product=<name>]: what the next release should be. */
 export interface ReleasePlan {
   game: string;

@@ -661,7 +661,7 @@ export function ReleasesPage() {
       <ReleaseSettings opened={settingsOpen} onClose={() => setSettingsOpen(false)} games={games} initialGame={game} onRequested={incomingPoll.refresh} />
       {Boolean(incoming.length) && (
         <Box maw={960} mb="md">
-          <IncomingReleases items={incoming} />
+          <IncomingReleases items={incoming} onCancelled={incomingPoll.refresh} />
         </Box>
       )}
       {!data ? (
