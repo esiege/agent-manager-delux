@@ -482,7 +482,8 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    working ones. **A loop never waits on the person**: when a run needs their decision or go,
    ask on the Feedback tab, go with your default, or take the next task. Waiting on an answer is
    no reason for an Idle run. The end of the request ends the run with that line, so it costs no request of
-   its own. (`agentctl loop end "<line>" [--idle]` does the same, in a call.) A run whose final
+   its own. Don't call `agentctl loop end` for it: on its own, that call costs a whole extra request,
+   and `loop run` says so when the loop's runs make it. A run whose final
    message has no such line is ended when the request ends, without a line. If you end the request to
    wait for a job (a build, a queue) and come back to the work later, run `loop run` again: within
    the same cycle that carries on the same run, and the wait shows as "Waiting". Start the run

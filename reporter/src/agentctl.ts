@@ -282,8 +282,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       details: those go in the run's "Run:" line. The Loops tab adds up the
       time in each. It lasts until the next status or the end of the run; --clear ends it.
   agentctl loop end "<what this run did>" [--idle] [--status <name>]
-      Ends the run with one line for the person. --idle says there was nothing to do. Not
-      needed when the final message ends with a "Run:" or "Idle:" line, which ends it for free.
+      Ends the run with one line for the person. --idle says there was nothing to do. Don't
+      use it: the final message's "Run:" or "Idle:" line ends the run for free, where this
+      call on its own costs a whole extra request.
       --status names the run's time no status covered. A run that did something and named
       no status can't end without it.
   agentctl loop job queue "<Build|Tests|Tour>" [--lock <name>] [--task <key>] [--reason "<what it does>"] [--running] [--loop <loop id or name>] [--game <name>]

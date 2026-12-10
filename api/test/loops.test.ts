@@ -105,6 +105,55 @@ describe('lead loops', () => {
   });
 });
 
+describe('loop end on its own', () => {
+  // A request's count with a loop end call: on its own, its extra request read the conversation again.
+  const ending = (extraTokens: number) => ({
+    model: 'claude-opus-5-5',
+    requests: 3,
+    sources: [{ source: 'loop end', calls: 1, written: 15, added: 10, reread: 50, ...(extraTokens ? { extraRequests: 1, extraTokens } : {}) }],
+  });
+  const endRun = async (loop: string, extraTokens: number) => {
+    tick(5);
+    await send({ loop, state: 'idle', turn: 'end', usage: tokens(1000), managerUsage: ending(extraTokens) });
+    tick(20);
+  };
+  const note = (r: LoopRunResponse) => r.warnings.find((w) => w.includes('loop end'));
+
+  it('tells the next run to end with its Run: line instead, and where the call comes from', async () => {
+    const { stored } = await run();
+    expect(note(await run())).toBeUndefined();
+    await endRun(stored.id, 120_000);
+    const next = await run();
+    expect(note(next)).toContain('1 of the loop\'s last 1 runs called agentctl loop end on its own');
+    expect(note(next)).toContain('about 120K tokens of cache reads a run');
+    expect(note(next)).toContain('"Run: <what it did>"');
+    expect(note(next)).toContain("The loop's instructions don't say to call it");
+    // Its instructions say to: it's told to take the step out of them.
+    await call(setLoop, 'POST', '/api/v1/loops/set', { key, body: { agentId: SESSION, name: 'Balance pass', instructions: 'Last thing: `agentctl loop end "<line>"`.' } });
+    await endRun(stored.id, 80_000);
+    const again = note(await run());
+    expect(again).toContain('2 of the loop\'s last 2 runs');
+    expect(again).toContain('about 100K tokens');
+    expect(again).toContain('agentctl loop set "Balance pass" --instructions-file <file>');
+  });
+
+  it("says nothing when loop end shared a command with other work, or the loop stopped calling it", async () => {
+    const { stored } = await run();
+    // In a command with other work: no extra request, only its line read again.
+    await endRun(stored.id, 0);
+    expect(note(await run())).toBeUndefined();
+    await endRun(stored.id, 60_000);
+    expect(note(await run())).toBeDefined();
+    // Ten runs since that end with their Run: line.
+    for (let i = 0; i < 10; i++) {
+      await endRun(stored.id, 0);
+      await run();
+    }
+    await endRun(stored.id, 0);
+    expect(note(await run())).toBeUndefined();
+  });
+});
+
 describe('urgent tasks at a run', () => {
   const putTask = (key: string, priority: string | null, status: string, loop: string | null) =>
     ctx.store.putTask({
