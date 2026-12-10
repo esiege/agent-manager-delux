@@ -15,12 +15,19 @@ import {
   RELEASE_TYPES,
   validateRelease,
   checkReleaseSettings,
+  estimateIncoming,
   planRelease,
+  releaseWorkMinutes,
+  RELEASE_REQUEST_TASK_TITLE,
+  RELEASE_WORK_SAMPLES,
+  TASK_LIMITS,
   releaseSettingsFor,
   requestOpen,
   versionBump,
   type Agent,
   type AgentEvent,
+  type IncomingRelease,
+  type IncomingReleasesResponse,
   type PlanStory,
   type ReleasePlan,
   type ReleaseRequest,
@@ -490,7 +497,7 @@ export const requestRelease: Handler = async (req, ctx) => {
   const name = (await projectOf(ctx, game)).project;
   const plan = `agentctl release plan --game "${name}"`;
   const task = await addOwnerTask(ctx, name, {
-    title: 'Release a new build',
+    title: RELEASE_REQUEST_TASK_TITLE,
     body:
       `The person asked for a release now, from Release settings on the Releases tab (${at.slice(0, 16).replace('T', ' ')} UTC). Take it before other work.\n\n` +
       `1. \`${plan}\` gives the version; it says a release is due until one goes out.\n` +
@@ -536,6 +543,41 @@ export const releasePlan: Handler = async (req, ctx) => {
   if (!game && agentId) game = (await ctx.store.getAgent(agentId))?.project ?? null;
   if (!game || game.length > LIMITS.idLength) throw new HttpError(400, 'game is required: the game or app to plan the next release of');
   return ok(await planFor(ctx, game, params.get('product')?.trim() || null));
+};
+
+/**
+ * GET /api/v1/releases/incoming[?game=<name>], as the owner or with a key: the releases the person
+ * asked for (Request one now) that haven't gone out, each with where it is and a guess of when it
+ * will be out (estimateIncoming), soonest first.
+ */
+export const listIncomingReleases: Handler = async (req, ctx) => {
+  await requireOwnerOrKey(req, ctx);
+  const only = query(req).get('game')?.trim();
+  const now = ctx.now();
+  const asked = (await ctx.store.listTaskProjects()).filter((p) => p.releaseRequest && (!only || fold(p.project) === fold(only)));
+  const incoming: IncomingRelease[] = [];
+  if (asked.length) {
+    const [loops, tasks] = await Promise.all([ctx.store.listLoops(500), ctx.store.listTasks(TASK_LIMITS.listed)]);
+    // Requested releases that went out: the owner's release tasks, done, the latest first.
+    const done = tasks
+      .filter((t) => t.title === RELEASE_REQUEST_TASK_TITLE && !t.keyName && t.status === 'done' && t.doneAt)
+      .sort((a, b) => b.doneAt!.localeCompare(a.doneAt!))
+      .slice(0, RELEASE_WORK_SAMPLES);
+    const workMinutes = releaseWorkMinutes(done);
+    for (const p of asked) {
+      const plan = await planFor(ctx, p.project, null);
+      if (!plan.requested) continue;
+      const found = plan.requested.task ? await ctx.store.getTask(taskId(p.project, plan.requested.task)) : null;
+      const task = found
+        ? { key: found.key, status: found.status, agentName: found.agentName, loop: found.loop ?? null, startedAt: found.status === 'new' ? null : found.startedAt, note: found.note }
+        : null;
+      const estimate = estimateIncoming({ request: plan.requested, task, loops: loops.filter((l) => fold(l.project) === fold(p.project)), workMinutes, now });
+      incoming.push({ game: p.project, request: plan.requested, next: plan.next, storiesSince: plan.storiesSince, task, ...estimate });
+    }
+  }
+  incoming.sort((a, b) => (a.eta ?? '￿').localeCompare(b.eta ?? '￿') || a.request.at.localeCompare(b.request.at));
+  const body: IncomingReleasesResponse = { now: now.toISOString(), incoming };
+  return ok(body);
 };
 
 /** Warnings for a new release whose version goes against the release settings. */
