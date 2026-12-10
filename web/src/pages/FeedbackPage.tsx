@@ -8,11 +8,13 @@
 import {
   FEEDBACK_DONE_STATUSES,
   FEEDBACK_RECENT_DAYS,
+  TASK_PRIORITY_LABEL,
   feedbackStatusLabel,
   type Feedback,
   type FeedbackAgentInfo,
   type FeedbackListResponse,
   type FeedbackLoop,
+  type TaskPriority,
 } from '@agent-manager-delux/shared';
 import { Anchor, Badge, Button, Group, Pagination, Paper, Select, SimpleGrid, Stack, Tabs, Text, Title, Tooltip } from '@mantine/core';
 import { IconClockX, IconSearch, IconX } from '@tabler/icons-react';
@@ -25,6 +27,7 @@ import { FilterBar } from '../components/FilterBar';
 import {
   AnswerSummary,
   FeedbackCard,
+  FeedbackPriority,
   FeedbackProgressCard,
   ReopenButton,
   scrollToFeedback,
@@ -174,7 +177,17 @@ function choices(list: readonly Feedback[], pick: (f: Feedback) => string | null
   return [...new Set(list.map(pick).filter((v): v is string => Boolean(v)))].sort((a, b) => a.localeCompare(b));
 }
 
-function DoneRow({ f, fresh, onReopen }: { f: Feedback; fresh: boolean; onReopen: (f: Feedback) => Promise<boolean> }) {
+function DoneRow({
+  f,
+  fresh,
+  onReopen,
+  onPriority,
+}: {
+  f: Feedback;
+  fresh: boolean;
+  onReopen: (f: Feedback) => Promise<boolean>;
+  onPriority: (f: Feedback, p: TaskPriority) => Promise<boolean>;
+}) {
   const last = f.history[f.history.length - 1];
   return (
     <Stack gap={2} py={6} className={fresh ? 'am-feedback-done am-arrive-new' : 'am-feedback-done'} id={`feedback-${f.id}`}>
@@ -190,6 +203,8 @@ function DoneRow({ f, fresh, onReopen }: { f: Feedback; fresh: boolean; onReopen
             {f.group}
           </Badge>
         )}
+        {/* Done, it matters for the tasks it was filed as: the tag shows on those, and where one was set. */}
+        {Boolean(f.priority || f.tasks?.length) && <FeedbackPriority feedback={f} size="xs" onPriority={(p) => onPriority(f, p)} />}
       </Group>
       <Group justify="space-between" gap="xs" wrap="nowrap">
         <Text size="xs" c="dimmed" component="div">
@@ -380,6 +395,21 @@ export function FeedbackPage() {
     }
   }
 
+  /** Sets a request's priority, and says which of its tasks took it. */
+  async function onPriority(f: Feedback, priority: TaskPriority): Promise<boolean> {
+    try {
+      const { tasks } = await api.respondFeedback({ id: f.id, action: 'priority', priority });
+      const label = TASK_PRIORITY_LABEL[priority];
+      notifySuccess(`"${f.title}" is ${label} priority${tasks?.length ? `, and so ${tasks.length === 1 ? 'is its task' : 'are its tasks'} ${tasks.join(', ')}` : ''}`);
+      refresh();
+      return true;
+    } catch (e) {
+      notifyError(e, "Couldn't set the priority");
+      refresh();
+      return false;
+    }
+  }
+
   async function onClose(f: Feedback): Promise<boolean> {
     try {
       await api.respondFeedback({ id: f.id, action: 'close' });
@@ -534,6 +564,7 @@ export function FeedbackPage() {
                         await api.removeAnswerMedia(f.id, m);
                       }}
                       onAnswer={(action, answer) => onAnswer(f, action, answer)}
+                      onPriority={(p) => onPriority(f, p)}
                     />
                   </div>
                 ))}
@@ -563,6 +594,7 @@ export function FeedbackPage() {
                       mediaUrl={(m) => feedbackMediaUrl(f.id, m)}
                       onClose={onClose}
                       onReopen={onReopen}
+                      onPriority={(p) => onPriority(f, p)}
                     />
                   </div>
                 ))}
@@ -585,7 +617,7 @@ export function FeedbackPage() {
                 <>
                   <Paper withBorder px="md" py="xs" radius="md">
                     {donePage.items.map((f) => (
-                      <DoneRow key={f.id} f={f} fresh={doneFresh(f)} onReopen={onReopen} />
+                      <DoneRow key={f.id} f={f} fresh={doneFresh(f)} onReopen={onReopen} onPriority={onPriority} />
                     ))}
                   </Paper>
                   <Pager {...donePage} total={done.length} size={PAGE_SIZE.done} onChange={donePage.setPage} anchor="feedback-done" />

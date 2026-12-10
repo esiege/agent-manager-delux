@@ -1219,6 +1219,27 @@ html {
   border-top: 1px solid var(--mantine-color-default-border);
 }
 
+/* A request's priority: a tag that opens a menu. One with none set reads quieter. */
+.am-feedback-priority {
+  cursor: pointer;
+  transition: filter 120ms ease, box-shadow 120ms ease;
+}
+
+.am-feedback-priority:hover {
+  filter: brightness(1.15);
+  box-shadow: 0 0 0 1px var(--mantine-color-default-border);
+}
+
+.am-feedback-priority:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 1px;
+}
+
+.am-feedback-priority[data-unset] {
+  color: var(--mantine-color-dimmed);
+  border-style: dashed;
+}
+
 /* One option of a choice question: a card you click. */
 .am-feedback-option {
   display: block;

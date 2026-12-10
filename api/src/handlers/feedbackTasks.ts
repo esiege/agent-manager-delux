@@ -12,6 +12,9 @@
 // task made before the note was there already (the note asked for what it covers): the link says
 // so, and the note reads "Task already exists" instead of "Filed as task". A task the agent files
 // the note as replaces the made one while nobody has worked on that: it's dropped.
+//
+// A request the person gave a priority passes it on: a note's task is made with it, a task linked
+// later gets it, and changing it changes the open tasks it was filed as (carryPriority).
 
 import {
   FEEDBACK_DONE_STATUSES,
@@ -27,7 +30,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwnerWrite } from '../auth';
 import { ok, type Ctx, type Handler } from '../http';
-import { addOwnerTask, finishTask, startTask, taskId, type TaskKeyBook, type Who } from './tasks';
+import { addOwnerTask, finishTask, setTaskPriority, startTask, taskId, type TaskKeyBook, type Who } from './tasks';
 
 /** A request links at most this many tasks, the first ones (a design note can become many tasks). */
 export const LINKS_KEPT = 40;
@@ -102,7 +105,21 @@ export function noteTaskInput(f: Feedback): TaskInput {
     status: f.status === 'implementing' ? 'doing' : 'new',
     group: f.group ? `Playtest ${f.group}` : null,
     loop: f.loop?.name ?? null,
+    ...(f.priority ? { priority: f.priority === 'normal' ? null : f.priority } : {}),
   };
+}
+
+/**
+ * The request's priority, given to the open tasks it was filed as (all of them, or just `only`).
+ * Gives the keys of the tasks whose priority changed. Nothing when it has none.
+ */
+export async function carryPriority(ctx: Ctx, f: Feedback, only?: readonly Pick<FeedbackTaskLink, 'project' | 'key'>[]): Promise<string[]> {
+  if (!f.priority) return [];
+  const changed: string[] = [];
+  for (const link of only ?? f.tasks ?? []) {
+    if (await setTaskPriority(ctx, link.project, link.key, f.priority)) changed.push(link.key);
+  }
+  return changed;
 }
 
 /**
@@ -172,6 +189,7 @@ export async function linkCitedNotes(ctx: Ctx, task: Pick<Task, 'project' | 'key
     const next = linkCited(found, task, by, at);
     if (!next) continue;
     await ctx.store.putFeedback(await giveWay(ctx, next));
+    await carryPriority(ctx, next, [task]);
     linked++;
   }
   return linked;
