@@ -23,6 +23,7 @@ import {
   type FeedbackListResponse,
   type FeedbackMedia,
   type RespondFeedbackInput,
+  type RespondFeedbackResponse,
   type ReleaseLoopResponse,
   type ReleaseNotesListResponse,
   type ReleaseNoteDeleteResponse,
@@ -307,7 +308,7 @@ export const api = {
   cancelTaskReview: (project: string, review: string) => request<TaskProjectResponse>('/tasks/review-cancel', { method: 'POST', body: { project, review } }),
   taskReviewSuggestion: (input: TaskReviewSuggestionInput) => request<{ project: TaskProject; delivery: string }>('/tasks/review-suggestion', { method: 'POST', body: input }),
   respondFeedback: (input: RespondFeedbackInput) =>
-    request<{ feedback: Feedback }>('/feedback/respond', { method: 'POST', body: input }).then(feedbackChanged),
+    request<RespondFeedbackResponse>('/feedback/respond', { method: 'POST', body: input }).then(feedbackChanged),
   /** Attaches a file to your answer, while the request is open. */
   /** Closes many requests at once (Auto-close). Done or gone ones come back as skipped. */
   closeManyFeedback: (input: CloseManyFeedbackInput) =>

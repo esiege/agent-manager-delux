@@ -15,6 +15,7 @@ import {
   type ReleaseNoteDeleteResponse,
   type ReleaseNotesListResponse,
   type ReleaseNotesResponse,
+  type RespondFeedbackResponse,
   type TaskWriteResponse,
   type ReleasePlan,
   type ReleaseRequestResponse,
@@ -817,6 +818,39 @@ describe('playtest notes filed as tasks', () => {
     expect(held!.tasks).toBeUndefined();
     const sent = ((await call(respondFeedback, 'POST', '/api/v1/feedback/respond', { owner: true, body: { id: held!.id, action: 'send', note: 'The lake looks wrong' } })).body as { feedback: Feedback }).feedback;
     expect(sent).toMatchObject({ status: 'sent', tasks: [{ key: 'T-1', made: true }] });
+  });
+
+  it("gives the note's priority to its tasks: the one made for it, one filed later, and when it changes", async () => {
+    const { stored } = (await send()).body as ReleaseCreateResponse;
+    const [held] = ((await call(addReleaseNotes, 'POST', '/api/v1/releases/notes', { owner: true, body: { id: stored.id, notes: ['The lake looks wrong'], draft: true } })).body as ReleaseNotesResponse).feedback;
+    const prioritize = (priority: string) => call(respondFeedback, 'POST', '/api/v1/feedback/respond', { owner: true, body: { id: held!.id, action: 'priority', priority } });
+    const taskNow = async (k: string) => (await ctx.store.getTask(taskId('Twisted Vanworld', k)))!;
+
+    // Set before it's sent: its task is made with it.
+    expect(((await prioritize('high')).body as RespondFeedbackResponse)).toMatchObject({ feedback: { status: 'open', priority: 'high' }, tasks: [] });
+    const sent = ((await call(respondFeedback, 'POST', '/api/v1/feedback/respond', { owner: true, body: { id: held!.id, action: 'send', note: 'The lake looks wrong' } })).body as { feedback: Feedback }).feedback;
+    const made = sent.tasks![0]!.key;
+    expect(await taskNow(made)).toMatchObject({ priority: 'high' });
+
+    // Changed: the open task takes it, and the answer names it.
+    expect(((await prioritize('Extra high')).body as RespondFeedbackResponse)).toMatchObject({ feedback: { priority: 'extra-high' }, tasks: [made] });
+    expect(await taskNow(made)).toMatchObject({ priority: 'extra-high', agentId: null });
+    // The same again changes nothing.
+    expect(((await prioritize('extra-high')).body as RespondFeedbackResponse).tasks).toEqual([]);
+
+    // A task the agent files it as takes it, over the one it was added with; the made one gives way.
+    const own = await addTask({ title: 'Bluer lake', priority: 'low' });
+    expect((await status({ id: held!.id, status: 'filed', task: own.key })).status).toBe(200);
+    expect(await taskNow(own.key)).toMatchObject({ priority: 'extra-high' });
+    expect(await taskNow(made)).toMatchObject({ status: 'dropped', priority: 'extra-high' });
+
+    // Medium, set on purpose: the open task goes back to Medium; the finished one keeps its own.
+    expect(((await prioritize('normal')).body as RespondFeedbackResponse).tasks).toEqual([own.key]);
+    expect((await taskNow(own.key)).priority).toBeUndefined();
+    expect((await taskNow(made)).priority).toBe('extra-high');
+
+    expect((await prioritize('whenever')).status).toBe(400);
+    expect((await call(respondFeedback, 'POST', '/api/v1/feedback/respond', { key, body: { id: held!.id, action: 'priority', priority: 'high' } })).status).toBe(401);
   });
 
   it("moves the note's task with it: implementing starts it, closed finishes it", async () => {

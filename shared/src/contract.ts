@@ -1,7 +1,7 @@
 // The data contract shared by the API, the web UI and the reporter.
 // Spec: Docs/Spec-v2.md, "Reporting API".
 
-import type { ReleaseTask } from './tasks';
+import type { ReleaseTask, TaskPriority } from './tasks';
 
 export const API_BASE = '/api/v1';
 
@@ -1091,6 +1091,12 @@ export interface Feedback {
    * linked again (they still cite its id). Missing when none.
    */
   replacedTasks?: FeedbackTaskLink[];
+  /**
+   * The priority the person gave it. The tasks it's filed as take it: a note's task is made with it,
+   * a task linked later gets it, and changing it changes theirs while they're open. Missing until
+   * it's set ("normal" is Medium, set on purpose).
+   */
+  priority?: TaskPriority;
 }
 
 /** A loop a feedback request came from: its session ran it. */
@@ -1126,15 +1132,25 @@ export interface FeedbackCreateResponse extends WriteResponse<Feedback> {
 /**
  * POST /api/v1/feedback/respond, as the owner. "send" answers it (the card's Close button), "save"
  * keeps the answer as a draft and leaves it open, "dismiss" says no opinion, "close" ends one the
- * agent never closed, and "reopen" takes it back to open (waiting on you) to change the answer.
+ * agent never closed, "reopen" takes it back to open (waiting on you) to change the answer, and
+ * "priority" sets its priority (at any step), which the open tasks it was filed as take.
  */
 export interface RespondFeedbackInput {
   id: string;
-  action: 'send' | 'save' | 'dismiss' | 'close' | 'reopen';
+  action: 'send' | 'save' | 'dismiss' | 'close' | 'reopen' | 'priority';
   answers?: Record<string, FeedbackAnswerValue>;
   /** Notes under questions, by question id. */
   notes?: Record<string, string>;
   note?: string | null;
+  /** With "priority": the one it gets. */
+  priority?: TaskPriority;
+}
+
+/** What POST /api/v1/feedback/respond gives back: the request, and with "priority" the tasks that took it. */
+export interface RespondFeedbackResponse {
+  feedback: Feedback;
+  /** With "priority": the keys of the open tasks it was filed as whose priority changed to it. */
+  tasks?: string[];
 }
 
 /**

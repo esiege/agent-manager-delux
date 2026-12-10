@@ -391,6 +391,35 @@ describe('answering', () => {
   });
 });
 
+describe('priority', () => {
+  it('keeps the priority the owner gives a request, and tells the agent to give it to the tasks it adds for it', async () => {
+    const id = await askId();
+    expect((await read(id)).priority).toBeUndefined();
+    expect(describeFeedback(await read(id))).not.toContain('Priority');
+    const res = await respond(id, { action: 'priority', priority: 'high' });
+    expect(res.status).toBe(200);
+    // Not a step: it's still waiting on the owner.
+    expect((res.body as { feedback: Feedback }).feedback).toMatchObject({ status: 'open', priority: 'high', history: [{ status: 'open' }] });
+
+    await respond(id, { answers: { q1: 'gold' } });
+    const f = await read(id);
+    // The agent reading it marks it viewed.
+    expect(f).toMatchObject({ status: 'viewed', priority: 'high' });
+    const text = describeFeedback(f);
+    expect(text).toContain('Status: Agent viewed. Priority: High.');
+    expect(text).toContain('a task you add for it takes --priority high');
+    const { messages } = (await call(inbox, 'POST', '/api/v1/inbox', { key, body: { machine: 'pc' } })).body as InboxResponse;
+    expect(messages[0]!.text).toContain('--priority high');
+  });
+
+  it('refuses a priority that is not one', async () => {
+    const id = await askId();
+    expect((await respond(id, { action: 'priority' })).status).toBe(400);
+    expect((await respond(id, { action: 'priority', priority: 'soonish' })).status).toBe(400);
+    expect((await respond('00000000-0000-4000-8000-000000000000', { action: 'priority', priority: 'high' })).status).toBe(404);
+  });
+});
+
 describe('the agent moving it on', () => {
   let id: string;
   beforeEach(async () => {

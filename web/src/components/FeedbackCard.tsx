@@ -9,6 +9,8 @@
 
 import {
   LIMITS,
+  TASK_PRIORITIES,
+  TASK_PRIORITY_LABEL,
   type AgentMessage,
   type Feedback,
   type FeedbackAgentInfo,
@@ -17,6 +19,7 @@ import {
   type FeedbackMedia,
   type FeedbackQuestion,
   type FeedbackRatingQuestion,
+  type TaskPriority,
 } from '@agent-manager-delux/shared';
 import {
   ActionIcon,
@@ -28,6 +31,7 @@ import {
   Group,
   Image,
   Loader,
+  Menu,
   Paper,
   SimpleGrid,
   Stack,
@@ -43,6 +47,7 @@ import {
   IconCheck,
   IconDeviceDesktop,
   IconDeviceFloppy,
+  IconFlag,
   IconHash,
   IconMail,
   IconMessageCircle,
@@ -61,6 +66,7 @@ import remarkGfm from 'remark-gfm';
 import { agentPath, STATE_COLOR, STATE_LABEL } from '../lib/labels';
 import { MEDIA_ACCEPT, whyNotAttach } from '../lib/media';
 import { notifyError } from '../lib/notify';
+import { PRIORITY_COLOR } from '../lib/tasks';
 import { formatAbsolute } from '../lib/time';
 import { FeedbackProgress } from './FeedbackProgress';
 import { LoopTag } from './LoopTag';
@@ -190,7 +196,7 @@ function Body({ text }: { text: string }) {
 // ---- The header both cards share ----
 
 /** A request's loop, session and PC: links in the app, plain text where there's nothing to link to (the answer page). */
-function CardHeader({ feedback, agent, linkAgent }: { feedback: Feedback; agent: FeedbackAgentInfo | undefined; linkAgent: boolean }) {
+function CardHeader({ feedback, agent, linkAgent, onPriority }: { feedback: Feedback; agent: FeedbackAgentInfo | undefined; linkAgent: boolean; onPriority?: OnPriority }) {
   const who = feedback.project || feedback.agentName;
   // The loop its session ran when it asked; for requests from before that was kept, the one it ran last.
   const loop = feedback.loop !== undefined ? feedback.loop : agent?.loop;
@@ -228,6 +234,7 @@ function CardHeader({ feedback, agent, linkAgent }: { feedback: Feedback; agent:
               {feedback.group}
             </Badge>
           )}
+          <FeedbackPriority feedback={feedback} onPriority={onPriority} />
           <Tooltip label={feedback.agentId}>
             <Group gap={4} wrap="nowrap" miw={0}>
               <IconHash size={13} color="var(--mantine-color-dimmed)" aria-hidden />
@@ -263,6 +270,78 @@ function CardHeader({ feedback, agent, linkAgent }: { feedback: Feedback; agent:
         </Text>
       </Stack>
     </Group>
+  );
+}
+
+// ---- Priority ----
+
+/** Sets a request's priority; false when it didn't take. */
+export type OnPriority = (priority: TaskPriority) => Promise<boolean>;
+
+/**
+ * A request's priority, which the tasks filed from it take: a tag that opens a menu to pick one, or
+ * just the tag where it can't be changed (the answer page). Nothing there, then, while it has none.
+ */
+export function FeedbackPriority({ feedback, onPriority, size = 'sm' }: { feedback: Feedback; onPriority?: OnPriority; size?: 'xs' | 'sm' }) {
+  const [shown, setShown] = useState<TaskPriority | undefined>(feedback.priority);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setShown(feedback.priority), [feedback.priority]);
+  if (!onPriority && !shown) return null;
+  const label = shown ? `${TASK_PRIORITY_LABEL[shown]} priority` : 'Priority';
+  const look = {
+    size,
+    radius: 'sm',
+    tt: 'none',
+    variant: !shown || shown === 'normal' ? 'default' : shown === 'low' ? 'outline' : 'light',
+    color: (shown && PRIORITY_COLOR[shown]) || 'gray',
+    leftSection: busy ? <Loader size={9} color="gray" /> : <IconFlag size={11} aria-hidden />,
+    style: { flexShrink: 0 },
+  } as const;
+  if (!onPriority) {
+    return (
+      <Tooltip label={`${label}: the tasks filed from it take it`} openDelay={400}>
+        <Badge {...look}>{label}</Badge>
+      </Tooltip>
+    );
+  }
+  async function pick(p: TaskPriority) {
+    if (p === shown || busy) return;
+    const before = shown;
+    setShown(p);
+    setBusy(true);
+    if (!(await onPriority!(p))) setShown(before);
+    setBusy(false);
+  }
+  return (
+    <Menu position="bottom-start" withinPortal shadow="md">
+      <Menu.Target>
+        <Tooltip label={shown ? `${label}: the tasks filed from it take it. Click to change it` : 'No priority yet: pick one, and the tasks filed from it take it'} openDelay={400}>
+          <Badge
+            {...look}
+            component="button"
+            type="button"
+            className="am-feedback-priority"
+            data-unset={shown ? undefined : true}
+            aria-label={`${label}: change it`}
+          >
+            {label}
+          </Badge>
+        </Tooltip>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label>The tasks filed from it take it</Menu.Label>
+        {TASK_PRIORITIES.map((p) => (
+          <Menu.Item
+            key={p}
+            onClick={() => void pick(p)}
+            leftSection={p === shown ? <IconCheck size={14} aria-hidden /> : <span style={{ display: 'inline-block', width: 14 }} />}
+            color={PRIORITY_COLOR[p] ?? undefined}
+          >
+            {TASK_PRIORITY_LABEL[p]}
+          </Menu.Item>
+        ))}
+      </Menu.Dropdown>
+    </Menu>
   );
 }
 
@@ -771,6 +850,8 @@ export interface FeedbackCardProps {
   uploadAnswerMedia: (file: File) => Promise<FeedbackMedia>;
   removeAnswerMedia: (mediaId: string) => Promise<void>;
   onAnswer: (action: FeedbackAction, answer: FeedbackAnswer) => Promise<boolean>;
+  /** Sets its priority; the answer page leaves it out, and shows the priority it has. */
+  onPriority?: OnPriority;
   preselect?: Preselect;
 }
 
@@ -785,6 +866,7 @@ export function FeedbackCard({
   uploadAnswerMedia,
   removeAnswerMedia,
   onAnswer,
+  onPriority,
   preselect,
 }: FeedbackCardProps) {
   const draft = feedback.draft ?? undefined;
@@ -923,7 +1005,7 @@ export function FeedbackCard({
           }
         }}
       >
-        <CardHeader feedback={feedback} agent={agent} linkAgent={linkAgent} />
+        <CardHeader feedback={feedback} agent={agent} linkAgent={linkAgent} onPriority={onPriority} />
         <Links feedback={feedback} findRequest={findRequest} />
 
         <Title order={2} size="h4" style={{ overflowWrap: 'anywhere' }}>
@@ -1109,9 +1191,10 @@ interface FeedbackProgressCardProps {
   mediaUrl: MediaUrl;
   onClose: (feedback: Feedback) => Promise<boolean>;
   onReopen: (feedback: Feedback) => Promise<boolean>;
+  onPriority?: OnPriority;
 }
 
-export function FeedbackProgressCard({ feedback, findRequest, agent, message, now, highlighted, mediaUrl, onClose, onReopen }: FeedbackProgressCardProps) {
+export function FeedbackProgressCard({ feedback, findRequest, agent, message, now, highlighted, mediaUrl, onClose, onReopen, onPriority }: FeedbackProgressCardProps) {
   const [busy, setBusy] = useState(false);
   const delivery = feedback.status === 'sent' || feedback.status === 'dismissed' ? deliveryLine(feedback, message, now) : null;
 
@@ -1134,7 +1217,7 @@ export function FeedbackProgressCard({ feedback, findRequest, agent, message, no
       aria-label={`Feedback: ${feedback.title}`}
     >
       <Stack gap="xs">
-        <CardHeader feedback={feedback} agent={agent} linkAgent />
+        <CardHeader feedback={feedback} agent={agent} linkAgent onPriority={onPriority} />
         <Links feedback={feedback} findRequest={findRequest} />
         <Title order={3} size="h5" style={{ overflowWrap: 'anywhere' }}>
           {feedback.title}

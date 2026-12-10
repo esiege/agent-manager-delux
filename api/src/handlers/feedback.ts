@@ -33,6 +33,8 @@ import {
   isRunning,
   loopAsks,
   normalizeTaskKey,
+  TASK_PRIORITIES,
+  taskPriorityOf,
   shortSpan,
   type Agent,
   type AgentEvent,
@@ -52,13 +54,14 @@ import {
   type FeedbackStep,
   type Loop,
   type Release,
+  type RespondFeedbackResponse,
 } from '@agent-manager-delux/shared';
 import { feedbackPage, linkMediaUrl, notifyFeedback } from '../alerts';
 import { requireKey, requireOwner, requireOwnerWrite } from '../auth';
 import { HttpError, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req, type Res } from '../http';
 import { readLink } from '../links';
 import type { MediaRange, MediaStore } from '../store/media';
-import { fileAsTask, followNote, giveNoteTask, giveWay } from './feedbackTasks';
+import { carryPriority, fileAsTask, followNote, giveNoteTask, giveWay } from './feedbackTasks';
 import { preview, queueMessage, whyNoMessages } from './messages';
 import { openPermission, queueDecision, questionAnswers } from './permissions';
 import { taskId, type TaskKeyBook } from './tasks';
@@ -444,7 +447,11 @@ export const feedbackStatus: Handler = async (req, ctx) => {
     const task = await ctx.store.getTask(taskId(project, normalizeTaskKey(given)));
     if (!task) throw new HttpError(404, `${project} has no task ${normalizeTaskKey(given)}: add it first (agentctl tasks add --effort <points>), then file the feedback as it`);
     const linked = fileAsTask(found, task, found.agentName, at, note === null ? null : maskSecrets(note));
-    if (linked) next = await giveWay(ctx, linked);
+    if (linked) {
+      next = await giveWay(ctx, linked);
+      // The task takes the priority the person gave the request.
+      await carryPriority(ctx, next, [task]).catch(() => undefined);
+    }
     else if (!FEEDBACK_DONE_STATUSES.includes(found.status) && found.tasks?.some((t) => t.key === task.key && t.project.toLowerCase() === task.project.toLowerCase())) {
       // Filed as the task it already has (the one made for it): it says so.
       next = step(found, 'filed', found.agentName, `${task.key}: ${note === null ? task.title : maskSecrets(note)}`, at);
@@ -796,19 +803,34 @@ async function reopen(ctx: Ctx, found: Feedback, by: string): Promise<Feedback> 
 }
 
 /**
+ * Gives a request the priority the owner picked, at any step, and the open tasks it was filed as
+ * take it. It isn't a step, and the agent isn't told: the tasks carry it, and agentctl shows it.
+ */
+async function prioritize(ctx: Ctx, found: Feedback, body: unknown): Promise<RespondFeedbackResponse> {
+  const given = field(body, 'priority');
+  const priority = typeof given === 'string' ? taskPriorityOf(given) : null;
+  if (!priority) throw new HttpError(400, `priority must be one of ${TASK_PRIORITIES.join(', ')}`);
+  const next: Feedback = found.priority === priority ? found : { ...found, priority };
+  if (next !== found) await ctx.store.putFeedback(next);
+  return { feedback: next, tasks: await carryPriority(ctx, next) };
+}
+
+/**
  * POST /api/v1/feedback/respond: the owner answers a request, saves an answer to finish later,
- * dismisses it, closes one the agent never closed, or reopens one to change the answer.
+ * dismisses it, closes one the agent never closed, reopens one to change the answer, or sets its
+ * priority.
  */
 export const respondFeedback: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const body = readJson(req, MAX_BODY);
   const id = feedbackId(field(body, 'id'));
   const action = field(body, 'action');
-  if (action !== 'send' && action !== 'save' && action !== 'dismiss' && action !== 'close' && action !== 'reopen') {
-    throw new HttpError(400, 'action must be send, save, dismiss, close or reopen');
+  if (action !== 'send' && action !== 'save' && action !== 'dismiss' && action !== 'close' && action !== 'reopen' && action !== 'priority') {
+    throw new HttpError(400, 'action must be send, save, dismiss, close, reopen or priority');
   }
   const found = await ctx.store.getFeedback(id);
   if (!found) throw new HttpError(404, `No feedback request with id ${id}`);
+  if (action === 'priority') return ok(await prioritize(ctx, found, body));
   if (action === 'save') return ok({ feedback: await saveDraft(ctx, found, owner.login, 'site', body) });
   if (action === 'reopen') return ok({ feedback: await reopen(ctx, found, owner.login) });
 

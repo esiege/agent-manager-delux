@@ -13,6 +13,7 @@ import {
   type FeedbackTaskLink,
 } from './contract';
 import { maskSecrets } from './mask';
+import { TASK_PRIORITY_LABEL } from './tasks';
 
 /** How agents run agentctl, in text written for them. */
 export const AGENTCTL_COMMAND = 'node "$HOME/.agent-manager/agentctl.js"';
@@ -400,8 +401,15 @@ export function feedbackNextSteps(f: Feedback, agentctl = 'agentctl'): string {
         '',
       ]
     : [];
+  const priority = f.priority
+    ? [
+        `The person gave it ${TASK_PRIORITY_LABEL[f.priority]} priority: a task you add for it takes --priority ${f.priority} (the tasks it's filed as get it by themselves).`,
+        '',
+      ]
+    : [];
   return [
     ...task,
+    ...priority,
     'Keep the person posted on this feedback as you go:',
     `  ${cmd} planning                 when you start planning the change`,
     `  ${cmd} implementing             when you start building it${made ? ` (${made.key} goes to In progress)` : ''}`,
@@ -423,7 +431,7 @@ export function feedbackIdsIn(text: string | null | undefined): string[] {
 
 /** Everything about one request, for `agentctl feedback <id>` and the message to the session. */
 export function describeFeedback(f: Feedback, agentctl = 'agentctl'): string {
-  const head = `Feedback ${f.id}: "${f.title}". Status: ${feedbackStatusLabel(f)}.`;
+  const head = `Feedback ${f.id}: "${f.title}". Status: ${feedbackStatusLabel(f)}.${f.priority ? ` Priority: ${TASK_PRIORITY_LABEL[f.priority]}.` : ''}`;
   if (f.status === 'open') {
     const reopened = f.history.slice(1).some((s) => s.status === 'open');
     return reopened

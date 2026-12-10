@@ -113,6 +113,8 @@ Scroll down and you answer right on the card: pick an option, give a rating, add
 
 In progress: your answer (a long one folds, with Show more to read all of it), and how far the agent has got with it (sent, viewed, planning, implementing), with the next step outlined.
 
+Give a request a priority with the flag tag on its card (Low, Medium, High or Extra high), before you answer or any time after. The tasks it's filed as take it: a playtest note's task is made with it, a task the agent files it as gets it, and changing it changes the tasks still open. The agent sees it too, so a task it adds for the request gets the same priority.
+
 </details>
 
 <details>

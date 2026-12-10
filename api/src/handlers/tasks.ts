@@ -29,6 +29,7 @@ import {
   validateTaskImport,
   type Agent,
   type Task,
+  type TaskPriority,
   type TaskComment,
   type TaskCommentResponse,
   type TaskDetailResponse,
@@ -260,6 +261,19 @@ export async function startTask(ctx: Ctx, project: string, key: string, who: Who
   const started: Task = { ...withStatus(task, 'doing', who, note, at), ...(note ? { note } : {}), agentId: who.agentId, agentName: who.agentName, updatedAt: at };
   await ctx.store.putTask(started);
   return started;
+}
+
+/**
+ * Gives an open task a priority (the feedback it was filed from got one), leaving who worked on it
+ * as it was. Null when it's gone, finished, or has that priority already.
+ */
+export async function setTaskPriority(ctx: Ctx, project: string, key: string, priority: TaskPriority): Promise<Task | null> {
+  const task = await ctx.store.getTask(taskId(project, key));
+  if (!task || isFinished(task.status) || (task.priority ?? 'normal') === priority) return null;
+  const { priority: _old, ...rest } = task;
+  const next: Task = { ...rest, ...(priority !== 'normal' ? { priority } : {}), updatedAt: ctx.now().toISOString() };
+  await ctx.store.putTask(next);
+  return next;
 }
 
 /**
