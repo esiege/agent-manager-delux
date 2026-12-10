@@ -8,6 +8,7 @@ import { Anchor, Group, Paper, Stack, Table, Text, Title, Tooltip } from '@manti
 import { Link } from 'react-router';
 import { formatCount, formatHours } from '../lib/reporting';
 import { loopBucketLabel, loopName, type LoopRow, type TaskLoopMetrics } from '../lib/taskLoops';
+import { nonZeroTooltip } from './NonZeroTooltip';
 import { RelativeTime } from './Time';
 
 const NUMERIC = { fontVariantNumeric: 'tabular-nums' } as const;
@@ -58,6 +59,7 @@ export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days:
   const per = lm.unit;
   const data = lm.buckets.map((b) => ({ when: loopBucketLabel(b.from, lm.unit, days), ...Object.fromEntries(lm.series.map((s) => [s.key, b.counts[s.key] ?? 0])) }));
   const closed = lm.closedByLoops + lm.closedByOthers;
+  const series = lm.series.map((s) => ({ name: s.key, label: s.label, color: s.color }));
   return (
     <Paper withBorder p="md" radius="md" mb="md">
       <Stack gap={4} mb="sm">
@@ -79,7 +81,7 @@ export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days:
             data={data}
             dataKey="when"
             type="stacked"
-            series={lm.series.map((s) => ({ name: s.key, label: s.label, color: s.color }))}
+            series={series}
             withLegend
             legendProps={{ verticalAlign: 'top', height: 40 }}
             valueFormatter={n}
@@ -88,6 +90,7 @@ export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days:
             xAxisProps={{ minTickGap: 24 }}
             maxBarWidth={data.length > 60 ? 8 : 24}
             {...BAR_LOOK}
+            tooltipProps={nonZeroTooltip(series, n)}
             mb="md"
           />
         </>

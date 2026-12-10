@@ -13,6 +13,7 @@ import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip as
 import { plural } from '../lib/labels';
 import { formatSpan, inProgressHoursOf, leadHoursOf, periodLabel, waitHoursOf, taskKind, totalOf, type NamedRow, type StateCounts, type TaskMetrics as Metrics, type TopicRow } from '../lib/taskMetrics';
 import { closerName, type Closer, type TaskLoopMetrics } from '../lib/taskLoops';
+import { nonZeroTooltip, withoutZeros } from './NonZeroTooltip';
 import { TaskLoops } from './TaskLoops';
 import { RelativeTime } from './Time';
 
@@ -240,7 +241,7 @@ function FlowChart({ data }: { data: { when: string; done: number; doing: number
           <RechartsTooltip
             isAnimationActive={false}
             cursor={{ stroke: 'var(--mantine-color-dimmed)', strokeWidth: 1 }}
-            content={({ label, payload }) => <ChartTooltip label={label} payload={[...(payload ?? [])].reverse()} series={FLOW_SERIES} valueFormatter={n} />}
+            content={({ label, payload }) => <ChartTooltip label={label} payload={withoutZeros(payload).reverse()} series={FLOW_SERIES} valueFormatter={n} />}
           />
           {FLOW_SERIES.map((s) => (
             <Area
@@ -266,6 +267,10 @@ function FlowChart({ data }: { data: { when: string; done: number; doing: number
 function OverTime({ m }: { m: Metrics }) {
   const per = m.bucket;
   const bars = m.periods.map((p) => ({ when: periodLabel(p.key, m.bucket), added: p.added, done: p.done }));
+  const barSeries = [
+    { name: 'added', label: 'Added', color: COLOR.waiting },
+    { name: 'done', label: 'Done', color: COLOR.done },
+  ];
   const flow = m.flow.map((f) => ({ when: periodLabel(f.key, m.bucket), done: f.done, doing: f.doing, waiting: f.waiting }));
   return (
     <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md" mb="md">
@@ -274,10 +279,7 @@ function OverTime({ m }: { m: Metrics }) {
           h={240}
           data={bars}
           dataKey="when"
-          series={[
-            { name: 'added', label: 'Added', color: COLOR.waiting },
-            { name: 'done', label: 'Done', color: COLOR.done },
-          ]}
+          series={barSeries}
           withLegend
           legendProps={{ verticalAlign: 'top', height: 32 }}
           valueFormatter={n}
@@ -285,6 +287,7 @@ function OverTime({ m }: { m: Metrics }) {
           yAxisProps={{ allowDecimals: false }}
           {...BAR_LOOK}
           barProps={{ ...BAR_LOOK.barProps, radius: [4, 4, 0, 0] }}
+          tooltipProps={nonZeroTooltip(barSeries, n)}
         />
       </Section>
       <Section title="Backlog over time" description={`The tasks at each ${per}'s end: done, in progress (blocked too) and new. Dropped ones leave it.`}>
@@ -602,6 +605,7 @@ function Ages({ m }: { m: Metrics }) {
           gridAxis="y"
           yAxisProps={{ allowDecimals: false }}
           {...BAR_LOOK}
+          tooltipProps={nonZeroTooltip([...series], n)}
         />
       )}
     </Section>
