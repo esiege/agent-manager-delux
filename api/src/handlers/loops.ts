@@ -1076,7 +1076,9 @@ export function leadNote(project: string): string {
     `This is ${project}'s lead loop (marked on the Loops tab). Give every open task one owner, ` +
     `a "Loop:" line naming one of the project's loops; hand work to the loops that sit idle; and don't build: ` +
     `the other loops do. agentctl loop list --game "${project}" shows each loop's runs and idle runs today, the tasks it owns, ` +
-    `the tasks with no owner, and owners that are none of its loops.`
+    `the tasks with no owner, and owners that are none of its loops. ` +
+    `Your run's last line (Run: ...) is the project's status on the Loops tab's Dispatch: say in it how the loops are doing, ` +
+    `who moved what, who sits idle or is stuck and on what, and what you handed out.`
   );
 }
 
