@@ -77,7 +77,7 @@ function NameCell({ row }: { row: Row<AgentRow> }) {
           </Text>
         )
       )}
-      {isOldSetup(agent) && <OldSetupBadge version={agent.instructionsVersion} />}
+      {isOldSetup(agent) && <OldSetupBadge agent={agent} />}
     </Group>
   );
 }
