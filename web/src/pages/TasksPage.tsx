@@ -303,7 +303,6 @@ function TaskCard({
           {task.points && (
             <Tooltip label={`${task.points} effort ${task.points === 1 ? 'point' : 'points'}: ${TASK_POINTS_ABOUT[task.points]}${task.pointsGuessed ? '. A guess from its title and description.' : ''}`}>
               <Badge size="xs" variant="light" color="grape" radius="sm" className="am-task-points">
-                {task.pointsGuessed ? '~' : ''}
                 {task.points} pt{task.points === 1 ? '' : 's'}
               </Badge>
             </Tooltip>

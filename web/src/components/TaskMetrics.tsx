@@ -236,7 +236,7 @@ function Unestimated({ m, onEstimate }: { m: Metrics; onEstimate: (() => Promise
           )}
           {guessed > 0 && (
             <>
-              {tasksText(guessed)}' points are guesses: marked <b>~</b> on the cards. Setting the points on a task replaces its guess.
+              {tasksText(guessed)}' points are guesses from their title and description. Setting the points on a task replaces its guess.
             </>
           )}
         </Text>
@@ -487,7 +487,7 @@ function RecentlyDone({
                   {allProjects && <Table.Th>Project</Table.Th>}
                   <Table.Th>Kind of work</Table.Th>
                   <Table.Th ta="right">
-                    <Tooltip multiline w={260} label="Its effort points: ~ marks a guess from its title and description.">
+                    <Tooltip multiline w={260} label="Its effort points. A guess from its title and description shows dimmed.">
                       <span>Points</span>
                     </Tooltip>
                   </Table.Th>
@@ -549,7 +549,7 @@ function RecentlyDone({
                         </Group>
                       </Table.Td>
                       <Table.Td ta="right" style={{ ...NUMERIC, whiteSpace: 'nowrap' }} c={t.points && !t.pointsGuessed ? undefined : 'dimmed'}>
-                        {t.points ? `${t.pointsGuessed ? '~' : ''}${t.points}` : '–'}
+                        {t.points || '–'}
                       </Table.Td>
                       <Table.Td style={{ whiteSpace: 'nowrap' }} c="dimmed">
                         {closers ? closerName(closers.get(t.id)) : (t.agentName ?? 'You')}
