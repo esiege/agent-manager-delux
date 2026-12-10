@@ -213,6 +213,34 @@ export interface PlanStory {
   at: string;
 }
 
+/**
+ * The person asked for a release now (Request one now, in Release settings): a High priority task on
+ * the game's board that loops take first, and the plan says a release is due until one goes out.
+ * Kept on the game's task project (TaskProject.releaseRequest).
+ */
+export interface ReleaseRequest {
+  at: string;
+  by: string;
+  /** The task it added, on the game's Tasks board; null when it couldn't add one. */
+  task: string | null;
+}
+
+/** POST /api/v1/releases/request {"game"}, as the owner. */
+export interface ReleaseRequestInput {
+  game: string;
+}
+
+export interface ReleaseRequestResponse {
+  request: ReleaseRequest;
+  /** False when one was already asked for and is still open: that one stands. */
+  created: boolean;
+  /** The task on the Tasks tab. */
+  taskUrl: string | null;
+  plan: ReleasePlan;
+  /** What happens next, in a sentence for the person. */
+  delivery: string;
+}
+
 /** GET /api/v1/releases/plan?game=<name>[&product=<name>]: what the next release should be. */
 export interface ReleasePlan {
   game: string;
@@ -236,6 +264,8 @@ export interface ReleasePlan {
   why: string;
   /** For a schedule: the next release time. */
   nextAt: string | null;
+  /** The person's request for a release now, while no release has gone out since (the game's main product only). */
+  requested: ReleaseRequest | null;
 }
 
 export interface PlanInput {
@@ -246,7 +276,13 @@ export interface PlanInput {
   last: ReleasePlan['last'];
   stories: PlanStory[];
   now: Date;
+  /** The person's open request for a release, if any; one older than the last release is ignored. */
+  request?: ReleaseRequest | null;
 }
+
+/** Whether a request still stands: nothing was released since it was made. */
+export const requestOpen = (request: ReleaseRequest | null | undefined, last: { releasedAt: string } | null): boolean =>
+  Boolean(request && (!last || Date.parse(last.releasedAt) < Date.parse(request.at)));
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -280,7 +316,14 @@ export function planRelease(input: PlanInput): ReleasePlan {
   } else {
     why = 'Releases go out when the person says so.';
   }
+  const requested = requestOpen(input.request, last) ? input.request! : null;
+  if (requested) {
+    due = true;
+    why =
+      `The person asked for a release now (${requested.at.slice(0, 16).replace('T', ' ')} UTC${requested.task ? `, as the High priority task ${requested.task}` : ''}): release now, ` +
+      `with ${plural(count, 'story')} finished ${since}. Announcing it with agentctl release closes the request${requested.task ? ' and its task' : ''}.`;
+  }
   if (last && !next) why += ` The last version (${last.version}) has no numbers to raise: pick the next one yourself.`;
   if (!last) why += ' There is no release yet: pick the first version yourself (such as 0.1.0 or 1.0.0).';
-  return { game: input.game, product: input.product, settings: s, source: input.source, last, storiesSince: count, stories: stories.slice(0, 30), next, bump: next ? bump : null, hotfix, due, why, nextAt };
+  return { game: input.game, product: input.product, settings: s, source: input.source, last, storiesSince: count, stories: stories.slice(0, 30), next, bump: next ? bump : null, hotfix, due, why, nextAt, requested };
 }

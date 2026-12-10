@@ -16,6 +16,7 @@ import {
   type ReleaseNotesResponse,
   type TaskWriteResponse,
   type ReleasePlan,
+  type ReleaseRequestResponse,
   type ReleaseSettingsResponse,
   type ReleasesResponse,
   DEFAULT_RELEASE_SETTINGS,
@@ -30,7 +31,7 @@ import { LINKS_KEPT, linkFeedbackTasks } from '../src/handlers/feedbackTasks';
 import { importTasks, saveTask, taskId } from '../src/handlers/tasks';
 import { listLoops, startLoopRun } from '../src/handlers/loops';
 import { inbox } from '../src/handlers/messages';
-import { addReleaseNotes, addReleaseScreenshot, createRelease, setReleaseLoop, deleteRelease, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, releasePlan, releaseScreenshot, saveReleaseSettings } from '../src/handlers/releases';
+import { addReleaseNotes, addReleaseScreenshot, createRelease, setReleaseLoop, deleteRelease, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from '../src/handlers/releases';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
 import { MemoryStore } from '../src/store/memory';
@@ -507,6 +508,49 @@ describe('release settings and the plan', () => {
     expect(await plan()).toMatchObject({ storiesSince: 1, next: 'v0.20.1', bump: 'patch', source: 'game', last: { version: 'v0.20.0' } });
     await done('VW-3: ice');
     expect(await plan('agentId=pc%2Fclaude%2Fs1', true)).toMatchObject({ storiesSince: 2, next: 'v0.21.0', bump: 'minor' });
+  });
+
+  it('asks for a release now: a High task, a due plan, the same one again, and Done once a release goes out', async () => {
+    const ask = (body: unknown, opts: { key?: string; owner?: boolean } = { owner: true }) => call(requestRelease, 'POST', '/api/v1/releases/request', { ...opts, body });
+    expect((await ask({ game: 'Twisted Vanworld' }, { key })).status).toBe(401);
+    expect((await ask({ game: '' })).status).toBe(400);
+    await send({ version: 'v0.20.0' });
+    expect((await plan()).due).toBe(false);
+
+    clock = new Date('2026-11-17T12:00:00Z');
+    const res = await ask({ game: 'twisted vanworld' });
+    expect(res.status).toBe(201);
+    const first = res.body as ReleaseRequestResponse;
+    expect(first.created).toBe(true);
+    expect(first.request).toMatchObject({ at: '2026-11-17T12:00:00.000Z', by: OWNER, task: 'T-1' });
+    expect(first.taskUrl).toBe('https://manager.test/tasks/task?project=Twisted+Vanworld&key=T-1');
+    expect(first.delivery).toMatch(/no lead loop, so a session of it was asked/);
+    const task = await ctx.store.getTask(taskId('Twisted Vanworld', 'T-1'));
+    expect(task).toMatchObject({ project: 'Twisted Vanworld', title: 'Release a new build', priority: 'high', status: 'new', points: 2 });
+    expect(task?.body).toMatch(/agentctl release plan --game "Twisted Vanworld"/);
+    expect(await plan('game=Twisted%20Vanworld', true)).toMatchObject({ due: true, requested: { task: 'T-1' } });
+    expect((await plan()).why).toMatch(/asked for a release now/);
+    // A guide of the game is another product: its plan isn't asked for, and its release doesn't answer it.
+    expect((await plan('game=Twisted%20Vanworld&product=Field%20Guide')).requested).toBeNull();
+
+    clock = new Date('2026-11-17T13:00:00Z');
+    const again = (await ask({ game: 'Twisted Vanworld' })).body as ReleaseRequestResponse;
+    expect(again).toMatchObject({ created: false, request: { task: 'T-1' } });
+    expect((await ctx.store.listTasks(100)).filter((t) => t.project === 'Twisted Vanworld')).toHaveLength(1);
+
+    await send({ version: 'v1.0.0', product: 'Field Guide', url: 'https://claude.ai/artifact/abc' });
+    expect((await ctx.store.getTask(taskId('Twisted Vanworld', 'T-1')))?.status).toBe('new');
+    clock = new Date('2026-11-17T14:00:00Z');
+    await send({ version: 'v0.20.1' });
+    expect(await ctx.store.getTask(taskId('Twisted Vanworld', 'T-1'))).toMatchObject({ status: 'done', note: 'Released v0.20.1', agentName: 'Beaverlogger' });
+    expect(await plan()).toMatchObject({ due: false, requested: null });
+
+    // Asked again later: a new task; dropping it ends the request without a release.
+    clock = new Date('2026-11-18T12:00:00Z');
+    expect(((await ask({ game: 'Twisted Vanworld' })).body as ReleaseRequestResponse).request.task).toBe('T-2');
+    expect((await plan()).due).toBe(true);
+    await call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project: 'Twisted Vanworld', key: 'T-2', status: 'dropped' } });
+    expect(await plan()).toMatchObject({ due: false, requested: null });
   });
 
   it('warns about a new release that raises the major version, or a minor one too early', async () => {

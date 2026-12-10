@@ -27,6 +27,7 @@ import {
   type ReleaseNotesListResponse,
   type ReleaseNotesResponse,
   type ReleasePlan,
+  type ReleaseRequestResponse,
   type ReleaseSettingsInput,
   type ReleaseSettingsRecord,
   type ReleaseSettingsResponse,
@@ -196,6 +197,8 @@ export const api = {
   releaseSettings: (signal?: AbortSignal) => request<ReleaseSettingsResponse>('/releases/settings', { signal }),
   saveReleaseSettings: (input: ReleaseSettingsInput) => request<{ settings: ReleaseSettingsRecord | null }>('/releases/settings', { method: 'POST', body: input }),
   releasePlan: (game: string, signal?: AbortSignal) => request<ReleasePlan>(`/releases/plan?${new URLSearchParams({ game }).toString()}`, { signal }),
+  /** Request one now: a High priority release task for the game, and its lead loop asked. */
+  requestRelease: (game: string) => request<ReleaseRequestResponse>('/releases/request', { method: 'POST', body: { game } }),
   keys: (signal?: AbortSignal) => request<KeysResponse>('/keys', { signal }),
   createKey: (name: string, scope: KeyScope = 'all') => request<CreateKeyResponse>('/keys', { method: 'POST', body: { name, scope } }),
   revokeKey: (id: string) => request<{ key: MachineKey }>('/keys/revoke', { method: 'POST', body: { id } }),

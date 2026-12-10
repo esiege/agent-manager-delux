@@ -219,6 +219,26 @@ async function linkNotes(ctx: Ctx, tasks: Task[], who: Who, at: string, warnings
   }
 }
 
+/** Adds a task for the owner from another tab (Request one now, on the Releases tab), with the next free key. */
+export async function addOwnerTask(ctx: Ctx, project: string, input: TaskInput): Promise<Task> {
+  const who: Who = { by: 'owner', agentId: null, agentName: null, keyName: null };
+  const key = nextKey((await projectTasks(ctx, project)).map((t) => t.key));
+  const task = applyInput(null, project, key, input, who, ctx.now().toISOString());
+  await ctx.store.putTask(task);
+  await noteUnestimated(ctx, task.project, [task]);
+  return task;
+}
+
+/** Moves an open task to Done with a note (a release went out for the request it was). Null when it's gone or already finished. */
+export async function finishTask(ctx: Ctx, project: string, key: string, who: Who, note: string): Promise<Task | null> {
+  const task = await ctx.store.getTask(taskId(project, key));
+  if (!task || isFinished(task.status)) return null;
+  const at = ctx.now().toISOString();
+  const done: Task = { ...withStatus(task, 'done', who, note, at), note, agentId: who.agentId, agentName: who.agentName, updatedAt: at };
+  await ctx.store.putTask(done);
+  return done;
+}
+
 /** POST /api/v1/tasks: add a task, or change the one with this key. */
 export const saveTask: Handler = async (req, ctx) => {
   const result = validateTask(readJson(req, LIMITS.reportBytes * 2));

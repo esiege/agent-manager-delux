@@ -1,6 +1,7 @@
 // Release settings, from the Releases tab: when a game releases (the cadence) and how its version
 // goes up (MAJOR.MINOR.PATCH), for every game or one game. Agents read them with `agentctl release
-// plan`, which this modal previews for the game picked.
+// plan`, which this modal previews for the game picked. Request one now asks for a release of that
+// game straight away: a High priority task on its board, and its lead loop asked.
 
 import {
   DEFAULT_RELEASE_SETTINGS,
@@ -14,10 +15,12 @@ import {
 } from '@agent-manager-delux/shared';
 import { Alert, Anchor, Badge, Button, Chip, Divider, Group, Modal, NumberInput, Paper, SegmentedControl, Select, Stack, Switch, Table, Text, TextInput } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
-import { IconInfoCircle } from '@tabler/icons-react';
+import { IconInfoCircle, IconRocket } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router';
 import { api } from '../lib/api';
-import { notifyError, notifySuccess } from '../lib/notify';
+import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
+import { taskPath } from '../lib/tasks';
 
 const EVERY_GAME = '';
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -32,6 +35,37 @@ const CADENCE_ABOUT: Record<ReleaseCadence, string> = {
 /** "v1.46.2" read as its three parts, to show what each would become. */
 function example(plan: ReleasePlan | null) {
   return plan?.last?.version ?? 'v1.4.2';
+}
+
+/** Request one now: asks for a release of the game straight away, or says one was asked for and stands. */
+function RequestNow({ game, plan, busy, onRequest }: { game: string; plan: ReleasePlan | null; busy: boolean; onRequest: () => void }) {
+  const asked = plan?.requested ?? null;
+  return (
+    <Group justify="space-between" wrap="nowrap" gap="sm" align="center">
+      <Text size="xs" c="dimmed">
+        {asked ? (
+          <>
+            You asked for one {new Date(asked.at).toLocaleString()}
+            {asked.task && (
+              <>
+                {' '}
+                as{' '}
+                <Anchor component={Link} to={taskPath(game, asked.task)} size="xs">
+                  {asked.task}
+                </Anchor>
+              </>
+            )}
+            . It stands until a release of {game} goes out.
+          </>
+        ) : (
+          <>Need a build now? This adds a High priority task to {game}'s board and asks its lead loop to ship one.</>
+        )}
+      </Text>
+      <Button size="xs" color="orange" variant={asked ? 'light' : 'filled'} leftSection={<IconRocket size={14} />} onClick={onRequest} loading={busy} disabled={Boolean(asked) || !plan} style={{ flexShrink: 0 }}>
+        {asked ? 'Requested' : 'Request one now'}
+      </Button>
+    </Group>
+  );
 }
 
 function Preview({ plan, loading }: { plan: ReleasePlan | null; loading: boolean }) {
@@ -71,6 +105,7 @@ export function ReleaseSettings({ opened, onClose, games, initialGame }: { opene
   const [plan, setPlan] = useState<ReleasePlan | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [requesting, setRequesting] = useState(false);
   // On a phone: full screen, and the cadence choices one under another.
   const narrow = useMediaQuery('(max-width: 36em)') ?? false;
 
@@ -133,6 +168,20 @@ export function ReleaseSettings({ opened, onClose, games, initialGame }: { opene
       notifyError(e, "Couldn't save the release settings");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const requestNow = async () => {
+    setRequesting(true);
+    try {
+      const res = await api.requestRelease(game);
+      setPlan(res.plan);
+      if (res.created) notifySuccess(res.delivery);
+      else notifyInfo(res.delivery, 'Already asked for');
+    } catch (e) {
+      notifyError(e, "Couldn't ask for a release");
+    } finally {
+      setRequesting(false);
     }
   };
 
@@ -306,6 +355,7 @@ export function ReleaseSettings({ opened, onClose, games, initialGame }: { opene
         </Paper>
 
         {game && <Preview plan={plan} loading={planLoading} />}
+        {game && <RequestNow game={game} plan={plan} busy={requesting} onRequest={() => void requestNow()} />}
         <Text size="xs" c="dimmed">
           Agents read these with{' '}
           <Text span ff="monospace" size="xs">
