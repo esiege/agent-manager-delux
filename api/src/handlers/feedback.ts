@@ -58,10 +58,10 @@ import { requireKey, requireOwner, requireOwnerWrite } from '../auth';
 import { HttpError, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req, type Res } from '../http';
 import { readLink } from '../links';
 import type { MediaRange, MediaStore } from '../store/media';
-import { fileAsTask } from './feedbackTasks';
+import { fileAsTask, followNote, giveNoteTask, giveWay } from './feedbackTasks';
 import { preview, queueMessage, whyNoMessages } from './messages';
 import { openPermission, queueDecision, questionAnswers } from './permissions';
-import { taskId } from './tasks';
+import { taskId, type TaskKeyBook } from './tasks';
 
 const MAX_BODY = 64 * 1024;
 const FILE_NAME_LENGTH = 120;
@@ -443,9 +443,16 @@ export const feedbackStatus: Handler = async (req, ctx) => {
     if (!project) throw new HttpError(400, 'project is required: the game or app the task belongs to (agentctl takes --game)');
     const task = await ctx.store.getTask(taskId(project, normalizeTaskKey(given)));
     if (!task) throw new HttpError(404, `${project} has no task ${normalizeTaskKey(given)}: add it first (agentctl tasks add --effort <points>), then file the feedback as it`);
-    next = fileAsTask(found, task, found.agentName, at, note === null ? null : maskSecrets(note)) ?? found;
+    const linked = fileAsTask(found, task, found.agentName, at, note === null ? null : maskSecrets(note));
+    if (linked) next = await giveWay(ctx, linked);
+    else if (!FEEDBACK_DONE_STATUSES.includes(found.status) && found.tasks?.some((t) => t.key === task.key && t.project.toLowerCase() === task.project.toLowerCase())) {
+      // Filed as the task it already has (the one made for it): it says so.
+      next = step(found, 'filed', found.agentName, `${task.key}: ${note === null ? task.title : maskSecrets(note)}`, at);
+    } else next = found;
   } else {
     next = step(found, status as FeedbackStatus, found.agentName, note === null ? null : maskSecrets(note), at);
+    // Its made task follows: implementing starts it, closed finishes it.
+    await followNote(ctx, next, note === null ? null : maskSecrets(note)).catch(() => undefined);
   }
   if (next !== found) await ctx.store.putFeedback(next);
   const label = feedbackStatusLabel(next);
@@ -570,8 +577,12 @@ async function saveDraft(ctx: Ctx, found: Feedback, by: string, via: 'site' | 'e
   return next;
 }
 
-/** Sends or dismisses an open request, from the tab or from an email link, and tells the session. */
-async function answer(ctx: Ctx, found: Feedback, by: string, via: 'site' | 'email', action: 'send' | 'dismiss', body: unknown): Promise<Feedback> {
+/**
+ * Sends or dismisses an open request, from the tab or from an email link, and tells the session. A
+ * playtest note gets its task as it's sent, so the message names it (giveNoteTask); a book shares the
+ * task keys taken among the notes of one request.
+ */
+async function answer(ctx: Ctx, found: Feedback, by: string, via: 'site' | 'email', action: 'send' | 'dismiss', body: unknown, book?: TaskKeyBook): Promise<Feedback> {
   if (found.status !== 'open') {
     const who = found.response?.by ?? [...found.history].reverse().find((s) => s.status === 'dismissed' || s.status === 'closed')?.by;
     throw new HttpError(409, `It was ${FEEDBACK_STATUS_LABEL[found.status].toLowerCase()} already${who ? ` (${who})` : ''}`);
@@ -590,6 +601,10 @@ async function answer(ctx: Ctx, found: Feedback, by: string, via: 'site' | 'emai
     action === 'send'
       ? { ...step(found, 'sent', by, null, at), response, draft: null }
       : { ...step(found, 'dismissed', by, note, at), response: note || Object.keys(notes).length || files.length ? response : null, draft: null };
+  if (action === 'send') {
+    // A note that couldn't get its task now still goes out: catching up (link-tasks) gives it one.
+    next = await giveNoteTask(ctx, next, at, book).catch(() => next);
+  }
 
   const agent = await ctx.store.getAgent(found.agentId);
   const refused = agent ? whyNoMessages(agent, now) : 'The agent is gone';
@@ -974,7 +989,7 @@ export const legacyBlocker: Handler = async (req, ctx) => {
  * answer), so it goes to the session and shows as In progress. The agent moves it on like any
  * other: viewed, planning, implementing, closed.
  */
-export async function playtestNote(ctx: Ctx, release: Release, by: string, text: string, releaseUrl: string, send = true): Promise<Feedback> {
+export async function playtestNote(ctx: Ctx, release: Release, by: string, text: string, releaseUrl: string, send = true, book?: TaskKeyBook): Promise<Feedback> {
   const loop = release.loop ? await ctx.store.getLoop(release.loop.id) : null;
   const agent = (loop && (await ctx.store.getAgent(loop.agentId))) || (await ctx.store.getAgent(release.agentId));
   if (!agent) throw new HttpError(404, `The agent that sent ${release.version} (${release.agentName}) is gone, so there's no one to send notes to`);
@@ -1014,7 +1029,7 @@ export async function playtestNote(ctx: Ctx, release: Release, by: string, text:
     // The key of the session it goes to, so that session can move it on.
     keyName: loop ? agent.keyName : release.keyName,
   };
-  if (send) return answer(ctx, open, by, 'site', 'send', { note: text });
+  if (send) return answer(ctx, open, by, 'site', 'send', { note: text }, book);
   // Held open for its pictures: the text waits as the draft, and the site sends it once they're attached.
   const held: Feedback = { ...open, draft: { answers: {}, note: text, by, at, via: 'site' } };
   await ctx.store.putFeedback(held);

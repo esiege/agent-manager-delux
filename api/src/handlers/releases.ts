@@ -57,7 +57,8 @@ import { dropMedia, fileName, looksLike, moveReleaseNotes, parseRange, playtestN
 import { postOwnerComment } from './loops';
 import { preview, queueMessage, whyNoMessages } from './messages';
 import { postComment, projectOf, taskProjectId } from './taskProjects';
-import { addOwnerTask, finishTask, taskId, taskPage } from './tasks';
+import { dropNoteTask } from './feedbackTasks';
+import { addOwnerTask, finishTask, taskId, taskPage, type TaskKeyBook } from './tasks';
 
 const MAX_RELEASES = 500;
 const DEFAULT_RELEASES = 200;
@@ -303,7 +304,9 @@ export const addReleaseNotes: Handler = async (req, ctx) => {
   if (!release) throw new HttpError(404, `No release with id ${id}`);
   const url = releasePage(publicOrigin(req, ctx.env), id);
   const feedback = [];
-  for (const note of notes) feedback.push(await playtestNote(ctx, release, owner.login, note, url, raw.draft !== true));
+  // Each sent note gets its task: one read of the board for them all.
+  const book: TaskKeyBook = new Map();
+  for (const note of notes) feedback.push(await playtestNote(ctx, release, owner.login, note, url, raw.draft !== true, book));
   const body: ReleaseNotesResponse = { feedback };
   return ok(body, 201);
 };
@@ -341,7 +344,8 @@ async function tellNoteDeleted(ctx: Ctx, f: Feedback, loop: Loop | null, by: str
   const where = release ? `${releaseNameOf(release)} ${release.version}` : (f.group ?? 'a release');
   const note = f.response?.note ?? f.draft?.note ?? f.title;
   const quoted = note.length > 300 ? `${note.slice(0, 299)}…` : note;
-  const tasks = (f.tasks ?? []).filter((t) => !t.existing).map((t) => t.key);
+  // The task made for it is dropped already (deleteReleaseNote): only those the agent filed it as.
+  const tasks = (f.tasks ?? []).filter((t) => !t.existing && !t.made).map((t) => t.key);
   const text =
     `${by} deleted a playtest note they posted on ${where} (${f.id}): it was meant for another release, posted here by mistake. ` +
     `Drop it: don't act on it any further, and stop any work you started for it.` +
@@ -378,7 +382,10 @@ export const deleteReleaseNote: Handler = async (req, ctx) => {
   const now = ctx.now();
   const at = now.toISOString();
   const { unread, loop } = await withdrawNote(ctx, f, at);
-  const told = unread ? "It hadn't reached the agent yet, so it was withdrawn." : await tellNoteDeleted(ctx, f, loop, owner.login, now);
+  const dropped = await dropNoteTask(ctx, f, 'Playtest note deleted: posted on the wrong release');
+  const told =
+    (unread ? "It hadn't reached the agent yet, so it was withdrawn." : await tellNoteDeleted(ctx, f, loop, owner.login, now)) +
+    (dropped ? ` Its task ${dropped} is dropped.` : '');
   await ctx.store.deleteFeedback(f.id);
   await dropMedia(ctx, f.id, [...f.media, ...(f.answerMedia ?? [])]);
   const event: AgentEvent = {

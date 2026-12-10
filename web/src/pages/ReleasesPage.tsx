@@ -17,7 +17,7 @@
 // Change notes link the tasks they name ("1020: UFOs only in Las Vegas", "T-12") that are on the
 // project's board, with the task's status and title on hover.
 
-import { LIMITS, TASK_STATUS_LABEL, feedbackStatusLabel, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type TaskSummary } from '@agent-manager-delux/shared';
+import { LIMITS, TASK_STATUS_LABEL, feedbackStatusLabel, madeTaskOf, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type TaskSummary } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, FileButton, Group, Paper, Select, Stack, Switch, Text, Textarea, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconPlus, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -253,10 +253,15 @@ function PlaytestNotes({ release, sent, tasks, onSaved }: { release: Release; se
     const done = new Set<NoteDraft>();
     // Where the notes went: a note its session can't take yet says what it waits for.
     let waitingNote: Feedback | undefined;
+    // The tasks made for them as they went out, for the toast.
+    const made: string[] = [];
+    const tasksOf = (list: Feedback[]) => made.push(...list.flatMap((f) => (madeTaskOf(f) ? [madeTaskOf(f)!.key] : [])));
     try {
       const plain = filled.filter((d) => d.pictures.length === 0);
       if (plain.length) {
-        waitingNote = (await api.addReleaseNotes(release.id, plain.map(noteText))).feedback.find(waiting);
+        const sent = (await api.addReleaseNotes(release.id, plain.map(noteText))).feedback;
+        waitingNote = sent.find(waiting);
+        tasksOf(sent);
         plain.forEach((d) => done.add(d));
       }
       // A note with pictures is held open while they upload, then sent, so the agent is told about them.
@@ -267,9 +272,11 @@ function PlaytestNotes({ release, sent, tasks, onSaved }: { release: Release; se
         for (const p of d.pictures) await api.addAnswerMedia(held.id, p.file, mediaTypeOf(p.file) ?? p.file.type);
         const sent = (await api.respondFeedback({ id: held.id, action: 'send', note: noteText(d) })).feedback;
         if (waiting(sent)) waitingNote = sent;
+        tasksOf([sent]);
       }
-      if (waitingNote?.delivery) notifyInfo(waitingNote.delivery, filled.length === 1 ? 'Note saved, not delivered yet' : 'Notes saved, not delivered yet');
-      else notifySuccess(filled.length === 1 ? 'Note sent to the agent' : `${filled.length} notes sent to the agent`);
+      const asTasks = made.length ? ` ${made.length === 1 ? 'Its task' : 'Their tasks'}: ${made.join(', ')}.` : '';
+      if (waitingNote?.delivery) notifyInfo(`${waitingNote.delivery}${asTasks}`, filled.length === 1 ? 'Note saved, not delivered yet' : 'Notes saved, not delivered yet');
+      else notifySuccess(`${filled.length === 1 ? 'Note sent to the agent' : `${filled.length} notes sent to the agent`}.${asTasks}`);
       setDrafts([]);
     } catch (err) {
       notifyError(err, done.size ? "Couldn't finish a note: it's waiting on the Feedback tab, where you can attach its pictures and send it" : "Couldn't save the notes");

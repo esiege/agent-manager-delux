@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **34** · Updated: **2026-12-09**
+Instructions version: **35** · Updated: **2026-12-10**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 35 · 2026-12-10
+
+- **A playtest note comes with its task.** When the person sends a playtest note on a release, the manager now adds a task for it to the project's Tasks tab right away (New, its `Loop:` the loop the note went to, grouped as `Playtest <version>`) and links it, so the note shows the task's badge on the Releases and Feedback tabs from the start. The note's message names the task. **Work the note as that task: don't file another one.** If this project keeps task files, name the file after the task's key (`T-2900-<a few words>.md`), so an import updates that task instead of adding one. The note's steps move the task along: `agentctl feedback status <id> implementing` starts it and `closed --note "..."` finishes it. If a task you already have covers the note, file it as that one (`filed --task <key>`, or cite the note's id in that task's description): the note's own task is dropped then, while nobody has worked on it. **If this project files playtest notes as tasks by a script, a skill or a loop's instructions, change it to take the note's task instead of adding one.** Nothing changes in the `CLAUDE.md` section.
 
 ### Version 34 · 2026-12-09
 

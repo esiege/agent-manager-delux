@@ -6,9 +6,9 @@ import type { ReleaseTask } from './tasks';
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 34;
+export const INSTRUCTIONS_VERSION = 35;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
-export const INSTRUCTIONS_UPDATED = '2026-12-09';
+export const INSTRUCTIONS_UPDATED = '2026-12-10';
 
 export const AGENT_KINDS = ['claude-code', 'openclaw', 'service', 'other'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
@@ -889,6 +889,11 @@ export interface FeedbackLinkTasksResponse {
   /** Notes that got a task link, and how many of those moved to Filed as task. */
   linked: number;
   filed: number;
+  /**
+   * Notes still being worked on (sent, viewed, planning, implementing) that had no task, given one
+   * now, as a sent note gets one. Missing from managers before notes got their task when sent.
+   */
+  made?: number;
   /** Links found to be to a task that was there before its note (Task already exists), of the links not checked before. */
   existing: number;
 }
@@ -905,6 +910,12 @@ export interface FeedbackTaskLink {
    * already covers), so the request reads "Task already exists". Missing on links not checked yet.
    */
   existing?: boolean;
+  /**
+   * True: the manager made it for the note when the note was sent, so a note never waits without a
+   * task. Its steps move it along (implementing starts it, closed finishes it), and it gives way to a
+   * task the agent files the note as while nobody has worked on it (Feedback.replacedTasks).
+   */
+  made?: boolean;
 }
 
 /** What a request can show. Anything else is refused, so the page never renders unknown types. */
@@ -1071,9 +1082,15 @@ export interface Feedback {
   loop?: FeedbackLoop | null;
   /**
    * The tasks it was filed as, oldest first: a task that cites its id (a playtest note), or the
-   * agent's `feedback status <id> filed --task <key>`. Missing when none.
+   * agent's `feedback status <id> filed --task <key>`, or the one made for a note when it was sent
+   * (made). Missing when none.
    */
   tasks?: FeedbackTaskLink[];
+  /**
+   * Tasks made for it that gave way to a task the agent filed it as: dropped, off `tasks`, and never
+   * linked again (they still cite its id). Missing when none.
+   */
+  replacedTasks?: FeedbackTaskLink[];
 }
 
 /** A loop a feedback request came from: its session ran it. */
