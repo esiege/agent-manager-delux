@@ -18,7 +18,9 @@ import {
   type TaskMeasure,
   type TaskPriority,
   type TaskStatus,
+  type TaskSearchHit,
   type TaskSummary,
+  searchWords,
 } from '@agent-manager-delux/shared';
 import {
   ActionIcon,
@@ -26,6 +28,7 @@ import {
   Button,
   Code,
   Group,
+  Highlight,
   Menu,
   Paper,
   Progress,
@@ -48,6 +51,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { TaskMetrics } from '../components/TaskMetrics';
 import { ALL_PERIOD, TaskPeriodPicker } from '../components/TaskPeriodPicker';
+import { TaskSearchResults } from '../components/TaskSearchResults';
 import { ProjectReviewButton } from '../components/TaskProjectReview';
 import { SessionPill } from '../components/TaskSessionPill';
 import { UpdatedAgo } from '../components/Time';
@@ -77,6 +81,7 @@ import {
 import { DEFAULT_TASK_PERIOD, hasTopic, parsePeriod, periodStart, taskMetrics } from '../lib/taskMetrics';
 import { taskLoopMetrics } from '../lib/taskLoops';
 import { usePolling } from '../lib/usePolling';
+import { useTaskSearch } from '../lib/useTaskSearch';
 import { useUrlState } from '../lib/urlState';
 import type { TaskPageState } from './TaskPage';
 import './TasksPage.css';
@@ -207,6 +212,8 @@ function TaskCard({
   dragging,
   onDragStart,
   onDragEnd,
+  words,
+  snippet,
 }: {
   task: TaskSummary;
   sessions: AgentView[];
@@ -218,6 +225,10 @@ function TaskCard({
   dragging: boolean;
   onDragStart: (e: DragEvent) => void;
   onDragEnd: () => void;
+  /** A search's words, marked in the title and the snippet. */
+  words: string[];
+  /** For a task the search found with its description: the part round the words. */
+  snippet: string | null;
 }) {
   const working = sessions.some((s) => s.effectiveState === 'working');
   const url = useHref(href);
@@ -267,9 +278,14 @@ function TaskCard({
         </Group>
         <MoveMenu task={task} onMove={onMove} />
       </Group>
-      <Text size="sm" fw={500} lineClamp={3} mt={4} td={task.status === 'dropped' ? 'line-through' : undefined}>
+      <Highlight highlight={words} size="sm" fw={500} lineClamp={3} mt={4} td={task.status === 'dropped' ? 'line-through' : undefined}>
         {task.title}
-      </Text>
+      </Highlight>
+      {snippet && (
+        <Highlight highlight={words} size="xs" c="dimmed" lineClamp={3} mt={4} className="am-task-snippet">
+          {snippet}
+        </Highlight>
+      )}
       {task.status === 'blocked' && task.note && (
         <Text size="xs" c="red" mt={4} lineClamp={2}>
           {task.note}
@@ -361,6 +377,8 @@ function Column({
   onOpen,
   onMove,
   onPriority,
+  words,
+  hits,
 }: {
   id: ColumnId;
   label: string;
@@ -371,10 +389,15 @@ function Column({
   onOpen: (t: TaskSummary) => void;
   onMove: (t: TaskSummary, status: TaskStatus) => void;
   onPriority: (t: TaskSummary, p: TaskPriority) => void;
+  words: string[];
+  /** What the search of descriptions found, by task id. */
+  hits: Map<string, TaskSearchHit> | null;
 }) {
   const [over, setOver] = useState(false);
   const [all, setAll] = useState(false);
-  const shown = id === 'done' && !all ? tasks.slice(0, DONE_SHOWN) : tasks;
+  // While searching, every match shows: one done long ago too.
+  const capped = id === 'done' && !all && words.length === 0;
+  const shown = capped ? tasks.slice(0, DONE_SHOWN) : tasks;
   const target: TaskStatus = id;
   const blocked = id === 'doing' ? tasks.filter((t) => t.status === 'blocked').length : 0;
   return (
@@ -436,6 +459,8 @@ function Column({
               setDragId(t.id);
             }}
             onDragEnd={() => setDragId(null)}
+            words={words}
+            snippet={hits?.get(t.id)?.in === 'description' ? (hits.get(t.id)!.snippet ?? null) : null}
           />
         ))}
         {tasks.length === 0 && (
@@ -443,7 +468,7 @@ function Column({
             {dragId ? 'Drop here' : id === 'new' ? 'Nothing waiting' : id === 'doing' ? 'Nothing in progress' : 'Nothing done yet'}
           </Text>
         )}
-        {id === 'done' && tasks.length > DONE_SHOWN && (
+        {id === 'done' && words.length === 0 && tasks.length > DONE_SHOWN && (
           <Button variant="subtle" size="xs" onClick={() => setAll((a) => !a)}>
             {all ? 'Show the latest only' : `Show all ${tasks.length}`}
           </Button>
@@ -548,6 +573,8 @@ export function TasksPage() {
   const project = metricsView ? chosen : (chosen ?? projects[0] ?? null);
   const allProjects = useMemo(() => allProjectsSummary(projects), [projects]);
   const search = params.get('q') ?? '';
+  const words = useMemo(() => searchWords(search), [search]);
+  const found = useTaskSearch(search);
   const group = params.get('group');
   const topic = params.get('topic');
   const showDropped = params.get('dropped') === '1';
@@ -555,13 +582,30 @@ export function TasksPage() {
   const openKey = params.get('task');
   const openIn = params.get('taskProject') ?? project?.name ?? null;
 
+  // A search's matches, every project's: by their summaries here, and by their descriptions from the API.
+  const matched = useMemo(() => {
+    if (!words.length) return null;
+    const ids = new Set(tasks.filter((t) => matchesSearch(t, search)).map((t) => t.id));
+    for (const id of found?.hits.keys() ?? []) ids.add(id);
+    return ids;
+  }, [tasks, search, words, found]);
   const projectTasks = useMemo(() => (project ? tasks.filter((t) => fold(t.project) === fold(project.name)) : metricsView ? tasks : []), [tasks, project, metricsView]);
   const groups = useMemo(() => groupsOf(projectTasks), [projectTasks]);
   // The board's cards are the period's too; Metrics weighs the period itself (open ones count whenever they came).
   const filtered = useMemo(() => {
     const inPeriod = metricsView ? () => true : inTaskWindow(periodWindow, on);
-    return projectTasks.filter((t) => inPeriod(t) && matchesSearch(t, search) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic)));
-  }, [projectTasks, search, group, topic, metricsView, periodWindow, on]);
+    return projectTasks.filter((t) => inPeriod(t) && (!matched || matched.has(t.id)) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic)));
+  }, [projectTasks, matched, group, topic, metricsView, periodWindow, on]);
+  // The board's search matches it doesn't show: other projects', and this one's outside the period.
+  const elsewhere = useMemo(() => {
+    if (!matched || metricsView || !project) return [];
+    const inPeriod = inTaskWindow(periodWindow, on);
+    const here = (t: TaskSummary) => fold(t.project) === fold(project.name);
+    const byDescription = (t: TaskSummary) => (found?.hits.get(t.id)?.in === 'description' ? 1 : 0);
+    return tasks
+      .filter((t) => matched.has(t.id) && (!here(t) || (!inPeriod(t) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic)))))
+      .sort((a, b) => Number(here(b)) - Number(here(a)) || a.project.localeCompare(b.project) || byDescription(a) - byDescription(b) || b.updatedAt.localeCompare(a.updatedAt));
+  }, [tasks, matched, metricsView, project, periodWindow, on, found, group, topic]);
   const oldLink = openKey ? (tasks.find((t) => t.key === openKey.toUpperCase() && (!openIn || fold(t.project) === fold(openIn))) ?? null) : null;
   const metrics = useMemo(() => (metricsView ? taskMetrics(filtered, period.days, Date.now(), measure) : null), [metricsView, filtered, period, measure]);
   // The projects shown with tasks that have no points yet: Guess them now asks a PC for each.
@@ -763,6 +807,21 @@ export function TasksPage() {
             )}
           </FilterBar>
 
+          {!metricsView && found && (
+            <TaskSearchResults
+              search={search}
+              words={words}
+              onBoard={filtered.length}
+              elsewhere={elsewhere}
+              project={project?.name ?? null}
+              hits={found.hits}
+              loading={found.loading}
+              failed={found.failed}
+              truncated={found.truncated}
+              onOpen={openTask}
+            />
+          )}
+
           {metrics ? (
             <TaskMetrics
               m={metrics}
@@ -784,13 +843,15 @@ export function TasksPage() {
                   key={c.id}
                   id={c.id}
                   label={c.label}
-                  tasks={columnTasks(c.id, filtered, showDropped, sortAt)}
+                  tasks={columnTasks(c.id, filtered, showDropped || words.length > 0, sortAt)}
                   on={on}
                   dragId={dragId}
                   setDragId={setDragId}
                   onOpen={openTask}
                   onMove={(t, s) => void move(t, s)}
                   onPriority={setPriority}
+                  words={words}
+                  hits={found?.hits ?? null}
                 />
               ))}
             </div>

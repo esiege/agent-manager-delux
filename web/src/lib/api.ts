@@ -80,6 +80,7 @@ import {
   type TaskReviewSuggestionInput,
   type TaskInput,
   type TasksResponse,
+  type TaskSearchResponse,
   type TaskWriteResponse,
 } from '@agent-manager-delux/shared';
 
@@ -256,6 +257,8 @@ export const api = {
   askPing: (subscription: string) => request<{ ping: PingRequest }>('/subscriptions/ping', { method: 'POST', body: { subscription } }),
   /** Every project's tasks, without their descriptions. */
   tasks: (signal?: AbortSignal) => request<TasksResponse>('/tasks', { signal }),
+  /** Every project's tasks with these words, descriptions too. */
+  searchTasks: (q: string, signal?: AbortSignal) => request<TaskSearchResponse>(`/tasks/search?${new URLSearchParams({ q })}`, { signal }),
   /** One task with its description and history. */
   task: (id: string, signal?: AbortSignal) => request<TaskDetailResponse>(`/tasks/item?${new URLSearchParams({ id }).toString()}`, { signal }),
   /** The same, found by its project and key. */
