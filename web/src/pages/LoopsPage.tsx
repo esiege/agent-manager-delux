@@ -46,6 +46,7 @@ import {
   type Feedback,
   type FeedbackListResponse,
   loopAsks,
+  taskKeyOf,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, FocusTrap, Group, Indicator, Loader, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
@@ -70,6 +71,7 @@ import { flashState } from '../lib/flash';
 import { agentPath, modelLabel } from '../lib/labels';
 import { settingLabel, switchedModel, type ModelSwitch } from '../lib/loopModel';
 import { notifyError, notifySuccess } from '../lib/notify';
+import { taskPath } from '../lib/tasks';
 import { formatCount } from '../lib/reporting';
 import { useClientNow } from '../lib/time';
 import { usePolling } from '../lib/usePolling';
@@ -1880,7 +1882,19 @@ function FinishedWork({ loop }: { loop: LoopView }) {
         <Group key={`${r.at}-${i}`} gap="xs" wrap="nowrap" align="baseline">
           <RelativeTime iso={r.at} size="xs" c="dimmed" style={{ flexShrink: 0, whiteSpace: 'nowrap' }} />
           <ResultMark title={r.title} />
-          {r.commitUrl ? (
+          {loop.project && taskKeyOf(r.title) ? (
+            // Work on a task opens the task; its commit is the icon after it.
+            <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
+              <Anchor component={Link} to={taskPath(loop.project, taskKeyOf(r.title)!)} inherit>
+                {r.title}
+              </Anchor>
+              {r.commitUrl && (
+                <Anchor href={r.commitUrl} target="_blank" rel="noreferrer" ml={6} c="dimmed" aria-label="Its commit" title="Its commit">
+                  <IconExternalLink size={12} style={{ verticalAlign: 'middle' }} aria-hidden />
+                </Anchor>
+              )}
+            </Text>
+          ) : r.commitUrl ? (
             <Anchor href={r.commitUrl} target="_blank" rel="noreferrer" size="sm" style={{ overflowWrap: 'anywhere' }}>
               {r.title} <IconExternalLink size={12} style={{ verticalAlign: 'middle' }} aria-hidden />
             </Anchor>
@@ -2139,8 +2153,9 @@ function ResultMark({ title }: { title: string }) {
 const FINISHED_SHOWN = 6;
 
 /**
- * What the loop's latest run finished, as badges over its last-run panel, each linked to its commit:
- * the work counted on the run (LoopRun.results), in its request or after it, newest first.
+ * What the loop's latest run finished, as badges over its last-run panel: the work counted on the
+ * run (LoopRun.results), in its request or after it, newest first. Work on a task (its title starts
+ * with the task's key) opens the task; other work opens its commit.
  */
 function RunFinished({ loop, now, onAll }: { loop: LoopView; now: number; onAll: () => void }) {
   const run = loop.runs[0];
@@ -2151,20 +2166,22 @@ function RunFinished({ loop, now, onAll }: { loop: LoopView; now: number; onAll:
     <Group gap={6} wrap="wrap" aria-label="What its latest run finished">
       {list.slice(0, FINISHED_SHOWN).map((r, i) => {
         const filed = isFiledResult(r.title);
-        const badge = (
-          <Badge
-            key={`${r.at}-${i}`}
-            size="sm"
-            variant={filed ? 'outline' : 'light'}
-            color={filed ? 'blue' : 'teal'}
-            tt="none"
-            maw={360}
-            leftSection={filed ? <IconFilePlus size={12} aria-hidden /> : <IconCircleCheck size={12} aria-hidden />}
-            rightSection={r.commitUrl ? <IconExternalLink size={10} aria-hidden /> : undefined}
-            {...(r.commitUrl ? { component: 'a' as const, href: r.commitUrl, target: '_blank', rel: 'noreferrer', style: { cursor: 'pointer' } } : {})}
-          >
-            {r.title}
-          </Badge>
+        const key = loop.project ? taskKeyOf(r.title) : null;
+        const look = {
+          size: 'sm',
+          variant: filed ? 'outline' : 'light',
+          color: filed ? 'blue' : 'teal',
+          tt: 'none',
+          maw: 360,
+          leftSection: filed ? <IconFilePlus size={12} aria-hidden /> : <IconCircleCheck size={12} aria-hidden />,
+          children: r.title,
+        } as const;
+        const badge = key ? (
+          <Badge {...look} component={Link} to={taskPath(loop.project!, key)} style={{ cursor: 'pointer' }} />
+        ) : r.commitUrl ? (
+          <Badge {...look} component="a" href={r.commitUrl} target="_blank" rel="noreferrer" style={{ cursor: 'pointer' }} rightSection={<IconExternalLink size={10} aria-hidden />} />
+        ) : (
+          <Badge {...look} />
         );
         return (
           <Tooltip key={`${r.at}-${i}`} label={`${filed ? 'Filed a task' : 'Finished'} ${span(now - Date.parse(r.at))} ago: ${r.title}`} multiline maw={360} openDelay={300}>

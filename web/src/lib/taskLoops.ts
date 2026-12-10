@@ -11,7 +11,7 @@
 //    whose session may only have imported it); else the session.
 // 5. The person.
 
-import { doneDateUnknown, loopWords, taskWeight, totalTokens, wholeRunUsage, type LoopView, type TaskMeasure, type TaskSummary } from '@agent-manager-delux/shared';
+import { doneDateUnknown, loopWords, taskKeysIn, taskWeight, totalTokens, wholeRunUsage, type LoopView, type TaskMeasure, type TaskSummary } from '@agent-manager-delux/shared';
 import { bucketFor, bucketKey, bucketMs, bucketStart, nextBucket, periodStart, type TaskBucket } from './taskMetrics';
 
 /** Who closed a task: a loop of the project (by id), or someone or something else, by name. */
@@ -106,6 +106,37 @@ export function workerOf(t: TaskSummary, idx: LoopIndex, now: number): LoopView 
   if (!t.agentId || t.source) return null;
   const own = runningAt(idx, t.project, now, now, t.agentId);
   return own.length === 1 ? own[0]! : null;
+}
+
+/** A loop that worked on a task, and its latest finished work that names the task (if it's still listed on the loop). */
+export interface TaskWorker {
+  loop: LoopView;
+  work: { at: string; title: string } | null;
+}
+
+/**
+ * The loops that worked on a task, for its page, the main one first: the loop that closed it
+ * (closerOf) once it's finished, else the loop working on it (workerOf); then the loop whose session
+ * last changed it (not for a task from a file: that session may only have imported it); then any
+ * other loop of the project whose finished work names it.
+ */
+export function taskWorkers(t: TaskSummary, idx: LoopIndex, now: number): TaskWorker[] {
+  const found = new Map<string, TaskWorker>();
+  const workOf = (l: LoopView) => {
+    const r = l.results.find((x) => taskKeysIn(x.title).includes(t.key));
+    return r ? { at: r.at, title: r.title } : null;
+  };
+  const add = (l: LoopView | null | undefined) => {
+    if (l && !found.has(l.id)) found.set(l.id, { loop: l, work: workOf(l) });
+  };
+  if (t.status === 'done' || t.status === 'dropped') {
+    const c = closerOf(t, idx, now);
+    if (c.kind === 'loop') add(c.loop);
+  } else add(workerOf(t, idx, now));
+  const ours = idx.loops.filter((l) => fold(l.project) === fold(t.project));
+  if (t.agentId && !t.source) add(ours.find((l) => l.agentId === t.agentId));
+  for (const l of ours) if (workOf(l)) add(l);
+  return [...found.values()];
 }
 
 export interface LoopRow {

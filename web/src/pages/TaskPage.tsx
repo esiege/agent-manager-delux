@@ -13,6 +13,7 @@ import {
   TASK_STATUS_LABEL,
   WORK_TYPES,
   type AgentView,
+  type LoopsResponse,
   type Task,
   type TaskComment,
   type TaskPoints,
@@ -49,22 +50,27 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { MediaStrip } from '../components/FeedbackCard';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
+import { LoopTag } from '../components/LoopTag';
 import { SessionPill } from '../components/TaskSessionPill';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api, taskMediaUrl } from '../lib/api';
 import { STATE_LABEL } from '../lib/labels';
 import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
 import { TASK_COLOR, groupsOf, projectSessions, sessionsOnTasks, taskRef } from '../lib/tasks';
+import { loopIndex, loopName, taskWorkers } from '../lib/taskLoops';
 import { usePolling } from '../lib/usePolling';
 import './TasksPage.css';
 
 const POLL_MS = 30_000;
 const loadAgents = (signal: AbortSignal) => api.agents(2, signal);
 const loadTasks = (signal: AbortSignal): Promise<TasksResponse | null> => api.tasks(signal);
+const loadLoops = (signal: AbortSignal): Promise<LoopsResponse> => api.loops(signal);
+/** The loops change slowly next to the task: once a minute is enough to say which worked on it. */
+const LOOPS_POLL_MS = 60_000;
 const noTasks = async (): Promise<TasksResponse | null> => null;
 
 const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
-const byWho = (by: string) => (by === 'owner' ? 'You' : by);
+const byWho = (by: string, loopOf: (session: string) => string | null) => (by === 'owner' ? 'You' : (loopOf(by) ?? by));
 
 /** What the board passes when it opens a task: its query string, so Back returns to the same view. */
 export interface TaskPageState {
@@ -235,6 +241,13 @@ export function TaskPage() {
   const agents = agentsPoll.data?.agents ?? [];
   const sessions = useMemo(() => (task ? (sessionsOnTasks(agentsPoll.data?.agents ?? []).get(taskRef(task.project, task.key)) ?? []) : []), [agentsPoll.data, task]);
   const commentTo = useMemo(() => (task ? projectSessions(agents, task.project) : []), [agents, task]);
+  // The loops that worked on it, and each of the project's loops by its session's name, for the history.
+  const loopsPoll = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: LOOPS_POLL_MS });
+  const { workers, loopOf } = useMemo(() => {
+    const loops = (loopsPoll.data?.loops ?? []).filter((l) => task && fold(l.project) === fold(task.project));
+    const bySession = new Map(loops.map((l) => [l.agentName, loopName(l)]));
+    return { workers: task ? taskWorkers(task, loopIndex(loops), Date.now()) : [], loopOf: (session: string) => bySession.get(session) ?? null };
+  }, [loopsPoll.data, task]);
 
   function back() {
     // Came from the board: go back to it, scrolled and filtered as it was.
@@ -472,6 +485,27 @@ export function TaskPage() {
                     </Text>
                   )}
                 </Detail>
+                {(workers.length > 0 || task.loop) && (
+                  <Detail label={task.status === 'done' ? 'Done by' : task.status === 'doing' || task.status === 'blocked' ? 'Worked on by' : 'Loop'}>
+                    {workers.length > 0 ? (
+                      <Group gap={6}>
+                        {workers.map((w, i) => (
+                          <LoopTag
+                            key={w.loop.id}
+                            loop={w.loop}
+                            label={loopName(w.loop)}
+                            variant={i === 0 ? 'light' : 'outline'}
+                            tip={w.work ? `Its run finished, ${new Date(w.work.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}: ${w.work.title}` : `Open ${loopName(w.loop)} on the Loops tab`}
+                          />
+                        ))}
+                      </Group>
+                    ) : (
+                      <Text size="sm" fw={500}>
+                        {task.loop}
+                      </Text>
+                    )}
+                  </Detail>
+                )}
                 {(task.group || task.type) && (
                   <Group gap="xl">
                     {task.group && (
@@ -489,13 +523,6 @@ export function TaskPage() {
                       </Detail>
                     )}
                   </Group>
-                )}
-                {task.loop && (
-                  <Detail label="Loop">
-                    <Text size="sm" fw={500}>
-                      {task.loop}
-                    </Text>
-                  </Detail>
                 )}
                 {task.commit && (
                   <Detail label="Commit">
@@ -540,7 +567,7 @@ export function TaskPage() {
                   {[...task.history].reverse().map((step, i) => (
                     <Timeline.Item key={`${step.at}-${i}`} color={TASK_COLOR[step.status]} title={<Text size="sm">{TASK_STATUS_LABEL[step.status]}</Text>}>
                       <Text size="xs" c="dimmed">
-                        {byWho(step.by)} · <RelativeTime iso={step.at} inherit />
+                        {byWho(step.by, loopOf)} · <RelativeTime iso={step.at} inherit />
                       </Text>
                       {step.note && <Text size="xs">{step.note}</Text>}
                     </Timeline.Item>
