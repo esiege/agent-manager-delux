@@ -104,7 +104,7 @@ export function PerfStatusBadge({ status, size = 'sm' }: { status: PerfSessionSt
   const s = STATUS[status];
   return (
     <Tooltip label={s.tip} multiline maw={300}>
-      <Badge color={s.color} variant="light" radius="sm" tt="none" size={size} style={{ flexShrink: 0 }}>
+      <Badge color={s.color} variant="light" radius="sm" tt="none" size={size} style={{ flexShrink: 0, minWidth: 'max-content' }}>
         {s.label}
       </Badge>
     </Tooltip>
