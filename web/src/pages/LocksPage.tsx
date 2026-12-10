@@ -45,6 +45,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { LockReviewButton } from '../components/LockReview';
 import { PageHeader } from '../components/PageHeader';
+import { SortTh, useTableSort } from '../components/SortTh';
 import { TaskPeriodPicker } from '../components/TaskPeriodPicker';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -390,19 +391,39 @@ function holdersText(w: LockWait, most = 2): string {
 
 function WaitsTable({ waits }: { waits: LockWait[] }) {
   const [all, setAll] = useState(false);
-  const shown = all ? waits : waits.slice(0, WAITS_SHOWN);
+  const { rows: sorted, sort } = useTableSort(waits, {
+    got: (w) => Date.parse(w.to),
+    loop: (w) => w.loop,
+    job: (w) => w.job ?? 'Locked (the loop said)',
+    task: (w) => (w.task ? (w.task.key ?? w.task.title) : null),
+    waited: (w) => w.seconds,
+    holders: (w) => (w.holders.length ? holdersText(w) : null),
+  });
+  const shown = all ? sorted : sorted.slice(0, WAITS_SHOWN);
   return (
     <>
       <Table.ScrollContainer minWidth={760}>
         <Table verticalSpacing={6} fz="sm" highlightOnHover>
           <Table.Thead>
             <Table.Tr>
-              <Table.Th>Got the lock</Table.Th>
-              <Table.Th>Loop</Table.Th>
-              <Table.Th>Job</Table.Th>
-              <Table.Th>For task</Table.Th>
-              <Table.Th ta="right">Waited</Table.Th>
-              <Table.Th>Running on the lock meanwhile</Table.Th>
+              <SortTh sort={sort} col="got">
+                Got the lock
+              </SortTh>
+              <SortTh sort={sort} col="loop">
+                Loop
+              </SortTh>
+              <SortTh sort={sort} col="job">
+                Job
+              </SortTh>
+              <SortTh sort={sort} col="task">
+                For task
+              </SortTh>
+              <SortTh sort={sort} col="waited" ta="right">
+                Waited
+              </SortTh>
+              <SortTh sort={sort} col="holders">
+                Running on the lock meanwhile
+              </SortTh>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -586,20 +607,35 @@ function Reason({ reason }: { reason?: string }) {
 }
 
 function WhatsLocked({ locks, waits, now, data, days, onName, onNamed }: { locks: LockTotal[]; waits: LockWait[]; now: number; data: LocksResponse; days: number; onName: (lock: LockTotal) => void; onNamed: () => void }) {
+  const { rows, sort } = useTableSort(locks, {
+    process: (l) => lockTitle(l),
+    // Held the longest now first.
+    holding: (l) => (l.holding.length ? now - Math.min(...l.holding.map((h) => Date.parse(h.since))) : null),
+    tasks: (l) => l.tasks[0]?.seconds ?? null,
+    waited: (l) => (l.waits ? l.seconds : null),
+  });
   if (locks.length === 0) return <Text size="sm" c="dimmed">No lock was waited for or held in this period.</Text>;
   return (
     <Table.ScrollContainer minWidth={820}>
       <Table verticalSpacing="sm" fz="sm" className="am-locks-what">
         <Table.Thead>
           <Table.Tr>
-            <Table.Th w="32%">Process</Table.Th>
-            <Table.Th w="28%">Holding it now</Table.Th>
-            <Table.Th w="30%">Tasks that held it most</Table.Th>
-            <Table.Th ta="right">Waited for</Table.Th>
+            <SortTh sort={sort} col="process" w="32%">
+              Process
+            </SortTh>
+            <SortTh sort={sort} col="holding" w="28%">
+              Holding it now
+            </SortTh>
+            <SortTh sort={sort} col="tasks" w="30%">
+              Tasks that held it most
+            </SortTh>
+            <SortTh sort={sort} col="waited" ta="right">
+              Waited for
+            </SortTh>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {locks.map((l) => (
+          {rows.map((l) => (
             <Table.Tr key={l.key}>
               <Table.Td valign="top">
                 <Group gap={6} wrap="nowrap" align="flex-start">

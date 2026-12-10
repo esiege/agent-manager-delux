@@ -11,6 +11,7 @@ import { GameSections } from '../components/GameSections';
 import { JsonBlock } from '../components/JsonBlock';
 import { MachineName, machineLabel } from '../components/MachineName';
 import { PageHeader } from '../components/PageHeader';
+import { SortTh, useTableSort } from '../components/SortTh';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
@@ -48,6 +49,8 @@ function Section({ title, description, children }: { title: string; description?
   );
 }
 
+const NO_CRASHES: CrashRecord[] = [];
+
 function formatClock(seconds: number): string {
   const s = Math.floor(seconds);
   const h = Math.floor(s / 3600);
@@ -63,6 +66,14 @@ export function CrashesPage() {
   const navigate = useNavigate();
   const { data, error, updatedAt, refresh } = usePolling<CrashesResponse>(`crashes:${days}:${tests}`, (signal) => api.crashes(days, signal, tests), {
     intervalMs: 30_000,
+  });
+  const { rows: crashes, sort } = useTableSort(data?.crashes ?? NO_CRASHES, {
+    when: (c) => Date.parse(c.at),
+    game: (c) => `${c.game}${c.build ? ` ${c.build}` : ''}`,
+    machine: (c) => machineLabel(c.machine, data?.machineNames),
+    what: (c) => c.reason,
+    where: (c) => c.scene,
+    from: (c) => SOURCE_LABEL[c.source],
   });
 
   return (
@@ -93,16 +104,28 @@ export function CrashesPage() {
             <Table highlightOnHover verticalSpacing="xs" fz="sm" aria-label="Crashes">
               <Table.Thead>
                 <Table.Tr>
-                  <Table.Th>When</Table.Th>
-                  <Table.Th>Game</Table.Th>
-                  <Table.Th>Machine</Table.Th>
-                  <Table.Th>What crashed</Table.Th>
-                  <Table.Th>Where</Table.Th>
-                  <Table.Th>From</Table.Th>
+                  <SortTh sort={sort} col="when">
+                    When
+                  </SortTh>
+                  <SortTh sort={sort} col="game">
+                    Game
+                  </SortTh>
+                  <SortTh sort={sort} col="machine">
+                    Machine
+                  </SortTh>
+                  <SortTh sort={sort} col="what">
+                    What crashed
+                  </SortTh>
+                  <SortTh sort={sort} col="where">
+                    Where
+                  </SortTh>
+                  <SortTh sort={sort} col="from">
+                    From
+                  </SortTh>
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {data.crashes.map((c) => (
+                {crashes.map((c) => (
                   <Table.Tr key={c.id} style={{ cursor: 'pointer' }} onClick={() => navigate(`/performance/crash?id=${encodeURIComponent(c.id)}`)}>
                     <Table.Td style={{ whiteSpace: 'nowrap' }}>
                       <RelativeTime iso={c.at} />

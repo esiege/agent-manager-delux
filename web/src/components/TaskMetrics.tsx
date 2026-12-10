@@ -14,6 +14,7 @@ import { plural } from '../lib/labels';
 import { BUCKET_TEXT, formatSpan, inProgressHoursOf, leadHoursOf, periodLabel, waitHoursOf, taskKind, totalOf, type NamedRow, type StateCounts, type TaskMetrics as Metrics, type TopicRow } from '../lib/taskMetrics';
 import { closerName, type Closer, type TaskLoopMetrics } from '../lib/taskLoops';
 import { nonZeroTooltip, withoutZeros } from './NonZeroTooltip';
+import { SortTh, useTableSort } from './SortTh';
 import { TaskLoops } from './TaskLoops';
 import { RelativeTime } from './Time';
 
@@ -386,7 +387,25 @@ function RecentlyDone({
   onOpen: (t: TaskSummary) => void;
 }) {
   const [all, setAll] = useState(false);
-  const rows = all ? m.recent : m.recent.slice(0, RECENT_SHOWN);
+  const { rows: sorted, sort } = useTableSort(m.recent, {
+    task: (t) => t.key,
+    project: (t) => t.project,
+    kind: (t) => WORK_TYPE_INFO[taskKind(t).type].label,
+    points: (t) => t.points || null,
+    closer: (t) => {
+      const name = closers ? closerName(closers.get(t.id)) : (t.agentName ?? 'You');
+      return name === '–' ? null : name;
+    },
+    commit: (t) => t.commit,
+    waited: (t) => waitHoursOf(t),
+    doing: (t) => inProgressHoursOf(t),
+    agent: (t) => {
+      const a = agentTimeOf(t, effort);
+      return a.kind === 'counted' ? a.e.seconds : null;
+    },
+    done: (t) => (t.doneAt ? Date.parse(t.doneAt) : null),
+  });
+  const rows = all ? sorted : sorted.slice(0, RECENT_SHOWN);
   return (
     <Section
       title="Recently done"
@@ -406,27 +425,39 @@ function RecentlyDone({
             <Table fz="sm" verticalSpacing={6} highlightOnHover aria-label="Recently done tasks">
               <Table.Thead>
                 <Table.Tr>
-                  <Table.Th>Task</Table.Th>
-                  {allProjects && <Table.Th>Project</Table.Th>}
-                  <Table.Th>Kind of work</Table.Th>
-                  <Table.Th ta="right">
+                  <SortTh sort={sort} col="task">
+                    Task
+                  </SortTh>
+                  {allProjects && (
+                    <SortTh sort={sort} col="project">
+                      Project
+                    </SortTh>
+                  )}
+                  <SortTh sort={sort} col="kind">
+                    Kind of work
+                  </SortTh>
+                  <SortTh sort={sort} col="points" ta="right">
                     <Tooltip multiline w={260} label="Its effort points. A guess from its title and description shows dimmed.">
                       <span>Points</span>
                     </Tooltip>
-                  </Table.Th>
-                  <Table.Th>Closed by</Table.Th>
-                  <Table.Th>Commit</Table.Th>
-                  <Table.Th ta="right" style={{ whiteSpace: 'nowrap' }}>
+                  </SortTh>
+                  <SortTh sort={sort} col="closer">
+                    Closed by
+                  </SortTh>
+                  <SortTh sort={sort} col="commit">
+                    Commit
+                  </SortTh>
+                  <SortTh sort={sort} col="waited" ta="right">
                     <Tooltip multiline w={260} label="From added to started: how long it sat in New before an agent or you took it up.">
                       <span>Waited</span>
                     </Tooltip>
-                  </Table.Th>
-                  <Table.Th ta="right" style={{ whiteSpace: 'nowrap' }}>
+                  </SortTh>
+                  <SortTh sort={sort} col="doing" ta="right">
                     <Tooltip multiline w={280} label="From started to done, by the clock. It counts the time between a loop's firings and waiting on builds or on you, not only work.">
                       <span>In progress</span>
                     </Tooltip>
-                  </Table.Th>
-                  <Table.Th ta="right" style={{ whiteSpace: 'nowrap' }}>
+                  </SortTh>
+                  <SortTh sort={sort} col="agent" ta="right">
                     <Tooltip
                       multiline
                       w={300}
@@ -434,8 +465,10 @@ function RecentlyDone({
                     >
                       <span>Agent time</span>
                     </Tooltip>
-                  </Table.Th>
-                  <Table.Th ta="right">Done</Table.Th>
+                  </SortTh>
+                  <SortTh sort={sort} col="done" ta="right">
+                    Done
+                  </SortTh>
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>

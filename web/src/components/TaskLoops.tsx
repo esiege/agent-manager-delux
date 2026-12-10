@@ -10,6 +10,7 @@ import { formatCount, formatHours } from '../lib/reporting';
 import { BUCKET_TEXT } from '../lib/taskMetrics';
 import { loopBucketLabel, loopName, type LoopRow, type TaskLoopMetrics } from '../lib/taskLoops';
 import { nonZeroTooltip } from './NonZeroTooltip';
+import { SortTh, useTableSort } from './SortTh';
 import { RelativeTime } from './Time';
 
 const NUMERIC = { fontVariantNumeric: 'tabular-nums' } as const;
@@ -63,6 +64,17 @@ export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days:
   const data = lm.buckets.map((b) => ({ when: loopBucketLabel(b.from, lm.unit, days), ...Object.fromEntries(lm.series.map((s) => [s.key, b.counts[s.key] ?? 0])) }));
   const closed = lm.closedByLoops + lm.closedByOthers;
   const series = lm.series.map((s) => ({ name: s.key, label: s.label, color: s.color }));
+  const { rows, sort } = useTableSort(lm.rows, {
+    loop: (r) => loopName(r.loop),
+    closed: (r) => r.closed,
+    perHour: (r) => (r.closed && r.runSeconds / 3600 >= 0.05 ? r.closed / (r.runSeconds / 3600) : null),
+    doing: (r) => r.doing || null,
+    runs: (r) => r.runs,
+    runTime: (r) => r.runSeconds || null,
+    tokens: (r) => r.tokens,
+    perPoint: (r) => (r.tokens !== null && r.closed ? r.tokens / r.closed : null),
+    last: (r) => r.lastClosed || null,
+  });
   return (
     <Paper withBorder p="md" radius="md" mb="md">
       <Stack gap={4} mb="sm">
@@ -107,23 +119,39 @@ export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days:
           <Table fz="sm" verticalSpacing={6} highlightOnHover aria-label="Loops by tasks closed">
             <Table.Thead>
               <Table.Tr>
-                <Table.Th>Loop</Table.Th>
-                <Table.Th ta="right">{points ? 'Points closed' : 'Closed'}</Table.Th>
-                <Table.Th ta="right">
+                <SortTh sort={sort} col="loop">
+                  Loop
+                </SortTh>
+                <SortTh sort={sort} col="closed" ta="right">
+                  {points ? 'Points closed' : 'Closed'}
+                </SortTh>
+                <SortTh sort={sort} col="perHour" ta="right">
                   <Tooltip label={`${points ? 'Effort points' : 'Tasks'} closed per hour its runs took`}>
                     <span>Per run hour</span>
                   </Tooltip>
-                </Table.Th>
-                <Table.Th ta="right">In progress</Table.Th>
-                <Table.Th ta="right">Runs</Table.Th>
-                <Table.Th ta="right">Run time</Table.Th>
-                <Table.Th ta="right">Tokens</Table.Th>
-                <Table.Th ta="right">Tokens per {points ? 'point' : 'task'}</Table.Th>
-                <Table.Th ta="right">Last closed</Table.Th>
+                </SortTh>
+                <SortTh sort={sort} col="doing" ta="right">
+                  In progress
+                </SortTh>
+                <SortTh sort={sort} col="runs" ta="right">
+                  Runs
+                </SortTh>
+                <SortTh sort={sort} col="runTime" ta="right">
+                  Run time
+                </SortTh>
+                <SortTh sort={sort} col="tokens" ta="right">
+                  Tokens
+                </SortTh>
+                <SortTh sort={sort} col="perPoint" ta="right">
+                  Tokens per {points ? 'point' : 'task'}
+                </SortTh>
+                <SortTh sort={sort} col="last" ta="right">
+                  Last closed
+                </SortTh>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {lm.rows.map((r) => (
+              {rows.map((r) => (
                 <Table.Tr key={r.loop.id}>
                   <Table.Td style={{ whiteSpace: 'nowrap' }}>
                     <Group gap={6} wrap="nowrap">

@@ -56,6 +56,7 @@ import { LoopCosts } from '../components/LoopCosts';
 import { DataTable } from '../components/DataTable';
 import { PageHeader } from '../components/PageHeader';
 import { ReviewExportButton } from '../components/ReviewExport';
+import { SortTh, useTableSort, type TableSort } from '../components/SortTh';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
@@ -511,6 +512,11 @@ const TOP_PROJECTS = 10;
 
 function Projects({ report }: { report: Report }) {
   const rows = report.byProject.slice(0, TOP_PROJECTS);
+  const { rows: projects, sort } = useTableSort(report.byProject, {
+    project: (p) => p.project,
+    hours: (p) => p.hours,
+    tokens: (p) => (report.noUsage ? null : p.tokens),
+  });
   const data = rows.map((p) => ({
     project: p.project,
     technical: Number(p.technical.toFixed(2)),
@@ -537,13 +543,19 @@ function Projects({ report }: { report: Report }) {
       <Table mt="sm" fz="sm" verticalSpacing={4} maw={720} aria-label="Hours and tokens per project">
         <Table.Thead>
           <Table.Tr>
-            <Table.Th>Project</Table.Th>
-            <Table.Th ta="right">Hours</Table.Th>
-            <Table.Th ta="right">Tokens</Table.Th>
+            <SortTh sort={sort} col="project">
+              Project
+            </SortTh>
+            <SortTh sort={sort} col="hours" ta="right">
+              Hours
+            </SortTh>
+            <SortTh sort={sort} col="tokens" ta="right">
+              Tokens
+            </SortTh>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
-          {report.byProject.map((p) => (
+          {projects.map((p) => (
             <Table.Tr key={p.project}>
               <Table.Td>{p.project}</Table.Td>
               <Table.Td ta="right">{formatHours(p.hours)}</Table.Td>
@@ -557,6 +569,7 @@ function Projects({ report }: { report: Report }) {
 }
 
 function Models({ report }: { report: Report }) {
+  const { rows: models, sort } = useTableSort(report.byModel, { model: (m) => m.model, tokens: (m) => m.tokens });
   if (report.noUsage) {
     return (
       <Section title="Models" description="Tokens per model.">
@@ -582,12 +595,16 @@ function Models({ report }: { report: Report }) {
       <Table mt="sm" fz="sm" verticalSpacing={4} maw={720} aria-label="Tokens per model">
         <Table.Thead>
           <Table.Tr>
-            <Table.Th>Model</Table.Th>
-            <Table.Th ta="right">Tokens</Table.Th>
+            <SortTh sort={sort} col="model">
+              Model
+            </SortTh>
+            <SortTh sort={sort} col="tokens" ta="right">
+              Tokens
+            </SortTh>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
-          {report.byModel.map((m) => (
+          {models.map((m) => (
             <Table.Tr key={m.model}>
               <Table.Td>{m.model}</Table.Td>
               <Table.Td ta="right">{formatCount(m.tokens)}</Table.Td>
@@ -601,21 +618,45 @@ function Models({ report }: { report: Report }) {
 
 function Breakdown({ report }: { report: Report }) {
   const total = report.totals.hours;
-  const rows: TypeRow[] = report.byType;
+  const { rows, sort } = useTableSort<TypeRow, string>(report.byType, {
+    kind: (r) => WORK_TYPE_INFO[r.type].label,
+    group: (r) => WORK_GROUP_LABEL[r.group],
+    hours: (r) => r.hours,
+    requests: (r) => r.requests,
+    finished: (r) => (r.ended ? r.finished / r.ended : null),
+    results: (r) => r.results,
+    tokens: (r) => r.tokens || null,
+  });
   return (
     <Section title="Breakdown by kind of work" description="The same, as a table, with requests, finished work and tokens.">
       <Table.ScrollContainer minWidth={720} type="native">
         <Table fz="sm" verticalSpacing={6} highlightOnHover aria-label="Breakdown by kind of work">
           <Table.Thead>
             <Table.Tr>
-              <Table.Th>Kind of work</Table.Th>
-              <Table.Th>Group</Table.Th>
-              <Table.Th ta="right">Hours</Table.Th>
-              <Table.Th ta="right">Share</Table.Th>
-              <Table.Th ta="right">Requests</Table.Th>
-              <Table.Th ta="right">Finished</Table.Th>
-              <Table.Th ta="right">Finished work</Table.Th>
-              <Table.Th ta="right">Tokens</Table.Th>
+              <SortTh sort={sort} col="kind">
+                Kind of work
+              </SortTh>
+              <SortTh sort={sort} col="group">
+                Group
+              </SortTh>
+              <SortTh sort={sort} col="hours" ta="right">
+                Hours
+              </SortTh>
+              <SortTh sort={sort} col="hours" ta="right">
+                Share
+              </SortTh>
+              <SortTh sort={sort} col="requests" ta="right">
+                Requests
+              </SortTh>
+              <SortTh sort={sort} col="finished" ta="right">
+                Finished
+              </SortTh>
+              <SortTh sort={sort} col="results" ta="right">
+                Finished work
+              </SortTh>
+              <SortTh sort={sort} col="tokens" ta="right">
+                Tokens
+              </SortTh>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -723,13 +764,13 @@ function SourceName({ source }: { source: string }) {
   return <code>agentctl {source}</code>;
 }
 
-function TipHead({ tip, children }: { tip: string; children: ReactNode }) {
+function TipHead({ tip, sort, col, children }: { tip: string; sort: TableSort<string>; col: string; children: ReactNode }) {
   return (
-    <Table.Th ta="right" style={{ whiteSpace: 'nowrap' }}>
+    <SortTh sort={sort} col={col} ta="right" style={{ whiteSpace: 'nowrap' }}>
       <Tooltip label={tip} multiline maw={300} openDelay={300}>
         <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>{children}</span>
       </Tooltip>
-    </Table.Th>
+    </SortTh>
   );
 }
 
@@ -782,6 +823,24 @@ function ManagerCost({ report, project }: { report: Report; project: string | nu
   const written = m.bySource.reduce((sum, r) => sum + r.written, 0);
   const printed = m.bySource.reduce((sum, r) => sum + r.added, 0);
   const chart: ManagerBar[] = m.byDay.map((d) => ({ ...d, day: shortDay(d.day, report.bucket) }));
+  const { rows: sources, sort } = useTableSort(m.bySource, {
+    source: (r) => (r.source === 'instructions' ? 'CLAUDE.md section' : `agentctl ${r.source}`),
+    calls: (r) => (r.source === 'instructions' ? null : r.calls),
+    written: (r) => r.written,
+    printed: (r) => r.added,
+    reads: (r) => r.reread + r.extraTokens,
+    extra: (r) => (r.source === 'instructions' ? null : r.extraRequests),
+    tokens: (r) => r.tokens,
+  });
+  // The projects with the most extra tokens, in the order picked.
+  const { rows: topProjects, sort: projectSort } = useTableSort(m.byProject.slice(0, TOP_PROJECTS), {
+    project: (p) => p.project,
+    tokens: (p) => p.tokens,
+    share: (p) => {
+      const whole = projectBallpark.get(p.project) ?? 0;
+      return whole ? p.tokens / whole : null;
+    },
+  });
   return (
     <Section
       id="manager"
@@ -854,24 +913,36 @@ function ManagerCost({ report, project }: { report: Report; project: string | nu
             <Table fz="sm" verticalSpacing={4} aria-label="The extra tokens by source">
               <Table.Thead>
                 <Table.Tr>
-                  <Table.Th>Source</Table.Th>
-                  <Table.Th ta="right">Calls</Table.Th>
-                  <TipHead tip="The command lines the agents wrote.">Written</TipHead>
-                  <TipHead tip="What agentctl printed back, added to the context.">Printed</TipHead>
+                  <SortTh sort={sort} col="source">
+                    Source
+                  </SortTh>
+                  <SortTh sort={sort} col="calls" ta="right">
+                    Calls
+                  </SortTh>
+                  <TipHead sort={sort} col="written" tip="The command lines the agents wrote.">
+                    Written
+                  </TipHead>
+                  <TipHead sort={sort} col="printed" tip="What agentctl printed back, added to the context.">
+                    Printed
+                  </TipHead>
                   <TipHead
+                    sort={sort}
+                    col="reads"
                     tip={`Its text read again by later requests until the session was compacted (for the CLAUDE.md section: the section times the requests), and what its extra requests read again. They count at ${FACTOR_TEXT} in Extra tokens.`}
                   >
                     Cache reads
                   </TipHead>
-                  <TipHead tip="Requests made only to carry on after the command ran in a step of its own: without it, the model wouldn't have been asked again. Run it with other work, or in the same command, and there are none.">
+                  <TipHead sort={sort} col="extra" tip="Requests made only to carry on after the command ran in a step of its own: without it, the model wouldn't have been asked again. Run it with other work, or in the same command, and there are none.">
                     Extra requests
                   </TipHead>
-                  <TipHead tip={`Written and printed, and the cache reads calculated at ${FACTOR_TEXT}.`}>Extra tokens</TipHead>
-                  <TipHead tip="Of all the tokens spent in the range, their cache reads calculated the same way: 1K of 100K shows as 1%. The rows add up to Share of usage.">Share</TipHead>
+                  <TipHead sort={sort} col="tokens" tip={`Written and printed, and the cache reads calculated at ${FACTOR_TEXT}.`}>
+                    Extra tokens
+                  </TipHead>
+                  <TipHead sort={sort} col="tokens" tip="Of all the tokens spent in the range, their cache reads calculated the same way: 1K of 100K shows as 1%. The rows add up to Share of usage.">Share</TipHead>
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {m.bySource.map((r) => (
+                {sources.map((r) => (
                   <Table.Tr key={r.source}>
                     <Table.Td>
                       <SourceName source={r.source} />
@@ -892,13 +963,19 @@ function ManagerCost({ report, project }: { report: Report; project: string | nu
             <Table fz="sm" verticalSpacing={4} maw={520} aria-label="The extra tokens by project">
               <Table.Thead>
                 <Table.Tr>
-                  <Table.Th>Project</Table.Th>
-                  <Table.Th ta="right">Extra tokens</Table.Th>
-                  <Table.Th ta="right">Of the project&apos;s</Table.Th>
+                  <SortTh sort={projectSort} col="project">
+                    Project
+                  </SortTh>
+                  <SortTh sort={projectSort} col="tokens" ta="right">
+                    Extra tokens
+                  </SortTh>
+                  <SortTh sort={projectSort} col="share" ta="right">
+                    Of the project&apos;s
+                  </SortTh>
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {m.byProject.slice(0, TOP_PROJECTS).map((p) => (
+                {topProjects.map((p) => (
                   <Table.Tr key={p.project}>
                     <Table.Td>{p.project}</Table.Td>
                     <Table.Td ta="right">{formatCount(p.tokens)}</Table.Td>
@@ -928,6 +1005,16 @@ function CacheReads({ report }: { report: Report }) {
   const data = report.byDay.map((d) => ({ day: shortDay(d.day, report.bucket), reads: d.cacheReads }));
   const projects = report.byProject.filter((p) => p.cacheReads > 0).sort((a, b) => b.cacheReads - a.cacheReads);
   const models = report.byModel.filter((r) => r.cacheReads > 0).sort((a, b) => b.cacheReads - a.cacheReads);
+  const { rows: projectRows, sort: projectSort } = useTableSort(projects, {
+    name: (p) => p.project,
+    reads: (p) => p.cacheReads,
+    perToken: (p) => (p.tokens > 0 ? p.cacheReads / p.tokens : null),
+  });
+  const { rows: modelRows, sort: modelSort } = useTableSort(models, {
+    name: (r) => r.model,
+    reads: (r) => r.cacheReads,
+    perToken: (r) => (r.tokens > 0 ? r.cacheReads / r.tokens : null),
+  });
   if (report.noUsage) return <NoUsageYet />;
   return (
     <Stack gap="md">
@@ -956,14 +1043,22 @@ function CacheReads({ report }: { report: Report }) {
           <Table fz="sm" verticalSpacing={4} aria-label="Cache reads per project">
             <Table.Thead>
               <Table.Tr>
-                <Table.Th>Project</Table.Th>
-                <Table.Th ta="right">Cache reads</Table.Th>
-                <Table.Th ta="right">Calculated</Table.Th>
-                <Table.Th ta="right">Per token</Table.Th>
+                <SortTh sort={projectSort} col="name">
+                  Project
+                </SortTh>
+                <SortTh sort={projectSort} col="reads" ta="right">
+                  Cache reads
+                </SortTh>
+                <SortTh sort={projectSort} col="reads" ta="right">
+                  Calculated
+                </SortTh>
+                <SortTh sort={projectSort} col="perToken" ta="right">
+                  Per token
+                </SortTh>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {projects.map((p) => (
+              {projectRows.map((p) => (
                 <Table.Tr key={p.project}>
                   <Table.Td>{p.project}</Table.Td>
                   <Table.Td ta="right">{formatCount(p.cacheReads)}</Table.Td>
@@ -978,14 +1073,22 @@ function CacheReads({ report }: { report: Report }) {
           <Table fz="sm" verticalSpacing={4} aria-label="Cache reads per model">
             <Table.Thead>
               <Table.Tr>
-                <Table.Th>Model</Table.Th>
-                <Table.Th ta="right">Cache reads</Table.Th>
-                <Table.Th ta="right">Calculated</Table.Th>
-                <Table.Th ta="right">Per token</Table.Th>
+                <SortTh sort={modelSort} col="name">
+                  Model
+                </SortTh>
+                <SortTh sort={modelSort} col="reads" ta="right">
+                  Cache reads
+                </SortTh>
+                <SortTh sort={modelSort} col="reads" ta="right">
+                  Calculated
+                </SortTh>
+                <SortTh sort={modelSort} col="perToken" ta="right">
+                  Per token
+                </SortTh>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {models.map((r) => (
+              {modelRows.map((r) => (
                 <Table.Tr key={r.model}>
                   <Table.Td>{r.model}</Table.Td>
                   <Table.Td ta="right">{formatCount(r.cacheReads)}</Table.Td>
