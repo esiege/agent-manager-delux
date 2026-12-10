@@ -1,10 +1,11 @@
 // A new task, typed as text: the first line is its title, the rest its description. The Tasks tab
 // opens it for the project shown; a loop's card opens it for that loop, which then owns the task.
-// Its effort points are required: picked here, or said in the text ("Effort: 3").
+// It has no effort field: an agent estimates the points of a task added without them (agentctl
+// tasks estimate). An "Effort: 3" line in the text still sets them.
 
-import { Badge, Button, Chip, Group, Input, Modal, Paper, Select, Stack, Text, Textarea } from '@mantine/core';
+import { Badge, Button, Group, Modal, Paper, Select, Stack, Text, Textarea } from '@mantine/core';
 import { useEffect, useMemo, useState } from 'react';
-import { TASK_LIMITS, TASK_POINTS, TASK_POINTS_ABOUT, TASK_PRIORITIES, TASK_PRIORITY_LABEL, type Task, type TaskPoints, type TaskPriority } from '@agent-manager-delux/shared';
+import { TASK_LIMITS, TASK_PRIORITIES, TASK_PRIORITY_LABEL, type Task, type TaskPriority } from '@agent-manager-delux/shared';
 import { api } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { PRIORITY_COLOR, draftTask } from '../lib/tasks';
@@ -35,30 +36,22 @@ export function NewTask({
 }) {
   const [text, setText] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('normal');
-  const [picked, setPicked] = useState<TaskPoints | null>(null);
   const [saving, setSaving] = useState(false);
-  const [tried, setTried] = useState(false);
   useEffect(() => {
     if (opened) {
       setText('');
       setPriority('normal');
-      setPicked(null);
-      setTried(false);
     }
   }, [opened]);
   // What the text gives, shown as it's typed: the person sees how it was read before adding it.
   const draft = useMemo(() => draftTask(text, { project, projects, groups }), [text, project, projects, groups]);
   // A loop's task stays in the loop's project, whatever project the text names.
   const target = loop ? project : (draft?.project ?? null);
-  // Picked here, else what the text says.
-  const points = picked ?? draft?.points ?? null;
+  // What the text says, if it does: else an agent estimates them.
+  const points = draft?.points ?? null;
 
   async function add() {
     if (!draft || !target || saving) return;
-    if (!points) {
-      setTried(true);
-      return;
-    }
     setSaving(true);
     try {
       const res = await api.saveTask({
@@ -70,7 +63,7 @@ export function NewTask({
         ...(draft.group ? { group: draft.group } : {}),
         ...(draft.type ? { type: draft.type } : {}),
         ...(priority !== 'normal' ? { priority } : {}),
-        points,
+        ...(points ? { points } : {}),
         ...(loop ? { loop: loop.name } : {}),
       });
       notifySuccess(loop ? `Added ${res.stored.key} for ${loop.label}: its next run finds it among its tasks` : `Added ${res.stored.key}`);
@@ -88,7 +81,7 @@ export function NewTask({
       <Stack gap="sm">
         <Textarea
           aria-label="The task"
-          placeholder={'What needs doing? The first line is the title, the rest the description.\nSay "Kind: art", "Group: Sprint 24" or "Effort: 3" on a line of its own to set those.'}
+          placeholder={'What needs doing? The first line is the title, the rest the description.\nSay "Kind: art" or "Group: Sprint 24" on a line of its own to set those.'}
           autosize
           minRows={5}
           maxRows={16}
@@ -147,25 +140,6 @@ export function NewTask({
               : 'Ctrl+Enter adds it. Agents pick it up with agentctl tasks list.'}
           </Text>
         )}
-        <Input.Wrapper
-          label="Effort"
-          withAsterisk
-          description="How much work it is, next to other tasks. Metrics count these points."
-          error={tried && !points ? 'Pick its effort to add it' : undefined}
-        >
-          <Chip.Group multiple={false} value={points ? String(points) : null} onChange={(v) => setPicked(v ? (Number(v) as TaskPoints) : null)}>
-            <Group gap={6} mt={6}>
-              {TASK_POINTS.map((p) => (
-                <Chip key={p} value={String(p)} size="sm" variant="outline" title={TASK_POINTS_ABOUT[p]}>
-                  {p}
-                </Chip>
-              ))}
-            </Group>
-          </Chip.Group>
-          <Text size="xs" c="dimmed" mt={6} mih={18}>
-            {points ? `${points}: ${TASK_POINTS_ABOUT[points]}` : '1 tiny · 2 small · 3 medium · 5 large · 8 very large · 13 too big: split it'}
-          </Text>
-        </Input.Wrapper>
         <Group justify="space-between" align="flex-end" wrap="nowrap" gap="md">
           <Select
             label="Priority"
@@ -179,7 +153,7 @@ export function NewTask({
             <Button variant="default" onClick={onClose}>
               Cancel
             </Button>
-            <Button onClick={() => void add()} loading={saving} disabled={!draft || !target || (tried && !points)}>
+            <Button onClick={() => void add()} loading={saving} disabled={!draft || !target}>
               Add task
             </Button>
           </Group>
