@@ -17,6 +17,9 @@ import {
   type LoopRunResponse,
   type LoopsResponse,
   type LocksResponse,
+  type LockReview,
+  type LockReviewJob,
+  type LockReviewsResponse,
   type LoopView,
   type WriteResponse,
   autoCadenceSeconds,
@@ -28,6 +31,7 @@ import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setAllLoops, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { actOnLockReviewSuggestion, answerLockReview, askLockReview, cancelLockReview, lockReviewJob, lockReviewLaunchAck, lockReviews } from '../src/handlers/lockReviews';
 import { labelLocks, listLocks } from '../src/handlers/locks';
 import { inbox } from '../src/handlers/messages';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
@@ -935,6 +939,97 @@ describe('loops', () => {
     await owner(labelLocks, '/api/v1/locks/label', { groups: groups.map((g) => ({ ...g, project: 'Twisted Vanworld' })), name: '' });
     body = (await call(listLocks, 'GET', '/api/v1/locks?days=1', { owner: true })).body as LocksResponse;
     expect(body.labels).toEqual([]);
+  });
+
+  it("reviews a project's locks: findings, an order for its PC, groups a suggestion names as one lock, and the lead loop asked for the rest", async () => {
+    const job = (body: Record<string, unknown>) => call(loopJob, 'POST', '/api/v1/loops/job', { key, body });
+    const beat = async () =>
+      ((await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION], agentctl: { sha256: 'a'.repeat(64), autoUpdate: true, messages: true } } })).body as HeartbeatResponse)
+        .lockReviews;
+    // Nothing waited yet: nothing to review.
+    expect((await owner(askLockReview, '/api/v1/locks/review', { project: 'Twisted Vanworld', questions: [] })).status).toBe(409);
+    const { stored } = await run({ cadenceSeconds: 3600, status: 'Code' });
+    const lead = (await run({ name: 'Boss pass', status: 'Code' })).stored;
+    await owner(updateLoop, '/api/v1/loops/update', { id: lead.id, lead: true });
+    // The editor's tests run 12:00–12:30 and never wait; the build queued at 12:05 waits for nothing that reports.
+    const imp = ((await job({ loop: lead.id, name: 'Tests', state: 'running' })).body as { stored: LoopJob }).stored;
+    tick(5);
+    const build = ((await job({ loop: stored.id, name: 'Build', state: 'queued' })).body as { stored: LoopJob }).stored;
+    tick(25);
+    await job({ job: imp.id, state: 'done' });
+    await job({ job: build.id, state: 'running' });
+    tick(5);
+    await job({ job: build.id, state: 'done' });
+
+    expect((await owner(askLockReview, '/api/v1/locks/review', { project: 'Twisted Vanworld', questions: ['nope'] })).status).toBe(400);
+    const asked = await owner(askLockReview, '/api/v1/locks/review', { project: 'twisted vanworld', questions: ['processes'], extra: 'Do the tests need the build lock?', days: 1 });
+    expect(asked.status).toBe(201);
+    const { review } = asked.body as { review: LockReview };
+    expect(review).toMatchObject({ project: 'Twisted Vanworld', days: 1, machine: 'pc', agentId: SESSION, metrics: { waits: 1, seconds: 1500, unheld: 1500, locks: 1, named: 0 } });
+    expect(review.findings.map((f) => f.id)).toEqual(['unnamed']);
+    // The tests never waited, and are still a group a name can join to the build's.
+    expect(review.groups).toEqual([
+      expect.objectContaining({ id: 'G1', job: 'Build', name: null, waits: 1, seconds: 1500 }),
+      expect.objectContaining({ id: 'G2', job: 'Tests', name: null, waits: 0 }),
+    ]);
+    expect(review.facts).toContain('G2: the Tests jobs of Twisted Vanworld on pc, not named · never waited');
+    expect(review.questions.at(-1)).toBe('Do the tests need the build lock?');
+    expect((await owner(askLockReview, '/api/v1/locks/review', { project: 'Twisted Vanworld', questions: [] })).status).toBe(409);
+
+    // The PC's heartbeat gets the order once; the reviewer starts, gets its job and answers.
+    expect(await beat()).toEqual([{ project: 'Twisted Vanworld', review: review.id, agentId: SESSION }]);
+    expect(await beat()).toBeUndefined();
+    await call(lockReviewLaunchAck, 'POST', '/api/v1/locks/review-launch', { key, body: { project: 'Twisted Vanworld', review: review.id, machine: 'pc', status: 'started' } });
+    const work = (await call(lockReviewJob, 'GET', `/api/v1/locks/review-job?project=Twisted%20Vanworld&review=${review.id}`, { key })).body as LockReviewJob;
+    expect(work.prompt).toContain('You are reviewing the locks of Twisted Vanworld');
+    expect(work.prompt).toContain('Do the tests need the build lock?');
+    const answer = (body: Record<string, unknown>) => call(answerLockReview, 'POST', '/api/v1/locks/review-answer', { key, body: { project: 'Twisted Vanworld', review: review.id, ...body } });
+    expect((await answer({ answer: { working: [] } })).status).toBe(400);
+    const res = await answer({
+      answer: {
+        summary: 'The build waits on the editor, which no one counts as the same lock.',
+        issues: [{ text: 'vw_lock.ps1 takes one lock for both', severity: 'high', refs: ['Scripts/vw_lock.ps1:12'] }],
+        suggestions: [
+          { text: 'Name the build and the tests one lock', kind: 'name', groups: ['G1', 'G2', 'G9'], name: 'Unreal build', about: 'One Unreal process at a time', effort: 'small' },
+          { text: 'Run the tests from a snapshot', kind: 'script', loops: ['Boss pass'], saves: 'about 25 min a day' },
+        ],
+        answers: [{ question: 'Do the tests need the build lock?', answer: 'Yes.' }],
+      },
+      cost: { usd: 0.2, seconds: 300 },
+    });
+    expect(res.status).toBe(200);
+    // A group the review didn't give is dropped.
+    expect((res.body as WriteResponse<LockReview>).stored.answer!.suggestions[0]!.groups).toEqual(['G1', 'G2']);
+
+    const act = (index: number, action: string) => owner(actOnLockReviewSuggestion, '/api/v1/locks/review-suggestion', { project: 'Twisted Vanworld', review: review.id, index, action });
+    // Name them: the build and the tests count as one lock, past waits too; the tests held the build up.
+    const named = (await act(0, 'name')).body as LockReviewsResponse & { delivery: string };
+    expect(named.delivery).toContain('"Unreal build"');
+    expect(named.reviews[0]!.answer!.suggestions[0]).toMatchObject({ state: 'named' });
+    const locks = (await call(listLocks, 'GET', '/api/v1/locks?days=1', { owner: true })).body as LocksResponse;
+    expect(locks.waits[0]).toMatchObject({ lock: 'unreal build', holders: [expect.objectContaining({ loop: 'Boss pass', job: 'Tests', seconds: 1500 })] });
+    expect((await act(1, 'name')).status).toBe(409);
+
+    // Do it: a comment on the lead loop; its answer shows on the suggestion.
+    const done = (await act(1, 'do')).body as LockReviewsResponse & { delivery: string };
+    expect(done.delivery).toMatch(/^Asked Boss pass, the project's lead loop/);
+    const s = done.reviews[0]!.answer!.suggestions[1]!;
+    expect(s).toMatchObject({ state: 'asked', askedLoop: lead.id, reply: null });
+    const comment = (await loops()).find((l) => l.id === lead.id)!.comments.find((c) => c.id === s.commentId)!;
+    expect(comment.text).toContain('Run the tests from a snapshot');
+    expect(comment.text).toContain('Loops: Boss pass');
+    expect((await act(1, 'do')).status).toBe(409);
+    await call(replyLoopComment, 'POST', '/api/v1/loops/reply', { key, body: { loop: lead.id, comment: comment.id, text: 'The tests now read the snapshot.' } });
+    const after = (await call(lockReviews, 'GET', '/api/v1/locks/reviews?project=twisted%20vanworld', { owner: true })).body as LockReviewsResponse;
+    expect(after.reviews[0]!.answer!.suggestions[1]).toMatchObject({ reply: 'The tests now read the snapshot.', repliedBy: 'Boss pass' });
+
+    // Skip, undo, and take the review off.
+    await act(0, 'reset');
+    await act(0, 'skip');
+    expect(((await act(0, 'reset')).body as LockReviewsResponse).reviews[0]!.answer!.suggestions[0]!.state).toBeUndefined();
+    expect((await call(lockReviews, 'GET', '/api/v1/locks/reviews?project=Twisted%20Vanworld', { key })).status).toBe(401);
+    expect((await owner(cancelLockReview, '/api/v1/locks/review-cancel', { project: 'Twisted Vanworld', review: review.id })).status).toBe(200);
+    expect(((await call(lockReviews, 'GET', '/api/v1/locks/reviews?project=Twisted%20Vanworld', { owner: true })).body as LockReviewsResponse).reviews).toEqual([]);
   });
 
   it("shows a job instead of Waiting while the agent is away from its run", async () => {

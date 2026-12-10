@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+import {
+  lockFindings,
+  lockJobGroups,
+  lockReviewFacts,
+  lockReviewGroups,
+  lockReviewMetrics,
+  locksReport,
+  mergeLockJobs,
+  summarizeLocks,
+  validateLockReviewAnswer,
+  validateLockReviewAsk,
+  validateLockReviewSuggestion,
+  type Loop,
+  type LoopJob,
+} from '../src';
+
+const T0 = Date.parse('2026-12-09T10:00:00Z');
+const at = (min: number) => new Date(T0 + min * 60_000).toISOString();
+const NOW = T0 + 600 * 60_000;
+
+function job(id: string, name: string, queued: number, started: number | null, ended: number | null): LoopJob {
+  return {
+    id: `${'a'.repeat(32)}-${id.padStart(8, '0')}`,
+    runId: null,
+    name,
+    state: ended !== null ? 'done' : started !== null ? 'running' : 'queued',
+    queuedAt: at(queued),
+    startedAt: started === null ? null : at(started),
+    endedAt: ended === null ? null : at(ended),
+  };
+}
+
+function loop(id: string, name: string, jobs: LoopJob[]): Loop {
+  return { id: id.repeat(32).slice(0, 32), name, project: 'Game', machine: 'PC', jobs, runs: [], comments: [] } as unknown as Loop;
+}
+
+describe('lock reviews', () => {
+  // Builds wait on nothing that reports (2 h each, five times); tests run apart and never wait; four jobs were dropped.
+  const builds = [0, 100, 200, 300, 400].map((m, i) => job(`b${i}`, 'Build', m, m + 120, m + 130));
+  const dropped = [10, 20, 30, 40].map((m, i) => job(`d${i}`, 'Build', m, null, null));
+  const tests = [job('t1', 'Tests', 5, 5, 50)];
+  const loops = [loop('a', 'Build loop', [...builds, ...dropped]), loop('b', 'Test loop', tests)];
+  const report = locksReport(loops, [], NOW, 1);
+  const summary = summarizeLocks(report, 'Game');
+
+  it('finds what stands out: no lock named, jobs that never started, waits with nothing running, long typical waits', () => {
+    const ids = lockFindings(summary, NOW).map((f) => f.id);
+    expect(ids).toEqual(expect.arrayContaining(['unnamed', 'never-started', `unheld-${summary.locks[0]!.key}`, `long-${summary.locks[0]!.key}`]));
+    expect(lockReviewMetrics(summary, 1)).toMatchObject({ days: 1, waits: 5, locks: 1, named: 0, neverStarted: 4, longest: 7200 });
+  });
+
+  it('gives every group of jobs an id, those that never waited after, and lists them in the facts', () => {
+    const groups = lockReviewGroups(summary, lockJobGroups(mergeLockJobs(loops, []), 'game', Date.parse(report.since)));
+    expect(groups.map((g) => [g.id, g.job, g.waits])).toEqual([
+      ['G1', 'Build', 5],
+      ['G2', 'Tests', 0],
+    ]);
+    const facts = lockReviewFacts('Game', summary, groups, 1, NOW);
+    expect(facts).toContain('G2: the Tests jobs of Game on PC, not named · never waited');
+    expect(facts).toContain('Jobs queued that never said they started');
+    // A job of another project, or one done before the period, isn't a group.
+    expect(lockJobGroups(mergeLockJobs(loops, []), 'Other', 0)).toEqual([]);
+    expect(lockJobGroups(mergeLockJobs(loops, []), 'Game', NOW)).toEqual([]);
+  });
+
+  it('checks what the owner asks, what the reviewer answers, and what the owner does with a suggestion', () => {
+    expect(validateLockReviewAsk({ project: 'Game', questions: ['processes', 'next'], days: 30 })).toMatchObject({ ok: true, value: { project: 'Game', questions: ['processes', 'next'], days: 30 } });
+    expect(validateLockReviewAsk({ project: 'Game', questions: ['nope'] }).ok).toBe(false);
+    expect(validateLockReviewAsk({ project: 'Game', questions: [], days: 3 }).ok).toBe(false);
+    const answered = validateLockReviewAnswer({
+      project: 'Game',
+      review: 'ab12cd34',
+      answer: { summary: 'One lock.', suggestions: [{ text: 'Name them', kind: 'name', groups: ['G1', 'G2'], name: 'Unreal build' }, { text: 'Other', kind: 'nonsense' }] },
+    });
+    expect(answered.ok && answered.value.answer!.suggestions[0]).toMatchObject({ kind: 'name', groups: ['G1', 'G2'], name: 'Unreal build' });
+    expect(answered.ok && answered.value.answer!.suggestions[1]!.kind).toBeUndefined();
+    expect(validateLockReviewSuggestion({ project: 'Game', review: 'ab12cd34', index: 0, action: 'name' }).ok).toBe(true);
+    expect(validateLockReviewSuggestion({ project: 'Game', review: 'ab12cd34', index: 0, action: 'merge' }).ok).toBe(false);
+  });
+});

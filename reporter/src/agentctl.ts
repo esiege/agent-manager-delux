@@ -89,7 +89,7 @@ import { BUILT_UPDATE_LOG, noticeAfterUpdate, noticeDue, noticeText, parseUpdate
 import { ensureDaemon, runDaemon } from './daemon';
 import { signInReportCommand } from './signin';
 import { approvalsReportCommand } from './approvals';
-import { runReview, runTaskReview } from './review';
+import { runLockReview, runReview, runTaskReview } from './review';
 import { runEstimate } from './estimate';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
@@ -2202,6 +2202,13 @@ async function main(argv: string[]): Promise<number> {
       case 'tasks':
         await tasksCommand(args);
         return 0;
+      case 'locks': {
+        // Started by the heartbeat for a review of a project's locks the person asked for: no session is calling.
+        const [verb, project, review] = positional;
+        if (verb !== 'review-run' || !project || !review || !flags.cwd) throw new UsageError('Usage: agentctl locks review-run <project> <review id> --cwd <folder>');
+        await runLockReview(loadConfig(), project, review, flags.cwd);
+        return 0;
+      }
       case 'task':
         // "agentctl task add ..." meant the board: "agentctl task" alone sets the current step.
         if (positional.length > 1 && TASK_SUBCOMMANDS.includes(positional[0]!)) {

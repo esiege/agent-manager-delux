@@ -28,6 +28,7 @@ import { loopStartOrdersFor } from './loopDrafts';
 import { pingOrdersFor, placeLoops, recordSubscriptionUsage, signInOrdersFor } from './subscriptions';
 import { linkTaskToWork, startTaskForStory } from './tasks';
 import { deliverProjectComments, taskReviewOrdersSafe } from './taskProjects';
+import { lockReviewOrdersSafe } from './lockReviews';
 import { taskEstimateOrdersSafe } from './taskPoints';
 
 // A heartbeat doesn't rewrite an agent that reported this recently; it's already fresh.
@@ -306,6 +307,7 @@ export const heartbeat: Handler = async (req, ctx) => {
   const resume = await resumeOrdersFor(ctx, input.machine, Boolean(input.test));
   const reviews = await reviewOrdersFor(ctx, input.machine, Boolean(input.test));
   const taskReviews = await taskReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
+  const lockReviews = await lockReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
   // Projects this PC has sessions of guess their tasks' points here.
   const taskEstimates = await taskEstimateOrdersSafe(ctx, input.machine, known.map((a) => a.project), Boolean(input.test));
   const newLoops = await loopStartOrdersFor(ctx, input.machine, Boolean(input.test));
@@ -322,6 +324,7 @@ export const heartbeat: Handler = async (req, ctx) => {
     ...(resume.length ? { resume } : {}),
     ...(reviews.length ? { reviews } : {}),
     ...(taskReviews.length ? { taskReviews } : {}),
+    ...(lockReviews.length ? { lockReviews } : {}),
     ...(taskEstimates.length ? { taskEstimates } : {}),
     ...(projectSettings.length ? { projectSettings } : {}),
     ...(newLoops.length ? { newLoops } : {}),

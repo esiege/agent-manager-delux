@@ -3,6 +3,7 @@
 
 import type { ProjectSettingsAck } from './projectSettings';
 import type { LockGroup, LockLabelInput } from './locks';
+import { LOCK_REVIEW_KINDS, LOCK_REVIEW_LIMITS, LOCK_REVIEW_QUESTIONS, type LockReviewAnswer, type LockReviewAnswerInput, type LockReviewAskInput, type LockReviewLaunchInput, type LockReviewQuestionId, type LockReviewSuggestion, type LockReviewSuggestionInput } from './lockReview';
 import { checkLoopRunSettings } from './loopRunSettings';
 import { MAIN_SUBSCRIPTION, SUBSCRIPTION_ID, checkUsageReport, type SubscriptionUsageReport } from './subscriptions';
 import {
@@ -1787,6 +1788,112 @@ export function validateTaskReviewSuggestion(body: unknown): Result<TaskReviewSu
     review: r.requiredString('review', 64),
     index: r.optionalInt('index', 0, LIMITS.loopReviewSuggestions - 1) ?? 0,
     action: r.oneOf('action', ['do', 'skip', 'reset'] as const, true)!,
+  }));
+}
+
+// ---- A project's lock reviews (Locks tab) ----
+
+function lockReviewSuggestions(raw: unknown, warnings: string[]): LockReviewSuggestion[] {
+  return reviewList(raw, 'suggestions', LIMITS.loopReviewSuggestions, warnings).map((obj, i) => {
+    const at = `answer.suggestions[${i}]`;
+    const out: LockReviewSuggestion = { text: reviewText(obj.text, `${at}.text`, warnings) };
+    const why = optionalReviewText(obj.why, `${at}.why`, warnings);
+    if (why) out.why = why;
+    const saves = optionalReviewText(obj.saves, `${at}.saves`, warnings);
+    if (saves) out.saves = saves.slice(0, 200);
+    const effort = oneOfOr(obj.effort, LOOP_REVIEW_EFFORTS);
+    if (effort) out.effort = effort;
+    const kind = oneOfOr(obj.kind, LOCK_REVIEW_KINDS);
+    if (kind) out.kind = kind;
+    if (Array.isArray(obj.loops)) {
+      const loops = obj.loops.filter((n): n is string => typeof n === 'string' && n.trim().length > 0 && n.length <= LIMITS.loopNameLength).map((n) => n.trim());
+      if (loops.length) out.loops = [...new Set(loops)].slice(0, 10);
+    }
+    if (Array.isArray(obj.groups)) {
+      const groups = obj.groups.filter((g): g is string => typeof g === 'string' && /^G\d{1,3}$/.test(g.trim())).map((g) => g.trim());
+      if (groups.length) out.groups = [...new Set(groups)].slice(0, 20);
+    }
+    const name = typeof obj.name === 'string' ? obj.name.trim().replace(/\s+/g, ' ').slice(0, LIMITS.lockNameLength) : '';
+    if (name) out.name = name;
+    const about = typeof obj.about === 'string' ? obj.about.trim().slice(0, LIMITS.storyLength) : '';
+    if (about) out.about = about;
+    const refs = reviewRefs(obj.refs, at, warnings);
+    if (refs) out.refs = refs;
+    return out;
+  });
+}
+
+function lockReviewAnswer(raw: Record<string, unknown>, warnings: string[]): LockReviewAnswer {
+  return {
+    summary: reviewText(raw.summary, 'answer.summary', warnings),
+    working: reviewItems(raw.working, 'working', warnings),
+    notWorking: reviewItems(raw.notWorking, 'notWorking', warnings),
+    issues: reviewItems(raw.issues, 'issues', warnings, true),
+    suggestions: lockReviewSuggestions(raw.suggestions, warnings),
+    answers: reviewList(raw.answers, 'answers', 30, warnings).map((a, i) => {
+      const at = `answer.answers[${i}]`;
+      const out: LockReviewAnswer['answers'][number] = { question: reviewText(a.question, `${at}.question`, warnings), answer: reviewText(a.answer, `${at}.answer`, warnings) };
+      const refs = reviewRefs(a.refs, at, warnings);
+      if (refs) out.refs = refs;
+      return out;
+    }),
+  };
+}
+
+export function validateLockReviewAsk(body: unknown): Result<LockReviewAskInput> {
+  return run(body, "a review of a project's locks", (r) => {
+    const known = LOCK_REVIEW_QUESTIONS.map((q) => q.id) as string[];
+    const questions = r.get('questions') === undefined ? [] : r.array('questions');
+    for (const q of questions) {
+      if (typeof q !== 'string' || !known.includes(q)) throw new Invalid(`questions must be from: ${known.join(', ')}`);
+    }
+    const value: LockReviewAskInput = { project: taskProject(r, true)!, questions: [...new Set(questions as LockReviewQuestionId[])] };
+    const extra = r.optionalString('extra', LOCK_REVIEW_LIMITS.extraLength)?.trim();
+    if (extra) value.extra = extra;
+    const days = r.optionalInt('days', 1, 30);
+    if (days !== undefined) {
+      if (![1, 7, 30].includes(days)) throw new Invalid('days must be 1, 7 or 30');
+      value.days = days;
+    }
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+/** With a machine key: the reviewer answers a project's lock review, or gave up. */
+export function validateLockReviewAnswer(body: unknown): Result<LockReviewAnswerInput> {
+  return run(body, "the answer to a review of a project's locks", (r) => {
+    const value: LockReviewAnswerInput = { project: taskProject(r, true)!, review: r.requiredString('review', 64) };
+    const answer = r.optionalObject('answer');
+    if (answer) value.answer = lockReviewAnswer(answer, r.warnings);
+    const failed = r.optionalString('failed', 2000, { truncate: true })?.trim();
+    if (failed) value.failed = failed;
+    Object.assign(value, reviewRunExtras(r));
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+export function validateLockReviewLaunch(body: unknown): Result<LockReviewLaunchInput> {
+  return run(body, "the start of a review of a project's locks", (r) => {
+    const value: LockReviewLaunchInput = {
+      project: taskProject(r, true)!,
+      review: r.requiredString('review', 64),
+      machine: r.requiredString('machine', LIMITS.idLength),
+      status: r.oneOf('status', ['started', 'failed'] as const, true)!,
+    };
+    const reason = r.optionalString('reason', 500, { truncate: true })?.trim();
+    if (reason) value.reason = reason;
+    return value;
+  });
+}
+
+export function validateLockReviewSuggestion(body: unknown): Result<LockReviewSuggestionInput> {
+  return run(body, 'a lock review suggestion', (r) => ({
+    project: taskProject(r, true)!,
+    review: r.requiredString('review', 64),
+    index: r.optionalInt('index', 0, LIMITS.loopReviewSuggestions - 1) ?? 0,
+    action: r.oneOf('action', ['do', 'name', 'skip', 'reset'] as const, true)!,
   }));
 }
 

@@ -1190,7 +1190,7 @@ async function sendCadenceNow(ctx: Ctx, loop: Loop, from: string, now: Date, inS
 }
 
 /** A comment from the owner on a loop: posted into the session now when it takes messages; handed over at the next run either way. Not saved here. */
-async function postOwnerComment(ctx: Ctx, found: Loop, login: string, raw: string, now: Date, problem: LoopReviewProblem | null = null): Promise<{ loop: Loop; comment: LoopComment; delivery: string }> {
+export async function postOwnerComment(ctx: Ctx, found: Loop, login: string, raw: string, now: Date, problem: LoopReviewProblem | null = null): Promise<{ loop: Loop; comment: LoopComment; delivery: string }> {
   const at = now.toISOString();
   const text = maskSecrets(raw);
   const comment: LoopComment = { id: randomUUID().slice(0, 8), text, from: login, at, sentNow: false, deliveredAt: null, reply: null, repliedAt: null, ...(problem ? { problem } : {}) };

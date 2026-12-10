@@ -1221,6 +1221,8 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   reviews?: LoopReviewOrder[];
   /** Reviews the owner asked for of projects' tasks, on this PC: agentctl starts a reviewer in a session's folder (only with messages on). */
   taskReviews?: import('./taskReview').TaskReviewOrder[];
+  /** Reviews the owner asked for of projects' locks, on this PC: as taskReviews, with agentctl locks review-run. */
+  lockReviews?: import('./lockReview').LockReviewOrder[];
   /** Projects whose tasks with no effort points this PC should guess: agentctl tasks estimate, with no window (only with messages on). */
   taskEstimates?: import('./tasks').TaskEstimateOrder[];
   /** Settings for the projects of this PC's sessions: agentctl writes them into each project's .claude/settings.local.json. */
