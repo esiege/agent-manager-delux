@@ -1,6 +1,6 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **32** · Updated: **2026-12-09**
+Instructions version: **33** · Updated: **2026-12-09**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
@@ -8,10 +8,15 @@ Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks wh
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
 
+### Version 33 · 2026-12-09
+
+- **One name per lock, the same everywhere.** The **Locks** tab counts jobs with different lock names as different locks, so `build` in one loop and `unreal build` in another split one process in two. Use the name the project already uses (check its lock or queue script, or another loop's instructions) in every loop and script on the PC.
+- **Name the lock when the loop itself waits**: `agentctl loop status Locked --lock build`, with the same name its jobs use. A bare `Locked` shows on the tab as a wait for no lock in particular. Nothing changes in the `CLAUDE.md` section.
+
 ### Version 32 · 2026-12-09
 
-- **Say which task a queued job is for.** The **Locks** tab now shows, for each lock, what holds it now and for which task, and the tasks that held it most. A job takes the task its queue names: `agentctl loop job queue Build --lock "unreal build" --task T-12` (or `AGENT_MANAGER_TASK` in the queue script's environment). Without one, it takes the story the loop's session is on when it queues the job, which is wrong when the loop has several tasks going. **If this project has a queue or lock script that reports jobs, have it pass the task each job is for**, as well as the process it waits for (`--lock`). The person can also name a lock's process on the tab ("Unreal Engine build") and say what it is.
-- **A loop's answer to your comment comes back to you.** When you ask another loop something (`agentctl loop comment`), its answer is posted into your session as a message, if messages are on for this PC. Don't wait or check the Loops tab for it: carry on, and act on the answer when it arrives.
+- **Say which task a queued job is for.** The **Locks** tab now shows, for each lock, what holds it now and for which task, and the tasks that held it most. The loop that queues a job gives its task's key: `agentctl loop job queue Build --lock build --task T-12` (a script it starts can take it from `AGENT_MANAGER_TASK`). Without one, the job takes the story the loop's session is on when it queues it, which is wrong when the loop has several tasks going. **If this project has a queue or lock script that reports jobs, have it pass the task on**, as well as the lock (`--lock`). The person can also name a lock on the tab and say what it is.
+- **A loop's answer to your comment comes back to you.** When you ask another loop something (`agentctl loop comment`), its answer is posted into your session as a message, if messages are on for this PC. Don't wait or check the Loops tab for it: carry on, and act on the answer when it arrives. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 31 · 2026-12-09
 
@@ -426,7 +431,7 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    A run that ends `Idle:` without naming one needs none: its time was the check it made, Orient.
    A status is one of these, and nothing else: Orient, Plan, Code, Build, Tests, Debug, Profile,
    Review, Commit, Release, Docs, Design, Art, Feedback, Cleanup, Locked (while you wait for
-   something another loop has: an editor, a device, the lock) and Waiting. The manager takes
+   something another loop has: an editor, a device, the lock; name it with `--lock`) and Waiting. The manager takes
    common other words as them ("testing" is Tests, "deploy" is Release, "Build: the letters fix"
    is Build) and refuses anything else, such as numbers or item names. What the run did, which
    item and any numbers go in the run's `Run:` line.
@@ -437,16 +442,17 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    runs on its own (a build, tests, a tour, a profile), report it, so the tab shows that time on
    the run instead of an empty bar: queued as "Locked", running as the job's name.
    ```bash
-   job=$(node "$HOME/.agent-manager/agentctl.js" loop job queue Build --lock "unreal build" --task T-12)   # prints only the job id
+   job=$(node "$HOME/.agent-manager/agentctl.js" loop job queue Build --lock build --task T-12)   # prints only the job id
    ```
    `--lock` (or `AGENT_MANAGER_LOCK`) names the lock the job waits for: the process jobs take
-   turns at, such as the Unreal Engine build, the editor or a device. Jobs on one PC with the
-   same name wait for each other, whatever their kind, and the **Locks** tab shows each lock
-   apart: who waited for it, how long, and what held it. Without a name, each kind of job of a
-   project on a PC (its Build jobs, its Tests jobs) is taken as one process. A loop that waits
-   itself names it the same way: `loop status Locked --lock "unreal editor"`. `--task` (or
-   `AGENT_MANAGER_TASK`) names the task the job is for, so the tab shows which task holds the
-   lock; without it, the job takes the story the session is on when it's queued.
+   turns at, such as the Unreal Engine build, the editor or a device. Give each process one
+   name, the same in every loop and script on the PC: jobs with the same name wait for each
+   other, whatever their kind, and the **Locks** tab shows each lock apart (who waited for it,
+   how long, what held it and for which task). Without a name, each kind of job of a project on
+   a PC (its Build jobs, its Tests jobs) is taken as one process. A loop that waits itself
+   names it too, with the name its jobs use: `loop status Locked --lock build`. `--task` (or
+   `AGENT_MANAGER_TASK`) gives the key of the task the job is for; without it, the job takes
+   the story the session is on when it's queued, which may be another of the loop's tasks.
    Then whatever runs the job (the lock or queue script) says when it gets the lock and starts,
    and when it's over:
    ```bash
