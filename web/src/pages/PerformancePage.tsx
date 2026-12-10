@@ -24,6 +24,7 @@ import { GameSections } from '../components/GameSections';
 import { machineLabel } from '../components/MachineName';
 import { MergeMachines } from '../components/MergeMachines';
 import { PageHeader } from '../components/PageHeader';
+import { SortTh, useTableSort } from '../components/SortTh';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
@@ -144,6 +145,20 @@ function Compare({ rows, by, onBy, merge }: { rows: GroupRow[]; by: GroupBy; onB
     name: r.name,
     fps: Number((r.stats.avgFps ?? 0).toFixed(1)),
   }));
+  const { rows: sorted, sort } = useTableSort(rows, {
+    name: (r) => r.name,
+    sessions: (r) => r.sessions,
+    machines: (r) => r.machines,
+    crashes: (r) => r.crashes,
+    errors: (r) => r.stats.errors + r.stats.ensures,
+    time: (r) => r.stats.seconds,
+    fps: (r) => r.stats.avgFps,
+    p95: (r) => r.stats.frameMsP95,
+    p99: (r) => r.stats.frameMsP99,
+    max: (r) => r.stats.frameMsMax,
+    hitches: (r) => r.stats.hitchesPerMinute,
+    memory: (r) => r.stats.memoryMbMax,
+  });
   return (
     <Section
       title={`By ${GROUP_LABEL[by].toLowerCase()}`}
@@ -175,26 +190,52 @@ function Compare({ rows, by, onBy, merge }: { rows: GroupRow[]; by: GroupBy; onB
           barProps={{ radius: [0, 4, 4, 0] }}
         />
       )}
-      <Table.ScrollContainer minWidth={760} type="native">
+      <Table.ScrollContainer minWidth={940} type="native">
         <Table mt="sm" fz="sm" verticalSpacing={4} aria-label={`Performance by ${GROUP_LABEL[by].toLowerCase()}`}>
           <Table.Thead>
             <Table.Tr>
-              <Table.Th>{GROUP_LABEL[by]}</Table.Th>
-              <Table.Th ta="right">Sessions</Table.Th>
-              {by !== 'machine' && <Table.Th ta="right">Machines</Table.Th>}
-              <Table.Th ta="right">Crashes</Table.Th>
-              <Table.Th ta="right">Errors</Table.Th>
-              <Table.Th ta="right">Time</Table.Th>
-              <Table.Th ta="right">Avg FPS</Table.Th>
-              <Table.Th ta="right">p95 frame</Table.Th>
-              <Table.Th ta="right">p99 frame</Table.Th>
-              <Table.Th ta="right">Slowest frame</Table.Th>
-              <Table.Th ta="right">Hitches/min</Table.Th>
-              <Table.Th ta="right">Peak memory</Table.Th>
+              <SortTh sort={sort} col="name">
+                {GROUP_LABEL[by]}
+              </SortTh>
+              <SortTh sort={sort} col="sessions" ta="right">
+                Sessions
+              </SortTh>
+              {by !== 'machine' && (
+                <SortTh sort={sort} col="machines" ta="right">
+                  Machines
+                </SortTh>
+              )}
+              <SortTh sort={sort} col="crashes" ta="right">
+                Crashes
+              </SortTh>
+              <SortTh sort={sort} col="errors" ta="right">
+                Errors
+              </SortTh>
+              <SortTh sort={sort} col="time" ta="right">
+                Time
+              </SortTh>
+              <SortTh sort={sort} col="fps" ta="right">
+                Avg FPS
+              </SortTh>
+              <SortTh sort={sort} col="p95" ta="right">
+                p95 frame
+              </SortTh>
+              <SortTh sort={sort} col="p99" ta="right">
+                p99 frame
+              </SortTh>
+              <SortTh sort={sort} col="max" ta="right">
+                Slowest frame
+              </SortTh>
+              <SortTh sort={sort} col="hitches" ta="right">
+                Hitches/min
+              </SortTh>
+              <SortTh sort={sort} col="memory" ta="right">
+                Peak memory
+              </SortTh>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody style={NUMERIC}>
-            {rows.map((r) => (
+            {sorted.map((r) => (
               <Table.Tr key={r.name}>
                 <Table.Td>{r.name}</Table.Td>
                 <Table.Td ta="right">{r.sessions}</Table.Td>

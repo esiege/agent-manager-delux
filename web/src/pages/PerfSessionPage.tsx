@@ -3,7 +3,7 @@
 import '@mantine/charts/styles.css';
 
 import { LineChart, type LineChartSeries } from '@mantine/charts';
-import { LIMITS, PERF_SAMPLE_DAYS, perfSessionStatus, perfStats, type PerfSessionDetailResponse } from '@agent-manager-delux/shared';
+import { LIMITS, PERF_SAMPLE_DAYS, perfSessionStatus, perfStats, type PerfErrorSeen, type PerfHitch, type PerfSessionDetailResponse } from '@agent-manager-delux/shared';
 import { Alert, Anchor, Badge, Code, Group, SimpleGrid, Stack, Table, Text } from '@mantine/core';
 import { IconAlertTriangle, IconInfoCircle } from '@tabler/icons-react';
 import { useMemo, useState } from 'react';
@@ -11,6 +11,7 @@ import { Link, useSearchParams } from 'react-router';
 import { JsonBlock } from '../components/JsonBlock';
 import { MachineName, machineLabel } from '../components/MachineName';
 import { PageHeader } from '../components/PageHeader';
+import { SortTh, useTableSort } from '../components/SortTh';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
@@ -27,6 +28,7 @@ import {
   hardwareLine,
   metricNames,
   type ChartPoint,
+  type SceneRow,
 } from '../lib/perf';
 import { formatAbsolute } from '../lib/time';
 import { usePolling } from '../lib/usePolling';
@@ -273,36 +275,7 @@ export function PerfSessionPage() {
 
           {(scenes.length > 1 || scenes[0]?.scene !== '(no scene)') && (
             <Section title="Scenes" description="How each level, scene or menu ran, slowest first.">
-              <Table.ScrollContainer minWidth={640} type="native">
-                <Table fz="sm" verticalSpacing={4} aria-label="Performance by scene">
-                  <Table.Thead>
-                    <Table.Tr>
-                      <Table.Th>Scene</Table.Th>
-                      <Table.Th ta="right">Time</Table.Th>
-                      <Table.Th ta="right">Avg FPS</Table.Th>
-                      <Table.Th ta="right">p95 frame</Table.Th>
-                      <Table.Th ta="right">p99 frame</Table.Th>
-                      <Table.Th ta="right">Slowest frame</Table.Th>
-                      <Table.Th ta="right">Hitches/min</Table.Th>
-                      <Table.Th ta="right">Peak memory</Table.Th>
-                    </Table.Tr>
-                  </Table.Thead>
-                  <Table.Tbody style={NUMERIC}>
-                    {scenes.map((r) => (
-                      <Table.Tr key={r.scene}>
-                        <Table.Td>{r.scene}</Table.Td>
-                        <Table.Td ta="right">{formatDuration(r.stats.seconds)}</Table.Td>
-                        <Table.Td ta="right">{formatFps(r.stats.avgFps)}</Table.Td>
-                        <Table.Td ta="right">{formatMs(r.stats.frameMsP95)}</Table.Td>
-                        <Table.Td ta="right">{formatMs(r.stats.frameMsP99)}</Table.Td>
-                        <Table.Td ta="right">{formatMs(r.stats.frameMsMax)}</Table.Td>
-                        <Table.Td ta="right">{formatRate(r.stats.hitchesPerMinute)}</Table.Td>
-                        <Table.Td ta="right">{formatMb(r.stats.memoryMbMax)}</Table.Td>
-                      </Table.Tr>
-                    ))}
-                  </Table.Tbody>
-                </Table>
-              </Table.ScrollContainer>
+              <ScenesTable scenes={scenes} />
             </Section>
           )}
         </Stack>
@@ -314,32 +287,7 @@ export function PerfSessionPage() {
             title="Worst hitches"
             description={`The slowest single frames the game reported, worst first${hitches.length >= LIMITS.perfHitchesKept ? ` (the worst ${LIMITS.perfHitchesKept})` : ''}. The thread with the most time in the frame is the one to look at.`}
           >
-            <Table.ScrollContainer minWidth={560} type="native">
-              <Table fz="sm" verticalSpacing={4} aria-label="Worst hitches">
-                <Table.Thead>
-                  <Table.Tr>
-                    <Table.Th>At</Table.Th>
-                    <Table.Th>Scene</Table.Th>
-                    <Table.Th ta="right">Frame</Table.Th>
-                    <Table.Th ta="right">Game thread</Table.Th>
-                    <Table.Th ta="right">Render thread</Table.Th>
-                    <Table.Th ta="right">GPU</Table.Th>
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody style={NUMERIC}>
-                  {hitches.map((h) => (
-                    <Table.Tr key={h.t}>
-                      <Table.Td>{formatClock(h.t)}</Table.Td>
-                      <Table.Td>{h.scene ?? '–'}</Table.Td>
-                      <Table.Td ta="right">{formatMs(h.frameMs)}</Table.Td>
-                      <Table.Td ta="right">{formatMs(h.gameMs)}</Table.Td>
-                      <Table.Td ta="right">{formatMs(h.renderMs)}</Table.Td>
-                      <Table.Td ta="right">{formatMs(h.gpuMs)}</Table.Td>
-                    </Table.Tr>
-                  ))}
-                </Table.Tbody>
-              </Table>
-            </Table.ScrollContainer>
+            <HitchesTable hitches={hitches} />
           </Section>
         </Stack>
       )}
@@ -355,38 +303,7 @@ export function PerfSessionPage() {
                 The game counted them but didn&apos;t send the messages.
               </Text>
             ) : (
-              <Table.ScrollContainer minWidth={560} type="native">
-                <Table fz="sm" verticalSpacing={4} aria-label="Errors">
-                  <Table.Thead>
-                    <Table.Tr>
-                      <Table.Th>First at</Table.Th>
-                      <Table.Th>Kind</Table.Th>
-                      <Table.Th>Scene</Table.Th>
-                      <Table.Th>Message</Table.Th>
-                      <Table.Th ta="right">Times</Table.Th>
-                    </Table.Tr>
-                  </Table.Thead>
-                  <Table.Tbody>
-                    {errors.map((e) => (
-                      <Table.Tr key={`${e.kind}:${e.message}`}>
-                        <Table.Td style={NUMERIC}>{formatClock(e.t)}</Table.Td>
-                        <Table.Td>
-                          <Badge color={e.kind === 'warning' ? 'yellow' : e.kind === 'ensure' ? 'orange' : 'red'} variant="light" radius="sm" tt="none" size="sm">
-                            {e.kind}
-                          </Badge>
-                        </Table.Td>
-                        <Table.Td>{e.scene ?? '–'}</Table.Td>
-                        <Table.Td style={{ overflowWrap: 'anywhere' }}>
-                          <Code style={{ whiteSpace: 'pre-wrap' }}>{e.message}</Code>
-                        </Table.Td>
-                        <Table.Td ta="right" style={NUMERIC}>
-                          {e.count.toLocaleString()}
-                        </Table.Td>
-                      </Table.Tr>
-                    ))}
-                  </Table.Tbody>
-                </Table>
-              </Table.ScrollContainer>
+              <ErrorsTable errors={errors} />
             )}
           </Section>
         </Stack>
@@ -400,5 +317,171 @@ export function PerfSessionPage() {
         </Stack>
       )}
     </>
+  );
+}
+
+function ScenesTable({ scenes }: { scenes: SceneRow[] }) {
+  const { rows, sort } = useTableSort(scenes, {
+    scene: (r) => r.scene,
+    time: (r) => r.stats.seconds,
+    fps: (r) => r.stats.avgFps,
+    p95: (r) => r.stats.frameMsP95,
+    p99: (r) => r.stats.frameMsP99,
+    max: (r) => r.stats.frameMsMax,
+    hitches: (r) => r.stats.hitchesPerMinute,
+    memory: (r) => r.stats.memoryMbMax,
+  });
+  return (
+    <Table.ScrollContainer minWidth={760} type="native">
+      <Table fz="sm" verticalSpacing={4} aria-label="Performance by scene">
+        <Table.Thead>
+          <Table.Tr>
+            <SortTh sort={sort} col="scene">
+              Scene
+            </SortTh>
+            <SortTh sort={sort} col="time" ta="right">
+              Time
+            </SortTh>
+            <SortTh sort={sort} col="fps" ta="right">
+              Avg FPS
+            </SortTh>
+            <SortTh sort={sort} col="p95" ta="right">
+              p95 frame
+            </SortTh>
+            <SortTh sort={sort} col="p99" ta="right">
+              p99 frame
+            </SortTh>
+            <SortTh sort={sort} col="max" ta="right">
+              Slowest frame
+            </SortTh>
+            <SortTh sort={sort} col="hitches" ta="right">
+              Hitches/min
+            </SortTh>
+            <SortTh sort={sort} col="memory" ta="right">
+              Peak memory
+            </SortTh>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody style={NUMERIC}>
+          {rows.map((r) => (
+            <Table.Tr key={r.scene}>
+              <Table.Td>{r.scene}</Table.Td>
+              <Table.Td ta="right">{formatDuration(r.stats.seconds)}</Table.Td>
+              <Table.Td ta="right">{formatFps(r.stats.avgFps)}</Table.Td>
+              <Table.Td ta="right">{formatMs(r.stats.frameMsP95)}</Table.Td>
+              <Table.Td ta="right">{formatMs(r.stats.frameMsP99)}</Table.Td>
+              <Table.Td ta="right">{formatMs(r.stats.frameMsMax)}</Table.Td>
+              <Table.Td ta="right">{formatRate(r.stats.hitchesPerMinute)}</Table.Td>
+              <Table.Td ta="right">{formatMb(r.stats.memoryMbMax)}</Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
+  );
+}
+
+function HitchesTable({ hitches }: { hitches: PerfHitch[] }) {
+  const { rows, sort } = useTableSort(hitches, {
+    at: (h) => h.t,
+    scene: (h) => h.scene,
+    frame: (h) => h.frameMs,
+    game: (h) => h.gameMs,
+    render: (h) => h.renderMs,
+    gpu: (h) => h.gpuMs,
+  });
+  return (
+    <Table.ScrollContainer minWidth={640} type="native">
+      <Table fz="sm" verticalSpacing={4} aria-label="Worst hitches">
+        <Table.Thead>
+          <Table.Tr>
+            <SortTh sort={sort} col="at">
+              At
+            </SortTh>
+            <SortTh sort={sort} col="scene">
+              Scene
+            </SortTh>
+            <SortTh sort={sort} col="frame" ta="right">
+              Frame
+            </SortTh>
+            <SortTh sort={sort} col="game" ta="right">
+              Game thread
+            </SortTh>
+            <SortTh sort={sort} col="render" ta="right">
+              Render thread
+            </SortTh>
+            <SortTh sort={sort} col="gpu" ta="right">
+              GPU
+            </SortTh>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody style={NUMERIC}>
+          {rows.map((h) => (
+            <Table.Tr key={h.t}>
+              <Table.Td>{formatClock(h.t)}</Table.Td>
+              <Table.Td>{h.scene ?? '–'}</Table.Td>
+              <Table.Td ta="right">{formatMs(h.frameMs)}</Table.Td>
+              <Table.Td ta="right">{formatMs(h.gameMs)}</Table.Td>
+              <Table.Td ta="right">{formatMs(h.renderMs)}</Table.Td>
+              <Table.Td ta="right">{formatMs(h.gpuMs)}</Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
+  );
+}
+
+function ErrorsTable({ errors }: { errors: PerfErrorSeen[] }) {
+  const { rows, sort } = useTableSort(errors, {
+    at: (e) => e.t,
+    kind: (e) => e.kind,
+    scene: (e) => e.scene,
+    message: (e) => e.message,
+    times: (e) => e.count,
+  });
+  return (
+    <Table.ScrollContainer minWidth={600} type="native">
+      <Table fz="sm" verticalSpacing={4} aria-label="Errors">
+        <Table.Thead>
+          <Table.Tr>
+            <SortTh sort={sort} col="at">
+              First at
+            </SortTh>
+            <SortTh sort={sort} col="kind">
+              Kind
+            </SortTh>
+            <SortTh sort={sort} col="scene">
+              Scene
+            </SortTh>
+            <SortTh sort={sort} col="message">
+              Message
+            </SortTh>
+            <SortTh sort={sort} col="times" ta="right">
+              Times
+            </SortTh>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {rows.map((e) => (
+            <Table.Tr key={`${e.kind}:${e.message}`}>
+              <Table.Td style={NUMERIC}>{formatClock(e.t)}</Table.Td>
+              <Table.Td>
+                <Badge color={e.kind === 'warning' ? 'yellow' : e.kind === 'ensure' ? 'orange' : 'red'} variant="light" radius="sm" tt="none" size="sm">
+                  {e.kind}
+                </Badge>
+              </Table.Td>
+              <Table.Td>{e.scene ?? '–'}</Table.Td>
+              <Table.Td style={{ overflowWrap: 'anywhere' }}>
+                <Code style={{ whiteSpace: 'pre-wrap' }}>{e.message}</Code>
+              </Table.Td>
+              <Table.Td ta="right" style={NUMERIC}>
+                {e.count.toLocaleString()}
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
   );
 }

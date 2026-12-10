@@ -29,6 +29,7 @@ import { ExportMenu } from '../components/ExportMenu';
 import { JsonBlock } from '../components/JsonBlock';
 import { PermissionPrompts } from '../components/PermissionPrompts';
 import { SendMessage } from '../components/SendMessage';
+import { SortTh, useTableSort } from '../components/SortTh';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { AGENTS_POLL_MS } from '../hooks/useAgentsFeed';
@@ -385,7 +386,15 @@ function modelText(agent: AgentView): ReactNode {
 
 /** Every token the session and its sub-agents used, per model. */
 function TokensByModel({ agent, subAgents }: { agent: AgentView; subAgents: AgentView[] }) {
-  const rows = [agent, ...subAgents].reduce<TokenUsage[]>((sum, a) => mergeUsage(sum, a.usageTotals ?? []), []);
+  const all = useMemo(() => [agent, ...subAgents].reduce<TokenUsage[]>((sum, a) => mergeUsage(sum, a.usageTotals ?? []), []), [agent, subAgents]);
+  const { rows, sort } = useTableSort(all, {
+    model: (u) => modelLabel(u.model),
+    input: (u) => u.input,
+    output: (u) => u.output,
+    write: (u) => u.cacheWrite,
+    total: (u) => totalTokens(u),
+    reads: (u) => u.cacheRead,
+  });
   if (rows.length === 0) return null;
   const sum = (f: (u: TokenUsage) => number) => rows.reduce((n, u) => n + f(u), 0);
   const num = { ta: 'right' as const, style: { whiteSpace: 'nowrap' as const } };
@@ -398,12 +407,24 @@ function TokensByModel({ agent, subAgents }: { agent: AgentView; subAgents: Agen
         <Table fz="sm" verticalSpacing={4} aria-label="Tokens by model">
           <Table.Thead>
             <Table.Tr>
-              <Table.Th>Model</Table.Th>
-              <Table.Th {...num}>Input</Table.Th>
-              <Table.Th {...num}>Output</Table.Th>
-              <Table.Th {...num}>Cache write</Table.Th>
-              <Table.Th {...num}>Total</Table.Th>
-              <Table.Th {...num}>Cache reads, apart</Table.Th>
+              <SortTh sort={sort} col="model">
+                Model
+              </SortTh>
+              <SortTh sort={sort} col="input" {...num}>
+                Input
+              </SortTh>
+              <SortTh sort={sort} col="output" {...num}>
+                Output
+              </SortTh>
+              <SortTh sort={sort} col="write" {...num}>
+                Cache write
+              </SortTh>
+              <SortTh sort={sort} col="total" {...num}>
+                Total
+              </SortTh>
+              <SortTh sort={sort} col="reads" {...num}>
+                Cache reads, apart
+              </SortTh>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>

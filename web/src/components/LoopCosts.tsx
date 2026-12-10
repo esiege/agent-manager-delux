@@ -15,6 +15,8 @@ import { flashState } from '../lib/flash';
 import { modelLabel } from '../lib/labels';
 import { modelRank, perTask, perWorkRun, UNKNOWN_MODEL, type LoopCosts as Costs, type LoopRow, type LoopStats, type ModelRow } from '../lib/loopCosts';
 import { formatCount, formatHours, type Bucket } from '../lib/reporting';
+import type { SortValue } from '../lib/tableSort';
+import { SortTh, useTableSort, type TableSort } from './SortTh';
 
 /** A loop's card on the Loops tab, opened and highlighted. */
 const loopPath = (l: LoopView) => `/loops?${new URLSearchParams({ ...(l.project ? { project: l.project } : {}), id: l.id })}`;
@@ -53,9 +55,9 @@ const BAR_LOOK = {
   barProps: { stroke: 'var(--mantine-color-body)', strokeWidth: 1 },
 } as const;
 
-function Head({ children, tip }: { children: ReactNode; tip?: string }) {
+function Head({ children, tip, sort, col }: { children: ReactNode; tip?: string; sort: TableSort<string>; col: string }) {
   return (
-    <Table.Th ta="right" style={{ whiteSpace: 'nowrap' }}>
+    <SortTh sort={sort} col={col} ta="right" style={{ whiteSpace: 'nowrap' }}>
       {tip ? (
         <Tooltip label={tip} multiline maw={300} openDelay={300}>
           <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>{children}</span>
@@ -63,9 +65,25 @@ function Head({ children, tip }: { children: ReactNode; tip?: string }) {
       ) : (
         children
       )}
-    </Table.Th>
+    </SortTh>
   );
 }
+
+/** What each column of a line's cells sorts by: the same for a model, a loop and a loop's model. */
+const share = (part: number, whole: number) => (whole ? part / whole : null);
+const STAT_SORT = {
+  runs: (s: LoopStats) => s.runs || null,
+  idle: (s: LoopStats) => (s.runs ? s.idleRuns / s.runs : null),
+  perRun: (s: LoopStats) => (s.runs - s.idleRuns ? s.workHours / (s.runs - s.idleRuns) : null),
+  tasks: (s: LoopStats) => s.tasks || null,
+  done: (s: LoopStats) => s.results || null,
+  tokens: (s: LoopStats) => s.spend.tokens || null,
+  perWorkRun: (s: LoopStats) => perWorkRun(s, s.spend.tokens),
+  perTask: (s: LoopStats) => perTask(s, s.spend.tokens),
+  sub: (s: LoopStats) => share(s.byKind.subagents.tokens, s.spend.tokens),
+  between: (s: LoopStats) => share(s.byKind.between.tokens, s.spend.tokens),
+  manager: (s: LoopStats) => (s.managerTokens ? share(s.managerTokens, s.spend.tokens) : null),
+} satisfies Record<string, (s: LoopStats) => SortValue>;
 
 function Stat({ label, value, note }: { label: string; value: string; note?: ReactNode }) {
   return (
@@ -161,12 +179,14 @@ function Cells({ s }: { s: LoopStats }) {
   );
 }
 
-function StatHeads({ first, second, secondTip, extra }: { first: string; second?: string; secondTip?: string; extra?: ReactNode }) {
+function StatHeads({ sort, first, second, secondTip, extra }: { sort: TableSort<string>; first: string; second?: string; secondTip?: string; extra?: ReactNode }) {
   return (
     <Table.Tr>
-      <Table.Th>{first}</Table.Th>
+      <SortTh sort={sort} col="first">
+        {first}
+      </SortTh>
       {second && (
-        <Table.Th>
+        <SortTh sort={sort} col="second">
           {secondTip ? (
             <Tooltip label={secondTip} multiline maw={300} openDelay={300}>
               <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>{second}</span>
@@ -174,20 +194,20 @@ function StatHeads({ first, second, secondTip, extra }: { first: string; second?
           ) : (
             second
           )}
-        </Table.Th>
+        </SortTh>
       )}
       {extra}
-      <Head tip="Runs that ended in the period.">Runs</Head>
-      <Head tip="Runs that had nothing to do (an Idle: line, or loop end --idle).">Idle</Head>
-      <Head tip="How long a run with work took, on average.">Per run</Head>
-      <Head tip="Tasks closed, as the Tasks tab credits them.">Tasks</Head>
-      <Head tip="Reports of finished work (a commit, or agentctl done), from the loop's session and its sub-agents.">Done</Head>
-      <Head tip="Everything the loop used: its runs, its session between runs, and the sub-agents it started. Input, output and cache writes, and cache reads (calculated).">Tokens</Head>
-      <Head tip="Tokens per run with work.">Per work run</Head>
-      <Head tip="Tokens per task closed.">Per task</Head>
-      <Head tip="The share of its tokens its sub-agents used, and how many a run started, from its kept runs. Hover a value for their time and the models they ran on: a sub-agent runs on the model its definition or its caller names, else on the session's.">Sub-agents</Head>
-      <Head tip="The share its session used outside a run: woken by a job that ended, a message or a compaction, without a loop run. The Loops tab's run tokens count this and the sub-agents too.">Between runs</Head>
-      <Head tip="The share of its tokens used only because of Agent Manager Delux, already counted in its tokens: its CLAUDE.md section, read with every request; the agentctl calls and what they print; and the extra requests made only to carry on after an agentctl call in a step of its own. Counted on PCs with the newest agentctl.">Manager</Head>
+      <Head sort={sort} col="runs" tip="Runs that ended in the period.">Runs</Head>
+      <Head sort={sort} col="idle" tip="Runs that had nothing to do (an Idle: line, or loop end --idle).">Idle</Head>
+      <Head sort={sort} col="perRun" tip="How long a run with work took, on average.">Per run</Head>
+      <Head sort={sort} col="tasks" tip="Tasks closed, as the Tasks tab credits them.">Tasks</Head>
+      <Head sort={sort} col="done" tip="Reports of finished work (a commit, or agentctl done), from the loop's session and its sub-agents.">Done</Head>
+      <Head sort={sort} col="tokens" tip="Everything the loop used: its runs, its session between runs, and the sub-agents it started. Input, output and cache writes, and cache reads (calculated).">Tokens</Head>
+      <Head sort={sort} col="perWorkRun" tip="Tokens per run with work.">Per work run</Head>
+      <Head sort={sort} col="perTask" tip="Tokens per task closed.">Per task</Head>
+      <Head sort={sort} col="sub" tip="The share of its tokens its sub-agents used, and how many a run started, from its kept runs. Hover a value for their time and the models they ran on: a sub-agent runs on the model its definition or its caller names, else on the session's.">Sub-agents</Head>
+      <Head sort={sort} col="between" tip="The share its session used outside a run: woken by a job that ended, a message or a compaction, without a loop run. The Loops tab's run tokens count this and the sub-agents too.">Between runs</Head>
+      <Head sort={sort} col="manager" tip="The share of its tokens used only because of Agent Manager Delux, already counted in its tokens: its CLAUDE.md section, read with every request; the agentctl calls and what they print; and the extra requests made only to carry on after an agentctl call in a step of its own. Counted on PCs with the newest agentctl.">Manager</Head>
     </Table.Tr>
   );
 }
@@ -204,18 +224,25 @@ function onFor(m: ModelRow): { text: string; early: boolean } {
 }
 
 function ModelTable({ costs }: { costs: Costs }) {
+  const { rows, sort } = useTableSort(costs.models, {
+    ...STAT_SORT,
+    first: (m) => nameOf(m.model),
+    second: (m) => m.loops,
+    on: (m) => (m.firstAt === null || m.lastAt === null ? null : m.lastAt - m.firstAt),
+  });
   return (
     <Table.ScrollContainer minWidth={1080} type="native">
       <Table fz="sm" verticalSpacing={6} highlightOnHover aria-label="Loops by the model they ran on">
         <Table.Thead>
           <StatHeads
+            sort={sort}
             first="Model"
             second="Loops"
-            extra={<Head tip="From the first to the last report counted on it in the period. Under a day is too early to judge: the first runs after a change write the whole context to the cache again.">On it</Head>}
+            extra={<Head sort={sort} col="on" tip="From the first to the last report counted on it in the period. Under a day is too early to judge: the first runs after a change write the whole context to the cache again.">On it</Head>}
           />
         </Table.Thead>
         <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
-          {costs.models.map((m) => {
+          {rows.map((m) => {
             const on = onFor(m);
             return (
               <Table.Tr key={m.model}>
@@ -242,19 +269,25 @@ function ModelTable({ costs }: { costs: Costs }) {
 }
 
 function LoopTable({ costs }: { costs: Costs }) {
+  const { rows, sort } = useTableSort(costs.loops, {
+    ...STAT_SORT,
+    first: (l) => l.name,
+    second: (l) => (l.model ? nameOf(l.model) : null),
+  });
   return (
     // As tall as the screen below the header at most, so its column names stay in sight while it scrolls.
     <Table.ScrollContainer minWidth={1080} maxHeight="calc(100dvh - 160px)" type="native">
       <Table fz="sm" verticalSpacing={6} highlightOnHover stickyHeader aria-label="Each loop's tokens and work">
         <Table.Thead style={{ zIndex: 2 }}>
           <StatHeads
+            sort={sort}
             first="Loop"
             second="Model"
             secondTip="The model its session is on, and the effort its runs ran at. Effort comes from its kept runs: before them, it's the earliest kept run's. A loop on more than one in the period has a line for each under it."
           />
         </Table.Thead>
         <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
-          {costs.loops.map((l) => (
+          {rows.map((l) => (
             <Fragment key={l.loop.id}>
               <Table.Tr id={`loop-cost-${l.loop.id}`}>
                 <Table.Td>

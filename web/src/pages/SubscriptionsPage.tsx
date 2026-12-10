@@ -33,6 +33,7 @@ import { Link } from 'react-router';
 import { CopyIcon } from '../components/Copy';
 import { LoopTag } from '../components/LoopTag';
 import { PageHeader } from '../components/PageHeader';
+import { SortedRows, SortTh } from '../components/SortTh';
 import { SubscriptionHours } from '../components/SubscriptionHours';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime } from '../components/Time';
@@ -364,50 +365,80 @@ export function SubscriptionsPage() {
           <WhereLoopsGo automatic={settings.failover} priority={settings.priority ?? 'soonest-reset'} ranked={ranked} names={names} />
         </Paper>
         <Table.ScrollContainer minWidth={860}>
-          <Table verticalSpacing="sm">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Account</Table.Th>
-                <Table.Th>Ready on your PCs</Table.Th>
-                <Table.Th>Use</Table.Th>
-                <Table.Th>
-                  <Tooltip label="Loops leave it at this much of its 5-hour or weekly limit: the rest is yours" multiline w={260}>
-                    <span>Cap</span>
-                  </Tooltip>
-                </Table.Th>
-                <Table.Th>Loops on it now</Table.Th>
-                <Table.Th />
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {[...plans, ...keys].map((s) => {
-                const r = rank.get(s.id);
-                return (
-                  <AccountRow
-                    key={s.id}
-                    sub={s}
-                    usage={usage.get(s.id)}
-                    rank={r ?? null}
-                    best={automatic && best === s.id}
-                    next={automatic && Boolean(best) && r?.place === 1 && !r.fullUntil}
-                    now={now}
-                    loops={s.apiKey ? null : loopsOn(s.id)}
-                    names={names}
-                    saving={saving}
-                    reviews={reviewKey?.id === s.id}
-                    signIns={signIns.filter((x) => x.subscription === s.id)}
-                    machines={machines}
-                    ping={pings.get(s.id)}
-                    onCheck={() => void checkNow(s)}
-                    onRename={(name) => rename(s, name)}
-                    onCap={(cap) => setCap(s, cap)}
-                    onRemove={() => remove(s)}
-                    onSignIn={(machine) => void signIn(s, machine)}
-                  />
-                );
-              })}
-            </Table.Tbody>
-          </Table>
+          <SortedRows
+            rows={[...plans, ...keys]}
+            by={{
+              account: (s) => s.name,
+              ready: (s) => {
+                const variable = subscriptionVar(s.id);
+                if (!variable) return null;
+                const mine = signIns.filter((x) => x.subscription === s.id);
+                return machines.filter((m) => pcStatus(variable, m, mine.find((r) => r.machine === m.machine), Boolean(s.apiKey)).kind === 'ready').length;
+              },
+              // How much of its weekly limit is used, while that week lasts.
+              use: (s) => {
+                const week = usage.get(s.id)?.sevenDay;
+                return week && Date.parse(week.resetsAt) > now ? week.usedPercent : null;
+              },
+              cap: (s) => rank.get(s.id)?.cap ?? null,
+              loops: (s) => (s.apiKey ? null : loopsOn(s.id).length),
+            }}
+          >
+            {(rows, sort) => (
+              <Table verticalSpacing="sm">
+                <Table.Thead>
+                  <Table.Tr>
+                    <SortTh sort={sort} col="account">
+                      Account
+                    </SortTh>
+                    <SortTh sort={sort} col="ready">
+                      Ready on your PCs
+                    </SortTh>
+                    <SortTh sort={sort} col="use">
+                      Use
+                    </SortTh>
+                    <SortTh sort={sort} col="cap">
+                      <Tooltip label="Loops leave it at this much of its 5-hour or weekly limit: the rest is yours" multiline w={260}>
+                        <span>Cap</span>
+                      </Tooltip>
+                    </SortTh>
+                    <SortTh sort={sort} col="loops">
+                      Loops on it now
+                    </SortTh>
+                    <Table.Th />
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {rows.map((s) => {
+                    const r = rank.get(s.id);
+                    return (
+                      <AccountRow
+                        key={s.id}
+                        sub={s}
+                        usage={usage.get(s.id)}
+                        rank={r ?? null}
+                        best={automatic && best === s.id}
+                        next={automatic && Boolean(best) && r?.place === 1 && !r.fullUntil}
+                        now={now}
+                        loops={s.apiKey ? null : loopsOn(s.id)}
+                        names={names}
+                        saving={saving}
+                        reviews={reviewKey?.id === s.id}
+                        signIns={signIns.filter((x) => x.subscription === s.id)}
+                        machines={machines}
+                        ping={pings.get(s.id)}
+                        onCheck={() => void checkNow(s)}
+                        onRename={(name) => rename(s, name)}
+                        onCap={(cap) => setCap(s, cap)}
+                        onRemove={() => remove(s)}
+                        onSignIn={(machine) => void signIn(s, machine)}
+                      />
+                    );
+                  })}
+                </Table.Tbody>
+              </Table>
+            )}
+          </SortedRows>
         </Table.ScrollContainer>
         {list.length < MAX_SUBSCRIPTIONS && (
           <Group component="form" onSubmit={add} gap="sm" mt="sm" align="flex-end">
@@ -461,34 +492,51 @@ export function SubscriptionsPage() {
           </EmptyState>
         ) : (
           <Table.ScrollContainer minWidth={560}>
-            <Table verticalSpacing="xs">
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Loop</Table.Th>
-                  <Table.Th>PC</Table.Th>
-                  <Table.Th>Running on</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {loops.map((loop) => (
-                  <Table.Tr key={loop.id}>
-                    <Table.Td>
-                      <Text size="sm">{loop.title ?? loop.name}</Text>
-                      <Text size="xs" c="dimmed">
-                        {loop.project ?? 'No project'}
-                        {loop.paused ? ' · paused' : ''}
-                      </Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm">{loop.machine}</Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <RunningOn loop={loop} place={placeOf(loop)} names={names} />
-                    </Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
+            <SortedRows
+              rows={loops}
+              by={{
+                loop: (l) => l.title ?? l.name,
+                pc: (l) => l.machine,
+                on: (l) => (l.agentState === null || l.agentState === 'stopped' ? null : (names[placeOf(l).on] ?? placeOf(l).on)),
+              }}
+            >
+              {(rows, sort) => (
+                <Table verticalSpacing="xs">
+                  <Table.Thead>
+                    <Table.Tr>
+                      <SortTh sort={sort} col="loop">
+                        Loop
+                      </SortTh>
+                      <SortTh sort={sort} col="pc">
+                        PC
+                      </SortTh>
+                      <SortTh sort={sort} col="on">
+                        Running on
+                      </SortTh>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {rows.map((loop) => (
+                      <Table.Tr key={loop.id}>
+                        <Table.Td>
+                          <Text size="sm">{loop.title ?? loop.name}</Text>
+                          <Text size="xs" c="dimmed">
+                            {loop.project ?? 'No project'}
+                            {loop.paused ? ' · paused' : ''}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Text size="sm">{loop.machine}</Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <RunningOn loop={loop} place={placeOf(loop)} names={names} />
+                        </Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+              )}
+            </SortedRows>
           </Table.ScrollContainer>
         )}
       </Section>

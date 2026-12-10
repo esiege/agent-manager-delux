@@ -14,6 +14,7 @@ import { coresLabel, cpuView, percentLabel, type CpuRow, type CpuView } from '..
 import { agentPath, plural } from '../lib/labels';
 import { programLabel } from '../lib/memory';
 import { FREE_COLOR, Figure, GROUP_COLOR, NotBrokenDown, SplitBar, Warning, share } from './MemoryBreakdown';
+import { SortTh, useTableSort } from './SortTh';
 
 /** "the last 61 s", "the last 4 min": the span the shares cover. */
 function spanLabel(seconds: number): string {
@@ -121,32 +122,38 @@ function Rows({ view }: { view: CpuView }) {
   // On a phone the process counts and cores are left out, so the names and shares fit.
   const wide = useMediaQuery('(min-width: 36em)') ?? true;
   const max = Math.max(0.1, ...view.rows.map((r) => r.percent));
-  const ranked = view.rows.filter((r) => r.key !== 'rest' && r.key !== 'system');
+  // The catch-alls stay at the bottom whatever the order.
+  const { rows: ranked, sort } = useTableSort(
+    view.rows.filter((r) => r.key !== 'rest' && r.key !== 'system'),
+    { what: (r) => r.label, processes: (r) => r.processes || null, cpu: (r) => r.percent },
+  );
   const hidden = all ? 0 : Math.max(0, ranked.length - ROWS_SHOWN);
   const shown = [...ranked.slice(0, ranked.length - hidden), ...view.rows.filter((r) => r.key === 'rest' || r.key === 'system')];
   return (
-    <Table.ScrollContainer minWidth={300}>
+    <Table.ScrollContainer minWidth={320}>
       <Table verticalSpacing={6} layout="fixed" fz="sm" aria-label="What uses the CPU">
         <Table.Thead>
           <Table.Tr>
-            <Table.Th>What</Table.Th>
+            <SortTh sort={sort} col="what">
+              What
+            </SortTh>
             {wide && (
-              <Table.Th w={90} ta="right">
+              <SortTh sort={sort} col="processes" w={104} ta="right">
                 Processes
-              </Table.Th>
+              </SortTh>
             )}
             {wide && (
-              <Table.Th w={70} ta="right">
+              <SortTh sort={sort} col="cpu" w={84} ta="right">
                 <Tooltip label="How many cores' worth of work: 1 is one core kept busy the whole time" multiline maw={260}>
                   <span>Cores</span>
                 </Tooltip>
-              </Table.Th>
+              </SortTh>
             )}
-            <Table.Th w={70} ta="right">
+            <SortTh sort={sort} col="cpu" w={84} ta="right">
               <Tooltip label={`Share of the whole PC's CPU, all ${view.cores} threads, over ${spanLabel(view.seconds)}`} multiline maw={260}>
                 <span>CPU</span>
               </Tooltip>
-            </Table.Th>
+            </SortTh>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>

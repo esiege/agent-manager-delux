@@ -13,6 +13,7 @@ import { Link } from 'react-router';
 import { agentPath, plural } from '../lib/labels';
 import { memoryView, programLabel, rowSize, type MemoryGroup, type MemoryRow, type MemoryView } from '../lib/memory';
 import { size } from './ComputerUsage';
+import { SortTh, useTableSort } from './SortTh';
 
 /** Colors by the job they do: Claude Code and other programs are the palette's first two slots; Windows is muted ink. */
 export const GROUP_COLOR: Record<MemoryGroup, string> = {
@@ -176,28 +177,34 @@ function Rows({ view }: { view: MemoryView }) {
   // On a phone the process counts are left out, so the names and amounts fit.
   const wide = useMediaQuery('(min-width: 36em)') ?? true;
   const max = Math.max(1, ...view.rows.map(rowSize));
-  const ranked = view.rows.filter((r) => r.key !== 'rest' && r.key !== 'system');
+  // The catch-alls stay at the bottom whatever the order.
+  const { rows: ranked, sort } = useTableSort(
+    view.rows.filter((r) => r.key !== 'rest' && r.key !== 'system'),
+    { what: (r) => r.label, processes: (r) => r.processes || null, ram: (r) => r.ramBytes, committed: (r) => r.committedBytes },
+  );
   const hidden = all ? 0 : Math.max(0, ranked.length - ROWS_SHOWN);
   const shown = [...ranked.slice(0, ranked.length - hidden), ...view.rows.filter((r) => r.key === 'rest' || r.key === 'system')];
   return (
-    <Table.ScrollContainer minWidth={340}>
+    <Table.ScrollContainer minWidth={360}>
       <Table verticalSpacing={6} layout="fixed" fz="sm" aria-label="What uses the memory">
         <Table.Thead>
           <Table.Tr>
-            <Table.Th>What</Table.Th>
+            <SortTh sort={sort} col="what">
+              What
+            </SortTh>
             {wide && (
-              <Table.Th w={90} ta="right">
+              <SortTh sort={sort} col="processes" w={104} ta="right">
                 Processes
-              </Table.Th>
+              </SortTh>
             )}
-            <Table.Th w={80} ta="right">
+            <SortTh sort={sort} col="ram" w={94} ta="right">
               In RAM
-            </Table.Th>
-            <Table.Th w={92} ta="right">
+            </SortTh>
+            <SortTh sort={sort} col="committed" w={110} ta="right">
               <Tooltip label="What it asked for: in RAM, compressed, or in the page file" multiline maw={260}>
                 <span>Committed</span>
               </Tooltip>
-            </Table.Th>
+            </SortTh>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
