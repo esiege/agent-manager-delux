@@ -1017,6 +1017,12 @@ html {
   --am-loop-7: #9887ef;
 }
 
+/* Chart legends only name the series: hovering one doesn't dim the others (Mantine's charts do
+   that on mouse-enter, and it hides the rest of the stack). */
+.mantine-ChartLegend-legendItem {
+  pointer-events: none;
+}
+
 @media (min-width: 62em) {
   .am-span-2 {
     grid-column: span 2;
