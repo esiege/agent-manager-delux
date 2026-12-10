@@ -7,8 +7,7 @@ import '@mantine/charts/styles.css';
 
 import { BarChart, ChartLegend, ChartTooltip } from '@mantine/charts';
 import { TASK_EFFORT_MAX_DAYS, WORK_GROUP_LABEL, WORK_TYPE_INFO, type TaskEffort, type TaskEffortResponse, type TaskMeasure, type TaskSummary, type WorkGroup } from '@agent-manager-delux/shared';
-import { Alert, Anchor, Button, Code, Group, Paper, SimpleGrid, Stack, Table, Text, Title, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconInfoCircle } from '@tabler/icons-react';
+import { Anchor, Button, Code, Group, Paper, SimpleGrid, Stack, Table, Text, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { useState, type ReactNode } from 'react';
 import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis } from 'recharts';
 import { plural } from '../lib/labels';
@@ -214,82 +213,6 @@ function Tiles({ m, periodText }: { m: Metrics; periodText: string }) {
       />
       <Stat label="Progress" value={t.counted ? `${Math.round((t.allDone / t.counted) * 100)}%` : '–'} note={`${n(t.allDone)} of ${amount(t.counted, m.measure)} done`} />
     </SimpleGrid>
-  );
-}
-
-/** Tasks with no points yet count 0: a PC guesses them a while after they come, or now when asked. */
-function Unestimated({ m, onEstimate }: { m: Metrics; onEstimate: (() => Promise<void>) | null }) {
-  const [asking, setAsking] = useState(false);
-  const [asked, setAsked] = useState(false);
-  const { unestimated, guessed } = m.totals;
-  if (m.measure !== 'points' || (!unestimated && !guessed)) return null;
-  return (
-    <Alert variant="light" color={unestimated ? 'yellow' : 'blue'} icon={<IconInfoCircle size={18} />} mb="md">
-      <Group justify="space-between" wrap="nowrap" align="flex-start" gap="md">
-        <Text size="sm">
-          {unestimated > 0 && (
-            <>
-              <b>{tasksText(unestimated)} have no effort points yet</b>, so they count 0 here. Agents give new tasks points (
-              <Code>agentctl tasks add --effort</Code>); for the rest, a PC with a session of the project guesses them from their title and description, a
-              while after they come in.{' '}
-            </>
-          )}
-          {guessed > 0 && (
-            <>
-              {tasksText(guessed)}' points are guesses from their title and description. Setting the points on a task replaces its guess.
-            </>
-          )}
-        </Text>
-        {unestimated > 0 && onEstimate && (
-          <Button
-            size="xs"
-            variant="light"
-            color="yellow"
-            loading={asking}
-            disabled={asked}
-            style={{ flexShrink: 0 }}
-            onClick={async () => {
-              setAsking(true);
-              try {
-                await onEstimate();
-                setAsked(true);
-              } finally {
-                setAsking(false);
-              }
-            }}
-          >
-            {asked ? 'Asked' : 'Guess them now'}
-          </Button>
-        )}
-      </Group>
-    </Alert>
-  );
-}
-
-/** Set once the person closes the undated-import note: it stays closed in this browser. */
-const NOTES_CLOSED_KEY = 'am-tasks-undated-note-closed';
-
-function Notes({ m }: { m: Metrics }) {
-  const [closed, setClosed] = useState(() => localStorage.getItem(NOTES_CLOSED_KEY) === '1');
-  if (!m.totals.undated || closed) return null;
-  return (
-    <Alert
-      variant="light"
-      color="blue"
-      icon={<IconInfoCircle size={18} />}
-      mb="md"
-      withCloseButton
-      closeButtonLabel="Close"
-      onClose={() => {
-        localStorage.setItem(NOTES_CLOSED_KEY, '1');
-        setClosed(true);
-      }}
-    >
-      <Text size="sm">
-        <b>{tasksText(m.totals.undated)} came in already done</b> from an import that didn't say when they were finished. They count as done from when
-        they arrived, but not in what got done when. Run <Code>agentctl tasks import</Code> on the folder again to date them from the files' history.
-      </Text>
-    </Alert>
   );
 }
 
@@ -726,10 +649,7 @@ export function TaskMetrics({
   onGroup,
   onProject,
   onOpen,
-  onEstimate,
 }: {
-  /** Asks a PC to guess the points of the tasks shown that have none; null when that can't be asked here. */
-  onEstimate: (() => Promise<void>) | null;
   m: Metrics;
   /** By loop, once the loops are loaded. */
   loops: TaskLoopMetrics | null;
@@ -745,8 +665,6 @@ export function TaskMetrics({
 }) {
   return (
     <>
-      <Unestimated m={m} onEstimate={onEstimate} />
-      <Notes m={m} />
       <Tiles m={m} periodText={periodText} />
       {loops && (loops.rows.length > 0 || loops.closedByLoops > 0) && <TaskLoops lm={loops} days={m.days} periodText={periodText} />}
       <OverTime m={m} />
