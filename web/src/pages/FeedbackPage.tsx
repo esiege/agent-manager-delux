@@ -1,7 +1,7 @@
 // Feedback: what agents want your view on. Requests waiting on you are panels you answer in place;
 // ones you've answered show how far the agent has got (viewed, planning, implementing); finished
 // ones from the last week are listed underneath. Tabs at the top pick a status; the filters pick a
-// game, agent, PC or group (a release, say), a search, and the sort order. They live in the URL, so a view can
+// game, loop, agent, PC or group (a release, say), a search, and the sort order. They live in the URL, so a view can
 // be bookmarked. Each section shows a page at a time, so a long list doesn't load every picture at
 // once. At the bottom you choose which email addresses get each new request.
 
@@ -10,7 +10,9 @@ import {
   FEEDBACK_RECENT_DAYS,
   feedbackStatusLabel,
   type Feedback,
+  type FeedbackAgentInfo,
   type FeedbackListResponse,
+  type FeedbackLoop,
 } from '@agent-manager-delux/shared';
 import { Anchor, Badge, Button, Group, Pagination, Paper, Select, SimpleGrid, Stack, Tabs, Text, Title, Tooltip } from '@mantine/core';
 import { IconClockX, IconSearch, IconX } from '@tabler/icons-react';
@@ -48,8 +50,27 @@ const loadFeedback = (signal: AbortSignal) => api.feedback(signal);
 
 const isDone = (f: Feedback) => FEEDBACK_DONE_STATUSES.includes(f.status);
 
-/** Everything a search looks through: the request, its questions, your answer and the notes on its steps. */
-function searchText(f: Feedback): string {
+/**
+ * The loop a request came from, as its card shows it: the one its session ran when it asked or, for
+ * requests from before that was kept, the one it ran last.
+ */
+function loopOf(f: Feedback, agents: Record<string, FeedbackAgentInfo>): FeedbackLoop | null {
+  return (f.loop !== undefined ? f.loop : agents[f.agentId]?.loop) ?? null;
+}
+
+/** The loops requests came from, for the Loop filter: by name, under their game when there's more than one. */
+function loopChoices(loops: readonly FeedbackLoop[]) {
+  const byGame = new Map<string, { value: string; label: string }[]>();
+  for (const l of [...loops].sort((a, b) => a.name.localeCompare(b.name))) {
+    const game = l.project ?? 'No game';
+    byGame.set(game, [...(byGame.get(game) ?? []), { value: l.id, label: l.name }]);
+  }
+  if (byGame.size <= 1) return [...byGame.values()].flat();
+  return [...byGame].sort(([a], [b]) => a.localeCompare(b)).map(([group, items]) => ({ group, items }));
+}
+
+/** Everything a search looks through: the request, its loop and questions, your answer and the notes on its steps. */
+function searchText(f: Feedback, loop: FeedbackLoop | null): string {
   const answer = f.response ?? f.draft;
   return [
     f.id,
@@ -57,6 +78,7 @@ function searchText(f: Feedback): string {
     f.body,
     f.agentName,
     f.project,
+    loop?.name,
     f.machine,
     f.group,
     feedbackStatusLabel(f),
@@ -72,10 +94,10 @@ function searchText(f: Feedback): string {
 }
 
 /** Every word of the search appears somewhere in the request. */
-function matchesSearch(f: Feedback, q: string): boolean {
+function matchesSearch(f: Feedback, loop: FeedbackLoop | null, q: string): boolean {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const text = searchText(f);
+  const text = searchText(f, loop);
   return words.every((w) => text.includes(w));
 }
 
@@ -227,6 +249,9 @@ export function FeedbackPage() {
 
   const everything = useMemo(() => data?.feedback ?? [], [data]);
   const byId = new Map(everything.map((f) => [f.id, f]));
+  const loopById = useMemo(() => new Map(everything.map((f) => [f.id, loopOf(f, data?.agents ?? {})])), [everything, data]);
+  const loops = useMemo(() => [...new Map([...loopById.values()].filter((l): l is FeedbackLoop => l !== null).map((l) => [l.id, l])).values()], [loopById]);
+  const loopOptions = useMemo(() => loopChoices(loops), [loops]);
   const projects = useMemo(() => choices(everything, (f) => f.project), [everything]);
   const agentNames = useMemo(() => choices(everything, (f) => f.agentName), [everything]);
   const machines = useMemo(() => choices(everything, (f) => f.machine), [everything]);
@@ -240,18 +265,29 @@ export function FeedbackPage() {
     return v && list.includes(v) ? v : null;
   };
   const game = pickIn('game', projects);
+  const loopId = pickIn('loop', loops.map((l) => l.id));
   const agentName = pickIn('agent', agentNames);
   const machine = pickIn('pc', machines);
   const group = pickIn('group', groups);
   const q = params.get('q') ?? '';
-  const activeCount = [game, agentName, machine, group, q.trim()].filter(Boolean).length;
+  const activeCount = [game, loopId, agentName, machine, group, q.trim()].filter(Boolean).length;
 
   const matching = everything
-    .filter((f) => (!game || f.project === game) && (!agentName || f.agentName === agentName) && (!machine || f.machine === machine) && (!group || f.group === group) && matchesSearch(f, q))
+    .filter((f) => {
+      const loop = loopById.get(f.id) ?? null;
+      return (
+        (!game || f.project === game) &&
+        (!loopId || loop?.id === loopId) &&
+        (!agentName || f.agentName === agentName) &&
+        (!machine || f.machine === machine) &&
+        (!group || f.group === group) &&
+        matchesSearch(f, loop, q)
+      );
+    })
     .sort(COMPARE[sort]);
   // Hidden only while the list still shows the status it had when you acted.
   const shown = (f: Feedback) => handled.get(f.id) !== f.status;
-  const resetKey = [tab, sort, game, agentName, machine, group, q].join('|');
+  const resetKey = [tab, sort, game, loopId, agentName, machine, group, q].join('|');
   // A temporary order while you're on the page: a request that arrives (or moves into a section) goes at the
   // end and fades in, instead of pushing the ones you're reading around. Another sort, filter or tab sorts again.
   // Not on what an earlier visit loaded: what came in since then sorts in, rather than going at the end.
@@ -275,7 +311,7 @@ export function FeedbackPage() {
   // A link from an alert opens the page on that request: show it whatever the filters say.
   const focusFound = Boolean(focusId && byId.has(focusId));
   useEffect(() => {
-    if (focusFound) update({ status: null, game: null, agent: null, pc: null, group: null, q: null });
+    if (focusFound) update({ status: null, game: null, loop: null, agent: null, pc: null, group: null, q: null });
     // Only when the link's request first appears.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusFound]);
@@ -427,7 +463,7 @@ export function FeedbackPage() {
             <FilterBar activeCount={activeCount}>
               <DebouncedTextInput
                 label="Search"
-                placeholder="Title, question, answer, agent"
+                placeholder="Title, question, answer, agent, loop"
                 leftSection={<IconSearch size={16} />}
                 value={q}
                 onCommit={(v) => update({ q: v.trim() ? v : null })}
@@ -435,6 +471,9 @@ export function FeedbackPage() {
                 w={{ base: '100%', sm: 240 }}
               />
               <Select label="Game" placeholder="All games" data={projects} value={game} onChange={(v) => update({ game: v })} clearable searchable size="xs" w={180} />
+              {loops.length > 0 && (
+                <Select label="Loop" placeholder="All loops" data={loopOptions} value={loopId} onChange={(v) => update({ loop: v })} clearable searchable size="xs" w={180} />
+              )}
               <Select label="Agent" placeholder="All agents" data={agentNames} value={agentName} onChange={(v) => update({ agent: v })} clearable searchable size="xs" w={180} />
               <Select label="PC" placeholder="All PCs" data={machines} value={machine} onChange={(v) => update({ pc: v })} clearable searchable size="xs" w={150} />
               {groups.length > 0 && (
@@ -450,7 +489,7 @@ export function FeedbackPage() {
                 w={170}
               />
               {activeCount > 0 && (
-                <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ game: null, agent: null, pc: null, group: null, q: null })}>
+                <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ game: null, loop: null, agent: null, pc: null, group: null, q: null })}>
                   Clear filters
                 </Button>
               )}
