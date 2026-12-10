@@ -5,9 +5,10 @@
 
 import {
   TASK_SEARCH_LIMITS,
-  foldText,
+  findWord,
   hasWords,
   searchSnippet,
+  searchText,
   searchWords,
   taskSearchText,
   type TaskSearchHit,
@@ -61,7 +62,8 @@ export const searchTasks: Handler = async (req, ctx) => {
     }
     // Some words may be in the title and the rest in the description.
     if (!t.body || !hasWords(`${short} ${t.body}`, words)) continue;
-    const inBody = words.filter((w) => !foldText(short).includes(w));
+    const shortText = searchText(short);
+    const inBody = words.filter((w) => findWord(shortText, w) < 0);
     found.push({ id: t.id, project: t.project, key: t.key, in: 'description', snippet: searchSnippet(t.body, inBody), createdAt: t.createdAt });
   }
   found.sort((a, b) => (a.in === b.in ? 0 : a.in === 'title' ? -1 : 1) || b.createdAt.localeCompare(a.createdAt));
