@@ -55,8 +55,14 @@ describe('subscriptions', () => {
     // A limit stop with no window known counts for half an hour.
     expect(fullUntil({ subscription: 'main', agentId: 'a', at: '', hitLimitAt: '2026-12-08T11:45:00.000Z' }, 95, NOW)).toBe('2026-12-08T12:15:00.000Z');
     expect(fullUntil({ subscription: 'main', agentId: 'a', at: '', hitLimitAt: '2026-12-08T11:00:00.000Z' }, 95, NOW)).toBeNull();
-    // With a window known, until it resets.
-    expect(fullUntil(use('main', 50, { hitLimitAt: '2026-12-08T11:00:00.000Z', fiveHour: { usedPercent: 100, resetsAt: LATER } }), 95, NOW)).toBe(NEXT_WEEK);
+    // A full 5-hour window holds it until that resets, not the week's.
+    expect(fullUntil(use('main', 50, { hitLimitAt: '2026-12-08T11:00:00.000Z', fiveHour: { usedPercent: 100, resetsAt: LATER } }), 95, NOW)).toBe(LATER);
+    // A stop with only a roomy week known: until the 5-hour reset if known, else half an hour; never the weekly reset.
+    const stop = { at: '2026-12-08T11:45:00.000Z', hitLimitAt: '2026-12-08T11:45:00.000Z' };
+    expect(fullUntil(use('main', 9, stop), 95, NOW)).toBe('2026-12-08T12:15:00.000Z');
+    expect(fullUntil(use('main', 9, { ...stop, fiveHour: { usedPercent: 40, resetsAt: LATER } }), 95, NOW)).toBe(LATER);
+    // A reading after the stop with room clears it.
+    expect(fullUntil(use('main', 9, { at: '2026-12-08T11:50:00.000Z', hitLimitAt: '2026-12-08T11:45:00.000Z', fiveHour: { usedPercent: 40, resetsAt: LATER } }), 95, NOW)).toBeNull();
     expect(fullUntil(null, 95, NOW)).toBeNull();
   });
 
