@@ -130,6 +130,52 @@ export function subagentPart(
 /** A source of the manager's tokens as people read it: "its CLAUDE.md section", "agentctl loop run". */
 export const managerSourceName = (source: string) => (source === 'instructions' ? 'its CLAUDE.md section' : `agentctl ${source}`);
 
+/** The features of Agent Manager Delux its tokens are spent on, in the order the Delux subtab explains them. */
+export const MANAGER_FEATURES = [
+  { key: 'instructions', label: 'CLAUDE.md section', about: 'The Agent Manager Delux section of CLAUDE.md, read again by every request.' },
+  { key: 'stories', label: 'Stories and reports', about: 'Saying what the agent works on and its status (story, task, status, blocker) and the report when it finishes (done).' },
+  { key: 'loops', label: 'Loops', about: "Loop runs: their instructions and comments (loop run), statuses, ends, settings, comments to other loops and reviews." },
+  { key: 'tasks', label: 'Tasks', about: "The Tasks tab: listing, adding and moving tasks (tasks), and a loop's queue of its next tasks (loop queue)." },
+  { key: 'locks', label: 'Locks', about: 'Jobs that wait for and hold a lock (loop job, locks).' },
+  { key: 'feedback', label: 'Feedback', about: 'Asking the person on the Feedback tab, reading answers and keeping their status.' },
+  { key: 'releases', label: 'Releases', about: 'Release plans and announcing releases.' },
+  { key: 'perf', label: 'Performance and crashes', about: 'Performance numbers and crash reports (perf, crashes).' },
+  { key: 'setup', label: 'Setup and upkeep', about: 'Installing, updating and checking agentctl, and anything else.' },
+] as const;
+
+export type ManagerFeature = (typeof MANAGER_FEATURES)[number]['key'];
+
+/** The feature a source of the manager's tokens belongs to: "loop run" is Loops, "loop job" is Locks. */
+export function managerFeature(source: string): ManagerFeature {
+  if (source === 'instructions') return 'instructions';
+  const [first, second] = source.split(' ');
+  switch (first) {
+    case 'story':
+    case 'task':
+    case 'status':
+    case 'blocker':
+    case 'done':
+      return 'stories';
+    case 'loop':
+      if (second === 'job') return 'locks';
+      if (second === 'queue') return 'tasks';
+      return 'loops';
+    case 'tasks':
+      return 'tasks';
+    case 'locks':
+      return 'locks';
+    case 'feedback':
+      return 'feedback';
+    case 'release':
+      return 'releases';
+    case 'perf':
+    case 'crashes':
+      return 'perf';
+    default:
+      return 'setup';
+  }
+}
+
 /** Tokens of these runs in all, and the part counted after their requests (LoopRun.after). */
 export function afterShare(runs: readonly LoopRun[]): { all: number; after: number } {
   let all = 0;

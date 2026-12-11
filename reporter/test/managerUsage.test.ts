@@ -11,6 +11,7 @@ describe('agentctl calls in a shell command', () => {
   it('names each call, with the second word where it says what it does', () => {
     expect(agentctlCalls(`${AGENTCTL} story "T-1: thing" --type feature`).calls.map((c) => c.source)).toEqual(['story']);
     expect(agentctlCalls(`${AGENTCTL} loop run "Boss loop" --every 20m`).calls[0]!.source).toBe('loop run');
+    expect(agentctlCalls(`${AGENTCTL} loop job queue Build --lock build`).calls[0]!.source).toBe('loop job');
     expect(agentctlCalls(`${AGENTCTL} feedback ask "Title" --body "x"`).calls[0]!.source).toBe('feedback ask');
     expect(agentctlCalls(`${AGENTCTL} feedback 3ec2c162-a76b-434a-a73c-8322e5b1a3a5`).calls[0]!.source).toBe('feedback read');
     expect(agentctlCalls(`${AGENTCTL} feedback ad9ae1d9-8de9-4ceb-9b69-f0b525beaa95`).calls[0]!.source).toBe('feedback read');

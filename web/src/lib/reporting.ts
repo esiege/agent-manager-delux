@@ -6,12 +6,15 @@
 
 import {
   CACHE_READ_FACTOR,
+  MANAGER_FEATURES,
+  managerFeature,
   managerCacheReads,
   managerNewTokens,
   managerSourceTokens,
   totalTokens,
   WORK_TYPE_INFO,
   workType,
+  type ManagerFeature,
   type ReportingAgent,
   type ReportingResponse,
   type TokenUsage,
@@ -116,6 +119,39 @@ export interface ManagerRow {
   extraTokens: number;
   /** A ballpark: written and added, and the cache reads (reread and extraTokens) calculated (managerSourceTokens). */
   tokens: number;
+}
+
+/** The manager's tokens for one feature of it (Loops, Feedback, ...): its commands' rows added up. */
+export interface ManagerFeatureRow extends Omit<ManagerRow, 'source'> {
+  feature: ManagerFeature;
+  label: string;
+  about: string;
+  /** Its commands, most tokens first. */
+  sources: ManagerRow[];
+}
+
+/** The manager's rows by command, grouped into its features, most tokens first. */
+export function managerByFeature(rows: readonly ManagerRow[]): ManagerFeatureRow[] {
+  const out = new Map<ManagerFeature, ManagerFeatureRow>();
+  for (const r of rows) {
+    const key = managerFeature(r.source);
+    let f = out.get(key);
+    if (!f) {
+      const info = MANAGER_FEATURES.find((x) => x.key === key)!;
+      f = { feature: key, label: info.label, about: info.about, sources: [], calls: 0, written: 0, added: 0, reread: 0, extraRequests: 0, extraTokens: 0, tokens: 0 };
+      out.set(key, f);
+    }
+    f.sources.push(r);
+    f.calls += r.calls;
+    f.written += r.written;
+    f.added += r.added;
+    f.reread += r.reread;
+    f.extraRequests += r.extraRequests;
+    f.extraTokens += r.extraTokens;
+    f.tokens += r.tokens;
+  }
+  for (const f of out.values()) f.sources.sort((a, b) => b.tokens - a.tokens);
+  return [...out.values()].sort((a, b) => b.tokens - a.tokens);
 }
 
 /** A project's ballpark (new tokens and cache reads calculated): the manager's, and all its sessions', for the share. */

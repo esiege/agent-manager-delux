@@ -29,7 +29,7 @@ import {
   type WorkGroup,
 } from '@agent-manager-delux/shared';
 import { buildLoopCosts, type LoopCosts } from './loopCosts';
-import { buildReport, lookup, MAX_TURN_HOURS, type Report } from './reporting';
+import { buildReport, lookup, managerByFeature, MAX_TURN_HOURS, type Report } from './reporting';
 import { loopName } from './taskLoops';
 import { leadHoursOf, taskKind, taskMetrics } from './taskMetrics';
 
@@ -759,6 +759,17 @@ function manager(c: Ctx): ExportSection {
   const all = t.tokens + t.cacheReads * CACHE_READ_FACTOR;
   const name = (s: string) => (s === 'instructions' ? 'CLAUDE.md section' : `agentctl ${s}`);
   const tables = [
+    table('By feature', managerByFeature(m.bySource), [
+      ['feature', 'Feature', (r) => r.label],
+      ['commands', 'Commands', (r) => r.sources.map((x) => name(x.source)).join(', ')],
+      ['calls', 'Calls', (r) => (r.feature === 'instructions' ? null : r.calls)],
+      ['written', 'Written', (r) => int(r.written)],
+      ['printed', 'Printed', (r) => int(r.added)],
+      ['cache_reads', 'Cache reads', (r) => int(r.reread + r.extraTokens)],
+      ['extra_requests', 'Extra requests', (r) => (r.feature === 'instructions' ? null : r.extraRequests)],
+      ['tokens_ballpark', 'Tokens (ballpark)', (r) => int(r.tokens)],
+      ['share_pct', 'Share of all %', (r) => pct(r.tokens, all)],
+    ], Infinity, 'Each feature of Agent Manager Delux, its agentctl commands added up.'),
     table('By source', m.bySource, [
       ['source', 'Source', (r) => name(r.source)],
       ['calls', 'Calls', (r) => (r.source === 'instructions' ? null : r.calls)],
