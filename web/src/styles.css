@@ -3052,6 +3052,17 @@ button.am-review-row:hover {
 .am-lead-queue-slot[data-state='blocked'] {
   background: var(--mantine-color-orange-filled);
 }
+.am-lead-queue-slot[data-state='stale'] {
+  background: var(--mantine-color-gray-filled);
+  opacity: 0.6;
+}
+.am-lead-queue-off {
+  margin-left: 2px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--mantine-color-orange-filled);
+}
 .am-lead-queue-slot[data-state='empty'] {
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--mantine-color-dimmed);

@@ -17,8 +17,11 @@ import {
   formatQueue,
   loopQueues,
   loopWords,
+  offQueueTask,
   queueCandidates,
+  queuedStatus,
   queuedTasks,
+  staleHours,
   type LoopQueueResponse,
   normalizeTaskKey,
   taskKeysIn,
@@ -1065,24 +1068,28 @@ async function loopNamed(config: Config, name: string, project: string | undefin
 }
 
 /** "in progress, High: the title" */
-function queuedLine(t: { status: string; title: string; priority?: string | null }): string {
-  const status = TASK_STATUS_LABEL[t.status as keyof typeof TASK_STATUS_LABEL] ?? t.status;
+function queuedLine(t: { status: string; title: string; priority?: string | null; staleHours?: number }): string {
+  const status = (TASK_STATUS_LABEL[t.status as keyof typeof TASK_STATUS_LABEL] ?? t.status) + (t.staleHours !== undefined ? `, not worked for ${t.staleHours}h` : '');
   const priority = t.priority && t.priority !== 'normal' ? `, ${TASK_PRIORITY_LABEL[t.priority as keyof typeof TASK_PRIORITY_LABEL] ?? t.priority}` : '';
   return `${status.toLowerCase()}${priority}: ${t.title.length > 90 ? `${t.title.slice(0, 89)}…` : t.title}`;
 }
 
 /** A loop's queue in loop list --game, and what it could queue next when it has places to fill (in progress first, then by priority). */
 function queueLine(l: LoopsResponse['loops'][number], board: TasksResponse['tasks'], queuedKeys: ReadonlySet<string>): string {
-  const queued = queuedTasks(l.queue, board);
+  const at = Date.now();
+  const queued = queuedTasks(l.queue, board, at);
   const open = LIMITS.loopQueue - queued.length;
-  const now = queued.length ? queued.map((t) => `${t.key}${t.status === 'doing' ? ' (in progress)' : t.status === 'blocked' ? ' (blocked)' : ''}`).join(', ') : 'empty';
-  if (open <= 0) return `queue: ${now}`;
-  const next = queueCandidates(l, board, queuedKeys).slice(0, open + 2);
+  const now = queued.length ? queued.map((t) => `${t.key}${t.status === 'new' ? '' : ` (${queuedStatus(t)})`}`).join(', ') : 'empty';
+  const offTask = offQueueTask(l.runs.slice(0, 1), queued, board);
+  const off = offTask ? `; its last run was on ${offTask.key}, outside its queue` : '';
+  if (open <= 0) return `queue: ${now}${off}`;
+  const next = queueCandidates(l, board, queuedKeys, at).slice(0, open + 2);
   const said = next.map((t) => {
-    const marks = [t.status === 'doing' ? 'in progress' : '', t.priority && t.priority !== 'normal' ? TASK_PRIORITY_LABEL[t.priority] : ''].filter(Boolean);
+    const stale = staleHours(t, at);
+    const marks = [t.status === 'doing' ? (stale !== null ? `in progress, not worked for ${stale}h` : 'in progress') : '', t.priority && t.priority !== 'normal' ? TASK_PRIORITY_LABEL[t.priority] : ''].filter(Boolean);
     return `${t.key}${marks.length ? ` (${marks.join(', ')})` : ''}`;
   });
-  return `queue: ${now}; ${open} to fill${said.length ? `, could take next: ${said.join(', ')}` : ', and it owns nothing else to queue'}`;
+  return `queue: ${now}; ${open} to fill${said.length ? `, could take next: ${said.join(', ')}` : ', and it owns nothing else to queue'}${off}`;
 }
 
 async function loopCommand(args: ParsedArgs) {
@@ -1153,7 +1160,7 @@ async function loopCommand(args: ParsedArgs) {
     const loop = await loopNamed(config, name, project);
     if (!keys.length && !('clear' in flags)) {
       const { tasks } = await get<TasksResponse>(config, `/tasks?${new URLSearchParams({ project: loop.project ?? '' })}`);
-      const queued = queuedTasks(loop.queue, tasks);
+      const queued = queuedTasks(loop.queue, tasks, Date.now());
       console.log(queued.length ? `Queue of "${loop.name}":\n${queued.map((t, i) => `  ${i + 1}. ${t.key}  ${queuedLine(t)}`).join('\n')}` : `Nothing is queued for "${loop.name}".`);
       return;
     }

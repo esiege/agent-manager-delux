@@ -49,8 +49,10 @@ import {
   TASK_PRIORITY_LABEL,
   TASK_STATUS_LABEL,
   loopWords,
+  offQueueTask,
   queueCandidates,
   queueOrder,
+  staleHours,
   loopAsks,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
@@ -2375,12 +2377,31 @@ function openQueue(loop: LoopView, board: Map<string, TaskSummary> | null) {
     .filter(({ task }) => !task || (task.status !== 'done' && task.status !== 'dropped'));
 }
 
+/** A queued task's status: In progress (dimmed and saying so when no session worked it for QUEUE_WORKED_HOURS), or Blocked. */
+function QueuedStatus({ task }: { task: TaskSummary }) {
+  const stale = staleHours(task, Date.now());
+  const badge = (
+    <Badge size="xs" variant="light" color={task.status === 'blocked' ? 'orange' : stale !== null ? 'gray' : 'blue'} tt="none">
+      {stale !== null ? `In progress, idle ${stale}h` : TASK_STATUS_LABEL[task.status]}
+    </Badge>
+  );
+  return stale !== null ? (
+    <Tooltip label={`No session has worked it for ${stale} hours: it's queued by its priority, like a new task, and the lead asks its loop whether it's still on it.`} multiline maw={280}>
+      {badge}
+    </Tooltip>
+  ) : (
+    badge
+  );
+}
+
 function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops: LoopView[]; hasLead: boolean; onChanged: () => void }) {
   const board = useContext(BoardContext);
   const [busy, setBusy] = useState(false);
   const project = loop.project!;
   const items = openQueue(loop, board);
   const keys = items.map((i) => i.q.key);
+  const onTask = loop.runs[0]?.task ? board?.get(taskRef(project, loop.runs[0].task)) : undefined;
+  const off = onTask ? offQueueTask(loop.runs.slice(0, 1), keys.map((key) => ({ key })), [onTask]) : null;
   const left = LIMITS.loopQueue - items.length;
   const options = useMemo(() => {
     if (!board) return [];
@@ -2388,13 +2409,15 @@ function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops:
     const tasks = [...board.values()].filter((t) => t.project.trim().toLowerCase() === p);
     const queued = new Set(loops.filter((l) => (l.project ?? '').trim().toLowerCase() === p).flatMap((l) => (l.queue ?? []).map((q) => q.key.toUpperCase())));
     const label = (t: TaskSummary) => {
-      const marks = [t.status === 'doing' ? 'in progress' : '', t.priority && t.priority !== 'normal' ? TASK_PRIORITY_LABEL[t.priority] : ''].filter(Boolean);
+      const stale = staleHours(t, Date.now());
+      const marks = [t.status === 'doing' ? (stale !== null ? `in progress, not worked for ${stale}h` : 'in progress') : '', t.priority && t.priority !== 'normal' ? TASK_PRIORITY_LABEL[t.priority] : ''].filter(Boolean);
       return `${t.key}${marks.length ? ` (${marks.join(', ')})` : ''}: ${t.title}`;
     };
-    const own = queueCandidates(loop, tasks, queued).slice(0, QUEUE_OFFERED);
+    const now = Date.now();
+    const own = queueCandidates(loop, tasks, queued, now).slice(0, QUEUE_OFFERED);
     const unowned = tasks
       .filter((t) => (t.status === 'new' || t.status === 'doing') && (!t.loop || loopWords(t.loop) === 'none') && !queued.has(t.key.toUpperCase()))
-      .sort(queueOrder)
+      .sort(queueOrder(now))
       .slice(0, QUEUE_OFFERED);
     return [
       ...(own.length ? [{ group: 'Its tasks', items: own.map((t) => ({ value: t.key, label: label(t) })) }] : []),
@@ -2421,7 +2444,7 @@ function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops:
       <Group justify="space-between" gap="xs" wrap="nowrap" mb={6} align="flex-start">
         <Text size="xs" c="dimmed">
           {items.length} of {LIMITS.loopQueue}: the tasks its runs work next, first to last.
-          {hasLead ? " The project's lead keeps it full: tasks in progress first, then by priority." : ''}
+          {hasLead ? " The project's lead keeps it full: tasks worked in the last 6 hours first, then by priority." : ''}
         </Text>
         {left > 0 && (
           <Select
@@ -2452,9 +2475,7 @@ function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops:
                 {task?.title ?? ''}
               </Text>
               {task && task.status !== 'new' && (
-                <Badge size="xs" variant="light" color={task.status === 'blocked' ? 'orange' : 'blue'} tt="none">
-                  {TASK_STATUS_LABEL[task.status]}
-                </Badge>
+                <QueuedStatus task={task} />
               )}
               {task?.priority && task.priority !== 'normal' && (
                 <Badge size="xs" variant="light" color={task.priority === 'low' ? 'gray' : task.priority === 'extra-high' ? 'red' : 'orange'} tt="none">
@@ -2481,6 +2502,15 @@ function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops:
       ) : (
         <Text size="sm" c="dimmed">
           Nothing queued{hasLead ? ': the lead fills it at its next run' : ''}.
+        </Text>
+      )}
+      {off && (
+        <Text size="xs" c="orange" mt={4}>
+          Its last run was on{' '}
+          <Anchor component={Link} to={taskPath(project, off.key)} size="xs" fw={600}>
+            {off.key}
+          </Anchor>
+          , which isn't in its queue: it's told to land what's in flight for it, then work its queue{hasLead ? ', and the lead to queue it or have it parked' : ''}.
         </Text>
       )}
       {items.length > 0 && left > 0 && hasLead && (

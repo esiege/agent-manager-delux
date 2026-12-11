@@ -13,8 +13,10 @@ import {
   TASK_STATUS_LABEL,
   leadQueuesNote,
   loopWords,
+  offQueueTask,
   queueNote,
   queuedTasks,
+  taskKeyOf,
   validateLoopQueue,
   type LoopQueueItem,
   type LoopQueueResponse,
@@ -113,7 +115,7 @@ import { recountAfter } from './loopAfter';
 import { reviewsKeyFor, subscriptionFor } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
-import { caller, taskId } from './tasks';
+import { caller, markTaskWorked, taskId } from './tasks';
 
 const MAX_LOOPS = 500;
 const MAX_BODY = 64 * 1024;
@@ -605,6 +607,10 @@ export const startLoopRun: Handler = async (req, ctx) => {
     cadenceLate = checked.late;
     runs = [run, ...loop.runs].slice(0, LIMITS.loopRunsKept);
   }
+  // The task its session is on (its story's key), for its queue: worked now, so not stale.
+  const onTask = loop.project ? taskKeyOf(agent.story) : null;
+  if (onTask && runs[0] && runs[0].task !== onTask) runs = [{ ...runs[0], task: onTask }, ...runs.slice(1)];
+  if (onTask && !input.test) await markTaskWorked(ctx, loop.project!, onTask, at);
   // The status it starts in; a run carried on goes back to the one it was in unless it names another.
   loop = { ...loop, runs };
   const startStatus = input.status ? maskSecrets(input.status) : null;
@@ -1099,24 +1105,33 @@ const QUEUE_STALE_MS = 24 * 3600_000;
 async function queueFor(ctx: Ctx, loop: Loop): Promise<{ loop: Loop; note: string | null; tasks?: QueuedTask[] }> {
   if (!loop.project) return { loop, note: null };
   const project = loop.project;
+  const now = ctx.now().getTime();
+  const onTask = (l: Loop) => l.runs.find((r) => r.task)?.task;
   try {
     if (loop.lead) {
-      const now = ctx.now().getTime();
       const others = (await ctx.store.listLoops(MAX_LOOPS)).filter((l) => l.id !== loop.id && !l.lead && sameProject(l.project, project));
       if (!others.length) return { loop, note: null };
-      const keys = others.flatMap((l) => (l.queue ?? []).map((q) => taskId(project, q.key)));
+      const keys = others.flatMap((l) => [...(l.queue ?? []).map((q) => q.key), onTask(l) ?? []].flat()).map((k) => taskId(project, k));
       const tasks = keys.length ? await ctx.store.getTaskSummaries(keys) : [];
       const rows = others
         .filter((l) => l.lastRunAt && now - Date.parse(l.lastRunAt) < QUEUE_STALE_MS)
-        .map((l) => ({ name: l.name, title: l.title, paused: l.paused, queued: queuedTasks(l.queue, tasks) }));
+        .map((l) => {
+          const queued = queuedTasks(l.queue, tasks, now);
+          const off = l.queue === undefined ? null : offQueueTask(l.runs.slice(0, 1), queued, tasks);
+          return { name: l.name, title: l.title, paused: l.paused, queued, off: off ? { key: off.key } : null };
+        });
       return { loop, note: rows.length ? leadQueuesNote(project, rows) : null };
     }
     if (loop.queue === undefined) return { loop, note: null };
-    const tasks = loop.queue.length ? await ctx.store.getTaskSummaries(loop.queue.map((q) => taskId(project, q.key))) : [];
-    const queued = queuedTasks(loop.queue, tasks);
+    const on = onTask(loop);
+    const keys = [...loop.queue.map((q) => q.key), ...(on ? [on] : [])];
+    const tasks = keys.length ? await ctx.store.getTaskSummaries(keys.map((k) => taskId(project, k))) : [];
+    const queued = queuedTasks(loop.queue, tasks, now);
     const open = new Set(queued.map((t) => t.key.toUpperCase()));
     const kept = loop.queue.filter((q) => open.has(q.key.toUpperCase()));
-    return { loop: kept.length === loop.queue.length ? loop : { ...loop, queue: kept }, note: queueNote(queued, loop), tasks: queued };
+    // Only the run just started counts: an earlier run's task may be long done.
+    const off = loop.runs[0]?.task ? offQueueTask(loop.runs.slice(0, 1), queued, tasks) : null;
+    return { loop: kept.length === loop.queue.length ? loop : { ...loop, queue: kept }, note: queueNote(queued, loop, off), tasks: queued };
   } catch {
     return { loop, note: null };
   }
@@ -1962,6 +1977,10 @@ export async function countForLoop(
     loop = { ...loop, runs: [{ ...open, engines: [...(open.engines ?? []), engine].slice(-6) }, ...others] };
   }
   if (what.result) loop = addResult(loop, what.result, agent.id, what.at, false);
+  // The task its session went on to (a story with another key), on the run it's in.
+  const onTask = loop.project && !agent.parentId ? taskKeyOf(agent.story) : null;
+  const [current, ...past] = loop.runs;
+  if (onTask && current && !current.endedAt && current.task !== onTask) loop = { ...loop, runs: [{ ...current, task: onTask }, ...past] };
   // The request ended: so did the run, unless the agent already said so. Sub-agents finish inside a run.
   // A final message that ended the run ("Run: ..." or "Idle: ...") ends it as agentctl loop end does.
   if (what.ended && !agent.parentId) {
