@@ -45,6 +45,7 @@ import {
   type ProjectSettingsRecord,
   type ProjectSettingsResponse,
   type LoopCommentResponse,
+  type LoopQueueResponse,
   type LoopReview,
   type LoopReviewAskInput,
   type LoopReviewSuggestionInput,
@@ -255,6 +256,8 @@ export const api = {
   setProjectCadence: (project: string, cadenceSeconds: number) => request<LoopCadenceAllResponse>('/loops/cadence', { method: 'POST', body: { project, cadenceSeconds } }),
   setAllLoops: (change: LoopSetAllInput) => request<LoopSetAllResponse>('/loops/set-all', { method: 'POST', body: change }),
   commentOnLoop: (id: string, text: string) => request<LoopCommentResponse>('/loops/comment', { method: 'POST', body: { id, text } }),
+  /** The tasks queued for a loop, in order, in place of what it had. */
+  setLoopQueue: (loop: string, keys: string[]) => request<LoopQueueResponse>('/loops/queue', { method: 'POST', body: { loop, keys } }),
   loopDrafts: (signal?: AbortSignal) => request<LoopDraftsResponse>('/loops/new', { signal }),
   saveLoopDraft: (input: LoopDraftInput) => request<LoopDraftResponse>('/loops/new', { method: 'POST', body: input }),
   discardLoopDraft: (id: string) => request<{ ok: true }>('/loops/new-discard', { method: 'POST', body: { id } }),

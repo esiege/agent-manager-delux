@@ -13,7 +13,7 @@
 // Hovering a ribbon shows a callout, as the status bar above does: from the lead, the status, its time
 // and share; on from a loop, its tasks in that state, the biggest first.
 
-import { LOOP_MODELS, formatQueue, loopQueues, loopWords, openCount, pointsText, type LoopRun, type LoopView, type TaskQueue, type TaskSummary, type TasksResponse } from '@agent-manager-delux/shared';
+import { LIMITS, LOOP_MODELS, formatQueue, loopQueues, loopWords, openCount, pointsText, queuedTasks, type LoopRun, type LoopView, type QueuedTask, type TaskQueue, type TaskSummary, type TasksResponse } from '@agent-manager-delux/shared';
 import { Badge, Group, Paper, Text, UnstyledButton } from '@mantine/core';
 import { IconCrown } from '@tabler/icons-react';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
@@ -55,6 +55,8 @@ export interface LoopLook {
 
 interface Row {
   loop: LoopView;
+  /** The open tasks queued for it, in order (Loop.queue). */
+  queued: QueuedTask[];
   /** Its tasks by where they stand, counted, and by their effort points. */
   q: TaskQueue;
   pts: TaskQueue;
@@ -301,8 +303,23 @@ function LoopLines({ row, look, now, colorOf }: { row: Row; look: LoopLook; now:
             {p[st.key]}
           </span>
         ))}
+        {(row.loop.queue !== undefined || row.queued.length > 0) && <QueueSlots queued={row.queued} />}
       </div>
     </>
+  );
+}
+
+/** A loop's queue as its slots: a task in each (orange when blocked), the places left to fill hollow. */
+function QueueSlots({ queued }: { queued: readonly QueuedTask[] }) {
+  const open = Math.max(0, LIMITS.loopQueue - queued.length);
+  const said = queued.map((t) => `${t.key}${t.status === 'doing' ? ' (in progress)' : t.status === 'blocked' ? ' (blocked)' : ''}`).join(', ');
+  const title = queued.length ? `Queue: ${said}${open ? `; ${open} to fill` : ''}` : 'Queue empty: the lead fills it';
+  return (
+    <span className="am-lead-queue" title={title}>
+      {Array.from({ length: LIMITS.loopQueue }, (_, i) => (
+        <span key={i} className="am-lead-queue-slot" data-state={queued[i]?.status ?? 'empty'} aria-hidden />
+      ))}
+    </span>
   );
 }
 
@@ -441,7 +458,8 @@ export function LeadMap({
   const { rows, own, total, done, totalPts, donePts } = useMemo(() => {
     // The project's tasks touched in the period (added, started, changed, or done in it), as the Tasks tab counts them.
     const since = now - days * 86_400_000;
-    const tasks = (data?.tasks ?? []).filter((t) => fold(t.project) === fold(project) && touchedIn(t, { since, now }));
+    const projectTasks = (data?.tasks ?? []).filter((t) => fold(t.project) === fold(project));
+    const tasks = projectTasks.filter((t) => touchedIn(t, { since, now }));
     const q = loopQueues(loops, tasks, since);
     // Effort points: a task not estimated yet counts 0.
     const pq = loopQueues(loops, tasks, since, (t) => t.points ?? 0);
@@ -462,7 +480,7 @@ export function LeadMap({
         const statuses = Object.entries(t.statuses)
           .filter(([, sec]) => sec > 0)
           .sort((a, b) => Number(a[0] === UNNAMED) - Number(b[0] === UNNAMED) || b[1] - a[1]);
-        return { loop: l, q: q.byLoop.get(l.name)!, pts: pq.byLoop.get(l.name)!, lists: lists.get(l.name)!, runs: l.days?.[today]?.runs ?? 0, idle: l.days?.[today]?.idleRuns ?? 0, seconds: t.runSeconds, statuses };
+        return { loop: l, queued: queuedTasks(l.queue, projectTasks), q: q.byLoop.get(l.name)!, pts: pq.byLoop.get(l.name)!, lists: lists.get(l.name)!, runs: l.days?.[today]?.runs ?? 0, idle: l.days?.[today]?.idleRuns ?? 0, seconds: t.runSeconds, statuses };
       })
       // The most work first; those nothing runs go last.
       .sort(

@@ -1,7 +1,7 @@
 // Loop cadences as people write and read them: "5m", "1h", "1h30m", "1d".
 
-import { LOOP_MAX_SECONDS, LOOP_MIN_SECONDS } from './contract';
-import { TASK_PRIORITY_LABEL, TASK_STATUS_LABEL, compareTaskKeys, type TaskPriority, type TaskStatus } from './tasks';
+import { LIMITS, LOOP_MAX_SECONDS, LOOP_MIN_SECONDS } from './contract';
+import { TASK_PRIORITY_LABEL, TASK_STATUS_LABEL, compareTaskKeys, taskPriorityRank, type TaskPriority, type TaskStatus } from './tasks';
 
 /** The longest line loopSummary takes from the instructions: their whole first sentence, short of a wall of text. */
 export const LOOP_SUMMARY_TAKEN_LENGTH = 280;
@@ -259,6 +259,109 @@ export function urgentTasksNote(urgent: UrgentTasks, loop: { lead?: boolean }, p
     );
   }
   return parts.length ? parts.join('\n') : null;
+}
+
+/** A task queued for a loop (Loop.queue), as its run and its lead are told it. */
+export interface QueuedTask {
+  key: string;
+  title: string;
+  status: Extract<TaskStatus, 'new' | 'doing' | 'blocked'>;
+  /** Normal when the task names none. */
+  priority: TaskPriority;
+}
+
+type QueueInput = { key: string; title: string; status: string; priority?: TaskPriority | null; loop?: string | null };
+
+const openStatus = (s: string): s is QueuedTask['status'] => s === 'new' || s === 'doing' || s === 'blocked';
+
+/** The order a loop's queue is filled in: tasks in progress first, then by priority (Extra high first), then the lower key. */
+export const queueOrder = (a: Pick<QueueInput, 'key' | 'status' | 'priority'>, b: Pick<QueueInput, 'key' | 'status' | 'priority'>): number =>
+  Number(b.status === 'doing') - Number(a.status === 'doing') || taskPriorityRank(a.priority) - taskPriorityRank(b.priority) || compareTaskKeys(a.key, b.key);
+
+/**
+ * A loop's queue as tasks, in its order: the open ones. A task that's done, dropped or gone has left
+ * it. `tasks` are its project's (the queued ones at least).
+ */
+export function queuedTasks(queue: readonly { key: string }[] | undefined, tasks: readonly QueueInput[]): QueuedTask[] {
+  if (!queue?.length) return [];
+  const byKey = new Map(tasks.map((t) => [t.key.toUpperCase(), t]));
+  const out: QueuedTask[] = [];
+  for (const q of queue) {
+    const t = byKey.get(q.key.toUpperCase());
+    if (t && openStatus(t.status)) out.push({ key: t.key, title: t.title, status: t.status, priority: t.priority ?? 'normal' });
+  }
+  return out;
+}
+
+/**
+ * The tasks a loop could queue next, in the order to queue them (queueOrder): open ones it owns (its
+ * "Loop:" line, matched with loopWords), not blocked, and in no loop's queue (`queued`, by key).
+ */
+export function queueCandidates<T extends QueueInput>(loop: LoopNames, tasks: readonly T[], queued: ReadonlySet<string>): T[] {
+  const own = new Set([loop.name, loop.title].filter((n): n is string => Boolean(n?.trim())).map(loopWords));
+  return tasks
+    .filter((t) => (t.status === 'new' || t.status === 'doing') && t.loop && own.has(loopWords(t.loop)) && !queued.has(t.key.toUpperCase()))
+    .sort(queueOrder);
+}
+
+/** "T-12  in progress, High: the title" */
+function queuedLine(t: QueuedTask): string {
+  const title = t.title.length > 90 ? `${t.title.slice(0, 89)}…` : t.title;
+  const priority = t.priority === 'normal' ? '' : `, ${TASK_PRIORITY_LABEL[t.priority]}`;
+  return `${t.key}  ${TASK_STATUS_LABEL[t.status].toLowerCase()}${priority}: ${title}`;
+}
+
+/**
+ * What a loop's run is told about its queue: the tasks in it, to work first to last; or, when it had
+ * some and they're all done, that the lead fills it. Null for a loop nothing was ever queued for (or
+ * the lead, which fills the others').
+ */
+export function queueNote(queued: readonly QueuedTask[], loop: { lead?: boolean; queue?: readonly unknown[] }): string | null {
+  if (loop.lead || loop.queue === undefined) return null;
+  if (!queued.length) {
+    return (
+      `QUEUE: nothing is queued for this loop now; its project's lead (or the person) fills it. ` +
+      `Until then take the next task it owns: one in progress first, then by priority.`
+    );
+  }
+  const workable = queued.filter((t) => t.status !== 'blocked');
+  return (
+    `QUEUE: the tasks queued for this loop, in the order to do them (its project's lead keeps it filled):\n` +
+    `${queued.map((t, i) => `  ${i + 1}. ${queuedLine(t)}`).join('\n')}\n` +
+    `Work them first to last: carry on with one in progress before starting a new one, and start nothing outside the queue while one in it can be worked ` +
+    `(the person's High and Extra high tasks come first, if a note above lists them). ` +
+    `Start one with a story that begins with its key (agentctl story "${(workable[0] ?? queued[0]!).key}: <title>"), and mark it done when it's done: it leaves the queue, and the lead fills its place. ` +
+    `If none of them can be worked now, say why in the run's Run: line and take the next task the loop owns.`
+  );
+}
+
+/** A loop of the lead's project, with its queue as tasks, for the lead's run. */
+export interface LeadQueueRow {
+  name: string;
+  title?: string | null;
+  paused: boolean;
+  queued: readonly QueuedTask[];
+}
+
+/**
+ * What the lead's run is told about the other loops' queues: the rule to fill them by, how, and
+ * each loop's queue with the places left.
+ */
+export function leadQueuesNote(project: string, rows: readonly LeadQueueRow[]): string {
+  const max = LIMITS.loopQueue;
+  const game = JSON.stringify(project);
+  const lines = rows.map((r) => {
+    const name = r.title && r.title !== r.name ? `${r.name} (the person calls it "${r.title}")` : r.name;
+    if (r.paused) return `  ${name}: paused, leave it${r.queued.length ? ` (${r.queued.map((t) => t.key).join(', ')})` : ''}`;
+    const open = max - r.queued.length;
+    const what = r.queued.map((t) => `${t.key}${t.status === 'doing' ? ' in progress' : t.status === 'blocked' ? ' blocked' : ''}`).join(', ');
+    return `  ${name}: ${open <= 0 ? 'full' : r.queued.length ? `${open} to fill` : `empty, ${max} to fill`}${what ? ` (${what})` : ''}`;
+  });
+  return (
+    `Queues: keep each loop's queue at ${max} of the tasks it owns, in the order to do them: its tasks in progress first, then by priority (Extra high, High, Medium, Low). ` +
+    `Set one with agentctl loop queue "<loop>" <key> <key> <key> --game ${game}: it replaces what's queued, a task with no owner becomes the loop's, and a task leaves the queue it was in. ` +
+    `A loop with nothing it owns to queue needs tasks given to it. agentctl loop list --game ${game} shows the tasks each could take next. Now:\n${lines.join('\n')}`
+  );
 }
 
 /** "7 new, 10 in progress, 1 blocked", or "none". */

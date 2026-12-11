@@ -62,6 +62,7 @@ import {
   type HeartbeatInput,
   type LoopCommentInput,
   type LoopEndInput,
+  type LoopQueueInput,
   type LoopStatusInput,
   type LoopReplyInput,
   type LoopRunInput,
@@ -1119,6 +1120,26 @@ export function validateLoopEnd(body: unknown): Result<LoopEndInput> {
     if (idle !== undefined) value.idle = idle;
     const status = statusField(r);
     if (status) value.status = status;
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+/** The tasks queued for a loop: keys of its project's tasks ("T-12"; a bare number is T-<n>), at most LIMITS.loopQueue. */
+export function validateLoopQueue(body: unknown): Result<LoopQueueInput> {
+  return run(body, "a loop's queue", (r) => {
+    const raw = r.array('keys');
+    const keys: string[] = [];
+    for (const k of raw) {
+      const text = typeof k === 'number' ? String(k) : typeof k === 'string' ? k.trim() : '';
+      const key = /^#?\d{1,6}$/.test(text) ? `T-${Number(text.replace('#', ''))}` : normalizeTaskKey(text);
+      if (!TASK_KEY.test(key)) throw new Invalid(`keys must be task keys such as T-12: "${String(k).slice(0, 40)}" isn't one`);
+      if (!keys.includes(key)) keys.push(key);
+    }
+    if (keys.length > LIMITS.loopQueue) throw new Invalid(`A loop's queue holds at most ${LIMITS.loopQueue} tasks: give its next ${LIMITS.loopQueue}, in order`);
+    const value: LoopQueueInput = { loop: loopId(r, 'loop'), keys };
+    const agentId = r.optionalString('agentId', LIMITS.idLength);
+    if (agentId) value.agentId = agentId;
     ignoreExtra(r);
     return value;
   });
