@@ -392,9 +392,11 @@ function runNow(loop: LoopView, status: LoopStatus, now: number): { name: string
  * the ring fills, in the colors of its statuses, against how long its runs usually take; once it
  * ends the ring is full, and the next run starts a new one.
  */
-function Ring({ loop, status, now, colorOf, onOpen }: { loop: LoopView; status: LoopStatus; now: number; colorOf: ColorOf; onOpen: (run: string) => void }) {
+function Ring({ loop, status, now, colorOf, onOpen, starting = false }: { loop: LoopView; status: LoopStatus; now: number; colorOf: ColorOf; onOpen: (run: string) => void; starting?: boolean }) {
   const [hover, setHover] = useState<string | null>(null);
   const ringBox = useRef<HTMLDivElement>(null);
+  // Run now was clicked: an empty ring at 0:00 until its session starts the run.
+  if (starting) return <StartingRing />;
   const run = loop.runs[0];
   const going = status === 'running' && run && runGoing(loop, run, now);
   // A run its session lost is still the one shown: open, with its time since unnamed.
@@ -559,6 +561,26 @@ function Ring({ loop, status, now, colorOf, onOpen }: { loop: LoopView; status: 
           <div className="am-loop-ring-text">
             <Text fw={700} fz={big.length > 7 ? 10 : 12} lh={1.1} style={NUMERIC}>
               {big}
+            </Text>
+          </div>
+        </div>
+      </div>
+    </Tooltip>
+  );
+}
+
+/** The ring of a loop asked to run now, before its session starts the run: empty, at 0:00. */
+function StartingRing() {
+  return (
+    <Tooltip label="Asked its session to run now: the run shows here when it starts." multiline maw={260} openDelay={150}>
+      <div className="am-loop-timer" role="img" aria-label="Starting: asked its session to run now">
+        <div className="am-loop-ring">
+          <svg width={RING} height={RING} viewBox={`0 0 ${RING} ${RING}`} aria-hidden>
+            <circle cx={RING / 2} cy={RING / 2} r={RADIUS} fill="none" stroke="var(--mantine-color-default-border)" strokeWidth={STROKE} />
+          </svg>
+          <div className="am-loop-ring-text">
+            <Text fw={700} fz={12} lh={1.1} style={NUMERIC}>
+              0:00
             </Text>
           </div>
         </div>
@@ -2522,13 +2544,17 @@ function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops:
   );
 }
 
+/** How long the ring waits at 0:00 for a run asked for with Run now before it shows the loop as it is again. */
+const STARTING_MS = 10 * 60_000;
+
 /** Under the ring of a loop waiting between runs: asks its session to start the next run now. */
-function RunNow({ loop, onChanged }: { loop: LoopView; onChanged: () => void }) {
+function RunNow({ loop, onChanged, onStarted }: { loop: LoopView; onChanged: () => void; onStarted: () => void }) {
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
     try {
       const res = await api.runLoopNow(loop.id);
+      onStarted();
       notifySuccess(res.delivery);
       onChanged();
     } catch (err) {
@@ -2561,6 +2587,9 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
     if (open && folded) setFolded(false);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const [addingTask, setAddingTask] = useState(false);
+  // Run now was clicked: the ring shows 0:00 until a run starts (or it stops waiting), for at most STARTING_MS.
+  const [askedAt, setAskedAt] = useState<{ at: number; lastRunAt: string | null } | null>(null);
+  const starting = Boolean(askedAt) && status === 'waiting' && loop.lastRunAt === askedAt!.lastRunAt && now - askedAt!.at < STARTING_MS;
   // Its project has a lead, which keeps the loops' queues full.
   const hasLead = Boolean(loop.project) && loops.some((l) => l.lead && l.project === loop.project);
   // Every loop in a project but its lead has a queue: the tasks its runs work next.
@@ -2665,8 +2694,8 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
     <Paper ref={ref} id={`loop-${loop.id}`} withBorder radius="md" p={compact ? 'sm' : 'md'} className="am-loop" data-status={status} data-problem={problem?.level} data-folded={folded || undefined} component="article" aria-label={`Loop ${loop.name}`}>
       <div className="am-loop-head">
         <div className="am-loop-head-ring">
-          <Ring loop={loop} status={status} now={now} colorOf={all.colorOf} onOpen={openRun} />
-          {status === 'waiting' && !loop.paused && <RunNow loop={loop} onChanged={onChanged} />}
+          <Ring loop={loop} status={status} now={now} colorOf={all.colorOf} onOpen={openRun} starting={starting} />
+          {status === 'waiting' && !loop.paused && !starting && <RunNow loop={loop} onChanged={onChanged} onStarted={() => setAskedAt({ at: Date.now(), lastRunAt: loop.lastRunAt })} />}
         </div>
         <div className="am-loop-ident">
           {/* Short on room, the badges go under the name rather than squeeze it. */}
@@ -3157,8 +3186,15 @@ export function LoopsPage() {
   const shownLoops = [...loops].sort((a, b) => order(a) - order(b));
   // Two sections: loops something runs (idle between runs too) on top; stopped and paused ones below.
   const still = (l: LoopView) => statuses.get(l.id) === 'stopped' || statuses.get(l.id) === 'paused';
-  const runningLoops = shownLoops.filter((l) => !still(l));
-  const stillLoops = shownLoops.filter(still);
+  // While the page is open the cards keep the order and section they first had, so none jumps
+  // under the pointer; a new loop goes last in its section. Another project, or a reload, sorts again.
+  const placed = useRef<{ project: string; at: Map<string, { i: number; still: boolean }> }>({ project: '', at: new Map() });
+  if (placed.current.project !== (project ?? '')) placed.current = { project: project ?? '', at: new Map() };
+  const at = placed.current.at;
+  for (const l of shownLoops) if (!at.has(l.id)) at.set(l.id, { i: at.size, still: still(l) });
+  const byPlace = [...shownLoops].sort((a, b) => at.get(a.id)!.i - at.get(b.id)!.i);
+  const runningLoops = byPlace.filter((l) => !at.get(l.id)!.still);
+  const stillLoops = byPlace.filter((l) => at.get(l.id)!.still);
   const card = (l: LoopView) => <LoopCard key={l.id} loop={l} loops={data?.loops ?? loops} asks={asks.get(l.id) ?? []} now={now} open={l.id === openId} all={all} onChanged={refresh} />;
   // Each project with a lead gets its map of the work the lead hands out, above the cards.
   const leads = loops.filter((l) => l.lead && l.project);
