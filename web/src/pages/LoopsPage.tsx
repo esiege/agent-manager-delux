@@ -28,7 +28,6 @@ import {
   ballparkTokens,
   CACHE_READ_FACTOR,
   managerKinds,
-  managerPart,
   runManagerBySource,
   runManagerTokens,
   totalTokens,
@@ -349,47 +348,6 @@ function runSubagentLine(run: LoopRun): string | null {
   const share = subText(byModel, tokensOf(wholeRunUsage(run)));
   const who = `${s.count} sub-agent${s.count === 1 ? '' : 's'}${s.seconds ? `, ${span(s.seconds * 1000)} of their time in all` : ''}`;
   return `${who}${s.usage.length ? `: ${formatCount(tokensOf(s.usage))} tokens, ${share ?? 'none'} of the run's` : ''}`;
-}
-
-/** Runs a loop's own manager part is worth an average over. */
-const MANAGER_RUNS = 3;
-
-const MANAGER_TIP =
-  "What the runs use only because of Agent Manager Delux, already counted in what they use: the agentctl commands and what they print (new tokens), and cache reads (calculated): its CLAUDE.md section read with every request, that text read again until the session is compacted, and the extra requests made only to carry on after an agentctl call in a step of its own. Counted on runs since cache reads were kept apart.";
-
-/** What the loop's runs use only because of Agent Manager Delux: part of what they use, not on top of it. */
-function ManagerPart({ loop }: { loop: LoopView }) {
-  const part = managerPart(loop.runs.filter((r) => r.endedAt));
-  const reportingLink = (
-    <Anchor component={Link} to={`/reporting?${new URLSearchParams({ period: '1440', ...(loop.project ? { project: loop.project } : {}), view: 'manager' })}`} state={flashState(['manager'])} size="xs">
-      For every session, on the Reporting tab
-    </Anchor>
-  );
-  const label = (
-    <Tooltip label={MANAGER_TIP} multiline maw={340} openDelay={300}>
-      <Text span size="xs" fw={600} c="var(--mantine-color-text)" style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
-        Extra, from Agent Manager Delux:
-      </Text>
-    </Tooltip>
-  );
-  if (!part || part.runs < MANAGER_RUNS || part.all <= 0) {
-    if (!loop.runs.some((r) => r.usage.length)) return null;
-    return (
-      <Text size="xs" c="dimmed">
-        {label} shows here after a few runs that count it (its PC needs the newest agentctl: Update all PCs on the Keys tab). {reportingLink}
-      </Text>
-    );
-  }
-  const share = part.tokens / part.all;
-  return (
-    <Text size="xs" c="dimmed" style={NUMERIC}>
-      {label} {formatCount(part.tokens / part.runs)} a run, {share < 0.001 ? 'under 0.1%' : `${(share * 100).toFixed(1)}%`} of what its runs use with cache reads calculated, already counted in it (
-      {managerKinds(part)
-        .map(([k, t]) => `${k} ${Math.round((t / part.tokens) * 100)}%`)
-        .join(', ')}
-      ), over the last {part.runs} runs that counted it. {reportingLink}
-    </Text>
-  );
 }
 
 const RING = 74;
@@ -1856,7 +1814,6 @@ function Runs({ loop, now, colorOf, focus }: { loop: LoopView; now: number; colo
         ))}
       </Group>
       <ByModelLink loop={loop} />
-      <ManagerPart loop={loop} />
       <Checkbox
         size="xs"
         label="Hide idle"
