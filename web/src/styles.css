@@ -2406,12 +2406,7 @@ button.am-review-row:hover {
   border-left: 3px solid var(--mantine-color-default-border);
   background: var(--mantine-color-default-hover);
 }
-/* A loop's queue: the tasks its runs work next, numbered, each a line. */
-.am-loop-queue {
-  padding: 6px 12px 8px;
-  border-radius: var(--mantine-radius-sm);
-  border: 1px solid var(--mantine-color-default-border);
-}
+/* A loop's queue (its Queue tab): the tasks its runs work next, numbered, each a line. */
 .am-loop-queue-list {
   margin: 0;
   padding: 0;

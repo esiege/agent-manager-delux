@@ -58,7 +58,7 @@ import {
 import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, FocusTrap, Group, Indicator, Loader, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAdjustmentsHorizontal, IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFilePlus, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { IconArrowUp, IconChevronDown, IconChevronRight, IconCrown, IconPlaylistAdd, IconX } from '@tabler/icons-react';
+import { IconArrowUp, IconChevronDown, IconChevronRight, IconCrown, IconListNumbers, IconPlaylistAdd, IconX } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -2412,13 +2412,17 @@ const QUEUE_OFFERED = 40;
  * take one out, or add one: its own tasks first, in the order the lead fills by, then tasks with no
  * owner (one added becomes the loop's). Done and dropped ones are left out: its next run drops them.
  */
+function openQueue(loop: LoopView, board: Map<string, TaskSummary> | null) {
+  return (loop.queue ?? [])
+    .map((q) => ({ q, task: board?.get(taskRef(loop.project ?? '', q.key)) ?? null }))
+    .filter(({ task }) => !task || (task.status !== 'done' && task.status !== 'dropped'));
+}
+
 function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops: LoopView[]; hasLead: boolean; onChanged: () => void }) {
   const board = useContext(BoardContext);
   const [busy, setBusy] = useState(false);
   const project = loop.project!;
-  const items = (loop.queue ?? [])
-    .map((q) => ({ q, task: board?.get(taskRef(project, q.key)) ?? null }))
-    .filter(({ task }) => !task || (task.status !== 'done' && task.status !== 'dropped'));
+  const items = openQueue(loop, board);
   const keys = items.map((i) => i.q.key);
   const left = LIMITS.loopQueue - items.length;
   const options = useMemo(() => {
@@ -2457,16 +2461,16 @@ function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops:
 
   return (
     <section className="am-loop-queue" aria-label={`${loop.title?.trim() || loop.name}'s queue`}>
-      <Group justify="space-between" gap="xs" wrap="nowrap" mb={4}>
-        <Tooltip label={`The tasks its runs work next, first to last.${hasLead ? " The project's lead keeps it full: tasks in progress first, then by priority." : ''}`} multiline maw={280}>
-          <Text size="xs" fw={650} c="dimmed" tt="uppercase" style={{ letterSpacing: '0.04em' }}>
-            Queue · {items.length} of {LIMITS.loopQueue}
-          </Text>
-        </Tooltip>
+      <Group justify="space-between" gap="xs" wrap="nowrap" mb={6} align="flex-start">
+        <Text size="xs" c="dimmed">
+          {items.length} of {LIMITS.loopQueue}: the tasks its runs work next, first to last.
+          {hasLead ? " The project's lead keeps it full: tasks in progress first, then by priority." : ''}
+        </Text>
         {left > 0 && (
           <Select
             size="xs"
             w={240}
+            style={{ flexShrink: 0 }}
             placeholder={board ? 'Add a task' : 'Loading tasks…'}
             aria-label={`Add a task to ${loop.name}'s queue`}
             data={options}
@@ -2548,6 +2552,10 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
   const [addingTask, setAddingTask] = useState(false);
   // Its project has a lead, which keeps the loops' queues full.
   const hasLead = Boolean(loop.project) && loops.some((l) => l.lead && l.project === loop.project);
+  // Every loop in a project but its lead has a queue: the tasks its runs work next.
+  const queues = Boolean(loop.project) && !loop.lead;
+  const board = useContext(BoardContext);
+  const queued = queues ? openQueue(loop, board).length : 0;
   const problem = loopProblem(loop, status, now);
   const switched = switchedModel(loop);
   // With its agent gone, a new session in the project picks it up by its name, history and all.
@@ -2797,7 +2805,6 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
         )}
       </LastRunPanel>
       <LoopAsks loop={loop} asks={asks} now={now} />
-      {loop.project && !loop.lead && (loop.queue !== undefined || hasLead) && <LoopQueue loop={loop} loops={loops} hasLead={hasLead} onChanged={onChanged} />}
 
       <div className="am-loop-stats">
         {cadence}
@@ -2833,6 +2840,19 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
         className="am-loop-tabs-wrap"
       >
         <Tabs.List className="am-loop-tabs">
+          {queues && (
+            <Tabs.Tab
+              value="queue"
+              leftSection={<IconListNumbers size={14} />}
+              rightSection={
+                <span className="am-loop-tab-count" style={NUMERIC} aria-label={`${queued} of ${LIMITS.loopQueue} queued`}>
+                  {queued}/{LIMITS.loopQueue}
+                </span>
+              }
+            >
+              Queue
+            </Tabs.Tab>
+          )}
           <Tabs.Tab value="instructions" leftSection={<IconFileText size={14} />}>
             Instructions
           </Tabs.Tab>
@@ -2856,6 +2876,11 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
             Finished work
           </Tabs.Tab>
         </Tabs.List>
+        {queues && (
+          <Tabs.Panel value="queue" pt="sm">
+            <LoopQueue loop={loop} loops={loops} hasLead={hasLead} onChanged={onChanged} />
+          </Tabs.Panel>
+        )}
         <Tabs.Panel value="instructions" pt="sm">
           <Instructions loop={loop} onSave={(text) => change({ instructions: text }, 'Instructions saved: the agent gets them at its next run', true).catch(() => {})} />
         </Tabs.Panel>
