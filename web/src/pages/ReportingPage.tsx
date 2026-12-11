@@ -36,6 +36,8 @@ import {
   IconBook,
   IconBrain,
   IconCategory,
+  IconChevronDown,
+  IconChevronRight,
   IconDatabase,
   IconDeviceDesktop,
   IconFlame,
@@ -46,7 +48,7 @@ import {
   IconRepeat,
   type Icon,
 } from '@tabler/icons-react';
-import { useMemo, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { createColumnHelper, getCoreRowModel, getSortedRowModel, useReactTable } from '@tanstack/react-table';
 import { Area, AreaChart, ResponsiveContainer, Tooltip as ChartTooltip } from 'recharts';
@@ -66,6 +68,7 @@ import {
   buildReport,
   formatCount,
   formatHours,
+  managerByFeature,
   MAX_TURN_HOURS,
   type Bucket,
   type GroupHours,
@@ -823,13 +826,22 @@ function ManagerCost({ report, project }: { report: Report; project: string | nu
   const written = m.bySource.reduce((sum, r) => sum + r.written, 0);
   const printed = m.bySource.reduce((sum, r) => sum + r.added, 0);
   const chart: ManagerBar[] = m.byDay.map((d) => ({ ...d, day: shortDay(d.day, report.bucket) }));
-  const { rows: sources, sort } = useTableSort(m.bySource, {
-    source: (r) => (r.source === 'instructions' ? 'CLAUDE.md section' : `agentctl ${r.source}`),
-    calls: (r) => (r.source === 'instructions' ? null : r.calls),
+  const features = useMemo(() => managerByFeature(m.bySource), [m.bySource]);
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (key: string) =>
+    setOpen((now) => {
+      const next = new Set(now);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const { rows: featureRows, sort } = useTableSort(features, {
+    source: (r) => r.label,
+    calls: (r) => (r.feature === 'instructions' ? null : r.calls),
     written: (r) => r.written,
     printed: (r) => r.added,
     reads: (r) => r.reread + r.extraTokens,
-    extra: (r) => (r.source === 'instructions' ? null : r.extraRequests),
+    extra: (r) => (r.feature === 'instructions' ? null : r.extraRequests),
     tokens: (r) => r.tokens,
   });
   // The projects with the most extra tokens, in the order picked.
@@ -851,7 +863,7 @@ function ManagerCost({ report, project }: { report: Report; project: string | nu
           sessions&apos; tokens on the other subtabs, not added on top. Its new tokens are the command lines the agents wrote and what agentctl printed (about 4
           characters a token). Its cache reads are its CLAUDE.md section and that text read again by later requests, and the extra requests made only to carry on
           after an agentctl call on its own: here they count at {FACTOR_TEXT} of a token, as cache reads (calculated), to ballpark cost. Shares are of all the
-          tokens spent in the range, counted the same way: 1K of 100K shows as 1%.
+          tokens spent in the range, counted the same way: 1K of 100K shows as 1%. The table sorts them by feature (Loops, Tasks, Feedback, ...): click a feature for the agentctl commands it's made of.
         </>
       }
     >
@@ -910,11 +922,11 @@ function ManagerCost({ report, project }: { report: Report; project: string | nu
             tooltipProps={{ content: ({ label, payload }) => <ManagerTip label={label} row={payload?.[0]?.payload as ManagerBar | undefined} /> }}
           />
           <Table.ScrollContainer minWidth={760} type="native">
-            <Table fz="sm" verticalSpacing={4} aria-label="The extra tokens by source">
+            <Table fz="sm" verticalSpacing={4} aria-label="The extra tokens by feature">
               <Table.Thead>
                 <Table.Tr>
                   <SortTh sort={sort} col="source">
-                    Source
+                    Feature
                   </SortTh>
                   <SortTh sort={sort} col="calls" ta="right">
                     Calls
@@ -942,20 +954,61 @@ function ManagerCost({ report, project }: { report: Report; project: string | nu
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {sources.map((r) => (
-                  <Table.Tr key={r.source}>
-                    <Table.Td>
-                      <SourceName source={r.source} />
-                    </Table.Td>
-                    <Table.Td ta="right">{r.source === 'instructions' ? '–' : formatCount(r.calls)}</Table.Td>
-                    <Table.Td ta="right">{formatCount(r.written)}</Table.Td>
-                    <Table.Td ta="right">{formatCount(r.added)}</Table.Td>
-                    <Table.Td ta="right">{formatCount(r.reread + r.extraTokens)}</Table.Td>
-                    <Table.Td ta="right">{r.source === 'instructions' ? '–' : formatCount(r.extraRequests)}</Table.Td>
-                    <Table.Td ta="right">{formatCount(r.tokens)}</Table.Td>
-                    <Table.Td ta="right">{pct(r.tokens, allBallpark)}</Table.Td>
-                  </Table.Tr>
-                ))}
+                {featureRows.map((f) => {
+                  const many = f.feature !== 'instructions';
+                  const isOpen = open.has(f.feature);
+                  return (
+                    <Fragment key={f.feature}>
+                      <Table.Tr
+                        onClick={many ? () => toggle(f.feature) : undefined}
+                        style={many ? { cursor: 'pointer' } : undefined}
+                        aria-expanded={many ? isOpen : undefined}
+                      >
+                        <Table.Td>
+                          <Group gap={4} wrap="nowrap">
+                            {many ? (
+                              isOpen ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />
+                            ) : (
+                              <Box w={14} />
+                            )}
+                            <Tooltip label={f.about} multiline maw={300} openDelay={300}>
+                              <Text span fz="sm" fw={500}>
+                                {f.label}
+                              </Text>
+                            </Tooltip>
+                            {many && (
+                              <Text span fz="xs" c="dimmed">
+                                {f.sources.length} {f.sources.length === 1 ? 'command' : 'commands'}
+                              </Text>
+                            )}
+                          </Group>
+                        </Table.Td>
+                        <Table.Td ta="right">{f.feature === 'instructions' ? '–' : formatCount(f.calls)}</Table.Td>
+                        <Table.Td ta="right">{formatCount(f.written)}</Table.Td>
+                        <Table.Td ta="right">{formatCount(f.added)}</Table.Td>
+                        <Table.Td ta="right">{formatCount(f.reread + f.extraTokens)}</Table.Td>
+                        <Table.Td ta="right">{f.feature === 'instructions' ? '–' : formatCount(f.extraRequests)}</Table.Td>
+                        <Table.Td ta="right">{formatCount(f.tokens)}</Table.Td>
+                        <Table.Td ta="right">{pct(f.tokens, allBallpark)}</Table.Td>
+                      </Table.Tr>
+                      {isOpen &&
+                        f.sources.map((r) => (
+                          <Table.Tr key={`${f.feature}:${r.source}`} c="dimmed">
+                            <Table.Td pl={34}>
+                              <SourceName source={r.source} />
+                            </Table.Td>
+                            <Table.Td ta="right">{r.source === 'instructions' ? '–' : formatCount(r.calls)}</Table.Td>
+                            <Table.Td ta="right">{formatCount(r.written)}</Table.Td>
+                            <Table.Td ta="right">{formatCount(r.added)}</Table.Td>
+                            <Table.Td ta="right">{formatCount(r.reread + r.extraTokens)}</Table.Td>
+                            <Table.Td ta="right">{r.source === 'instructions' ? '–' : formatCount(r.extraRequests)}</Table.Td>
+                            <Table.Td ta="right">{formatCount(r.tokens)}</Table.Td>
+                            <Table.Td ta="right">{pct(r.tokens, allBallpark)}</Table.Td>
+                          </Table.Tr>
+                        ))}
+                    </Fragment>
+                  );
+                })}
               </Table.Tbody>
             </Table>
           </Table.ScrollContainer>

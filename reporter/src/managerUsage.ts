@@ -62,7 +62,7 @@ export function instructionsTokens(cwd: string | undefined, home = homedir()): n
 
 /** Commands whose second word says what they do ("loop run", "feedback ask"). */
 const WITH_SUB: Record<string, readonly string[] | null> = {
-  loop: ['run', 'status', 'end', 'set', 'reply', 'review', 'list'],
+  loop: ['run', 'status', 'end', 'set', 'reply', 'review', 'list', 'queue', 'job', 'comment', 'new'],
   feedback: ['ask', 'status', 'list'],
   release: ['plan', 'list', 'move'],
   tasks: null, // any word

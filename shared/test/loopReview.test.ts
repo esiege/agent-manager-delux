@@ -174,3 +174,21 @@ describe('withoutMoney', () => {
     expect(withoutMoneyDeep({ summary: 'about 21¢ each', n: 3, items: [{ why: '($1.49)' }] })).toEqual({ summary: 'about … each', n: 3, items: [{ why: '' }] });
   });
 });
+
+describe('managerFeature', () => {
+  it('puts each agentctl command under its feature', async () => {
+    const { managerFeature } = await import('../src/loopReview');
+    expect(managerFeature('instructions')).toBe('instructions');
+    expect(managerFeature('story')).toBe('stories');
+    expect(managerFeature('done')).toBe('stories');
+    expect(managerFeature('loop run')).toBe('loops');
+    expect(managerFeature('loop')).toBe('loops');
+    expect(managerFeature('loop job')).toBe('locks');
+    expect(managerFeature('loop queue')).toBe('tasks');
+    expect(managerFeature('tasks list')).toBe('tasks');
+    expect(managerFeature('feedback read')).toBe('feedback');
+    expect(managerFeature('release plan')).toBe('releases');
+    expect(managerFeature('crashes')).toBe('perf');
+    expect(managerFeature('doctor')).toBe('setup');
+  });
+});
