@@ -308,8 +308,8 @@ const HIT_LIMIT_MS = 30 * 60_000;
 
 /**
  * Until when a subscription is full, or null when it has room: a window at or past switchAt that
- * hasn't reset yet, or a request that stopped at a usage limit (until the latest reset seen, or
- * for half an hour when none is known). With nothing seen of it, it has room.
+ * hasn't reset yet, or a request that stopped at a usage limit with no reading since (until the
+ * 5-hour window resets, or for half an hour when that isn't known). With nothing seen of it, it has room.
  */
 export function fullUntil(usage: SubscriptionUsageReport | null | undefined, switchAt: number, now: Date): string | null {
   if (!usage) return null;
@@ -322,9 +322,15 @@ export function fullUntil(usage: SubscriptionUsageReport | null | undefined, swi
   }
   if (usage.hitLimitAt) {
     const hit = Date.parse(usage.hitLimitAt);
-    const resets = [usage.fiveHour, usage.sevenDay].map((w) => (w ? Date.parse(w.resetsAt) : NaN)).filter((r) => r > hit && r > t);
-    const until = resets.length ? Math.max(...resets) : hit + HIT_LIMIT_MS;
-    if (until > t) ends.push(until);
+    // A reading taken after the stop says how full it really is: the windows above decide.
+    const readSince = Date.parse(usage.at) > hit && Boolean(usage.fiveHour || usage.sevenDay);
+    if (!readSince) {
+      // A full week shows in its window above; a stop that no window explains lasts until the
+      // 5-hour window resets, never the weekly one (a transient 429 would hold a plan for days).
+      const fiveHourReset = usage.fiveHour ? Date.parse(usage.fiveHour.resetsAt) : NaN;
+      const until = fiveHourReset > hit ? fiveHourReset : hit + HIT_LIMIT_MS;
+      if (until > t) ends.push(until);
+    }
   }
   return ends.length ? new Date(Math.max(...ends)).toISOString() : null;
 }
