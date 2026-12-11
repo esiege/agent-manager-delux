@@ -10,6 +10,17 @@ import {
   urgentTasksFor,
   urgentTasksNote,
   type UrgentTasks,
+  TASK_STATUS_LABEL,
+  leadQueuesNote,
+  loopWords,
+  queueNote,
+  queuedTasks,
+  validateLoopQueue,
+  type LoopQueueItem,
+  type LoopQueueResponse,
+  type QueuedTask,
+  type Task,
+  type TaskSummary,
   LOOP_ID,
   LOOP_STATUS_DEFAULT,
   LOOP_STATUS_MAX_SECONDS,
@@ -102,6 +113,7 @@ import { recountAfter } from './loopAfter';
 import { reviewsKeyFor, subscriptionFor } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
+import { caller, taskId } from './tasks';
 
 const MAX_LOOPS = 500;
 const MAX_BODY = 64 * 1024;
@@ -638,6 +650,10 @@ export const startLoopRun: Handler = async (req, ctx) => {
   if (endNote) warnings.push(endNote);
   const urgent = await urgentFor(ctx, loop);
   if (urgent) warnings.push(urgent.note);
+  // Its queue (a lead: the others'), with the tasks done since its last run taken out.
+  const queue = await queueFor(ctx, loop);
+  loop = queue.loop;
+  if (queue.note) warnings.push(queue.note);
   const loopUrl = loopPage(publicOrigin(req, ctx.env), id);
   const body: LoopRunResponse = {
     ok: true,
@@ -650,6 +666,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
     ...(cadenceLate ? { cadenceLate } : {}),
     ...(reviewsWaiting.length ? { reviews: reviewsWaiting.map((r) => ({ id: r.id, prompt: reviewPrompt(loop, r) })) } : {}),
     ...(urgent ? { urgentTasks: urgent.tasks } : {}),
+    ...(queue.tasks ? { queue: queue.tasks } : {}),
     warnings,
   };
   if (input.test) return ok(body);
@@ -1071,11 +1088,106 @@ export function loopEndNote(loop: Loop, runId: string): string | null {
   );
 }
 
+/** A loop that hasn't run for this long is left out of its lead's queues to fill: nothing runs it. */
+const QUEUE_STALE_MS = 24 * 3600_000;
+
+/**
+ * What a run is told about queues, best effort: a loop's own (queueNote), with the tasks that are
+ * done, dropped or gone taken out of it; a lead's, each other loop's queue and the places to fill
+ * (leadQueuesNote). The note is null for a loop nothing was ever queued for.
+ */
+async function queueFor(ctx: Ctx, loop: Loop): Promise<{ loop: Loop; note: string | null; tasks?: QueuedTask[] }> {
+  if (!loop.project) return { loop, note: null };
+  const project = loop.project;
+  try {
+    if (loop.lead) {
+      const now = ctx.now().getTime();
+      const others = (await ctx.store.listLoops(MAX_LOOPS)).filter((l) => l.id !== loop.id && !l.lead && sameProject(l.project, project));
+      if (!others.length) return { loop, note: null };
+      const keys = others.flatMap((l) => (l.queue ?? []).map((q) => taskId(project, q.key)));
+      const tasks = keys.length ? await ctx.store.getTaskSummaries(keys) : [];
+      const rows = others
+        .filter((l) => l.lastRunAt && now - Date.parse(l.lastRunAt) < QUEUE_STALE_MS)
+        .map((l) => ({ name: l.name, title: l.title, paused: l.paused, queued: queuedTasks(l.queue, tasks) }));
+      return { loop, note: rows.length ? leadQueuesNote(project, rows) : null };
+    }
+    if (loop.queue === undefined) return { loop, note: null };
+    const tasks = loop.queue.length ? await ctx.store.getTaskSummaries(loop.queue.map((q) => taskId(project, q.key))) : [];
+    const queued = queuedTasks(loop.queue, tasks);
+    const open = new Set(queued.map((t) => t.key.toUpperCase()));
+    const kept = loop.queue.filter((q) => open.has(q.key.toUpperCase()));
+    return { loop: kept.length === loop.queue.length ? loop : { ...loop, queue: kept }, note: queueNote(queued, loop), tasks: queued };
+  } catch {
+    return { loop, note: null };
+  }
+}
+
+const sameProject = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
+
+/** A task as lists carry it. */
+function summaryOf(task: Task): TaskSummary {
+  const { body: _body, history: _history, comments: _comments, media: _media, ...summary } = task;
+  return summary;
+}
+
+/**
+ * POST /api/v1/loops/queue: the tasks queued for a loop, in order, in place of what it had. The
+ * person sets it on the Loops tab; the project's lead keeps every loop's full (agentctl loop queue).
+ * Each must be an open task of the loop's project. A task queued here becomes the loop's (its owner
+ * on the Tasks tab) and leaves any other loop's queue. A task already queued keeps when and by whom.
+ */
+export const setLoopQueue: Handler = async (req, ctx) => {
+  const result = validateLoopQueue(readJson(req, MAX_BODY));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const { who } = await caller(req, ctx, input.agentId);
+  const found = await loopOr404(ctx, input.loop);
+  const project = found.project;
+  if (!project) throw new HttpError(409, `${found.name} has no project, so it has no tasks to queue`);
+  if (found.lead && input.keys.length) throw new HttpError(409, `${found.name} is ${project}'s lead loop: it hands the work out and doesn't build, so nothing is queued for it`);
+  const at = ctx.now().toISOString();
+  const warnings = [...result.warnings];
+  const tasks: Task[] = [];
+  for (const key of input.keys) {
+    const task = await ctx.store.getTask(taskId(project, key));
+    if (!task) throw new HttpError(404, `${project} has no task ${key}`);
+    if (task.status === 'done' || task.status === 'dropped') throw new HttpError(409, `${task.key} is ${TASK_STATUS_LABEL[task.status].toLowerCase()} already: queue open tasks`);
+    if (task.status === 'blocked') warnings.push(`${task.key} is blocked: the loop can't work it until it's unblocked`);
+    tasks.push(task);
+  }
+  const others = (await ctx.store.listLoops(MAX_LOOPS)).filter((l) => l.id !== found.id && sameProject(l.project, project));
+  const by = who.by === 'owner' ? 'owner' : ([found, ...others].find((l) => who.agentId && l.agentId === who.agentId)?.name ?? who.by);
+  const names = (l: Pick<Loop, 'name' | 'title'>) => [l.name, l.title].filter((n): n is string => Boolean(n?.trim())).map(loopWords);
+  const own = new Set(names(found));
+  const otherOwner = new Map(others.flatMap((l) => names(l).map((w) => [w, l.title?.trim() || l.name] as const)));
+  for (const task of tasks) {
+    const owner = task.loop ? loopWords(task.loop) : '';
+    if (own.has(owner)) continue;
+    // Queued here, it's this loop's: the Tasks tab and the lead see it so.
+    await ctx.store.putTask({ ...task, loop: found.name, updatedAt: at });
+    const was = otherOwner.get(owner);
+    if (was && task.source) warnings.push(`${task.key} was ${was}'s: its file's Loop: line still names it, so change that line too, or the next import gives it back`);
+  }
+  const keys = new Set(input.keys);
+  for (const l of others) {
+    const moved = (l.queue ?? []).filter((q) => keys.has(q.key));
+    if (!moved.length) continue;
+    await ctx.store.putLoop({ ...l, queue: l.queue!.filter((q) => !keys.has(q.key)), updatedAt: at });
+    warnings.push(`${moved.map((q) => q.key).join(', ')} left ${l.title?.trim() || l.name}'s queue`);
+  }
+  const before = new Map((found.queue ?? []).map((q) => [q.key, q]));
+  const queue: LoopQueueItem[] = tasks.map((t) => before.get(t.key) ?? { key: t.key, at, by });
+  const loop: Loop = { ...found, queue, updatedAt: at };
+  await ctx.store.putLoop(loop);
+  const body: LoopQueueResponse = { ok: true, test: false, stored: loop, tasks: tasks.map(summaryOf), warnings };
+  return ok(body);
+};
+
 export function leadNote(project: string): string {
   return (
     `This is ${project}'s lead loop (marked on the Loops tab). Give every open task one owner, ` +
-    `a "Loop:" line naming one of the project's loops; hand work to the loops that sit idle; and don't build: ` +
-    `the other loops do. agentctl loop list --game "${project}" shows each loop's runs and idle runs today, the tasks it owns, ` +
+    `a "Loop:" line naming one of the project's loops; keep each loop's queue full (Queues, below), so none sits idle; and don't build: ` +
+    `the other loops do. agentctl loop list --game "${project}" shows each loop's runs and idle runs today, the tasks it owns, its queue and what it could queue next, ` +
     `the tasks with no owner, and owners that are none of its loops. ` +
     `Your run's last line (Run: ...) is the project's status on the Loops tab's Dispatch: say in it how the loops are doing, ` +
     `who moved what, who sits idle or is stuck and on what, and what you handed out.`

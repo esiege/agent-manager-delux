@@ -61,6 +61,9 @@ import { loopIndex, loopName, taskWorkers } from '../lib/taskLoops';
 import { usePolling } from '../lib/usePolling';
 import './TasksPage.css';
 
+/** A place in a loop's queue: 1st, 2nd, 3rd. */
+const ordinal = (n: number) => `${n}${n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'}`;
+
 const POLL_MS = 30_000;
 const loadAgents = (signal: AbortSignal) => api.agents(2, signal);
 const loadTasks = (signal: AbortSignal): Promise<TasksResponse | null> => api.tasks(signal);
@@ -243,10 +246,16 @@ export function TaskPage() {
   const commentTo = useMemo(() => (task ? projectSessions(agents, task.project) : []), [agents, task]);
   // The loops that worked on it, and each of the project's loops by its session's name, for the history.
   const loopsPoll = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: LOOPS_POLL_MS });
-  const { workers, loopOf } = useMemo(() => {
+  const { workers, loopOf, queuedIn } = useMemo(() => {
     const loops = (loopsPoll.data?.loops ?? []).filter((l) => task && fold(l.project) === fold(task.project));
     const bySession = new Map(loops.map((l) => [l.agentName, loopName(l)]));
-    return { workers: task ? taskWorkers(task, loopIndex(loops), Date.now()) : [], loopOf: (session: string) => bySession.get(session) ?? null };
+    // The loop whose queue holds it (one at most), and its place there.
+    const key = task?.key.toUpperCase();
+    const inQueue = loops.flatMap((l) => {
+      const at = (l.queue ?? []).findIndex((q) => q.key.toUpperCase() === key);
+      return at >= 0 ? [{ loop: l, place: at + 1, of: l.queue!.length, item: l.queue![at]! }] : [];
+    })[0];
+    return { workers: task ? taskWorkers(task, loopIndex(loops), Date.now()) : [], loopOf: (session: string) => bySession.get(session) ?? null, queuedIn: inQueue ?? null };
   }, [loopsPoll.data, task]);
 
   function back() {
@@ -504,6 +513,16 @@ export function TaskPage() {
                         {task.loop}
                       </Text>
                     )}
+                  </Detail>
+                )}
+                {queuedIn && task.status !== 'done' && task.status !== 'dropped' && (
+                  <Detail label="Queue">
+                    <Group gap={6} wrap="wrap">
+                      <LoopTag loop={queuedIn.loop} label={loopName(queuedIn.loop)} tip={`Open ${loopName(queuedIn.loop)} on the Loops tab: its card shows its queue`} />
+                      <Text size="sm">
+                        {ordinal(queuedIn.place)} of {queuedIn.of} in its queue, queued by {queuedIn.item.by === 'owner' ? 'you' : queuedIn.item.by} <RelativeTime iso={queuedIn.item.at} inherit />
+                      </Text>
+                    </Group>
                   </Detail>
                 )}
                 {(task.group || task.type) && (

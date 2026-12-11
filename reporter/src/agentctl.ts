@@ -16,6 +16,10 @@ import {
   feedbackStatusLabel,
   formatQueue,
   loopQueues,
+  loopWords,
+  queueCandidates,
+  queuedTasks,
+  type LoopQueueResponse,
   normalizeTaskKey,
   taskKeysIn,
   type FeedbackCreateResponse,
@@ -338,10 +342,17 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl loop review "<name>" <review id> --start | --file <answer.json> [--game <name>]
       A review the person asked of the loop: --start says you've begun, --file sends the answer
       (JSON, in the shape the review's message shows).
+  agentctl loop queue "<loop>" <key> <key> <key> [--game <name>]
+  agentctl loop queue "<loop>" --clear | agentctl loop queue "<loop>"
+      The tasks queued for a loop, in the order to do them (at most 3): its runs are told them
+      and work them first to last. A project's lead keeps every loop's queue full: its tasks in
+      progress first, then by priority. It replaces what was queued; a task with no owner becomes
+      the loop's, and a task leaves the queue it was in. With no keys it shows the queue.
   agentctl loop list [--game <name>] [--json]
       Lists the loops, with their cadence, last run, and today's runs (how many were idle). With
       --game it's a lead's view of that project: the open tasks each loop owns (by the task's
-      "Loop:" line), the tasks with no owner, and owners that are none of its loops.
+      "Loop:" line), its queue and the tasks it could queue next, the tasks with no owner, and
+      owners that are none of its loops.
   agentctl blocker ...        The old name for feedback ask (--details, --screenshot still work).
   agentctl perf [--game <name>] [--machine <name or nickname>] [--scene <scene>]
                [--status running|ended|crashed|lost] [--tests] [--days <n>] [--limit <n>] [--json]
@@ -1028,6 +1039,52 @@ function instructionsArg(flags: Record<string, string>): string | undefined {
 
 const loopStamp = (iso: string) => iso.slice(0, 16).replace('T', ' ');
 
+/** A loop of a project by its name or the person's name for it (matched as task Loop: lines are): --game's, else the session's project. */
+async function loopNamed(config: Config, name: string, project: string | undefined): Promise<LoopsResponse['loops'][number]> {
+  const { loops } = await get<LoopsResponse>(config, '/loops');
+  if (/^[0-9a-f]{32}$/.test(name.trim())) {
+    const byId = loops.find((l) => l.id === name.trim());
+    if (byId) return byId;
+  }
+  let game = project;
+  if (!game) {
+    try {
+      game = findCallingSession().project ?? undefined;
+    } catch {
+      game = undefined;
+    }
+  }
+  const words = loopWords(name);
+  const named = loops.filter((l) => [l.name, l.title].some((n) => n?.trim() && loopWords(n) === words));
+  const inGame = game ? named.filter((l) => (l.project ?? '').toLowerCase() === game!.toLowerCase()) : named;
+  const pick = inGame.length ? inGame : named;
+  const projects = new Set(pick.map((l) => l.project ?? ''));
+  if (!pick.length) throw new UsageError(`No loop named "${name}"${game ? ` in ${game}` : ''}: agentctl loop list${game ? ` --game "${game}"` : ''} shows them`);
+  if (projects.size > 1) throw new UsageError(`Loops named "${name}" are in ${[...projects].join(', ')}: add --game <name>`);
+  return [...pick].sort((a, b) => (b.lastRunAt ?? '').localeCompare(a.lastRunAt ?? ''))[0]!;
+}
+
+/** "in progress, High: the title" */
+function queuedLine(t: { status: string; title: string; priority?: string | null }): string {
+  const status = TASK_STATUS_LABEL[t.status as keyof typeof TASK_STATUS_LABEL] ?? t.status;
+  const priority = t.priority && t.priority !== 'normal' ? `, ${TASK_PRIORITY_LABEL[t.priority as keyof typeof TASK_PRIORITY_LABEL] ?? t.priority}` : '';
+  return `${status.toLowerCase()}${priority}: ${t.title.length > 90 ? `${t.title.slice(0, 89)}…` : t.title}`;
+}
+
+/** A loop's queue in loop list --game, and what it could queue next when it has places to fill (in progress first, then by priority). */
+function queueLine(l: LoopsResponse['loops'][number], board: TasksResponse['tasks'], queuedKeys: ReadonlySet<string>): string {
+  const queued = queuedTasks(l.queue, board);
+  const open = LIMITS.loopQueue - queued.length;
+  const now = queued.length ? queued.map((t) => `${t.key}${t.status === 'doing' ? ' (in progress)' : t.status === 'blocked' ? ' (blocked)' : ''}`).join(', ') : 'empty';
+  if (open <= 0) return `queue: ${now}`;
+  const next = queueCandidates(l, board, queuedKeys).slice(0, open + 2);
+  const said = next.map((t) => {
+    const marks = [t.status === 'doing' ? 'in progress' : '', t.priority && t.priority !== 'normal' ? TASK_PRIORITY_LABEL[t.priority] : ''].filter(Boolean);
+    return `${t.key}${marks.length ? ` (${marks.join(', ')})` : ''}`;
+  });
+  return `queue: ${now}; ${open} to fill${said.length ? `, could take next: ${said.join(', ')}` : ', and it owns nothing else to queue'}`;
+}
+
 async function loopCommand(args: ParsedArgs) {
   const { positional, flags } = args;
   const [verb, ...rest] = positional;
@@ -1050,14 +1107,20 @@ async function loopCommand(args: ParsedArgs) {
     if (mine.length === 0) return console.log(`No loops yet${project ? ` for ${project}` : ''}.`);
     // One project's list is a lead's view of it: who owns its open tasks, from the Tasks tab.
     let queues: ReturnType<typeof loopQueues> | null = null;
+    let board: TasksResponse['tasks'] | null = null;
     if (project) {
       try {
         const { tasks } = await get<TasksResponse>(config, `/tasks?${new URLSearchParams({ project })}`);
-        if (tasks.length) queues = loopQueues(mine, tasks);
+        if (tasks.length) {
+          queues = loopQueues(mine, tasks);
+          board = tasks;
+        }
       } catch {
         // No board for it: the loops alone.
       }
     }
+    // Every task queued in the project: none is offered to another loop.
+    const queuedKeys = new Set(mine.flatMap((l) => (l.queue ?? []).map((q) => q.key.toUpperCase())));
     const today = new Date().toISOString().slice(0, 10);
     for (const l of mine) {
       const by = l.cadenceBy === 'owner' ? ' (set by the person)' : l.cadenceBy === 'auto' ? ' (auto)' : '';
@@ -1068,6 +1131,7 @@ async function loopCommand(args: ParsedArgs) {
       const ranToday = day ? `  today ${day.runs} runs, ${day.idleRuns} idle` : '';
       const owns = queues ? `  tasks: ${formatQueue(queues.byLoop.get(l.name)!)}` : '';
       console.log(`${l.project ?? l.agentName}  "${l.name}"${theirs}${l.lead ? '  LEAD' : ''}  ${cadence}${l.paused ? '  PAUSED' : ''}  ${l.runCount} runs, last ${l.lastRunAt ? loopStamp(l.lastRunAt) : 'never'}${ranToday}${owns}`);
+      if (board && !l.lead) console.log(`    ${queueLine(l, board, queuedKeys)}`);
     }
     if (queues) {
       const { unowned, strays } = queues;
@@ -1078,6 +1142,34 @@ async function loopCommand(args: ParsedArgs) {
         console.log(`Owners that are none of these loops: ${shown.join('; ')}${others.length > 8 ? `; and ${others.length - 8} more` : ''}`);
       }
     }
+    return;
+  }
+
+  if (verb === 'queue') {
+    const [name, ...given] = rest;
+    if (!name?.trim()) throw new UsageError('Usage: agentctl loop queue "<loop>" <key> <key> <key> [--game <name>] | agentctl loop queue "<loop>" --clear | agentctl loop queue "<loop>"');
+    const keys = given.flatMap((k) => k.split(/[\s,]+/)).filter(Boolean);
+    const config = loadConfig();
+    const loop = await loopNamed(config, name, project);
+    if (!keys.length && !('clear' in flags)) {
+      const { tasks } = await get<TasksResponse>(config, `/tasks?${new URLSearchParams({ project: loop.project ?? '' })}`);
+      const queued = queuedTasks(loop.queue, tasks);
+      console.log(queued.length ? `Queue of "${loop.name}":\n${queued.map((t, i) => `  ${i + 1}. ${t.key}  ${queuedLine(t)}`).join('\n')}` : `Nothing is queued for "${loop.name}".`);
+      return;
+    }
+    let agentId: string | undefined;
+    try {
+      agentId = findCallingSession().agentId;
+    } catch {
+      agentId = undefined;
+    }
+    const res = await post<LoopQueueResponse>(config, '/loops/queue', { loop: loop.id, keys, ...(agentId ? { agentId } : {}) });
+    for (const w of res.warnings) console.log(`Note: ${w}`);
+    console.log(
+      res.tasks.length
+        ? `Queue of "${res.stored.name}" (${res.tasks.length} of ${LIMITS.loopQueue}):\n${res.tasks.map((t, i) => `  ${i + 1}. ${t.key}  ${queuedLine(t)}`).join('\n')}`
+        : `Queue of "${res.stored.name}" cleared.`,
+    );
     return;
   }
 
@@ -1129,6 +1221,8 @@ async function loopCommand(args: ParsedArgs) {
           comments: res.comments,
           // The person's High and Extra high tasks to take first (the warnings say the same).
           urgentTasks: res.urgentTasks ?? null,
+          // The tasks queued for it, in the order to do them (the warnings say the same).
+          queue: res.queue ?? null,
           warnings: res.warnings,
         }),
       );

@@ -424,6 +424,13 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
      spending runs, and a slow one notices soon that the person resumed it.
    - **Questions with no answer yet**: the loop's requests on the Feedback tab still waiting on
      the person. Don't wait on them: go with the default you named, or take the next task.
+   - **QUEUE**: the tasks queued for the loop, at most 3, in the order to do them. Work them first
+     to last: carry on with one in progress before starting a new one, and start nothing outside
+     the queue while one in it can be worked (the person's High and Extra high tasks come first).
+     Mark one done when it's done: it leaves the queue. A project's lead keeps every loop's queue
+     full, its tasks in progress first, then by priority:
+     `agentctl loop queue "Boss loop" T-12 T-15 T-20` (it replaces what was queued; a task with no
+     owner becomes the loop's). The person can change a queue on the loop's card.
 3. **Do the run.** Until the request ends, its tokens (sub-agents included) and its reports of
    finished work count for the loop.
    **Name a status (required)** as soon as the run starts working, and again each time it moves

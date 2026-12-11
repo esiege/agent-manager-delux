@@ -1,7 +1,7 @@
 // The data contract shared by the API, the web UI and the reporter.
 // Spec: Docs/Spec-v2.md, "Reporting API".
 
-import type { ReleaseTask, TaskPriority } from './tasks';
+import type { ReleaseTask, TaskPriority, TaskSummary } from './tasks';
 
 export const API_BASE = '/api/v1';
 
@@ -175,6 +175,8 @@ export const LIMITS = {
   loopStatusesPerDay: 30,
   loopSegmentsKept: 40,
   loopJobsKept: 60,
+  /** Tasks queued for a loop at once (Loop.queue): its next few, in order. */
+  loopQueue: 3,
   /** The name of a lock a job or a Locked status waits for: the process they take turns at ("unreal build"). */
   lockNameLength: 40,
   loopInstructionsKept: 30,
@@ -2378,6 +2380,12 @@ export interface Loop {
   /** Work its runs handed to a queue, newest first: the latest LIMITS.loopJobsKept. */
   jobs?: LoopJob[];
   /**
+   * The tasks queued for it, in the order to do them: at most LIMITS.loopQueue, kept full by its
+   * project's lead (or the person, on the Loops tab). Each run is told them and works them first to
+   * last; a task that's done or dropped leaves it. Missing: none was ever queued.
+   */
+  queue?: LoopQueueItem[];
+  /**
    * When the manager began counting what its runs use after their requests (LoopRun.after,
    * LoopDay.afterTokens): its kept runs and days were recounted then from the reports kept. Missing
    * on loops not listed since; the next listing recounts them.
@@ -2391,6 +2399,32 @@ export interface Loop {
   subCountedAt?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A task queued for a loop (Loop.queue): its key in the loop's project, and who queued it when. */
+export interface LoopQueueItem {
+  key: string;
+  at: string;
+  /** The lead loop's name (or the agent's) that queued it, or "owner" for the person. */
+  by: string;
+}
+
+/**
+ * POST /api/v1/loops/queue, as the owner or with a machine key: the tasks queued for a loop, in
+ * order, in place of what it had (an empty list clears it). Each must be an open task of its
+ * project; one with no owner becomes the loop's, and one in another loop's queue leaves that.
+ */
+export interface LoopQueueInput {
+  /** The loop's id. */
+  loop: string;
+  keys: string[];
+  /** The session sending it, with a machine key: says who queued them. */
+  agentId?: string;
+}
+
+export interface LoopQueueResponse extends WriteResponse<Loop> {
+  /** The tasks queued, in order. */
+  tasks: TaskSummary[];
 }
 
 export interface LoopResume {
@@ -2493,6 +2527,8 @@ export interface LoopRunResponse extends WriteResponse<Loop> {
    * Missing when there are none.
    */
   urgentTasks?: import('./loops').UrgentTasks;
+  /** The open tasks queued for it, in order (Loop.queue): its warnings say the same. Missing when none ever were. */
+  queue?: import('./loops').QueuedTask[];
 }
 
 /** Who set a loop's cadence: the owner (on the Loops tab, or by asking an agent), auto (from its runs, which the owner turned on), or its agent's --every. */

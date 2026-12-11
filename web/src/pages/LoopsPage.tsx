@@ -46,13 +46,19 @@ import {
   type Feedback,
   type FeedbackListResponse,
   type TasksResponse,
+  type TaskSummary,
+  TASK_PRIORITY_LABEL,
+  TASK_STATUS_LABEL,
+  loopWords,
+  queueCandidates,
+  queueOrder,
   loopAsks,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, FocusTrap, Group, Indicator, Loader, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAdjustmentsHorizontal, IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFilePlus, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { IconChevronDown, IconChevronRight, IconCrown, IconPlaylistAdd } from '@tabler/icons-react';
+import { IconArrowUp, IconChevronDown, IconChevronRight, IconCrown, IconPlaylistAdd, IconX } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -91,6 +97,9 @@ const TASKS_POLL_MS = 120_000;
 
 /** Whether a project has a task, by key; null until the tasks are loaded. Read once by the page, for every card's finished work. */
 const TaskKeysContext = createContext<((project: string, key: string) => boolean) | null>(null);
+
+/** The tasks there are, by project and key (taskRef), for the queues; null until they're loaded. */
+const BoardContext = createContext<Map<string, TaskSummary> | null>(null);
 
 /** The task a loop's finished work names (tasksNamedIn), the first if several, or null. */
 function useNamedTask(loop: LoopView): (title: string) => string | null {
@@ -2394,6 +2403,134 @@ function saveFold(key: string, folded: boolean, byDefault: boolean) {
   }
 }
 
+/** Tasks a queue's Add list offers from each group. */
+const QUEUE_OFFERED = 40;
+
+/**
+ * The tasks queued for a loop, in the order to do them: its runs work them first to last, and its
+ * project's lead keeps it full (in progress first, then by priority). The person can move one up,
+ * take one out, or add one: its own tasks first, in the order the lead fills by, then tasks with no
+ * owner (one added becomes the loop's). Done and dropped ones are left out: its next run drops them.
+ */
+function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops: LoopView[]; hasLead: boolean; onChanged: () => void }) {
+  const board = useContext(BoardContext);
+  const [busy, setBusy] = useState(false);
+  const project = loop.project!;
+  const items = (loop.queue ?? [])
+    .map((q) => ({ q, task: board?.get(taskRef(project, q.key)) ?? null }))
+    .filter(({ task }) => !task || (task.status !== 'done' && task.status !== 'dropped'));
+  const keys = items.map((i) => i.q.key);
+  const left = LIMITS.loopQueue - items.length;
+  const options = useMemo(() => {
+    if (!board) return [];
+    const p = project.trim().toLowerCase();
+    const tasks = [...board.values()].filter((t) => t.project.trim().toLowerCase() === p);
+    const queued = new Set(loops.filter((l) => (l.project ?? '').trim().toLowerCase() === p).flatMap((l) => (l.queue ?? []).map((q) => q.key.toUpperCase())));
+    const label = (t: TaskSummary) => {
+      const marks = [t.status === 'doing' ? 'in progress' : '', t.priority && t.priority !== 'normal' ? TASK_PRIORITY_LABEL[t.priority] : ''].filter(Boolean);
+      return `${t.key}${marks.length ? ` (${marks.join(', ')})` : ''}: ${t.title}`;
+    };
+    const own = queueCandidates(loop, tasks, queued).slice(0, QUEUE_OFFERED);
+    const unowned = tasks
+      .filter((t) => (t.status === 'new' || t.status === 'doing') && (!t.loop || loopWords(t.loop) === 'none') && !queued.has(t.key.toUpperCase()))
+      .sort(queueOrder)
+      .slice(0, QUEUE_OFFERED);
+    return [
+      ...(own.length ? [{ group: 'Its tasks', items: own.map((t) => ({ value: t.key, label: label(t) })) }] : []),
+      ...(unowned.length ? [{ group: 'No owner yet', items: unowned.map((t) => ({ value: t.key, label: label(t) })) }] : []),
+    ];
+  }, [board, project, loops, loop]);
+
+  const save = async (next: string[], done: string) => {
+    setBusy(true);
+    try {
+      const res = await api.setLoopQueue(loop.id, next);
+      notifySuccess([done, ...res.warnings].join('. '));
+      onChanged();
+    } catch (err) {
+      notifyError(err, "Couldn't change its queue");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const by = (q: { by: string; at: string }) => `Queued by ${q.by === 'owner' ? 'you' : q.by}, ${new Date(q.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
+
+  return (
+    <section className="am-loop-queue" aria-label={`${loop.title?.trim() || loop.name}'s queue`}>
+      <Group justify="space-between" gap="xs" wrap="nowrap" mb={4}>
+        <Tooltip label={`The tasks its runs work next, first to last.${hasLead ? " The project's lead keeps it full: tasks in progress first, then by priority." : ''}`} multiline maw={280}>
+          <Text size="xs" fw={650} c="dimmed" tt="uppercase" style={{ letterSpacing: '0.04em' }}>
+            Queue · {items.length} of {LIMITS.loopQueue}
+          </Text>
+        </Tooltip>
+        {left > 0 && (
+          <Select
+            size="xs"
+            w={240}
+            placeholder={board ? 'Add a task' : 'Loading tasks…'}
+            aria-label={`Add a task to ${loop.name}'s queue`}
+            data={options}
+            value={null}
+            searchable
+            disabled={busy || !board}
+            nothingFoundMessage="No open task to add"
+            onChange={(key) => key && void save([...keys, key], `${key} queued`)}
+          />
+        )}
+      </Group>
+      {items.length ? (
+        <ol className="am-loop-queue-list">
+          {items.map(({ q, task }, i) => (
+            <li key={q.key} className="am-loop-queue-item">
+              <Tooltip label={by(q)}>
+                <Anchor component={Link} to={taskPath(project, q.key)} size="sm" fw={600} style={NUMERIC}>
+                  {q.key}
+                </Anchor>
+              </Tooltip>
+              <Text span size="sm" className="am-loop-queue-title" title={task?.title}>
+                {task?.title ?? ''}
+              </Text>
+              {task && task.status !== 'new' && (
+                <Badge size="xs" variant="light" color={task.status === 'blocked' ? 'orange' : 'blue'} tt="none">
+                  {TASK_STATUS_LABEL[task.status]}
+                </Badge>
+              )}
+              {task?.priority && task.priority !== 'normal' && (
+                <Badge size="xs" variant="light" color={task.priority === 'low' ? 'gray' : task.priority === 'extra-high' ? 'red' : 'orange'} tt="none">
+                  {TASK_PRIORITY_LABEL[task.priority]}
+                </Badge>
+              )}
+              <Group gap={2} wrap="nowrap" className="am-loop-queue-actions">
+                {i > 0 && (
+                  <Tooltip label="Move it up">
+                    <ActionIcon size="sm" variant="subtle" color="gray" disabled={busy} onClick={() => void save([...keys.slice(0, i - 1), q.key, keys[i - 1]!, ...keys.slice(i + 1)], `${q.key} moved up`)} aria-label={`Move ${q.key} up`}>
+                      <IconArrowUp size={13} />
+                    </ActionIcon>
+                  </Tooltip>
+                )}
+                <Tooltip label="Take it out of the queue: it stays the loop's task">
+                  <ActionIcon size="sm" variant="subtle" color="gray" disabled={busy} onClick={() => void save(keys.filter((k) => k !== q.key), `${q.key} taken out of the queue`)} aria-label={`Take ${q.key} out of the queue`}>
+                    <IconX size={13} />
+                  </ActionIcon>
+                </Tooltip>
+              </Group>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <Text size="sm" c="dimmed">
+          Nothing queued{hasLead ? ': the lead fills it at its next run' : ''}.
+        </Text>
+      )}
+      {items.length > 0 && left > 0 && hasLead && (
+        <Text size="xs" c="dimmed" mt={2}>
+          {left} to fill: the lead fills {left === 1 ? 'it' : 'them'} at its next run.
+        </Text>
+      )}
+    </section>
+  );
+}
+
 function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: LoopView; loops: LoopView[]; asks: Feedback[]; now: number; open: boolean; all: LoopsTotals; onChanged: () => void }) {
   const status = statusOf(loop, now);
   const still = status === 'stopped' || status === 'paused';
@@ -2409,6 +2546,8 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
     if (open && folded) setFolded(false);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const [addingTask, setAddingTask] = useState(false);
+  // Its project has a lead, which keeps the loops' queues full.
+  const hasLead = Boolean(loop.project) && loops.some((l) => l.lead && l.project === loop.project);
   const problem = loopProblem(loop, status, now);
   const switched = switchedModel(loop);
   // With its agent gone, a new session in the project picks it up by its name, history and all.
@@ -2658,6 +2797,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
         )}
       </LastRunPanel>
       <LoopAsks loop={loop} asks={asks} now={now} />
+      {loop.project && !loop.lead && (loop.queue !== undefined || hasLead) && <LoopQueue loop={loop} loops={loops} hasLead={hasLead} onChanged={onChanged} />}
 
       <div className="am-loop-stats">
         {cadence}
@@ -2952,11 +3092,8 @@ export function LoopsPage() {
   const { data: feedback } = usePolling<FeedbackListResponse>('feedback', loadFeedback, { intervalMs: FEEDBACK_POLL_MS });
   // The tasks there are, so a card's finished work can open the task it names.
   const { data: tasks } = usePolling<TasksResponse>('tasks', loadTasks, { intervalMs: TASKS_POLL_MS });
-  const hasTask = useMemo(() => {
-    if (!tasks) return null;
-    const refs = new Set(tasks.tasks.map((t) => taskRef(t.project, t.key)));
-    return (p: string, key: string) => refs.has(taskRef(p, key));
-  }, [tasks]);
+  const board = useMemo(() => (tasks ? new Map(tasks.tasks.map((t) => [taskRef(t.project, t.key), t])) : null), [tasks]);
+  const hasTask = useMemo(() => (board ? (p: string, key: string) => board.has(taskRef(p, key)) : null), [board]);
   const clientNow = useClientNow();
   // Timers count against the server's clock, so a PC whose clock is off still shows them right.
   const offset = useMemo(() => (data && updatedAt ? Date.parse(data.now) - updatedAt : 0), [data, updatedAt]);
@@ -3002,6 +3139,7 @@ export function LoopsPage() {
 
   return (
     <TaskKeysContext.Provider value={hasTask}>
+    <BoardContext.Provider value={board}>
       <PageHeader title="Loops">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
         <NewLoopButton project={project} onChanged={refresh} />
@@ -3098,6 +3236,7 @@ export function LoopsPage() {
           )}
         </>
       )}
+    </BoardContext.Provider>
     </TaskKeysContext.Provider>
   );
 }
