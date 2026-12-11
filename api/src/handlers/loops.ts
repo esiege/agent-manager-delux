@@ -1863,6 +1863,32 @@ export const resumeLoop: Handler = async (req, ctx) => {
 };
 
 /**
+ * POST /api/v1/loops/run-now {"id"}, as the owner: a loop waiting between runs runs now. Its session
+ * is asked, in a message, to start its next run as at a scheduled wake-up; its schedule stays as it
+ * was. Needs messages on for its PC (agentctl install --allow-messages).
+ */
+export const runLoopNow: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = readJson(req, 4096) as { id?: unknown };
+  if (typeof raw?.id !== 'string' || !LOOP_ID.test(raw.id)) throw new HttpError(400, 'id is required: the loop to run');
+  const found = await loopOr404(ctx, raw.id);
+  if (found.paused) throw new HttpError(409, "It's paused: resume it first");
+  if (found.runs[0] && !found.runs[0].endedAt) throw new HttpError(409, 'A run is going now');
+  const now = ctx.now();
+  const agent = await ctx.store.getAgent(found.agentId);
+  if (!agent || agent.state === 'stopped') throw new HttpError(409, 'Its session has ended: resume it instead');
+  const refused = whyNoMessages(agent, now);
+  if (refused) throw new HttpError(409, `Can't reach its session: ${refused}`);
+  const every = found.cadenceSeconds ? ` --every ${cadenceFlag(found.cadenceSeconds)}` : '';
+  const message =
+    `${owner.login} asked for a run of your loop "${found.name}" now (Agent Manager Delux, Loops tab). ` +
+    `Start its next run now, as at a scheduled wake-up: agentctl loop run "${found.name}"${every}, and do what it prints. ` +
+    `Keep the loop's schedule as it is.`;
+  await queueMessage(ctx, agent, message, owner.login, `Run now: the loop ${found.name}, asked by ${owner.login}`);
+  return ok({ loop: (await view(ctx, [found]))[0]!, delivery: `Asked its session on ${found.machine} to run it now: the run shows here when it starts.` });
+};
+
+/**
  * POST /api/v1/loops/resume-ack, with a machine key: the PC says whether it reopened the session,
  * or (waiting) what a restart still waits for, so the card can say.
  */

@@ -2522,6 +2522,30 @@ function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops:
   );
 }
 
+/** Under the ring of a loop waiting between runs: asks its session to start the next run now. */
+function RunNow({ loop, onChanged }: { loop: LoopView; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const res = await api.runLoopNow(loop.id);
+      notifySuccess(res.delivery);
+      onChanged();
+    } catch (err) {
+      notifyError(err, "Couldn't start a run");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Tooltip label="Asks its session to start its next run now, as at a scheduled wake-up. Its schedule stays as it is." multiline maw={260}>
+      <Button size="compact-xs" variant="light" mt={6} w={74} px={0} loading={busy} onClick={() => void run()} aria-label={`Run ${loop.name} now`}>
+        Run now
+      </Button>
+    </Tooltip>
+  );
+}
+
 function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: LoopView; loops: LoopView[]; asks: Feedback[]; now: number; open: boolean; all: LoopsTotals; onChanged: () => void }) {
   const status = statusOf(loop, now);
   const still = status === 'stopped' || status === 'paused';
@@ -2642,6 +2666,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
       <div className="am-loop-head">
         <div className="am-loop-head-ring">
           <Ring loop={loop} status={status} now={now} colorOf={all.colorOf} onOpen={openRun} />
+          {status === 'waiting' && !loop.paused && <RunNow loop={loop} onChanged={onChanged} />}
         </div>
         <div className="am-loop-ident">
           {/* Short on room, the badges go under the name rather than squeeze it. */}
