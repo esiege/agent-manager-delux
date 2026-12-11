@@ -273,6 +273,8 @@ export const api = {
    */
   resumeLoop: (id: string, cancel = false, restart = false, force = false) =>
     request<{ loop: LoopView }>('/loops/resume', { method: 'POST', body: { id, ...(cancel ? { cancel } : {}), ...(restart ? { restart } : {}), ...(restart && force ? { force } : {}) } }),
+  /** Asks a loop's session, waiting between runs, to start its next run now. */
+  runLoopNow: (id: string) => request<{ loop: LoopView; delivery: string }>('/loops/run-now', { method: 'POST', body: { id } }),
   deleteLoop: (id: string) => request<{ ok: true }>('/loops/delete', { method: 'POST', body: { id } }),
   /** The Claude subscriptions loops run on, and what PCs last saw of each one's limits. */
   subscriptions: (signal?: AbortSignal) => request<SubscriptionsResponse>('/subscriptions', { signal }),
