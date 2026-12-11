@@ -307,6 +307,12 @@ export interface Task {
   /** When it last went to In progress, and to Done or Dropped. */
   startedAt: string | null;
   doneAt: string | null;
+  /**
+   * When a session last worked it: began a story that starts with its key, started a loop's run on
+   * one, or reported a commit for it. Missing on tasks not worked since this was kept: startedAt
+   * stands in (workedAt).
+   */
+  workedAt?: string;
   /** Status changes, oldest first; the latest TASK_LIMITS.historyKept. */
   history: TaskStep[];
   /** The machine key that added it, or null when the owner did. */

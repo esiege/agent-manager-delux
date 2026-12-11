@@ -1963,6 +1963,11 @@ export interface LoopRun {
   /** The model and effort its replies actually ran at, in the order first seen. Missing on runs from before these were kept. */
   engines?: RunEngine[];
   /**
+   * The task its session was on: the key its story starts with ("T-12: ..."), the latest one seen in
+   * the run. Missing when its story named no task, and on runs from before these were kept.
+   */
+  task?: string;
+  /**
    * Reports of finished work for the run: sent during it, and (afterResults of them) by its session
    * or its sub-agents after its request ended, as its tokens after it count (loopAttribution.ts).
    */

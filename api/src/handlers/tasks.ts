@@ -23,6 +23,7 @@ import {
   openTaskComments,
   taskKeyNumber,
   taskKeyOf,
+  taskWorkedAt,
   taskKeysIn,
   validateTask,
   validateTaskComment,
@@ -188,6 +189,7 @@ function applyInput(existing: Task | null, project: string, key: string, input: 
     updatedAt: at,
     startedAt: existing?.startedAt ?? null,
     doneAt: existing?.doneAt ?? null,
+    ...(existing?.workedAt ? { workedAt: existing.workedAt } : {}),
     history: existing?.history ?? [],
     keyName: existing ? existing.keyName : who.keyName,
     ...(existing?.comments ? { comments: existing.comments, commentCount: existing.commentCount, openComments: existing.openComments } : {}),
@@ -509,7 +511,11 @@ export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string, orig
       const who: Who = { by: agent.name, agentId: agent.id, agentName: agent.name, keyName: agent.keyName };
       // Started in a loop's run: the loop is on it.
       const loop = loopId ? (await ctx.store.getLoop(loopId))?.name : undefined;
-      task = { ...withStatus(task, 'doing', who, null, at), agentId: agent.id, agentName: agent.name, updatedAt: at, ...(loop ? { loop } : {}) };
+      task = { ...withStatus(task, 'doing', who, null, at), agentId: agent.id, agentName: agent.name, updatedAt: at, workedAt: at, ...(loop ? { loop } : {}) };
+      changed = true;
+    } else if (task.status === 'doing' && workedBefore(task, at)) {
+      // A session took it up again: it isn't stale.
+      task = { ...task, workedAt: at };
       changed = true;
     }
     const waiting = openTaskComments(task.comments).filter((c) => !c.deliveredAt);
@@ -522,6 +528,28 @@ export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string, orig
     if (changed) await ctx.store.putTask(task);
   } catch {
     // The task stays where it was; the agent can move it with agentctl tasks start.
+  }
+}
+
+/** Kept at most this often: a task's workedAt moves on once it's older. */
+const WORKED_EVERY_MS = 30 * 60_000;
+
+/** The task was last worked (taskWorkedAt) before `at`, by more than WORKED_EVERY_MS. */
+function workedBefore(task: Task, at: string): boolean {
+  const last = taskWorkedAt(task);
+  return !last || Date.parse(at) - Date.parse(last) > WORKED_EVERY_MS;
+}
+
+/**
+ * A loop's run started with its session on this task (its story's key): a task in progress was
+ * worked now, so it isn't stale (QUEUE_WORKED_HOURS). Best effort: a run never fails over it.
+ */
+export async function markTaskWorked(ctx: Ctx, project: string, key: string, at: string): Promise<void> {
+  try {
+    const task = await ctx.store.getTask(taskId(project, key));
+    if (task && task.status === 'doing' && workedBefore(task, at)) await ctx.store.putTask({ ...task, workedAt: at });
+  } catch {
+    // It stays as it was.
   }
 }
 
@@ -543,7 +571,8 @@ export async function linkTaskToWork(ctx: Ctx, agent: Agent, result: WorkResult,
       const { loop: _loop, commit: _commit, commitUrl: _url, ...rest } = task;
       const links = workLinks(task, { commit: result.commit.toLowerCase(), ...(result.commitUrl ? { commitUrl: result.commitUrl } : {}), ...(loop ? { loop } : {}) });
       const next: Task = { ...rest, ...links };
-      if (!sameTask(task, next)) await ctx.store.putTask({ ...next, updatedAt: at });
+      if (!sameTask(task, next)) await ctx.store.putTask({ ...next, updatedAt: at, ...(task.status === 'doing' ? { workedAt: at } : {}) });
+      else if (task.status === 'doing' && workedBefore(task, at)) await ctx.store.putTask({ ...task, workedAt: at });
     } catch {
       // The task keeps what it had.
     }

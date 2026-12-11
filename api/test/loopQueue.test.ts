@@ -53,7 +53,7 @@ const putTask = (k: string, status: string, opts: { loop?: string; priority?: st
     agentName: null,
     createdAt: clock.toISOString(),
     updatedAt: clock.toISOString(),
-    startedAt: null,
+    startedAt: status === 'doing' ? clock.toISOString() : null,
     doneAt: null,
     history: [],
     keyName: null,
@@ -154,5 +154,40 @@ describe('loop queues', () => {
     const res = await run(BOSS_SESSION, 'Boss loop');
     expect(res.queue).toBeUndefined();
     expect(res.warnings.some((w) => w.startsWith('QUEUE'))).toBe(false);
+  });
+
+  it("records the task a run's session is on, keeps it from going stale, and flags it when it's outside the queue", async () => {
+    const lead = (await run(LEAD_SESSION, 'Lead loop')).stored;
+    const boss = (await run(BOSS_SESSION, 'Boss loop')).stored;
+    await call(updateLoop, '/api/v1/loops/update', { owner: true, body: { id: lead.id, lead: true } });
+    await putTask('T-1', 'doing', { loop: 'Boss loop' });
+    await putTask('T-2', 'new', { loop: 'Boss loop' });
+    await putTask('T-9', 'new', { loop: 'Boss loop' });
+    await queue(boss.id, ['T-1', 'T-2']);
+
+    // Hours later its session starts a story on T-9, outside the queue: it goes In progress, worked now.
+    tick(8 * 60);
+    await call(report, '/api/v1/report', { key, body: { agentId: BOSS_SESSION, kind: 'claude-code', machine: 'pc', name: 'Boss-1', project: PROJECT, state: 'working', story: 'T-9: Boss drops loot' } });
+    expect((await task('T-9'))?.status).toBe('doing');
+    expect((await task('T-9'))?.workedAt).toBe(clock.toISOString());
+
+    tick(20);
+    const res = await run(BOSS_SESSION, 'Boss loop');
+    expect(res.stored.runs[0]!.task).toBe('T-9');
+    const note = res.warnings.find((w) => w.startsWith('QUEUE'))!;
+    // T-1 was started 8 hours ago and not worked since: stale.
+    expect(note).toContain('1. T-1  in progress, not worked for 8h');
+    expect(note).toContain("Your session is on T-9 (Task T-9), which isn't in the queue");
+
+    tick(5);
+    const leadNote = (await run(LEAD_SESSION, 'Lead loop')).warnings.join('\n');
+    expect(leadNote).toContain('Boss loop: 1 to fill (T-1 in progress, not worked for 8h, T-2); its runs are on T-9, outside its queue');
+
+    // Queued, it's no longer outside; the run on it keeps it worked.
+    await queue(boss.id, ['T-9', 'T-1', 'T-2']);
+    tick(60);
+    const later = await run(BOSS_SESSION, 'Boss loop');
+    expect(later.warnings.find((w) => w.startsWith('QUEUE'))).not.toContain("isn't in the queue");
+    expect((await task('T-9'))?.workedAt).toBe(clock.toISOString());
   });
 });

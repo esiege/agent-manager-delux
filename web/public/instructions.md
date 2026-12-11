@@ -427,8 +427,11 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    - **QUEUE**: the tasks queued for the loop, at most 3, in the order to do them. Work them first
      to last: carry on with one in progress before starting a new one, and start nothing outside
      the queue while one in it can be worked (the person's High and Extra high tasks come first).
-     Mark one done when it's done: it leaves the queue. A project's lead keeps every loop's queue
-     full, its tasks in progress first, then by priority:
+     While the task you're on waits (a job, a lock, a test slot), start the next queued one instead
+     of idling; end a run Idle only when every queued task waits or is blocked. If your session is
+     on a task outside the queue, land what's in flight for it, then work the queue. Mark one done
+     when it's done: it leaves the queue. A project's lead keeps every loop's queue full, its tasks
+     worked in the last 6 hours first, then by priority:
      `agentctl loop queue "Boss loop" T-12 T-15 T-20` (it replaces what was queued; a task with no
      owner becomes the loop's). The person can change a queue on the loop's card.
 3. **Do the run.** Until the request ends, its tokens (sub-agents included) and its reports of
