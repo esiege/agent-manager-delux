@@ -127,6 +127,8 @@ const STATUS: Record<LoopStatus, { label: string; color: string; about: string }
   stopped: { label: 'Stopped', color: 'gray', about: 'The session that ran it has ended or stopped reporting, so nothing runs it until it starts again.' },
   untimed: { label: 'No cadence', color: 'gray', about: "The agent hasn't said how often it runs." },
 };
+// A waiting loop whose Run now was asked, until its session starts the run.
+const STARTING_ABOUT = 'Run now was asked: its session starts the run when it reads the message.';
 
 function statusOf(loop: LoopView, now: number): LoopStatus {
   const alive = loop.agentState === 'working' || loop.agentState === 'waiting' || loop.agentState === 'idle';
@@ -2708,9 +2710,9 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
                 </Badge>
               </Tooltip>
             )}
-            <Tooltip label={problem ? (problem.why[1] ?? problem.why[0]) : status === 'stopped' ? stoppedWhy(loop) : STATUS[status].about} multiline maw={280}>
+            <Tooltip label={problem ? (problem.why[1] ?? problem.why[0]) : starting ? STARTING_ABOUT : status === 'stopped' ? stoppedWhy(loop) : STATUS[status].about} multiline maw={280}>
               <Badge variant="light" color={problem ? PROBLEM_COLOR[problem.level] : STATUS[status].color} tt="none" style={{ flexShrink: 0 }}>
-                {problem ? problem.title : STATUS[status].label}
+                {problem ? problem.title : starting ? 'Starting' : STATUS[status].label}
               </Badge>
             </Tooltip>
           </Group>
