@@ -4,14 +4,14 @@
 // tasks estimate). An "Effort: 3" line in the text still sets them.
 // Pictures pasted into the text (or added with Add pictures) go on the task once it's added.
 
-import { ActionIcon, Badge, Button, FileButton, Group, Modal, Paper, Select, Stack, Text, Textarea } from '@mantine/core';
+import { ActionIcon, Button, FileButton, Group, Modal, Select, Stack, Text, Textarea } from '@mantine/core';
 import { IconPhoto, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TASK_LIMITS, TASK_PRIORITIES, TASK_PRIORITY_LABEL, type Task, type TaskPriority } from '@agent-manager-delux/shared';
 import { api } from '../lib/api';
 import { mediaTypeOf, whyNotAttach } from '../lib/media';
 import { notifyError, notifySuccess } from '../lib/notify';
-import { PRIORITY_COLOR, draftTask } from '../lib/tasks';
+import { draftTask } from '../lib/tasks';
 
 /** The loop a task is added for: `name` goes on the task as its owner, `label` is what the card shows. */
 export interface NewTaskLoop {
@@ -76,7 +76,7 @@ export function NewTask({
     }
     if (taken.length) setPictures((prev) => [...prev, ...taken]);
   };
-  // What the text gives, shown as it's typed: the person sees how it was read before adding it.
+  // What the text gives: title, description, and any Kind:, Group: or Effort: lines.
   const draft = useMemo(() => draftTask(text, { project, projects, groups }), [text, project, projects, groups]);
   // A loop's task stays in the loop's project, whatever project the text names.
   const target = loop ? project : (draft?.project ?? null);
@@ -122,8 +122,15 @@ export function NewTask({
     }
   }
 
+  // Clicking off the dialog, Escape or its X asks first when something's typed or attached.
+  const dismiss = () => {
+    if (saving) return;
+    if ((text.trim() || pictures.length) && !window.confirm('Discard this task? What you typed is lost.')) return;
+    onClose();
+  };
+
   return (
-    <Modal opened={opened} onClose={onClose} title={loop ? `New task for ${loop.label}` : 'New task'} size="lg">
+    <Modal opened={opened} onClose={dismiss} title={loop ? `New task for ${loop.label}` : 'New task'} size="lg">
       <Stack gap="sm">
         <Textarea
           aria-label="The task"
@@ -174,50 +181,11 @@ export function NewTask({
             )}
           </FileButton>
         </Group>
-        {draft ? (
-          <Paper withBorder radius="md" p="xs" className="am-task-draft" aria-live="polite">
-            <Group gap={6} wrap="wrap">
-              <Text size="xs" c="dimmed">
-                Adds to {target ?? 'no project'} as {draft.key ?? 'the next T-number'}
-                {loop ? `, owned by ${loop.label}` : ''}:
-              </Text>
-              {draft.type && (
-                <Badge size="xs" variant="outline" color="gray" radius="sm">
-                  {draft.type}
-                </Badge>
-              )}
-              {draft.group && (
-                <Badge size="xs" variant="default" radius="sm">
-                  {draft.group}
-                </Badge>
-              )}
-              {points && (
-                <Badge size="xs" variant="light" color="grape" radius="sm">
-                  {points} pt{points === 1 ? '' : 's'}
-                </Badge>
-              )}
-              {PRIORITY_COLOR[priority] && (
-                <Badge size="xs" variant="light" color={PRIORITY_COLOR[priority]!} radius="sm">
-                  {TASK_PRIORITY_LABEL[priority]}
-                </Badge>
-              )}
-            </Group>
-            <Text size="sm" fw={600} mt={4}>
-              {draft.title}
-            </Text>
-            {draft.body && (
-              <Text size="xs" c="dimmed" lineClamp={3} style={{ whiteSpace: 'pre-wrap' }}>
-                {draft.body}
-              </Text>
-            )}
-          </Paper>
-        ) : (
-          <Text size="xs" c="dimmed">
-            {loop
-              ? `Ctrl+Enter adds it to ${project ?? 'the project'}'s tasks, owned by ${loop.label}: its runs see it among the tasks it owns.`
-              : 'Ctrl+Enter adds it. Agents pick it up with agentctl tasks list.'}
-          </Text>
-        )}
+        <Text size="xs" c="dimmed">
+          {loop
+            ? `Ctrl+Enter adds it to ${project ?? 'the project'}'s tasks, owned by ${loop.label}: its runs see it among the tasks it owns.`
+            : 'Ctrl+Enter adds it. Agents pick it up with agentctl tasks list.'}
+        </Text>
         <Group justify="space-between" align="flex-end" wrap="nowrap" gap="md">
           <Select
             label="Priority"
