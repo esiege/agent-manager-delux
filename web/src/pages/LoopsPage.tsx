@@ -980,8 +980,10 @@ function useRestartLoop(loop: LoopView, onChanged: () => void) {
       ? `Reopened on ${r.machine}: it shows as running at its first run.`
       : r.status === 'failed'
         ? `Couldn't resume: ${r.reason ?? 'no reason given'}`
-        : r.sentAt
-          ? `${r.machine} is reopening it…`
+        : r.waiting
+          ? `${r.machine} reopens it once it can: ${r.waiting.reason}.`
+          : r.sentAt
+            ? `${r.machine} is reopening it…`
           : `Waiting for ${r.machine} to pick it up…`;
   return {
     buttons: (

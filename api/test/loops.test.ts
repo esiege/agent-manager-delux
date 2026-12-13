@@ -1391,6 +1391,21 @@ The Unreal Engine build.`,
     expect((await loops())[0]!.resume).toBeNull();
   });
 
+  it('resumes a loop whose session crashed or went silent, ending what is left of it first', async () => {
+    const { stored } = await run();
+    const resume = () => owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id });
+    // Failed: the loop isn't running, though its window may still be open.
+    await send({ state: 'failed' });
+    expect(((await resume()).body as { loop: LoopView }).loop.resume).toMatchObject({ restart: true, status: null });
+    // Silent past its time, with no word that it closed (a PC restarted under it).
+    await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id, cancel: true });
+    await send({ state: 'working' });
+    expect((await resume()).status).toBe(409);
+    tick(24 * 60);
+    expect((await loops())[0]!.agentState).toBe('lost');
+    expect((await resume()).status).toBe(200);
+  });
+
   it('restarts a loop whose session is open, between runs, so it takes its settings', async () => {
     const { stored } = await run();
     await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, runSettings: { model: 'claude-opus-5-5', effort: 'max' } });
