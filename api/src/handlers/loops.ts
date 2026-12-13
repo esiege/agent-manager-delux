@@ -70,6 +70,7 @@ import {
   type LoopResume,
   type LoopResumeOrder,
   effectiveState,
+  isRunning,
   loopJobEnd,
   loopJobStretches,
   validateLoopJob,
@@ -1851,11 +1852,15 @@ export const resumeLoop: Handler = async (req, ctx) => {
   else {
     const agent = await ctx.store.getAgent(found.agentId);
     // An open session is restarted only when asked to (to take the loop's settings), and between
-    // runs, unless the owner says now (force): what it's doing then is cut off.
-    const open = Boolean(agent && agent.state !== 'stopped');
+    // runs, unless the owner says now (force): what it's doing then is cut off. A failed or lost
+    // one isn't running the loop, whatever its window does: it resumes like one that ended.
+    const state = agent ? effectiveState(agent, ctx.now().getTime()) : 'stopped';
+    const open = isRunning(state);
     if (open && raw.restart !== true) throw new HttpError(409, 'Its session is still open: comment on the loop instead, and it reads that at its next run');
     if (found.kind !== 'claude-code') throw new HttpError(409, 'Only loops run by Claude Code sessions can be resumed from here');
-    const resume = await resumeFor(ctx, found, owner.login, at, open, raw.force === true);
+    // Unless it reported closing, its PC may still have it open: the order is then a restart, so
+    // the PC ends what's left of it first rather than refusing.
+    const resume = await resumeFor(ctx, found, owner.login, at, state !== 'stopped', raw.force === true);
     loop = { ...found, paused: open ? found.paused : false, resume, updatedAt: at };
   }
   await ctx.store.putLoop(loop);
