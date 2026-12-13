@@ -9,6 +9,7 @@ import {
   type CrashRecord,
   type AgentMessage,
   type AlertSubscription,
+  type CalendarEvent,
   type Feedback,
   type KeyScope,
   type LockJob,
@@ -209,6 +210,11 @@ export interface Store {
   putLockJob(job: LockJob): Promise<void>;
   /** Jobs queued at or after `since`, in no order. */
   listLockJobs(since: string): Promise<LockJob[]>;
+
+  /** The Events tab's entries (calendar.ts), in no order. */
+  getCalendarEvent(id: string): Promise<CalendarEvent | null>;
+  putCalendarEvent(event: CalendarEvent): Promise<void>;
+  listCalendarEvents(): Promise<CalendarEvent[]>;
 
   getCrash(id: string): Promise<CrashRecord | null>;
   putCrash(crash: CrashRecord): Promise<void>;

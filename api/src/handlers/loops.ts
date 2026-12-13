@@ -113,6 +113,7 @@ import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '
 import { pendingLoopDrafts, takeLoopDraft } from './loopDrafts';
 import { handOverFeedback, loopAsksNote } from './feedback';
 import { recountAfter } from './loopAfter';
+import { calendarNotes } from './calendar';
 import { reviewsKeyFor, subscriptionFor } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
@@ -661,6 +662,8 @@ export const startLoopRun: Handler = async (req, ctx) => {
   const queue = await queueFor(ctx, loop);
   loop = queue.loop;
   if (queue.note) warnings.push(queue.note);
+  // Events on or coming for its PC (the Events tab): first, since a hold overrides the rest.
+  warnings.unshift(...(await calendarNotes(ctx, loop, agent)));
   const loopUrl = loopPage(publicOrigin(req, ctx.env), id);
   const body: LoopRunResponse = {
     ok: true,

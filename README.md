@@ -52,6 +52,7 @@ And you can see where it all went. Reporting splits the hours and tokens by kind
 - **What each one is doing.** The story it's working on, its current step, and your latest prompt to it.
 - **Finished work, with what to check.** When an agent finishes, it reports what it did in a few bullets, a list of things for you to check, and a link to the commit.
 - **Reporting.** Work sorted by type (features, bug fixes, docs and so on), with the tokens each kind of work used, and what uses each PC's memory, down to each Claude Code session.
+- **Events.** A calendar of shutdowns, upgrades, PC reservations and cleanups that you and your agents both add to. Loops finish up and stand by, and the page says when it's OK to shut down.
 - **Phone alerts** through [ntfy](https://ntfy.sh) when an agent finishes, waits on you, fails, or is cut off mid-request. You can limit them to certain projects.
 - **Messages to an idle session** from its page. The setup instructions turn them on; `agentctl install --no-messages` turns them off on a PC.
 - **Other agents and services** can report through the same API. Any agent sets itself up by reading the instructions page the site serves.

@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **35** · Updated: **2026-12-10**
+Instructions version: **36** · Updated: **2026-12-13**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 36 · 2026-12-13
+
+- **Events: shutdowns, reservations, cleanups and announcements.** The new **Events** tab is a calendar the person and agents both add to. `loop run` lists what's on or coming for the PC (nothing to install for that), and a working session is sent it as a message. A **shutdown or upgrade** holds the PC's loops: finish, commit, then `agentctl event ready <id> "<where you left off>"` (or `event busy <id> "<why>"`), and end loop runs `Idle:` until it's over. A **reservation** (`agentctl event reserve "<what for>" --minutes <n>`) gives one loop the PC to itself: the others start no heavy work. A **cleanup** asks each to do its part. **If a loop of this project needs the PC undisturbed (a timing or performance test), have its instructions reserve it first**, and if a queue or lock script starts heavy jobs, have it check `agentctl event list --json` for a reservation or hold. The `CLAUDE.md` section gains a line: see step 5 of `$MANAGER_URL/update.md`.
 
 ### Version 35 · 2026-12-10
 
@@ -275,6 +279,11 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
   `Idle: <why>` if there was nothing to do. That line ends the run.
   A loop never waits on the person: when a run needs their decision or go, ask on the Feedback
   tab, go with your default, or take the next task. Waiting on an answer is no reason to idle.
+- The person and agents plan shutdowns, PC reservations and cleanups on the Events tab. When a
+  message or `loop run` tells you of one, do what it says. If you need a PC to yourself (a test
+  nothing may disturb), reserve it first: `agentctl event reserve "<what for>" --minutes <n>`. When
+  the person tells you they want to shut down or upgrade a PC, add it: `agentctl event add shutdown
+  "<title>"`, and `agentctl event <id> --wait 600` says when it's OK.
 - An agentctl call in a command of its own costs a whole extra request that reads your context
   again. Put each one in the same command as the work next to it, joined with `;`
   (`node "$HOME/.agent-manager/agentctl.js" loop status Build; npm run build`).

@@ -15,6 +15,7 @@ import {
   type AgentctlUpdateRequest,
   type CrashRecord,
   type AlertSubscription,
+  type CalendarEvent,
   type Feedback,
   type MachineRecord,
   type ProjectSettingsRecord,
@@ -81,6 +82,7 @@ export interface Snapshot {
   /** Missing in files saved before the Locks tab existed. */
   lockJobs?: LockJob[];
   lockLabels?: LockLabel[];
+  calendar?: CalendarEvent[];
   machineNames?: Record<string, string>;
   projectSettings?: ProjectSettingsRecord[];
   releaseSettings?: ReleaseSettingsRecord[];
@@ -110,6 +112,7 @@ export class MemoryStore implements Store {
   private crashes = new Map<string, CrashRecord>();
   private lockJobs = new Map<string, LockJob>();
   private lockLabels: LockLabel[] = [];
+  private readonly calendar = new Map<string, CalendarEvent>();
   private machineNames: Record<string, string> = {};
   private projectSettings: ProjectSettingsRecord[] = [];
   private releaseSettings: ReleaseSettingsRecord[] = [];
@@ -144,6 +147,7 @@ export class MemoryStore implements Store {
       for (const j of snap.lockJobs ?? []) this.lockJobs.set(j.id, j);
       this.machineNames = snap.machineNames ?? {};
       this.lockLabels = snap.lockLabels ?? [];
+      for (const e of snap.calendar ?? []) this.calendar.set(e.id, e);
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
       this.loopDrafts = snap.loopDrafts ?? [];
@@ -189,6 +193,7 @@ export class MemoryStore implements Store {
       lockJobs: [...this.lockJobs.values()],
       machineNames: this.machineNames,
       lockLabels: this.lockLabels,
+      calendar: [...this.calendar.values()],
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
       loopDrafts: this.loopDrafts,
@@ -508,6 +513,17 @@ export class MemoryStore implements Store {
   async putLockLabels(labels: LockLabel[]) {
     this.lockLabels = labels.map((l) => ({ ...l }));
     this.save();
+  }
+  async getCalendarEvent(id: string) {
+    const e = this.calendar.get(id);
+    return e ? structuredClone(e) : null;
+  }
+  async putCalendarEvent(event: CalendarEvent) {
+    this.calendar.set(event.id, structuredClone(event));
+    this.save();
+  }
+  async listCalendarEvents() {
+    return structuredClone([...this.calendar.values()]);
   }
   async getProjectSettings() {
     return structuredClone(this.projectSettings);
