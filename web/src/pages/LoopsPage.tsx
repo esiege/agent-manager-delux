@@ -948,6 +948,8 @@ function Stat({ label, children, note, className }: { label: ReactNode; children
  */
 function useRestartLoop(loop: LoopView, onChanged: () => void) {
   const [busy, setBusy] = useState(false);
+  // The order just made, until a reload shows it: without it the button goes back for a moment.
+  const [asked, setAsked] = useState<LoopView['resume']>(null);
   const cadence = cadenceFlag(loop.cadenceSeconds ?? 1800);
   const prompt =
     `/loop ${cadence} Carry on the Agent Manager loop "${loop.name}": start each run with ` +
@@ -963,8 +965,9 @@ function useRestartLoop(loop: LoopView, onChanged: () => void) {
   const resume = async (cancel = false) => {
     setBusy(true);
     try {
-      await api.resumeLoop(loop.id, cancel);
-      notifySuccess(cancel ? 'Resume called off' : `Asked ${loop.machine} to reopen the session: it opens in a window there within a minute or so`);
+      const res = await api.resumeLoop(loop.id, cancel);
+      setAsked(res.loop.resume ?? null);
+      notifySuccess(cancel ? 'Resume called off' : `Asked ${loop.machine} to reopen the session: it opens in a window there once a Claude Code session is running on that PC`);
       onChanged();
     } catch (err) {
       notifyError(err, "Couldn't resume it");
@@ -972,7 +975,7 @@ function useRestartLoop(loop: LoopView, onChanged: () => void) {
       setBusy(false);
     }
   };
-  const r = loop.resume;
+  const r = asked && (!loop.resume || loop.resume.at < asked.at) ? asked : loop.resume;
   const waiting = r && r.status === null;
   const state = !r
     ? null
@@ -984,7 +987,7 @@ function useRestartLoop(loop: LoopView, onChanged: () => void) {
           ? `${r.machine} reopens it once it can: ${r.waiting.reason}.`
           : r.sentAt
             ? `${r.machine} is reopening it…`
-          : `Waiting for ${r.machine} to pick it up…`;
+          : `Waiting for ${r.machine} to pick it up. If nothing happens, open a Claude Code session there: after a restart, that starts what listens for this.`;
   return {
     buttons: (
       <Group gap={4} wrap="nowrap">
