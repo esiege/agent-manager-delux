@@ -2,6 +2,7 @@
 
 import {
   IconAdjustmentsHorizontal,
+  IconCalendarEvent,
   IconChartHistogram,
   IconCompass,
   IconGauge,
@@ -34,6 +35,7 @@ export const TABS: readonly NavTab[] = [
   { to: '/releases', label: 'Releases', icon: IconRocket },
   { to: '/loops', label: 'Loops', icon: IconRepeat },
   { to: '/locks', label: 'Locks', icon: IconLock },
+  { to: '/events', label: 'Events', icon: IconCalendarEvent },
   { to: '/subscriptions', label: 'Subscriptions', icon: IconUsers },
   { to: '/reporting', label: 'Reporting', icon: IconChartHistogram },
   { to: '/performance', label: 'Runtime', icon: IconGauge },

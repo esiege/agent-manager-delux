@@ -19,6 +19,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { notify, sweepLost } from '../alerts';
 import { agentctlForHeartbeat, approvalsOrderFor } from './agentctl';
+import { endOnReturn, sweepCalendar } from './calendar';
 import { requireKey } from '../auth';
 import { fail, ok, publicOrigin, readJson, type Handler } from '../http';
 import { countForLoop, resumeOrdersFor, reviewOrdersFor } from './loops';
@@ -299,7 +300,10 @@ export const heartbeat: Handler = async (req, ctx) => {
     for (const a of writes) if (a.state === 'stopped') await notify(ctx, before.get(a.id) ?? null, a, publicOrigin(req, ctx.env));
     await sweepLost(ctx, publicOrigin(req, ctx.env));
   }
+  // Before this beat is noted: a PC back from silence ends its shutdown or upgrade.
+  if (!input.test) await endOnReturn(ctx, input.machine);
   const update = await agentctlForHeartbeat(req, ctx, input);
+  if (!input.test) await sweepCalendar(ctx, publicOrigin(req, ctx.env));
   if (!input.test) {
     await recordSubscriptionUsage(ctx, input.machine, input.subscriptions);
     await placeLoops(ctx, input.machine);

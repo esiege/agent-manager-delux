@@ -59,6 +59,7 @@ var containers = [
   { id: 'tasks', partitionKey: '/id', ttl: null }
   { id: 'crashes', partitionKey: '/id', ttl: 365 * 24 * 3600 }
   { id: 'lockJobs', partitionKey: '/loopId', ttl: 31 * 24 * 3600 }
+  { id: 'calendar', partitionKey: '/id', ttl: 180 * 24 * 3600 }
 ]
 
 resource containerResources 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2024-05-15' = [

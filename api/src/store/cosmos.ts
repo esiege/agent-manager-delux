@@ -17,6 +17,7 @@ import {
   type AgentKind,
   type AgentMessage,
   type AlertSubscription,
+  type CalendarEvent,
   type AgentctlUpdateRequest,
   type CrashRecord,
   type MachineHardware,
@@ -100,6 +101,8 @@ const CONTAINERS = {
   tasks: { partitionKey: '/id' },
   // Each project's comments and reviews on the Tasks tab.
   taskProjects: { partitionKey: '/id' },
+  // The Events tab: shutdowns, reservations and announcements, gone half a year after their last change.
+  calendar: { partitionKey: '/id', defaultTtl: 180 * 86_400 },
 } as const;
 
 /** What task lists read: everything but the body and history, which only one task's page needs. */
@@ -608,6 +611,15 @@ export class CosmosStore implements Store {
   }
   async putReleaseSettings(records: ReleaseSettingsRecord[]) {
     await (await this.c('settings')).items.upsert({ id: RELEASE_SETTINGS_ID, records });
+  }
+  getCalendarEvent(id: string) {
+    return this.read<CalendarEvent>('calendar', id, id);
+  }
+  async putCalendarEvent(event: CalendarEvent) {
+    await (await this.c('calendar')).items.upsert(event);
+  }
+  listCalendarEvents() {
+    return this.query<CalendarEvent>('calendar', 'SELECT * FROM c', []);
   }
   async getLoopDrafts() {
     const doc = await this.read<{ id: string; drafts: LoopDraft[] }>('settings', LOOP_DRAFTS_ID, LOOP_DRAFTS_ID);

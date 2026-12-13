@@ -79,6 +79,7 @@ import {
   type WorkType,
   reportTitle,
 } from '@agent-manager-delux/shared';
+import { eventCommand } from './events';
 import {
   FeedbackFileError,
   QUESTION_FLAGS,
@@ -230,6 +231,21 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       the person sets on the Releases tab: the cadence (when they say, on a schedule, or after a
       number of finished stories) and the versioning (MAJOR.MINOR.PATCH: MAJOR is theirs, MINOR
       goes up after enough finished stories, PATCH for anything smaller, such as a critical fix).
+  agentctl event [list] | event <id> [--wait <seconds>]
+      The Events tab: shutdowns, PC reservations, cleanups and announcements on or coming up,
+      and who each one still waits for.
+  agentctl event reserve "<what for>" --minutes <n> [--at <time>] [--machine <pc>]
+      Reserves this PC (or another) for you alone, such as for a test nothing may disturb: its
+      other loops start no heavy work until it's over. You're messaged when they've stood by.
+      --at: +30m, 22:00 or a date and time; now when left out.
+  agentctl event add shutdown|upgrade|cleanup|notice "<title>" [--details "<text>"] [--at <time>]
+                  [--minutes <n>] [--machine <pc> | --all]
+      Adds one for this PC: a shutdown or upgrade holds its loops, a cleanup asks each to do
+      its part, a notice only tells them.
+  agentctl event ready <id> ["<note>"] | event busy <id> "<why, and how long>"
+      Says you've stood by (or done your part), or that you need longer.
+  agentctl event done <id> | event cancel <id>
+      Ends or calls off one you added.
   agentctl tasks [list] [--status <status>] [--all] [--game <name>] [--json]
       The project's tasks, from the Tasks tab: In progress and New, and how many are Done (--all
       lists those too). The project is this session's, or --game.
@@ -2379,6 +2395,9 @@ async function main(argv: string[]): Promise<number> {
       case 'loop':
         await loopCommand(args);
         showUpdateNotice(flags);
+        return 0;
+      case 'event':
+        await eventCommand(args, loadConfig, () => findCallingSession().agentId!);
         return 0;
       case 'perf':
         await perfCommand(positional, flags);
