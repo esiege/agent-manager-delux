@@ -144,6 +144,8 @@ export const report: Handler = async (req, ctx) => {
     state,
     activity: pick(input.activity, existing?.activity ?? null),
     story: pick(story, existing?.story ?? null),
+    // Named just now, or changed: a hook resending the same story doesn't move it.
+    storyAt: story && (input.storySet || story !== existing?.story) ? at : (existing?.storyAt ?? null),
     task: pick(task, existing?.task ?? null),
     prompt: pick(prompt, existing?.prompt ?? null),
     promptAt: pick(prompt === undefined ? undefined : prompt ? at : null, existing?.promptAt ?? null),
@@ -196,7 +198,8 @@ export const report: Handler = async (req, ctx) => {
     await ctx.store.putAgent(agent);
     await ctx.store.addEvents(events);
     // A story that starts with a task's key ("O-008: ...") puts that task In progress.
-    if (agent.story && agent.story !== existing?.story) {
+    // Named again (agentctl story), the same one marks its task worked now.
+    if (agent.story && (agent.story !== existing?.story || input.storySet)) {
       relatedNote = await startTaskForStory(ctx, agent, at, publicOrigin(req, ctx.env), input.loop);
       // Comments on the project's tasks that no session could take yet go to this one.
       await deliverProjectComments(ctx, agent, at, publicOrigin(req, ctx.env));
@@ -205,7 +208,7 @@ export const report: Handler = async (req, ctx) => {
     const finished = Boolean(agent.parentId) && agent.state === 'stopped' && existing?.state !== 'stopped';
     const sub = agent.parentId ? { finished, seconds: finished ? Math.max(0, (Date.parse(at) - Date.parse(agent.firstSeen)) / 1000) : 0 } : null;
     const loop = input.loop
-      ? await countForLoop(ctx, input.loop, agent, { usage: input.usage, manager: input.managerUsage, engine: input.engine, result: workResult, sub, ended: Boolean(ended) || input.turn === 'end', end: input.loopEnd, at })
+      ? await countForLoop(ctx, input.loop, agent, { usage: input.usage, manager: input.managerUsage, engine: input.engine, result: workResult, sub, ended: Boolean(ended) || input.turn === 'end', end: input.loopEnd, at, storyNamed: Boolean(input.storySet) })
       : null;
     // Outside a run: a loop's session between runs, or a sub-agent that outlived its run. Its tokens,
     // finished work and the sub-agent count for the loop's run. Best effort: the report counts

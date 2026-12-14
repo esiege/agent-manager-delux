@@ -165,13 +165,15 @@ describe('loop queues', () => {
     await putTask('T-9', 'new', { loop: 'Boss loop' });
     await queue(boss.id, ['T-1', 'T-2']);
 
-    // Hours later its session starts a story on T-9, outside the queue: it goes In progress, worked now.
+    // Hours later its session, in a new request, starts a story on T-9, outside the queue: it goes In progress, worked now.
     tick(8 * 60);
-    await call(report, '/api/v1/report', { key, body: { agentId: BOSS_SESSION, kind: 'claude-code', machine: 'pc', name: 'Boss-1', project: PROJECT, state: 'working', story: 'T-9: Boss drops loot' } });
+    await call(report, '/api/v1/report', { key, body: { agentId: BOSS_SESSION, kind: 'claude-code', machine: 'pc', name: 'Boss-1', project: PROJECT, state: 'working', turn: 'start', prompt: '/loop' } });
+    tick(1);
+    await call(report, '/api/v1/report', { key, body: { agentId: BOSS_SESSION, kind: 'claude-code', machine: 'pc', name: 'Boss-1', project: PROJECT, state: 'working', story: 'T-9: Boss drops loot', storySet: true } });
     expect((await task('T-9'))?.status).toBe('doing');
     expect((await task('T-9'))?.workedAt).toBe(clock.toISOString());
 
-    tick(20);
+    tick(1);
     const res = await run(BOSS_SESSION, 'Boss loop');
     expect(res.stored.runs[0]!.task).toBe('T-9');
     const note = res.warnings.find((w) => w.startsWith('QUEUE'))!;
@@ -183,11 +185,15 @@ describe('loop queues', () => {
     const leadNote = (await run(LEAD_SESSION, 'Lead loop')).warnings.join('\n');
     expect(leadNote).toContain('Boss loop: 1 to fill (T-1 in progress, not worked for 8h, T-2); its runs are on T-9, outside its queue');
 
-    // Queued, it's no longer outside; the run on it keeps it worked.
+    // A later run that names no story isn't on T-9: a session's old story doesn't carry over.
     await queue(boss.id, ['T-9', 'T-1', 'T-2']);
     tick(60);
     const later = await run(BOSS_SESSION, 'Boss loop');
+    expect(later.stored.runs[0]!.task).toBeUndefined();
     expect(later.warnings.find((w) => w.startsWith('QUEUE'))).not.toContain("isn't in the queue");
+    // Named again in a run (the same story), the run is on it and keeps it worked.
+    await call(report, '/api/v1/report', { key, body: { agentId: BOSS_SESSION, kind: 'claude-code', machine: 'pc', name: 'Boss-1', project: PROJECT, state: 'working', story: 'T-9: Boss drops loot', storySet: true, loop: later.stored.id } });
+    expect((await loops()).find((l) => l.id === later.stored.id)!.runs[0]!.task).toBe('T-9');
     expect((await task('T-9'))?.workedAt).toBe(clock.toISOString());
   });
 

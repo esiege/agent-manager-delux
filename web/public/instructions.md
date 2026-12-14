@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **36** · Updated: **2026-12-13**
+Instructions version: **37** · Updated: **2026-12-14**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 37 · 2026-12-14
+
+- **A loop works its queue, even through a script or a helper.** The tasks the lead (or the person) queues for a loop now print as their own `QUEUE:` block just above the loop's instructions, and they come before the loop's own way of picking work (a task list, a `NOW:` line, a table in its memory file). **If this loop runs `loop run` through a wrapper script, or hands its work to a helper agent, pass the queue on**: the `queue` field of `agentctl loop run --json` (or `agentctl loop queue "<loop>"`) goes into the script's output and the helper's prompt, and the loop's picker takes those keys first. While the first queued task waits (a build, a lock, an answer), start the next one instead of ending the run `Idle:`: a loop that idles with work in its queue is now told so, and so is its lead. **Name the story in every run you work a task** (`agentctl story "T-12: <title>"`, even when it's the same one as last run): a run is credited only with the task it named, so an old story no longer counts for later runs. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 36 · 2026-12-13
 

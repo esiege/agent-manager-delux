@@ -369,6 +369,26 @@ export function offQueueTask<T extends { key: string; status: string }>(
   return task && (task.status === 'new' || task.status === 'doing') ? task : null;
 }
 
+/** How many of a loop's latest ended runs, one after another, ended Idle (the open one left out). */
+export function idleStreak(runs: readonly { endedAt: string | null; idle: boolean }[]): number {
+  let n = 0;
+  for (const r of runs) {
+    if (!r.endedAt) continue;
+    if (!r.idle) break;
+    n++;
+  }
+  return n;
+}
+
+/** Idle runs in a row, with two or more queued tasks that could be worked, that get a word about it. */
+export const IDLE_WITH_QUEUE_RUNS = 2;
+
+/** The queued tasks that could be worked while the first one waits: the ones after it that aren't blocked. */
+export function workableBehind(queued: readonly QueuedTask[]): QueuedTask[] {
+  const workable = queued.filter((t) => t.status !== 'blocked');
+  return workable.length >= 2 ? workable.slice(1) : [];
+}
+
 /** What a run does while the task it's on waits: the next queued one, not idle. */
 const WHILE_WAITING =
   `While the task you're on waits (for a job, a lock, a test slot, memory, another loop), don't idle: start the next task in the queue that can be worked, and go back to the first when its wait is over. ` +
@@ -385,6 +405,7 @@ export function queueNote(
   loop: { lead?: boolean; queue?: readonly unknown[] },
   off?: { key: string; title: string } | null,
   related?: string | null,
+  idle = 0,
 ): string | null {
   if (loop.lead || loop.queue === undefined) return null;
   const offLine = off
@@ -397,14 +418,20 @@ export function queueNote(
     );
   }
   const workable = queued.filter((t) => t.status !== 'blocked');
+  const behind = workableBehind(queued);
+  const idleLine =
+    idle >= IDLE_WITH_QUEUE_RUNS && behind.length
+      ? `\nYour last ${idle} runs ended Idle while ${behind.map((t) => t.key).join(' and ')} ${behind.length > 1 ? 'were' : 'was'} queued and could be worked: start ${behind[0]!.key} this run while the first one waits.`
+      : '';
   return (
     `QUEUE: the tasks queued for this loop, in the order to do them (its project's lead keeps it filled):\n` +
     `${queued.map((t, i) => `  ${i + 1}. ${queuedLine(t)}`).join('\n')}\n` +
+    `This queue comes before the way the loop's instructions or memory files pick work (its own task list, NOW line or table): take what's queued first, and if the loop hands the work to a helper agent or a script, pass these keys on to it. ` +
     `Work them first to last: carry on with one in progress before starting a new one, and start nothing outside the queue while one in it can be worked ` +
     `(the person's High and Extra high tasks come first, if a note above lists them). ` +
     `Start one with a story that begins with its key (agentctl story "${(workable[0] ?? queued[0]!).key}: <title>"), and mark it done when it's done: it leaves the queue, and the lead fills its place. ` +
     `${WHILE_WAITING} ` +
-    `If none of them can be worked now, say why in the run's Run: line and take the next task the loop owns.${offLine}` +
+    `If none of them can be worked now, say why in the run's Run: line and take the next task the loop owns.${offLine}${idleLine}` +
     (related ? `\n${related}` : '')
   );
 }
@@ -417,6 +444,8 @@ export interface LeadQueueRow {
   queued: readonly QueuedTask[];
   /** The task its latest run was on, when that isn't in its queue (offQueueTask). */
   off?: { key: string } | null;
+  /** Its latest runs that ended Idle one after another (idleStreak). */
+  idle?: number;
 }
 
 /**
@@ -434,12 +463,15 @@ export function leadQueuesNote(project: string, rows: readonly LeadQueueRow[]): 
       .map((t) => `${t.key}${t.status === 'doing' ? (t.staleHours !== undefined ? ` in progress, not worked for ${t.staleHours}h` : ' in progress') : t.status === 'blocked' ? ' blocked' : ''}`)
       .join(', ');
     const off = r.off ? `; its runs are on ${r.off.key}, outside its queue` : '';
-    return `  ${name}: ${open <= 0 ? 'full' : r.queued.length ? `${open} to fill` : `empty, ${max} to fill`}${what ? ` (${what})` : ''}${off}`;
+    const behind = workableBehind(r.queued);
+    const idle = (r.idle ?? 0) >= IDLE_WITH_QUEUE_RUNS && behind.length ? `; its last ${r.idle} runs ended Idle with ${behind.map((t) => t.key).join(', ')} workable in its queue` : '';
+    return `  ${name}: ${open <= 0 ? 'full' : r.queued.length ? `${open} to fill` : `empty, ${max} to fill`}${what ? ` (${what})` : ''}${off}${idle}`;
   });
   return (
     `Queues: keep each loop's queue at ${max} of the tasks it owns, in the order to do them: its tasks in progress first, then by priority (Extra high, High, Medium, Low). ` +
     `In progress counts only for a task a session worked in the last ${QUEUE_WORKED_HOURS}h: one not worked since is stale and goes by its priority like a new one. ` +
     `For each stale one, ask its loop (agentctl loop comment) whether it's still on it: if not, have it finished, blocked (with what it waits on) or dropped, and queue what comes next. ` +
+    `A loop whose runs end Idle while its queue has tasks it could work: tell it (agentctl loop comment) to start the next one while the first waits, and to read its queue each run (its wrapper script or helper agent may not pass it on). ` +
     `A loop whose runs are on a task outside its queue: queue that task if it's the right work now (first, when it's nearly landed), else tell the loop to park it and work its queue. ` +
     `Tasks related to each other (agentctl tasks show lists them; agentctl tasks relate links them) go to the same loop, so it ships them in one build: give them one owner, and queue them together. ` +
     `When you go through new tasks, link the ones that touch the same code or system as another open task and aren't linked yet. ` +

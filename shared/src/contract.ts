@@ -6,9 +6,9 @@ import type { ReleaseTask, TaskPriority, TaskSummary } from './tasks';
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 36;
+export const INSTRUCTIONS_VERSION = 37;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
-export const INSTRUCTIONS_UPDATED = '2026-12-13';
+export const INSTRUCTIONS_UPDATED = '2026-12-14';
 
 export const AGENT_KINDS = ['claude-code', 'openclaw', 'service', 'other'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
@@ -211,6 +211,8 @@ export interface ReportInput {
   activity?: string | null;
   /** The story or goal the agent is on: a ticket and its title when there is one, else a summary. */
   story?: string | null;
+  /** The story was named just now (agentctl story), not resent by a hook: a loop run is credited with its task. */
+  storySet?: boolean;
   /** The technical step it is on now. */
   task?: string | null;
   /** The person's latest prompt to it. */
@@ -666,6 +668,8 @@ export interface Agent {
   state: ReportedState;
   activity: string | null;
   story: string | null;
+  /** When the story was last named (agentctl story) or changed: a loop run is on its task only when that is during the run. */
+  storyAt?: string | null;
   task: string | null;
   prompt: string | null;
   /** When the current prompt was sent. */
