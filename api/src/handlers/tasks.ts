@@ -600,7 +600,13 @@ export async function whyCantTake(ctx: Ctx, agent: Agent, now: Date): Promise<st
 /** The message that posts the person's comments into a session. */
 function commentMessage(task: Task, comments: TaskComment[], origin: string): string {
   const who = [...new Set(comments.map((c) => c.from))].join(' and ');
-  const texts = comments.length > 1 ? comments.map((c) => `- ${c.text}`).join('\n') : comments[0]!.text;
+  // Named as agentctl tasks show saves them.
+  const withPictures = (c: TaskComment) => {
+    const names = (c.media ?? []).flatMap((id) => (task.media ?? []).filter((m) => m.id === id).map((m) => `${m.id.slice(0, 8)}-${m.name ?? 'picture'}`));
+    if (!names.length) return c.text;
+    return `${c.text}${c.text ? ' ' : ''}[attached: ${names.join(', ')}; save and look at ${names.length === 1 ? 'it' : 'them'} with agentctl tasks show ${task.key} --game "${task.project}"]`;
+  };
+  const texts = comments.length > 1 ? comments.map((c) => `- ${withPictures(c)}`).join('\n') : withPictures(comments[0]!);
   const game = ` --game "${task.project}"`;
   return [
     `${comments.length > 1 ? 'Comments' : 'A comment'} from ${who} on the task ${task.key} "${task.title}" in ${task.project}`,
@@ -646,7 +652,8 @@ export const commentOnTask: Handler = async (req, ctx) => {
   const now = ctx.now();
   const at = now.toISOString();
   const comments = task.comments ?? [];
-  const base = { id: randomUUID().slice(0, 8), text: maskSecrets(input.text), at, sentTo: null, sentToName: null, deliveredAt: null, answeredAt: null, answeredBy: null };
+  if (input.media?.some((id) => !(task.media ?? []).some((m) => m.id === id))) return fail(400, `${task.key} has no such picture: attach it to the task first`);
+  const base = { ...(input.media ? { media: input.media } : {}), id: randomUUID().slice(0, 8), text: maskSecrets(input.text), at, sentTo: null, sentToName: null, deliveredAt: null, answeredAt: null, answeredBy: null };
   let comment: TaskComment;
   let next: Task;
   let delivery: string;

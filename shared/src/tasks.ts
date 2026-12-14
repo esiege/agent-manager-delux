@@ -141,8 +141,10 @@ export const TASK_LIMITS = {
   commentLength: 4000,
   /** Comments kept on a task; the oldest drop off. */
   commentsKept: 100,
-  /** Pictures (or clips) attached to one task. */
-  media: 10,
+  /** Pictures (or clips) attached to one task, its comments' included. */
+  media: 40,
+  /** Pictures attached to one comment. */
+  commentMedia: 10,
 } as const;
 
 /** "O-008", "AC-01", "KEY-123", "T-7": letters and digits, a dash, then a number. */
@@ -277,6 +279,8 @@ export interface TaskComment {
   /** The person's: when an agent answered it, and which. */
   answeredAt: string | null;
   answeredBy: string | null;
+  /** The pictures attached to it: ids in the task's media. */
+  media?: string[];
 }
 
 export interface Task {
@@ -386,6 +390,8 @@ export interface TaskCommentInput {
   to?: string;
   /** An agent's: its session. */
   agentId?: string;
+  /** Pictures already on the task (POST /tasks/media) that go with the comment. */
+  media?: string[];
 }
 
 export interface TaskCommentResponse {

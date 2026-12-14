@@ -1701,9 +1701,17 @@ export function validateTaskEstimateDone(body: unknown): Result<TaskEstimateDone
 
 export function validateTaskComment(body: unknown): Result<TaskCommentInput> {
   return run(body, 'a comment on a task', (r) => {
-    const text = r.requiredString('text', TASK_LIMITS.commentLength).trim();
-    if (!text) throw new Invalid('text is required: the comment');
+    // A comment can be pictures alone.
+    const media = (body as { media?: unknown } | null)?.media;
+    const pictures = Array.isArray(media) && media.length > 0;
+    const text = ((pictures ? r.optionalString('text', TASK_LIMITS.commentLength) : r.requiredString('text', TASK_LIMITS.commentLength)) ?? '').trim();
+    if (!text && !pictures) throw new Invalid('text is required: the comment');
     const value: TaskCommentInput = { text };
+    if (media !== undefined && media !== null) {
+      if (!Array.isArray(media) || media.length > TASK_LIMITS.commentMedia || !media.every((m) => typeof m === 'string' && /^[0-9a-f-]{36}$/.test(m)))
+        throw new Invalid(`media must be up to ${TASK_LIMITS.commentMedia} ids of the task's pictures`);
+      if (media.length) value.media = [...new Set(media as string[])];
+    }
     const id = r.optionalString('id', 32)?.trim();
     if (id) {
       if (!/^[0-9a-f]{32}$/.test(id)) throw new Invalid(`${r.where('id')} must be a task's id`);

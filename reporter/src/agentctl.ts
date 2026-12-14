@@ -1783,7 +1783,9 @@ async function tasksShowCommand(key: string, flags: Record<string, string>) {
     for (const c of comments) {
       const open = !c.byAgent && !c.answeredAt;
       console.log(`  ${c.at.slice(0, 16).replace('T', ' ')}  ${c.byAgent ? c.from : `${c.from} (the person)`}${open ? ' — not answered yet' : ''}:`);
-      console.log(c.text.replace(/^/gm, '    '));
+      if (c.text) console.log(c.text.replace(/^/gm, '    '));
+      const pictures = saved.filter((p) => c.media?.some((id) => basename(p).startsWith(`${id.slice(0, 8)}-`)));
+      if (pictures.length) console.log(`    Pictures: ${pictures.map((p) => basename(p)).join(', ')}`);
     }
     if (comments.some((c) => !c.byAgent && !c.answeredAt)) console.log(`\nAnswer with: agentctl tasks reply ${task.key} "<your answer>"`);
   }
