@@ -14,6 +14,7 @@ import {
   type AgentMessage,
   type Feedback,
   type FeedbackAgentInfo,
+  type FeedbackRelease,
   type FeedbackAnswerValue,
   type FeedbackChoiceQuestion,
   type FeedbackMedia,
@@ -68,7 +69,7 @@ import { MEDIA_ACCEPT, whyNotAttach } from '../lib/media';
 import { notifyError } from '../lib/notify';
 import { PRIORITY_COLOR } from '../lib/tasks';
 import { formatAbsolute } from '../lib/time';
-import { FeedbackProgress } from './FeedbackProgress';
+import { FeedbackProgress, FeedbackReleaseTag } from './FeedbackProgress';
 import { LoopTag } from './LoopTag';
 import { PictureViewer } from './PictureViewer';
 import { RelativeTime } from './Time';
@@ -1187,6 +1188,8 @@ interface FeedbackProgressCardProps {
   agent: FeedbackAgentInfo | undefined;
   message: AgentMessage | undefined;
   now: string;
+  /** The release its change went out in, when known (FeedbackListResponse.releases). */
+  release?: FeedbackRelease | null;
   highlighted: boolean;
   mediaUrl: MediaUrl;
   onClose: (feedback: Feedback) => Promise<boolean>;
@@ -1194,7 +1197,7 @@ interface FeedbackProgressCardProps {
   onPriority?: OnPriority;
 }
 
-export function FeedbackProgressCard({ feedback, findRequest, agent, message, now, highlighted, mediaUrl, onClose, onReopen, onPriority }: FeedbackProgressCardProps) {
+export function FeedbackProgressCard({ feedback, findRequest, agent, message, now, release, highlighted, mediaUrl, onClose, onReopen, onPriority }: FeedbackProgressCardProps) {
   const [busy, setBusy] = useState(false);
   const delivery = feedback.status === 'sent' || feedback.status === 'dismissed' ? deliveryLine(feedback, message, now) : null;
 
@@ -1219,9 +1222,12 @@ export function FeedbackProgressCard({ feedback, findRequest, agent, message, no
       <Stack gap="xs">
         <CardHeader feedback={feedback} agent={agent} linkAgent onPriority={onPriority} />
         <Links feedback={feedback} findRequest={findRequest} />
-        <Title order={3} size="h5" style={{ overflowWrap: 'anywhere' }}>
-          {feedback.title}
-        </Title>
+        <Group gap="xs" wrap="nowrap" align="baseline" justify="space-between">
+          <Title order={3} size="h5" style={{ overflowWrap: 'anywhere' }}>
+            {feedback.title}
+          </Title>
+          <FeedbackReleaseTag release={release} />
+        </Group>
         <AnswerSummary feedback={feedback} lines={4} mediaUrl={mediaUrl} />
         <FeedbackProgress feedback={feedback} />
         <Group justify="space-between" wrap="wrap" gap="xs">

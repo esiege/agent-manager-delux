@@ -14,6 +14,7 @@ import {
   type FeedbackAgentInfo,
   type FeedbackListResponse,
   type FeedbackLoop,
+  type FeedbackRelease,
   type TaskPriority,
 } from '@agent-manager-delux/shared';
 import { Anchor, Badge, Button, Group, Pagination, Paper, Select, SimpleGrid, Stack, Tabs, Text, Title, Tooltip } from '@mantine/core';
@@ -34,7 +35,7 @@ import {
   type FeedbackAction,
   type FeedbackAnswer,
 } from '../components/FeedbackCard';
-import { FeedbackTaskLinks, feedbackStatusColor } from '../components/FeedbackProgress';
+import { FeedbackReleaseTag, FeedbackTaskLinks, feedbackStatusColor } from '../components/FeedbackProgress';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -180,11 +181,14 @@ function choices(list: readonly Feedback[], pick: (f: Feedback) => string | null
 function DoneRow({
   f,
   fresh,
+  release,
   onReopen,
   onPriority,
 }: {
   f: Feedback;
   fresh: boolean;
+  /** The release its change went out in (FeedbackListResponse.releases). */
+  release: FeedbackRelease | null | undefined;
   onReopen: (f: Feedback) => Promise<boolean>;
   onPriority: (f: Feedback, p: TaskPriority) => Promise<boolean>;
 }) {
@@ -203,6 +207,7 @@ function DoneRow({
             {f.group}
           </Badge>
         )}
+        <FeedbackReleaseTag release={release} />
         {/* Done, it matters for the tasks it was filed as: the tag shows on those, and where one was set. */}
         {Boolean(f.priority || f.tasks?.length) && <FeedbackPriority feedback={f} size="xs" onPriority={(p) => onPriority(f, p)} />}
       </Group>
@@ -590,6 +595,7 @@ export function FeedbackPage() {
                       agent={data.agents[f.agentId]}
                       message={f.messageId ? messages.get(f.messageId) : undefined}
                       now={data.now}
+                      release={data.releases?.[f.id]}
                       highlighted={f.id === focusId}
                       mediaUrl={(m) => feedbackMediaUrl(f.id, m)}
                       onClose={onClose}
@@ -617,7 +623,7 @@ export function FeedbackPage() {
                 <>
                   <Paper withBorder px="md" py="xs" radius="md">
                     {donePage.items.map((f) => (
-                      <DoneRow key={f.id} f={f} fresh={doneFresh(f)} onReopen={onReopen} onPriority={onPriority} />
+                      <DoneRow key={f.id} f={f} fresh={doneFresh(f)} release={data.releases?.[f.id]} onReopen={onReopen} onPriority={onPriority} />
                     ))}
                   </Paper>
                   <Pager {...donePage} total={done.length} size={PAGE_SIZE.done} onChange={donePage.setPage} anchor="feedback-done" />

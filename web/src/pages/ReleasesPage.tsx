@@ -17,7 +17,7 @@
 // Change notes link the tasks they name ("1020: UFOs only in Las Vegas", "T-12") that are on the
 // project's board, with the task's status and title on hover.
 
-import { LIMITS, TASK_STATUS_LABEL, feedbackStatusLabel, madeTaskOf, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type TaskSummary } from '@agent-manager-delux/shared';
+import { LIMITS, TASK_STATUS_LABEL, feedbackReleases, feedbackStatusLabel, madeTaskOf, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type FeedbackRelease, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type TaskSummary } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, FileButton, Group, Paper, Select, Stack, Switch, Text, Textarea, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconPlus, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -25,7 +25,7 @@ import Markdown, { type Components, type Options } from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { MediaStrip } from '../components/FeedbackCard';
-import { FeedbackTaskLinks, feedbackStatusColor, taskLinkKey } from '../components/FeedbackProgress';
+import { FeedbackReleaseTag, FeedbackTaskLinks, feedbackStatusColor, taskLinkKey } from '../components/FeedbackProgress';
 import { FilterBar } from '../components/FilterBar';
 import { IncomingReleases } from '../components/IncomingReleases';
 import { PageHeader } from '../components/PageHeader';
@@ -214,7 +214,20 @@ function NotesGoTo({ release, onChanged }: { release: Release; onChanged: () => 
 const noteText = (d: NoteDraft) => d.text.trim() || (d.pictures.length ? (d.pictures.length === 1 ? 'See the picture.' : 'See the pictures.') : '');
 
 /** The notes sent on a release, and a form to write more, each with pictures if you like. */
-function PlaytestNotes({ release, sent, tasks, onSaved }: { release: Release; sent: Feedback[]; tasks: ReadonlyMap<string, TaskSummary>; onSaved: () => void }) {
+function PlaytestNotes({
+  release,
+  sent,
+  tasks,
+  fixedIn,
+  onSaved,
+}: {
+  release: Release;
+  sent: Feedback[];
+  tasks: ReadonlyMap<string, TaskSummary>;
+  /** The release each note's change went out in, by note id (feedbackReleases). */
+  fixedIn: Readonly<Record<string, FeedbackRelease | null>>;
+  onSaved: () => void;
+}) {
   const [drafts, setDrafts] = useState<NoteDraft[]>([]);
   const [busy, setBusy] = useState(false);
   // The sent note asked about before it's deleted, and the one being deleted.
@@ -313,6 +326,9 @@ function PlaytestNotes({ release, sent, tasks, onSaved }: { release: Release; se
                 <Anchor component={Link} to={`/feedback?id=${encodeURIComponent(f.id)}`} size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                   {f.response?.note ?? f.draft?.note ?? f.title}
                 </Anchor>
+              </Box>
+              <Box mt={3}>
+                <FeedbackReleaseTag release={fixedIn[f.id]} />
               </Box>
               {confirming !== f.id && (
                 <Tooltip label="Delete this note: posted on the wrong release?">
@@ -445,6 +461,8 @@ interface ReleaseCardProps {
   tasks: ReadonlyMap<string, TaskSummary>;
   /** The tasks change notes name, by taskLinkKey. */
   namedTasks: ReadonlyMap<string, ReleaseTask>;
+  /** The release each note's change went out in, by note id. */
+  fixedIn: Readonly<Record<string, FeedbackRelease | null>>;
   onNotesSaved: () => void;
 }
 
@@ -529,7 +547,7 @@ function ReleaseRow({ release: r, latest, highlighted, onToggle, notes }: Releas
 }
 
 function ReleaseCard(props: ReleaseCardProps) {
-  const { release: r, latest, highlighted, collapsed, onToggle, notes, tasks, namedTasks, onNotesSaved } = props;
+  const { release: r, latest, highlighted, collapsed, onToggle, notes, tasks, namedTasks, fixedIn, onNotesSaved } = props;
   if (collapsed) return <ReleaseRow {...props} />;
   const shots = asMedia(r);
   return (
@@ -613,7 +631,7 @@ function ReleaseCard(props: ReleaseCardProps) {
           </Box>
         )}
 
-        <PlaytestNotes release={r} sent={notes} tasks={tasks} onSaved={onNotesSaved} />
+        <PlaytestNotes release={r} sent={notes} tasks={tasks} fixedIn={fixedIn} onSaved={onNotesSaved} />
 
         <Text size="xs" c="dimmed" component="div">
           Released{' '}
@@ -671,6 +689,8 @@ export function ReleasesPage() {
   }, [notesPoll.data]);
   // The tasks notes were filed as, as they are now.
   const notesTasks = useMemo(() => new Map((notesPoll.data?.tasks ?? []).map((t) => [taskLinkKey(t.project, t.key), t])), [notesPoll.data]);
+  // The release each note's change went out in.
+  const fixedIn = useMemo(() => feedbackReleases(notesPoll.data?.feedback ?? [], everything), [notesPoll.data, everything]);
   // The tasks change notes name, to link.
   const namedTasks = useMemo(() => new Map((data?.tasks ?? []).map((t) => [taskLinkKey(t.project, t.key), t])), [data]);
   const games = useMemo(() => choices(everything, projectOf), [everything]);
@@ -803,6 +823,7 @@ export function ReleasesPage() {
                   notes={notesByRelease.get(r.id) ?? []}
                   tasks={notesTasks}
                   namedTasks={namedTasks}
+                  fixedIn={fixedIn}
                   onNotesSaved={() => {
                     notesPoll.refresh();
                     refresh();
