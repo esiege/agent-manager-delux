@@ -263,7 +263,7 @@ export const api = {
   setAllLoops: (change: LoopSetAllInput) => request<LoopSetAllResponse>('/loops/set-all', { method: 'POST', body: change }),
   commentOnLoop: (id: string, text: string) => request<LoopCommentResponse>('/loops/comment', { method: 'POST', body: { id, text } }),
   /** The tasks queued for a loop, in order, in place of what it had. */
-  setLoopQueue: (loop: string, keys: string[]) => request<LoopQueueResponse>('/loops/queue', { method: 'POST', body: { loop, keys } }),
+  setLoopQueue: (loop: string, keys: string[], over = false) => request<LoopQueueResponse>('/loops/queue', { method: 'POST', body: { loop, keys, ...(over ? { over: true } : {}) } }),
   loopDrafts: (signal?: AbortSignal) => request<LoopDraftsResponse>('/loops/new', { signal }),
   saveLoopDraft: (input: LoopDraftInput) => request<LoopDraftResponse>('/loops/new', { method: 'POST', body: input }),
   discardLoopDraft: (id: string) => request<{ ok: true }>('/loops/new-discard', { method: 'POST', body: { id } }),

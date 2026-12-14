@@ -1136,8 +1136,10 @@ export function validateLoopQueue(body: unknown): Result<LoopQueueInput> {
       if (!TASK_KEY.test(key)) throw new Invalid(`keys must be task keys such as T-12: "${String(k).slice(0, 40)}" isn't one`);
       if (!keys.includes(key)) keys.push(key);
     }
-    if (keys.length > LIMITS.loopQueue) throw new Invalid(`A loop's queue holds at most ${LIMITS.loopQueue} tasks: give its next ${LIMITS.loopQueue}, in order`);
-    const value: LoopQueueInput = { loop: loopId(r, 'loop'), keys };
+    const over = r.optionalBool('over') === true;
+    if (over && keys.length > LIMITS.loopQueueMost) throw new Invalid(`A loop's queue holds at most ${LIMITS.loopQueueMost} tasks, overloaded`);
+    if (!over && keys.length > LIMITS.loopQueue) throw new Invalid(`A loop's queue holds at most ${LIMITS.loopQueue} tasks: give its next ${LIMITS.loopQueue}, in order`);
+    const value: LoopQueueInput = { loop: loopId(r, 'loop'), keys, ...(over ? { over: true } : {}) };
     const agentId = r.optionalString('agentId', LIMITS.idLength);
     if (agentId) value.agentId = agentId;
     ignoreExtra(r);

@@ -1161,9 +1161,21 @@ export const setLoopQueue: Handler = async (req, ctx) => {
   if (!result.ok) return fail(400, result.error);
   const input = result.value;
   const { who } = await caller(req, ctx, input.agentId);
+  if (input.over && who.by !== 'owner') throw new HttpError(403, `Only the person overloads a queue: give at most ${LIMITS.loopQueue} tasks`);
   const found = await loopOr404(ctx, input.loop);
   const project = found.project;
   if (!project) throw new HttpError(409, `${found.name} has no project, so it has no tasks to queue`);
+  // A session's queue keeps the open tasks the person queued that it leaves out (one they added from
+  // the card past the limit, say): theirs to take out, at the end.
+  if (who.by !== 'owner') {
+    for (const q of found.queue ?? []) {
+      if (q.by !== 'owner' || input.keys.includes(q.key)) continue;
+      const t = await ctx.store.getTask(taskId(project, q.key));
+      if (!t || !['new', 'doing', 'blocked'].includes(t.status)) continue;
+      input.keys.push(q.key);
+      result.warnings.push(`${q.key} stays in the queue: the person queued it`);
+    }
+  }
   if (found.lead && input.keys.length) throw new HttpError(409, `${found.name} is ${project}'s lead loop: it hands the work out and doesn't build, so nothing is queued for it`);
   const at = ctx.now().toISOString();
   const warnings = [...result.warnings];

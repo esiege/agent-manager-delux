@@ -177,6 +177,8 @@ export const LIMITS = {
   loopJobsKept: 60,
   /** Tasks queued for a loop at once (Loop.queue): its next few, in order. */
   loopQueue: 3,
+  /** What the person can overload a loop's queue to, adding past loopQueue from its card. */
+  loopQueueMost: 10,
   /** The name of a lock a job or a Locked status waits for: the process they take turns at ("unreal build"). */
   lockNameLength: 40,
   loopInstructionsKept: 30,
@@ -2445,6 +2447,8 @@ export interface LoopQueueInput {
   keys: string[];
   /** The session sending it, with a machine key: says who queued them. */
   agentId?: string;
+  /** The person only: past LIMITS.loopQueue, up to LIMITS.loopQueueMost (a task they add from the loop's card). */
+  over?: boolean;
 }
 
 export interface LoopQueueResponse extends WriteResponse<Loop> {
