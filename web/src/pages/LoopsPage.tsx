@@ -3002,6 +3002,8 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
   const onlyRestart = Object.keys(change).length === 0 && restarts;
   const ready = (Object.keys(change).length > 0 || restarts) && !cadenceError;
   const paused = loops.filter((l) => l.paused).length;
+  // Sessions that ended (a PC restart, say): Resume all reopens them, as each card's Resume does.
+  const ended = loops.filter((l) => l.kind === 'claude-code' && !(l.agentState === 'working' || l.agentState === 'waiting' || l.agentState === 'idle') && !(l.resume && l.resume.status === null)).length;
   const which = project ? `all ${loops.length} loops of ${project}` : `all ${loops.length} loops`;
   const close = () => {
     setOpened(false);
@@ -3019,6 +3021,7 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
       const notes = [
         ...(onlyRestart ? [] : [`${res.changed} of ${loops.length} loops changed`]),
         ...(seconds !== null ? ['their agents are told to reschedule'] : []),
+        ...(res.reopening ? [`${res.reopening} ended ${res.reopening === 1 ? 'session reopens' : 'sessions reopen'} on ${res.reopening === 1 ? 'its PC' : 'their PCs'}`] : []),
         ...(res.restarting
           ? [`${res.restarting} ${res.restarting === 1 ? 'session restarts' : 'sessions restart'} between runs to use its model and effort`]
           : settings || onlyRestart
@@ -3111,6 +3114,7 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
             />
             <Text size="xs" c="dimmed">
               {paused ? `${paused} of them ${paused === 1 ? 'is' : 'are'} paused now. ` : 'None of them is paused now. '}
+              {ended ? `${ended} of them ${ended === 1 ? 'has a session that ended' : 'have sessions that ended'}: Resume all reopens ${ended === 1 ? 'it' : 'them'} on ${ended === 1 ? 'its PC' : 'their PCs'}. ` : ''}
               A paused loop does nothing at its runs until it's resumed.
             </Text>
           </Stack>

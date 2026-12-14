@@ -2904,6 +2904,8 @@ export interface LoopSetAllResponse {
   changed: number;
   /** How many open sessions restart between runs to take a new model or effort. */
   restarting: number;
+  /** How many ended sessions Resume all asked their PCs to reopen. */
+  reopening?: number;
 }
 
 /** POST /api/v1/loops/cadence, as the owner: one cadence for every loop of a project. */

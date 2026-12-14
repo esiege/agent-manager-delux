@@ -1289,6 +1289,7 @@ export const setAllLoops: Handler = async (req, ctx) => {
   const loops: Loop[] = [];
   let changed = 0;
   let restarting = 0;
+  let reopening = 0;
   for (const before of found) {
     let loop = before;
     if (input.cadenceSeconds !== undefined) loop = await ownerCadence(ctx, loop, input.cadenceSeconds, owner.login, at);
@@ -1312,6 +1313,16 @@ export const setAllLoops: Handler = async (req, ctx) => {
         restarting++;
       }
     }
+    // Resume all also reopens a session that ended (after a restart of its PC, say), as its card's
+    // Resume does, unless a resume is already on its way.
+    if (input.paused === false && !ordered && loop.kind === 'claude-code') {
+      const agent = await ctx.store.getAgent(loop.agentId);
+      const state = agent ? effectiveState(agent, ctx.now().getTime()) : 'stopped';
+      if (!isRunning(state)) {
+        loop = { ...loop, resume: await resumeFor(ctx, loop, owner.login, at, state !== 'stopped', false) };
+        reopening++;
+      }
+    }
     if (input.paused !== undefined) loop = { ...loop, paused: input.paused };
     const shown = (l: Loop) => JSON.stringify([l.cadenceSeconds, l.autoCadence ?? false, l.runSettings ?? null, l.paused, l.resume ?? null]);
     if (shown(loop) === shown(before)) {
@@ -1323,7 +1334,7 @@ export const setAllLoops: Handler = async (req, ctx) => {
     await ctx.store.putLoop(saved);
     loops.push(saved);
   }
-  const body: LoopSetAllResponse = { loops: await view(ctx, loops), changed, restarting };
+  const body: LoopSetAllResponse = { loops: await view(ctx, loops), changed, restarting, reopening };
   return ok(body);
 };
 
