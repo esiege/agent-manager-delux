@@ -33,7 +33,7 @@ import { RelativeTime } from './Time';
 const POLL_MS = 30_000;
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
 const EFFORT_LABEL = { small: 'Small', medium: 'Medium', large: 'Large' } as const;
-const KIND_LABEL = { task: 'Tasks', priority: 'Priority', loop: 'Loop', process: 'Process', other: 'Other' } as const;
+const KIND_LABEL = { task: 'Tasks', priority: 'Priority', loop: 'Loop', process: 'Process', relate: 'Related tasks', other: 'Other' } as const;
 const PICKED_KEY = 'am-task-review-questions';
 
 function savedQuestions(): string[] {
@@ -469,6 +469,7 @@ function suggestionTally(p: TaskProject, r: TaskReview): string {
   let skipped = 0;
   for (const s of all) {
     if (s.state === 'skipped') skipped++;
+    else if (s.state === 'linked') done++;
     else if (s.state === 'asked') p.comments.find((c) => c.id === s.commentId)?.reply ? done++ : waiting++;
   }
   const open = all.length - done - waiting - skipped;
@@ -543,11 +544,13 @@ function TaskKeys({ keys, onOpenTask }: { keys?: string[]; onOpenTask: (key: str
 
 function Suggestion({ project, review, index, s, onProject, onOpenTask }: { project: TaskProject; review: TaskReview; index: number; s: TaskReviewSuggestion; onProject: (p: TaskProject) => void; onOpenTask: (key: string) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
+  /** A relate suggestion links its tasks here, with no agent. */
+  const links = s.kind === 'relate' && (s.tasks?.length ?? 0) >= 2;
   const act = async (action: 'do' | 'skip' | 'reset') => {
     setBusy(action);
     try {
       const res = await api.taskReviewSuggestion({ project: project.project, review: review.id, index, action });
-      if (action === 'do') notifySuccess(`Asked the project's agent to do it. ${res.delivery}`);
+      if (action === 'do') notifySuccess(links ? `Linked. ${res.delivery}` : `Asked the project's agent to do it. ${res.delivery}`);
       onProject(res.project);
     } catch (err) {
       notifyError(err, "Couldn't do that");
@@ -556,7 +559,7 @@ function Suggestion({ project, review, index, s, onProject, onOpenTask }: { proj
     }
   };
   const comment = s.commentId ? project.comments.find((c) => c.id === s.commentId) : undefined;
-  const done = s.state === 'asked' && comment?.reply;
+  const done = (s.state === 'asked' && comment?.reply) || s.state === 'linked';
   return (
     <div className="am-review-suggestion" data-state={done ? 'done' : s.state}>
       <Group gap="sm" wrap="nowrap" align="flex-start">
@@ -591,6 +594,11 @@ function Suggestion({ project, review, index, s, onProject, onOpenTask }: { proj
           </Group>
           <TaskKeys keys={s.tasks} onOpenTask={onOpenTask} />
           <Refs refs={s.refs} source={review.source} />
+          {s.state === 'linked' && (
+            <Text size="xs" mt={6} c="teal">
+              Linked as related: a loop that starts on one of them takes the open others along. Unlink one on its task page.
+            </Text>
+          )}
           {s.state === 'asked' && (
             <Text size="xs" mt={6} c={done ? 'teal' : 'violet'} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
               {done ? `Done. ${comment!.repliedBy ?? 'The agent'}: ${withoutMoney(comment!.reply!)}` : `The project's agent was asked to do it${comment ? '' : ' (its comment is no longer kept)'}. Its answer shows here.`}
@@ -600,9 +608,13 @@ function Suggestion({ project, review, index, s, onProject, onOpenTask }: { proj
         <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>
           {!s.state && (
             <>
-              <Tooltip label="Asks the project's agent to do it: a comment on the project, which it answers when it's done" multiline maw={240}>
+              <Tooltip
+                label={links ? 'Links these tasks as related, now: a loop that starts on one takes the open others along, in the same build' : "Asks the project's agent to do it: a comment on the project, which it answers when it's done"}
+                multiline
+                maw={240}
+              >
                 <Button size="compact-xs" loading={busy === 'do'} onClick={() => void act('do')}>
-                  Do it
+                  {links ? 'Link them' : 'Do it'}
                 </Button>
               </Tooltip>
               <Button size="compact-xs" variant="default" loading={busy === 'skip'} onClick={() => void act('skip')}>
@@ -636,7 +648,7 @@ function Answer({ project, review, onProject, onOpenTask }: { project: TaskProje
         onProject(res.project);
         asked++;
       }
-      notifySuccess(`Asked the project's agent for ${plural(asked, 'suggestion')}`);
+      notifySuccess(`Acted on ${plural(asked, 'suggestion')}: related tasks linked, the rest asked of the project's agent`);
     } catch (err) {
       notifyError(err, asked ? `Asked for ${asked} of ${toDo.length}, then couldn't go on` : "Couldn't ask for them");
     } finally {

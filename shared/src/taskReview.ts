@@ -5,7 +5,7 @@
 // no one asked, and a review sends the same to its reviewer.
 
 import type { LoopFinding, LoopReviewItem, LoopReviewSource } from './contract';
-import { TASK_PRIORITY_LABEL, doneDateUnknown, type TaskEstimateState, type TaskSummary } from './tasks';
+import { TASK_PRIORITY_LABEL, compareTaskKeys, doneDateUnknown, type TaskEstimateState, type TaskSummary } from './tasks';
 
 export const TASK_REVIEW_QUESTIONS = [
   { id: 'direction', title: 'Direction', text: 'Is the work heading where the project needs to go? Do the recent and open tasks match its goals and plans (its docs, roadmap, design), or is effort drifting?' },
@@ -13,12 +13,17 @@ export const TASK_REVIEW_QUESTIONS = [
   { id: 'recent', title: 'Recent work', text: 'What got done lately, and did it land: are the commits there, do they do what the task asked, and is anything closed that is not really done?' },
   { id: 'backlog', title: 'The backlog', text: 'Which open tasks are stale, duplicates, unclear, already done in the code, or too big for one go? What should be merged, split or dropped?' },
   { id: 'loops', title: 'Loops on the tasks', text: 'Are the loops working on the right tasks, and closing enough for the time they take? Which tasks would suit a loop that none takes?' },
+  {
+    id: 'related',
+    title: 'Related work',
+    text: 'Which open tasks touch the same code or system and should be done together, in one build? Check the code they would change, group them, and leave out links they already have.',
+  },
   { id: 'next', title: 'What next', text: 'What should be done next, in order, and why?' },
 ] as const;
 
 export type TaskReviewQuestionId = (typeof TASK_REVIEW_QUESTIONS)[number]['id'];
 
-export const TASK_REVIEW_KINDS = ['task', 'priority', 'loop', 'process', 'other'] as const;
+export const TASK_REVIEW_KINDS = ['task', 'priority', 'loop', 'process', 'relate', 'other'] as const;
 export type TaskReviewKind = (typeof TASK_REVIEW_KINDS)[number];
 
 /** A project's tasks in numbers, when a review was asked: what it is measured against. */
@@ -57,8 +62,11 @@ export interface TaskReviewSuggestion {
   /** The tasks it is about, by key. */
   tasks?: string[];
   refs?: string[];
-  /** Asked of the project's agent (a comment on the project, whose reply says it's done), or skipped. */
-  state?: 'asked' | 'skipped';
+  /**
+   * Asked of the project's agent (a comment on the project, whose reply says it's done), skipped, or
+   * (a relate suggestion) its tasks linked as related, at once.
+   */
+  state?: 'asked' | 'skipped' | 'linked';
   stateAt?: string;
   commentId?: string;
 }
@@ -408,8 +416,11 @@ const ago = (iso: string, now: number) => {
 };
 const hoursText = (h: number) => (h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`);
 
+/** Open tasks listed for a review that looks for related work. */
+const RELATED_LISTED = 250;
+
 /** The manager's numbers and task lists on a project, for its reviewer: kept short (a few thousand characters). */
-export function taskReviewFacts(project: string, tasks: readonly TaskSummary[], loops: readonly ReviewLoop[], now: number): string {
+export function taskReviewFacts(project: string, tasks: readonly TaskSummary[], loops: readonly ReviewLoop[], now: number, opts: { related?: boolean } = {}): string {
   const m = taskReviewMetrics(tasks, now);
   const by = (t: TaskSummary) => [t.loop ? `loop ${t.loop}` : t.agentName, t.commit ? `commit ${t.commit.slice(0, 9)}` : null].filter(Boolean).join(' · ');
   const priority = (t: TaskSummary) => (t.priority && t.priority !== 'normal' ? `${TASK_PRIORITY_LABEL[t.priority]} priority` : '');
@@ -447,6 +458,16 @@ export function taskReviewFacts(project: string, tasks: readonly TaskSummary[], 
     const newest = fresh.slice(Math.max(20, fresh.length - 15)).reverse();
     parts.push(`New, oldest first (at most 20):\n${oldest.map((t) => row(t, [ago(t.createdAt, now), t.group ?? ''].filter(Boolean).join(' · '))).join('\n')}`);
     if (newest.length) parts.push(`New, latest added (at most 15):\n${newest.map((t) => row(t, [ago(t.createdAt, now), t.group ?? ''].filter(Boolean).join(' · '))).join('\n')}`);
+  }
+  if (opts.related) {
+    const open = tasks.filter(isOpen).sort((a, b) => compareTaskKeys(a.key, b.key));
+    parts.push(
+      `Every open task, for finding related ones (at most ${RELATED_LISTED}; "related" are links it has already):\n` +
+        open
+          .slice(0, RELATED_LISTED)
+          .map((t) => `- ${t.key} · ${line(t.title, 70)}${t.type ? ` · ${t.type}` : ''}${t.group ? ` · ${line(t.group, 30)}` : ''}${t.related?.length ? ` · related ${t.related.join(', ')}` : ''}`)
+          .join('\n'),
+    );
   }
   const groups = new Map<string, number>();
   for (const t of tasks) if (isOpen(t) && t.group) groups.set(t.group, (groups.get(t.group) ?? 0) + 1);

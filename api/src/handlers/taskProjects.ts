@@ -41,7 +41,7 @@ import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { queueMessage } from './messages';
 import { reviewsKeyFor } from './subscriptions';
-import { projectTasks, whyCantTake } from './tasks';
+import { projectTasks, relateTasks, whyCantTake } from './tasks';
 
 const MAX_BODY = 64 * 1024;
 const REVIEW_MAX_BODY = 256 * 1024;
@@ -244,7 +244,8 @@ const REVIEW_RULES =
   `- At most 5 points each in working and notWorking, 8 issues (severity high, medium or low), and 7 suggestions.\n` +
   `- Suggestions are ranked: the one that matters most first. Each says what it gains ("unblocks 6 tasks", "drops 30 stale tasks"), its effort ` +
   `(small: minutes; medium: an hour or two; large: more), and its kind: task (do, split, merge, drop or add a task), priority (change the order), ` +
-  `loop (what a loop works on), process (how the work is done), other. Three that change the work beat seven that tidy.\n` +
+  `loop (what a loop works on), process (how the work is done), relate (open tasks that touch the same code or system, to link so one loop does them in one build: ` +
+  `list every task of the group in tasks, two or more, and say in why what code they share; one suggestion per group), other. Three that change the work beat seven that tidy.\n` +
   `- Explain each thing the numbers show (below) by its cause, and answer each question in answers, with the question as asked.\n` +
   `- Never write dollar or cent amounts or prices: your answer is shown as is.\n` +
   `- Write plainly, for the person who owns the project: no filler, no praise for its own sake.`;
@@ -287,7 +288,7 @@ export const askTaskReview: Handler = async (req, ctx) => {
     questions: [...findings.map((f) => f.question), ...TASK_REVIEW_QUESTIONS.filter((q) => input.questions.includes(q.id)).map((q) => q.text), ...(input.extra ? [maskSecrets(input.extra)] : [])],
     findings,
     metrics: taskReviewMetrics(tasks, now.getTime()),
-    facts: maskSecrets(taskReviewFacts(found.project, tasks, loops, now.getTime())),
+    facts: maskSecrets(taskReviewFacts(found.project, tasks, loops, now.getTime(), { related: input.questions.includes('related') })),
     machine: session.machine,
     agentId: session.id,
     agentName: session.name,
@@ -436,7 +437,14 @@ export const actOnTaskReviewSuggestion: Handler = async (req, ctx) => {
   let project = found;
   let delivery = '';
   let changed: TaskReviewSuggestion;
-  if (input.action === 'do') {
+  if (input.action === 'do' && suggestion.kind === 'relate' && (suggestion.tasks?.length ?? 0) >= 2) {
+    // Linking needs no agent: it's done here, at once.
+    if (suggestion.state === 'linked') throw new HttpError(409, 'These tasks are linked already');
+    const [first, ...rest] = suggestion.tasks!;
+    const linked = await relateTasks(ctx, found.project, first!, rest);
+    delivery = `${linked.task.key} is related to ${(linked.task.related ?? []).join(', ') || 'no other task'}${linked.warnings.length ? ` (${linked.warnings.join('; ')})` : ''}`;
+    changed = { ...suggestion, state: 'linked', stateAt: at };
+  } else if (input.action === 'do') {
     if (suggestion.state === 'asked') throw new HttpError(409, 'The agent was already asked to do this one');
     const text =
       `From the review of the tasks of ${review.answeredAt?.slice(0, 10) ?? 'late'}, please do this:\n\n${suggestion.text}` +

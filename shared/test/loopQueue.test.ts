@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { leadQueuesNote, offQueueTask, queueCandidates, queuedTasks, queueNote, queueOrder, staleHours } from '../src/loops';
-import { relatedOpenTasks, relatedTasksNote } from '../src/tasks';
+import { relatedOpenTasks, relatedTasksNote, similarTasks } from '../src/tasks';
 
 const NOW = Date.parse('2026-12-11T12:00:00Z');
 const hoursAgo = (h: number) => new Date(NOW - h * 3600_000).toISOString();
@@ -128,12 +128,33 @@ describe('related tasks in the queue note', () => {
   });
 
   it('follows links, leaving out finished tasks and the ones given', () => {
-    const tasks = [
+    const tasks: { key: string; status: 'new' | 'done' | 'doing'; related: string[] }[] = [
       { key: 'T-1', status: 'new', related: ['T-2'] },
       { key: 'T-2', status: 'done', related: ['T-1', 'T-3'] },
       { key: 'T-3', status: 'doing', related: ['T-2'] },
-    ] as const;
+    ];
     expect(relatedOpenTasks(['T-1'], tasks).map((t) => t.key)).toEqual(['T-3']);
     expect(relatedTasksNote(['T-1'], [])).toBeNull();
+  });
+});
+
+describe('similarTasks', () => {
+  const t = (key: string, title: string, status: 'new' | 'done' = 'new') => ({ key, title, status });
+  const board = [
+    t('T-1', 'Road decals flicker at night'),
+    t('T-2', 'Road collision lets the van fall through'),
+    t('T-3', 'Menu music loops too early'),
+    t('T-4', 'Road decals missing on bridges', 'done'),
+    t('T-5', 'Inventory sorting by weight'),
+  ];
+  it('finds open tasks sharing telling words, best first, leaving out finished and skipped ones', () => {
+    const found = similarTasks('Road decals stretch on slopes', null, board).map((x) => x.key);
+    expect(found[0]).toBe('T-1');
+    expect(found).not.toContain('T-4');
+    expect(found).not.toContain('T-3');
+    expect(similarTasks('Road decals stretch', null, board, ['T-1']).map((x) => x.key)).not.toContain('T-1');
+  });
+  it('finds none for unrelated work', () => {
+    expect(similarTasks('Add a credits screen', null, board)).toEqual([]);
   });
 });

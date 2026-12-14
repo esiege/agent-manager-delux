@@ -1887,6 +1887,11 @@ async function tasksSaveCommand(sub: string, rest: string[], flags: Record<strin
   const t: Task = res.stored;
   console.log(res.created ? `Added ${t.key} to ${t.project} (${TASK_STATUS_LABEL[t.status]}): ${res.taskUrl}` : `${t.key} is ${TASK_STATUS_LABEL[t.status]}: ${t.title} (${res.taskUrl})`);
   if (res.created && sub === 'add') console.log(`Starting on it? agentctl story "${t.key}: ${t.title}" puts it In progress.`);
+  if (res.similar?.length) {
+    console.log(`\nOpen tasks that look like it. Relate the ones that touch the same code or system, so a loop ships them in one build:`);
+    for (const s of res.similar) console.log(`  ${s.key.padEnd(8)} ${TASK_STATUS_LABEL[s.status].padEnd(11)} ${s.title}`);
+    console.log(`  agentctl tasks relate ${t.key} ${res.similar.map((s) => s.key).join(' ')}   (keep only the ones that are)`);
+  }
   for (const w of res.warnings) console.log(`Note: ${w}`);
 }
 

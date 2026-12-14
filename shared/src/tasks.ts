@@ -456,6 +456,11 @@ export interface TaskWriteResponse {
   /** The task on the Tasks tab. */
   taskUrl: string;
   warnings: string[];
+  /**
+   * On a new task: open tasks of the project that look like it (similarTasks), not related to it yet:
+   * candidates to relate it to (agentctl tasks relate). Missing when none look alike.
+   */
+  similar?: Pick<TaskSummary, 'key' | 'title' | 'status'>[];
 }
 
 /**
@@ -707,4 +712,53 @@ export function relatedTasksNote(keys: readonly string[], related: readonly Rela
     `take ${related.length === 1 ? 'it' : 'them'} in the same pass and ship them in the same build, one commit each with its own key, and mark each done. ` +
     `Leave one that's blocked, or in progress in another loop's run.\n${lines.join('\n')}`
   );
+}
+
+/** Words too common in task titles to say two tasks are alike. */
+const COMMON_WORDS = new Set(
+  ('the a an and or of to in on for with from by at is are be it its this that as into when not no add fix make use new show more less ' +
+    'task tasks bug feature update change support should can cant does dont after before still now all one two').split(' '),
+);
+
+/** A title's (and description's start's) telling words: lower case, no common or short ones, a plural's s dropped. */
+function tellingWords(text: string): Set<string> {
+  const words = text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !COMMON_WORDS.has(w) && !/^\d+$/.test(w))
+    .map((w) => (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
+  return new Set(words);
+}
+
+/** How many look-alikes tasks add shows at most. */
+export const SIMILAR_TASKS_SHOWN = 5;
+
+/**
+ * The open tasks of a project most like a new one, by the telling words their titles share with its
+ * title and description (rarer words weigh more): candidates to relate it to. Best first, at most
+ * SIMILAR_TASKS_SHOWN; none share fewer than 2 words, or 1 rare one in a long-ish title.
+ */
+export function similarTasks<T extends Pick<TaskSummary, 'key' | 'title' | 'status'>>(title: string, body: string | null | undefined, tasks: readonly T[], skip: readonly string[] = []): T[] {
+  const mine = tellingWords(`${title} ${(body ?? '').slice(0, 400)}`);
+  const titleWords = tellingWords(title);
+  if (!mine.size) return [];
+  const skipped = new Set(skip.map((k) => k.toUpperCase()));
+  const open = tasks.filter((t) => (t.status === 'new' || t.status === 'doing' || t.status === 'blocked') && !skipped.has(t.key.toUpperCase()));
+  const sets = open.map((t) => tellingWords(t.title));
+  const seen = new Map<string, number>();
+  for (const set of sets) for (const w of set) seen.set(w, (seen.get(w) ?? 0) + 1);
+  const scored = open.flatMap((t, i) => {
+    const shared = [...sets[i]!].filter((w) => mine.has(w));
+    const inTitle = shared.filter((w) => titleWords.has(w)).length;
+    const rare = shared.filter((w) => (seen.get(w) ?? 0) <= Math.max(2, open.length / 50)).length;
+    if (shared.length < 2 && !(shared.length === 1 && rare === 1 && inTitle === 1 && titleWords.size <= 4)) return [];
+    const score = shared.reduce((sum, w) => sum + Math.log(1 + open.length / (seen.get(w) ?? 1)), 0) + inTitle * 0.5;
+    return [{ t, score }];
+  });
+  return scored
+    .sort((a, b) => b.score - a.score || compareTaskKeys(a.t.key, b.t.key))
+    .slice(0, SIMILAR_TASKS_SHOWN)
+    .map((s) => s.t);
 }
