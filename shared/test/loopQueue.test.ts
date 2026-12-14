@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { leadQueuesNote, offQueueTask, queueCandidates, queuedTasks, queueNote, queueOrder, staleHours } from '../src/loops';
+import { idleStreak, leadQueuesNote, offQueueTask, queueCandidates, queuedTasks, queueNote, queueOrder, staleHours } from '../src/loops';
 import { relatedOpenTasks, relatedTasksNote, similarTasks } from '../src/tasks';
 
 const NOW = Date.parse('2026-12-11T12:00:00Z');
@@ -156,5 +156,24 @@ describe('similarTasks', () => {
   });
   it('finds none for unrelated work', () => {
     expect(similarTasks('Add a credits screen', null, board)).toEqual([]);
+  });
+});
+
+describe('idle runs with a workable queue', () => {
+  const queued = queuedTasks([{ key: 'T-1' }, { key: 'T-2' }, { key: 'T-3' }], [task('T-1', 'doing'), task('T-2', 'new'), task('T-3', 'blocked')], NOW);
+  const run = (idle: boolean, endedAt: string | null = hoursAgo(1)) => ({ idle, endedAt });
+
+  it('counts the latest ended runs that ended Idle in a row', () => {
+    expect(idleStreak([run(false, null), run(true), run(true), run(false), run(true)])).toBe(2);
+    expect(idleStreak([run(false)])).toBe(0);
+  });
+
+  it('tells the loop, and its lead, to start the next queued task while the first waits', () => {
+    const note = queueNote(queued, { queue: [] }, null, null, 3)!;
+    expect(note).toContain('Your last 3 runs ended Idle while T-2 was queued and could be worked: start T-2 this run');
+    expect(note).toContain('This queue comes before the way the loop');
+    expect(queueNote(queued, { queue: [] }, null, null, 1)).not.toContain('ended Idle while');
+    const lead = leadQueuesNote('Game', [{ name: 'Boss loop', paused: false, queued, idle: 4 }]);
+    expect(lead).toContain('its last 4 runs ended Idle with T-2 workable in its queue');
   });
 });

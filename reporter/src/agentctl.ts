@@ -578,7 +578,7 @@ function findCallingSession() {
   return candidates[0];
 }
 
-type SessionFields = Pick<ReportInput, 'activity' | 'story' | 'task' | 'state' | 'result' | 'workType' | 'loop'>;
+type SessionFields = Pick<ReportInput, 'activity' | 'story' | 'storySet' | 'task' | 'state' | 'result' | 'workType' | 'loop'>;
 
 /** Sends one report for the calling session, carrying just `fields`. */
 async function reportForSession(s: ReturnType<typeof findCallingSession>, fields: SessionFields): Promise<ReportResponse> {
@@ -632,7 +632,12 @@ async function pinCommand(field: 'story' | 'task', positional: string[], flags: 
     console.log(`Story cleared for ${s.name}; the next update works it out again.`);
     return;
   }
-  const res = await reportForSession(s, { ...(value !== undefined ? { [field]: value } : {}), ...(workType ? { workType } : {}) });
+  const res = await reportForSession(s, {
+    ...(value !== undefined ? { [field]: value } : {}),
+    // Named now, so the loop run it's in is credited with its task even when it's the same story.
+    ...(field === 'story' && value ? { storySet: true } : {}),
+    ...(workType ? { workType } : {}),
+  });
   const what = value !== undefined ? `${field === 'story' ? 'Story' : 'Task'} ${value ? 'set' : 'cleared'}` : 'Work type set';
   console.log(`${what} for ${s.name}${workType ? ` (${workType})` : ''}: ${res.agentUrl}`);
   if (res.relatedNote) console.log(`\n${res.relatedNote}`);
@@ -1258,7 +1263,10 @@ async function loopCommand(args: ParsedArgs) {
     }
     const quoted = `"${loop.name}"`;
     console.log(`Loop ${quoted}, run ${loop.runCount}: ${res.loopUrl}`);
-    for (const w of res.warnings) console.log(`Note: ${w}`);
+    // The queue is printed as its own block, just above the instructions: it comes before them.
+    const isQueue = (w: string) => w.startsWith('QUEUE:') || w.startsWith('Queues:');
+    for (const w of res.warnings) if (!isQueue(w)) console.log(`Note: ${w}`);
+    const queueBlock = loop.paused ? [] : res.warnings.filter(isQueue);
     if (loop.paused) {
       console.log(`\nPAUSED: the person paused this loop. Do nothing this run: end your reply with the line\n  Idle: Paused\nand stop. While it's paused, run it every 30 minutes whatever its cadence, and go back to its own cadence on the first run that isn't paused.`);
     }
@@ -1279,6 +1287,7 @@ async function loopCommand(args: ParsedArgs) {
     const purpose = loopPurpose(loop);
     if (purpose) console.log(`\n${purposeNotice(purpose)}`);
     if (!loop.paused && !loop.summary && !loop.proposedSummary) console.log(`\n${taglineNotice(quoted)}`);
+    for (const q of queueBlock) console.log(`\n${q}`);
     if (loop.instructions) {
       const by = loop.instructionsBy === 'owner' ? 'the person' : 'an agent';
       console.log(`\nInstructions (revision ${loop.instructionsRev}, last edited by ${by}${res.instructionsChanged ? '; CHANGED since your last run' : ''}). These are the loop's whole instructions: follow them, not an older copy. If the loop keeps them in a file too, keep the file the same text.\n----\n${loop.instructions}\n----`);

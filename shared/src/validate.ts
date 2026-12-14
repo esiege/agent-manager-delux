@@ -380,6 +380,7 @@ export function validateReport(body: unknown): Result<ReportInput> {
     );
     const activity = r.optionalString('activity', LIMITS.activityLength, { truncate: true });
     const story = r.optionalString('story', LIMITS.storyLength, { truncate: true });
+    const storySet = r.optionalBool('storySet');
     const task = r.optionalString('task', LIMITS.taskLength, { truncate: true });
     const prompt = r.optionalString('prompt', LIMITS.promptLength, { truncate: true });
     const turn = r.oneOf<'start' | 'end'>('turn', ['start', 'end'], false);
@@ -422,6 +423,7 @@ export function validateReport(body: unknown): Result<ReportInput> {
     if (state !== undefined) value.state = state;
     if (activity !== undefined) value.activity = activity;
     if (story !== undefined) value.story = story;
+    if (storySet && story) value.storySet = true;
     if (task !== undefined) value.task = task;
     if (prompt !== undefined) value.prompt = prompt;
     if (turn !== undefined) value.turn = turn;
