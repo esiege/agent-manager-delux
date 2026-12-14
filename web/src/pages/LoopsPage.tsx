@@ -2933,6 +2933,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
       <LoopAsks loop={loop} asks={asks} now={now} />
 
       <div className="am-loop-stats">
+        <div className="am-loop-stats-left">
         {cadence}
         <Stat label="Per run" note={longest !== null ? `longest ${span(longest)}` : undefined}>
           <Text fw={650} fz="md" lh={1.3} style={NUMERIC}>
@@ -2948,6 +2949,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
             </Tooltip>
           </Stat>
         )}
+        </div>
         {shownRuns > 0 && (
           <Stat label={`Last ${shownRuns} runs${loop.idleCount ? ` · ${loop.idleCount} of ${loop.runCount} idle` : ''}`} className="am-loop-stat-bars">
             <RunHistory
