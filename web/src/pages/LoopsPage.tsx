@@ -2231,22 +2231,28 @@ function RunFinished({ loop, now, onAll }: { loop: LoopView; now: number; onAll:
   );
 }
 
+/** An idle run's note that puts its idling on the person: their answer, go or decision. */
+const WAITS_ON_PERSON = /\b(answers?|repl(y|ies)|feedback|your (go|call|decision|pick|ok|okay|approval|input)|waiting (on|for) (you|the person|a decision|approval)|needs? (you|your))\b/i;
+
 /**
  * Since when the loop's runs have all been idle, from the newest back, counting only runs after it
- * asked: two or more, and it's held up on the answer. Null when it isn't.
+ * asked: two or more, and one of them saying it waits on the person, and it's held up on the
+ * answer. Idle for its own reasons (nothing due yet), it isn't. Null when it isn't.
  */
 function idleSinceAsked(loop: LoopView, asks: Feedback[]): string | null {
   const asked = asks[0]?.createdAt;
   if (!asked) return null;
   let since: string | null = null;
   let idle = 0;
+  let waits = false;
   for (const r of loop.runs) {
     if (!r.endedAt) continue;
     if (!r.idle || r.startedAt < asked) break;
     since = r.startedAt;
     idle++;
+    if (r.note && WAITS_ON_PERSON.test(r.note)) waits = true;
   }
-  return idle >= 2 ? since : null;
+  return idle >= 2 && waits ? since : null;
 }
 
 /**
