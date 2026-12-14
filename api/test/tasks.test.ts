@@ -481,6 +481,26 @@ describe("a project's comments and reviews", () => {
     expect((await project()).reviews).toEqual([]);
   });
 
+  it('lists every open task for a related-work review, and links a relate suggestion at once', async () => {
+    await messagesOn(true);
+    for (const title of ['Road mesh', 'Road decals', 'Road collision']) await save({ title });
+    const { review } = (await owner(askTaskReview, '/api/v1/tasks/review', { project: 'Twisted Vanworld', questions: ['related'] })).body as { review: TaskReview };
+    expect(review.facts).toContain('Every open task, for finding related ones');
+    expect(review.facts).toContain('T-3 · Road collision');
+    await call(taskReviewLaunchAck, 'POST', '/api/v1/tasks/review-launch', { key, body: { project: 'Twisted Vanworld', review: review.id, machine: 'pc', status: 'started' } });
+    await call(answerTaskReview, 'POST', '/api/v1/tasks/review-answer', {
+      key,
+      body: { project: 'Twisted Vanworld', review: review.id, answer: { summary: 'Road work.', suggestions: [{ text: 'Link the road tasks', kind: 'relate', tasks: ['T-1', 'T-2', 'T-3'] }] } },
+    });
+    const act = (action: string) => owner(actOnTaskReviewSuggestion, '/api/v1/tasks/review-suggestion', { project: 'Twisted Vanworld', review: review.id, index: 0, action });
+    const linked = (await act('do')).body as { project: TaskProject; delivery: string };
+    expect(linked.delivery).toBe('T-1 is related to T-2, T-3');
+    expect(linked.project.reviews[0]!.answer!.suggestions[0]!.state).toBe('linked');
+    expect(linked.project.comments).toEqual([]);
+    expect((await item('Twisted Vanworld', 'T-3')).related).toEqual(['T-1']);
+    expect((await act('do')).status).toBe(409);
+  });
+
   it('fails a review its PC never starts', async () => {
     await messagesOn(true);
     await save({ title: 'Snow on the roofs' });
@@ -588,5 +608,20 @@ describe('related tasks', () => {
     });
     expect((res.body as TaskImportResponse).created).toEqual(['R-1', 'R-2']);
     expect((await item('Twisted Vanworld', 'R-2')).related).toEqual(['R-1']);
+  });
+});
+
+describe('look-alike tasks', () => {
+  it('names open tasks that look like a new one, not ones it is already related to', async () => {
+    await save({ title: 'Road decals flicker at night' });
+    await save({ title: 'Road collision lets the van fall through' });
+    await save({ title: 'Menu music loops too early' });
+    const added = (await save({ title: 'Road decals stretch on slopes' })).body as TaskWriteResponse;
+    expect(added.similar?.map((s) => s.key)).toEqual(expect.arrayContaining(['T-1']));
+    expect(added.similar?.map((s) => s.key)).not.toContain('T-3');
+    const linked = (await save({ title: 'Road decals fade on slopes', relate: ['T-1'] })).body as TaskWriteResponse;
+    expect(linked.similar?.map((s) => s.key) ?? []).not.toContain('T-1');
+    // A change to a task names none.
+    expect(((await save({ key: 'T-1', note: 'x' })).body as TaskWriteResponse).similar).toBeUndefined();
   });
 });

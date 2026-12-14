@@ -442,6 +442,7 @@ export function leadQueuesNote(project: string, rows: readonly LeadQueueRow[]): 
     `For each stale one, ask its loop (agentctl loop comment) whether it's still on it: if not, have it finished, blocked (with what it waits on) or dropped, and queue what comes next. ` +
     `A loop whose runs are on a task outside its queue: queue that task if it's the right work now (first, when it's nearly landed), else tell the loop to park it and work its queue. ` +
     `Tasks related to each other (agentctl tasks show lists them; agentctl tasks relate links them) go to the same loop, so it ships them in one build: give them one owner, and queue them together. ` +
+    `When you go through new tasks, link the ones that touch the same code or system as another open task and aren't linked yet. ` +
     `Set one with agentctl loop queue "<loop>" <key> <key> <key> --game ${game}: it replaces what's queued, a task with no owner becomes the loop's, and a task leaves the queue it was in. ` +
     `A loop with nothing it owns to queue needs tasks given to it. agentctl loop list --game ${game} shows the tasks each could take next. Now:\n${lines.join('\n')}`
   );

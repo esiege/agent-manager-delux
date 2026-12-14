@@ -22,6 +22,7 @@ import {
   normalizeTaskKey,
   openTaskComments,
   relatedOpenTasks,
+  similarTasks,
   relatedTasksNote,
   taskKeyNumber,
   taskKeyOf,
@@ -302,6 +303,26 @@ export async function addOwnerTask(ctx: Ctx, project: string, input: TaskInput, 
   return task;
 }
 
+/**
+ * Relates a task of the project to others (both ways), as one with this key would by POST /tasks
+ * {relate}: keys that are no tasks of the project are left out, with a warning.
+ */
+export async function relateTasks(ctx: Ctx, project: string, key: string, others: string[]): Promise<{ task: Task; warnings: string[] }> {
+  const existing = await ctx.store.getTask(taskId(project, key));
+  if (!existing) throw new HttpError(404, `${project} has no task ${normalizeTaskKey(key)}`);
+  const warnings: string[] = [];
+  const input: TaskInput = { relate: others.map(normalizeTaskKey) };
+  await knownRelations(ctx, project, input, warnings);
+  const at = ctx.now().toISOString();
+  const next = relatedOf(existing, existing.key, input);
+  if ((next.related ?? []).join() === (existing.related ?? []).join()) return { task: existing, warnings };
+  const { related: _old, ...rest } = existing;
+  const task: Task = { ...rest, ...next, updatedAt: at };
+  await ctx.store.putTask(task);
+  await mirrorRelations(ctx, task, existing.related ?? [], at, warnings);
+  return { task, warnings };
+}
+
 /** Moves a New or Blocked task to In progress. Null when it's gone, in progress already, or finished. */
 export async function startTask(ctx: Ctx, project: string, key: string, who: Who, note: string | null): Promise<Task | null> {
   const task = await ctx.store.getTask(taskId(project, key));
@@ -361,7 +382,9 @@ export const saveTask: Handler = async (req, ctx) => {
   if (existing && input.create) {
     return fail(409, `${project} already has ${existing.key} ("${existing.title}"): leave the key out to get the next free one, or change it without --new`);
   }
-  key ??= nextKey((await projectTasks(ctx, project)).map((t) => t.key));
+  // A new task: the board, for its key and for the open tasks that look like it.
+  const board = existing ? null : await projectTasks(ctx, project);
+  key ??= nextKey(board!.map((t) => t.key));
   await knownRelations(ctx, project, input, result.warnings);
   const task = applyInput(existing, project, key, input, who, at);
   if (!input.test && !(existing && sameTask(existing, task))) {
@@ -378,6 +401,10 @@ export const saveTask: Handler = async (req, ctx) => {
     taskUrl: taskPage(publicOrigin(req, ctx.env), task.project, task.key),
     warnings: result.warnings,
   };
+  if (board) {
+    const similar = similarTasks(task.title, task.body, board, [task.key, ...(task.related ?? [])]);
+    if (similar.length) body.similar = similar.map((t) => ({ key: t.key, title: t.title, status: t.status }));
+  }
   return ok(body, existing ? 200 : 201);
 };
 
