@@ -27,6 +27,7 @@ import {
   maskSecrets,
   releaseNameOf,
   readFeedbackAnswers,
+  feedbackReleases,
   readFeedbackCaptions,
   readFeedbackForm,
   readFeedbackNotes,
@@ -492,8 +493,8 @@ async function readFeedbackList(ctx: Ctx): Promise<FeedbackListResponse> {
   const agentIds = [...new Set(list.filter((f) => !FEEDBACK_DONE_STATUSES.includes(f.status)).map((f) => f.agentId))];
   // Requests from before their loop was kept take their session's.
   const untagged = new Set(list.filter((f) => f.loop === undefined).map((f) => f.agentId));
-  // All at once: the messages, and each session with its loop.
-  const [messages, infos] = await Promise.all([
+  // All at once: the messages, each session with its loop, and the releases for the version tags.
+  const [messages, infos, releases] = await Promise.all([
     ctx.store.getMessages(ids).catch((): AgentMessage[] => []),
     Promise.all(
       agentIds.map(async (id): Promise<[string, FeedbackAgentInfo] | null> => {
@@ -502,9 +503,24 @@ async function readFeedbackList(ctx: Ctx): Promise<FeedbackListResponse> {
         return [a.id, { state: effectiveState(a, now.getTime()), noMessages: whyNoMessages(a, now), ...(untagged.has(a.id) ? { loop: await sessionLoop(ctx, a) } : {}) }];
       }),
     ),
+    recentReleases(ctx).catch((): Release[] => []),
   ]);
   const agents: Record<string, FeedbackAgentInfo> = Object.fromEntries(infos.filter((x) => x !== null));
-  return { now: now.toISOString(), feedback: list, messages, agents };
+  return { now: now.toISOString(), feedback: list, messages, agents, releases: feedbackReleases(list, releases) };
+}
+
+/** Releases, for the feedback panels' version tags: read at most once a minute, as the page polls every few seconds. */
+const RELEASES_FOR_TAGS = 500;
+const RELEASES_FRESH_MS = 60_000;
+const releasesRead = new WeakMap<Ctx['store'], { at: number; releases: Promise<Release[]> }>();
+function recentReleases(ctx: Ctx): Promise<Release[]> {
+  const now = ctx.now().getTime();
+  const held = releasesRead.get(ctx.store);
+  if (held && now - held.at < RELEASES_FRESH_MS && now >= held.at) return held.releases;
+  const releases = ctx.store.listReleases(RELEASES_FOR_TAGS);
+  releasesRead.set(ctx.store, { at: now, releases });
+  releases.catch(() => releasesRead.delete(ctx.store));
+  return releases;
 }
 
 export function parseRange(header: string | null, size: number): MediaRange | null {

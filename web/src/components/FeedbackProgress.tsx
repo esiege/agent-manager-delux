@@ -2,9 +2,9 @@
 // viewed, planning, implementing, closed), then the step expected next, dashed. Steps that arrive
 // while the page is open slide in, so you notice when the agent picks your answer up.
 
-import { FEEDBACK_STATUS_LABEL, TASK_STATUS_LABEL, feedbackStatusLabel, type Feedback, type FeedbackStatus, type FeedbackStep, type TaskSummary } from '@agent-manager-delux/shared';
+import { FEEDBACK_STATUS_LABEL, TASK_STATUS_LABEL, feedbackStatusLabel, type Feedback, type FeedbackRelease, type FeedbackStatus, type FeedbackStep, type TaskSummary } from '@agent-manager-delux/shared';
 import { Badge, Group, Text, Tooltip } from '@mantine/core';
-import { IconFilePlus, IconLink } from '@tabler/icons-react';
+import { IconFilePlus, IconLink, IconTag } from '@tabler/icons-react';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { taskPath } from '../lib/tasks';
@@ -139,5 +139,40 @@ export function FeedbackProgress({ feedback }: { feedback: Feedback }) {
     </div>
     <FeedbackTaskLinks feedback={feedback} />
     </>
+  );
+}
+
+/**
+ * Whether a request's change is in a release: its version, a link to it on the Releases tab, or
+ * "Not released yet" for a done one whose game has releases but none with it. Nothing when unknown.
+ */
+export function FeedbackReleaseTag({ release, size = 'xs' }: { release: FeedbackRelease | null | undefined; size?: 'xs' | 'sm' }) {
+  if (release === undefined) return null;
+  if (release === null) {
+    return (
+      <Tooltip label="Done, and not in a release yet: it goes out with the next one">
+        <Badge size={size} variant="outline" color="gray" tt="none" leftSection={<IconTag size={10} />} style={{ flexShrink: 0 }}>
+          Not released yet
+        </Badge>
+      </Tooltip>
+    );
+  }
+  const what = release.product ? `${release.product} ${release.version}` : release.version;
+  return (
+    <Tooltip label={`In release ${what}, out ${formatAbsolute(release.releasedAt)}`}>
+      <Badge
+        component={Link}
+        to={`/releases?id=${encodeURIComponent(release.id)}`}
+        size={size}
+        variant="light"
+        color="grape"
+        tt="none"
+        leftSection={<IconTag size={10} />}
+        style={{ flexShrink: 0, cursor: 'pointer' }}
+        aria-label={`In release ${what}`}
+      >
+        {what}
+      </Badge>
+    </Tooltip>
   );
 }

@@ -1209,6 +1209,21 @@ export interface FeedbackListResponse {
   messages: AgentMessage[];
   /** The agents with open requests, by id: how they are now, and whether an answer can reach them. */
   agents: Record<string, FeedbackAgentInfo>;
+  /**
+   * The release each request's change went out in, by request id (feedbackReleases); null: done, its
+   * game has releases, and none has it yet. Requests left out show no tag.
+   */
+  releases?: Record<string, FeedbackRelease | null>;
+}
+
+/** The release a request's change went out in, for the version tag on its panel. */
+export interface FeedbackRelease {
+  id: string;
+  version: string;
+  /** The thing released, when it isn't the game itself. */
+  product: string | null;
+  releasedAt: string;
+  url: string;
 }
 
 export interface FeedbackAgentInfo {

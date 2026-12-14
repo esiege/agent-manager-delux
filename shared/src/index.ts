@@ -6,6 +6,7 @@ export * from './work';
 export * from './pricing';
 export * from './perf';
 export * from './feedback';
+export * from './feedbackRelease';
 export * from './loops';
 export * from './loopRunSettings';
 export * from './subscriptions';
