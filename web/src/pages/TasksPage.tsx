@@ -4,7 +4,7 @@
 // task's key ("O-008: ...") shows on that card while it works, and a project tile shows how far its
 // backlog has got. A period (1 h to a year, or a custom length) shows only the tasks touched in it,
 // on the board too, where All is the default; Metrics always has one. The project, period, search and
-// sprint filter live in the URL. A card opens the task's own page (TaskPage); old ?task=<key> links land there too.
+// sprint, loop and status filters live in the URL (the Loops tab's Dispatch map links here with them). A card opens the task's own page (TaskPage); old ?task=<key> links land there too.
 
 import {
   TASK_POINTS_ABOUT,
@@ -20,6 +20,7 @@ import {
   type TaskStatus,
   type TaskSearchHit,
   type TaskSummary,
+  loopWords,
   searchWords,
 } from '@agent-manager-delux/shared';
 import {
@@ -584,6 +585,9 @@ export function TasksPage() {
   const group = params.get('group');
   const topic = params.get('topic');
   const showDropped = params.get('dropped') === '1';
+  // A loop's tasks (their Loop: line, by the loop's name or title) and one status: the Loops tab's map links here with them.
+  const loopParam = params.get('loop');
+  const statusParam = TASK_STATUSES.find((s) => s === params.get('status')) ?? null;
   // Links from before tasks had a page of their own: ?task=<key>, in ?taskProject= or the board's project.
   const openKey = params.get('task');
   const openIn = params.get('taskProject') ?? project?.name ?? null;
@@ -597,11 +601,37 @@ export function TasksPage() {
   }, [tasks, search, words, found]);
   const projectTasks = useMemo(() => (project ? tasks.filter((t) => fold(t.project) === fold(project.name)) : metricsView ? tasks : []), [tasks, project, metricsView]);
   const groups = useMemo(() => groupsOf(projectTasks), [projectTasks]);
+  // The loops are read for Metrics, and to know a filtered loop's other name (its title, or its name).
+  const wantLoops = metricsView || !!loopParam;
+  const loopsPoll = usePolling(wantLoops ? 'loops' : 'tasks:no-loops', wantLoops ? loadLoops : noLoops, { intervalMs: wantLoops ? LOOPS_POLL_MS : null });
+  const loopNames = useMemo(() => {
+    if (!loopParam) return null;
+    const w = loopWords(loopParam);
+    const names = new Set([w]);
+    for (const l of loopsPoll.data?.loops ?? []) {
+      if (project && fold(l.project) !== fold(project.name)) continue;
+      const own = [l.name, l.title].filter((n): n is string => !!n?.trim()).map(loopWords);
+      if (own.includes(w)) for (const n of own) names.add(n);
+    }
+    return names;
+  }, [loopParam, loopsPoll.data, project]);
+  // The loop filter's choices: the loops the project's tasks name, one per loop, and the one picked.
+  const loopChoices = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const t of projectTasks) if (t.loop?.trim() && !seen.has(loopWords(t.loop))) seen.set(loopWords(t.loop), t.loop.trim());
+    const picked = loopParam && [...seen.keys()].find((w) => loopNames?.has(w));
+    if (loopParam && !picked) seen.set(loopWords(loopParam), loopParam);
+    return { data: [...seen.values()].sort((a, b) => a.localeCompare(b)), value: loopParam ? (picked ? seen.get(picked)! : loopParam) : null };
+  }, [projectTasks, loopParam, loopNames]);
+  const ofLoop = (t: TaskSummary) => !loopNames || (!!t.loop && loopNames.has(loopWords(t.loop)));
+  // Status filters the board only: Metrics weighs every status.
+  const ofStatus = (t: TaskSummary) => metricsView || !statusParam || t.status === statusParam;
   // The board's cards are the period's too; Metrics weighs the period itself (open ones count whenever they came).
   const filtered = useMemo(() => {
     const inPeriod = metricsView ? () => true : inTaskWindow(periodWindow, on);
-    return projectTasks.filter((t) => inPeriod(t) && (!matched || matched.has(t.id)) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic)));
-  }, [projectTasks, matched, group, topic, metricsView, periodWindow, on]);
+    return projectTasks.filter((t) => inPeriod(t) && (!matched || matched.has(t.id)) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic)) && ofLoop(t) && ofStatus(t));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ofLoop and ofStatus go by loopNames, statusParam and metricsView
+  }, [projectTasks, matched, group, topic, metricsView, periodWindow, on, loopNames, statusParam]);
   // The board's search matches it doesn't show: other projects', and this one's outside the period.
   const elsewhere = useMemo(() => {
     if (!matched || metricsView || !project) return [];
@@ -609,12 +639,12 @@ export function TasksPage() {
     const here = (t: TaskSummary) => fold(t.project) === fold(project.name);
     const byDescription = (t: TaskSummary) => (found?.hits.get(t.id)?.in === 'description' ? 1 : 0);
     return tasks
-      .filter((t) => matched.has(t.id) && (!here(t) || (!inPeriod(t) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic)))))
+      .filter((t) => matched.has(t.id) && (!here(t) || (!inPeriod(t) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic)) && ofLoop(t) && ofStatus(t))))
       .sort((a, b) => Number(here(b)) - Number(here(a)) || a.project.localeCompare(b.project) || byDescription(a) - byDescription(b) || b.updatedAt.localeCompare(a.updatedAt));
-  }, [tasks, matched, metricsView, project, periodWindow, on, found, group, topic]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ofLoop and ofStatus go by loopNames, statusParam and metricsView
+  }, [tasks, matched, metricsView, project, periodWindow, on, found, group, topic, loopNames, statusParam]);
   const oldLink = openKey ? (tasks.find((t) => t.key === openKey.toUpperCase() && (!openIn || fold(t.project) === fold(openIn))) ?? null) : null;
   const metrics = useMemo(() => (metricsView ? taskMetrics(filtered, period.days, Date.now(), measure) : null), [metricsView, filtered, period, measure]);
-  const loopsPoll = usePolling(metricsView ? 'loops' : 'tasks:no-loops', metricsView ? loadLoops : noLoops, { intervalMs: metricsView ? LOOPS_POLL_MS : null });
   const effortPoll = usePolling(
     metricsView ? `tasks:effort:${effortDays}` : 'tasks:no-effort',
     metricsView ? (signal) => api.taskEffort(effortDays, signal) : noEffort,
@@ -666,7 +696,7 @@ export function TasksPage() {
     );
   }
 
-  const activeFilters = (search ? 1 : 0) + (group ? 1 : 0) + (topic ? 1 : 0);
+  const activeFilters = (search ? 1 : 0) + (group ? 1 : 0) + (topic ? 1 : 0) + (loopParam ? 1 : 0) + (statusParam && !metricsView ? 1 : 0);
   const shownProjects = metricsView ? [allProjects, ...projects] : projects;
 
   /** Opens a task's page; Back there returns to the board as it is now. */
@@ -783,6 +813,29 @@ export function TasksPage() {
                 w={260}
               />
             )}
+            {(loopChoices.data.length > 0 || loopParam) && (
+              <Select
+                placeholder="Every loop"
+                aria-label="Loop"
+                data={loopChoices.data}
+                value={loopChoices.value}
+                onChange={(v) => update({ loop: v })}
+                clearable
+                searchable
+                w={200}
+              />
+            )}
+            {!metricsView && (
+              <Select
+                placeholder="Every status"
+                aria-label="Status"
+                data={TASK_STATUSES.filter((s) => s !== 'dropped' || showDropped).map((s) => ({ value: s, label: TASK_STATUS_LABEL[s] }))}
+                value={statusParam}
+                onChange={(v) => update({ status: v })}
+                clearable
+                w={160}
+              />
+            )}
             {topic && (
               <Tooltip label="Tasks whose title has this word, singular or plural">
                 <Button variant="light" size="xs" rightSection={<IconX size={14} />} onClick={() => update({ topic: null })} mb={4} aria-label={`Stop filtering by the topic ${topic}`}>
@@ -792,7 +845,7 @@ export function TasksPage() {
             )}
             {!metricsView && <Switch label="Show dropped" checked={showDropped} onChange={(e) => update({ dropped: e.currentTarget.checked ? '1' : null })} mb={6} />}
             {activeFilters > 0 && (
-              <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ q: null, group: null, topic: null })} mb={4}>
+              <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ q: null, group: null, topic: null, loop: null, status: null })} mb={4}>
                 Clear
               </Button>
             )}

@@ -228,3 +228,11 @@ describe('the task a loop\'s finished work names', () => {
     expect(tasksNamedIn('Epic hosting fixed (2414)', null)).toEqual([]);
   });
 });
+
+describe('tasksBoardPath', () => {
+  it('links the board filtered to a project, loop, status and period', async () => {
+    const { tasksBoardPath } = await import('../src/lib/tasks');
+    expect(tasksBoardPath({ project: 'Twisted Vanworld', loop: 'Media Loop', status: 'new', period: '1' })).toBe('/tasks?project=Twisted+Vanworld&loop=Media+Loop&status=new&period=1');
+    expect(tasksBoardPath({ project: 'P', status: 'done' })).toBe('/tasks?project=P&status=done');
+  });
+});

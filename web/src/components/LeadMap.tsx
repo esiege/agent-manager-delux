@@ -11,16 +11,18 @@
 // line its last run ended with, which its run guidance (leadNote) asks to say how the loops are doing. Open, the ribbons from the
 // lead all leave from inside its box: their bundle is squeezed there to fit, and fans out to the loops.
 // Hovering a ribbon shows a callout, as the status bar above does: from the lead, the status, its time
-// and share; on from a loop, its tasks in that state, the biggest first.
+// and share; on from a loop, its tasks in that state, the biggest first. A click on a ribbon on from a
+// loop, or on a state's box, opens the Tasks tab filtered to them: the project, the loop, the status and the period.
 
 import { LIMITS, LOOP_MODELS, formatQueue, loopQueues, loopWords, offQueueTask, openCount, pointsText, queuedStatus, queuedTasks, type LoopRun, type LoopView, type QueuedTask, type TaskQueue, type TaskSummary, type TasksResponse } from '@agent-manager-delux/shared';
 import { Badge, Group, Paper, Text, UnstyledButton } from '@mantine/core';
 import { IconCrown } from '@tabler/icons-react';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useNavigate } from 'react-router';
 import { api } from '../lib/api';
 import { loopTotals, runGoing, runSections, runSpanSeconds, UNNAMED } from './LoopMetrics';
 import { formatHours } from '../lib/reporting';
-import { touchedIn } from '../lib/tasks';
+import { tasksBoardPath, touchedIn } from '../lib/tasks';
 import { usePolling } from '../lib/usePolling';
 import { RelativeTime } from './Time';
 
@@ -393,6 +395,7 @@ function RibbonTip({ tip, row, rows, mapW, period, colorOf }: { tip: Tip; row: R
           </div>
         ))}
         {list.length > TIP_TASKS && <div className="am-run-callout-note">and {list.length - TIP_TASKS} more</div>}
+        <div className="am-run-callout-note">Click to see them on the Tasks tab</div>
       </>
     );
   }
@@ -417,6 +420,7 @@ export function LeadMap({
   colorOf,
   days,
   periodText,
+  periodValue,
   onOpen,
 }: {
   project: string;
@@ -427,6 +431,8 @@ export function LeadMap({
   days: number;
   /** It after "in the last": "7 days", "hour". */
   periodText: string;
+  /** The period as the URL has it ("30", "1h"): the Tasks tab's links keep it. */
+  periodValue: string;
   look: (l: LoopView) => LoopLook;
   /** The color of each status, as the cards draw them. */
   colorOf: (name: string) => string;
@@ -436,6 +442,9 @@ export function LeadMap({
   const [hover, setHover] = useState<number | null>(null);
   const [hoverState, setHoverState] = useState<StateKey | null>(null);
   const [tip, setTip] = useState<Tip | null>(null);
+  const navigate = useNavigate();
+  /** The Tasks tab, filtered to what was clicked: one loop's tasks in a state, or every loop's. */
+  const openTasks = (status: StateKey, loop?: LoopView) => navigate(tasksBoardPath({ project, loop: loop?.name ?? null, status, period: periodValue }));
   const mapRef = useRef<HTMLDivElement>(null);
   const [mapW, setMapW] = useState(0);
   const point = (e: MouseEvent, at: TipOn) => {
@@ -710,17 +719,22 @@ export function LeadMap({
               vectorEffect="non-scaling-stroke"
               onMouseMove={(e) => point(e, { side: 'out', i: o.i, key: o.key })}
               onMouseLeave={() => setTip(null)}
+              onClick={() => openTasks(o.key, rows[o.i]!.loop)}
             />
           ))}
         </svg>
         <div className="am-lead-states">
           {states.map((st) => (
-            <div
+            <UnstyledButton
               key={st.key}
               className={`am-lead-state am-lead-state-${st.key}`}
               style={{ ['--am-state-top' as string]: `${st.top}px`, ['--am-state-h' as string]: `${st.height}px` }}
               onMouseEnter={() => setHoverState(st.key)}
               onMouseLeave={() => setHoverState(null)}
+              onFocus={() => setHoverState(st.key)}
+              onBlur={() => setHoverState(null)}
+              onClick={() => openTasks(st.key)}
+              aria-label={`${st.label}: ${st.count} ${st.count === 1 ? 'task' : 'tasks'}, on the Tasks tab`}
             >
               <span className="am-lead-state-bar" style={{ top: `${st.bandTop - st.top}px`, height: `${Math.max(3, st.band)}px` }} aria-hidden />
               <div className="am-lead-state-text">
@@ -734,7 +748,7 @@ export function LeadMap({
                   {st.label}
                 </Text>
               </div>
-            </div>
+            </UnstyledButton>
           ))}
         </div>
       </div>

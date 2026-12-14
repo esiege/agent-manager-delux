@@ -69,6 +69,15 @@ export function tasksNamedIn(title: string, has: ((key: string) => boolean) | nu
 /** A task's own page. */
 export const taskPath = (project: string, key: string) => `/tasks/task?${new URLSearchParams({ project, key: key.toUpperCase() }).toString()}`;
 
+/** The board filtered: a project's tasks, those one loop owns (its Loop: line), in one status, touched in a period ("30", "1h"). */
+export function tasksBoardPath(f: { project: string; loop?: string | null; status?: TaskStatus | null; period?: string | null }): string {
+  const q = new URLSearchParams({ project: f.project });
+  if (f.loop) q.set('loop', f.loop);
+  if (f.status) q.set('status', f.status);
+  if (f.period) q.set('period', f.period);
+  return `/tasks?${q.toString()}`;
+}
+
 export interface ProjectSummary {
   name: string;
   total: number;

@@ -2959,9 +2959,13 @@ button.am-review-row:hover {
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
-.am-lead-ribbon,
-.am-lead-out {
+.am-lead-ribbon {
   cursor: default;
+}
+/* A ribbon on from a loop, and a state's box, open the Tasks tab filtered to them. */
+.am-lead-out,
+.am-lead-state {
+  cursor: pointer;
 }
 /* In from the lead: each piece in its status's color (set on it); a loop with no runs keeps a gray hairline. */
 .am-lead-ribbon {
@@ -3121,7 +3125,6 @@ button.am-review-row:hover {
   display: flex;
   align-items: center;
   padding-left: 12px;
-  cursor: default;
 }
 .am-lead-state-bar {
   position: absolute;
