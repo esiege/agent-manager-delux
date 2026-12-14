@@ -48,6 +48,7 @@ import {
   type TaskSummary,
   TASK_PRIORITY_LABEL,
   TASK_STATUS_LABEL,
+  loopQueues,
   loopWords,
   offQueueTask,
   queueCandidates,
@@ -2579,6 +2580,29 @@ function RunNow({ loop, onChanged, onStarted }: { loop: LoopView; onChanged: () 
   );
 }
 
+/** Where the page's period starts, as loopTotals counts it: whole UTC days, or under a day from now. */
+function periodStart(days: number, now: number): number {
+  if (days < 1) return now - days * 86_400_000;
+  return Date.parse(`${new Date(now - (days - 1) * 86_400_000).toISOString().slice(0, 10)}T00:00:00Z`);
+}
+
+/**
+ * Effort points per hour of runs: the points of the tasks the loop owns that were done in the
+ * page's period (matched to it as Dispatch does; a task with no points counts 0), over the hours
+ * its runs ran then. Null without a board, a project or run time.
+ */
+function pointsPerHour(loop: LoopView, loops: LoopView[], board: Map<string, TaskSummary> | null, all: LoopsTotals, now: number) {
+  if (!board || !loop.project) return null;
+  const seconds = all.totals.find((t) => t.loop.id === loop.id)?.runSeconds ?? 0;
+  const p = loop.project.trim().toLowerCase();
+  const tasks = [...board.values()].filter((t) => t.project.trim().toLowerCase() === p);
+  const mates = loops.filter((l) => l.project?.trim().toLowerCase() === p);
+  const since = periodStart(all.days, now);
+  const points = loopQueues(mates, tasks, since, (t) => t.points ?? 0).byLoop.get(loop.name)?.done ?? 0;
+  const count = loopQueues(mates, tasks, since).byLoop.get(loop.name)?.done ?? 0;
+  return { points, count, hours: seconds / 3600, rate: seconds >= 60 ? points / (seconds / 3600) : null };
+}
+
 function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: LoopView; loops: LoopView[]; asks: Feedback[]; now: number; open: boolean; all: LoopsTotals; onChanged: () => void }) {
   const status = statusOf(loop, now);
   const still = status === 'stopped' || status === 'paused';
@@ -2603,6 +2627,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
   const queues = Boolean(loop.project) && !loop.lead;
   const board = useContext(BoardContext);
   const queued = queues ? openQueue(loop, board).length : 0;
+  const pace = pointsPerHour(loop, loops, board, all, now);
   const problem = loopProblem(loop, status, now);
   const switched = switchedModel(loop);
   // With its agent gone, a new session in the project picks it up by its name, history and all.
@@ -2861,6 +2886,15 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
             {average !== null ? span(average) : '–'}
           </Text>
         </Stat>
+        {pace && (
+          <Stat label="Pts / hour" note={`${pace.points} pts (${pace.count} ${pace.count === 1 ? 'task' : 'tasks'}) in ${pace.hours < 10 ? pace.hours.toFixed(1) : Math.round(pace.hours)}h of runs`}>
+            <Tooltip label="Effort points of the tasks it owns that were done in the period picked above, per hour its runs ran then. A task with no points yet counts 0." multiline maw={280}>
+              <Text fw={650} fz="md" lh={1.3} style={NUMERIC}>
+                {pace.rate === null ? '–' : pace.rate < 10 ? pace.rate.toFixed(1) : Math.round(pace.rate)}
+              </Text>
+            </Tooltip>
+          </Stat>
+        )}
         {shownRuns > 0 && (
           <Stat label={`Last ${shownRuns} runs${loop.idleCount ? ` · ${loop.idleCount} of ${loop.runCount} idle` : ''}`} className="am-loop-stat-bars">
             <RunHistory
