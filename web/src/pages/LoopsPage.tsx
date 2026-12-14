@@ -3386,6 +3386,7 @@ export function LoopsPage() {
               colorOf={all.colorOf}
               days={all.days}
               periodText={metricPeriod.text}
+              periodValue={metricPeriod.value}
               onOpen={(id) => update({ id })}
             />
           ))}
