@@ -90,7 +90,7 @@ import {
   type WorkResultInput,
   type WorkType,
 } from './contract';
-import { COMMIT_SHA, TASK_KEY, TASK_LIMITS, TASK_POINTS, TASK_PRIORITIES, TASK_STATUSES, normalizeTaskKey, taskPointsOf, taskPriorityOf, taskStatusOf, type TaskCommentInput, type TaskEstimateAskInput, type TaskEstimateDoneInput, type TaskImportInput, type TaskInput, type TaskPointsInput } from './tasks';
+import { COMMIT_SHA, TASK_KEY, TASK_LIMITS, TASK_POINTS, TASK_PRIORITIES, TASK_STATUSES, normalizeTaskKey, numberedTaskKey, taskPointsOf, taskPriorityOf, taskStatusOf, type TaskCommentInput, type TaskEstimateAskInput, type TaskEstimateDoneInput, type TaskImportInput, type TaskInput, type TaskPointsInput } from './tasks';
 import {
   TASK_REVIEW_KINDS,
   TASK_REVIEW_LIMITS,
@@ -1592,6 +1592,18 @@ function taskFields(r: Reader, value: TaskInput): TaskInput {
     const url = commitUrl?.trim() || null;
     if (url && !/^https?:\/\/\S+$/i.test(url)) throw new Invalid(`${r.where('commitUrl')} must be an http(s) link`);
     value.commitUrl = url;
+  }
+  for (const field of ['relate', 'unrelate'] as const) {
+    const raw = r.get(field);
+    if (raw === undefined || raw === null) continue;
+    const list = typeof raw === 'string' ? raw.split(/[\s,]+/).filter(Boolean) : raw;
+    if (!Array.isArray(list) || list.length > TASK_LIMITS.related) throw new Invalid(`${r.where(field)} must be up to ${TASK_LIMITS.related} task keys`);
+    const keys = list.map((k) => {
+      const text = typeof k === 'number' ? numberedTaskKey(k) : typeof k === 'string' ? (/^#?\d{1,6}$/.test(k.trim()) ? numberedTaskKey(k.trim().replace('#', '')) : k.trim()) : '';
+      if (!TASK_KEY.test(text)) throw new Invalid(`${r.where(field)} must hold task keys like T-12 or O-008 (not ${JSON.stringify(k)})`);
+      return normalizeTaskKey(text);
+    });
+    if (keys.length) value[field] = [...new Set(keys)];
   }
   return value;
 }

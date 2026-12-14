@@ -191,12 +191,13 @@ export const report: Handler = async (req, ctx) => {
   const events = [event];
   if (ended) events.push(turnEvent(agent, ended, at, now));
 
+  let relatedNote: string | null = null;
   if (!input.test) {
     await ctx.store.putAgent(agent);
     await ctx.store.addEvents(events);
     // A story that starts with a task's key ("O-008: ...") puts that task In progress.
     if (agent.story && agent.story !== existing?.story) {
-      await startTaskForStory(ctx, agent, at, publicOrigin(req, ctx.env), input.loop);
+      relatedNote = await startTaskForStory(ctx, agent, at, publicOrigin(req, ctx.env), input.loop);
       // Comments on the project's tasks that no session could take yet go to this one.
       await deliverProjectComments(ctx, agent, at, publicOrigin(req, ctx.env));
     }
@@ -226,6 +227,7 @@ export const report: Handler = async (req, ctx) => {
     stored: agent,
     warnings: result.warnings,
     agentUrl: `${publicOrigin(req, ctx.env)}/agents/detail?id=${encodeURIComponent(agent.id)}`,
+    ...(relatedNote ? { relatedNote } : {}),
   };
   return ok(body);
 };

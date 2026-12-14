@@ -543,3 +543,50 @@ describe('task pictures', () => {
     expect(media.files.size).toBe(0);
   });
 });
+
+describe('related tasks', () => {
+  it('links tasks both ways, unlinks them, and refuses keys that are no tasks', async () => {
+    for (const title of ['Road mesh', 'Road decals', 'Road collision', 'Menu music']) await save({ title });
+    const linked = (await save({ key: 'T-1', relate: ['T-2', 't-3', 'T-99'] })).body as TaskWriteResponse;
+    expect(linked.stored.related).toEqual(['T-2', 'T-3']);
+    expect(linked.warnings.join()).toContain('T-99');
+    expect((await item('Twisted Vanworld', 'T-2')).related).toEqual(['T-1']);
+    expect((await item('Twisted Vanworld', 'T-3')).related).toEqual(['T-1']);
+
+    await save({ key: 'T-3', unrelate: ['T-1'] });
+    expect((await item('Twisted Vanworld', 'T-1')).related).toEqual(['T-2']);
+    expect((await item('Twisted Vanworld', 'T-3')).related).toBeUndefined();
+
+    // A task's own key is never one of its relations.
+    expect(((await save({ key: 'T-4', relate: ['T-4'] })).body as TaskWriteResponse).stored.related).toBeUndefined();
+  });
+
+  it('lets go of a deleted task', async () => {
+    await save({ title: 'A' });
+    await save({ title: 'B', relate: ['T-1'] });
+    const b = await item('Twisted Vanworld', 'T-2');
+    await call(deleteTask, 'POST', '/api/v1/tasks/delete', { owner: true, body: { id: b.id } });
+    expect((await item('Twisted Vanworld', 'T-1')).related).toBeUndefined();
+  });
+
+  it('tells a session starting on a task its open related tasks, followed link by link', async () => {
+    for (const title of ['Road mesh', 'Road decals', 'Road collision', 'Old road']) await save({ title });
+    await save({ key: 'T-1', relate: ['T-2', 'T-4'] });
+    await save({ key: 'T-2', relate: ['T-3'] });
+    await save({ key: 'T-4', status: 'done' });
+    const res = (await story('T-1: Road mesh')).body as { relatedNote?: string };
+    expect(res.relatedNote).toContain('RELATED');
+    expect(res.relatedNote).toContain('T-2');
+    expect(res.relatedNote).toContain('T-3');
+    expect(res.relatedNote).not.toContain('T-4');
+  });
+
+  it('relates tasks in an import, both ways, to ones later in the same import', async () => {
+    const res = await call(importTasks, 'POST', '/api/v1/tasks/import', {
+      key,
+      body: { project: 'Twisted Vanworld', tasks: [{ key: 'R-1', title: 'One', relate: ['R-2'] }, { key: 'R-2', title: 'Two' }] },
+    });
+    expect((res.body as TaskImportResponse).created).toEqual(['R-1', 'R-2']);
+    expect((await item('Twisted Vanworld', 'R-2')).related).toEqual(['R-1']);
+  });
+});

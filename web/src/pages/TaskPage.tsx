@@ -12,6 +12,7 @@ import {
   TASK_STATUSES,
   TASK_STATUS_LABEL,
   WORK_TYPES,
+  compareTaskKeys,
   type AgentView,
   type LoopsResponse,
   type Task,
@@ -19,10 +20,12 @@ import {
   type TaskPoints,
   type TaskPriority,
   type TaskStatus,
+  type TaskSummary,
   type TasksResponse,
   type WorkType,
 } from '@agent-manager-delux/shared';
 import {
+  ActionIcon,
   Anchor,
   Autocomplete,
   Badge,
@@ -43,7 +46,7 @@ import {
   Tooltip,
   Typography,
 } from '@mantine/core';
-import { IconArrowLeft, IconPencil, IconSend, IconTrash } from '@tabler/icons-react';
+import { IconArrowLeft, IconLink, IconPencil, IconSend, IconTrash, IconX } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
@@ -57,7 +60,7 @@ import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api, taskMediaUrl } from '../lib/api';
 import { STATE_LABEL } from '../lib/labels';
 import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
-import { TASK_COLOR, groupsOf, projectSessions, sessionsOnTasks, taskRef } from '../lib/tasks';
+import { TASK_COLOR, groupsOf, projectSessions, sessionsOnTasks, taskPath, taskRef } from '../lib/tasks';
 import { loopIndex, loopName, taskWorkers } from '../lib/taskLoops';
 import { usePolling } from '../lib/usePolling';
 import './TasksPage.css';
@@ -71,7 +74,6 @@ const loadTasks = (signal: AbortSignal): Promise<TasksResponse | null> => api.ta
 const loadLoops = (signal: AbortSignal): Promise<LoopsResponse> => api.loops(signal);
 /** The loops change slowly next to the task: once a minute is enough to say which worked on it. */
 const LOOPS_POLL_MS = 60_000;
-const noTasks = async (): Promise<TasksResponse | null> => null;
 
 const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
 const byWho = (by: string, loopOf: (session: string) => string | null) => (by === 'owner' ? 'You' : (loopOf(by) ?? by));
@@ -211,6 +213,77 @@ function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: Agen
 // ---- The page ----
 
 /** One fact in the side column: a small label over its value. */
+/**
+ * The tasks it's technically related to (the same code or system), each a link with its status, and
+ * a picker to relate another of the project's. A loop that starts on one is told the open others, to
+ * ship them in the same build.
+ */
+function RelatedTasks({ task, board, saving, onChange }: { task: Task; board: readonly TaskSummary[]; saving: boolean; onChange: (relate: string[], unrelate: string[], done: string) => void }) {
+  const related = task.related ?? [];
+  const byKey = useMemo(() => new Map(board.map((t) => [t.key.toUpperCase(), t])), [board]);
+  const choices = useMemo(
+    () =>
+      board
+        .filter((t) => t.key !== task.key && !related.includes(t.key) && t.status !== 'dropped')
+        .sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done') || compareTaskKeys(b.key, a.key))
+        .map((t) => ({ value: t.key, label: `${t.key} · ${t.title}${t.status === 'done' ? ' (done)' : ''}` })),
+    [board, task.key, related],
+  );
+  return (
+    <Paper withBorder radius="md" p="md">
+      <Group gap={6} mb={related.length ? 'xs' : 4} wrap="nowrap">
+        <IconLink size={16} />
+        <Title order={2} size="h6">
+          Related tasks
+        </Title>
+      </Group>
+      {related.length > 0 ? (
+        <Stack gap={6} mb="sm">
+          {related.map((k) => {
+            const t = byKey.get(k.toUpperCase());
+            return (
+              <Group key={k} gap={6} wrap="nowrap" justify="space-between">
+                <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+                  {t && (
+                    <Badge size="xs" variant="light" color={TASK_COLOR[t.status]} style={{ flexShrink: 0 }}>
+                      {TASK_STATUS_LABEL[t.status]}
+                    </Badge>
+                  )}
+                  <Anchor component={Link} to={taskPath(task.project, k)} size="sm" truncate td={t?.status === 'dropped' ? 'line-through' : undefined}>
+                    {k}
+                    {t ? ` · ${t.title}` : ''}
+                  </Anchor>
+                </Group>
+                <Tooltip label={`Not related to ${k}`}>
+                  <ActionIcon size="sm" variant="subtle" color="gray" aria-label={`Unrelate ${k}`} disabled={saving} onClick={() => onChange([], [k], `${task.key} is no longer related to ${k}`)}>
+                    <IconX size={14} />
+                  </ActionIcon>
+                </Tooltip>
+              </Group>
+            );
+          })}
+        </Stack>
+      ) : (
+        <Text size="xs" c="dimmed" mb="sm">
+          None. Link tasks that touch the same code or system: a loop that starts on one takes the open others along and ships them in the same build.
+        </Text>
+      )}
+      <Select
+        aria-label="Relate a task"
+        size="xs"
+        placeholder="Relate a task…"
+        searchable
+        clearable
+        nothingFoundMessage="No such task"
+        data={choices}
+        value={null}
+        disabled={saving}
+        onChange={(v) => v && onChange([v], [], `${task.key} is related to ${v}`)}
+      />
+    </Paper>
+  );
+}
+
 function Detail({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
@@ -253,9 +326,10 @@ export function TaskPage() {
     clearPictures();
   }, [project, key]);
 
-  // The project's sprints, for the edit form's suggestions: read only while editing.
-  const tasksPoll = usePolling(editing ? 'tasks' : 'task:no-groups', editing ? loadTasks : noTasks, { intervalMs: null });
-  const groups = useMemo(() => groupsOf((tasksPoll.data?.tasks ?? []).filter((t) => fold(t.project) === fold(project))), [tasksPoll.data, project]);
+  // The project's tasks: its sprints for the edit form's suggestions, and the tasks to relate it to.
+  const tasksPoll = usePolling('tasks', loadTasks, { intervalMs: null });
+  const board = useMemo(() => (tasksPoll.data?.tasks ?? []).filter((t) => fold(t.project) === fold(project)), [tasksPoll.data, project]);
+  const groups = useMemo(() => groupsOf(board), [board]);
 
   const agents = agentsPoll.data?.agents ?? [];
   const sessions = useMemo(() => (task ? (sessionsOnTasks(agentsPoll.data?.agents ?? []).get(taskRef(task.project, task.key)) ?? []) : []), [agentsPoll.data, task]);
@@ -291,6 +365,24 @@ export function TaskPage() {
       if (done) notifySuccess(done);
     } catch (e) {
       notifyError(e, "Couldn't save the task");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  /** Links it to tasks (both ways), or takes links off. */
+  async function saveRelations(relate: string[], unrelate: string[], done: string) {
+    if (!task) return;
+    setSaving(true);
+    try {
+      const res = await api.saveTask({ project: task.project, key: task.key, ...(relate.length ? { relate } : {}), ...(unrelate.length ? { unrelate } : {}) });
+      setSaved(res.stored);
+      poll.refresh();
+      tasksPoll.refresh();
+      for (const w of res.warnings) notifyInfo(w);
+      notifySuccess(done);
+    } catch (e) {
+      notifyError(e, "Couldn't change the related tasks");
     } finally {
       setSaving(false);
     }
@@ -618,6 +710,13 @@ export function TaskPage() {
                 </Text>
               </Stack>
             </Paper>
+
+            <RelatedTasks
+              task={task}
+              board={board}
+              saving={saving}
+              onChange={(relate, unrelate, done) => saveRelations(relate, unrelate, done)}
+            />
 
             {task.history.length > 0 && (
               <Box>

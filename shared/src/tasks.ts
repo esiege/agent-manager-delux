@@ -145,6 +145,8 @@ export const TASK_LIMITS = {
   media: 40,
   /** Pictures attached to one comment. */
   commentMedia: 10,
+  /** Tasks one task can be related to. */
+  related: 30,
 } as const;
 
 /** "O-008", "AC-01", "KEY-123", "T-7": letters and digits, a dash, then a number. */
@@ -357,6 +359,12 @@ export interface Task {
   media?: FeedbackMedia[];
   /** How many media holds, for lists (which leave media out). */
   mediaCount?: number;
+  /**
+   * Keys of the project's tasks that are technically related to this one (the same code, the same
+   * system): a loop takes the open ones together and ships them in one build. Kept both ways: linking
+   * T-3 to T-7 links T-7 to T-3. Missing when it has none.
+   */
+  related?: string[];
 }
 
 /** A task as lists carry it: without its body, history, comments and pictures. */
@@ -429,6 +437,12 @@ export interface TaskInput {
   priority?: TaskPriority | null;
   /** Effort points: 1, 2, 3, 5, 8 or 13 (another number goes up to the next). New tasks should say. */
   points?: TaskPoints | null;
+  /**
+   * Keys of the project's tasks to relate it to, and to unrelate it from (TaskSummary.related); its
+   * other relations stay. Each link is kept on both tasks.
+   */
+  relate?: string[];
+  unrelate?: string[];
   /** True: only a new task; a key that's taken is refused instead of changed. */
   create?: boolean;
   test?: boolean;
@@ -646,4 +660,51 @@ export function compareTaskKeys(a: string, b: string): number {
   const pa = a.replace(/-\d+$/, '');
   const pb = b.replace(/-\d+$/, '');
   return pa === pb ? taskKeyNumber(a) - taskKeyNumber(b) : pa.localeCompare(pb);
+}
+
+/**
+ * The open tasks related to these (TaskSummary.related), followed link by link (T-3 is related to
+ * T-7, which is related to T-9: all three), leaving out the given ones and finished ones. In key
+ * order. `tasks` are the project's.
+ */
+export function relatedOpenTasks<T extends Pick<TaskSummary, 'key' | 'status' | 'related'>>(keys: readonly string[], tasks: readonly T[]): T[] {
+  const byKey = new Map(tasks.map((t) => [t.key.toUpperCase(), t]));
+  const start = new Set(keys.map((k) => k.toUpperCase()));
+  const seen = new Set(start);
+  const todo = [...start];
+  const found: T[] = [];
+  while (todo.length) {
+    const t = byKey.get(todo.pop()!);
+    for (const r of t?.related ?? []) {
+      const k = r.toUpperCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const other = byKey.get(k);
+      if (!other) continue;
+      todo.push(k);
+      if (other.status === 'new' || other.status === 'doing' || other.status === 'blocked') found.push(other);
+    }
+  }
+  return found.sort((a, b) => compareTaskKeys(a.key, b.key));
+}
+
+/** A related task as a note lists it. */
+type RelatedLine = Pick<TaskSummary, 'key' | 'title' | 'status'> & { loop?: string | null };
+
+/**
+ * What a session starting on `keys` (a loop's queue, or the task its story names) is told about
+ * their open related tasks, or null when they have none.
+ */
+export function relatedTasksNote(keys: readonly string[], related: readonly RelatedLine[]): string | null {
+  if (!related.length) return null;
+  const lines = related.slice(0, 12).map((t) => {
+    const title = t.title.length > 80 ? `${t.title.slice(0, 79)}…` : t.title;
+    return `  ${t.key}  ${TASK_STATUS_LABEL[t.status].toLowerCase()}${t.loop ? `, loop ${t.loop}` : ''}: ${title}`;
+  });
+  if (related.length > 12) lines.push(`  and ${related.length - 12} more (agentctl tasks show <key> lists them)`);
+  return (
+    `RELATED: ${related.length === 1 ? 'an open task is' : `${related.length} open tasks are`} technically related to ${keys.join(', ')} (the same code or system): ` +
+    `take ${related.length === 1 ? 'it' : 'them'} in the same pass and ship them in the same build, one commit each with its own key, and mark each done. ` +
+    `Leave one that's blocked, or in progress in another loop's run.\n${lines.join('\n')}`
+  );
 }
