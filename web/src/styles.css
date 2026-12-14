@@ -2601,6 +2601,12 @@ button.am-review-row:hover {
   font-size: var(--mantine-font-size-xs);
   opacity: 0.75;
 }
+/* Overloaded by the person: more queued than the lead fills it to. */
+.am-loop-tab-count[data-over] {
+  color: var(--mantine-color-orange-text);
+  opacity: 1;
+  font-weight: 650;
+}
 
 /* A narrower card: the actions go under the name, the run columns get a row of their own. */
 @container (max-width: 640px) {

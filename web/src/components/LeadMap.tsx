@@ -320,7 +320,7 @@ function QueueSlots({ queued, off }: { queued: readonly QueuedTask[]; off: strin
     (off ? `. Its last run was on ${off}, outside its queue` : '');
   return (
     <span className="am-lead-queue" title={title}>
-      {Array.from({ length: LIMITS.loopQueue }, (_, i) => {
+      {Array.from({ length: Math.max(LIMITS.loopQueue, queued.length) }, (_, i) => {
         const t = queued[i];
         return <span key={i} className="am-lead-queue-slot" data-state={!t ? 'empty' : t.staleHours !== undefined ? 'stale' : t.status} aria-hidden />;
       })}

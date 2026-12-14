@@ -190,4 +190,18 @@ describe('loop queues', () => {
     expect(later.warnings.find((w) => w.startsWith('QUEUE'))).not.toContain("isn't in the queue");
     expect((await task('T-9'))?.workedAt).toBe(clock.toISOString());
   });
+
+  it('lets the person overload a queue past its limit, and a session that rewrites it keeps their task', async () => {
+    const id = (await run(BOSS_SESSION, 'Boss loop')).stored.id;
+    for (const k of ['T-1', 'T-2', 'T-3', 'T-4', 'T-5']) await putTask(k, 'new');
+    expect((await queue(id, ['T-1', 'T-2', 'T-3', 'T-4'])).status).toBe(400);
+    const over = (await call(setLoopQueue, '/api/v1/loops/queue', { owner: true, body: { loop: id, keys: ['T-1', 'T-2', 'T-3', 'T-4'], over: true } })).body as LoopQueueResponse;
+    expect(over.stored.queue!.map((q) => q.key)).toEqual(['T-1', 'T-2', 'T-3', 'T-4']);
+    // Only the person overloads.
+    expect((await call(setLoopQueue, '/api/v1/loops/queue', { key, body: { loop: id, keys: ['T-1', 'T-2', 'T-3', 'T-4'], over: true, agentId: BOSS_SESSION } })).status).toBe(403);
+    // A session sets three: the person's tasks it left out stay, at the end.
+    const kept = (await queue(id, ['T-5'], BOSS_SESSION)).body as LoopQueueResponse;
+    expect(kept.stored.queue!.map((q) => q.key)).toEqual(['T-5', 'T-1', 'T-2', 'T-3', 'T-4']);
+    expect(kept.warnings.join(' ')).toContain('T-4 stays in the queue: the person queued it');
+  });
 });

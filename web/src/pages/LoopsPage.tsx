@@ -2479,7 +2479,7 @@ function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops:
     <section className="am-loop-queue" aria-label={`${loop.title?.trim() || loop.name}'s queue`}>
       <Group justify="space-between" gap="xs" wrap="nowrap" mb={6} align="flex-start">
         <Text size="xs" c="dimmed">
-          {items.length} of {LIMITS.loopQueue}: the tasks its runs work next, first to last.
+          {items.length} of {LIMITS.loopQueue}{items.length > LIMITS.loopQueue ? ' (overloaded)' : ''}: the tasks its runs work next, first to last.
           {hasLead ? " The project's lead keeps it full: tasks worked in the last 6 hours first, then by priority." : ''}
         </Text>
         {left > 0 && (
@@ -2706,6 +2706,22 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
   const board = useContext(BoardContext);
   const queued = queues ? openQueue(loop, board).length : 0;
   const pace = pointsPerHour(loop, loops, board, all, now);
+  // A task added from the card joins the end of its queue, past the limit if need be (4/3).
+  const queueAdded = async (key: string) => {
+    if (queues) {
+      const keys = (loop.queue ?? []).map((q) => q.key).filter((k) => {
+        const t = board?.get(taskRef(loop.project!, k));
+        return !t || t.status === 'new' || t.status === 'doing' || t.status === 'blocked';
+      });
+      try {
+        await api.setLoopQueue(loop.id, [...keys.slice(0, LIMITS.loopQueueMost - 1), key], true);
+        notifySuccess(`${key} added to ${loop.title?.trim() || loop.name}'s queue`);
+      } catch (err) {
+        notifyError(err, `${key} was added, but couldn't join the queue`);
+      }
+    }
+    onChanged();
+  };
   const problem = loopProblem(loop, status, now);
   const switched = switchedModel(loop);
   // With its agent gone, a new session in the project picks it up by its name, history and all.
@@ -2964,7 +2980,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
               value="queue"
               leftSection={<IconListNumbers size={14} />}
               rightSection={
-                <span className="am-loop-tab-count" style={NUMERIC} aria-label={`${queued} of ${LIMITS.loopQueue} queued`}>
+                <span className="am-loop-tab-count" style={NUMERIC} data-over={queued > LIMITS.loopQueue || undefined} aria-label={`${queued} of ${LIMITS.loopQueue} queued`}>
                   {queued}/{LIMITS.loopQueue}
                 </span>
               }
@@ -3023,7 +3039,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           projects={[loop.project]}
           groups={[]}
           loop={{ name: loop.name, label: loop.title?.trim() || loop.name }}
-          onAdded={onChanged}
+          onAdded={(t) => void queueAdded(t.key)}
         />
       )}
     </Paper>
