@@ -57,10 +57,10 @@ import {
   loopAsks,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, FocusTrap, Group, Indicator, Loader, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, FocusTrap, Group, Indicator, Loader, Menu, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAdjustmentsHorizontal, IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFilePlus, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { IconArrowUp, IconChevronDown, IconChevronRight, IconCrown, IconListNumbers, IconPlaylistAdd, IconX } from '@tabler/icons-react';
+import { IconArrowUp, IconChevronDown, IconChevronRight, IconCrown, IconListNumbers, IconPlaylistAdd, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -2603,6 +2603,78 @@ function pointsPerHour(loop: LoopView, loops: LoopView[], board: Map<string, Tas
   return { points, count, hours: seconds / 3600, rate: seconds >= 60 ? points / (seconds / 3600) : null };
 }
 
+/** The card's less used actions, in one menu: add a task, lead, cost and models, delete. */
+function LoopOptions({ loop, busy, onAddTask, onLead, onDeleted }: { loop: LoopView; busy: boolean; onAddTask: () => void; onLead: () => void; onDeleted: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const name = loop.title?.trim() || loop.name;
+  const remove = async () => {
+    setDeleting(true);
+    try {
+      await api.deleteLoop(loop.id);
+      notifySuccess(`Deleted ${name}`);
+      setConfirming(false);
+      onDeleted();
+    } catch (err) {
+      notifyError(err, "Couldn't delete the loop");
+    } finally {
+      setDeleting(false);
+    }
+  };
+  return (
+    <>
+      <Menu position="bottom-end" withinPortal shadow="md">
+        <Menu.Target>
+          <Tooltip label="Options: add a task, lead, cost and models, delete">
+            <ActionIcon variant="default" size={30} aria-label={`Options for ${name}`}>
+              <IconSettings size={14} />
+            </ActionIcon>
+          </Tooltip>
+        </Menu.Target>
+        <Menu.Dropdown>
+          {loop.project && (
+            <Menu.Item leftSection={<IconPlaylistAdd size={14} />} onClick={onAddTask}>
+              Add a task for it
+            </Menu.Item>
+          )}
+          {loop.project && (
+            <Menu.Item leftSection={<IconCrown size={14} />} disabled={busy} onClick={onLead}>
+              {loop.lead ? 'Make it a loop like the others' : `Make it ${loop.project}'s lead loop`}
+            </Menu.Item>
+          )}
+          <Menu.Item
+            leftSection={<IconChartBar size={14} />}
+            component={Link}
+            to={`/reporting?${new URLSearchParams({ period: '10080', ...(loop.project ? { project: loop.project } : {}), view: 'loops' })}`}
+            state={flashState([`loop-cost-${loop.id}`])}
+          >
+            Cost and models
+          </Menu.Item>
+          <Menu.Divider />
+          <Menu.Item leftSection={<IconTrash size={14} />} color="red" onClick={() => setConfirming(true)}>
+            Delete loop
+          </Menu.Item>
+        </Menu.Dropdown>
+      </Menu>
+      <Modal opened={confirming} onClose={() => setConfirming(false)} title={<Text fw={600}>Delete {name}?</Text>}>
+        <Stack gap="sm">
+          <Text size="sm">
+            Its card, runs, instructions and comments go. Its session isn't closed: if it starts another run under this name, a new card appears, so stop its /loop there too.
+          </Text>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setConfirming(false)}>
+              Keep it
+            </Button>
+            <Button color="red" loading={deleting} onClick={() => void remove()}>
+              Delete
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+    </>
+  );
+}
+
 function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: LoopView; loops: LoopView[]; asks: Feedback[]; now: number; open: boolean; all: LoopsTotals; onChanged: () => void }) {
   const status = statusOf(loop, now);
   const still = status === 'stopped' || status === 'paused';
@@ -2761,55 +2833,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
         {restartable && restart.note && <div className="am-loop-resume-note">{restart.note}</div>}
         <div className="am-loop-actions">
           {restartable && restart.buttons}
-          {loop.project && (
-            <Tooltip label="Add a task for this loop: it owns it, and its runs find it among their tasks" multiline maw={260}>
-              <ActionIcon variant="default" size={30} onClick={() => setAddingTask(true)} aria-label={`Add a task for ${loop.title?.trim() || loop.name}`}>
-                <IconPlaylistAdd size={14} />
-              </ActionIcon>
-            </Tooltip>
-          )}
           <LoopReviewButton loop={loop} loops={loops} asks={asks} onChanged={onChanged} />
-          {loop.project && (
-            <Tooltip
-              label={
-                loop.lead
-                  ? `${loop.project}'s lead loop. Click to make it a loop like the others.`
-                  : `Make it ${loop.project}'s lead loop: it gives every task an owner, hands work to the other loops, and doesn't build. Its runs are told so. The project's lead now stops being it.`
-              }
-              multiline
-              maw={300}
-            >
-              <ActionIcon
-                variant={loop.lead ? 'filled' : 'default'}
-                color={loop.lead ? 'indigo' : undefined}
-                size={30}
-                disabled={busy}
-                onClick={() => void change({ lead: !loop.lead }, loop.lead ? 'Not the lead now' : `${loop.project}'s lead loop now: its next run is told`)}
-                aria-label={loop.lead ? `Make ${loop.name} a loop like the others` : `Make ${loop.name} the lead loop`}
-                aria-pressed={Boolean(loop.lead)}
-              >
-                <IconCrown size={14} />
-              </ActionIcon>
-            </Tooltip>
-          )}
-          <Tooltip label="Cost and models: everything it uses (its sub-agents and its session between runs too) and what it gets done, by model, on the Reporting tab" multiline maw={280}>
-            <ActionIcon
-              component={Link}
-              to={`/reporting?${new URLSearchParams({ period: '10080', ...(loop.project ? { project: loop.project } : {}), view: 'loops' })}`}
-              state={flashState([`loop-cost-${loop.id}`])}
-              variant="default"
-              size={30}
-              aria-label={`Cost and models of ${loop.name}`}
-            >
-              <IconChartBar size={14} />
-            </ActionIcon>
-          </Tooltip>
-          <LoopRunSettingsButton
-            loop={loop}
-            busy={busy}
-            onSave={(runSettings) => change({ runSettings }, runSettings ? 'Saved: its session gets them the next time the manager starts, resumes or restarts it' : 'Back to the defaults', true)}
-            onRestart={restartSession}
-          />
           {/* With its agent gone nothing runs it, so there's nothing to pause; a paused loop can still be resumed. */}
           {(loop.paused || status !== 'stopped') && (
             <Tooltip label={loop.paused ? 'Resume: the agent carries on at its next run' : 'Pause: the agent does nothing at each run until you resume it'} multiline maw={260}>
@@ -2824,6 +2848,13 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
               </ActionIcon>
             </Tooltip>
           )}
+          <LoopRunSettingsButton
+            loop={loop}
+            busy={busy}
+            onSave={(runSettings) => change({ runSettings }, runSettings ? 'Saved: its session gets them the next time the manager starts, resumes or restarts it' : 'Back to the defaults', true)}
+            onRestart={restartSession}
+          />
+          <LoopOptions loop={loop} busy={busy} onAddTask={() => setAddingTask(true)} onLead={() => void change({ lead: !loop.lead }, loop.lead ? 'Not the lead now' : `${loop.project}'s lead loop now: its next run is told`)} onDeleted={onChanged} />
           <Tooltip label={folded ? 'Unfold: its last run, stats and tabs' : 'Fold it to this row'}>
             <ActionIcon variant="subtle" color="gray" size={30} onClick={() => setFolded(!folded)} aria-expanded={!folded} aria-controls={`loop-${loop.id}-body`} aria-label={folded ? `Unfold ${loop.name}` : `Fold ${loop.name}`}>
               <IconChevronDown size={16} style={{ transform: folded ? 'rotate(-90deg)' : undefined, transition: 'transform 150ms' }} />
