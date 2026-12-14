@@ -566,6 +566,18 @@ describe('loops', () => {
     expect((await owner(setAllLoops, '/api/v1/loops/set-all', { ids: ['f'.repeat(32)], paused: true })).status).toBe(404);
   });
 
+  it('reopens ended sessions on Resume all, as each card\'s Resume does, once', async () => {
+    const a = (await run({ cadenceSeconds: 3600 })).stored;
+    await send({ state: 'stopped' });
+    const setAll = async () => (await owner(setAllLoops, '/api/v1/loops/set-all', { ids: [a.id], paused: false })).body as LoopSetAllResponse;
+    const first = await setAll();
+    expect(first).toMatchObject({ changed: 1, restarting: 0, reopening: 1 });
+    expect(first.loops[0]!.resume).toMatchObject({ machine: 'pc', status: null, by: OWNER });
+    expect(first.loops[0]!.resume?.restart).toBeUndefined();
+    // On its way already: not ordered again.
+    expect(await setAll()).toMatchObject({ changed: 0, reopening: 0 });
+  });
+
   it("takes a cadence the person asked an agent for (asked) as theirs, from the loop's own session or another", async () => {
     const set = (body: Record<string, unknown>, agentId = SESSION) => call(setLoop, 'POST', '/api/v1/loops/set', { key, body: { agentId, name: 'Balance pass', ...body } });
     const messages = async () => ((await call(inbox, 'POST', '/api/v1/inbox', { key, body: { machine: 'pc' } })).body as { messages: { text: string }[] }).messages.map((m) => m.text);
