@@ -2500,12 +2500,20 @@ button.am-review-row:hover {
   margin-left: auto;
 }
 
-/* One strip of stats: cadence, time per run, and the latest runs as columns. */
+/* One strip of stats: cadence, time per run and points per hour on the left, each a small panel,
+   and the latest runs in a panel across the rest. */
 .am-loop-stats {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  gap: var(--mantine-spacing-sm) var(--mantine-spacing-xl);
-  align-items: start;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--mantine-spacing-sm);
+  align-items: stretch;
+}
+
+.am-loop-stats-left {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mantine-spacing-sm);
+  align-items: stretch;
 }
 
 .am-loop-stat {
@@ -2513,6 +2521,10 @@ button.am-review-row:hover {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  padding: 6px 10px 8px;
+  border-radius: var(--mantine-radius-sm);
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--mantine-color-default-border);
 }
 
 .am-loop-stat-label {
@@ -2537,10 +2549,6 @@ button.am-review-row:hover {
    share its width (up to a cap, so a few runs don't turn into blocks). */
 .am-loop-stat.am-loop-stat-bars {
   align-self: stretch;
-  padding: 6px 10px 8px;
-  border-radius: var(--mantine-radius-sm);
-  background: var(--mantine-color-default-hover);
-  border: 1px solid var(--mantine-color-default-border);
 }
 
 .am-loop-stat-bars .am-loop-stat-value {
@@ -2626,11 +2634,7 @@ button.am-review-row:hover {
   }
 
   .am-loop-stats {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-
-  .am-loop-stat-bars {
-    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
