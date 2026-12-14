@@ -531,6 +531,31 @@ function Suggestion({
 function Answer({ project, review, onReviews, onNamed }: { project: string; review: LockReview; onReviews: (r: LockReview[]) => void; onNamed: () => void }) {
   const a = useMemo(() => withoutMoneyDeep(review.answer!), [review.answer]);
   const issues = [...a.issues].sort((x, y) => SEVERITY_ORDER[x.severity ?? 'low'] - SEVERITY_ORDER[y.severity ?? 'low']);
+  // Do all names the groups it can here (as Name them does) and asks the lead loop for the rest.
+  const toDo = review.answer!.suggestions.map((s, i) => [s, i] as const).filter(([s]) => !s.state);
+  const [doingAll, setDoingAll] = useState(false);
+  const doAll = async () => {
+    setDoingAll(true);
+    let done = 0;
+    let named = 0;
+    try {
+      // One at a time: each answer carries the reviews as they are after it.
+      for (const [s, index] of toDo) {
+        const action = nameable(review, s) ? 'name' : 'do';
+        const res = await api.lockReviewSuggestion({ project, review: review.id, index, action });
+        onReviews(res.reviews);
+        done++;
+        if (action === 'name') named++;
+      }
+      const asked = done - named;
+      notifySuccess([named ? `Named ${plural(named, 'lock')}` : '', asked ? `asked for ${plural(asked, 'suggestion')}` : ''].filter(Boolean).join(', ').replace(/^a/, 'A'));
+    } catch (err) {
+      notifyError(err, done ? `Did ${done} of ${toDo.length}, then couldn't go on` : "Couldn't do them");
+    } finally {
+      setDoingAll(false);
+      if (named) onNamed();
+    }
+  };
   return (
     <Stack gap="md">
       <Paper radius="md" p="sm" className="am-review-summary">
@@ -549,9 +574,20 @@ function Answer({ project, review, onReviews, onNamed }: { project: string; revi
           <ThemeIcon variant="light" color="blue" size="sm">
             <IconBulb size={14} />
           </ThemeIcon>
-          <Text fw={600} size="sm">
+          <Text fw={600} size="sm" style={{ flex: 1 }}>
             What to change, most worth doing first
           </Text>
+          {toDo.length > 0 && (
+            <Tooltip
+              label={`Does the ${plural(toDo.length, 'suggestion')} not acted on yet: names the groups of jobs it can here, and asks the project's lead loop for the rest`}
+              multiline
+              maw={280}
+            >
+              <Button size="compact-sm" loading={doingAll} onClick={() => void doAll()}>
+                Do all ({toDo.length})
+              </Button>
+            </Tooltip>
+          )}
         </Group>
         {a.suggestions.length === 0 ? (
           <Text size="xs" c="dimmed">
