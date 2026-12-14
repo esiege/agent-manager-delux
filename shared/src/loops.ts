@@ -380,7 +380,12 @@ const WHILE_WAITING =
  * `off` is the task its session is on when that isn't in the queue. Null for a loop nothing was ever
  * queued for (or the lead, which fills the others').
  */
-export function queueNote(queued: readonly QueuedTask[], loop: { lead?: boolean; queue?: readonly unknown[] }, off?: { key: string; title: string } | null): string | null {
+export function queueNote(
+  queued: readonly QueuedTask[],
+  loop: { lead?: boolean; queue?: readonly unknown[] },
+  off?: { key: string; title: string } | null,
+  related?: string | null,
+): string | null {
   if (loop.lead || loop.queue === undefined) return null;
   const offLine = off
     ? `\nYour session is on ${off.key} (${off.title.length > 60 ? `${off.title.slice(0, 59)}…` : off.title}), which isn't in the queue: land or park what's already in flight for it, then go to the queue. Start no new work on it unless its lead or the person queues it.`
@@ -399,7 +404,8 @@ export function queueNote(queued: readonly QueuedTask[], loop: { lead?: boolean;
     `(the person's High and Extra high tasks come first, if a note above lists them). ` +
     `Start one with a story that begins with its key (agentctl story "${(workable[0] ?? queued[0]!).key}: <title>"), and mark it done when it's done: it leaves the queue, and the lead fills its place. ` +
     `${WHILE_WAITING} ` +
-    `If none of them can be worked now, say why in the run's Run: line and take the next task the loop owns.${offLine}`
+    `If none of them can be worked now, say why in the run's Run: line and take the next task the loop owns.${offLine}` +
+    (related ? `\n${related}` : '')
   );
 }
 
@@ -435,6 +441,7 @@ export function leadQueuesNote(project: string, rows: readonly LeadQueueRow[]): 
     `In progress counts only for a task a session worked in the last ${QUEUE_WORKED_HOURS}h: one not worked since is stale and goes by its priority like a new one. ` +
     `For each stale one, ask its loop (agentctl loop comment) whether it's still on it: if not, have it finished, blocked (with what it waits on) or dropped, and queue what comes next. ` +
     `A loop whose runs are on a task outside its queue: queue that task if it's the right work now (first, when it's nearly landed), else tell the loop to park it and work its queue. ` +
+    `Tasks related to each other (agentctl tasks show lists them; agentctl tasks relate links them) go to the same loop, so it ships them in one build: give them one owner, and queue them together. ` +
     `Set one with agentctl loop queue "<loop>" <key> <key> <key> --game ${game}: it replaces what's queued, a task with no owner becomes the loop's, and a task leaves the queue it was in. ` +
     `A loop with nothing it owns to queue needs tasks given to it. agentctl loop list --game ${game} shows the tasks each could take next. Now:\n${lines.join('\n')}`
   );

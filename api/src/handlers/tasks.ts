@@ -21,6 +21,8 @@ import {
   maskSecrets,
   normalizeTaskKey,
   openTaskComments,
+  relatedOpenTasks,
+  relatedTasksNote,
   taskKeyNumber,
   taskKeyOf,
   taskWorkedAt,
@@ -198,6 +200,7 @@ function applyInput(existing: Task | null, project: string, key: string, input: 
     ...workLinks(existing, input),
     ...(priorityOf(existing, input) ? { priority: priorityOf(existing, input) } : {}),
     ...pointsOf(existing, input),
+    ...relatedOf(existing, key, input),
   };
   return withStatus(base, input.status ?? base.status, who, input.note ? note : null, at);
 }
@@ -222,10 +225,54 @@ function pointsOf(existing: Task | null, input: Pick<TaskInput, 'points'>): Pick
   return existing?.points ? { points: existing.points, ...(existing.pointsGuessed ? { pointsGuessed: true } : {}) } : {};
 }
 
+/** The related tasks a task keeps: what it had, with the input's relate added and unrelate taken out. */
+function relatedOf(existing: Task | null, key: string, input: Pick<TaskInput, 'relate' | 'unrelate'>): Pick<Task, 'related'> {
+  const self = fold(key);
+  const drop = new Set((input.unrelate ?? []).map(fold));
+  const keys = [...(existing?.related ?? []), ...(input.relate ?? [])].filter((k) => fold(k) !== self && !drop.has(fold(k)));
+  const related = [...new Map(keys.map((k) => [fold(k), normalizeTaskKey(k)])).values()].slice(0, TASK_LIMITS.related);
+  return related.length ? { related } : {};
+}
+
 /** Whether a change would alter anything people see (who and when aside). */
 function sameTask(a: Task, b: Task): boolean {
   const fields: (keyof Task)[] = ['title', 'body', 'status', 'type', 'group', 'source', 'note', 'createdAt', 'doneAt', 'importedDone', 'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed'];
-  return fields.every((f) => (a[f] ?? null) === (b[f] ?? null));
+  return fields.every((f) => (a[f] ?? null) === (b[f] ?? null)) && (a.related ?? []).join() === (b.related ?? []).join();
+}
+
+/**
+ * Keeps only the keys of `input.relate` that are tasks of the project, with a warning for each that
+ * isn't, so a link never points nowhere. `known` are the project's tasks when the caller has them.
+ */
+async function knownRelations(ctx: Ctx, project: string, input: Pick<TaskInput, 'relate'>, warnings: string[], known?: readonly TaskSummary[]): Promise<void> {
+  if (!input.relate?.length) return;
+  const tasks = known ?? (await ctx.store.getTaskSummaries(input.relate.map((k) => taskId(project, k))));
+  const have = new Set(tasks.map((t) => fold(t.key)));
+  const missing = input.relate.filter((k) => !have.has(fold(k)));
+  if (missing.length) warnings.push(`${missing.join(', ')} ${missing.length === 1 ? "isn't a task" : "aren't tasks"} of ${project}: not related`);
+  input.relate = input.relate.filter((k) => have.has(fold(k)));
+}
+
+/**
+ * Keeps each link both ways: the tasks `task` is now related to get its key, and those it no longer
+ * is (they were in `before`) lose it. Best effort: what goes wrong is a warning.
+ */
+async function mirrorRelations(ctx: Ctx, task: Task, before: readonly string[], at: string, warnings: string[]): Promise<void> {
+  const now = new Set((task.related ?? []).map(fold));
+  const was = new Set(before.map(fold));
+  const changes = [...[...now].filter((k) => !was.has(k)).map((k) => ({ k, add: true })), ...[...was].filter((k) => !now.has(k)).map((k) => ({ k, add: false }))];
+  for (const { k, add } of changes) {
+    try {
+      const other = await ctx.store.getTask(taskId(task.project, k));
+      if (!other) continue;
+      const next = relatedOf(other, other.key, add ? { relate: [task.key] } : { unrelate: [task.key] });
+      if ((next.related ?? []).join() === (other.related ?? []).join()) continue;
+      const { related: _old, ...rest } = other;
+      await ctx.store.putTask({ ...rest, ...next, updatedAt: at });
+    } catch (e) {
+      warnings.push(`${task.key} was saved, but ${normalizeTaskKey(k)} wasn't ${add ? 'linked back to it' : 'unlinked from it'}: ${(e as Error).message}`);
+    }
+  }
 }
 
 /**
@@ -315,9 +362,11 @@ export const saveTask: Handler = async (req, ctx) => {
     return fail(409, `${project} already has ${existing.key} ("${existing.title}"): leave the key out to get the next free one, or change it without --new`);
   }
   key ??= nextKey((await projectTasks(ctx, project)).map((t) => t.key));
+  await knownRelations(ctx, project, input, result.warnings);
   const task = applyInput(existing, project, key, input, who, at);
   if (!input.test && !(existing && sameTask(existing, task))) {
     await ctx.store.putTask(task);
+    await mirrorRelations(ctx, task, existing?.related ?? [], at, result.warnings);
     if (existing?.body !== task.body) await linkNotes(ctx, [task], who, at, result.warnings);
     await noteUnestimated(ctx, task.project, [task]);
   }
@@ -356,6 +405,8 @@ export const importTasks: Handler = async (req, ctx) => {
   /** Tasks whose description is new or changed: the playtest notes they cite get linked. */
   const citing: Task[] = [];
   const saved: Task[] = [];
+  /** Tasks whose relations changed: mirrored once all are saved, so a link to one added later in the import holds both ways. */
+  const relating: { task: Task; before: string[] }[] = [];
 
   /** The task under another key: the same task (history, comments) with the id that key gives. */
   const move = async (from: TaskSummary, key: string): Promise<Task | null> => {
@@ -370,6 +421,11 @@ export const importTasks: Handler = async (req, ctx) => {
     byKey.set(fold(key), moved);
     if (moved.source) bySource.set(moved.source, moved);
     response.rekeyed!.push(`${full.key} → ${key}`);
+    // Its related tasks follow it to the new key.
+    if (!test && moved.related?.length) {
+      await mirrorRelations(ctx, { ...full, related: [] }, full.related ?? [], at, response.warnings);
+      await mirrorRelations(ctx, moved, [], at, response.warnings);
+    }
     return moved;
   };
 
@@ -402,6 +458,11 @@ export const importTasks: Handler = async (req, ctx) => {
     const fields = existing?.commit && isFinished(existing.status) ? withoutCommit : item;
     let task: Task;
     try {
+      if (fields.relate?.length) {
+        const relate = fields.relate.filter((k) => byKey.has(fold(k)) || seen.has(fold(k)) || input.tasks.some((t) => t.key && fold(t.key) === fold(k)));
+        if (relate.length < fields.relate.length) response.warnings.push(`${key}: ${fields.relate.filter((k) => !relate.includes(k)).join(', ')} isn't a task of ${project}: not related`);
+        fields.relate = relate;
+      }
       task = withImportDates(applyInput(existing, project, key, fields, who, at), existing, item, at);
     } catch (e) {
       if (e instanceof HttpError) {
@@ -415,10 +476,12 @@ export const importTasks: Handler = async (req, ctx) => {
       continue;
     }
     if (!test) await ctx.store.putTask(task);
+    if (!test && (task.related ?? []).join() !== (existing?.related ?? []).join()) relating.push({ task, before: existing?.related ?? [] });
     if (!test && existing?.body !== task.body) citing.push(task);
     if (!test) saved.push(task);
     (existing ? response.updated : response.created).push(key);
   }
+  for (const r of relating) await mirrorRelations(ctx, r.task, r.before, at, response.warnings);
   await linkNotes(ctx, citing, who, at, response.warnings);
   await noteUnestimated(ctx, project, saved);
   if (!response.rekeyed!.length) delete response.rekeyed;
@@ -491,6 +554,8 @@ export const deleteTask: Handler = async (req, ctx) => {
   if (typeof body?.id !== 'string' || !/^[0-9a-f]{32}$/.test(body.id)) return fail(400, 'id is required: the task to delete');
   const found = await ctx.store.getTask(body.id);
   await ctx.store.deleteTask(body.id);
+  // The tasks it was related to let go of it.
+  if (found?.related?.length) await mirrorRelations(ctx, { ...found, related: [] }, found.related, ctx.now().toISOString(), []);
   if (found?.media?.length) await dropMedia(ctx, found.id, found.media);
   return ok({ ok: true });
 };
@@ -500,12 +565,14 @@ export const deleteTask: Handler = async (req, ctx) => {
  * progress, named for the session, and the person's comments that no session could take yet are
  * posted into it. Best effort: a report never fails over it.
  */
-export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string, origin: string, loopId?: string): Promise<void> {
+export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string, origin: string, loopId?: string): Promise<string | null> {
   const key = taskKeyOf(agent.story);
-  if (!key || !agent.project) return;
+  if (!key || !agent.project) return null;
+  let note: string | null = null;
   try {
     let task = await ctx.store.getTask(taskId(agent.project, key));
-    if (!task) return;
+    if (!task) return null;
+    note = await relatedNoteFor(ctx, agent.project, [task]);
     let changed = false;
     if (task.status === 'new') {
       const who: Who = { by: agent.name, agentId: agent.id, agentName: agent.name, keyName: agent.keyName };
@@ -529,6 +596,18 @@ export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string, orig
   } catch {
     // The task stays where it was; the agent can move it with agentctl tasks start.
   }
+  return note;
+}
+
+/**
+ * The note on the open tasks related to these (relatedTasksNote), followed link by link; null when
+ * they have none. Reads the project's board only when one of them has a relation.
+ */
+export async function relatedNoteFor(ctx: Ctx, project: string, tasks: readonly Pick<TaskSummary, 'key' | 'related'>[]): Promise<string | null> {
+  if (!tasks.some((t) => t.related?.length)) return null;
+  const board = await projectTasks(ctx, project);
+  const keys = tasks.map((t) => t.key);
+  return relatedTasksNote(keys, relatedOpenTasks(keys, board));
 }
 
 /** Kept at most this often: a task's workedAt moves on once it's older. */

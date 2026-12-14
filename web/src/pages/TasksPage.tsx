@@ -41,7 +41,7 @@ import {
   Tooltip,
   UnstyledButton,
 } from '@mantine/core';
-import { IconChartBar, IconDots, IconGripVertical, IconLayoutKanban, IconMessageCircle, IconPlus, IconSearch, IconX } from '@tabler/icons-react';
+import { IconChartBar, IconDots, IconGripVertical, IconLayoutKanban, IconLink, IconMessageCircle, IconPlus, IconSearch, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { Navigate, useHref, useLocation, useNavigate } from 'react-router';
 import { DebouncedTextInput } from '../components/DebouncedTextInput';
@@ -298,7 +298,7 @@ function TaskCard({
           ))}
         </Group>
       )}
-      {(task.group || task.type || task.points || (task.commentCount ?? 0) > 0) && (
+      {(task.group || task.type || task.points || (task.commentCount ?? 0) > 0 || (task.related?.length ?? 0) > 0) && (
         <Group gap={6} mt={6} wrap="wrap" align="center">
           {task.points && (
             <Tooltip label={`${task.points} effort ${task.points === 1 ? 'point' : 'points'}: ${TASK_POINTS_ABOUT[task.points]}${task.pointsGuessed ? '. A guess from its title and description.' : ''}`}>
@@ -316,6 +316,13 @@ function TaskCard({
             <Badge size="xs" variant="outline" color="gray" radius="sm">
               {task.type}
             </Badge>
+          )}
+          {(task.related?.length ?? 0) > 0 && (
+            <Tooltip label={`Related to ${task.related!.join(', ')}: a loop ships them in the same build`}>
+              <Badge size="xs" radius="sm" variant="light" color="teal" leftSection={<IconLink size={11} />}>
+                {task.related!.length}
+              </Badge>
+            </Tooltip>
           )}
           {(task.commentCount ?? 0) > 0 && (
             <Tooltip label={task.openComments ? `${plural(task.openComments, 'comment')} of yours waiting for an answer` : `${plural(task.commentCount!, 'comment')}, all answered`}>

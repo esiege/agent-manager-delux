@@ -250,7 +250,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       The project's tasks, from the Tasks tab: In progress and New, and how many are Done (--all
       lists those too). The project is this session's, or --game.
   agentctl tasks add "<title>" --effort <points> [--key <O-009>] [--body "<Markdown>" | --body-file <file>]
-                  [--type <kind of work>] [--group "<sprint or epic>"] [--status <status>] [--game <name>]
+                  [--type <kind of work>] [--group "<sprint or epic>"] [--status <status>] [--related <key>,<key>] [--game <name>]
       Adds a task. Without --key it gets the next free T-<n>. Name your story after its key
       (agentctl story "T-12: <title>") and it goes to In progress by itself.
       --effort is required: how much work it is, in points, 1 tiny, 2 small, 3 medium, 5 large,
@@ -263,9 +263,14 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       --commit links the one given, and later sessions read the work there (git show).
   agentctl tasks edit <key> [--title "<title>"] [--body "<Markdown>" | --body-file <file>]
                   [--type <kind of work>] [--group "<name>"] [--priority low|normal|high|extra-high]
-                  [--effort <points>] [--note "<text>"]
+                  [--effort <points>] [--note "<text>"] [--related <key>,<key>]
       The person sets a priority on the Tasks tab; take Extra high and High first. A task whose
       size turned out other than its points said: set the points it was.
+  agentctl tasks relate <key> <key> [<key>...] | tasks unrelate <key> <key> [<key>...]
+      Links the first task to the others as technically related (the same code or system), both
+      ways; unrelate takes links off. A loop that starts on one (its story's key, or its queue) is
+      told the open related ones, to do them in the same pass and ship them in one build. Link a
+      task you add to the ones it goes with (tasks add ... --related T-3,T-7 does it at once).
   agentctl tasks estimate [--game <name>] [--limit <n>] [--dry-run]
       Guesses the effort points of the project's tasks that have none (an import, an older
       agentctl), from their title and description, with Claude Code here, and marks them as
@@ -630,6 +635,7 @@ async function pinCommand(field: 'story' | 'task', positional: string[], flags: 
   const res = await reportForSession(s, { ...(value !== undefined ? { [field]: value } : {}), ...(workType ? { workType } : {}) });
   const what = value !== undefined ? `${field === 'story' ? 'Story' : 'Task'} ${value ? 'set' : 'cleared'}` : 'Work type set';
   console.log(`${what} for ${s.name}${workType ? ` (${workType})` : ''}: ${res.agentUrl}`);
+  if (res.relatedNote) console.log(`\n${res.relatedNote}`);
 }
 
 function workTypeFlag(value: string | undefined): WorkType {
@@ -1668,7 +1674,7 @@ async function releaseMoveCommand(from: string, flags: Record<string, string>) {
 
 // ---- tasks ----
 
-const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'drop', 'move', 'edit', 'import', 'sync', 'reply', 'comment', 'answer', 'estimate'];
+const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'drop', 'move', 'edit', 'relate', 'unrelate', 'import', 'sync', 'reply', 'comment', 'answer', 'estimate'];
 const TASK_VERBS: Record<string, TaskStatus> = { start: 'doing', done: 'done', block: 'blocked', drop: 'dropped' };
 
 /** The calling session, or null when agentctl isn't run from one. */
@@ -1706,10 +1712,11 @@ function taskStatusArg(value: string | undefined): TaskStatus {
   return status;
 }
 
-const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments' | 'priority' | 'points' | 'mediaCount'>) =>
+const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments' | 'priority' | 'points' | 'mediaCount' | 'related'>) =>
   `${t.key.padEnd(8)} ${TASK_STATUS_LABEL[t.status].padEnd(11)} ${t.points ? `[${t.points} pt${t.points === 1 ? '' : 's'}] ` : ''}${t.priority && t.priority !== 'normal' ? `(${TASK_PRIORITY_LABEL[t.priority]} priority) ` : ''}${t.title}${t.group ? `  [${t.group}]` : ''}${t.status === 'blocked' && t.note ? `  (blocked: ${t.note})` : ''}` +
   (t.openComments ? `  (${t.openComments === 1 ? 'a comment' : `${t.openComments} comments`} from the person to answer)` : '') +
-  (t.mediaCount ? `  (${t.mediaCount === 1 ? 'a picture' : `${t.mediaCount} pictures`}: tasks show saves them)` : '');
+  (t.mediaCount ? `  (${t.mediaCount === 1 ? 'a picture' : `${t.mediaCount} pictures`}: tasks show saves them)` : '') +
+  (t.related?.length ? `  (related: ${t.related.join(', ')})` : '');
 
 /**
  * Saves a task's pictures into `dir` (default: task-pictures/<project>/<key> in the agentctl folder)
@@ -1774,6 +1781,15 @@ async function tasksShowCommand(key: string, flags: Record<string, string>) {
   if (task.note) console.log(`Note: ${task.note}`);
   if (task.loop) console.log(`Loop: ${task.loop}`);
   if (task.commit) console.log(`Commit: ${task.commit}${task.commitUrl ? ` (${task.commitUrl})` : ''}: git show ${task.commit.slice(0, 12)} has the work`);
+  if (task.related?.length) {
+    const { tasks: board } = await get<TasksResponse>(config, `/tasks?${new URLSearchParams({ project })}`);
+    const byKey = new Map(board.map((t) => [t.key, t]));
+    console.log(`Related (the same code or system: take the open ones together and ship them in one build):`);
+    for (const k of task.related) {
+      const r = byKey.get(k);
+      console.log(`  ${r ? taskLine(r) : `${k}  (not on the board)`}`);
+    }
+  }
   if (task.body) console.log(`\n${task.body}\n`);
   if (saved.length) console.log(`${saved.length === 1 ? 'A picture' : `${saved.length} pictures`} from the person, saved here (look at ${saved.length === 1 ? 'it' : 'them'}):\n${saved.map((p) => `  ${p}`).join('\n')}\n`);
   for (const step of task.history) console.log(`  ${step.at.slice(0, 16).replace('T', ' ')}  ${TASK_STATUS_LABEL[step.status]} (${step.by === 'owner' ? 'the person' : step.by})${step.note ? `: ${step.note}` : ''}`);
@@ -1855,6 +1871,7 @@ async function tasksSaveCommand(sub: string, rest: string[], flags: Record<strin
     body.points = points;
   }
   if (flags.note !== undefined) body.note = flags.note.trim() || null;
+  if (flags.related?.trim()) body.relate = flags.related.split(/[\s,]+/).filter(Boolean);
   const s = callingSessionOrNull();
   // Moved in a loop's run, or by its session or a sub-agent of it after the run: the loop is on it,
   // so the Tasks tab counts it for the loop.
@@ -1870,6 +1887,21 @@ async function tasksSaveCommand(sub: string, rest: string[], flags: Record<strin
   const t: Task = res.stored;
   console.log(res.created ? `Added ${t.key} to ${t.project} (${TASK_STATUS_LABEL[t.status]}): ${res.taskUrl}` : `${t.key} is ${TASK_STATUS_LABEL[t.status]}: ${t.title} (${res.taskUrl})`);
   if (res.created && sub === 'add') console.log(`Starting on it? agentctl story "${t.key}: ${t.title}" puts it In progress.`);
+  for (const w of res.warnings) console.log(`Note: ${w}`);
+}
+
+/** relate and unrelate: links a task to others (both ways), or takes links off. */
+async function tasksRelateCommand(sub: 'relate' | 'unrelate', rest: string[], flags: Record<string, string>) {
+  const keys = rest.flatMap((r) => r.split(/[\s,]+/)).filter(Boolean);
+  if (keys.length < 2) throw new UsageError(`Usage: agentctl tasks ${sub} <key> <key> [<key>...] (the first task is ${sub === 'relate' ? 'linked to' : 'unlinked from'} the others)`);
+  const [key, ...others] = keys;
+  const res = await post<TaskWriteResponse>(loadConfig(), '/tasks', { ...taskTarget(flags), key, [sub]: others }, 15_000);
+  if ('json' in flags) {
+    console.log(JSON.stringify({ ...res.stored, url: res.taskUrl }));
+    return;
+  }
+  const related = res.stored.related ?? [];
+  console.log(`${res.stored.key} is related to ${related.length ? related.join(', ') : 'no other task'} (${res.taskUrl})`);
   for (const w of res.warnings) console.log(`Note: ${w}`);
 }
 
@@ -2088,6 +2120,9 @@ async function tasksCommand(args: ParsedArgs) {
     case 'move':
     case 'edit':
       return tasksSaveCommand(sub, rest, flags);
+    case 'relate':
+    case 'unrelate':
+      return tasksRelateCommand(sub, rest, flags);
     default:
       throw new UsageError(`Unknown "agentctl tasks ${sub}": use ${TASK_SUBCOMMANDS.join(', ')} (see agentctl help)`);
   }

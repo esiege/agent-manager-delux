@@ -1262,6 +1262,11 @@ export interface WriteResponse<T> {
 
 export interface ReportResponse extends WriteResponse<Agent> {
   agentUrl: string;
+  /**
+   * The story just started on a task with open related tasks (relatedTasksNote): do them in the same
+   * build. agentctl story prints it.
+   */
+  relatedNote?: string;
 }
 
 export interface HeartbeatResponse extends WriteResponse<{ alive: number; stopped: string[]; unknown: string[] }> {

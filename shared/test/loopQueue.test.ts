@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { leadQueuesNote, offQueueTask, queueCandidates, queuedTasks, queueNote, queueOrder, staleHours } from '../src/loops';
+import { relatedOpenTasks, relatedTasksNote } from '../src/tasks';
 
 const NOW = Date.parse('2026-12-11T12:00:00Z');
 const hoursAgo = (h: number) => new Date(NOW - h * 3600_000).toISOString();
@@ -115,5 +116,24 @@ describe('leadQueuesNote', () => {
     expect(note).toContain('Boss loop: 2 to fill (T-2 in progress, not worked for 9h); its runs are on T-7, outside its queue');
     expect(note).toContain('In progress counts only for a task a session worked in the last 6h');
     expect(note).toContain('queue that task if it');
+  });
+});
+
+describe('related tasks in the queue note', () => {
+  it('adds the related note after the queue', () => {
+    const queued = queuedTasks([{ key: 'T-1' }], [{ key: 'T-1', title: 'Road mesh', status: 'new' }]);
+    const note = queueNote(queued, { queue: [{}] }, null, relatedTasksNote(['T-1'], [{ key: 'T-2', title: 'Road decals', status: 'new' }]))!;
+    expect(note).toContain('RELATED: an open task is technically related to T-1');
+    expect(note).toContain('T-2  new: Road decals');
+  });
+
+  it('follows links, leaving out finished tasks and the ones given', () => {
+    const tasks = [
+      { key: 'T-1', status: 'new', related: ['T-2'] },
+      { key: 'T-2', status: 'done', related: ['T-1', 'T-3'] },
+      { key: 'T-3', status: 'doing', related: ['T-2'] },
+    ] as const;
+    expect(relatedOpenTasks(['T-1'], tasks).map((t) => t.key)).toEqual(['T-3']);
+    expect(relatedTasksNote(['T-1'], [])).toBeNull();
   });
 });

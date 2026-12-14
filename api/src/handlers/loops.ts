@@ -117,7 +117,7 @@ import { calendarNotes } from './calendar';
 import { reviewsKeyFor, subscriptionFor } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
-import { caller, markTaskWorked, taskId } from './tasks';
+import { caller, markTaskWorked, relatedNoteFor, taskId } from './tasks';
 
 const MAX_LOOPS = 500;
 const MAX_BODY = 64 * 1024;
@@ -1135,7 +1135,8 @@ async function queueFor(ctx: Ctx, loop: Loop): Promise<{ loop: Loop; note: strin
     const kept = loop.queue.filter((q) => open.has(q.key.toUpperCase()));
     // Only the run just started counts: an earlier run's task may be long done.
     const off = loop.runs[0]?.task ? offQueueTask(loop.runs.slice(0, 1), queued, tasks) : null;
-    return { loop: kept.length === loop.queue.length ? loop : { ...loop, queue: kept }, note: queueNote(queued, loop, off), tasks: queued };
+    const related = await relatedNoteFor(ctx, project, tasks.filter((t) => open.has(t.key.toUpperCase()))).catch(() => null);
+    return { loop: kept.length === loop.queue.length ? loop : { ...loop, queue: kept }, note: queueNote(queued, loop, off, related), tasks: queued };
   } catch {
     return { loop, note: null };
   }
