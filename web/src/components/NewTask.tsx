@@ -4,14 +4,14 @@
 // tasks estimate). An "Effort: 3" line in the text still sets them.
 // Pictures pasted into the text (or added with Add pictures) go on the task once it's added.
 
-import { ActionIcon, Button, FileButton, Group, Modal, Select, Stack, Text, Textarea } from '@mantine/core';
-import { IconPhoto, IconX } from '@tabler/icons-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Group, Modal, Select, Stack, Text, Textarea } from '@mantine/core';
+import { useEffect, useMemo, useState } from 'react';
 import { TASK_LIMITS, TASK_PRIORITIES, TASK_PRIORITY_LABEL, type Task, type TaskPriority } from '@agent-manager-delux/shared';
 import { api } from '../lib/api';
-import { mediaTypeOf, whyNotAttach } from '../lib/media';
+import { mediaTypeOf } from '../lib/media';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { draftTask } from '../lib/tasks';
+import { PictureRow, pasteImages, usePictures } from './Pictures';
 
 /** The loop a task is added for: `name` goes on the task as its owner, `label` is what the card shows. */
 export interface NewTaskLoop {
@@ -40,42 +40,15 @@ export function NewTask({
   const [text, setText] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('normal');
   const [saving, setSaving] = useState(false);
-  const [pictures, setPictures] = useState<{ file: File; preview: string }[]>([]);
-  // Previews are object URLs: let them go when the dialog opens again or goes.
-  const previews = useRef(new Set<string>());
-  const dropPreviews = () => {
-    previews.current.forEach((u) => URL.revokeObjectURL(u));
-    previews.current.clear();
-  };
-  useEffect(() => dropPreviews, []);
+  const { pictures, add: addPictures, remove: removePicture, clear: clearPictures } = usePictures(TASK_LIMITS.media);
   useEffect(() => {
     if (opened) {
       setText('');
       setPriority('normal');
-      setPictures([]);
-      dropPreviews();
+      clearPictures();
     }
   }, [opened]);
 
-  const addPictures = (files: File[]) => {
-    const taken: typeof pictures = [];
-    for (const file of files) {
-      const type = mediaTypeOf(file);
-      const why = !type?.startsWith('image/') ? `${file.name}: attach a picture (PNG, JPEG, WebP or GIF)` : whyNotAttach(file);
-      if (why) {
-        notifyError(new Error(why), "Can't attach that file");
-        continue;
-      }
-      if (pictures.length + taken.length >= TASK_LIMITS.media) {
-        notifyError(new Error(`A task holds at most ${TASK_LIMITS.media} pictures`), "Can't attach more pictures");
-        break;
-      }
-      const preview = URL.createObjectURL(file);
-      previews.current.add(preview);
-      taken.push({ file, preview });
-    }
-    if (taken.length) setPictures((prev) => [...prev, ...taken]);
-  };
   // What the text gives: title, description, and any Kind:, Group: or Effort: lines.
   const draft = useMemo(() => draftTask(text, { project, projects, groups }), [text, project, projects, groups]);
   // A loop's task stays in the loop's project, whatever project the text names.
@@ -147,40 +120,10 @@ export function NewTask({
               void add();
             }
           }}
-          onPaste={(e) => {
-            // A screenshot comes as a file with no text; text copied with a picture of it pastes as text.
-            const files = [...e.clipboardData.files];
-            if (files.length === 0 || saving || e.clipboardData.getData('text/plain')) return;
-            e.preventDefault();
-            addPictures(files);
-          }}
+          onPaste={pasteImages(addPictures, saving)}
           data-autofocus
         />
-        <Group gap="xs" wrap="wrap" align="center">
-          {pictures.map((p) => (
-            <div key={p.preview} className="am-note-picture">
-              <img src={p.preview} alt={p.file.name} />
-              <ActionIcon
-                size="xs"
-                radius="xl"
-                variant="filled"
-                color="dark"
-                disabled={saving}
-                onClick={() => setPictures((prev) => prev.filter((x) => x !== p))}
-                aria-label={`Remove ${p.file.name}`}
-              >
-                <IconX size={10} />
-              </ActionIcon>
-            </div>
-          ))}
-          <FileButton onChange={addPictures} accept="image/png,image/jpeg,image/webp,image/gif" multiple disabled={saving}>
-            {(props) => (
-              <Button {...props} variant="subtle" size="compact-xs" leftSection={<IconPhoto size={14} />}>
-                Add pictures
-              </Button>
-            )}
-          </FileButton>
-        </Group>
+        <PictureRow pictures={pictures} onAdd={addPictures} onRemove={removePicture} disabled={saving} />
         <Text size="xs" c="dimmed">
           {loop
             ? `Ctrl+Enter adds it to ${project ?? 'the project'}'s tasks, owned by ${loop.label}: its runs see it among the tasks it owns.`

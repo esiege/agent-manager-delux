@@ -49,6 +49,7 @@ import Markdown from 'react-markdown';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { MediaStrip } from '../components/FeedbackCard';
+import { PictureRow, pasteImages, usePictures } from '../components/Pictures';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { LoopTag } from '../components/LoopTag';
 import { SessionPill } from '../components/TaskSessionPill';
@@ -101,20 +102,25 @@ function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: Agen
   const [sending, setSending] = useState(false);
   const comments = task.comments ?? [];
   const thread = useRef<HTMLDivElement>(null);
-  // The newest is at the bottom: show it when the task opens and when one comes in.
-  useEffect(() => {
+  const { pictures, add: addPictures, remove: removePicture, clear: clearPictures, upload } = usePictures(TASK_LIMITS.commentMedia);
+  const toBottom = () => {
     if (thread.current) thread.current.scrollTop = thread.current.scrollHeight;
-  }, [task.id, comments.length]);
+  };
+  // The newest is at the bottom: show it when the task opens and when one comes in.
+  useEffect(toBottom, [task.id, comments.length]);
   // A session picked that has stopped since falls back to automatic.
   const target = to !== AUTO && sessions.some((s) => s.id === to) ? to : AUTO;
 
   async function send() {
     const body = text.trim();
-    if (!body || sending) return;
+    if ((!body && !pictures.length) || sending) return;
     setSending(true);
     try {
-      const res = await api.commentOnTask({ id: task.id, text: body, ...(target !== AUTO ? { to: target } : {}) });
+      const media: string[] = [];
+      for (const p of pictures) media.push(await upload(task, p));
+      const res = await api.commentOnTask({ id: task.id, text: body, ...(media.length ? { media } : {}), ...(target !== AUTO ? { to: target } : {}) });
       setText('');
+      clearPictures();
       onPosted(res.task);
       if (res.comment.deliveredAt) notifySuccess(res.delivery);
       else notifyInfo(res.delivery, 'Saved: nobody has it yet');
@@ -131,7 +137,7 @@ function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: Agen
         Comments{comments.length > 0 && ` (${comments.length})`}
       </Title>
       {comments.length > 0 && (
-        <Stack gap={8} mb="sm" className="am-task-comments" ref={thread}>
+        <Stack gap={8} mb="sm" className="am-task-comments" ref={thread} onLoadCapture={toBottom}>
           {comments.map((c) => (
             <div key={c.id} className="am-task-comment" data-by={c.byAgent ? 'agent' : 'person'} data-open={(!c.byAgent && !c.answeredAt) || undefined}>
               <Group gap={6} justify="space-between" wrap="nowrap">
@@ -145,6 +151,11 @@ function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: Agen
                   {c.text}
                 </Markdown>
               </Typography>
+              {c.media && (
+                <Box my={4}>
+                  <MediaStrip items={(task.media ?? []).filter((m) => c.media!.includes(m.id))} mediaUrl={(mediaId) => taskMediaUrl(task.project, task.key, mediaId)} captions={{}} />
+                </Box>
+              )}
               {!c.byAgent && (
                 <Text size="xs" c="dimmed">
                   {commentStatus(c)}
@@ -163,6 +174,7 @@ function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: Agen
           maxLength={TASK_LIMITS.commentLength}
           value={text}
           onChange={(e) => setText(e.currentTarget.value)}
+          onPaste={pasteImages(addPictures, sending)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
               e.preventDefault();
@@ -171,6 +183,7 @@ function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: Agen
           }}
           aria-label={`Comment on ${task.key}`}
         />
+        <PictureRow pictures={pictures} onAdd={addPictures} onRemove={removePicture} disabled={sending} />
         <Group gap={8} justify="space-between" wrap="nowrap">
           <Select
             size="xs"
@@ -185,7 +198,7 @@ function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: Agen
             style={{ flex: 1, minWidth: 0 }}
           />
           <Tooltip label="Ctrl+Enter">
-            <Button size="xs" leftSection={<IconSend size={14} />} loading={sending} disabled={!text.trim()} onClick={() => void send()}>
+            <Button size="xs" leftSection={<IconSend size={14} />} loading={sending} disabled={!text.trim() && !pictures.length} onClick={() => void send()}>
               Send
             </Button>
           </Tooltip>
@@ -232,9 +245,12 @@ export function TaskPage() {
   const [draft, setDraft] = useState({ title: '', body: '', group: '', type: '' as WorkType | '', note: '' });
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** Pictures added while editing: they go on the task when it's saved. */
+  const { pictures, add: addPictures, remove: removePicture, clear: clearPictures, upload } = usePictures(TASK_LIMITS.media);
   useEffect(() => {
     setEditing(false);
     setConfirmDelete(false);
+    clearPictures();
   }, [project, key]);
 
   // The project's sprints, for the edit form's suggestions: read only while editing.
@@ -280,7 +296,36 @@ export function TaskPage() {
     }
   }
 
+  async function saveEdit() {
+    if (!task) return;
+    setSaving(true);
+    try {
+      const res = await api.saveTask({
+        project: task.project,
+        key: task.key,
+        title: draft.title.trim(),
+        body: draft.body.trim() || null,
+        group: draft.group.trim() || null,
+        type: draft.type || null,
+        note: draft.note.trim() || null,
+      });
+      setSaved(res.stored);
+      // One that fails stays in the form, so Save again tries it.
+      for (const p of pictures) {
+        await upload(res.stored, p);
+        removePicture(p);
+      }
+      setEditing(false);
+    } catch (e) {
+      notifyError(e, "Couldn't save the task");
+    } finally {
+      poll.refresh();
+      setSaving(false);
+    }
+  }
+
   function startEditing(t: Task) {
+    clearPictures();
     setDraft({ title: t.title, body: t.body ?? '', group: t.group ?? '', type: t.type ?? '', note: t.note ?? '' });
     setEditing(true);
   }
@@ -341,6 +386,10 @@ export function TaskPage() {
     );
   }
 
+  // Comments' pictures show in their comment, not under the description.
+  const inComments = new Set((task.comments ?? []).flatMap((c) => c.media ?? []));
+  const ownMedia = (task.media ?? []).filter((m) => !inComments.has(m.id));
+
   return (
     <div className="am-task-page">
       <title>{`${task.key}: ${task.title} · Agent Manager Delux`}</title>
@@ -357,7 +406,8 @@ export function TaskPage() {
         <Paper withBorder radius="md" p="md" mb="lg">
           <Stack gap="sm">
             <TextInput label="Title" value={draft.title} maxLength={TASK_LIMITS.titleLength} onChange={(e) => setDraft({ ...draft, title: e.currentTarget.value })} data-autofocus autoFocus />
-            <Textarea label="Description" description="Markdown" autosize minRows={8} maxRows={30} value={draft.body} maxLength={TASK_LIMITS.bodyLength} onChange={(e) => setDraft({ ...draft, body: e.currentTarget.value })} />
+            <Textarea label="Description" description="Markdown" autosize minRows={8} maxRows={30} value={draft.body} maxLength={TASK_LIMITS.bodyLength} onChange={(e) => setDraft({ ...draft, body: e.currentTarget.value })} onPaste={pasteImages(addPictures, saving)} />
+            <PictureRow pictures={pictures} onAdd={addPictures} onRemove={removePicture} disabled={saving} hint="Paste a screenshot into the description, or:" />
             <Group grow>
               <Autocomplete label="Sprint or group" data={groups} value={draft.group} maxLength={TASK_LIMITS.groupLength} onChange={(v) => setDraft({ ...draft, group: v })} />
               <Select label="Kind of work" data={[...WORK_TYPES]} value={draft.type || null} clearable onChange={(v) => setDraft({ ...draft, type: (v ?? '') as WorkType | '' })} />
@@ -370,15 +420,7 @@ export function TaskPage() {
               <Button
                 loading={saving}
                 disabled={!draft.title.trim()}
-                onClick={() =>
-                  save({
-                    title: draft.title.trim(),
-                    body: draft.body.trim() || null,
-                    group: draft.group.trim() || null,
-                    type: draft.type || null,
-                    note: draft.note.trim() || null,
-                  })
-                }
+                onClick={() => void saveEdit()}
               >
                 Save
               </Button>
@@ -429,9 +471,9 @@ export function TaskPage() {
                     </Anchor>
                   </Text>
                 )}
-                {(task.media ?? []).length > 0 && (
+                {ownMedia.length > 0 && (
                   <Box mt="md">
-                    <MediaStrip items={task.media ?? []} mediaUrl={(mediaId) => taskMediaUrl(task.project, task.key, mediaId)} captions={{}} />
+                    <MediaStrip items={ownMedia} mediaUrl={(mediaId) => taskMediaUrl(task.project, task.key, mediaId)} captions={{}} />
                   </Box>
                 )}
               </Paper>

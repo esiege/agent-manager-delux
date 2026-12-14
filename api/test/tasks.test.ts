@@ -356,6 +356,24 @@ describe('comments on tasks', () => {
     expect(await pending()).toHaveLength(1);
   });
 
+  it("sends a comment's pictures with it, and refuses one the task doesn't have", async () => {
+    await messagesOn(true);
+    await save({ key: 'O-12', title: 'Ice' });
+    await story('O-12: ice');
+    ctx.media = new MemoryMediaStore();
+    const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+    const headers = new Headers({ host: 'manager.test', 'x-forwarded-proto': 'https', 'content-type': 'image/png', [OWNER_WRITE_HEADER]: '1' });
+    headers.set('x-ms-client-principal', Buffer.from(JSON.stringify({ identityProvider: 'github', userDetails: OWNER })).toString('base64'));
+    const url = 'https://manager.test/api/v1/tasks/media?project=Twisted%20Vanworld&key=O-12&name=shot.png';
+    const up = (await guarded(addTaskMedia, () => {})({ method: 'POST', url, headers, body: '', raw: png }, ctx)).body as TaskMediaResponse;
+
+    const res = (await comment({ project: 'Twisted Vanworld', key: 'O-12', text: '', media: [up.stored.id] })).body as TaskCommentResponse;
+    expect(res.comment.media).toEqual([up.stored.id]);
+    const [message] = await ctx.store.listMessages('pc', { status: 'pending', limit: 50 });
+    expect(message!.text).toContain(`${up.stored.id.slice(0, 8)}-shot.png`);
+    expect((await comment({ project: 'Twisted Vanworld', key: 'O-12', text: 'x', media: ['00000000-0000-0000-0000-000000000000'] })).status).toBe(400);
+  });
+
   it('refuses an empty comment, a missing task, and a machine key posting as the person', async () => {
     await save({ key: 'O-10', title: 'Gold teeth' });
     expect((await comment({ project: 'Twisted Vanworld', key: 'O-10', text: '  ' })).status).toBe(400);
