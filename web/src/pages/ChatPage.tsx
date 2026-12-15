@@ -4,10 +4,24 @@
 // on the API key set here from the manager's state alone. The tasks, loops, sessions and feedback requests an answer names show
 // as small tags that open them.
 
-import { CHAT_WHERE, chatTagsIn, type ChatCloud, type ChatMessage, type ChatRef, type ChatThread, type ChatWhere } from '@agent-manager-delux/shared';
+import {
+  CHAT_CAPABILITIES,
+  CHAT_CAPABILITY_INFO,
+  CHAT_WHERE,
+  chatTagsIn,
+  type ChatCapability,
+  type ChatChange,
+  type ChatCloud,
+  type ChatMessage,
+  type ChatRef,
+  type ChatSettings,
+  type ChatThread,
+  type ChatWhere,
+} from '@agent-manager-delux/shared';
 import {
   ActionIcon,
   Alert,
+  Accordion,
   Anchor,
   Badge,
   Box,
@@ -22,13 +36,15 @@ import {
   SegmentedControl,
   Select,
   Stack,
+  Switch,
   Text,
   Textarea,
   Tooltip,
+  Title,
   Typography,
   UnstyledButton,
 } from '@mantine/core';
-import { IconCloud, IconKey, IconLayoutKanban, IconMessageQuestion, IconPlus, IconRobot, IconSend, IconTrash } from '@tabler/icons-react';
+import { IconCloud, IconLayoutKanban, IconMessageQuestion, IconPlus, IconRobot, IconSend, IconSettings, IconTrash } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
@@ -37,7 +53,8 @@ import { LoopTag } from '../components/LoopTag';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { api } from '../lib/api';
-import { notifyError } from '../lib/notify';
+import { diffLines, foldDiff } from '../lib/diff';
+import { notifyError, notifySuccess } from '../lib/notify';
 import { taskPath } from '../lib/tasks';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
@@ -76,26 +93,55 @@ function rememberedWhere(): ChatWhere {
   return CHAT_WHERE.includes(v as ChatWhere) ? (v as ChatWhere) : 'auto';
 }
 
-/** Sets or removes the API key cloud answers run on. The key is never shown again, only its last characters. */
-function CloudKeyModal({ opened, onClose, cloud, onSaved }: { opened: boolean; onClose: () => void; cloud: ChatCloud | undefined; onSaved: () => void }) {
+/** The chat's settings: the capabilities turned on, and the API key cloud answers run on (never shown again, only its last characters). */
+function SettingsModal({ opened, onClose, cloud, settings, onSaved }: { opened: boolean; onClose: () => void; cloud: ChatCloud | undefined; settings: ChatSettings | undefined; onSaved: () => void }) {
   const [key, setKey] = useState('');
   const [saving, setSaving] = useState(false);
+  const [switching, setSwitching] = useState<ChatCapability | null>(null);
   const save = async (value: string) => {
     setSaving(true);
     try {
       await api.setChatKey(value);
       setKey('');
       onSaved();
-      onClose();
+      notifySuccess(value ? 'Cloud key saved' : 'Cloud key removed');
     } catch (e) {
       notifyError(e, 'Couldn’t save the key');
     } finally {
       setSaving(false);
     }
   };
+  const toggle = async (c: ChatCapability, on: boolean) => {
+    setSwitching(c);
+    try {
+      await api.setChatSettings({ [c]: on });
+      onSaved();
+    } catch (e) {
+      notifyError(e, 'Couldn’t change the setting');
+    } finally {
+      setSwitching(null);
+    }
+  };
   return (
-    <Modal opened={opened} onClose={onClose} title="Cloud key">
+    <Modal opened={opened} onClose={onClose} title="Chat settings">
       <Stack gap="sm">
+        <Title order={5}>Capabilities</Title>
+        <Text size="sm" c="dimmed">
+          What the chat may do beyond answering, for every project. Off at first.
+        </Text>
+        {CHAT_CAPABILITIES.map((c) => (
+          <Switch
+            key={c}
+            label={CHAT_CAPABILITY_INFO[c].title}
+            description={CHAT_CAPABILITY_INFO[c].detail}
+            checked={settings?.capabilities[c] === true}
+            disabled={!settings || switching === c}
+            onChange={(e) => void toggle(c, e.currentTarget.checked)}
+          />
+        ))}
+        <Title order={5} mt="sm">
+          Cloud key
+        </Title>
         <Text size="sm">
           Cloud answers run on an Anthropic API key from the Claude Console, billed on the API. The key stays on the server and is never shown again.
         </Text>
@@ -183,7 +229,80 @@ function Answer({ message, project }: { message: ChatMessage; project: string })
   );
 }
 
-function Bubble({ message, project }: { message: ChatMessage; project: string }) {
+/** A change an answer proposed: what it changes, and Apply or Dismiss while it's proposed. */
+function ChangeCard({ change, message, thread, project, onChanged }: { change: ChatChange; message: ChatMessage; thread: ChatThread; project: string; onChanged: () => void }) {
+  const [busy, setBusy] = useState<'apply' | 'dismiss' | null>(null);
+  const lines = useMemo(() => foldDiff(diffLines(change.before, change.text)), [change.before, change.text]);
+  const added = lines.filter((l) => l.type === 'add').length;
+  const removed = lines.filter((l) => l.type === 'del').length;
+  const act = async (action: 'apply' | 'dismiss') => {
+    setBusy(action);
+    try {
+      await api.actOnChatChange({ project, thread: thread.id, message: message.id, change: change.id, action });
+      if (action === 'apply') notifySuccess(`${change.loopName}'s instructions changed: its agent gets them at its next run`);
+      onChanged();
+    } catch (e) {
+      notifyError(e, action === 'apply' ? 'Couldn’t apply the change' : 'Couldn’t dismiss the change');
+    } finally {
+      setBusy(null);
+    }
+  };
+  const done = change.status === 'applied' ? `Applied ${ago(change.doneAt ?? message.at)}` : change.status === 'dismissed' ? 'Dismissed' : null;
+  return (
+    <Paper withBorder radius="md" mt="xs" bg="var(--mantine-color-body)">
+      <Accordion variant="default" chevronPosition="left" defaultValue={change.status === 'proposed' ? 'diff' : null}>
+        <Accordion.Item value="diff" style={{ borderBottom: 0 }}>
+          <Accordion.Control>
+            <Group gap={6} wrap="nowrap">
+              <Text size="sm" fw={500}>
+                New instructions for
+              </Text>
+              <LoopTag loop={{ id: change.loop, name: change.loopName, project }} label={change.loopName} tip={change.loopName} link={false} />
+              <Text size="xs" c="dimmed">
+                {added} line{added === 1 ? '' : 's'} added, {removed} taken out
+              </Text>
+              {done && (
+                <Badge size="sm" variant="light" color={change.status === 'applied' ? 'green' : 'gray'}>
+                  {done}
+                </Badge>
+              )}
+            </Group>
+          </Accordion.Control>
+          <Accordion.Panel>
+            <Stack gap="xs">
+              <div className="am-review-diff">
+                {lines.map((l, i) =>
+                  l.type === 'fold' ? (
+                    <div key={i} data-type="fold">
+                      {l.count} line{l.count === 1 ? '' : 's'} the same
+                    </div>
+                  ) : (
+                    <div key={i} data-type={l.type}>
+                      <span aria-hidden>{l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '}</span>
+                      {l.text || ' '}
+                    </div>
+                  ),
+                )}
+              </div>
+              {change.status === 'proposed' && (
+                <Group justify="flex-end" gap="xs">
+                  <Button size="xs" variant="subtle" color="gray" loading={busy === 'dismiss'} disabled={!!busy} onClick={() => void act('dismiss')}>
+                    Dismiss
+                  </Button>
+                  <Button size="xs" loading={busy === 'apply'} disabled={!!busy} onClick={() => void act('apply')}>
+                    Apply
+                  </Button>
+                </Group>
+              )}
+            </Stack>
+          </Accordion.Panel>
+        </Accordion.Item>
+      </Accordion>
+    </Paper>
+  );
+}
+
+function Bubble({ message, thread, project, onChanged }: { message: ChatMessage; thread: ChatThread; project: string; onChanged: () => void }) {
   const mine = message.role === 'user';
   return (
     <Group justify={mine ? 'flex-end' : 'flex-start'} wrap="nowrap">
@@ -202,6 +321,7 @@ function Bubble({ message, project }: { message: ChatMessage; project: string })
         ) : (
           <Answer message={message} project={project} />
         )}
+        {message.changes?.map((c) => <ChangeCard key={c.id} change={c} message={message} thread={thread} project={project} onChanged={onChanged} />)}
         <Text size="xs" c="dimmed" ta={mine ? 'right' : 'left'} mt={4}>
           {ago(message.at)}
           {!mine && message.machine ? ` · ${message.machine}` : ''}
@@ -212,7 +332,7 @@ function Bubble({ message, project }: { message: ChatMessage; project: string })
   );
 }
 
-function Thread({ thread, project }: { thread: ChatThread | null; project: string }) {
+function Thread({ thread, project, onChanged }: { thread: ChatThread | null; project: string; onChanged: () => void }) {
   const bottom = useRef<HTMLDivElement>(null);
   const count = thread?.messages.length ?? 0;
   useEffect(() => {
@@ -232,7 +352,7 @@ function Thread({ thread, project }: { thread: ChatThread | null; project: strin
   return (
     <Stack gap="sm" p="sm">
       {thread.messages.map((m) => (
-        <Bubble key={m.id} message={m} project={project} />
+        <Bubble key={m.id} message={m} thread={thread} project={project} onChanged={onChanged} />
       ))}
       {thread.pending && (
         <Group gap="xs" c="dimmed">
@@ -348,13 +468,13 @@ export function ChatPage() {
         <Button leftSection={<IconPlus size={16} />} variant="light" onClick={() => update({ thread: null })} disabled={!thread}>
           New chat
         </Button>
-        <Tooltip label={data?.cloud?.ready ? `Cloud answers run on the key ending in …${data.cloud.hint}` : 'Set an API key to have questions answered in the cloud'}>
-          <Button leftSection={<IconKey size={16} />} variant="default" onClick={() => setKeyOpen(true)}>
-            Cloud key
+        <Tooltip label="Capabilities, and the cloud key">
+          <Button leftSection={<IconSettings size={16} />} variant="default" onClick={() => setKeyOpen(true)}>
+            Settings
           </Button>
         </Tooltip>
       </PageHeader>
-      <CloudKeyModal opened={keyOpen} onClose={() => setKeyOpen(false)} cloud={data?.cloud} onSaved={refresh} />
+      <SettingsModal opened={keyOpen} onClose={() => setKeyOpen(false)} cloud={data?.cloud} settings={data?.settings} onSaved={refresh} />
       {error && !data ? (
         <LoadError message={error.message} onRetry={refresh} />
       ) : loading && !data ? (
@@ -397,7 +517,7 @@ export function ChatPage() {
           <Grid.Col span={{ base: 12, md: 9 }}>
             <Paper withBorder radius="md">
               <ScrollArea.Autosize mah="calc(100vh - 300px)" mih={240}>
-                <Thread thread={thread} project={project} />
+                <Thread thread={thread} project={project} onChanged={refresh} />
               </ScrollArea.Autosize>
               <Box p="sm" style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
                 <Group align="flex-end" gap="xs" wrap="nowrap">

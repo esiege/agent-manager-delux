@@ -9,10 +9,15 @@
 import { randomUUID } from 'node:crypto';
 import Anthropic from '@anthropic-ai/sdk';
 import {
+  CHAT_CAPABILITIES,
   CHAT_CLOUD,
   CHAT_LIMITS,
+  CHAT_SETTINGS_DEFAULT,
   CHAT_WHERE,
+  chatChanges,
+  chatChangesIn,
   chatFacts,
+  chatLoopInstructions,
   chatRefs,
   chatTitle,
   effectiveState,
@@ -23,6 +28,10 @@ import {
   type ChatAnswerInput,
   type ChatAskInput,
   type ChatAskResponse,
+  type ChatCapability,
+  type ChatChange,
+  type ChatChangeInput,
+  type ChatSettings,
   type ChatCloud,
   type ChatWhere,
   type ChatJob,
@@ -34,12 +43,13 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerWrite } from '../auth';
 import { HttpError, ok, query, readJson, type Ctx, type Handler } from '../http';
+import { withInstructions } from './loops';
 import { reviewsKeyFor } from './subscriptions';
 import { projectOf } from './taskProjects';
 import { projectTasks } from './tasks';
 
 const MAX_BODY = 32 * 1024;
-const ANSWER_MAX_BODY = 64 * 1024;
+const ANSWER_MAX_BODY = 192 * 1024;
 /** Sessions seen within this long count as the project's, for the state and for picking a PC. */
 const SESSION_DAYS = 7;
 /** A project's document stays well under Cosmos DB's 2 MB a document: old threads go first. */
@@ -143,6 +153,85 @@ async function answerer(ctx: Ctx, project: string, prefer: string | null): Promi
   );
 }
 
+// ---- Settings: the capabilities turned on ----
+
+export async function chatSettings(ctx: Ctx): Promise<ChatSettings> {
+  return (await ctx.store.getChatSettings()) ?? CHAT_SETTINGS_DEFAULT;
+}
+
+const can = (s: ChatSettings, c: ChatCapability) => s.capabilities[c] === true;
+
+/** POST /api/v1/chat/settings {"capabilities":{...}}: turns capabilities on or off. */
+export const setChatSettings: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
+  const given = raw.capabilities;
+  if (!given || typeof given !== 'object' || Array.isArray(given)) throw new HttpError(400, 'capabilities is required');
+  const current = await chatSettings(ctx);
+  const capabilities = { ...current.capabilities };
+  for (const [k, v] of Object.entries(given as Record<string, unknown>)) {
+    if (!CHAT_CAPABILITIES.includes(k as ChatCapability)) throw new HttpError(400, `No capability ${k}`);
+    if (typeof v !== 'boolean') throw new HttpError(400, `${k} must be true or false`);
+    capabilities[k as ChatCapability] = v;
+  }
+  const settings: ChatSettings = { capabilities, updatedAt: ctx.now().toISOString(), updatedBy: owner.login };
+  await ctx.store.putChatSettings(settings);
+  return ok({ settings });
+};
+
+/** The state, in Markdown, for the prompt: with each loop's whole instructions when the chat may change them. */
+async function promptFacts(ctx: Ctx, project: string, settings: ChatSettings, at: number): Promise<string> {
+  const state = await chatState(ctx, project);
+  const facts = chatFacts(state, at);
+  return maskSecrets(can(settings, 'loop-instructions') ? `${facts}\n\n${chatLoopInstructions(state)}` : facts);
+}
+
+/** An answer's text and the changes it proposes (only those the settings allow), its tags resolved. */
+async function answerMessage(ctx: Ctx, project: string, raw: string, extra: Pick<ChatMessage, 'machine' | 'seconds'>): Promise<ChatMessage> {
+  const settings = await chatSettings(ctx);
+  const state = await chatState(ctx, project);
+  const parsed = can(settings, 'loop-instructions') ? chatChangesIn(maskSecrets(raw)) : { text: maskSecrets(raw), changes: [] };
+  const changes = chatChanges(parsed.changes, state, () => randomUUID().slice(0, 8));
+  const text = (parsed.text || (changes.length ? 'Here is the change.' : '')).slice(0, CHAT_LIMITS.answerLength);
+  const refs = chatRefs(text, state, ctx.now().getTime());
+  return { id: randomUUID().slice(0, 8), role: 'agent', text, at: ctx.now().toISOString(), ...extra, ...(refs.length ? { refs } : {}), ...(changes.length ? { changes } : {}) };
+}
+
+/** POST /api/v1/chat/change {"project","thread","message","change","action"}: the person applies or dismisses a proposed change. */
+export const actOnChatChange: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
+  const input: ChatChangeInput = {
+    project: str(raw, 'project', 200),
+    thread: str(raw, 'thread', 64),
+    message: str(raw, 'message', 64),
+    change: str(raw, 'change', 64),
+    action: raw.action === 'apply' || raw.action === 'dismiss' ? raw.action : (() => { throw new HttpError(400, 'action must be apply or dismiss'); })(),
+  };
+  const found = await projectOf(ctx, input.project);
+  const thread = threadOr404(found, input.thread);
+  const message = thread.messages.find((m) => m.id === input.message);
+  const change = message?.changes?.find((c) => c.id === input.change);
+  if (!message || !change) throw new HttpError(404, 'No such change in this chat');
+  if (change.status !== 'proposed') throw new HttpError(409, `This change was ${change.status} already`);
+  const at = ctx.now().toISOString();
+  if (input.action === 'apply') {
+    const loop = await ctx.store.getLoop(change.loop);
+    if (!loop) throw new HttpError(404, `The loop ${change.loopName} is gone`);
+    if (loop.instructionsRev !== change.baseRev) {
+      throw new HttpError(409, `${change.loopName}'s instructions changed since this was written (revision ${change.baseRev}, now ${loop.instructionsRev}): ask for the change again`);
+    }
+    await ctx.store.putLoop({ ...withInstructions(loop, change.text, 'owner', at), updatedAt: at });
+  }
+  const done: ChatChange = { ...change, status: input.action === 'apply' ? 'applied' : 'dismissed', doneAt: at, doneBy: owner.login };
+  const next: ChatThread = {
+    ...thread,
+    messages: thread.messages.map((m) => (m.id === message.id ? { ...m, changes: m.changes!.map((c) => (c.id === change.id ? done : c)) } : m)),
+  };
+  await ctx.store.putTaskProject(withThread(found, next));
+  return ok({ thread: next, change: done });
+};
+
 // ---- The cloud ----
 
 /** The API key cloud answers run on: the Chat tab's, else the site's ANTHROPIC_API_KEY. */
@@ -169,12 +258,13 @@ export interface CloudReply {
 
 /** Asks Claude; tests swap `ask` out. */
 export const chatCloud = {
-  async ask(key: string, prompt: string): Promise<CloudReply> {
+  async ask(key: string, prompt: string, long = false): Promise<CloudReply> {
     const client = new Anthropic({ apiKey: key, timeout: CLOUD_TIMEOUT_MS, maxRetries: 0 });
     try {
       const res = await client.beta.messages.create({
         model: 'claude-opus-5-5',
-        max_tokens: 4000,
+        // A change carries a loop's whole instructions.
+        max_tokens: long ? 16_000 : 4000,
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
         output_config: { effort: 'low' },
@@ -198,11 +288,12 @@ export const listChats: Handler = async (req, ctx) => {
   const name = query(req).get('project')?.trim() || null;
   const projects = await chatProjects(ctx);
   const cloud = await cloudInfo(ctx);
-  if (!name) return ok({ project: null, threads: [], projects, cloud } satisfies ChatResponse);
+  const settings = await chatSettings(ctx);
+  if (!name) return ok({ project: null, threads: [], projects, cloud, settings } satisfies ChatResponse);
   const p = await projectOf(ctx, name);
   const now = ctx.now().getTime();
   const threads = (p.chats ?? []).map((t) => settle(t, now));
-  return ok({ project: p.project, threads, projects, cloud } satisfies ChatResponse);
+  return ok({ project: p.project, threads, projects, cloud, settings } satisfies ChatResponse);
 };
 
 /** POST /api/v1/chat {"project","thread"?,"text"}: the person asks; the question goes to a PC's inbox. */
@@ -228,7 +319,7 @@ export const askChat: Handler = async (req, ctx) => {
     const noPc = `No PC can answer for ${found.project}: that takes a PC with a session of the project and messages on (agentctl install --allow-messages)`;
     if (input.where === 'pc') throw new HttpError(409, noPc);
     if (!(await cloudKey(ctx))) {
-      throw new HttpError(409, input.where === 'cloud' ? 'The cloud needs an API key: set one with "Cloud key" on the Chat tab' : `${noPc}, and the cloud needs an API key ("Cloud key" on the Chat tab)`);
+      throw new HttpError(409, input.where === 'cloud' ? 'The cloud needs an API key: set one in Settings on the Chat tab' : `${noPc}, and the cloud needs an API key (Settings on the Chat tab)`);
     }
     thread = {
       ...thread,
@@ -299,10 +390,11 @@ export const answerCloud: Handler = async (req, ctx) => {
   const started = ctx.now();
   await ctx.store.putTaskProject(withThread(found, { ...thread, pending: { ...p, startedAt: started.toISOString() } }));
   let reply: CloudReply;
-  if (!key) reply = { text: null, failed: 'The cloud needs an API key: set one with "Cloud key" on the Chat tab' };
+  if (!key) reply = { text: null, failed: 'The cloud needs an API key: set one in Settings on the Chat tab' };
   else {
-    const facts = maskSecrets(chatFacts(await chatState(ctx, found.project), started.getTime()));
-    reply = await chatCloud.ask(key.key, chatPrompt(found.project, thread, question, facts, false, started.toISOString(), true));
+    const settings = await chatSettings(ctx);
+    const facts = await promptFacts(ctx, found.project, settings, started.getTime());
+    reply = await chatCloud.ask(key.key, chatPrompt(found.project, thread, question, facts, false, started.toISOString(), true, settings), can(settings, 'loop-instructions'));
   }
   // The thread as it is now: the person may have deleted it meanwhile.
   const now = await projectOf(ctx, found.project);
@@ -311,10 +403,8 @@ export const answerCloud: Handler = async (req, ctx) => {
   const at = ctx.now().toISOString();
   let next: ChatThread;
   if (reply.text) {
-    const text = maskSecrets(reply.text).slice(0, CHAT_LIMITS.answerLength);
-    const refs = chatRefs(text, await chatState(ctx, found.project), ctx.now().getTime());
     const seconds = Math.round((ctx.now().getTime() - started.getTime()) / 1000);
-    const answer: ChatMessage = { id: randomUUID().slice(0, 8), role: 'agent', text, at, machine: CHAT_CLOUD, seconds, ...(refs.length ? { refs } : {}) };
+    const answer = await answerMessage(ctx, found.project, reply.text, { machine: CHAT_CLOUD, seconds });
     next = { ...current, messages: [...current.messages, answer], pending: null, failed: null, updatedAt: at };
   } else {
     next = { ...current, pending: null, failed: maskSecrets(reply.failed ?? 'The cloud gave no answer'), updatedAt: at };
@@ -363,20 +453,39 @@ const CLOUD_RULES = RULES.replace(
   ' (you can\'t see the project\'s files from here; if the question needs them, say so: a PC with a session of the project can answer it)',
 ).replace(/You change nothing and run nothing: you can only read \(Read, Grep, Glob\)\./, 'You change nothing and run nothing.');
 
+const LOOP_INSTRUCTIONS_RULE =
+  `- You may change a loop's instructions: the person turned that on. Do it only when they ask for a change, or agree to one you suggested; ` +
+  `when unsure what they want, ask first. To change them, say in a line or two what you changed, then end your answer with the loop's ` +
+  `whole new instructions between two lines of their own: [[change:loop-instructions:<loop id>]] and [[/change]]. Start from the text under ` +
+  `"Loop instructions in force", keep every rule that still applies, and change only what was agreed. One block per loop. The page shows ` +
+  `the person the change, and it's applied only when they click Apply: so say it's ready to apply, not that it's done. ` +
+  `Apart from that, the rule above, that you change nothing, holds.`;
+
+/** The changes an earlier answer proposed, and what became of them, for the chat so far. */
+const changesNote = (m: ChatMessage) =>
+  (m.changes ?? []).map((c) => `\n(You proposed new instructions for [[loop:${c.loop}]]: ${c.status === 'proposed' ? 'not applied yet' : c.status}.)`).join('');
+
+/** The rules a chat answers by: with a line for each capability turned on. */
+function chatRules(cloud: boolean, settings: ChatSettings): string {
+  const base = cloud ? CLOUD_RULES : RULES;
+  return can(settings, 'loop-instructions') ? `${base}\n${LOOP_INSTRUCTIONS_RULE}` : base;
+}
+
 /** What the session is asked: who it is, the rules, the state now, the thread so far (new sessions only) and the question. */
-export function chatPrompt(project: string, thread: ChatThread, question: ChatMessage, facts: string, resumed: boolean, at: string, cloud = false): string {
+export function chatPrompt(project: string, thread: ChatThread, question: ChatMessage, facts: string, resumed: boolean, at: string, cloud = false, settings: ChatSettings = CHAT_SETTINGS_DEFAULT): string {
   const state = `## The manager's state of ${project} now (${at.slice(0, 16).replace('T', ' ')} UTC)\n${facts}`;
-  if (resumed) return `${state}\n\n## The person's next question\n${question.text}`;
+  // A resumed session has the rules from its start: those turned on since come again.
+  if (resumed) return `${can(settings, 'loop-instructions') ? `## Rules now\n${LOOP_INSTRUCTIONS_RULE}\n\n` : ''}${state}\n\n## The person's next question\n${question.text}`;
   const earlier = thread.messages.filter((m) => m.id !== question.id).slice(-12);
   const history = earlier.length
-    ? `\n\n## The chat so far\n${earlier.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.text}`).join('\n\n')}`
+    ? `\n\n## The chat so far\n${earlier.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.text}${changesNote(m)}`).join('\n\n')}`
     : '';
   return (
     `You are the agent for the project ${project}, answering its owner in a chat on the Chat tab of Agent Manager Delux: the dashboard ` +
     `where they follow the AI agents (Claude Code sessions, some running as loops) that work on their projects, the tasks those work from, ` +
     `and the questions agents ask them (feedback requests). You are none of those agents. ` +
     (cloud ? `You run in the cloud, away from the project's files.\n\n` : `You are in the project's folder.\n\n`) +
-    `## Rules\n${cloud ? CLOUD_RULES : RULES}\n\n${state}${history}\n\n## The person's question\n${question.text}`
+    `## Rules\n${chatRules(cloud, settings)}\n\n${state}${history}\n\n## The person's question\n${question.text}`
   );
 }
 
@@ -393,8 +502,9 @@ export const chatJob: Handler = async (req, ctx) => {
   const machine = params.get('machine')?.trim() || p.machine;
   // fresh=1: the session to resume couldn't be, so the PC starts a new one.
   const resume = !params.get('fresh') && thread.sessionId && thread.machine === machine ? thread.sessionId : null;
-  const facts = maskSecrets(chatFacts(await chatState(ctx, found.project), ctx.now().getTime()));
-  const body: ChatJob = { prompt: chatPrompt(found.project, thread, question, facts, resume !== null, ctx.now().toISOString()), resume, apiKey: await reviewsKeyFor(ctx) };
+  const settings = await chatSettings(ctx);
+  const facts = await promptFacts(ctx, found.project, settings, ctx.now().getTime());
+  const body: ChatJob = { prompt: chatPrompt(found.project, thread, question, facts, resume !== null, ctx.now().toISOString(), false, settings), resume, apiKey: await reviewsKeyFor(ctx) };
   return ok(body);
 };
 
@@ -407,7 +517,7 @@ export const answerChat: Handler = async (req, ctx) => {
     thread: str(raw, 'thread', 64),
     question: str(raw, 'question', 64),
     machine: str(raw, 'machine', 200),
-    text: str(raw, 'text', CHAT_LIMITS.answerLength * 2, false) || undefined,
+    text: str(raw, 'text', CHAT_LIMITS.answerLength * 2 + CHAT_LIMITS.changeLength * CHAT_LIMITS.changesPerAnswer, false) || undefined,
     failed: str(raw, 'failed', 2000, false) || undefined,
     sessionId: typeof raw.sessionId === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(raw.sessionId) ? raw.sessionId : null,
     seconds: typeof raw.seconds === 'number' && Number.isFinite(raw.seconds) ? Math.max(0, Math.round(raw.seconds)) : null,
@@ -421,9 +531,7 @@ export const answerChat: Handler = async (req, ctx) => {
   const at = ctx.now().toISOString();
   let next: ChatThread;
   if (input.text) {
-    const text = maskSecrets(input.text).slice(0, CHAT_LIMITS.answerLength);
-    const refs = chatRefs(text, await chatState(ctx, found.project), ctx.now().getTime());
-    const answer: ChatMessage = { id: randomUUID().slice(0, 8), role: 'agent', text, at, machine: input.machine, seconds: input.seconds ?? null, ...(refs.length ? { refs } : {}) };
+    const answer = await answerMessage(ctx, found.project, input.text, { machine: input.machine, seconds: input.seconds ?? null });
     next = { ...thread, messages: [...thread.messages, answer], pending: null, failed: null, updatedAt: at, sessionId: input.sessionId ?? null, machine: input.sessionId ? input.machine : null };
   } else {
     next = { ...thread, pending: null, failed: maskSecrets(input.failed!), updatedAt: at };

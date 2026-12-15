@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatJob, type ChatResponse, type CreateKeyResponse, type InboxResponse } from '@agent-manager-delux/shared';
+import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatChange, type ChatJob, type ChatThread, type ChatResponse, type CreateKeyResponse, type InboxResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
-import { answerChat, answerCloud, askChat, chatCloud, chatJob, deleteChat, listChats, setChatKey } from '../src/handlers/chat';
+import { actOnChatChange, answerChat, answerCloud, askChat, chatCloud, chatJob, deleteChat, listChats, setChatKey, setChatSettings } from '../src/handlers/chat';
+import { startLoopRun, updateLoop } from '../src/handlers/loops';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { ackMessage, inbox } from '../src/handlers/messages';
@@ -121,6 +122,79 @@ describe('chat', () => {
       chatCloud.ask = realAsk;
     });
     const setKey = (k: string) => call(setChatKey, 'POST', '/api/v1/chat/key', { owner: true, body: { key: k } });
+
+    describe('changing loop instructions', () => {
+      let loopId: string;
+      let reply: string;
+      beforeEach(async () => {
+        await setKey(KEY);
+        loopId = ((await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Dev loop', cadenceSeconds: 1800, instructions: 'Work the queue.\nRun the tests.' } })).body as { stored: { id: string } }).stored.id;
+        reply = '';
+        chatCloud.ask = async (_key, prompt) => {
+          prompts.push(prompt);
+          return { text: reply, failed: null };
+        };
+      });
+      const settings = (capabilities: Record<string, unknown>) => call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { capabilities } });
+      const askAndAnswer = async (text: string) => {
+        const { thread } = (await ask({ text, where: 'cloud' })).body as ChatAskResponse;
+        return ((await cloud(thread.id)).body as { thread: ChatThread }).thread;
+      };
+      const block = (loop: string) => `I added a lint step to [[loop:${loopId}]].\n\n[[change:loop-instructions:${loop}]]\nWork the queue.\nRun the tests.\nRun the linter.\n[[/change]]`;
+
+      it('is off at first: no instructions in the prompt, and blocks stay text', async () => {
+        expect((await chats()).settings).toEqual({ capabilities: {}, updatedAt: null, updatedBy: null });
+        reply = block(loopId);
+        const t = await askAndAnswer('Add a lint step to the dev loop');
+        expect(prompts[0]).not.toContain('Loop instructions in force');
+        expect(prompts[0]).not.toContain('[[change:loop-instructions');
+        expect(t.messages[1]!.changes).toBeUndefined();
+      });
+
+      it('proposes a change the person applies, and the loop gets it', async () => {
+        expect((await settings({ nope: true })).status).toBe(400);
+        expect((await settings({ 'loop-instructions': true })).status).toBe(200);
+        expect((await chats()).settings!.capabilities).toEqual({ 'loop-instructions': true });
+        reply = block('Dev loop');
+        const t = await askAndAnswer('Add a lint step to the dev loop');
+        expect(prompts[0]).toContain('[[change:loop-instructions:<loop id>]]');
+        expect(prompts[0]).toContain(`#### [[loop:${loopId}]] "Dev loop", revision 1\nWork the queue.\nRun the tests.`);
+        const answer = t.messages[1]!;
+        expect(answer.text).toBe(`I added a lint step to [[loop:${loopId}]].`);
+        expect(answer.changes).toEqual([
+          expect.objectContaining({ kind: 'loop-instructions', loop: loopId, loopName: 'Dev loop', before: 'Work the queue.\nRun the tests.', baseRev: 1, status: 'proposed', text: 'Work the queue.\nRun the tests.\nRun the linter.' }),
+        ]);
+        const change = (action: string) => call(actOnChatChange, 'POST', '/api/v1/chat/change', { owner: true, body: { project: PROJECT, thread: t.id, message: answer.id, change: answer.changes![0]!.id, action } });
+        const applied = await change('apply');
+        expect(applied.status).toBe(200);
+        expect((applied.body as { change: ChatChange }).change).toMatchObject({ status: 'applied', doneBy: OWNER });
+        const loop = (await ctx.store.getLoop(loopId))!;
+        expect(loop).toMatchObject({ instructions: 'Work the queue.\nRun the tests.\nRun the linter.', instructionsRev: 2, instructionsBy: 'owner' });
+        expect((await change('dismiss')).status).toBe(409);
+
+        // A follow-up's prompt says what became of it.
+        reply = 'Done.';
+        await cloud(((await ask({ thread: t.id, text: 'Thanks', where: 'cloud' })).body as ChatAskResponse).thread.id);
+        expect(prompts.at(-1)).toContain(`(You proposed new instructions for [[loop:${loopId}]]: applied.)`);
+      });
+
+      it("won't apply over instructions changed since", async () => {
+        await settings({ 'loop-instructions': true });
+        reply = block(loopId);
+        const t = await askAndAnswer('Add a lint step');
+        await call(updateLoop, 'POST', '/api/v1/loops/update', { owner: true, body: { id: loopId, instructions: 'Something else.' } });
+        const res = await call(actOnChatChange, 'POST', '/api/v1/chat/change', { owner: true, body: { project: PROJECT, thread: t.id, message: t.messages[1]!.id, change: t.messages[1]!.changes![0]!.id, action: 'apply' } });
+        expect(res.status).toBe(409);
+        expect((await ctx.store.getLoop(loopId))!.instructions).toBe('Something else.');
+      });
+
+      it('drops a change for a loop it doesn\'t know', async () => {
+        await settings({ 'loop-instructions': true });
+        reply = block('No such loop');
+        const t = await askAndAnswer('Add a lint step');
+        expect(t.messages[1]!.changes).toBeUndefined();
+      });
+    });
     const cloud = (thread: string) => call(answerCloud, 'POST', '/api/v1/chat/cloud', { owner: true, body: { project: PROJECT, thread } });
 
     it('needs a key, which is kept but never sent back', async () => {
