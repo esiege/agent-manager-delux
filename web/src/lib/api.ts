@@ -6,6 +6,8 @@ import {
   type ChatChange,
   type ChatChangeInput,
   type ChatCloud,
+  type ChatEditInput,
+  type ChatStopResponse,
   type ChatSettings,
   type ChatSettingsInput,
   type ChatThread,
@@ -250,6 +252,11 @@ export const api = {
   setChatSettings: (capabilities: ChatSettingsInput['capabilities']) => request<{ settings: ChatSettings }>('/chat/settings', { method: 'POST', body: { capabilities } }),
   /** Applies or dismisses a change an answer proposed. */
   actOnChatChange: (input: ChatChangeInput) => request<{ thread: ChatThread; change: ChatChange }>('/chat/change', { method: 'POST', body: input }),
+  /** Stops the question waiting; the queued messages come back, for the input box. */
+  stopChat: (project: string, thread: string) => request<ChatStopResponse>('/chat/stop', { method: 'POST', body: { project, thread } }),
+  /** Rewrites a question: the chat goes back to it and asks again. */
+  editChat: (input: ChatEditInput) => request<ChatAskResponse>('/chat/edit', { method: 'POST', body: input }),
+  unqueueChat: (project: string, thread: string, id: string) => request<{ thread: ChatThread }>('/chat/unqueue', { method: 'POST', body: { project, thread, id } }),
   deleteChat: (project: string, thread: string) => request<{ ok: true }>('/chat/delete', { method: 'POST', body: { project, thread } }),
   feedback: (signal?: AbortSignal) => request<FeedbackListResponse>('/feedback', { signal }),
   /** With tasks, the tasks their change notes name too, for the Releases tab's links. */

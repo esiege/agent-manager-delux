@@ -13,6 +13,7 @@ import {
   CHAT_CLOUD,
   CHAT_LIMITS,
   CHAT_SETTINGS_DEFAULT,
+  CHAT_STOPPED,
   CHAT_WHERE,
   chatChanges,
   chatChangesIn,
@@ -31,6 +32,9 @@ import {
   type ChatCapability,
   type ChatChange,
   type ChatChangeInput,
+  type ChatEditInput,
+  type ChatQueued,
+  type ChatStopResponse,
   type ChatSettings,
   type ChatCloud,
   type ChatWhere,
@@ -296,7 +300,105 @@ export const listChats: Handler = async (req, ctx) => {
   return ok({ project: p.project, threads, projects, cloud, settings } satisfies ChatResponse);
 };
 
-/** POST /api/v1/chat {"project","thread"?,"text"}: the person asks; the question goes to a PC's inbox. */
+interface Dispatched {
+  thread: ChatThread;
+  delivery: string;
+  cloud: boolean;
+  /** The inbox message that carries it to a PC. */
+  message: AgentMessage | null;
+}
+
+/**
+ * Adds the question to the thread and sends it: to a PC's inbox, or to wait for the cloud (the page asks
+ * POST /chat/cloud). Throws when nothing can answer it. Saves nothing: the caller does.
+ */
+async function dispatch(ctx: Ctx, project: string, thread: ChatThread, question: ChatMessage, where: ChatWhere): Promise<Dispatched> {
+  const now = ctx.now();
+  const at = now.toISOString();
+  const agent = where === 'cloud' ? null : await answerer(ctx, project, thread.machine);
+  if (!agent) {
+    const noPc = `No PC can answer for ${project}: that takes a PC with a session of the project and messages on (agentctl install --allow-messages)`;
+    if (where === 'pc') throw new HttpError(409, noPc);
+    if (!(await cloudKey(ctx))) {
+      throw new HttpError(409, where === 'cloud' ? 'The cloud needs an API key: set one in Settings on the Chat tab' : `${noPc}, and the cloud needs an API key (Settings on the Chat tab)`);
+    }
+    const why = where === 'cloud' ? '' : ' (no PC with a session of the project is on)';
+    return {
+      thread: {
+        ...thread,
+        messages: [...thread.messages, question],
+        pending: { question: question.id, askedAt: at, machine: CHAT_CLOUD, agentId: '', messageId: '', startedAt: null, cloud: true },
+        failed: null,
+        updatedAt: at,
+        sessionId: null,
+        machine: null,
+      },
+      delivery: `Asked in the cloud${why}: Claude answers from the manager's state, without the project's files.`,
+      cloud: true,
+      message: null,
+    };
+  }
+  const message: AgentMessage = {
+    id: randomUUID(),
+    agentId: agent.id,
+    machine: agent.machine,
+    keyName: agent.keyName,
+    text: `Chat question for ${project}`,
+    from: question.by ?? thread.by,
+    createdAt: at,
+    expiresAt: new Date(now.getTime() + CHAT_LIMITS.pickUpMs).toISOString(),
+    status: 'pending',
+    doneAt: null,
+    reason: null,
+    chat: { project, thread: thread.id, question: question.id },
+  };
+  // A follow-up on another PC can't resume the session that answered before.
+  const samePc = thread.machine === agent.machine;
+  return {
+    thread: {
+      ...thread,
+      messages: [...thread.messages, question],
+      pending: { question: question.id, askedAt: at, machine: agent.machine, agentId: agent.id, messageId: message.id, startedAt: null },
+      failed: null,
+      updatedAt: at,
+      ...(samePc ? {} : { sessionId: null, machine: null }),
+    },
+    delivery: `Asked on ${agent.machine}: a read-only session there answers from the project's folder, usually within a minute or two.`,
+    cloud: false,
+    message,
+  };
+}
+
+/** The queued messages as one question, the latest's "where" for all. */
+function fromQueue(queue: ChatQueued[]): { question: ChatMessage; where: ChatWhere } | null {
+  const last = queue.at(-1);
+  if (!last) return null;
+  const text = queue.map((q) => q.text).join('\n\n').slice(0, CHAT_LIMITS.questionLength * 2);
+  return { question: { id: randomUUID().slice(0, 8), role: 'user', text, at: last.at, by: last.by }, where: last.where };
+}
+
+/** The thread, its question settled: with the queue sent as the next question, if it has one. Saves it. */
+async function saveAndDrain(ctx: Ctx, found: TaskProject, thread: ChatThread): Promise<ChatThread> {
+  const next = fromQueue(thread.pending ? [] : (thread.queue ?? []));
+  if (!next) {
+    await ctx.store.putTaskProject(withThread(found, thread));
+    return thread;
+  }
+  const emptied = { ...thread, queue: [] };
+  let sent: Dispatched;
+  try {
+    sent = await dispatch(ctx, found.project, emptied, next.question, next.where);
+  } catch (e) {
+    const failed = { ...emptied, messages: [...emptied.messages, next.question], failed: (e as Error).message, updatedAt: ctx.now().toISOString() };
+    await ctx.store.putTaskProject(withThread(found, failed));
+    return failed;
+  }
+  await ctx.store.putTaskProject(withThread(found, sent.thread));
+  if (sent.message) await ctx.store.putMessage(sent.message);
+  return sent.thread;
+}
+
+/** POST /api/v1/chat {"project","thread"?,"text"}: the person asks; the question goes to a PC's inbox, or the cloud. While one waits, it's queued. */
 export const askChat: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const raw = (readJson(req, MAX_BODY) ?? {}) as Record<string, unknown>;
@@ -309,59 +411,101 @@ export const askChat: Handler = async (req, ctx) => {
   const found = await projectOf(ctx, input.project);
   const now = ctx.now();
   const at = now.toISOString();
-  let thread: ChatThread = input.thread
+  const thread: ChatThread = input.thread
     ? settle(threadOr404(found, input.thread), now.getTime())
     : { id: randomUUID().slice(0, 8), title: chatTitle(input.text), by: owner.login, createdAt: at, updatedAt: at, messages: [], pending: null, failed: null, sessionId: null, machine: null };
-  if (thread.pending) throw new HttpError(409, 'The last question in this chat is still waiting for its answer');
-  const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', text: maskSecrets(input.text), at, by: owner.login };
-  const agent = input.where === 'cloud' ? null : await answerer(ctx, found.project, thread.machine);
-  if (!agent) {
-    const noPc = `No PC can answer for ${found.project}: that takes a PC with a session of the project and messages on (agentctl install --allow-messages)`;
-    if (input.where === 'pc') throw new HttpError(409, noPc);
-    if (!(await cloudKey(ctx))) {
-      throw new HttpError(409, input.where === 'cloud' ? 'The cloud needs an API key: set one in Settings on the Chat tab' : `${noPc}, and the cloud needs an API key (Settings on the Chat tab)`);
-    }
-    thread = {
-      ...thread,
-      messages: [...thread.messages, question],
-      pending: { question: question.id, askedAt: at, machine: CHAT_CLOUD, agentId: '', messageId: '', startedAt: null, cloud: true },
-      failed: null,
-      updatedAt: at,
-      sessionId: null,
-      machine: null,
-    };
-    await ctx.store.putTaskProject(withThread(found, thread));
-    const why = input.where === 'cloud' ? '' : ' (no PC with a session of the project is on)';
-    return ok({ thread, delivery: `Asked in the cloud${why}: Claude answers from the manager's state, without the project's files.`, cloud: true } satisfies ChatAskResponse, 201);
+  const text = maskSecrets(input.text);
+  const where = input.where ?? 'auto';
+  if (thread.pending) {
+    const queue = thread.queue ?? [];
+    if (queue.length >= CHAT_LIMITS.queued) throw new HttpError(409, `${CHAT_LIMITS.queued} messages are queued already: wait for the answer, or stop it`);
+    const queued: ChatThread = { ...thread, queue: [...queue, { id: randomUUID().slice(0, 8), text, at, by: owner.login, where }], updatedAt: at };
+    await ctx.store.putTaskProject(withThread(found, queued));
+    return ok({ thread: queued, delivery: 'Queued: it goes out when the answer comes.', queued: true } satisfies ChatAskResponse, 201);
   }
-  const message: AgentMessage = {
-    id: randomUUID(),
-    agentId: agent.id,
-    machine: agent.machine,
-    keyName: agent.keyName,
-    text: `Chat question for ${found.project}`,
-    from: owner.login,
-    createdAt: at,
-    expiresAt: new Date(now.getTime() + CHAT_LIMITS.pickUpMs).toISOString(),
-    status: 'pending',
-    doneAt: null,
-    reason: null,
-    chat: { project: found.project, thread: thread.id, question: question.id },
+  // Anything still queued (its question failed meanwhile) goes out with this one.
+  const all = fromQueue([...(thread.queue ?? []), { id: '', text, at, by: owner.login, where }])!;
+  const sent = await dispatch(ctx, found.project, { ...thread, queue: [] }, all.question, where);
+  await ctx.store.putTaskProject(withThread(found, sent.thread));
+  if (sent.message) await ctx.store.putMessage(sent.message);
+  return ok({ thread: sent.thread, delivery: sent.delivery, ...(sent.cloud ? { cloud: true } : {}) } satisfies ChatAskResponse, 201);
+};
+
+/** The thread with its waiting question stopped: a late answer to it is dropped. */
+function stopped(thread: ChatThread, at: string): ChatThread {
+  if (!thread.pending) return thread;
+  return { ...thread, pending: null, failed: CHAT_STOPPED, stopped: thread.pending.question, updatedAt: at };
+}
+
+/** The inbox message carrying a question no PC picked up yet is called off. */
+async function callOff(ctx: Ctx, thread: ChatThread, at: string): Promise<void> {
+  const p = thread.pending;
+  if (!p?.messageId || p.startedAt) return;
+  const m = await ctx.store.getMessage(p.machine, p.messageId);
+  if (m?.status === 'pending') await ctx.store.putMessage({ ...m, status: 'failed', doneAt: at, reason: 'Stopped on the Chat tab' });
+}
+
+/** POST /api/v1/chat/stop {"project","thread"}: stops the question waiting; the queued messages come back for the input box. */
+export const stopChat: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
+  const found = await projectOf(ctx, str(raw, 'project', 200));
+  const thread = threadOr404(found, str(raw, 'thread', 64));
+  const at = ctx.now().toISOString();
+  await callOff(ctx, thread, at);
+  const queued = (thread.queue ?? []).map((q) => q.text);
+  const next = { ...stopped(thread, at), queue: [] };
+  await ctx.store.putTaskProject(withThread(found, next));
+  return ok({ thread: next, queued } satisfies ChatStopResponse);
+};
+
+/** POST /api/v1/chat/unqueue {"project","thread","id"}: takes a queued message out. */
+export const unqueueChat: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
+  const found = await projectOf(ctx, str(raw, 'project', 200));
+  const thread = threadOr404(found, str(raw, 'thread', 64));
+  const id = str(raw, 'id', 64);
+  const next = { ...thread, queue: (thread.queue ?? []).filter((q) => q.id !== id) };
+  await ctx.store.putTaskProject(withThread(found, next));
+  return ok({ thread: next });
+};
+
+/**
+ * POST /api/v1/chat/edit {"project","thread","message","text","where"?}: the person rewrites a question of theirs.
+ * The chat goes back to it (what came after is dropped, a question waiting is stopped) and asks it again, in a fresh session.
+ */
+export const editChat: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, MAX_BODY) ?? {}) as Record<string, unknown>;
+  const input: ChatEditInput = {
+    project: str(raw, 'project', 200),
+    thread: str(raw, 'thread', 64),
+    message: str(raw, 'message', 64),
+    text: str(raw, 'text', CHAT_LIMITS.questionLength),
+    where: CHAT_WHERE.includes(raw.where as ChatWhere) ? (raw.where as ChatWhere) : 'auto',
   };
-  // A follow-up on another PC can't resume the session that answered before.
-  const samePc = thread.machine === agent.machine;
-  thread = {
-    ...thread,
-    messages: [...thread.messages, question],
-    pending: { question: question.id, askedAt: at, machine: agent.machine, agentId: agent.id, messageId: message.id, startedAt: null },
+  const found = await projectOf(ctx, input.project);
+  const thread = threadOr404(found, input.thread);
+  const index = thread.messages.findIndex((m) => m.id === input.message);
+  if (index < 0 || thread.messages[index]!.role !== 'user') throw new HttpError(404, 'No such question in this chat');
+  const at = ctx.now().toISOString();
+  await callOff(ctx, thread, at);
+  // The session that answered has seen what came after: the chat starts a fresh one, from the chat so far.
+  const back: ChatThread = {
+    ...stopped(thread, at),
+    messages: thread.messages.slice(0, index),
     failed: null,
-    updatedAt: at,
-    ...(samePc ? {} : { sessionId: null, machine: null }),
+    sessionId: null,
+    machine: null,
+    queue: [],
+    ...(index === 0 ? { title: chatTitle(input.text) } : {}),
   };
-  await ctx.store.putTaskProject(withThread(found, thread));
-  await ctx.store.putMessage(message);
-  const delivery = `Asked on ${agent.machine}: a read-only session there answers from the project's folder, usually within a minute or two.`;
-  return ok({ thread, delivery } satisfies ChatAskResponse, 201);
+  const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', text: maskSecrets(input.text), at, by: owner.login };
+  const sent = await dispatch(ctx, found.project, back, question, input.where ?? 'auto');
+  await ctx.store.putTaskProject(withThread(found, sent.thread));
+  if (sent.message) await ctx.store.putMessage(sent.message);
+  return ok({ thread: sent.thread, delivery: sent.delivery, ...(sent.cloud ? { cloud: true } : {}) } satisfies ChatAskResponse);
 };
 
 /** POST /api/v1/chat/delete {"project","thread"}: the person drops a thread. */
@@ -409,8 +553,7 @@ export const answerCloud: Handler = async (req, ctx) => {
   } else {
     next = { ...current, pending: null, failed: maskSecrets(reply.failed ?? 'The cloud gave no answer'), updatedAt: at };
   }
-  await ctx.store.putTaskProject(withThread(now, next));
-  return ok({ ok: true, thread: next });
+  return ok({ ok: true, thread: await saveAndDrain(ctx, now, next) });
 };
 
 /** POST /api/v1/chat/key {"key"}: the API key cloud answers run on; an empty key removes it. Never sent back. */
@@ -434,7 +577,7 @@ export async function chatPickedUp(ctx: Ctx, m: AgentMessage): Promise<void> {
     m.status === 'delivered'
       ? { ...thread, pending: { ...thread.pending, startedAt: at } }
       : { ...thread, pending: null, failed: `${m.machine} couldn't answer: ${m.reason ?? 'no reason given'}`, updatedAt: at };
-  await ctx.store.putTaskProject(withThread(found, next));
+  await saveAndDrain(ctx, found, next);
 }
 
 const RULES =
@@ -528,6 +671,7 @@ export const answerChat: Handler = async (req, ctx) => {
   // Called off, or failed by the clock meanwhile: the late answer still shows, as long as it's the latest question's.
   const last = thread.messages.filter((m) => m.role === 'user').at(-1);
   if (thread.pending?.question !== input.question && last?.id !== input.question) throw new HttpError(409, 'This is not the latest question of the chat');
+  if (thread.stopped === input.question) throw new HttpError(409, 'The person stopped this question');
   const at = ctx.now().toISOString();
   let next: ChatThread;
   if (input.text) {
@@ -536,6 +680,5 @@ export const answerChat: Handler = async (req, ctx) => {
   } else {
     next = { ...thread, pending: null, failed: maskSecrets(input.failed!), updatedAt: at };
   }
-  await ctx.store.putTaskProject(withThread(found, next));
-  return ok({ ok: true, thread: next });
+  return ok({ ok: true, thread: await saveAndDrain(ctx, found, next) });
 };
