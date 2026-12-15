@@ -637,6 +637,13 @@ export class CosmosStore implements Store {
   async putLoopDrafts(drafts: LoopDraft[]) {
     await (await this.c('settings')).items.upsert({ id: LOOP_DRAFTS_ID, drafts });
   }
+  async getChatKey() {
+    const doc = await this.read<{ id: string; record: ChatKeyRecord | null }>('settings', CHAT_KEY_ID, CHAT_KEY_ID);
+    return doc?.record ?? null;
+  }
+  async putChatKey(record: ChatKeyRecord | null) {
+    await (await this.c('settings')).items.upsert({ id: CHAT_KEY_ID, record });
+  }
   async getSubscriptions() {
     const doc = await this.read<{ id: string; record: SubscriptionsRecord }>('settings', SUBSCRIPTIONS_ID, SUBSCRIPTIONS_ID);
     return doc?.record ?? null;
@@ -679,6 +686,8 @@ const MACHINE_NAMES_ID = 'machine-names';
 const LOCK_LABELS_ID = 'lock-labels';
 const PROJECT_SETTINGS_ID = 'project-settings';
 const LOOP_DRAFTS_ID = 'loop-drafts';
+const CHAT_KEY_ID = 'chat-key';
+type ChatKeyRecord = import('@agent-manager-delux/shared').ChatKeyRecord;
 const RELEASE_SETTINGS_ID = 'release-settings';
 const SUBSCRIPTIONS_ID = 'subscriptions';
 const SUBSCRIPTION_USAGE_ID = 'subscription-usage';

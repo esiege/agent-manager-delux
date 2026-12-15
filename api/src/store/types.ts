@@ -244,6 +244,9 @@ export interface Store {
 
   /** New loops made on the Loops tab, newest first (loopDraft.ts). */
   getLoopDrafts(): Promise<LoopDraft[]>;
+  /** The API key Chat tab answers in the cloud run on (handlers/chat.ts); null when none is set there. */
+  getChatKey(): Promise<import('@agent-manager-delux/shared').ChatKeyRecord | null>;
+  putChatKey(record: import('@agent-manager-delux/shared').ChatKeyRecord | null): Promise<void>;
   putLoopDrafts(drafts: LoopDraft[]): Promise<void>;
 
   /** The owner's subscriptions (subscriptions.ts); null until first saved. */

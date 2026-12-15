@@ -89,6 +89,7 @@ export interface Snapshot {
   projectSettings?: ProjectSettingsRecord[];
   releaseSettings?: ReleaseSettingsRecord[];
   loopDrafts?: LoopDraft[];
+  chatKey?: import('@agent-manager-delux/shared').ChatKeyRecord | null;
   subscriptions?: SubscriptionsRecord | null;
   subscriptionUsage?: SubscriptionUsage[];
   subscriptionHistory?: SubscriptionHistory[];
@@ -120,6 +121,7 @@ export class MemoryStore implements Store {
   private projectSettings: ProjectSettingsRecord[] = [];
   private releaseSettings: ReleaseSettingsRecord[] = [];
   private loopDrafts: LoopDraft[] = [];
+  private chatKey: import('@agent-manager-delux/shared').ChatKeyRecord | null = null;
   private subscriptions: SubscriptionsRecord | null = null;
   private subscriptionUsage: SubscriptionUsage[] = [];
   private subscriptionHistory: SubscriptionHistory[] = [];
@@ -155,6 +157,7 @@ export class MemoryStore implements Store {
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
       this.loopDrafts = snap.loopDrafts ?? [];
+      this.chatKey = snap.chatKey ?? null;
       this.subscriptions = snap.subscriptions ?? null;
       this.subscriptionUsage = snap.subscriptionUsage ?? [];
       this.subscriptionHistory = snap.subscriptionHistory ?? [];
@@ -202,6 +205,7 @@ export class MemoryStore implements Store {
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
       loopDrafts: this.loopDrafts,
+      chatKey: this.chatKey,
       subscriptions: this.subscriptions,
       subscriptionUsage: this.subscriptionUsage,
       subscriptionHistory: this.subscriptionHistory,
@@ -556,6 +560,13 @@ export class MemoryStore implements Store {
   }
   async putLoopDrafts(drafts: LoopDraft[]) {
     this.loopDrafts = structuredClone(drafts);
+    this.save();
+  }
+  async getChatKey() {
+    return this.chatKey ? structuredClone(this.chatKey) : null;
+  }
+  async putChatKey(record: import('@agent-manager-delux/shared').ChatKeyRecord | null) {
+    this.chatKey = record ? structuredClone(record) : null;
     this.save();
   }
   async getSubscriptions() {

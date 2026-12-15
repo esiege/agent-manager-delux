@@ -3,7 +3,9 @@
 import {
   type AgentctlStatusResponse,
   type ChatAskResponse,
+  type ChatCloud,
   type ChatResponse,
+  type ChatWhere,
   type CrashDetailResponse,
   type CrashesResponse,
   type MachineNamesResponse,
@@ -233,8 +235,12 @@ export const api = {
   updateAllPcs: (auto?: boolean) => request<AgentctlUpdateResponse>('/agentctl/update', { method: 'POST', body: auto === undefined ? {} : { auto } }),
   sendMessage: (input: SendMessageInput) => request<SendMessageResponse>('/messages', { method: 'POST', body: input }),
   chats: (project: string | null, signal?: AbortSignal) => request<ChatResponse>(`/chat${project ? `?${new URLSearchParams({ project })}` : ''}`, { signal }),
-  askChat: (project: string, text: string, thread?: string) =>
-    request<ChatAskResponse>('/chat', { method: 'POST', body: { project, text, ...(thread ? { thread } : {}) } }),
+  askChat: (project: string, text: string, thread?: string, where?: ChatWhere) =>
+    request<ChatAskResponse>('/chat', { method: 'POST', body: { project, text, ...(thread ? { thread } : {}), ...(where ? { where } : {}) } }),
+  /** Has the question waiting in the cloud answered: returns when it is (up to about 40 seconds). */
+  answerChatInCloud: (project: string, thread: string) => request<{ ok: true }>('/chat/cloud', { method: 'POST', body: { project, thread } }),
+  /** Sets the API key cloud answers run on; an empty key removes it. */
+  setChatKey: (key: string) => request<{ cloud: ChatCloud }>('/chat/key', { method: 'POST', body: { key } }),
   deleteChat: (project: string, thread: string) => request<{ ok: true }>('/chat/delete', { method: 'POST', body: { project, thread } }),
   feedback: (signal?: AbortSignal) => request<FeedbackListResponse>('/feedback', { signal }),
   /** With tasks, the tasks their change notes name too, for the Releases tab's links. */
