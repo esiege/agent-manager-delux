@@ -105,7 +105,8 @@ function DriveSetup({ view, onSaved }: { view: AssetStorageView; onSaved: (v: As
           <Anchor href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank">Google Drive API</Anchor> for it.
         </List.Item>
         <List.Item>
-          Set up the <Anchor href="https://console.cloud.google.com/auth/overview" target="_blank">OAuth consent screen</Anchor>: External, any app name, your email. Then, under
+          Set up the <Anchor href="https://console.cloud.google.com/auth/overview" target="_blank">OAuth consent screen</Anchor>: External, any app name, your email. On its Branding page, fill in the home page and privacy policy links with{' '}
+          <Code>{`${window.location.origin}/privacy`}</Code> and add <Code>{window.location.host}</Code> as an authorized domain. Then, under
           Audience, press <b>Publish app</b>. While it's in Testing, Google says "Access blocked" to anyone not listed as a test user, and ends the sign-in every 7 days.
         </List.Item>
         <List.Item>

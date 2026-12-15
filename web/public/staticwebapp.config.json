@@ -27,11 +27,13 @@
     { "route": "/answer.html", "allowedRoles": ["anonymous"] },
     { "route": "/assets/*", "allowedRoles": ["anonymous"] },
     { "route": "/favicon.svg", "allowedRoles": ["anonymous"] },
+    { "route": "/privacy", "rewrite": "/privacy.html", "allowedRoles": ["anonymous"] },
+    { "route": "/privacy.html", "allowedRoles": ["anonymous"] },
     { "route": "/*", "allowedRoles": ["authenticated"] }
   ],
   "navigationFallback": {
     "rewrite": "/index.html",
-    "exclude": ["/api/*", "/instructions.md", "/update.md", "/performance.md", "/agentctl.js", "/answer.html", "/assets/*", "/.auth/*", "/favicon.svg"]
+    "exclude": ["/api/*", "/instructions.md", "/update.md", "/performance.md", "/agentctl.js", "/answer.html", "/privacy.html", "/assets/*", "/.auth/*", "/favicon.svg"]
   },
   "responseOverrides": {
     "401": { "redirect": "/.auth/login/github?post_login_redirect_uri=.referrer", "statusCode": 302 }
