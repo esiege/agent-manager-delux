@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatChange, type ChatJob, type ChatThread, type ChatResponse, type CreateKeyResponse, type InboxResponse } from '@agent-manager-delux/shared';
+import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatChange, type ChatStopResponse, type ChatJob, type ChatThread, type ChatResponse, type CreateKeyResponse, type InboxResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
-import { actOnChatChange, answerChat, answerCloud, askChat, chatCloud, chatJob, deleteChat, listChats, setChatKey, setChatSettings } from '../src/handlers/chat';
+import { actOnChatChange, answerChat, answerCloud, askChat, chatCloud, chatJob, deleteChat, editChat, listChats, setChatKey, setChatSettings, stopChat, unqueueChat } from '../src/handlers/chat';
 import { startLoopRun, updateLoop } from '../src/handlers/loops';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
@@ -58,7 +58,6 @@ describe('chat', () => {
     expect(asked.status).toBe(201);
     const { thread } = asked.body as ChatAskResponse;
     expect(thread).toMatchObject({ title: 'Where is the UI story at?', pending: { machine: 'pc', agentId: SESSION, startedAt: null } });
-    expect((await ask({ thread: thread.id, text: 'And?' })).status).toBe(409);
 
     // An older agentctl never sees it; one that answers chats does, and starts a session.
     expect(await collect(false)).toEqual([]);
@@ -105,6 +104,67 @@ describe('chat', () => {
     const [t] = (await chats()).threads;
     expect(t!.pending).toBeNull();
     expect(t!.failed).toContain("didn't pick the question up");
+  });
+
+  describe('queue, stop and edit', () => {
+    const answer = (thread: string, question: string, text: string) =>
+      call(answerChat, 'POST', '/api/v1/chat/answer', { key, body: { project: PROJECT, thread, question, machine: 'pc', text, sessionId: 'abcd1234-ef' } });
+    const first = async () => {
+      await messagesOn();
+      return ((await ask({ text: 'One?' })).body as ChatAskResponse).thread;
+    };
+
+    it('queues what is sent while it thinks, and sends it all as the next question', async () => {
+      const t = await first();
+      const q1 = await ask({ thread: t.id, text: 'Two?' });
+      expect(q1.status).toBe(201);
+      expect((q1.body as ChatAskResponse).queued).toBe(true);
+      const t3 = ((await ask({ thread: t.id, text: 'Three?' })).body as ChatAskResponse).thread;
+      expect(t3.queue!.map((q) => q.text)).toEqual(['Two?', 'Three?']);
+      const t2 = ((await call(unqueueChat, 'POST', '/api/v1/chat/unqueue', { owner: true, body: { project: PROJECT, thread: t.id, id: t3.queue![1]!.id } })).body as { thread: ChatThread }).thread;
+      expect(t2.queue!.map((q) => q.text)).toEqual(['Two?']);
+      await ask({ thread: t.id, text: 'Four?' });
+
+      const after = ((await answer(t.id, t.pending!.question, 'One.')).body as { thread: ChatThread }).thread;
+      expect(after.messages.map((m) => m.text)).toEqual(['One?', 'One.', 'Two?\n\nFour?']);
+      expect(after.queue).toEqual([]);
+      expect(after.pending).toMatchObject({ question: after.messages[2]!.id, machine: 'pc' });
+      // Its own inbox message goes out, and the PC session resumes.
+      const [, next] = await collect(true);
+      expect(next!.chat!.question).toBe(after.messages[2]!.id);
+      const job = (await call(chatJob, 'GET', `/api/v1/chat/job?project=${encodeURIComponent(PROJECT)}&thread=${t.id}&machine=pc`, { key })).body as ChatJob;
+      expect(job.resume).toBe('abcd1234-ef');
+      expect(job.prompt).toContain("## The person's next question\nTwo?\n\nFour?");
+    });
+
+    it('stops a question: the queue comes back and a late answer is dropped', async () => {
+      const t = await first();
+      await ask({ thread: t.id, text: 'Two?' });
+      const res = (await call(stopChat, 'POST', '/api/v1/chat/stop', { owner: true, body: { project: PROJECT, thread: t.id } })).body as ChatStopResponse;
+      expect(res.queued).toEqual(['Two?']);
+      expect(res.thread).toMatchObject({ pending: null, failed: 'Stopped', queue: [] });
+      // Not picked up yet: its inbox message is called off.
+      expect(await collect(true)).toEqual([]);
+      expect((await answer(t.id, t.pending!.question, 'Late.')).status).toBe(409);
+      expect((await chats()).threads[0]!.messages).toHaveLength(1);
+    });
+
+    it('edits a question: the chat goes back to it and asks again in a fresh session', async () => {
+      const t = await first();
+      await answer(t.id, t.pending!.question, 'One.');
+      const two = ((await ask({ thread: t.id, text: 'Two?' })).body as ChatAskResponse).thread;
+      await answer(t.id, two.pending!.question, 'Two.');
+      const edited = await call(editChat, 'POST', '/api/v1/chat/edit', { owner: true, body: { project: PROJECT, thread: t.id, message: t.messages[0]!.id, text: 'One, really?' } });
+      expect(edited.status).toBe(200);
+      const e = (edited.body as ChatAskResponse).thread;
+      expect(e.messages.map((m) => m.text)).toEqual(['One, really?']);
+      expect(e).toMatchObject({ title: 'One, really?', sessionId: null, pending: { question: e.messages[0]!.id } });
+      const job = (await call(chatJob, 'GET', `/api/v1/chat/job?project=${encodeURIComponent(PROJECT)}&thread=${t.id}&machine=pc`, { key })).body as ChatJob;
+      expect(job.resume).toBeNull();
+      expect(job.prompt).not.toContain('Two.');
+      // A question that isn't one, or an answer, can't be edited.
+      expect((await call(editChat, 'POST', '/api/v1/chat/edit', { owner: true, body: { project: PROJECT, thread: t.id, message: 'nope', text: 'x' } })).status).toBe(404);
+    });
   });
 
   describe('in the cloud', () => {

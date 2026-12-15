@@ -7,6 +7,7 @@
 import {
   CHAT_CAPABILITIES,
   CHAT_CAPABILITY_INFO,
+  CHAT_STOPPED,
   CHAT_WHERE,
   chatTagsIn,
   type ChatCapability,
@@ -44,7 +45,7 @@ import {
   Typography,
   UnstyledButton,
 } from '@mantine/core';
-import { IconCloud, IconLayoutKanban, IconMessageQuestion, IconPlus, IconRobot, IconSend, IconSettings, IconTrash } from '@tabler/icons-react';
+import { IconCloud, IconLayoutKanban, IconMessageQuestion, IconPencil, IconPlayerStopFilled, IconPlus, IconRobot, IconSend, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
@@ -302,10 +303,80 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
   );
 }
 
-function Bubble({ message, thread, project, onChanged }: { message: ChatMessage; thread: ChatThread; project: string; onChanged: () => void }) {
-  const mine = message.role === 'user';
+/** What the thread's question handlers do: the page passes them down. */
+interface ThreadActions {
+  onChanged: () => void;
+  /** Rewrites a question; resolves true when it went. */
+  onEdit: (message: ChatMessage, text: string) => Promise<boolean>;
+  onUnqueue: (id: string) => void;
+}
+
+/** A question being rewritten: saving drops what came after it and asks again. */
+function EditQuestion({ message, isLast, onEdit, onDone }: { message: ChatMessage; isLast: boolean; onEdit: ThreadActions['onEdit']; onDone: () => void }) {
+  const [text, setText] = useState(message.text);
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    const t = text.trim();
+    if (!t || saving) return;
+    setSaving(true);
+    if (await onEdit(message, t)) onDone();
+    setSaving(false);
+  };
   return (
-    <Group justify={mine ? 'flex-end' : 'flex-start'} wrap="nowrap">
+    <Paper withBorder px="sm" py="xs" radius="lg" w="85%">
+      <Textarea
+        aria-label="Your question, rewritten"
+        value={text}
+        onChange={(e) => setText(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            void save();
+          }
+          if (e.key === 'Escape') onDone();
+        }}
+        autosize
+        minRows={1}
+        maxRows={10}
+        maxLength={4000}
+        autoFocus
+      />
+      <Group justify="space-between" mt={6} wrap="nowrap">
+        <Text size="xs" c="dimmed">
+          {isLast ? 'Asks it again, in a fresh session.' : 'The chat goes back to here: what came after is dropped, and it’s asked again.'}
+        </Text>
+        <Group gap="xs" wrap="nowrap">
+          <Button size="compact-sm" variant="subtle" color="gray" onClick={onDone} disabled={saving}>
+            Cancel
+          </Button>
+          <Button size="compact-sm" onClick={() => void save()} loading={saving} disabled={!text.trim()}>
+            Send
+          </Button>
+        </Group>
+      </Group>
+    </Paper>
+  );
+}
+
+function Bubble({ message, thread, project, actions, isLast }: { message: ChatMessage; thread: ChatThread; project: string; actions: ThreadActions; isLast: boolean }) {
+  const mine = message.role === 'user';
+  const [editing, setEditing] = useState(false);
+  if (editing) {
+    return (
+      <Group justify="flex-end" wrap="nowrap">
+        <EditQuestion message={message} isLast={isLast} onEdit={actions.onEdit} onDone={() => setEditing(false)} />
+      </Group>
+    );
+  }
+  return (
+    <Group justify={mine ? 'flex-end' : 'flex-start'} wrap="nowrap" gap={4} className="am-chat-row">
+      {mine && (
+        <Tooltip label="Edit: the chat goes back to here">
+          <ActionIcon variant="subtle" color="gray" size="sm" aria-label="Edit this question" className="am-chat-edit" onClick={() => setEditing(true)}>
+            <IconPencil size={14} />
+          </ActionIcon>
+        </Tooltip>
+      )}
       <Paper
         px="md"
         py="xs"
@@ -321,7 +392,7 @@ function Bubble({ message, thread, project, onChanged }: { message: ChatMessage;
         ) : (
           <Answer message={message} project={project} />
         )}
-        {message.changes?.map((c) => <ChangeCard key={c.id} change={c} message={message} thread={thread} project={project} onChanged={onChanged} />)}
+        {message.changes?.map((c) => <ChangeCard key={c.id} change={c} message={message} thread={thread} project={project} onChanged={actions.onChanged} />)}
         <Text size="xs" c="dimmed" ta={mine ? 'right' : 'left'} mt={4}>
           {ago(message.at)}
           {!mine && message.machine ? ` · ${message.machine}` : ''}
@@ -332,9 +403,10 @@ function Bubble({ message, thread, project, onChanged }: { message: ChatMessage;
   );
 }
 
-function Thread({ thread, project, onChanged }: { thread: ChatThread | null; project: string; onChanged: () => void }) {
+function Thread({ thread, project, actions }: { thread: ChatThread | null; project: string; actions: ThreadActions }) {
   const bottom = useRef<HTMLDivElement>(null);
-  const count = thread?.messages.length ?? 0;
+  const count = (thread?.messages.length ?? 0) + (thread?.queue?.length ?? 0);
+  const lastQuestion = thread?.messages.filter((m) => m.role === 'user').at(-1)?.id;
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [count, thread?.pending, thread?.id]);
@@ -352,7 +424,7 @@ function Thread({ thread, project, onChanged }: { thread: ChatThread | null; pro
   return (
     <Stack gap="sm" p="sm">
       {thread.messages.map((m) => (
-        <Bubble key={m.id} message={m} thread={thread} project={project} onChanged={onChanged} />
+        <Bubble key={m.id} message={m} thread={thread} project={project} actions={actions} isLast={m.id === lastQuestion} />
       ))}
       {thread.pending && (
         <Group gap="xs" c="dimmed">
@@ -366,11 +438,32 @@ function Thread({ thread, project, onChanged }: { thread: ChatThread | null; pro
           </Text>
         </Group>
       )}
-      {thread.failed && !thread.pending && (
+      {thread.failed && !thread.pending && (thread.failed === CHAT_STOPPED ? (
+        <Text size="sm" c="dimmed">
+          Stopped.
+        </Text>
+      ) : (
         <Alert color="red" variant="light" p="xs">
           <Text size="sm">No answer: {thread.failed}</Text>
         </Alert>
-      )}
+      ))}
+      {thread.queue?.map((q) => (
+        <Group key={q.id} justify="flex-end" wrap="nowrap" gap={4}>
+          <Tooltip label="Take it out of the queue">
+            <ActionIcon variant="subtle" color="gray" size="sm" aria-label="Take this message out of the queue" onClick={() => actions.onUnqueue(q.id)}>
+              <IconX size={14} />
+            </ActionIcon>
+          </Tooltip>
+          <Paper px="md" py="xs" radius="lg" maw="85%" withBorder style={{ overflowWrap: 'anywhere', borderStyle: 'dashed', opacity: 0.75 }}>
+            <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
+              {q.text}
+            </Text>
+            <Text size="xs" c="dimmed" ta="right" mt={4}>
+              {thread.pending ? 'Queued: goes out when the answer comes' : 'Queued: goes out with your next message'}
+            </Text>
+          </Paper>
+        </Group>
+      ))}
       <div ref={bottom} />
     </Stack>
   );
@@ -415,18 +508,61 @@ export function ChatPage() {
       setWaiting(true);
       update({ thread: res.thread.id });
       refresh();
-      // In the cloud, this call is what answers; the thread shows it waiting meanwhile.
-      if (res.cloud) {
-        api
-          .answerChatInCloud(project, res.thread.id)
-          .catch((e) => notifyError(e, 'The cloud couldn’t answer'))
-          .finally(refresh);
-      }
     } catch (e) {
       notifyError(e, 'Couldn’t send the question');
     } finally {
       setSending(false);
     }
+  };
+
+  // A question waiting in the cloud is answered by this call, from the page (the effect below makes it once each).
+  const cloudAsked = useRef(new Set<string>());
+  useEffect(() => {
+    if (!project) return;
+    for (const t of threads) {
+      const p = t.pending;
+      if (!p?.cloud || p.startedAt || cloudAsked.current.has(p.question)) continue;
+      cloudAsked.current.add(p.question);
+      api
+        .answerChatInCloud(project, t.id)
+        .catch((e) => notifyError(e, 'The cloud couldn’t answer'))
+        .finally(refresh);
+    }
+  }, [threads, project, refresh]);
+
+  const stop = async () => {
+    if (!project || !thread) return;
+    try {
+      const res = await api.stopChat(project, thread.id);
+      // What was queued comes back to the input box, ahead of anything typed since.
+      if (res.queued.length) setDraft((d) => [...res.queued, d].filter((x) => x.trim()).join('\n\n'));
+      refresh();
+    } catch (e) {
+      notifyError(e, 'Couldn’t stop it');
+    }
+  };
+
+  const actions: ThreadActions = {
+    onChanged: refresh,
+    onEdit: async (message, text) => {
+      if (!project || !thread) return false;
+      try {
+        await api.editChat({ project, thread: thread.id, message: message.id, text, where });
+        setWaiting(true);
+        refresh();
+        return true;
+      } catch (e) {
+        notifyError(e, 'Couldn’t send the question');
+        return false;
+      }
+    },
+    onUnqueue: (id) => {
+      if (!project || !thread) return;
+      api
+        .unqueueChat(project, thread.id, id)
+        .catch((e) => notifyError(e, 'Couldn’t take it out'))
+        .finally(refresh);
+    },
   };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -517,13 +653,13 @@ export function ChatPage() {
           <Grid.Col span={{ base: 12, md: 9 }}>
             <Paper withBorder radius="md">
               <ScrollArea.Autosize mah="calc(100vh - 300px)" mih={240}>
-                <Thread thread={thread} project={project} onChanged={refresh} />
+                <Thread thread={thread} project={project} actions={actions} />
               </ScrollArea.Autosize>
               <Box p="sm" style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
                 <Group align="flex-end" gap="xs" wrap="nowrap">
                   <Textarea
                     aria-label="Your question"
-                    placeholder={thread ? 'Ask a follow-up…' : `Ask about ${project}…`}
+                    placeholder={thread?.pending ? 'Queue a message: it goes out when the answer comes…' : thread ? 'Ask a follow-up…' : `Ask about ${project}…`}
                     value={draft}
                     onChange={(e) => setDraft(e.currentTarget.value)}
                     onKeyDown={onKey}
@@ -531,12 +667,20 @@ export function ChatPage() {
                     minRows={1}
                     maxRows={8}
                     maxLength={4000}
-                    disabled={!!thread?.pending}
                     style={{ flex: 1 }}
                   />
-                  <ActionIcon size="lg" variant="filled" aria-label="Send" onClick={() => void send()} loading={sending} disabled={!draft.trim() || !!thread?.pending}>
-                    <IconSend size={18} />
-                  </ActionIcon>
+                  {thread?.pending && (
+                    <Tooltip label="Stop: the answer is dropped, and what's queued comes back here">
+                      <ActionIcon size="lg" variant="light" color="red" aria-label="Stop" onClick={() => void stop()}>
+                        <IconPlayerStopFilled size={16} />
+                      </ActionIcon>
+                    </Tooltip>
+                  )}
+                  <Tooltip label={thread?.pending ? 'Queue it' : 'Send'}>
+                    <ActionIcon size="lg" variant="filled" aria-label={thread?.pending ? 'Queue' : 'Send'} onClick={() => void send()} loading={sending} disabled={!draft.trim()}>
+                      <IconSend size={18} />
+                    </ActionIcon>
+                  </Tooltip>
                 </Group>
                 <Group gap="xs" mt={6} wrap="nowrap" align="flex-start">
                   <SegmentedControl

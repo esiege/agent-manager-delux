@@ -21,6 +21,8 @@ export const CHAT_LIMITS = {
   /** Changes one answer may propose. */
   changesPerAnswer: 4,
   titleLength: 80,
+  /** Messages queued while a question waits. */
+  queued: 10,
   /** A question no PC picked up in this long has failed. */
   pickUpMs: 5 * 60_000,
   /** A question picked up and not answered in this long has failed. */
@@ -147,6 +149,44 @@ export interface ChatThread {
   /** The Claude Code session that answered last, and its PC: a follow-up there resumes it. */
   sessionId: string | null;
   machine: string | null;
+  /** Messages the person sent while a question waited: they go out together, as the next question, when it's answered. */
+  queue?: ChatQueued[];
+  /** The question the person stopped: a late answer to it is dropped. */
+  stopped?: string | null;
+}
+
+/** A message sent while the chat was busy. */
+export interface ChatQueued {
+  id: string;
+  text: string;
+  at: string;
+  by: string;
+  where: ChatWhere;
+}
+
+/** The thread's `failed` when the person stopped the question. */
+export const CHAT_STOPPED = 'Stopped';
+
+/** POST /api/v1/chat/stop {"project","thread"}: stops the question waiting; the queued messages come back, for the input box. */
+export interface ChatStopResponse {
+  thread: ChatThread;
+  queued: string[];
+}
+
+/** POST /api/v1/chat/edit: the person rewrites one of their questions; the chat goes back to it and asks again. */
+export interface ChatEditInput {
+  project: string;
+  thread: string;
+  message: string;
+  text: string;
+  where?: ChatWhere;
+}
+
+/** POST /api/v1/chat/unqueue {"project","thread","id"}: takes a queued message out. */
+export interface ChatUnqueueInput {
+  project: string;
+  thread: string;
+  id: string;
 }
 
 /** GET /api/v1/chat?project=: the project's threads, newest first; and the projects there are to chat with. */
@@ -192,6 +232,8 @@ export interface ChatAskInput {
 
 export interface ChatAskResponse {
   thread: ChatThread;
+  /** The chat was busy: the message waits in its queue. */
+  queued?: boolean;
   /** Where the question went, in a sentence. */
   delivery: string;
   /** The page asks POST /api/v1/chat/cloud next, which answers it. */

@@ -3239,3 +3239,18 @@ button.am-review-row:hover {
 .am-lock-column:focus-visible .am-lock-column-bar {
   filter: brightness(1.12);
 }
+
+/* Chat: a question's edit button shows on hover, or when focused by keyboard. */
+.am-chat-row .am-chat-edit {
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.am-chat-row:hover .am-chat-edit,
+.am-chat-row .am-chat-edit:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .am-chat-row .am-chat-edit {
+    opacity: 1;
+  }
+}
