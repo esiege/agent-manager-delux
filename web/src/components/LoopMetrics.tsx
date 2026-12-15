@@ -4,7 +4,7 @@
 // with Custom): a day or more is counted by UTC day, a shorter one from the runs, cut to it.
 
 import { LIMITS, LOOP_STATUS_DEFAULT, LOOP_STATUSES, loopJobEnd, loopJobStretches, lostLoopRun, shownLoopStatus, standardLoopStatus, type AgentEvent, type LoopRun, type LoopView } from '@agent-manager-delux/shared';
-import { Anchor, Paper, Text, UnstyledButton } from '@mantine/core';
+import { Anchor, Paper, Text } from '@mantine/core';
 import { Link } from 'react-router';
 import { useRef, useState } from 'react';
 import { formatHours } from '../lib/reporting';
@@ -269,9 +269,6 @@ export function runParts(loop: LoopView, run: LoopRun, now: number): [string, nu
   return parts;
 }
 
-/** Statuses under this share of the time fold into "more" under the bar. */
-const SMALL_SHARE = 2;
-
 /** The bar's gap between stretches, and a stretch's least width (styles.css .am-shares, .am-share). */
 const SHARE_GAP = 2;
 const SHARE_MIN = 3;
@@ -309,15 +306,11 @@ const SHARE_CALLOUT_WIDTH = 240;
  * least a fifth of the bar and shows a callout above it, as a run's bar does on the Runs tab.
  */
 function Shares({ parts, label, note }: { parts: Part[]; label: string; note?: string }) {
-  const [all, setAll] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const total = parts.reduce((sum, p) => sum + p.seconds, 0);
   if (total <= 0) return null;
   const percent = (p: Part) => (p.seconds / total) * 100;
-  const big = parts.filter((p) => percent(p) >= SMALL_SHARE || p.name === UNNAMED);
-  const small = parts.length - big.length;
-  const shown = all || small <= 1 ? parts : big;
   const grow = (p: Part) => Math.max(p.seconds, p.name === hover ? total * 0.2 : 0);
   const grown = parts.reduce((sum, p) => sum + grow(p), 0);
   const i = parts.findIndex((p) => p.name === hover);
@@ -356,18 +349,13 @@ function Shares({ parts, label, note }: { parts: Part[]; label: string; note?: s
         </div>
       </div>
       <div className="am-share-legend">
-        {shown.map((p) => (
+        {parts.map((p) => (
           <span key={p.name} className="am-share-item" data-hover={p.name === hover || undefined} onMouseEnter={() => setHover(p.name)} onMouseLeave={() => setHover(null)}>
             <span className="am-share-dot" style={{ background: p.color }} aria-hidden />
             <span>{p.name}</span>
             <span className="am-share-pct">{percent(p) < 1 ? '<1' : Math.round(percent(p))}%</span>
           </span>
         ))}
-        {small > 1 && (
-          <UnstyledButton className="am-share-item am-share-more" onClick={() => setAll((a) => !a)} aria-expanded={all}>
-            {all ? 'Fewer' : `+${small} more`}
-          </UnstyledButton>
-        )}
       </div>
     </div>
   );

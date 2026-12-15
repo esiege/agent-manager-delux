@@ -1975,10 +1975,6 @@ button.am-review-row:hover {
   font-variant-numeric: tabular-nums;
 }
 
-.am-share-more {
-  color: var(--mantine-color-anchor);
-}
-
 .am-share-dot {
   width: 10px;
   height: 10px;
