@@ -2332,32 +2332,32 @@ function LastRunPanel({ tint, idle, current, last, children }: { tint: string | 
   const more = open || clamped;
   return (
     <div className="am-loop-activity" data-tinted={tint ? '' : undefined} data-idle={idle && !tint ? '' : undefined} style={tint ? ({ '--am-activity': tint } as React.CSSProperties) : undefined}>
-      {(current || last || more) && (
-        <div className="am-loop-activity-head">
-          {current && (
-            <Text span size="xs" fw={650} className="am-loop-activity-now" style={NUMERIC}>
-              <span className="am-loop-activity-dot" aria-hidden />
-              {current}
+      <div className="am-loop-activity-head">
+        {current && (
+          <Text span size="xs" fw={650} className="am-loop-activity-now" style={NUMERIC}>
+            <span className="am-loop-activity-dot" aria-hidden />
+            {current}
+          </Text>
+        )}
+        {last && (
+          <Text span size="xs" c="dimmed" style={NUMERIC}>
+            {last}
+          </Text>
+        )}
+        {more && (
+          <UnstyledButton className="am-loop-activity-more" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+            <Text span size="xs" c="dimmed">
+              {open ? 'Less' : 'All of it'}
             </Text>
-          )}
-          {last && (
-            <Text span size="xs" c="dimmed" style={NUMERIC}>
-              {last}
-            </Text>
-          )}
-          {more && (
-            <UnstyledButton className="am-loop-activity-more" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-              <Text span size="xs" c="dimmed">
-                {open ? 'Less' : 'All of it'}
-              </Text>
-              <IconChevronDown size={14} style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform 150ms' }} aria-hidden />
-            </UnstyledButton>
-          )}
-        </div>
-      )}
+            <IconChevronDown size={14} style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform 150ms' }} aria-hidden />
+          </UnstyledButton>
+        )}
+      </div>
       <Text
         ref={text}
         size="sm"
+        className="am-loop-activity-text"
+        data-open={open || undefined}
         lineClamp={open ? undefined : 2}
         c={last ? undefined : 'dimmed'}
         onClick={clamped && !open ? () => setOpen(true) : undefined}

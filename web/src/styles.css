@@ -2477,9 +2477,15 @@ button.am-review-row:hover {
 .am-loop-activity-head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 4px 12px;
-  min-height: 20px;
+  height: 20px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+/* Folded, the panel is one height on every card (a head and two lines), so the cards line up. */
+.am-loop-activity-text:not([data-open]) {
+  height: 2lh;
 }
 .am-loop-activity-now {
   display: inline-flex;
