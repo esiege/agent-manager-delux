@@ -7,6 +7,7 @@
 // task to In progress.
 
 import type { Feedback, FeedbackMedia, WorkType } from './contract';
+import type { TaskCommit } from './taskCommits';
 
 /** Blocked tasks show in the In progress column, marked; dropped ones only when asked for. */
 export const TASK_STATUSES = ['new', 'doing', 'blocked', 'done', 'dropped'] as const;
@@ -537,6 +538,8 @@ export const TASK_EFFORT_MAX_DAYS = 31;
 
 export interface TaskDetailResponse {
   task: Task;
+  /** Every commit whose subject names it, newest first (taskCommits.ts). */
+  commits?: TaskCommit[];
 }
 
 /** POST /tasks/media: the task with the file added, and the file. */

@@ -31,6 +31,10 @@ import {
   validateTask,
   validateTaskComment,
   validateTaskImport,
+  validateTaskCommits,
+  mergeTaskCommits,
+  type TaskCommit,
+  type TaskCommitsResponse,
   type Agent,
   type Task,
   type TaskPriority,
@@ -443,6 +447,9 @@ export const importTasks: Handler = async (req, ctx) => {
     if (!test) {
       await ctx.store.putTask(moved);
       await ctx.store.deleteTask(full.id);
+      // Its commits go with it (the old id's copy stays behind, unread).
+      const commits = await ctx.store.getTaskCommits(full.id);
+      if (commits) await ctx.store.putTaskCommits({ ...commits, id: moved.id, key, updatedAt: at });
     }
     byKey.delete(fold(full.key));
     byKey.set(fold(key), moved);
@@ -530,11 +537,49 @@ export const listTasks: Handler = async (req, ctx) => {
   return ok(body);
 };
 
-/** GET /api/v1/tasks/item?id=... or ?project=...&key=...: one task, with its body and history. */
+/** GET /api/v1/tasks/item?id=... or ?project=...&key=...: one task, with its body, history and commits. */
 export const taskItem: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
-  const body: TaskDetailResponse = { task: await taskIn(ctx, query(req)) };
+  const task = await taskIn(ctx, query(req));
+  const commits = (await ctx.store.getTaskCommits(task.id))?.commits ?? [];
+  const body: TaskDetailResponse = { task, ...(commits.length ? { commits } : {}) };
   return ok(body);
+};
+
+/**
+ * POST /api/v1/tasks/commits, with a machine key: commits a PC read from git, each with the tasks
+ * its subject names. Each task of the project keeps every one (taskCommits.ts); sending one again
+ * changes nothing. Keys that aren't tasks of the project are left out.
+ */
+export const addTaskCommits: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const result = validateTaskCommits(readJson(req, IMPORT_BYTES));
+  if (!result.ok) return fail(400, result.error);
+  const { project: named, commits } = result.value;
+  const byKey = new Map<string, TaskCommit[]>();
+  for (const { keys, ...commit } of commits) {
+    const c: TaskCommit = { ...commit, subject: maskSecrets(commit.subject) };
+    for (const key of keys) byKey.set(key, [...(byKey.get(key) ?? []), c]);
+  }
+  const tasks = await ctx.store.getTaskSummaries([...byKey.keys()].map((k) => taskId(named, k)));
+  const found = new Map(tasks.map((t) => [fold(t.key), t]));
+  const project = tasks[0]?.project ?? named;
+  const response: TaskCommitsResponse = { ok: true, project, updated: [], unknown: [] };
+  const at = ctx.now().toISOString();
+  for (const [key, added] of byKey) {
+    const task = found.get(fold(key));
+    if (!task) {
+      response.unknown.push(key);
+      continue;
+    }
+    const had = await ctx.store.getTaskCommits(task.id);
+    const merged = mergeTaskCommits(had?.commits ?? [], added);
+    const same = had && merged.length === had.commits.length && merged.every((c, i) => JSON.stringify(c) === JSON.stringify(had.commits[i]));
+    if (same) continue;
+    await ctx.store.putTaskCommits({ id: task.id, project: task.project, key: task.key, commits: merged, updatedAt: at });
+    response.updated.push(task.key);
+  }
+  return ok(response);
 };
 
 /** The task a query names, by id or by project and key; 400 or 404 when it doesn't. */

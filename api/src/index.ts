@@ -22,7 +22,7 @@ import { createCalendarEvent, endCalendarEvent, listCalendar, replyCalendarEvent
 import { actOnLockReviewSuggestion, answerLockReview, askLockReview, cancelLockReview, lockReviewJob, lockReviewLaunchAck, lockReviews } from './handlers/lockReviews';
 import { listProjectSettings, saveProjectSettings } from './handlers/projects';
 import { askPing, askSignIn, listSubscriptions, pingResult, saveSubscriptions, signInAck } from './handlers/subscriptions';
-import { addTaskMedia, commentOnTask, deleteTask, importTasks, listTasks, saveTask, taskItem, taskMedia } from './handlers/tasks';
+import { addTaskMedia, commentOnTask, deleteTask, addTaskCommits, importTasks, listTasks, saveTask, taskItem, taskMedia } from './handlers/tasks';
 import { searchTasks } from './handlers/taskSearch';
 import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskReview, commentOnProject, replyOnProject, taskProject, taskReviewJob, taskReviewLaunchAck } from './handlers/taskProjects';
 import { askTaskEstimate, saveTaskPoints, taskEstimateDone, unestimatedTasks } from './handlers/taskPoints';
@@ -177,6 +177,7 @@ register('saveTask', 'POST', 'v1/tasks', saveTask);
 register('listTasks', 'GET', 'v1/tasks', listTasks);
 register('importTasks', 'POST', 'v1/tasks/import', importTasks);
 register('taskItem', 'GET', 'v1/tasks/item', taskItem);
+register('addTaskCommits', 'POST', 'v1/tasks/commits', addTaskCommits);
 register('addTaskMedia', 'POST', 'v1/tasks/media', addTaskMedia);
 register('taskMedia', 'GET', 'v1/tasks/media', taskMedia);
 register('searchTasks', 'GET', 'v1/tasks/search', searchTasks);

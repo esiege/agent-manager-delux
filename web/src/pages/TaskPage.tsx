@@ -56,6 +56,7 @@ import { PictureRow, pasteImages, usePictures } from '../components/Pictures';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { LoopTag } from '../components/LoopTag';
 import { SessionPill } from '../components/TaskSessionPill';
+import { TaskCommits } from '../components/TaskCommits';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api, taskMediaUrl } from '../lib/api';
 import { STATE_LABEL } from '../lib/labels';
@@ -313,6 +314,7 @@ export function TaskPage() {
   useEffect(() => setSaved(null), [poll.data]);
   const loaded = poll.data?.task ?? null;
   const task = saved && loaded && saved.id === loaded.id ? saved : loaded;
+  const commits = poll.data?.commits ?? [];
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: '', body: '', group: '', type: '' as WorkType | '', note: '' });
@@ -570,6 +572,7 @@ export function TaskPage() {
                 )}
               </Paper>
             )}
+            {!editing && commits.length > 0 && <TaskCommits commits={commits} taskKey={task.key} />}
             {!editing && (
               <TaskComments
                 task={task}
@@ -678,7 +681,7 @@ export function TaskPage() {
                   </Group>
                 )}
                 {task.commit && (
-                  <Detail label="Commit">
+                  <Detail label={commits.length > 1 ? 'Last linked commit' : 'Commit'}>
                     <Text size="sm">
                       {task.commitUrl ? (
                         <Anchor href={task.commitUrl} target="_blank" rel="noreferrer">

@@ -23,3 +23,4 @@ export * from './locks';
 export * from './lockReview';
 export * from './taskSearch';
 export * from './calendar';
+export * from './taskCommits';
