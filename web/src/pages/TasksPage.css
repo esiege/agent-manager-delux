@@ -417,3 +417,4 @@ button.am-tm-name:focus-visible {
 .am-task-search-row:focus-visible {
   background: var(--mantine-color-default-hover);
 }
+.am-tl-segment { cursor: pointer; }

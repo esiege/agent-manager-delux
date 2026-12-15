@@ -15,7 +15,7 @@ import { BUCKET_TEXT, formatSpan, inProgressHoursOf, leadHoursOf, periodLabel, w
 import { closerName, type Closer, type TaskLoopMetrics } from '../lib/taskLoops';
 import { nonZeroTooltip, withoutZeros } from './NonZeroTooltip';
 import { SortTh, useTableSort } from './SortTh';
-import { TaskLoops } from './TaskLoops';
+import { TaskLoops, type LoopSegment } from './TaskLoops';
 import { RelativeTime } from './Time';
 
 const COLOR = {
@@ -682,6 +682,7 @@ export function TaskMetrics({
   onGroup,
   onProject,
   onOpen,
+  onLoopSegment,
 }: {
   m: Metrics;
   /** By loop, once the loops are loaded. */
@@ -695,11 +696,13 @@ export function TaskMetrics({
   onGroup: (group: string) => void;
   onProject: (project: string) => void;
   onOpen: (t: TaskSummary) => void;
+  /** A click on a segment of the loops' chart. */
+  onLoopSegment?: (s: LoopSegment) => void;
 }) {
   return (
     <>
       <Tiles m={m} periodText={periodText} />
-      {loops && (loops.rows.length > 0 || loops.closedByLoops > 0) && <TaskLoops lm={loops} days={m.days} periodText={periodText} />}
+      {loops && (loops.rows.length > 0 || loops.closedByLoops > 0) && <TaskLoops lm={loops} days={m.days} periodText={periodText} onSegment={onLoopSegment} />}
       <OverTime m={m} />
       <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md" mb="md">
         <div className="am-span-2">
