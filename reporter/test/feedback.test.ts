@@ -24,12 +24,12 @@ describe('readFeedbackFile', () => {
     expect(readFeedbackFile(join(dir, 'roar.mp3')).contentType).toBe('audio/mpeg');
     writeFileSync(join(dir, 'voice.m4a'), Buffer.from([1]));
     expect(readFeedbackFile(join(dir, 'voice.m4a')).contentType).toBe('audio/mp4');
+    writeFileSync(join(dir, 'TwistedVanworld.log'), 'x');
+    expect(readFeedbackFile(join(dir, 'TwistedVanworld.log')).contentType).toBe('application/octet-stream');
   });
 
-  it('refuses missing files, other types and files over the limit', () => {
+  it('refuses missing files and files over the limit', () => {
     expect(() => readFeedbackFile(join(dir, 'nope.png'))).toThrow(FeedbackFileError);
-    writeFileSync(join(dir, 'notes.txt'), 'x');
-    expect(() => readFeedbackFile(join(dir, 'notes.txt'))).toThrow(/PNG, JPEG, WebP or GIF/);
     writeFileSync(join(dir, 'big.png'), Buffer.alloc(25 * 1024 * 1024 + 1));
     expect(() => readFeedbackFile(join(dir, 'big.png'))).toThrow(/limit is 25 MB/);
   });

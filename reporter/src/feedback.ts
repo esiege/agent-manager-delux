@@ -33,15 +33,10 @@ export interface FeedbackFile {
   bytes: Buffer;
 }
 
-/** Reads a picture, clip or sound, refusing types and sizes the manager won't take. */
+/** Reads a file to send: pictures, clips and sounds show in the page, anything else goes as a download. */
 export function readFeedbackFile(path: string): FeedbackFile {
   if (!existsSync(path) || !statSync(path).isFile()) throw new FeedbackFileError(`No file at ${path}`);
-  const contentType = BY_EXTENSION[extname(path).toLowerCase()];
-  if (!contentType) {
-    throw new FeedbackFileError(
-      `${basename(path)}: send a PNG, JPEG, WebP or GIF picture, an MP4 or WebM video, or an MP3, WAV, OGG or M4A sound`,
-    );
-  }
+  const contentType = BY_EXTENSION[extname(path).toLowerCase()] ?? 'application/octet-stream';
   const size = statSync(path).size;
   const max = FEEDBACK_MEDIA_TYPES[contentType] === 'image' ? LIMITS.feedbackImageBytes : LIMITS.feedbackClipBytes;
   if (size > max) {

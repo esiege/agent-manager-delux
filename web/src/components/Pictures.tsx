@@ -30,7 +30,7 @@ export function usePictures(max: number) {
     const taken: Picture[] = [];
     for (const file of files) {
       const type = mediaTypeOf(file);
-      const why = !type?.startsWith('image/') ? `${file.name}: attach a picture (PNG, JPEG, WebP or GIF)` : whyNotAttach(file);
+      const why = !type.startsWith('image/') ? `${file.name}: attach a picture (PNG, JPEG, WebP or GIF)` : whyNotAttach(file);
       if (why) {
         notifyError(new Error(why), "Can't attach that file");
         continue;
@@ -52,7 +52,7 @@ export function usePictures(max: number) {
   };
   /** Puts it on the task; its id there. */
   const upload = async (task: Pick<Task, 'project' | 'key'>, p: Picture): Promise<string> => {
-    p.id ??= (await api.addTaskMedia(task.project, task.key, p.file, mediaTypeOf(p.file) ?? p.file.type)).stored.id;
+    p.id ??= (await api.addTaskMedia(task.project, task.key, p.file, mediaTypeOf(p.file))).stored.id;
     return p.id;
   };
   return { pictures, add, remove, clear, upload };

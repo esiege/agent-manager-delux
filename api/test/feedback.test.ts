@@ -259,6 +259,19 @@ describe('pictures, clips and sounds', () => {
     expect(((await upload(id, WAV, 'audio/wav', key, 'hum.wav')).body as { stored: FeedbackMedia }).stored.kind).toBe('audio');
   });
 
+  it('takes any other file as a plain download, never shown inline', async () => {
+    const log = Buffer.from('<html><script>alert(1)</script>');
+    const item = ((await upload(id, log, 'application/octet-stream', key, 'C:\\logs\\Twisted Vanworld.log')).body as { stored: FeedbackMedia }).stored;
+    expect(item).toMatchObject({ kind: 'file', contentType: 'application/octet-stream', name: 'Twisted Vanworld.log' });
+    const res = await call(feedbackMedia, 'GET', `/api/v1/feedback/media?${new URLSearchParams({ id, media: item.id })}`, { owner: true });
+    expect(res.bytes!.equals(log)).toBe(true);
+    expect(res.headers).toMatchObject({
+      'content-type': 'application/octet-stream',
+      'content-disposition': "attachment; filename*=UTF-8''Twisted%20Vanworld.log",
+      'x-content-type-options': 'nosniff',
+    });
+  });
+
   it('refuses other types, files that lie about their type, and files that are too big', async () => {
     expect((await upload(id, Buffer.from('<html>'), 'text/html')).status).toBe(415);
     expect((await upload(id, Buffer.from('<html><script>alert(1)</script>'), 'image/png')).status).toBe(415);

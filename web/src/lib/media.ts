@@ -1,5 +1,5 @@
-// Files you attach to an answer: which types the manager takes, and the size limits it enforces,
-// checked here first so a wrong file fails at once instead of after the upload.
+// Files you attach to an answer: the type the manager files each under (pictures, clips and sounds
+// show; anything else is a plain download), and the size limits, checked here before the upload.
 
 import { FEEDBACK_MEDIA_TYPES, LIMITS, type FeedbackMediaKind, type FeedbackMediaType } from '@agent-manager-delux/shared';
 
@@ -31,13 +31,13 @@ const BY_EXTENSION: Record<string, FeedbackMediaType> = {
   weba: 'audio/webm',
 };
 
-/** The file's type as the manager names it, or null when it isn't one it takes. */
-export function mediaTypeOf(file: File): FeedbackMediaType | null {
+/** The file's type as the manager names it: anything it doesn't show goes as a plain file. */
+export function mediaTypeOf(file: File): FeedbackMediaType {
   const type = file.type.toLowerCase();
   if (type in FEEDBACK_MEDIA_TYPES) return type as FeedbackMediaType;
   if (type in ALIASES) return ALIASES[type]!;
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-  return BY_EXTENSION[ext] ?? null;
+  return BY_EXTENSION[ext] ?? 'application/octet-stream';
 }
 
 export function mediaKindOf(type: FeedbackMediaType): FeedbackMediaKind {
@@ -47,11 +47,8 @@ export function mediaKindOf(type: FeedbackMediaType): FeedbackMediaKind {
 /** Why the file can't go, or null when it can. */
 export function whyNotAttach(file: File): string | null {
   const type = mediaTypeOf(file);
-  if (!type) return `${file.name}: attach a picture (PNG, JPEG, WebP, GIF), a video (MP4, WebM) or a sound (MP3, WAV, OGG, M4A)`;
   const max = mediaKindOf(type) === 'image' ? LIMITS.feedbackImageBytes : LIMITS.feedbackClipBytes;
   if (file.size > max) return `${file.name} is ${(file.size / 1024 / 1024).toFixed(1)} MB; the limit is ${max / 1024 / 1024} MB`;
   return null;
 }
 
-/** Accept list for a file input. */
-export const MEDIA_ACCEPT = [...Object.keys(FEEDBACK_MEDIA_TYPES), '.m4a', '.mp3', '.wav', '.ogg'].join(',');

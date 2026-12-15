@@ -172,9 +172,7 @@ export function AnswerApp() {
             mediaUrl={mediaUrl}
             preselect={preselect}
             uploadAnswerMedia={async (file) => {
-              const type = mediaTypeOf(file);
-              if (!type) throw new Error(`${file.name} isn't a picture, clip or sound`);
-              return (await linkApi.addAnswerMedia(token, file, type)).stored;
+              return (await linkApi.addAnswerMedia(token, file, mediaTypeOf(file))).stored;
             }}
             removeAnswerMedia={async (id) => {
               await linkApi.removeAnswerMedia(token, id);

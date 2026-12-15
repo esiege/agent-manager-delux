@@ -168,13 +168,13 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       the summary (Markdown; "-" reads it from stdin) and acceptance checks. Commit first: it
       refuses while there are uncommitted changes, unless --uncommitted.
   agentctl feedback ask "<title>" [--body "<Markdown>"] [--image <file>]... [--video <file>]...
-                  [--audio <file>]... [--caption "<file>=<text>"]... [--screen] [question flags]
+                  [--audio <file>]... [--file <file>]... [--caption "<file>=<text>"]... [--screen] [question flags]
                   [--form <file>] [--group <tag>] [--follows <id>] [--supersedes <id>]
                   [--wait <seconds>] [--json]
       Asks the person for feedback on the Feedback tab: one item, named in the title. --body is
       Markdown ("-" reads it from stdin): what's built, what changed, what the question is not
-      about, the default you go ahead with if they don't answer. Files: PNG, JPEG, WebP, GIF up to
-      8 MB; MP4, WebM, MP3, WAV, OGG, M4A up to 25 MB. --screen captures the screen (macOS, Linux).
+      about, the default you go ahead with if they don't answer. Files up to 25 MB: pictures, clips and
+      sounds show; any other file (--file, such as a log) is a download. --screen captures the screen (macOS, Linux).
       Question flags, in order (without any, they get one free-text box):
         --question "<question>"                    free text
         --choice "<question>|<the option you recommend>*|<other option>"
@@ -711,7 +711,7 @@ class NotAttachedError extends Error {}
 
 const FEEDBACK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const WAIT_POLL_MS = 5000;
-const FILE_FLAGS = ['image', 'screenshot', 'video', 'audio'];
+const FILE_FLAGS = ['image', 'screenshot', 'video', 'audio', 'file'];
 
 function waitSeconds(flags: Record<string, string>): number | null {
   if (!('wait' in flags)) return null;

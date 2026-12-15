@@ -926,7 +926,10 @@ export interface FeedbackTaskLink {
   made?: boolean;
 }
 
-/** What a request can show. Anything else is refused, so the page never renders unknown types. */
+/**
+ * What a request can hold. Pictures, clips and sounds show in the page; anything else goes as
+ * application/octet-stream, a "file" that is only ever offered as a download, never rendered.
+ */
 export const FEEDBACK_MEDIA_TYPES = {
   'image/png': 'image',
   'image/jpeg': 'image',
@@ -939,6 +942,7 @@ export const FEEDBACK_MEDIA_TYPES = {
   'audio/ogg': 'audio',
   'audio/mp4': 'audio',
   'audio/webm': 'audio',
+  'application/octet-stream': 'file',
 } as const;
 export type FeedbackMediaType = keyof typeof FEEDBACK_MEDIA_TYPES;
 export type FeedbackMediaKind = (typeof FEEDBACK_MEDIA_TYPES)[FeedbackMediaType];
@@ -946,7 +950,7 @@ export type FeedbackMediaKind = (typeof FEEDBACK_MEDIA_TYPES)[FeedbackMediaType]
 /** Closed and followed-up requests stay listed this long after their last change. */
 export const FEEDBACK_RECENT_DAYS = 7;
 
-/** A picture, clip or sound attached to a request. The bytes are fetched from /feedback/media. */
+/** A picture, clip, sound or other file attached to a request. The bytes are fetched from /feedback/media. */
 export interface FeedbackMedia {
   id: string;
   contentType: FeedbackMediaType;

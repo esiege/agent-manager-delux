@@ -323,6 +323,9 @@ export function looksLike(type: FeedbackMediaType, b: Buffer): boolean {
       return ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WAVE';
     case 'audio/ogg':
       return ascii(0, 4) === 'OggS';
+    case 'application/octet-stream':
+      // Any bytes: it's only ever sent as a download (serveMedia).
+      return true;
   }
 }
 
@@ -368,7 +371,8 @@ function mustBeOpen(f: Feedback) {
 }
 
 /**
- * POST /api/v1/feedback/media?id=<request>&name=<file name>: adds one picture, clip or sound.
+ * POST /api/v1/feedback/media?id=<request>&name=<file name>: adds one picture, clip, sound or
+ * other file (application/octet-stream, served only as a download).
  * The body is the file itself, with its Content-Type. Questions and options refer to it by name.
  */
 export const addFeedbackMedia: Handler = async (req, ctx) => {
@@ -559,7 +563,9 @@ export async function serveMedia(req: Req, ctx: Ctx, ownerId: string | null, ite
     'cache-control': 'private, max-age=86400, immutable',
     // Agents send these files: never let one run as a page.
     'content-security-policy': "default-src 'none'; sandbox",
-    'content-disposition': 'inline',
+    // A plain file is never opened in the browser: it downloads, under its name.
+    'content-disposition': item.kind === 'file' ? `attachment; filename*=UTF-8''${encodeURIComponent(item.name ?? 'file')}` : 'inline',
+    'x-content-type-options': 'nosniff',
   };
   if (range) headers['content-range'] = `bytes ${range.start}-${range.start + file.bytes.length - 1}/${file.size}`;
   return { status: range ? 206 : 200, body: null, bytes: file.bytes, headers };
