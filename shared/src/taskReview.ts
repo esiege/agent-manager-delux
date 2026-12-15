@@ -141,6 +141,8 @@ export interface TaskProject {
   lockReviews?: import('./lockReview').LockReview[];
   /** The person's latest request for a release now (Releases tab), on the project as a game. Missing until one is asked. */
   releaseRequest?: import('./releaseSettings').ReleaseRequest | null;
+  /** Chat threads with the project's agent (chat.ts), newest first. Missing until a first question. */
+  chats?: import('./chat').ChatThread[];
 }
 
 export const TASK_REVIEW_LIMITS = {

@@ -100,6 +100,7 @@ import { ensureDaemon, runDaemon } from './daemon';
 import { signInReportCommand } from './signin';
 import { approvalsReportCommand } from './approvals';
 import { runLockReview, runReview, runTaskReview } from './review';
+import { runChat } from './chat';
 import { runEstimate } from './estimate';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
@@ -2448,6 +2449,13 @@ async function main(argv: string[]): Promise<number> {
       case 'tasks':
         await tasksCommand(args);
         return 0;
+      case 'chat-run': {
+        // Started by the inbox check for a question from the Chat tab: no session is calling.
+        const [project, thread, question] = positional;
+        if (!project || !thread || !question || !flags.cwd) throw new UsageError('Usage: agentctl chat-run <project> <thread id> <question id> --cwd <folder>');
+        await runChat(loadConfig(), project, thread, question, flags.cwd);
+        return 0;
+      }
       case 'locks': {
         // Started by the heartbeat for a review of a project's locks the person asked for: no session is calling.
         const [verb, project, review] = positional;

@@ -10,6 +10,7 @@ import { connect } from 'node:net';
 import type { AgentMessage, InboxResponse, MessageAckInput } from '@agent-manager-delux/shared';
 import type { Config } from './config';
 import { logLine } from './files';
+import { startChat } from './chat';
 import { deliverDecision, hasWaitingPrompt } from './permit';
 import { isAlive } from './proc';
 import { post } from './send';
@@ -106,15 +107,20 @@ export async function checkInbox(config: Config): Promise<void> {
     const inbox = readInbox(s.sessionId);
     if (inbox) inboxes.set(s.agentId, inbox);
   }
-  // Nothing here can take a message, and no prompt is waiting for a decision.
-  if (inboxes.size === 0 && !(config.approvals && hasWaitingPrompt(live))) return;
+  // Nothing here can take a message, no prompt is waiting for a decision, and (messages off) no chat question can come.
+  if (inboxes.size === 0 && !config.messages && !(config.approvals && hasWaitingPrompt(live))) return;
 
-  const { messages } = await post<InboxResponse>(config, '/inbox', { machine: config.machine });
+  // chat: this agentctl answers Chat tab questions (agentctl chat-run), so the manager sends them.
+  const { messages } = await post<InboxResponse>(config, '/inbox', { machine: config.machine, ...(config.messages ? { chat: true } : {}) });
   for (const id of unacked.keys()) if (!messages.some((m) => m.id === id)) unacked.delete(id);
   for (const m of messages) {
     let ack = unacked.get(m.id);
     if (!ack) {
-      ack = m.decision ? await deliverDecision(m, live, config.machine) : await deliverMessage(m, inboxes.get(m.agentId), config.machine);
+      ack = m.chat
+        ? await startChat(config, m)
+        : m.decision
+          ? await deliverDecision(m, live, config.machine)
+          : await deliverMessage(m, inboxes.get(m.agentId), config.machine);
       logLine(`inbox: message ${m.id} for ${m.agentId}: ${ack.status}${ack.reason ? ` (${ack.reason})` : ''}`);
       unacked.set(m.id, ack);
     }
