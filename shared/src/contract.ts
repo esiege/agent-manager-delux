@@ -6,7 +6,7 @@ import type { ReleaseTask, TaskPriority, TaskSummary } from './tasks';
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 38;
+export const INSTRUCTIONS_VERSION = 39;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-15';
 
@@ -1099,6 +1099,11 @@ export interface Feedback {
   messageId: string | null;
   /** Name of the machine key that asked. Only that key can add media to it or move it on. */
   keyName: string;
+  /**
+   * The task that waits on this answer (FeedbackInput.task): Blocked while the question is open, so
+   * its loop takes the next task, and back to work when the person answers, dismisses or closes it.
+   */
+  holds?: { project: string; key: string } | null;
   /** The loop its session ran when it asked, for its tag on the card. Missing on requests from before it was kept. */
   loop?: FeedbackLoop | null;
   /**
@@ -1142,6 +1147,13 @@ export interface FeedbackInput {
   captions?: Record<string, string>;
   /** How many files will be attached next: alerts wait for them (or for POST /feedback/ready). */
   expectFiles?: number;
+  /**
+   * The task (its key) that can't go on until the person answers: it waits as Blocked, and goes
+   * back to work when they answer. The work goes on meanwhile with the next task.
+   */
+  task?: string | null;
+  /** The task's project, when it isn't the asking session's (agentctl's --game). */
+  taskProject?: string | null;
   test?: boolean;
 }
 

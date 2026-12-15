@@ -65,7 +65,7 @@ import type { MediaRange, MediaStore } from '../store/media';
 import { carryPriority, fileAsTask, followNote, giveNoteTask, giveWay } from './feedbackTasks';
 import { preview, queueMessage, whyNoMessages } from './messages';
 import { openPermission, queueDecision, questionAnswers } from './permissions';
-import { taskId, type TaskKeyBook } from './tasks';
+import { holdTaskForAnswer, releaseTaskFromAnswer, taskId, type TaskKeyBook, type Who } from './tasks';
 
 const MAX_BODY = 64 * 1024;
 const FILE_NAME_LENGTH = 120;
@@ -195,8 +195,8 @@ export async function loopAsksNote(ctx: Ctx, loop: Loop, keyName: string, now: D
     .join(', ');
   return [
     `${one ? 'Your question' : `Your ${asks.length} questions`} on the Feedback tab ${one ? 'has' : 'have'} no answer yet: ${list}. ` +
-      `A loop never waits on the person: go with the default you named${one ? '' : ' in each'}, or, if that can't start yet, take the next task. ` +
-      "Don't end runs Idle to wait for an answer: it comes into this session when it's given.",
+      `A loop never waits on the person: go with the default you named${one ? '' : ' in each'}, or, if that can't start yet, leave its task Blocked (agentctl tasks move <key> blocked --note "Waiting on your answer") and take the next task. ` +
+      "There's always something to work on: don't end runs Idle to wait for an answer. It comes into this session when it's given.",
   ];
 }
 
@@ -218,6 +218,8 @@ export const createFeedback: Handler = async (req, ctx) => {
   }
   const expectFiles = (expectRaw as number | undefined) ?? 0;
   const test = field(raw, 'test') === true;
+  const holdKey = optionalText(raw, 'task', 40);
+  const holdProject = optionalText(raw, 'taskProject', LIMITS.nameLength);
 
   const agent = await ctx.store.getAgent(agentId);
   if (!agent) throw new HttpError(404, `No agent with id ${agentId}: report it first (POST /api/v1/report), then ask`);
@@ -226,7 +228,7 @@ export const createFeedback: Handler = async (req, ctx) => {
 
   const at = ctx.now().toISOString();
   const asking = await sessionLoopRecord(ctx, agent);
-  const feedback: Feedback = {
+  let feedback: Feedback = {
     id: randomUUID(),
     agentId,
     agentName: agent.name,
@@ -261,7 +263,7 @@ export const createFeedback: Handler = async (req, ctx) => {
   const run = asking?.runs[0];
   if (asking && run && !run.endedAt && run.agentId === (agent.parentId ?? agent.id)) {
     warnings.push(
-      `This session is running the loop "${asking.title || asking.name}", and a loop never waits on the person: go with your default and carry on, or take the next task. The answer comes into this session when it's given.`,
+      `This session is running the loop "${asking.title || asking.name}", and a loop never waits on the person: go with your default and carry on, or take the next task${holdKey ? '' : ' (ask with --task <key> next time, and the task waits as Blocked until the answer comes)'}. The answer comes into this session when it's given.`,
     );
   }
   const url = feedbackPage(origin, feedback.id);
@@ -269,6 +271,20 @@ export const createFeedback: Handler = async (req, ctx) => {
   const res: FeedbackCreateResponse & { blockerUrl: string } = { ok: true, test, stored: feedback, warnings, feedbackUrl: url, blockerUrl: url };
   if (test) return ok(res);
 
+  // The task it's about waits for the answer as Blocked: its loop takes the next task meanwhile.
+  if (holdKey) {
+    const project = holdProject ?? asking?.project ?? agent.project;
+    const taskKey = normalizeTaskKey(holdKey);
+    const who: Who = { by: agent.name, agentId: agent.id, agentName: agent.name, keyName: key.name };
+    const held = project ? await holdTaskForAnswer(ctx, project, taskKey, who, feedback.title) : null;
+    if (held) {
+      feedback = { ...feedback, holds: { project: held.project, key: held.key } };
+      res.stored = feedback;
+      warnings.push(`${held.key} is Blocked on the Tasks tab, waiting on this answer, and goes back to ${held.startedAt ? 'In progress' : 'New'} when it comes. Take the next task now.`);
+    } else {
+      warnings.push(project ? `${project} has no open task ${taskKey}: no task waits on this answer.` : `No project to find ${taskKey} in: give --game. No task waits on this answer.`);
+    }
+  }
   await ctx.store.putFeedback(feedback);
   if (parent) {
     // The earlier round has follow-up questions now, unless it was already done.
@@ -467,6 +483,8 @@ export const feedbackStatus: Handler = async (req, ctx) => {
     await followNote(ctx, next, note === null ? null : maskSecrets(note)).catch(() => undefined);
   }
   if (next !== found) await ctx.store.putFeedback(next);
+  // Withdrawn before the person answered: the task it held goes back to work.
+  if (found.status === 'open' && next.status === 'closed') await releaseHeld(ctx, next, found.agentName, 'withdrew');
   const label = feedbackStatusLabel(next);
   await ctx.store.addEvents([feedbackEvent(found.agentId, `${label}: ${preview(found.title)}${note ? ` (${preview(note)})` : ''}`, at)]);
   return ok({ ok: true, test: false, stored: next, warnings: [] });
@@ -580,10 +598,23 @@ export const feedbackMedia: Handler = async (req: Req, ctx) => {
   return serveFile(req, ctx, found, params.get('media') ?? '');
 };
 
+/**
+ * The task a question held (Feedback.holds) goes back to work, now that the question is answered,
+ * dismissed or closed. `by` is "owner" for the person, else the agent's name.
+ */
+async function releaseHeld(ctx: Ctx, f: Feedback, by: string, how: string): Promise<void> {
+  if (!f.holds) return;
+  const who: Who = { by, agentId: null, agentName: null, keyName: null };
+  const short = f.title.length > 120 ? `${f.title.slice(0, 119)}…` : f.title;
+  const note = by === 'owner' ? `The person ${how} "${short}" on the Feedback tab` : `${by} ${how} its question "${short}"`;
+  await releaseTaskFromAnswer(ctx, f.holds.project, f.holds.key, who, f.title, note).catch(() => null);
+}
+
 /** What the session is told when the owner answers: the answer itself, and what to report next. */
 function answerText(f: Feedback, by: string): string {
   const verb = f.status === 'dismissed' ? 'dismissed' : 'answered';
-  const head = `${by} ${verb} your feedback request "${f.title}" (${f.id}).`;
+  const held = f.holds ? ` ${f.holds.key} waited on it and is back on the Tasks tab: pick it up again after what you're on now.` : '';
+  const head = `${by} ${verb} your feedback request "${f.title}" (${f.id}).${held}`;
   const tail = feedbackNextSteps(f, AGENTCTL);
   const answer = describeFeedbackAnswer(f);
   const room = LIMITS.agentMessageLength - head.length - tail.length - 8;
@@ -657,6 +688,7 @@ async function answer(ctx: Ctx, found: Feedback, by: string, via: 'site' | 'emai
     next = toLoop ?? { ...next, delivery: `Not sent as a message: ${lowerFirst(refused!)}. The agent sees it when it checks its feedback.` };
   }
   await ctx.store.putFeedback(next);
+  await releaseHeld(ctx, next, 'owner', action === 'send' ? 'answered' : 'dismissed');
   await ctx.store.addEvents([
     feedbackEvent(found.agentId, `Feedback ${action === 'send' ? 'sent' : 'dismissed'} by ${by}${via === 'email' ? ' (from an email)' : ''}: ${preview(found.title)}`, at),
   ]);
@@ -862,6 +894,7 @@ export const respondFeedback: Handler = async (req, ctx) => {
     const at = ctx.now().toISOString();
     const done = step(found, 'closed', owner.login, note ?? `Closed by ${owner.login}`, at);
     await ctx.store.putFeedback(done);
+    await releaseHeld(ctx, done, 'owner', 'closed');
     await ctx.store.addEvents([feedbackEvent(found.agentId, `Feedback closed by ${owner.login}: ${preview(found.title)}`, at)]);
     return ok({ feedback: done });
   }
@@ -892,6 +925,7 @@ export const closeManyFeedback: Handler = async (req, ctx) => {
     }
     const done = step(found, 'closed', owner.login, note, at);
     await ctx.store.putFeedback(done);
+    await releaseHeld(ctx, done, 'owner', 'closed');
     closed.push(done);
   }
   if (closed.length) {

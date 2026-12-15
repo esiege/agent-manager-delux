@@ -27,6 +27,7 @@ import {
 } from '../src/handlers/feedback';
 import { report } from '../src/handlers/ingest';
 import { startLoopRun } from '../src/handlers/loops';
+import { saveTask, taskId } from '../src/handlers/tasks';
 import { createKey } from '../src/handlers/keys';
 import { ackMessage, inbox } from '../src/handlers/messages';
 import { agent } from '../src/handlers/read';
@@ -147,6 +148,33 @@ describe('asking for feedback', () => {
     await respond(asked.stored.id);
     clock = new Date(clock.getTime() + 3600_000);
     expect((await start()).warnings.join(' ')).not.toContain('no answer yet');
+  });
+
+  it('holds the task it names as Blocked until the person answers, then puts it back to work', async () => {
+    await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-1', title: 'Beaverlogger teeth', status: 'doing' } });
+    const task = () => ctx.store.getTask(taskId('Twisted Vanworld', 'T-1'));
+    const asked = (await ask({ task: 't-1' })).body as FeedbackCreateResponse;
+    expect(asked.stored.holds).toEqual({ project: 'Twisted Vanworld', key: 'T-1' });
+    expect(asked.warnings.join(' ')).toContain('T-1 is Blocked on the Tasks tab, waiting on this answer, and goes back to In progress when it comes. Take the next task now.');
+    expect(await task()).toMatchObject({ status: 'blocked', note: 'Waiting on your answer on the Feedback tab: "New Clunk: Beaverlogger"' });
+    await respond(asked.stored.id);
+    expect(await task()).toMatchObject({ status: 'doing', note: 'The person answered "New Clunk: Beaverlogger" on the Feedback tab' });
+  });
+
+  it('leaves a held task alone once it was moved since, and puts one back when the agent withdraws the question', async () => {
+    await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-1', title: 'Beaverlogger teeth' } });
+    await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-2', title: 'Hornbuss nerf' } });
+    const task = (k: string) => ctx.store.getTask(taskId('Twisted Vanworld', k));
+    const first = await askId({ task: 'T-1' });
+    await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-1', status: 'done', note: 'Went with the default' } });
+    await respond(first);
+    expect((await task('T-1'))!.status).toBe('done');
+    const second = await askId({ task: 'T-2', title: 'Hornbuss speed' });
+    expect((await task('T-2'))!.status).toBe('blocked');
+    await setStatus(second, 'closed', 'Went with the default');
+    expect((await task('T-2'))!.status).toBe('new');
+    // A task that isn't there: the question still goes out, with a note.
+    expect(((await ask({ task: 'T-99' })).body as FeedbackCreateResponse).warnings.join(' ')).toContain('Twisted Vanworld has no open task T-99');
   });
 
   it('takes the agent, machine and project from the agent, fills in question ids, and lists it as open', async () => {

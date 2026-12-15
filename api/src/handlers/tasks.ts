@@ -337,6 +337,38 @@ export async function startTask(ctx: Ctx, project: string, key: string, who: Who
   return started;
 }
 
+/** The note a task waits on the person's answer with: it goes back to work only while it still says this. */
+export const answerWaitNote = (title: string) => `Waiting on your answer on the Feedback tab: "${title.length > 120 ? `${title.slice(0, 119)}…` : title}"`;
+
+/**
+ * Puts an open task on hold for the person's answer to a question about it (feedback ask --task):
+ * Blocked, its note saying what it waits on, so its loop takes the next task meanwhile. Null when
+ * it's gone or finished.
+ */
+export async function holdTaskForAnswer(ctx: Ctx, project: string, key: string, who: Who, title: string): Promise<Task | null> {
+  const task = await ctx.store.getTask(taskId(project, key));
+  if (!task || isFinished(task.status)) return null;
+  const at = ctx.now().toISOString();
+  const note = answerWaitNote(title);
+  const held: Task = { ...withStatus(task, 'blocked', who, note, at), note, updatedAt: at };
+  await ctx.store.putTask(held);
+  return held;
+}
+
+/**
+ * A task held for an answer (holdTaskForAnswer) goes back to work once the person answers,
+ * dismisses or closes the question: In progress if it had been started, else New. Null when it no
+ * longer waits on that answer (it was moved, or its note changed, since).
+ */
+export async function releaseTaskFromAnswer(ctx: Ctx, project: string, key: string, who: Who, title: string, note: string): Promise<Task | null> {
+  const task = await ctx.store.getTask(taskId(project, key));
+  if (!task || task.status !== 'blocked' || task.note !== answerWaitNote(title)) return null;
+  const at = ctx.now().toISOString();
+  const back: Task = { ...withStatus(task, task.startedAt ? 'doing' : 'new', who, note, at), note, updatedAt: at };
+  await ctx.store.putTask(back);
+  return back;
+}
+
 /**
  * Gives an open task a priority (the feedback it was filed from got one), leaving who worked on it
  * as it was. Null when it's gone, finished, or has that priority already.

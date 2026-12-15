@@ -391,7 +391,8 @@ export function workableBehind(queued: readonly QueuedTask[]): QueuedTask[] {
 
 /** What a run does while the task it's on waits: the next queued one, not idle. */
 const WHILE_WAITING =
-  `While the task you're on waits (for a job, a lock, a test slot, memory, another loop), don't idle: start the next task in the queue that can be worked, and go back to the first when its wait is over. ` +
+  `While the task you're on waits (for a job, a lock, a test slot, memory, another loop, the person's answer), don't idle: start the next task in the queue that can be worked, and go back to the first when its wait is over. ` +
+  `A task that needs the person's answer before it can go on waits as Blocked: ask with agentctl feedback ask ... --task <key>, which blocks it and puts it back when they answer. ` +
   `End a run Idle only when every task in the queue is waiting or blocked, and name what each waits on in the Idle: line.`;
 
 /**
