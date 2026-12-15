@@ -43,7 +43,7 @@ import { usePolling } from '../lib/usePolling';
 
 const loadSubscriptions = (signal: AbortSignal) => api.subscriptions(signal);
 const loadLoops = (signal: AbortSignal) => api.loops(signal);
-const CAPS = [50, 60, 70, 75, 80, 85, 90, 95, 100];
+const CAPS = [50, 60, 70, 75, 80, 85, 90, 95, 99, 100];
 
 /** "Fri 14:00": when a window resets, in the browser's time. */
 const resetsAt = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
