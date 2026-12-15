@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { OWNER_WRITE_HEADER, type CreateKeyResponse, type TestRunsResponse } from '@agent-manager-delux/shared';
+import { OWNER_WRITE_HEADER, testCaseId, type CreateKeyResponse, type TestCaseResponse, type TestCasesResponse, type TestDescribeResponse, type TestRunsResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
 import { report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { addTestRuns, listTestRuns } from '../src/handlers/testRuns';
+import { chatCloud } from '../src/handlers/chat';
+import { addTestCatalog, addTestLog, addTestRuns, describeTests, listTestCases, listTestRuns, setTestDescriptions, testCase, testLog } from '../src/handlers/testRuns';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
 
@@ -68,5 +69,55 @@ describe('the Tests tab', () => {
     const res = await call(addTestRuns, 'POST', '/api/v1/tests', { key, body: { machine: 'pc', project: 'Game', tests: [run('s1', 'passed')] } });
     expect(res.status).toBe(200);
     expect(await list()).toEqual([expect.objectContaining({ id: 's1', agentId: 'script/pc', project: 'Game' })]);
+  });
+});
+
+describe('logs and the catalog', () => {
+  const cases = async () => ((await call(listTestCases, 'GET', '/api/v1/tests/cases?project=Game', { owner: true })).body as TestCasesResponse).cases;
+  const file = (tests: { name: string; line: number; source: string }[]) => ({ file: 'test/a.test.ts', language: 'ts', tests });
+
+  it('keeps a run\'s output', async () => {
+    await call(addTestLog, 'POST', '/api/v1/tests/log', { key, body: { id: 'r1', log: 'Tests  3 passed (3)' } });
+    expect((await call(testLog, 'GET', '/api/v1/tests/log?id=r1', { owner: true })).body).toEqual({ id: 'r1', log: 'Tests  3 passed (3)' });
+    expect((await call(testLog, 'GET', '/api/v1/tests/log?id=nope', { owner: true })).status).toBe(404);
+  });
+
+  it('lists tests without their code, keeps descriptions and drops removed ones', async () => {
+    await call(addTestCatalog, 'POST', '/api/v1/tests/catalog', { key, body: { project: 'Game', files: [file([{ name: 'a > b', line: 2, source: 'it(1)' }, { name: 'a > c', line: 5, source: 'it(2)' }])], allFiles: ['test/a.test.ts'] } });
+    const listed = await cases();
+    expect(listed.map((c) => c.name)).toEqual(['a > b', 'a > c']);
+    expect(listed[0]!.source).toBeUndefined();
+    const id = testCaseId('Game', 'test/a.test.ts', 'a > b');
+    expect(((await call(testCase, 'GET', `/api/v1/tests/case?id=${id}`, { owner: true })).body as TestCaseResponse).case.source).toBe('it(1)');
+
+    await call(setTestDescriptions, 'POST', '/api/v1/tests/descriptions', { key, body: { descriptions: [{ id, description: 'Checks b.' }], by: 'Task loop' } });
+    // The code changes and c goes: b keeps its description, marked stale.
+    await call(addTestCatalog, 'POST', '/api/v1/tests/catalog', { key, body: { project: 'Game', files: [file([{ name: 'a > b', line: 2, source: 'it(1, 2)' }])], allFiles: ['test/a.test.ts'] } });
+    const after = await cases();
+    expect(after).toEqual([expect.objectContaining({ id, description: 'Checks b.', describedBy: 'Task loop', descriptionStale: true })]);
+
+    // A file no longer in the repo goes.
+    await call(addTestCatalog, 'POST', '/api/v1/tests/catalog', { key, body: { project: 'Game', files: [], allFiles: [] } });
+    expect(await cases()).toEqual([]);
+  });
+
+  it('has Claude describe tests on the Chat tab\'s key', async () => {
+    await call(addTestCatalog, 'POST', '/api/v1/tests/catalog', { key, body: { project: 'Game', files: [file([{ name: 'a > b', line: 2, source: 'it(1)' }])] } });
+    const id = testCaseId('Game', 'test/a.test.ts', 'a > b');
+    expect((await call(describeTests, 'POST', '/api/v1/tests/describe', { owner: true, body: { ids: [id] } })).status).toBe(409);
+    ctx.env.ANTHROPIC_API_KEY = 'sk-test';
+    const ask = chatCloud.ask;
+    let prompt = '';
+    chatCloud.ask = async (_key, p) => {
+      prompt = p;
+      return { text: '```json\n' + JSON.stringify({ [id]: 'Checks that b works.' }) + '\n```', failed: null };
+    };
+    try {
+      const res = (await call(describeTests, 'POST', '/api/v1/tests/describe', { owner: true, body: { ids: [id] } })).body as TestDescribeResponse;
+      expect(res.described).toEqual([expect.objectContaining({ id, description: 'Checks that b works.', describedBy: 'Claude' })]);
+      expect(prompt).toContain('it(1)');
+    } finally {
+      chatCloud.ask = ask;
+    }
   });
 });

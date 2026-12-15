@@ -39,6 +39,9 @@ export const SWITCHES = new Set([
   'all',
   // tasks sync --quiet (what done and loop end start in the background)
   'quiet',
+  // tests scan --force, tests catalog --undescribed
+  'force',
+  'undescribed',
 ]);
 
 /** Flags that can be given more than once; every value is kept in `lists`. */

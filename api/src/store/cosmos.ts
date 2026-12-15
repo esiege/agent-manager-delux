@@ -21,6 +21,7 @@ import {
   type CalendarEvent,
   type AgentctlUpdateRequest,
   type CrashRecord,
+  type TestCase,
   type TestRun,
   TEST_RUN_RETENTION_DAYS,
   type MachineHardware,
@@ -114,6 +115,10 @@ const CONTAINERS = {
   assets: { partitionKey: '/id' },
   // The Tests tab: agents' test runs, gone two months after they ran.
   testRuns: { partitionKey: '/id', defaultTtl: TEST_RUN_RETENTION_DAYS * 86_400 },
+  // Each run's output, kept as long as the run.
+  testLogs: { partitionKey: '/id', defaultTtl: TEST_RUN_RETENTION_DAYS * 86_400 },
+  // The Tests tab's catalog: each test with its source and description, until a scan finds it gone.
+  testCases: { partitionKey: '/id' },
 } as const;
 
 /** What task lists read: everything but the body and history, which only one task's page needs. */
@@ -597,6 +602,37 @@ export class CosmosStore implements Store {
       { name: '@since', value: since },
       { name: '@limit', value: limit },
     ]);
+  }
+
+  async putTestLog(id: string, log: string) {
+    await (await this.c('testLogs')).items.upsert({ id, log });
+  }
+  async getTestLog(id: string) {
+    const doc = await this.read<{ id: string; log: string }>('testLogs', id, id);
+    return doc?.log ?? null;
+  }
+  listTestCases(project: string | null) {
+    const fields = 'c.id, c.project, c.file, c.language, c.name, c.line, c.description, c.describedBy, c.describedAt, c.descriptionStale, c.sourceHash, c.updatedAt';
+    return project === null
+      ? this.query<TestCase>('testCases', `SELECT ${fields} FROM c`, [])
+      : this.query<TestCase>('testCases', `SELECT ${fields} FROM c WHERE c.project = @project`, [{ name: '@project', value: project }]);
+  }
+  getTestCase(id: string) {
+    return this.read<TestCase>('testCases', id, id);
+  }
+  async putTestCases(cases: TestCase[]) {
+    const container = await this.c('testCases');
+    for (const c of cases) await container.items.upsert(c);
+  }
+  async deleteTestCases(ids: string[]) {
+    const container = await this.c('testCases');
+    for (const id of ids) {
+      try {
+        await container.item(id, id).delete();
+      } catch (e) {
+        if ((e as { code?: number }).code !== 404) throw e;
+      }
+    }
   }
 
   getCrash(id: string) {

@@ -3344,3 +3344,9 @@ button.am-review-row:hover {
     background-color: var(--mantine-color-default-border);
   }
 }
+
+/* The Tests tab's catalog: a test's row lights up under the pointer. */
+.am-test-row:hover,
+.am-test-row:focus-visible {
+  background-color: var(--mantine-color-default-hover);
+}

@@ -55,6 +55,8 @@ export interface Plan {
   ensureDaemon: boolean;
   /** The request reported finished work or a run's end: send what changed in the repo's imported task folders. */
   syncTasks?: boolean;
+  /** Test runs' output, sent apart from the reports (too big for them); then the repo's tests are catalogued. */
+  testLogs?: { id: string; log: string }[];
 }
 
 export interface PlanContext {
@@ -188,6 +190,7 @@ export function planHook(
   const main = !input.agent_id;
   let context = ctx.context;
   let modelChanged = false;
+  const testLogs: { id: string; log: string }[] = [];
   const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'managerUsage' | 'loop' | 'loopEnd' | 'engine' | 'tests'> = {};
   // A run of a loop (agentctl loop run): what this request uses and finishes counts for the loop.
   // The event that ends the request still carries it, since it carries the request's tokens.
@@ -218,7 +221,10 @@ export function planHook(
         if (JSON.stringify(step ?? null) !== JSON.stringify(context.managerStep ?? null)) context = { ...context, managerStep: step };
         if (read.usage.length) what.usage = read.usage;
         if (read.manager?.usage) what.managerUsage = read.manager.usage;
-        if (read.tests?.length) what.tests = read.tests;
+        if (read.tests?.length) {
+          what.tests = read.tests.map(({ log: _log, ...run }) => run);
+          testLogs.push(...read.tests.map((r) => ({ id: r.id, log: r.log })));
+        }
         // What the latest reply ran at, so a loop's runs show the model and effort they really used.
         if (read.usage.length && read.model) what.engine = { model: read.model, effort: read.effort ?? null };
         // The model can change mid-session (/model): report the one the latest reply used.
@@ -364,7 +370,10 @@ export function planHook(
         const stopped = subReport(input.agent_id, input.agent_type, 'stopped', 'Finished');
         const read = ctx.usage(input.agent_transcript_path, 0, true);
         if (read?.usage.length) stopped.report.usage = read.usage;
-        if (read?.tests?.length) stopped.report.tests = read.tests;
+        if (read?.tests?.length) {
+          stopped.report.tests = read.tests.map(({ log: _log, ...run }) => run);
+          testLogs.push(...read.tests.map((r) => ({ id: r.id, log: r.log })));
+        }
         if (loop) stopped.report.loop = loop;
         if (read?.model) stopped.report.details = { model: read.model };
         plan.reports.push(stopped);
@@ -380,6 +389,7 @@ export function planHook(
     default:
       if (isNew) plan.reports.push(sessionReport('working', 'Working'));
   }
+  if (testLogs.length) plan.testLogs = testLogs;
   return plan;
 }
 

@@ -18,6 +18,10 @@ export const paths = {
   /** What a self-update leaves for this PC's sessions to read (notice.ts). */
   notice: () => join(home(), 'notice.json'),
   log: () => join(home(), 'reporter.log'),
+  /** Test runs' output waiting to go up, a file per run (testsCmd.ts). */
+  testLogs: () => join(home(), 'test-logs'),
+  /** What each repo's last test catalog scan sent (testsCmd.ts). */
+  testCatalogs: () => join(home(), 'test-catalogs'),
   /** The task folders this PC imported, and what it last sent of each (taskSync.ts). */
   taskFolders: () => join(home(), 'task-folders'),
   claudeSettings: () => process.env.CLAUDE_SETTINGS_PATH || join(homedir(), '.claude', 'settings.json'),

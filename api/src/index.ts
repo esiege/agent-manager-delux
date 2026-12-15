@@ -31,7 +31,7 @@ import { askLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopD
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, deleteReleaseNote, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from './handlers/releases';
 import { linkFeedbackTasks } from './handlers/feedbackTasks';
-import { addTestRuns, listTestRuns } from './handlers/testRuns';
+import { addTestCatalog, addTestLog, addTestRuns, describeTests, listTestCases, listTestRuns, setTestDescriptions, testCase, testLog } from './handlers/testRuns';
 import { addAssetPart, assetFile, assetFromFeedback, createAsset, deleteAsset, finishAsset, listAssets, moveAsset, updateAsset } from './handlers/assets';
 import { connectDrive, driveCallback, getAssetStorage, saveAssetStorage, syncDriveNow } from './handlers/assetStorage';
 import {
@@ -219,6 +219,13 @@ register('syncDrive', 'POST', 'v1/assets/drive/sync', syncDriveNow);
 
 register('listTestRuns', 'GET', 'v1/tests', listTestRuns);
 register('addTestRuns', 'POST', 'v1/tests', addTestRuns);
+register('testLog', 'GET', 'v1/tests/log', testLog);
+register('addTestLog', 'POST', 'v1/tests/log', addTestLog);
+register('addTestCatalog', 'POST', 'v1/tests/catalog', addTestCatalog);
+register('listTestCases', 'GET', 'v1/tests/cases', listTestCases);
+register('testCase', 'GET', 'v1/tests/case', testCase);
+register('setTestDescriptions', 'POST', 'v1/tests/descriptions', setTestDescriptions);
+register('describeTests', 'POST', 'v1/tests/describe', describeTests);
 
 register('listKeys', 'GET', 'v1/keys', listKeys);
 register('createKey', 'POST', 'v1/keys', createKey);

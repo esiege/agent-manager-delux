@@ -14,6 +14,7 @@ import {
   type AgentMessage,
   type AgentctlUpdateRequest,
   type CrashRecord,
+  type TestCase,
   type TestRun,
   type AlertSubscription,
   type Asset,
@@ -85,6 +86,8 @@ export interface Snapshot {
   taskCommits?: TaskCommitsDoc[];
   crashes?: CrashRecord[];
   testRuns?: TestRun[];
+  testLogs?: Record<string, string>;
+  testCases?: TestCase[];
   /** Missing in files saved before the Locks tab existed. */
   lockJobs?: LockJob[];
   lockLabels?: LockLabel[];
@@ -122,6 +125,8 @@ export class MemoryStore implements Store {
   private taskCommits = new Map<string, TaskCommitsDoc>();
   private crashes = new Map<string, CrashRecord>();
   private readonly testRuns = new Map<string, TestRun>();
+  private readonly testLogs = new Map<string, string>();
+  private readonly testCases = new Map<string, TestCase>();
   private lockJobs = new Map<string, LockJob>();
   private lockLabels: LockLabel[] = [];
   private readonly calendar = new Map<string, CalendarEvent>();
@@ -168,6 +173,8 @@ export class MemoryStore implements Store {
       for (const a of snap.assets ?? []) this.assets.set(a.id, a);
       this.assetStorage = snap.assetStorage ?? null;
       for (const t of snap.testRuns ?? []) this.testRuns.set(t.id, t);
+      for (const [id, log] of Object.entries(snap.testLogs ?? {})) this.testLogs.set(id, log);
+      for (const c of snap.testCases ?? []) this.testCases.set(c.id, c);
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
       this.loopDrafts = snap.loopDrafts ?? [];
@@ -220,6 +227,8 @@ export class MemoryStore implements Store {
       assets: [...this.assets.values()],
       assetStorage: this.assetStorage,
       testRuns: [...this.testRuns.values()],
+      testLogs: Object.fromEntries(this.testLogs),
+      testCases: [...this.testCases.values()],
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
       loopDrafts: this.loopDrafts,
@@ -530,6 +539,31 @@ export class MemoryStore implements Store {
         .sort((a, b) => b.at.localeCompare(a.at))
         .slice(0, limit),
     );
+  }
+
+  async putTestLog(id: string, log: string) {
+    this.testLogs.set(id, log);
+    this.save();
+  }
+  async getTestLog(id: string) {
+    return this.testLogs.get(id) ?? null;
+  }
+  async listTestCases(project: string | null) {
+    return [...this.testCases.values()]
+      .filter((c) => project === null || c.project === project)
+      .map(({ source: _source, ...rest }) => structuredClone(rest));
+  }
+  async getTestCase(id: string) {
+    const c = this.testCases.get(id);
+    return c ? structuredClone(c) : null;
+  }
+  async putTestCases(cases: TestCase[]) {
+    for (const c of cases) this.testCases.set(c.id, structuredClone(c));
+    this.save();
+  }
+  async deleteTestCases(ids: string[]) {
+    for (const id of ids) this.testCases.delete(id);
+    this.save();
   }
 
   async getCrash(id: string) {
