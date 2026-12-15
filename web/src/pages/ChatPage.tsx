@@ -8,10 +8,18 @@ import {
   CHAT_CAPABILITIES,
   CHAT_CAPABILITY_INFO,
   CHAT_STOPPED,
+  CHAT_TASK_FIELDS,
   CHAT_WHERE,
+  TASK_PRIORITY_LABEL,
+  TASK_STATUS_LABEL,
   chatTagsIn,
   type ChatCapability,
   type ChatChange,
+  type ChatLoopChange,
+  type ChatTaskChange,
+  type ChatTaskFields,
+  type TaskPriority,
+  type TaskStatus,
   type ChatCloud,
   type ChatMessage,
   type ChatRef,
@@ -230,17 +238,128 @@ function Answer({ message, project }: { message: ChatMessage; project: string })
   );
 }
 
+const FIELD_LABEL: Record<keyof ChatTaskFields, string> = {
+  title: 'Title',
+  body: 'Description',
+  bodyAppend: 'Added to the description',
+  status: 'Status',
+  priority: 'Priority',
+  group: 'Group',
+  loop: 'Loop',
+  points: 'Points',
+  type: 'Kind of work',
+  note: 'Note',
+};
+
+function fieldText(name: keyof ChatTaskFields, v: unknown): string {
+  if (v === null || v === undefined || v === '') return '—';
+  if (name === 'status') return TASK_STATUS_LABEL[v as TaskStatus];
+  if (name === 'priority') return TASK_PRIORITY_LABEL[v as TaskPriority];
+  return String(v);
+}
+
+/** What a task change does: a new task's fields, or each field's old and new value. */
+function TaskChangeBody({ change, project }: { change: ChatTaskChange; project: string }) {
+  const names = CHAT_TASK_FIELDS.filter((n) => change.fields[n] !== undefined && n !== 'body' && n !== 'bodyAppend' && n !== 'title');
+  return (
+    <Stack gap={6}>
+      {change.key && change.fields.title !== undefined && (
+        <Text size="sm">
+          <Text span c="dimmed">
+            Title:{' '}
+          </Text>
+          <Text span td="line-through" c="dimmed">
+            {change.before?.title}
+          </Text>{' '}
+          → {change.fields.title}
+        </Text>
+      )}
+      {names.map((n) => (
+        <Text key={n} size="sm">
+          <Text span c="dimmed">
+            {FIELD_LABEL[n]}:{' '}
+          </Text>
+          {change.key && (
+            <>
+              <Text span td="line-through" c="dimmed">
+                {fieldText(n, change.before?.[n])}
+              </Text>{' '}
+              →{' '}
+            </>
+          )}
+          {fieldText(n, change.fields[n])}
+        </Text>
+      ))}
+      {(change.fields.body || change.fields.bodyAppend) && (
+        <Box>
+          <Text size="xs" c="dimmed">
+            {FIELD_LABEL[change.fields.body ? 'body' : 'bodyAppend']}
+          </Text>
+          <Typography className="am-markdown" fz="sm">
+            <Markdown remarkPlugins={[remarkGfm]} skipHtml>
+              {change.fields.body ?? change.fields.bodyAppend ?? ''}
+            </Markdown>
+          </Typography>
+        </Box>
+      )}
+      {change.created && (
+        <Text size="sm">
+          Added as{' '}
+          <Anchor component={Link} to={taskPath(project, change.created)}>
+            {change.created}
+          </Anchor>
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+/** New instructions for a loop, line by line. */
+function LoopChangeBody({ change }: { change: ChatLoopChange }) {
+  const lines = useMemo(() => foldDiff(diffLines(change.before, change.text)), [change.before, change.text]);
+  return (
+    <div className="am-review-diff">
+      {lines.map((l, i) =>
+        l.type === 'fold' ? (
+          <div key={i} data-type="fold">
+            {l.count} line{l.count === 1 ? '' : 's'} the same
+          </div>
+        ) : (
+          <div key={i} data-type={l.type}>
+            <span aria-hidden>{l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '}</span>
+            {l.text || ' '}
+          </div>
+        ),
+      )}
+    </div>
+  );
+}
+
+function loopDiffCounts(change: ChatLoopChange): string {
+  const lines = diffLines(change.before, change.text);
+  const added = lines.filter((l) => l.type === 'add').length;
+  const removed = lines.filter((l) => l.type === 'del').length;
+  return `${added} line${added === 1 ? '' : 's'} added, ${removed} taken out`;
+}
+
 /** A change an answer proposed: what it changes, and Apply or Dismiss while it's proposed. */
 function ChangeCard({ change, message, thread, project, onChanged }: { change: ChatChange; message: ChatMessage; thread: ChatThread; project: string; onChanged: () => void }) {
   const [busy, setBusy] = useState<'apply' | 'dismiss' | null>(null);
-  const lines = useMemo(() => foldDiff(diffLines(change.before, change.text)), [change.before, change.text]);
-  const added = lines.filter((l) => l.type === 'add').length;
-  const removed = lines.filter((l) => l.type === 'del').length;
+  const counts = useMemo(() => (change.kind === 'loop-instructions' ? loopDiffCounts(change) : null), [change]);
   const act = async (action: 'apply' | 'dismiss') => {
     setBusy(action);
     try {
-      await api.actOnChatChange({ project, thread: thread.id, message: message.id, change: change.id, action });
-      if (action === 'apply') notifySuccess(`${change.loopName}'s instructions changed: its agent gets them at its next run`);
+      const res = await api.actOnChatChange({ project, thread: thread.id, message: message.id, change: change.id, action });
+      if (action === 'apply') {
+        const c = res.change;
+        notifySuccess(
+          c.kind === 'loop-instructions'
+            ? `${c.loopName}'s instructions changed: its agent gets them at its next run`
+            : c.created
+              ? `Added ${c.created} to the Tasks tab`
+              : `${c.key} changed`,
+        );
+      }
       onChanged();
     } catch (e) {
       notifyError(e, action === 'apply' ? 'Couldn’t apply the change' : 'Couldn’t dismiss the change');
@@ -255,15 +374,26 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
         <Accordion.Item value="diff" style={{ borderBottom: 0 }}>
           <Accordion.Control>
             <Group gap={6} wrap="nowrap">
-              <Text size="sm" fw={500}>
-                New instructions for
-              </Text>
-              <LoopTag loop={{ id: change.loop, name: change.loopName, project }} label={change.loopName} tip={change.loopName} link={false} />
-              <Text size="xs" c="dimmed">
-                {added} line{added === 1 ? '' : 's'} added, {removed} taken out
-              </Text>
+              {change.kind === 'loop-instructions' ? (
+                <>
+                  <Text size="sm" fw={500}>
+                    New instructions for
+                  </Text>
+                  <LoopTag loop={{ id: change.loop, name: change.loopName, project }} label={change.loopName} tip={change.loopName} link={false} />
+                  <Text size="xs" c="dimmed">
+                    {counts}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <IconLayoutKanban size={14} aria-hidden />
+                  <Text size="sm" fw={500} lineClamp={1}>
+                    {change.key ? `Change ${change.key}: ${change.title}` : `New task: ${change.title}`}
+                  </Text>
+                </>
+              )}
               {done && (
-                <Badge size="sm" variant="light" color={change.status === 'applied' ? 'green' : 'gray'}>
+                <Badge size="sm" variant="light" color={change.status === 'applied' ? 'green' : 'gray'} style={{ flexShrink: 0 }}>
                   {done}
                 </Badge>
               )}
@@ -271,27 +401,14 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
           </Accordion.Control>
           <Accordion.Panel>
             <Stack gap="xs">
-              <div className="am-review-diff">
-                {lines.map((l, i) =>
-                  l.type === 'fold' ? (
-                    <div key={i} data-type="fold">
-                      {l.count} line{l.count === 1 ? '' : 's'} the same
-                    </div>
-                  ) : (
-                    <div key={i} data-type={l.type}>
-                      <span aria-hidden>{l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '}</span>
-                      {l.text || ' '}
-                    </div>
-                  ),
-                )}
-              </div>
+              {change.kind === 'loop-instructions' ? <LoopChangeBody change={change} /> : <TaskChangeBody change={change} project={project} />}
               {change.status === 'proposed' && (
                 <Group justify="flex-end" gap="xs">
                   <Button size="xs" variant="subtle" color="gray" loading={busy === 'dismiss'} disabled={!!busy} onClick={() => void act('dismiss')}>
                     Dismiss
                   </Button>
                   <Button size="xs" loading={busy === 'apply'} disabled={!!busy} onClick={() => void act('apply')}>
-                    Apply
+                    {change.kind === 'task' && !change.key ? 'Add task' : 'Apply'}
                   </Button>
                 </Group>
               )}

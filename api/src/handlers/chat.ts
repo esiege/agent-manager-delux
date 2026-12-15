@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import Anthropic from '@anthropic-ai/sdk';
 import {
   CHAT_CAPABILITIES,
+  CHAT_CAPABILITY_INFO,
   CHAT_CLOUD,
   CHAT_LIMITS,
   CHAT_SETTINGS_DEFAULT,
@@ -33,7 +34,13 @@ import {
   type ChatChange,
   type ChatChangeInput,
   type ChatEditInput,
+  TASK_POINTS,
+  TASK_PRIORITIES,
+  TASK_STATUSES,
+  WORK_TYPES,
   type ChatQueued,
+  type ChatTaskChange,
+  type TaskInput,
   type ChatStopResponse,
   type ChatSettings,
   type ChatCloud,
@@ -50,7 +57,7 @@ import { HttpError, ok, query, readJson, type Ctx, type Handler } from '../http'
 import { withInstructions } from './loops';
 import { reviewsKeyFor } from './subscriptions';
 import { projectOf } from './taskProjects';
-import { projectTasks } from './tasks';
+import { addOwnerTask, applyInput, projectTasks, taskId, type Who } from './tasks';
 
 const MAX_BODY = 32 * 1024;
 const ANSWER_MAX_BODY = 192 * 1024;
@@ -194,11 +201,33 @@ async function promptFacts(ctx: Ctx, project: string, settings: ChatSettings, at
 async function answerMessage(ctx: Ctx, project: string, raw: string, extra: Pick<ChatMessage, 'machine' | 'seconds'>): Promise<ChatMessage> {
   const settings = await chatSettings(ctx);
   const state = await chatState(ctx, project);
-  const parsed = can(settings, 'loop-instructions') ? chatChangesIn(maskSecrets(raw)) : { text: maskSecrets(raw), changes: [] };
-  const changes = chatChanges(parsed.changes, state, () => randomUUID().slice(0, 8));
-  const text = (parsed.text || (changes.length ? 'Here is the change.' : '')).slice(0, CHAT_LIMITS.answerLength);
+  const any = CHAT_CAPABILITIES.some((c) => can(settings, c));
+  const parsed = any ? chatChangesIn(maskSecrets(raw)) : { text: maskSecrets(raw), changes: [] };
+  const { changes, problems } = chatChanges(parsed.changes, state, settings.capabilities, () => randomUUID().slice(0, 8));
+  // What couldn't be read is said, so the person knows to ask again.
+  const notes = problems.map((p) => `_${p}: ask again._`).join('\n\n');
+  const body = parsed.text || (changes.length ? 'Here is the change.' : '');
+  const text = [body.slice(0, CHAT_LIMITS.answerLength), notes].filter(Boolean).join('\n\n');
   const refs = chatRefs(text, state, ctx.now().getTime());
   return { id: randomUUID().slice(0, 8), role: 'agent', text, at: ctx.now().toISOString(), ...extra, ...(refs.length ? { refs } : {}), ...(changes.length ? { changes } : {}) };
+}
+
+const OWNER: Who = { by: 'owner', agentId: null, agentName: null, keyName: null };
+
+/** Makes a task change: a new task (its key is returned), or the fields changed on one, unless they changed since. */
+async function applyTaskChange(ctx: Ctx, project: string, change: ChatTaskChange, at: string): Promise<string | null> {
+  const { bodyAppend, ...fields } = change.fields;
+  const input: TaskInput = { ...fields, priority: fields.priority, points: fields.points };
+  if (!change.key) return (await addOwnerTask(ctx, project, input)).key;
+  const task = await ctx.store.getTask(taskId(project, change.key));
+  if (!task) throw new HttpError(404, `${change.key} is gone`);
+  const now: Record<string, unknown> = { title: task.title, status: task.status, priority: task.priority ?? 'normal', group: task.group, loop: task.loop ?? null, points: task.points ?? null, type: task.type, note: task.note };
+  for (const [name, was] of Object.entries(change.before ?? {})) {
+    if ((now[name] ?? null) !== (was ?? null)) throw new HttpError(409, `${change.key}'s ${name} changed since this was written: ask for the change again`);
+  }
+  if (bodyAppend) input.body = task.body?.trim() ? `${task.body.trimEnd()}\n\n${bodyAppend}` : bodyAppend;
+  await ctx.store.putTask(applyInput(task, project, task.key, input, OWNER, at));
+  return null;
 }
 
 /** POST /api/v1/chat/change {"project","thread","message","change","action"}: the person applies or dismisses a proposed change. */
@@ -219,15 +248,20 @@ export const actOnChatChange: Handler = async (req, ctx) => {
   if (!message || !change) throw new HttpError(404, 'No such change in this chat');
   if (change.status !== 'proposed') throw new HttpError(409, `This change was ${change.status} already`);
   const at = ctx.now().toISOString();
+  let created: string | null = null;
   if (input.action === 'apply') {
-    const loop = await ctx.store.getLoop(change.loop);
-    if (!loop) throw new HttpError(404, `The loop ${change.loopName} is gone`);
-    if (loop.instructionsRev !== change.baseRev) {
-      throw new HttpError(409, `${change.loopName}'s instructions changed since this was written (revision ${change.baseRev}, now ${loop.instructionsRev}): ask for the change again`);
+    if (change.kind === 'loop-instructions') {
+      const loop = await ctx.store.getLoop(change.loop);
+      if (!loop) throw new HttpError(404, `The loop ${change.loopName} is gone`);
+      if (loop.instructionsRev !== change.baseRev) {
+        throw new HttpError(409, `${change.loopName}'s instructions changed since this was written (revision ${change.baseRev}, now ${loop.instructionsRev}): ask for the change again`);
+      }
+      await ctx.store.putLoop({ ...withInstructions(loop, change.text, 'owner', at), updatedAt: at });
+    } else {
+      created = await applyTaskChange(ctx, found.project, change, at);
     }
-    await ctx.store.putLoop({ ...withInstructions(loop, change.text, 'owner', at), updatedAt: at });
   }
-  const done: ChatChange = { ...change, status: input.action === 'apply' ? 'applied' : 'dismissed', doneAt: at, doneBy: owner.login };
+  const done: ChatChange = { ...change, status: input.action === 'apply' ? 'applied' : 'dismissed', doneAt: at, doneBy: owner.login, ...(created ? { created } : {}) };
   const next: ChatThread = {
     ...thread,
     messages: thread.messages.map((m) => (m.id === message.id ? { ...m, changes: m.changes!.map((c) => (c.id === change.id ? done : c)) } : m)),
@@ -606,19 +640,49 @@ const LOOP_INSTRUCTIONS_RULE =
 
 /** The changes an earlier answer proposed, and what became of them, for the chat so far. */
 const changesNote = (m: ChatMessage) =>
-  (m.changes ?? []).map((c) => `\n(You proposed new instructions for [[loop:${c.loop}]]: ${c.status === 'proposed' ? 'not applied yet' : c.status}.)`).join('');
+  (m.changes ?? [])
+    .map((c) => {
+      const what = c.kind === 'loop-instructions' ? `new instructions for [[loop:${c.loop}]]` : c.key ? `a change to [[task:${c.key}]]` : `a new task, "${c.title}"${c.created ? ` (now [[task:${c.created}]])` : ''}`;
+      return `\n(You proposed ${what}: ${c.status === 'proposed' ? 'not applied yet' : c.status}.)`;
+    })
+    .join('');
 
-/** The rules a chat answers by: with a line for each capability turned on. */
+const TASKS_RULE =
+  `- You may add and edit tasks on the Tasks tab: the person turned that on. Do it only when they ask, or agree to one you suggested. ` +
+  `For each task, end your answer with a block: a line [[change:task]], one JSON object, and a line [[/change]]. ` +
+  `To add a task: {"title": "...", "body": "<Markdown: what it is, and how to tell it's done>", and when known "priority" (${TASK_PRIORITIES.join(', ')}), ` +
+  `"group", "loop" (a loop's name, for the loop that should work it), "points" (${TASK_POINTS.join(', ')}), "type" (${WORK_TYPES.join(', ')})}. ` +
+  `To change one: {"key": "T-12", and only the fields that change: "title", "status" (${TASK_STATUSES.join(', ')}), "priority", "group", "loop", "points", "type", "note", ` +
+  `or "bodyAppend": text added to its description}. You don't see task descriptions, so never replace one: add to it with bodyAppend. ` +
+  `Each block is applied only when the person clicks Apply: say it's ready to apply, not that it's done.`;
+
+/** For a capability that's off: what to say when the person asks for it. */
+const OFF_RULE = (what: string, setting: string) =>
+  `- If the person asks you to ${what}, say you can once they turn on "${setting}" in Settings on the Chat tab, then ask again.`;
+
+const NO_TOOLS_RULE =
+  `- Make a change only with a [[change:...]] block: don't edit files, run agentctl or try any other way, which you can't from here.`;
+
+/** The rules a chat answers by: with a line for each capability, on or off. */
 function chatRules(cloud: boolean, settings: ChatSettings): string {
-  const base = cloud ? CLOUD_RULES : RULES;
-  return can(settings, 'loop-instructions') ? `${base}\n${LOOP_INSTRUCTIONS_RULE}` : base;
+  const lines = [cloud ? CLOUD_RULES : RULES];
+  lines.push(can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : OFF_RULE("change a loop's instructions", CHAT_CAPABILITY_INFO['loop-instructions'].title));
+  lines.push(can(settings, 'tasks') ? TASKS_RULE : OFF_RULE('add or change tasks', CHAT_CAPABILITY_INFO.tasks.title));
+  if (CHAT_CAPABILITIES.some((c) => can(settings, c))) lines.push(NO_TOOLS_RULE);
+  return lines.join('\n');
+}
+
+/** The rules for the capabilities on, for a resumed session (it had the rules from its start, maybe with others on). */
+function capabilityRules(settings: ChatSettings): string {
+  const lines = [can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : '', can(settings, 'tasks') ? TASKS_RULE : ''].filter(Boolean);
+  return lines.length ? `## Rules now (these replace any earlier ones about changes)\n${[...lines, NO_TOOLS_RULE].join('\n')}\n\n` : '';
 }
 
 /** What the session is asked: who it is, the rules, the state now, the thread so far (new sessions only) and the question. */
 export function chatPrompt(project: string, thread: ChatThread, question: ChatMessage, facts: string, resumed: boolean, at: string, cloud = false, settings: ChatSettings = CHAT_SETTINGS_DEFAULT): string {
   const state = `## The manager's state of ${project} now (${at.slice(0, 16).replace('T', ' ')} UTC)\n${facts}`;
   // A resumed session has the rules from its start: those turned on since come again.
-  if (resumed) return `${can(settings, 'loop-instructions') ? `## Rules now\n${LOOP_INSTRUCTIONS_RULE}\n\n` : ''}${state}\n\n## The person's next question\n${question.text}`;
+  if (resumed) return `${capabilityRules(settings)}${state}\n\n## The person's next question\n${question.text}`;
   const earlier = thread.messages.filter((m) => m.id !== question.id).slice(-12);
   const history = earlier.length
     ? `\n\n## The chat so far\n${earlier.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.text}${changesNote(m)}`).join('\n\n')}`
