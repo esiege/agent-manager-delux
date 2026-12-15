@@ -123,7 +123,7 @@ export const LIMITS = {
   feedbackCloseMany: 500,
   /** Pictures, clips and sounds on one request. */
   feedbackMedia: 12,
-  feedbackImageBytes: 8 * 1024 * 1024,
+  feedbackImageBytes: 25 * 1024 * 1024,
   /** Videos and sounds. */
   feedbackClipBytes: 25 * 1024 * 1024,
   /** A tag that groups requests, such as a release ("v0.20.0"). */

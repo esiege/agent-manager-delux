@@ -30,8 +30,8 @@ describe('readFeedbackFile', () => {
     expect(() => readFeedbackFile(join(dir, 'nope.png'))).toThrow(FeedbackFileError);
     writeFileSync(join(dir, 'notes.txt'), 'x');
     expect(() => readFeedbackFile(join(dir, 'notes.txt'))).toThrow(/PNG, JPEG, WebP or GIF/);
-    writeFileSync(join(dir, 'big.png'), Buffer.alloc(8 * 1024 * 1024 + 1));
-    expect(() => readFeedbackFile(join(dir, 'big.png'))).toThrow(/limit is 8 MB/);
+    writeFileSync(join(dir, 'big.png'), Buffer.alloc(25 * 1024 * 1024 + 1));
+    expect(() => readFeedbackFile(join(dir, 'big.png'))).toThrow(/limit is 25 MB/);
   });
 });
 

@@ -263,7 +263,7 @@ describe('pictures, clips and sounds', () => {
     expect((await upload(id, Buffer.from('<html>'), 'text/html')).status).toBe(415);
     expect((await upload(id, Buffer.from('<html><script>alert(1)</script>'), 'image/png')).status).toBe(415);
     expect((await upload(id, PNG, 'audio/ogg')).status).toBe(415);
-    const huge = Buffer.concat([PNG, Buffer.alloc(8 * 1024 * 1024)]);
+    const huge = Buffer.concat([PNG, Buffer.alloc(25 * 1024 * 1024)]);
     expect((await upload(id, huge, 'image/png')).status).toBe(413);
     expect(mediaStore.files.size).toBe(0);
   });
