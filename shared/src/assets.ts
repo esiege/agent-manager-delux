@@ -1,6 +1,8 @@
 // The Assets tab: music, sound effects, pictures and videos kept for a game project, each in a
-// category the person names (Music, SFX, Promo...). The files live in the manager's own storage,
-// kept until deleted, unlike feedback files, which go 90 days after their request's last change.
+// category the person names (Music, SFX, Promo...). The files live in the manager's own storage
+// (Azure), or in a Google Drive folder the person connects in Settings, where each subfolder is a
+// category and files they drop in there show up too. Either way they're kept until deleted,
+// unlike feedback files, which go 90 days after their request's last change.
 
 export type AssetKind = 'audio' | 'video' | 'image' | 'other';
 
@@ -31,7 +33,17 @@ export const ASSET_LIMITS = {
 /** Where an asset came from: sent up, or kept from a feedback request's file. */
 export type AssetSource =
   | { type: 'upload' }
-  | { type: 'feedback'; feedbackId: string; mediaId: string; title: string };
+  | { type: 'feedback'; feedbackId: string; mediaId: string; title: string }
+  /** Put in the Drive folder by the person, outside the manager. */
+  | { type: 'drive' };
+
+/** Where an asset's file is: the manager's own storage, or the connected Google Drive folder. */
+export type AssetStorage = 'manager' | 'drive';
+
+export const ASSET_STORAGE_LABEL: Record<AssetStorage, string> = {
+  manager: "Manager storage (Azure)",
+  drive: 'Google Drive',
+};
 
 export interface Asset {
   id: string;
@@ -53,6 +65,12 @@ export interface Asset {
   status: 'uploading' | 'ready';
   /** Length in seconds, for audio and video, as the browser measured it. */
   duration?: number;
+  /** Where the file is; left out on assets from before Drive, which are in the manager's storage. */
+  storage?: AssetStorage;
+  /** The file's id in Google Drive, when it's there. */
+  driveFileId?: string;
+  /** A move to the other storage under way, a part at a time (POST /assets/move). */
+  moving?: { to: AssetStorage; sent: number };
   /** The owner's login or the key's name. */
   by: string;
   createdAt: string;
@@ -62,9 +80,53 @@ export interface Asset {
 export interface AssetsResponse {
   now: string;
   assets: Asset[];
-  /** Where the files are kept: the manager's Azure storage, a folder (off Azure), or nowhere set up. */
-  storage: 'azure' | 'folder' | null;
+  /** Where new files go: the manager's Azure storage, a folder (off Azure), Google Drive, or nowhere set up. */
+  storage: 'azure' | 'folder' | 'drive' | null;
+  /** The connected Drive folder, when there is one. */
+  drive: { folderUrl: string; email: string | null; syncedAt: string | null; error: string | null } | null;
 }
+
+/** The Assets storage settings as the page sees them: never the secret or the Drive token. */
+export interface AssetStorageView {
+  /** Where new files go. */
+  use: AssetStorage;
+  /** The manager's own storage is set up (BLOB_ACCOUNT, or a folder off Azure). */
+  managerAvailable: boolean;
+  drive: {
+    clientId: string;
+    hasSecret: boolean;
+    connected: boolean;
+    email: string | null;
+    folderUrl: string | null;
+    connectedAt: string | null;
+    syncedAt: string | null;
+    /** The last thing Drive refused, such as a revoked sign-in. */
+    error: string | null;
+  } | null;
+  /** What to enter as the OAuth client's "Authorized redirect URI" in Google Cloud. */
+  redirectUri: string;
+  /** Assets whose file is in each storage. */
+  counts: Record<AssetStorage, number>;
+}
+
+/** POST /api/v1/assets/storage: any of these. */
+export interface AssetStorageInput {
+  use?: AssetStorage;
+  clientId?: string;
+  /** Empty keeps the one saved. */
+  clientSecret?: string;
+  /** Forgets the Drive sign-in (the files stay in Drive). */
+  disconnect?: boolean;
+}
+
+export interface AssetMoveResponse {
+  asset: Asset;
+  /** True once the file is in the new storage and gone from the old one. */
+  done: boolean;
+}
+
+/** The folder the manager keeps in the person's Drive; each subfolder in it is a category. */
+export const DRIVE_FOLDER_NAME = 'Agent Manager Delux assets';
 
 export interface AssetCreateInput {
   name?: string;

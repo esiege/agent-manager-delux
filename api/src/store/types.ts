@@ -228,6 +228,9 @@ export interface Store {
   putAsset(asset: Asset): Promise<void>;
   deleteAsset(id: string): Promise<void>;
   listAssets(): Promise<Asset[]>;
+  /** Where asset files go, and the Google Drive sign-in (assetStorage.ts); null until set. */
+  getAssetStorage(): Promise<AssetStorageRecord | null>;
+  putAssetStorage(record: AssetStorageRecord): Promise<void>;
 
   /** The Tests tab's runs (testRuns.ts), each under its own id: putting one again replaces it. */
   putTestRuns(runs: TestRun[]): Promise<void>;
@@ -280,4 +283,22 @@ export interface Store {
   /** Pings of accounts for their limits, newest first. */
   getPings(): Promise<PingRequest[]>;
   putPings(pings: PingRequest[]): Promise<void>;
+}
+
+/** The Assets tab's storage settings. Holds secrets: never sent to the page as is (AssetStorageView). */
+export interface AssetStorageRecord {
+  use: import('@agent-manager-delux/shared').AssetStorage;
+  drive: {
+    clientId: string;
+    clientSecret: string;
+    refreshToken: string | null;
+    email: string | null;
+    /** The manager's folder in the Drive. */
+    folderId: string | null;
+    connectedAt: string | null;
+    syncedAt: string | null;
+    error: string | null;
+    /** The sign-in under way: what Google must send back, and until when. */
+    state: { value: string; expiresAt: string } | null;
+  } | null;
 }

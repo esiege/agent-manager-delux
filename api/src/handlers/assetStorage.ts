@@ -1,0 +1,270 @@
+// Where the Assets tab's files go (shared/src/assets.ts): the manager's own storage, or a Google
+// Drive folder the person connects in Settings. Each subfolder of that Drive folder is a category,
+// and files the person drops into it in Drive show up on the tab (syncDrive).
+
+import { randomBytes, randomUUID } from 'node:crypto';
+import {
+  DRIVE_FOLDER_NAME,
+  assetKind,
+  defaultAssetCategory,
+  type Asset,
+  type AssetStorage,
+  type AssetStorageInput,
+  type AssetStorageView,
+} from '@agent-manager-delux/shared';
+import { requireOwner, requireOwnerWrite } from '../auth';
+import { DriveClient, DriveError, driveAuthUrl, driveExchange } from '../drive';
+import { HttpError, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req } from '../http';
+import type { AssetStorageRecord } from '../store/types';
+
+const MAX_BODY = 8 * 1024;
+/** How long a Google sign-in may take. */
+const STATE_MINUTES = 15;
+/** The Assets tab reads the Drive folder again at most this often. */
+const SYNC_EVERY_MS = 60_000;
+
+export const DEFAULT_STORAGE: AssetStorageRecord = { use: 'manager', drive: null };
+
+export async function loadStorage(ctx: Ctx): Promise<AssetStorageRecord> {
+  return (await ctx.store.getAssetStorage()) ?? structuredClone(DEFAULT_STORAGE);
+}
+
+export const storageOf = (a: Asset): AssetStorage => a.storage ?? 'manager';
+
+export interface ConnectedDrive {
+  client: DriveClient;
+  folderId: string;
+}
+
+/** The connected Drive, or null when there's none. */
+export function driveFor(rec: AssetStorageRecord): ConnectedDrive | null {
+  const d = rec.drive;
+  if (!d?.refreshToken || !d.folderId) return null;
+  return { client: new DriveClient({ clientId: d.clientId, clientSecret: d.clientSecret, refreshToken: d.refreshToken }), folderId: d.folderId };
+}
+
+/** The connected Drive, or a 409 that says to connect it. */
+export function mustDrive(rec: AssetStorageRecord): ConnectedDrive {
+  const drive = driveFor(rec);
+  if (!drive) throw new HttpError(409, 'Google Drive isn\'t connected: connect it in Settings, under "Asset storage"');
+  return drive;
+}
+
+/** Runs a Drive call; a failed sign-in is saved on the settings (Settings shows it) and answers 409. */
+export async function withDrive<T>(ctx: Ctx, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!(e instanceof DriveError)) throw e;
+    const rec = await loadStorage(ctx);
+    if (rec.drive) await ctx.store.putAssetStorage({ ...rec, drive: { ...rec.drive, error: e.message } });
+    throw new HttpError(e.signIn ? 409 : 502, e.signIn ? `${e.message}. Connect Google Drive again in Settings.` : e.message);
+  }
+}
+
+/** A category's folder in the Drive folder, made when it's new. */
+export function categoryFolder(drive: ConnectedDrive, category: string): Promise<string> {
+  return drive.client.folder(category, drive.folderId);
+}
+
+function redirectUri(req: Req, ctx: Ctx): string {
+  return `${publicOrigin(req, ctx.env)}/api/v1/assets/drive/callback`;
+}
+
+function folderUrl(id: string) {
+  return `https://drive.google.com/drive/folders/${id}`;
+}
+
+export function driveSummary(rec: AssetStorageRecord) {
+  const d = rec.drive;
+  return d?.refreshToken && d.folderId ? { folderUrl: folderUrl(d.folderId), email: d.email, syncedAt: d.syncedAt, error: d.error } : null;
+}
+
+async function view(req: Req, ctx: Ctx, rec: AssetStorageRecord): Promise<AssetStorageView> {
+  const d = rec.drive;
+  const assets = await ctx.store.listAssets();
+  return {
+    use: rec.use,
+    managerAvailable: Boolean(ctx.assetMedia),
+    drive: d
+      ? {
+          clientId: d.clientId,
+          hasSecret: Boolean(d.clientSecret),
+          connected: Boolean(d.refreshToken && d.folderId),
+          email: d.email,
+          folderUrl: d.folderId ? folderUrl(d.folderId) : null,
+          connectedAt: d.connectedAt,
+          syncedAt: d.syncedAt,
+          error: d.error,
+        }
+      : null,
+    redirectUri: redirectUri(req, ctx),
+    counts: {
+      manager: assets.filter((a) => storageOf(a) === 'manager').length,
+      drive: assets.filter((a) => storageOf(a) === 'drive').length,
+    },
+  };
+}
+
+/** GET /api/v1/assets/storage: where files go and the Drive connection, without its secrets. */
+export const getAssetStorage: Handler = async (req, ctx) => {
+  requireOwner(req, ctx);
+  return ok(await view(req, ctx, await loadStorage(ctx)));
+};
+
+/** POST /api/v1/assets/storage {use?, clientId?, clientSecret?, disconnect?} */
+export const saveAssetStorage: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const b = readJson(req, MAX_BODY) as AssetStorageInput;
+  if (typeof b !== 'object' || b === null) throw new HttpError(400, 'Send a JSON object');
+  const rec = await loadStorage(ctx);
+  if (b.clientId !== undefined || b.clientSecret !== undefined) {
+    const clientId = typeof b.clientId === 'string' ? b.clientId.trim() : (rec.drive?.clientId ?? '');
+    const secret = typeof b.clientSecret === 'string' ? b.clientSecret.trim() : '';
+    if (clientId && !/^[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId)) {
+      throw new HttpError(400, 'The client ID ends in .apps.googleusercontent.com: copy it from Google Cloud, APIs & Services, Credentials');
+    }
+    if (secret.length > 200) throw new HttpError(400, 'That client secret is too long');
+    const changed = clientId !== rec.drive?.clientId;
+    rec.drive = {
+      clientId,
+      clientSecret: secret || rec.drive?.clientSecret || '',
+      // A different client can't use the old sign-in.
+      refreshToken: changed ? null : (rec.drive?.refreshToken ?? null),
+      email: changed ? null : (rec.drive?.email ?? null),
+      folderId: rec.drive?.folderId ?? null,
+      connectedAt: changed ? null : (rec.drive?.connectedAt ?? null),
+      syncedAt: rec.drive?.syncedAt ?? null,
+      error: null,
+      state: null,
+    };
+  }
+  if (b.disconnect && rec.drive) {
+    rec.drive = { ...rec.drive, refreshToken: null, email: null, connectedAt: null, error: null, state: null };
+    if (rec.use === 'drive') rec.use = 'manager';
+  }
+  if (b.use !== undefined) {
+    if (b.use !== 'manager' && b.use !== 'drive') throw new HttpError(400, 'use must be manager or drive');
+    if (b.use === 'drive') mustDrive(rec);
+    if (b.use === 'manager' && !ctx.assetMedia) throw new HttpError(409, "The manager's own storage isn't set up here (no BLOB_ACCOUNT)");
+    rec.use = b.use;
+  }
+  await ctx.store.putAssetStorage(rec);
+  return ok(await view(req, ctx, rec));
+};
+
+/** GET /api/v1/assets/drive/connect: sends the browser to Google to allow Drive. */
+export const connectDrive: Handler = async (req, ctx) => {
+  requireOwner(req, ctx);
+  const rec = await loadStorage(ctx);
+  if (!rec.drive?.clientId || !rec.drive.clientSecret) throw new HttpError(409, 'Save the OAuth client ID and secret in Settings first');
+  const value = randomBytes(24).toString('base64url');
+  rec.drive.state = { value, expiresAt: new Date(ctx.now().getTime() + STATE_MINUTES * 60_000).toISOString() };
+  await ctx.store.putAssetStorage(rec);
+  return { status: 302, body: null, headers: { location: driveAuthUrl(rec.drive.clientId, redirectUri(req, ctx), value) } };
+};
+
+const back = (req: Req, ctx: Ctx, outcome: string, why?: string) => ({
+  status: 302,
+  body: null,
+  headers: { location: `${publicOrigin(req, ctx.env)}/settings?${new URLSearchParams({ drive: outcome, ...(why ? { why: why.slice(0, 300) } : {}) }).toString()}#asset-storage` },
+});
+
+/** GET /api/v1/assets/drive/callback?code=&state=: where Google sends the browser back. */
+export const driveCallback: Handler = async (req, ctx) => {
+  requireOwner(req, ctx);
+  const q = query(req);
+  const rec = await loadStorage(ctx);
+  const d = rec.drive;
+  if (q.get('error')) return back(req, ctx, 'error', q.get('error') === 'access_denied' ? 'You said no on the Google page' : q.get('error')!);
+  if (!d?.state || d.state.value !== q.get('state') || d.state.expiresAt < ctx.now().toISOString()) {
+    return back(req, ctx, 'error', 'That sign-in was out of date; press Connect Google Drive again');
+  }
+  try {
+    const { refreshToken, email } = await driveExchange(d.clientId, d.clientSecret, q.get('code') ?? '', redirectUri(req, ctx));
+    const client = new DriveClient({ clientId: d.clientId, clientSecret: d.clientSecret, refreshToken });
+    // The folder from before, if it's still there; else a new one at the top of the Drive.
+    const folderId = d.folderId && (await client.exists(d.folderId)) ? d.folderId : await client.folder(DRIVE_FOLDER_NAME, null);
+    rec.drive = { ...d, refreshToken, email, folderId, connectedAt: ctx.now().toISOString(), syncedAt: null, error: null, state: null };
+    await ctx.store.putAssetStorage(rec);
+    await syncDrive(ctx, rec);
+    return back(req, ctx, 'connected');
+  } catch (e) {
+    return back(req, ctx, 'error', (e as Error).message);
+  }
+};
+
+/**
+ * Brings the Drive folder's files onto the tab: a new file becomes an asset (its subfolder is its
+ * category), a moved one changes category, and one gone from Drive leaves the tab. At most once a
+ * minute unless forced; a failure is kept on the settings and leaves the assets as they were.
+ */
+export async function syncDrive(ctx: Ctx, rec: AssetStorageRecord, force = true): Promise<void> {
+  const drive = driveFor(rec);
+  if (!drive || !rec.drive) return;
+  const now = ctx.now();
+  if (!force && rec.drive.syncedAt && now.getTime() - Date.parse(rec.drive.syncedAt) < SYNC_EVERY_MS) return;
+  let tree: Awaited<ReturnType<DriveClient['tree']>>;
+  try {
+    tree = await drive.client.tree(drive.folderId);
+  } catch (e) {
+    rec.drive = { ...rec.drive, syncedAt: now.toISOString(), error: (e as Error).message };
+    await ctx.store.putAssetStorage(rec);
+    return;
+  }
+  const assets = await ctx.store.listAssets();
+  const byFile = new Map(assets.filter((a) => a.driveFileId).map((a) => [a.driveFileId!, a]));
+  const seen = new Set<string>();
+  const stamp = now.toISOString();
+  // A file whose upload or move is finishing right now gets its asset from that call, not here.
+  const arriving = new Set(assets.filter((a) => a.status === 'uploading' || a.moving).map((a) => a.fileName));
+  for (const f of tree.files) {
+    seen.add(f.id);
+    if (!byFile.has(f.id) && arriving.has(f.name)) continue;
+    const category = tree.folders.get(f.parent) ?? null;
+    const known = byFile.get(f.id);
+    if (known) {
+      // Moved to another subfolder in Drive: another category here.
+      if (category && known.category !== category && !known.moving) await ctx.store.putAsset({ ...known, category, updatedAt: stamp });
+      continue;
+    }
+    const contentType = f.mimeType || 'application/octet-stream';
+    const kind = assetKind(contentType);
+    const asset: Asset = {
+      id: randomUUID(),
+      project: null,
+      name: f.name.replace(/\.[A-Za-z0-9]+$/, '') || f.name,
+      fileName: f.name,
+      kind,
+      contentType,
+      bytes: f.size,
+      category: category ?? defaultAssetCategory(kind, f.duration),
+      tags: [],
+      notes: '',
+      source: { type: 'drive' },
+      status: 'ready',
+      ...(f.duration !== undefined ? { duration: Math.round(f.duration * 10) / 10 } : {}),
+      storage: 'drive',
+      driveFileId: f.id,
+      by: 'Google Drive',
+      createdAt: f.createdTime || stamp,
+      updatedAt: stamp,
+    };
+    await ctx.store.putAsset(asset);
+  }
+  // Taken out of the folder (or trashed) in Drive: gone from the tab too. Not ones mid-move.
+  for (const a of assets) {
+    if (storageOf(a) === 'drive' && a.status === 'ready' && a.driveFileId && !a.moving && !seen.has(a.driveFileId)) await ctx.store.deleteAsset(a.id);
+  }
+  rec.drive = { ...rec.drive, syncedAt: stamp, error: null };
+  await ctx.store.putAssetStorage(rec);
+}
+
+/** POST /api/v1/assets/drive/sync: reads the Drive folder now. */
+export const syncDriveNow: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const rec = await loadStorage(ctx);
+  mustDrive(rec);
+  await syncDrive(ctx, rec, true);
+  return ok(await view(req, ctx, rec));
+};
