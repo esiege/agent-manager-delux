@@ -9,18 +9,17 @@ import {
   Button,
   Container,
   Group,
-  Menu,
   Text,
   Tooltip,
 } from '@mantine/core';
 import { INSTRUCTIONS_UPDATED, INSTRUCTIONS_VERSION } from '@agent-manager-delux/shared';
-import { IconChevronDown, IconLogout } from '@tabler/icons-react';
+import { IconChevronLeft, IconChevronRight, IconLogout } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { FlashTargets } from '../lib/flash';
 import { useRememberedFilters } from '../lib/urlState';
 import { api, FEEDBACK_CHANGED_EVENT, LOGOUT_URL } from '../lib/api';
-import { navItems, useNavTabs, type NavGroup, type NavTab } from '../lib/navTabs';
+import { navItems, useNavTabs, type NavGroup, type NavGroupId, type NavTab } from '../lib/navTabs';
 import { primePolling } from '../lib/usePolling';
 import { useSiteTheme } from '../lib/siteTheme';
 import { useMe } from './AuthGate';
@@ -73,6 +72,12 @@ export function AppLayout() {
   const openFeedback = useOpenFeedback(pathname);
   const { headerTone } = useSiteTheme();
   const { visible } = useNavTabs();
+  const items = navItems(visible);
+  // One group is open at a time: the one holding the page you're on, until you open another.
+  const currentGroup = items.find((item) => item.kind === 'group' && item.tabs.some((tab) => isCurrent(tab.to, pathname)));
+  const currentGroupId = currentGroup?.kind === 'group' ? currentGroup.group.id : null;
+  const [openGroup, setOpenGroup] = useState<NavGroupId | null>(currentGroupId);
+  useEffect(() => setOpenGroup(currentGroupId), [currentGroupId, pathname]);
   useRememberedFilters();
 
   return (
@@ -106,19 +111,19 @@ export function AppLayout() {
             </Group>
           </Group>
           <nav className="am-nav" aria-label="Sections">
-            {navItems(visible).map((item) =>
+            {items.map((item) =>
               item.kind === 'tab' ? (
-                <NavLink key={item.tab.to} to={item.tab.to} end={item.tab.to === '/'} className="am-nav-link">
-                  <span className="am-nav-inner">
-                    <item.tab.icon className="am-nav-icon" size={16} stroke={1.75} aria-hidden />
-                    <span className="am-nav-label" data-label={item.tab.label}>
-                      {item.tab.label}
-                    </span>
-                    {item.tab.to === '/feedback' && <WaitingBadge count={openFeedback} />}
-                  </span>
-                </NavLink>
+                <TabLink key={item.tab.to} tab={item.tab} openFeedback={openFeedback} />
               ) : (
-                <NavGroupMenu key={item.group.id} group={item.group} tabs={item.tabs} pathname={pathname} openFeedback={openFeedback} />
+                <NavGroupSection
+                  key={item.group.id}
+                  group={item.group}
+                  tabs={item.tabs}
+                  pathname={pathname}
+                  openFeedback={openFeedback}
+                  open={openGroup === item.group.id}
+                  onToggle={() => setOpenGroup(openGroup === item.group.id ? null : item.group.id)}
+                />
               ),
             )}
           </nav>
@@ -150,62 +155,76 @@ function isCurrent(to: string, pathname: string): boolean {
   return to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`);
 }
 
-/**
- * A group of tabs in the header: a menu that opens on hover or click. While one of its pages is open
- * it shows that page's name and icon, underlined like a tab, so you can see where you are.
- */
-function NavGroupMenu({ group, tabs, pathname, openFeedback }: { group: NavGroup; tabs: NavTab[]; pathname: string; openFeedback: number }) {
-  const navigate = useNavigate();
-  const current = tabs.find((tab) => isCurrent(tab.to, pathname));
-  const Icon = current?.icon ?? group.icon;
-  const label = current?.label ?? group.label;
-  const feedback = tabs.some((tab) => tab.to === '/feedback') ? openFeedback : 0;
+/** One tab in the header row. */
+function TabLink({ tab, openFeedback }: { tab: NavTab; openFeedback: number }) {
   return (
-    <Menu trigger="click-hover" openDelay={60} closeDelay={150} position="bottom-start" offset={2} shadow="md" withinPortal>
-      <Menu.Target>
-        <button
-          type="button"
-          className="am-nav-link am-nav-group"
-          aria-current={current ? 'page' : undefined}
-          aria-label={current ? `${group.label}: ${current.label}` : group.label}
-        >
-          <span className="am-nav-inner">
-            <Icon className="am-nav-icon" size={16} stroke={1.75} aria-hidden />
-            <span className="am-nav-label" data-label={label}>
-              {label}
-            </span>
-            <WaitingBadge count={feedback} />
-            <IconChevronDown className="am-nav-icon" size={14} stroke={2} aria-hidden />
+    <NavLink to={tab.to} end={tab.to === '/'} className="am-nav-link">
+      <span className="am-nav-inner">
+        <tab.icon className="am-nav-icon" size={16} stroke={1.75} aria-hidden />
+        <span className="am-nav-label" data-label={tab.label}>
+          {tab.label}
+        </span>
+        {tab.to === '/feedback' && <WaitingBadge count={openFeedback} />}
+      </span>
+    </NavLink>
+  );
+}
+
+/**
+ * A group of tabs in the header: its name, and when open its tabs right after it in the row, laid
+ * out like the others. Closed, it shows the open page's name when that page is in it.
+ */
+function NavGroupSection({
+  group,
+  tabs,
+  pathname,
+  openFeedback,
+  open,
+  onToggle,
+}: {
+  group: NavGroup;
+  tabs: NavTab[];
+  pathname: string;
+  openFeedback: number;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const current = tabs.find((tab) => isCurrent(tab.to, pathname));
+  const closedLabel = current && !open ? current.label : group.label;
+  const Icon = current && !open ? current.icon : group.icon;
+  const feedback = tabs.some((tab) => tab.to === '/feedback') ? openFeedback : 0;
+  const id = `am-nav-group-${group.id}`;
+  return (
+    <div className="am-nav-section" data-open={open || undefined}>
+      <button
+        type="button"
+        className="am-nav-link am-nav-group"
+        aria-expanded={open}
+        aria-controls={id}
+        aria-current={current && !open ? 'page' : undefined}
+        onClick={onToggle}
+      >
+        <span className="am-nav-inner">
+          <Icon className="am-nav-icon" size={16} stroke={1.75} aria-hidden />
+          <span className="am-nav-label" data-label={closedLabel}>
+            {closedLabel}
           </span>
-        </button>
-      </Menu.Target>
-      <Menu.Dropdown miw={180}>
-        <Menu.Label>{group.label}</Menu.Label>
-        {tabs.map((tab) => {
-          const active = isCurrent(tab.to, pathname);
-          return (
-            <Menu.Item
-              key={tab.to}
-              component="a"
-              href={tab.to}
-              onClick={(event) => {
-                // A plain click stays in the app; a middle or ctrl click opens a browser tab.
-                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
-                event.preventDefault();
-                navigate(tab.to);
-              }}
-              leftSection={<tab.icon size={16} stroke={1.75} />}
-              rightSection={tab.to === '/feedback' ? <WaitingBadge count={openFeedback} /> : undefined}
-              fw={active ? 600 : undefined}
-              aria-current={active ? 'page' : undefined}
-              bg={active ? 'var(--mantine-color-default-hover)' : undefined}
-            >
-              {tab.label}
-            </Menu.Item>
-          );
-        })}
-      </Menu.Dropdown>
-    </Menu>
+          {!open && <WaitingBadge count={feedback} />}
+          {open ? (
+            <IconChevronLeft className="am-nav-icon" size={14} stroke={2} aria-hidden />
+          ) : (
+            <IconChevronRight className="am-nav-icon" size={14} stroke={2} aria-hidden />
+          )}
+        </span>
+      </button>
+      {open && (
+        <div id={id} className="am-nav-group-tabs" role="group" aria-label={group.label}>
+          {tabs.map((tab) => (
+            <TabLink key={tab.to} tab={tab} openFeedback={openFeedback} />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

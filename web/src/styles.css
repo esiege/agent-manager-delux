@@ -61,7 +61,14 @@ html {
   outline: none;
 }
 
-/* A group's menu button, dressed as a tab. */
+/* A group of tabs: its name, then (open) its tabs in the same row, set off by a faint band. */
+.am-nav-section {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  gap: 4px;
+}
+
 .am-nav-group {
   border: 0;
   background: none;
@@ -73,8 +80,30 @@ html {
   gap: 6px;
 }
 
-.am-nav-group[data-expanded] .am-nav-inner {
+.am-nav-section[data-open] .am-nav-group {
+  color: var(--mantine-color-dimmed);
+}
+
+.am-nav-group-tabs {
+  display: flex;
+  gap: 4px;
+  padding-inline: 4px;
+  border-radius: 8px 8px 0 0;
   background-color: var(--mantine-color-default-hover);
+  animation: am-nav-open 140ms ease-out;
+}
+
+@keyframes am-nav-open {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-nav-group-tabs {
+    animation: none;
+  }
 }
 
 /* The part that lights up on hover, sitting above the line. */
@@ -3268,5 +3297,11 @@ button.am-review-row:hover {
 @media (hover: none) {
   .am-chat-row .am-chat-edit {
     opacity: 1;
+  }
+}
+
+@media (hover: hover) {
+  .am-nav-group-tabs .am-nav-link:hover .am-nav-inner {
+    background-color: var(--mantine-color-default-border);
   }
 }
