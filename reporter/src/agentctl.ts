@@ -173,7 +173,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl feedback ask "<title>" [--body "<Markdown>"] [--image <file>]... [--video <file>]...
                   [--audio <file>]... [--file <file>]... [--caption "<file>=<text>"]... [--screen] [question flags]
                   [--form <file>] [--group <tag>] [--follows <id>] [--supersedes <id>]
-                  [--wait <seconds>] [--json]
+                  [--task <key> [--game <name>]] [--wait <seconds>] [--json]
       Asks the person for feedback on the Feedback tab: one item, named in the title. --body is
       Markdown ("-" reads it from stdin): what's built, what changed, what the question is not
       about, the default you go ahead with if they don't answer. Files up to 25 MB: pictures, clips and
@@ -191,7 +191,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       A media entry is a path or {"file": "<path>", "caption": "<text>"}; every file it names is
       attached for you, and a missing one stops it before anything is sent. --group tags it (a
       release: "v0.20.0"). --follows <id> makes it the next round of an earlier request;
-      --supersedes <id> replaces one (the old one is closed). --wait waits that many seconds for
+      --supersedes <id> replaces one (the old one is closed). --task <key> names the task that
+      can't go on without the answer: it waits as Blocked on the Tasks tab, and goes back to work
+      when the person answers, dismisses or closes it; take the next task meanwhile. --wait waits that many seconds for
       the answer and prints it. --json prints {id, url, questions, attached, notAttached}.
       If a file doesn't attach, it says so and exits 7.
   agentctl feedback <id> [--wait <seconds>] [--save <folder>] [--json]
@@ -838,6 +840,7 @@ async function askFeedback(args: ParsedArgs, legacy: boolean) {
     group: flags.group?.trim() || null,
     captions,
     expectFiles: files.length,
+    ...(flags.task?.trim() ? { task: flags.task.trim(), ...(flags.game?.trim() ? { taskProject: flags.game.trim() } : {}) } : {}),
   });
   const id = res.stored.id;
   const attached: string[] = [];
@@ -1327,7 +1330,7 @@ async function loopCommand(args: ParsedArgs) {
     }
     console.log(
       `\nWhen the run is done, end your final message with a line of its own (it ends the run: no loop end call needed):\n  Run: <one line: what this run did>      (or Idle: <why>, if there was nothing to do)\n` +
-        `A loop never waits on the person: when it needs their decision or go, it asks on the Feedback tab and goes with its default, or takes the next task. Waiting on an answer is no reason for an Idle run.`,
+        `A loop never waits on the person: when it needs their decision or go, it asks on the Feedback tab and goes with its default. When the task can't go on without the answer, it asks with --task <key> (the task waits as Blocked until they answer) and takes the next task. There's always something to work on: waiting on an answer is no reason for an Idle run.`,
     );
     return;
   }

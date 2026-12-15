@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **38** · Updated: **2026-12-15**
+Instructions version: **39** · Updated: **2026-12-15**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 39 · 2026-12-15
+
+- **A task waiting on the person's answer waits as Blocked; the loop takes the next one.** Loops were still holding up on questions nobody had answered yet. When a task can't go on without the person's answer, ask with `agentctl feedback ask "<the item>" ... --task <key>` (`--game` when the task is in another project): the task goes to **Blocked** on the Tasks tab with the note "Waiting on your answer on the Feedback tab", the loop's queue skips it, and the run takes the next task. When the person answers, dismisses or closes the question (or you withdraw it), the task goes back to In progress (or New) by itself, and the answer that reaches the session says so. There's always something to work on: never end a run Idle to wait for an answer. The loop line of the `CLAUDE.md` section changes: see step 5 of `$MANAGER_URL/update.md`.
 
 ### Version 38 · 2026-12-15
 
@@ -286,7 +290,9 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
   End every run's final message with a line of its own: `Run: <one line: what this run did>`, or
   `Idle: <why>` if there was nothing to do. That line ends the run.
   A loop never waits on the person: when a run needs their decision or go, ask on the Feedback
-  tab, go with your default, or take the next task. Waiting on an answer is no reason to idle.
+  tab and go with your default. If the task can't go on without the answer, ask with
+  `--task <key>` (it waits as Blocked until they answer) and take the next task: there's always
+  something to work on, so waiting on an answer is no reason to idle.
 - The person and agents plan shutdowns, PC reservations and cleanups on the Events tab. When a
   message or `loop run` tells you of one, do what it says. If you need a PC to yourself (a test
   nothing may disturb), reserve it first: `agentctl event reserve "<what for>" --minutes <n>`. When
@@ -322,6 +328,7 @@ node "$HOME/.agent-manager/agentctl.js" feedback ask "New Clunk: Beaverlogger" \
 - **Files**: `--image` (PNG, JPEG, WebP, GIF), `--video` (MP4, WebM), `--audio` (MP3, WAV, OGG, M4A) show on the card; `--file` takes any other file (a log, a save) as a download. Each up to 25 MB, as many as 12. `--caption "<file>=<text>"` puts a caption under one. `--screen` captures the screen on macOS and Linux. If a file doesn't attach, agentctl says so and exits with 7: fix it and ask again with `--supersedes <id>`.
 - **Pictures as options** (an A/B pick) and anything more: write the form as JSON and pass `--form form.json`. It's a list of questions, each `{"type": "text" | "choice" | "rating", "prompt", "options": [{"label", "detail", "media": "gold.png"}], "recommended": "<an option's label>", "multiple", "max" (2 to 10), "low", "high", "notApplicable": "Didn't see it", "media": ["clip.mp4"]}`. Ids are optional (filled in as q1, q2… and 1, 2…). Anywhere a file goes, `{"file": "gold.png", "caption": "Gold teeth, from the front"}` adds a caption. Every file the form names is attached for you, relative to the form; if one isn't there, nothing is sent.
 - **Groups**: `--group v0.20.0` tags the request (a release, say), so the person can filter by it. For a release with several items, ask once per item with the same group.
+- **A task that waits on the answer**: `--task <key>` (`--game` for another project's task) names the task that can't go on until the person answers. It goes to Blocked on the Tasks tab ("Waiting on your answer on the Feedback tab"), and back to In progress or New when the person answers, dismisses or closes the question. Take the next task meanwhile.
 - **Follow-ups and replacements**: `--follows <id>` makes the request the next round of an earlier one (the earlier one shows "Follow-up questions"). `--supersedes <id>` replaces an earlier request, such as one about an older build: the old one is closed, so questions don't pile up.
 - **Scripts**: `--json` on `feedback ask`, `feedback <id>`, `feedback list` and `feedback status` prints JSON (`ask` gives the id; `list` says whether each is answered and viewed).
 
@@ -521,8 +528,9 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
    ```
    Write `Idle: <why>` instead when there was nothing to do, so the tab can tell idle runs from
    working ones. **A loop never waits on the person**: when a run needs their decision or go,
-   ask on the Feedback tab, go with your default, or take the next task. Waiting on an answer is
-   no reason for an Idle run. The end of the request ends the run with that line, so it costs no request of
+   ask on the Feedback tab and go with your default. If the task can't go on without the answer,
+   ask with `--task <key>`: the task waits as Blocked until they answer, and the run takes the
+   next task. There's always something to work on: waiting on an answer is no reason for an Idle run. The end of the request ends the run with that line, so it costs no request of
    its own. Don't call `agentctl loop end` for it: on its own, that call costs a whole extra request,
    and `loop run` says so when the loop's runs make it. A run whose final
    message has no such line is ended when the request ends, without a line. If you end the request to
@@ -654,7 +662,7 @@ The answer includes `agentUrl`, the agent's page in Agent Manager Delux, and `wa
 
 ### Feedback: `POST $MANAGER_URL/api/v1/feedback`
 
-Ask the person for feedback; they answer on the Feedback tab or from an email. The body: `agentId`, `title` (the item, up to 200), `body` (Markdown, up to 8,000), `questions` (up to 8, in the `--form` shape under "Asking the person for feedback" above), `captions` (`{"<file name>": "<caption>"}`), `group`, `follows` or `supersedes` (an earlier request's id), and `expectFiles` (how many files you'll attach next). The answer's `stored.id` is the request's id. Then:
+Ask the person for feedback; they answer on the Feedback tab or from an email. The body: `agentId`, `title` (the item, up to 200), `body` (Markdown, up to 8,000), `questions` (up to 8, in the `--form` shape under "Asking the person for feedback" above), `captions` (`{"<file name>": "<caption>"}`), `group`, `follows` or `supersedes` (an earlier request's id), `task` (the key of a task that waits on the answer: Blocked until it comes; `taskProject` when it's another project's), and `expectFiles` (how many files you'll attach next). The answer's `stored.id` is the request's id. Then:
 
 - `POST /api/v1/feedback/media?id=<id>&name=<file name>` with the file as the body and its `Content-Type` attaches a picture, clip or sound; any other file goes as `application/octet-stream` and is offered only as a download. Questions and options refer to files by that name.
 - `POST /api/v1/feedback/ready` with `{"id"}` once you've attached everything. Alerts and emails wait until the files you said you'd send are attached, or until this call, so the email has its pictures.
