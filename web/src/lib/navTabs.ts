@@ -1,7 +1,9 @@
 // The header's tabs, and this browser's order for them and which ones it hides (Settings, "Header tabs").
+// Most sit in groups, each a menu in the header, so the row fits; a group with one tab showing is a plain tab.
 
 import {
   IconAdjustmentsHorizontal,
+  IconBriefcase,
   IconCalendarEvent,
   IconChartHistogram,
   IconCompass,
@@ -14,6 +16,9 @@ import {
   IconMessageQuestion,
   IconMessages,
   IconRadar2,
+  IconChartPie,
+  IconSettings,
+  IconTestPipe,
   IconRepeat,
   IconRobot,
   IconRocket,
@@ -22,10 +27,27 @@ import {
 } from '@tabler/icons-react';
 import { useMemo, useSyncExternalStore } from 'react';
 
+export type NavGroupId = 'work' | 'agents' | 'usage' | 'setup';
+
+export interface NavGroup {
+  id: NavGroupId;
+  label: string;
+  icon: Icon;
+}
+
+export const NAV_GROUPS: Record<NavGroupId, NavGroup> = {
+  work: { id: 'work', label: 'Work', icon: IconBriefcase },
+  agents: { id: 'agents', label: 'Agents', icon: IconRobot },
+  usage: { id: 'usage', label: 'Usage', icon: IconChartPie },
+  setup: { id: 'setup', label: 'Setup', icon: IconSettings },
+};
+
 export interface NavTab {
   to: string;
   label: string;
   icon: Icon;
+  /** The header menu it sits in; none for the few that stay tabs of their own. */
+  group?: NavGroupId;
 }
 
 /** The built-in order. */
@@ -33,21 +55,45 @@ export const TABS: readonly NavTab[] = [
   { to: '/', label: 'Overview', icon: IconRadar2 },
   { to: '/dashboard', label: 'Dashboard', icon: IconLayoutDashboard },
   { to: '/chat', label: 'Chat', icon: IconMessages },
-  { to: '/tasks', label: 'Tasks', icon: IconLayoutKanban },
-  { to: '/feedback', label: 'Feedback', icon: IconMessageQuestion },
-  { to: '/releases', label: 'Releases', icon: IconRocket },
-  { to: '/assets', label: 'Assets', icon: IconLibraryPhoto },
-  { to: '/loops', label: 'Loops', icon: IconRepeat },
-  { to: '/locks', label: 'Locks', icon: IconLock },
-  { to: '/events', label: 'Events', icon: IconCalendarEvent },
-  { to: '/subscriptions', label: 'Subscriptions', icon: IconUsers },
-  { to: '/reporting', label: 'Reporting', icon: IconChartHistogram },
-  { to: '/performance', label: 'Runtime', icon: IconGauge },
-  { to: '/agents', label: 'Agents', icon: IconRobot },
-  { to: '/instructions', label: 'Instructions', icon: IconCompass },
-  { to: '/keys', label: 'Keys', icon: IconKey },
-  { to: '/settings', label: 'Settings', icon: IconAdjustmentsHorizontal },
+  { to: '/tasks', label: 'Tasks', icon: IconLayoutKanban, group: 'work' },
+  { to: '/feedback', label: 'Feedback', icon: IconMessageQuestion, group: 'work' },
+  { to: '/releases', label: 'Releases', icon: IconRocket, group: 'work' },
+  { to: '/tests', label: 'Tests', icon: IconTestPipe, group: 'work' },
+  { to: '/assets', label: 'Assets', icon: IconLibraryPhoto, group: 'work' },
+  { to: '/agents', label: 'Agents', icon: IconRobot, group: 'agents' },
+  { to: '/loops', label: 'Loops', icon: IconRepeat, group: 'agents' },
+  { to: '/locks', label: 'Locks', icon: IconLock, group: 'agents' },
+  { to: '/events', label: 'Events', icon: IconCalendarEvent, group: 'agents' },
+  { to: '/subscriptions', label: 'Subscriptions', icon: IconUsers, group: 'usage' },
+  { to: '/reporting', label: 'Reporting', icon: IconChartHistogram, group: 'usage' },
+  { to: '/performance', label: 'Runtime', icon: IconGauge, group: 'usage' },
+  { to: '/instructions', label: 'Instructions', icon: IconCompass, group: 'setup' },
+  { to: '/keys', label: 'Keys', icon: IconKey, group: 'setup' },
+  { to: '/settings', label: 'Settings', icon: IconAdjustmentsHorizontal, group: 'setup' },
 ];
+
+/** One place in the header row: a tab, or a group's menu holding its showing tabs in the picked order. */
+export type NavItem = { kind: 'tab'; tab: NavTab } | { kind: 'group'; group: NavGroup; tabs: NavTab[] };
+
+/** The header row for the showing tabs. A group sits where its first showing tab would; with one tab showing, it is that tab. */
+export function navItems(visible: readonly NavTab[]): NavItem[] {
+  const items: NavItem[] = [];
+  const groups = new Map<NavGroupId, NavTab[]>();
+  for (const tab of visible) {
+    if (!tab.group) {
+      items.push({ kind: 'tab', tab });
+      continue;
+    }
+    const members = groups.get(tab.group);
+    if (members) members.push(tab);
+    else {
+      const list = [tab];
+      groups.set(tab.group, list);
+      items.push({ kind: 'group', group: NAV_GROUPS[tab.group], tabs: list });
+    }
+  }
+  return items.map((item) => (item.kind === 'group' && item.tabs.length === 1 ? { kind: 'tab', tab: item.tabs[0]! } : item));
+}
 
 /** Settings always shows: it's the way back to the hidden ones. */
 export const ALWAYS_SHOWN = '/settings';

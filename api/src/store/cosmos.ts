@@ -21,6 +21,8 @@ import {
   type CalendarEvent,
   type AgentctlUpdateRequest,
   type CrashRecord,
+  type TestRun,
+  TEST_RUN_RETENTION_DAYS,
   type MachineHardware,
   type MachineRecord,
   type ProjectSettingsRecord,
@@ -109,6 +111,8 @@ const CONTAINERS = {
   calendar: { partitionKey: '/id', defaultTtl: 180 * 86_400 },
   // The Assets tab: kept until the owner deletes one, like the files themselves.
   assets: { partitionKey: '/id' },
+  // The Tests tab: agents' test runs, gone two months after they ran.
+  testRuns: { partitionKey: '/id', defaultTtl: TEST_RUN_RETENTION_DAYS * 86_400 },
 } as const;
 
 /** What task lists read: everything but the body and history, which only one task's page needs. */
@@ -581,6 +585,17 @@ export class CosmosStore implements Store {
   }
   listLockJobs(since: string) {
     return this.query<LockJob>('lockJobs', 'SELECT * FROM c WHERE c.queuedAt >= @since', [{ name: '@since', value: since }]);
+  }
+
+  async putTestRuns(runs: TestRun[]) {
+    const container = await this.c('testRuns');
+    for (const run of runs) await container.items.upsert(run);
+  }
+  listTestRuns(since: string, limit: number) {
+    return this.query<TestRun>('testRuns', 'SELECT TOP @limit * FROM c WHERE c.at >= @since ORDER BY c.at DESC', [
+      { name: '@since', value: since },
+      { name: '@limit', value: limit },
+    ]);
   }
 
   getCrash(id: string) {

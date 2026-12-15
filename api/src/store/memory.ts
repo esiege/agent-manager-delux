@@ -14,6 +14,7 @@ import {
   type AgentMessage,
   type AgentctlUpdateRequest,
   type CrashRecord,
+  type TestRun,
   type AlertSubscription,
   type Asset,
   type CalendarEvent,
@@ -82,6 +83,7 @@ export interface Snapshot {
   taskProjects?: TaskProject[];
   taskCommits?: TaskCommitsDoc[];
   crashes?: CrashRecord[];
+  testRuns?: TestRun[];
   /** Missing in files saved before the Locks tab existed. */
   lockJobs?: LockJob[];
   lockLabels?: LockLabel[];
@@ -117,6 +119,7 @@ export class MemoryStore implements Store {
   private taskProjects = new Map<string, TaskProject>();
   private taskCommits = new Map<string, TaskCommitsDoc>();
   private crashes = new Map<string, CrashRecord>();
+  private readonly testRuns = new Map<string, TestRun>();
   private lockJobs = new Map<string, LockJob>();
   private lockLabels: LockLabel[] = [];
   private readonly calendar = new Map<string, CalendarEvent>();
@@ -160,6 +163,7 @@ export class MemoryStore implements Store {
       this.lockLabels = snap.lockLabels ?? [];
       for (const e of snap.calendar ?? []) this.calendar.set(e.id, e);
       for (const a of snap.assets ?? []) this.assets.set(a.id, a);
+      for (const t of snap.testRuns ?? []) this.testRuns.set(t.id, t);
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
       this.loopDrafts = snap.loopDrafts ?? [];
@@ -210,6 +214,7 @@ export class MemoryStore implements Store {
       lockLabels: this.lockLabels,
       calendar: [...this.calendar.values()],
       assets: [...this.assets.values()],
+      testRuns: [...this.testRuns.values()],
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
       loopDrafts: this.loopDrafts,
@@ -507,6 +512,19 @@ export class MemoryStore implements Store {
   }
   async listLockJobs(since: string) {
     return structuredClone([...this.lockJobs.values()].filter((j) => j.queuedAt >= since));
+  }
+
+  async putTestRuns(runs: TestRun[]) {
+    for (const run of runs) this.testRuns.set(run.id, structuredClone(run));
+    this.save();
+  }
+  async listTestRuns(since: string, limit: number) {
+    return structuredClone(
+      [...this.testRuns.values()]
+        .filter((t) => t.at >= since)
+        .sort((a, b) => b.at.localeCompare(a.at))
+        .slice(0, limit),
+    );
   }
 
   async getCrash(id: string) {

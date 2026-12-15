@@ -83,6 +83,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { eventCommand } from './events';
 import { assetsCommand } from './assets';
+import { testsCommand } from './testsCmd';
 import {
   FeedbackFileError,
   QUESTION_FLAGS,
@@ -257,6 +258,10 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Saves one asset's file to the folder (this one when left out), under its file name.
   agentctl assets add <file> [--category <name>] [--name "<name>"] [--game <name>]
       Adds a file to the Assets tab, such as a promo clip or a sound you made (up to 2 GB).
+  agentctl tests [list] [--game <name>] [--days <n>] [--json]
+      The Tests tab: test runs agents made. Runs in your own shell are picked up by themselves.
+  agentctl tests add "<command>" [--output <file>] [--passed <n>] [--failed <n>] [--game <name>]
+      Reports a run agentctl can't see, such as one a script or a game build made.
   agentctl tasks [list] [--status <status>] [--all] [--game <name>] [--json]
       The project's tasks, from the Tasks tab: In progress and New, and how many are Done (--all
       lists those too). The project is this session's, or --game.
@@ -2506,6 +2511,12 @@ async function main(argv: string[]): Promise<number> {
       case 'assets':
       case 'asset':
         await assetsCommand(args, loadConfig);
+        return 0;
+      case 'tests':
+        await testsCommand(args, loadConfig, () => {
+          const s = findCallingSession();
+          return { agentId: s.agentId, agentName: s.name, project: s.project, story: readContext(s.sessionId).story ?? null };
+        });
         return 0;
       case 'perf':
         await perfCommand(positional, flags);

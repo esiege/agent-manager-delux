@@ -61,6 +61,22 @@ html {
   outline: none;
 }
 
+/* A group's menu button, dressed as a tab. */
+.am-nav-group {
+  border: 0;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.am-nav-group .am-nav-inner {
+  gap: 6px;
+}
+
+.am-nav-group[data-expanded] .am-nav-inner {
+  background-color: var(--mantine-color-default-hover);
+}
+
 /* The part that lights up on hover, sitting above the line. */
 .am-nav-inner {
   display: flex;

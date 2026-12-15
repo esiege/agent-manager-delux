@@ -31,6 +31,7 @@ import { askLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopD
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, deleteReleaseNote, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from './handlers/releases';
 import { linkFeedbackTasks } from './handlers/feedbackTasks';
+import { addTestRuns, listTestRuns } from './handlers/testRuns';
 import { addAssetPart, assetFile, assetFromFeedback, createAsset, deleteAsset, finishAsset, listAssets, updateAsset } from './handlers/assets';
 import {
   addAnswerMedia,
@@ -208,6 +209,9 @@ register('updateAsset', 'POST', 'v1/assets/update', updateAsset);
 register('deleteAsset', 'POST', 'v1/assets/delete', deleteAsset);
 register('assetFromFeedback', 'POST', 'v1/assets/from-feedback', assetFromFeedback);
 register('assetFile', 'GET', 'v1/assets/file', assetFile);
+
+register('listTestRuns', 'GET', 'v1/tests', listTestRuns);
+register('addTestRuns', 'POST', 'v1/tests', addTestRuns);
 
 register('listKeys', 'GET', 'v1/keys', listKeys);
 register('createKey', 'POST', 'v1/keys', createKey);

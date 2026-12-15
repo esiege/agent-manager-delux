@@ -7,6 +7,7 @@ import {
   type AgentKind,
   type AgentctlUpdateRequest,
   type CrashRecord,
+  type TestRun,
   type AgentMessage,
   type AlertSubscription,
   type Asset,
@@ -227,6 +228,11 @@ export interface Store {
   putAsset(asset: Asset): Promise<void>;
   deleteAsset(id: string): Promise<void>;
   listAssets(): Promise<Asset[]>;
+
+  /** The Tests tab's runs (testRuns.ts), each under its own id: putting one again replaces it. */
+  putTestRuns(runs: TestRun[]): Promise<void>;
+  /** Runs whose `at` is at or after `since`, newest first. */
+  listTestRuns(since: string, limit: number): Promise<TestRun[]>;
 
   getCrash(id: string): Promise<CrashRecord | null>;
   putCrash(crash: CrashRecord): Promise<void>;
