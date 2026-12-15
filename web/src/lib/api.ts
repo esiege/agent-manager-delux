@@ -32,6 +32,10 @@ import {
   type AssetStorageView,
   type AssetsResponse,
   type TestRunsResponse,
+  type TestCasesResponse,
+  type TestCaseResponse,
+  type TestDescribeResponse,
+  type TestLogResponse,
   type AssetUpdateInput,
   type AssetWriteResponse,
   type AlertSubscription,
@@ -284,6 +288,14 @@ export const api = {
   assets: (signal?: AbortSignal) => request<AssetsResponse>('/assets', { signal }),
   /** The test runs agents made in the last `days` days, newest first (the Tests tab). */
   testRuns: (days: number, signal?: AbortSignal) => request<TestRunsResponse>(`/tests?days=${days}`, { signal }),
+  /** A run's output; 404 when none was kept. */
+  testLog: (id: string, signal?: AbortSignal) => request<TestLogResponse>(`/tests/log?id=${encodeURIComponent(id)}`, { signal }),
+  /** The tests catalogued for a project (all projects with none), without their code. */
+  testCases: (project: string | null, signal?: AbortSignal) => request<TestCasesResponse>(`/tests/cases${project ? `?project=${encodeURIComponent(project)}` : ''}`, { signal }),
+  testCase: (id: string, signal?: AbortSignal) => request<TestCaseResponse>(`/tests/case?id=${encodeURIComponent(id)}`, { signal }),
+  /** Has Claude describe these tests (up to 30), on the Chat tab's key. */
+  describeTests: (ids: string[], force = false) => request<TestDescribeResponse>('/tests/describe', { method: 'POST', body: { ids, force } }),
+  setTestDescription: (id: string, description: string) => request<{ ok: true; described: number }>('/tests/descriptions', { method: 'POST', body: { descriptions: [{ id, description }] } }),
   /** Starts an upload: send `parts` parts of `partBytes` each with assetPart, then finishAsset. */
   createAsset: (input: AssetCreateInput) => request<AssetWriteResponse & { parts: number; partBytes: number }>('/assets', { method: 'POST', body: input }),
   assetPart: (id: string, part: number, bytes: Blob, signal?: AbortSignal) =>

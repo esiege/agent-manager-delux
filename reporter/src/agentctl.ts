@@ -83,7 +83,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { eventCommand } from './events';
 import { assetsCommand } from './assets';
-import { testsCommand } from './testsCmd';
+import { spoolTestLogs, testsCommand } from './testsCmd';
 import {
   FeedbackFileError,
   QUESTION_FLAGS,
@@ -264,6 +264,13 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       The Tests tab: test runs agents made. Runs in your own shell are picked up by themselves.
   agentctl tests add "<command>" [--output <file>] [--passed <n>] [--failed <n>] [--game <name>]
       Reports a run agentctl can't see, such as one a script or a game build made.
+  agentctl tests catalog [--game <name>] [--undescribed] [--json]
+      The project's tests as the Tests tab lists them, each with its id and description.
+  agentctl tests describe <test id> "<what it checks>"
+      Gives a test its description on the Tests tab, in a sentence or two.
+  agentctl tests scan [--repo <folder>] [--game <name>]
+      Sends this repo's tests (names, lines and code) to the catalog now. It also happens by itself
+      after a request that ran tests.
   agentctl tasks [list] [--status <status>] [--all] [--game <name>] [--json]
       The project's tasks, from the Tasks tab: In progress and New, and how many are Done (--all
       lists those too). The project is this session's, or --game.
@@ -525,6 +532,11 @@ async function hookCommand() {
   if (plan.ensureDaemon) ensureDaemon(scriptPath());
   // Finished work or a run's end, reported without agentctl done or loop end: what they'd sync.
   if (plan.syncTasks) syncTasksInBackground(plan.session.cwd, input.session_id);
+  // Test runs: their output goes up apart from the report, then the repo's tests are catalogued.
+  if (plan.testLogs?.length) {
+    spoolTestLogs(plan.testLogs);
+    syncTestsInBackground(plan.session.cwd, input.session_id);
+  }
   // What a SessionStart hook prints goes into the session's context: after a compaction, a loop's
   // session is reminded of the step summaries tend to drop.
   const reminder = input.hook_event_name === 'SessionStart' && input.source === 'compact' ? compactLoopReminder(readContext(input.session_id), new Date()) : null;
@@ -2151,6 +2163,23 @@ function syncTasksInBackground(cwd: string, sessionId: string) {
     }).unref();
   } catch (e) {
     logLine(`tasks sync not started: ${(e as Error).message}`);
+  }
+}
+
+/** Starts agentctl tests sync in the background: the waiting logs go up, then the repo's tests are catalogued. */
+function syncTestsInBackground(cwd: string, sessionId: string) {
+  try {
+    const repo = findRepoRoot(cwd) ?? cwd;
+    const script = process.argv[1] ?? paths.script();
+    spawn(process.execPath, [script, 'tests', 'sync', '--repo', repo, '--quiet'], {
+      cwd: repo,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: { ...process.env, AGENT_MANAGER_SESSION: sessionId },
+    }).unref();
+  } catch (e) {
+    logLine(`tests sync not started: ${(e as Error).message}`);
   }
 }
 

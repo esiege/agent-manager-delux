@@ -2,17 +2,103 @@
 // shell are picked up by themselves (testRuns.ts); `tests add` reports one they can't see, such as
 // a run a game build or a scheduled script made.
 
-import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { TEST_RUN_LIMITS, type TestRunInput, type TestRunsResponse } from '@agent-manager-delux/shared';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import {
+  TEST_CASE_LIMITS,
+  TEST_LOG_BYTES,
+  TEST_RUN_LIMITS,
+  type TestCasesResponse,
+  type TestFileInput,
+  type TestRunInput,
+  type TestRunsResponse,
+} from '@agent-manager-delux/shared';
 import { UsageError, type ParsedArgs } from './args';
 import type { Config } from './config';
-import { get, post } from './send';
+import { projectName } from './git';
+import { paths } from './paths';
+import { get, post, SendError } from './send';
+import { scanRepo } from './testCatalog';
 import { readSummary, testRunner } from './testRuns';
 
 export const TESTS_USAGE =
   'Usage: agentctl tests [list] [--game <name>] [--days <n>] [--json] | ' +
-  'tests add "<command>" [--output <file>] [--passed <n>] [--failed <n>] [--skipped <n>] [--game <name>]';
+  'tests add "<command>" [--output <file>] [--passed <n>] [--failed <n>] [--skipped <n>] [--game <name>] | ' +
+  'tests catalog [--game <name>] [--undescribed] [--json] | tests describe <test id> "<what it checks>" | ' +
+  'tests scan [--repo <folder>] [--game <name>] [--force]';
+
+/** Keeps test runs' output on this PC until `tests sync` sends it. */
+export function spoolTestLogs(logs: { id: string; log: string }[]): void {
+  try {
+    mkdirSync(paths.testLogs(), { recursive: true });
+    for (const { id, log } of logs) writeFileSync(join(paths.testLogs(), `${createHash('sha1').update(id).digest('hex')}.json`), JSON.stringify({ id, log }));
+  } catch {
+    // The run is still on the Tests tab; only its output is lost.
+  }
+}
+
+/** Sends the waiting logs; each file goes once it's sent, or turned away. */
+async function sendTestLogs(config: Config): Promise<number> {
+  let files: string[] = [];
+  try {
+    files = readdirSync(paths.testLogs()).filter((f) => f.endsWith('.json'));
+  } catch {
+    return 0;
+  }
+  let sent = 0;
+  for (const name of files) {
+    const file = join(paths.testLogs(), name);
+    try {
+      const { id, log } = JSON.parse(readFileSync(file, 'utf8')) as { id: string; log: string };
+      await post(config, '/tests/log', { id, log: log.slice(-TEST_LOG_BYTES) }, 20_000);
+      sent++;
+    } catch (e) {
+      // Unreachable: try again next time. A refusal or a bad file: drop it.
+      if (!(e instanceof SyntaxError) && !(e instanceof SendError && e.status !== undefined)) continue;
+    }
+    rmSync(file, { force: true });
+  }
+  return sent;
+}
+
+interface CatalogState {
+  project: string;
+  /** Each file's hash as last sent. */
+  files: Record<string, string>;
+}
+
+/**
+ * Sends the repo's tests to the catalog: the files that changed since the last scan from this PC,
+ * and with the last batch the list of them all, so removed ones are dropped.
+ */
+export async function scanAndSend(config: Config, repo: string, project: string, force = false): Promise<{ files: number; tests: number; sent: number }> {
+  const found = scanRepo(repo);
+  const stateFile = join(paths.testCatalogs(), `${createHash('sha1').update(resolve(repo).toLowerCase()).digest('hex')}.json`);
+  let before: CatalogState = { project, files: {} };
+  try {
+    before = JSON.parse(readFileSync(stateFile, 'utf8')) as CatalogState;
+  } catch {
+    // First scan here.
+  }
+  if (before.project !== project) before = { project, files: {} };
+  const hashOf = (f: TestFileInput) => createHash('sha1').update(JSON.stringify(f)).digest('hex');
+  const now: Record<string, string> = Object.fromEntries(found.map((f) => [f.file, hashOf(f)]));
+  const changed = found.filter((f) => force || before.files[f.file] !== now[f.file]);
+  const removed = Object.keys(before.files).some((f) => !(f in now));
+  const tests = found.reduce((n, f) => n + f.tests.length, 0);
+  if (!changed.length && !removed) return { files: found.length, tests, sent: 0 };
+  const batches: TestFileInput[][] = [];
+  for (let i = 0; i < changed.length; i += TEST_CASE_LIMITS.filesPerCall) batches.push(changed.slice(i, i + TEST_CASE_LIMITS.filesPerCall));
+  if (!batches.length) batches.push([]);
+  for (const [i, files] of batches.entries()) {
+    const last = i === batches.length - 1;
+    await post(config, '/tests/catalog', { project, files, ...(last ? { allFiles: found.map((f) => f.file) } : {}) }, 60_000);
+  }
+  mkdirSync(paths.testCatalogs(), { recursive: true });
+  writeFileSync(stateFile, JSON.stringify({ project, files: now } satisfies CatalogState));
+  return { files: found.length, tests, sent: changed.length };
+}
 
 interface Caller {
   agentId?: string;
@@ -89,6 +175,7 @@ export async function testsCommand(args: ParsedArgs, config: () => Config, calle
       // Not from a session: a script's run, under this PC's name.
     }
     const project = flags.game ?? who.project ?? null;
+    if (output) await post(config(), '/tests/log', { id: run.id, log: output.slice(-TEST_LOG_BYTES) }, 20_000).catch(() => {});
     await post(config(), '/tests', {
       machine: config().machine,
       ...(who.agentId ? { agentId: who.agentId, agentName: who.agentName } : {}),
@@ -98,6 +185,58 @@ export async function testsCommand(args: ParsedArgs, config: () => Config, calle
       tests: [run],
     });
     console.log(`Reported: ${outcome}${passed !== null ? `, ${passed} passed` : ''}${failed ? `, ${failed} failed` : ''}. It's on the Tests tab.`);
+    return;
+  }
+
+  if (verb === 'sync' || verb === 'scan') {
+    const repo = resolve(flags.repo ?? process.cwd());
+    let who: Caller = {};
+    try {
+      who = caller();
+    } catch {
+      // Not from a session: the folder names the project.
+    }
+    const project = flags.game ?? who.project ?? projectName(repo);
+    const logs = verb === 'sync' ? await sendTestLogs(config()) : 0;
+    const r = await scanAndSend(config(), repo, project, 'force' in flags);
+    if (!('quiet' in flags)) {
+      console.log(`${project}: ${r.tests} tests in ${r.files} files; ${r.sent ? `sent ${r.sent} changed files` : 'nothing changed'}${logs ? `; ${logs} run logs sent` : ''}. They're on the Tests tab.`);
+    }
+    return;
+  }
+
+  if (verb === 'catalog') {
+    let project = flags.game ?? null;
+    if (!project) {
+      try {
+        project = caller().project ?? null;
+      } catch {
+        project = null;
+      }
+    }
+    const res = await get<TestCasesResponse>(config(), `/tests/cases${project ? `?project=${encodeURIComponent(project)}` : ''}`);
+    const cases = res.cases.filter((c) => !('undescribed' in flags) || !c.description || c.descriptionStale);
+    if ('json' in flags) {
+      console.log(JSON.stringify(cases, null, 2));
+      return;
+    }
+    if (!cases.length) console.log('undescribed' in flags ? 'Every test has a description.' : 'No tests in the catalog yet: run agentctl tests scan in the repo.');
+    for (const c of cases) console.log(`${c.id}  ${c.file}:${c.line}  ${c.name}${c.description ? `\n    ${c.descriptionStale ? '(stale) ' : ''}${c.description}` : ''}`);
+    return;
+  }
+
+  if (verb === 'describe') {
+    const [id, ...words] = rest;
+    const description = words.join(' ').trim();
+    if (!id || !description) throw new UsageError('Usage: agentctl tests describe <test id> "<what it checks, in a sentence or two>" (ids: agentctl tests catalog --undescribed)');
+    let by: string | undefined;
+    try {
+      by = caller().agentName;
+    } catch {
+      by = undefined;
+    }
+    const r = await post<{ described: number }>(config(), '/tests/descriptions', { descriptions: [{ id, description }], ...(by ? { by } : {}) });
+    console.log(r.described ? 'Described. It shows on the Tests tab.' : `No test with id ${id} in the catalog.`);
     return;
   }
 

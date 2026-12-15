@@ -1,7 +1,10 @@
 // Picks the test runs out of transcript lines (the Tests tab): a Bash or PowerShell call whose
 // command runs a test runner, and the summary its output printed. Pure, so it can be tested.
 
-import { TEST_RUN_LIMITS, type TestRunInput } from '@agent-manager-delux/shared';
+import { TEST_LOG_BYTES, TEST_RUN_LIMITS, type TestRunInput } from '@agent-manager-delux/shared';
+
+/** A run as read here: with its whole output, which goes up apart from the report (agentctl tests sync). */
+export type LocalTestRun = TestRunInput & { log: string };
 
 /** Runners, by what the command says. The first match names the run. */
 const RUNNERS: [string, RegExp][] = [
@@ -175,6 +178,12 @@ function excerptOf(output: string): string {
   return text.length > max ? `…${text.slice(text.length - max + 1)}` : text;
 }
 
+/** A run's output as kept: colors out, the end when long. */
+function logOf(output: string): string {
+  const text = output.replace(ANSI, '').replace(/\r/g, '').trimEnd();
+  return text.length > TEST_LOG_BYTES ? `…${text.slice(text.length - TEST_LOG_BYTES + 1)}` : text;
+}
+
 /** What a tool result holds: its text, and whether the command failed. */
 function resultText(content: unknown): string {
   if (typeof content === 'string') return content;
@@ -201,8 +210,8 @@ type Line = {
  * The test runs in transcript lines. `pending` carries calls whose results haven't been read
  * yet across reads; calls it finds results for are taken out of it.
  */
-export function scanTestRuns(lines: string[], pending: Map<string, Pending> = new Map()): TestRunInput[] {
-  const runs: TestRunInput[] = [];
+export function scanTestRuns(lines: string[], pending: Map<string, Pending> = new Map()): LocalTestRun[] {
+  const runs: LocalTestRun[] = [];
   for (const raw of lines) {
     if (raw.includes('"tool_use"') && raw.includes('"assistant"')) {
       const line = parseLine(raw);
@@ -246,6 +255,7 @@ export function scanTestRuns(lines: string[], pending: Map<string, Pending> = ne
         durationMs: summary.durationMs,
         failures: failed ? summary.failures : [],
         excerpt: failed ? excerptOf(output) : null,
+        log: logOf(output),
         at: line.timestamp && !Number.isNaN(Date.parse(line.timestamp)) ? new Date(line.timestamp).toISOString() : new Date().toISOString(),
       });
       if (runs.length >= TEST_RUN_LIMITS.perReport) return runs;

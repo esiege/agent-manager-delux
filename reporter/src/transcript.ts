@@ -3,9 +3,9 @@
 // between versions, so this is best effort: anything unexpected gives nulls, never an error.
 
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
-import type { ManagerUsage, TestRunInput, TokenUsage } from '@agent-manager-delux/shared';
+import type { ManagerUsage, TokenUsage } from '@agent-manager-delux/shared';
 import { ManagerCounter, type ManagerState, type ManagerStep } from './managerUsage';
-import { scanTestRuns } from './testRuns';
+import { scanTestRuns, type LocalTestRun } from './testRuns';
 
 /** Only the end of the transcript is read, so a long session costs the same as a short one. */
 const TAIL_BYTES = 512 * 1024;
@@ -172,7 +172,7 @@ export interface UsageRead {
   /** What Agent Manager Delux cost in the lines read, when asked for (managerUsage.ts). */
   manager?: { usage: ManagerUsage | null; carry: Record<string, number>; step?: ManagerStep | null };
   /** The test runs in the lines read (testRuns.ts), for the Tests tab. */
-  tests?: TestRunInput[];
+  tests?: LocalTestRun[];
 }
 
 /**
@@ -200,7 +200,7 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
     const text = buf.subarray(0, end).toString('utf8');
     const scan = scanUsage(text, subagent, manager);
     const { usage, model, effort } = scan;
-    let tests: TestRunInput[] = [];
+    let tests: LocalTestRun[] = [];
     try {
       tests = scanTestRuns(text.split('\n'));
     } catch {

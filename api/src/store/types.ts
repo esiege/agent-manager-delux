@@ -7,6 +7,7 @@ import {
   type AgentKind,
   type AgentctlUpdateRequest,
   type CrashRecord,
+  type TestCase,
   type TestRun,
   type AgentMessage,
   type AlertSubscription,
@@ -236,6 +237,14 @@ export interface Store {
   putTestRuns(runs: TestRun[]): Promise<void>;
   /** Runs whose `at` is at or after `since`, newest first. */
   listTestRuns(since: string, limit: number): Promise<TestRun[]>;
+  /** A run's output, under the run's id. */
+  putTestLog(id: string, log: string): Promise<void>;
+  getTestLog(id: string): Promise<string | null>;
+  /** The Tests tab's catalog: each test a scan found, with its source. Lists leave the source out. */
+  listTestCases(project: string | null): Promise<TestCase[]>;
+  getTestCase(id: string): Promise<TestCase | null>;
+  putTestCases(cases: TestCase[]): Promise<void>;
+  deleteTestCases(ids: string[]): Promise<void>;
 
   getCrash(id: string): Promise<CrashRecord | null>;
   putCrash(crash: CrashRecord): Promise<void>;

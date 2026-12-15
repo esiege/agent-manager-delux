@@ -1,13 +1,15 @@
-// The Tests tab: every test run an agent made, newest first. agentctl picks them out of the
-// sessions' transcripts (the command that ran a test runner and the summary it printed), so nothing
-// needs setting up. At the top, each project's latest run: is it green now?
+// The Tests tab: every test run an agent made, newest first, with its output. agentctl picks them out
+// of the sessions' transcripts (the command that ran a test runner and the summary it printed), so
+// nothing needs setting up. At the top, each project's latest run: is it green now? The Tests view
+// lists each test the repos hold, with its code and a short description (TestCatalog).
 
 import type { TestRun, TestRunsResponse } from '@agent-manager-delux/shared';
-import { Anchor, Badge, Code, Group, Paper, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, Tooltip } from '@mantine/core';
+import { Anchor, Badge, Code, Group, Loader, Paper, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, Tooltip } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconCircleCheck, IconCircleX } from '@tabler/icons-react';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { PageHeader } from '../components/PageHeader';
+import { TestCatalog } from '../components/TestCatalog';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
@@ -142,7 +144,42 @@ function ProjectCards({ summaries, onPick }: { summaries: ProjectSummary[]; onPi
   );
 }
 
-/** A failed run's details: the tests that failed and the end of its output. */
+/** A run's output, loaded when the run is opened; the end of a failed run's output when none was kept. */
+function RunLog({ run }: { run: TestRun }) {
+  const [log, setLog] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .testLog(run.id, controller.signal)
+      .then((r) => setLog(r.log))
+      .catch(() => {
+        if (!controller.signal.aborted) setMissing(true);
+      });
+    return () => controller.abort();
+  }, [run.id]);
+  const text = log ?? (missing ? run.excerpt : null);
+  return (
+    <div>
+      <Text size="sm" fw={600}>
+        {log !== null ? 'Output' : 'End of the output'}
+      </Text>
+      {text !== null ? (
+        <Code block style={{ maxHeight: 420, overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 12 }}>
+          {text}
+        </Code>
+      ) : missing ? (
+        <Text size="sm" c="dimmed">
+          No output was kept for this run.
+        </Text>
+      ) : (
+        <Loader size="sm" />
+      )}
+    </div>
+  );
+}
+
+/** A run's details: where it ran, the command, the tests that failed and its output. */
 function RunDetails({ run }: { run: TestRun }) {
   return (
     <Stack gap="xs" py="xs">
@@ -168,16 +205,7 @@ function RunDetails({ run }: { run: TestRun }) {
           </Stack>
         </div>
       )}
-      {run.excerpt && (
-        <div>
-          <Text size="sm" fw={600}>
-            End of the output
-          </Text>
-          <Code block style={{ maxHeight: 320, overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-            {run.excerpt}
-          </Code>
-        </div>
-      )}
+      <RunLog run={run} />
     </Stack>
   );
 }
@@ -187,6 +215,7 @@ export function TestsPage() {
   const days = WINDOWS.some((w) => w.value === params.get('days')) ? Number(params.get('days')) : 7;
   const project = params.get('project');
   const failedOnly = params.get('failed') === '1';
+  const view = params.get('view') === 'tests' ? 'tests' : 'runs';
   const [open, setOpen] = useState<string | null>(null);
   const { data, error, updatedAt, refresh } = usePolling<TestRunsResponse>(`tests:${days}`, (signal) => api.testRuns(days, signal), {
     intervalMs: 30_000,
@@ -199,6 +228,15 @@ export function TestsPage() {
   return (
     <>
       <PageHeader title="Tests">
+        <SegmentedControl
+          aria-label="View"
+          data={[
+            { value: 'runs', label: 'Runs' },
+            { value: 'tests', label: 'Tests' },
+          ]}
+          value={view}
+          onChange={(value) => update({ view: value === 'tests' ? 'tests' : null })}
+        />
         <UpdatedAgo updatedAt={updatedAt} error={error} />
         <Select
           aria-label="Project"
@@ -210,10 +248,14 @@ export function TestsPage() {
           searchable
           w={200}
         />
-        <Switch label="Failed only" checked={failedOnly} onChange={(e) => update({ failed: e.currentTarget.checked ? '1' : null })} />
-        <SegmentedControl aria-label="Time window" data={WINDOWS} value={String(days)} onChange={(value) => update({ days: value === '7' ? null : value })} />
+        {view === 'runs' && <Switch label="Failed only" checked={failedOnly} onChange={(e) => update({ failed: e.currentTarget.checked ? '1' : null })} />}
+        {view === 'runs' && (
+          <SegmentedControl aria-label="Time window" data={WINDOWS} value={String(days)} onChange={(value) => update({ days: value === '7' ? null : value })} />
+        )}
       </PageHeader>
-      {!data ? (
+      {view === 'tests' ? (
+        <TestCatalog project={project} latestRun={(p) => all.find((r) => (r.project ?? NO_PROJECT) === p)} />
+      ) : !data ? (
         error ? (
           <LoadError message={error.message} onRetry={refresh} />
         ) : (

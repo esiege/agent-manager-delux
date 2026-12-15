@@ -277,7 +277,7 @@ export const actOnChatChange: Handler = async (req, ctx) => {
 // ---- The cloud ----
 
 /** The API key cloud answers run on: the Chat tab's, else the site's ANTHROPIC_API_KEY. */
-async function cloudKey(ctx: Ctx): Promise<{ key: string; from: 'tab' | 'site' } | null> {
+export async function cloudKey(ctx: Ctx): Promise<{ key: string; from: 'tab' | 'site' } | null> {
   const record = await ctx.store.getChatKey();
   if (record?.key) return { key: record.key, from: 'tab' };
   const site = ctx.env.ANTHROPIC_API_KEY?.trim();
