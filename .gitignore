@@ -14,6 +14,7 @@ api/local.settings.json
 api/.local-store.json*
 api/.local-media/
 api/.local-release-media/
+api/.local-asset-media/
 
 # Built by the reporter, served by the web app
 web/public/agentctl.js

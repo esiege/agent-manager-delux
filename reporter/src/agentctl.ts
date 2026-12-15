@@ -82,6 +82,7 @@ import {
   reportTitle,
 } from '@agent-manager-delux/shared';
 import { eventCommand } from './events';
+import { assetsCommand } from './assets';
 import {
   FeedbackFileError,
   QUESTION_FLAGS,
@@ -250,6 +251,12 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Says you've stood by (or done your part), or that you need longer.
   agentctl event done <id> | event cancel <id>
       Ends or calls off one you added.
+  agentctl assets [list] [--category <name>] [--kind audio|video|image|other] [--game <name>] [--json]
+      The Assets tab: the game's music, sound effects, pictures and videos, each with its id.
+  agentctl assets get <id> [--save <folder>]
+      Saves one asset's file to the folder (this one when left out), under its file name.
+  agentctl assets add <file> [--category <name>] [--name "<name>"] [--game <name>]
+      Adds a file to the Assets tab, such as a promo clip or a sound you made (up to 2 GB).
   agentctl tasks [list] [--status <status>] [--all] [--game <name>] [--json]
       The project's tasks, from the Tasks tab: In progress and New, and how many are Done (--all
       lists those too). The project is this session's, or --game.
@@ -2495,6 +2502,10 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       case 'event':
         await eventCommand(args, loadConfig, () => findCallingSession().agentId!);
+        return 0;
+      case 'assets':
+      case 'asset':
+        await assetsCommand(args, loadConfig);
         return 0;
       case 'perf':
         await perfCommand(positional, flags);

@@ -1,0 +1,163 @@
+// The Assets tab: music, sound effects, pictures and videos kept for a game project, each in a
+// category the person names (Music, SFX, Promo...). The files live in the manager's own storage,
+// kept until deleted, unlike feedback files, which go 90 days after their request's last change.
+
+export type AssetKind = 'audio' | 'video' | 'image' | 'other';
+
+export const ASSET_KINDS: readonly AssetKind[] = ['audio', 'video', 'image', 'other'];
+
+export const ASSET_KIND_LABEL: Record<AssetKind, string> = {
+  audio: 'Audio',
+  video: 'Videos',
+  image: 'Pictures',
+  other: 'Other files',
+};
+
+export const ASSET_LIMITS = {
+  /** One file: 2 GB, sent in parts. */
+  bytes: 2 * 1024 * 1024 * 1024,
+  /** One part of an upload. Below the hosting's request cap, with room to spare. */
+  partBytes: 8 * 1024 * 1024,
+  nameLength: 200,
+  categoryLength: 60,
+  notesLength: 2000,
+  tags: 12,
+  tagLength: 40,
+  projectLength: 120,
+  /** Assets the manager holds in all. */
+  count: 20_000,
+} as const;
+
+/** Where an asset came from: sent up, or kept from a feedback request's file. */
+export type AssetSource =
+  | { type: 'upload' }
+  | { type: 'feedback'; feedbackId: string; mediaId: string; title: string };
+
+export interface Asset {
+  id: string;
+  /** The game project it's for, or null for any. */
+  project: string | null;
+  /** What it's called on the tab; the file's name to start with. */
+  name: string;
+  /** The file's own name, for downloads. */
+  fileName: string;
+  kind: AssetKind;
+  contentType: string;
+  bytes: number;
+  /** Any name: Music, Sound effects, Promo videos... */
+  category: string;
+  tags: string[];
+  notes: string;
+  source: AssetSource;
+  /** "uploading" until every part has arrived. */
+  status: 'uploading' | 'ready';
+  /** Length in seconds, for audio and video, as the browser measured it. */
+  duration?: number;
+  /** The owner's login or the key's name. */
+  by: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AssetsResponse {
+  now: string;
+  assets: Asset[];
+  /** Where the files are kept: the manager's Azure storage, a folder (off Azure), or nowhere set up. */
+  storage: 'azure' | 'folder' | null;
+}
+
+export interface AssetCreateInput {
+  name?: string;
+  fileName: string;
+  contentType: string;
+  bytes: number;
+  category?: string;
+  project?: string | null;
+  tags?: string[];
+  notes?: string;
+  duration?: number;
+}
+
+export interface AssetUpdateInput {
+  id: string;
+  name?: string;
+  category?: string;
+  project?: string | null;
+  tags?: string[];
+  notes?: string;
+  duration?: number;
+}
+
+export interface AssetFromFeedbackInput {
+  feedbackId: string;
+  mediaId: string;
+  category?: string;
+  name?: string;
+  project?: string | null;
+}
+
+export interface AssetWriteResponse {
+  asset: Asset;
+}
+
+export function assetKind(contentType: string): AssetKind {
+  const type = contentType.toLowerCase();
+  if (type.startsWith('audio/')) return 'audio';
+  if (type.startsWith('video/')) return 'video';
+  if (type.startsWith('image/')) return 'image';
+  return 'other';
+}
+
+/** Content types the browser can show itself; anything else (SVG and HTML among them) downloads. */
+export function assetInline(contentType: string): boolean {
+  const type = contentType.toLowerCase();
+  return /^(audio|video)\//.test(type) || ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp'].includes(type);
+}
+
+const EXTENSION_TYPES: Record<string, string> = {
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  flac: 'audio/flac',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  opus: 'audio/opus',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  mkv: 'video/x-matroska',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  svg: 'image/svg+xml',
+  psd: 'image/vnd.adobe.photoshop',
+};
+
+/** A file's type from its name, for files the browser or agentctl gives no type. */
+export function assetTypeFromName(fileName: string): string {
+  const ext = /\.([A-Za-z0-9]+)$/.exec(fileName)?.[1]?.toLowerCase() ?? '';
+  return EXTENSION_TYPES[ext] ?? 'application/octet-stream';
+}
+
+/**
+ * The category a new file starts in: sounds under 15 seconds are sound effects, longer ones music.
+ * The person changes it with a click.
+ */
+export function defaultAssetCategory(kind: AssetKind, duration?: number): string {
+  if (kind === 'audio') return duration !== undefined && duration < 15 ? 'Sound effects' : 'Music';
+  if (kind === 'video') return 'Videos';
+  if (kind === 'image') return 'Pictures';
+  return 'Other';
+}
+
+/** Cleans a category: trimmed, single spaces, the first letter upper case. */
+export function cleanCategory(value: string): string {
+  const text = value.replace(/\s+/g, ' ').trim().slice(0, ASSET_LIMITS.categoryLength);
+  return text ? text[0]!.toUpperCase() + text.slice(1) : '';
+}

@@ -25,6 +25,11 @@ import {
   type AgentDetailResponse,
   type AgentsResponse,
   type AlertsResponse,
+  type AssetCreateInput,
+  type AssetFromFeedbackInput,
+  type AssetsResponse,
+  type AssetUpdateInput,
+  type AssetWriteResponse,
   type AlertSubscription,
   type AlertSubscriptionInput,
   type ApiError,
@@ -272,6 +277,16 @@ export const api = {
   setReleaseLoop: (id: string, loop: string) => request<ReleaseLoopResponse>('/releases/loop', { method: 'POST', body: { id, loop } }),
   loops: (signal?: AbortSignal) => request<LoopsResponse>('/loops', { signal }),
   /** The waits for locks over the last `days` days (5 minutes to a year: 1/24 for an hour), and each loop's Locked time. */
+  assets: (signal?: AbortSignal) => request<AssetsResponse>('/assets', { signal }),
+  /** Starts an upload: send `parts` parts of `partBytes` each with assetPart, then finishAsset. */
+  createAsset: (input: AssetCreateInput) => request<AssetWriteResponse & { parts: number; partBytes: number }>('/assets', { method: 'POST', body: input }),
+  assetPart: (id: string, part: number, bytes: Blob, signal?: AbortSignal) =>
+    request<{ ok: true }>(`/assets/part?${new URLSearchParams({ id, part: String(part) }).toString()}`, { signal }, { bytes, contentType: 'application/octet-stream' }),
+  finishAsset: (id: string) => request<AssetWriteResponse>('/assets/done', { method: 'POST', body: { id } }),
+  updateAsset: (input: AssetUpdateInput) => request<AssetWriteResponse>('/assets/update', { method: 'POST', body: input }),
+  deleteAsset: (id: string) => request<{ ok: true }>('/assets/delete', { method: 'POST', body: { id } }),
+  /** Keeps a feedback request's file as an asset (once: a second call answers the same asset). */
+  assetFromFeedback: (input: AssetFromFeedbackInput) => request<AssetWriteResponse>('/assets/from-feedback', { method: 'POST', body: input }),
   calendar: (signal?: AbortSignal) => request<CalendarResponse>('/calendar', { signal }),
   createCalendarEvent: (input: CalendarInput) => request<CalendarWriteResponse>('/calendar', { method: 'POST', body: input }),
   endCalendarEvent: (id: string, cancel: boolean) => request<CalendarWriteResponse>('/calendar/end', { method: 'POST', body: { id, cancel } }),
@@ -378,6 +393,11 @@ export function taskMediaUrl(project: string, key: string, mediaId: string): str
 /** A request's picture, clip or sound, for <img>, <video> or <audio> (same origin, so the sign-in cookie goes along). */
 export function feedbackMediaUrl(feedbackId: string, mediaId: string): string {
   return `${API_BASE}/feedback/media?${new URLSearchParams({ id: feedbackId, media: mediaId }).toString()}`;
+}
+
+/** An asset's file, for <img>, <video> or <audio>, or a download. The API sends the browser on to storage. */
+export function assetFileUrl(id: string, download = false): string {
+  return `${API_BASE}/assets/file?${new URLSearchParams(download ? { id, download: '1' } : { id }).toString()}`;
 }
 
 /** A release's screenshot, for <img> (same origin, so the sign-in cookie goes along). */

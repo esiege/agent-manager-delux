@@ -11,6 +11,7 @@ import {
   TASK_PRIORITY_LABEL,
   feedbackStatusLabel,
   type Feedback,
+  type FeedbackMedia,
   type FeedbackAgentInfo,
   type FeedbackListResponse,
   type FeedbackLoop,
@@ -401,6 +402,16 @@ export function FeedbackPage() {
   }
 
   /** Sets a request's priority, and says which of its tasks took it. */
+  async function keepAsAsset(f: Feedback, m: FeedbackMedia): Promise<void> {
+    try {
+      const { asset } = await api.assetFromFeedback({ feedbackId: f.id, mediaId: m.id });
+      notifySuccess(`Kept on the Assets tab, under ${asset.category}`);
+    } catch (e) {
+      notifyError(e, "Couldn't keep it as an asset");
+      throw e;
+    }
+  }
+
   async function onPriority(f: Feedback, priority: TaskPriority): Promise<boolean> {
     try {
       const { tasks } = await api.respondFeedback({ id: f.id, action: 'priority', priority });
@@ -568,6 +579,7 @@ export function FeedbackPage() {
                       }}
                       onAnswer={(action, answer) => onAnswer(f, action, answer)}
                       onPriority={(p) => onPriority(f, p)}
+                      onKeepMedia={(m) => keepAsAsset(f, m)}
                     />
                   </div>
                 ))}
@@ -599,6 +611,7 @@ export function FeedbackPage() {
                       onClose={onClose}
                       onReopen={onReopen}
                       onPriority={(p) => onPriority(f, p)}
+                      onKeepMedia={(m) => keepAsAsset(f, m)}
                     />
                   </div>
                 ))}

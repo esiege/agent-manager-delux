@@ -51,6 +51,7 @@ import {
   IconFile,
   IconFlag,
   IconHash,
+  IconLibraryPlus,
   IconMail,
   IconMessageCircle,
   IconMessageCircleOff,
@@ -124,7 +125,46 @@ function fileSize(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function Clip({ m, mediaUrl, caption }: { m: FeedbackMedia; mediaUrl: MediaUrl; caption?: string }) {
+/** Keeps a picture, clip or sound on the Assets tab, where it outlives the request. */
+export type OnKeep = (m: FeedbackMedia) => Promise<void>;
+
+function KeepButton({ m, onKeep, compact = false }: { m: FeedbackMedia; onKeep?: OnKeep; compact?: boolean }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'kept'>('idle');
+  if (!onKeep || m.kind === 'file') return null;
+  const keep = async () => {
+    setState('busy');
+    try {
+      await onKeep(m);
+      setState('kept');
+    } catch {
+      setState('idle');
+    }
+  };
+  if (compact) {
+    return (
+      <Tooltip label={state === 'kept' ? 'Kept in Assets' : 'Keep as asset'}>
+        <ActionIcon size="xs" variant="subtle" color={state === 'kept' ? 'green' : 'gray'} loading={state === 'busy'} disabled={state === 'kept'} onClick={keep} aria-label={`Keep ${m.name ?? m.kind} as an asset`}>
+          {state === 'kept' ? <IconCheck size={12} /> : <IconLibraryPlus size={12} />}
+        </ActionIcon>
+      </Tooltip>
+    );
+  }
+  return (
+    <Button
+      size="compact-xs"
+      variant="subtle"
+      color={state === 'kept' ? 'green' : 'gray'}
+      loading={state === 'busy'}
+      disabled={state === 'kept'}
+      style={{ alignSelf: 'flex-start' }}
+      onClick={keep}
+    >
+      {state === 'kept' ? 'Kept in Assets' : 'Keep as asset'}
+    </Button>
+  );
+}
+
+function Clip({ m, mediaUrl, caption, onKeep }: { m: FeedbackMedia; mediaUrl: MediaUrl; caption?: string; onKeep?: OnKeep }) {
   const src = mediaUrl(m.id);
   if (m.kind === 'file') {
     return (
@@ -144,6 +184,7 @@ function Clip({ m, mediaUrl, caption }: { m: FeedbackMedia; mediaUrl: MediaUrl; 
       <Stack gap={2}>
         <video className="am-feedback-video" src={src} controls preload="metadata" playsInline aria-label={caption ?? m.name ?? 'Video'} />
         <Caption text={caption} />
+        <KeepButton m={m} onKeep={onKeep} />
       </Stack>
     );
   }
@@ -153,11 +194,12 @@ function Clip({ m, mediaUrl, caption }: { m: FeedbackMedia; mediaUrl: MediaUrl; 
         {caption ?? m.name}
       </Text>
       <audio className="am-feedback-audio" src={src} controls preload="metadata" aria-label={caption ?? m.name ?? 'Sound'} />
+      <KeepButton m={m} onKeep={onKeep} />
     </Stack>
   );
 }
 
-export function MediaStrip({ items, mediaUrl, captions }: { items: FeedbackMedia[]; mediaUrl: MediaUrl; captions: Record<string, string> }) {
+export function MediaStrip({ items, mediaUrl, captions, onKeep }: { items: FeedbackMedia[]; mediaUrl: MediaUrl; captions: Record<string, string>; onKeep?: OnKeep }) {
   // The picture open full size, by its place among the pictures; the arrows page through them.
   const [openAt, setOpenAt] = useState<number | null>(null);
   if (items.length === 0) return null;
@@ -169,7 +211,7 @@ export function MediaStrip({ items, mediaUrl, captions }: { items: FeedbackMedia
   return (
     <Stack gap="xs">
       {clips.map((m) => (
-        <Clip key={m.id} m={m} mediaUrl={mediaUrl} caption={caption(m)} />
+        <Clip key={m.id} m={m} mediaUrl={mediaUrl} caption={caption(m)} onKeep={onKeep} />
       ))}
       {images.length > 0 && (
         <Group gap="xs" wrap="wrap" align="flex-start">
@@ -184,6 +226,7 @@ export function MediaStrip({ items, mediaUrl, captions }: { items: FeedbackMedia
                 <Image src={mediaUrl(m.id)} alt={caption(m) ?? m.name ?? 'Picture'} loading="lazy" fit="contain" h="100%" />
               </UnstyledButton>
               <Caption text={caption(m)} />
+              <KeepButton m={m} onKeep={onKeep} />
             </Stack>
           ))}
         </Group>
@@ -428,9 +471,11 @@ function AttachmentList({
   previews,
   onRemove,
   removing,
+  onKeep,
 }: {
   items: FeedbackMedia[];
   mediaUrl: MediaUrl;
+  onKeep?: OnKeep;
   /** Local previews of files just uploaded, by media id, for pages without a signed address yet. */
   previews?: Record<string, string>;
   onRemove?: (m: FeedbackMedia) => void;
@@ -455,6 +500,7 @@ function AttachmentList({
             <Text size="xs" truncate="end" maw={120} title={m.name ?? undefined}>
               {m.name ?? m.kind}
             </Text>
+            <KeepButton m={m} onKeep={onKeep} compact />
             {onRemove &&
               (removing === m.id ? (
                 <Loader size={12} />
@@ -472,7 +518,7 @@ function AttachmentList({
  * Your answer, question by question, with your notes and files. With `lines`, each part shows that
  * many lines, and a "Show more" link under them shows all of it when any part is cut off.
  */
-export function AnswerSummary({ feedback, lines, mediaUrl }: { feedback: Feedback; lines?: number; mediaUrl?: MediaUrl }) {
+export function AnswerSummary({ feedback, lines, mediaUrl, onKeep }: { feedback: Feedback; lines?: number; mediaUrl?: MediaUrl; onKeep?: OnKeep }) {
   const r = feedback.response;
   const files = feedback.answerMedia ?? [];
   const [open, setOpen] = useState(false);
@@ -531,7 +577,7 @@ export function AnswerSummary({ feedback, lines, mediaUrl }: { feedback: Feedbac
           {open ? 'Show less' : 'Show more'}
         </Anchor>
       )}
-      {mediaUrl && <AttachmentList items={files} mediaUrl={mediaUrl} />}
+      {mediaUrl && <AttachmentList items={files} mediaUrl={mediaUrl} onKeep={onKeep} />}
       {!mediaUrl && files.length > 0 && (
         <Text size="xs" c="dimmed">
           {files.length === 1 ? '1 file attached' : `${files.length} files attached`}
@@ -871,6 +917,8 @@ export interface FeedbackCardProps {
   onAnswer: (action: FeedbackAction, answer: FeedbackAnswer) => Promise<boolean>;
   /** Sets its priority; the answer page leaves it out, and shows the priority it has. */
   onPriority?: OnPriority;
+  /** Keeps one of its files on the Assets tab (signed in only). */
+  onKeepMedia?: OnKeep;
   preselect?: Preselect;
 }
 
@@ -886,6 +934,7 @@ export function FeedbackCard({
   removeAnswerMedia,
   onAnswer,
   onPriority,
+  onKeepMedia,
   preselect,
 }: FeedbackCardProps) {
   const draft = feedback.draft ?? undefined;
@@ -1031,13 +1080,13 @@ export function FeedbackCard({
           {feedback.title}
         </Title>
 
-        <MediaStrip items={loose} mediaUrl={mediaUrl} captions={captions} />
+        <MediaStrip items={loose} mediaUrl={mediaUrl} captions={captions} onKeep={onKeepMedia} />
         {feedback.body && <Body text={feedback.body} />}
 
         {feedback.questions.map((q) => (
           <Stack key={q.id} gap={6}>
             <QuestionPrompt>{q.prompt}</QuestionPrompt>
-            <MediaStrip items={pick(q.media)} mediaUrl={mediaUrl} captions={captions} />
+            <MediaStrip items={pick(q.media)} mediaUrl={mediaUrl} captions={captions} onKeep={onKeepMedia} />
             {q.type === 'text' && (
               <Textarea
                 aria-label={q.prompt}
@@ -1213,9 +1262,11 @@ interface FeedbackProgressCardProps {
   onClose: (feedback: Feedback) => Promise<boolean>;
   onReopen: (feedback: Feedback) => Promise<boolean>;
   onPriority?: OnPriority;
+  /** Keeps one of the answer's files on the Assets tab. */
+  onKeepMedia?: OnKeep;
 }
 
-export function FeedbackProgressCard({ feedback, findRequest, agent, message, now, release, highlighted, mediaUrl, onClose, onReopen, onPriority }: FeedbackProgressCardProps) {
+export function FeedbackProgressCard({ feedback, findRequest, agent, message, now, release, highlighted, mediaUrl, onClose, onReopen, onPriority, onKeepMedia }: FeedbackProgressCardProps) {
   const [busy, setBusy] = useState(false);
   const delivery = feedback.status === 'sent' || feedback.status === 'dismissed' ? deliveryLine(feedback, message, now) : null;
 
@@ -1246,7 +1297,7 @@ export function FeedbackProgressCard({ feedback, findRequest, agent, message, no
           </Title>
           <FeedbackReleaseTag release={release} />
         </Group>
-        <AnswerSummary feedback={feedback} lines={4} mediaUrl={mediaUrl} />
+        <AnswerSummary feedback={feedback} lines={4} mediaUrl={mediaUrl} onKeep={onKeepMedia} />
         <FeedbackProgress feedback={feedback} />
         <Group justify="space-between" wrap="wrap" gap="xs">
           {delivery?.text ? (

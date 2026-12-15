@@ -24,6 +24,20 @@ export interface MediaStore {
   /** Null when there's no such file. */
   get(name: string, range?: MediaRange): Promise<MediaFile | null>;
   delete(name: string): Promise<void>;
+  /** One part of a file sent in parts (0, 1, 2...); commitParts joins them. */
+  putPart(name: string, index: number, bytes: Buffer): Promise<void>;
+  /** Joins parts 0..count-1 into the file and answers its size. */
+  commitParts(name: string, count: number, contentType: string): Promise<number>;
+  /** An address the browser can read the file at directly, for a while; null to serve it through the API. */
+  readUrl(name: string, opts: ReadUrlOptions): string | null;
+}
+
+export interface ReadUrlOptions {
+  contentType: string;
+  /** Sent as an attachment under this name, rather than shown. */
+  download?: string;
+  /** How long the address works. */
+  seconds: number;
 }
 
 /** Names are made by the API (`<feedbackId>/<mediaId>`), never by callers. */
@@ -58,6 +72,29 @@ export class FolderMediaStore implements MediaStore {
 
   async delete(name: string) {
     rmSync(this.file(name), { force: true });
+    for (let i = 0; existsSync(`${this.file(name)}.part${i}`); i++) rmSync(`${this.file(name)}.part${i}`, { force: true });
+  }
+
+  async putPart(name: string, index: number, bytes: Buffer) {
+    const file = this.file(name);
+    mkdirSync(join(file, '..'), { recursive: true });
+    writeFileSync(`${file}.part${index}`, bytes);
+  }
+
+  async commitParts(name: string, count: number) {
+    const file = this.file(name);
+    const parts: Buffer[] = [];
+    for (let i = 0; i < count; i++) {
+      if (!existsSync(`${file}.part${i}`)) throw new Error(`Part ${i} of ${name} never arrived`);
+      parts.push(readFileSync(`${file}.part${i}`));
+    }
+    writeFileSync(file, Buffer.concat(parts));
+    for (let i = 0; i < count; i++) rmSync(`${file}.part${i}`, { force: true });
+    return statSync(file).size;
+  }
+
+  readUrl() {
+    return null;
   }
 }
 
@@ -76,6 +113,29 @@ export class MemoryMediaStore implements MediaStore {
   }
   async delete(name: string) {
     this.files.delete(name);
+  }
+
+  readonly parts = new Map<string, Buffer>();
+
+  async putPart(name: string, index: number, bytes: Buffer) {
+    checkName(name);
+    this.parts.set(`${name}#${index}`, Buffer.from(bytes));
+  }
+
+  async commitParts(name: string, count: number, contentType: string) {
+    const all: Buffer[] = [];
+    for (let i = 0; i < count; i++) {
+      const part = this.parts.get(`${name}#${i}`);
+      if (!part) throw new Error(`Part ${i} of ${name} never arrived`);
+      all.push(part);
+      this.parts.delete(`${name}#${i}`);
+    }
+    await this.put(name, Buffer.concat(all), contentType);
+    return this.files.get(name)!.bytes.length;
+  }
+
+  readUrl() {
+    return null;
   }
 }
 
@@ -98,7 +158,7 @@ export class BlobMediaStore implements MediaStore {
 
   /** A Shared Key signed request (https://learn.microsoft.com/rest/api/storageservices/authorize-with-shared-key). */
   private async request(
-    method: 'GET' | 'PUT' | 'DELETE',
+    method: 'GET' | 'PUT' | 'DELETE' | 'HEAD',
     path: string,
     opts: { query?: Record<string, string>; headers?: Record<string, string>; body?: Buffer } = {},
   ): Promise<Response> {
@@ -182,10 +242,87 @@ export class BlobMediaStore implements MediaStore {
     const res = await this.request('DELETE', this.blobPath(name));
     if (!res.ok && res.status !== 404) await this.fail('delete', res);
   }
+
+  /** Block ids must all be one length: the part's number, padded. */
+  private blockId(index: number) {
+    return Buffer.from(`part-${String(index).padStart(6, '0')}`).toString('base64');
+  }
+
+  async putPart(name: string, index: number, bytes: Buffer) {
+    await this.ensureContainer();
+    const res = await this.request('PUT', this.blobPath(name), { query: { blockid: this.blockId(index), comp: 'block' }, body: bytes });
+    if (!res.ok) await this.fail('upload part', res);
+  }
+
+  async commitParts(name: string, count: number, contentType: string) {
+    const ids = Array.from({ length: count }, (_, i) => `<Latest>${this.blockId(i)}</Latest>`).join('');
+    const body = Buffer.from(`<?xml version="1.0" encoding="utf-8"?><BlockList>${ids}</BlockList>`, 'utf8');
+    const res = await this.request('PUT', this.blobPath(name), { query: { comp: 'blocklist' }, headers: { 'x-ms-blob-content-type': contentType }, body });
+    if (!res.ok) await this.fail('join parts', res);
+    const head = await this.request('HEAD', this.blobPath(name));
+    if (!head.ok) await this.fail('read size', head);
+    return Number(head.headers.get('content-length') ?? 0);
+  }
+
+  /**
+   * A read-only service SAS for one blob (https://learn.microsoft.com/rest/api/storageservices/create-service-sas),
+   * so the browser streams and seeks a big file from storage itself. The expiry is rounded to the
+   * hour, so the address stays the same for a while and the browser's cache keeps working.
+   */
+  readUrl(name: string, opts: ReadUrlOptions) {
+    const path = this.blobPath(name);
+    const hour = 3_600_000;
+    const expiry = new Date(Math.ceil((Date.now() + opts.seconds * 1000) / hour) * hour).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const disposition = opts.download ? `attachment; filename*=UTF-8''${encodeURIComponent(opts.download)}` : 'inline';
+    const params: [string, string][] = [
+      ['sv', API_VERSION],
+      ['sr', 'b'],
+      ['sp', 'r'],
+      ['se', expiry],
+      ['spr', 'https'],
+      ['rscd', disposition],
+      ['rsct', opts.contentType],
+    ];
+    const toSign = [
+      'r', // permissions
+      '', // start
+      expiry,
+      `/blob/${this.account}${path}`,
+      '', // identifier
+      '', // IP
+      'https',
+      API_VERSION,
+      'b', // resource: a blob
+      '', // snapshot time
+      '', // encryption scope
+      '', // cache-control
+      disposition,
+      '', // content-encoding
+      '', // content-language
+      opts.contentType,
+    ].join('\n');
+    const sig = createHmac('sha256', this.key).update(toSign, 'utf8').digest('base64');
+    const qs = new URLSearchParams([...params, ['sig', sig]]).toString();
+    return `https://${this.account}.blob.core.windows.net${path}?${qs}`;
+  }
 }
 
 let media: MediaStore | undefined;
 let releaseMedia: MediaStore | undefined;
+let assetMedia: MediaStore | undefined;
+
+/** The Assets tab's files: their own container (no lifecycle rule) or folder, kept until deleted. */
+export function getAssetMediaStore(env: Record<string, string | undefined>): MediaStore | null {
+  if (assetMedia) return assetMedia;
+  if (env.BLOB_ACCOUNT && env.BLOB_KEY) {
+    assetMedia = new BlobMediaStore(env.BLOB_ACCOUNT, env.BLOB_KEY, env.ASSET_BLOB_CONTAINER || 'asset-media');
+  } else if (inAzure(env)) {
+    return null;
+  } else {
+    assetMedia = new FolderMediaStore(env.LOCAL_ASSET_MEDIA_PATH || '.local-asset-media');
+  }
+  return assetMedia;
+}
 
 /** Release screenshots: their own container (no lifecycle rule) or folder, kept until deleted. */
 export function getReleaseMediaStore(env: Record<string, string | undefined>): MediaStore | null {

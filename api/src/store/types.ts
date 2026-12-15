@@ -9,6 +9,7 @@ import {
   type CrashRecord,
   type AgentMessage,
   type AlertSubscription,
+  type Asset,
   type CalendarEvent,
   type Feedback,
   type KeyScope,
@@ -220,6 +221,12 @@ export interface Store {
   getCalendarEvent(id: string): Promise<CalendarEvent | null>;
   putCalendarEvent(event: CalendarEvent): Promise<void>;
   listCalendarEvents(): Promise<CalendarEvent[]>;
+
+  /** The Assets tab's entries (assets.ts), in no order; the files are in the asset media store. */
+  getAsset(id: string): Promise<Asset | null>;
+  putAsset(asset: Asset): Promise<void>;
+  deleteAsset(id: string): Promise<void>;
+  listAssets(): Promise<Asset[]>;
 
   getCrash(id: string): Promise<CrashRecord | null>;
   putCrash(crash: CrashRecord): Promise<void>;

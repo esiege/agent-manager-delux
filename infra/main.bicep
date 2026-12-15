@@ -60,6 +60,7 @@ var containers = [
   { id: 'crashes', partitionKey: '/id', ttl: 365 * 24 * 3600 }
   { id: 'lockJobs', partitionKey: '/loopId', ttl: 31 * 24 * 3600 }
   { id: 'calendar', partitionKey: '/id', ttl: 180 * 24 * 3600 }
+  { id: 'assets', partitionKey: '/id', ttl: null }
 ]
 
 resource containerResources 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2024-05-15' = [
@@ -105,6 +106,13 @@ resource mediaContainer 'Microsoft.Storage/storageAccounts/blobServices/containe
 resource releaseMediaContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
   parent: blobService
   name: 'release-media'
+  properties: { publicAccess: 'None' }
+}
+
+// The Assets tab's files: no lifecycle rule, they're kept until the asset is deleted.
+resource assetMediaContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: blobService
+  name: 'asset-media'
   properties: { publicAccess: 'None' }
 }
 
@@ -193,6 +201,7 @@ resource siteSettings 'Microsoft.Web/staticSites/config@2023-12-01' = {
     BLOB_KEY: storage.listKeys().keys[0].value
     BLOB_CONTAINER: mediaContainer.name
     RELEASE_BLOB_CONTAINER: releaseMediaContainer.name
+    ASSET_BLOB_CONTAINER: assetMediaContainer.name
     EMAIL_ENDPOINT: 'https://${communication.properties.hostName}'
     EMAIL_KEY: communication.listKeys().primaryKey
     EMAIL_SENDER: 'DoNotReply@${emailDomain.properties.mailFromSenderDomain}'
