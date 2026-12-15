@@ -173,7 +173,7 @@ function withImportDates(task: Task, existing: Task | null, dates: TaskImportDat
 }
 
 /** What a task becomes with `input` applied; fields left out keep what they were. */
-function applyInput(existing: Task | null, project: string, key: string, input: TaskInput, who: Who, at: string): Task {
+export function applyInput(existing: Task | null, project: string, key: string, input: TaskInput, who: Who, at: string): Task {
   const title = input.title ? maskSecrets(input.title) : existing?.title;
   if (!title) throw new HttpError(400, `title is required for a new task (${key} isn't one of ${project}'s tasks yet)`);
   const body = input.body !== undefined ? mask(input.body) : (existing?.body ?? null);

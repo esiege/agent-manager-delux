@@ -7,7 +7,8 @@
 
 import type { Agent, Feedback, Loop } from './contract';
 import { effectiveState } from './state';
-import { TASK_PRIORITY_LABEL, TASK_STATUS_LABEL, type TaskSummary } from './tasks';
+import { WORK_TYPES, type WorkType } from './contract';
+import { TASK_POINTS, TASK_PRIORITIES, TASK_PRIORITY_LABEL, TASK_STATUSES, TASK_STATUS_LABEL, type TaskPoints, type TaskPriority, type TaskStatus, type TaskSummary } from './tasks';
 
 export const CHAT_LIMITS = {
   /** Threads kept per project, newest first. */
@@ -69,7 +70,7 @@ export interface ChatMessage {
 
 // ---- Capabilities: what the chat may do beyond answering, each turned on in its settings ----
 
-export const CHAT_CAPABILITIES = ['loop-instructions'] as const;
+export const CHAT_CAPABILITIES = ['loop-instructions', 'tasks'] as const;
 export type ChatCapability = (typeof CHAT_CAPABILITIES)[number];
 
 export const CHAT_CAPABILITY_INFO: Record<ChatCapability, { title: string; detail: string }> = {
@@ -77,6 +78,11 @@ export const CHAT_CAPABILITY_INFO: Record<ChatCapability, { title: string; detai
     title: 'Change loops’ instructions',
     detail:
       'When you ask for it, or agree to a change it suggests, the agent writes a loop’s new instructions. The change shows under its answer; nothing changes until you apply it.',
+  },
+  tasks: {
+    title: 'Add and edit tasks',
+    detail:
+      'When you ask for it, or agree to one it suggests, the agent writes new tasks for the Tasks tab, or changes to tasks there (status, priority, title, loop, a line added to the description). Each shows under its answer; nothing changes until you apply it.',
   },
 };
 
@@ -94,9 +100,15 @@ export interface ChatSettingsInput {
   capabilities: Partial<Record<ChatCapability, boolean>>;
 }
 
-/** A change an answer proposes. */
-export interface ChatChange {
+interface ChatChangeBase {
   id: string;
+  status: 'proposed' | 'applied' | 'dismissed';
+  doneAt?: string | null;
+  doneBy?: string | null;
+}
+
+/** New instructions for a loop. */
+export interface ChatLoopChange extends ChatChangeBase {
   kind: 'loop-instructions';
   /** The loop's id and name. */
   loop: string;
@@ -106,10 +118,42 @@ export interface ChatChange {
   /** Its instructions when the answer came, and their revision: applying fails if they changed since. */
   before: string;
   baseRev: number;
-  status: 'proposed' | 'applied' | 'dismissed';
-  doneAt?: string | null;
-  doneBy?: string | null;
 }
+
+/** What a chat may set on a task. */
+export interface ChatTaskFields {
+  title?: string;
+  /** A new task's description (Markdown). */
+  body?: string;
+  /** Added to an existing task's description, as a paragraph of its own. */
+  bodyAppend?: string;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  group?: string | null;
+  loop?: string | null;
+  points?: TaskPoints | null;
+  type?: WorkType | null;
+  note?: string | null;
+}
+
+export const CHAT_TASK_FIELDS = ['title', 'body', 'bodyAppend', 'status', 'priority', 'group', 'loop', 'points', 'type', 'note'] as const;
+
+/** A new task, or a change to one. */
+export interface ChatTaskChange extends ChatChangeBase {
+  kind: 'task';
+  /** The task changed; null for a new one (its key once applied: `created`). */
+  key: string | null;
+  /** Its title, for the card: the new one, else the one it has. */
+  title: string;
+  fields: ChatTaskFields;
+  /** For a change: what the fields changed held when the answer came. Applying fails if one changed since. */
+  before: ChatTaskFields | null;
+  /** The key the new task got. */
+  created?: string | null;
+}
+
+/** A change an answer proposes. */
+export type ChatChange = ChatLoopChange | ChatTaskChange;
 
 /** POST /api/v1/chat/change: the person applies or dismisses a proposed change. */
 export interface ChatChangeInput {
@@ -294,35 +338,154 @@ export function chatTagsIn(text: string): ChatTagMatch[] {
 
 // ---- Changes an answer proposes ----
 
-const CHANGE = /^[ \t]*\[\[change:loop-instructions:([^\]\n]{1,120})\]\][ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\[\[\/change\]\][ \t]*$/gm;
+const CHANGE_START = /^\s*\[\[change:(loop-instructions|task)(?::(\[\[loop:[^\]\n]{1,120}\]\]|[^\]\n]{1,120}))?\]\]\s*$/;
+const CHANGE_END = /^\s*\[\[\/change\]\]\s*$/;
+const FENCE = /^\s*(```|~~~)[\w-]*\s*$/;
 
 export interface ChatChangeMatch {
-  kind: 'loop-instructions';
-  /** The loop's id or name, as the answer gave it. */
-  loop: string;
+  kind: 'loop-instructions' | 'task';
+  /** For loop instructions: the loop's id or name, as the answer gave it. */
+  arg: string;
   text: string;
 }
 
-/** The change blocks an answer has, and its text without them. */
+/**
+ * The change blocks an answer has, and its text without them. Forgiving: a block in a code fence, or
+ * with no closing line (it runs to the end), still counts.
+ */
 export function chatChangesIn(answer: string): { text: string; changes: ChatChangeMatch[] } {
+  const lines = answer.split(/\r?\n/);
+  const kept: string[] = [];
   const changes: ChatChangeMatch[] = [];
-  const text = answer.replace(CHANGE, (_all, loop: string, body: string) => {
-    changes.push({ kind: 'loop-instructions', loop: loop.trim(), text: body.trim() });
-    return '';
-  });
-  return { text: text.replace(/\n{3,}/g, '\n\n').trim(), changes };
+  let open: { kind: ChatChangeMatch['kind']; arg: string; body: string[] } | null = null;
+  /** A block just ended: a fence line right after it closes the fence it was in. */
+  let justClosed = false;
+  const close = () => {
+    if (!open) return;
+    const body = [...open.body];
+    while (body.length && !body[0]!.trim()) body.shift();
+    while (body.length && !body.at(-1)!.trim()) body.pop();
+    // A fence around the whole body is the block's, not the text's.
+    if (body.length > 1 && FENCE.test(body[0]!) && FENCE.test(body.at(-1)!)) {
+      body.shift();
+      body.pop();
+    }
+    // The tag form of a loop, [[loop:<id>]] or loop:<id>, names it too.
+    const arg = open.arg.trim().replace(/^\[*loop:/, '').replace(/\]+$/, '').trim();
+    changes.push({ kind: open.kind, arg, text: body.join('\n').trim() });
+    open = null;
+    justClosed = true;
+  };
+  for (const line of lines) {
+    if (open) {
+      if (CHANGE_END.test(line)) close();
+      else open.body.push(line);
+      continue;
+    }
+    const start = CHANGE_START.exec(line) ?? CHANGE_START.exec(line.replace(/^\s*(```|~~~)[\w-]*\s*/, ''));
+    if (start) {
+      // A fence opened just before the block is the block's.
+      if (kept.length && FENCE.test(kept.at(-1)!)) kept.pop();
+      open = { kind: start[1] as ChatChangeMatch['kind'], arg: start[2] ?? '', body: [] };
+      continue;
+    }
+    if (justClosed && FENCE.test(line)) {
+      justClosed = false;
+      continue;
+    }
+    if (line.trim()) justClosed = false;
+    kept.push(line);
+  }
+  close();
+  return { text: kept.join('\n').replace(/\n{3,}/g, '\n\n').trim(), changes };
+}
+/** What a chat may do, for reading its changes: the capabilities on. */
+export type ChatCan = Partial<Record<ChatCapability, boolean>>;
+
+/**
+ * The proposed changes the state knows how to make (one per loop, the last given; tasks in order),
+ * and a line for each one that couldn't be read, for the person.
+ */
+export function chatChanges(found: ChatChangeMatch[], state: ChatState, can: ChatCan, makeId: () => string): { changes: ChatChange[]; problems: string[] } {
+  const loops = new Map<string, ChatLoopChange>();
+  const tasks: ChatTaskChange[] = [];
+  const problems: string[] = [];
+  for (const c of found) {
+    if (c.kind === 'loop-instructions') {
+      if (!can['loop-instructions']) continue;
+      const l = state.loops.find((x) => x.id === c.arg) ?? state.loops.find((x) => fold(x.name) === fold(c.arg) || fold(x.title) === fold(c.arg));
+      if (!l) {
+        problems.push(`New instructions were written for a loop the manager doesn't know ("${clip(c.arg, 60)}")`);
+        continue;
+      }
+      if (!c.text || c.text.length > CHAT_LIMITS.changeLength) {
+        problems.push(`The new instructions for ${l.title || l.name} were ${c.text ? 'too long' : 'empty'}`);
+        continue;
+      }
+      if ((l.instructions ?? '').trim() === c.text) continue;
+      loops.set(l.id, { id: makeId(), kind: 'loop-instructions', loop: l.id, loopName: l.title || l.name, text: c.text, before: l.instructions ?? '', baseRev: l.instructionsRev, status: 'proposed' });
+    } else {
+      if (!can.tasks) continue;
+      const t = chatTaskChange(c.text, state, makeId);
+      if (typeof t === 'string') problems.push(t);
+      else if (t) tasks.push(t);
+    }
+  }
+  const changes = [...loops.values(), ...tasks];
+  if (changes.length > CHAT_LIMITS.changesPerAnswer) problems.push(`Only the first ${CHAT_LIMITS.changesPerAnswer} changes are shown`);
+  return { changes: changes.slice(0, CHAT_LIMITS.changesPerAnswer), problems };
 }
 
-/** The proposed changes for the loops the state knows; one per loop, the last given. */
-export function chatChanges(found: ChatChangeMatch[], state: ChatState, makeId: () => string): ChatChange[] {
-  const byLoop = new Map<string, ChatChange>();
-  for (const c of found) {
-    const l = state.loops.find((x) => x.id === c.loop) ?? state.loops.find((x) => fold(x.name) === fold(c.loop) || fold(x.title) === fold(c.loop));
-    if (!l || !c.text || c.text.length > CHAT_LIMITS.changeLength) continue;
-    if ((l.instructions ?? '').trim() === c.text) continue;
-    byLoop.set(l.id, { id: makeId(), kind: 'loop-instructions', loop: l.id, loopName: l.title || l.name, text: c.text, before: l.instructions ?? '', baseRev: l.instructionsRev, status: 'proposed' });
+const oneOf = <T>(list: readonly T[], v: unknown): v is T => list.includes(v as T);
+
+/** A task block's JSON as a change, or why it can't be one; null when it changes nothing. */
+function chatTaskChange(text: string, state: ChatState, makeId: () => string): ChatTaskChange | string | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return 'A task change wasn’t valid JSON';
   }
-  return [...byLoop.values()].slice(0, CHAT_LIMITS.changesPerAnswer);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'A task change wasn’t a JSON object';
+  const r = raw as Record<string, unknown>;
+  const fields: ChatTaskFields = {};
+  const text_ = (name: 'title' | 'body' | 'bodyAppend', max: number) => {
+    const v = r[name];
+    if (typeof v === 'string' && v.trim()) fields[name] = v.trim().slice(0, max);
+  };
+  text_('title', 200);
+  text_('body', 20_000);
+  text_('bodyAppend', 20_000);
+  for (const name of ['group', 'loop', 'note'] as const) {
+    const v = r[name];
+    if (v === null) fields[name] = null;
+    else if (typeof v === 'string') fields[name] = v.trim().slice(0, name === 'note' ? 500 : 120) || null;
+  }
+  if (oneOf(TASK_STATUSES, r.status)) fields.status = r.status;
+  if (oneOf(TASK_PRIORITIES, r.priority)) fields.priority = r.priority;
+  if (r.points === null) fields.points = null;
+  else if (oneOf(TASK_POINTS, r.points)) fields.points = r.points;
+  if (r.type === null) fields.type = null;
+  else if (oneOf(WORK_TYPES, r.type)) fields.type = r.type;
+  const key = typeof r.key === 'string' && r.key.trim() ? r.key.trim() : null;
+  if (!key) {
+    if (!fields.title) return 'A new task had no title';
+    delete fields.bodyAppend;
+    return { id: makeId(), kind: 'task', key: null, title: fields.title, fields, before: null, status: 'proposed' };
+  }
+  const t = state.tasks.find((x) => fold(x.key) === fold(key));
+  if (!t) return `A change was written for a task the manager doesn't know (${clip(key, 20)})`;
+  // A task's description isn't in the state: it can be added to, not replaced.
+  delete fields.body;
+  const before: ChatTaskFields = {};
+  const now: Record<string, unknown> = { title: t.title, status: t.status, priority: t.priority ?? 'normal', group: t.group, loop: t.loop ?? null, points: t.points ?? null, type: t.type, note: t.note };
+  for (const name of Object.keys(fields) as (keyof ChatTaskFields)[]) {
+    if (name === 'bodyAppend') continue;
+    if ((now[name] ?? null) === (fields[name] ?? null)) delete fields[name];
+    else (before as Record<string, unknown>)[name] = now[name] ?? null;
+  }
+  if (!Object.keys(fields).length) return null;
+  return { id: makeId(), kind: 'task', key: t.key, title: fields.title ?? t.title, fields, before, status: 'proposed' };
 }
 
 const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
