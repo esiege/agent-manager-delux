@@ -132,8 +132,8 @@ export const LIMITS = {
   feedbackCaptionLength: 300,
   /** A note under one question. */
   feedbackQuestionNoteLength: 2000,
-  /** Files the owner attaches to an answer. */
-  feedbackAnswerMedia: 6,
+  /** Files the owner attaches to an answer: high enough not to be felt, only a guard on the stored request. */
+  feedbackAnswerMedia: 100,
   /** A release: its version ("v0.20.0"), its name, its change notes (Markdown) and the agent's comments. */
   releaseVersionLength: 80,
   releaseTitleLength: 200,
