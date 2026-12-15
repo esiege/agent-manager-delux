@@ -21,6 +21,7 @@ import { settleDecision } from './permissions';
 import { requireKey, requireOwnerWrite } from '../auth';
 import { HttpError, ok, readJson, type Ctx, type Handler } from '../http';
 import { markViewed } from './feedback';
+import { chatPickedUp } from './chat';
 
 const MAX_BODY = 32 * 1024;
 const REASON_LENGTH = 300;
@@ -114,11 +115,14 @@ export async function queueMessage(
 /** POST /api/v1/inbox: agentctl collects the messages waiting for sessions on its machine. */
 export const inbox: Handler = async (req, ctx) => {
   const key = await requireKey(req, ctx);
-  const machine = stringField(readJson(req, MAX_BODY), 'machine', LIMITS.nameLength);
+  const body = readJson(req, MAX_BODY);
+  const machine = stringField(body, 'machine', LIMITS.nameLength);
+  // Chat questions only go to an agentctl that answers them: an older one would post them into a session.
+  const takesChat = field(body, 'chat') === true;
   const now = ctx.now().toISOString();
   const pending = await ctx.store.listMessages(machine, { status: 'pending', limit: INBOX_LIMIT });
   const messages = pending
-    .filter((m) => m.keyName === key.name && m.expiresAt > now)
+    .filter((m) => m.keyName === key.name && m.expiresAt > now && (takesChat || !m.chat))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const res: InboxResponse = { messages };
   return ok(res);
@@ -146,6 +150,11 @@ export const ackMessage: Handler = async (req, ctx) => {
   await ctx.store.putMessage(done);
   // The answer to a feedback request is in the session now: the agent has seen it.
   if (status === 'delivered' && message.feedbackId) await markViewed(ctx, message.feedbackId, at);
+  if (message.chat) {
+    // A chat question: agentctl started a session to answer it, or couldn't.
+    await chatPickedUp(ctx, done);
+    return ok({ message: done });
+  }
   if (message.decision) {
     // A decision on a permission prompt, not text for the session.
     await settleDecision(ctx, done, at);

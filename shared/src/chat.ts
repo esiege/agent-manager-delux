@@ -1,0 +1,283 @@
+// The Chat tab: the person asks a project's agent anything ("where's the UI story at?"). Each question
+// goes to a PC that has a session of the project, as a message in its inbox; that PC's agentctl starts
+// a fresh, read-only Claude Code session in the project's folder (agentctl chat-run), which gets the
+// manager's state of the project (sessions, loops, tasks, feedback) and answers in Markdown. The
+// answer names tasks, loops, sessions and feedback requests as tags ([[task:T-12]]), which the page
+// shows as small badges that open them. Threads are kept on the project's document (TaskProject.chats).
+
+import type { Agent, Feedback, Loop } from './contract';
+import { effectiveState } from './state';
+import { TASK_PRIORITY_LABEL, TASK_STATUS_LABEL, type TaskSummary } from './tasks';
+
+export const CHAT_LIMITS = {
+  /** Threads kept per project, newest first. */
+  threadsKept: 20,
+  /** Messages kept per thread, oldest dropped first. */
+  messagesKept: 40,
+  questionLength: 4000,
+  answerLength: 12_000,
+  titleLength: 80,
+  /** A question no PC picked up in this long has failed. */
+  pickUpMs: 5 * 60_000,
+  /** A question picked up and not answered in this long has failed. */
+  answerMs: 15 * 60_000,
+} as const;
+
+export const CHAT_TAG_KINDS = ['task', 'loop', 'agent', 'feedback'] as const;
+export type ChatTagKind = (typeof CHAT_TAG_KINDS)[number];
+
+/** What a tag in an answer stands for, as the manager knew it when the answer came. */
+export interface ChatRef {
+  kind: ChatTagKind;
+  id: string;
+  label: string;
+  /** A word or two: the task's status, the session's state, the loop's status. */
+  status?: string | null;
+  /** For a task: its title. */
+  detail?: string | null;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'agent';
+  text: string;
+  at: string;
+  /** The person's login, for a question. */
+  by?: string;
+  /** For an answer: the PC it ran on and how long it took. */
+  machine?: string;
+  seconds?: number | null;
+  /** The tags its text has that the manager knows. */
+  refs?: ChatRef[];
+}
+
+/** The question waiting for an answer. */
+export interface ChatPending {
+  /** The question's message id. */
+  question: string;
+  askedAt: string;
+  machine: string;
+  agentId: string;
+  /** The queued inbox message that carries it. */
+  messageId: string;
+  /** When the PC picked it up and started its session. */
+  startedAt: string | null;
+}
+
+export interface ChatThread {
+  id: string;
+  /** The first question, cut short. */
+  title: string;
+  by: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+  pending: ChatPending | null;
+  /** Why the latest question got no answer. Cleared by the next one. */
+  failed: string | null;
+  /** The Claude Code session that answered last, and its PC: a follow-up there resumes it. */
+  sessionId: string | null;
+  machine: string | null;
+}
+
+/** GET /api/v1/chat?project=: the project's threads, newest first; and the projects there are to chat with. */
+export interface ChatResponse {
+  project: string | null;
+  threads: ChatThread[];
+  projects: string[];
+}
+
+/** POST /api/v1/chat, as the owner: a question, in a new thread or a thread of the project. */
+export interface ChatAskInput {
+  project: string;
+  thread?: string;
+  text: string;
+}
+
+export interface ChatAskResponse {
+  thread: ChatThread;
+  /** Where the question went, in a sentence. */
+  delivery: string;
+}
+
+/** What an inbox message carries when it's a chat question for agentctl to answer, not text for a session. */
+export interface ChatMessageOrder {
+  project: string;
+  thread: string;
+  question: string;
+}
+
+/** GET /api/v1/chat/job?project=&thread=, with a machine key. */
+export interface ChatJob {
+  prompt: string;
+  /** The session to resume: the one that answered the thread last, when it ran on this PC. */
+  resume: string | null;
+  /** As LoopReviewJob's: the API key reviews run on, from the Subscriptions tab. */
+  apiKey?: { id: string; name: string } | null;
+}
+
+/** POST /api/v1/chat/answer, with a machine key: the answer, or why there is none. */
+export interface ChatAnswerInput {
+  project: string;
+  thread: string;
+  question: string;
+  machine: string;
+  text?: string;
+  failed?: string;
+  sessionId?: string | null;
+  seconds?: number | null;
+}
+
+// ---- Tags ----
+
+const TAG = /\[\[(task|loop|agent|feedback):([^\]|\n]{1,120})(?:\|([^\]\n]{1,120}))?\]\]/g;
+
+export interface ChatTagMatch {
+  kind: ChatTagKind;
+  id: string;
+  /** The label the answer gave it, if any. */
+  label: string | null;
+  start: number;
+  end: number;
+}
+
+/** The tags a text has, in order: [[task:T-12]], [[loop:<id>|Boss loop]]. */
+export function chatTagsIn(text: string): ChatTagMatch[] {
+  return [...text.matchAll(TAG)].map((m) => ({
+    kind: m[1] as ChatTagKind,
+    id: m[2]!.trim(),
+    label: m[3]?.trim() || null,
+    start: m.index!,
+    end: m.index! + m[0].length,
+  }));
+}
+
+const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
+
+/** What the manager knows of a project, for the prompt and for resolving an answer's tags. */
+export interface ChatState {
+  project: string;
+  agents: Agent[];
+  loops: Loop[];
+  tasks: TaskSummary[];
+  feedback: Feedback[];
+}
+
+/** The refs an answer's tags stand for; tags the state doesn't know are left out (the page shows them as text). */
+export function chatRefs(text: string, state: ChatState, now: number): ChatRef[] {
+  const out: ChatRef[] = [];
+  const seen = new Set<string>();
+  for (const tag of chatTagsIn(text)) {
+    const id = `${tag.kind}:${fold(tag.id)}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const ref = resolve(tag, state, now);
+    if (ref) out.push(ref);
+  }
+  return out;
+}
+
+function resolve(tag: ChatTagMatch, state: ChatState, now: number): ChatRef | null {
+  switch (tag.kind) {
+    case 'task': {
+      const t = state.tasks.find((x) => fold(x.key) === fold(tag.id));
+      return t ? { kind: 'task', id: t.key, label: t.key, status: TASK_STATUS_LABEL[t.status], detail: t.title } : null;
+    }
+    case 'loop': {
+      const l = state.loops.find((x) => x.id === tag.id) ?? state.loops.find((x) => fold(x.name) === fold(tag.id));
+      return l ? { kind: 'loop', id: l.id, label: l.name, status: loopStatus(l) } : null;
+    }
+    case 'agent': {
+      const a = state.agents.find((x) => x.id === tag.id);
+      return a ? { kind: 'agent', id: a.id, label: a.name, status: effectiveState(a, now), detail: a.story } : null;
+    }
+    case 'feedback': {
+      const f = state.feedback.find((x) => x.id === tag.id);
+      return f ? { kind: 'feedback', id: f.id, label: f.title, status: f.status } : null;
+    }
+  }
+}
+
+function loopStatus(l: Loop): string {
+  if (l.paused) return 'paused';
+  return l.status?.name ?? (l.lastRunAt ? 'between runs' : 'not run yet');
+}
+
+// ---- The state, as the prompt gives it ----
+
+const clip = (s: string, n: number) => {
+  const flat = s.replace(/\s+/g, ' ').trim();
+  return flat.length > n ? `${flat.slice(0, n - 1)}…` : flat;
+};
+const when = (iso: string | null | undefined) => (iso ? `${iso.slice(0, 16).replace('T', ' ')} UTC` : 'never');
+
+const OPEN_ORDER = ['doing', 'blocked', 'new'] as const;
+/** Finished tasks listed, newest first: enough for "what got done lately". */
+const DONE_LISTED = 40;
+const OPEN_LISTED = 300;
+
+/** The project's state, in Markdown, every item with the tag to name it by. */
+export function chatFacts(state: ChatState, now: number): string {
+  const lines: string[] = [];
+  const agents = state.agents.filter((a) => !a.hiddenAt).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen));
+  lines.push(`### Sessions (Claude Code and other agents), latest seen first`);
+  if (!agents.length) lines.push('None seen lately.');
+  for (const a of agents.slice(0, 30)) {
+    const state = effectiveState(a, now);
+    const story = a.story ? `, story "${clip(a.story, 140)}"` : '';
+    const step = a.task ? `, step "${clip(a.task, 100)}"` : '';
+    const loop = state !== 'stopped' && a.loopRan ? ', runs a loop' : '';
+    lines.push(`- [[agent:${a.id}]] "${clip(a.name, 60)}" on ${a.machine}: ${state}${loop}${story}${step}; last seen ${when(a.lastSeen)}`);
+  }
+
+  lines.push('', '### Loops (work repeated on a schedule)');
+  if (!state.loops.length) lines.push('None.');
+  for (const l of state.loops) {
+    const run = l.runs[0];
+    const doing = run && !run.endedAt ? `running since ${when(run.startedAt)}${run.task ? ` on ${run.task}` : ''}` : `last run ${when(l.lastRunAt)}${run?.task ? ` (on ${run.task})` : ''}`;
+    const status = l.status ? `, status "${l.status.name}"${l.status.lock ? ` waiting for lock ${l.status.lock}` : ''}` : '';
+    const what = l.summary ? `: ${clip(l.summary, 160)}` : l.title ? `: ${clip(l.title, 160)}` : '';
+    lines.push(`- [[loop:${l.id}]] "${l.name}"${l.lead ? ' (lead)' : ''} on ${l.machine}${l.paused ? ', paused' : ''}, ${doing}${status}${what}`);
+  }
+
+  lines.push('', '### Tasks');
+  const open = state.tasks.filter((t) => t.status !== 'done' && t.status !== 'dropped');
+  const done = state.tasks.filter((t) => t.status === 'done').sort((a, b) => (b.doneAt ?? '').localeCompare(a.doneAt ?? ''));
+  if (!state.tasks.length) lines.push('None on the Tasks tab.');
+  const task = (t: TaskSummary) => {
+    const bits = [
+      t.loop ? `loop ${t.loop}` : '',
+      t.group ? `group "${clip(t.group, 60)}"` : '',
+      t.priority && t.priority !== 'normal' ? `${TASK_PRIORITY_LABEL[t.priority].toLowerCase()} priority` : '',
+      t.note ? `note "${clip(t.note, 100)}"` : '',
+      t.status === 'done' ? `done ${when(t.doneAt)}` : '',
+    ].filter(Boolean);
+    return `- [[task:${t.key}]] ${clip(t.title, 120)}${bits.length ? ` (${bits.join(', ')})` : ''}`;
+  };
+  let listed = 0;
+  for (const status of OPEN_ORDER) {
+    const these = open.filter((t) => t.status === status);
+    if (!these.length) continue;
+    lines.push(`${TASK_STATUS_LABEL[status]} (${these.length}):`);
+    for (const t of these) {
+      if (listed++ >= OPEN_LISTED) break;
+      lines.push(task(t));
+    }
+  }
+  if (open.length > OPEN_LISTED) lines.push(`(${open.length - OPEN_LISTED} more open tasks not listed)`);
+  if (done.length) {
+    lines.push(`Done (${done.length}; the latest ${Math.min(done.length, DONE_LISTED)}):`);
+    for (const t of done.slice(0, DONE_LISTED)) lines.push(task(t));
+  }
+
+  const asks = state.feedback.filter((f) => f.status !== 'closed' && f.status !== 'dismissed').sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  lines.push('', '### Open feedback requests (questions agents asked the person)');
+  if (!asks.length) lines.push('None.');
+  for (const f of asks.slice(0, 30)) lines.push(`- [[feedback:${f.id}]] "${clip(f.title, 120)}" from ${f.agentName}: ${f.status}, asked ${when(f.createdAt)}`);
+  return lines.join('\n');
+}
+
+/** A thread's title: its first question, cut short. */
+export function chatTitle(text: string): string {
+  return clip(text, CHAT_LIMITS.titleLength);
+}

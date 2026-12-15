@@ -2,6 +2,8 @@
 
 import {
   type AgentctlStatusResponse,
+  type ChatAskResponse,
+  type ChatResponse,
   type CrashDetailResponse,
   type CrashesResponse,
   type MachineNamesResponse,
@@ -230,6 +232,10 @@ export const api = {
   askApprovals: (machine: string) => request<ApprovalsAskResponse>('/agentctl/approvals', { method: 'POST', body: { machine } }),
   updateAllPcs: (auto?: boolean) => request<AgentctlUpdateResponse>('/agentctl/update', { method: 'POST', body: auto === undefined ? {} : { auto } }),
   sendMessage: (input: SendMessageInput) => request<SendMessageResponse>('/messages', { method: 'POST', body: input }),
+  chats: (project: string | null, signal?: AbortSignal) => request<ChatResponse>(`/chat${project ? `?${new URLSearchParams({ project })}` : ''}`, { signal }),
+  askChat: (project: string, text: string, thread?: string) =>
+    request<ChatAskResponse>('/chat', { method: 'POST', body: { project, text, ...(thread ? { thread } : {}) } }),
+  deleteChat: (project: string, thread: string) => request<{ ok: true }>('/chat/delete', { method: 'POST', body: { project, thread } }),
   feedback: (signal?: AbortSignal) => request<FeedbackListResponse>('/feedback', { signal }),
   /** With tasks, the tasks their change notes name too, for the Releases tab's links. */
   releases: (signal?: AbortSignal, opts: { tasks?: boolean } = {}) => request<ReleasesResponse>(`/releases?limit=500${opts.tasks ? '&tasks=1' : ''}`, { signal }),

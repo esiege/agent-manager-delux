@@ -829,6 +829,11 @@ export interface AgentMessage {
    * agentctl hands it to the waiting prompt instead of posting `text`.
    */
   decision?: PermissionDecision | null;
+  /**
+   * Set when this is a question from the Chat tab: agentctl starts a fresh read-only session in the
+   * project's folder to answer it (agentctl chat-run) instead of posting `text` into a session.
+   */
+  chat?: import('./chat').ChatMessageOrder | null;
 }
 
 /** POST /api/v1/messages, as the owner. */
@@ -844,6 +849,8 @@ export interface SendMessageResponse {
 /** POST /api/v1/inbox, with a machine key: the messages waiting for agents on one machine. */
 export interface InboxInput {
   machine: string;
+  /** This agentctl answers Chat tab questions: without it, they're held back (an older one would post them into a session). */
+  chat?: boolean;
 }
 
 export interface InboxResponse {
