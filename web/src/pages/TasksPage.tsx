@@ -51,6 +51,7 @@ import { FilterBar } from '../components/FilterBar';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { TaskMetrics } from '../components/TaskMetrics';
+import type { LoopSegment } from '../components/TaskLoops';
 import { ALL_PERIOD, TaskPeriodPicker } from '../components/TaskPeriodPicker';
 import { TaskSearchResults } from '../components/TaskSearchResults';
 import { ProjectReviewButton } from '../components/TaskProjectReview';
@@ -80,7 +81,7 @@ import {
   type ProjectSummary,
 } from '../lib/tasks';
 import { DEFAULT_TASK_PERIOD, hasTopic, parsePeriod, periodStart, taskMetrics } from '../lib/taskMetrics';
-import { taskLoopMetrics } from '../lib/taskLoops';
+import { OTHER, closedSeriesOf, loopName, taskLoopMetrics } from '../lib/taskLoops';
 import { usePolling } from '../lib/usePolling';
 import { useTaskSearch } from '../lib/useTaskSearch';
 import { useUrlState } from '../lib/urlState';
@@ -588,6 +589,11 @@ export function TasksPage() {
   // A loop's tasks (their Loop: line, by the loop's name or title) and one status: the Loops tab's map links here with them.
   const loopParam = params.get('loop');
   const statusParam = TASK_STATUSES.find((s) => s === params.get('status')) ?? null;
+  // One segment of the Metrics view's loops chart (a click there): the tasks a loop (its id, or Other) closed in a window, "<from ms>-<to ms>".
+  const closedParam = useMemo(() => {
+    const m = /^(\d+)-(\d+)$/.exec(params.get('closed') ?? '');
+    return m ? { from: Number(m[1]), to: Number(m[2]), by: params.get('closer') } : null;
+  }, [params]);
   // Links from before tasks had a page of their own: ?task=<key>, in ?taskProject= or the board's project.
   const openKey = params.get('task');
   const openIn = params.get('taskProject') ?? project?.name ?? null;
@@ -602,7 +608,7 @@ export function TasksPage() {
   const projectTasks = useMemo(() => (project ? tasks.filter((t) => fold(t.project) === fold(project.name)) : metricsView ? tasks : []), [tasks, project, metricsView]);
   const groups = useMemo(() => groupsOf(projectTasks), [projectTasks]);
   // The loops are read for Metrics, and to know a filtered loop's other name (its title, or its name).
-  const wantLoops = metricsView || !!loopParam;
+  const wantLoops = metricsView || !!loopParam || !!closedParam?.by;
   const loopsPoll = usePolling(wantLoops ? 'loops' : 'tasks:no-loops', wantLoops ? loadLoops : noLoops, { intervalMs: wantLoops ? LOOPS_POLL_MS : null });
   const loopNames = useMemo(() => {
     if (!loopParam) return null;
@@ -624,14 +630,35 @@ export function TasksPage() {
     return { data: [...seen.values()].sort((a, b) => a.localeCompare(b)), value: loopParam ? (picked ? seen.get(picked)! : loopParam) : null };
   }, [projectTasks, loopParam, loopNames]);
   const ofLoop = (t: TaskSummary) => !loopNames || (!!t.loop && loopNames.has(loopWords(t.loop)));
+  // The chart's series of each finished task, worked out over the same tasks the chart weighed.
+  const seriesOf = useMemo(
+    () => (closedParam?.by && loopsPoll.data ? closedSeriesOf(projectTasks.filter((t) => (!group || t.group === group) && (!topic || hasTopic(t.title, topic))), loopsPoll.data.loops, Date.now()) : null),
+    [closedParam, loopsPoll.data, projectTasks, group, topic],
+  );
+  // The segment filters the board only, as status does.
+  const ofClosed = (t: TaskSummary) => {
+    if (metricsView || !closedParam) return true;
+    const at = t.status === 'done' && t.doneAt ? Date.parse(t.doneAt) : NaN;
+    if (!(at >= closedParam.from && at < closedParam.to)) return false;
+    return !closedParam.by || (!!seriesOf && seriesOf(t) === closedParam.by);
+  };
+  const closedText = useMemo(() => {
+    if (!closedParam) return null;
+    const by = !closedParam.by ? null : closedParam.by === OTHER ? 'others' : (loopsPoll.data?.loops.find((l) => l.id === closedParam.by) ?? null);
+    const who = by === null ? '' : typeof by === 'string' ? ` by ${by}` : ` by ${loopName(by)}`;
+    const span = (closedParam.to - closedParam.from) / 3_600_000;
+    const to = new Date(closedParam.to);
+    const toText = span < 24 ? to.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : formatStamp(to.toISOString());
+    return `Closed${who}, ${formatStamp(new Date(closedParam.from).toISOString())} to ${toText}`;
+  }, [closedParam, loopsPoll.data]);
   // Status filters the board only: Metrics weighs every status.
   const ofStatus = (t: TaskSummary) => metricsView || !statusParam || t.status === statusParam;
   // The board's cards are the period's too; Metrics weighs the period itself (open ones count whenever they came).
   const filtered = useMemo(() => {
     const inPeriod = metricsView ? () => true : inTaskWindow(periodWindow, on);
-    return projectTasks.filter((t) => inPeriod(t) && (!matched || matched.has(t.id)) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic)) && ofLoop(t) && ofStatus(t));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- ofLoop and ofStatus go by loopNames, statusParam and metricsView
-  }, [projectTasks, matched, group, topic, metricsView, periodWindow, on, loopNames, statusParam]);
+    return projectTasks.filter((t) => inPeriod(t) && (!matched || matched.has(t.id)) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic)) && ofLoop(t) && ofStatus(t) && ofClosed(t));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ofLoop, ofStatus and ofClosed go by loopNames, statusParam, closedParam, seriesOf and metricsView
+  }, [projectTasks, matched, group, topic, metricsView, periodWindow, on, loopNames, statusParam, closedParam, seriesOf]);
   // The board's search matches it doesn't show: other projects', and this one's outside the period.
   const elsewhere = useMemo(() => {
     if (!matched || metricsView || !project) return [];
@@ -696,8 +723,17 @@ export function TasksPage() {
     );
   }
 
-  const activeFilters = (search ? 1 : 0) + (group ? 1 : 0) + (topic ? 1 : 0) + (loopParam ? 1 : 0) + (statusParam && !metricsView ? 1 : 0);
+  const activeFilters = (search ? 1 : 0) + (group ? 1 : 0) + (topic ? 1 : 0) + (loopParam ? 1 : 0) + (statusParam && !metricsView ? 1 : 0) + (closedParam && !metricsView ? 1 : 0);
   const shownProjects = metricsView ? [allProjects, ...projects] : projects;
+
+  /** A click on a segment of the loops chart: the board with its tasks; Back returns to Metrics. */
+  function openSegment(seg: LoopSegment) {
+    const q = new URLSearchParams(params);
+    for (const k of ['view', 'status', 'period']) q.delete(k);
+    q.set('closed', `${seg.from}-${seg.to}`);
+    q.set('closer', seg.series);
+    navigate({ search: q.toString() });
+  }
 
   /** Opens a task's page; Back there returns to the board as it is now. */
   function openTask(t: { project: string; key: string }) {
@@ -843,9 +879,16 @@ export function TasksPage() {
                 </Button>
               </Tooltip>
             )}
+            {!metricsView && closedText && (
+              <Tooltip label="The tasks in one segment of the Metrics view's loops chart">
+                <Button variant="light" size="xs" rightSection={<IconX size={14} />} onClick={() => update({ closed: null, closer: null })} mb={4} aria-label={`Stop showing only tasks ${closedText.toLowerCase()}`}>
+                  {closedText}
+                </Button>
+              </Tooltip>
+            )}
             {!metricsView && <Switch label="Show dropped" checked={showDropped} onChange={(e) => update({ dropped: e.currentTarget.checked ? '1' : null })} mb={6} />}
             {activeFilters > 0 && (
-              <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ q: null, group: null, topic: null, loop: null, status: null })} mb={4}>
+              <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ q: null, group: null, topic: null, loop: null, status: null, closed: null, closer: null })} mb={4}>
                 Clear
               </Button>
             )}
@@ -878,6 +921,7 @@ export function TasksPage() {
               onGroup={(g) => update({ group: g === group ? null : g })}
               onProject={(name) => update({ project: name, group: null })}
               onOpen={openTask}
+              onLoopSegment={openSegment}
             />
           ) : (
             <div className="am-task-board">

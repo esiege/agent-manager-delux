@@ -1,13 +1,14 @@
 // The Tasks tab's Metrics view, by loop: what each loop closed over the period (a stacked bar for each
 // of the view's buckets, the same as its other charts', and per hour of its runs), what it's on now,
 // and the run time and tokens it took. The math is in lib/taskLoops. Each loop keeps its color whatever the period: the loops that closed the most ever
-// get the palette's first colors, and the rest are Other.
+// get the palette's first colors, and the rest are Other. A click on a bar's segment opens the board
+// with the tasks it counts: those that loop (or Other) closed in that bucket.
 
 import { BarChart } from '@mantine/charts';
 import { Anchor, Group, Paper, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
 import { Link } from 'react-router';
 import { formatCount, formatHours } from '../lib/reporting';
-import { BUCKET_TEXT } from '../lib/taskMetrics';
+import { BUCKET_TEXT, nextBucket } from '../lib/taskMetrics';
 import { loopBucketLabel, loopName, type LoopRow, type TaskLoopMetrics } from '../lib/taskLoops';
 import { nonZeroTooltip } from './NonZeroTooltip';
 import { SortTh, useTableSort } from './SortTh';
@@ -56,7 +57,14 @@ function tokensCell(r: LoopRow) {
   );
 }
 
-export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days: number; periodText: string }) {
+/** A segment of the chart: the tasks a series (a loop's id, or OTHER) closed from `from` up to `to`. */
+export interface LoopSegment {
+  series: string;
+  from: number;
+  to: number;
+}
+
+export function TaskLoops({ lm, days, periodText, onSegment }: { lm: TaskLoopMetrics; days: number; periodText: string; onSegment?: (s: LoopSegment) => void }) {
   const points = lm.measure === 'points';
   const what = points ? 'points' : 'tasks';
   const colorOf = new Map(lm.series.map((s) => [s.key, s.color]));
@@ -90,6 +98,12 @@ export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days:
         <>
           <Text size="sm" fw={600} mt="xs">
             {points ? 'Points closed' : 'Closed'} per {per}, by loop
+            {onSegment && (
+              <Text span size="xs" c="dimmed" fw={400}>
+                {' '}
+                · click a segment to see its tasks
+              </Text>
+            )}
           </Text>
           <BarChart
             h={220}
@@ -105,6 +119,16 @@ export function TaskLoops({ lm, days, periodText }: { lm: TaskLoopMetrics; days:
             xAxisProps={{ interval: 'equidistantPreserveStart', minTickGap: 24 }}
             maxBarWidth={24}
             {...BAR_LOOK}
+            barProps={(s) => ({
+              ...BAR_LOOK.barProps,
+              ...(onSegment && {
+                className: 'am-tl-segment',
+                onClick: (_d: unknown, i: number) => {
+                  const b = lm.buckets[i];
+                  if (b && (b.counts[s.name] ?? 0) > 0) onSegment({ series: s.name, from: b.from, to: nextBucket(b.from, lm.unit) });
+                },
+              }),
+            })}
             tooltipProps={nonZeroTooltip(series, n, (sum) => `${n(sum)} ${sum === 1 ? what.slice(0, -1) : what}`)}
             mb="md"
           />

@@ -306,11 +306,7 @@ export function taskLoopMetrics(tasks: readonly TaskSummary[], loops: readonly L
     .filter((r) => r.closedTasks || r.doing || r.runSeconds > 0)
     .sort((a, b) => b.closed - a.closed || b.doing - a.doing || b.runSeconds - a.runSeconds || loopName(a.loop).localeCompare(loopName(b.loop)));
 
-  // Colors follow the loop, not this period's ranking: the most tasks closed ever, then the oldest.
-  const colored = [...rows.values()]
-    .filter((r) => r.closedEver > 0 || r.closedTasks > 0)
-    .sort((a, b) => b.closedEver - a.closedEver || a.loop.createdAt.localeCompare(b.loop.createdAt))
-    .slice(0, LOOP_COLORS);
+  const colored = coloredRows([...rows.values()]);
   const seriesOf = new Map(colored.map((r, i) => [r.loop.id, { key: r.loop.id, label: loopName(r.loop), color: `var(--am-loop-${i + 1})` }]));
   const keyOf = (c: Closer) => (c.kind === 'loop' && seriesOf.has(c.loop.id) ? c.loop.id : OTHER);
 
@@ -340,6 +336,37 @@ export function taskLoopMetrics(tasks: readonly TaskSummary[], loops: readonly L
     series,
     buckets,
     closers,
+  };
+}
+
+/** Colors follow the loop, not this period's ranking: the most tasks closed ever, then the oldest. */
+function coloredRows<R extends { loop: LoopView; closedEver: number }>(rows: R[]): R[] {
+  return rows
+    .filter((r) => r.closedEver > 0)
+    .sort((a, b) => b.closedEver - a.closedEver || a.loop.createdAt.localeCompare(b.loop.createdAt))
+    .slice(0, LOOP_COLORS);
+}
+
+/**
+ * The chart's series a finished task is in, as taskLoopMetrics draws it over the same tasks: its
+ * loop's id when the loop has a color of its own, else OTHER. Null for a task not done. The board
+ * uses it to show one segment of the chart.
+ */
+export function closedSeriesOf(tasks: readonly TaskSummary[], loops: readonly LoopView[], now: number): (t: TaskSummary) => string | null {
+  const projects = new Set(tasks.map((t) => fold(t.project)));
+  const idx = loopIndex(loops.filter((l) => projects.has(fold(l.project))));
+  const closers = new Map<string, Closer>();
+  const ever = new Map(idx.loops.map((l) => [l.id, { loop: l, closedEver: 0 }]));
+  for (const t of tasks) {
+    if (t.status !== 'done') continue;
+    const c = closerOf(t, idx, now);
+    closers.set(t.id, c);
+    if (c.kind === 'loop') ever.get(c.loop.id)!.closedEver++;
+  }
+  const colored = new Set(coloredRows([...ever.values()]).map((r) => r.loop.id));
+  return (t) => {
+    const c = closers.get(t.id);
+    return !c ? null : c.kind === 'loop' && colored.has(c.loop.id) ? c.loop.id : OTHER;
   };
 }
 

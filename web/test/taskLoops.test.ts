@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LoopView, TaskSummary } from '@agent-manager-delux/shared';
-import { closerName, closerOf, loopIndex, loopWords, taskLoopMetrics, taskWorkers } from '../src/lib/taskLoops';
+import { OTHER, closedSeriesOf, closerName, closerOf, loopIndex, loopWords, taskLoopMetrics, taskWorkers } from '../src/lib/taskLoops';
 
 const NOW = Date.parse('2026-12-04T18:30:00Z');
 const iso = (hoursAgo: number) => new Date(NOW - hoursAgo * 3_600_000).toISOString();
@@ -149,6 +149,27 @@ describe('what each loop did', () => {
     const older = loop('boss', 'Boss loop', { runs: runs.slice(0, 1) as unknown as LoopView['runs'], runCount: 50, days });
     const byDay = taskLoopMetrics([task({ loop: 'boss', doneAt: iso(0.2) })], [older], 1 / 24, NOW).rows[0]!;
     expect(byDay.runs).toBe(Math.round(10 * (55 / 60 / 18.5)));
+  });
+});
+
+describe("a segment of the loops chart, for the board", () => {
+  it("puts each finished task in the chart's series: its loop's while the loop has a color, else Other", () => {
+    const loops = Array.from({ length: 9 }, (_, i) => loop(`l${i}`, `L${i} loop`, { createdAt: iso(500 - i) }));
+    // l0 closed the most, l8 the fewest: l7 and l8 are past the palette.
+    const tasks = loops.flatMap((l, i) => Array.from({ length: 9 - i }, () => task({ loop: l.name })));
+    const open = task({ status: 'doing', loop: 'L0' });
+    const byPerson = task({});
+    const all = [...tasks, open, byPerson];
+    const seriesOf = closedSeriesOf(all, loops, NOW);
+    const lm = taskLoopMetrics(all, loops, 1, NOW, 'tasks');
+    expect(lm.series.map((s) => s.key)).toEqual(['l0', 'l1', 'l2', 'l3', 'l4', 'l5', 'l6', OTHER]);
+    expect(seriesOf(tasks[0]!)).toBe('l0');
+    expect(seriesOf(tasks.find((t) => t.loop === 'L8 loop')!)).toBe(OTHER);
+    expect(seriesOf(byPerson)).toBe(OTHER);
+    expect(seriesOf(open)).toBeNull();
+    // What the chart counts for each series is what the board shows for it.
+    const counted = (key: string) => lm.buckets.reduce((s, b) => s + (b.counts[key] ?? 0), 0);
+    for (const s of lm.series) expect(all.filter((t) => seriesOf(t) === s.key).length).toBe(counted(s.key));
   });
 });
 
