@@ -87,6 +87,18 @@ On a phone:
 </details>
 
 <details>
+<summary><picture><img src="Docs/assets/tab-chat.svg" alt="Chat: Ask a project's agent anything, and get an answer with links." width="880" align="top"></picture></summary>
+<br>
+
+Pick a project and ask in your own words: "Where's the UI story at?", "What did the loops finish today?", "Why is T-12 blocked?" The answer comes from what the manager knows of the project (its tasks, loops, sessions and feedback requests) and from the project's own files, usually within a minute or two. The tasks, loops, sessions and requests it names show as small tags: click one to open it.
+
+![The Chat tab: a question about whether a loop saw some screenshots, and an answer that names the tasks and loops involved as tags you can click.](Docs/screenshots/v2/chat/chat.png)
+
+Each question goes to one of your PCs that has a session of the project, where a fresh Claude Code session answers it, so your working agents aren't interrupted. That session can only read: it changes nothing and runs nothing, and when you ask for something to be done it says which loop could do it, or where you can do it yourself. Ask a follow-up in the same chat and it keeps the thread. Each project keeps its latest 20 chats. That PC needs messages turned on.
+
+</details>
+
+<details>
 <summary><picture><img src="Docs/assets/tab-tasks.svg" alt="Tasks: Each project's backlog as a board your agents and you both move." width="880" align="top"></picture></summary>
 <br>
 
