@@ -16,12 +16,14 @@ import {
   type WorkResult,
   type HeartbeatResponse,
   type ReportResponse,
+  type TestRun,
+  type TestRunInput,
 } from '@agent-manager-delux/shared';
 import { notify, sweepLost } from '../alerts';
 import { agentctlForHeartbeat, approvalsOrderFor } from './agentctl';
 import { endOnReturn, sweepCalendar } from './calendar';
 import { requireKey } from '../auth';
-import { fail, ok, publicOrigin, readJson, type Handler } from '../http';
+import { fail, ok, publicOrigin, readJson, type Ctx, type Handler } from '../http';
 import { countForLoop, resumeOrdersFor, reviewOrdersFor } from './loops';
 import { countAfterRun, loopRanAfter } from './loopAfter';
 import { projectSettingsFor } from './projects';
@@ -222,6 +224,8 @@ export const report: Handler = async (req, ctx) => {
         : null;
     // Finished work committed under a task's key links that commit (and the loop) to the task.
     if (workResult?.commit) await linkTaskToWork(ctx, agent, workResult, (loop ?? afterRun)?.name ?? null, at);
+    // Test runs it made, for the Tests tab. Best effort: losing one never fails the report.
+    if (input.tests?.length) await storeTestRuns(ctx, agent, input.tests, (loop ?? afterRun)?.name ?? null, now).catch(() => {});
     await notify(ctx, existing, agent, publicOrigin(req, ctx.env));
   }
   const body: ReportResponse = {
@@ -343,3 +347,25 @@ export const heartbeat: Handler = async (req, ctx) => {
   };
   return ok(body);
 };
+
+/** Keeps a report's test runs, each under its tool call's id, so one read twice is stored once. */
+async function storeTestRuns(ctx: Ctx, agent: Agent, runs: TestRunInput[], loop: string | null, receivedAt: string): Promise<void> {
+  const session = agent.parentId ? await ctx.store.getAgent(agent.parentId).catch(() => null) : agent;
+  const details = (session ?? agent).details ?? {};
+  const branch = typeof details.branch === 'string' ? details.branch : null;
+  const stored: TestRun[] = runs.map((run) => ({
+    ...run,
+    command: maskSecrets(run.command),
+    excerpt: run.excerpt === null ? null : maskSecrets(run.excerpt),
+    agentId: agent.id,
+    agentName: agent.name,
+    sessionId: session?.id ?? agent.id,
+    machine: agent.machine,
+    project: agent.project ?? session?.project ?? null,
+    branch,
+    story: agent.story ?? session?.story ?? null,
+    loop,
+    receivedAt,
+  }));
+  await ctx.store.putTestRuns(stored);
+}

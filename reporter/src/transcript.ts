@@ -3,8 +3,9 @@
 // between versions, so this is best effort: anything unexpected gives nulls, never an error.
 
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
-import type { ManagerUsage, TokenUsage } from '@agent-manager-delux/shared';
+import type { ManagerUsage, TestRunInput, TokenUsage } from '@agent-manager-delux/shared';
 import { ManagerCounter, type ManagerState, type ManagerStep } from './managerUsage';
+import { scanTestRuns } from './testRuns';
 
 /** Only the end of the transcript is read, so a long session costs the same as a short one. */
 const TAIL_BYTES = 512 * 1024;
@@ -170,6 +171,8 @@ export interface UsageRead {
   offset: number;
   /** What Agent Manager Delux cost in the lines read, when asked for (managerUsage.ts). */
   manager?: { usage: ManagerUsage | null; carry: Record<string, number>; step?: ManagerStep | null };
+  /** The test runs in the lines read (testRuns.ts), for the Tests tab. */
+  tests?: TestRunInput[];
 }
 
 /**
@@ -194,9 +197,23 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
     readSync(fd, buf, 0, buf.length, offset);
     // A line still being written is left for the next read.
     const end = buf.lastIndexOf(0x0a) + 1;
-    const scan = scanUsage(buf.subarray(0, end).toString('utf8'), subagent, manager);
+    const text = buf.subarray(0, end).toString('utf8');
+    const scan = scanUsage(text, subagent, manager);
     const { usage, model, effort } = scan;
-    return { usage, offset: offset + end, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(scan.manager ? { manager: scan.manager } : {}) };
+    let tests: TestRunInput[] = [];
+    try {
+      tests = scanTestRuns(text.split('\n'));
+    } catch {
+      // A transcript this can't read costs the Tests tab a run, never the report.
+    }
+    return {
+      usage,
+      offset: offset + end,
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+      ...(scan.manager ? { manager: scan.manager } : {}),
+      ...(tests.length ? { tests } : {}),
+    };
   } catch {
     return null;
   } finally {

@@ -28,6 +28,7 @@ import {
   type AssetCreateInput,
   type AssetFromFeedbackInput,
   type AssetsResponse,
+  type TestRunsResponse,
   type AssetUpdateInput,
   type AssetWriteResponse,
   type AlertSubscription,
@@ -278,6 +279,8 @@ export const api = {
   loops: (signal?: AbortSignal) => request<LoopsResponse>('/loops', { signal }),
   /** The waits for locks over the last `days` days (5 minutes to a year: 1/24 for an hour), and each loop's Locked time. */
   assets: (signal?: AbortSignal) => request<AssetsResponse>('/assets', { signal }),
+  /** The test runs agents made in the last `days` days, newest first (the Tests tab). */
+  testRuns: (days: number, signal?: AbortSignal) => request<TestRunsResponse>(`/tests?days=${days}`, { signal }),
   /** Starts an upload: send `parts` parts of `partBytes` each with assetPart, then finishAsset. */
   createAsset: (input: AssetCreateInput) => request<AssetWriteResponse & { parts: number; partBytes: number }>('/assets', { method: 'POST', body: input }),
   assetPart: (id: string, part: number, bytes: Blob, signal?: AbortSignal) =>

@@ -237,6 +237,8 @@ export interface ReportInput {
   engine?: RunEngine;
   /** What Agent Manager Delux itself cost in that usage, read from the transcript with it. */
   managerUsage?: ManagerUsage;
+  /** Test runs the agent made since its last report (the Tests tab), read from the transcript with the usage. */
+  tests?: import('./testRuns').TestRunInput[];
   link?: string | null;
   /** A permission prompt or question the session is stopped on now, which the owner can resolve from the UI. */
   permission?: PermissionAsk;

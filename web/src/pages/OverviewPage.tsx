@@ -10,6 +10,8 @@ import {
   type CrashesResponse,
   type FeedbackListResponse,
   type KeysResponse,
+  type TestRun,
+  type TestRunsResponse,
   type LoopsResponse,
   type PerfSessionsResponse,
   type ReleasesResponse,
@@ -64,7 +66,8 @@ function useFeeds() {
   const crashes = usePolling<CrashesResponse>(`crashes:${WEEK}:false`, (s) => api.crashes(WEEK, s), { intervalMs: MINUTE });
   const pcs = usePolling<AgentctlStatusResponse>('agentctl', (s) => api.agentctl(s), { intervalMs: MINUTE });
   const keys = usePolling<KeysResponse>('keys', (s) => api.keys(s), { intervalMs: 5 * MINUTE });
-  return { loops, feedback, releases, reporting, sessions, crashes, pcs, keys };
+  const tests = usePolling<TestRunsResponse>(`tests:${WEEK}`, (s) => api.testRuns(WEEK, s), { intervalMs: MINUTE });
+  return { loops, feedback, releases, reporting, sessions, crashes, pcs, keys, tests };
 }
 
 type Feeds = ReturnType<typeof useFeeds>;
@@ -305,8 +308,16 @@ function TabCard({ tab, stat, statLabel, alert, facts = [], lines = [], empty, e
 
 const LATEST = 3;
 
+/** Each project's latest test run, newest first, and how many are failing now. */
+function summarizeTests(runs: TestRun[]) {
+  const latest = new Map<string, TestRun>();
+  for (const r of runs) if (!latest.has(r.project ?? '')) latest.set(r.project ?? '', r);
+  const list = [...latest.values()];
+  return { latest: list, failing: list.filter((r) => r.outcome === 'failed').length, runs: runs.length, failedRuns: runs.filter((r) => r.outcome === 'failed').length };
+}
+
 function useCards(agents: AgentView[], feeds: Feeds, now: number): Record<string, Omit<CardProps, 'tab'>> {
-  const { loops, feedback, releases, reporting, sessions, crashes, pcs, keys } = feeds;
+  const { loops, feedback, releases, reporting, sessions, crashes, pcs, keys, tests } = feeds;
   const report = useMemo(() => (reporting.data ? buildReport(reporting.data, { project: null }) : null), [reporting.data]);
 
   const loopList = loops.data?.loops ?? [];
@@ -317,6 +328,7 @@ function useCards(agents: AgentView[], feeds: Feeds, now: number): Record<string
   const fb = feedback.data && summarizeFeedback(feedback.data.feedback);
   const lp = loops.data && summarizeLoops(loops.data.loops, now);
   const rel = releases.data && summarizeReleases(releases.data.releases, now, WEEK);
+  const tr = tests.data && summarizeTests(tests.data.runs);
   const rt = sessions.data && crashes.data && summarizeRuntime(sessions.data.sessions, crashes.data.crashes, now);
   const oldSetups = agents.filter((a) => !a.parentId && a.effectiveState !== 'stopped' && isOldSetup(a)).length;
   const pcsBehind = pcs.data?.latest ? pcs.data.machines.filter((m) => !m.upToDate).length : 0;
@@ -377,6 +389,20 @@ function useCards(agents: AgentView[], feeds: Feeds, now: number): Record<string
       empty: 'Nothing released yet.',
       error: releases.error,
       onRetry: releases.refresh,
+    },
+    '/tests': {
+      stat: tr ? tr.failing : null,
+      statLabel: tr?.failing === 1 ? 'project failing now' : 'projects failing now',
+      facts: tr ? [`${plural(tr.runs, 'run')} in the last ${WEEK} days`, tr.runs > 0 && `${tr.failedRuns} failed`] : [],
+      lines: (tr?.latest ?? []).slice(0, LATEST).map((r) => ({
+        key: r.id,
+        to: `/tests?project=${encodeURIComponent(r.project ?? '(no project)')}`,
+        text: `${r.outcome === 'passed' ? '✓' : '✗'} ${r.project ?? 'No project'}${r.passed !== null ? ` · ${r.passed} passed` : ''}${r.failed ? `, ${r.failed} failed` : ''}`,
+        at: r.at,
+      })),
+      empty: 'No test runs yet: they show as agents run their tests.',
+      error: tests.error,
+      onRetry: tests.refresh,
     },
     '/loops': {
       stat: lp ? lp.active : null,
