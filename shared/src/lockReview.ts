@@ -85,6 +85,7 @@ export interface LockReviewSuggestion {
   /** In GET /locks/reviews only: the answer to the comment it was asked in, and who gave it. */
   reply?: string | null;
   repliedBy?: string | null;
+  repliedAt?: string | null;
 }
 
 export interface LockReviewAnswer {
@@ -258,6 +259,25 @@ export function lockOnly(report: LocksResponse, key: string): LocksResponse {
   const waits = report.waits.filter((w) => lockKey(w) === key);
   const loops = new Set(waits.map((w) => w.loopId));
   return { ...report, waits, running: (report.running ?? []).filter((r) => holding.has(r.jobId)), loops: report.loops.filter((l) => loops.has(l.id)) };
+}
+
+/**
+ * A lock's numbers from one time to another (to now when there's no end), as a review's are, for
+ * setting against the numbers it was asked with: only waits that began in it count. The report
+ * holds waits from its own period on, so a start before that is cut to it (`cut`). Null when no
+ * time of it is in the report.
+ */
+export function lockMetricsBetween(report: LocksResponse, key: string, from: string, until: string | null): (LockReviewMetrics & { cut: boolean }) | null {
+  const start = Math.max(Date.parse(from), Date.parse(report.since));
+  const end = Math.min(until ? Date.parse(until) : Infinity, Date.parse(report.now));
+  if (!(end > start)) return null;
+  const one = lockOnly(report, key);
+  const waits = one.waits.filter((w) => {
+    const t = Date.parse(w.from);
+    return t >= start && t < end;
+  });
+  const summary = summarizeLocks({ ...one, waits, since: new Date(start).toISOString() }, null);
+  return { ...lockReviewMetrics(summary, (end - start) / 86_400_000), cut: start > Date.parse(from) };
 }
 
 /** Whether a review is about this lock: one of the groups it had then is one of the lock's now. */

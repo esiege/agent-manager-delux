@@ -73,15 +73,15 @@ async function withReplies(ctx: Ctx, p: TaskProject): Promise<LockReview[]> {
   const asked = reviews.flatMap((r) => r.answer?.suggestions ?? []).filter((s) => s.state === 'asked' && s.commentId);
   if (!asked.length) return reviews;
   const loops = new Map<string, Loop | null>();
-  const replyOf = async (s: LockReviewSuggestion): Promise<{ reply: string | null; repliedBy: string | null }> => {
+  const replyOf = async (s: LockReviewSuggestion): Promise<{ reply: string | null; repliedBy: string | null; repliedAt: string | null }> => {
     if (s.askedLoop) {
       if (!loops.has(s.askedLoop)) loops.set(s.askedLoop, await ctx.store.getLoop(s.askedLoop));
       const loop = loops.get(s.askedLoop);
       const c = loop?.comments.find((x) => x.id === s.commentId);
-      return { reply: c?.reply ?? null, repliedBy: c?.reply ? (loop!.title ?? loop!.name) : null };
+      return { reply: c?.reply ?? null, repliedBy: c?.reply ? (loop!.title ?? loop!.name) : null, repliedAt: c?.reply ? c.repliedAt : null };
     }
     const c = p.comments.find((x) => x.id === s.commentId);
-    return { reply: c?.reply ?? null, repliedBy: c?.repliedBy ?? null };
+    return { reply: c?.reply ?? null, repliedBy: c?.repliedBy ?? null, repliedAt: c?.reply ? c.repliedAt : null };
   };
   const out: LockReview[] = [];
   for (const r of reviews) {
@@ -418,6 +418,7 @@ export const actOnLockReviewSuggestion: Handler = async (req, ctx) => {
   }
   delete changed.reply;
   delete changed.repliedBy;
+  delete changed.repliedAt;
   const answer = { ...review.answer, suggestions: review.answer.suggestions.map((s, i) => (i === input.index ? changed : s)) };
   const next = withReview(found, { ...review, answer }, at);
   await ctx.store.putTaskProject(next);
