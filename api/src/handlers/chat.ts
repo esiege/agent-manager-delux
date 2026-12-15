@@ -83,11 +83,13 @@ function str(body: Record<string, unknown>, name: string, max: number, required 
 export async function chatState(ctx: Ctx, project: string): Promise<ChatState> {
   const now = ctx.now().getTime();
   const since = new Date(now - SESSION_DAYS * 86_400_000).toISOString();
-  const [agents, loops, tasks, feedback] = await Promise.all([
+  const [agents, loops, tasks, feedback, assets, assetStorage] = await Promise.all([
     ctx.store.listAgentsSeenSince(since),
     ctx.store.listLoops(500),
     projectTasks(ctx, project),
     ctx.store.listFeedback(new Date(now - 30 * 86_400_000).toISOString()),
+    ctx.store.listAssets(),
+    ctx.store.getAssetStorage(),
   ]);
   const mine = <T extends { project?: string | null }>(x: T) => fold(x.project) === fold(project);
   return {
@@ -96,6 +98,8 @@ export async function chatState(ctx: Ctx, project: string): Promise<ChatState> {
     loops: loops.filter(mine),
     tasks,
     feedback: feedback.filter(mine),
+    assets: assets.filter((a) => !a.project || mine(a)).map(({ driveSession: _s, ...a }: typeof assets[number] & { driveSession?: string }) => a),
+    assetStorage: assetStorage?.use ?? 'manager',
   };
 }
 

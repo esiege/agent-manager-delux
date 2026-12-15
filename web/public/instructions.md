@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **37** · Updated: **2026-12-14**
+Instructions version: **38** · Updated: **2026-12-15**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 38 · 2026-12-15
+
+- **Assets: the game's music, sound effects, pictures and videos in one place.** The new **Assets** tab keeps the files the person and agents share for a game, in categories they name (Music, Sound effects, Promo videos...). `agentctl assets` lists them (`--category`, `--kind audio|video|image|other`, `--game`), `agentctl assets get <id> --save <folder>` downloads one, and `agentctl assets add <file> --category "<name>" --game <project>` adds one (up to 2 GB). Add what the project makes to share or reuse: finished promo clips and trailers, music and sound effects, key art. Not raw footage, test captures or build output. **If a loop of this project makes such files (a media or promo loop), add a line to its instructions to send each finished one with `agentctl assets add`.** Nothing changes in the `CLAUDE.md` section.
 
 ### Version 37 · 2026-12-14
 
@@ -379,6 +383,14 @@ The **Tasks** tab shows each project's tasks on a board: New, In progress (block
 - **Loops**: a task moved, or committed for, in a loop's run is that loop's; so is one whose file names it (`Loop: boss`). The Tasks tab's Metrics show what each loop closed per hour, has in progress, and took in run time and tokens.
 - **Related tasks**: link tasks that touch the same code or system, so they ship in one build: `agentctl tasks relate T-3 T-7 T-9` (the first to the others, kept both ways), `agentctl tasks unrelate T-3 T-7`, or `--related T-3,T-7` when you add or edit one. Starting a story on a task (or a loop's run on its queue) lists its open related tasks: take them in the same pass, one commit each with its own key, and mark each done. `agentctl tasks add` lists the open tasks that look like the new one: relate the ones that really touch the same code. A project's lead gives related tasks one owner, queues them together, and links look-alikes it finds when it goes through new tasks. The person links them on the task's page too, or with a Tasks tab review that asks about related work.
 - **Moving and adding**: `agentctl tasks start|done|block|drop <key> [--note "<why>"] [--commit <sha>]`, `agentctl tasks add "<title>" --effort <points> [--key O-9] [--body "<Markdown>"]`, `agentctl tasks edit <key>`, `agentctl tasks list [--status <status>] [--all]` and `agentctl tasks show <key>`. `--game` picks another project, and `--json` prints JSON.
+
+### The Assets tab
+
+The **Assets** tab holds the files a game's people and agents share: music, sound effects, pictures, videos (promo clips, trailers) and anything else, each in a category the person names. The person plays, views, renames and recategorizes them there, and keeps feedback clips with "Keep as asset". The files are in the manager's own storage or the person's Google Drive folder (they pick in Settings); either way you reach them the same way:
+
+- `agentctl assets [--category "<name>"] [--kind audio|video|image|other] [--game <project>] [--json]` lists them, each with its id, category, size and length.
+- `agentctl assets get <id> [--save <folder>]` saves one under its file name, to use in the game or a build.
+- `agentctl assets add <file> --category "<name>" [--name "<shown name>"] [--game <project>]` adds a file, up to 2 GB. Use a category that's already there when one fits (`agentctl assets` shows them). Add finished things worth sharing, such as a promo cut, a trailer, a track or key art: not raw footage, test captures or build output.
 
 ### Running a loop
 

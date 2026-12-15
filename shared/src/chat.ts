@@ -5,6 +5,7 @@
 // answer names tasks, loops, sessions and feedback requests as tags ([[task:T-12]]), which the page
 // shows as small badges that open them. Threads are kept on the project's document (TaskProject.chats).
 
+import type { Asset } from './assets';
 import type { Agent, Feedback, Loop } from './contract';
 import { effectiveState } from './state';
 import { WORK_TYPES, type WorkType } from './contract';
@@ -497,6 +498,10 @@ export interface ChatState {
   loops: Loop[];
   tasks: TaskSummary[];
   feedback: Feedback[];
+  /** The Assets tab's files for the project (and those for any project); left out by older callers. */
+  assets?: Asset[];
+  /** Where new asset files go. */
+  assetStorage?: 'manager' | 'drive';
 }
 
 /** The refs an answer's tags stand for; tags the state doesn't know are left out (the page shows them as text). */
@@ -610,7 +615,33 @@ export function chatFacts(state: ChatState, now: number): string {
   lines.push('', '### Open feedback requests (questions agents asked the person)');
   if (!asks.length) lines.push('None.');
   for (const f of asks.slice(0, 30)) lines.push(`- [[feedback:${f.id}]] "${clip(f.title, 120)}" from ${f.agentName}: ${f.status}, asked ${when(f.createdAt)}`);
+
+  lines.push('', ...assetFacts(state));
   return lines.join('\n');
+}
+
+/** The Assets tab: what's there, and how the person and agents add and fetch files. */
+function assetFacts(state: ChatState): string[] {
+  const assets = (state.assets ?? []).filter((a) => a.status === 'ready');
+  const where = state.assetStorage === 'drive' ? "the person's Google Drive folder" : "the manager's own storage";
+  const lines = [
+    '### Assets (the Assets tab: music, sound effects, pictures and videos the person and agents share for the game)',
+    `Kept in ${where}. The person drops files on the Assets tab, or uses "Keep as asset" on a feedback clip. ` +
+      `Agents use agentctl: \`agentctl assets\` lists them with ids, \`agentctl assets get <id> --save <folder>\` downloads one, ` +
+      `\`agentctl assets add <file> --category "<name>" --game ${state.project}\` adds one (up to 2 GB). ` +
+      'Worth adding: finished promo clips and trailers, music, sound effects, key art; not raw footage or test captures.',
+  ];
+  if (!assets.length) {
+    lines.push('None yet.');
+    return lines;
+  }
+  const counts = new Map<string, number>();
+  for (const a of assets) counts.set(a.category, (counts.get(a.category) ?? 0) + 1);
+  lines.push(`${assets.length} files: ${[...counts].sort(([a], [b]) => a.localeCompare(b)).map(([c, n]) => `${c} (${n})`).join(', ')}. The latest:`);
+  for (const a of [...assets].sort((x, y) => y.createdAt.localeCompare(x.createdAt)).slice(0, 15)) {
+    lines.push(`- "${clip(a.name, 80)}" in ${a.category} (${a.kind}${a.project ? `, ${a.project}` : ''}), added ${when(a.createdAt)} by ${a.by}`);
+  }
+  return lines;
 }
 
 /** Each loop's whole instructions, for a chat that may change them. */
