@@ -52,6 +52,12 @@ And you can see where it all went. Reporting splits the hours and tokens by kind
 - **What each one is doing.** The story it's working on, its current step, and your latest prompt to it.
 - **Finished work, with what to check.** When an agent finishes, it reports what it did in a few bullets, a list of things for you to check, and a link to the commit.
 - **Reporting.** Work sorted by type (features, bug fixes, docs and so on), with the tokens each kind of work used, and what uses each PC's memory, down to each Claude Code session.
+- **Tasks.** Each project's backlog as a board, with effort points, priorities and metrics. Related tasks are linked, so an agent takes them together and ships them in one build.
+- **Loops.** Work your agents repeat on a schedule. A lead loop hands the tasks out and keeps each loop's queue of next tasks full.
+- **Reviews.** Press Review on a loop, a lock or a project's tasks, and a fresh, read-only session says what to change, the most worth doing first. Once a loop's or a lock's changes are in, you see the numbers before and after.
+- **Locks.** Which loops wait for the same build, test run or editor, and whose jobs hold the others up.
+- **Chat.** Ask a project's agent anything, and get an answer that links the tasks and loops it names.
+- **More than one Claude plan.** Loops move to your next plan when one reaches its cap, and back once it has room.
 - **Events.** A calendar of shutdowns, upgrades, PC reservations and cleanups that you and your agents both add to. Loops finish up and stand by, and the page says when it's OK to shut down.
 - **Phone alerts** through [ntfy](https://ntfy.sh) when an agent finishes, waits on you, fails, or is cut off mid-request. You can limit them to certain projects.
 - **Messages to an idle session** from its page. The setup instructions turn them on; `agentctl install --no-messages` turns them off on a PC.
@@ -102,13 +108,23 @@ Each question goes to one of your PCs that has a session of the project, where a
 <summary><picture><img src="Docs/assets/tab-tasks.svg" alt="Tasks: Each project's backlog as a board your agents and you both move." width="880" align="top"></picture></summary>
 <br>
 
-Each project's backlog as a board: New, In progress and Done, kept in the manager instead of task files in folders. Agents add and move tasks with `agentctl tasks`, and you can too: drag a card to another column, or add one with New task. A tile per project shows how far its backlog has got, and a session working on a task shows on that task's card.
+Each project's backlog as a board: New, In progress and Done, kept in the manager instead of task files in folders. Agents add and move tasks with `agentctl tasks`, and you can too: drag a card to another column, or add one with New task. A tile per project shows how far its backlog has got, and a session working on a task shows on that task's card. Each task has a priority and effort points, from 1 (tiny) to 13 (too big: split it), which agents estimate and you can change. Search, or filter the board by loop, status, sprint or period.
 
 ![The Tasks tab: a tile per project, then one project's board with its New, In progress and Done columns.](Docs/screenshots/v2/tasks/tasks.png)
 
-Open a task to see what was asked, what done looks like, its notes and its history. You can change its status or priority there, or write a comment to the agent working on it.
+Open a task to see what was asked, what done looks like, its notes and pictures, every commit that names it, and its history. You can change its status, priority or effort there, or write a comment to the agent working on it.
 
-![One task opened: what was asked, what done looks like, notes, and a comment box.](Docs/screenshots/v2/tasks/task-open.png)
+Related tasks groups work that belongs together. Link tasks that touch the same code or system, and an agent that starts one takes the open others along, so they ship in one build. Agents link them too: adding a task names the open ones that look like it.
+
+![One task opened: what was asked, what done looks like, a picture, its commits, and its priority, effort, loop and related tasks at the side.](Docs/screenshots/v2/tasks/task-open.png)
+
+Metrics shows what got done in the period you pick, in points or in tasks: points closed per day by each loop, then each loop's points per hour of runs, run time and tokens per point.
+
+![Tasks metrics over 30 days: points done, added and open, points closed per day by loop, and a table of the loops.](Docs/screenshots/v2/tasks/task-metrics.png)
+
+Comments and reviews, at the top of a project's board, has a fresh, read-only session go through the whole backlog: is the work heading the right way, what's slow or blocked, did recent work really land, which tasks are stale or duplicates, which belong together, and what to do next. Do it asks an agent to act on a suggestion, and Link them links the related tasks it found in one click.
+
+![A review of a project's tasks: its summary, then suggestions with the tasks each one is about and what was done.](Docs/screenshots/v2/tasks/task-review.png)
 
 </details>
 
@@ -152,15 +168,19 @@ Release settings set when each project releases and how its version goes up. Rel
 <summary><picture><img src="Docs/assets/tab-loops.svg" alt="Loops: Work your agents repeat on a schedule, with a timer to the next run." width="880" align="top"></picture></summary>
 <br>
 
-Each loop's card shows whether it's running or waiting, what its last runs did and the tokens they used. Open one to edit its instructions, leave a comment for the agent, or see its runs and finished work.
+Each loop's card shows whether it's running or waiting, what its last run did, how long its runs take, and the effort points it finishes per hour of runs. Open one to edit its instructions, leave a comment for the agent, or see its queue, runs and finished work. Run now starts the next run without waiting for the timer, a yellow ! lists the questions the loop has for you, and Set all loops changes the cadence, model or effort of every loop at once, or pauses, resumes or reopens them all.
 
 The Model button on a card sets the loop's own model, effort, fast mode and when it compacts. A running session keeps the model and effort it started with, so the button shows an orange dot while the loop's last run used something else. Save and restart waits for a quiet moment between runs. Then it ends the loop's session and reopens it with the new settings, in a console window on its PC. This needs messages turned on there.
 
 ![The Loops tab for one project: where loop time goes, Dispatch folded up, and a card per loop with its timer, model and latest run.](Docs/screenshots/v2/loops/loops.png)
 
-Dispatch, at the top of a project's loops: the project's lead loop on the left, with a ribbon to each of its other loops as wide as the open tasks that loop owns. The ribbons carry on to where those tasks stand: to do, in progress, blocked, or done in the last 24 hours. Each loop shows what it's doing now and for how long, what it did before that, and its own count of each. A loop that sits idle most runs is flagged so you can give it work. Click a loop to open its card.
+Dispatch, at the top of a project's loops, shows the project's lead loop and the work it hands out. The lead gives every task an owner and keeps the other loops busy. A ribbon runs from the lead to each loop, as wide as the time that loop ran in the period, coloured by what it was doing. From each loop, ribbons as wide as its tasks' effort points carry on to where those tasks stand: to do, in progress, blocked or done. Each loop shows what it's doing now and what it did before that, and one that sat idle in most of today's runs shows in orange. Click a ribbon to open its tasks on the board.
 
-![Dispatch: a lead loop routing 432 open tasks to eleven loops, and on to where those tasks stand, with the loops that sit idle most runs flagged.](Docs/screenshots/v2/loops/loop-dispatch.png)
+![Dispatch: a lead loop routing 2,252 points of open tasks to eleven loops, and on to where those tasks stand.](Docs/screenshots/v2/loops/loop-dispatch.png)
+
+Each loop has a queue of its next three tasks. The lead keeps it full, tasks already being worked on first, then by priority, and the loop's runs take them in order. When one has to wait, for a build say, the run starts the next. You can reorder the queue or take a task out, and a task you add from a loop's card joins it.
+
+![Two loop cards opened to their Queue tab, each with the three tasks its runs work next.](Docs/screenshots/v2/loops/loop-queue.png)
 
 A loop's Runs tab: each run as a bar, coloured by what the agent was doing, with the time spent on each kind of work above. Hide idle stretches each bar to just its run.
 
@@ -194,9 +214,23 @@ Each time a loop waited for a lock in the period you pick, as on the Tasks tab (
 
 A lock is the process jobs take turns at, such as the Unreal Engine build. What's locked lists each one: its name and what it is, the jobs holding it now, what they're doing there and the tasks they're for, and the tasks that held it most. Queue scripts name the process, the task and what the job does there with `agentctl loop job queue Build --lock "unreal build" --task T-12 --reason "builds the level for the tour"`, or you name it on the tab (give a project's Build and Tests jobs one name and they're one lock); until then, each kind of job of a project on a PC counts as one lock. The tab also lists what its numbers miss: jobs that were queued and never said they ran or ended, which the Loops tab counts as hours of Locked.
 
-Each lock in What's locked has a Review button, which does for that lock what Review does for a loop. The manager first flags what its numbers show, such as a lock with no name, jobs that never said they started, or waits with nothing reported running. A fresh, read-only session in the folder of the project whose loops wait for it then reads the lock and queue scripts and says what holds the loops up on it and what to change first. A suggestion to give groups of jobs one name has Name them, which names them on the tab; Do it asks the project's lead loop to make the change, and its answer shows under the suggestion.
+Each lock in What's locked has a Review button, which does for that lock what Review does for a loop. The manager first flags what its numbers show, such as a lock with no name, jobs that never said they started, or waits with nothing reported running. A fresh, read-only session in the folder of the project whose loops wait for it then reads the lock and queue scripts and says what holds the loops up on it and what to change first. A suggestion to give groups of jobs one name has Name them, which names them on the tab; Do it asks the project's lead loop to make the change, and its answer shows under the suggestion. Do all does every one at once. Each done suggestion then shows its effect: waiting a day, how long a wait takes and the longest one, before and after.
 
-![The Locks tab over 7 days: time waiting, the jobs waiting now, wait time per 6 hours, and the bottlenecks beside the loops they held up.](Docs/screenshots/v2/locks/locks.png)
+![The Locks tab over 7 days: time waiting, the job waiting now, what each lock is and what holds it, wait time per 6 hours, and the bottlenecks beside the loops they held up.](Docs/screenshots/v2/locks/locks.png)
+
+![A review of the build lock: its summary and first suggestion, done by the lead loop. Since then, loops wait 12 hours a day for it instead of 20.7.](Docs/screenshots/v2/locks/lock-review.png)
+
+</details>
+
+<details>
+<summary><picture><img src="Docs/assets/tab-events.svg" alt="Events: Shutdowns, PC reservations and cleanups that your loops make room for." width="880" align="top"></picture></summary>
+<br>
+
+What's planned for your PCs, added by you or your agents: a shutdown, an upgrade or restart, a PC reservation, a cleanup, or an announcement. Loops are told about each one on their PC.
+
+Before you shut down a PC, press Shut down a PC. Its loops finish what they're on, commit and stand by, and the page lists who is ready and who is still busy, and why. When everyone has stood by, it says OK to shut down. Done, carry on sends them back to work. An agent can reserve a PC the same way, for a benchmark or a test nothing else may disturb.
+
+![The Events tab with example events: a shutdown waiting for one busy loop, a cleanup with each loop's answer, and a PC reservation planned for later.](Docs/screenshots/v2/events/events.png)
 
 </details>
 
@@ -205,6 +239,8 @@ Each lock in What's locked has a Review button, which does for that lock what Re
 <br>
 
 When one Claude plan isn't enough, list your other accounts here. Each one shows which of your PCs it's ready on, how much of its 5-hour and weekly limits is used and when they reset, as your PCs last saw it, and its cap.
+
+![The Subscriptions tab: two Claude plans with their use, reset times and caps, the loops on each, and use by the hour over 24 hours.](Docs/screenshots/v2/subscriptions/subscriptions.png)
 
 There's nothing to assign: with Move loops automatically on, every loop runs on one plan, as long as it's under its cap. Use first picks which: the plan whose weekly limit resets soonest, since what's left of it is lost then (the default), or the one with the least used. At its cap, of its 5-hour or weekly limit (each plan has its own, such as 90% to keep some for yourself, or 100%), loops move to the next plan, and back once it has room. A move ends the loop's session at a quiet moment between runs and reopens it on the other account, in a console window on its PC. This needs messages turned on there.
 
