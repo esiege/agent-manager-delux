@@ -31,6 +31,7 @@ import {
   type PerfSession,
   type Release,
   type Task,
+  type TaskCommitsDoc,
   type TaskProject,
   type TaskSummary,
 } from '@agent-manager-delux/shared';
@@ -187,6 +188,10 @@ export interface Store {
   /** Every task's key, title and description, to find what they cite. */
   listTaskTexts(): Promise<TaskText[]>;
   deleteTask(id: string): Promise<void>;
+
+  /** A task's commits (every one whose subject names it), under the task's id. */
+  getTaskCommits(id: string): Promise<TaskCommitsDoc | null>;
+  putTaskCommits(doc: TaskCommitsDoc): Promise<void>;
 
   /** Each project's comments and reviews on the Tasks tab, one document per project. */
   getTaskProject(id: string): Promise<TaskProject | null>;

@@ -38,6 +38,7 @@ import {
   type PerfSession,
   type Release,
   type Task,
+  type TaskCommitsDoc,
   type TaskProject,
   type TaskSummary,
 } from '@agent-manager-delux/shared';
@@ -101,6 +102,8 @@ const CONTAINERS = {
   tasks: { partitionKey: '/id' },
   // Each project's comments and reviews on the Tasks tab.
   taskProjects: { partitionKey: '/id' },
+  // Each task's commits, under the task's id: kept apart so saving a task never drops them.
+  taskCommits: { partitionKey: '/id' },
   // The Events tab: shutdowns, reservations and announcements, gone half a year after their last change.
   calendar: { partitionKey: '/id', defaultTtl: 180 * 86_400 },
 } as const;
@@ -485,6 +488,12 @@ export class CosmosStore implements Store {
 
   getTask(id: string) {
     return this.read<Task>('tasks', id, id);
+  }
+  getTaskCommits(id: string) {
+    return this.read<TaskCommitsDoc>('taskCommits', id, id);
+  }
+  async putTaskCommits(doc: TaskCommitsDoc) {
+    await (await this.c('taskCommits')).items.upsert(doc);
   }
   async putTask(task: Task) {
     await (await this.c('tasks')).items.upsert(task);

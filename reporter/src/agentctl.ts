@@ -59,6 +59,8 @@ import {
   type TaskProjectComment,
   type TaskDetailResponse,
   type TaskImportResponse,
+  type TaskCommitsResponse,
+  TASK_COMMIT_LIMITS,
   type TaskStatus,
   type TaskSummary,
   type TasksResponse,
@@ -133,6 +135,7 @@ import { keepLimits, markLimitHit, statusLineText, subscriptionFromEnv, type Sta
 import { clearPermits, decisionOutput, permissionAsk, waitForDecision } from './permit';
 import { splitChecks } from './result';
 import { scanTaskFolder, type ScanResult, type ScannedTask } from './tasks';
+import { readCommitsState, readTaskCommits, writeCommitsState } from './taskCommits';
 import { changedTasks, lockTaskFolder, rememberTaskFolder, taskFolders, unlockTaskFolder } from './taskSync';
 import { instructionsTokens } from './managerUsage';
 import { readCommitsMade, readTranscript, readUsage } from './transcript';
@@ -291,10 +294,11 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       matched by file or key, even after a file moved to another status folder. A file's "Loop:"
       line names the loop it's for, and a finished task links the commit that finished it.
       --dry-run shows what it would add and change without sending anything.
-  agentctl tasks sync [--repo <path> | --all] [--quiet]
-      Sends what changed in the task folders this PC imported (in this repo, or --all). A request
-      that ends with a commit or ends a loop's run starts it in the background, so an imported
-      folder stays in step by itself.
+  agentctl tasks sync [--repo <path> | --all] [--days <n>] [--quiet]
+      Sends what changed in the task folders this PC imported (in this repo, or --all), and every
+      commit since the last sync whose subject names a task (jobs' commits too), so the task's page
+      lists all its commits and what each changed. --days <n> sends those of the last n days again.
+      A request that ends with a commit or ends a loop's run starts it in the background.
   agentctl loop run "<name>" [--every <cadence>] [--status <name>] [--instructions "<Markdown>"]
                   [--instructions-file <file>] [--game <name>] [--json]
       Run it at the start of every run of a loop (work you repeat on a schedule). It makes the
@@ -2046,11 +2050,17 @@ async function tasksSyncCommand(flags: Record<string, string>) {
   const say = (line: string) => (quiet ? logLine(`tasks sync: ${line}`) : console.log(line));
   const repo = 'all' in flags ? undefined : resolve(flags.repo?.trim() || findRepoRoot(process.cwd()) || process.cwd());
   const folders = taskFolders(repo);
+  const config = loadConfig();
+  // Every commit that names a task, first: a repo needs no task folder for its tasks' commits.
+  const repos = repo ? (findRepoRoot(repo) ? [repo] : []) : [...new Map(folders.map((f) => [resolve(f.base).toLowerCase(), resolve(f.base)])).values()];
+  for (const r of repos) {
+    const project = folders.find((f) => resolve(f.base).toLowerCase() === r.toLowerCase())?.project ?? projectName(r);
+    await syncTaskCommits(config, r, project, flags, say);
+  }
   if (!folders.length) {
     if (!quiet) console.log(`No task folder was imported from ${repo ?? 'this PC'} yet: agentctl tasks import <folder> once, and from then on each finished request keeps it in step.`);
     return;
   }
-  const config = loadConfig();
   const agentId = callingSessionOrNull()?.agentId;
   for (const f of folders) {
     if (!existsSync(f.folder)) continue;
@@ -2080,13 +2090,41 @@ async function tasksSyncCommand(flags: Record<string, string>) {
 }
 
 /**
- * Starts agentctl tasks sync in the background for the session's repo, when this PC imported a task
- * folder there: the session neither waits for it nor reads its output.
+ * Sends the repo's commits since the last sync that name tasks (POST /tasks/commits), so each task
+ * keeps all of them. With --days, those of the last n days again. Best effort when quiet.
+ */
+async function syncTaskCommits(config: Config, repo: string, project: string, flags: Record<string, string>, say: (line: string) => void) {
+  const quiet = 'quiet' in flags;
+  const lock = `${repo}#commits`;
+  if (!lockTaskFolder(lock)) return;
+  try {
+    const days = flags.days ? Math.min(365, Math.max(1, Math.floor(Number(flags.days)) || TASK_COMMIT_LIMITS.firstDays)) : undefined;
+    const read = readTaskCommits(repo, days ? null : (readCommitsState(repo)?.head ?? null), days);
+    if (!read) return;
+    const updated = new Set<string>();
+    for (let i = 0; i < read.commits.length; i += TASK_COMMIT_LIMITS.sent) {
+      const res = await post<TaskCommitsResponse>(config, '/tasks/commits', { project, commits: read.commits.slice(i, i + TASK_COMMIT_LIMITS.sent) }, 60_000);
+      for (const k of res.updated) updated.add(k);
+    }
+    writeCommitsState(repo, read.head, new Date().toISOString());
+    if (read.commits.length || !quiet) say(`${project}: ${read.commits.length} commit${read.commits.length === 1 ? '' : 's'} naming tasks sent; ${updated.size} task${updated.size === 1 ? '' : 's'} got new ones.`);
+  } catch (e) {
+    if (!quiet) throw e;
+    logLine(`tasks sync of ${repo}'s commits failed: ${(e as Error).message}`);
+  } finally {
+    unlockTaskFolder(lock);
+  }
+}
+
+/**
+ * Starts agentctl tasks sync in the background for the session's repo (its commits naming tasks, and
+ * any task folder this PC imported there): the session neither waits for it nor reads its output.
  */
 function syncTasksInBackground(cwd: string, sessionId: string) {
   try {
+    // Any repo: its commits that name tasks go to their tasks, with or without a task folder.
     const repo = findRepoRoot(cwd);
-    if (!repo || !taskFolders(repo).length) return;
+    if (!repo) return;
     const script = process.argv[1] ?? paths.script();
     spawn(process.execPath, [script, 'tasks', 'sync', '--repo', repo, '--quiet'], {
       cwd: repo,

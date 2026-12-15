@@ -5,6 +5,7 @@ import {
   type HeartbeatResponse,
   type LoopRunResponse,
   type TaskCommentResponse,
+  type TaskCommitsResponse,
   type TaskDetailResponse,
   type TaskImportResponse,
   type TaskMediaResponse,
@@ -21,7 +22,7 @@ import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { startLoopRun } from '../src/handlers/loops';
-import { addTaskMedia, commentOnTask, deleteTask, importTasks, listTasks, saveTask, taskItem, taskMedia } from '../src/handlers/tasks';
+import { addTaskCommits, addTaskMedia, commentOnTask, deleteTask, importTasks, listTasks, saveTask, taskItem, taskMedia } from '../src/handlers/tasks';
 import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskReview, commentOnProject, replyOnProject, taskProject, taskReviewJob, taskReviewLaunchAck } from '../src/handlers/taskProjects';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
@@ -289,6 +290,54 @@ describe('tasks', () => {
     expect(denied.status).toBe(401);
     expect((await call(deleteTask, 'POST', '/api/v1/tasks/delete', { owner: true, body: { id: added.id } })).status).toBe(200);
     expect((await list()).tasks).toHaveLength(0);
+  });
+});
+
+describe("a task's commits", () => {
+  const commit = (sha: string, at: string, subject: string, keys: string[], paths: string[]) => ({
+    sha: sha.padEnd(40, '0'),
+    at,
+    subject,
+    url: `https://github.com/o/r/commit/${sha.padEnd(40, '0')}`,
+    keys,
+    files: paths.map((path) => ({ path, added: 3, removed: 1 })),
+    fileCount: paths.length,
+    added: 3 * paths.length,
+    removed: paths.length,
+    code: paths.some((p) => !p.endsWith('.md')),
+  });
+  const send = (commits: unknown[], project = 'twisted vanworld') => call(addTaskCommits, 'POST', '/api/v1/tasks/commits', { key, body: { project, commits } });
+  const commitsOf = async (taskKey: string) =>
+    ((await call(taskItem, 'GET', `/api/v1/tasks/item?project=Twisted%20Vanworld&key=${taskKey}`, { owner: true })).body as TaskDetailResponse).commits ?? [];
+
+  it('keeps every commit that names a task, newest first, once each, and leaves out keys that are no tasks', async () => {
+    await save({ key: 'T-1888', title: 'Cannon gate' });
+    await save({ key: 'T-2723', title: 'Late lag' });
+    const notes = commit('a1', '2026-12-14T18:29:00Z', 'T-1888: C-towerfill kept', ['T-1888'], ['Docs/perf/OPTIMIZE_LOOP.md']);
+    const code = commit('b2', '2026-12-14T17:55:00Z', 'T-1888: the dens fill on the tower', ['T-1888'], ['Source/VwClunkSpawner.cpp', 'Config/Dens.ini']);
+    const both = commit('c3', '2026-12-14T19:00:00Z', 'T-2745 done; T-2723 cloud rays', ['T-2745', 'T-2723'], ['Docs/x.md']);
+    const res = (await send([notes, code, both])).body as TaskCommitsResponse;
+    expect(res).toMatchObject({ project: 'Twisted Vanworld', updated: ['T-1888', 'T-2723'], unknown: ['T-2745'] });
+
+    const kept = await commitsOf('T-1888');
+    expect(kept.map((c) => [c.subject, c.code])).toEqual([
+      ['T-1888: C-towerfill kept', false],
+      ['T-1888: the dens fill on the tower', true],
+    ]);
+    expect(kept[1]!.files.map((f) => f.path)).toEqual(['Source/VwClunkSpawner.cpp', 'Config/Dens.ini']);
+    expect(kept[0]).not.toHaveProperty('keys');
+
+    // Sent again (a second sync): nothing changes.
+    expect(((await send([code])).body as TaskCommitsResponse).updated).toEqual([]);
+    // Saving the task keeps them.
+    await save({ key: 'T-1888', status: 'doing' });
+    expect(await commitsOf('T-1888')).toHaveLength(2);
+    expect(await commitsOf('T-2723')).toHaveLength(1);
+  });
+
+  it('needs a machine key and checks what it gets', async () => {
+    expect((await call(addTaskCommits, 'POST', '/api/v1/tasks/commits', { body: { project: 'x', commits: [] } })).status).toBe(401);
+    expect((await send([{ sha: 'nope', at: '2026-12-14T00:00:00Z', keys: [], files: [] }])).status).toBe(400);
   });
 });
 

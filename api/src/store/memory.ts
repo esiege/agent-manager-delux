@@ -31,6 +31,7 @@ import {
   type Loop,
   type Release,
   type Task,
+  type TaskCommitsDoc,
   type TaskProject,
   type TaskSummary,
 } from '@agent-manager-delux/shared';
@@ -78,6 +79,7 @@ export interface Snapshot {
   /** Missing in files saved before tasks existed. */
   tasks?: Task[];
   taskProjects?: TaskProject[];
+  taskCommits?: TaskCommitsDoc[];
   crashes?: CrashRecord[];
   /** Missing in files saved before the Locks tab existed. */
   lockJobs?: LockJob[];
@@ -109,6 +111,7 @@ export class MemoryStore implements Store {
   private loops = new Map<string, Loop>();
   private tasks = new Map<string, Task>();
   private taskProjects = new Map<string, TaskProject>();
+  private taskCommits = new Map<string, TaskCommitsDoc>();
   private crashes = new Map<string, CrashRecord>();
   private lockJobs = new Map<string, LockJob>();
   private lockLabels: LockLabel[] = [];
@@ -143,6 +146,7 @@ export class MemoryStore implements Store {
       for (const l of snap.loops ?? []) this.loops.set(l.id, l);
       for (const t of snap.tasks ?? []) this.tasks.set(t.id, t);
       for (const p of snap.taskProjects ?? []) this.taskProjects.set(p.id, p);
+      for (const c of snap.taskCommits ?? []) this.taskCommits.set(c.id, c);
       for (const c of snap.crashes ?? []) this.crashes.set(c.id, c);
       for (const j of snap.lockJobs ?? []) this.lockJobs.set(j.id, j);
       this.machineNames = snap.machineNames ?? {};
@@ -189,6 +193,7 @@ export class MemoryStore implements Store {
       loops: [...this.loops.values()],
       tasks: [...this.tasks.values()],
       taskProjects: [...this.taskProjects.values()],
+      taskCommits: [...this.taskCommits.values()],
       crashes: [...this.crashes.values()],
       lockJobs: [...this.lockJobs.values()],
       machineNames: this.machineNames,
@@ -391,6 +396,13 @@ export class MemoryStore implements Store {
 
   async getTask(id: string) {
     return structuredClone(this.tasks.get(id) ?? null);
+  }
+  async getTaskCommits(id: string) {
+    return structuredClone(this.taskCommits.get(id) ?? null);
+  }
+  async putTaskCommits(doc: TaskCommitsDoc) {
+    this.taskCommits.set(doc.id, structuredClone(doc));
+    this.save();
   }
   async putTask(task: Task) {
     this.tasks.set(task.id, structuredClone(task));

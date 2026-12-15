@@ -105,6 +105,7 @@ import {
   type TaskReviewSuggestion,
   type TaskReviewSuggestionInput,
 } from './taskReview';
+import { TASK_COMMIT_LIMITS, type TaskCommitFile, type TaskCommitInput, type TaskCommitsInput } from './taskCommits';
 
 export type Result<T> = { ok: true; value: T; warnings: string[] } | { ok: false; error: string };
 
@@ -1660,6 +1661,56 @@ export function validateTaskImport(body: unknown): Result<TaskImportInput> {
     if (test !== undefined) value.test = test;
     ignoreExtra(r);
     return value;
+  });
+}
+
+/** POST /api/v1/tasks/commits: commits that name tasks, as a PC read them from git. */
+export function validateTaskCommits(body: unknown): Result<TaskCommitsInput> {
+  return run(body, 'commits for tasks', (r) => {
+    const project = taskProject(r, true)!;
+    const list = r.array('commits');
+    if (list.length > TASK_COMMIT_LIMITS.sent) throw new Invalid(`commits holds at most ${TASK_COMMIT_LIMITS.sent}; send the rest in another call`);
+    const count = (item: Reader, key: string) => item.optionalInt(key, 0, 1e9) ?? 0;
+    const commits = list.map((raw, i): TaskCommitInput => {
+      if (!isObject(raw)) throw new Invalid(`commits[${i}] must be a JSON object`);
+      const item = new Reader(raw, `commits[${i}]`);
+      const sha = item.requiredString('sha', 64).toLowerCase();
+      if (!COMMIT_SHA.test(sha) && !/^[0-9a-f]{64}$/.test(sha)) throw new Invalid(`${item.where('sha')} must be a commit id`);
+      const at = item.optionalTime('at');
+      if (!at) throw new Invalid(`${item.where('at')} is required`);
+      const subject = item.optionalString('subject', TASK_COMMIT_LIMITS.subjectLength, { truncate: true }) ?? '';
+      const url = item.optionalLink('url') ?? null;
+      const keys = item
+        .array('keys')
+        .filter((k): k is string => typeof k === 'string' && TASK_KEY.test(k.trim()))
+        .map(normalizeTaskKey)
+        .slice(0, 10);
+      const files = item
+        .array('files')
+        .slice(0, TASK_COMMIT_LIMITS.files)
+        .flatMap((f): TaskCommitFile[] => {
+          if (!isObject(f) || typeof f.path !== 'string' || !f.path.trim()) return [];
+          const lines = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null);
+          return [{ path: f.path.slice(0, TASK_COMMIT_LIMITS.pathLength), added: lines(f.added), removed: lines(f.removed) }];
+        });
+      const value: TaskCommitInput = {
+        sha,
+        at,
+        subject,
+        ...(url ? { url } : {}),
+        keys,
+        files,
+        fileCount: Math.max(count(item, 'fileCount'), files.length),
+        added: count(item, 'added'),
+        removed: count(item, 'removed'),
+        code: item.optionalBool('code') ?? true,
+      };
+      ignoreExtra(item);
+      r.warnings.push(...item.warnings);
+      return value;
+    });
+    ignoreExtra(r);
+    return { project, commits };
   });
 }
 
