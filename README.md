@@ -62,6 +62,7 @@ And you can see where it all went. Reporting splits the hours and tokens by kind
 - **Locks.** Which loops wait for the same build, test run or editor, and whose jobs hold the others up.
 - **Chat.** Ask a project's agent anything, and get an answer that links the tasks and loops it names.
 - **More than one Claude plan.** Loops move to your next plan when one reaches its cap, and back once it has room.
+- **Assets.** Music, sound effects, pictures and videos for your game, in categories you name. Play music in the bar at the bottom, open videos and pictures full size, keep a feedback clip for good with one click, and let agents fetch or add files with `agentctl assets`.
 - **Events.** A calendar of shutdowns, upgrades, PC reservations and cleanups that you and your agents both add to. Loops finish up and stand by, and the page says when it's OK to shut down.
 - **Phone alerts** through [ntfy](https://ntfy.sh) when an agent finishes, waits on you, fails, or is cut off mid-request. You can limit them to certain projects.
 - **Messages to an idle session** from its page. The setup instructions turn them on; `agentctl install --no-messages` turns them off on a PC.

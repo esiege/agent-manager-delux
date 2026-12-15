@@ -15,6 +15,7 @@ import {
   type AgentctlUpdateRequest,
   type CrashRecord,
   type AlertSubscription,
+  type Asset,
   type CalendarEvent,
   type Feedback,
   type MachineRecord,
@@ -85,6 +86,7 @@ export interface Snapshot {
   lockJobs?: LockJob[];
   lockLabels?: LockLabel[];
   calendar?: CalendarEvent[];
+  assets?: Asset[];
   machineNames?: Record<string, string>;
   projectSettings?: ProjectSettingsRecord[];
   releaseSettings?: ReleaseSettingsRecord[];
@@ -118,6 +120,7 @@ export class MemoryStore implements Store {
   private lockJobs = new Map<string, LockJob>();
   private lockLabels: LockLabel[] = [];
   private readonly calendar = new Map<string, CalendarEvent>();
+  private readonly assets = new Map<string, Asset>();
   private machineNames: Record<string, string> = {};
   private projectSettings: ProjectSettingsRecord[] = [];
   private releaseSettings: ReleaseSettingsRecord[] = [];
@@ -156,6 +159,7 @@ export class MemoryStore implements Store {
       this.machineNames = snap.machineNames ?? {};
       this.lockLabels = snap.lockLabels ?? [];
       for (const e of snap.calendar ?? []) this.calendar.set(e.id, e);
+      for (const a of snap.assets ?? []) this.assets.set(a.id, a);
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
       this.loopDrafts = snap.loopDrafts ?? [];
@@ -205,6 +209,7 @@ export class MemoryStore implements Store {
       machineNames: this.machineNames,
       lockLabels: this.lockLabels,
       calendar: [...this.calendar.values()],
+      assets: [...this.assets.values()],
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
       loopDrafts: this.loopDrafts,
@@ -544,6 +549,21 @@ export class MemoryStore implements Store {
   }
   async listCalendarEvents() {
     return structuredClone([...this.calendar.values()]);
+  }
+  async getAsset(id: string) {
+    const a = this.assets.get(id);
+    return a ? structuredClone(a) : null;
+  }
+  async putAsset(asset: Asset) {
+    this.assets.set(asset.id, structuredClone(asset));
+    this.save();
+  }
+  async deleteAsset(id: string) {
+    this.assets.delete(id);
+    this.save();
+  }
+  async listAssets() {
+    return structuredClone([...this.assets.values()]);
   }
   async getProjectSettings() {
     return structuredClone(this.projectSettings);

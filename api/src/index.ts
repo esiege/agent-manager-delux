@@ -4,7 +4,7 @@
 import { app, type HttpRequest, type HttpResponseInit, type InvocationContext } from '@azure/functions';
 import { guarded, type Ctx, type Handler } from './http';
 import { getStore } from './store';
-import { getMediaStore, getReleaseMediaStore } from './store/media';
+import { getAssetMediaStore, getMediaStore, getReleaseMediaStore } from './store/media';
 import { heartbeat, report } from './handlers/ingest';
 import { agent, agents, me } from './handlers/read';
 import { createKey, listKeys, revokeKey } from './handlers/keys';
@@ -31,6 +31,7 @@ import { askLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopD
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, deleteReleaseNote, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from './handlers/releases';
 import { linkFeedbackTasks } from './handlers/feedbackTasks';
+import { addAssetPart, assetFile, assetFromFeedback, createAsset, deleteAsset, finishAsset, listAssets, updateAsset } from './handlers/assets';
 import {
   addAnswerMedia,
   addFeedbackMedia,
@@ -61,7 +62,7 @@ function register(name: string, method: 'GET' | 'POST', route: string, handler: 
       const env = process.env;
       let ctx: Ctx;
       try {
-        ctx = { store: getStore(env), now: () => new Date(), env, media: getMediaStore(env), releaseMedia: getReleaseMediaStore(env) };
+        ctx = { store: getStore(env), now: () => new Date(), env, media: getMediaStore(env), releaseMedia: getReleaseMediaStore(env), assetMedia: getAssetMediaStore(env) };
       } catch (e) {
         invocation.error((e as Error).message);
         return { status: 500, jsonBody: { error: (e as Error).message } };
@@ -198,6 +199,15 @@ register('unestimatedTasks', 'GET', 'v1/tasks/unestimated', unestimatedTasks);
 register('saveTaskPoints', 'POST', 'v1/tasks/points', saveTaskPoints);
 register('askTaskEstimate', 'POST', 'v1/tasks/estimate', askTaskEstimate);
 register('taskEstimateDone', 'POST', 'v1/tasks/estimate-done', taskEstimateDone);
+
+register('listAssets', 'GET', 'v1/assets', listAssets);
+register('createAsset', 'POST', 'v1/assets', createAsset);
+register('addAssetPart', 'POST', 'v1/assets/part', addAssetPart);
+register('finishAsset', 'POST', 'v1/assets/done', finishAsset);
+register('updateAsset', 'POST', 'v1/assets/update', updateAsset);
+register('deleteAsset', 'POST', 'v1/assets/delete', deleteAsset);
+register('assetFromFeedback', 'POST', 'v1/assets/from-feedback', assetFromFeedback);
+register('assetFile', 'GET', 'v1/assets/file', assetFile);
 
 register('listKeys', 'GET', 'v1/keys', listKeys);
 register('createKey', 'POST', 'v1/keys', createKey);

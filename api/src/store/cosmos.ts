@@ -17,6 +17,7 @@ import {
   type AgentKind,
   type AgentMessage,
   type AlertSubscription,
+  type Asset,
   type CalendarEvent,
   type AgentctlUpdateRequest,
   type CrashRecord,
@@ -106,6 +107,8 @@ const CONTAINERS = {
   taskCommits: { partitionKey: '/id' },
   // The Events tab: shutdowns, reservations and announcements, gone half a year after their last change.
   calendar: { partitionKey: '/id', defaultTtl: 180 * 86_400 },
+  // The Assets tab: kept until the owner deletes one, like the files themselves.
+  assets: { partitionKey: '/id' },
 } as const;
 
 /** What task lists read: everything but the body and history, which only one task's page needs. */
@@ -629,6 +632,23 @@ export class CosmosStore implements Store {
   }
   listCalendarEvents() {
     return this.query<CalendarEvent>('calendar', 'SELECT * FROM c', []);
+  }
+
+  getAsset(id: string) {
+    return this.read<Asset>('assets', id, id);
+  }
+  async putAsset(asset: Asset) {
+    await (await this.c('assets')).items.upsert(asset);
+  }
+  async deleteAsset(id: string) {
+    try {
+      await (await this.c('assets')).item(id, id).delete();
+    } catch (e) {
+      if ((e as { code?: number }).code !== 404) throw e;
+    }
+  }
+  listAssets() {
+    return this.query<Asset>('assets', 'SELECT * FROM c', []);
   }
   async getLoopDrafts() {
     const doc = await this.read<{ id: string; drafts: LoopDraft[] }>('settings', LOOP_DRAFTS_ID, LOOP_DRAFTS_ID);

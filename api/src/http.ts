@@ -30,6 +30,8 @@ export interface Ctx {
   media?: MediaStore | null;
   /** Where release screenshots go: kept until the release is deleted, unlike feedback files. */
   releaseMedia?: MediaStore | null;
+  /** Where the Assets tab's files go: kept until deleted. */
+  assetMedia?: MediaStore | null;
 }
 
 export type Handler = (req: Req, ctx: Ctx) => Promise<Res>;
