@@ -60,7 +60,7 @@ And you can see where it all went. Reporting splits the hours and tokens by kind
 - **Loops.** Work your agents repeat on a schedule. A lead loop hands the tasks out and keeps each loop's queue of next tasks full.
 - **Reviews.** Press Review on a loop, a lock or a project's tasks, and a fresh, read-only session says what to change, the most worth doing first. Once a loop's or a lock's changes are in, you see the numbers before and after.
 - **Locks.** Which loops wait for the same build, test run or editor, and whose jobs hold the others up.
-- **Chat.** Ask a project's agent anything, and get an answer that links the tasks and loops it names.
+- **Chat.** Ask a project's agent anything, and get an answer that links the tasks and loops it names. Ask for a change to a loop's instructions or a task, and apply it with a click.
 - **More than one Claude plan.** Loops move to your next plan when one reaches its cap, and back once it has room.
 - **Assets.** Music, sound effects, pictures and videos for your game, in categories you name. Play music in the bar at the bottom, open videos and pictures full size, keep a feedback clip for good with one click, and let agents fetch or add files with `agentctl assets`.
 - **Events.** A calendar of shutdowns, upgrades, PC reservations and cleanups that you and your agents both add to. Loops finish up and stand by, and the page says when it's OK to shut down.
@@ -105,7 +105,11 @@ Pick a project and ask in your own words: "Where's the UI story at?", "What did 
 
 ![The Chat tab: a question about whether a loop saw some screenshots, and an answer that names the tasks and loops involved as tags you can click.](Docs/screenshots/v2/chat/chat.png)
 
-Each question goes to one of your PCs that has a session of the project, where a fresh Claude Code session answers it, so your working agents aren't interrupted. That session can only read: it changes nothing and runs nothing, and when you ask for something to be done it says which loop could do it, or where you can do it yourself. Ask a follow-up in the same chat and it keeps the thread. Each project keeps its latest 20 chats. That PC needs messages turned on.
+You can change how a loop works from here too. Say what you want in your own words, and the agent writes the loop's new instructions and shows what's added and taken out. Click Apply and the loop follows them from its next run. It can add and edit tasks the same way. Both are off until you turn them on in the chat's Settings.
+
+![A chat answer with a loop's new instructions: the lines taken out in red, the lines added in green, and a badge that says the change was applied.](Docs/screenshots/v2/chat/chat-change-loop.png)
+
+Each question goes to one of your PCs that has a session of the project, where a fresh Claude Code session answers it, so your working agents aren't interrupted. That session can only read, so nothing changes unless you apply it yourself. Ask a follow-up in the same chat and it keeps the thread. Each project keeps its latest 20 chats. That PC needs messages turned on.
 
 </details>
 
