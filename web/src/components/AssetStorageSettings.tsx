@@ -268,14 +268,24 @@ export function AssetStorageSettings() {
                   </Button>
                 </Group>
               ) : (
-                <>
-                  <DriveSetup view={v} onSaved={setView} />
-                  {d?.clientId && d.hasSecret && (
-                    <Button component="a" href={DRIVE_CONNECT_URL} leftSection={<IconBrandGoogleDrive size={16} />} style={{ alignSelf: 'flex-start' }}>
-                      Connect Google Drive
-                    </Button>
-                  )}
-                </>
+                <Paper
+                  withBorder
+                  p="md"
+                  radius="md"
+                  style={{ background: 'light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-6))' }}
+                >
+                  <Stack gap="xs">
+                    <Text size="sm" fw={600}>
+                      Set up Google Drive (once, about 5 minutes)
+                    </Text>
+                    <DriveSetup view={v} onSaved={setView} />
+                    {d?.clientId && d.hasSecret && (
+                      <Button component="a" href={DRIVE_CONNECT_URL} leftSection={<IconBrandGoogleDrive size={16} />} style={{ alignSelf: 'flex-start' }}>
+                        Connect Google Drive
+                      </Button>
+                    )}
+                  </Stack>
+                </Paper>
               )}
             </Stack>
           </Stack>
