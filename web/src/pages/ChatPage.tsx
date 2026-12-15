@@ -106,7 +106,8 @@ function rememberedWhere(): ChatWhere {
 function SettingsModal({ opened, onClose, cloud, settings, onSaved }: { opened: boolean; onClose: () => void; cloud: ChatCloud | undefined; settings: ChatSettings | undefined; onSaved: () => void }) {
   const [key, setKey] = useState('');
   const [saving, setSaving] = useState(false);
-  const [switching, setSwitching] = useState<ChatCapability | null>(null);
+  // The switches flip at once; the save goes on behind them, and a failed one flips back.
+  const [mine, setMine] = useState<Partial<Record<ChatCapability, boolean>>>({});
   const save = async (value: string) => {
     setSaving(true);
     try {
@@ -121,14 +122,13 @@ function SettingsModal({ opened, onClose, cloud, settings, onSaved }: { opened: 
     }
   };
   const toggle = async (c: ChatCapability, on: boolean) => {
-    setSwitching(c);
+    setMine((m) => ({ ...m, [c]: on }));
     try {
       await api.setChatSettings({ [c]: on });
       onSaved();
     } catch (e) {
+      setMine((m) => ({ ...m, [c]: !on }));
       notifyError(e, 'Couldn’t change the setting');
-    } finally {
-      setSwitching(null);
     }
   };
   return (
@@ -143,8 +143,9 @@ function SettingsModal({ opened, onClose, cloud, settings, onSaved }: { opened: 
             key={c}
             label={CHAT_CAPABILITY_INFO[c].title}
             description={CHAT_CAPABILITY_INFO[c].detail}
-            checked={settings?.capabilities[c] === true}
-            disabled={!settings || switching === c}
+            checked={mine[c] ?? settings?.capabilities[c] === true}
+            disabled={!settings}
+            styles={{ track: { cursor: 'pointer' }, label: { cursor: 'pointer' } }}
             onChange={(e) => void toggle(c, e.currentTarget.checked)}
           />
         ))}
