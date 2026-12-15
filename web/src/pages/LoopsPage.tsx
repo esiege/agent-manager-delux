@@ -58,7 +58,7 @@ import {
   type TokenUsage,
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, FocusTrap, Group, Indicator, Loader, Menu, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
-import { IconAdjustmentsHorizontal, IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExternalLink, IconFilePlus, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
+import { IconAdjustmentsHorizontal, IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExclamationMark, IconExternalLink, IconFilePlus, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { IconArrowUp, IconChevronDown, IconChevronRight, IconCrown, IconListNumbers, IconPlaylistAdd, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
@@ -2261,53 +2261,54 @@ function idleSinceAsked(loop: LoopView, asks: Feedback[]): string | null {
  * it's held up on them: a loop shouldn't be, and each run is told so.
  */
 function LoopAsks({ loop, asks, now }: { loop: LoopView; asks: Feedback[]; now: number }) {
-  const [open, setOpen] = useState(false);
   if (!asks.length) return null;
   const held = idleSinceAsked(loop, asks);
   const one = asks.length === 1;
+  const color = held ? 'orange' : 'yellow';
+  const title = held ? `Held up on your answer: its runs have been idle for ${span(now - Date.parse(held))}` : one ? 'It asks you, on the Feedback tab' : `It asks you ${asks.length} things, on the Feedback tab`;
   const answer = (f: Feedback) => ({ to: `/feedback?${new URLSearchParams({ id: f.id })}`, state: flashState([`feedback-${f.id}`]) });
   return (
-    <Alert
-      color={held ? 'orange' : 'yellow'}
-      variant="light"
-      radius="sm"
-      icon={<IconMessageQuestion size={16} />}
-      className="am-loop-asks"
-      title={
-        <UnstyledButton onClick={() => setOpen((o) => !o)} aria-expanded={open} className="am-loop-asks-toggle">
-          <span>{held ? `Held up on your answer: its runs have been idle for ${span(now - Date.parse(held))}` : one ? 'It asks you, on the Feedback tab' : `It asks you ${asks.length} things, on the Feedback tab`}</span>
-          <Text span size="xs" c="dimmed" fw={400}>
-            {open ? 'Hide' : one ? 'Show it' : 'Show them'}
-          </Text>
-          <IconChevronDown size={14} style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform 150ms', flexShrink: 0 }} aria-hidden />
-        </UnstyledButton>
-      }
-    >
-      {open && (
-      <Stack gap={4}>
-        {asks.map((f) => (
-          <Group key={f.id} gap="xs" wrap="nowrap" justify="space-between">
-            <Anchor component={Link} {...answer(f)} size="sm" fw={600} truncate="end" style={{ minWidth: 0 }}>
-              {f.title}
-            </Anchor>
-            <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
-              <Text size="xs" c="dimmed" style={NUMERIC}>
-                asked {span(now - Date.parse(f.createdAt))} ago
-              </Text>
-              <Button component={Link} {...answer(f)} size="compact-xs" variant="light" color={held ? 'orange' : 'yellow'}>
-                Answer
-              </Button>
-            </Group>
+    <Popover position="bottom-end" width={380} shadow="md" withArrow>
+      <Popover.Target>
+        <Tooltip label={title} multiline maw={260}>
+          <Indicator label={asks.length} size={14} color={color} disabled={one} offset={3}>
+            <ActionIcon variant="filled" color={color} size={30} autoContrast aria-label={`${title}: show ${one ? 'it' : 'them'}`}>
+              <IconExclamationMark size={16} stroke={3} />
+            </ActionIcon>
+          </Indicator>
+        </Tooltip>
+      </Popover.Target>
+      <Popover.Dropdown>
+        <Stack gap={6}>
+          <Group gap={6} wrap="nowrap">
+            <IconMessageQuestion size={16} color={`var(--mantine-color-${color}-5)`} style={{ flexShrink: 0 }} />
+            <Text size="sm" fw={650}>
+              {title}
+            </Text>
           </Group>
-        ))}
-        {held && (
-          <Text size="xs" c="dimmed">
-            A loop shouldn't wait on you: each run is now told to go with its default, or take the next task.
-          </Text>
-        )}
-      </Stack>
-      )}
-    </Alert>
+          {asks.map((f) => (
+            <Group key={f.id} gap="xs" wrap="nowrap" justify="space-between">
+              <Anchor component={Link} {...answer(f)} size="sm" fw={600} truncate="end" style={{ minWidth: 0 }}>
+                {f.title}
+              </Anchor>
+              <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
+                <Text size="xs" c="dimmed" style={NUMERIC}>
+                  asked {span(now - Date.parse(f.createdAt))} ago
+                </Text>
+                <Button component={Link} {...answer(f)} size="compact-xs" variant="light" color={color}>
+                  Answer
+                </Button>
+              </Group>
+            </Group>
+          ))}
+          {held && (
+            <Text size="xs" c="dimmed">
+              A loop shouldn't wait on you: each run is now told to go with its default, or take the next task.
+            </Text>
+          )}
+        </Stack>
+      </Popover.Dropdown>
+    </Popover>
   );
 }
 
@@ -2855,6 +2856,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
         {restartable && restart.note && <div className="am-loop-resume-note">{restart.note}</div>}
         <div className="am-loop-actions">
           {restartable && restart.buttons}
+          <LoopAsks loop={loop} asks={asks} now={now} />
           <LoopReviewButton loop={loop} loops={loops} asks={asks} onChanged={onChanged} />
           {/* With its agent gone nothing runs it, so there's nothing to pause; a paused loop can still be resumed. */}
           {(loop.paused || status !== 'stopped') && (
@@ -2930,7 +2932,6 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           'No runs yet.'
         )}
       </LastRunPanel>
-      <LoopAsks loop={loop} asks={asks} now={now} />
 
       <div className="am-loop-stats">
         <div className="am-loop-stats-left">
