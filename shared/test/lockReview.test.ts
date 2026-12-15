@@ -3,6 +3,7 @@ import {
   lockFindings,
   lockJobGroups,
   lockKey,
+  lockMetricsBetween,
   lockOnly,
   lockProjectOf,
   lockReviewIsOn,
@@ -52,6 +53,16 @@ describe('lock reviews', () => {
     const ids = lockFindings(summary, NOW).map((f) => f.id);
     expect(ids).toEqual(expect.arrayContaining(['unnamed', 'never-started', `unheld-${summary.locks[0]!.key}`, `long-${summary.locks[0]!.key}`]));
     expect(lockReviewMetrics(summary, 1)).toMatchObject({ days: 1, waits: 5, locks: 1, named: 0, neverStarted: 4, longest: 7200 });
+  });
+
+  it('measures a lock between two times, for setting against a review: only waits that began then', () => {
+    const key = summary.locks[0]!.key;
+    expect(lockMetricsBetween(report, key, at(150), null)).toMatchObject({ waits: 3, seconds: 3 * 7200, days: 450 / 1440, cut: false });
+    expect(lockMetricsBetween(report, key, at(150), at(350))).toMatchObject({ waits: 2, days: 200 / 1440 });
+    // A start before the report's period is cut to it; a time all before it, or ahead of now, has nothing.
+    expect(lockMetricsBetween(report, key, at(-2000), null)).toMatchObject({ waits: 5, cut: true });
+    expect(lockMetricsBetween(report, key, at(-3000), at(-2000))).toBeNull();
+    expect(lockMetricsBetween(report, key, at(700), null)).toBeNull();
   });
 
   it('gives every group of jobs an id, those that never waited after, and lists them in the facts', () => {
