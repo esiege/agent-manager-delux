@@ -21,7 +21,15 @@ export const CHAT_LIMITS = {
   pickUpMs: 5 * 60_000,
   /** A question picked up and not answered in this long has failed. */
   answerMs: 15 * 60_000,
+  /** A question asked in the cloud and not answered in this long has failed (the page that asked was closed). */
+  cloudMs: 3 * 60_000,
 } as const;
+
+/** Where a question is answered: a PC with a session of the project (the cloud when none can), only a PC, or the cloud. */
+export type ChatWhere = 'auto' | 'pc' | 'cloud';
+export const CHAT_WHERE: readonly ChatWhere[] = ['auto', 'pc', 'cloud'];
+/** The answerer's name for a question asked in the cloud, where a PC's name goes otherwise. */
+export const CHAT_CLOUD = 'cloud';
 
 export const CHAT_TAG_KINDS = ['task', 'loop', 'agent', 'feedback'] as const;
 export type ChatTagKind = (typeof CHAT_TAG_KINDS)[number];
@@ -55,6 +63,8 @@ export interface ChatMessage {
 export interface ChatPending {
   /** The question's message id. */
   question: string;
+  /** Answered in the cloud on the API key, not on a PC: machine is CHAT_CLOUD and agentId, messageId empty. */
+  cloud?: boolean;
   askedAt: string;
   machine: string;
   agentId: string;
@@ -85,6 +95,29 @@ export interface ChatResponse {
   project: string | null;
   threads: ChatThread[];
   projects: string[];
+  /** Whether questions can be answered in the cloud, and the key's last characters. Missing from an older API. */
+  cloud?: ChatCloud;
+}
+
+export interface ChatCloud {
+  /** An API key is set: on the Chat tab, or as the site's ANTHROPIC_API_KEY. */
+  ready: boolean;
+  /** Its last four characters. */
+  hint: string | null;
+  /** Set on the Chat tab (it can be changed there) or by the site's settings. */
+  from: 'tab' | 'site' | null;
+}
+
+/** The API key cloud answers run on, as it's kept (never sent to the page). */
+export interface ChatKeyRecord {
+  key: string;
+  setAt: string;
+  setBy: string;
+}
+
+/** POST /api/v1/chat/key {"key"}: sets the key; an empty key removes it. */
+export interface ChatKeyInput {
+  key: string;
 }
 
 /** POST /api/v1/chat, as the owner: a question, in a new thread or a thread of the project. */
@@ -92,12 +125,16 @@ export interface ChatAskInput {
   project: string;
   thread?: string;
   text: string;
+  /** Missing: auto. */
+  where?: ChatWhere;
 }
 
 export interface ChatAskResponse {
   thread: ChatThread;
   /** Where the question went, in a sentence. */
   delivery: string;
+  /** The page asks POST /api/v1/chat/cloud next, which answers it. */
+  cloud?: boolean;
 }
 
 /** What an inbox message carries when it's a chat question for agentctl to answer, not text for a session. */

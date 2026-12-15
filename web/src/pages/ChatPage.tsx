@@ -1,9 +1,10 @@
 // The Chat tab: ask a project's agent anything ("where's the UI story at?"). A question goes to a PC
 // with a session of the project, where a fresh read-only session answers from the manager's state of
-// the project and its files. The tasks, loops, sessions and feedback requests an answer names show
+// the project and its files; or, when the person picks it or no PC can, to the cloud, where Claude answers
+// on the API key set here from the manager's state alone. The tasks, loops, sessions and feedback requests an answer names show
 // as small tags that open them.
 
-import { chatTagsIn, type ChatMessage, type ChatRef, type ChatThread } from '@agent-manager-delux/shared';
+import { CHAT_WHERE, chatTagsIn, type ChatCloud, type ChatMessage, type ChatRef, type ChatThread, type ChatWhere } from '@agent-manager-delux/shared';
 import {
   ActionIcon,
   Alert,
@@ -14,8 +15,11 @@ import {
   Grid,
   Group,
   Loader,
+  Modal,
   Paper,
+  PasswordInput,
   ScrollArea,
+  SegmentedControl,
   Select,
   Stack,
   Text,
@@ -24,7 +28,7 @@ import {
   Typography,
   UnstyledButton,
 } from '@mantine/core';
-import { IconLayoutKanban, IconMessageQuestion, IconPlus, IconRobot, IconSend, IconTrash } from '@tabler/icons-react';
+import { IconCloud, IconKey, IconLayoutKanban, IconMessageQuestion, IconPlus, IconRobot, IconSend, IconTrash } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
@@ -39,16 +43,81 @@ import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
 
 const LAST_PROJECT = 'am:chatProject';
+const LAST_WHERE = 'am:chatWhere';
+
+const WHERE_LABELS: Record<ChatWhere, string> = { auto: 'PC, else cloud', pc: 'PC only', cloud: 'Cloud' };
+const WHERE_HELP: Record<ChatWhere, string> = {
+  auto: 'A read-only session on a PC with a session of the project answers from its files, usually within a minute or two; when no PC is on, Claude answers in the cloud.',
+  pc: 'A read-only session on a PC with a session of the project answers from its files, usually within a minute or two.',
+  cloud: 'Claude answers in the cloud within seconds, from the manager’s tasks, loops and sessions, without the project’s files.',
+};
 const TAG_HREF = '#chat-tag/';
 
 const ago = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-function rememberedProject(): string | null {
+function remembered(key: string): string | null {
   try {
-    return localStorage.getItem(LAST_PROJECT);
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
+}
+
+function remember(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // No storage: the pick lasts for this page.
+  }
+}
+
+function rememberedWhere(): ChatWhere {
+  const v = remembered(LAST_WHERE);
+  return CHAT_WHERE.includes(v as ChatWhere) ? (v as ChatWhere) : 'auto';
+}
+
+/** Sets or removes the API key cloud answers run on. The key is never shown again, only its last characters. */
+function CloudKeyModal({ opened, onClose, cloud, onSaved }: { opened: boolean; onClose: () => void; cloud: ChatCloud | undefined; onSaved: () => void }) {
+  const [key, setKey] = useState('');
+  const [saving, setSaving] = useState(false);
+  const save = async (value: string) => {
+    setSaving(true);
+    try {
+      await api.setChatKey(value);
+      setKey('');
+      onSaved();
+      onClose();
+    } catch (e) {
+      notifyError(e, 'Couldn’t save the key');
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Modal opened={opened} onClose={onClose} title="Cloud key">
+      <Stack gap="sm">
+        <Text size="sm">
+          Cloud answers run on an Anthropic API key from the Claude Console, billed on the API. The key stays on the server and is never shown again.
+        </Text>
+        {cloud?.ready && (
+          <Text size="sm" c="dimmed">
+            {cloud.from === 'site' ? 'Now: the site’s ANTHROPIC_API_KEY' : 'Now: a key set here'}, ending in …{cloud.hint}. A key set here goes first.
+          </Text>
+        )}
+        <PasswordInput label="API key" placeholder="sk-ant-…" value={key} onChange={(e) => setKey(e.currentTarget.value)} autoComplete="off" />
+        <Group justify="flex-end" gap="xs">
+          {cloud?.from === 'tab' && (
+            <Button variant="subtle" color="red" onClick={() => void save('')} loading={saving}>
+              Remove the key
+            </Button>
+          )}
+          <Button onClick={() => void save(key.trim())} disabled={!key.trim()} loading={saving}>
+            Save
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
 }
 
 /** The answer's tags as Markdown links the page draws as badges; tags the manager didn't know stay as their words. */
@@ -152,8 +221,8 @@ function Thread({ thread, project }: { thread: ChatThread | null; project: strin
       <Stack align="center" justify="center" h="100%" gap={4} py="xl">
         <Text fw={500}>Ask the {project} agent anything</Text>
         <Text size="sm" c="dimmed" ta="center" maw={420}>
-          "Where's the UI story at?", "What did the loops finish today?", "Why is T-12 blocked?" It answers from the manager's tasks, loops and sessions, and
-          the project's own files.
+          "Where's the UI story at?", "What did the loops finish today?", "Why is T-12 blocked?" It answers from the manager's tasks, loops and sessions, and,
+          on a PC, the project's own files.
         </Text>
       </Stack>
     );
@@ -167,7 +236,11 @@ function Thread({ thread, project }: { thread: ChatThread | null; project: strin
         <Group gap="xs" c="dimmed">
           <Loader size="xs" type="dots" />
           <Text size="sm" c="dimmed">
-            {thread.pending.startedAt ? `Thinking on ${thread.pending.machine}…` : `Waiting for ${thread.pending.machine} to pick it up…`}
+            {thread.pending.cloud
+              ? 'Thinking in the cloud…'
+              : thread.pending.startedAt
+                ? `Thinking on ${thread.pending.machine}…`
+                : `Waiting for ${thread.pending.machine} to pick it up…`}
           </Text>
         </Group>
       )}
@@ -185,7 +258,9 @@ export function ChatPage() {
   const { params, update } = useUrlState();
   const urlProject = params.get('project');
   const threadId = params.get('thread');
-  const [project, setProject] = useState<string | null>(urlProject ?? rememberedProject());
+  const [project, setProject] = useState<string | null>(urlProject ?? remembered(LAST_PROJECT));
+  const [where, setWhere] = useState<ChatWhere>(rememberedWhere);
+  const [keyOpen, setKeyOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
 
@@ -202,11 +277,7 @@ export function ChatPage() {
   }, [project, projects]);
   useEffect(() => {
     if (!project) return;
-    try {
-      localStorage.setItem(LAST_PROJECT, project);
-    } catch {
-      // No storage: the pick lasts for this page.
-    }
+    remember(LAST_PROJECT, project);
     if (project !== urlProject) update({ project });
   }, [project, urlProject, update]);
 
@@ -215,11 +286,18 @@ export function ChatPage() {
     if (!text || !project || sending) return;
     setSending(true);
     try {
-      const res = await api.askChat(project, text, thread?.id);
+      const res = await api.askChat(project, text, thread?.id, where);
       setDraft('');
       setWaiting(true);
       update({ thread: res.thread.id });
       refresh();
+      // In the cloud, this call is what answers; the thread shows it waiting meanwhile.
+      if (res.cloud) {
+        api
+          .answerChatInCloud(project, res.thread.id)
+          .catch((e) => notifyError(e, 'The cloud couldn’t answer'))
+          .finally(refresh);
+      }
     } catch (e) {
       notifyError(e, 'Couldn’t send the question');
     } finally {
@@ -266,7 +344,13 @@ export function ChatPage() {
         <Button leftSection={<IconPlus size={16} />} variant="light" onClick={() => update({ thread: null })} disabled={!thread}>
           New chat
         </Button>
+        <Tooltip label={data?.cloud?.ready ? `Cloud answers run on the key ending in …${data.cloud.hint}` : 'Set an API key to have questions answered in the cloud'}>
+          <Button leftSection={<IconKey size={16} />} variant="default" onClick={() => setKeyOpen(true)}>
+            Cloud key
+          </Button>
+        </Tooltip>
       </PageHeader>
+      <CloudKeyModal opened={keyOpen} onClose={() => setKeyOpen(false)} cloud={data?.cloud} onSaved={refresh} />
       {error && !data ? (
         <LoadError message={error.message} onRetry={refresh} />
       ) : loading && !data ? (
@@ -330,9 +414,30 @@ export function ChatPage() {
                     <IconSend size={18} />
                   </ActionIcon>
                 </Group>
-                <Text size="xs" c="dimmed" mt={4}>
-                  A read-only session on a PC with a session of {project} answers, usually within a minute or two. Enter sends; Shift+Enter starts a new line.
-                </Text>
+                <Group gap="xs" mt={6} wrap="nowrap" align="flex-start">
+                  <SegmentedControl
+                    size="xs"
+                    aria-label="Where it's answered"
+                    value={where}
+                    onChange={(v) => {
+                      setWhere(v as ChatWhere);
+                      remember(LAST_WHERE, v);
+                    }}
+                    data={CHAT_WHERE.map((w) => ({ value: w, label: WHERE_LABELS[w] }))}
+                  />
+                  <Text size="xs" c="dimmed" style={{ flex: 1 }}>
+                    {WHERE_HELP[where]}
+                    {where !== 'pc' && data?.cloud && !data.cloud.ready && (
+                      <>
+                        {' '}
+                        <Anchor size="xs" component="button" onClick={() => setKeyOpen(true)}>
+                          <IconCloud size={11} aria-hidden /> The cloud needs a key.
+                        </Anchor>
+                      </>
+                    )}{' '}
+                    Enter sends; Shift+Enter starts a new line.
+                  </Text>
+                </Group>
               </Box>
             </Paper>
           </Grid.Col>

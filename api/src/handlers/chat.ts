@@ -3,10 +3,15 @@
 // picks it up within seconds, starts a fresh read-only session in the project's folder (agentctl
 // chat-run), gets the prompt here (the manager's state of the project and the question) and posts
 // the answer back. Threads live on the project's document, beside its comments and reviews.
+// Or, when the person picks it or no PC can answer, in the cloud: the page asks POST /chat/cloud
+// right after, which asks Claude on the API key set on the Chat tab (it can't read the project's files).
 
 import { randomUUID } from 'node:crypto';
+import Anthropic from '@anthropic-ai/sdk';
 import {
+  CHAT_CLOUD,
   CHAT_LIMITS,
+  CHAT_WHERE,
   chatFacts,
   chatRefs,
   chatTitle,
@@ -18,6 +23,8 @@ import {
   type ChatAnswerInput,
   type ChatAskInput,
   type ChatAskResponse,
+  type ChatCloud,
+  type ChatWhere,
   type ChatJob,
   type ChatMessage,
   type ChatResponse,
@@ -85,6 +92,10 @@ async function chatProjects(ctx: Ctx): Promise<string[]> {
 function settle(thread: ChatThread, now: number): ChatThread {
   const p = thread.pending;
   if (!p) return thread;
+  if (p.cloud) {
+    if (now - Date.parse(p.askedAt) <= CHAT_LIMITS.cloudMs) return thread;
+    return { ...thread, pending: null, failed: `The cloud gave no answer in ${CHAT_LIMITS.cloudMs / 60_000} minutes: ask again` };
+  }
   if (!p.startedAt && now - Date.parse(p.askedAt) > CHAT_LIMITS.pickUpMs) {
     return { ...thread, pending: null, failed: `${p.machine} didn't pick the question up in ${CHAT_LIMITS.pickUpMs / 60_000} minutes: it may be off, or its agentctl may need an update (agentctl install --allow-messages)` };
   }
@@ -132,16 +143,66 @@ async function answerer(ctx: Ctx, project: string, prefer: string | null): Promi
   );
 }
 
+// ---- The cloud ----
+
+/** The API key cloud answers run on: the Chat tab's, else the site's ANTHROPIC_API_KEY. */
+async function cloudKey(ctx: Ctx): Promise<{ key: string; from: 'tab' | 'site' } | null> {
+  const record = await ctx.store.getChatKey();
+  if (record?.key) return { key: record.key, from: 'tab' };
+  const site = ctx.env.ANTHROPIC_API_KEY?.trim();
+  return site ? { key: site, from: 'site' } : null;
+}
+
+async function cloudInfo(ctx: Ctx): Promise<ChatCloud> {
+  const k = await cloudKey(ctx);
+  return { ready: !!k, hint: k ? k.key.slice(-4) : null, from: k?.from ?? null };
+}
+
+/** Within Static Web Apps' 45 seconds a request. */
+const CLOUD_TIMEOUT_MS = 40_000;
+
+export interface CloudReply {
+  text: string | null;
+  /** Why there's no text. */
+  failed: string | null;
+}
+
+/** Asks Claude; tests swap `ask` out. */
+export const chatCloud = {
+  async ask(key: string, prompt: string): Promise<CloudReply> {
+    const client = new Anthropic({ apiKey: key, timeout: CLOUD_TIMEOUT_MS, maxRetries: 0 });
+    try {
+      const res = await client.beta.messages.create({
+        model: 'claude-opus-5-5',
+        max_tokens: 4000,
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default',
+        output_config: { effort: 'low' },
+        messages: [{ role: 'user', content: prompt }],
+      });
+      if (res.stop_reason === 'refusal') return { text: null, failed: 'Claude declined to answer this one' };
+      const text = res.content.map((b) => (b.type === 'text' ? b.text : '')).join('').trim();
+      return text ? { text, failed: null } : { text: null, failed: 'The cloud answered with no text' };
+    } catch (e) {
+      if (e instanceof Anthropic.APIConnectionTimeoutError) return { text: null, failed: `The cloud took longer than ${CLOUD_TIMEOUT_MS / 1000} seconds: ask something shorter, or on a PC` };
+      if (e instanceof Anthropic.AuthenticationError) return { text: null, failed: "The cloud's API key was refused: set a new one on the Chat tab" };
+      if (e instanceof Anthropic.APIError) return { text: null, failed: `The cloud answered ${e.status ?? 'with an error'}: ${(e.message || '').slice(0, 300)}` };
+      return { text: null, failed: `The cloud couldn't be reached: ${(e as Error).message.slice(0, 300)}` };
+    }
+  },
+};
+
 /** GET /api/v1/chat?project=: the project's threads; with no project, only the projects. */
 export const listChats: Handler = async (req, ctx) => {
   requireOwner(req, ctx);
   const name = query(req).get('project')?.trim() || null;
   const projects = await chatProjects(ctx);
-  if (!name) return ok({ project: null, threads: [], projects } satisfies ChatResponse);
+  const cloud = await cloudInfo(ctx);
+  if (!name) return ok({ project: null, threads: [], projects, cloud } satisfies ChatResponse);
   const p = await projectOf(ctx, name);
   const now = ctx.now().getTime();
   const threads = (p.chats ?? []).map((t) => settle(t, now));
-  return ok({ project: p.project, threads, projects } satisfies ChatResponse);
+  return ok({ project: p.project, threads, projects, cloud } satisfies ChatResponse);
 };
 
 /** POST /api/v1/chat {"project","thread"?,"text"}: the person asks; the question goes to a PC's inbox. */
@@ -152,6 +213,7 @@ export const askChat: Handler = async (req, ctx) => {
     project: str(raw, 'project', 200),
     thread: str(raw, 'thread', 64, false) || undefined,
     text: str(raw, 'text', CHAT_LIMITS.questionLength),
+    where: CHAT_WHERE.includes(raw.where as ChatWhere) ? (raw.where as ChatWhere) : 'auto',
   };
   const found = await projectOf(ctx, input.project);
   const now = ctx.now();
@@ -160,11 +222,27 @@ export const askChat: Handler = async (req, ctx) => {
     ? settle(threadOr404(found, input.thread), now.getTime())
     : { id: randomUUID().slice(0, 8), title: chatTitle(input.text), by: owner.login, createdAt: at, updatedAt: at, messages: [], pending: null, failed: null, sessionId: null, machine: null };
   if (thread.pending) throw new HttpError(409, 'The last question in this chat is still waiting for its answer');
-  const agent = await answerer(ctx, found.project, thread.machine);
-  if (!agent) {
-    throw new HttpError(409, `No PC can answer for ${found.project}: a question is answered on a PC with a session of the project and messages on (agentctl install --allow-messages)`);
-  }
   const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', text: maskSecrets(input.text), at, by: owner.login };
+  const agent = input.where === 'cloud' ? null : await answerer(ctx, found.project, thread.machine);
+  if (!agent) {
+    const noPc = `No PC can answer for ${found.project}: that takes a PC with a session of the project and messages on (agentctl install --allow-messages)`;
+    if (input.where === 'pc') throw new HttpError(409, noPc);
+    if (!(await cloudKey(ctx))) {
+      throw new HttpError(409, input.where === 'cloud' ? 'The cloud needs an API key: set one with "Cloud key" on the Chat tab' : `${noPc}, and the cloud needs an API key ("Cloud key" on the Chat tab)`);
+    }
+    thread = {
+      ...thread,
+      messages: [...thread.messages, question],
+      pending: { question: question.id, askedAt: at, machine: CHAT_CLOUD, agentId: '', messageId: '', startedAt: null, cloud: true },
+      failed: null,
+      updatedAt: at,
+      sessionId: null,
+      machine: null,
+    };
+    await ctx.store.putTaskProject(withThread(found, thread));
+    const why = input.where === 'cloud' ? '' : ' (no PC with a session of the project is on)';
+    return ok({ thread, delivery: `Asked in the cloud${why}: Claude answers from the manager's state, without the project's files.`, cloud: true } satisfies ChatAskResponse, 201);
+  }
   const message: AgentMessage = {
     id: randomUUID(),
     agentId: agent.id,
@@ -206,6 +284,55 @@ export const deleteChat: Handler = async (req, ctx) => {
   return ok({ ok: true });
 };
 
+/** POST /api/v1/chat/cloud {"project","thread"}: the page has the question waiting in the cloud answered. */
+export const answerCloud: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
+  const found = await projectOf(ctx, str(raw, 'project', 200));
+  const thread = settle(threadOr404(found, str(raw, 'thread', 64)), ctx.now().getTime());
+  const p = thread.pending;
+  if (!p?.cloud) throw new HttpError(409, 'This chat has no question waiting in the cloud');
+  if (p.startedAt) throw new HttpError(409, 'The cloud is already answering this question');
+  const question = thread.messages.find((m) => m.id === p.question);
+  if (!question) throw new HttpError(409, 'The question waiting is gone');
+  const key = await cloudKey(ctx);
+  const started = ctx.now();
+  await ctx.store.putTaskProject(withThread(found, { ...thread, pending: { ...p, startedAt: started.toISOString() } }));
+  let reply: CloudReply;
+  if (!key) reply = { text: null, failed: 'The cloud needs an API key: set one with "Cloud key" on the Chat tab' };
+  else {
+    const facts = maskSecrets(chatFacts(await chatState(ctx, found.project), started.getTime()));
+    reply = await chatCloud.ask(key.key, chatPrompt(found.project, thread, question, facts, false, started.toISOString(), true));
+  }
+  // The thread as it is now: the person may have deleted it meanwhile.
+  const now = await projectOf(ctx, found.project);
+  const current = (now.chats ?? []).find((t) => t.id === thread.id);
+  if (!current || current.pending?.question !== question.id) return ok({ ok: true, thread: current ?? null });
+  const at = ctx.now().toISOString();
+  let next: ChatThread;
+  if (reply.text) {
+    const text = maskSecrets(reply.text).slice(0, CHAT_LIMITS.answerLength);
+    const refs = chatRefs(text, await chatState(ctx, found.project), ctx.now().getTime());
+    const seconds = Math.round((ctx.now().getTime() - started.getTime()) / 1000);
+    const answer: ChatMessage = { id: randomUUID().slice(0, 8), role: 'agent', text, at, machine: CHAT_CLOUD, seconds, ...(refs.length ? { refs } : {}) };
+    next = { ...current, messages: [...current.messages, answer], pending: null, failed: null, updatedAt: at };
+  } else {
+    next = { ...current, pending: null, failed: maskSecrets(reply.failed ?? 'The cloud gave no answer'), updatedAt: at };
+  }
+  await ctx.store.putTaskProject(withThread(now, next));
+  return ok({ ok: true, thread: next });
+};
+
+/** POST /api/v1/chat/key {"key"}: the API key cloud answers run on; an empty key removes it. Never sent back. */
+export const setChatKey: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
+  const key = str(raw, 'key', 400, false);
+  if (key && !/^sk-ant-[A-Za-z0-9_-]{20,380}$/.test(key)) throw new HttpError(400, 'That is not an Anthropic API key (they start with sk-ant-)');
+  await ctx.store.putChatKey(key ? { key, setAt: ctx.now().toISOString(), setBy: owner.login } : null);
+  return ok({ cloud: await cloudInfo(ctx) });
+};
+
 /** agentctl said whether it started a session for a chat question (from POST /inbox/ack). */
 export async function chatPickedUp(ctx: Ctx, m: AgentMessage): Promise<void> {
   if (!m.chat) return;
@@ -231,8 +358,13 @@ const RULES =
   `- You change nothing and run nothing: you can only read (Read, Grep, Glob). If asked to do something, say which agent or loop could, ` +
   `or what the person can do on the manager's tabs.`;
 
+const CLOUD_RULES = RULES.replace(
+  / and, when it helps, the project's own files \(plans, task files, code\)/,
+  ' (you can\'t see the project\'s files from here; if the question needs them, say so: a PC with a session of the project can answer it)',
+).replace(/You change nothing and run nothing: you can only read \(Read, Grep, Glob\)\./, 'You change nothing and run nothing.');
+
 /** What the session is asked: who it is, the rules, the state now, the thread so far (new sessions only) and the question. */
-export function chatPrompt(project: string, thread: ChatThread, question: ChatMessage, facts: string, resumed: boolean, at: string): string {
+export function chatPrompt(project: string, thread: ChatThread, question: ChatMessage, facts: string, resumed: boolean, at: string, cloud = false): string {
   const state = `## The manager's state of ${project} now (${at.slice(0, 16).replace('T', ' ')} UTC)\n${facts}`;
   if (resumed) return `${state}\n\n## The person's next question\n${question.text}`;
   const earlier = thread.messages.filter((m) => m.id !== question.id).slice(-12);
@@ -242,8 +374,9 @@ export function chatPrompt(project: string, thread: ChatThread, question: ChatMe
   return (
     `You are the agent for the project ${project}, answering its owner in a chat on the Chat tab of Agent Manager Delux: the dashboard ` +
     `where they follow the AI agents (Claude Code sessions, some running as loops) that work on their projects, the tasks those work from, ` +
-    `and the questions agents ask them (feedback requests). You are none of those agents. You are in the project's folder.\n\n` +
-    `## Rules\n${RULES}\n\n${state}${history}\n\n## The person's question\n${question.text}`
+    `and the questions agents ask them (feedback requests). You are none of those agents. ` +
+    (cloud ? `You run in the cloud, away from the project's files.\n\n` : `You are in the project's folder.\n\n`) +
+    `## Rules\n${cloud ? CLOUD_RULES : RULES}\n\n${state}${history}\n\n## The person's question\n${question.text}`
   );
 }
 

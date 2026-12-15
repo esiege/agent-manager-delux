@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@agent-manager-delux/shared": "*",
+    "@anthropic-ai/sdk": "^1.21.0",
     "@azure/cosmos": "^4.4.1",
     "@azure/functions": "^4.7.2"
   }
