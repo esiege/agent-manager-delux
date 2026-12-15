@@ -16,6 +16,10 @@ export const CHAT_LIMITS = {
   messagesKept: 40,
   questionLength: 4000,
   answerLength: 12_000,
+  /** A loop's instructions, in a change an answer proposes. */
+  changeLength: 40_000,
+  /** Changes one answer may propose. */
+  changesPerAnswer: 4,
   titleLength: 80,
   /** A question no PC picked up in this long has failed. */
   pickUpMs: 5 * 60_000,
@@ -57,6 +61,61 @@ export interface ChatMessage {
   seconds?: number | null;
   /** The tags its text has that the manager knows. */
   refs?: ChatRef[];
+  /** For an answer: the changes it proposes, which the person applies or dismisses. */
+  changes?: ChatChange[];
+}
+
+// ---- Capabilities: what the chat may do beyond answering, each turned on in its settings ----
+
+export const CHAT_CAPABILITIES = ['loop-instructions'] as const;
+export type ChatCapability = (typeof CHAT_CAPABILITIES)[number];
+
+export const CHAT_CAPABILITY_INFO: Record<ChatCapability, { title: string; detail: string }> = {
+  'loop-instructions': {
+    title: 'Change loops’ instructions',
+    detail:
+      'When you ask for it, or agree to a change it suggests, the agent writes a loop’s new instructions. The change shows under its answer; nothing changes until you apply it.',
+  },
+};
+
+/** The Chat tab's settings: the capabilities turned on (all off at first). */
+export interface ChatSettings {
+  capabilities: Partial<Record<ChatCapability, boolean>>;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+export const CHAT_SETTINGS_DEFAULT: ChatSettings = { capabilities: {}, updatedAt: null, updatedBy: null };
+
+/** POST /api/v1/chat/settings: only the capabilities given change. */
+export interface ChatSettingsInput {
+  capabilities: Partial<Record<ChatCapability, boolean>>;
+}
+
+/** A change an answer proposes. */
+export interface ChatChange {
+  id: string;
+  kind: 'loop-instructions';
+  /** The loop's id and name. */
+  loop: string;
+  loopName: string;
+  /** The loop's instructions as the answer would have them. */
+  text: string;
+  /** Its instructions when the answer came, and their revision: applying fails if they changed since. */
+  before: string;
+  baseRev: number;
+  status: 'proposed' | 'applied' | 'dismissed';
+  doneAt?: string | null;
+  doneBy?: string | null;
+}
+
+/** POST /api/v1/chat/change: the person applies or dismisses a proposed change. */
+export interface ChatChangeInput {
+  project: string;
+  thread: string;
+  message: string;
+  change: string;
+  action: 'apply' | 'dismiss';
 }
 
 /** The question waiting for an answer. */
@@ -97,6 +156,8 @@ export interface ChatResponse {
   projects: string[];
   /** Whether questions can be answered in the cloud, and the key's last characters. Missing from an older API. */
   cloud?: ChatCloud;
+  /** Missing from an older API. */
+  settings?: ChatSettings;
 }
 
 export interface ChatCloud {
@@ -187,6 +248,39 @@ export function chatTagsIn(text: string): ChatTagMatch[] {
     start: m.index!,
     end: m.index! + m[0].length,
   }));
+}
+
+// ---- Changes an answer proposes ----
+
+const CHANGE = /^[ \t]*\[\[change:loop-instructions:([^\]\n]{1,120})\]\][ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\[\[\/change\]\][ \t]*$/gm;
+
+export interface ChatChangeMatch {
+  kind: 'loop-instructions';
+  /** The loop's id or name, as the answer gave it. */
+  loop: string;
+  text: string;
+}
+
+/** The change blocks an answer has, and its text without them. */
+export function chatChangesIn(answer: string): { text: string; changes: ChatChangeMatch[] } {
+  const changes: ChatChangeMatch[] = [];
+  const text = answer.replace(CHANGE, (_all, loop: string, body: string) => {
+    changes.push({ kind: 'loop-instructions', loop: loop.trim(), text: body.trim() });
+    return '';
+  });
+  return { text: text.replace(/\n{3,}/g, '\n\n').trim(), changes };
+}
+
+/** The proposed changes for the loops the state knows; one per loop, the last given. */
+export function chatChanges(found: ChatChangeMatch[], state: ChatState, makeId: () => string): ChatChange[] {
+  const byLoop = new Map<string, ChatChange>();
+  for (const c of found) {
+    const l = state.loops.find((x) => x.id === c.loop) ?? state.loops.find((x) => fold(x.name) === fold(c.loop) || fold(x.title) === fold(c.loop));
+    if (!l || !c.text || c.text.length > CHAT_LIMITS.changeLength) continue;
+    if ((l.instructions ?? '').trim() === c.text) continue;
+    byLoop.set(l.id, { id: makeId(), kind: 'loop-instructions', loop: l.id, loopName: l.title || l.name, text: c.text, before: l.instructions ?? '', baseRev: l.instructionsRev, status: 'proposed' });
+  }
+  return [...byLoop.values()].slice(0, CHAT_LIMITS.changesPerAnswer);
 }
 
 const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
@@ -311,6 +405,18 @@ export function chatFacts(state: ChatState, now: number): string {
   lines.push('', '### Open feedback requests (questions agents asked the person)');
   if (!asks.length) lines.push('None.');
   for (const f of asks.slice(0, 30)) lines.push(`- [[feedback:${f.id}]] "${clip(f.title, 120)}" from ${f.agentName}: ${f.status}, asked ${when(f.createdAt)}`);
+  return lines.join('\n');
+}
+
+/** Each loop's whole instructions, for a chat that may change them. */
+export function chatLoopInstructions(state: ChatState): string {
+  const lines = ['### Loop instructions in force (the text a change replaces)'];
+  if (!state.loops.length) lines.push('None.');
+  for (const l of state.loops) {
+    const text = l.instructions?.trim();
+    lines.push('', `#### [[loop:${l.id}]] "${l.title || l.name}", revision ${l.instructionsRev}`);
+    lines.push(text ? (text.length > CHAT_LIMITS.changeLength ? `${text.slice(0, CHAT_LIMITS.changeLength)}\n(cut short here)` : text) : '(None saved with the manager.)');
+  }
   return lines.join('\n');
 }
 

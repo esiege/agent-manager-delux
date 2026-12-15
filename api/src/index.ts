@@ -12,7 +12,7 @@ import { deleteAlert, listAlerts, saveAlert, sweepAlerts, testAlert } from './ha
 import { agentctlStatus, approvalsAck, askApprovals, requestAgentctlUpdate } from './handlers/agentctl';
 import { crashDetail, listCrashes, machineNames, postCrash, setMachineName, unrealCrash } from './handlers/crashes';
 import { ackMessage, inbox, sendMessage } from './handlers/messages';
-import { answerChat, answerCloud, askChat, chatJob, deleteChat, listChats, setChatKey } from './handlers/chat';
+import { actOnChatChange, answerChat, answerCloud, askChat, chatJob, deleteChat, listChats, setChatKey, setChatSettings } from './handlers/chat';
 import { hideAgents } from './handlers/hide';
 import { resolvePermission } from './handlers/permissions';
 import { reporting } from './handlers/reporting';
@@ -245,6 +245,8 @@ register('chatJob', 'GET', 'v1/chat/job', chatJob);
 register('answerChat', 'POST', 'v1/chat/answer', answerChat);
 register('answerCloud', 'POST', 'v1/chat/cloud', answerCloud);
 register('setChatKey', 'POST', 'v1/chat/key', setChatKey);
+register('setChatSettings', 'POST', 'v1/chat/settings', setChatSettings);
+register('actOnChatChange', 'POST', 'v1/chat/change', actOnChatChange);
 
 register('sendMessage', 'POST', 'v1/messages', sendMessage);
 register('inbox', 'POST', 'v1/inbox', inbox);

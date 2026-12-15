@@ -173,7 +173,7 @@ function cadenceSetText(loop: Loop): string {
 }
 
 /** The loop with new instructions, counted as a new revision when they differ. */
-function withInstructions(loop: Loop, text: string, by: 'agent' | 'owner', at: string): Loop {
+export function withInstructions(loop: Loop, text: string, by: 'agent' | 'owner', at: string): Loop {
   const instructions = maskSecrets(text) || null;
   if (instructions === loop.instructions) return loop;
   // The version being replaced goes into the history, so no edit loses what was there.

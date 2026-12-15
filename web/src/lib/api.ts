@@ -3,7 +3,12 @@
 import {
   type AgentctlStatusResponse,
   type ChatAskResponse,
+  type ChatChange,
+  type ChatChangeInput,
   type ChatCloud,
+  type ChatSettings,
+  type ChatSettingsInput,
+  type ChatThread,
   type ChatResponse,
   type ChatWhere,
   type CrashDetailResponse,
@@ -241,6 +246,10 @@ export const api = {
   answerChatInCloud: (project: string, thread: string) => request<{ ok: true }>('/chat/cloud', { method: 'POST', body: { project, thread } }),
   /** Sets the API key cloud answers run on; an empty key removes it. */
   setChatKey: (key: string) => request<{ cloud: ChatCloud }>('/chat/key', { method: 'POST', body: { key } }),
+  /** Turns chat capabilities on or off; only those given change. */
+  setChatSettings: (capabilities: ChatSettingsInput['capabilities']) => request<{ settings: ChatSettings }>('/chat/settings', { method: 'POST', body: { capabilities } }),
+  /** Applies or dismisses a change an answer proposed. */
+  actOnChatChange: (input: ChatChangeInput) => request<{ thread: ChatThread; change: ChatChange }>('/chat/change', { method: 'POST', body: input }),
   deleteChat: (project: string, thread: string) => request<{ ok: true }>('/chat/delete', { method: 'POST', body: { project, thread } }),
   feedback: (signal?: AbortSignal) => request<FeedbackListResponse>('/feedback', { signal }),
   /** With tasks, the tasks their change notes name too, for the Releases tab's links. */

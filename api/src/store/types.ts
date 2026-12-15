@@ -247,6 +247,9 @@ export interface Store {
   /** The API key Chat tab answers in the cloud run on (handlers/chat.ts); null when none is set there. */
   getChatKey(): Promise<import('@agent-manager-delux/shared').ChatKeyRecord | null>;
   putChatKey(record: import('@agent-manager-delux/shared').ChatKeyRecord | null): Promise<void>;
+  /** The Chat tab's settings (its capabilities); null when never set. */
+  getChatSettings(): Promise<import('@agent-manager-delux/shared').ChatSettings | null>;
+  putChatSettings(settings: import('@agent-manager-delux/shared').ChatSettings): Promise<void>;
   putLoopDrafts(drafts: LoopDraft[]): Promise<void>;
 
   /** The owner's subscriptions (subscriptions.ts); null until first saved. */
