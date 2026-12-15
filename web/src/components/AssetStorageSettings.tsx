@@ -106,7 +106,7 @@ function DriveSetup({ view, onSaved }: { view: AssetStorageView; onSaved: (v: As
         </List.Item>
         <List.Item>
           Set up the <Anchor href="https://console.cloud.google.com/auth/overview" target="_blank">OAuth consent screen</Anchor>: External, any app name, your email. Then, under
-          Audience, press <b>Publish app</b>: while it's in Testing, Google ends the sign-in every 7 days.
+          Audience, press <b>Publish app</b>. While it's in Testing, Google says "Access blocked" to anyone not listed as a test user, and ends the sign-in every 7 days.
         </List.Item>
         <List.Item>
           Under <Anchor href="https://console.cloud.google.com/apis/credentials" target="_blank">Credentials</Anchor>, create an <b>OAuth client ID</b> of type{' '}
