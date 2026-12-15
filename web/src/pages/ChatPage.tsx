@@ -215,7 +215,9 @@ function Bubble({ message, project }: { message: ChatMessage; project: string })
 function Thread({ thread, project }: { thread: ChatThread | null; project: string }) {
   const bottom = useRef<HTMLDivElement>(null);
   const count = thread?.messages.length ?? 0;
-  useEffect(() => bottom.current?.scrollIntoView({ block: 'end' }), [count, thread?.pending, thread?.id]);
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ block: 'end' });
+  }, [count, thread?.pending, thread?.id]);
   if (!thread) {
     return (
       <Stack align="center" justify="center" h="100%" gap={4} py="xl">
@@ -269,7 +271,9 @@ export function ChatPage() {
   const threads = useMemo(() => data?.threads ?? [], [data]);
   const projects = data?.projects ?? [];
   const thread = threads.find((t) => t.id === threadId) ?? null;
-  useEffect(() => setWaiting(threads.some((t) => t.pending)), [threads]);
+  useEffect(() => {
+    setWaiting(threads.some((t) => t.pending));
+  }, [threads]);
 
   // No project picked yet: the one with the latest session.
   useEffect(() => {
