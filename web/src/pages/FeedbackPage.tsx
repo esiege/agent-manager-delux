@@ -432,9 +432,7 @@ export function FeedbackPage() {
   const findRequest = (id: string) => byId.get(id);
 
   async function uploadAnswerMedia(f: Feedback, file: File) {
-    const type = mediaTypeOf(file);
-    if (!type) throw new Error(`${file.name} isn't a picture, clip or sound`);
-    return (await api.addAnswerMedia(f.id, file, type)).stored;
+    return (await api.addAnswerMedia(f.id, file, mediaTypeOf(file))).stored;
   }
 
   return (

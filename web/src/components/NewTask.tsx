@@ -77,7 +77,7 @@ export function NewTask({
       let failed = 0;
       for (const p of pictures) {
         try {
-          added = (await api.addTaskMedia(added.project, added.key, p.file, mediaTypeOf(p.file) ?? p.file.type)).task;
+          added = (await api.addTaskMedia(added.project, added.key, p.file, mediaTypeOf(p.file))).task;
         } catch (e) {
           failed++;
           notifyError(e, `Added ${added.key}, but ${p.file.name} didn't attach`);

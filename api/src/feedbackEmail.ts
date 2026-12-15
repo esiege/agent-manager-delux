@@ -53,6 +53,7 @@ function mediaBlock(f: Feedback, m: FeedbackMedia, links: FeedbackEmailLinks, hr
     const img = `<img src="${esc(url)}" alt="${esc(m.name ?? 'Picture')}" width="100%" style="max-width:560px;border-radius:6px;border:1px solid ${BORDER};display:block">`;
     return `<div style="margin:0 0 12px">${href ? `<a href="${esc(href)}">${img}</a>` : img}${cap}</div>`;
   }
+  if (m.kind === 'file') return `<div style="margin:0 0 12px">${button(url, `Download ${esc(m.name ?? 'file')}`)}${cap}</div>`;
   const verb = m.kind === 'audio' ? 'Listen to' : 'Watch';
   return `<div style="margin:0 0 12px">${button(url, `&#9654; ${verb} ${esc(m.name ?? m.kind)}`)}${cap}</div>`;
 }
@@ -79,7 +80,7 @@ function questionBlock(f: Feedback, q: FeedbackQuestion, links: FeedbackEmailLin
         m && m.kind === 'image'
           ? `<img src="${esc(links.media(m.id))}" alt="" width="100%" style="max-width:260px;border-radius:4px;display:block;margin-bottom:4px">${capLine}`
           : capLine;
-      const clip = m && m.kind !== 'image' ? `<div>${button(links.media(m.id), `&#9654; ${m.kind === 'audio' ? 'Listen' : 'Watch'}`)}</div>` : '';
+      const clip = m && m.kind !== 'image' ? `<div>${button(links.media(m.id), `&#9654; ${m.kind === 'audio' ? 'Listen' : m.kind === 'file' ? 'Download' : 'Watch'}`)}</div>` : '';
       parts.push(
         `<a href="${esc(href)}" style="display:block;border:1px solid ${BORDER};border-radius:8px;padding:10px 12px;margin:0 0 8px;text-decoration:none;color:#222222">${pic}<span style="font-weight:600">${q.multiple ? '&#9744;' : '&#9675;'} ${esc(o.label)}</span>${rec}${detail}</a>${clip}`,
       );

@@ -244,7 +244,7 @@ function PlaytestNotes({
     const taken: NoteDraft['pictures'] = [];
     for (const file of files) {
       const type = mediaTypeOf(file);
-      const why = !type || !type.startsWith('image/') ? `${file.name}: attach a picture (PNG, JPEG, WebP or GIF)` : whyNotAttach(file);
+      const why = !type.startsWith('image/') ? `${file.name}: attach a picture (PNG, JPEG, WebP or GIF)` : whyNotAttach(file);
       if (why) {
         notifyError(new Error(why), "Can't attach that file");
         continue;
@@ -282,7 +282,7 @@ function PlaytestNotes({
         const [held] = (await api.addReleaseNotes(release.id, [noteText(d)], true)).feedback;
         if (!held) throw new Error("The note wasn't saved");
         done.add(d);
-        for (const p of d.pictures) await api.addAnswerMedia(held.id, p.file, mediaTypeOf(p.file) ?? p.file.type);
+        for (const p of d.pictures) await api.addAnswerMedia(held.id, p.file, mediaTypeOf(p.file));
         const sent = (await api.respondFeedback({ id: held.id, action: 'send', note: noteText(d) })).feedback;
         if (waiting(sent)) waitingNote = sent;
         tasksOf([sent]);

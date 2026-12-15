@@ -48,6 +48,7 @@ import {
   IconCheck,
   IconDeviceDesktop,
   IconDeviceFloppy,
+  IconFile,
   IconFlag,
   IconHash,
   IconMail,
@@ -65,7 +66,7 @@ import Markdown from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { agentPath, STATE_COLOR, STATE_LABEL } from '../lib/labels';
-import { MEDIA_ACCEPT, whyNotAttach } from '../lib/media';
+import { whyNotAttach } from '../lib/media';
 import { notifyError } from '../lib/notify';
 import { PRIORITY_COLOR } from '../lib/tasks';
 import { formatAbsolute } from '../lib/time';
@@ -119,8 +120,25 @@ function Caption({ text }: { text: string | undefined }) {
   );
 }
 
+function fileSize(bytes: number): string {
+  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
 function Clip({ m, mediaUrl, caption }: { m: FeedbackMedia; mediaUrl: MediaUrl; caption?: string }) {
   const src = mediaUrl(m.id);
+  if (m.kind === 'file') {
+    return (
+      <Stack gap={2}>
+        <Anchor href={src} download={m.name ?? true} size="sm" style={{ overflowWrap: 'anywhere' }}>
+          <Group gap={4} wrap="nowrap" component="span">
+            <IconFile size={16} aria-hidden />
+            {m.name ?? 'File'} ({fileSize(m.bytes)})
+          </Group>
+        </Anchor>
+        <Caption text={caption} />
+      </Stack>
+    );
+  }
   if (m.kind === 'video') {
     return (
       <Stack gap={2}>
@@ -431,7 +449,7 @@ function AttachmentList({
               </a>
             ) : (
               <a href={src} target="_blank" rel="noopener noreferrer" className="am-feedback-attachment-clip">
-                {m.kind === 'video' ? <IconVideo size={16} aria-hidden /> : <IconMusic size={16} aria-hidden />}
+                {m.kind === 'video' ? <IconVideo size={16} aria-hidden /> : m.kind === 'file' ? <IconFile size={16} aria-hidden /> : <IconMusic size={16} aria-hidden />}
               </a>
             )}
             <Text size="xs" truncate="end" maw={120} title={m.name ?? undefined}>
@@ -1084,7 +1102,7 @@ export function FeedbackCard({
 
           <Group justify="space-between" wrap="wrap" gap="xs">
             <Group gap="xs" wrap="wrap">
-              <FileButton onChange={(files) => void attach(files)} accept={MEDIA_ACCEPT} multiple disabled={busy !== null}>
+              <FileButton onChange={(files) => void attach(files)} multiple disabled={busy !== null}>
                 {(props) => (
                   <Tooltip label="Pictures, clips or sounds of your own. You can also paste or drop them on the card.">
                     <Button {...props} variant="subtle" color="gray" size="compact-xs" leftSection={<IconPaperclip size={14} />}>
