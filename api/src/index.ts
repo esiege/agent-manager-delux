@@ -32,7 +32,8 @@ import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './han
 import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, deleteReleaseNote, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from './handlers/releases';
 import { linkFeedbackTasks } from './handlers/feedbackTasks';
 import { addTestRuns, listTestRuns } from './handlers/testRuns';
-import { addAssetPart, assetFile, assetFromFeedback, createAsset, deleteAsset, finishAsset, listAssets, updateAsset } from './handlers/assets';
+import { addAssetPart, assetFile, assetFromFeedback, createAsset, deleteAsset, finishAsset, listAssets, moveAsset, updateAsset } from './handlers/assets';
+import { connectDrive, driveCallback, getAssetStorage, saveAssetStorage, syncDriveNow } from './handlers/assetStorage';
 import {
   addAnswerMedia,
   addFeedbackMedia,
@@ -209,6 +210,12 @@ register('updateAsset', 'POST', 'v1/assets/update', updateAsset);
 register('deleteAsset', 'POST', 'v1/assets/delete', deleteAsset);
 register('assetFromFeedback', 'POST', 'v1/assets/from-feedback', assetFromFeedback);
 register('assetFile', 'GET', 'v1/assets/file', assetFile);
+register('moveAsset', 'POST', 'v1/assets/move', moveAsset);
+register('getAssetStorage', 'GET', 'v1/assets/storage', getAssetStorage);
+register('saveAssetStorage', 'POST', 'v1/assets/storage', saveAssetStorage);
+register('connectDrive', 'GET', 'v1/assets/drive/connect', connectDrive);
+register('driveCallback', 'GET', 'v1/assets/drive/callback', driveCallback);
+register('syncDrive', 'POST', 'v1/assets/drive/sync', syncDriveNow);
 
 register('listTestRuns', 'GET', 'v1/tests', listTestRuns);
 register('addTestRuns', 'POST', 'v1/tests', addTestRuns);

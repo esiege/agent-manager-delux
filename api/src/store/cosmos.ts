@@ -54,6 +54,7 @@ import {
   PERF_SESSION_RETENTION_SECONDS,
   REPORTING_RETENTION_DAYS,
   RETENTION_DAYS,
+  type AssetStorageRecord,
   type MessageFilter,
   type Store,
   type StoredKey,
@@ -665,6 +666,13 @@ export class CosmosStore implements Store {
   listAssets() {
     return this.query<Asset>('assets', 'SELECT * FROM c', []);
   }
+  async getAssetStorage() {
+    const doc = await this.read<{ id: string; record: AssetStorageRecord }>('settings', ASSET_STORAGE_ID, ASSET_STORAGE_ID);
+    return doc?.record ?? null;
+  }
+  async putAssetStorage(record: AssetStorageRecord) {
+    await (await this.c('settings')).items.upsert({ id: ASSET_STORAGE_ID, record });
+  }
   async getLoopDrafts() {
     const doc = await this.read<{ id: string; drafts: LoopDraft[] }>('settings', LOOP_DRAFTS_ID, LOOP_DRAFTS_ID);
     return doc?.drafts ?? [];
@@ -729,6 +737,7 @@ const LOCK_LABELS_ID = 'lock-labels';
 const PROJECT_SETTINGS_ID = 'project-settings';
 const LOOP_DRAFTS_ID = 'loop-drafts';
 const CHAT_KEY_ID = 'chat-key';
+const ASSET_STORAGE_ID = 'asset-storage';
 const CHAT_SETTINGS_ID = 'chat-settings';
 type ChatKeyRecord = import('@agent-manager-delux/shared').ChatKeyRecord;
 type ChatSettings = import('@agent-manager-delux/shared').ChatSettings;

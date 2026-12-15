@@ -12,6 +12,7 @@ import {
 import {
   ActionIcon,
   Alert,
+  Anchor,
   Autocomplete,
   Badge,
   Button,
@@ -55,6 +56,7 @@ import {
   IconVolume,
 } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from 'react';
+import { Link } from 'react-router';
 import { PageHeader } from '../components/PageHeader';
 import { PictureViewer } from '../components/PictureViewer';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
@@ -66,6 +68,7 @@ const load = (signal: AbortSignal) => api.assets(signal);
 const ALL = '*';
 
 function fileSize(bytes: number): string {
+  if (bytes === 0) return '0 KB';
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   if (bytes < 1024 ** 3) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
@@ -350,11 +353,12 @@ function AssetMenu({ asset, onEdit, onDelete }: { asset: Asset; onEdit: () => vo
 }
 
 function Meta({ asset }: { asset: Asset }) {
-  const bits = [clock(asset.duration), fileSize(asset.bytes), asset.project ?? ''].filter(Boolean);
+  const bits = [clock(asset.duration), fileSize(asset.bytes), asset.project ?? '', asset.storage === 'drive' ? 'Drive' : ''].filter(Boolean);
   return (
     <Text size="xs" c="dimmed" truncate>
       {bits.join(' · ')}
       {asset.source.type === 'feedback' ? ' · from feedback' : ''}
+      {asset.moving ? ` · moving, ${Math.round((asset.moving.sent / asset.bytes) * 100)}%` : ''}
     </Text>
   );
 }
@@ -449,6 +453,7 @@ function EditAsset({ asset, categories, projects, onClose, onSaved }: { asset: A
         <TagsInput label="Tags" value={tags} onChange={setTags} maxTags={ASSET_LIMITS.tags} clearable />
         <Textarea label="Notes" autosize minRows={2} value={notes} onChange={(e) => setNotes(e.currentTarget.value)} maxLength={ASSET_LIMITS.notesLength} />
         <Text size="xs" c="dimmed">
+          {asset.storage === 'drive' ? 'In Google Drive: a new category moves the file to that subfolder. ' : ''}
           {asset.fileName} · {asset.contentType} · added by {asset.by} on {new Date(asset.createdAt).toLocaleDateString()}
           {asset.source.type === 'feedback' ? ` · from the feedback request "${asset.source.title}"` : ''}
         </Text>
@@ -608,7 +613,21 @@ export function AssetsPage() {
           )}
           {data && (
             <Text size="xs" c="dimmed">
-              {ready.length} files · {fileSize(totalBytes)} · kept in {data.storage === 'azure' ? "the manager's Azure storage" : 'a local folder'} until deleted
+              {ready.length} files · {fileSize(totalBytes)} · new files go to{' '}
+              {data.storage === 'drive' ? 'Google Drive' : data.storage === 'azure' ? "the manager's Azure storage" : 'a local folder'} (
+              <Anchor component={Link} to="/settings#asset-storage" size="xs">
+                change
+              </Anchor>
+              )
+              {data.drive && (
+                <>
+                  {' · '}
+                  <Anchor href={data.drive.folderUrl} target="_blank" size="xs">
+                    Drive folder
+                  </Anchor>
+                  {data.drive.error ? ` · Drive: ${data.drive.error}` : ''}
+                </>
+              )}
             </Text>
           )}
         </Group>

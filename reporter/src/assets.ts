@@ -7,7 +7,7 @@ import { basename, join, resolve } from 'node:path';
 import { ASSET_KINDS, assetTypeFromName, type Asset, type AssetKind, type AssetsResponse, type AssetWriteResponse } from '@agent-manager-delux/shared';
 import { UsageError, type ParsedArgs } from './args';
 import type { Config } from './config';
-import { get, getFile, post, postFile } from './send';
+import { get, post, postFile, SendError } from './send';
 
 export const ASSETS_USAGE =
   'Usage: agentctl assets [list] [--category <name>] [--kind audio|video|image|other] [--game <name>] [--json] | ' +
@@ -23,6 +23,43 @@ export function assetLine(a: Asset): string {
 
 /** A long video takes a while to come down or go up. */
 const FILE_TIMEOUT_MS = 30 * 60_000;
+
+/**
+ * Downloads an asset's file. The API sends the whole file from Azure storage, but a file in Google
+ * Drive a part at a time, so this asks for the rest with Range until it has all of it.
+ */
+export async function downloadAsset(config: Config, id: string, total: number): Promise<Buffer> {
+  const parts: Buffer[] = [];
+  let have = 0;
+  while (have < total || parts.length === 0) {
+    let res: Response;
+    try {
+      res = await fetch(`${config.url}/api/v1/assets/file?${new URLSearchParams({ id, download: '1' }).toString()}`, {
+        headers: { 'x-agent-manager-key': config.key, range: `bytes=${have}-` },
+        signal: AbortSignal.timeout(FILE_TIMEOUT_MS),
+      });
+    } catch (e) {
+      throw new SendError(`Could not reach ${config.url}: ${(e as Error).message}`);
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      let error = `HTTP ${res.status}`;
+      try {
+        error = (JSON.parse(text) as { error?: string }).error ?? error;
+      } catch {
+        // Not JSON.
+      }
+      throw new SendError(error, res.status);
+    }
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.length === 0) break;
+    parts.push(bytes);
+    have += bytes.length;
+    // A plain 200 is the whole file.
+    if (res.status === 200) break;
+  }
+  return Buffer.concat(parts);
+}
 
 export async function assetsCommand(args: ParsedArgs, config: () => Config): Promise<void> {
   const { positional, flags } = args;
@@ -58,7 +95,7 @@ export async function assetsCommand(args: ParsedArgs, config: () => Config): Pro
     if (!asset) throw new UsageError(`No asset with id ${id}: list them with agentctl assets`);
     const folder = resolve(flags.save ?? '.');
     mkdirSync(folder, { recursive: true });
-    const bytes = await getFile(config(), `/assets/file?${new URLSearchParams({ id, download: '1' }).toString()}`, FILE_TIMEOUT_MS);
+    const bytes = await downloadAsset(config(), id, asset.bytes);
     const file = join(folder, basename(asset.fileName));
     writeFileSync(file, bytes);
     console.log(`Saved ${asset.name} to ${file} (${size(bytes.length)})`);

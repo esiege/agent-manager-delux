@@ -1,7 +1,10 @@
 // The Assets tab (shared/src/assets.ts): music, sound effects, pictures and videos for a game
 // project. The owner and agents (with a machine key) list, add and download them. Files go up in
-// parts, so a long video fits under the hosting's request cap, and come down straight from
-// storage through a short-lived signed address, so they stream and seek without passing through here.
+// parts, so a long video fits under the hosting's request cap and time limit. Each file is in the
+// manager's own storage or in Google Drive (assetStorage.ts): new ones go where Settings says, and
+// POST /assets/move carries one across, a part at a time. From the manager's Azure storage a file
+// comes down straight from there through a short-lived signed address, so it streams and seeks
+// without passing through here; from Drive (or a folder off Azure) it's served from here, a part at a time.
 
 import { randomUUID } from 'node:crypto';
 import {
@@ -11,24 +14,36 @@ import {
   cleanCategory,
   defaultAssetCategory,
   type Asset,
+  type AssetMoveResponse,
   type AssetsResponse,
+  type AssetStorage,
   type AssetWriteResponse,
   type Feedback,
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, ok, query, readJson, type Ctx, type Handler, type Req, type Res } from '../http';
-import { BlobMediaStore, type MediaStore } from '../store/media';
+import { BlobMediaStore, type MediaFile, type MediaRange, type MediaStore } from '../store/media';
+import type { AssetStorageRecord } from '../store/types';
+import { categoryFolder, driveFor, driveSummary, loadStorage, mustDrive, storageOf, syncDrive, withDrive } from './assetStorage';
 import { fileName as cleanFileName, parseRange } from './feedback';
 
 const MAX_BODY = 16 * 1024;
 const ID = /^[0-9a-f-]{36}$/;
 /** How long a signed address to a file works. */
 const READ_SECONDS = 2 * 3600;
-/** Served through the API (off Azure): at most this much per answer, so a big video never sits in memory whole. */
+/** Served through the API: at most this much per answer, so a big video never sits in memory whole. */
 const SERVE_CHUNK = 8 * 1024 * 1024;
 
-function store(ctx: Ctx): MediaStore {
-  if (!ctx.assetMedia) throw new HttpError(503, "Asset storage isn't set up on this Agent Manager Delux (no BLOB_ACCOUNT)");
+/** An asset as stored: with the Drive upload session its parts go to, which never leaves the API. */
+type Stored = Asset & { driveSession?: string };
+
+function out(a: Stored): Asset {
+  const { driveSession: _session, ...rest } = a;
+  return rest;
+}
+
+function manager(ctx: Ctx): MediaStore {
+  if (!ctx.assetMedia) throw new HttpError(503, "The manager's asset storage isn't set up here (no BLOB_ACCOUNT); use Google Drive in Settings");
   return ctx.assetMedia;
 }
 
@@ -46,7 +61,7 @@ function assetId(value: unknown): string {
   return value;
 }
 
-async function mustGet(ctx: Ctx, id: string): Promise<Asset> {
+async function mustGet(ctx: Ctx, id: string): Promise<Stored> {
   const found = await ctx.store.getAsset(id);
   if (!found) throw new HttpError(404, `No asset with id ${id}`);
   return found;
@@ -99,25 +114,65 @@ async function roomForOne(ctx: Ctx) {
   if ((await ctx.store.listAssets()).length >= ASSET_LIMITS.count) throw new HttpError(409, `The manager holds at most ${ASSET_LIMITS.count} assets; delete some first`);
 }
 
-/** GET /api/v1/assets: every asset, for the owner or a machine key. */
+/** Where new files go now: Drive when Settings says so, else the manager's storage (which must be there). */
+function target(ctx: Ctx, rec: AssetStorageRecord): AssetStorage {
+  if (rec.use === 'drive') {
+    mustDrive(rec);
+    return 'drive';
+  }
+  manager(ctx);
+  return 'manager';
+}
+
+/** Starts a Drive upload of the asset's file into its category's folder. */
+async function driveSession(ctx: Ctx, rec: AssetStorageRecord, a: Asset): Promise<string> {
+  const drive = mustDrive(rec);
+  return withDrive(ctx, async () => drive.client.startUpload(a.fileName, a.contentType, a.bytes, await categoryFolder(drive, a.category)));
+}
+
+/** Reads a range of the asset's file from wherever it is. */
+async function read(ctx: Ctx, rec: AssetStorageRecord, a: Asset, range?: MediaRange): Promise<MediaFile | null> {
+  if (storageOf(a) === 'drive') {
+    const drive = mustDrive(rec);
+    return withDrive(ctx, () => drive.client.get(a.driveFileId!, range));
+  }
+  return manager(ctx).get(fileOf(a.id), range);
+}
+
+/** Removes the asset's file from wherever it is: Drive files go to Drive's trash. */
+async function removeFile(ctx: Ctx, rec: AssetStorageRecord, a: Asset): Promise<void> {
+  if (storageOf(a) === 'drive') {
+    const drive = driveFor(rec);
+    // Not connected: the file stays in Drive, and comes back if Drive is connected again.
+    if (drive && a.driveFileId) await withDrive(ctx, () => drive.client.trash(a.driveFileId!));
+    return;
+  }
+  if (ctx.assetMedia) await ctx.assetMedia.delete(fileOf(a.id));
+}
+
+/** GET /api/v1/assets: every asset, for the owner or a machine key; the Drive folder is read first (once a minute). */
 export const listAssets: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
-  const assets = (await ctx.store.listAssets()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const rec = await loadStorage(ctx);
+  await syncDrive(ctx, rec, false);
+  const assets = ((await ctx.store.listAssets()) as Stored[]).map(out).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const res: AssetsResponse = {
     now: ctx.now().toISOString(),
     assets,
-    storage: !ctx.assetMedia ? null : ctx.assetMedia instanceof BlobMediaStore ? 'azure' : 'folder',
+    storage: rec.use === 'drive' && driveFor(rec) ? 'drive' : !ctx.assetMedia ? null : ctx.assetMedia instanceof BlobMediaStore ? 'azure' : 'folder',
+    drive: driveSummary(rec),
   };
   return ok(res);
 };
 
 /**
  * POST /api/v1/assets {fileName, contentType, bytes, name?, category?, project?, tags?, notes?, duration?}:
- * starts an upload. Send the file in parts of ASSET_LIMITS.partBytes to /assets/part, then /assets/done.
+ * starts an upload. Send the file in parts of ASSET_LIMITS.partBytes to /assets/part, in order, then /assets/done.
  */
 export const createAsset: Handler = async (req, ctx) => {
   const by = await writer(req, ctx);
-  store(ctx);
+  const rec = await loadStorage(ctx);
+  const storage = target(ctx, rec);
   const b = obj(readJson(req, MAX_BODY));
   const fileName = cleanFileName(text(b, 'fileName', ASSET_LIMITS.nameLength) ?? null);
   if (!fileName) throw new HttpError(400, "fileName is required: the file's name");
@@ -130,7 +185,7 @@ export const createAsset: Handler = async (req, ctx) => {
   const kind = assetKind(contentType);
   const seconds = duration(b);
   const now = ctx.now().toISOString();
-  const asset: Asset = {
+  const asset: Stored = {
     id: randomUUID(),
     project: project(b) ?? null,
     name: text(b, 'name', ASSET_LIMITS.nameLength) || fileName.replace(/\.[A-Za-z0-9]+$/, ''),
@@ -144,16 +199,18 @@ export const createAsset: Handler = async (req, ctx) => {
     source: { type: 'upload' },
     status: 'uploading',
     ...(seconds !== undefined ? { duration: seconds } : {}),
+    storage,
     by,
     createdAt: now,
     updatedAt: now,
   };
+  if (storage === 'drive') asset.driveSession = await driveSession(ctx, rec, asset);
   await ctx.store.putAsset(asset);
-  const res: AssetWriteResponse & { parts: number; partBytes: number } = { asset, parts: partsOf(bytes), partBytes: ASSET_LIMITS.partBytes };
+  const res: AssetWriteResponse & { parts: number; partBytes: number } = { asset: out(asset), parts: partsOf(bytes), partBytes: ASSET_LIMITS.partBytes };
   return ok(res, 201);
 };
 
-/** POST /api/v1/assets/part?id=&part=<0, 1, 2...>: one part of the file, as the body. */
+/** POST /api/v1/assets/part?id=&part=<0, 1, 2...>: one part of the file, as the body. Parts go in order. */
 export const addAssetPart: Handler = async (req, ctx) => {
   await writer(req, ctx);
   const q = query(req);
@@ -165,28 +222,39 @@ export const addAssetPart: Handler = async (req, ctx) => {
   const bytes = req.raw ?? Buffer.from(req.body, 'utf8');
   const expected = index === parts - 1 ? asset.bytes - index * ASSET_LIMITS.partBytes : ASSET_LIMITS.partBytes;
   if (bytes.length !== expected) throw new HttpError(400, `Part ${index} must be ${expected} bytes; it was ${bytes.length}`);
-  await store(ctx).putPart(fileOf(asset.id), index, bytes);
+  if (storageOf(asset) === 'drive') {
+    if (!asset.driveSession) throw new HttpError(409, 'That upload has no Drive session; start it again');
+    const drive = mustDrive(await loadStorage(ctx));
+    const fileId = await withDrive(ctx, () => drive.client.putChunk(asset.driveSession!, index * ASSET_LIMITS.partBytes, bytes, asset.bytes));
+    if (fileId) await ctx.store.putAsset({ ...asset, driveFileId: fileId });
+  } else {
+    await manager(ctx).putPart(fileOf(asset.id), index, bytes);
+  }
   return ok({ ok: true, part: index, parts });
 };
 
-/** POST /api/v1/assets/done {id}: every part is there; joins them and the asset shows. */
+/** POST /api/v1/assets/done {id}: every part is there; the asset shows. */
 export const finishAsset: Handler = async (req, ctx) => {
   await writer(req, ctx);
   const asset = await mustGet(ctx, assetId(obj(readJson(req, MAX_BODY)).id));
-  if (asset.status === 'ready') return ok({ asset } satisfies AssetWriteResponse);
-  let size: number;
-  try {
-    size = await store(ctx).commitParts(fileOf(asset.id), partsOf(asset.bytes), asset.contentType);
-  } catch (e) {
-    throw new HttpError(409, `The upload isn't complete: ${(e as Error).message}`);
+  if (asset.status === 'ready') return ok({ asset: out(asset) } satisfies AssetWriteResponse);
+  if (storageOf(asset) === 'drive') {
+    if (!asset.driveFileId) throw new HttpError(409, "The upload isn't complete: Google Drive hasn't had the last part");
+  } else {
+    let size: number;
+    try {
+      size = await manager(ctx).commitParts(fileOf(asset.id), partsOf(asset.bytes), asset.contentType);
+    } catch (e) {
+      throw new HttpError(409, `The upload isn't complete: ${(e as Error).message}`);
+    }
+    if (size !== asset.bytes) throw new HttpError(409, `The parts add up to ${size} bytes, not ${asset.bytes}; send them again`);
   }
-  if (size !== asset.bytes) throw new HttpError(409, `The parts add up to ${size} bytes, not ${asset.bytes}; send them again`);
-  const next: Asset = { ...asset, status: 'ready', updatedAt: ctx.now().toISOString() };
+  const next: Stored = { ...out(asset), status: 'ready', updatedAt: ctx.now().toISOString() };
   await ctx.store.putAsset(next);
-  return ok({ asset: next } satisfies AssetWriteResponse);
+  return ok({ asset: out(next) } satisfies AssetWriteResponse);
 };
 
-/** POST /api/v1/assets/update {id, name?, category?, project?, tags?, notes?, duration?} */
+/** POST /api/v1/assets/update {id, name?, category?, project?, tags?, notes?, duration?}: a new category moves a Drive file to its folder. */
 export const updateAsset: Handler = async (req, ctx) => {
   await writer(req, ctx);
   const b = obj(readJson(req, MAX_BODY));
@@ -198,7 +266,7 @@ export const updateAsset: Handler = async (req, ctx) => {
   const t = tags(b);
   const notes = text(b, 'notes', ASSET_LIMITS.notesLength);
   const seconds = duration(b);
-  const next: Asset = {
+  const next: Stored = {
     ...asset,
     ...(name !== undefined ? { name } : {}),
     ...(cat !== undefined ? { category: await category(ctx, cat, asset.category) } : {}),
@@ -208,16 +276,18 @@ export const updateAsset: Handler = async (req, ctx) => {
     ...(seconds !== undefined ? { duration: seconds } : {}),
     updatedAt: ctx.now().toISOString(),
   };
+  const drive = storageOf(asset) === 'drive' && asset.driveFileId && next.category !== asset.category ? driveFor(await loadStorage(ctx)) : null;
+  if (drive) await withDrive(ctx, async () => drive.client.moveTo(asset.driveFileId!, await categoryFolder(drive, next.category)));
   await ctx.store.putAsset(next);
-  return ok({ asset: next } satisfies AssetWriteResponse);
+  return ok({ asset: out(next) } satisfies AssetWriteResponse);
 };
 
-/** POST /api/v1/assets/delete {id}: the asset and its file. */
+/** POST /api/v1/assets/delete {id}: the asset and its file (a Drive file goes to Drive's trash). */
 export const deleteAsset: Handler = async (req, ctx) => {
   await writer(req, ctx);
   const id = assetId(obj(readJson(req, MAX_BODY)).id);
-  await mustGet(ctx, id);
-  await store(ctx).delete(fileOf(id));
+  const asset = await mustGet(ctx, id);
+  await removeFile(ctx, await loadStorage(ctx), asset);
   await ctx.store.deleteAsset(id);
   return ok({ ok: true });
 };
@@ -236,15 +306,17 @@ export const assetFromFeedback: Handler = async (req, ctx) => {
   const m = f && [...f.media, ...(f.answerMedia ?? [])].find((x) => x.id === mediaId);
   if (!f || !m) throw new HttpError(404, 'No such feedback file');
   const kept = (await ctx.store.listAssets()).find((a) => a.source.type === 'feedback' && a.source.mediaId === mediaId);
-  if (kept) return ok({ asset: kept } satisfies AssetWriteResponse);
+  if (kept) return ok({ asset: out(kept) } satisfies AssetWriteResponse);
   if (!ctx.media) throw new HttpError(503, "Feedback files aren't set up here");
+  const rec = await loadStorage(ctx);
+  const storage = target(ctx, rec);
   const file = await ctx.media.get(`${f.id}/${m.id}`);
   if (!file) throw new HttpError(404, 'The file is gone: it may have aged out');
   await roomForOne(ctx);
   const kind = assetKind(m.contentType);
   const now = ctx.now().toISOString();
   const caption = m.name ? f.captions?.[m.name] : undefined;
-  const asset: Asset = {
+  const asset: Stored = {
     id: randomUUID(),
     project: project(b) ?? f.project ?? null,
     name: text(b, 'name', ASSET_LIMITS.nameLength) || caption?.slice(0, ASSET_LIMITS.nameLength) || m.name?.replace(/\.[A-Za-z0-9]+$/, '') || f.title.slice(0, ASSET_LIMITS.nameLength),
@@ -257,18 +329,80 @@ export const assetFromFeedback: Handler = async (req, ctx) => {
     notes: '',
     source: { type: 'feedback', feedbackId: f.id, mediaId: m.id, title: f.title },
     status: 'ready',
+    storage,
     by,
     createdAt: now,
     updatedAt: now,
   };
-  await store(ctx).put(fileOf(asset.id), file.bytes, asset.contentType);
+  if (storage === 'drive') {
+    // Feedback files are at most 25 MB: one part.
+    const session = await driveSession(ctx, rec, asset);
+    const drive = mustDrive(rec);
+    const fileId = await withDrive(ctx, () => drive.client.putChunk(session, 0, file.bytes, file.size));
+    if (!fileId) throw new HttpError(502, 'Google Drive didn\'t finish the upload');
+    asset.driveFileId = fileId;
+  } else {
+    await manager(ctx).put(fileOf(asset.id), file.bytes, asset.contentType);
+  }
   await ctx.store.putAsset(asset);
-  return ok({ asset } satisfies AssetWriteResponse, 201);
+  return ok({ asset: out(asset) } satisfies AssetWriteResponse, 201);
+};
+
+/**
+ * POST /api/v1/assets/move {id}: carries one part of the asset's file to the storage Settings
+ * picks (manager or Drive). Call it again until `done`; the old copy goes once the new one is whole.
+ */
+export const moveAsset: Handler = async (req, ctx) => {
+  await writer(req, ctx);
+  const asset = await mustGet(ctx, assetId(obj(readJson(req, MAX_BODY)).id));
+  if (asset.status !== 'ready') throw new HttpError(409, "That asset's upload hasn't finished");
+  const rec = await loadStorage(ctx);
+  const to = target(ctx, rec);
+  const from = storageOf(asset);
+  if (from === to) {
+    const settled: Stored = { ...out(asset), moving: undefined };
+    if (asset.moving) await ctx.store.putAsset(settled);
+    return ok({ asset: out(settled), done: true } satisfies AssetMoveResponse);
+  }
+  // A move toward the other storage (Settings changed mid-way), or a Drive session lost: start over.
+  let sent = asset.moving?.to === to ? asset.moving.sent : 0;
+  if (to === 'drive' && !asset.driveSession) sent = 0;
+  const end = Math.min(asset.bytes, sent + ASSET_LIMITS.partBytes);
+  const chunk = await read(ctx, rec, asset, { start: sent, end: end - 1 });
+  if (!chunk) throw new HttpError(404, "The file is gone from where it was kept; delete the asset");
+  if (chunk.bytes.length !== end - sent) throw new HttpError(502, `Read ${chunk.bytes.length} bytes of the file, not ${end - sent}; try again`);
+  let next: Stored;
+  if (to === 'drive') {
+    const session = sent === 0 ? await driveSession(ctx, rec, asset) : asset.driveSession!;
+    const drive = mustDrive(rec);
+    const fileId = await withDrive(ctx, () => drive.client.putChunk(session, sent, chunk.bytes, asset.bytes));
+    if (fileId) {
+      await removeFile(ctx, rec, asset);
+      next = { ...out(asset), storage: 'drive', driveFileId: fileId, moving: undefined };
+    } else {
+      next = { ...asset, driveSession: session, moving: { to, sent: end } };
+    }
+  } else {
+    const store = manager(ctx);
+    await store.putPart(fileOf(asset.id), sent / ASSET_LIMITS.partBytes, chunk.bytes);
+    if (end === asset.bytes) {
+      const size = await store.commitParts(fileOf(asset.id), partsOf(asset.bytes), asset.contentType);
+      if (size !== asset.bytes) throw new HttpError(502, `The moved file is ${size} bytes, not ${asset.bytes}; move it again`);
+      await removeFile(ctx, rec, asset);
+      next = { ...out(asset), storage: 'manager', driveFileId: undefined, moving: undefined };
+    } else {
+      next = { ...out(asset), moving: { to, sent: end } };
+    }
+  }
+  next.updatedAt = ctx.now().toISOString();
+  await ctx.store.putAsset(next);
+  return ok({ asset: out(next), done: !next.moving } satisfies AssetMoveResponse);
 };
 
 /**
  * GET /api/v1/assets/file?id=&download=1: the file. From Azure storage the answer is a redirect to
- * a signed address there; off Azure it's served from here, a part at a time, with Range support.
+ * a signed address there. From Drive or a local folder it's served from here, a part at a time,
+ * with Range support; a big Drive file downloaded in the browser goes to Drive's own download.
  */
 export const assetFile: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
@@ -276,20 +410,27 @@ export const assetFile: Handler = async (req, ctx) => {
   const asset = await mustGet(ctx, assetId(q.get('id')));
   if (asset.status !== 'ready') throw new HttpError(409, "That asset's upload hasn't finished");
   const download = q.get('download') === '1' || !assetInline(asset.contentType);
-  const s = store(ctx);
-  const url = s.readUrl(fileOf(asset.id), { contentType: asset.contentType, download: download ? asset.fileName : undefined, seconds: READ_SECONDS });
-  if (url) return { status: 302, body: null, headers: { location: url, 'cache-control': 'private, max-age=1800' } };
-  return serveLocal(req, s, asset, download);
+  const rec = await loadStorage(ctx);
+  if (storageOf(asset) === 'manager') {
+    const url = manager(ctx).readUrl(fileOf(asset.id), { contentType: asset.contentType, download: download ? asset.fileName : undefined, seconds: READ_SECONDS });
+    if (url) return { status: 302, body: null, headers: { location: url, 'cache-control': 'private, max-age=1800' } };
+  } else if (download && !req.headers.get('range') && !req.headers.get('x-agent-manager-key') && asset.bytes > SERVE_CHUNK) {
+    return { status: 302, body: null, headers: { location: `https://drive.google.com/uc?${new URLSearchParams({ export: 'download', id: asset.driveFileId! }).toString()}` } };
+  }
+  // Off Azure (a local run), a download in the browser comes whole.
+  const whole = download && storageOf(asset) === 'manager' && !req.headers.get('x-agent-manager-key');
+  return serve(req, (range) => read(ctx, rec, asset, range), asset, download, whole);
 };
 
-async function serveLocal(req: Req, s: MediaStore, asset: Asset, download: boolean): Promise<Res> {
+async function serve(req: Req, get: (range?: MediaRange) => Promise<MediaFile | null>, asset: Asset, download: boolean, whole: boolean): Promise<Res> {
   const asked = parseRange(req.headers.get('range'), asset.bytes);
-  const range = asked ? { start: asked.start, end: Math.min(asked.end, asked.start + SERVE_CHUNK - 1) } : asset.bytes > SERVE_CHUNK ? null : undefined;
-  if (range === null && !download) {
-    // A big file asked for whole, to show: answer its start, as a part, so players page through it.
-    return serveLocal({ ...req, headers: new Headers({ range: 'bytes=0-' }) }, s, asset, download);
-  }
-  const file = await s.get(fileOf(asset.id), range ?? undefined);
+  // A big file asked for whole comes as its first part: players and agentctl ask for the rest.
+  const range = asked
+    ? { start: asked.start, end: Math.min(asked.end, asked.start + SERVE_CHUNK - 1) }
+    : asset.bytes > SERVE_CHUNK && !whole
+      ? { start: 0, end: SERVE_CHUNK - 1 }
+      : undefined;
+  const file = await get(range);
   if (!file) throw new HttpError(404, 'The file is gone');
   const headers: Record<string, string> = {
     'content-type': asset.contentType,

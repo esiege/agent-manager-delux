@@ -46,6 +46,7 @@ import {
   PERF_SESSION_RETENTION_SECONDS,
   REPORTING_RETENTION_DAYS,
   RETENTION_DAYS,
+  type AssetStorageRecord,
   type MessageFilter,
   type Store,
   type StoredKey,
@@ -89,6 +90,7 @@ export interface Snapshot {
   lockLabels?: LockLabel[];
   calendar?: CalendarEvent[];
   assets?: Asset[];
+  assetStorage?: AssetStorageRecord | null;
   machineNames?: Record<string, string>;
   projectSettings?: ProjectSettingsRecord[];
   releaseSettings?: ReleaseSettingsRecord[];
@@ -124,6 +126,7 @@ export class MemoryStore implements Store {
   private lockLabels: LockLabel[] = [];
   private readonly calendar = new Map<string, CalendarEvent>();
   private readonly assets = new Map<string, Asset>();
+  private assetStorage: AssetStorageRecord | null = null;
   private machineNames: Record<string, string> = {};
   private projectSettings: ProjectSettingsRecord[] = [];
   private releaseSettings: ReleaseSettingsRecord[] = [];
@@ -163,6 +166,7 @@ export class MemoryStore implements Store {
       this.lockLabels = snap.lockLabels ?? [];
       for (const e of snap.calendar ?? []) this.calendar.set(e.id, e);
       for (const a of snap.assets ?? []) this.assets.set(a.id, a);
+      this.assetStorage = snap.assetStorage ?? null;
       for (const t of snap.testRuns ?? []) this.testRuns.set(t.id, t);
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
@@ -214,6 +218,7 @@ export class MemoryStore implements Store {
       lockLabels: this.lockLabels,
       calendar: [...this.calendar.values()],
       assets: [...this.assets.values()],
+      assetStorage: this.assetStorage,
       testRuns: [...this.testRuns.values()],
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
@@ -582,6 +587,13 @@ export class MemoryStore implements Store {
   }
   async listAssets() {
     return structuredClone([...this.assets.values()]);
+  }
+  async getAssetStorage() {
+    return this.assetStorage ? structuredClone(this.assetStorage) : null;
+  }
+  async putAssetStorage(record: AssetStorageRecord) {
+    this.assetStorage = structuredClone(record);
+    this.save();
   }
   async getProjectSettings() {
     return structuredClone(this.projectSettings);

@@ -13,7 +13,7 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { INSTRUCTIONS_UPDATED, INSTRUCTIONS_VERSION } from '@agent-manager-delux/shared';
-import { IconChevronLeft, IconChevronRight, IconLogout } from '@tabler/icons-react';
+import { IconChevronDown, IconChevronRight, IconLogout } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { FlashTargets } from '../lib/flash';
@@ -73,15 +73,21 @@ export function AppLayout() {
   const { headerTone } = useSiteTheme();
   const { visible } = useNavTabs();
   const items = navItems(visible);
-  // One group is open at a time: the one holding the page you're on, until you open another.
+  // Any groups can be open at once, and stay so in this browser; going to a page opens its group.
   const currentGroup = items.find((item) => item.kind === 'group' && item.tabs.some((tab) => isCurrent(tab.to, pathname)));
   const currentGroupId = currentGroup?.kind === 'group' ? currentGroup.group.id : null;
-  const [openGroup, setOpenGroup] = useState<NavGroupId | null>(currentGroupId);
-  useEffect(() => setOpenGroup(currentGroupId), [currentGroupId, pathname]);
+  const [openGroups, setOpenGroups] = useState<NavGroupId[]>(loadOpenGroups);
+  const changeOpen = (next: NavGroupId[]) => {
+    setOpenGroups(next);
+    saveOpenGroups(next);
+  };
+  useEffect(() => {
+    if (currentGroupId) setOpenGroups((open) => (open.includes(currentGroupId) ? open : (saveOpenGroups([...open, currentGroupId]), [...open, currentGroupId])));
+  }, [currentGroupId, pathname]);
   useRememberedFilters();
 
   return (
-    <AppShell header={{ height: 127 }} padding={{ base: 'sm', sm: 'md' }}>
+    <AppShell header={{ height: 140 }} padding={{ base: 'sm', sm: 'md' }}>
       <AppShell.Header withBorder={false} className="am-header" data-tone={headerTone}>
         <Box h="100%" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
           {/* The logo sits close to the corner, as far from the top as from the left; the rest of the row stays centered. */}
@@ -121,8 +127,10 @@ export function AppLayout() {
                   tabs={item.tabs}
                   pathname={pathname}
                   openFeedback={openFeedback}
-                  open={openGroup === item.group.id}
-                  onToggle={() => setOpenGroup(openGroup === item.group.id ? null : item.group.id)}
+                  open={openGroups.includes(item.group.id)}
+                  onToggle={() =>
+                    changeOpen(openGroups.includes(item.group.id) ? openGroups.filter((g) => g !== item.group.id) : [...openGroups, item.group.id])
+                  }
                 />
               ),
             )}
@@ -150,6 +158,26 @@ function WaitingBadge({ count }: { count: number }) {
   );
 }
 
+const OPEN_GROUPS_KEY = 'am:navOpenGroups';
+
+/** The header groups open in this browser. */
+function loadOpenGroups(): NavGroupId[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(OPEN_GROUPS_KEY) ?? '[]');
+    return Array.isArray(saved) ? saved.filter((g): g is NavGroupId => typeof g === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveOpenGroups(groups: NavGroupId[]) {
+  try {
+    localStorage.setItem(OPEN_GROUPS_KEY, JSON.stringify(groups));
+  } catch {
+    // Private mode: open for this page only.
+  }
+}
+
 /** Whether a tab is the page open now (or a page under it). */
 function isCurrent(to: string, pathname: string): boolean {
   return to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`);
@@ -171,8 +199,8 @@ function TabLink({ tab, openFeedback }: { tab: NavTab; openFeedback: number }) {
 }
 
 /**
- * A group of tabs in the header: its name, and when open its tabs right after it in the row, laid
- * out like the others. Closed, it shows the open page's name when that page is in it.
+ * A group of tabs in the header. Closed, it's one tab with the group's name (or the open page's,
+ * when that page is in it). Open, its name sits small above its tabs, and pressing it closes it.
  */
 function NavGroupSection({
   group,
@@ -190,40 +218,45 @@ function NavGroupSection({
   onToggle: () => void;
 }) {
   const current = tabs.find((tab) => isCurrent(tab.to, pathname));
-  const closedLabel = current && !open ? current.label : group.label;
-  const Icon = current && !open ? current.icon : group.icon;
   const feedback = tabs.some((tab) => tab.to === '/feedback') ? openFeedback : 0;
   const id = `am-nav-group-${group.id}`;
-  return (
-    <div className="am-nav-section" data-open={open || undefined}>
-      <button
-        type="button"
-        className="am-nav-link am-nav-group"
-        aria-expanded={open}
-        aria-controls={id}
-        aria-current={current && !open ? 'page' : undefined}
-        onClick={onToggle}
-      >
-        <span className="am-nav-inner">
-          <Icon className="am-nav-icon" size={16} stroke={1.75} aria-hidden />
-          <span className="am-nav-label" data-label={closedLabel}>
-            {closedLabel}
-          </span>
-          {!open && <WaitingBadge count={feedback} />}
-          {open ? (
-            <IconChevronLeft className="am-nav-icon" size={14} stroke={2} aria-hidden />
-          ) : (
-            <IconChevronRight className="am-nav-icon" size={14} stroke={2} aria-hidden />
-          )}
-        </span>
-      </button>
-      {open && (
+  if (open) {
+    return (
+      <div className="am-nav-section" data-open>
+        <button type="button" className="am-nav-caption" aria-expanded aria-controls={id} onClick={onToggle} title={`Close ${group.label}`}>
+          {group.label}
+          <IconChevronDown size={11} stroke={2.25} aria-hidden />
+        </button>
         <div id={id} className="am-nav-group-tabs" role="group" aria-label={group.label}>
           {tabs.map((tab) => (
             <TabLink key={tab.to} tab={tab} openFeedback={openFeedback} />
           ))}
         </div>
-      )}
+      </div>
+    );
+  }
+  const label = current ? current.label : group.label;
+  const Icon = current ? current.icon : group.icon;
+  return (
+    <div className="am-nav-section">
+      <button
+        type="button"
+        className="am-nav-link am-nav-group"
+        aria-expanded={false}
+        aria-controls={id}
+        aria-current={current ? 'page' : undefined}
+        onClick={onToggle}
+        title={current ? `${group.label}: open its tabs` : undefined}
+      >
+        <span className="am-nav-inner">
+          <Icon className="am-nav-icon" size={16} stroke={1.75} aria-hidden />
+          <span className="am-nav-label" data-label={label}>
+            {label}
+          </span>
+          <WaitingBadge count={feedback} />
+          <IconChevronRight className="am-nav-icon" size={14} stroke={2} aria-hidden />
+        </span>
+      </button>
     </div>
   );
 }

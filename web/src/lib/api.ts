@@ -27,6 +27,9 @@ import {
   type AlertsResponse,
   type AssetCreateInput,
   type AssetFromFeedbackInput,
+  type AssetMoveResponse,
+  type AssetStorageInput,
+  type AssetStorageView,
   type AssetsResponse,
   type TestRunsResponse,
   type AssetUpdateInput,
@@ -288,6 +291,12 @@ export const api = {
   finishAsset: (id: string) => request<AssetWriteResponse>('/assets/done', { method: 'POST', body: { id } }),
   updateAsset: (input: AssetUpdateInput) => request<AssetWriteResponse>('/assets/update', { method: 'POST', body: input }),
   deleteAsset: (id: string) => request<{ ok: true }>('/assets/delete', { method: 'POST', body: { id } }),
+  /** Moves one part of an asset's file to the storage Settings picks; call again until done. */
+  moveAsset: (id: string) => request<AssetMoveResponse>('/assets/move', { method: 'POST', body: { id } }),
+  assetStorage: (signal?: AbortSignal) => request<AssetStorageView>('/assets/storage', { signal }),
+  saveAssetStorage: (input: AssetStorageInput) => request<AssetStorageView>('/assets/storage', { method: 'POST', body: input }),
+  /** Reads the Drive folder now, for files added there. */
+  syncDrive: () => request<AssetStorageView>('/assets/drive/sync', { method: 'POST', body: {} }),
   /** Keeps a feedback request's file as an asset (once: a second call answers the same asset). */
   assetFromFeedback: (input: AssetFromFeedbackInput) => request<AssetWriteResponse>('/assets/from-feedback', { method: 'POST', body: input }),
   calendar: (signal?: AbortSignal) => request<CalendarResponse>('/calendar', { signal }),
@@ -397,6 +406,9 @@ export function taskMediaUrl(project: string, key: string, mediaId: string): str
 export function feedbackMediaUrl(feedbackId: string, mediaId: string): string {
   return `${API_BASE}/feedback/media?${new URLSearchParams({ id: feedbackId, media: mediaId }).toString()}`;
 }
+
+/** Where the browser goes to allow Google Drive; Google sends it back to Settings. */
+export const DRIVE_CONNECT_URL = `${API_BASE}/assets/drive/connect`;
 
 /** An asset's file, for <img>, <video> or <audio>, or a download. The API sends the browser on to storage. */
 export function assetFileUrl(id: string, download = false): string {
