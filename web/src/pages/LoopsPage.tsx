@@ -57,7 +57,7 @@ import {
   loopAsks,
   type TokenUsage,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, FocusTrap, Group, Indicator, Loader, Menu, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, FocusTrap, Group, Indicator, Menu, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAdjustmentsHorizontal, IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExclamationMark, IconExternalLink, IconFilePlus, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { IconArrowUp, IconChevronDown, IconChevronRight, IconCrown, IconListNumbers, IconPlaylistAdd, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
@@ -75,6 +75,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
+import { askInChatPath } from '../lib/askInChat';
 import { flashState } from '../lib/flash';
 import { agentPath, modelLabel } from '../lib/labels';
 import { settingLabel, switchedModel, type ModelSwitch } from '../lib/loopModel';
@@ -1948,50 +1949,14 @@ function FinishedWork({ loop }: { loop: LoopView }) {
 
 const PROBLEM_COLOR = { error: 'red', warning: 'orange' } as const;
 
-/** This instance of a problem: its title and the run it follows, so a new stall is a new question. */
-const problemKey = (loop: LoopView, problem: LoopProblem) => `${problem.title}|${loop.runs[0]?.id ?? 'none'}`;
-
 /**
- * What's wrong with a loop and the manager's guess at why, from its numbers. Ask why puts the
- * question to the loop's own agent (a fresh read-only session when its session can't take
- * messages), and the answer shows here, under the problem it was about.
+ * What's wrong with a loop and the manager's guess at why, from its numbers. Ask why opens the Chat
+ * tab with the question about it, sent as a new chat, so the answer and any follow-up are there.
  */
 function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: LoopProblem; onChanged: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const key = problemKey(loop, problem);
-  // The key names the run the problem follows, so a run that starts after you asked (often because you
-  // asked) changes it: fall back to the latest Ask why of the last day, so the question doesn't vanish.
-  const now = Date.now();
-  const comments = [...loop.comments].reverse();
-  const asked =
-    comments.find((c) => c.problem?.key === key) ?? comments.find((c) => c.problem && now - Date.parse(c.repliedAt ?? c.at) < ASK_WHY_KEPT_MS) ?? null;
-  const reviews = loop.reviews ?? [];
-  const review =
-    reviews.find((r) => r.problem?.key === key) ??
-    [...reviews].sort((a, b) => b.askedAt.localeCompare(a.askedAt)).find((r) => r.problem && now - Date.parse(r.answeredAt ?? r.askedAt) < ASK_WHY_KEPT_MS) ??
-    null;
-  const ask = async () => {
-    setBusy(true);
-    try {
-      const question =
-        `Ask why, from the Loops tab: it flags this loop as "${problem.title}". What it sees: ${problem.why.join(' ')} ` +
-        'What really happened (your session, the last run, the schedule, what it waited on)? Is that guess right, and what would stop it happening again? If something needs fixing, fix it.';
-      const res = await api.askWhy({ id: loop.id, problem: { key, title: problem.title }, question: question.slice(0, LIMITS.loopCommentLength) });
-      notifySuccess(res.delivery);
-      onChanged();
-    } catch (err) {
-      notifyError(err, "Couldn't ask");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const reviewDone = review && (review.answeredAt || review.failed);
-  // The newer of the two shows: a fresh session asked after its own session couldn't answer.
-  const showReview = Boolean(review && (!asked || review.askedAt > asked.at));
-  const showAsked = Boolean(asked && !showReview);
-  const stuck = asked ? askStuck(loop, asked, now) : null;
-  // Only a question about this very problem holds Ask again back while it waits, and only while an answer can come.
-  const waiting = (showAsked && !asked!.reply && asked!.problem?.key === key && !stuck) || (showReview && !reviewDone && review!.problem?.key === key);
+  const question =
+    `Ask why, from the Loops tab: it flags the loop "${loop.title ?? loop.name}" (${loop.agentName} on ${loop.machine}) as "${problem.title}". What it sees: ${problem.why.join(' ')} ` +
+    'What really happened (its session, the last run, the schedule, what it waited on)? Is that guess right, and what would stop it happening again?';
   return (
     <Alert
       color={PROBLEM_COLOR[problem.level]}
@@ -2012,144 +1977,15 @@ function ProblemAlert({ loop, problem, onChanged }: { loop: LoopView; problem: L
             <PermissionPrompts bare agent={{ id: loop.agentId, kind: loop.kind, machine: loop.machine, effectiveState: 'waiting', permissions: loop.agentPermissions ?? [] }} onChange={onChanged} />
           </Box>
         )}
-        {showAsked && <AskWhyAnswer loop={loop} asked={asked!} stuck={stuck} />}
-        {showReview && review && (
-          <Paper withBorder radius="sm" p="xs" mt={4} className="am-problem-answer">
-            <Text size="xs" c="dimmed">
-              Its session couldn't take the question, so a fresh read-only session on {loop.machine} looked into it, asked <RelativeTime iso={review.askedAt} size="xs" c="dimmed" />
-            </Text>
-            {review.failed ? (
-              <Text size="sm" c="red">
-                It couldn't: {review.failed}
-              </Text>
-            ) : review.answeredAt ? (
-              <ReviewSummary loopId={loop.id} reviewId={review.id} />
-            ) : (
-              <Group gap={6} mt={4}>
-                <Loader size={12} />
-                <Text size="xs">Looking into it</Text>
-              </Group>
-            )}
-          </Paper>
-        )}
         <Group gap="xs" mt={4} wrap="nowrap">
-          <Tooltip label="Asks the loop's own agent in its session; its answer shows here. When its session can't take messages, a fresh read-only session looks into it instead." multiline maw={280}>
-            <Button size="compact-xs" variant="default" loading={busy} disabled={!!waiting} onClick={() => void ask()} style={{ flexShrink: 0 }}>
-              {asked || review ? 'Ask again' : 'Ask why'}
+          <Tooltip label="Opens the Chat tab and asks there; follow up in the same chat." multiline maw={280}>
+            <Button component={Link} to={askInChatPath(loop.project, question)} size="compact-xs" variant="default" style={{ flexShrink: 0 }}>
+              Ask why
             </Button>
           </Tooltip>
         </Group>
       </Stack>
     </Alert>
-  );
-}
-
-/** Unanswered this long, a question to the loop's session stops holding Ask again back. */
-const ASK_UNANSWERED_MS = 30 * 60_000;
-
-/** Why an unanswered question to the loop's session won't get its answer, or null while it still can. */
-function askStuck(loop: LoopView, asked: LoopComment, now: number): string | null {
-  if (asked.reply) return null;
-  if (loop.agentState === 'waiting') return 'Not answered: its session is stopped on a prompt, so the question waits behind it. Ask again sends a fresh read-only session instead.';
-  if (now - Date.parse(asked.at) > ASK_UNANSWERED_MS) return 'No answer in half an hour: Ask again to ask once more.';
-  return null;
-}
-
-/** The question Ask why put to the loop's agent, and its answer when it came. */
-function AskWhyAnswer({ loop, asked, stuck = null }: { loop: LoopView; asked: LoopComment; stuck?: string | null }) {
-  const answered = asked.reply;
-  return (
-          <Paper withBorder radius="sm" p="xs" mt={4} className="am-problem-answer">
-            <Text size="xs" c="dimmed">
-              You asked {loop.agentName} why{asked.problem ? ` it was "${asked.problem.title}"` : ''} <RelativeTime iso={asked.at} size="xs" c="dimmed" />
-              {asked.sentNow ? '' : ": it gets the question at the loop's next run"}
-            </Text>
-            {answered ? (
-              <>
-                <Text size="xs" c="dimmed" mt={6}>
-                  {loop.agentName} answered {asked.repliedAt ? <RelativeTime iso={asked.repliedAt} size="xs" c="dimmed" /> : null}
-                </Text>
-                <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
-                  {answered}
-                </Text>
-              </>
-            ) : stuck ? (
-              <Text size="xs" mt={4}>
-                {stuck}
-              </Text>
-            ) : (
-              <Group gap={6} mt={4}>
-                <Loader size={12} />
-                <Text size="xs">Waiting for its answer</Text>
-              </Group>
-            )}
-          </Paper>
-  );
-}
-
-/** How long an answered Ask why stays on the card after its problem cleared. */
-const ASK_WHY_KEPT_MS = 24 * 3600_000;
-const dismissedKey = (id: string) => `am-askwhy-dismissed-${id}`;
-
-/**
- * An Ask why whose problem has cleared, often because the agent fixed it while answering: the
- * question and answer stay on the card for a day, until dismissed. Comments has them too.
- */
-function ClearedAskWhy({ loop, now }: { loop: LoopView; now: number }) {
-  const asked = [...loop.comments].reverse().find((c) => c.problem && now - Date.parse(c.repliedAt ?? c.at) < ASK_WHY_KEPT_MS) ?? null;
-  const [dismissed, setDismissed] = useState(() => (asked ? localStorage.getItem(dismissedKey(asked.id)) === '1' : false));
-  if (!asked || dismissed) return null;
-  // Asking often clears the problem itself: the question wakes the agent, and its next run ends a stall.
-  const ranAfter = [...loop.runs].reverse().find((r) => Date.parse(r.startedAt) > Date.parse(asked.at)) ?? null;
-  return (
-    <Alert
-      color={asked.reply ? 'green' : 'gray'}
-      variant="light"
-      radius="sm"
-      mb="sm"
-      icon={<IconCircleCheck size={18} />}
-      title={`${asked.problem!.title}: cleared`}
-      withCloseButton
-      closeButtonLabel="Dismiss"
-      onClose={() => {
-        localStorage.setItem(dismissedKey(asked.id), '1');
-        setDismissed(true);
-      }}
-    >
-      {ranAfter && (
-        <Text size="sm" mb={4}>
-          Asking woke it up: it started a run <RelativeTime iso={ranAfter.startedAt} size="sm" />, which cleared the warning.
-        </Text>
-      )}
-      <AskWhyAnswer loop={loop} asked={asked} />
-    </Alert>
-  );
-}
-
-/** A fresh session's answer, in short: the list leaves answers out, so it's fetched. */
-function ReviewSummary({ loopId, reviewId }: { loopId: string; reviewId: string }) {
-  const [summary, setSummary] = useState<string | null>(null);
-  useEffect(() => {
-    const ctl = new AbortController();
-    api
-      .loopReviews(loopId, ctl.signal)
-      .then((r) => setSummary(r.reviews.find((x) => x.id === reviewId)?.answer?.summary ?? null))
-      .catch(() => undefined);
-    return () => ctl.abort();
-  }, [loopId, reviewId]);
-  return summary ? (
-    <>
-      <Text size="sm" style={{ whiteSpace: 'pre-wrap' }} mt={4}>
-        {summary}
-      </Text>
-      <Text size="xs" c="dimmed">
-        The full answer, with its suggestions, is under Review.
-      </Text>
-    </>
-  ) : (
-    <Text size="xs" c="dimmed">
-      Answered: see Review.
-    </Text>
   );
 }
 
@@ -2890,7 +2726,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
       {!folded && (
       <div id={`loop-${loop.id}-body`} className="am-loop-body">
 
-      {problem ? <ProblemAlert loop={loop} problem={problem} onChanged={onChanged} /> : <ClearedAskWhy loop={loop} now={now} />}
+      {problem && <ProblemAlert loop={loop} problem={problem} onChanged={onChanged} />}
       {switched && (
         <ModelSwitchNote
           loop={loop}

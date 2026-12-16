@@ -1,7 +1,8 @@
 // The Bottlenecks tab: reports you run when you want one. Each goes through what the manager knows
 // (questions waiting on you, locks, loops' steps and idle runs, tasks, tests, agents on a prompt),
 // sizes each place time goes in hours, and names the largest. With a Claude key on the Chat tab,
-// Claude says what to do about it. The latest reports are kept to compare.
+// Claude says what to do about it. Ask why on a finding asks about it on the Chat tab. The latest
+// reports are kept to compare.
 
 import {
   BOTTLENECK_KIND_LABEL,
@@ -11,13 +12,14 @@ import {
   type BottleneckReportsResponse,
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Alert, Anchor, Badge, Button, Group, Paper, SegmentedControl, Select, Stack, Text, Title, Tooltip } from '@mantine/core';
-import { IconPlayerPlay, IconSparkles, IconTrash } from '@tabler/icons-react';
+import { IconMessageQuestion, IconPlayerPlay, IconSparkles, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime } from '../components/Time';
 import { api } from '../lib/api';
+import { askInChatPath } from '../lib/askInChat';
 import { notifyError } from '../lib/notify';
 import { formatAbsolute } from '../lib/time';
 import { useUrlState } from '../lib/urlState';
@@ -36,7 +38,18 @@ const KIND_COLOR: Record<BottleneckFinding['kind'], string> = {
 
 const hoursText = (h: number) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : `${h} h`);
 
-function Finding({ finding, max, top }: { finding: BottleneckFinding; max: number; top: boolean }) {
+/** Ask why puts this to the project's agent on the Chat tab, as a new chat to follow up in. */
+function whyQuestion(finding: BottleneckFinding, report: BottleneckReport): string {
+  const window = WINDOW_LABEL[report.days] ?? `${report.days} days`;
+  return (
+    `Ask why, from the Bottlenecks tab: over the last ${window}${finding.project ? ` in ${finding.project}` : ''}, it sizes "${finding.title}" ` +
+    `(${BOTTLENECK_KIND_LABEL[finding.kind]}) at ${hoursText(finding.hours)}.` +
+    (finding.details.length ? ` What it sees: ${finding.details.join(' ')}` : '') +
+    ' Why is this happening, is that read right, and what would cut it down?'
+  );
+}
+
+function Finding({ finding, report, max, top }: { finding: BottleneckFinding; report: BottleneckReport; max: number; top: boolean }) {
   const color = KIND_COLOR[finding.kind];
   return (
     <Paper withBorder radius="md" p="sm" style={top ? { borderColor: `var(--mantine-color-${color}-6)`, borderWidth: 2 } : undefined}>
@@ -60,11 +73,24 @@ function Finding({ finding, max, top }: { finding: BottleneckFinding; max: numbe
               {d}
             </Text>
           ))}
-          {finding.link && (
-            <Anchor component={Link} to={finding.link} size="sm">
-              Look at it
-            </Anchor>
-          )}
+          <Group gap="sm" mt={2}>
+            <Tooltip label="Opens the Chat tab and asks there; follow up in the same chat." multiline maw={280}>
+              <Button
+                component={Link}
+                to={askInChatPath(finding.project ?? report.project, whyQuestion(finding, report))}
+                size="compact-xs"
+                variant="default"
+                leftSection={<IconMessageQuestion size={14} />}
+              >
+                Ask why
+              </Button>
+            </Tooltip>
+            {finding.link && (
+              <Anchor component={Link} to={finding.link} size="sm">
+                Look at it
+              </Anchor>
+            )}
+          </Group>
         </Stack>
         <Text fw={700} size={top ? 'xl' : 'md'} style={{ whiteSpace: 'nowrap' }}>
           {hoursText(finding.hours)}
@@ -104,7 +130,7 @@ function Report({ report }: { report: BottleneckReport }) {
       {report.findings.length === 0 ? (
         <EmptyState title="Nothing slowed things down">Nothing measurable waited or failed in this window.</EmptyState>
       ) : (
-        report.findings.map((f, i) => <Finding key={f.id} finding={f} max={max} top={i === 0} />)
+        report.findings.map((f, i) => <Finding key={f.id} finding={f} report={report} max={max} top={i === 0} />)
       )}
     </Stack>
   );
