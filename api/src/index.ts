@@ -28,7 +28,7 @@ import { addTaskMedia, commentOnTask, deleteTask, addTaskCommits, importTasks, l
 import { searchTasks } from './handlers/taskSearch';
 import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskReview, commentOnProject, replyOnProject, taskProject, taskReviewJob, taskReviewLaunchAck } from './handlers/taskProjects';
 import { askTaskEstimate, saveTaskPoints, taskEstimateDone, unestimatedTasks } from './handlers/taskPoints';
-import { askLoopDraft, copyLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopDraft } from './handlers/loopDrafts';
+import { askLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopDraft } from './handlers/loopDrafts';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, deleteReleaseNote, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from './handlers/releases';
 import { linkFeedbackTasks } from './handlers/feedbackTasks';
@@ -175,7 +175,6 @@ register('saveLoopDraft', 'POST', 'v1/loops/new', saveLoopDraft);
 register('askLoopDraft', 'POST', 'v1/loops/new-asked', askLoopDraft);
 register('loopStartAck', 'POST', 'v1/loops/new-ack', loopStartAck);
 register('discardLoopDraft', 'POST', 'v1/loops/new-discard', discardLoopDraft);
-register('copyLoopDraft', 'POST', 'v1/loops/new-copy', copyLoopDraft);
 register('listProjectSettings', 'GET', 'v1/projects/settings', listProjectSettings);
 register('listSubscriptions', 'GET', 'v1/subscriptions', listSubscriptions);
 register('saveSubscriptions', 'POST', 'v1/subscriptions', saveSubscriptions);

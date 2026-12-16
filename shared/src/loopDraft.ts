@@ -75,8 +75,6 @@ export interface LoopDraftsResponse {
   projects: { project: string; machines: { machine: string; canStart: boolean; why: string | null }[] }[];
   /** Loops there are to copy from, by project and name. */
   loops?: LoopCopySource[];
-  /** Whether copying can ask Claude: the cloud has an API key (the Chat tab's, or the site's). */
-  canCopy?: boolean;
 }
 
 /** In a heartbeat's answer: start a new session for this loop, in the project's folder on this PC. */
@@ -141,9 +139,10 @@ export function leadInstructionsTemplate(goal: string, project: string | null): 
 }
 
 // ---- Copying a loop from another project ----
-// The owner picks a loop on the New loop modal; the manager asks Claude (in the cloud, on the Chat
-// tab's API key) to rewrite its instructions for the project it's copied into, from what the
-// manager knows of both projects, and to say what it kept, changed and dropped: the migration report.
+// The owner picks a loop on the New loop modal: its instructions, cadence and settings are copied
+// as they are, under a first-run section. The new loop's first run, in the new project's folder,
+// reads that project, rewrites the instructions for it, saves them without that section, and
+// posts the migration report on the Feedback tab. No cloud and no API key: the loop's own session does it.
 
 /** A loop the New loop modal offers to copy. */
 export interface LoopCopySource {
@@ -154,41 +153,10 @@ export interface LoopCopySource {
   project: string;
   lead: boolean;
   cadenceSeconds: number | null;
+  runSettings: LoopRunSettings | null;
   /** Its tagline, if any. */
   summary: string | null;
-}
-
-/** POST /api/v1/loops/new-copy, as the owner: adapt this loop for that project. */
-export interface LoopCopyInput {
-  loop: string;
-  project: string;
-  /** The goal the owner wrote for the copy, if any: it steers the rewrite. */
-  goal?: string | null;
-}
-
-/** What changed in the copy, for the owner to read before saving it. */
-export interface LoopCopyReport {
-  /** One or two sentences: what the loop does in its new project. */
-  summary: string;
-  /** What carried over as it was. */
-  kept: string[];
-  /** What was rewritten for the new project, and how. */
-  changed: string[];
-  /** What was left out, as it doesn't apply there. */
-  dropped: string[];
-  /** What the owner should check or fill in before it runs. */
-  check: string[];
-}
-
-export interface LoopCopyResponse {
-  from: { loop: string; name: string; project: string };
-  name: string;
-  goal: string;
   instructions: string;
-  cadenceSeconds: number;
-  runSettings: LoopRunSettings | null;
-  lead: boolean;
-  report: LoopCopyReport;
 }
 
 /** The cadence on offer nearest to the loop's own. */
@@ -197,76 +165,26 @@ export function nearestDraftCadence(seconds: number | null | undefined): number 
   return [...LOOP_DRAFT_CADENCES].sort((a, b) => Math.abs(a - seconds) - Math.abs(b - seconds))[0]!;
 }
 
-/** The prompt that asks Claude to adapt a loop's instructions for another project. */
-export function loopCopyPrompt(args: {
-  name: string;
-  from: string;
-  to: string;
-  instructions: string;
-  goal: string | null;
-  lead: boolean;
-  fromFacts: string;
-  toFacts: string;
-}): string {
-  return [
-    `You adapt a loop from one project to another for Agent Manager Delux. A loop is a Claude Code session that runs the same instructions on a schedule; its agent reads the instructions at the start of every run.`,
-    '',
-    `The loop "${args.name}"${args.lead ? " (the project's lead loop)" : ''} runs in the project "${args.from}". The owner wants a copy of it in "${args.to}".`,
-    args.goal ? `The owner's goal for the copy: ${args.goal}` : '',
-    '',
-    '## How to adapt it',
-    `- Keep how the loop works: its order of steps, its checks, how it proves and reports work, its use of agentctl (tasks, feedback, releases, locks, jobs), and its habits (notes file, idle runs, background builds).`,
-    `- Rewrite what names ${args.from}: its folders, files, scripts, build and test commands, engines, tools, other loops, task keys, people and features. Use what ${args.to} has, from the facts below. Where ${args.to}'s equivalent isn't known, write a short placeholder in angle brackets (<the project's test command>) and list it under "check".`,
-    `- Drop what doesn't apply to ${args.to}: steps about features, systems, loops or assets it doesn't have. Don't invent facts about ${args.to}.`,
-    `- When ${args.to} already has loops, don't let the copy take over their work: name what it must leave to them.`,
-    '- Keep the same plain, short style. No preamble, no headings the original doesn\'t have.',
-    '',
-    '## Answer',
-    'Answer with one JSON object and nothing else:',
-    '{"goal": "<one or two sentences: what the loop is for in the new project>", "instructions": "<the whole new instructions, Markdown>", "report": {"summary": "<one or two sentences>", "kept": ["<what carried over>"], "changed": ["<old> -> <new>, and why"], "dropped": ["<what was left out, and why>"], "check": ["<what the owner should check or fill in>"]}}',
-    'Each list item is one short line. Lists may be empty.',
-    '',
-    `## The loop's instructions in ${args.from}`,
-    args.instructions,
-    '',
-    `## What the manager knows of ${args.from} (the project it comes from)`,
-    args.fromFacts,
-    '',
-    `## What the manager knows of ${args.to} (the project it goes to)`,
-    args.toFacts,
-  ]
-    .filter((l, i, all) => l !== '' || all[i - 1] !== '')
-    .join('\n');
-}
+/** The heading the copied instructions start under: a loop whose instructions still have it hasn't been adapted yet. */
+export const LOOP_COPY_HEADING = '## First run: adapt this loop to ';
 
-const lines = (v: unknown): string[] =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim().slice(0, 400)).slice(0, 30) : [];
-
-/** Claude's answer to loopCopyPrompt, or why it can't be read. */
-export function parseLoopCopy(text: string): { ok: true; goal: string; instructions: string; report: LoopCopyReport } | { ok: false; error: string } {
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) return { ok: false, error: 'Claude answered without the new instructions: try again' };
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text.slice(start, end + 1));
-  } catch {
-    return { ok: false, error: "Claude's answer couldn't be read: try again" };
-  }
-  const o = (raw ?? {}) as Record<string, unknown>;
-  const instructions = typeof o.instructions === 'string' ? o.instructions.trim() : '';
-  if (!instructions) return { ok: false, error: 'Claude answered without the new instructions: try again' };
-  const r = (o.report && typeof o.report === 'object' ? o.report : {}) as Record<string, unknown>;
-  return {
-    ok: true,
-    goal: typeof o.goal === 'string' ? o.goal.trim().slice(0, 300) : '',
-    instructions,
-    report: {
-      summary: typeof r.summary === 'string' ? r.summary.trim().slice(0, 600) : '',
-      kept: lines(r.kept),
-      changed: lines(r.changed),
-      dropped: lines(r.dropped),
-      check: lines(r.check),
-    },
-  };
+/** A copied loop's first instructions: how its first run adapts them to the new project, then the loop's own. */
+export function copiedLoopInstructions(source: { name: string; project: string; instructions: string }, to: string, max = 20_000): string {
+  const from = source.project;
+  const head = [
+    `${LOOP_COPY_HEADING}${to}`,
+    `This loop is a copy of "${source.name}" from ${from}. The instructions under "Copied from ${from}" were written for ${from}, not for ${to}. In this first run, before any other work:`,
+    `1. Read ${to}: its folder, README and CLAUDE.md, its build, test and run scripts, and its other loops (agentctl loop list --game "${to}").`,
+    `2. Rewrite the copied instructions for ${to}. Keep how the loop works: its steps and their order, its checks, how it proves and reports work, its use of agentctl, its habits. Change what names ${from} (folders, files, scripts, build and test commands, engine paths, maps, other loops, task keys, features) to what ${to} has. Leave out what doesn't apply to ${to}. Don't take over work another of ${to}'s loops already does. Where ${to} has no equivalent you can find, keep the step and say so in the report.`,
+    `3. Save the result as this loop's whole instructions, without this section: write it to a file and run agentctl loop set with this loop's name and --instructions-file <file>.`,
+    `4. Post the migration report on the Feedback tab: agentctl feedback ask "Migration report: ${source.name} from ${from}" --body "<what was kept; what changed, old -> new; what was left out, and why; what the person should check>".`,
+    `Then go on with the run under the new instructions.`,
+    '',
+    `## Copied from ${from}`,
+    '',
+    '',
+  ].join('\n');
+  const body = source.instructions.trim();
+  const room = max - head.length;
+  return head + (body.length > room ? `${body.slice(0, room - 40)}\n(cut short here)` : body);
 }
