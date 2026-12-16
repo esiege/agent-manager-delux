@@ -11,6 +11,7 @@ import {
 } from '@agent-manager-delux/shared';
 import {
   ActionIcon,
+  Affix,
   Alert,
   Anchor,
   Autocomplete,
@@ -39,6 +40,10 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import {
+  IconChevronDown,
+  IconChevronRight,
+  IconChevronUp,
+  IconCircleCheckFilled,
   IconCloudUpload,
   IconDots,
   IconDownload,
@@ -76,6 +81,7 @@ const ALL = '*';
 const SHARED = '';
 /** Where the browser remembers the project picked. */
 const PROJECT_KEY = 'am:assetProject';
+const OPEN_KEY = 'am:assetOpenFolders';
 const sameProject = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
 const projectOptions = (projects: string[]) => [...projects.map((p) => ({ value: p, label: p })), { value: SHARED, label: 'Shared (no project)' }];
 /** What assets being dragged carry: their ids. */
@@ -188,33 +194,54 @@ function useUploads(onDone: () => void) {
   return { uploads, add, clear };
 }
 
-function UploadList({ uploads, onClear }: { uploads: Upload[]; onClear: () => void }) {
+/** The files being added, in a small panel in the bottom right corner (above the music bar when it shows). */
+function UploadList({ uploads, onClear, raised }: { uploads: Upload[]; onClear: () => void; raised: boolean }) {
+  const [open, setOpen] = useState(true);
   if (uploads.length === 0) return null;
-  const finished = uploads.every((u) => u.state === 'done' || u.state === 'failed');
+  const left = uploads.filter((u) => u.state !== 'done' && u.state !== 'failed').length;
+  const failed = uploads.filter((u) => u.state === 'failed').length;
+  const title = left > 0
+    ? `Adding ${left} file${left > 1 ? 's' : ''}`
+    : `${uploads.length - failed} file${uploads.length - failed === 1 ? '' : 's'} added${failed ? `, ${failed} failed` : ''}`;
   return (
-    <Paper withBorder p="sm" radius="md" mb="md">
-      <Group justify="space-between" mb={6}>
-        <Text size="sm" fw={600}>
-          {finished ? 'Added' : `Adding ${uploads.filter((u) => u.state !== 'done' && u.state !== 'failed').length} files`}
-        </Text>
-        {finished && <CloseButton size="sm" onClick={onClear} aria-label="Clear the list" />}
-      </Group>
-      <Stack gap={6}>
-        {uploads.map((u) => (
-          <div key={u.key}>
-            <Group justify="space-between" gap="xs" wrap="nowrap">
-              <Text size="xs" truncate>
-                {u.name}
-              </Text>
-              <Text size="xs" c={u.state === 'failed' ? 'red' : 'dimmed'} style={{ flexShrink: 0 }}>
-                {u.state === 'failed' ? u.error : u.state === 'done' ? 'Done' : u.state === 'waiting' ? 'Waiting' : `${fileSize(u.sent)} of ${fileSize(u.total)}`}
-              </Text>
-            </Group>
-            <Progress size="xs" value={(u.sent / u.total) * 100} color={u.state === 'failed' ? 'red' : u.state === 'done' ? 'green' : 'blue'} />
-          </div>
-        ))}
-      </Stack>
-    </Paper>
+    <Affix position={{ bottom: raised ? 88 : 16, right: 16 }} zIndex={150}>
+      <Paper withBorder shadow="lg" radius="md" w={340} style={{ overflow: 'hidden' }} aria-label="Files being added">
+        <Group justify="space-between" wrap="nowrap" px="sm" py={8} bg="var(--mantine-color-default-hover)">
+          <Text size="sm" fw={600} truncate>
+            {title}
+          </Text>
+          <Group gap={2} wrap="nowrap">
+            <ActionIcon variant="subtle" color="gray" size="sm" onClick={() => setOpen((o) => !o)} aria-label={open ? 'Collapse' : 'Expand'}>
+              {open ? <IconChevronDown size={16} /> : <IconChevronUp size={16} />}
+            </ActionIcon>
+            {left === 0 && <CloseButton size="sm" onClick={onClear} aria-label="Close" />}
+          </Group>
+        </Group>
+        {open && (
+          <Stack gap={8} p="sm" mah={260} style={{ overflowY: 'auto' }}>
+            {uploads.map((u) => (
+              <div key={u.key}>
+                <Group justify="space-between" gap="xs" wrap="nowrap">
+                  <Text size="xs" truncate>
+                    {u.name}
+                  </Text>
+                  {u.state === 'done' ? (
+                    <IconCircleCheckFilled size={16} color="var(--mantine-color-green-6)" style={{ flexShrink: 0 }} />
+                  ) : (
+                    <Text size="xs" c={u.state === 'failed' ? 'red' : 'dimmed'} style={{ flexShrink: 0 }}>
+                      {u.state === 'failed' ? u.error : u.state === 'waiting' ? 'Waiting' : `${fileSize(u.sent)} of ${fileSize(u.total)}`}
+                    </Text>
+                  )}
+                </Group>
+                {u.state !== 'done' && (
+                  <Progress size="xs" mt={2} value={(u.sent / u.total) * 100} color={u.state === 'failed' ? 'red' : 'blue'} />
+                )}
+              </div>
+            ))}
+          </Stack>
+        )}
+      </Paper>
+    </Affix>
   );
 }
 
@@ -763,7 +790,26 @@ export function AssetsPage() {
     for (const a of shown) by.set(a.category, [...(by.get(a.category) ?? []), a]);
     return [...by.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [shown, filtering, categories, category]);
-  const pictures = useMemo(() => shown.filter((a) => a.kind === 'image'), [shown]);
+  /** Folders opened by hand ("project/folder"), remembered; the rest start collapsed. */
+  const [opened, setOpened] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]') as string[]);
+    } catch {
+      return new Set();
+    }
+  });
+  const folderKey = (name: string) => `${project}/${name}`.toLowerCase();
+  // A search, a kind filter or one folder picked above shows its files without opening by hand.
+  const isOpen = (name: string) => filtering || category !== ALL || opened.has(folderKey(name));
+  const setOpen = (name: string, on: boolean) =>
+    setOpened((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(folderKey(name));
+      else next.delete(folderKey(name));
+      localStorage.setItem(OPEN_KEY, JSON.stringify([...next]));
+      return next;
+    });
+  const pictures = useMemo(() => shown.filter((a) => a.kind === 'image' && isOpen(a.category)), [shown, opened, filtering, category]); // eslint-disable-line react-hooks/exhaustive-deps
   const counts = useMemo(() => {
     const c = new Map<string, number>();
     for (const a of inProject) if (kind === ALL || a.kind === kind) c.set(a.category, (c.get(a.category) ?? 0) + 1);
@@ -791,7 +837,11 @@ export function AssetsPage() {
     }
   };
 
-  const addFiles = (files: File[], into?: string) => add(files, into ?? (category === ALL ? undefined : category), proj);
+  const addFiles = (files: File[], into?: string) => {
+    const folder = into ?? (category === ALL ? undefined : category);
+    if (folder) setOpen(folder, true);
+    add(files, folder, proj);
+  };
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setDragging(false);
@@ -975,7 +1025,7 @@ export function AssetsPage() {
           This Agent Manager Delux has no file storage set up (BLOB_ACCOUNT), so assets can't be added.
         </Alert>
       )}
-      <UploadList uploads={uploads} onClear={clear} />
+      <UploadList uploads={uploads} onClear={clear} raised={Boolean(track)} />
 
       <Stack gap="xs" mb="md">
         <Group gap="sm" wrap="wrap">
@@ -1077,6 +1127,7 @@ export function AssetsPage() {
         {groups.map(([name, items]) => {
           const sounds = items.filter((a) => a.kind === 'audio');
           const tiles = items.filter((a) => a.kind !== 'audio');
+          const open = isOpen(name);
           return (
             <section
               key={name}
@@ -1087,14 +1138,24 @@ export function AssetsPage() {
                 outlineOffset: 6,
               }}
             >
-              <Group gap="xs" mb="xs">
-                {sounds.length > 0 && tiles.length === 0 ? <IconMusic size={18} aria-hidden /> : <IconFolder size={18} aria-hidden />}
-                <Title order={2} size="h4">
-                  {name}
-                </Title>
-                <Text size="sm" c="dimmed">
-                  {items.length}
-                </Text>
+              <Group gap="xs" mb={open ? 'xs' : 0}>
+                <UnstyledButton
+                  onClick={() => setOpen(name, !open)}
+                  disabled={filtering || category !== ALL}
+                  aria-expanded={open}
+                  aria-label={`${open ? 'Collapse' : 'Expand'} the folder ${name}`}
+                >
+                  <Group gap="xs" wrap="nowrap">
+                    {open ? <IconChevronDown size={16} aria-hidden /> : <IconChevronRight size={16} aria-hidden />}
+                    {sounds.length > 0 && tiles.length === 0 ? <IconMusic size={18} aria-hidden /> : <IconFolder size={18} aria-hidden />}
+                    <Title order={2} size="h4">
+                      {name}
+                    </Title>
+                    <Text size="sm" c="dimmed">
+                      {items.length}
+                    </Text>
+                  </Group>
+                </UnstyledButton>
                 {sounds.length > 1 && (
                   <Button size="compact-xs" variant="light" leftSection={<IconPlayerPlayFilled size={12} />} onClick={() => player.play(sounds[0]!, sounds)}>
                     Play all
@@ -1138,14 +1199,14 @@ export function AssetsPage() {
                   </Text>
                 )}
               </Group>
-              {items.length === 0 && (
+              {open && items.length === 0 && (
                 <Paper withBorder radius="md" p="md" style={{ borderStyle: 'dashed' }}>
                   <Text size="sm" c="dimmed">
                     Empty. Drop files here from your computer, drag files in from other folders, or use Add files.
                   </Text>
                 </Paper>
               )}
-              {sounds.length > 0 && (
+              {open && sounds.length > 0 && (
                 <SimpleGrid cols={{ base: 1, md: 2, xl: 3 }} spacing={6} mb={tiles.length ? 'sm' : 0}>
                   {sounds.map((a) => (
                     <SoundRow
@@ -1161,7 +1222,7 @@ export function AssetsPage() {
                   ))}
                 </SimpleGrid>
               )}
-              {tiles.length > 0 && (
+              {open && tiles.length > 0 && (
                 <SimpleGrid cols={{ base: 2, sm: 3, md: 4, xl: 6 }} spacing="sm">
                   {tiles.map((a) => (
                     <Tile
