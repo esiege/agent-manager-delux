@@ -23,12 +23,20 @@ const RUNNERS: [string, RegExp][] = [
   ['gradle', /\bgradlew?(?:\.bat)?\b[^|;&]*\btest\b/],
   ['maven', /\bmvnw?\b[^|;&]*\btest\b/],
   ['gut', /\bgodot\b[^|;&]*\b(?:gut|test)/i],
+  ['unreal', /\bUnrealEditor(?:-Cmd)?(?:\.exe)?\b[^|;&]*\bAutomation\s+RunTests?\b/i],
   ['bun', /\bbun\s+test\b/],
   ['deno', /\bdeno\s+test\b/],
 ];
 
 /** A test script run through a package manager or a script of the project's own. */
-const SCRIPT = /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+|-w\s+\S+\s+run\s+)?(?:t|test(?:[:\w-]*)?)\b|\bnpm\s+(?:-\w+\s+\S+\s+)*(?:t|test)\b|\b(?:run-?tests?|test)\.(?:ps1|sh|bat|cmd|py)\b|\bmake\s+(?:test|check)\b/i;
+const SCRIPT = /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+|-w\s+\S+\s+run\s+)?(?:t|test(?:[:\w-]*)?)\b|\bnpm\s+(?:-\w+\s+\S+\s+)*(?:t|test)\b|\bmake\s+(?:test|check)\b/i;
+
+/**
+ * A project's own test script, by its name: a script file named for tests, scenarios or specs
+ * (tools/run_scenarios.ps1, test.sh, e2e-smoke.py), or a command like run_net_test or
+ * Invoke-Tests. Only counted when its output holds a summary, so a near miss costs nothing.
+ */
+const OWN_SCRIPT = /(?:^|[\s/\\&;|('"])[\w.-]*(?:tests?|scenarios?|specs?|e2e|smoke)[\w.-]*\.(?:ps1|sh|bat|cmd|py|mjs|js)\b|\b(?:run|invoke|start)[_-]?\w*?(?:tests?|scenarios?|specs?|e2e|smoke)\w*\b/i;
 
 /** Commands that only mention tests: reading, searching or committing them doesn't run them. */
 const NOT_A_RUN = /^\s*(?:git|grep|rg|cat|ls|find|sed|head|tail|echo|code|Get-Content|Select-String)\b/;
@@ -37,7 +45,7 @@ export function testRunner(command: string): string | null {
   if (NOT_A_RUN.test(command)) return null;
   if (/--(?:help|version)\b|\s-h\b/.test(command)) return null;
   for (const [name, re] of RUNNERS) if (re.test(command)) return name;
-  return SCRIPT.test(command) ? 'script' : null;
+  return SCRIPT.test(command) || OWN_SCRIPT.test(command) ? 'script' : null;
 }
 
 interface Summary {
@@ -93,6 +101,8 @@ export function readSummary(output: string): Summary | null {
   const goSkip = text.match(/^\s*--- SKIP:/gm)?.length ?? 0;
   // unittest: "Ran 12 tests in 0.1s" then "OK" or "FAILED (failures=1, errors=1)"
   const unittest = text.match(/^Ran (\d+) tests? in ([\d.]+)s\s*\n+\s*(OK|FAILED)(?: \(([^)]*)\))?/m);
+  // Unreal automation: "Test Completed. Result={Success} Name={Atomic Flip} Path={Level.AtomicFlip}"
+  const unreal = [...text.matchAll(/Test Completed\. Result=\{(\w+)\}/g)].map((m) => m[1]!.toLowerCase());
 
   if (vitest.length) {
     for (const m of vitest) {
@@ -123,6 +133,10 @@ export function readSummary(output: string): Summary | null {
     add(num(rspec[1]) - num(rspec[2]) - num(rspec[3]), num(rspec[2]), num(rspec[3]));
   } else if (goPass + goFail > 0) {
     add(goPass, goFail, goSkip);
+  } else if (unreal.length) {
+    const ok = unreal.filter((r) => r === 'success' || r === 'passed').length;
+    const skip = unreal.filter((r) => r === 'skipped' || r === 'notrun').length;
+    add(ok, unreal.length - ok - skip, skip);
   } else if (unittest) {
     const ran = num(unittest[1]);
     const bad = unittest[3] === 'FAILED' ? [...(unittest[4] ?? '').matchAll(/(?:failures|errors)=(\d+)/g)].reduce((n, m) => n + num(m[1]), 0) : 0;
@@ -158,6 +172,7 @@ function failedNames(text: string): string[] {
     /^\s*Failed\s+(\S+)\s+\[/gm, // dotnet
     /^\s*\d+\) (.+)$/gm, // mocha
     /^(?:FAIL|ERROR): (\S+ \([^)]+\))/gm, // unittest
+    /Test Completed\. Result=\{(?:Fail|Failed|Error)\}.*?Path=\{([^}]+)\}/gi, // Unreal automation
   ];
   for (const re of patterns) {
     for (const m of text.matchAll(re)) {
