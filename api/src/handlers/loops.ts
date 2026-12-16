@@ -109,6 +109,13 @@ import {
   type WorkResult,
   type WriteResponse,
   reportTitle,
+  EARLIER_REVIEWS_RULE,
+  SUGGESTION_DONE_ASK,
+  earlierFromOutcomes,
+  earlierReviewsSection,
+  loopSuggestionEffect,
+  withOutcomes,
+  type LoopReviewSuggestion as OutcomeLoopSuggestion,
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { pendingLoopDrafts, takeLoopDraft } from './loopDrafts';
@@ -118,7 +125,7 @@ import { calendarNotes } from './calendar';
 import { reviewsKeyFor, subscriptionFor } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
-import { caller, markTaskWorked, relatedNoteFor, taskId } from './tasks';
+import { caller, markTaskWorked, projectTasks, relatedNoteFor, taskId } from './tasks';
 
 const MAX_LOOPS = 500;
 const MAX_BODY = 64 * 1024;
@@ -1595,9 +1602,10 @@ export function reviewPrompt(loop: Loop, review: LoopReview): string {
       : '') +
     `## The loop's instructions${loop.instructions ? ` (revision ${loop.instructionsRev})` : ''}\n${loop.instructions ?? '(None saved with the manager. Find what the loop follows in the project: a skill, a prompt file.)'}\n\n` +
     `## What the manager has on the loop\n${review.facts}\n\n` +
+    earlierReviewsSection(review.earlier) +
     `## What the numbers show\n${review.findings.length ? review.findings.map((f, i) => `${i + 1}. [${f.severity}] ${f.title}. ${f.detail}`).join('\n') : 'Nothing stands out.'}\n\n` +
     `## Questions\n${review.questions.length ? review.questions.map((q, i) => `${i + 1}. ${q}`).join('\n') : 'None beyond the review itself.'}\n\n` +
-    `## Rules\n${REVIEW_RULES}\n\n## The answer's shape (every list may be empty)\n${REVIEW_SHAPE}`;
+    `## Rules\n${REVIEW_RULES}${review.earlier ? `\n${EARLIER_REVIEWS_RULE}` : ''}\n\n## The answer's shape (every list may be empty)\n${REVIEW_SHAPE}`;
   if (review.reviewer === 'session') {
     return (
       `You are reviewing a loop: work an AI agent repeats on a schedule in this project. The loop is ${quoted}. You are not the agent that runs it, ` +
@@ -1647,6 +1655,8 @@ async function startReview(ctx: Ctx, found: Loop, login: string, input: LoopRevi
     ...LOOP_REVIEW_QUESTIONS.filter((q) => input.questions.includes(q.id)).map((q) => q.text),
     ...(input.extra ? [maskSecrets(input.extra)] : []),
   ];
+  // What came of the loop's earlier reviews: the reviewer starts from them, and may undo what didn't work.
+  const earlier = earlierFromOutcomes(await loopReviewsWithOutcomes(ctx, found), loopReplyOf(found));
   let review: LoopReview = {
     id: randomUUID().slice(0, 8),
     by: login,
@@ -1656,6 +1666,7 @@ async function startReview(ctx: Ctx, found: Loop, login: string, input: LoopRevi
     findings,
     metrics: loopReviewMetrics(found),
     facts: maskSecrets(reviewFacts(found, others, now)),
+    ...(earlier ? { earlier: maskSecrets(earlier) } : {}),
     launch: null,
     sentNow: false,
     deliveredAt: null,
@@ -1760,13 +1771,27 @@ export const loopReviewJob: Handler = async (req, ctx) => {
   return ok(body);
 };
 
+/** The answer to the comment a suggestion was asked in. */
+const loopReplyOf = (loop: Loop) => (s: OutcomeLoopSuggestion) => {
+  const c = loop.comments.find((x) => x.id === s.commentId);
+  return c ? { reply: c.reply, repliedAt: c.repliedAt } : null;
+};
+
+/** The loop's reviews, each suggestion with where it has got to (done once the tasks it was filed as are) and its effect on the loop since. */
+async function loopReviewsWithOutcomes(ctx: Ctx, loop: Loop): Promise<LoopReview[]> {
+  const reviews = loop.reviews ?? [];
+  if (!reviews.some((r) => r.answer?.suggestions.some((s) => s.state === 'asked'))) return reviews;
+  const tasks = loop.project ? await projectTasks(ctx, loop.project) : [];
+  return withOutcomes(reviews, tasks, loopReplyOf(loop), (r, from, until) => loopSuggestionEffect(loop, r.metrics, from, until));
+}
+
 /** GET /api/v1/loops/reviews?id=<loop>: the loop's reviews in full (GET /loops leaves their answers out). */
 export const loopReviews: Handler = async (req, ctx) => {
   requireOwner(req, ctx);
   const id = query(req).get('id') ?? '';
   if (!LOOP_ID.test(id)) throw new HttpError(400, 'id is required: the loop');
   const loop = await loopOr404(ctx, id);
-  return ok({ reviews: loop.reviews ?? [] });
+  return ok({ reviews: await loopReviewsWithOutcomes(ctx, loop) });
 };
 
 /** POST /api/v1/loops/review-cancel {"id","review"}: the owner takes a review off the loop (one still waiting, or an old one). */
@@ -1845,7 +1870,8 @@ export const actOnReviewSuggestion: Handler = async (req, ctx) => {
       `From the review of ${review.answeredAt?.slice(0, 10) ?? 'this loop'}, please do this:\n\n${suggestion.text}` +
       `${suggestion.why ? `\n\nWhy: ${suggestion.why}` : ''}${suggestion.saves ? `\nIt should save: ${suggestion.saves}` : ''}` +
       `${suggestion.refs?.length ? `\nWhere: ${suggestion.refs.join(', ')}` : ''}` +
-      `\n\nCheck it against the code first; if it turns out wrong or not worth it, say why instead. When it's done, answer with what changed.`;
+      `${suggestion.undoes ? `\nIt undoes suggestion ${suggestion.undoes} of an earlier review.` : ''}` +
+      `\n\nCheck it against the code first; if it turns out wrong or not worth it, say why instead. ${SUGGESTION_DONE_ASK}`;
     const posted = await postOwnerComment(ctx, found, owner.login, text.slice(0, LIMITS.loopCommentLength), now);
     // It names its review, so the review's comments fold into one line on the Loops tab.
     loop = { ...posted.loop, comments: posted.loop.comments.map((c) => (c.id === posted.comment.id ? { ...c, review: review.id } : c)) };
@@ -1861,7 +1887,7 @@ export const actOnReviewSuggestion: Handler = async (req, ctx) => {
   const answer = { ...review.answer, suggestions: review.answer.suggestions.map((s, i) => (i === input.index ? changed : s)) };
   loop = withReview(loop, { ...review, answer }, at);
   await ctx.store.putLoop(loop);
-  return ok({ loop: (await view(ctx, [loop]))[0]!, reviews: loop.reviews ?? [], delivery });
+  return ok({ loop: (await view(ctx, [loop]))[0]!, reviews: await loopReviewsWithOutcomes(ctx, loop), delivery });
 };
 
 /** POST /api/v1/loops/delete {"id"}: the owner removes a loop and its history. */

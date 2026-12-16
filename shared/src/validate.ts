@@ -1354,6 +1354,8 @@ function reviewSuggestions(raw: unknown, warnings: string[]): LoopReviewSuggesti
     if (kind) out.kind = kind;
     const refs = reviewRefs(obj.refs, at, warnings);
     if (refs) out.refs = refs;
+    const undoes = typeof obj.undoes === 'string' ? obj.undoes.trim().slice(0, 20) : '';
+    if (undoes) out.undoes = undoes;
     return out;
   });
 }
@@ -1826,6 +1828,8 @@ function taskReviewSuggestions(raw: unknown, warnings: string[]): TaskReviewSugg
     }
     const refs = reviewRefs(obj.refs, at, warnings);
     if (refs) out.refs = refs;
+    const undoes = typeof obj.undoes === 'string' ? obj.undoes.trim().slice(0, 20) : '';
+    if (undoes) out.undoes = undoes;
     return out;
   });
 }
@@ -1926,6 +1930,8 @@ function lockReviewSuggestions(raw: unknown, warnings: string[]): LockReviewSugg
     if (about) out.about = about;
     const refs = reviewRefs(obj.refs, at, warnings);
     if (refs) out.refs = refs;
+    const undoes = typeof obj.undoes === 'string' ? obj.undoes.trim().slice(0, 20) : '';
+    if (undoes) out.undoes = undoes;
     return out;
   });
 }
@@ -2028,6 +2034,8 @@ function testReviewAnswer(raw: Record<string, unknown>, warnings: string[]): Tes
       }
       const refs = reviewRefs(obj.refs, at, warnings);
       if (refs) out.refs = refs;
+      const undoes = typeof obj.undoes === 'string' ? obj.undoes.trim().slice(0, 20) : '';
+      if (undoes) out.undoes = undoes;
       return out;
     }),
     answers: reviewList(raw.answers, 'answers', 30, warnings).map((a, i) => {

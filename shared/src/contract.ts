@@ -2715,6 +2715,11 @@ export interface LoopReviewSuggestion {
   stateAt?: string;
   /** The comment that asked for it; its reply says it's done. */
   commentId?: string;
+  /** The earlier suggestion it takes back, by its number there ("1.3"): earlier reviews are given numbered. */
+  undoes?: string;
+  /** In the reviews the owner reads only: where it has got to (done once the tasks it was filed as are), and its effect since. */
+  progress?: import('./reviewOutcome').SuggestionProgress | null;
+  effect?: import('./reviewOutcome').SuggestionEffect | null;
 }
 
 export interface LoopReviewAnswer {
@@ -2752,6 +2757,8 @@ export interface LoopReview {
   metrics: LoopReviewMetrics;
   /** The manager's numbers on the loop as text, sent with the questions. Empty in lists (GET /loops). */
   facts: string;
+  /** What came of the earlier reviews of the same item, as the reviewer was told it. Missing on the first, and on reviews from before. */
+  earlier?: string;
   /** For a fresh session: when its PC's heartbeat took the order, and how starting it went. */
   launch?: { sentAt: string | null; status: 'started' | 'failed' | null; reason: string | null } | null;
   /** For the loop's own agent: posted into the session when asked (messages on), or not. */

@@ -86,6 +86,11 @@ export interface LockReviewSuggestion {
   reply?: string | null;
   repliedBy?: string | null;
   repliedAt?: string | null;
+  /** The earlier suggestion it takes back, by its number there ("1.3"): earlier reviews are given numbered. */
+  undoes?: string;
+  /** In the reviews the owner reads only: where it has got to (done once the tasks it was filed as are), and its effect since. */
+  progress?: import('./reviewOutcome').SuggestionProgress | null;
+  effect?: import('./reviewOutcome').SuggestionEffect | null;
 }
 
 export interface LockReviewAnswer {
@@ -114,6 +119,8 @@ export interface LockReview {
   metrics: LockReviewMetrics;
   /** The manager's numbers on the locks as text, sent with the questions. */
   facts: string;
+  /** What came of the earlier reviews of the same item, as the reviewer was told it. Missing on the first, and on reviews from before. */
+  earlier?: string;
   /** The groups of jobs the facts name by id, for a suggestion that names some as one lock. */
   groups: LockReviewGroup[];
   /** The PC asked to start the reviewer, and the session whose folder it reads. */

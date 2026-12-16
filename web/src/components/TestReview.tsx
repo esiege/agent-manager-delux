@@ -5,6 +5,7 @@
 // skipped. See shared/src/testReview.ts.
 
 import {
+  TEST_RUNS_TO_COMPARE,
   TEST_REVIEW_DAYS,
   TEST_REVIEW_KINDS,
   TEST_REVIEW_QUESTIONS,
@@ -27,6 +28,7 @@ import { notifyError, notifySuccess } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
 import { Findings, Part, Refs } from './LoopReview';
 import { RelativeTime } from './Time';
+import { AnswerLine, EffectTable, UndoesBadge, filedNotDone, suggestionDoneAt } from './SuggestionOutcome';
 
 const POLL_MS = 30_000;
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
@@ -319,15 +321,17 @@ function suggestionTally(r: TestReview): string {
   const all = r.answer?.suggestions ?? [];
   if (!all.length) return 'no suggestions';
   let done = 0;
+  let filed = 0;
   let waiting = 0;
   let skipped = 0;
   for (const s of all) {
     if (s.state === 'skipped') skipped++;
-    else if (s.state === 'asked' && s.reply) done++;
+    else if (s.state === 'asked' && s.reply && suggestionDoneAt(s, s.repliedAt)) done++;
+    else if (filedNotDone(s)) filed++;
     else if (s.state === 'asked') waiting++;
   }
-  const open = all.length - done - waiting - skipped;
-  const parts = [done && `${done} done`, waiting && `${waiting} asked`, skipped && `${skipped} skipped`, open && `${open} not acted on`].filter(Boolean);
+  const open = all.length - done - filed - waiting - skipped;
+  const parts = [done && `${done} done`, filed && `${filed} filed as tasks`, waiting && `${waiting} asked`, skipped && `${skipped} skipped`, open && `${open} not acted on`].filter(Boolean);
   return `${plural(all.length, 'suggestion')}: ${parts.join(', ')}`;
 }
 
@@ -395,7 +399,8 @@ function Suggestion({ project, review, index, s, onReviews }: { project: string;
       setBusy(null);
     }
   };
-  const done = s.state === 'asked' && s.reply;
+  // Done once the change is in: an answer that filed it as tasks isn't, until they are.
+  const done = s.state === 'asked' && s.reply && suggestionDoneAt(s, s.repliedAt);
   const asked = s.askedLoop === null ? 'A session of the project' : 'The lead loop';
   return (
     <div className="am-review-suggestion" data-state={done ? 'done' : s.state}>
@@ -428,6 +433,7 @@ function Suggestion({ project, review, index, s, onReviews }: { project: string;
                 {KIND_LABEL[s.kind]}
               </Badge>
             )}
+            <UndoesBadge undoes={s.undoes} />
             {s.loops?.map((l) => (
               <Badge key={l} size="sm" variant="light" color="gray" tt="none">
                 {l}
@@ -435,10 +441,12 @@ function Suggestion({ project, review, index, s, onReviews }: { project: string;
             ))}
           </Group>
           <Refs refs={s.refs} source={review.source} />
-          {s.state === 'asked' && (
-            <Text size="xs" mt={6} c={s.reply ? 'teal' : 'violet'} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-              {s.reply ? `Done. ${s.repliedBy ?? 'The agent'}: ${withoutMoney(s.reply)}` : `${asked} was asked to do it. Its answer shows here.`}
-            </Text>
+          {s.state === 'asked' && <AnswerLine reply={s.reply} by={s.repliedBy ?? 'The agent'} progress={s.progress} waiting={`${asked} was asked to do it. Its answer shows here.`} />}
+          {s.effect && (
+            <EffectTable
+              effect={s.effect}
+              tooSoon={s.effect.until ? 'Too few test runs between this being done and the next review to show its effect.' : `Its effect shows once ${TEST_RUNS_TO_COMPARE} test runs have come in since it was done.`}
+            />
           )}
         </div>
         <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>

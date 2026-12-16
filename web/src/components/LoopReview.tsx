@@ -16,6 +16,7 @@ import {
   loopFindings,
   type LoopAsk,
   loopReviewMetrics,
+  loopSuggestionEffect,
   reviewTokens,
   percent,
   shortSpan,
@@ -37,6 +38,7 @@ import { api } from '../lib/api';
 import { diffLines, foldDiff } from '../lib/diff';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { RelativeTime } from './Time';
+import { AnswerLine, EffectTable, UndoesBadge, filedNotDone, suggestionDoneAt } from './SuggestionOutcome';
 
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
 const SEVERITY_COLOR = { high: 'red', medium: 'orange', low: 'gray' } as const;
@@ -508,14 +510,20 @@ function suggestionTally(loop: LoopView, review: LoopReview): string {
   const all = review.answer?.suggestions ?? [];
   if (!all.length) return 'no suggestions';
   let done = 0;
+  let filed = 0;
   let waiting = 0;
   let skipped = 0;
   for (const s of all) {
     if (s.state === 'skipped') skipped++;
-    else if (s.state === 'asked') loop.comments.find((c) => c.id === s.commentId)?.reply ? done++ : waiting++;
+    else if (s.state === 'asked') {
+      const c = loop.comments.find((x) => x.id === s.commentId);
+      if (c?.reply && suggestionDoneAt(s, c.repliedAt)) done++;
+      else if (filedNotDone(s)) filed++;
+      else waiting++;
+    }
   }
-  const open = all.length - done - waiting - skipped;
-  const parts = [done && `${done} done`, waiting && `${waiting} with the agent`, skipped && `${skipped} skipped`, open && `${open} not acted on`].filter(Boolean);
+  const open = all.length - done - filed - waiting - skipped;
+  const parts = [done && `${done} done`, filed && `${filed} filed as tasks`, waiting && `${waiting} with the agent`, skipped && `${skipped} skipped`, open && `${open} not acted on`].filter(Boolean);
   return `${all.length} suggestion${all.length === 1 ? '' : 's'}: ${parts.join(', ')}`;
 }
 
@@ -577,77 +585,19 @@ function ReviewList({ loop, reviews, shown, onShow }: { loop: LoopView; reviews:
   );
 }
 
-/** One suggestion's effect: the loop's numbers when the review was asked, against its runs since the agent said it was done. */
+/** One suggestion's effect: the loop's numbers when the review was asked, against its runs since its change was in. */
 function Effect({ loop, review, doneAt, until }: { loop: LoopView; review: LoopReview; doneAt: string; until: string | null }) {
-  const before = review.metrics;
-  const after = loopReviewMetrics(loop, doneAt, until);
-  const tokens = reviewTokens(before, after);
-  if (after.runs < RUNS_TO_COMPARE) {
-    return (
-      <Text size="xs" c="dimmed" mt={6}>
-        {until
-          ? `Only ${after.runs} run${after.runs === 1 ? '' : 's'} ended between this being done and the next review, too few to show its effect.`
-          : `Its effect shows once ${RUNS_TO_COMPARE} runs have ended since it was done (${after.runs} so far).`}
-      </Text>
-    );
-  }
-
-  // Lower is better for all but the last.
-  const rows: { label: string; a: number | null; b: number | null; fmt: (v: number | null) => string; lowerIsBetter: boolean }[] = [
-    { label: 'A run takes', a: before.runSeconds, b: after.runSeconds, fmt: show.span, lowerIsBetter: true },
-    { label: 'A run uses', a: tokens.before, b: tokens.since, fmt: show.tokens, lowerIsBetter: true },
-    { label: 'Runs with nothing to do', a: before.idleShare, b: after.idleShare, fmt: show.share, lowerIsBetter: true },
-    { label: 'Locked', a: before.lockedShare, b: after.lockedShare, fmt: show.share, lowerIsBetter: true },
-    { label: 'Startup', a: before.orientShare, b: after.orientShare, fmt: show.share, lowerIsBetter: true },
-    { label: 'Finished work a run', a: before.resultsPerRun, b: after.resultsPerRun, fmt: show.count, lowerIsBetter: false },
-  ];
+  const effect = loopSuggestionEffect(loop, review.metrics, doneAt, until);
+  const runs = effect.afterText.replace(/ runs$/, '');
   return (
-    <Paper withBorder radius="md" p="xs" mt={6}>
-      <Text fw={600} size="xs" mb={2}>
-        {until ? 'Effect, from done to the next review' : 'Effect since it was done'}
-      </Text>
-      <Table withRowBorders={false} verticalSpacing={2} fz="xs" style={{ fontVariantNumeric: 'tabular-nums' }}>
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th />
-            <Table.Th>Before ({before.runs} runs)</Table.Th>
-            <Table.Th>After ({after.runs} runs)</Table.Th>
-            <Table.Th />
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {rows
-            .filter((r) => r.a !== null && r.b !== null)
-            .map((r) => {
-              const change = r.a! > 0 ? (r.b! - r.a!) / r.a! : r.b! > 0 ? 1 : 0;
-              const moved = Math.abs(change) >= 0.1 && Math.abs(r.b! - r.a!) > 1e-9;
-              const better = moved && (change < 0) === r.lowerIsBetter;
-              return (
-                <Table.Tr key={r.label}>
-                  <Table.Td>{r.label}</Table.Td>
-                  <Table.Td>{r.fmt(r.a)}</Table.Td>
-                  <Table.Td>{r.fmt(r.b)}</Table.Td>
-                  <Table.Td>
-                    {moved ? (
-                      <Text span size="xs" c={better ? 'teal' : 'red'}>
-                        {change > 0 ? '+' : '−'}
-                        {Math.round(Math.abs(change) * 100)}% · {better ? 'better' : 'worse'}
-                      </Text>
-                    ) : (
-                      <Text span size="xs" c="dimmed">
-                        about the same
-                      </Text>
-                    )}
-                  </Table.Td>
-                </Table.Tr>
-              );
-            })}
-        </Table.Tbody>
-      </Table>
-      <Text size="xs" c="dimmed" mt={4}>
-        Few runs move a lot by chance, and other changes made at the same time count here too: read it as a direction, not a result.
-      </Text>
-    </Paper>
+    <EffectTable
+      effect={effect}
+      tooSoon={
+        until
+          ? `Only ${runs} run${runs === '1' ? '' : 's'} ended between this being done and the next review, too few to show its effect.`
+          : `Its effect shows once ${RUNS_TO_COMPARE} runs have ended since it was done (${runs} so far).`
+      }
+    />
   );
 }
 
@@ -667,7 +617,9 @@ function Suggestion({ loop, review, index, s, until, onReviews, onChanged }: { l
     }
   };
   const comment = s.commentId ? loop.comments.find((c) => c.id === s.commentId) : undefined;
-  const done = s.state === 'asked' && comment?.reply;
+  // Done once the change is in: an answer that filed it as tasks isn't, until they are.
+  const doneAt = s.state === 'asked' && comment?.reply ? suggestionDoneAt(s, comment.repliedAt) : null;
+  const done = Boolean(doneAt);
   return (
     <div className="am-review-suggestion" data-state={done ? 'done' : s.state}>
       <Group gap="sm" wrap="nowrap" align="flex-start">
@@ -699,14 +651,13 @@ function Suggestion({ loop, review, index, s, until, onReviews, onChanged }: { l
                 {KIND_LABEL[s.kind]}
               </Badge>
             )}
+            <UndoesBadge undoes={s.undoes} />
           </Group>
           <Refs refs={s.refs} source={review.source} />
           {s.state === 'asked' && (
-            <Text size="xs" mt={6} c={done ? 'teal' : 'violet'} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-              {done ? `Done. The agent: ${withoutMoney(comment!.reply!)}` : `The loop's agent was asked to do it${comment ? '' : ' (its comment is no longer kept)'}. Its answer shows here.`}
-            </Text>
+            <AnswerLine reply={comment?.reply} by="The agent" progress={s.progress} waiting={`The loop's agent was asked to do it${comment ? '' : ' (its comment is no longer kept)'}. Its answer shows here.`} />
           )}
-          {done && comment!.repliedAt && <Effect loop={loop} review={review} doneAt={comment!.repliedAt} until={until} />}
+          {doneAt && (!until || doneAt < until) && <Effect loop={loop} review={review} doneAt={doneAt} until={until} />}
         </div>
         <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>
           {!s.state && (
