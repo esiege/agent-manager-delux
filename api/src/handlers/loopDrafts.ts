@@ -113,7 +113,7 @@ export const listLoopDrafts: Handler = async (req, ctx) => {
 export function cantStart(machine: string, m: MachineRecord | undefined, now: Date): string | null {
   if (!m) return `${machine} hasn't sent a heartbeat yet`;
   if (m.agentctl.messages === undefined) return `${machine} runs an older agentctl: update it (Keys tab, Update all PCs)`;
-  if (!m.agentctl.messages) return `Messages are off on ${machine}: run agentctl install --allow-messages there`;
+  if (!m.agentctl.messages) return `Messages are off on ${machine}: run agentctl install --allow-messages there; it shows here within a minute, while a session is open there`;
   if (now.getTime() - Date.parse(m.beatAt) > ONLINE_MS) return `${machine} hasn't been heard from since ${m.beatAt.slice(0, 16).replace('T', ' ')} UTC: it needs a session open for its heartbeat to run`;
   return null;
 }
