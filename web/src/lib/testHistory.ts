@@ -63,6 +63,9 @@ function fileInfos(tests: TestCase[]): FileInfo[] {
   }));
 }
 
+/** Whether a command names the file, or one of its tests (a script's `-Filter Hud.NoTextOverlaps`). */
+const runsFile = (command: string, f: FileInfo) => f.names(command) || f.testNames.some((n) => command.includes(n));
+
 /**
  * How a file did in a run, or null when the run didn't run it: a run of another language's runner,
  * or one whose command names other test files and not this one. `namedFiles` is how many of the
@@ -72,7 +75,7 @@ function outcomeIn(run: TestRun, f: FileInfo, namedFiles: number): FileOutcome |
   if (run.failures.some((x) => f.names(x) || f.testNames.some((n) => x.includes(n)))) return 'failed';
   const langs = run.runner ? RUNNER_LANGUAGES[run.runner] : undefined;
   if (langs && !langs.includes(f.language)) return null;
-  if (!f.names(run.command) && namedFiles > 0) return null;
+  if (!runsFile(run.command, f) && namedFiles > 0) return null;
   if (run.outcome === 'passed') return 'passed';
   // It failed elsewhere: this file's tests passed, unless the runner named no failures at all.
   return run.failures.length ? 'passed' : 'unclear';
@@ -84,7 +87,7 @@ export function runsByFile(runs: TestRun[], project: string, tests: TestCase[]):
   const out = new Map<string, FileRun[]>(files.map((f) => [f.file, []]));
   for (const run of runs) {
     if (run.project !== project) continue;
-    const named = files.filter((f) => f.names(run.command)).length;
+    const named = files.filter((f) => runsFile(run.command, f)).length;
     for (const f of files) {
       const outcome = outcomeIn(run, f, named);
       if (outcome) out.get(f.file)!.push({ run, outcome });
