@@ -1,10 +1,15 @@
-// The run history of one test file on the Tests tab: which of a project's runs ran it, and whether
-// it passed in each. Runs don't list the files they ran, so this goes by the command and the
+// The run history of the test files on the Tests tab: which of a project's runs ran each file, and
+// whether it passed in each. Runs don't list the files they ran, so this goes by the command and the
 // failures the runner printed.
 
 import type { TestCase, TestRun } from '@agent-manager-delux/shared';
+import { BUCKET_TEXT, bucketFor, bucketKey, bucketStart, nextBucket, periodLabel, periodStart } from './taskMetrics';
 
 export type FileOutcome = 'passed' | 'failed' | 'unclear';
+export interface FileRun {
+  run: TestRun;
+  outcome: FileOutcome;
+}
 
 /** The languages each runner runs; a runner not listed may run any. */
 const RUNNER_LANGUAGES: Record<string, string[]> = {
@@ -26,38 +31,100 @@ const RUNNER_LANGUAGES: Record<string, string[]> = {
   phpunit: [],
 };
 
-const baseName = (file: string) => file.split('/').pop()!;
-/** The name without its extensions: "auth.test.ts" → "auth". */
-const stem = (file: string) => baseName(file).split('.')[0]!;
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-function mentions(text: string, file: string): boolean {
-  const t = text.toLowerCase();
-  if (t.includes(baseName(file).toLowerCase())) return true;
-  const s = stem(file).toLowerCase();
-  return s.length >= 4 && new RegExp(`(?:^|[^a-z0-9_])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[^a-z0-9_])`).test(t);
+/** Tells whether a text names a file: by its name ("auth.test.ts"), or its stem ("auth") as a word. */
+function matcher(file: string): (text: string) => boolean {
+  const base = file.split('/').pop()!.toLowerCase();
+  const stem = base.split('.')[0]!;
+  const word = stem.length >= 4 ? new RegExp(`(?:^|[^a-z0-9_])${escape(stem)}(?:$|[^a-z0-9_])`) : null;
+  return (text) => {
+    const t = text.toLowerCase();
+    return t.includes(base) || (word !== null && word.test(t));
+  };
 }
 
-/** Whether a failure the runner printed is in this file: by its name, or one of its tests'. */
-function failureInFile(failure: string, file: string, tests: TestCase[]): boolean {
-  if (mentions(failure, file)) return true;
-  return tests.some((t) => {
-    const last = t.name.split(' > ').pop()!;
-    return last.length >= 6 && failure.includes(last);
-  });
+interface FileInfo {
+  file: string;
+  language: string;
+  names: (text: string) => boolean;
+  /** Its tests' own names, long enough not to match by chance. */
+  testNames: string[];
+}
+
+function fileInfos(tests: TestCase[]): FileInfo[] {
+  const by = new Map<string, TestCase[]>();
+  for (const t of tests) by.set(t.file, [...(by.get(t.file) ?? []), t]);
+  return [...by.entries()].map(([file, ts]) => ({
+    file,
+    language: ts[0]!.language,
+    names: matcher(file),
+    testNames: ts.map((t) => t.name.split(' > ').pop()!).filter((n) => n.length >= 6),
+  }));
 }
 
 /**
- * How the file did in a run, or null when the run didn't run it: a run of another language's
- * runner, or one whose command names other test files and not this one.
+ * How a file did in a run, or null when the run didn't run it: a run of another language's runner,
+ * or one whose command names other test files and not this one. `namedFiles` is how many of the
+ * project's test files the command names.
  */
-export function fileOutcome(run: TestRun, file: string, language: string, tests: TestCase[], otherFiles: string[]): FileOutcome | null {
-  if (run.failures.some((f) => failureInFile(f, file, tests))) return 'failed';
+function outcomeIn(run: TestRun, f: FileInfo, namedFiles: number): FileOutcome | null {
+  if (run.failures.some((x) => f.names(x) || f.testNames.some((n) => x.includes(n)))) return 'failed';
   const langs = run.runner ? RUNNER_LANGUAGES[run.runner] : undefined;
-  if (langs && !langs.includes(language)) return null;
-  if (!mentions(run.command, file) && otherFiles.some((o) => mentions(run.command, o))) return null;
+  if (langs && !langs.includes(f.language)) return null;
+  if (!f.names(run.command) && namedFiles > 0) return null;
   if (run.outcome === 'passed') return 'passed';
   // It failed elsewhere: this file's tests passed, unless the runner named no failures at all.
   return run.failures.length ? 'passed' : 'unclear';
+}
+
+/** Each of a project's test files' runs (newest first, as `runs` come), keyed by file. */
+export function runsByFile(runs: TestRun[], project: string, tests: TestCase[]): Map<string, FileRun[]> {
+  const files = fileInfos(tests.filter((t) => t.project === project));
+  const out = new Map<string, FileRun[]>(files.map((f) => [f.file, []]));
+  for (const run of runs) {
+    if (run.project !== project) continue;
+    const named = files.filter((f) => f.names(run.command)).length;
+    for (const f of files) {
+      const outcome = outcomeIn(run, f, named);
+      if (outcome) out.get(f.file)!.push({ run, outcome });
+    }
+  }
+  return out;
+}
+
+/** One file's runs: one run of `runs`, for tests. */
+export function fileOutcome(run: TestRun, file: string, language: string, tests: TestCase[], otherFiles: string[]): FileOutcome | null {
+  const f = fileInfos(tests.length ? tests.map((t) => ({ ...t, file, language })) : [{ file, language, name: '' } as TestCase])[0]!;
+  const named = [file, ...otherFiles].filter((o) => matcher(o)(run.command)).length;
+  return outcomeIn(run, f, named);
+}
+
+export interface FileStats {
+  runs: number;
+  passed: number;
+  failed: number;
+  unclear: number;
+  /** Runs whose time is known, their total and mean. */
+  timed: number;
+  totalMs: number;
+  avgMs: number | null;
+  last: FileRun | null;
+}
+
+export function fileStats(runs: FileRun[]): FileStats {
+  const timed = runs.filter((r) => r.run.durationMs !== null);
+  const totalMs = timed.reduce((sum, r) => sum + r.run.durationMs!, 0);
+  return {
+    runs: runs.length,
+    passed: runs.filter((r) => r.outcome === 'passed').length,
+    failed: runs.filter((r) => r.outcome === 'failed').length,
+    unclear: runs.filter((r) => r.outcome === 'unclear').length,
+    timed: timed.length,
+    totalMs,
+    avgMs: timed.length ? totalMs / timed.length : null,
+    last: runs[0] ?? null,
+  };
 }
 
 export interface HistoryBar {
@@ -67,51 +134,34 @@ export interface HistoryBar {
   'Failed, tests not named': number;
 }
 
-export interface FileHistory {
-  bars: HistoryBar[];
-  runs: { run: TestRun; outcome: FileOutcome }[];
-}
-
-/** The file's runs (newest first) and their outcomes, counted per day (per hour over one day). */
-export function fileHistory(
-  runs: TestRun[],
-  project: string,
-  file: string,
-  language: string,
-  tests: TestCase[],
-  otherFiles: string[],
-  days: number,
-  now = Date.now(),
-): FileHistory {
-  const mine: FileHistory['runs'] = [];
-  for (const run of runs) {
-    if (run.project !== project) continue;
-    const outcome = fileOutcome(run, file, language, tests, otherFiles);
-    if (outcome) mine.push({ run, outcome });
-  }
-  const hourly = days <= 1;
-  const step = hourly ? 3_600_000 : 86_400_000;
-  const count = hourly ? 24 : days;
-  const end = hourly ? Math.floor(now / step) * step : new Date(new Date(now).toDateString()).getTime();
+/** A file's runs counted per part of the period, as the Tasks tab splits it (5 minutes to a week). */
+export function historyBars(runs: FileRun[], days: number, now = Date.now()): { bars: HistoryBar[]; per: string } {
+  const bucket = bucketFor(days);
   const bars: HistoryBar[] = [];
-  for (let i = count - 1; i >= 0; i--) {
-    const at = new Date(end - i * step);
-    bars.push({
-      when: hourly ? at.toLocaleTimeString(undefined, { hour: 'numeric' }) : at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
-      Passed: 0,
-      Failed: 0,
-      'Failed, tests not named': 0,
-    });
+  const index = new Map<string, HistoryBar>();
+  for (let ms = bucketStart(periodStart(days, now), bucket); ms <= now; ms = nextBucket(ms, bucket)) {
+    const key = bucketKey(ms, bucket);
+    const bar = { when: periodLabel(key, bucket), Passed: 0, Failed: 0, 'Failed, tests not named': 0 };
+    bars.push(bar);
+    index.set(key, bar);
   }
-  for (const { run, outcome } of mine) {
-    const t = Date.parse(run.at);
-    const start = hourly ? Math.floor(t / step) * step : new Date(new Date(t).toDateString()).getTime();
-    const i = count - 1 - Math.round((end - start) / step);
-    const bar = bars[i];
+  for (const { run, outcome } of runs) {
+    const bar = index.get(bucketKey(bucketStart(Date.parse(run.at), bucket), bucket));
     if (!bar) continue;
     if (outcome === 'passed') bar.Passed++;
     else if (outcome === 'failed') bar.Failed++;
     else bar['Failed, tests not named']++;
   }
-  return { bars, runs: mine };
+  return { bars, per: BUCKET_TEXT[bucket] };
+}
+
+/** A length of time in a few words: "850 ms", "42 s", "3 min 5 s", "2 h 10 min". */
+export function shortDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min${s % 60 ? ` ${s % 60} s` : ''}`;
+  const h = Math.floor(m / 60);
+  return `${h} h${m % 60 ? ` ${m % 60} min` : ''}`;
 }

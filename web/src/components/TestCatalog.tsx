@@ -10,7 +10,8 @@ import { IconAlertTriangle, IconPencil, IconSearch, IconSparkles } from '@tabler
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { notifyError } from '../lib/notify';
-import { fileHistory, type HistoryBar } from '../lib/testHistory';
+import { fileStats, historyBars, runsByFile, shortDuration, type FileRun, type FileStats, type HistoryBar } from '../lib/testHistory';
+import type { TaskPeriod } from '../lib/taskMetrics';
 import { formatAbsolute } from '../lib/time';
 import { usePolling } from '../lib/usePolling';
 import { nonZeroTooltip } from './NonZeroTooltip';
@@ -160,6 +161,40 @@ function TestDrawer({ test, canDescribe, onClose, onChanged }: { test: TestCase 
   );
 }
 
+/** A file's runs in the period, for its header: how many, passed and failed, and their times. */
+function FileCounts({ stats }: { stats: FileStats }) {
+  if (!stats.runs) {
+    return (
+      <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+        No runs
+      </Text>
+    );
+  }
+  const untimed = stats.runs - stats.timed;
+  return (
+    <Group gap={6} wrap="nowrap" style={{ flexShrink: 0 }}>
+      <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+        {stats.runs} run{stats.runs === 1 ? '' : 's'}
+      </Text>
+      <Badge size="xs" variant="light" color="teal">
+        {stats.passed} passed
+      </Badge>
+      {stats.failed + stats.unclear > 0 && (
+        <Badge size="xs" variant="light" color="red">
+          {stats.failed + stats.unclear} failed
+        </Badge>
+      )}
+      {stats.avgMs !== null && (
+        <Tooltip label={`Whole runs that ran this file${untimed ? `; ${untimed} of them didn't say how long` : ''}.`}>
+          <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }} visibleFrom="sm">
+            avg {shortDuration(stats.avgMs)} · total {shortDuration(stats.totalMs)}
+          </Text>
+        </Tooltip>
+      )}
+    </Group>
+  );
+}
+
 const HISTORY_SERIES: { name: keyof Omit<HistoryBar, 'when'>; color: string }[] = [
   { name: 'Passed', color: 'teal.6' },
   { name: 'Failed', color: 'red.6' },
@@ -167,50 +202,46 @@ const HISTORY_SERIES: { name: keyof Omit<HistoryBar, 'when'>; color: string }[] 
 ];
 const plainCount = (n: number) => String(n);
 
-/** A file's run history over the period: the runs that ran it each day, passed and failed. */
-function FileHistoryChart({ runs, file, otherFiles, days }: { runs: TestRun[]; file: { project: string; file: string; tests: TestCase[] }; otherFiles: string[]; days: number }) {
-  const history = useMemo(
-    () => fileHistory(runs, file.project, file.file, file.tests[0]?.language ?? '', file.tests, otherFiles, days),
-    [runs, file.project, file.file, file.tests, otherFiles, days],
-  );
-  const period = days <= 1 ? 'the last 24 hours' : `the last ${days} days`;
-  if (!history.runs.length) {
+/** A file's run history over the period: the runs that ran it in each part of it, passed and failed. */
+function FileHistoryChart({ runs, stats, file, period }: { runs: FileRun[]; stats: FileStats; file: string; period: TaskPeriod }) {
+  const { bars, per } = useMemo(() => historyBars(runs, period.days), [runs, period.days]);
+  if (!stats.last) {
     return (
       <Text size="xs" c="dimmed" mb="xs">
-        No run in {period} ran this file.
+        No run in the last {period.text} ran this file.
       </Text>
     );
   }
-  const passed = history.runs.filter((r) => r.outcome === 'passed').length;
-  const failed = history.runs.filter((r) => r.outcome === 'failed').length;
-  const unclear = history.runs.length - passed - failed;
-  const last = history.runs[0]!;
-  const series = HISTORY_SERIES.filter((s) => s.name !== 'Failed, tests not named' || unclear > 0);
+  const series = HISTORY_SERIES.filter((s) => s.name !== 'Failed, tests not named' || stats.unclear > 0);
   return (
     <Paper withBorder p="xs" radius="md" mb="xs">
       <Text size="xs" c="dimmed" mb={4}>
-        {history.runs.length} run{history.runs.length === 1 ? '' : 's'} in {period}: {passed} passed, {failed} failed
-        {unclear ? `, ${unclear} failed without naming its tests` : ''}. Last {last.outcome === 'passed' ? 'passed' : 'failed'} <RelativeTime iso={last.run.at} span size="xs" />.
+        {stats.runs} run{stats.runs === 1 ? '' : 's'} in the last {period.text}: {stats.passed} passed, {stats.failed} failed
+        {stats.unclear ? `, ${stats.unclear} failed without naming its tests` : ''}.
+        {stats.avgMs !== null && ` Each took ${shortDuration(stats.avgMs)} on average, ${shortDuration(stats.totalMs)} in all${stats.timed < stats.runs ? ` (${stats.timed} timed)` : ''}.`} Last{' '}
+        {stats.last.outcome === 'passed' ? 'passed' : 'failed'} <RelativeTime iso={stats.last.run.at} span size="xs" />.
       </Text>
       <BarChart
         h={140}
-        data={history.bars}
+        data={bars}
         dataKey="when"
         type="stacked"
         series={series}
         gridAxis="y"
         yAxisProps={{ allowDecimals: false, width: 28 }}
-        withLegend={unclear > 0}
+        withLegend={stats.unclear > 0}
         valueFormatter={plainCount}
         barProps={{ radius: [3, 3, 0, 0], isAnimationActive: false }}
         tooltipProps={nonZeroTooltip(series, plainCount)}
-        aria-label={`Runs of ${file.file} per ${days <= 1 ? 'hour' : 'day'}: passed and failed`}
+        aria-label={`Runs of ${file} per ${per}: passed and failed`}
       />
     </Paper>
   );
 }
 
-export function TestCatalog({ project, runs, days }: { project: string | null; runs: TestRun[]; days: number }) {
+const NO_FILE_RUNS: FileRun[] = [];
+
+export function TestCatalog({ project, runs, period }: { project: string | null; runs: TestRun[]; period: TaskPeriod }) {
   const { data, error, refresh } = usePolling<TestCasesResponse>(`testCases:${project ?? ''}`, (signal) => api.testCases(project, signal), { intervalMs: 120_000 });
   const [search, setSearch] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
@@ -220,15 +251,13 @@ export function TestCatalog({ project, runs, days }: { project: string | null; r
   const [opened, setOpened] = useState<string[]>([]);
   const cases = data?.cases ?? NO_CASES;
   const latestRun = (p: string) => runs.find((r) => r.project === p);
-  const filesOf = useMemo(() => {
-    const by = new Map<string, string[]>();
-    for (const c of cases) {
-      const list = by.get(c.project) ?? [];
-      if (!list.includes(c.file)) list.push(c.file);
-      by.set(c.project, list);
-    }
-    return by;
-  }, [cases]);
+  // Each file's runs in the period, worked out once per project.
+  const fileRuns = useMemo(() => {
+    const out = new Map<string, FileRun[]>();
+    for (const p of new Set(cases.map((c) => c.project))) for (const [file, list] of runsByFile(runs, p, cases)) out.set(`${p}\u0000${file}`, list);
+    return out;
+  }, [runs, cases]);
+  const stats = useMemo(() => new Map([...fileRuns].map(([key, list]) => [key, fileStats(list)])), [fileRuns]);
 
   const q = search.trim().toLowerCase();
   const files = useMemo(() => {
@@ -310,7 +339,7 @@ export function TestCatalog({ project, runs, days }: { project: string | null; r
           return (
             <Accordion.Item key={f.key} value={f.key}>
               <Accordion.Control>
-                <Group gap="xs" wrap="nowrap">
+                <Group gap="xs" wrap="wrap" w="100%" pr="xs">
                   <Text size="sm" fw={600} style={{ overflowWrap: 'anywhere' }}>
                     {f.file}
                   </Text>
@@ -328,10 +357,12 @@ export function TestCatalog({ project, runs, days }: { project: string | null; r
                     </Badge>
                   )}
                   {describing.has(f.key) && <Loader size={12} />}
+                  <div style={{ flex: 1 }} />
+                  {stats.get(f.key) && <FileCounts stats={stats.get(f.key)!} />}
                 </Group>
               </Accordion.Control>
               <Accordion.Panel>
-                {opened.includes(f.key) && <FileHistoryChart runs={runs} file={f} otherFiles={(filesOf.get(f.project) ?? []).filter((o) => o !== f.file)} days={days} />}
+                {opened.includes(f.key) && stats.get(f.key) && <FileHistoryChart runs={fileRuns.get(f.key) ?? NO_FILE_RUNS} stats={stats.get(f.key)!} file={f.file} period={period} />}
                 <Stack gap={2}>
                   {f.tests.map((t) => (
                     <Paper

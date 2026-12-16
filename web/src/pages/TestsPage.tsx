@@ -3,26 +3,25 @@
 // nothing needs setting up. At the top, each project's latest run: is it green now? The Tests view
 // lists each test the repos hold, with its code and a short description (TestCatalog).
 
-import type { TestRun, TestRunsResponse } from '@agent-manager-delux/shared';
+import { TEST_RUN_RETENTION_DAYS, type TestRun, type TestRunsResponse } from '@agent-manager-delux/shared';
 import { Anchor, Badge, Code, Group, Loader, Paper, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, Tooltip } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconCircleCheck, IconCircleX, IconLock } from '@tabler/icons-react';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { PageHeader } from '../components/PageHeader';
+import { TaskPeriodPicker } from '../components/TaskPeriodPicker';
 import { TestCatalog } from '../components/TestCatalog';
 import { TestReviewButton } from '../components/TestReview';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
+import { parsePeriod, periodStart, type TaskPeriod } from '../lib/taskMetrics';
 import { formatAbsolute } from '../lib/time';
 import { useUrlState } from '../lib/urlState';
 import { usePolling } from '../lib/usePolling';
 
-const WINDOWS = [
-  { value: '1', label: 'Today' },
-  { value: '7', label: '7 days' },
-  { value: '30', label: '30 days' },
-];
+/** The period the tab opens on (TaskPeriodPicker's value): 7 days. */
+const DEFAULT_PERIOD = '7';
 
 const NO_RUNS: TestRun[] = [];
 const NO_PROJECT = '(no project)';
@@ -238,7 +237,11 @@ function RunDetails({ run }: { run: TestRun }) {
 
 export function TestsPage() {
   const { params, update } = useUrlState();
-  const days = WINDOWS.some((w) => w.value === params.get('days')) ? Number(params.get('days')) : 7;
+  // The period as on the Tasks and Locks tabs (1 h to a year, or a custom length); an old link's ?days=1|7|30 still works.
+  const periodParam = params.get('period') ?? params.get('days');
+  const period: TaskPeriod = useMemo(() => parsePeriod(periodParam) ?? parsePeriod(DEFAULT_PERIOD)!, [periodParam]);
+  // Whole days fetched (runs are kept TEST_RUN_RETENTION_DAYS), then cut to the period's start.
+  const days = Math.min(TEST_RUN_RETENTION_DAYS, Math.ceil(period.days) + 1);
   const project = params.get('project');
   const failedOnly = params.get('failed') === '1';
   const view = params.get('view') === 'tests' ? 'tests' : 'runs';
@@ -246,7 +249,10 @@ export function TestsPage() {
   const { data, error, updatedAt, refresh } = usePolling<TestRunsResponse>(`tests:${days}`, (signal) => api.testRuns(days, signal), {
     intervalMs: 30_000,
   });
-  const all = data?.runs ?? NO_RUNS;
+  const all = useMemo(() => {
+    const since = periodStart(period.days, Date.now());
+    return (data?.runs ?? NO_RUNS).filter((r) => Date.parse(r.at) >= since);
+  }, [data, period.days]);
   const summaries = useMemo(() => summarize(all), [all]);
   const projects = summaries.map((s) => s.project).sort((a, b) => a.localeCompare(b));
   const runs = all.filter((r) => (!project || (r.project ?? NO_PROJECT) === project) && (!failedOnly || r.outcome === 'failed'));
@@ -276,10 +282,10 @@ export function TestsPage() {
           w={200}
         />
         {view === 'runs' && <Switch label="Failed only" checked={failedOnly} onChange={(e) => update({ failed: e.currentTarget.checked ? '1' : null })} />}
-        <SegmentedControl aria-label="Time window" data={WINDOWS} value={String(days)} onChange={(value) => update({ days: value === '7' ? null : value })} />
+        <TaskPeriodPicker period={period} onChange={(v) => update({ period: v === DEFAULT_PERIOD ? null : v, days: null })} />
       </PageHeader>
       {view === 'tests' ? (
-        <TestCatalog project={project} runs={all} days={days} />
+        <TestCatalog project={project} runs={all} period={period} />
       ) : !data ? (
         error ? (
           <LoadError message={error.message} onRetry={refresh} />
