@@ -5,7 +5,13 @@
 
 import { randomUUID } from 'node:crypto';
 import {
+  EARLIER_REVIEWS_RULE,
+  SUGGESTION_DONE_ASK,
   TEST_REVIEW_LIMITS,
+  earlierFromOutcomes,
+  earlierReviewsSection,
+  testSuggestionEffect,
+  withOutcomes,
   TEST_REVIEW_QUESTIONS,
   maskSecrets,
   testFindings,
@@ -31,6 +37,7 @@ import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Hand
 import { postOwnerComment } from './loops';
 import { reviewsKeyFor } from './subscriptions';
 import { postComment, projectOf, reviewerSession } from './taskProjects';
+import { projectTasks } from './tasks';
 
 const MAX_BODY = 64 * 1024;
 const REVIEW_MAX_BODY = 256 * 1024;
@@ -56,7 +63,10 @@ async function leadLoop(ctx: Ctx, project: string): Promise<Loop | null> {
   return (await ctx.store.listLoops(500)).find((l) => l.lead && fold(l.project) === fold(project)) ?? null;
 }
 
-/** Each asked suggestion with the answer to the comment it was asked in, where there is one yet. */
+/**
+ * Each asked suggestion with the answer to the comment it was asked in, where there is one yet,
+ * where it has got to (done once the tasks it was filed as are), and its effect on the tests since.
+ */
 async function withReplies(ctx: Ctx, p: TaskProject): Promise<TestReview[]> {
   const reviews = reviewsOf(p);
   const asked = reviews.flatMap((r) => r.answer?.suggestions ?? []).filter((s) => s.state === 'asked' && s.commentId);
@@ -82,7 +92,18 @@ async function withReplies(ctx: Ctx, p: TaskProject): Promise<TestReview[]> {
     for (const s of r.answer.suggestions) suggestions.push(s.state === 'asked' && s.commentId ? { ...s, ...(await replyOf(s)) } : s);
     out.push({ ...r, answer: { ...r.answer, suggestions } });
   }
-  return out;
+  const now = ctx.now().getTime();
+  const tasks = await projectTasks(ctx, p.project);
+  // The runs since the oldest asked suggestion (a month at most), fetched once and only when one may be done.
+  const oldest = asked.reduce((min, s) => Math.min(min, Date.parse(s.stateAt ?? new Date(now).toISOString())), now);
+  const since = Math.max(oldest, now - 30 * 86_400_000);
+  const [runs, cases] = await Promise.all([ctx.store.listTestRuns(new Date(since).toISOString(), 5000), ctx.store.listTestCases(p.project)]);
+  return withOutcomes(
+    out,
+    tasks,
+    (s) => (s.reply !== undefined ? { reply: s.reply ?? null, repliedAt: s.repliedAt ?? null } : null),
+    (r, from, until) => testSuggestionEffect(runs, cases, r.project, r.metrics, from, until, now),
+  );
 }
 
 /** GET /api/v1/tests/reviews?project=: the project's test reviews, newest first. */
@@ -141,9 +162,10 @@ export function testReviewPrompt(review: TestReview): string {
     `After the questions come the project's recent commits on this PC.\n\nYour whole reply must be one JSON object in the shape shown at the end, and ` +
     `nothing else: no words before or after it.\n\n` +
     `## What the manager has on the tests\n${review.facts}\n\n` +
+    earlierReviewsSection(review.earlier) +
     `## What the numbers show\n${review.findings.length ? review.findings.map((f, i) => `${i + 1}. [${f.severity}] ${f.title}. ${f.detail}`).join('\n') : 'Nothing stands out.'}\n\n` +
     `## Questions\n${review.questions.length ? review.questions.map((q, i) => `${i + 1}. ${q}`).join('\n') : 'None beyond the review itself.'}\n\n` +
-    `## Rules\n${REVIEW_RULES}\n\n## The answer's shape (every list may be empty)\n${REVIEW_SHAPE}`
+    `## Rules\n${REVIEW_RULES}${review.earlier ? `\n${EARLIER_REVIEWS_RULE}` : ''}\n\n## The answer's shape (every list may be empty)\n${REVIEW_SHAPE}`
   );
 }
 
@@ -169,6 +191,8 @@ export const askTestReview: Handler = async (req, ctx) => {
   const days = input.days ?? DEFAULT_DAYS;
   const { numbers, cases } = await projectTestNumbers(ctx, found.project, days, now);
   const findings = testFindings(numbers, days);
+  // What came of the earlier reviews of the tests: the reviewer starts from them, and may undo what didn't work.
+  const earlier = earlierFromOutcomes(await withReplies(ctx, found), (s) => ({ reply: s.reply ?? null }));
   const review: TestReview = {
     id: randomUUID().slice(0, 8),
     by: owner.login,
@@ -179,6 +203,7 @@ export const askTestReview: Handler = async (req, ctx) => {
     findings,
     metrics: testReviewMetrics(numbers, days),
     facts: maskSecrets(testReviewFacts(found.project, numbers, cases, days)),
+    ...(earlier ? { earlier: maskSecrets(earlier) } : {}),
     machine: session.machine,
     agentId: session.id,
     agentName: session.name,
@@ -352,7 +377,8 @@ export const actOnTestReviewSuggestion: Handler = async (req, ctx) => {
       `${suggestion.loops?.length ? `\nLoops: ${suggestion.loops.join(', ')}` : ''}` +
       `${suggestion.why ? `\n\nWhy: ${suggestion.why}` : ''}${suggestion.saves ? `\nIt should gain: ${suggestion.saves}` : ''}` +
       `${suggestion.refs?.length ? `\nWhere: ${suggestion.refs.join(', ')}` : ''}` +
-      `\n\nCheck it against the tests and the code first; if it turns out wrong or not worth it, say why instead. When it's done, answer with what changed.`;
+      `${suggestion.undoes ? `\nIt undoes suggestion ${suggestion.undoes} of an earlier review.` : ''}` +
+      `\n\nCheck it against the tests and the code first; if it turns out wrong or not worth it, say why instead. ${SUGGESTION_DONE_ASK}`;
     const lead = await leadLoop(ctx, review.project);
     if (lead) {
       const posted = await postOwnerComment(ctx, lead, owner.login, text, now);
@@ -376,6 +402,8 @@ export const actOnTestReviewSuggestion: Handler = async (req, ctx) => {
   delete changed.reply;
   delete changed.repliedBy;
   delete changed.repliedAt;
+  delete changed.progress;
+  delete changed.effect;
   const answer = { ...review.answer, suggestions: review.answer.suggestions.map((s, i) => (i === input.index ? changed : s)) };
   const next = withReview(found, { ...review, answer }, at);
   await ctx.store.putTaskProject(next);

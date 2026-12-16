@@ -15,6 +15,7 @@ import {
   lockPeriodText,
   lockReviewIsOn,
   lockSpan,
+  lockSuggestionEffect,
   shortSpan,
   summarizeLocks,
   withoutMoney,
@@ -37,6 +38,7 @@ import { notifyError, notifySuccess } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
 import { Findings, Part, Refs } from './LoopReview';
 import { RelativeTime } from './Time';
+import { AnswerLine, EffectTable, UndoesBadge, filedNotDone, suggestionDoneAt } from './SuggestionOutcome';
 
 const POLL_MS = 30_000;
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
@@ -350,9 +352,8 @@ function sinceText(r: LockReview, after: ReturnType<typeof lockMetricsBetween>):
 
 /** One suggestion's effect: the lock's numbers when the review was asked, against the time since it was done. */
 function Effect({ review, data, lockKey, doneAt, until }: { review: LockReview; data: LocksResponse; lockKey: string; doneAt: string; until: string | null }) {
-  const before = review.metrics;
-  const after = lockMetricsBetween(data, lockKey, doneAt, until);
-  if (!after) {
+  const effect = lockSuggestionEffect(data, lockKey, review.metrics, doneAt, until);
+  if (!effect) {
     return (
       <Text size="xs" c="dimmed" mt={6}>
         {Date.parse(until ?? data.now) <= Date.parse(data.since)
@@ -361,77 +362,12 @@ function Effect({ review, data, lockKey, doneAt, until }: { review: LockReview; 
       </Text>
     );
   }
-  if (!enoughTime(after)) {
-    return (
-      <Text size="xs" c="dimmed" mt={6}>
-        {until
-          ? 'Too little time passed between this being done and the next review to show its effect.'
-          : `Its effect shows once ${plural(HOURS_TO_COMPARE, 'hour')} has passed since it was done.`}
-      </Text>
-    );
-  }
-  const avg = (m: LockReviewMetrics) => (m.waits ? m.seconds / m.waits : null);
-  const unheld = (m: LockReviewMetrics) => (m.seconds > 0 ? m.unheld / m.seconds : null);
-  const span = (v: number | null) => (v === null ? '–' : lockSpan(v));
-  const count = (v: number | null) => (v === null ? '–' : v < 10 ? (Math.round(v * 10) / 10).toString() : Math.round(v).toString());
-  const pct = (v: number | null) => (v === null ? '–' : `${Math.round(v * 100)}%`);
-  // Lower is better for all of them.
-  const rows: { label: string; a: number | null; b: number | null; fmt: (v: number | null) => string }[] = [
-    { label: 'Waiting a day', a: perDay(before, before.seconds), b: perDay(after, after.seconds), fmt: span },
-    { label: 'Waits a day', a: perDay(before, before.waits), b: perDay(after, after.waits), fmt: count },
-    { label: 'A wait takes', a: avg(before), b: avg(after), fmt: span },
-    { label: 'Longest wait', a: before.longest, b: after.longest, fmt: span },
-    { label: 'Nothing reported running', a: unheld(before), b: unheld(after), fmt: pct },
-    { label: 'Jobs never started, a day', a: perDay(before, before.neverStarted), b: perDay(after, after.neverStarted), fmt: count },
-  ];
   return (
-    <Paper withBorder radius="md" p="xs" mt={6}>
-      <Text fw={600} size="xs" mb={2}>
-        {until ? 'Effect, from done to the next review' : 'Effect since it was done'}
-      </Text>
-      <Table withRowBorders={false} verticalSpacing={2} fz="xs" style={{ fontVariantNumeric: 'tabular-nums' }}>
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th />
-            <Table.Th>Before (last {lockPeriodText(before.days)})</Table.Th>
-            <Table.Th>After ({lockSpan(after.days * 86_400)}{after.cut ? ' shown' : ''})</Table.Th>
-            <Table.Th />
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {rows
-            .filter((r) => r.a !== null && r.b !== null)
-            .map((r) => {
-              const change = r.a! > 0 ? (r.b! - r.a!) / r.a! : r.b! > 0 ? 1 : 0;
-              const moved = Math.abs(change) >= 0.1 && Math.abs(r.b! - r.a!) > 1e-9;
-              const better = moved && change < 0;
-              return (
-                <Table.Tr key={r.label}>
-                  <Table.Td>{r.label}</Table.Td>
-                  <Table.Td>{r.fmt(r.a)}</Table.Td>
-                  <Table.Td>{r.fmt(r.b)}</Table.Td>
-                  <Table.Td>
-                    {moved ? (
-                      <Text span size="xs" c={better ? 'teal' : 'red'}>
-                        {change > 0 ? '+' : '−'}
-                        {Math.round(Math.abs(change) * 100)}% · {better ? 'better' : 'worse'}
-                      </Text>
-                    ) : (
-                      <Text span size="xs" c="dimmed">
-                        about the same
-                      </Text>
-                    )}
-                  </Table.Td>
-                </Table.Tr>
-              );
-            })}
-        </Table.Tbody>
-      </Table>
-      <Text size="xs" c="dimmed" mt={4}>
-        {after.cut ? `Only the part of it in the last ${lockPeriodText(data.days)} is counted: show a longer period on the Locks tab for all of it. ` : ''}
-        A short time moves a lot by chance, and other changes made then count here too: read it as a direction, not a result.
-      </Text>
-    </Paper>
+    <EffectTable
+      effect={effect}
+      tooSoon={until ? 'Too little time passed between this being done and the next review to show its effect.' : `Its effect shows once ${plural(HOURS_TO_COMPARE, 'hour')} has passed since it was done.`}
+      note={effect.cut ? `Only the part of it in the last ${lockPeriodText(data.days)} is counted: show a longer period on the Locks tab for all of it.` : undefined}
+    />
   );
 }
 
@@ -439,15 +375,17 @@ function suggestionTally(r: LockReview): string {
   const all = r.answer?.suggestions ?? [];
   if (!all.length) return 'no suggestions';
   let done = 0;
+  let filed = 0;
   let waiting = 0;
   let skipped = 0;
   for (const s of all) {
     if (s.state === 'skipped') skipped++;
-    else if (s.state === 'named' || (s.state === 'asked' && s.reply)) done++;
+    else if (s.state === 'named' || (s.state === 'asked' && s.reply && suggestionDoneAt(s, s.repliedAt))) done++;
+    else if (filedNotDone(s)) filed++;
     else if (s.state === 'asked') waiting++;
   }
-  const open = all.length - done - waiting - skipped;
-  const parts = [done && `${done} done`, waiting && `${waiting} asked`, skipped && `${skipped} skipped`, open && `${open} not acted on`].filter(Boolean);
+  const open = all.length - done - filed - waiting - skipped;
+  const parts = [done && `${done} done`, filed && `${filed} filed as tasks`, waiting && `${waiting} asked`, skipped && `${skipped} skipped`, open && `${open} not acted on`].filter(Boolean);
   return `${plural(all.length, 'suggestion')}: ${parts.join(', ')}`;
 }
 
@@ -554,9 +492,10 @@ function Suggestion({
   };
   const groups = review.groups.filter((g) => s.groups?.includes(g.id));
   const canName = nameable(review, s);
-  const done = s.state === 'named' || (s.state === 'asked' && s.reply);
+  const done = s.state === 'named' || (s.state === 'asked' && s.reply && suggestionDoneAt(s, s.repliedAt));
   // When it was done: named here, or the answer that said so (older answers carry no time: when it was asked).
-  const doneAt = s.state === 'named' ? (s.stateAt ?? null) : s.state === 'asked' && s.reply ? (s.repliedAt ?? s.stateAt ?? null) : null;
+  // An answer that filed it as tasks isn't done until they are.
+  const doneAt = s.state === 'named' ? (s.stateAt ?? null) : s.state === 'asked' && s.reply ? suggestionDoneAt(s, s.repliedAt ?? s.stateAt ?? null) : null;
   const asked = s.askedLoop === null ? 'A session of the project' : 'The lead loop';
   return (
     <div className="am-review-suggestion" data-state={done ? 'done' : s.state}>
@@ -589,6 +528,7 @@ function Suggestion({
                 {KIND_LABEL[s.kind]}
               </Badge>
             )}
+            <UndoesBadge undoes={s.undoes} />
             {s.loops?.map((l) => (
               <Badge key={l} size="sm" variant="light" color="gray" tt="none">
                 {l}
@@ -607,11 +547,7 @@ function Suggestion({
               Named "{s.name}": the Locks tab counts these jobs as one lock, past waits too.
             </Text>
           )}
-          {s.state === 'asked' && (
-            <Text size="xs" mt={6} c={s.reply ? 'teal' : 'violet'} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-              {s.reply ? `Done. ${s.repliedBy ?? 'The agent'}: ${withoutMoney(s.reply)}` : `${asked} was asked to do it. Its answer shows here.`}
-            </Text>
-          )}
+          {s.state === 'asked' && <AnswerLine reply={s.reply} by={s.repliedBy ?? 'The agent'} progress={s.progress} waiting={`${asked} was asked to do it. Its answer shows here.`} />}
           {doneAt && <Effect review={review} data={data} lockKey={lockKey} doneAt={doneAt} until={until} />}
         </div>
         <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>

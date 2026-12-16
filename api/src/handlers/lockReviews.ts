@@ -5,7 +5,14 @@
 
 import { randomUUID } from 'node:crypto';
 import {
+  EARLIER_REVIEWS_RULE,
   LOCK_REVIEW_LIMITS,
+  SUGGESTION_DONE_ASK,
+  earlierFromOutcomes,
+  earlierReviewsSection,
+  lockReviewIsOn,
+  lockSuggestionEffect,
+  withOutcomes,
   LOCK_REVIEW_QUESTIONS,
   LOOP_JOB_MAX_SECONDS,
   lockDisplayName,
@@ -32,7 +39,9 @@ import {
   type LockReviewsResponse,
   type LockReviewSuggestion,
   type Loop,
+  type LocksResponse,
   type LoopReviewItem,
+  type SuggestionEffect,
   type TaskProject,
   type WriteResponse,
 } from '@agent-manager-delux/shared';
@@ -42,6 +51,7 @@ import { saveLockLabels } from './locks';
 import { postOwnerComment } from './loops';
 import { reviewsKeyFor } from './subscriptions';
 import { postComment, projectOf, reviewerSession } from './taskProjects';
+import { projectTasks } from './tasks';
 
 const MAX_BODY = 64 * 1024;
 const REVIEW_MAX_BODY = 256 * 1024;
@@ -67,11 +77,15 @@ async function leadLoop(ctx: Ctx, project: string): Promise<Loop | null> {
   return (await ctx.store.listLoops(500)).find((l) => l.lead && fold(l.project) === fold(project)) ?? null;
 }
 
-/** Each asked suggestion with the answer to the comment it was asked in, where there is one yet. */
-async function withReplies(ctx: Ctx, p: TaskProject): Promise<LockReview[]> {
+/**
+ * Each asked suggestion with the answer to the comment it was asked in, where there is one yet,
+ * and where it has got to: done once the tasks it was filed as are. With a report, its effect on
+ * the lock since (the Locks tab works that out from its own report).
+ */
+async function withReplies(ctx: Ctx, p: TaskProject, report?: LocksResponse): Promise<LockReview[]> {
   const reviews = reviewsOf(p);
   const asked = reviews.flatMap((r) => r.answer?.suggestions ?? []).filter((s) => s.state === 'asked' && s.commentId);
-  if (!asked.length) return reviews;
+  if (!asked.length && !reviews.some((r) => r.answer?.suggestions.some((s) => s.state === 'named'))) return reviews;
   const loops = new Map<string, Loop | null>();
   const replyOf = async (s: LockReviewSuggestion): Promise<{ reply: string | null; repliedBy: string | null; repliedAt: string | null }> => {
     if (s.askedLoop) {
@@ -93,8 +107,22 @@ async function withReplies(ctx: Ctx, p: TaskProject): Promise<LockReview[]> {
     for (const s of r.answer.suggestions) suggestions.push(s.state === 'asked' && s.commentId ? { ...s, ...(await replyOf(s)) } : s);
     out.push({ ...r, answer: { ...r.answer, suggestions } });
   }
-  return out;
+  const tasks = await projectTasks(ctx, p.project);
+  const effect = (r: LockReview, from: string, until: string | null): SuggestionEffect | null => (report && r.lock ? lockSuggestionEffect(report, lockKey(r.lock), r.metrics, from, until) : null);
+  // A review is measured up to the next one of the same lock, not of another.
+  const byLock = new Map<string, LockReview[]>();
+  for (const r of out) {
+    const key = r.lock ? lockKey(r.lock) : '';
+    byLock.set(key, [...(byLock.get(key) ?? []), r]);
+  }
+  const worked = new Map<string, LockReview>();
+  for (const group of byLock.values()) {
+    for (const r of withOutcomes(group, tasks, (s) => (s.reply !== undefined ? { reply: s.reply ?? null, repliedAt: s.repliedAt ?? null } : null), effect)) worked.set(r.id, r);
+  }
+  return out.map((r) => worked.get(r.id) ?? r);
 }
+
+const lockReplyOf = (s: LockReviewSuggestion) => ({ reply: s.reply ?? null });
 
 /** GET /api/v1/locks/reviews?project=: the project's lock reviews, newest first. */
 export const lockReviews: Handler = async (req, ctx) => {
@@ -153,9 +181,10 @@ export function lockReviewPrompt(review: LockReview): string {
     `what the numbers show. After the questions come the project's recent commits on this PC.\n\nYour whole reply must be one JSON object in the shape ` +
     `shown at the end, and nothing else: no words before or after it.\n\n` +
     `## What the manager has on the lock\n${review.facts}\n\n` +
+    earlierReviewsSection(review.earlier) +
     `## What the numbers show\n${review.findings.length ? review.findings.map((f, i) => `${i + 1}. [${f.severity}] ${f.title}. ${f.detail}`).join('\n') : 'Nothing stands out.'}\n\n` +
     `## Questions\n${review.questions.length ? review.questions.map((q, i) => `${i + 1}. ${q}`).join('\n') : 'None beyond the review itself.'}\n\n` +
-    `## Rules\n${REVIEW_RULES}\n\n## The answer's shape (every list may be empty)\n${REVIEW_SHAPE}`
+    `## Rules\n${REVIEW_RULES}${review.earlier ? `\n${EARLIER_REVIEWS_RULE}` : ''}\n\n## The answer's shape (every list may be empty)\n${REVIEW_SHAPE}`
   );
 }
 
@@ -173,7 +202,10 @@ export const askLockReview: Handler = async (req, ctx) => {
   const session = await reviewerSession(ctx, found.project, now);
   if (!session) throw new HttpError(409, `No session of ${found.project} was seen lately: a review starts in the folder of one, on its PC`);
   const days = lockPeriodDays(input.days) ?? DEFAULT_DAYS;
-  const from = new Date(now.getTime() - days * 86_400_000 - LOOP_JOB_MAX_SECONDS * 1000).toISOString();
+  // Back far enough to measure the earlier reviews' suggestions too (a month at most).
+  const oldest = reviewsOf(found).filter((r) => r.answer && !r.failed).reduce((min, r) => Math.min(min, Date.parse(r.askedAt)), now.getTime());
+  const backDays = Math.min(30, Math.max(days, Math.ceil((now.getTime() - oldest) / 86_400_000) + 1));
+  const from = new Date(now.getTime() - backDays * 86_400_000 - LOOP_JOB_MAX_SECONDS * 1000).toISOString();
   const [loops, history, labels] = await Promise.all([ctx.store.listLoops(500), ctx.store.listLockJobs(from), ctx.store.getLockLabels()]);
   const report = locksReport(loops, history, now.getTime(), days, labels);
   // The project as its loops name it: the waits are matched by that.
@@ -190,6 +222,10 @@ export const askLockReview: Handler = async (req, ctx) => {
   ];
   const groups = lockReviewGroups(summary, others);
   const findings = lockFindings(summary, now.getTime());
+  // What came of the earlier reviews of this lock: the reviewer starts from them, and may undo what didn't work.
+  const wide = backDays > days ? locksReport(loops, history, now.getTime(), backDays, labels) : report;
+  const earlierOn = (await withReplies(ctx, { ...found, lockReviews: reviewsOf(found).filter((r) => lockReviewIsOn(r, lock)).map((r) => ({ ...r, lock: input.lock })) }, wide));
+  const earlier = earlierFromOutcomes(earlierOn, lockReplyOf);
   const review: LockReview = {
     id: randomUUID().slice(0, 8),
     by: owner.login,
@@ -203,6 +239,7 @@ export const askLockReview: Handler = async (req, ctx) => {
     findings,
     metrics: lockReviewMetrics(summary, days),
     facts: maskSecrets(lockReviewFacts(project, summary, groups, days, now.getTime(), lockName)),
+    ...(earlier ? { earlier: maskSecrets(earlier) } : {}),
     groups,
     machine: session.machine,
     agentId: session.id,
@@ -384,7 +421,8 @@ export const actOnLockReviewSuggestion: Handler = async (req, ctx) => {
       `${suggestion.loops?.length ? `\nLoops: ${suggestion.loops.join(', ')}` : ''}` +
       `${suggestion.why ? `\n\nWhy: ${suggestion.why}` : ''}${suggestion.saves ? `\nIt should gain: ${suggestion.saves}` : ''}` +
       `${suggestion.refs?.length ? `\nWhere: ${suggestion.refs.join(', ')}` : ''}` +
-      `\n\nCheck it against the scripts and the loops first; if it turns out wrong or not worth it, say why instead. When it's done, answer with what changed.`;
+      `${suggestion.undoes ? `\nIt undoes suggestion ${suggestion.undoes} of an earlier review.` : ''}` +
+      `\n\nCheck it against the scripts and the loops first; if it turns out wrong or not worth it, say why instead. ${SUGGESTION_DONE_ASK}`;
     const lead = await leadLoop(ctx, review.project);
     if (lead) {
       const posted = await postOwnerComment(ctx, lead, owner.login, text, now);
@@ -419,6 +457,8 @@ export const actOnLockReviewSuggestion: Handler = async (req, ctx) => {
   delete changed.reply;
   delete changed.repliedBy;
   delete changed.repliedAt;
+  delete changed.progress;
+  delete changed.effect;
   const answer = { ...review.answer, suggestions: review.answer.suggestions.map((s, i) => (i === input.index ? changed : s)) };
   const next = withReview(found, { ...review, answer }, at);
   await ctx.store.putTaskProject(next);

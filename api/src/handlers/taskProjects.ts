@@ -10,7 +10,14 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  EARLIER_REVIEWS_RULE,
+  SUGGESTION_DONE_ASK,
   TASK_REVIEW_LIMITS,
+  earlierFromOutcomes,
+  earlierReviewsSection,
+  taskSuggestionEffect,
+  withOutcomes,
+  type TaskSummary,
   TASK_REVIEW_QUESTIONS,
   effectiveState,
   isRunning,
@@ -87,6 +94,19 @@ function reviewOr404(p: TaskProject, id: string): TaskReview {
 
 const withReview = (p: TaskProject, review: TaskReview, at: string): TaskProject => ({ ...p, reviews: p.reviews.map((r) => (r.id === review.id ? review : r)), updatedAt: at });
 
+const taskReplyOf = (p: TaskProject) => (s: TaskReviewSuggestion) => {
+  const c = p.comments.find((x) => x.id === s.commentId);
+  return c ? { reply: c.reply, repliedAt: c.repliedAt } : null;
+};
+
+/** The project with each review suggestion's progress (done once the tasks it was filed as are) and its effect on the tasks since. */
+async function withTaskOutcomes(ctx: Ctx, p: TaskProject, tasks?: readonly TaskSummary[]): Promise<TaskProject> {
+  if (!p.reviews.some((r) => r.answer?.suggestions.some((s) => s.state))) return p;
+  const all = tasks ?? (await projectTasks(ctx, p.project));
+  const now = ctx.now().getTime();
+  return { ...p, reviews: withOutcomes(p.reviews, all, taskReplyOf(p), (r, from, until) => taskSuggestionEffect(all, r.metrics, from, until, now)) };
+}
+
 /** GET /api/v1/tasks/project?project=[&brief=1]: the project's comments and reviews. */
 export const taskProject: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
@@ -94,7 +114,7 @@ export const taskProject: Handler = async (req, ctx) => {
   const name = params.get('project')?.trim();
   if (!name) throw new HttpError(400, 'project is required');
   const p = await projectOf(ctx, name);
-  const body: TaskProjectResponse = { project: params.get('brief') ? brief(p) : p };
+  const body: TaskProjectResponse = { project: params.get('brief') ? brief(p) : await withTaskOutcomes(ctx, p) };
   return ok(body);
 };
 
@@ -260,9 +280,10 @@ export function taskReviewPrompt(p: TaskProject, review: TaskReview): string {
     `code the open and recent tasks touch. After the questions come the project's recent commits on this PC. Set what the tasks say against what the code ` +
     `and the commits show.\n\nYour whole reply must be one JSON object in the shape shown at the end, and nothing else: no words before or after it.\n\n` +
     `## What the manager has on the tasks\n${review.facts}\n\n` +
+    earlierReviewsSection(review.earlier) +
     `## What the numbers show\n${review.findings.length ? review.findings.map((f, i) => `${i + 1}. [${f.severity}] ${f.title}. ${f.detail}`).join('\n') : 'Nothing stands out.'}\n\n` +
     `## Questions\n${review.questions.length ? review.questions.map((q, i) => `${i + 1}. ${q}`).join('\n') : 'None beyond the review itself.'}\n\n` +
-    `## Rules\n${REVIEW_RULES}\n\n## The answer's shape (every list may be empty)\n${REVIEW_SHAPE}`
+    `## Rules\n${REVIEW_RULES}${review.earlier ? `\n${EARLIER_REVIEWS_RULE}` : ''}\n\n## The answer's shape (every list may be empty)\n${REVIEW_SHAPE}`
   );
 }
 
@@ -281,6 +302,8 @@ export const askTaskReview: Handler = async (req, ctx) => {
   const tasks = await projectTasks(ctx, found.project);
   const loops = (await ctx.store.listLoops(500)).filter((l) => fold(l.project) === fold(found.project));
   const findings = taskFindings(found.project, tasks, loops, now.getTime());
+  // What came of the earlier reviews of the tasks: the reviewer starts from them, and may undo what didn't work.
+  const earlier = earlierFromOutcomes((await withTaskOutcomes(ctx, found, tasks)).reviews, taskReplyOf(found));
   const review: TaskReview = {
     id: randomUUID().slice(0, 8),
     by: owner.login,
@@ -289,6 +312,7 @@ export const askTaskReview: Handler = async (req, ctx) => {
     findings,
     metrics: taskReviewMetrics(tasks, now.getTime()),
     facts: maskSecrets(taskReviewFacts(found.project, tasks, loops, now.getTime(), { related: input.questions.includes('related') })),
+    ...(earlier ? { earlier: maskSecrets(earlier) } : {}),
     machine: session.machine,
     agentId: session.id,
     agentName: session.name,
@@ -451,7 +475,8 @@ export const actOnTaskReviewSuggestion: Handler = async (req, ctx) => {
       `${suggestion.tasks?.length ? `\nTasks: ${suggestion.tasks.join(', ')}` : ''}` +
       `${suggestion.why ? `\n\nWhy: ${suggestion.why}` : ''}${suggestion.saves ? `\nIt should gain: ${suggestion.saves}` : ''}` +
       `${suggestion.refs?.length ? `\nWhere: ${suggestion.refs.join(', ')}` : ''}` +
-      `\n\nCheck it against the code and the tasks first; if it turns out wrong or not worth it, say why instead. When it's done, answer with what changed.`;
+      `${suggestion.undoes ? `\nIt undoes suggestion ${suggestion.undoes} of an earlier review.` : ''}` +
+      `\n\nCheck it against the code and the tasks first; if it turns out wrong or not worth it, say why instead. ${SUGGESTION_DONE_ASK}`;
     const posted = await postComment(ctx, found, owner.login, text.slice(0, TASK_REVIEW_LIMITS.commentLength), now, publicOrigin(req, ctx.env), review.id);
     project = posted.project;
     delivery = posted.delivery;
@@ -466,6 +491,6 @@ export const actOnTaskReviewSuggestion: Handler = async (req, ctx) => {
   const answer = { ...review.answer, suggestions: review.answer.suggestions.map((s, i) => (i === input.index ? changed : s)) };
   project = withReview(project, { ...review, answer }, at);
   await ctx.store.putTaskProject(project);
-  return ok({ project, delivery });
+  return ok({ project: await withTaskOutcomes(ctx, project), delivery });
 };
 

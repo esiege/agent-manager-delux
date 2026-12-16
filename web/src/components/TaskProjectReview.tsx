@@ -6,6 +6,7 @@
 //   work; its suggestions are asked of the project's agent (a comment) or skipped, one by one.
 
 import {
+  TASK_DAYS_TO_COMPARE,
   TASK_REVIEW_QUESTIONS,
   shortSpan,
   taskFindings,
@@ -29,6 +30,7 @@ import { notifyError, notifySuccess } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
 import { Findings, Part, Refs, Tile } from './LoopReview';
 import { RelativeTime } from './Time';
+import { AnswerLine, EffectTable, UndoesBadge, filedNotDone, suggestionDoneAt } from './SuggestionOutcome';
 
 const POLL_MS = 30_000;
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
@@ -465,15 +467,21 @@ function suggestionTally(p: TaskProject, r: TaskReview): string {
   const all = r.answer?.suggestions ?? [];
   if (!all.length) return r.undecided ? `${plural(r.undecided, 'suggestion')} to do or skip` : 'no suggestions';
   let done = 0;
+  let filed = 0;
   let waiting = 0;
   let skipped = 0;
   for (const s of all) {
     if (s.state === 'skipped') skipped++;
     else if (s.state === 'linked') done++;
-    else if (s.state === 'asked') p.comments.find((c) => c.id === s.commentId)?.reply ? done++ : waiting++;
+    else if (s.state === 'asked') {
+      const c = p.comments.find((x) => x.id === s.commentId);
+      if (c?.reply && suggestionDoneAt(s, c.repliedAt)) done++;
+      else if (filedNotDone(s)) filed++;
+      else waiting++;
+    }
   }
-  const open = all.length - done - waiting - skipped;
-  const parts = [done && `${done} done`, waiting && `${waiting} with the agent`, skipped && `${skipped} skipped`, open && `${open} not acted on`].filter(Boolean);
+  const open = all.length - done - filed - waiting - skipped;
+  const parts = [done && `${done} done`, filed && `${filed} filed as tasks`, waiting && `${waiting} with the agent`, skipped && `${skipped} skipped`, open && `${open} not acted on`].filter(Boolean);
   return `${plural(all.length, 'suggestion')}: ${parts.join(', ')}`;
 }
 
@@ -559,7 +567,8 @@ function Suggestion({ project, review, index, s, onProject, onOpenTask }: { proj
     }
   };
   const comment = s.commentId ? project.comments.find((c) => c.id === s.commentId) : undefined;
-  const done = (s.state === 'asked' && comment?.reply) || s.state === 'linked';
+  // Done once the change is in: an answer that filed it as tasks isn't, until they are.
+  const done = (s.state === 'asked' && comment?.reply && suggestionDoneAt(s, comment.repliedAt)) || s.state === 'linked';
   return (
     <div className="am-review-suggestion" data-state={done ? 'done' : s.state}>
       <Group gap="sm" wrap="nowrap" align="flex-start">
@@ -591,6 +600,7 @@ function Suggestion({ project, review, index, s, onProject, onOpenTask }: { proj
                 {KIND_LABEL[s.kind]}
               </Badge>
             )}
+            <UndoesBadge undoes={s.undoes} />
           </Group>
           <TaskKeys keys={s.tasks} onOpenTask={onOpenTask} />
           <Refs refs={s.refs} source={review.source} />
@@ -600,9 +610,18 @@ function Suggestion({ project, review, index, s, onProject, onOpenTask }: { proj
             </Text>
           )}
           {s.state === 'asked' && (
-            <Text size="xs" mt={6} c={done ? 'teal' : 'violet'} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-              {done ? `Done. ${comment!.repliedBy ?? 'The agent'}: ${withoutMoney(comment!.reply!)}` : `The project's agent was asked to do it${comment ? '' : ' (its comment is no longer kept)'}. Its answer shows here.`}
-            </Text>
+            <AnswerLine
+              reply={comment?.reply}
+              by={comment?.repliedBy ?? 'The agent'}
+              progress={s.progress}
+              waiting={`The project's agent was asked to do it${comment ? '' : ' (its comment is no longer kept)'}. Its answer shows here.`}
+            />
+          )}
+          {s.effect && (
+            <EffectTable
+              effect={s.effect}
+              tooSoon={s.effect.until ? 'Too little time passed between this being done and the next review to show its effect.' : `Its effect shows once ${plural(TASK_DAYS_TO_COMPARE, 'day')} have passed since it was done.`}
+            />
           )}
         </div>
         <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>

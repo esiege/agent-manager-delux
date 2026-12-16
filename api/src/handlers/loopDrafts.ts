@@ -9,7 +9,15 @@ import {
   LOOP_DRAFT_NAME,
   PENDING_LOOP_DAYS,
   checkLoopRunSettings,
+  chatFacts,
+  chatLoopInstructions,
+  loopCopyPrompt,
+  maskSecrets,
+  nearestDraftCadence,
   newLoopPrompt,
+  parseLoopCopy,
+  type LoopCopyResponse,
+  type LoopCopySource,
   type LoopDraft,
   type LoopDraftResponse,
   type LoopDraftsResponse,
@@ -18,6 +26,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerWrite } from '../auth';
 import { HttpError, ok, readJson, type Ctx, type Handler } from '../http';
+import { chatCloud, chatState, cloudKey } from './chat';
 import { loopId } from './loops';
 
 /** Drafts kept, newest first. */
@@ -89,7 +98,11 @@ export const listLoopDrafts: Handler = async (req, ctx) => {
       }),
     }))
     .sort((a, b) => a.project.localeCompare(b.project));
-  const body: LoopDraftsResponse = { drafts: settled.drafts.slice(0, 20), projects };
+  const loops: LoopCopySource[] = (await ctx.store.listLoops(500))
+    .filter((l) => l.project && l.instructions?.trim())
+    .map((l) => ({ id: l.id, name: l.name, title: l.title ?? null, project: l.project!, lead: l.lead === true, cadenceSeconds: l.cadenceSeconds, summary: l.summary ?? null }))
+    .sort((a, b) => a.project.localeCompare(b.project) || (a.title ?? a.name).localeCompare(b.title ?? b.name));
+  const body: LoopDraftsResponse = { drafts: settled.drafts.slice(0, 20), projects, loops, canCopy: (await cloudKey(ctx)) !== null };
   return ok(body);
 };
 
@@ -101,6 +114,63 @@ export function cantStart(machine: string, m: MachineRecord | undefined, now: Da
   if (now.getTime() - Date.parse(m.beatAt) > ONLINE_MS) return `${machine} hasn't been heard from since ${m.beatAt.slice(0, 16).replace('T', ' ')} UTC: it needs a session open for its heartbeat to run`;
   return null;
 }
+
+/** Each project's facts are cut to this, so the prompt stays a quick one. */
+const COPY_FACTS_CHARS = 30_000;
+
+const clipFacts = (s: string) => (s.length > COPY_FACTS_CHARS ? `${s.slice(0, COPY_FACTS_CHARS)}\n(cut short here)` : s);
+
+/**
+ * POST /api/v1/loops/new-copy, as the owner: a loop's instructions rewritten for another project by
+ * Claude in the cloud, from what the manager knows of both, with a report of what changed. Saves
+ * nothing: the modal fills its fields with it, and the owner saves the loop as any other.
+ */
+export const copyLoopDraft: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, 8192) ?? {}) as Record<string, unknown>;
+  const id = typeof raw.loop === 'string' ? raw.loop : '';
+  const project = typeof raw.project === 'string' ? raw.project.trim() : '';
+  if (!id) throw new HttpError(400, 'Pick the loop to copy');
+  if (!project || project.length > LIMITS.nameLength) throw new HttpError(400, 'Pick the project to copy it into');
+  const goal = typeof raw.goal === 'string' && raw.goal.trim() ? raw.goal.trim().slice(0, 300) : null;
+  const loop = await ctx.store.getLoop(id);
+  if (!loop?.project) throw new HttpError(404, 'No such loop: it may have been deleted');
+  const instructions = loop.instructions?.trim();
+  if (!instructions) throw new HttpError(409, `${loop.title || loop.name} has no instructions saved with the manager to copy`);
+  const key = await cloudKey(ctx);
+  if (!key) throw new HttpError(409, 'Copying asks Claude in the cloud, which needs an API key: set one in Settings on the Chat tab');
+
+  const now = ctx.now().getTime();
+  const [fromState, toState] = await Promise.all([chatState(ctx, loop.project), chatState(ctx, project)]);
+  const prompt = loopCopyPrompt({
+    name: loop.title || loop.name,
+    from: loop.project,
+    to: project,
+    instructions: maskSecrets(instructions),
+    goal,
+    lead: loop.lead === true,
+    fromFacts: clipFacts(maskSecrets(chatFacts(fromState, now))),
+    toFacts: clipFacts(maskSecrets(`${chatFacts(toState, now)}\n\n${chatLoopInstructions(toState)}`)),
+  });
+  const reply = await chatCloud.ask(key.key, prompt, true);
+  if (!reply.text) throw new HttpError(502, reply.failed ?? 'The cloud gave no answer');
+  const parsed = parseLoopCopy(maskSecrets(reply.text));
+  if (!parsed.ok) throw new HttpError(502, parsed.error);
+  const taken = new Set(toState.loops.map((l) => l.name.toLowerCase()));
+  let name = loop.name;
+  for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${loop.name} ${n}`;
+  const body: LoopCopyResponse = {
+    from: { loop: loop.id, name: loop.title || loop.name, project: loop.project },
+    name,
+    goal: parsed.goal,
+    instructions: parsed.instructions.slice(0, LIMITS.loopInstructionsLength),
+    cadenceSeconds: nearestDraftCadence(loop.cadenceSeconds),
+    runSettings: loop.runSettings ?? null,
+    lead: loop.lead === true,
+    report: parsed.report,
+  };
+  return ok(body);
+};
 
 /** POST /api/v1/loops/new, as the owner: saves the new loop, and asks a PC to start it when one is named. */
 export const saveLoopDraft: Handler = async (req, ctx) => {

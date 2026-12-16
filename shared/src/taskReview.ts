@@ -69,6 +69,11 @@ export interface TaskReviewSuggestion {
   state?: 'asked' | 'skipped' | 'linked';
   stateAt?: string;
   commentId?: string;
+  /** The earlier suggestion it takes back, by its number there ("1.3"): earlier reviews are given numbered. */
+  undoes?: string;
+  /** In the reviews the owner reads only: where it has got to (done once the tasks it was filed as are), and its effect since. */
+  progress?: import('./reviewOutcome').SuggestionProgress | null;
+  effect?: import('./reviewOutcome').SuggestionEffect | null;
 }
 
 export interface TaskReviewAnswer {
@@ -89,6 +94,8 @@ export interface TaskReview {
   metrics: TaskReviewMetrics;
   /** The manager's numbers and task lists as text, sent with the questions. Empty in brief views. */
   facts: string;
+  /** What came of the earlier reviews of the same item, as the reviewer was told it. Missing on the first, and on reviews from before. */
+  earlier?: string;
   /** The PC asked to start the reviewer, and the session whose folder it reads. */
   machine: string;
   agentId: string;
@@ -257,14 +264,15 @@ const doneWithin = (t: TaskSummary, now: number, days: number) => t.status === '
 const IMPORT_BURST = 10;
 
 /** The moments an import brought tasks in without their dates: their added time is the import's. */
-function importMoments(tasks: readonly TaskSummary[]): Set<string> {
+export function importMoments(tasks: readonly TaskSummary[]): Set<string> {
   const counts = new Map<string, number>();
   for (const t of tasks) if (t.source) counts.set(t.createdAt, (counts.get(t.createdAt) ?? 0) + 1);
   return new Set([...counts].filter(([, n]) => n >= IMPORT_BURST).map(([at]) => at));
 }
-const addedUnknown = (t: TaskSummary, moments: Set<string>) => Boolean(t.source) && moments.has(t.createdAt);
+export const addedUnknown = (t: TaskSummary, moments: Set<string>) => Boolean(t.source) && moments.has(t.createdAt);
 const finishedUndated = (t: TaskSummary) => (t.status === 'done' || t.status === 'dropped') && doneDateUnknown(t);
-const since = (t: TaskSummary) => Date.parse(t.updatedAt > (t.startedAt ?? '') ? t.updatedAt : (t.startedAt ?? t.updatedAt));
+/** When an in-progress task last moved: stuck when that's STUCK_DAYS ago. */
+export const taskLastMoved = (t: TaskSummary) => Date.parse(t.updatedAt > (t.startedAt ?? '') ? t.updatedAt : (t.startedAt ?? t.updatedAt));
 
 export function taskReviewMetrics(tasks: readonly TaskSummary[], now: number): TaskReviewMetrics {
   const lead: number[] = [];
@@ -280,7 +288,7 @@ export function taskReviewMetrics(tasks: readonly TaskSummary[], now: number): T
     if (t.status === 'blocked') m.blocked++;
     if (t.status === 'doing') {
       m.doing++;
-      if (now - since(t) >= STUCK_DAYS * DAY) m.stuck++;
+      if (now - taskLastMoved(t) >= STUCK_DAYS * DAY) m.stuck++;
     }
     const age = now - Date.parse(t.createdAt);
     if (!unknown && age <= 7 * DAY) m.added7++;
@@ -350,9 +358,9 @@ export function taskFindings(project: string, tasks: readonly TaskSummary[], loo
       question: `${keys(committed)} got commits in the last 7 days but ${committed.length === 1 ? 'is' : 'are'} still open here. Done in the files and not closed here, or still going?`,
     });
   }
-  const stuck = tasks.filter((t) => t.status === 'doing' && now - since(t) >= STUCK_DAYS * DAY).sort((a, b) => since(a) - since(b));
+  const stuck = tasks.filter((t) => t.status === 'doing' && now - taskLastMoved(t) >= STUCK_DAYS * DAY).sort((a, b) => taskLastMoved(a) - taskLastMoved(b));
   if (stuck.length) {
-    const oldest = Math.floor((now - since(stuck[0]!)) / DAY);
+    const oldest = Math.floor((now - taskLastMoved(stuck[0]!)) / DAY);
     out.push({
       id: 'stuck',
       severity: stuck.length >= 5 ? 'high' : 'medium',
@@ -448,7 +456,7 @@ export function taskReviewFacts(project: string, tasks: readonly TaskSummary[], 
   }
   const sources = tasks.filter((t) => t.source).slice(0, 2).map((t) => t.source!);
   if (sources.length) parts.push(`Tasks come from files in the project, such as ${sources.join(' and ')}: read one for a task's full text.`);
-  const doing = tasks.filter((t) => t.status === 'doing').sort((a, b) => since(a) - since(b));
+  const doing = tasks.filter((t) => t.status === 'doing').sort((a, b) => taskLastMoved(a) - taskLastMoved(b));
   if (doing.length) parts.push(`In progress (longest first, at most 25):\n${doing.slice(0, 25).map((t) => row(t, [`${ago(t.startedAt ?? t.updatedAt, now)}`, by(t)].filter(Boolean).join(' · '))).join('\n')}`);
   const blocked = tasks.filter((t) => t.status === 'blocked');
   if (blocked.length) parts.push(`Blocked (at most 20):\n${blocked.slice(0, 20).map((t) => row(t, t.note ? line(t.note, 120) : '')).join('\n')}`);
