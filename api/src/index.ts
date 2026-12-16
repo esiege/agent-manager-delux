@@ -31,6 +31,7 @@ import { askLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopD
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, deleteReleaseNote, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from './handlers/releases';
 import { linkFeedbackTasks } from './handlers/feedbackTasks';
+import { deleteBottleneckReport, listBottleneckReports, runBottleneckReport } from './handlers/bottlenecks';
 import { addTestCatalog, addTestLog, addTestRuns, describeTests, listTestCases, listTestRuns, setTestDescriptions, testCase, testLog } from './handlers/testRuns';
 import { addAssetPart, assetFile, assetFromFeedback, createAsset, deleteAsset, finishAsset, listAssets, moveAsset, updateAsset } from './handlers/assets';
 import { connectDrive, driveCallback, getAssetStorage, saveAssetStorage, syncDriveNow } from './handlers/assetStorage';
@@ -226,6 +227,10 @@ register('listTestCases', 'GET', 'v1/tests/cases', listTestCases);
 register('testCase', 'GET', 'v1/tests/case', testCase);
 register('setTestDescriptions', 'POST', 'v1/tests/descriptions', setTestDescriptions);
 register('describeTests', 'POST', 'v1/tests/describe', describeTests);
+
+register('listBottleneckReports', 'GET', 'v1/bottlenecks', listBottleneckReports);
+register('runBottleneckReport', 'POST', 'v1/bottlenecks', runBottleneckReport);
+register('deleteBottleneckReport', 'POST', 'v1/bottlenecks/delete', deleteBottleneckReport);
 
 register('listKeys', 'GET', 'v1/keys', listKeys);
 register('createKey', 'POST', 'v1/keys', createKey);

@@ -14,6 +14,7 @@ import {
   type AgentMessage,
   type AgentctlUpdateRequest,
   type CrashRecord,
+  type BottleneckReport,
   type TestCase,
   type TestRun,
   type AlertSubscription,
@@ -88,6 +89,7 @@ export interface Snapshot {
   testRuns?: TestRun[];
   testLogs?: Record<string, string>;
   testCases?: TestCase[];
+  bottlenecks?: BottleneckReport[];
   /** Missing in files saved before the Locks tab existed. */
   lockJobs?: LockJob[];
   lockLabels?: LockLabel[];
@@ -127,6 +129,7 @@ export class MemoryStore implements Store {
   private readonly testRuns = new Map<string, TestRun>();
   private readonly testLogs = new Map<string, string>();
   private readonly testCases = new Map<string, TestCase>();
+  private readonly bottlenecks = new Map<string, BottleneckReport>();
   private lockJobs = new Map<string, LockJob>();
   private lockLabels: LockLabel[] = [];
   private readonly calendar = new Map<string, CalendarEvent>();
@@ -175,6 +178,7 @@ export class MemoryStore implements Store {
       for (const t of snap.testRuns ?? []) this.testRuns.set(t.id, t);
       for (const [id, log] of Object.entries(snap.testLogs ?? {})) this.testLogs.set(id, log);
       for (const c of snap.testCases ?? []) this.testCases.set(c.id, c);
+      for (const r of snap.bottlenecks ?? []) this.bottlenecks.set(r.id, r);
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
       this.loopDrafts = snap.loopDrafts ?? [];
@@ -229,6 +233,7 @@ export class MemoryStore implements Store {
       testRuns: [...this.testRuns.values()],
       testLogs: Object.fromEntries(this.testLogs),
       testCases: [...this.testCases.values()],
+      bottlenecks: [...this.bottlenecks.values()],
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
       loopDrafts: this.loopDrafts,
@@ -563,6 +568,18 @@ export class MemoryStore implements Store {
   }
   async deleteTestCases(ids: string[]) {
     for (const id of ids) this.testCases.delete(id);
+    this.save();
+  }
+
+  async listBottleneckReports() {
+    return structuredClone([...this.bottlenecks.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+  }
+  async putBottleneckReport(report: BottleneckReport) {
+    this.bottlenecks.set(report.id, structuredClone(report));
+    this.save();
+  }
+  async deleteBottleneckReport(id: string) {
+    this.bottlenecks.delete(id);
     this.save();
   }
 

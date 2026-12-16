@@ -21,6 +21,7 @@ import {
   type CalendarEvent,
   type AgentctlUpdateRequest,
   type CrashRecord,
+  type BottleneckReport,
   type TestCase,
   type TestRun,
   TEST_RUN_RETENTION_DAYS,
@@ -119,6 +120,8 @@ const CONTAINERS = {
   testLogs: { partitionKey: '/id', defaultTtl: TEST_RUN_RETENTION_DAYS * 86_400 },
   // The Tests tab's catalog: each test with its source and description, until a scan finds it gone.
   testCases: { partitionKey: '/id' },
+  // The Bottlenecks tab's reports: the latest few are kept (BOTTLENECK_REPORTS_KEPT).
+  bottlenecks: { partitionKey: '/id' },
 } as const;
 
 /** What task lists read: everything but the body and history, which only one task's page needs. */
@@ -632,6 +635,20 @@ export class CosmosStore implements Store {
       } catch (e) {
         if ((e as { code?: number }).code !== 404) throw e;
       }
+    }
+  }
+
+  listBottleneckReports() {
+    return this.query<BottleneckReport>('bottlenecks', 'SELECT * FROM c ORDER BY c.createdAt DESC', []);
+  }
+  async putBottleneckReport(report: BottleneckReport) {
+    await (await this.c('bottlenecks')).items.upsert(report);
+  }
+  async deleteBottleneckReport(id: string) {
+    try {
+      await (await this.c('bottlenecks')).item(id, id).delete();
+    } catch (e) {
+      if ((e as { code?: number }).code !== 404) throw e;
     }
   }
 

@@ -32,6 +32,8 @@ import {
   type AssetStorageView,
   type AssetsResponse,
   type TestRunsResponse,
+  type BottleneckReport,
+  type BottleneckReportsResponse,
   type TestCasesResponse,
   type TestCaseResponse,
   type TestDescribeResponse,
@@ -288,6 +290,10 @@ export const api = {
   assets: (signal?: AbortSignal) => request<AssetsResponse>('/assets', { signal }),
   /** The test runs agents made in the last `days` days, newest first (the Tests tab). */
   testRuns: (days: number, signal?: AbortSignal) => request<TestRunsResponse>(`/tests?days=${days}`, { signal }),
+  bottlenecks: (signal?: AbortSignal) => request<BottleneckReportsResponse>('/bottlenecks', { signal }),
+  /** Runs a Bottlenecks report now: over `days`, for one project or all. */
+  runBottleneckReport: (days: number, project: string | null) => request<{ report: BottleneckReport }>('/bottlenecks', { method: 'POST', body: { days, project } }),
+  deleteBottleneckReport: (id: string) => request<{ ok: true }>('/bottlenecks/delete', { method: 'POST', body: { id } }),
   /** A run's output; 404 when none was kept. */
   testLog: (id: string, signal?: AbortSignal) => request<TestLogResponse>(`/tests/log?id=${encodeURIComponent(id)}`, { signal }),
   /** The tests catalogued for a project (all projects with none), without their code. */
