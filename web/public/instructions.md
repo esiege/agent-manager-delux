@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **41** · Updated: **2026-12-15**
+Instructions version: **42** · Updated: **2026-12-16**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 42 · 2026-12-16
+
+- **The Tests tab lists Unreal tests, and the tests a script of your own runs.** `agentctl tests scan` (run by itself at each session's start) now finds Unreal's automation tests (`IMPLEMENT_..._AUTOMATION_TEST`) and specs (`Describe`/`It`) in the repo's `.cpp` files, named by their dotted path. **If this project's tests are defined in a script of its own (play-test suites in a regression script, a list of scenarios in a config), put a comment above each one: `# Tests tab: <suite> > <test>`** (`//`, `--`, `;` or `REM` work too, in `.ps1`, `.sh`, `.bat`, `.py`, `.js`, `.ts`, `.lua`, `.ini`, `.yaml`, `.toml` and C++ files). The tab lists each with the code under it: what the next line's brackets hold, or the lines down to a blank one. Then run `agentctl tests scan` to send them. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 41 · 2026-12-15
 
