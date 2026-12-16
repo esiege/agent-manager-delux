@@ -59,6 +59,13 @@ describe('runsByFile, fileStats and historyBars', () => {
     expect(by.get(test.file)!.map((r) => r.outcome)).toEqual(['passed', 'failed']);
     expect(by.get(billing.file)!.map((r) => r.outcome)).toEqual(['passed', 'passed', 'passed']);
   });
+  it('takes a command naming a test as naming its file', () => {
+    const scenario = { ...test, id: 's', file: 'Source/Vw/VwHudScenarios.cpp', language: 'cpp', name: 'Hud.NoTextOverlaps' } as TestCase;
+    const audio = { ...test, id: 'a', file: 'Source/Vw/VwAudioScenarios.cpp', language: 'cpp', name: 'Audio.EngineThroughTheGears' } as TestCase;
+    const r = runsByFile([run({ runner: null, command: 'run_scenarios -Filter Hud.NoTextOverlaps' })], 'p', [scenario, audio]);
+    expect(r.get(scenario.file)).toHaveLength(1);
+    expect(r.get(audio.file)).toHaveLength(0);
+  });
   it('counts them and their times', () => {
     expect(fileStats(by.get(test.file)!)).toMatchObject({ runs: 2, passed: 1, failed: 1, timed: 2, totalMs: 6000, avgMs: 3000 });
     expect(fileStats(by.get(billing.file)!)).toMatchObject({ runs: 3, timed: 2 });
