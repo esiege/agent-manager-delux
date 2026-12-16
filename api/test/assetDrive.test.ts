@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ASSET_LIMITS, OWNER_WRITE_HEADER, type Asset, type AssetMoveResponse, type AssetsResponse, type AssetStorageView, type AssetWriteResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
 import { resetDriveTokens } from '../src/drive';
-import { addAssetPart, assetFile, assetFolder, createAsset, deleteAsset, finishAsset, listAssets, moveAsset, updateAsset } from '../src/handlers/assets';
+import { addAssetPart, assetFile, assetFolder, assetProject, createAsset, deleteAsset, finishAsset, listAssets, moveAsset, updateAsset } from '../src/handlers/assets';
 import { connectDrive, driveCallback, getAssetStorage, saveAssetStorage, syncDriveNow } from '../src/handlers/assetStorage';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
@@ -175,60 +175,108 @@ describe('assets in Google Drive', () => {
     expect(file.trashed).toBe(true);
   });
 
-  it('makes, renames and deletes folders, in Drive too', async () => {
+  it('makes, renames and deletes folders in a project, in Drive too', async () => {
     await connect();
     await call(saveAssetStorage, '/api/v1/assets/storage', { body: { use: 'drive' } });
     const folder = async (body: Record<string, unknown>) => call(assetFolder, '/api/v1/assets/folder', { body });
-    // A new folder is kept while empty, and made in Drive.
-    expect((await folder({ name: 'boss themes' })).body).toMatchObject({ name: 'Boss themes' });
-    expect((await listed()).folders).toEqual(['Boss themes']);
-    expect(drive.folderNamed('Boss themes')).toBeTruthy();
-    // A case-only difference finds the same folder.
-    expect((await folder({ name: 'BOSS THEMES' })).body).toMatchObject({ name: 'Boss themes' });
+    const root = drive.folderNamed('Agent Manager Delux assets').id;
+    // A project is made, with its folder in Drive.
+    expect((await call(assetProject, '/api/v1/assets/project', { body: { name: 'Vanworld' } })).body).toMatchObject({ name: 'Vanworld' });
+    expect((await listed()).projects).toEqual(['Vanworld']);
+    const game = drive.folderNamed('Vanworld');
+    expect(game.parents).toEqual([root]);
+    // A new folder is kept while empty, and made in the project's Drive folder.
+    expect((await folder({ project: 'vanworld', name: 'boss themes' })).body).toMatchObject({ name: 'Boss themes' });
+    expect((await listed()).folders).toEqual([{ project: 'Vanworld', name: 'Boss themes' }]);
+    expect(drive.folderNamed('Boss themes').parents).toEqual([game.id]);
+    // A case-only difference finds the same folder; the same name in Shared is another folder.
+    expect((await folder({ project: 'Vanworld', name: 'BOSS THEMES' })).body).toMatchObject({ name: 'Boss themes' });
 
-    const song = await upload(Buffer.from('song'), { fileName: 'boss.mp3', contentType: 'audio/mpeg', category: 'boss themes' });
-    expect(song.category).toBe('Boss themes');
+    const song = await upload(Buffer.from('song'), { fileName: 'boss.mp3', contentType: 'audio/mpeg', category: 'boss themes', project: 'VANWORLD' });
+    expect(song).toMatchObject({ category: 'Boss themes', project: 'Vanworld' });
     expect(drive.files.get(song.driveFileId!)!.parents).toEqual([drive.folderNamed('Boss themes').id]);
-    expect((await folder({ name: 'Boss themes', remove: true })).status).toBe(409);
+    expect((await folder({ project: 'Vanworld', name: 'Boss themes', remove: true })).status).toBe(409);
 
     // Renaming moves the files along, and the old Drive folder goes to the trash.
     const old = drive.folderNamed('Boss themes');
-    expect((await folder({ name: 'Boss themes', renameTo: 'Battle' })).status).toBe(200);
+    expect((await folder({ project: 'Vanworld', name: 'Boss themes', renameTo: 'Battle' })).status).toBe(200);
     const after = await listed();
-    expect(after.folders).toEqual(['Battle']);
+    expect(after.folders).toEqual([{ project: 'Vanworld', name: 'Battle' }]);
     expect(after.assets[0]!.category).toBe('Battle');
     expect(drive.files.get(song.driveFileId!)!.parents).toEqual([drive.folderNamed('Battle').id]);
     expect(old.trashed).toBe(true);
 
-    // Once empty, it can be deleted.
-    await call(updateAsset, '/api/v1/assets/update', { body: { id: song.id, category: 'Music' } });
-    expect((await folder({ name: 'Battle', remove: true })).status).toBe(200);
-    expect((await listed()).folders).toEqual(['Music']);
+    // Moved to Shared, the file goes to Drive's Shared folder; the empty folder can then be deleted.
+    await call(updateAsset, '/api/v1/assets/update', { body: { id: song.id, project: null, category: 'Music' } });
+    const shared = drive.folderNamed('Shared');
+    expect(shared.parents).toEqual([root]);
+    expect(drive.files.get(song.driveFileId!)!.parents).toEqual([drive.live().find((f) => f.name === 'Music' && f.parents[0] === shared.id)!.id]);
+    expect((await folder({ project: 'Vanworld', name: 'Battle', remove: true })).status).toBe(200);
+    expect((await listed()).folders).toEqual([{ project: null, name: 'Music' }]);
     expect(drive.live().some((f) => f.name === 'Battle')).toBe(false);
 
-    // An empty subfolder made in Drive shows up too.
-    drive.add('Trailers', FOLDER_MIME, drive.folderNamed('Agent Manager Delux assets').id);
+    // A project folder and a folder in it, made in Drive, show up too.
+    const made = drive.add('Shroom', FOLDER_MIME, root);
+    drive.add('Trailers', FOLDER_MIME, made);
     await call(syncDriveNow, '/api/v1/assets/drive/sync');
-    expect((await listed()).folders).toEqual(['Music', 'Trailers']);
+    const synced = await listed();
+    expect(synced.projects).toEqual(['Shroom', 'Vanworld']);
+    expect(synced.folders).toEqual([{ project: null, name: 'Music' }, { project: 'Shroom', name: 'Trailers' }]);
   });
 
-  it('shows files dropped into the Drive folder, by subfolder, and drops ones taken out', async () => {
+  it('shows files dropped into the Drive folder, by project and folder, and drops ones taken out', async () => {
     await connect();
     const root = drive.folderNamed('Agent Manager Delux assets').id;
-    const sfx = drive.add('Sound effects', FOLDER_MIME, root);
+    const game = drive.add('Vanworld', FOLDER_MIME, root);
+    const sfx = drive.add('Sound effects', FOLDER_MIME, game);
     const boom = drive.add('boom.wav', 'audio/wav', sfx, Buffer.from('boom'));
+    const shared = drive.add('Shared', FOLDER_MIME, root);
+    drive.add('logo.png', 'image/png', shared, Buffer.from('png'));
     drive.add('art.png', 'image/png', root, Buffer.from('png'));
     drive.add('Design doc', 'application/vnd.google-apps.document', root);
     await call(syncDriveNow, '/api/v1/assets/drive/sync');
     const res = await listed();
     expect(res.drive?.folderUrl).toBe(`https://drive.google.com/drive/folders/${root}`);
-    expect(res.assets.map((a) => [a.name, a.category, a.source.type]).sort()).toEqual([
-      ['art', 'Pictures', 'drive'],
-      ['boom', 'Sound effects', 'drive'],
+    expect(res.assets.map((a) => [a.name, a.project, a.category, a.source.type]).sort()).toEqual([
+      ['art', null, 'Pictures', 'drive'],
+      ['boom', 'Vanworld', 'Sound effects', 'drive'],
+      ['logo', null, 'Pictures', 'drive'],
     ]);
     drive.files.get(boom)!.trashed = true;
     await call(syncDriveNow, '/api/v1/assets/drive/sync');
-    expect((await listed()).assets.map((a) => a.name)).toEqual(['art']);
+    expect((await listed()).assets.map((a) => a.name).sort()).toEqual(['art', 'logo']);
+  });
+
+  it('moves files kept in Drive before project folders into them, once', async () => {
+    await connect();
+    await call(saveAssetStorage, '/api/v1/assets/storage', { body: { use: 'drive' } });
+    const song = await upload(Buffer.from('song'), { fileName: 'theme.mp3', contentType: 'audio/mpeg', project: 'Vanworld', category: 'Music' });
+    const art = await upload(Buffer.from('art'), { fileName: 'art.png', contentType: 'image/png' });
+    // Put them back where they sat before: Drive folder / category / file, and mark the layout old.
+    const root = drive.folderNamed('Agent Manager Delux assets').id;
+    const oldMusic = drive.add('Music', FOLDER_MIME, root);
+    const oldPictures = drive.add('Pictures', FOLDER_MIME, root);
+    drive.files.get(song.driveFileId!)!.parents = [oldMusic];
+    drive.files.get(art.driveFileId!)!.parents = [oldPictures];
+    const rec = (await ctx.store.getAssetStorage())!;
+    await ctx.store.putAssetStorage({ ...rec, driveLayout: undefined });
+
+    await call(syncDriveNow, '/api/v1/assets/drive/sync');
+    const game = drive.live().find((f) => f.name === 'Vanworld' && f.parents[0] === root)!;
+    const shared = drive.live().find((f) => f.name === 'Shared' && f.parents[0] === root)!;
+    const inside = (id: string) => drive.files.get(drive.files.get(id)!.parents[0]!)!;
+    expect(inside(song.driveFileId!)).toMatchObject({ name: 'Music', parents: [game.id] });
+    expect(inside(art.driveFileId!)).toMatchObject({ name: 'Pictures', parents: [shared.id] });
+    expect(drive.files.get(oldMusic)!.trashed).toBe(true);
+    expect(drive.files.get(oldPictures)!.trashed).toBe(true);
+    // Nothing became a project by mistake, and the assets kept their places.
+    const res = await listed();
+    expect(res.projects).toEqual(['Vanworld']);
+    expect(res.assets.map((a) => [a.name, a.project, a.category]).sort()).toEqual([
+      ['art', null, 'Pictures'],
+      ['theme', 'Vanworld', 'Music'],
+    ]);
+    expect((await ctx.store.getAssetStorage())!.driveLayout).toBe(2);
   });
 
   it('moves a file to Drive and back, a part at a time', async () => {

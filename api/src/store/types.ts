@@ -316,6 +316,12 @@ export interface AssetStorageRecord {
     /** The sign-in under way: what Google must send back, and until when. */
     state: { value: string; expiresAt: string } | null;
   } | null;
-  /** Folders (categories) kept even while empty: made by the person, or found in the Drive folder. */
+  /** Before folders had projects: Shared's folders kept while empty. Read into `projectFolders`. */
   folders?: string[];
+  /** Folders (categories) kept even while empty: made by the person, or found in the Drive folder. */
+  projectFolders?: import('@agent-manager-delux/shared').AssetFolder[];
+  /** Projects kept on the Assets tab even while they have no files. */
+  projects?: string[];
+  /** 2 once the Drive files sit in project folders (Drive folder / project / folder / file). */
+  driveLayout?: number;
 }

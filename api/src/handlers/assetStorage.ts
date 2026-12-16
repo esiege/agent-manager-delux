@@ -1,9 +1,11 @@
 // Where the Assets tab's files go (shared/src/assets.ts): the manager's own storage, or a Google
-// Drive folder the person connects in Settings. Each subfolder of that Drive folder is a category,
-// and files the person drops into it in Drive show up on the tab (syncDrive).
+// Drive folder the person connects in Settings. That Drive folder holds a folder per project (Shared
+// for files of no project), each with a folder per category; files the person drops in there in Drive
+// show up on the tab (syncDrive).
 
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
+  ASSET_SHARED_FOLDER,
   DRIVE_FOLDER_NAME,
   assetKind,
   defaultAssetCategory,
@@ -26,7 +28,26 @@ const SYNC_EVERY_MS = 60_000;
 export const DEFAULT_STORAGE: AssetStorageRecord = { use: 'manager', drive: null };
 
 export async function loadStorage(ctx: Ctx): Promise<AssetStorageRecord> {
-  return (await ctx.store.getAssetStorage()) ?? structuredClone(DEFAULT_STORAGE);
+  const rec = (await ctx.store.getAssetStorage()) ?? structuredClone(DEFAULT_STORAGE);
+  // Folders kept before folders had projects were Shared's.
+  if (rec.folders) {
+    rec.projectFolders = [...(rec.projectFolders ?? []), ...rec.folders.map((name) => ({ project: null, name }))];
+    delete rec.folders;
+  }
+  return rec;
+}
+
+const fold = (s: string) => s.trim().toLowerCase();
+/** The same project (null: Shared), whatever the case. */
+export const sameProject = (a: string | null | undefined, b: string | null | undefined) => fold(a ?? '') === fold(b ?? '');
+
+/** Every project there is: the Tasks tab's, ones with assets, and ones kept here; A to Z, one spelling each. */
+export async function assetProjects(ctx: Ctx, rec: AssetStorageRecord): Promise<string[]> {
+  const names = new Map<string, string>();
+  for (const p of await ctx.store.listTaskProjects()) if (p.project.trim()) names.set(fold(p.project), p.project.trim());
+  for (const p of rec.projects ?? []) if (!names.has(fold(p))) names.set(fold(p), p);
+  for (const a of await ctx.store.listAssets()) if (a.project && !names.has(fold(a.project))) names.set(fold(a.project), a.project);
+  return [...names.values()].sort((a, b) => a.localeCompare(b));
 }
 
 export const storageOf = (a: Asset): AssetStorage => a.storage ?? 'manager';
@@ -62,9 +83,46 @@ export async function withDrive<T>(ctx: Ctx, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/** A category's folder in the Drive folder, made when it's new. */
-export function categoryFolder(drive: ConnectedDrive, category: string): Promise<string> {
-  return drive.client.folder(category, drive.folderId);
+/** A project's folder in the Drive folder (Shared for none), made when it's new. */
+export function projectFolder(drive: ConnectedDrive, project: string | null): Promise<string> {
+  return drive.client.folder(project ?? ASSET_SHARED_FOLDER, drive.folderId);
+}
+
+/** A category's folder in its project's folder, made when it's new. */
+export async function categoryFolder(drive: ConnectedDrive, project: string | null, category: string): Promise<string> {
+  return drive.client.folder(category, await projectFolder(drive, project));
+}
+
+/** How long one call may spend putting Drive files in project folders before it carries on next time. */
+const LAYOUT_BUDGET_MS = 20_000;
+
+/**
+ * Files put in Drive before projects had folders sit at Drive folder / category / file. This moves
+ * each into its project's folder (Shared for none), then trashes the old category folders once
+ * empty. Answers true when that's done; a long one finishes over several calls.
+ */
+async function projectLayout(ctx: Ctx, rec: AssetStorageRecord, drive: ConnectedDrive): Promise<boolean> {
+  if (rec.driveLayout === 2 || !rec.drive) return true;
+  const started = Date.now();
+  const assets = (await ctx.store.listAssets()).filter((a) => storageOf(a) === 'drive' && a.driveFileId && a.status === 'ready' && !a.moving);
+  // Where each one is now: moved ones are under a project folder, so their category's folder isn't at the top.
+  const top = await drive.client.tree(drive.folderId);
+  const where = new Map(top.files.map((f) => [f.id, f.path]));
+  const projects = new Set([ASSET_SHARED_FOLDER, ...(await assetProjects(ctx, rec))].map(fold));
+  for (const a of assets) {
+    const path = where.get(a.driveFileId!);
+    if (path && path.length === 2 && sameProject(path[0], a.project ?? ASSET_SHARED_FOLDER)) continue;
+    if (Date.now() - started > LAYOUT_BUDGET_MS) return false;
+    await drive.client.moveTo(a.driveFileId!, await categoryFolder(drive, a.project, a.category));
+  }
+  // The old category folders, now empty (a project's folder stays).
+  for (const f of top.folders) {
+    if (f.path.length !== 1 || projects.has(fold(f.path[0]!))) continue;
+    if (await drive.client.isEmpty(f.id)) await drive.client.trash(f.id);
+  }
+  rec.driveLayout = 2;
+  await ctx.store.putAssetStorage(rec);
+  return true;
 }
 
 function redirectUri(req: Req, ctx: Ctx): string {
@@ -201,8 +259,9 @@ export const driveCallback: Handler = async (req, ctx) => {
 };
 
 /**
- * Brings the Drive folder's files onto the tab: a new file becomes an asset (its subfolder is its
- * category), a moved one changes category, and one gone from Drive leaves the tab. At most once a
+ * Brings the Drive folder's files onto the tab. The Drive folder holds a folder per project (Shared
+ * for files of no project), and each holds a folder per category. A new file becomes an asset, a
+ * moved one changes project or category, and one gone from Drive leaves the tab. At most once a
  * minute unless forced; a failure is kept on the settings and leaves the assets as they were.
  */
 export async function syncDrive(ctx: Ctx, rec: AssetStorageRecord, force = true): Promise<void> {
@@ -212,12 +271,18 @@ export async function syncDrive(ctx: Ctx, rec: AssetStorageRecord, force = true)
   if (!force && rec.drive.syncedAt && now.getTime() - Date.parse(rec.drive.syncedAt) < SYNC_EVERY_MS) return;
   let tree: Awaited<ReturnType<DriveClient['tree']>>;
   try {
+    // Files from before project folders move into them first; reading waits until that's done.
+    if (!(await projectLayout(ctx, rec, drive))) return;
     tree = await drive.client.tree(drive.folderId);
   } catch (e) {
     rec.drive = { ...rec.drive, syncedAt: now.toISOString(), error: (e as Error).message };
     await ctx.store.putAssetStorage(rec);
     return;
   }
+  const known = await assetProjects(ctx, rec);
+  // A project's folder name as the manager spells it; Shared (and a file at the top) is no project.
+  const projectOf = (name: string | undefined): string | null =>
+    name === undefined || fold(name) === fold(ASSET_SHARED_FOLDER) ? null : (known.find((p) => sameProject(p, name)) ?? name);
   const assets = await ctx.store.listAssets();
   const byFile = new Map(assets.filter((a) => a.driveFileId).map((a) => [a.driveFileId!, a]));
   const seen = new Set<string>();
@@ -227,18 +292,23 @@ export async function syncDrive(ctx: Ctx, rec: AssetStorageRecord, force = true)
   for (const f of tree.files) {
     seen.add(f.id);
     if (!byFile.has(f.id) && arriving.has(f.name)) continue;
-    const category = tree.folders.get(f.parent) ?? null;
-    const known = byFile.get(f.id);
-    if (known) {
-      // Moved to another subfolder in Drive: another category here.
-      if (category && known.category !== category && !known.moving) await ctx.store.putAsset({ ...known, category, updatedAt: stamp });
+    const project = projectOf(f.path[0]);
+    const category = f.path[1] ?? null;
+    const had = byFile.get(f.id);
+    if (had) {
+      // Moved to another folder in Drive: another project or category here.
+      if (had.moving) continue;
+      const nextCategory = category ?? had.category;
+      if (!sameProject(had.project, project) || nextCategory !== had.category) {
+        await ctx.store.putAsset({ ...had, project, category: nextCategory, updatedAt: stamp });
+      }
       continue;
     }
     const contentType = f.mimeType || 'application/octet-stream';
     const kind = assetKind(contentType);
     const asset: Asset = {
       id: randomUUID(),
-      project: null,
+      project,
       name: f.name.replace(/\.[A-Za-z0-9]+$/, '') || f.name,
       fileName: f.name,
       kind,
@@ -262,14 +332,20 @@ export async function syncDrive(ctx: Ctx, rec: AssetStorageRecord, force = true)
   for (const a of assets) {
     if (storageOf(a) === 'drive' && a.status === 'ready' && a.driveFileId && !a.moving && !seen.has(a.driveFileId)) await ctx.store.deleteAsset(a.id);
   }
-  // Its subfolders are folders here too, empty ones included.
-  const kept = new Map((rec.folders ?? []).map((f) => [f.toLowerCase(), f]));
-  for (const name of tree.folders.values()) if (!kept.has(name.toLowerCase())) kept.set(name.toLowerCase(), name);
-  rec.folders = [...kept.values()].sort((a, b) => a.localeCompare(b)).slice(0, 500);
+  // Its project folders and their folders show here too, empty ones included.
+  const projects = new Map((rec.projects ?? []).map((p) => [fold(p), p]));
+  const folders = new Map((rec.projectFolders ?? []).map((f) => [`${fold(f.project ?? '')}/${fold(f.name)}`, f]));
+  for (const f of tree.folders) {
+    const project = projectOf(f.path[0]);
+    if (project && !projects.has(fold(project))) projects.set(fold(project), project);
+    const name = f.path[1];
+    if (name && !folders.has(`${fold(project ?? '')}/${fold(name)}`)) folders.set(`${fold(project ?? '')}/${fold(name)}`, { project, name });
+  }
+  rec.projects = [...projects.values()].sort((a, b) => a.localeCompare(b)).slice(0, 200);
+  rec.projectFolders = [...folders.values()].slice(0, 2000);
   rec.drive = { ...rec.drive, syncedAt: stamp, error: null };
   await ctx.store.putAssetStorage(rec);
 }
-
 /** POST /api/v1/assets/drive/sync: reads the Drive folder now. */
 export const syncDriveNow: Handler = async (req, ctx) => {
   requireOwnerWrite(req, ctx);

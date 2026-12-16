@@ -30,6 +30,7 @@ import {
   type AssetFolderInput,
   type AssetFolderResponse,
   type AssetMoveResponse,
+  type AssetProjectResponse,
   type AssetStorageInput,
   type AssetStorageView,
   type AssetsResponse,
@@ -319,6 +320,8 @@ export const api = {
   moveAsset: (id: string) => request<AssetMoveResponse>('/assets/move', { method: 'POST', body: { id } }),
   /** Makes, renames (moving its files) or deletes (when empty) a folder. */
   assetFolder: (input: AssetFolderInput) => request<AssetFolderResponse>('/assets/folder', { method: 'POST', body: input }),
+  /** Makes a project on the Assets tab (in Drive, its folder). */
+  assetProject: (name: string) => request<AssetProjectResponse>('/assets/project', { method: 'POST', body: { name } }),
   assetStorage: (signal?: AbortSignal) => request<AssetStorageView>('/assets/storage', { signal }),
   saveAssetStorage: (input: AssetStorageInput) => request<AssetStorageView>('/assets/storage', { method: 'POST', body: input }),
   /** Reads the Drive folder now, for files added there. */

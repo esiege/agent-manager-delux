@@ -34,7 +34,7 @@ import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRele
 import { linkFeedbackTasks } from './handlers/feedbackTasks';
 import { deleteBottleneckReport, listBottleneckReports, runBottleneckReport } from './handlers/bottlenecks';
 import { addTestCatalog, addTestLog, addTestRuns, describeTests, listTestCases, listTestRuns, setTestDescriptions, testCase, testLog } from './handlers/testRuns';
-import { addAssetPart, assetFile, assetFolder, assetFromFeedback, createAsset, deleteAsset, finishAsset, listAssets, moveAsset, updateAsset } from './handlers/assets';
+import { addAssetPart, assetFile, assetFolder, assetProject, assetFromFeedback, createAsset, deleteAsset, finishAsset, listAssets, moveAsset, updateAsset } from './handlers/assets';
 import { connectDrive, driveCallback, getAssetStorage, saveAssetStorage, syncDriveNow } from './handlers/assetStorage';
 import {
   addAnswerMedia,
@@ -221,6 +221,7 @@ register('assetFromFeedback', 'POST', 'v1/assets/from-feedback', assetFromFeedba
 register('assetFile', 'GET', 'v1/assets/file', assetFile);
 register('moveAsset', 'POST', 'v1/assets/move', moveAsset);
 register('assetFolder', 'POST', 'v1/assets/folder', assetFolder);
+register('assetProject', 'POST', 'v1/assets/project', assetProject);
 register('getAssetStorage', 'GET', 'v1/assets/storage', getAssetStorage);
 register('saveAssetStorage', 'POST', 'v1/assets/storage', saveAssetStorage);
 register('connectDrive', 'GET', 'v1/assets/drive/connect', connectDrive);

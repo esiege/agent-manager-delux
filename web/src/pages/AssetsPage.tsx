@@ -53,6 +53,7 @@ import {
   IconPlayerPlayFilled,
   IconPlayerSkipBackFilled,
   IconPlayerSkipForwardFilled,
+  IconPlus,
   IconRepeat,
   IconRepeatOnce,
   IconSearch,
@@ -71,6 +72,12 @@ import { usePolling } from '../lib/usePolling';
 
 const load = (signal: AbortSignal) => api.assets(signal);
 const ALL = '*';
+/** The project picker's value for Shared: files of no project. */
+const SHARED = '';
+/** Where the browser remembers the project picked. */
+const PROJECT_KEY = 'am:assetProject';
+const sameProject = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
+const projectOptions = (projects: string[]) => [...projects.map((p) => ({ value: p, label: p })), { value: SHARED, label: 'Shared (no project)' }];
 /** What assets being dragged carry: their ids. */
 const DRAG_TYPE = 'application/x-am-assets';
 
@@ -370,7 +377,7 @@ function AssetMenu({ asset, onEdit, onMove, onDelete }: { asset: Asset; onEdit: 
 }
 
 function Meta({ asset }: { asset: Asset }) {
-  const bits = [clock(asset.duration), fileSize(asset.bytes), asset.project ?? '', asset.storage === 'drive' ? 'Drive' : ''].filter(Boolean);
+  const bits = [clock(asset.duration), fileSize(asset.bytes), asset.storage === 'drive' ? 'Drive' : ''].filter(Boolean);
   return (
     <Text size="xs" c="dimmed" truncate>
       {bits.join(' · ')}
@@ -506,7 +513,7 @@ function EditAsset({ asset, categories, projects, onClose, onSaved }: { asset: A
       <Stack gap="sm">
         <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={ASSET_LIMITS.nameLength} />
         <Autocomplete label="Folder" description="Pick one, or type a new one" data={categories} value={category} onChange={setCategory} maxLength={ASSET_LIMITS.categoryLength} />
-        <Autocomplete label="Project" description="The game it's for; empty for any" data={projects} value={project} onChange={setProject} maxLength={ASSET_LIMITS.projectLength} />
+        <Autocomplete label="Project" description="The game it's for; empty for Shared (no project)" data={projects} value={project} onChange={setProject} maxLength={ASSET_LIMITS.projectLength} />
         <TagsInput label="Tags" value={tags} onChange={setTags} maxTags={ASSET_LIMITS.tags} clearable />
         <Textarea label="Notes" autosize minRows={2} value={notes} onChange={(e) => setNotes(e.currentTarget.value)} maxLength={ASSET_LIMITS.notesLength} />
         <Text size="xs" c="dimmed">
@@ -527,14 +534,22 @@ function EditAsset({ asset, categories, projects, onClose, onSaved }: { asset: A
   );
 }
 
-/** Moves picked assets to a folder, made when it's new. */
-function MoveAssets({ ids, folders, onClose, onMove }: { ids: string[]; folders: string[]; onClose: () => void; onMove: (folder: string) => Promise<void> }) {
+/** Moves picked assets to a folder, in this project or another; a new folder is made. */
+function MoveAssets({ ids, project, projects, foldersOf, onClose, onMove }: {
+  ids: string[];
+  project: string;
+  projects: string[];
+  foldersOf: (project: string | null) => string[];
+  onClose: () => void;
+  onMove: (project: string | null, folder: string) => Promise<void>;
+}) {
+  const [to, setTo] = useState(project);
   const [folder, setFolder] = useState('');
   const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true);
     try {
-      await onMove(folder.trim());
+      await onMove(to === SHARED ? null : to, folder.trim());
       onClose();
     } finally {
       setBusy(false);
@@ -543,10 +558,11 @@ function MoveAssets({ ids, folders, onClose, onMove }: { ids: string[]; folders:
   return (
     <Modal opened onClose={onClose} title={ids.length === 1 ? 'Move to folder' : `Move ${ids.length} files to folder`}>
       <Stack gap="sm">
+        <Select label="Project" data={projectOptions(projects)} value={to} onChange={(v) => setTo(v ?? project)} allowDeselect={false} />
         <Autocomplete
           label="Folder"
           description="Pick one, or type a new one"
-          data={folders}
+          data={foldersOf(to === SHARED ? null : to).sort((a, b) => a.localeCompare(b))}
           value={folder}
           onChange={setFolder}
           maxLength={ASSET_LIMITS.categoryLength}
@@ -569,13 +585,13 @@ function MoveAssets({ ids, folders, onClose, onMove }: { ids: string[]; folders:
 }
 
 /** Names a new folder, or a folder's new name. */
-function NameFolder({ renaming, onClose, onDone }: { renaming: string | null; onClose: () => void; onDone: (name: string | null) => void }) {
+function NameFolder({ project, renaming, onClose, onDone }: { project: string | null; renaming: string | null; onClose: () => void; onDone: (name: string | null) => void }) {
   const [name, setName] = useState(renaming ?? '');
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
-      const res = renaming ? await api.assetFolder({ name: renaming, renameTo: name }) : await api.assetFolder({ name });
+      const res = renaming ? await api.assetFolder({ project, name: renaming, renameTo: name }) : await api.assetFolder({ project, name });
       onDone(res.name);
       onClose();
     } catch (e) {
@@ -585,7 +601,7 @@ function NameFolder({ renaming, onClose, onDone }: { renaming: string | null; on
     }
   };
   return (
-    <Modal opened onClose={onClose} title={renaming ? `Rename "${renaming}"` : 'New folder'}>
+    <Modal opened onClose={onClose} title={renaming ? `Rename "${renaming}"` : `New folder in ${project ?? 'Shared'}`}>
       <Stack gap="sm">
         <TextInput
           label="Name"
@@ -615,6 +631,48 @@ function NameFolder({ renaming, onClose, onDone }: { renaming: string | null; on
   );
 }
 
+/** Makes a project on the Assets tab. */
+function NameProject({ onClose, onDone }: { onClose: () => void; onDone: (name: string) => void }) {
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      onDone((await api.assetProject(name.trim())).name);
+      onClose();
+    } catch (e) {
+      notifyError(e, "Couldn't make the project");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal opened onClose={onClose} title="New project">
+      <Stack gap="sm">
+        <TextInput
+          label="Name"
+          description="The game's name, as agents give it with --game"
+          value={name}
+          onChange={(e) => setName(e.currentTarget.value)}
+          maxLength={ASSET_LIMITS.projectLength}
+          data-autofocus
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && name.trim()) void save();
+          }}
+        />
+        <Group justify="flex-end">
+          <Button variant="default" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={save} loading={busy} disabled={!name.trim()}>
+            Make project
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
 /** A name for a pasted picture, which comes as "image.png". */
 function pastedName(file: File): string {
   const at = new Date();
@@ -630,7 +688,9 @@ export function AssetsPage() {
   const { uploads, add, clear } = useUploads(refresh);
   const [kind, setKind] = useState<AssetKind | typeof ALL>(ALL);
   const [category, setCategory] = useState<string>(ALL);
-  const [project, setProject] = useState<string>(ALL);
+  /** The project picked above (SHARED for files of no project); null until picked, then remembered. */
+  const [pickedProject, setPickedProject] = useState<string | null>(() => localStorage.getItem(PROJECT_KEY));
+  const [newProject, setNewProject] = useState(false);
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Asset | null>(null);
   const [video, setVideo] = useState<Asset | null>(null);
@@ -653,26 +713,49 @@ export function AssetsPage() {
   const all = useMemo(() => data?.assets ?? [], [data]);
   const ready = useMemo(() => all.filter((a) => a.status === 'ready'), [all]);
   const stuck = useMemo(() => all.filter((a) => a.status === 'uploading' && Date.now() - Date.parse(a.createdAt) > 3_600_000), [all]);
+  const projects = useMemo(() => data?.projects ?? [], [data]);
+  // The project shown: the one picked, else the one with the most files, else Shared.
+  const project = useMemo(() => {
+    if (pickedProject === SHARED || (pickedProject && projects.some((p) => sameProject(p, pickedProject)))) {
+      return pickedProject === SHARED ? SHARED : projects.find((p) => sameProject(p, pickedProject))!;
+    }
+    const most = new Map<string, number>();
+    for (const a of ready) if (a.project) most.set(a.project, (most.get(a.project) ?? 0) + 1);
+    return [...most.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? SHARED;
+  }, [pickedProject, projects, ready]);
+  const proj = project === SHARED ? null : project;
+  const setProject = (p: string) => {
+    setPickedProject(p);
+    setCategory(ALL);
+    setPicked(new Set());
+    localStorage.setItem(PROJECT_KEY, p);
+  };
+  const inProject = useMemo(() => ready.filter((a) => sameProject(a.project, proj)), [ready, proj]);
   const categories = useMemo(
-    () => [...new Set([...(data?.folders ?? []), ...ready.map((a) => a.category)])].sort((a, b) => a.localeCompare(b)),
-    [data, ready],
+    () =>
+      [...new Set([...(data?.folders ?? []).filter((f) => sameProject(f.project, proj)).map((f) => f.name), ...inProject.map((a) => a.category)])].sort((a, b) =>
+        a.localeCompare(b),
+      ),
+    [data, inProject, proj],
   );
-  const projects = useMemo(() => [...new Set(ready.map((a) => a.project).filter((p): p is string => Boolean(p)))].sort(), [ready]);
+  /** Folders by project, for moving files to another project. */
+  const foldersOf = (p: string | null) => [
+    ...new Set([...(data?.folders ?? []).filter((f) => sameProject(f.project, p)).map((f) => f.name), ...ready.filter((a) => sameProject(a.project, p)).map((a) => a.category)]),
+  ];
 
   const shown = useMemo(() => {
     const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-    return ready
+    return inProject
       .filter((a) => kind === ALL || a.kind === kind)
       .filter((a) => category === ALL || a.category === category)
-      .filter((a) => project === ALL || a.project === project)
       .filter((a) => {
         const hay = `${a.name} ${a.fileName} ${a.category} ${a.tags.join(' ')} ${a.notes}`.toLowerCase();
         return words.every((w) => hay.includes(w));
       })
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  }, [ready, kind, category, project, search]);
+  }, [inProject, kind, category, search]);
 
-  const filtering = kind !== ALL || project !== ALL || search.trim() !== '';
+  const filtering = kind !== ALL || search.trim() !== '';
   const groups = useMemo(() => {
     const by = new Map<string, Asset[]>();
     // Empty folders show too, unless a filter is on.
@@ -683,9 +766,9 @@ export function AssetsPage() {
   const pictures = useMemo(() => shown.filter((a) => a.kind === 'image'), [shown]);
   const counts = useMemo(() => {
     const c = new Map<string, number>();
-    for (const a of ready) if ((kind === ALL || a.kind === kind) && (project === ALL || a.project === project)) c.set(a.category, (c.get(a.category) ?? 0) + 1);
+    for (const a of inProject) if (kind === ALL || a.kind === kind) c.set(a.category, (c.get(a.category) ?? 0) + 1);
     return c;
-  }, [ready, kind, project]);
+  }, [inProject, kind]);
 
   const player: Player = {
     current: track,
@@ -708,7 +791,7 @@ export function AssetsPage() {
     }
   };
 
-  const addFiles = (files: File[], into?: string) => add(files, into ?? (category === ALL ? undefined : category), project === ALL ? undefined : project);
+  const addFiles = (files: File[], into?: string) => add(files, into ?? (category === ALL ? undefined : category), proj);
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setDragging(false);
@@ -748,15 +831,18 @@ export function AssetsPage() {
     },
   };
 
-  const moveTo = async (ids: string[], folder: string) => {
-    const going = ids.map((id) => ready.find((a) => a.id === id)).filter((a): a is Asset => Boolean(a) && a!.category !== folder);
+  const moveTo = async (ids: string[], toProject: string | null, folder: string) => {
+    const going = ids
+      .map((id) => ready.find((a) => a.id === id))
+      .filter((a): a is Asset => Boolean(a) && (a!.category !== folder || !sameProject(a!.project, toProject)));
     let done = 0;
     try {
       for (const a of going) {
-        await api.updateAsset({ id: a.id, category: folder });
+        await api.updateAsset({ id: a.id, category: folder, ...(sameProject(a.project, toProject) ? {} : { project: toProject }) });
         done++;
       }
-      if (going.length) notifySuccess(`Moved ${going.length === 1 ? `"${going[0]!.name}"` : `${going.length} files`} to ${folder}`);
+      const where = sameProject(toProject, proj) ? folder : `${toProject ?? 'Shared'} / ${folder}`;
+      if (going.length) notifySuccess(`Moved ${going.length === 1 ? `"${going[0]!.name}"` : `${going.length} files`} to ${where}`);
       setPicked(new Set());
     } catch (e) {
       notifyError(e, done ? `Moved ${done} of ${going.length}, then stopped` : "Couldn't move the files");
@@ -768,7 +854,7 @@ export function AssetsPage() {
   const removeFolder = async (name: string) => {
     if (!window.confirm(`Delete the empty folder "${name}"?`)) return;
     try {
-      await api.assetFolder({ name, remove: true });
+      await api.assetFolder({ project: proj, name, remove: true });
       if (category === name) setCategory(ALL);
       refresh();
     } catch (e) {
@@ -793,7 +879,7 @@ export function AssetsPage() {
       e.stopPropagation();
       setDropOn(null);
       setDragging(false);
-      if (ids) void moveTo(JSON.parse(ids) as string[], folder);
+      if (ids) void moveTo(JSON.parse(ids) as string[], proj, folder);
       else addFiles([...e.dataTransfer.files], folder);
     },
   });
@@ -811,7 +897,7 @@ export function AssetsPage() {
     };
   }, []);
 
-  const totalBytes = ready.reduce((sum, a) => sum + a.bytes, 0);
+  const totalBytes = inProject.reduce((sum, a) => sum + a.bytes, 0);
 
   return (
     <div
@@ -828,6 +914,23 @@ export function AssetsPage() {
       style={{ position: 'relative', minHeight: '70vh' }}
     >
       <PageHeader title="Assets">
+        <Group gap={4} wrap="nowrap">
+          <Select
+            w={220}
+            value={project}
+            onChange={(v) => v !== null && setProject(v)}
+            data={projectOptions(projects)}
+            allowDeselect={false}
+            searchable
+            leftSection={<IconFolder size={16} />}
+            aria-label="Project"
+          />
+          <Tooltip label="New project">
+            <ActionIcon variant="default" size="lg" onClick={() => setNewProject(true)} aria-label="New project">
+              <IconPlus size={16} />
+            </ActionIcon>
+          </Tooltip>
+        </Group>
         <TextInput leftSection={<IconSearch size={14} />} placeholder="Search names, tags, notes" value={search} onChange={(e) => setSearch(e.currentTarget.value)} w={240} />
         <Button variant="default" leftSection={<IconFolderPlus size={16} />} onClick={() => setNaming('')}>
           New folder
@@ -882,12 +985,9 @@ export function AssetsPage() {
             onChange={(v) => setKind(v as AssetKind | typeof ALL)}
             data={[{ value: ALL, label: 'All' }, ...(['audio', 'video', 'image', 'other'] as const).map((k) => ({ value: k, label: ASSET_KIND_LABEL[k] }))]}
           />
-          {projects.length > 0 && (
-            <Select size="xs" w={180} value={project} onChange={(v) => setProject(v ?? ALL)} data={[{ value: ALL, label: 'Every project' }, ...projects]} allowDeselect={false} aria-label="Project" />
-          )}
           {data && (
             <Text size="xs" c="dimmed">
-              {ready.length} files · {fileSize(totalBytes)} · new files go to{' '}
+              {inProject.length} files · {fileSize(totalBytes)} · new files go to{' '}
               {data.storage === 'drive' ? 'Google Drive' : data.storage === 'azure' ? "the manager's Azure storage" : 'a local folder'} (
               <Anchor component={Link} to="/settings#asset-storage" size="xs">
                 change
@@ -1110,10 +1210,29 @@ export function AssetsPage() {
         )}
       </Modal>
       <PictureViewer pictures={pictures.map((a) => ({ id: a.id, src: assetFileUrl(a.id), title: a.name }))} at={pictureAt} onAt={setPictureAt} />
-      {editing && <EditAsset asset={editing} categories={categories} projects={projects} onClose={() => setEditing(null)} onSaved={refresh} />}
-      {moving && <MoveAssets ids={moving} folders={categories} onClose={() => setMoving(null)} onMove={(folder) => moveTo(moving, folder)} />}
+      {editing && <EditAsset asset={editing} categories={foldersOf(editing.project)} projects={projects} onClose={() => setEditing(null)} onSaved={refresh} />}
+      {moving && (
+        <MoveAssets
+          ids={moving}
+          project={project}
+          projects={projects}
+          foldersOf={foldersOf}
+          onClose={() => setMoving(null)}
+          onMove={(to, folder) => moveTo(moving, to, folder)}
+        />
+      )}
+      {newProject && (
+        <NameProject
+          onClose={() => setNewProject(false)}
+          onDone={(name) => {
+            setProject(name);
+            refresh();
+          }}
+        />
+      )}
       {naming !== null && (
         <NameFolder
+          project={proj}
           renaming={naming || null}
           onClose={() => setNaming(null)}
           onDone={(name) => {

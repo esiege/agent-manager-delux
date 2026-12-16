@@ -9,12 +9,15 @@
 import { randomUUID } from 'node:crypto';
 import {
   ASSET_LIMITS,
+  ASSET_SHARED_FOLDER,
   assetInline,
   assetKind,
   cleanCategory,
   defaultAssetCategory,
   type Asset,
+  type AssetFolder,
   type AssetFolderResponse,
+  type AssetProjectResponse,
   type AssetMoveResponse,
   type AssetsResponse,
   type AssetStorage,
@@ -25,7 +28,7 @@ import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, ok, query, readJson, type Ctx, type Handler, type Req, type Res } from '../http';
 import { BlobMediaStore, type MediaFile, type MediaRange, type MediaStore } from '../store/media';
 import type { AssetStorageRecord } from '../store/types';
-import { categoryFolder, driveFor, driveSummary, loadStorage, mustDrive, storageOf, syncDrive, withDrive } from './assetStorage';
+import { assetProjects, categoryFolder, driveFor, driveSummary, loadStorage, mustDrive, projectFolder, sameProject, storageOf, syncDrive, withDrive } from './assetStorage';
 import { fileName as cleanFileName, parseRange } from './feedback';
 
 const MAX_BODY = 16 * 1024;
@@ -106,19 +109,28 @@ function duration(b: Record<string, unknown>): number | undefined {
   return Math.round(v * 10) / 10;
 }
 
-/** Every folder (category): the ones files are in, and the empty ones kept on the settings; A to Z. */
-async function allFolders(ctx: Ctx, rec?: AssetStorageRecord): Promise<string[]> {
-  const kept = (rec ?? (await loadStorage(ctx))).folders ?? [];
-  const used = (await ctx.store.listAssets()).map((a) => a.category);
-  const out = new Map<string, string>();
-  for (const name of [...used, ...kept]) if (!out.has(name.toLowerCase())) out.set(name.toLowerCase(), name);
-  return [...out.values()].sort((a, b) => a.localeCompare(b));
+const fold = (s: string) => s.trim().toLowerCase();
+const folderKey = (project: string | null, name: string) => `${fold(project ?? '')}/${fold(name)}`;
+
+/** Every folder (category) in every project: the ones files are in, and the empty ones kept; A to Z. */
+async function allFolders(ctx: Ctx, rec?: AssetStorageRecord): Promise<AssetFolder[]> {
+  const kept = (rec ?? (await loadStorage(ctx))).projectFolders ?? [];
+  const used = (await ctx.store.listAssets()).map((a) => ({ project: a.project, name: a.category }));
+  const out = new Map<string, AssetFolder>();
+  for (const f of [...used, ...kept]) if (!out.has(folderKey(f.project, f.name))) out.set(folderKey(f.project, f.name), f);
+  return [...out.values()].sort((a, b) => (a.project ?? '').localeCompare(b.project ?? '') || a.name.localeCompare(b.name));
 }
 
-/** The category as written, or the spelling of one already in use that differs only in case. */
-async function category(ctx: Ctx, value: string | undefined, fallback: string): Promise<string> {
+/** The project as the manager spells it (the Tasks tab's, or one already in use); null stays Shared. */
+async function projectName(ctx: Ctx, rec: AssetStorageRecord, value: string | null): Promise<string | null> {
+  if (!value) return null;
+  return (await assetProjects(ctx, rec)).find((p) => sameProject(p, value)) ?? value;
+}
+
+/** The category as written, or the spelling of one already in that project that differs only in case. */
+async function category(ctx: Ctx, project: string | null, value: string | undefined, fallback: string): Promise<string> {
   const clean = cleanCategory(value ?? '') || fallback;
-  return (await allFolders(ctx)).find((f) => f.toLowerCase() === clean.toLowerCase()) ?? clean;
+  return (await allFolders(ctx)).find((f) => sameProject(f.project, project) && fold(f.name) === fold(clean))?.name ?? clean;
 }
 
 async function roomForOne(ctx: Ctx) {
@@ -138,7 +150,7 @@ function target(ctx: Ctx, rec: AssetStorageRecord): AssetStorage {
 /** Starts a Drive upload of the asset's file into its category's folder. */
 async function driveSession(ctx: Ctx, rec: AssetStorageRecord, a: Asset): Promise<string> {
   const drive = mustDrive(rec);
-  return withDrive(ctx, async () => drive.client.startUpload(a.fileName, a.contentType, a.bytes, await categoryFolder(drive, a.category)));
+  return withDrive(ctx, async () => drive.client.startUpload(a.fileName, a.contentType, a.bytes, await categoryFolder(drive, a.project, a.category)));
 }
 
 /** Reads a range of the asset's file from wherever it is. */
@@ -173,13 +185,31 @@ export const listAssets: Handler = async (req, ctx) => {
     storage: rec.use === 'drive' && driveFor(rec) ? 'drive' : !ctx.assetMedia ? null : ctx.assetMedia instanceof BlobMediaStore ? 'azure' : 'folder',
     drive: driveSummary(rec),
     folders: await allFolders(ctx, rec),
+    projects: await assetProjects(ctx, rec),
   };
   return ok(res);
 };
 
+/** POST /api/v1/assets/project {name}: makes a project on the Assets tab (in Drive, its folder). */
+export const assetProject: Handler = async (req, ctx) => {
+  await writer(req, ctx);
+  const b = obj(readJson(req, MAX_BODY));
+  const asked = (text(b, 'name', ASSET_LIMITS.projectLength) ?? '').replace(/\s+/g, ' ');
+  if (!asked) throw new HttpError(400, 'Name the project');
+  if (fold(asked) === fold(ASSET_SHARED_FOLDER)) throw new HttpError(400, `"${ASSET_SHARED_FOLDER}" is for files of no project: pick another name`);
+  const rec = await loadStorage(ctx);
+  const name = (await projectName(ctx, rec, asked))!;
+  rec.projects = [...(rec.projects ?? []).filter((p) => !sameProject(p, name)), name].sort((x, y) => x.localeCompare(y)).slice(0, 200);
+  const drive = driveFor(rec);
+  if (drive) await withDrive(ctx, () => projectFolder(drive, name));
+  await ctx.store.putAssetStorage(rec);
+  return ok({ projects: await assetProjects(ctx, rec), name } satisfies AssetProjectResponse);
+};
+
 /**
- * POST /api/v1/assets/folder {name, renameTo?, remove?}: makes a folder (kept while empty; in Drive,
- * a subfolder), renames one with its files, or deletes an empty one.
+ * POST /api/v1/assets/folder {project?, name, renameTo?, remove?}: in a project (null: Shared), makes
+ * a folder (kept while empty; in Drive, a folder in the project's), renames one with its files, or
+ * deletes an empty one.
  */
 export const assetFolder: Handler = async (req, ctx) => {
   await writer(req, ctx);
@@ -187,26 +217,29 @@ export const assetFolder: Handler = async (req, ctx) => {
   const asked = cleanCategory(text(b, 'name', ASSET_LIMITS.categoryLength) ?? '');
   if (!asked) throw new HttpError(400, 'Name the folder');
   const rec = await loadStorage(ctx);
-  const folders = await allFolders(ctx, rec);
-  const same = (x: string, y: string) => x.toLowerCase() === y.toLowerCase();
-  const existing = folders.find((f) => same(f, asked));
+  const proj = await projectName(ctx, rec, project(b) ?? null);
+  const inProject = (await allFolders(ctx, rec)).filter((f) => sameProject(f.project, proj)).map((f) => f.name);
+  const existing = inProject.find((f) => fold(f) === fold(asked));
   const drive = driveFor(rec);
-  const keep = async (list: string[]) => {
-    rec.folders = [...new Set(list)].sort((x, y) => x.localeCompare(y)).slice(0, 500);
+  const others = (rec.projectFolders ?? []).filter((f) => !(sameProject(f.project, proj) && existing && fold(f.name) === fold(existing)));
+  const keep = async (list: AssetFolder[]) => {
+    rec.projectFolders = list.slice(0, 2000);
     await ctx.store.putAssetStorage(rec);
   };
+  const filesIn = async (name: string) => ((await ctx.store.listAssets()) as Stored[]).filter((a) => sameProject(a.project, proj) && a.category === name);
+  const reply = async (name: string | null) => ok({ folders: await allFolders(ctx, rec), name } satisfies AssetFolderResponse);
 
   if (b.remove === true) {
     if (!existing) throw new HttpError(404, 'No such folder');
-    if ((await ctx.store.listAssets()).some((a) => a.category === existing)) throw new HttpError(409, 'Move or delete its files first: only an empty folder can be deleted');
+    if ((await filesIn(existing)).length) throw new HttpError(409, 'Move or delete its files first: only an empty folder can be deleted');
     if (drive) {
       await withDrive(ctx, async () => {
-        const id = await drive.client.findFolder(existing, drive.folderId);
+        const id = await drive.client.findFolder(existing, await projectFolder(drive, proj));
         if (id && (await drive.client.isEmpty(id))) await drive.client.trash(id);
       });
     }
-    await keep((rec.folders ?? []).filter((f) => !same(f, existing)));
-    return ok({ folders: await allFolders(ctx, rec), name: null } satisfies AssetFolderResponse);
+    await keep(others);
+    return reply(null);
   }
 
   if (typeof b.renameTo === 'string') {
@@ -214,33 +247,31 @@ export const assetFolder: Handler = async (req, ctx) => {
     const to = cleanCategory(b.renameTo);
     if (!to) throw new HttpError(400, 'Name the folder');
     // Into a folder that's already there (other than by case): the two become one.
-    const target = folders.find((f) => same(f, to) && !same(f, existing)) ?? to;
+    const target = inProject.find((f) => fold(f) === fold(to) && fold(f) !== fold(existing)) ?? to;
     const stamp = ctx.now().toISOString();
-    for (const a of (await ctx.store.listAssets()) as Stored[]) {
-      if (a.category !== existing) continue;
+    for (const a of await filesIn(existing)) {
       if (drive && storageOf(a) === 'drive' && a.driveFileId) {
-        await withDrive(ctx, async () => drive.client.moveTo(a.driveFileId!, await categoryFolder(drive, target)));
+        await withDrive(ctx, async () => drive.client.moveTo(a.driveFileId!, await categoryFolder(drive, proj, target)));
       }
       await ctx.store.putAsset({ ...a, category: target, updatedAt: stamp });
     }
     if (drive) {
       await withDrive(ctx, async () => {
-        await categoryFolder(drive, target);
-        const old = await drive.client.findFolder(existing, drive.folderId);
+        await categoryFolder(drive, proj, target);
+        const old = await drive.client.findFolder(existing, await projectFolder(drive, proj));
         if (old && existing !== target && (await drive.client.isEmpty(old))) await drive.client.trash(old);
       });
     }
-    await keep([...(rec.folders ?? []).filter((f) => !same(f, existing)), target]);
-    return ok({ folders: await allFolders(ctx, rec), name: target } satisfies AssetFolderResponse);
+    await keep([...others, { project: proj, name: target }]);
+    return reply(target);
   }
 
   const name = existing ?? asked;
-  if (!existing && folders.length >= 500) throw new HttpError(409, 'That is too many folders');
-  if (drive) await withDrive(ctx, async () => categoryFolder(drive, name));
-  await keep([...(rec.folders ?? []), name]);
-  return ok({ folders: await allFolders(ctx, rec), name } satisfies AssetFolderResponse);
+  if (!existing && (rec.projectFolders ?? []).length >= 2000) throw new HttpError(409, 'That is too many folders');
+  if (drive) await withDrive(ctx, async () => categoryFolder(drive, proj, name));
+  await keep([...others, { project: proj, name }]);
+  return reply(name);
 };
-
 /**
  * POST /api/v1/assets {fileName, contentType, bytes, name?, category?, project?, tags?, notes?, duration?}:
  * starts an upload. Send the file in parts of ASSET_LIMITS.partBytes to /assets/part, in order, then /assets/done.
@@ -261,15 +292,16 @@ export const createAsset: Handler = async (req, ctx) => {
   const kind = assetKind(contentType);
   const seconds = duration(b);
   const now = ctx.now().toISOString();
+  const proj = await projectName(ctx, await loadStorage(ctx), project(b) ?? null);
   const asset: Stored = {
     id: randomUUID(),
-    project: project(b) ?? null,
+    project: proj,
     name: text(b, 'name', ASSET_LIMITS.nameLength) || fileName.replace(/\.[A-Za-z0-9]+$/, ''),
     fileName,
     kind,
     contentType,
     bytes,
-    category: await category(ctx, text(b, 'category', ASSET_LIMITS.categoryLength), defaultAssetCategory(kind, seconds)),
+    category: await category(ctx, proj, text(b, 'category', ASSET_LIMITS.categoryLength), defaultAssetCategory(kind, seconds)),
     tags: tags(b) ?? [],
     notes: text(b, 'notes', ASSET_LIMITS.notesLength) ?? '',
     source: { type: 'upload' },
@@ -338,22 +370,26 @@ export const updateAsset: Handler = async (req, ctx) => {
   const name = text(b, 'name', ASSET_LIMITS.nameLength);
   if (name === '') throw new HttpError(400, "name can't be empty");
   const cat = text(b, 'category', ASSET_LIMITS.categoryLength);
-  const p = project(b);
+  const rec = await loadStorage(ctx);
+  const asked = project(b);
+  const p = asked === undefined ? undefined : await projectName(ctx, rec, asked);
+  const proj = p === undefined ? asset.project : p;
   const t = tags(b);
   const notes = text(b, 'notes', ASSET_LIMITS.notesLength);
   const seconds = duration(b);
   const next: Stored = {
     ...asset,
     ...(name !== undefined ? { name } : {}),
-    ...(cat !== undefined ? { category: await category(ctx, cat, asset.category) } : {}),
+    ...(cat !== undefined || p !== undefined ? { category: await category(ctx, proj, cat ?? asset.category, asset.category) } : {}),
     ...(p !== undefined ? { project: p } : {}),
     ...(t !== undefined ? { tags: t } : {}),
     ...(notes !== undefined ? { notes } : {}),
     ...(seconds !== undefined ? { duration: seconds } : {}),
     updatedAt: ctx.now().toISOString(),
   };
-  const drive = storageOf(asset) === 'drive' && asset.driveFileId && next.category !== asset.category ? driveFor(await loadStorage(ctx)) : null;
-  if (drive) await withDrive(ctx, async () => drive.client.moveTo(asset.driveFileId!, await categoryFolder(drive, next.category)));
+  const moved = next.category !== asset.category || !sameProject(next.project, asset.project);
+  const drive = storageOf(asset) === 'drive' && asset.driveFileId && moved ? driveFor(rec) : null;
+  if (drive) await withDrive(ctx, async () => drive.client.moveTo(asset.driveFileId!, await categoryFolder(drive, next.project, next.category)));
   await ctx.store.putAsset(next);
   return ok({ asset: out(next) } satisfies AssetWriteResponse);
 };
@@ -392,15 +428,16 @@ export const assetFromFeedback: Handler = async (req, ctx) => {
   const kind = assetKind(m.contentType);
   const now = ctx.now().toISOString();
   const caption = m.name ? f.captions?.[m.name] : undefined;
+  const proj = await projectName(ctx, rec, project(b) ?? f.project ?? null);
   const asset: Stored = {
     id: randomUUID(),
-    project: project(b) ?? f.project ?? null,
+    project: proj,
     name: text(b, 'name', ASSET_LIMITS.nameLength) || caption?.slice(0, ASSET_LIMITS.nameLength) || m.name?.replace(/\.[A-Za-z0-9]+$/, '') || f.title.slice(0, ASSET_LIMITS.nameLength),
     fileName: m.name ?? `${m.kind}-${m.id.slice(0, 8)}`,
     kind,
     contentType: m.contentType,
     bytes: file.size,
-    category: await category(ctx, text(b, 'category', ASSET_LIMITS.categoryLength), defaultAssetCategory(kind)),
+    category: await category(ctx, proj, text(b, 'category', ASSET_LIMITS.categoryLength), defaultAssetCategory(kind)),
     tags: [],
     notes: '',
     source: { type: 'feedback', feedbackId: f.id, mediaId: m.id, title: f.title },

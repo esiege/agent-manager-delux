@@ -209,14 +209,25 @@ export class DriveClient {
   }
 
   /**
-   * The folder's files and its subfolders' files (one level: a subfolder is a category), with the
-   * subfolders by id. Google Docs and other files with no bytes of their own are left out.
+   * The folder's files two levels down (a project's folder, then a folder in it), each with the
+   * names of the folders it's in; and every folder there, by its path. Deeper folders are left
+   * out, and so are Google Docs and other files with no bytes of their own.
    */
-  async tree(root: string): Promise<{ files: DriveFile[]; folders: Map<string, string> }> {
-    const top = await this.children(root);
-    const folders = new Map(top.filter((f) => f.folder).map((f) => [f.id, f.name]));
-    const inside = await Promise.all([...folders.keys()].map((id) => this.children(id)));
-    const files = [...top, ...inside.flat()].filter((f) => !f.folder && !f.mimeType.startsWith('application/vnd.google-apps.'));
+  async tree(root: string): Promise<{ files: (DriveFile & { path: string[] })[]; folders: { id: string; path: string[] }[] }> {
+    const files: (DriveFile & { path: string[] })[] = [];
+    const folders: { id: string; path: string[] }[] = [];
+    const walk = async (id: string, path: string[]) => {
+      const inside = await this.children(id);
+      for (const f of inside) {
+        if (!f.folder) {
+          if (!f.mimeType.startsWith('application/vnd.google-apps.')) files.push({ ...f, path });
+        } else if (path.length < 2) {
+          folders.push({ id: f.id, path: [...path, f.name] });
+        }
+      }
+      await Promise.all(inside.filter((f) => f.folder && path.length < 2).map((f) => walk(f.id, [...path, f.name])));
+    };
+    await walk(root, []);
     return { files, folders };
   }
 

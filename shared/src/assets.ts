@@ -84,24 +84,43 @@ export interface AssetsResponse {
   storage: 'azure' | 'folder' | 'drive' | null;
   /** The connected Drive folder, when there is one. */
   drive: { folderUrl: string; email: string | null; syncedAt: string | null; error: string | null } | null;
-  /** Every folder (category), A to Z: the ones files are in, and empty ones the person made. */
-  folders: string[];
+  /** Every folder (category) in every project, A to Z: the ones files are in, and empty ones kept. */
+  folders: AssetFolder[];
+  /** The projects, A to Z (Shared, for files of no project, isn't one of them). */
+  projects: string[];
 }
 
+/** A folder (category) in a project; a null project is Shared, for files of no project. */
+export interface AssetFolder {
+  project: string | null;
+  name: string;
+}
+
+/** In Google Drive, the folder that stands for Shared (files of no project). */
+export const ASSET_SHARED_FOLDER = 'Shared';
+
 /**
- * POST /api/v1/assets/folder: makes a folder (`{name}`), renames one and moves its files along
- * (`{name, renameTo}`), or deletes an empty one (`{name, remove: true}`).
+ * POST /api/v1/assets/folder: in `project` (null or left out: Shared), makes a folder (`{name}`),
+ * renames one and moves its files along (`{name, renameTo}`), or deletes an empty one (`{name, remove: true}`).
  */
 export interface AssetFolderInput {
+  project?: string | null;
   name: string;
   renameTo?: string;
   remove?: boolean;
 }
 
 export interface AssetFolderResponse {
-  folders: string[];
+  folders: AssetFolder[];
   /** The folder's name as kept (a spelling already in use wins over a case-only difference). */
   name: string | null;
+}
+
+/** POST /api/v1/assets/project {name}: makes a project on the Assets tab (kept while it has no files). */
+export interface AssetProjectResponse {
+  projects: string[];
+  /** The project's name as kept (a spelling already in use wins). */
+  name: string;
 }
 
 /** The Assets storage settings as the page sees them: never the secret or the Drive token. */
