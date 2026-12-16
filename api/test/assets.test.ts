@@ -12,8 +12,12 @@ let ctx: Ctx;
 let files: MemoryMediaStore;
 let key: string;
 
-function call(handler: Handler, path: string, opts: { body?: unknown; raw?: Buffer; key?: string; owner?: boolean; method?: string; range?: string } = {}) {
+function call(handler: Handler, path: string, opts: { body?: unknown; raw?: Buffer; key?: string; owner?: boolean; method?: string; range?: string; fetch?: { dest: string; mode: string } } = {}) {
   const headers = new Headers({ host: 'manager.test' });
+  if (opts.fetch) {
+    headers.set('sec-fetch-dest', opts.fetch.dest);
+    headers.set('sec-fetch-mode', opts.fetch.mode);
+  }
   if (opts.key) headers.set('x-agent-manager-key', opts.key);
   if (opts.owner) {
     headers.set('x-ms-client-principal', Buffer.from(JSON.stringify({ identityProvider: 'github', userDetails: OWNER })).toString('base64'));
@@ -62,6 +66,22 @@ describe('assets', () => {
     const whole = await call(assetFile, `/api/v1/assets/file?id=${asset.id}`, { owner: true, method: 'GET' });
     expect(whole.status).toBe(206);
     expect(whole.bytes!.length).toBe(8 * 1024 * 1024);
+  });
+
+  it('sends pictures and players in a page, and agents, to Azure storage, but serves a tab or a fetch itself', async () => {
+    // Chrome shows "Dangerous site" for a tab opened at a signed Azure storage address.
+    ctx.assetMedia = Object.assign(files, { readUrl: () => 'https://blob.test/signed' });
+    const asset = await upload(Buffer.from('png bytes'), { fileName: 'art.png', contentType: 'image/png' });
+    const get = (extra: object) => call(assetFile, `/api/v1/assets/file?id=${asset.id}`, { owner: true, method: 'GET', ...extra });
+    expect((await get({ fetch: { dest: 'image', mode: 'no-cors' } })).headers!.location).toBe('https://blob.test/signed');
+    expect((await get({ fetch: { dest: 'video', mode: 'no-cors' } })).status).toBe(302);
+    expect((await get({ key })).headers!.location).toBe('https://blob.test/signed');
+    const tab = await get({ fetch: { dest: 'document', mode: 'navigate' } });
+    expect(tab.status).toBe(200);
+    expect(tab.bytes!.toString()).toBe('png bytes');
+    const fetched = await get({ fetch: { dest: 'empty', mode: 'cors' }, range: 'bytes=0-2' });
+    expect(fetched.status).toBe(206);
+    expect(fetched.bytes!.toString()).toBe('png');
   });
 
   it('guesses sound effects from length and keeps one spelling of a category', async () => {

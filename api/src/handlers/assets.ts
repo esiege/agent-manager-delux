@@ -34,6 +34,8 @@ const ID = /^[0-9a-f-]{36}$/;
 const READ_SECONDS = 2 * 3600;
 /** Served through the API: at most this much per answer, so a big video never sits in memory whole. */
 const SERVE_CHUNK = 8 * 1024 * 1024;
+/** Opened in a tab (a picture, a short clip), a file up to this size comes in one answer. */
+const WHOLE_BYTES = 32 * 1024 * 1024;
 
 /** An asset as stored: with the Drive upload session its parts go to, which never leaves the API. */
 type Stored = Asset & { driveSession?: string };
@@ -474,9 +476,9 @@ export const moveAsset: Handler = async (req, ctx) => {
 };
 
 /**
- * GET /api/v1/assets/file?id=&download=1: the file. From Azure storage the answer is a redirect to
- * a signed address there. From Drive or a local folder it's served from here, a part at a time,
- * with Range support; a big Drive file downloaded in the browser goes to Drive's own download.
+ * GET /api/v1/assets/file?id=&download=1: the file. For a picture or player in a page, or an agent,
+ * a file in Azure storage is a redirect to a signed address there. Otherwise it's served from here,
+ * a part at a time, with Range support; a big Drive file downloaded in the browser goes to Drive's own download.
  */
 export const assetFile: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
@@ -485,14 +487,20 @@ export const assetFile: Handler = async (req, ctx) => {
   if (asset.status !== 'ready') throw new HttpError(409, "That asset's upload hasn't finished");
   const download = q.get('download') === '1' || !assetInline(asset.contentType);
   const rec = await loadStorage(ctx);
-  if (storageOf(asset) === 'manager') {
-    const url = manager(ctx).readUrl(fileOf(asset.id), { contentType: asset.contentType, download: download ? asset.fileName : undefined, seconds: READ_SECONDS });
-    if (url) return { status: 302, body: null, headers: { location: url, 'cache-control': 'private, max-age=1800' } };
-  } else if (download && !req.headers.get('range') && !req.headers.get('x-agent-manager-key') && asset.bytes > SERVE_CHUNK) {
+  // Chrome calls a tab opened at a signed storage address a dangerous site. So only pictures and
+  // players in a page, and agents (no browser), go to Azure storage; a tab or a fetch is served here.
+  const dest = req.headers.get('sec-fetch-dest');
+  const embedded = dest === 'image' || dest === 'video' || dest === 'audio' || dest === 'track';
+  const browser = Boolean(req.headers.get('sec-fetch-mode'));
+  const signed =
+    storageOf(asset) === 'manager' ? manager(ctx).readUrl(fileOf(asset.id), { contentType: asset.contentType, download: download ? asset.fileName : undefined, seconds: READ_SECONDS }) : null;
+  if (signed && (embedded || !browser)) return { status: 302, body: null, headers: { location: signed, 'cache-control': 'private, max-age=1800' } };
+  const asked = Boolean(req.headers.get('range'));
+  if (storageOf(asset) === 'drive' && download && !asked && browser && asset.bytes > SERVE_CHUNK) {
     return { status: 302, body: null, headers: { location: `https://drive.google.com/uc?${new URLSearchParams({ export: 'download', id: asset.driveFileId! }).toString()}` } };
   }
-  // Off Azure (a local run), a download in the browser comes whole.
-  const whole = download && storageOf(asset) === 'manager' && !req.headers.get('x-agent-manager-key');
+  // In a tab, a file up to WHOLE_BYTES comes whole; off Azure (no signed address), so does a browser download.
+  const whole = browser && !asked && (asset.bytes <= WHOLE_BYTES || (download && storageOf(asset) === 'manager' && !signed));
   return serve(req, (range) => read(ctx, rec, asset, range), asset, download, whole);
 };
 
