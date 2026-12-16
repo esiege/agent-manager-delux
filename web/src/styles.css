@@ -3350,3 +3350,19 @@ button.am-review-row:hover {
 .am-test-row:focus-visible {
   background-color: var(--mantine-color-default-hover);
 }
+
+/* On a phone: a row of choices (a period, a view) scrolls sideways instead of making the page wider
+   than the screen, and nothing else in a page may widen it (that pushed dialogs off the screen). */
+.mantine-SegmentedControl-root {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mantine-SegmentedControl-root::-webkit-scrollbar {
+  display: none;
+}
+
+.mantine-AppShell-main {
+  overflow-x: clip;
+}
