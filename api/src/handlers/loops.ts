@@ -1194,6 +1194,7 @@ export const setLoopQueue: Handler = async (req, ctx) => {
     const task = await ctx.store.getTask(taskId(project, key));
     if (!task) throw new HttpError(404, `${project} has no task ${key}`);
     if (task.status === 'done' || task.status === 'dropped') throw new HttpError(409, `${task.key} is ${TASK_STATUS_LABEL[task.status].toLowerCase()} already: queue open tasks`);
+    if (task.status === 'hold') throw new HttpError(409, `${task.key} is on hold${task.note ? ` (${task.note})` : ''}: move it back to New or In progress before queueing it`);
     if (task.status === 'blocked') warnings.push(`${task.key} is blocked: the loop can't work it until it's unblocked`);
     tasks.push(task);
   }
@@ -1201,7 +1202,6 @@ export const setLoopQueue: Handler = async (req, ctx) => {
   const by = who.by === 'owner' ? 'owner' : ([found, ...others].find((l) => who.agentId && l.agentId === who.agentId)?.name ?? who.by);
   const names = (l: Pick<Loop, 'name' | 'title'>) => [l.name, l.title].filter((n): n is string => Boolean(n?.trim())).map(loopWords);
   const own = new Set(names(found));
-    if (task.status === 'hold') throw new HttpError(409, `${task.key} is on hold${task.note ? ` (${task.note})` : ''}: move it back to New or In progress before queueing it`);
   const otherOwner = new Map(others.flatMap((l) => names(l).map((w) => [w, l.title?.trim() || l.name] as const)));
   for (const task of tasks) {
     const owner = task.loop ? loopWords(task.loop) : '';
