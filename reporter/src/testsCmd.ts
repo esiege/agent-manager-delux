@@ -3,7 +3,7 @@
 // a run a game build or a scheduled script made.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   TEST_CASE_LIMITS,
@@ -24,7 +24,7 @@ import { readSummary, REPORTED_LINE, testRunner } from './testRuns';
 
 export const TESTS_USAGE =
   'Usage: agentctl tests [list] [--game <name>] [--days <n>] [--json] | ' +
-  'tests add "<command>" [--output <file>] [--passed <n>] [--failed <n>] [--skipped <n>] [--game <name>] | ' +
+  'tests add "<command>" [--output <file>] [--passed <n>] [--failed <n>] [--skipped <n>] [--duration <seconds> | --started <time>] [--job <id>] [--lock <name>] [--game <name>] | ' +
   'tests catalog [--game <name>] [--undescribed] [--json] | tests describe <test id> "<what it checks>" | ' +
   'tests scan [--repo <folder>] [--game <name>] [--force]';
 
@@ -142,14 +142,29 @@ export async function testsCommand(args: ParsedArgs, config: () => Config, calle
     const command = rest.join(' ').trim();
     if (!command) throw new UsageError(`Name the command that ran the tests. ${TESTS_USAGE}`);
     let output = '';
+    // A log written over the run: from when it was made to when it was last written.
+    let logSpan: number | null = null;
     if (flags.output) {
       try {
         output = readFileSync(flags.output, 'utf8');
+        const st = statSync(flags.output);
+        const span = st.mtimeMs - (st.birthtimeMs || st.ctimeMs);
+        if (span >= 1000 && span <= 6 * 3600_000) logSpan = Math.round(span);
       } catch {
         throw new UsageError(`Could not read ${flags.output}`);
       }
     }
     const summary = output ? readSummary(output) : null;
+    let durationMs: number | null = null;
+    if (flags.duration !== undefined) {
+      const s = Number(flags.duration);
+      if (!Number.isFinite(s) || s < 0) throw new UsageError('--duration is in seconds, such as 95 or 1.5');
+      durationMs = Math.round(s * 1000);
+    } else if (flags.started !== undefined) {
+      const t = /^\d+$/.test(flags.started) ? Number(flags.started) * (flags.started.length > 11 ? 1 : 1000) : Date.parse(flags.started);
+      if (!Number.isFinite(t) || t > Date.now()) throw new UsageError('--started is when the run began: a time such as 2026-12-15T10:04:00Z, or seconds since 1970');
+      durationMs = Date.now() - t;
+    }
     const passed = int(flags, 'passed') ?? summary?.passed ?? null;
     const failed = int(flags, 'failed') ?? summary?.failed ?? null;
     if (passed === null && failed === null) throw new UsageError('Give --passed and --failed, or --output with the runner\'s output');
@@ -163,7 +178,9 @@ export async function testsCommand(args: ParsedArgs, config: () => Config, calle
       passed,
       failed,
       skipped: int(flags, 'skipped') ?? summary?.skipped ?? null,
-      durationMs: summary?.durationMs ?? null,
+      durationMs: durationMs ?? summary?.durationMs ?? logSpan,
+      jobId: (flags.job ?? process.env.AGENT_MANAGER_JOB ?? '').trim() || null,
+      lock: (flags.lock ?? process.env.AGENT_MANAGER_LOCK ?? '').trim() || null,
       failures: outcome === 'failed' ? (summary?.failures ?? []) : [],
       excerpt: outcome === 'failed' && tail ? tail.slice(-TEST_RUN_LIMITS.excerptLength) : null,
       at: new Date().toISOString(),

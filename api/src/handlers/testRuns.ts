@@ -3,7 +3,10 @@
 
 import { createHash } from 'node:crypto';
 import {
+  jobForRun,
+  LOOP_JOB_MAX_SECONDS,
   maskSecrets,
+  mergeLockJobs,
   readTestRuns,
   TEST_CASE_LIMITS,
   TEST_LOG_BYTES,
@@ -16,6 +19,7 @@ import {
   type TestLogResponse,
   type TestRun,
   type TestRunsResponse,
+  withHeldLock,
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, ok, query, readJson, type Ctx, type Handler, type Req } from '../http';
@@ -41,6 +45,23 @@ function text(b: Record<string, unknown>, name: string, max: number): string | n
   if (typeof v !== 'string') throw new HttpError(400, `${name} must be text`);
   const t = v.trim();
   return t ? t.slice(0, max) : null;
+}
+
+/**
+ * Each run with the lock it held: the queue job it ran in (see jobForRun), and the job's time
+ * where the run gave none. Runs stay as they are if the jobs can't be read.
+ */
+export async function withHeldLocks(ctx: Ctx, runs: TestRun[]): Promise<TestRun[]> {
+  if (!runs.length) return runs;
+  try {
+    const earliest = Math.min(...runs.map((r) => Date.parse(r.at)));
+    const since = new Date(earliest - (LOOP_JOB_MAX_SECONDS + 3600) * 1000).toISOString();
+    const [loops, history] = await Promise.all([ctx.store.listLoops(500), ctx.store.listLockJobs(since)]);
+    const jobs = mergeLockJobs(loops, history);
+    return runs.map((run) => withHeldLock(run, jobForRun(jobs, run)));
+  } catch {
+    return runs;
+  }
 }
 
 /**
@@ -72,7 +93,7 @@ export const addTestRuns: Handler = async (req, ctx) => {
     loop: text(b, 'loop', 200),
     receivedAt: now,
   }));
-  await ctx.store.putTestRuns(stored);
+  await ctx.store.putTestRuns(await withHeldLocks(ctx, stored));
   return ok({ ok: true, stored: stored.length, warnings });
 };
 

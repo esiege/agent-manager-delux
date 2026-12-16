@@ -137,6 +137,11 @@ export function readSummary(output: string): Summary | null {
     const ok = unreal.filter((r) => r === 'success' || r === 'passed').length;
     const skip = unreal.filter((r) => r === 'skipped' || r === 'notrun').length;
     add(ok, unreal.length - ok - skip, skip);
+    // Its log lines start "[2026.12.15-10.04.12:345]": the first to the last is how long it ran.
+    const stamps = [...text.matchAll(/^\[(\d{4})\.(\d\d)\.(\d\d)-(\d\d)\.(\d\d)\.(\d\d):(\d{3})\]/gm)].map((m) =>
+      Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!, +m[7]!),
+    );
+    if (stamps.length > 1 && stamps[stamps.length - 1]! > stamps[0]!) durationMs = stamps[stamps.length - 1]! - stamps[0]!;
   } else if (unittest) {
     const ran = num(unittest[1]);
     const bad = unittest[3] === 'FAILED' ? [...(unittest[4] ?? '').matchAll(/(?:failures|errors)=(\d+)/g)].reduce((n, m) => n + num(m[1]), 0) : 0;
@@ -216,6 +221,8 @@ export const REPORTED_LINE = "It's on the Tests tab.";
 interface Pending {
   command: string;
   runner: string;
+  /** When the call was made: with the result's time, how long it ran. */
+  startedAt: number | null;
 }
 
 type Line = {
@@ -242,7 +249,8 @@ export function scanTestRuns(lines: string[], pending: Map<string, Pending> = ne
         // A background run's result is only "started": its output never comes back here.
         if (!command || b.input?.run_in_background === true) continue;
         const runner = testRunner(command);
-        if (runner) pending.set(b.id, { command, runner });
+        const startedAt = line.timestamp ? Date.parse(line.timestamp) : NaN;
+        if (runner) pending.set(b.id, { command, runner, startedAt: Number.isNaN(startedAt) ? null : startedAt });
       }
       continue;
     }
@@ -264,6 +272,9 @@ export function scanTestRuns(lines: string[], pending: Map<string, Pending> = ne
       if (!summary) continue;
       const failed = (summary.failed ?? 0) > 0 || (b.is_error === true && (summary.passed ?? 0) === 0);
       const command = call.command.replace(/\s+/g, ' ').trim();
+      const endedAt = line.timestamp ? Date.parse(line.timestamp) : NaN;
+      // The runner didn't say how long: the time from the call to its result.
+      const took = call.startedAt !== null && endedAt > call.startedAt ? endedAt - call.startedAt : null;
       runs.push({
         id: b.tool_use_id,
         command: command.length > TEST_RUN_LIMITS.commandLength ? `${command.slice(0, TEST_RUN_LIMITS.commandLength - 1)}…` : command,
@@ -272,7 +283,7 @@ export function scanTestRuns(lines: string[], pending: Map<string, Pending> = ne
         passed: summary.passed,
         failed: summary.failed,
         skipped: summary.skipped,
-        durationMs: summary.durationMs,
+        durationMs: summary.durationMs ?? took,
         failures: failed ? summary.failures : [],
         excerpt: failed ? excerptOf(output) : null,
         log: logOf(output),

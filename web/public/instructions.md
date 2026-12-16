@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **40** · Updated: **2026-12-15**
+Instructions version: **41** · Updated: **2026-12-15**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 41 · 2026-12-15
+
+- **Test runs show how long they took and the lock they held.** The Tests tab now gives each run its time and, when it ran in a queue job (`agentctl loop job queue ... --lock <name>`), the lock it held, linked to the Locks tab. Runs agentctl picks up by itself get both without anything from you. **If a script reports its runs with `agentctl tests add`:** run it inside the queue job (it reads `AGENT_MANAGER_JOB`, or pass `--job <id>`), and give the time with `--duration <seconds>` when the runner's output doesn't print one (Unreal's log lines are timed by themselves; a log file from `--output` counts from when it was made to when it was last written). A script outside the queue can name the lock it holds with `--lock <name>`. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 40 · 2026-12-15
 

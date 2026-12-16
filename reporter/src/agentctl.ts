@@ -262,8 +262,11 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Adds a file to the Assets tab, such as a promo clip or a sound you made (up to 2 GB).
   agentctl tests [list] [--game <name>] [--days <n>] [--json]
       The Tests tab: test runs agents made. Runs in your own shell are picked up by themselves.
-  agentctl tests add "<command>" [--output <file>] [--passed <n>] [--failed <n>] [--game <name>]
+  agentctl tests add "<command>" [--output <file>] [--passed <n>] [--failed <n>] [--duration <seconds>] [--job <id>] [--lock <name>] [--game <name>]
       Reports a run agentctl can't see, such as one a script or a game build made.
+      Its time: --duration, else the runner's own, else how long --output's log was written to.
+      In a queue job it links the run to the lock it held (AGENT_MANAGER_JOB, or --job); a script
+      outside the queue can name its lock with --lock (or AGENT_MANAGER_LOCK).
   agentctl tests catalog [--game <name>] [--undescribed] [--json]
       The project's tests as the Tests tab lists them, each with its id and description.
   agentctl tests describe <test id> "<what it checks>"
