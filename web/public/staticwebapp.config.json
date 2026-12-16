@@ -25,6 +25,7 @@
     { "route": "/.auth/login/twitter", "statusCode": 404 },
     { "route": "/answer", "rewrite": "/answer.html", "allowedRoles": ["anonymous"] },
     { "route": "/answer.html", "allowedRoles": ["anonymous"] },
+    { "route": "/assets", "rewrite": "/index.html", "allowedRoles": ["authenticated"] },
     { "route": "/assets/*", "allowedRoles": ["anonymous"] },
     { "route": "/favicon.svg", "allowedRoles": ["anonymous"] },
     { "route": "/privacy", "rewrite": "/privacy.html", "allowedRoles": ["anonymous"] },
