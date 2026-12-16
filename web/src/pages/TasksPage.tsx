@@ -415,6 +415,7 @@ function Column({
   const shown = capped ? tasks.slice(0, DONE_SHOWN) : tasks;
   const target: TaskStatus = id;
   const blocked = id === 'doing' ? tasks.filter((t) => t.status === 'blocked').length : 0;
+  const onHold = id === 'new' ? tasks.filter((t) => t.status === 'hold').length : 0;
   return (
     <Paper
       className="am-task-column"
@@ -455,6 +456,11 @@ function Column({
               {blocked} blocked
             </Badge>
           )}
+          {onHold > 0 && (
+            <Badge variant="light" color="yellow" size="sm">
+              {onHold} on hold
+            </Badge>
+          )}
         </Group>
       </Group>
       <Stack gap={8} className="am-task-stack">
@@ -480,7 +486,7 @@ function Column({
         ))}
         {tasks.length === 0 && (
           <Text size="sm" c="dimmed" ta="center" py="lg" className="am-task-empty">
-            {dragId ? 'Drop here' : id === 'new' ? 'Nothing waiting' : id === 'doing' ? 'Nothing in progress' : id === 'hold' ? 'Nothing on hold' : 'Nothing done yet'}
+            {dragId ? 'Drop here' : id === 'new' ? 'Nothing waiting' : id === 'doing' ? 'Nothing in progress' : 'Nothing done yet'}
           </Text>
         )}
         {id === 'done' && words.length === 0 && tasks.length > DONE_SHOWN && (
@@ -694,8 +700,8 @@ export function TasksPage() {
   async function move(task: TaskSummary, status: TaskStatus, note?: string) {
     const current = tasks.find((t) => t.id === task.id);
     if (!current || current.status === status) return;
-    // Dropped on In progress: a blocked task stays blocked.
-    if (columnOf(current.status) === columnOf(status) && status === 'doing' && current.status === 'blocked') return;
+    // Dropped on its own column: a blocked task stays blocked, a held one held.
+    if (columnOf(current.status) === columnOf(status) && ((status === 'doing' && current.status === 'blocked') || (status === 'new' && current.status === 'hold'))) return;
     // On hold asks for its reason first.
     if (status === 'hold' && !note) return setHolding(current);
     setMoved((m) => ({ ...m, [current.id]: status }));

@@ -23,11 +23,10 @@ import {
   type WorkType,
 } from '@agent-manager-delux/shared';
 
-/** The board's columns. Blocked tasks sit in In progress, marked; dropped ones in Done when shown. */
+/** The board's columns. Held tasks sit in New and blocked ones in In progress, marked; dropped ones in Done when shown. */
 export const COLUMNS = [
-  { id: 'new', label: 'New', statuses: ['new'] },
+  { id: 'new', label: 'New', statuses: ['new', 'hold'] },
   { id: 'doing', label: 'In progress', statuses: ['doing', 'blocked'] },
-  { id: 'hold', label: 'On hold', statuses: ['hold'] },
   { id: 'done', label: 'Done', statuses: ['done', 'dropped'] },
 ] as const satisfies readonly { id: TaskStatus; label: string; statuses: readonly TaskStatus[] }[];
 
