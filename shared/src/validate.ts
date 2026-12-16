@@ -107,6 +107,7 @@ import {
   type TaskReviewSuggestionInput,
 } from './taskReview';
 import { TASK_COMMIT_LIMITS, type TaskCommitFile, type TaskCommitInput, type TaskCommitsInput } from './taskCommits';
+import { TEST_REVIEW_KINDS, TEST_REVIEW_LIMITS, TEST_REVIEW_QUESTIONS, type TestReviewAnswer, type TestReviewAnswerInput, type TestReviewAskInput, type TestReviewLaunchInput, type TestReviewQuestionId, type TestReviewSuggestion, type TestReviewSuggestionInput } from './testReview';
 
 export type Result<T> = { ok: true; value: T; warnings: string[] } | { ok: false; error: string };
 
@@ -2001,6 +2002,95 @@ export function validateLockReviewSuggestion(body: unknown): Result<LockReviewSu
     review: r.requiredString('review', 64),
     index: r.optionalInt('index', 0, LIMITS.loopReviewSuggestions - 1) ?? 0,
     action: r.oneOf('action', ['do', 'name', 'skip', 'reset'] as const, true)!,
+  }));
+}
+
+function testReviewAnswer(raw: Record<string, unknown>, warnings: string[]): TestReviewAnswer {
+  return {
+    summary: reviewText(raw.summary, 'answer.summary', warnings),
+    working: reviewItems(raw.working, 'working', warnings),
+    notWorking: reviewItems(raw.notWorking, 'notWorking', warnings),
+    issues: reviewItems(raw.issues, 'issues', warnings, true),
+    suggestions: reviewList(raw.suggestions, 'suggestions', LIMITS.loopReviewSuggestions, warnings).map((obj, i) => {
+      const at = `answer.suggestions[${i}]`;
+      const out: TestReviewSuggestion = { text: reviewText(obj.text, `${at}.text`, warnings) };
+      const why = optionalReviewText(obj.why, `${at}.why`, warnings);
+      if (why) out.why = why;
+      const saves = optionalReviewText(obj.saves, `${at}.saves`, warnings);
+      if (saves) out.saves = saves.slice(0, 200);
+      const effort = oneOfOr(obj.effort, LOOP_REVIEW_EFFORTS);
+      if (effort) out.effort = effort;
+      const kind = oneOfOr(obj.kind, TEST_REVIEW_KINDS);
+      if (kind) out.kind = kind;
+      if (Array.isArray(obj.loops)) {
+        const loops = obj.loops.filter((n): n is string => typeof n === 'string' && n.trim().length > 0 && n.length <= LIMITS.loopNameLength).map((n) => n.trim());
+        if (loops.length) out.loops = [...new Set(loops)].slice(0, 10);
+      }
+      const refs = reviewRefs(obj.refs, at, warnings);
+      if (refs) out.refs = refs;
+      return out;
+    }),
+    answers: reviewList(raw.answers, 'answers', 30, warnings).map((a, i) => {
+      const at = `answer.answers[${i}]`;
+      const out: TestReviewAnswer['answers'][number] = { question: reviewText(a.question, `${at}.question`, warnings), answer: reviewText(a.answer, `${at}.answer`, warnings) };
+      const refs = reviewRefs(a.refs, at, warnings);
+      if (refs) out.refs = refs;
+      return out;
+    }),
+  };
+}
+
+export function validateTestReviewAsk(body: unknown): Result<TestReviewAskInput> {
+  return run(body, "a review of a project's tests", (r) => {
+    const known = TEST_REVIEW_QUESTIONS.map((q) => q.id) as string[];
+    const questions = r.get('questions') === undefined ? [] : r.array('questions');
+    for (const q of questions) {
+      if (typeof q !== 'string' || !known.includes(q)) throw new Invalid(`questions must be from: ${known.join(', ')}`);
+    }
+    const value: TestReviewAskInput = { project: taskProject(r, true)!, questions: [...new Set(questions as TestReviewQuestionId[])] };
+    const extra = r.optionalString('extra', TEST_REVIEW_LIMITS.extraLength)?.trim();
+    if (extra) value.extra = extra;
+    const days = r.optionalInt('days', 1, 90);
+    if (days !== undefined) value.days = days;
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+/** With a machine key: the reviewer answers a project's test review, or gave up. */
+export function validateTestReviewAnswer(body: unknown): Result<TestReviewAnswerInput> {
+  return run(body, "the answer to a review of a project's tests", (r) => {
+    const value: TestReviewAnswerInput = { project: taskProject(r, true)!, review: r.requiredString('review', 64) };
+    const answer = r.optionalObject('answer');
+    if (answer) value.answer = testReviewAnswer(answer, r.warnings);
+    const failed = r.optionalString('failed', 2000, { truncate: true })?.trim();
+    if (failed) value.failed = failed;
+    Object.assign(value, reviewRunExtras(r));
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+export function validateTestReviewLaunch(body: unknown): Result<TestReviewLaunchInput> {
+  return run(body, "the start of a review of a project's tests", (r) => {
+    const value: TestReviewLaunchInput = {
+      project: taskProject(r, true)!,
+      review: r.requiredString('review', 64),
+      machine: r.requiredString('machine', LIMITS.idLength),
+      status: r.oneOf('status', ['started', 'failed'] as const, true)!,
+    };
+    const reason = r.optionalString('reason', 500, { truncate: true })?.trim();
+    if (reason) value.reason = reason;
+    return value;
+  });
+}
+
+export function validateTestReviewSuggestion(body: unknown): Result<TestReviewSuggestionInput> {
+  return run(body, 'a test review suggestion', (r) => ({
+    project: taskProject(r, true)!,
+    review: r.requiredString('review', 64),
+    index: r.optionalInt('index', 0, LIMITS.loopReviewSuggestions - 1) ?? 0,
+    action: r.oneOf('action', ['do', 'skip', 'reset'] as const, true)!,
   }));
 }
 

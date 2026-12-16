@@ -27,4 +27,5 @@ export * from './taskCommits';
 export * from './chat';
 export * from './assets';
 export * from './testRuns';
+export * from './testReview';
 export * from './bottlenecks';

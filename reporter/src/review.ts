@@ -17,6 +17,9 @@ import type {
   LockReviewJob,
   LockReviewLaunchInput,
   LockReviewOrder,
+  TestReviewAnswerInput,
+  TestReviewJob,
+  TestReviewOrder,
   LoopReviewAnswer,
   LoopReviewAnswerInput,
   LoopReviewJob,
@@ -80,6 +83,11 @@ export function reviewTaskProjects(config: Config, orders: TaskReviewOrder[] | u
   return reviewProjects(config, orders, { what: 'task review', launch: '/tasks/review-launch', command: 'tasks' }, start);
 }
 
+/** The same for reviews of a project's tests: agentctl tests review-run. */
+export function reviewTestProjects(config: Config, orders: TestReviewOrder[] | undefined, start: Start = startReviewer): Promise<void> {
+  return reviewProjects(config, orders, { what: 'test review', launch: '/tests/review-launch', command: 'tests' }, start);
+}
+
 /** The same for reviews of a project's locks: agentctl locks review-run. */
 export function reviewLockProjects(config: Config, orders: LockReviewOrder[] | undefined, start: Start = startReviewer): Promise<void> {
   return reviewProjects(config, orders, { what: 'lock review', launch: '/locks/review-launch', command: 'locks' }, start);
@@ -87,8 +95,8 @@ export function reviewLockProjects(config: Config, orders: LockReviewOrder[] | u
 
 async function reviewProjects(
   config: Config,
-  orders: (TaskReviewOrder | LockReviewOrder)[] | undefined,
-  kind: { what: string; launch: string; command: 'tasks' | 'locks' },
+  orders: (TaskReviewOrder | LockReviewOrder | TestReviewOrder)[] | undefined,
+  kind: { what: string; launch: string; command: 'tasks' | 'locks' | 'tests' },
   start: Start,
 ): Promise<void> {
   for (const order of orders ?? []) {
@@ -625,6 +633,25 @@ export function runLockReview(config: Config, project: string, review: string, c
       send: (body) => post<WriteResponse<unknown>>(config, '/locks/review-answer', { project, review, ...(body as Omit<LockReviewAnswerInput, 'project' | 'review'>) }, 20_000),
       evidence: (_job, log) => (log ? `## The project's latest commits (hash, month-day time, subject)
 ${log}` : ''),
+    },
+    cwd,
+    ask,
+    readKey,
+  );
+}
+
+/**
+ * `agentctl tests review-run <project> <review> --cwd <folder>`, started by the heartbeat for a
+ * review of a project's tests: the same, with the project's recent commits as its evidence.
+ */
+export function runTestReview(config: Config, project: string, review: string, cwd: string, ask = runClaude, readKey: ReadKey = readUserVariable): Promise<void> {
+  const ids = `project=${encodeURIComponent(project)}&review=${encodeURIComponent(review)}`;
+  return reviewOnce(
+    {
+      review,
+      job: () => get<TestReviewJob>(config, `/tests/review-job?${ids}`),
+      send: (body) => post<WriteResponse<unknown>>(config, '/tests/review-answer', { project, review, ...(body as Omit<TestReviewAnswerInput, 'project' | 'review'>) }, 20_000),
+      evidence: (_job, log) => (log ? `## The project's latest commits (hash, month-day time, subject)\n${log}` : ''),
     },
     cwd,
     ask,

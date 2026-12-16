@@ -18,7 +18,7 @@ import { signInAccounts } from './signin';
 import { askForApprovals } from './approvals';
 import { pingAccounts } from './ping';
 import { applyProjectSettings, clearProjectSettingsAcks, pendingProjectSettingsAcks } from './projectSettings';
-import { reviewLockProjects, reviewLoops, reviewTaskProjects } from './review';
+import { reviewLockProjects, reviewTestProjects, reviewLoops, reviewTaskProjects } from './review';
 import { estimateTaskProjects } from './estimate';
 import { post } from './send';
 import { measureSystem } from './system';
@@ -149,6 +149,8 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   if (res.taskReviews?.length) await reviewTaskProjects(config, res.taskReviews);
   // The same for a review of a project's locks.
   if (res.lockReviews?.length) await reviewLockProjects(config, res.lockReviews);
+  // And of a project's tests.
+  if (res.testReviews?.length) await reviewTestProjects(config, res.testReviews);
   // Tasks of a project this PC has sessions of came in without effort points: guess them here.
   if (res.taskEstimates?.length) await estimateTaskProjects(config, res.taskEstimates);
   // The owner asked every PC to update: install the new agentctl, which restarts this heartbeat.

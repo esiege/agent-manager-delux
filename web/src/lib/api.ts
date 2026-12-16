@@ -92,6 +92,10 @@ import {
   type LockReviewAskInput,
   type LockReviewsResponse,
   type LockReviewSuggestionInput,
+  type TestReview,
+  type TestReviewAskInput,
+  type TestReviewsResponse,
+  type TestReviewSuggestionInput,
   type SubscriptionsInput,
   type SignInInput,
   type SignInRequest,
@@ -326,6 +330,10 @@ export const api = {
   askLockReview: (input: LockReviewAskInput) => request<LockReviewsResponse & { review: LockReview; delivery: string }>('/locks/review', { method: 'POST', body: input }),
   cancelLockReview: (project: string, review: string) => request<LockReviewsResponse>('/locks/review-cancel', { method: 'POST', body: { project, review } }),
   lockReviewSuggestion: (input: LockReviewSuggestionInput) => request<LockReviewsResponse & { delivery: string }>('/locks/review-suggestion', { method: 'POST', body: input }),
+  testReviews: (project: string, signal?: AbortSignal) => request<TestReviewsResponse>(`/tests/reviews?${new URLSearchParams({ project })}`, { signal }),
+  askTestReview: (input: TestReviewAskInput) => request<TestReviewsResponse & { review: TestReview; delivery: string }>('/tests/review', { method: 'POST', body: input }),
+  cancelTestReview: (project: string, review: string) => request<TestReviewsResponse>('/tests/review-cancel', { method: 'POST', body: { project, review } }),
+  testReviewSuggestion: (input: TestReviewSuggestionInput) => request<TestReviewsResponse & { delivery: string }>('/tests/review-suggestion', { method: 'POST', body: input }),
   /** What the agent did during one run of a loop. */
   loopRun: (loop: string, run: string, signal?: AbortSignal) =>
     request<LoopRunDetailResponse>(`/loops/run?loop=${encodeURIComponent(loop)}&run=${encodeURIComponent(run)}`, { signal }),
