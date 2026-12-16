@@ -622,9 +622,10 @@ const RULES =
   `- Answer what was asked, from the manager's state below and, when it helps, the project's own files (plans, task files, code). ` +
   `Where neither says, say so; never guess.\n` +
   `- Be short and plain, as in a chat: a few sentences, or a short list. Markdown is fine. No preamble.\n` +
-  `- Name the tasks, loops, sessions and feedback requests you mention by their tag, exactly as listed below: [[task:T-12]], ` +
-  `[[loop:<id>]], [[agent:<id>]], [[feedback:<id>]]. The page shows each tag as a badge that opens it, so don't repeat its name beside it ` +
-  `(a task's title may follow its tag). Use only tags listed below.\n` +
+  `- Name the tasks, loops, sessions, feedback requests and assets you mention by their tag, exactly as listed below: [[task:T-12]], ` +
+  `[[loop:<id>]], [[agent:<id>]], [[feedback:<id>]], [[asset:<id>]]. The page shows each tag as a badge that opens it, so don't repeat its name beside it ` +
+  `(a task's title may follow its tag); an asset's tag also shows its picture, or plays its sound or video, under your answer. ` +
+  `Use only tags listed below.\n` +
   `- Never write dollar or cent amounts or prices.\n` +
   `- You change nothing and run nothing: you can only read (Read, Grep, Glob). If asked to do something, say which agent or loop could, ` +
   `or what the person can do on the manager's tabs.`;
