@@ -170,16 +170,22 @@ const back = (req: Req, ctx: Ctx, outcome: string, why?: string) => ({
   headers: { location: `${publicOrigin(req, ctx.env)}/settings?${new URLSearchParams({ drive: outcome, ...(why ? { why: why.slice(0, 300) } : {}) }).toString()}#asset-storage` },
 });
 
-/** GET /api/v1/assets/drive/callback?code=&state=: where Google sends the browser back. */
+/**
+ * GET /api/v1/assets/drive/callback?code=&state=: where Google sends the browser back. The sign-in
+ * cookie doesn't come along on that cross-site redirect, so the one-time state (made by the owner's
+ * connect call, 15 minutes, used once) is what proves the owner started it.
+ */
 export const driveCallback: Handler = async (req, ctx) => {
-  requireOwner(req, ctx);
   const q = query(req);
   const rec = await loadStorage(ctx);
   const d = rec.drive;
-  if (q.get('error')) return back(req, ctx, 'error', q.get('error') === 'access_denied' ? 'You said no on the Google page' : q.get('error')!);
-  if (!d?.state || d.state.value !== q.get('state') || d.state.expiresAt < ctx.now().toISOString()) {
+  const state = q.get('state');
+  if (!d?.state || !state || d.state.value !== state || d.state.expiresAt < ctx.now().toISOString()) {
     return back(req, ctx, 'error', 'That sign-in was out of date; press Connect Google Drive again');
   }
+  d.state = null;
+  await ctx.store.putAssetStorage(rec);
+  if (q.get('error')) return back(req, ctx, 'error', q.get('error') === 'access_denied' ? 'You said no on the Google page' : q.get('error')!);
   try {
     const { refreshToken, email } = await driveExchange(d.clientId, d.clientSecret, q.get('code') ?? '', redirectUri(req, ctx));
     const client = new DriveClient({ clientId: d.clientId, clientSecret: d.clientSecret, refreshToken });
