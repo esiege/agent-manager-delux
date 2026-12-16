@@ -36,6 +36,14 @@ describe('which commands run tests', () => {
   });
 });
 
+describe('runs a script reported itself', () => {
+  it('counts them once', () => {
+    const lines = [call('t1', 'powershell -File Tools/run_scenarios.ps1'), result('t1', '3 passed\nReported: passed, 3 passed. It\'s on the Tests tab.')];
+    expect(scanTestRuns(lines)).toEqual([]);
+    expect(scanTestRuns([call('t2', 'powershell -File Tools/run_scenarios.ps1'), result('t2', '3 passed')])).toHaveLength(1);
+  });
+});
+
 describe('reading summaries', () => {
   it('reads vitest', () => {
     const out = ' FAIL  api/test/a.test.ts > reports > keeps runs\n\n Test Files  1 failed | 40 passed (41)\n      Tests  2 failed | 340 passed | 1 skipped (343)\n   Duration  12.5s\n';

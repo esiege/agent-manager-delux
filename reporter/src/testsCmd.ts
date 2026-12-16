@@ -20,7 +20,7 @@ import { projectName } from './git';
 import { paths } from './paths';
 import { get, post, SendError } from './send';
 import { scanRepo } from './testCatalog';
-import { readSummary, testRunner } from './testRuns';
+import { readSummary, REPORTED_LINE, testRunner } from './testRuns';
 
 export const TESTS_USAGE =
   'Usage: agentctl tests [list] [--game <name>] [--days <n>] [--json] | ' +
@@ -184,7 +184,7 @@ export async function testsCommand(args: ParsedArgs, config: () => Config, calle
       branch: who.branch ?? null,
       tests: [run],
     });
-    console.log(`Reported: ${outcome}${passed !== null ? `, ${passed} passed` : ''}${failed ? `, ${failed} failed` : ''}. It's on the Tests tab.`);
+    console.log(`Reported: ${outcome}${passed !== null ? `, ${passed} passed` : ''}${failed ? `, ${failed} failed` : ''}. ${REPORTED_LINE}`);
     return;
   }
 

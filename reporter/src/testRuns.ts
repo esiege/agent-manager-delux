@@ -210,6 +210,9 @@ function resultText(content: unknown): string {
 
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
+/** What `agentctl tests add` prints when it has sent a run. */
+export const REPORTED_LINE = "It's on the Tests tab.";
+
 interface Pending {
   command: string;
   runner: string;
@@ -254,6 +257,8 @@ export function scanTestRuns(lines: string[], pending: Map<string, Pending> = ne
       if (!call) continue;
       pending.delete(b.tool_use_id);
       const output = resultText(b.content);
+      // The script reported its run itself (`agentctl tests add`): don't count it twice.
+      if (output.includes(REPORTED_LINE)) continue;
       const summary = readSummary(output);
       // No summary: it didn't get as far as running tests (a typo, a build error), or printed nothing we know.
       if (!summary) continue;
