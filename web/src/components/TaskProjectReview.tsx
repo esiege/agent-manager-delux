@@ -759,6 +759,16 @@ function Answer({ project, review, onProject, onOpenTask }: { project: TaskProje
               <Code block style={{ whiteSpace: 'pre-wrap' }}>
                 {review.facts}
               </Code>
+              {review.earlier && (
+                <>
+                  <Text size="xs" fw={600}>
+                    Earlier reviews and what came of them: it was asked to keep what worked and may suggest undoing what didn't
+                  </Text>
+                  <Code block style={{ whiteSpace: 'pre-wrap' }}>
+                    {review.earlier}
+                  </Code>
+                </>
+              )}
               <Text size="xs" c="dimmed">
                 It also had the project's recent commits, which stay on {review.machine}.
               </Text>
