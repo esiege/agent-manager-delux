@@ -3,6 +3,8 @@
 // loop's first run takes its instructions from it. Saving asks a PC with messages on in that project
 // to open the session itself, by default; the prompt to paste into Claude Code is the fallback. Until its first run
 // comes in, the tab shows it as a placeholder card (PendingLoops), with how far starting it got.
+// It can start as a copy of a loop in another project: Claude rewrites its instructions for this one
+// (POST /loops/new-copy), and the modal shows the migration report beside them.
 
 import {
   LOOP_DRAFT_CADENCES,
@@ -11,13 +13,15 @@ import {
   leadInstructionsTemplate,
   loopInstructionsTemplate,
   newLoopPrompt,
+  type LoopCopyReport,
+  type LoopCopyResponse,
   type LoopDraft,
   type LoopRunSettings,
   type LoopDraftResponse,
   type LoopDraftsResponse,
 } from '@agent-manager-delux/shared';
-import { Alert, Badge, Box, Button, Group, List, Loader, Modal, Paper, Radio, ScrollArea, Select, Stack, Stepper, Switch, Text, TextInput, Textarea, ThemeIcon } from '@mantine/core';
-import { IconCircleCheck, IconCrown, IconPlayerPlay, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react';
+import { Alert, Badge, Box, Button, Group, List, Loader, Modal, Paper, Radio, ScrollArea, SegmentedControl, Select, Stack, Stepper, Switch, Text, TextInput, Textarea, ThemeIcon } from '@mantine/core';
+import { IconArrowRight, IconCircleCheck, IconCopy, IconCrown, IconPlayerPlay, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
@@ -67,6 +71,12 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
   const [saved, setSaved] = useState<LoopDraftResponse | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // Starting from a copy of another project's loop: the loop picked, and Claude's version of it for this project.
+  const [from, setFrom] = useState<'blank' | 'copy'>('blank');
+  const [copyFrom, setCopyFrom] = useState<string | null>(null);
+  const [copied, setCopied] = useState<(LoopCopyResponse & { project: string }) | null>(null);
+  const [copying, setCopying] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
   const load = (signal?: AbortSignal) =>
     api
@@ -109,7 +119,43 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
     setLead(on);
   };
 
-  const canNext = [nameOk && Boolean(chosenProject), instructions.trim().length > 0, true][step] ?? false;
+  const copyable = (info?.loops ?? []).filter((l) => l.project !== chosenProject);
+  const copyGroups = [...new Set(copyable.map((l) => l.project))].map((group) => ({
+    group,
+    items: copyable.filter((l) => l.project === group).map((l) => ({ value: l.id, label: `${l.title || l.name}${l.lead ? ' (lead)' : ''}` })),
+  }));
+  const isCopy = from === 'copy';
+  // The copy in hand is for this loop and this project.
+  const copyFresh = copied && copied.from.loop === copyFrom && copied.project === chosenProject ? copied : null;
+  const report = isCopy ? copyFresh?.report ?? null : null;
+
+  const canNext = [
+    Boolean(chosenProject) && (isCopy ? Boolean(copyFrom) && info?.canCopy !== false && (!name.trim() || nameOk) : nameOk),
+    instructions.trim().length > 0 && nameOk,
+    true,
+  ][step] ?? false;
+
+  /** Has Claude rewrite the loop picked for this project, and fills the fields with it. */
+  const copy = async () => {
+    setCopying(true);
+    setCopyError(null);
+    try {
+      const res = await api.copyLoopDraft({ loop: copyFrom!, project: chosenProject!, goal: goal.trim() || null });
+      setCopied({ ...res, project: chosenProject! });
+      if (!name.trim()) setName(res.name);
+      if (!goal.trim()) setGoal(res.goal);
+      setInstructions(res.instructions);
+      setCadence(res.cadenceSeconds);
+      if (res.runSettings) setRunSettings(res.runSettings);
+      if (res.lead !== lead) setLead(res.lead);
+      return true;
+    } catch (err) {
+      setCopyError((err as Error).message);
+      return false;
+    } finally {
+      setCopying(false);
+    }
+  };
 
   const save = async (machine: string | null) => {
     setBusy(machine ?? 'save');
@@ -131,6 +177,12 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
   };
 
   const next = async () => {
+    if (step === 0 && isCopy) {
+      if (!copyFresh && !(await copy())) return;
+      if (copyFresh && !name.trim()) setName(copyFresh.name);
+      setStep(1);
+      return;
+    }
     if (step === 0 && !instructions.trim()) setInstructions(template());
     // Saved on the way to the last step, so its first run finds the instructions, and started on the PC picked.
     if (step === 2 && !(await save(startMachine))) return;
@@ -152,12 +204,72 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
       <Stepper active={step} onStepClick={(s) => s < step && !draft?.start && setStep(s)} size="sm" allowNextStepsSelect={false}>
         <Stepper.Step label="What" description="Name and project">
           <Stack gap="sm" mt="md">
+            <SegmentedControl
+              value={from}
+              onChange={(v) => setFrom(v as 'blank' | 'copy')}
+              data={[
+                { value: 'blank', label: 'A new loop' },
+                { value: 'copy', label: 'A copy of a loop from another project' },
+              ]}
+              aria-label="Start from"
+            />
+            {isCopy && (
+              <Paper withBorder radius="md" p="sm">
+                <Stack gap="xs">
+                  <Text size="sm" c="dimmed">
+                    Claude reads the loop's instructions and what the manager knows of both projects, rewrites them for this project and leaves out what doesn't apply there. You get a migration report with it, and can edit the result before saving. It doesn't read the project's files.
+                  </Text>
+                  {info.canCopy === false ? (
+                    <Alert color="orange" variant="light" p="sm">
+                      Copying asks Claude in the cloud, which needs an API key: set one in Settings on the Chat tab.
+                    </Alert>
+                  ) : (
+                    <Select
+                      label="Loop to copy"
+                      data={copyGroups}
+                      value={copyFrom}
+                      onChange={setCopyFrom}
+                      searchable
+                      placeholder={copyable.length ? 'Pick a loop' : 'No loop in another project has instructions to copy'}
+                      nothingFoundMessage="No such loop"
+                      leftSection={<IconCopy size={14} />}
+                    />
+                  )}
+                  {copyFrom && chosenProject && (
+                    <Text size="xs" c="dimmed">
+                      {(() => {
+                        const l = copyable.find((x) => x.id === copyFrom);
+                        return l ? (
+                          <>
+                            {l.project} <IconArrowRight size={11} style={{ verticalAlign: 'middle' }} /> {chosenProject}
+                            {l.summary ? ` · ${l.summary}` : ''}
+                          </>
+                        ) : null;
+                      })()}
+                    </Text>
+                  )}
+                  {copying && (
+                    <Group gap={6}>
+                      <Loader size="xs" />
+                      <Text size="xs" c="dimmed">
+                        Claude is rewriting it for {chosenProject}: this takes up to 40 seconds.
+                      </Text>
+                    </Group>
+                  )}
+                  {copyError && (
+                    <Alert color="red" variant="light" p="sm">
+                      {copyError}
+                    </Alert>
+                  )}
+                </Stack>
+              </Paper>
+            )}
             <TextInput
               label="Name"
               description="Short and plain: it's how the loop shows on this tab, and what its agent names it each run."
-              placeholder="Boss loop"
               value={name}
               onChange={(e) => setName(e.currentTarget.value)}
+              placeholder={isCopy ? 'The copied loop\'s name, unless you give one' : 'Boss loop'}
               error={name && !nameOk ? "Letters, numbers, spaces and ( ) . _ , : ' - only, up to 80" : undefined}
               data-autofocus
             />
@@ -196,14 +308,21 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
 
         <Stepper.Step label="Each run" description="Its instructions">
           <Stack gap="sm" mt="md">
+            {report && copyFresh && <CopyReport report={report} from={copyFresh.from} to={chosenProject!} />}
             <Text size="sm" c="dimmed">
               What the agent does every run. It gets these at the start of each run, and you can change them on the loop's card later. Plain steps work best.
             </Text>
             <Textarea autosize minRows={10} maxRows={24} value={instructions} onChange={(e) => setInstructions(e.currentTarget.value)} styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)', fontSize: 13 } }} />
             <Group gap="xs">
-              <Button size="compact-xs" variant="default" onClick={() => setInstructions(template())}>
-                Start again from the template
-              </Button>
+              {copyFresh ? (
+                <Button size="compact-xs" variant="default" onClick={() => setInstructions(copyFresh.instructions)} disabled={instructions === copyFresh.instructions}>
+                  Back to Claude's version
+                </Button>
+              ) : (
+                <Button size="compact-xs" variant="default" onClick={() => setInstructions(template())}>
+                  Start again from the template
+                </Button>
+              )}
             </Group>
             <Paper withBorder radius="md" p="sm">
               <Text size="sm" fw={600} mb={4}>
@@ -271,6 +390,11 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
         </Stepper.Step>
 
         <Stepper.Step label="Start it" description="Copy or start">
+          {saved && report && copyFresh && (
+            <Box mt="md">
+              <CopyReport report={report} from={copyFresh.from} to={saved.draft.project} />
+            </Box>
+          )}
           {saved && (
             <StartStep
               draft={draft!}
@@ -289,8 +413,8 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
           {step === 0 ? 'Cancel' : 'Back'}
         </Button>
         {step < 3 ? (
-          <Button onClick={() => void next()} disabled={!canNext} loading={busy !== null}>
-            {step !== 2 ? 'Next' : startMachine ? `Save and start on ${startMachine}` : 'Save and show the prompt'}
+          <Button onClick={() => void next()} disabled={!canNext || copying} loading={busy !== null || copying}>
+            {step === 0 && isCopy && !copyFresh ? `Adapt it for ${chosenProject ?? 'the project'}` : step !== 2 ? 'Next' : startMachine ? `Save and start on ${startMachine}` : 'Save and show the prompt'}
           </Button>
         ) : (
           <Button variant="default" onClick={onClose}>
@@ -299,6 +423,47 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
         )}
       </Group>
     </Stack>
+  );
+}
+
+/** The migration report: what a copied loop kept, changed and dropped, and what to check before it runs. */
+function CopyReport({ report, from, to }: { report: LoopCopyReport; from: LoopCopyResponse['from']; to: string }) {
+  const parts: [string, string[], string][] = [
+    ['Check before it runs', report.check, 'orange'],
+    ['Changed for ' + to, report.changed, 'blue'],
+    ['Left out', report.dropped, 'gray'],
+    ['Kept as it was', report.kept, 'teal'],
+  ];
+  return (
+    <Paper withBorder radius="md" p="sm" aria-label="Migration report">
+      <Group gap={6} mb={4}>
+        <IconCopy size={14} aria-hidden />
+        <Text size="sm" fw={600}>
+          Migration report: {from.name} from {from.project}
+        </Text>
+      </Group>
+      {report.summary && (
+        <Text size="sm" mb="xs">
+          {report.summary}
+        </Text>
+      )}
+      <Stack gap="xs">
+        {parts
+          .filter(([, items]) => items.length > 0)
+          .map(([label, items, color]) => (
+            <Box key={label}>
+              <Badge variant="light" color={color} tt="none" mb={4}>
+                {label} · {items.length}
+              </Badge>
+              <List size="sm" spacing={2}>
+                {items.map((item, i) => (
+                  <List.Item key={i}>{item}</List.Item>
+                ))}
+              </List>
+            </Box>
+          ))}
+      </Stack>
+    </Paper>
   );
 }
 

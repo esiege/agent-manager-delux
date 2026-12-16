@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { OWNER_WRITE_HEADER, type CreateKeyResponse, type HeartbeatResponse, type LoopDraftResponse, type LoopDraftsResponse, type LoopRunResponse, type LoopsResponse } from '@agent-manager-delux/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { OWNER_WRITE_HEADER, type CreateKeyResponse, type HeartbeatResponse, type LoopCopyResponse, type LoopDraftResponse, type LoopDraftsResponse, type LoopRunResponse, type LoopsResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { askLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopDraft } from '../src/handlers/loopDrafts';
+import { chatCloud, setChatKey } from '../src/handlers/chat';
+import { askLoopDraft, copyLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopDraft } from '../src/handlers/loopDrafts';
 import { listLoops, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -149,5 +150,57 @@ describe('new loops', () => {
     await make({ machine: 'pc' });
     tick(11);
     expect((await drafts()).drafts[0]!.start).toMatchObject({ status: 'failed', reason: expect.stringContaining("didn't pick it up") });
+  });
+});
+
+describe('copying a loop into another project', () => {
+  const realAsk = chatCloud.ask;
+  let prompts: string[];
+  let reply: string;
+  beforeEach(async () => {
+    prompts = [];
+    reply = JSON.stringify({
+      goal: 'Polish one level a run.',
+      instructions: 'Polish one level a run.\nRun <the test command>.',
+      report: { summary: 'A polish loop for Other.', kept: ['One piece a run'], changed: ['boss -> level'], dropped: ['Arena checks'], check: ['The test command'] },
+    });
+    chatCloud.ask = async (_key, prompt) => {
+      prompts.push(prompt);
+      return { text: `Here it is:\n${reply}`, failed: null };
+    };
+    await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Boss loop', cadenceSeconds: 3000, instructions: 'Polish one boss a run, in its arena.' } });
+    await call(report, 'POST', '/api/v1/report', { key, body: { agentId: 'pc/claude/s2', kind: 'claude-code', machine: 'pc', name: 'Otter', project: 'Other', state: 'working' } });
+  });
+  afterEach(() => {
+    chatCloud.ask = realAsk;
+  });
+  const copy = (body: Record<string, unknown>) => call(copyLoopDraft, 'POST', '/api/v1/loops/new-copy', { owner: true, body });
+
+  it('offers the loops there are, and needs an API key', async () => {
+    const info = await drafts();
+    expect(info.loops).toEqual([expect.objectContaining({ name: 'Boss loop', project: 'Game' })]);
+    expect(info.canCopy).toBe(false);
+    const id = info.loops![0]!.id;
+    expect((await copy({ loop: id, project: 'Other' })).status).toBe(409);
+    expect(prompts).toHaveLength(0);
+  });
+
+  it("rewrites the instructions for the project, with the report, and saves nothing", async () => {
+    await call(setChatKey, 'POST', '/api/v1/chat/key', { owner: true, body: { key: 'sk-ant-api03-' + 'x'.repeat(40) } });
+    const id = (await drafts()).loops![0]!.id;
+    const res = await copy({ loop: id, project: 'Other', goal: 'Levels' });
+    expect(res.status).toBe(200);
+    const body = res.body as LoopCopyResponse;
+    expect(body).toMatchObject({ name: 'Boss loop', goal: 'Polish one level a run.', cadenceSeconds: 3600, from: { project: 'Game', name: 'Boss loop' } });
+    expect(body.instructions).toContain('<the test command>');
+    expect(body.report).toMatchObject({ changed: ['boss -> level'], dropped: ['Arena checks'], check: ['The test command'] });
+    expect(prompts[0]).toContain('Polish one boss a run, in its arena.');
+    expect(prompts[0]).toContain('"Other"');
+    expect(prompts[0]).toContain('Levels');
+    expect((await drafts()).drafts).toHaveLength(0);
+    // An answer with no instructions in it is an error, not an empty loop.
+    reply = 'Sorry.';
+    expect((await copy({ loop: id, project: 'Other' })).status).toBe(502);
+    expect((await copy({ loop: 'nope', project: 'Other' })).status).toBe(404);
   });
 });
