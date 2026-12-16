@@ -27,6 +27,7 @@ import {
   type LoopStartOrder,
 } from '@agent-manager-delux/shared';
 import { findRepoRoot } from './git';
+import { markCliSetUp } from './cliSetup';
 import { findClaude } from './review';
 import { readUserVariable } from './userVariable';
 import type { Config } from './config';
@@ -72,6 +73,8 @@ export const launchDeps = {
   claude: (): string | null => findClaude(),
   /** Whether a subscription's token is saved in this user variable. */
   hasToken: (variable: string): boolean => readUserVariable(variable) !== null,
+  /** Marks the terminal Claude Code's first-run setup done, so a window doesn't stop at its theme picker. */
+  setUpCli: (): boolean => markCliSetUp(),
 };
 
 /** The line that lets a window's `call claude` find the Claude Code agentctl found, where the PATH alone wouldn't. */
@@ -476,6 +479,7 @@ export async function resumeLoops(
     }
     try {
       writeFileSync(file, script);
+      if (!inVscode) launchDeps.setUpCli();
       await open(command, session.cwd);
     } catch (e) {
       await fail(`Couldn't open it: ${(e as Error).message}`);
@@ -583,9 +587,13 @@ export async function startLoops(config: Config, orders: LoopStartOrder[] | unde
     rmSync(done, { force: true });
     const prompt = newLoopPrompt(safeLoopName(order.name), order.cadenceSeconds);
     try {
-      writeFileSync(file, newLoopScript(folder, prompt, done, Object.keys(process.env), launchFlags(dir, `new-${order.draft}`, order.runSettings), MAIN_SUBSCRIPTION, dirname(claude)));
+      // --no-chrome: with the Chrome extension installed, a first session asks whether to use the
+      // browser, and a loop's window has no one to answer, so it would never start.
+      const flags = [...launchFlags(dir, `new-${order.draft}`, order.runSettings), '--no-chrome'];
+      writeFileSync(file, newLoopScript(folder, prompt, done, Object.keys(process.env), flags, MAIN_SUBSCRIPTION, dirname(claude)));
       const command = resumeCommand(file);
       if (!command) throw new Error('no way to open a window here');
+      launchDeps.setUpCli();
       await open(command, folder);
     } catch (e) {
       await fail(order, `Couldn't open it: ${(e as Error).message}`);
