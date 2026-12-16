@@ -701,6 +701,27 @@ export function ChatPage() {
     }
   };
 
+  // Ask why on another tab opens this one with ?ask=: it goes out as a new chat once the project is set.
+  const ask = params.get('ask');
+  const asked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ask || !project || (urlProject && urlProject !== project) || asked.current === ask) return;
+    asked.current = ask;
+    api
+      .askChat(project, ask, undefined, where)
+      .then((res) => {
+        setWaiting(true);
+        update({ ask: null, thread: res.thread.id });
+        refresh();
+      })
+      .catch((e) => {
+        // Left in the box to send again.
+        setDraft(ask);
+        update({ ask: null, thread: null });
+        notifyError(e, 'Couldn’t send the question');
+      });
+  }, [ask, project, urlProject, where, update, refresh]);
+
   // A question waiting in the cloud is answered by this call, from the page (the effect below makes it once each).
   const cloudAsked = useRef(new Set<string>());
   useEffect(() => {
