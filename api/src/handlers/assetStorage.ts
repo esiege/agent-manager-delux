@@ -289,8 +289,11 @@ export async function syncDrive(ctx: Ctx, rec: AssetStorageRecord, force = true)
   const stamp = now.toISOString();
   // A file whose upload or move is finishing right now gets its asset from that call, not here.
   const arriving = new Set(assets.filter((a) => a.status === 'uploading' || a.moving).map((a) => a.fileName));
+  // Earlier versions of assets (in each folder's Versions folder) are part of their asset, wherever they are.
+  const versions = new Set(assets.flatMap((a) => (a.history ?? []).map((v) => v.driveFileId).filter(Boolean)));
   for (const f of tree.files) {
     seen.add(f.id);
+    if (versions.has(f.id)) continue;
     if (!byFile.has(f.id) && arriving.has(f.name)) continue;
     const project = projectOf(f.path[0]);
     const category = f.path[1] ?? null;

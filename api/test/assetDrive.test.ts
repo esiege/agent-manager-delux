@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ASSET_LIMITS, OWNER_WRITE_HEADER, type Asset, type AssetMoveResponse, type AssetsResponse, type AssetStorageView, type AssetWriteResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
 import { resetDriveTokens } from '../src/drive';
-import { addAssetPart, assetFile, assetFolder, assetProject, createAsset, deleteAsset, finishAsset, listAssets, moveAsset, updateAsset } from '../src/handlers/assets';
+import { addAssetPart, assetFile, assetFolder, assetProject, assetVersion, createAsset, deleteAsset, finishAsset, listAssets, moveAsset, updateAsset } from '../src/handlers/assets';
 import { connectDrive, driveCallback, getAssetStorage, saveAssetStorage, syncDriveNow } from '../src/handlers/assetStorage';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
@@ -81,8 +81,10 @@ class FakeDrive {
     }
     if (method === 'GET') return json({ trashed: f.trashed, parents: f.parents });
     if (method === 'PATCH') {
+      const body = JSON.parse(String(init.body)) as { trashed?: boolean; name?: string };
       if (url.searchParams.get('addParents')) f.parents = [url.searchParams.get('addParents')!];
-      else if ((JSON.parse(String(init.body)) as { trashed?: boolean }).trashed) f.trashed = true;
+      if (body.name) f.name = body.name;
+      if (body.trashed) f.trashed = true;
       return json({ id });
     }
     throw new Error(`Fake Drive has no ${method} ${url}`);
@@ -279,6 +281,31 @@ describe('assets in Google Drive', () => {
     expect((await ctx.store.getAssetStorage())!.driveLayout).toBe(2);
   });
 
+  it("keeps a replaced file in its folder's Versions folder in Drive, and swaps it back on restore", async () => {
+    await connect();
+    await call(saveAssetStorage, '/api/v1/assets/storage', { body: { use: 'drive' } });
+    const first = await upload(Buffer.from('old'), { fileName: 'hero.png', contentType: 'image/png', project: 'Vanworld', category: 'Sprites' });
+    const second = await upload(Buffer.from('new!'), { fileName: 'hero.png', contentType: 'image/png', project: 'Vanworld', category: 'Sprites' });
+    expect(second).toMatchObject({ id: first.id, version: 2 });
+    const sprites = drive.folderNamed('Sprites').id;
+    const versions = drive.folderNamed('Versions');
+    expect(versions.parents).toEqual([sprites]);
+    expect(drive.files.get(first.driveFileId!)).toMatchObject({ name: 'hero (v1).png', parents: [versions.id] });
+    expect(drive.files.get(second.driveFileId!)).toMatchObject({ name: 'hero.png', parents: [sprites] });
+    // Reading Drive doesn't turn the earlier version into an asset of its own.
+    await call(syncDriveNow, '/api/v1/assets/drive/sync');
+    expect((await listed()).assets.filter((a) => a.status === 'ready')).toHaveLength(1);
+
+    await call(assetVersion, '/api/v1/assets/version', { body: { id: first.id, version: 1, restore: true } });
+    expect(drive.files.get(first.driveFileId!)).toMatchObject({ name: 'hero.png', parents: [sprites] });
+    expect(drive.files.get(second.driveFileId!)).toMatchObject({ name: 'hero (v2).png', parents: [versions.id] });
+    // A new folder takes the file and its earlier versions along.
+    await call(updateAsset, '/api/v1/assets/update', { body: { id: first.id, category: 'Heroes' } });
+    expect(drive.files.get(second.driveFileId!)!.parents).toEqual([drive.live().find((f) => f.name === 'Versions' && f.parents[0] === drive.folderNamed('Heroes').id)!.id]);
+    await call(deleteAsset, '/api/v1/assets/delete', { body: { id: first.id } });
+    expect(drive.files.get(first.driveFileId!)!.trashed && drive.files.get(second.driveFileId!)!.trashed).toBe(true);
+  });
+
   it('moves a file to Drive and back, a part at a time', async () => {
     const bytes = Buffer.alloc(ASSET_LIMITS.partBytes * 2 + 10, 9);
     const asset = await upload(bytes, { fileName: 'trailer.mp4', contentType: 'video/mp4' });
@@ -301,7 +328,7 @@ describe('assets in Google Drive', () => {
     do res = (await call(moveAsset, '/api/v1/assets/move', { body: { id: asset.id } })).body as AssetMoveResponse;
     while (!res.done);
     expect(res.asset.storage).toBe('manager');
-    expect((ctx.assetMedia as MemoryMediaStore).files.get(`${asset.id}/file`)!.bytes.equals(bytes)).toBe(true);
+    expect((ctx.assetMedia as MemoryMediaStore).files.get(`${asset.id}/v1`)!.bytes.equals(bytes)).toBe(true);
     expect(drive.files.get(asset.driveFileId ?? '')).toBeUndefined();
     expect(drive.live().filter((f) => f.mimeType !== FOLDER_MIME)).toEqual([]);
   });

@@ -10,6 +10,8 @@ import { randomUUID } from 'node:crypto';
 import {
   ASSET_LIMITS,
   ASSET_SHARED_FOLDER,
+  ASSET_VERSIONS_FOLDER,
+  ASSET_VERSIONS_KEPT,
   assetInline,
   assetKind,
   cleanCategory,
@@ -21,6 +23,7 @@ import {
   type AssetMoveResponse,
   type AssetsResponse,
   type AssetStorage,
+  type AssetVersion,
   type AssetWriteResponse,
   type Feedback,
 } from '@agent-manager-delux/shared';
@@ -28,7 +31,20 @@ import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, ok, query, readJson, type Ctx, type Handler, type Req, type Res } from '../http';
 import { BlobMediaStore, type MediaFile, type MediaRange, type MediaStore } from '../store/media';
 import type { AssetStorageRecord } from '../store/types';
-import { assetProjects, categoryFolder, driveFor, driveSummary, loadStorage, mustDrive, projectFolder, sameProject, storageOf, syncDrive, withDrive } from './assetStorage';
+import {
+  assetProjects,
+  categoryFolder,
+  driveFor,
+  driveSummary,
+  loadStorage,
+  mustDrive,
+  projectFolder,
+  sameProject,
+  storageOf,
+  syncDrive,
+  withDrive,
+  type ConnectedDrive,
+} from './assetStorage';
 import { fileName as cleanFileName, parseRange } from './feedback';
 
 const MAX_BODY = 16 * 1024;
@@ -40,10 +56,19 @@ const SERVE_CHUNK = 8 * 1024 * 1024;
 /** Opened in a tab (a picture, a short clip), a file up to this size comes in one answer. */
 const WHOLE_BYTES = 32 * 1024 * 1024;
 
-/** An asset as stored: with the Drive upload session its parts go to, which never leaves the API. */
-type Stored = Asset & { driveSession?: string };
+/**
+ * An asset as stored: with the Drive upload session its parts go to, and where its current file is
+ * in the manager's storage (left out: `<id>/file`), which never leave the API.
+ */
+type Stored = Asset & { driveSession?: string; fileKey?: string };
 
 function out(a: Stored): Asset {
+  const { driveSession: _session, fileKey: _key, ...rest } = a;
+  return rest.history ? { ...rest, history: rest.history.map(({ fileKey: _k, ...v }) => v) } : rest;
+}
+
+/** The asset to store again without its Drive upload session (where its files are stays). */
+function settled(a: Stored): Stored {
   const { driveSession: _session, ...rest } = a;
   return rest;
 }
@@ -153,24 +178,129 @@ async function driveSession(ctx: Ctx, rec: AssetStorageRecord, a: Asset): Promis
   return withDrive(ctx, async () => drive.client.startUpload(a.fileName, a.contentType, a.bytes, await categoryFolder(drive, a.project, a.category)));
 }
 
-/** Reads a range of the asset's file from wherever it is. */
-async function read(ctx: Ctx, rec: AssetStorageRecord, a: Asset, range?: MediaRange): Promise<MediaFile | null> {
-  if (storageOf(a) === 'drive') {
-    const drive = mustDrive(rec);
-    return withDrive(ctx, () => drive.client.get(a.driveFileId!, range));
-  }
-  return manager(ctx).get(fileOf(a.id), range);
+/** Where one file is: an asset's current file, or one of its earlier versions. */
+interface FileAt {
+  storage: AssetStorage;
+  driveFileId?: string;
+  /** In the manager's storage. */
+  key: string;
 }
 
-/** Removes the asset's file from wherever it is: Drive files go to Drive's trash. */
-async function removeFile(ctx: Ctx, rec: AssetStorageRecord, a: Asset): Promise<void> {
-  if (storageOf(a) === 'drive') {
+/** The asset's current file: in the manager's storage at `fileKey`, or (from before versions) at `<id>/file`. */
+const currentFile = (a: Stored): FileAt => ({ storage: storageOf(a), driveFileId: a.driveFileId, key: a.fileKey ?? fileOf(a.id) });
+const versionFile = (v: AssetVersion): FileAt => ({ storage: v.storage, driveFileId: v.driveFileId, key: v.fileKey ?? '' });
+
+/** Reads a range of a file from wherever it is. */
+async function read(ctx: Ctx, rec: AssetStorageRecord, f: FileAt, range?: MediaRange): Promise<MediaFile | null> {
+  if (f.storage === 'drive') {
+    const drive = mustDrive(rec);
+    return withDrive(ctx, () => drive.client.get(f.driveFileId!, range));
+  }
+  return manager(ctx).get(f.key, range);
+}
+
+/** Removes a file from wherever it is: Drive files go to Drive's trash. */
+async function removeFile(ctx: Ctx, rec: AssetStorageRecord, f: FileAt): Promise<void> {
+  if (f.storage === 'drive') {
     const drive = driveFor(rec);
     // Not connected: the file stays in Drive, and comes back if Drive is connected again.
-    if (drive && a.driveFileId) await withDrive(ctx, () => drive.client.trash(a.driveFileId!));
+    if (drive && f.driveFileId) await withDrive(ctx, () => drive.client.trash(f.driveFileId!));
     return;
   }
-  if (ctx.assetMedia) await ctx.assetMedia.delete(fileOf(a.id));
+  if (ctx.assetMedia && f.key) await ctx.assetMedia.delete(f.key);
+}
+
+/** "art.png", version 2: "art (v2).png", its name in Drive's Versions folder. */
+const versionName = (fileName: string, version: number) => {
+  const dot = fileName.lastIndexOf('.');
+  return dot > 0 ? `${fileName.slice(0, dot)} (v${version})${fileName.slice(dot)}` : `${fileName} (v${version})`;
+};
+
+/** The Versions folder inside an asset's folder in Drive. */
+async function versionsFolder(drive: ConnectedDrive, project: string | null, category: string): Promise<string> {
+  return drive.client.folder(ASSET_VERSIONS_FOLDER, await categoryFolder(drive, project, category));
+}
+
+/** The asset's current file as an earlier version, for its history. */
+function asVersion(a: Stored): AssetVersion {
+  const storage = storageOf(a);
+  return {
+    version: a.version ?? 1,
+    fileName: a.fileName,
+    contentType: a.contentType,
+    bytes: a.bytes,
+    ...(a.duration !== undefined ? { duration: a.duration } : {}),
+    storage,
+    ...(a.driveFileId ? { driveFileId: a.driveFileId } : {}),
+    ...(storage === 'manager' ? { fileKey: a.fileKey ?? fileOf(a.id) } : {}),
+    by: a.versionBy ?? a.by,
+    createdAt: a.versionAt ?? a.createdAt,
+  };
+}
+
+/** The asset with `v` as its current file. */
+function withFile(a: Stored, v: AssetVersion): Stored {
+  const { duration: _d, driveFileId: _f, fileKey: _k, driveSession: _s, moving: _m, ...rest } = a;
+  return {
+    ...rest,
+    fileName: v.fileName,
+    contentType: v.contentType,
+    kind: assetKind(v.contentType),
+    bytes: v.bytes,
+    ...(v.duration !== undefined ? { duration: v.duration } : {}),
+    storage: v.storage,
+    ...(v.driveFileId ? { driveFileId: v.driveFileId } : {}),
+    ...(v.fileKey ? { fileKey: v.fileKey } : {}),
+    version: v.version,
+    versionBy: v.by,
+    versionAt: v.createdAt,
+  };
+}
+
+/**
+ * In Drive, puts the asset's current file in its folder (named as on the tab) and its earlier
+ * versions in that folder's Versions folder, as "name (vN).ext". Not connected: left as they are.
+ */
+async function placeInDrive(ctx: Ctx, rec: AssetStorageRecord, a: Stored): Promise<void> {
+  const drive = driveFor(rec);
+  const old = (a.history ?? []).filter((v) => v.storage === 'drive' && v.driveFileId);
+  if (!drive || (!(storageOf(a) === 'drive' && a.driveFileId) && !old.length)) return;
+  await withDrive(ctx, async () => {
+    if (storageOf(a) === 'drive' && a.driveFileId) await drive.client.moveTo(a.driveFileId, await categoryFolder(drive, a.project, a.category), a.fileName);
+    if (old.length) {
+      const into = await versionsFolder(drive, a.project, a.category);
+      for (const v of old) await drive.client.moveTo(v.driveFileId!, into, versionName(v.fileName, v.version));
+    }
+  });
+}
+
+/**
+ * The upload `next` becomes the asset's new current file; the one it had goes to its history (the
+ * oldest past ASSET_VERSIONS_KEPT goes for good). The asset keeps its id, so its links still work.
+ */
+async function replaceFile(ctx: Ctx, rec: AssetStorageRecord, target: Stored, next: Stored): Promise<Stored> {
+  const history = [asVersion(target), ...(target.history ?? [])];
+  for (const gone of history.splice(ASSET_VERSIONS_KEPT)) await removeFile(ctx, rec, versionFile(gone));
+  const storage = storageOf(next);
+  const now = ctx.now().toISOString();
+  const merged: Stored = {
+    ...withFile(target, {
+      version: Math.max(...history.map((v) => v.version)) + 1,
+      fileName: next.fileName,
+      contentType: next.contentType,
+      bytes: next.bytes,
+      ...(next.duration !== undefined ? { duration: next.duration } : {}),
+      storage,
+      ...(next.driveFileId ? { driveFileId: next.driveFileId } : {}),
+      ...(storage === 'manager' ? { fileKey: fileOf(next.id) } : {}),
+      by: next.by,
+      createdAt: now,
+    }),
+    history,
+    updatedAt: now,
+  };
+  await placeInDrive(ctx, rec, merged);
+  return merged;
 }
 
 /** GET /api/v1/assets: every asset, for the owner or a machine key; the Drive folder is read first (once a minute). */
@@ -250,16 +380,21 @@ export const assetFolder: Handler = async (req, ctx) => {
     const target = inProject.find((f) => fold(f) === fold(to) && fold(f) !== fold(existing)) ?? to;
     const stamp = ctx.now().toISOString();
     for (const a of await filesIn(existing)) {
-      if (drive && storageOf(a) === 'drive' && a.driveFileId) {
-        await withDrive(ctx, async () => drive.client.moveTo(a.driveFileId!, await categoryFolder(drive, proj, target)));
-      }
-      await ctx.store.putAsset({ ...a, category: target, updatedAt: stamp });
+      const next: Stored = { ...a, category: target, updatedAt: stamp };
+      // In Drive, the file and its earlier versions go along.
+      await placeInDrive(ctx, rec, next);
+      await ctx.store.putAsset(next);
     }
     if (drive) {
       await withDrive(ctx, async () => {
         await categoryFolder(drive, proj, target);
         const old = await drive.client.findFolder(existing, await projectFolder(drive, proj));
-        if (old && existing !== target && (await drive.client.isEmpty(old))) await drive.client.trash(old);
+        if (old && existing !== target) {
+          // Its Versions folder, emptied by the move, goes first.
+          const kept = await drive.client.findFolder(ASSET_VERSIONS_FOLDER, old);
+          if (kept && (await drive.client.isEmpty(kept))) await drive.client.trash(kept);
+          if (await drive.client.isEmpty(old)) await drive.client.trash(old);
+        }
       });
     }
     await keep([...others, { project: proj, name: target }]);
@@ -288,20 +423,36 @@ export const createAsset: Handler = async (req, ctx) => {
   const bytes = b.bytes;
   if (typeof bytes !== 'number' || !Number.isInteger(bytes) || bytes <= 0) throw new HttpError(400, "bytes must be the file's size");
   if (bytes > ASSET_LIMITS.bytes) throw new HttpError(413, `The file is ${bytes} bytes; the limit is ${ASSET_LIMITS.bytes / 1024 ** 3} GB`);
-  await roomForOne(ctx);
   const kind = assetKind(contentType);
   const seconds = duration(b);
   const now = ctx.now().toISOString();
-  const proj = await projectName(ctx, await loadStorage(ctx), project(b) ?? null);
+  // A new version of an asset: the one named, or one with the same file name in the same project and folder.
+  const asked = text(b, 'replaces', 40);
+  let replaces: Stored | undefined;
+  let proj: string | null;
+  let cat: string;
+  if (asked) {
+    replaces = await mustGet(ctx, assetId(asked));
+    if (replaces.status !== 'ready') throw new HttpError(409, "That asset's upload hasn't finished");
+    proj = replaces.project;
+    cat = replaces.category;
+  } else {
+    proj = await projectName(ctx, rec, project(b) ?? null);
+    cat = await category(ctx, proj, text(b, 'category', ASSET_LIMITS.categoryLength), defaultAssetCategory(kind, seconds));
+    replaces = ((await ctx.store.listAssets()) as Stored[]).find(
+      (a) => a.status === 'ready' && sameProject(a.project, proj) && fold(a.category) === fold(cat) && fold(a.fileName) === fold(fileName),
+    );
+  }
+  if (!replaces) await roomForOne(ctx);
   const asset: Stored = {
     id: randomUUID(),
     project: proj,
-    name: text(b, 'name', ASSET_LIMITS.nameLength) || fileName.replace(/\.[A-Za-z0-9]+$/, ''),
+    name: replaces?.name ?? (text(b, 'name', ASSET_LIMITS.nameLength) || fileName.replace(/\.[A-Za-z0-9]+$/, '')),
     fileName,
     kind,
     contentType,
     bytes,
-    category: await category(ctx, proj, text(b, 'category', ASSET_LIMITS.categoryLength), defaultAssetCategory(kind, seconds)),
+    category: cat,
     tags: tags(b) ?? [],
     notes: text(b, 'notes', ASSET_LIMITS.notesLength) ?? '',
     source: { type: 'upload' },
@@ -311,6 +462,7 @@ export const createAsset: Handler = async (req, ctx) => {
     by,
     createdAt: now,
     updatedAt: now,
+    ...(replaces ? { replaces: replaces.id } : {}),
   };
   if (storage === 'drive') asset.driveSession = await driveSession(ctx, rec, asset);
   await ctx.store.putAsset(asset);
@@ -357,7 +509,46 @@ export const finishAsset: Handler = async (req, ctx) => {
     }
     if (size !== asset.bytes) throw new HttpError(409, `The parts add up to ${size} bytes, not ${asset.bytes}; send them again`);
   }
-  const next: Stored = { ...out(asset), status: 'ready', updatedAt: ctx.now().toISOString() };
+  const { replaces: id, ...rest } = settled(asset);
+  const target = id ? ((await ctx.store.getAsset(id)) as Stored | null) : null;
+  if (target?.status === 'ready') {
+    // A new version: the asset it replaces takes this file, and keeps the one it had in its history.
+    const merged = await replaceFile(ctx, await loadStorage(ctx), target, asset);
+    await ctx.store.putAsset(merged);
+    await ctx.store.deleteAsset(asset.id);
+    return ok({ asset: out(merged) } satisfies AssetWriteResponse);
+  }
+  // A new asset (or the one it was to replace is gone meanwhile).
+  const next: Stored = { ...rest, status: 'ready', updatedAt: ctx.now().toISOString() };
+  await ctx.store.putAsset(next);
+  return ok({ asset: out(next) } satisfies AssetWriteResponse);
+};
+
+/**
+ * POST /api/v1/assets/version {id, version, restore?, remove?}: makes an earlier version the
+ * current file again (the current one goes to the history), or deletes it for good.
+ */
+export const assetVersion: Handler = async (req, ctx) => {
+  await writer(req, ctx);
+  const b = obj(readJson(req, MAX_BODY));
+  const asset = await mustGet(ctx, assetId(b.id));
+  const entry = (asset.history ?? []).find((v) => v.version === b.version);
+  if (!entry) throw new HttpError(404, 'That asset has no such version');
+  const rec = await loadStorage(ctx);
+  const rest = (asset.history ?? []).filter((v) => v !== entry);
+  const now = ctx.now().toISOString();
+  let next: Stored;
+  if (b.remove === true) {
+    await removeFile(ctx, rec, versionFile(entry));
+    next = { ...asset, history: rest, updatedAt: now };
+  } else if (b.restore === true) {
+    if (asset.moving) throw new HttpError(409, 'The file is moving to the other storage: restore once that is done');
+    next = { ...withFile(asset, entry), history: [asVersion(asset), ...rest].sort((x, y) => y.version - x.version), updatedAt: now };
+    await placeInDrive(ctx, rec, next);
+  } else {
+    throw new HttpError(400, 'Send restore: true or remove: true');
+  }
+  if (!next.history?.length) delete next.history;
   await ctx.store.putAsset(next);
   return ok({ asset: out(next) } satisfies AssetWriteResponse);
 };
@@ -388,8 +579,8 @@ export const updateAsset: Handler = async (req, ctx) => {
     updatedAt: ctx.now().toISOString(),
   };
   const moved = next.category !== asset.category || !sameProject(next.project, asset.project);
-  const drive = storageOf(asset) === 'drive' && asset.driveFileId && moved ? driveFor(rec) : null;
-  if (drive) await withDrive(ctx, async () => drive.client.moveTo(asset.driveFileId!, await categoryFolder(drive, next.project, next.category)));
+  // In Drive, the file and its earlier versions go to the new folder.
+  if (moved) await placeInDrive(ctx, rec, next);
   await ctx.store.putAsset(next);
   return ok({ asset: out(next) } satisfies AssetWriteResponse);
 };
@@ -399,7 +590,9 @@ export const deleteAsset: Handler = async (req, ctx) => {
   await writer(req, ctx);
   const id = assetId(obj(readJson(req, MAX_BODY)).id);
   const asset = await mustGet(ctx, id);
-  await removeFile(ctx, await loadStorage(ctx), asset);
+  const rec = await loadStorage(ctx);
+  // Its earlier versions go too.
+  for (const f of [currentFile(asset), ...(asset.history ?? []).map(versionFile)]) await removeFile(ctx, rec, f);
   await ctx.store.deleteAsset(id);
   return ok({ ok: true });
 };
@@ -473,15 +666,15 @@ export const moveAsset: Handler = async (req, ctx) => {
   const to = target(ctx, rec);
   const from = storageOf(asset);
   if (from === to) {
-    const settled: Stored = { ...out(asset), moving: undefined };
-    if (asset.moving) await ctx.store.putAsset(settled);
-    return ok({ asset: out(settled), done: true } satisfies AssetMoveResponse);
+    const still: Stored = { ...settled(asset), moving: undefined };
+    if (asset.moving) await ctx.store.putAsset(still);
+    return ok({ asset: out(still), done: true } satisfies AssetMoveResponse);
   }
   // A move toward the other storage (Settings changed mid-way), or a Drive session lost: start over.
   let sent = asset.moving?.to === to ? asset.moving.sent : 0;
   if (to === 'drive' && !asset.driveSession) sent = 0;
   const end = Math.min(asset.bytes, sent + ASSET_LIMITS.partBytes);
-  const chunk = await read(ctx, rec, asset, { start: sent, end: end - 1 });
+  const chunk = await read(ctx, rec, currentFile(asset), { start: sent, end: end - 1 });
   if (!chunk) throw new HttpError(404, "The file is gone from where it was kept; delete the asset");
   if (chunk.bytes.length !== end - sent) throw new HttpError(502, `Read ${chunk.bytes.length} bytes of the file, not ${end - sent}; try again`);
   let next: Stored;
@@ -490,21 +683,23 @@ export const moveAsset: Handler = async (req, ctx) => {
     const drive = mustDrive(rec);
     const fileId = await withDrive(ctx, () => drive.client.putChunk(session, sent, chunk.bytes, asset.bytes));
     if (fileId) {
-      await removeFile(ctx, rec, asset);
-      next = { ...out(asset), storage: 'drive', driveFileId: fileId, moving: undefined };
+      await removeFile(ctx, rec, currentFile(asset));
+      next = { ...settled(asset), storage: 'drive', driveFileId: fileId, fileKey: undefined, moving: undefined };
     } else {
       next = { ...asset, driveSession: session, moving: { to, sent: end } };
     }
   } else {
     const store = manager(ctx);
-    await store.putPart(fileOf(asset.id), sent / ASSET_LIMITS.partBytes, chunk.bytes);
+    // Its own place per version, so it never lands on an earlier version's file.
+    const key = `${asset.id}/v${asset.version ?? 1}`;
+    await store.putPart(key, sent / ASSET_LIMITS.partBytes, chunk.bytes);
     if (end === asset.bytes) {
-      const size = await store.commitParts(fileOf(asset.id), partsOf(asset.bytes), asset.contentType);
+      const size = await store.commitParts(key, partsOf(asset.bytes), asset.contentType);
       if (size !== asset.bytes) throw new HttpError(502, `The moved file is ${size} bytes, not ${asset.bytes}; move it again`);
-      await removeFile(ctx, rec, asset);
-      next = { ...out(asset), storage: 'manager', driveFileId: undefined, moving: undefined };
+      await removeFile(ctx, rec, currentFile(asset));
+      next = { ...settled(asset), storage: 'manager', driveFileId: undefined, fileKey: key, moving: undefined };
     } else {
-      next = { ...out(asset), moving: { to, sent: end } };
+      next = { ...settled(asset), moving: { to, sent: end } };
     }
   }
   next.updatedAt = ctx.now().toISOString();
@@ -513,15 +708,20 @@ export const moveAsset: Handler = async (req, ctx) => {
 };
 
 /**
- * GET /api/v1/assets/file?id=&download=1: the file. For a picture or player in a page, or an agent,
+ * GET /api/v1/assets/file?id=&download=1&version=: the file (an earlier version's with `version`). For a picture or player in a page, or an agent,
  * a file in Azure storage is a redirect to a signed address there. Otherwise it's served from here,
  * a part at a time, with Range support; a big Drive file downloaded in the browser goes to Drive's own download.
  */
 export const assetFile: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
   const q = query(req);
-  const asset = await mustGet(ctx, assetId(q.get('id')));
-  if (asset.status !== 'ready') throw new HttpError(409, "That asset's upload hasn't finished");
+  const found = await mustGet(ctx, assetId(q.get('id')));
+  if (found.status !== 'ready') throw new HttpError(409, "That asset's upload hasn't finished");
+  // A version asked for: the current one, or one from its history. Without one: always the latest.
+  const pinned = q.get('version') ? Number(q.get('version')) : null;
+  const older = pinned !== null && pinned !== (found.version ?? 1) ? found.history?.find((v) => v.version === pinned) : undefined;
+  if (pinned !== null && pinned !== (found.version ?? 1) && !older) throw new HttpError(404, 'That asset has no such version');
+  const asset = older ? withFile(found, older) : found;
   const download = q.get('download') === '1' || !assetInline(asset.contentType);
   const rec = await loadStorage(ctx);
   // Chrome calls a tab opened at a signed storage address a dangerous site. So only pictures and
@@ -532,7 +732,7 @@ export const assetFile: Handler = async (req, ctx) => {
   // A copied link (link=1) opened in a browser is never sent to storage, whatever it asks for.
   const linked = q.get('link') === '1' && browser;
   const signed =
-    storageOf(asset) === 'manager' ? manager(ctx).readUrl(fileOf(asset.id), { contentType: asset.contentType, download: download ? asset.fileName : undefined, seconds: READ_SECONDS }) : null;
+    storageOf(asset) === 'manager' ? manager(ctx).readUrl(currentFile(asset).key, { contentType: asset.contentType, download: download ? asset.fileName : undefined, seconds: READ_SECONDS }) : null;
   // Not kept by the browser: a kept redirect from a picture would send the same link, opened in a
   // tab later, to the storage address that Chrome calls a dangerous site.
   if (signed && !linked && (embedded || !browser)) {
@@ -544,10 +744,10 @@ export const assetFile: Handler = async (req, ctx) => {
   }
   // In a tab, a file up to WHOLE_BYTES comes whole; off Azure (no signed address), so does a browser download.
   const whole = browser && !asked && (asset.bytes <= WHOLE_BYTES || (download && storageOf(asset) === 'manager' && !signed));
-  return serve(req, (range) => read(ctx, rec, asset, range), asset, download, whole);
+  return serve(req, (range) => read(ctx, rec, currentFile(asset), range), asset, download, whole, pinned !== null);
 };
 
-async function serve(req: Req, get: (range?: MediaRange) => Promise<MediaFile | null>, asset: Asset, download: boolean, whole: boolean): Promise<Res> {
+async function serve(req: Req, get: (range?: MediaRange) => Promise<MediaFile | null>, asset: Asset, download: boolean, whole: boolean, pinned: boolean): Promise<Res> {
   const asked = parseRange(req.headers.get('range'), asset.bytes);
   // A big file asked for whole comes as its first part: players and agentctl ask for the rest.
   const range = asked
@@ -560,7 +760,8 @@ async function serve(req: Req, get: (range?: MediaRange) => Promise<MediaFile | 
   const headers: Record<string, string> = {
     'content-type': asset.contentType,
     'accept-ranges': 'bytes',
-    'cache-control': 'private, max-age=86400, immutable',
+    // One version's file never changes; the latest can be replaced by a new version any time.
+    'cache-control': pinned ? 'private, max-age=86400, immutable' : 'private, no-cache',
     vary: 'sec-fetch-dest, sec-fetch-mode',
     'content-security-policy': "default-src 'none'; sandbox",
     'content-disposition': download ? `attachment; filename*=UTF-8''${encodeURIComponent(asset.fileName)}` : 'inline',

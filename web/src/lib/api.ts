@@ -42,6 +42,7 @@ import {
   type TestDescribeResponse,
   type TestLogResponse,
   type AssetUpdateInput,
+  type AssetVersionInput,
   type AssetWriteResponse,
   type AlertSubscription,
   type AlertSubscriptionInput,
@@ -316,6 +317,8 @@ export const api = {
   finishAsset: (id: string) => request<AssetWriteResponse>('/assets/done', { method: 'POST', body: { id } }),
   updateAsset: (input: AssetUpdateInput) => request<AssetWriteResponse>('/assets/update', { method: 'POST', body: input }),
   deleteAsset: (id: string) => request<{ ok: true }>('/assets/delete', { method: 'POST', body: { id } }),
+  /** Makes an earlier version of an asset's file current again (restore), or deletes it (remove). */
+  assetVersion: (input: AssetVersionInput) => request<AssetWriteResponse>('/assets/version', { method: 'POST', body: input }),
   /** Moves one part of an asset's file to the storage Settings picks; call again until done. */
   moveAsset: (id: string) => request<AssetMoveResponse>('/assets/move', { method: 'POST', body: { id } }),
   /** Makes, renames (moving its files) or deletes (when empty) a folder. */
@@ -443,9 +446,12 @@ export function feedbackMediaUrl(feedbackId: string, mediaId: string): string {
 /** Where the browser goes to allow Google Drive; Google sends it back to Settings. */
 export const DRIVE_CONNECT_URL = `${API_BASE}/assets/drive/connect`;
 
-/** An asset's file, for <img>, <video> or <audio>, or a download. The API sends the browser on to storage. */
-export function assetFileUrl(id: string, download = false): string {
-  return `${API_BASE}/assets/file?${new URLSearchParams(download ? { id, download: '1' } : { id }).toString()}`;
+/**
+ * An asset's file, for <img>, <video> or <audio>, or a download. The API sends the browser on to
+ * storage. With `version`, that version's file (the browser keeps it); without, always the latest.
+ */
+export function assetFileUrl(id: string, download = false, version?: number): string {
+  return `${API_BASE}/assets/file?${new URLSearchParams({ id, ...(download ? { download: '1' } : {}), ...(version ? { version: String(version) } : {}) }).toString()}`;
 }
 
 /** An asset's link to copy and paste: opened in a tab it's always served by the manager, never sent to storage. */

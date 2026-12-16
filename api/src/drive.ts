@@ -270,12 +270,12 @@ export class DriveClient {
     await this.call(`${FILES}/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trashed: true }) }, [404]);
   }
 
-  /** Puts the file in `parent` only. */
-  async moveTo(id: string, parent: string): Promise<void> {
+  /** Puts the file in `parent` only, renamed to `name` when given. */
+  async moveTo(id: string, parent: string, name?: string): Promise<void> {
     const { parents } = await this.json<{ parents?: string[] }>(`${FILES}/${id}?fields=parents`);
     const old = (parents ?? []).filter((p) => p !== parent);
-    if (old.length === 0 && parents?.includes(parent)) return;
+    if (old.length === 0 && parents?.includes(parent) && name === undefined) return;
     const q = new URLSearchParams({ addParents: parent, ...(old.length ? { removeParents: old.join(',') } : {}), fields: 'id' });
-    await this.call(`${FILES}/${id}?${q.toString()}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: '{}' });
+    await this.call(`${FILES}/${id}?${q.toString()}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(name === undefined ? {} : { name }) });
   }
 }
