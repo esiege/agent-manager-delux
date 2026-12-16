@@ -53,7 +53,7 @@ import {
   Typography,
   UnstyledButton,
 } from '@mantine/core';
-import { IconCloud, IconLayoutKanban, IconMessageQuestion, IconPencil, IconPlayerStopFilled, IconPlus, IconRobot, IconSend, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
+import { IconCloud, IconDownload, IconFile, IconLayoutKanban, IconMessageQuestion, IconPencil, IconPlayerStopFilled, IconPlus, IconRobot, IconSend, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
@@ -61,7 +61,7 @@ import remarkGfm from 'remark-gfm';
 import { LoopTag } from '../components/LoopTag';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
-import { api } from '../lib/api';
+import { api, assetFileUrl } from '../lib/api';
 import { diffLines, foldDiff } from '../lib/diff';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { taskPath } from '../lib/tasks';
@@ -182,7 +182,8 @@ function withTagLinks(text: string, refs: ChatRef[]): string {
   let at = 0;
   for (const tag of chatTagsIn(text)) {
     out += text.slice(at, tag.start);
-    const ref = refs.find((r) => r.kind === tag.kind && r.id.toLowerCase() === tag.id.toLowerCase());
+    const named = (r: ChatRef) => r.id.toLowerCase() === tag.id.toLowerCase() || r.label.toLowerCase() === tag.id.toLowerCase();
+    const ref = refs.find((r) => r.kind === tag.kind && named(r));
     const label = (tag.label ?? ref?.label ?? tag.id).replace(/[[\]]/g, '');
     out += ref ? `[${label}](${TAG_HREF}${refs.indexOf(ref)})` : label;
     at = tag.end;
@@ -206,6 +207,8 @@ function ChatTag({ chip, project, children }: { chip: ChatRef; project: string; 
       return badge(`/agents/detail?${new URLSearchParams({ id: chip.id })}`, 'teal', <IconRobot size={11} aria-hidden />);
     case 'feedback':
       return badge(`/feedback?${new URLSearchParams({ id: chip.id })}`, 'orange', <IconMessageQuestion size={11} aria-hidden />);
+    case 'asset':
+      return badge('/assets', 'grape', <IconFile size={11} aria-hidden />);
     case 'loop':
       return <LoopTag loop={{ id: chip.id, name: chip.label, project }} label={String(children)} tip={tip} />;
   }
@@ -235,7 +238,43 @@ function Answer({ message, project }: { message: ChatMessage; project: string })
       >
         {text}
       </Markdown>
+      <AssetPreviews refs={refs} />
     </Typography>
+  );
+}
+
+/** The assets an answer names, under it: the picture, a player for sound and video, or a download for anything else. */
+function AssetPreviews({ refs }: { refs: ChatRef[] }) {
+  const assets = refs.filter((r) => r.kind === 'asset').slice(0, 6);
+  if (!assets.length) return null;
+  return (
+    <Stack gap="xs" mt="xs">
+      {assets.map((a) => {
+        const src = assetFileUrl(a.id);
+        return (
+          <Box key={a.id}>
+            {a.media === 'image' ? (
+              <Anchor href={src} target="_blank" rel="noreferrer">
+                <img src={src} alt={a.label} loading="lazy" style={{ maxWidth: '100%', maxHeight: 360, borderRadius: 6, display: 'block' }} />
+              </Anchor>
+            ) : a.media === 'video' ? (
+              <video src={src} controls preload="metadata" playsInline style={{ maxWidth: '100%', maxHeight: 360, borderRadius: 6, background: '#000', display: 'block' }} />
+            ) : a.media === 'audio' ? (
+              <audio src={src} controls preload="none" style={{ width: '100%', maxWidth: 420, display: 'block' }} />
+            ) : null}
+            <Group gap={6} mt={2}>
+              <Text size="xs" c="dimmed">
+                {a.label}
+                {a.status ? ` · ${a.status}` : ''}
+              </Text>
+              <Anchor href={assetFileUrl(a.id, true)} size="xs" aria-label={`Download ${a.label}`}>
+                <IconDownload size={12} aria-hidden />
+              </Anchor>
+            </Group>
+          </Box>
+        );
+      })}
+    </Stack>
   );
 }
 

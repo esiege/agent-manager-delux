@@ -39,7 +39,7 @@ export const CHAT_WHERE: readonly ChatWhere[] = ['auto', 'pc', 'cloud'];
 /** The answerer's name for a question asked in the cloud, where a PC's name goes otherwise. */
 export const CHAT_CLOUD = 'cloud';
 
-export const CHAT_TAG_KINDS = ['task', 'loop', 'agent', 'feedback'] as const;
+export const CHAT_TAG_KINDS = ['task', 'loop', 'agent', 'feedback', 'asset'] as const;
 export type ChatTagKind = (typeof CHAT_TAG_KINDS)[number];
 
 /** What a tag in an answer stands for, as the manager knew it when the answer came. */
@@ -51,6 +51,8 @@ export interface ChatRef {
   status?: string | null;
   /** For a task: its title. */
   detail?: string | null;
+  /** For an asset: what the page shows under the answer (a picture, a player, or a download). */
+  media?: import('./assets').AssetKind;
 }
 
 export interface ChatMessage {
@@ -315,7 +317,7 @@ export interface ChatAnswerInput {
 
 // ---- Tags ----
 
-const TAG = /\[\[(task|loop|agent|feedback):([^\]|\n]{1,120})(?:\|([^\]\n]{1,120}))?\]\]/g;
+const TAG = /\[\[(task|loop|agent|feedback|asset):([^\]|\n]{1,120})(?:\|([^\]\n]{1,120}))?\]\]/g;
 
 export interface ChatTagMatch {
   kind: ChatTagKind;
@@ -509,11 +511,11 @@ export function chatRefs(text: string, state: ChatState, now: number): ChatRef[]
   const out: ChatRef[] = [];
   const seen = new Set<string>();
   for (const tag of chatTagsIn(text)) {
-    const id = `${tag.kind}:${fold(tag.id)}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
     const ref = resolve(tag, state, now);
-    if (ref) out.push(ref);
+    // Named once by id and once by name, it's still one.
+    if (!ref || seen.has(`${ref.kind}:${ref.id}`)) continue;
+    seen.add(`${ref.kind}:${ref.id}`);
+    out.push(ref);
   }
   return out;
 }
@@ -535,6 +537,11 @@ function resolve(tag: ChatTagMatch, state: ChatState, now: number): ChatRef | nu
     case 'feedback': {
       const f = state.feedback.find((x) => x.id === tag.id);
       return f ? { kind: 'feedback', id: f.id, label: f.title, status: f.status } : null;
+    }
+    case 'asset': {
+      const ready = (state.assets ?? []).filter((x) => x.status === 'ready');
+      const a = ready.find((x) => x.id === tag.id) ?? ready.find((x) => fold(x.name) === fold(tag.id));
+      return a ? { kind: 'asset', id: a.id, label: a.name, status: a.category, detail: a.notes || a.fileName, media: a.kind } : null;
     }
   }
 }
@@ -630,6 +637,8 @@ function assetFacts(state: ChatState): string[] {
       `Agents use agentctl: \`agentctl assets\` lists them with ids, \`agentctl assets get <id> --save <folder>\` downloads one, ` +
       `\`agentctl assets add <file> --category "<name>" --game ${state.project}\` adds one (up to 2 GB). ` +
       'Worth adding: finished promo clips and trailers, music, sound effects, key art; not raw footage or test captures.',
+    'To show the person one, name it by its tag ([[asset:<id>]]): the Chat page shows the picture, or plays the sound or video, ' +
+      'under your answer, straight from where it is kept. No download is needed for that.',
   ];
   if (!assets.length) {
     lines.push('None yet.');
@@ -637,9 +646,9 @@ function assetFacts(state: ChatState): string[] {
   }
   const counts = new Map<string, number>();
   for (const a of assets) counts.set(a.category, (counts.get(a.category) ?? 0) + 1);
-  lines.push(`${assets.length} files: ${[...counts].sort(([a], [b]) => a.localeCompare(b)).map(([c, n]) => `${c} (${n})`).join(', ')}. The latest:`);
-  for (const a of [...assets].sort((x, y) => y.createdAt.localeCompare(x.createdAt)).slice(0, 15)) {
-    lines.push(`- "${clip(a.name, 80)}" in ${a.category} (${a.kind}${a.project ? `, ${a.project}` : ''}), added ${when(a.createdAt)} by ${a.by}`);
+  lines.push(`${assets.length} files: ${[...counts].sort(([a], [b]) => a.localeCompare(b)).map(([c, n]) => `${c} (${n})`).join(', ')}. The latest${assets.length > 40 ? ' 40' : ''}:`);
+  for (const a of [...assets].sort((x, y) => y.createdAt.localeCompare(x.createdAt)).slice(0, 40)) {
+    lines.push(`- [[asset:${a.id}]] "${clip(a.name, 80)}" in ${a.category} (${a.kind}${a.project ? `, ${a.project}` : ''}), added ${when(a.createdAt)} by ${a.by}`);
   }
   return lines;
 }

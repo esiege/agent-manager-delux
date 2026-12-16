@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { chatChangesIn, chatTagsIn, chatTitle } from '../src/chat';
+import { chatChangesIn, chatFacts, chatRefs, chatTagsIn, chatTitle, type ChatState } from '../src/chat';
+import type { Asset } from '../src/assets';
 
 describe('chatTagsIn', () => {
   it('finds tags, with and without labels, and skips what only looks like one', () => {
@@ -46,5 +47,21 @@ describe('chatChangesIn', () => {
 
   it('leaves an answer with no blocks as it is', () => {
     expect(chatChangesIn('Plain.\n```\ncode\n```')).toEqual({ text: 'Plain.\n```\ncode\n```', changes: [] });
+  });
+});
+
+describe('asset tags', () => {
+  const asset = (id: string, name: string, kind: Asset['kind'], status: Asset['status'] = 'ready') =>
+    ({ id, project: 'Game', name, fileName: `${name}.png`, kind, contentType: 'image/png', bytes: 10, category: 'Key art', tags: [], notes: '', source: 'upload', status, by: 'me', createdAt: '2026-12-16T00:00:00Z', updatedAt: '2026-12-16T00:00:00Z' }) as unknown as Asset;
+  const state = { project: 'Game', agents: [], loops: [], tasks: [], feedback: [], assets: [asset('a1', 'The Van', 'image'), asset('a2', 'Half done', 'audio', 'uploading')] } as unknown as ChatState;
+
+  it('resolves a ready asset by id or name, with what to show', () => {
+    expect(chatRefs('Here: [[asset:a1]] and [[asset:the van]] and [[asset:a2]]', state, 0)).toEqual([
+      { kind: 'asset', id: 'a1', label: 'The Van', status: 'Key art', detail: 'The Van.png', media: 'image' },
+    ]);
+  });
+
+  it('lists assets with their tags in the facts', () => {
+    expect(chatFacts(state, 0)).toContain('- [[asset:a1]] "The Van" in Key art');
   });
 });
