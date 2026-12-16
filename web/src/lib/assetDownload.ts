@@ -11,8 +11,8 @@ function nameFrom(disposition: string | null): string | null {
   return m ? decodeURIComponent(m[1]!) : null;
 }
 
-/** Downloads the asset `id`, under its file name; `label` names it in messages. */
-export async function downloadAsset(id: string, label: string, bytes?: number): Promise<void> {
+/** Downloads the asset `id` (its `version`, if given), under its file name; `label` names it in messages. */
+export async function downloadAsset(id: string, label: string, bytes?: number, version?: number): Promise<void> {
   if (bytes && bytes > ASSET_LIMITS.partBytes) notifySuccess(`Downloading ${label}`);
   try {
     const parts: Blob[] = [];
@@ -21,7 +21,7 @@ export async function downloadAsset(id: string, label: string, bytes?: number): 
     let name: string | null = null;
     let type = '';
     while (at < total) {
-      const res = await fetch(assetFileUrl(id, true), { headers: { range: `bytes=${at}-${at + ASSET_LIMITS.partBytes - 1}` } });
+      const res = await fetch(assetFileUrl(id, true, version), { headers: { range: `bytes=${at}-${at + ASSET_LIMITS.partBytes - 1}` } });
       if (!res.ok) throw new Error(`The manager answered ${res.status}`);
       name ??= nameFrom(res.headers.get('content-disposition'));
       type ||= res.headers.get('content-type') ?? '';

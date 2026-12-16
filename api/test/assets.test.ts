@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ASSET_LIMITS, OWNER_WRITE_HEADER, type Asset, type AssetsResponse, type AssetWriteResponse, type CreateKeyResponse, type Feedback } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
-import { addAssetPart, assetFile, assetFromFeedback, createAsset, deleteAsset, finishAsset, listAssets, updateAsset } from '../src/handlers/assets';
+import { addAssetPart, assetFile, assetFromFeedback, assetVersion, createAsset, deleteAsset, finishAsset, listAssets, updateAsset } from '../src/handlers/assets';
 import { createKey } from '../src/handlers/keys';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
@@ -131,5 +131,44 @@ describe('assets', () => {
     expect(files.files.get(`${asset.id}/file`)!.bytes.toString()).toBe('video');
     const again = await call(assetFromFeedback, '/api/v1/assets/from-feedback', { owner: true, body: { feedbackId: 'fb-1', mediaId: 'm1' } });
     expect((again.body as AssetWriteResponse).asset.id).toBe(asset.id);
+  });
+
+  it('keeps a file of the same name in the same folder as a new version, and restores or deletes earlier ones', async () => {
+    const first = await upload(Buffer.from('v1 art'), { fileName: 'hero.png', contentType: 'image/png', project: 'Vanworld', category: 'Sprites', tags: ['hero'] });
+    // Same name, same project and folder (in other case): a new version of the same asset.
+    const second = await upload(Buffer.from('v2 art!'), { fileName: 'Hero.png', contentType: 'image/png', project: 'vanworld', category: 'sprites' });
+    expect(second.id).toBe(first.id);
+    expect(second).toMatchObject({ version: 2, bytes: 7, tags: ['hero'], history: [{ version: 1, bytes: 6, fileName: 'hero.png' }] });
+    expect(JSON.stringify(second)).not.toContain('fileKey');
+    // Elsewhere, the same name is another asset.
+    const other = await upload(Buffer.from('x'), { fileName: 'hero.png', contentType: 'image/png', project: 'Vanworld', category: 'Concepts' });
+    expect(other.id).not.toBe(first.id);
+    // Named outright, any file is a new version, with its own name.
+    const third = await upload(Buffer.from('v3'), { fileName: 'hero-final.png', contentType: 'image/png', replaces: first.id });
+    expect(third).toMatchObject({ id: first.id, version: 3, fileName: 'hero-final.png', category: 'Sprites' });
+    expect((await listed()).filter((a) => a.id === first.id || a.id === other.id)).toHaveLength(2);
+
+    const get = (q: string) => call(assetFile, `/api/v1/assets/file?id=${first.id}${q}`, { owner: true, method: 'GET', fetch: { dest: 'document', mode: 'navigate' } });
+    expect((await get('')).bytes!.toString()).toBe('v3');
+    expect((await get('')).headers!['cache-control']).toBe('private, no-cache');
+    expect((await get('&version=1')).bytes!.toString()).toBe('v1 art');
+    expect((await get('&version=1')).headers!['cache-control']).toContain('immutable');
+    expect((await get('&version=9')).status).toBe(404);
+
+    const version = (body: object) => call(assetVersion, '/api/v1/assets/version', { owner: true, body: { id: first.id, ...body } });
+    const restored = (await version({ version: 1, restore: true })).body as AssetWriteResponse;
+    expect(restored.asset).toMatchObject({ version: 1, fileName: 'hero.png', bytes: 6 });
+    expect(restored.asset.history!.map((v) => v.version)).toEqual([3, 2]);
+    expect((await get('')).bytes!.toString()).toBe('v1 art');
+    // The next upload is version 4, whichever is current.
+    expect((await upload(Buffer.from('v4'), { fileName: 'hero.png', contentType: 'image/png', project: 'Vanworld', category: 'Sprites' })).version).toBe(4);
+
+    const v2 = files.files.size;
+    expect((await version({ version: 2, remove: true })).status).toBe(200);
+    expect(files.files.size).toBe(v2 - 1);
+    expect((await version({ version: 2, restore: true })).status).toBe(404);
+    // Deleting the asset takes every version's file along.
+    await call(deleteAsset, '/api/v1/assets/delete', { owner: true, body: { id: first.id } });
+    expect([...files.files.keys()].filter((k) => !k.startsWith(other.id))).toEqual([]);
   });
 });

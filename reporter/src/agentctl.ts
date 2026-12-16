@@ -259,7 +259,8 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       The Assets tab: the game's music, sound effects, pictures and videos, each with its id.
   agentctl assets get <id> [--save <folder>]
       Saves one asset's file to the folder (this one when left out), under its file name.
-  agentctl assets add <file> [--folder <name>] [--name "<name>"] [--game <name>]
+  agentctl assets add <file> [--folder <name>] [--name "<name>"] [--game <name>] [--replaces <id>]
+      (the same file name in the same folder makes a new version; the earlier one is kept)
       Adds a file to the Assets tab, such as a promo clip or a sound you made (up to 2 GB).
   agentctl tests [list] [--game <name>] [--days <n>] [--json]
       The Tests tab: test runs agents made. Runs in your own shell are picked up by themselves.

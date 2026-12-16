@@ -75,6 +75,49 @@ export interface Asset {
   by: string;
   createdAt: string;
   updatedAt: string;
+  /** The current file's version: 1 at first, one more each time a file replaces it. */
+  version?: number;
+  /** When and by whom the current file was added; left out: createdAt and by. */
+  versionAt?: string;
+  versionBy?: string;
+  /** Earlier versions of the file, newest first, to look at or restore. */
+  history?: AssetVersion[];
+  /** On an upload under way only: the asset this file will become the new version of. */
+  replaces?: string;
+}
+
+/**
+ * An earlier file of an asset. A file added with the same name in the same folder (or with
+ * `replaces`) becomes the asset's new version; the one it replaces is kept here. In Google Drive
+ * those sit in a "Versions" folder inside the asset's folder.
+ */
+export interface AssetVersion {
+  version: number;
+  fileName: string;
+  contentType: string;
+  bytes: number;
+  duration?: number;
+  storage: AssetStorage;
+  driveFileId?: string;
+  /** Where the file is in the manager's storage (inside the API only). */
+  fileKey?: string;
+  by: string;
+  /** When this version was added. */
+  createdAt: string;
+}
+
+/** Versions kept per asset; the oldest goes when there would be more. */
+export const ASSET_VERSIONS_KEPT = 20;
+
+/** In Google Drive, the folder inside an asset's folder that holds its earlier versions. */
+export const ASSET_VERSIONS_FOLDER = 'Versions';
+
+/** POST /api/v1/assets/version: makes an earlier version current again, or deletes it. */
+export interface AssetVersionInput {
+  id: string;
+  version: number;
+  restore?: boolean;
+  remove?: boolean;
 }
 
 export interface AssetsResponse {
@@ -175,6 +218,11 @@ export interface AssetCreateInput {
   tags?: string[];
   notes?: string;
   duration?: number;
+  /**
+   * The asset this file is a new version of. Left out, a file with the same name in the same
+   * project and folder as one already there becomes that one's new version.
+   */
+  replaces?: string;
 }
 
 export interface AssetUpdateInput {

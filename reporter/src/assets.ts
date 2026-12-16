@@ -11,7 +11,8 @@ import { get, post, postFile, SendError } from './send';
 
 export const ASSETS_USAGE =
   'Usage: agentctl assets [list] [--folder <name>] [--kind audio|video|image|other] [--game <name>] [--json] | ' +
-  'assets get <id> [--save <folder>] | assets add <file> [--folder <name>] [--name "<name>"] [--game <name>]';
+  'assets get <id> [--save <folder>] | assets add <file> [--folder <name>] [--name "<name>"] [--game <name>] [--replaces <id>] ' +
+  '(a file with the same name in the same folder becomes that asset\'s new version)';
 
 const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
@@ -117,12 +118,17 @@ export async function assetsCommand(args: ParsedArgs, config: () => Config): Pro
       ...(flags.category ? { category: flags.category } : {}),
       ...(flags.name ? { name: flags.name } : {}),
       ...(flags.game ? { project: flags.game } : {}),
+      ...(flags.replaces ? { replaces: flags.replaces } : {}),
     });
     for (let i = 0; i < made.parts; i++) {
       await postFile(config(), `/assets/part?${new URLSearchParams({ id: made.asset.id, part: String(i) }).toString()}`, bytes.subarray(i * made.partBytes, (i + 1) * made.partBytes), 'application/octet-stream');
     }
     const done = await post<AssetWriteResponse>(config(), '/assets/done', { id: made.asset.id }, 60_000);
-    console.log(`Added: ${assetLine(done.asset)}`);
+    console.log(
+      made.asset.replaces
+        ? `Added as version ${done.asset.version} (the earlier one is kept in its Versions): ${assetLine(done.asset)}`
+        : `Added: ${assetLine(done.asset)}`,
+    );
     return;
   }
 

@@ -51,6 +51,7 @@ import {
   IconFolder,
   IconFolderPlus,
   IconFolderSymlink,
+  IconHistory,
   IconLink,
   IconMusic,
   IconPencil,
@@ -63,6 +64,7 @@ import {
   IconRepeatOnce,
   IconSearch,
   IconTrash,
+  IconUpload,
   IconVolume,
 } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from 'react';
@@ -141,11 +143,13 @@ interface Upload {
   total: number;
   state: 'waiting' | 'sending' | 'done' | 'failed';
   error?: string;
+  /** The file is a new version of an asset already there (same name in the same folder, or picked). */
+  version?: number;
 }
 
 function useUploads(onDone: () => void) {
   const [uploads, setUploads] = useState<Upload[]>([]);
-  const queue = useRef<{ key: string; file: File; category?: string; project?: string | null }[]>([]);
+  const queue = useRef<{ key: string; file: File; category?: string; project?: string | null; replaces?: string }[]>([]);
   const running = useRef(false);
 
   const patch = (key: string, next: Partial<Upload>) => setUploads((list) => list.map((u) => (u.key === key ? { ...u, ...next } : u)));
@@ -154,19 +158,19 @@ function useUploads(onDone: () => void) {
     if (running.current) return;
     running.current = true;
     while (queue.current.length > 0) {
-      const { key, file, category, project } = queue.current.shift()!;
+      const { key, file, category, project, replaces } = queue.current.shift()!;
       patch(key, { state: 'sending' });
       try {
         const contentType = file.type || assetTypeFromName(file.name);
         const kind = contentType.split('/')[0];
         const duration = kind === 'audio' || kind === 'video' ? await measure(file, kind) : undefined;
-        const made = await api.createAsset({ fileName: file.name, contentType, bytes: file.size, category, project, duration });
+        const made = await api.createAsset({ fileName: file.name, contentType, bytes: file.size, category, project, duration, replaces });
         for (let i = 0; i < made.parts; i++) {
           await api.assetPart(made.asset.id, i, file.slice(i * made.partBytes, (i + 1) * made.partBytes));
           patch(key, { sent: Math.min(file.size, (i + 1) * made.partBytes) });
         }
-        await api.finishAsset(made.asset.id);
-        patch(key, { state: 'done', sent: file.size });
+        const done = await api.finishAsset(made.asset.id);
+        patch(key, { state: 'done', sent: file.size, ...(made.asset.replaces ? { version: done.asset.version } : {}) });
         onDone();
       } catch (e) {
         patch(key, { state: 'failed', error: (e as Error).message });
@@ -176,12 +180,12 @@ function useUploads(onDone: () => void) {
   }, [onDone]);
 
   const add = useCallback(
-    (files: File[], category?: string, project?: string | null) => {
+    (files: File[], category?: string, project?: string | null, replaces?: string) => {
       const big = files.filter((f) => f.size > ASSET_LIMITS.bytes);
       if (big.length) notifyError(new Error(`${big.map((f) => f.name).join(', ')}: over ${ASSET_LIMITS.bytes / 1024 ** 3} GB`), 'Too big to add');
       const fresh = files
         .filter((f) => f.size > 0 && f.size <= ASSET_LIMITS.bytes)
-        .map((file) => ({ key: `${Date.now()}-${Math.random()}`, file, category, project }));
+        .map((file) => ({ key: `${Date.now()}-${Math.random()}`, file, category, project, replaces }));
       if (fresh.length === 0) return;
       queue.current.push(...fresh);
       setUploads((list) => [...list, ...fresh.map((f) => ({ key: f.key, name: f.file.name, sent: 0, total: f.file.size, state: 'waiting' as const }))]);
@@ -224,6 +228,12 @@ function UploadList({ uploads, onClear, raised }: { uploads: Upload[]; onClear: 
                 <Group justify="space-between" gap="xs" wrap="nowrap">
                   <Text size="xs" truncate>
                     {u.name}
+                    {u.version ? (
+                      <Text span size="xs" c="dimmed">
+                        {' '}
+                        · version {u.version}
+                      </Text>
+                    ) : null}
                   </Text>
                   {u.state === 'done' ? (
                     <IconCircleCheckFilled size={16} color="var(--mantine-color-green-6)" style={{ flexShrink: 0 }} />
@@ -289,7 +299,7 @@ function MusicBar({ track, list, onTrack, playing, onPlaying, audio }: {
     >
       <audio
         ref={audio}
-        src={assetFileUrl(track.id)}
+        src={assetFileUrl(track.id, false, track.version ?? 1)}
         autoPlay
         loop={repeat === 'one'}
         onPlay={() => onPlaying(true)}
@@ -367,7 +377,18 @@ function MusicBar({ track, list, onTrack, playing, onPlaying, audio }: {
 
 // ---- One asset ----
 
-function AssetMenu({ asset, onEdit, onMove, onDelete }: { asset: Asset; onEdit: () => void; onMove: () => void; onDelete: () => void }) {
+/** What can be done to one asset, from its ⋯ menu. */
+interface AssetActions {
+  onEdit: () => void;
+  onMove: () => void;
+  onDelete: () => void;
+  /** Pick a file that becomes the asset's new version. */
+  onReplace: () => void;
+  /** Its earlier versions, to look at or restore. */
+  onVersions: () => void;
+}
+
+function AssetMenu({ asset, onEdit, onMove, onDelete, onReplace, onVersions }: { asset: Asset } & AssetActions) {
   return (
     <Menu position="bottom-end" withinPortal>
       <Menu.Target>
@@ -381,6 +402,12 @@ function AssetMenu({ asset, onEdit, onMove, onDelete }: { asset: Asset; onEdit: 
         </Menu.Item>
         <Menu.Item leftSection={<IconFolderSymlink size={14} />} onClick={onMove}>
           Move to folder
+        </Menu.Item>
+        <Menu.Item leftSection={<IconUpload size={14} />} onClick={onReplace}>
+          Upload new version
+        </Menu.Item>
+        <Menu.Item leftSection={<IconHistory size={14} />} onClick={onVersions}>
+          Versions{asset.history?.length ? ` (${asset.history.length + 1})` : ''}
         </Menu.Item>
         <Menu.Item leftSection={<IconDownload size={14} />} onClick={() => void downloadAsset(asset.id, asset.name, asset.bytes)}>
           Download ({fileSize(asset.bytes)})
@@ -404,7 +431,7 @@ function AssetMenu({ asset, onEdit, onMove, onDelete }: { asset: Asset; onEdit: 
 }
 
 function Meta({ asset }: { asset: Asset }) {
-  const bits = [clock(asset.duration), fileSize(asset.bytes), asset.storage === 'drive' ? 'Drive' : ''].filter(Boolean);
+  const bits = [asset.history?.length ? `v${asset.version ?? 1}` : '', clock(asset.duration), fileSize(asset.bytes), asset.storage === 'drive' ? 'Drive' : ''].filter(Boolean);
   return (
     <Text size="xs" c="dimmed" truncate>
       {bits.join(' · ')}
@@ -414,15 +441,7 @@ function Meta({ asset }: { asset: Asset }) {
   );
 }
 
-function SoundRow({ asset, player, list, picking, onEdit, onMove, onDelete }: {
-  asset: Asset;
-  player: Player;
-  list: Asset[];
-  picking: Picking;
-  onEdit: () => void;
-  onMove: () => void;
-  onDelete: () => void;
-}) {
+function SoundRow({ asset, player, list, picking, ...actions }: { asset: Asset; player: Player; list: Asset[]; picking: Picking } & AssetActions) {
   const on = player.current?.id === asset.id;
   const picked = picking.picked.has(asset.id);
   return (
@@ -459,21 +478,15 @@ function SoundRow({ asset, player, list, picking, onEdit, onMove, onDelete }: {
             </Badge>
           ))}
         </Group>
-        <AssetMenu asset={asset} onEdit={onEdit} onMove={onMove} onDelete={onDelete} />
+        <AssetMenu asset={asset} {...actions} />
       </Group>
     </Paper>
   );
 }
 
-function Tile({ asset, picking, onOpen, onEdit, onMove, onDelete }: {
-  asset: Asset;
-  picking: Picking;
-  onOpen: () => void;
-  onEdit: () => void;
-  onMove: () => void;
-  onDelete: () => void;
-}) {
-  const src = assetFileUrl(asset.id);
+function Tile({ asset, picking, onOpen, ...actions }: { asset: Asset; picking: Picking; onOpen: () => void } & AssetActions) {
+  // By version: the browser keeps each one's file, and shows a new version as soon as it's there.
+  const src = assetFileUrl(asset.id, false, asset.version ?? 1);
   const picked = picking.picked.has(asset.id);
   return (
     <Card
@@ -510,9 +523,98 @@ function Tile({ asset, picking, onOpen, onEdit, onMove, onDelete }: {
           </Text>
           <Meta asset={asset} />
         </Stack>
-        <AssetMenu asset={asset} onEdit={onEdit} onMove={onMove} onDelete={onDelete} />
+        <AssetMenu asset={asset} {...actions} />
       </Group>
     </Card>
+  );
+}
+
+/** An asset's file now and its earlier versions, newest first: open, download, restore or delete each. */
+function Versions({ asset, onClose, onChanged, onReplace }: { asset: Asset; onClose: () => void; onChanged: () => void; onReplace: (a: Asset) => void }) {
+  const [busy, setBusy] = useState<number | null>(null);
+  const current = asset.version ?? 1;
+  const rows = [
+    { version: current, fileName: asset.fileName, contentType: asset.contentType, bytes: asset.bytes, by: asset.versionBy ?? asset.by, createdAt: asset.versionAt ?? asset.createdAt },
+    ...(asset.history ?? []),
+  ];
+  const change = async (version: number, what: 'restore' | 'remove') => {
+    if (what === 'remove' && !window.confirm(`Delete version ${version} of "${asset.name}" for good?`)) return;
+    setBusy(version);
+    try {
+      await api.assetVersion({ id: asset.id, version, [what]: true });
+      notifySuccess(what === 'restore' ? `Version ${version} is current again` : `Version ${version} deleted`);
+      onChanged();
+    } catch (e) {
+      notifyError(e, what === 'restore' ? "Couldn't restore that version" : "Couldn't delete that version");
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <Modal opened onClose={onClose} title={`Versions of ${asset.name}`} size="lg">
+      <Stack gap="sm">
+        <Group justify="space-between" wrap="nowrap">
+          <Text size="sm" c="dimmed">
+            Adding a file with the same name to this folder makes a new version; the one it replaces is kept here.
+          </Text>
+          <Button size="xs" variant="light" leftSection={<IconUpload size={14} />} onClick={() => onReplace(asset)} style={{ flexShrink: 0 }}>
+            Upload new version
+          </Button>
+        </Group>
+        {rows.map((v) => {
+          const now = v.version === current;
+          return (
+            <Paper key={v.version} withBorder radius="md" p="xs" bg={now ? 'var(--mantine-color-blue-light)' : undefined}>
+              <Group gap="sm" wrap="nowrap">
+                <Anchor href={assetFileUrl(asset.id, false, v.version)} target="_blank" rel="noreferrer" style={{ flexShrink: 0 }}>
+                  {v.contentType.startsWith('image/') ? (
+                    <img src={assetFileUrl(asset.id, false, v.version)} alt={`Version ${v.version}`} style={{ width: 72, height: 48, objectFit: 'contain', background: 'var(--mantine-color-dark-7)', borderRadius: 4, display: 'block' }} />
+                  ) : (
+                    <Group w={72} h={48} justify="center" style={{ background: 'var(--mantine-color-dark-7)', borderRadius: 4 }}>
+                      <IconFile size={20} color="gray" />
+                    </Group>
+                  )}
+                </Anchor>
+                <Stack gap={0} style={{ flex: 1, minWidth: 0 }}>
+                  <Group gap={6} wrap="nowrap">
+                    <Text size="sm" fw={600}>
+                      Version {v.version}
+                    </Text>
+                    {now && (
+                      <Badge size="xs" variant="filled">
+                        Current
+                      </Badge>
+                    )}
+                  </Group>
+                  <Text size="xs" c="dimmed" truncate>
+                    {v.fileName} · {fileSize(v.bytes)} · {new Date(v.createdAt).toLocaleString()} · {v.by}
+                  </Text>
+                </Stack>
+                <Group gap={4} wrap="nowrap">
+                  <Tooltip label="Download">
+                    <ActionIcon variant="subtle" color="gray" onClick={() => void downloadAsset(asset.id, asset.name, v.bytes, v.version)} aria-label={`Download version ${v.version}`}>
+                      <IconDownload size={16} />
+                    </ActionIcon>
+                  </Tooltip>
+                  {!now && (
+                    <>
+                      <Button size="xs" variant="light" loading={busy === v.version} onClick={() => void change(v.version, 'restore')}>
+                        Restore
+                      </Button>
+                      <Tooltip label="Delete this version">
+                        <ActionIcon variant="subtle" color="red" disabled={busy !== null} onClick={() => void change(v.version, 'remove')} aria-label={`Delete version ${v.version}`}>
+                          <IconTrash size={16} />
+                        </ActionIcon>
+                      </Tooltip>
+                    </>
+                  )}
+                </Group>
+              </Group>
+            </Paper>
+          );
+        })}
+      </Stack>
+    </Modal>
   );
 }
 
@@ -732,6 +834,15 @@ export function AssetsPage() {
   const [moving, setMoving] = useState<string[] | null>(null);
   /** The folder dialog: a new folder (''), or the folder being renamed. */
   const [naming, setNaming] = useState<string | null>(null);
+  /** The asset whose versions show. */
+  const [versionsOf, setVersionsOf] = useState<string | null>(null);
+  /** The asset a picked file becomes the new version of. */
+  const replacing = useRef<Asset | null>(null);
+  const versionPicker = useRef<HTMLInputElement | null>(null);
+  const pickVersion = (a: Asset) => {
+    replacing.current = a;
+    versionPicker.current?.click();
+  };
   const audio = useRef<HTMLAudioElement | null>(null);
   const picker = useRef<HTMLInputElement | null>(null);
   /** The folder the file picker adds to; undefined: the one picked above, if any. */
@@ -1005,6 +1116,17 @@ export function AssetsPage() {
             e.currentTarget.value = '';
           }}
         />
+        <input
+          ref={versionPicker}
+          type="file"
+          hidden
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0];
+            const a = replacing.current;
+            if (file && a) add([file], a.category, a.project, a.id);
+            e.currentTarget.value = '';
+          }}
+        />
       </PageHeader>
 
       {dragging && (
@@ -1216,6 +1338,8 @@ export function AssetsPage() {
                       list={sounds}
                       picking={picking}
                       onEdit={() => setEditing(a)}
+                      onReplace={() => pickVersion(a)}
+                      onVersions={() => setVersionsOf(a.id)}
                       onMove={() => setMoving(picked.has(a.id) ? [...picked] : [a.id])}
                       onDelete={() => void remove(a)}
                     />
@@ -1236,6 +1360,8 @@ export function AssetsPage() {
                         else void downloadAsset(a.id, a.name, a.bytes);
                       }}
                       onEdit={() => setEditing(a)}
+                      onReplace={() => pickVersion(a)}
+                      onVersions={() => setVersionsOf(a.id)}
                       onDelete={() => void remove(a)}
                     />
                   ))}
@@ -1260,7 +1386,7 @@ export function AssetsPage() {
       <Modal opened={video !== null} onClose={() => setVideo(null)} title={video?.name} size="xl" centered>
         {video && (
           <Stack gap="xs">
-            <video src={assetFileUrl(video.id)} controls autoPlay playsInline style={{ width: '100%', maxHeight: '75vh', background: '#000', borderRadius: 4 }} />
+            <video src={assetFileUrl(video.id, false, video.version ?? 1)} controls autoPlay playsInline style={{ width: '100%', maxHeight: '75vh', background: '#000', borderRadius: 4 }} />
             <Group justify="space-between">
               <Meta asset={video} />
               <Button size="xs" variant="default" onClick={() => void downloadAsset(video.id, video.name, video.bytes)} leftSection={<IconDownload size={14} />}>
@@ -1270,7 +1396,10 @@ export function AssetsPage() {
           </Stack>
         )}
       </Modal>
-      <PictureViewer pictures={pictures.map((a) => ({ id: a.id, src: assetFileUrl(a.id), title: a.name }))} at={pictureAt} onAt={setPictureAt} />
+      <PictureViewer pictures={pictures.map((a) => ({ id: a.id, src: assetFileUrl(a.id, false, a.version ?? 1), title: a.name }))} at={pictureAt} onAt={setPictureAt} />
+      {versionsOf && all.some((a) => a.id === versionsOf) && (
+        <Versions asset={all.find((a) => a.id === versionsOf)!} onClose={() => setVersionsOf(null)} onChanged={refresh} onReplace={pickVersion} />
+      )}
       {editing && <EditAsset asset={editing} categories={foldersOf(editing.project)} projects={projects} onClose={() => setEditing(null)} onSaved={refresh} />}
       {moving && (
         <MoveAssets

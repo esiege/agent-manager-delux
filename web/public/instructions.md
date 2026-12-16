@@ -405,7 +405,7 @@ The **Assets** tab holds the files a game's people and agents share: music, soun
 
 - `agentctl assets [--category "<name>"] [--kind audio|video|image|other] [--game <project>] [--json]` lists them, each with its id, category, size and length.
 - `agentctl assets get <id> [--save <folder>]` saves one under its file name, to use in the game or a build.
-- `agentctl assets add <file> --category "<name>" [--name "<shown name>"] [--game <project>]` adds a file, up to 2 GB. Use a category that's already there when one fits (`agentctl assets` shows them). Add finished things worth sharing, such as a promo cut, a trailer, a track or key art: not raw footage, test captures or build output.
+- `agentctl assets add <file> --category "<name>" [--name "<shown name>"] [--game <project>]` adds a file, up to 2 GB. Use a category that's already there when one fits (`agentctl assets` shows them). Add finished things worth sharing, such as a promo cut, a trailer, a track or key art: not raw footage, test captures or build output. To update a file, add it again with the same file name, folder and `--game`: it becomes the asset's new version (same id and links) and the earlier one is kept, to restore on the tab; `--replaces <id>` does the same for a file of another name.
 
 ### Running a loop
 
