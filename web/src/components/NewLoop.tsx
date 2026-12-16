@@ -569,19 +569,27 @@ export function pendingLoopProblem(draft: LoopDraft, now: number): { color: 'red
 
 type ProjectMachines = LoopDraftsResponse['projects'][number]['machines'];
 
+/** How often a not-started loop's card asks again which PCs can start it. */
+const PC_RECHECK_MS = 15_000;
+
 /** New loops made on this tab that haven't had their first run: a placeholder card each. */
 export function PendingLoops({ drafts, now, onChanged }: { drafts: LoopDraft[]; now: number; onChanged: () => void }) {
   // A loop nothing has started yet offers its project's PCs, to start it from its card.
   const [projects, setProjects] = useState<LoopDraftsResponse['projects'] | null>(null);
   const notStarted = drafts.some((d) => !d.start);
+  // Asked again every little while: a PC that turns messages on (agentctl install --allow-messages)
+  // says so with its next heartbeat, and its Start button comes on without reloading the page.
   useEffect(() => {
     if (!notStarted) return;
     const ctl = new AbortController();
-    api
-      .loopDrafts(ctl.signal)
-      .then((res) => setProjects(res.projects))
-      .catch(() => undefined);
-    return () => ctl.abort();
+    const fetchProjects = () =>
+      api
+        .loopDrafts(ctl.signal)
+        .then((res) => setProjects(res.projects))
+        .catch(() => undefined);
+    void fetchProjects();
+    const timer = setInterval(() => void fetchProjects(), PC_RECHECK_MS);
+    return () => (clearInterval(timer), ctl.abort());
   }, [notStarted]);
   if (drafts.length === 0) return null;
   return (
