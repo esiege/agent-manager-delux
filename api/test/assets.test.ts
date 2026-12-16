@@ -84,6 +84,11 @@ describe('assets', () => {
     const fetched = await get({ fetch: { dest: 'empty', mode: 'cors' }, range: 'bytes=0-2' });
     expect(fetched.status).toBe(206);
     expect(fetched.bytes!.toString()).toBe('png');
+    // A copied link (link=1) is never sent to storage in a browser; an agent with it still is.
+    const link = (extra: object) => call(assetFile, `/api/v1/assets/file?id=${asset.id}&link=1`, { owner: true, method: 'GET', ...extra });
+    expect((await link({ fetch: { dest: 'image', mode: 'no-cors' } })).status).toBe(200);
+    expect((await link({ fetch: { dest: 'document', mode: 'navigate' } })).status).toBe(200);
+    expect((await link({ key })).status).toBe(302);
   });
 
   it('guesses sound effects from length and keeps one spelling of a category', async () => {

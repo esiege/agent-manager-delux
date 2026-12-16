@@ -70,7 +70,7 @@ import { Link } from 'react-router';
 import { PageHeader } from '../components/PageHeader';
 import { PictureViewer } from '../components/PictureViewer';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
-import { api, assetFileUrl } from '../lib/api';
+import { api, assetFileUrl, assetLinkUrl } from '../lib/api';
 import { downloadAsset } from '../lib/assetDownload';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
@@ -388,7 +388,7 @@ function AssetMenu({ asset, onEdit, onMove, onDelete }: { asset: Asset; onEdit: 
         <Menu.Item
           leftSection={<IconLink size={14} />}
           onClick={() => {
-            void navigator.clipboard.writeText(`${location.origin}${assetFileUrl(asset.id)}`);
+            void navigator.clipboard.writeText(assetLinkUrl(asset.id));
             notifySuccess('Link copied: it opens for you signed in, and for agents with a key');
           }}
         >

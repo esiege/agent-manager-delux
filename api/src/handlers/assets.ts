@@ -529,11 +529,13 @@ export const assetFile: Handler = async (req, ctx) => {
   const dest = req.headers.get('sec-fetch-dest');
   const embedded = dest === 'image' || dest === 'video' || dest === 'audio' || dest === 'track';
   const browser = Boolean(req.headers.get('sec-fetch-mode'));
+  // A copied link (link=1) opened in a browser is never sent to storage, whatever it asks for.
+  const linked = q.get('link') === '1' && browser;
   const signed =
     storageOf(asset) === 'manager' ? manager(ctx).readUrl(fileOf(asset.id), { contentType: asset.contentType, download: download ? asset.fileName : undefined, seconds: READ_SECONDS }) : null;
   // Not kept by the browser: a kept redirect from a picture would send the same link, opened in a
   // tab later, to the storage address that Chrome calls a dangerous site.
-  if (signed && (embedded || !browser)) {
+  if (signed && !linked && (embedded || !browser)) {
     return { status: 302, body: null, headers: { location: signed, 'cache-control': 'no-store', vary: 'sec-fetch-dest, sec-fetch-mode' } };
   }
   const asked = Boolean(req.headers.get('range'));

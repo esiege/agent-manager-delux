@@ -448,6 +448,11 @@ export function assetFileUrl(id: string, download = false): string {
   return `${API_BASE}/assets/file?${new URLSearchParams(download ? { id, download: '1' } : { id }).toString()}`;
 }
 
+/** An asset's link to copy and paste: opened in a tab it's always served by the manager, never sent to storage. */
+export function assetLinkUrl(id: string): string {
+  return `${location.origin}${API_BASE}/assets/file?${new URLSearchParams({ id, link: '1' }).toString()}`;
+}
+
 /** A release's screenshot, for <img> (same origin, so the sign-in cookie goes along). */
 export function releaseScreenshotUrl(releaseId: string, shotId: string): string {
   return `${API_BASE}/releases/screenshot?${new URLSearchParams({ id: releaseId, shot: shotId }).toString()}`;
