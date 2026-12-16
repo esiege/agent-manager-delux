@@ -159,7 +159,7 @@ describe('copying a loop into another project', () => {
 
   it('offers the loops there are, with what a copy needs, and no API key', async () => {
     const info = await drafts();
-    expect(info.loops).toEqual([expect.objectContaining({ name: 'Optimize loop', project: 'Game', cadenceSeconds: 3000, instructions: 'Profile one map a run.' })]);
+    expect(info.loops).toEqual([expect.objectContaining({ name: 'Optimize loop', project: 'Game', cadenceSeconds: 3000, instructions: 'Profile one map a run.', summary: 'Profile one map a run.' })]);
   });
 
   it('copies the instructions under a first run that adapts them and posts the migration report', async () => {

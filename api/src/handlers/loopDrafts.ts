@@ -9,6 +9,7 @@ import {
   LOOP_DRAFT_NAME,
   PENDING_LOOP_DAYS,
   checkLoopRunSettings,
+  loopSummary,
   newLoopPrompt,
   type LoopCopySource,
   type LoopDraft,
@@ -100,7 +101,7 @@ export const listLoopDrafts: Handler = async (req, ctx) => {
       lead: l.lead === true,
       cadenceSeconds: l.cadenceSeconds,
       runSettings: l.runSettings ?? null,
-      summary: l.summary ?? null,
+      summary: loopSummary(l)?.slice(0, 300) ?? null,
       instructions: l.instructions!.trim(),
     }))
     .sort((a, b) => a.project.localeCompare(b.project) || (a.title ?? a.name).localeCompare(b.title ?? b.name));

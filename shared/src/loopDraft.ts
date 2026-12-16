@@ -154,7 +154,7 @@ export interface LoopCopySource {
   lead: boolean;
   cadenceSeconds: number | null;
   runSettings: LoopRunSettings | null;
-  /** Its tagline, if any. */
+  /** What it does in a line: its tagline, else the line its card shows (loopSummary). The copy's goal. */
   summary: string | null;
   instructions: string;
 }
