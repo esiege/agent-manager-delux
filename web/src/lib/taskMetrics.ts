@@ -575,3 +575,19 @@ export function periodLabel(key: string, bucket: TaskBucket): string {
   const text = new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   return bucket === 'week' ? `Wk of ${text}` : text;
 }
+
+/** Too little of a period has gone by before this share of it: its rate so far says nothing yet. */
+const PROJECT_FROM = 0.1;
+
+/**
+ * What the period going on (the last one) will likely have done by its end, at the rate it has
+ * gone so far: done so far × its length ÷ the time gone by. Null when it's over, when too little
+ * of it has gone by (under a tenth), or when nothing is done yet.
+ */
+export function projectedDone(m: Pick<TaskMetrics, 'periods' | 'now'>): { done: number; projected: number; share: number } | null {
+  const p = m.periods[m.periods.length - 1];
+  if (!p || m.now >= p.to || m.now < p.from) return null;
+  const share = (m.now - p.from) / (p.to - p.from);
+  if (share < PROJECT_FROM || p.done <= 0) return null;
+  return { done: p.done, projected: Math.round(p.done / share), share };
+}

@@ -5,13 +5,13 @@
 
 import '@mantine/charts/styles.css';
 
-import { BarChart, ChartLegend, ChartTooltip } from '@mantine/charts';
+import { BarChart, ChartLegend, ChartTooltip, type ChartTooltipProps } from '@mantine/charts';
 import { TASK_EFFORT_MAX_DAYS, WORK_GROUP_LABEL, WORK_TYPE_INFO, type TaskEffort, type TaskEffortResponse, type TaskMeasure, type TaskSummary, type WorkGroup } from '@agent-manager-delux/shared';
 import { Anchor, Button, Code, Group, Paper, SimpleGrid, Stack, Table, Text, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { useState, type ReactNode } from 'react';
 import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis } from 'recharts';
 import { plural } from '../lib/labels';
-import { BUCKET_TEXT, formatSpan, inProgressHoursOf, leadHoursOf, periodLabel, waitHoursOf, taskKind, totalOf, type NamedRow, type StateCounts, type TaskMetrics as Metrics, type TopicRow } from '../lib/taskMetrics';
+import { BUCKET_TEXT, formatSpan, projectedDone, inProgressHoursOf, leadHoursOf, periodLabel, waitHoursOf, taskKind, totalOf, type NamedRow, type StateCounts, type TaskMetrics as Metrics, type TopicRow } from '../lib/taskMetrics';
 import { closerName, type Closer, type TaskLoopMetrics } from '../lib/taskLoops';
 import { nonZeroTooltip, withoutZeros } from './NonZeroTooltip';
 import { SortTh, useTableSort } from './SortTh';
@@ -24,6 +24,9 @@ const COLOR = {
   blocked: 'var(--mantine-color-red-filled)',
   waiting: 'var(--am-series-other)',
 } as const;
+
+/** The faded Done of a period still going on: where it's headed by its end. */
+const PROJECTED_COLOR = 'color-mix(in srgb, var(--mantine-color-teal-filled) 30%, transparent)';
 
 const STATE_LABEL = { done: 'Done', doing: 'In progress', blocked: 'Blocked', waiting: 'New' } as const;
 type State = keyof typeof STATE_LABEL;
@@ -269,17 +272,37 @@ function FlowChart({ data }: { data: { when: string; done: number; doing: number
 
 function OverTime({ m }: { m: Metrics }) {
   const per = BUCKET_TEXT[m.bucket];
-  const bars = m.periods.map((p) => ({ when: periodLabel(p.key, m.bucket), added: p.added, done: p.done }));
+  // The period going on is only partly over: a faded bar on its Done shows where it's headed.
+  const proj = projectedDone(m);
+  const last = m.periods.length - 1;
+  const bars = m.periods.map((p, i) => ({
+    when: periodLabel(p.key, m.bucket),
+    added: p.added,
+    done: p.done,
+    projected: proj && i === last ? Math.max(0, proj.projected - p.done) : 0,
+  }));
   const barSeries = [
     { name: 'added', label: 'Added', color: COLOR.waiting },
-    { name: 'done', label: 'Done', color: COLOR.done },
+    { name: 'done', label: 'Done', color: COLOR.done, stackId: 'done' },
+    ...(proj ? [{ name: 'projected', label: `Projected by the ${per}'s end`, color: PROJECTED_COLOR, stackId: 'done' }] : []),
   ];
+  const tooltip = nonZeroTooltip(barSeries, n);
+  // The projected row says the whole likely total, not just what's on top of Done.
+  const tooltipProps = {
+    content: ({ label, payload }: { label?: string | number; payload?: NonNullable<ChartTooltipProps['payload']> }) =>
+      tooltip.content({
+        label,
+        payload: payload?.map((r) =>
+          r.dataKey === 'projected' && proj && r.value ? { ...r, value: proj.projected, payload: { ...r.payload, projected: proj.projected } } : r,
+        ),
+      }),
+  };
   const flow = m.flow.map((f) => ({ when: periodLabel(f.key, m.bucket), done: f.done, doing: f.doing, waiting: f.waiting }));
   return (
     <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md" mb="md">
       <Section
         title={`${m.measure === 'points' ? 'Points added' : 'Added'} and done per ${per}`}
-        description={m.measure === 'points' ? `Effort points of the tasks added to the backlog, and of the tasks finished, each ${per}.` : `Tasks added to the backlog, and tasks finished, each ${per}.`}
+        description={`${m.measure === 'points' ? `Effort points of the tasks added to the backlog, and of the tasks finished, each ${per}.` : `Tasks added to the backlog, and tasks finished, each ${per}.`}${proj ? ` The faded bar on the last one is where its Done is headed by the ${per}'s end, at its rate so far.` : ''}`}
       >
         <BarChart
           h={240}
@@ -293,7 +316,7 @@ function OverTime({ m }: { m: Metrics }) {
           yAxisProps={{ allowDecimals: false }}
           {...BAR_LOOK}
           barProps={{ ...BAR_LOOK.barProps, radius: [4, 4, 0, 0] }}
-          tooltipProps={nonZeroTooltip(barSeries, n)}
+          tooltipProps={tooltipProps}
         />
       </Section>
       <Section
