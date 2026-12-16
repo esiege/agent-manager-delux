@@ -76,6 +76,8 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
   const [from, setFrom] = useState<'blank' | 'copy'>('blank');
   const [copyFrom, setCopyFrom] = useState<string | null>(null);
   const [copied, setCopied] = useState<{ loop: string; project: string; instructions: string } | null>(null);
+  // The name and goal the last loop picked filled in: picking another replaces them, unless they were changed.
+  const [filled, setFilled] = useState<{ name: string; goal: string }>({ name: '', goal: '' });
 
   const load = (signal?: AbortSignal) =>
     api
@@ -134,19 +136,23 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
     true,
   ][step] ?? false;
 
-  /** Fills the fields from the loop picked: its instructions under the first-run section, its name, cadence and settings. */
+  /** Picking a loop to copy fills in its name and goal, over what an earlier pick filled in (not over what was typed). */
+  const pickSource = (id: string | null) => {
+    setCopyFrom(id);
+    const s = (info?.loops ?? []).find((l) => l.id === id);
+    if (!s) return;
+    const goalNext = s.summary ?? '';
+    if (!name.trim() || name === filled.name) setName(s.name);
+    if (!goal.trim() || goal === filled.goal) setGoal(goalNext);
+    setFilled({ name: s.name, goal: goalNext });
+  };
+
+  /** Fills the rest from the loop picked: its instructions under the first-run section, its cadence and settings. */
   const copy = () => {
     const s = source!;
     const text = copiedLoopInstructions({ name: s.title || s.name, project: s.project, instructions: s.instructions }, chosenProject!);
     setCopied({ loop: s.id, project: chosenProject!, instructions: text });
     setInstructions(text);
-    if (!name.trim()) {
-      const taken = new Set((info?.loops ?? []).filter((l) => l.project === chosenProject).map((l) => l.name.toLowerCase()));
-      let n = s.name;
-      for (let i = 2; taken.has(n.toLowerCase()); i++) n = `${s.name} ${i}`;
-      setName(n);
-    }
-    if (!goal.trim() && s.summary) setGoal(s.summary);
     setCadence(nearestDraftCadence(s.cadenceSeconds));
     if (s.runSettings) setRunSettings(s.runSettings);
     if (s.lead !== lead) setLead(s.lead);
@@ -213,7 +219,7 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
                     label="Loop to copy"
                     data={copyGroups}
                     value={copyFrom}
-                    onChange={setCopyFrom}
+                    onChange={pickSource}
                     searchable
                     placeholder={copyable.length ? 'Pick a loop' : 'No loop in another project has instructions to copy'}
                     nothingFoundMessage="No such loop"
@@ -226,7 +232,7 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
                         return l ? (
                           <>
                             {l.project} <IconArrowRight size={11} style={{ verticalAlign: 'middle' }} /> {chosenProject}
-                            {l.summary ? ` · ${l.summary}` : ''}
+                            
                           </>
                         ) : null;
                       })()}
