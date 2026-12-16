@@ -92,10 +92,12 @@ class FakeDrive {
 let ctx: Ctx;
 let drive: FakeDrive;
 
-function call(handler: Handler, path: string, opts: { body?: unknown; raw?: Buffer; method?: string; range?: string } = {}) {
+function call(handler: Handler, path: string, opts: { body?: unknown; raw?: Buffer; method?: string; range?: string; signedOut?: boolean } = {}) {
   const headers = new Headers({ host: 'manager.test', 'x-forwarded-proto': 'https' });
-  headers.set('x-ms-client-principal', Buffer.from(JSON.stringify({ identityProvider: 'github', userDetails: OWNER })).toString('base64'));
-  headers.set(OWNER_WRITE_HEADER, '1');
+  if (!opts.signedOut) {
+    headers.set('x-ms-client-principal', Buffer.from(JSON.stringify({ identityProvider: 'github', userDetails: OWNER })).toString('base64'));
+    headers.set(OWNER_WRITE_HEADER, '1');
+  }
   if (opts.range) headers.set('range', opts.range);
   const req: Req = { method: opts.method ?? 'POST', url: `https://manager.test${path}`, headers, body: opts.body === undefined ? '' : JSON.stringify(opts.body), raw: opts.raw };
   return guarded(handler, () => {})(req, ctx);
@@ -105,8 +107,11 @@ async function connect() {
   await call(saveAssetStorage, '/api/v1/assets/storage', { body: { clientId: CLIENT, clientSecret: 'shh' } });
   const go = await call(connectDrive, '/api/v1/assets/drive/connect', { method: 'GET' });
   const state = new URL(go.headers!.location!).searchParams.get('state')!;
-  return call(driveCallback, `/api/v1/assets/drive/callback?code=good&state=${state}`, { method: 'GET' });
+  lastState = state;
+  // Google's redirect back arrives without the manager's sign-in cookie.
+  return call(driveCallback, `/api/v1/assets/drive/callback?code=good&state=${state}`, { method: 'GET', signedOut: true });
 }
+let lastState = '';
 
 async function upload(bytes: Buffer, body: Record<string, unknown>): Promise<Asset> {
   const made = await call(createAsset, '/api/v1/assets', { body: { bytes: bytes.length, ...body } });
@@ -144,6 +149,9 @@ describe('assets in Google Drive', () => {
     // A stale or forged answer from Google is refused.
     const forged = await call(driveCallback, '/api/v1/assets/drive/callback?code=good&state=nope', { method: 'GET' });
     expect(forged.headers!.location).toContain('drive=error');
+    // The state works once.
+    const replay = await call(driveCallback, `/api/v1/assets/drive/callback?code=good&state=${lastState}`, { method: 'GET', signedOut: true });
+    expect(replay.headers!.location).toContain('drive=error');
   });
 
   it('puts new files in Drive, in a folder per category, and serves, moves and trashes them there', async () => {
