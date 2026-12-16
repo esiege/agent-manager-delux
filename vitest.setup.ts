@@ -10,4 +10,5 @@ const home = mkdtempSync(join(tmpdir(), 'agentctl-test-home-'));
 beforeEach(() => {
   process.env.AGENT_MANAGER_HOME ??= home;
   process.env.CLAUDE_SETTINGS_PATH ??= join(home, 'claude-settings.json');
+  process.env.CLAUDE_STATE_PATH ??= join(home, 'claude-state.json');
 });

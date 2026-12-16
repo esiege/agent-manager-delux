@@ -25,4 +25,6 @@ export const paths = {
   /** The task folders this PC imported, and what it last sent of each (taskSync.ts). */
   taskFolders: () => join(home(), 'task-folders'),
   claudeSettings: () => process.env.CLAUDE_SETTINGS_PATH || join(homedir(), '.claude', 'settings.json'),
+  /** Claude Code's own state file (~/.claude.json, or in CLAUDE_CONFIG_DIR): first-run setup, trusted folders. */
+  claudeState: () => process.env.CLAUDE_STATE_PATH || join(process.env.CLAUDE_CONFIG_DIR || homedir(), '.claude.json'),
 };
