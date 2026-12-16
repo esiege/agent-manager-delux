@@ -368,7 +368,18 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
       setBusy(null);
     }
   };
-  const done = change.status === 'applied' ? `Applied ${ago(change.doneAt ?? message.at)}` : change.status === 'dismissed' ? 'Dismissed' : null;
+  // An applied task change shows the task it made or changed, as a tag that opens it; a loop's shows when.
+  const taskKey = change.kind === 'task' && change.status === 'applied' ? (change.created ?? change.key ?? null) : null;
+  const done =
+    change.status === 'applied'
+      ? taskKey
+        ? change.kind === 'task' && change.created
+          ? 'Task created'
+          : 'Task changed'
+        : `Applied ${ago(change.doneAt ?? message.at)}`
+      : change.status === 'dismissed'
+        ? 'Dismissed'
+        : null;
   return (
     <Paper withBorder radius="md" mt="xs" bg="var(--mantine-color-body)">
       <Accordion variant="default" chevronPosition="left" defaultValue={change.status === 'proposed' ? 'diff' : null}>
@@ -397,6 +408,23 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
                 <Badge size="sm" variant="light" color={change.status === 'applied' ? 'green' : 'gray'} style={{ flexShrink: 0 }}>
                   {done}
                 </Badge>
+              )}
+              {taskKey && (
+                <Tooltip label={`Open ${taskKey} on the Tasks tab`}>
+                  <Badge
+                    component={Link}
+                    to={taskPath(project, taskKey)}
+                    onClick={(e) => e.stopPropagation()}
+                    size="sm"
+                    variant="light"
+                    color="blue"
+                    tt="none"
+                    leftSection={<IconLayoutKanban size={11} aria-hidden />}
+                    style={{ cursor: 'pointer', flexShrink: 0 }}
+                  >
+                    {taskKey}
+                  </Badge>
+                </Tooltip>
               )}
             </Group>
           </Accordion.Control>
