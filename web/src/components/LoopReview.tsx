@@ -887,6 +887,16 @@ function Answer({ loop, review, until, onChanged, onReviews }: { loop: LoopView;
               <Code block style={{ whiteSpace: 'pre-wrap' }}>
                 {review.facts}
               </Code>
+              {review.earlier && (
+                <>
+                  <Text size="xs" fw={600}>
+                    Earlier reviews and what came of them: it was asked to keep what worked and may suggest undoing what didn't
+                  </Text>
+                  <Code block style={{ whiteSpace: 'pre-wrap' }}>
+                    {review.earlier}
+                  </Code>
+                </>
+              )}
               {review.reviewer === 'session' && (
                 <Text size="xs" c="dimmed">
                   It also had what the loop's session did in its latest runs, tool by tool, and the project's recent commits. Those stay on {loop.machine}.
