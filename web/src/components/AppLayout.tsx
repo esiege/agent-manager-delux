@@ -25,6 +25,10 @@ import { useSiteTheme } from '../lib/siteTheme';
 import { useMe } from './AuthGate';
 import { Logo } from './Logo';
 import { ThemeSwitch } from './ThemeSwitch';
+import { useMediaQuery } from '@mantine/hooks';
+
+/** The header's height on a phone: a smaller logo row over the tabs. */
+const HEADER_PHONE = 112;
 
 const FEEDBACK_COUNT_MS = 20_000;
 
@@ -85,15 +89,21 @@ export function AppLayout() {
     if (currentGroupId) setOpenGroups((open) => (open.includes(currentGroupId) ? open : (saveOpenGroups([...open, currentGroupId]), [...open, currentGroupId])));
   }, [currentGroupId, pathname]);
   useRememberedFilters();
+  const phone = useMediaQuery('(max-width: 48em)') ?? false;
+  // On a narrow screen the row of tabs scrolls sideways: keep the open page's tab in sight.
+  useEffect(() => {
+    const active = document.querySelector<HTMLElement>('.am-nav .am-nav-link.active');
+    active?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [pathname, openGroups]);
 
   return (
-    <AppShell header={{ height: 140 }} padding={{ base: 'sm', sm: 'md' }}>
+    <AppShell header={{ height: { base: HEADER_PHONE, sm: 140 } }} padding={{ base: 'sm', sm: 'md' }}>
       <AppShell.Header withBorder={false} className="am-header" data-tone={headerTone}>
         <Box h="100%" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
           {/* The logo sits close to the corner, as far from the top as from the left; the rest of the row stays centered. */}
-          <Group h={82} pl={{ base: 6, sm: 8 }} pr={{ base: 'sm', sm: 'md' }} justify="space-between" wrap="nowrap" gap="sm">
+          <Group h={{ base: HEADER_PHONE - 58, sm: 82 }} pl={{ base: 6, sm: 8 }} pr={{ base: 'sm', sm: 'md' }} justify="space-between" wrap="nowrap" gap="sm">
             <Anchor component={Link} to="/" underline="never" c="inherit" aria-label="Agent Manager Delux" pt={{ base: 6, sm: 8 }} style={{ flexShrink: 0, alignSelf: 'flex-start', lineHeight: 0 }}>
-              <Logo height={72} />
+              <Logo height={phone ? 48 : 72} />
             </Anchor>
             <Group gap="xs" wrap="nowrap" miw={0}>
               <Text size="sm" c="dimmed" truncate="end" maw={240} visibleFrom="sm" title={`Signed in as ${me.login}`}>

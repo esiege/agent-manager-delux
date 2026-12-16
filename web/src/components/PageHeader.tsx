@@ -10,7 +10,7 @@ export function PageHeader({ title, children }: { title: string; children?: Reac
         {title}
       </Title>
       {children && (
-        <Group gap="sm" wrap="wrap">
+        <Group gap="sm" wrap="wrap" miw={0} maw="100%">
           {children}
         </Group>
       )}
