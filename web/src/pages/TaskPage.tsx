@@ -52,6 +52,7 @@ import Markdown from 'react-markdown';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { MediaStrip } from '../components/FeedbackCard';
+import { HoldReason } from '../components/HoldReason';
 import { PictureRow, pasteImages, usePictures } from '../components/Pictures';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { LoopTag } from '../components/LoopTag';
@@ -356,6 +357,8 @@ export function TaskPage() {
     else navigate(boardPath);
   }
 
+  const [holding, setHolding] = useState(false);
+
   async function save(change: Partial<Pick<Task, 'title' | 'body' | 'group' | 'type' | 'note' | 'status' | 'priority' | 'points'>>, done?: string) {
     if (!task) return;
     setSaving(true);
@@ -539,13 +542,22 @@ export function TaskPage() {
               fullWidth
               value={task.status}
               disabled={saving}
-              onChange={(v) => save({ status: v as TaskStatus })}
+              onChange={(v) => (v === 'hold' ? setHolding(true) : save({ status: v as TaskStatus }))}
               data={TASK_STATUSES.map((s) => ({ value: s, label: TASK_STATUS_LABEL[s] }))}
               color={TASK_COLOR[task.status]}
               aria-label="Status"
             />
+            <HoldReason taskKey={holding ? task.key : null} onCancel={() => setHolding(false)} onHold={async (note) => {
+              setHolding(false);
+              await save({ status: 'hold', note }, `${task.key} is on hold`);
+            }} />
             {task.note && (
               <Paper withBorder p="sm" radius="md" className="am-task-note" data-status={task.status}>
+                {task.status === 'hold' && (
+                  <Text size="xs" fw={600} c="yellow.8">
+                    Hold reason
+                  </Text>
+                )}
                 <Text size="sm">{task.note}</Text>
               </Paper>
             )}

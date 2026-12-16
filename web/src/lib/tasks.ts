@@ -27,6 +27,7 @@ import {
 export const COLUMNS = [
   { id: 'new', label: 'New', statuses: ['new'] },
   { id: 'doing', label: 'In progress', statuses: ['doing', 'blocked'] },
+  { id: 'hold', label: 'On hold', statuses: ['hold'] },
   { id: 'done', label: 'Done', statuses: ['done', 'dropped'] },
 ] as const satisfies readonly { id: TaskStatus; label: string; statuses: readonly TaskStatus[] }[];
 
@@ -38,6 +39,7 @@ export const TASK_COLOR: Record<TaskStatus, string> = {
   new: 'gray',
   doing: 'blue',
   blocked: 'red',
+  hold: 'yellow',
   done: 'teal',
   dropped: 'gray',
 };

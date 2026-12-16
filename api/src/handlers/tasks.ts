@@ -17,6 +17,7 @@ import {
   TASK_LIMITS,
   doneDateUnknown,
   effectiveState,
+  HOLD_NEEDS_REASON,
   isRunning,
   maskSecrets,
   normalizeTaskKey,
@@ -421,6 +422,8 @@ export const saveTask: Handler = async (req, ctx) => {
   // A new task: the board, for its key and for the open tasks that look like it.
   const board = existing ? null : await projectTasks(ctx, project);
   key ??= nextKey(board!.map((t) => t.key));
+  // On hold needs its reason, given with the move.
+  if (input.status === 'hold' && existing?.status !== 'hold' && !input.note?.trim()) return fail(400, HOLD_NEEDS_REASON);
   await knownRelations(ctx, project, input, result.warnings);
   const task = applyInput(existing, project, key, input, who, at);
   if (!input.test && !(existing && sameTask(existing, task))) {

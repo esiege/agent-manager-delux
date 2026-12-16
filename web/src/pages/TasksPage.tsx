@@ -46,6 +46,7 @@ import { IconChartBar, IconDots, IconGripVertical, IconLayoutKanban, IconLink, I
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { Navigate, useHref, useLocation, useNavigate } from 'react-router';
 import { DebouncedTextInput } from '../components/DebouncedTextInput';
+import { HoldReason } from '../components/HoldReason';
 import { NewTask } from '../components/NewTask';
 import { FilterBar } from '../components/FilterBar';
 import { PageHeader } from '../components/PageHeader';
@@ -119,7 +120,7 @@ function ProjectTile({ project, selected, onSelect, periodText }: { project: Pro
       `Nothing in the last ${periodText}`
     ) : (
       <>
-        {counts.done}/{counted} done · {counts.doing + counts.blocked} going · {counts.new} new
+        {counts.done}/{counted} done · {counts.doing + counts.blocked} going · {counts.new} new{counts.hold ? ` · ${counts.hold} on hold` : ''}
       </>
     );
   return (
@@ -138,6 +139,7 @@ function ProjectTile({ project, selected, onSelect, periodText }: { project: Pro
         <Progress.Section value={pct(counts.done)} color={TASK_COLOR.done} />
         <Progress.Section value={pct(counts.doing)} color={TASK_COLOR.doing} />
         <Progress.Section value={pct(counts.blocked)} color={TASK_COLOR.blocked} />
+        <Progress.Section value={pct(counts.hold)} color={TASK_COLOR.hold} />
       </Progress.Root>
       {periodText ? (
         <Tooltip label={`Tasks added, started, finished or changed in the last ${periodText}, and ones being worked on now, by where they are now`} multiline maw={300} openDelay={400}>
@@ -271,6 +273,11 @@ function TaskCard({
               Blocked
             </Badge>
           )}
+          {task.status === 'hold' && (
+            <Badge size="xs" color="yellow" variant="light">
+              On hold
+            </Badge>
+          )}
           {task.status === 'dropped' && (
             <Badge size="xs" color="gray" variant="light">
               Dropped
@@ -288,8 +295,8 @@ function TaskCard({
           {snippet}
         </Highlight>
       )}
-      {task.status === 'blocked' && task.note && (
-        <Text size="xs" c="red" mt={4} lineClamp={2}>
+      {(task.status === 'blocked' || task.status === 'hold') && task.note && (
+        <Text size="xs" c={task.status === 'hold' ? 'yellow.8' : 'red'} mt={4} lineClamp={2}>
           {task.note}
         </Text>
       )}
@@ -473,7 +480,7 @@ function Column({
         ))}
         {tasks.length === 0 && (
           <Text size="sm" c="dimmed" ta="center" py="lg" className="am-task-empty">
-            {dragId ? 'Drop here' : id === 'new' ? 'Nothing waiting' : id === 'doing' ? 'Nothing in progress' : 'Nothing done yet'}
+            {dragId ? 'Drop here' : id === 'new' ? 'Nothing waiting' : id === 'doing' ? 'Nothing in progress' : id === 'hold' ? 'Nothing on hold' : 'Nothing done yet'}
           </Text>
         )}
         {id === 'done' && words.length === 0 && tasks.length > DONE_SHOWN && (
@@ -490,7 +497,7 @@ function Column({
 
 /** Every project's tasks together, as one tile: the Metrics view's default. */
 function allProjectsSummary(projects: ProjectSummary[]): ProjectSummary {
-  const counts = { new: 0, doing: 0, blocked: 0, done: 0, dropped: 0 } as Record<TaskStatus, number>;
+  const counts = { new: 0, doing: 0, blocked: 0, hold: 0, done: 0, dropped: 0 } as Record<TaskStatus, number>;
   for (const p of projects) for (const s of TASK_STATUSES) counts[s] += p.counts[s];
   const total = projects.reduce((sum, p) => sum + p.total, 0);
   const counted = total - counts.dropped;
@@ -512,6 +519,8 @@ export function TasksPage() {
   const agentsPoll = usePolling('agents:2', loadAgents, { intervalMs: POLL_MS });
   /** Moves made here and not yet in a load: the board shows them at once. */
   const [moved, setMoved] = useState<Record<string, TaskStatus>>({});
+  /** The task waiting for its hold reason. */
+  const [holding, setHolding] = useState<TaskSummary | null>(null);
   /** Priorities clicked here and not yet in a load, the same way. */
   const [prioritized, setPrioritized] = useState<Record<string, TaskPriority>>({});
   /** Cards whose priority was clicked here: they keep their place on the board until a reload. */
@@ -682,14 +691,16 @@ export function TasksPage() {
     [metricsView, loopsPoll.data, filtered, period, measure],
   );
 
-  async function move(task: TaskSummary, status: TaskStatus) {
+  async function move(task: TaskSummary, status: TaskStatus, note?: string) {
     const current = tasks.find((t) => t.id === task.id);
     if (!current || current.status === status) return;
     // Dropped on In progress: a blocked task stays blocked.
     if (columnOf(current.status) === columnOf(status) && status === 'doing' && current.status === 'blocked') return;
+    // On hold asks for its reason first.
+    if (status === 'hold' && !note) return setHolding(current);
     setMoved((m) => ({ ...m, [current.id]: status }));
     try {
-      await api.saveTask({ project: current.project, key: current.key, status });
+      await api.saveTask({ project: current.project, key: current.key, status, ...(note ? { note } : {}) });
       refresh();
     } catch (e) {
       setMoved(({ [current.id]: _gone, ...rest }) => rest);
@@ -945,6 +956,16 @@ export function TasksPage() {
           )}
         </>
       )}
+
+      <HoldReason
+        taskKey={holding?.key ?? null}
+        onCancel={() => setHolding(null)}
+        onHold={async (reason) => {
+          const t = holding;
+          setHolding(null);
+          if (t) await move(t, 'hold', reason);
+        }}
+      />
 
       <NewTask
         opened={adding}
