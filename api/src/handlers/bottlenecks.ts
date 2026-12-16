@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import {
   BOTTLENECK_REPORTS_KEPT,
   BOTTLENECK_WINDOWS,
+  isBlocker,
   type Agent,
   type BottleneckFinding,
   type BottleneckReport,
@@ -50,11 +51,14 @@ export function analyze(facts: Facts, now: Date, days: number, project: string |
     if (f.hours >= 0.05) findings.push({ ...f, id: `${f.kind}:${findings.length}`, hours: round(f.hours) });
   };
 
-  // ---- Waiting on you: questions agents asked, until answered ----
+  // ---- Waiting on you: questions that held work until answered ----
+  // Agents ask and go on with their default, so most questions stop nothing. Only a question that
+  // holds a task (asked with --task: the task is Blocked) or a session's prompt keeps work waiting.
   {
     let waited = 0;
     let open = 0;
     let answered = 0;
+    let unblocking = 0;
     let oldest: Feedback | null = null;
     const byProject = new Map<string, number>();
     for (const f of facts.feedback) {
@@ -64,6 +68,10 @@ export function analyze(facts: Facts, now: Date, days: number, project: string |
       if (waitEnd < start) continue;
       const h = clip(f.createdAt, waitEnd);
       if (h <= 0) continue;
+      if (!isBlocker(f)) {
+        unblocking++;
+        continue;
+      }
       waited += h;
       if (answer) answered++;
       else if (f.status === 'open' || f.status === 'viewed') {
@@ -76,9 +84,10 @@ export function analyze(facts: Facts, now: Date, days: number, project: string |
       const top = [...byProject.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
       add({
         kind: 'you',
-        title: `Questions waited ${hours(waited)} for your answer`,
+        title: `Work waited ${hours(waited)} for your answer`,
         details: [
-          `${plural(answered, 'question')} answered in the window, ${open} still open.`,
+          `${plural(answered, 'question')} that held a task or a session answered in the window, ${open} still open.`,
+          ...(unblocking > 0 ? [`Not counted: ${plural(unblocking, 'other question')}, asked while the agent went on with its default.`] : []),
           ...(oldest ? [`Oldest open: "${oldest.title}" (${oldest.agentName}), waiting ${hours((end - Date.parse(oldest.createdAt)) / HOUR)}.`] : []),
           ...(top.length > 1 ? [`By project: ${top.map(([p, h]) => `${p} ${hours(h)}`).join(', ')}.`] : []),
         ],

@@ -15,6 +15,14 @@ import {
 import { maskSecrets } from './mask';
 import { TASK_PRIORITY_LABEL } from './tasks';
 
+/**
+ * A blocker: work stands still until it's answered. A task waits on it (asked with --task), or a
+ * session's prompt does. Other questions don't stop anything: the agent goes on with its default.
+ */
+export function isBlocker(f: Pick<Feedback, 'holds' | 'permission'>): boolean {
+  return Boolean(f.holds || f.permission);
+}
+
 /** How agents run agentctl, in text written for them. */
 export const AGENTCTL_COMMAND = 'node "$HOME/.agent-manager/agentctl.js"';
 
