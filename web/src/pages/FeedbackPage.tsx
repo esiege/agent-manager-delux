@@ -10,6 +10,7 @@ import {
   FEEDBACK_RECENT_DAYS,
   TASK_PRIORITY_LABEL,
   feedbackStatusLabel,
+  isBlocker,
   type Feedback,
   type FeedbackMedia,
   type FeedbackAgentInfo,
@@ -305,7 +306,8 @@ export function FeedbackPage() {
         matchesSearch(f, loop, q)
       );
     })
-    .sort(COMPARE[sort]);
+    // Blockers first, whatever the sort: work stands still until they're answered.
+    .sort((a, b) => Number(isBlocker(b)) - Number(isBlocker(a)) || COMPARE[sort](a, b));
   // Hidden only while the list still shows the status it had when you acted.
   const shown = (f: Feedback) => handled.get(f.id) !== f.status;
   const resetKey = [tab, sort, game, loopId, agentName, machine, group, q].join('|');

@@ -18,12 +18,18 @@ describe('bottleneck reports', () => {
   it('ranks time waiting on you above a smaller lock wait', () => {
     const facts: Facts = {
       ...none,
-      feedback: [question({}), question({ id: 'g', createdAt: ago(30), history: [{ status: 'closed', at: ago(20), by: 'me', note: null }], status: 'closed' })],
+      feedback: [
+        question({ holds: { project: 'Game', key: 'T-1' } }),
+        question({ id: 'g', permission: { requestId: 'p' }, createdAt: ago(30), history: [{ status: 'closed', at: ago(20), by: 'me', note: null }], status: 'closed' }),
+        // Asked while the loop went on with its default: holds nothing up.
+        question({ id: 'h', createdAt: ago(100) }),
+      ],
       lockJobs: [{ id: 'j', lock: 'build', machine: 'pc', loop: 'Tests loop', project: 'Game', queuedAt: ago(5), startedAt: ago(3), endedAt: ago(2) } as unknown as LockJob],
     };
     const found = analyze(facts, now, 7, null);
     expect(found.map((f) => f.kind)).toEqual(['you', 'locks']);
-    expect(found[0]).toMatchObject({ hours: 20, title: 'Questions waited 20 h for your answer' });
+    expect(found[0]).toMatchObject({ hours: 20, title: 'Work waited 20 h for your answer' });
+    expect(found[0]?.details).toContain('Not counted: 1 other question, asked while the agent went on with its default.');
     expect(found[1]).toMatchObject({ hours: 2, link: '/locks' });
   });
 

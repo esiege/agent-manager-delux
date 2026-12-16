@@ -10,6 +10,7 @@
 import {
   LIMITS,
   TASK_PRIORITIES,
+  isBlocker,
   TASK_PRIORITY_LABEL,
   type AgentMessage,
   type Feedback,
@@ -59,6 +60,7 @@ import {
   IconPaperclip,
   IconReplace,
   IconTag,
+  IconHandStop,
   IconVideo,
   IconZoomIn,
 } from '@tabler/icons-react';
@@ -290,6 +292,20 @@ function CardHeader({ feedback, agent, linkAgent, onPriority }: { feedback: Feed
         <Group gap="sm" wrap="wrap">
           {loop && (
             <LoopTag loop={loop} link={linkAgent} tip={linkAgent ? `Asked from the loop ${loop.name}: open it on the Loops tab` : `Asked from the loop ${loop.name}`} />
+          )}
+          {isBlocker(feedback) && (
+            <Tooltip
+              label={
+                feedback.holds
+                  ? `${feedback.holds.key} is Blocked until you answer: its loop moved on to other tasks`
+                  : 'A session is stopped at this prompt until you answer'
+              }
+              openDelay={400}
+            >
+              <Badge size="sm" variant="filled" color="red" tt="none" leftSection={<IconHandStop size={11} aria-hidden />} style={{ flexShrink: 0 }}>
+                {feedback.holds ? `Blocker: ${feedback.holds.key}` : 'Blocker'}
+              </Badge>
+            </Tooltip>
           )}
           {feedback.group && (
             <Badge size="sm" variant="outline" color="gray" tt="none" leftSection={<IconTag size={11} aria-hidden />}>
