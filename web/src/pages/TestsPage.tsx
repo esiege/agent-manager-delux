@@ -276,12 +276,10 @@ export function TestsPage() {
           w={200}
         />
         {view === 'runs' && <Switch label="Failed only" checked={failedOnly} onChange={(e) => update({ failed: e.currentTarget.checked ? '1' : null })} />}
-        {view === 'runs' && (
-          <SegmentedControl aria-label="Time window" data={WINDOWS} value={String(days)} onChange={(value) => update({ days: value === '7' ? null : value })} />
-        )}
+        <SegmentedControl aria-label="Time window" data={WINDOWS} value={String(days)} onChange={(value) => update({ days: value === '7' ? null : value })} />
       </PageHeader>
       {view === 'tests' ? (
-        <TestCatalog project={project} latestRun={(p) => all.find((r) => (r.project ?? NO_PROJECT) === p)} />
+        <TestCatalog project={project} runs={all} days={days} />
       ) : !data ? (
         error ? (
           <LoadError message={error.message} onRetry={refresh} />
