@@ -2,15 +2,20 @@
 // checks. Opening a file has Claude describe its tests that have none yet (on the Chat tab's key);
 // opening a test shows its code. Agents can write descriptions too (agentctl tests describe).
 
+import '@mantine/charts/styles.css';
+import { BarChart } from '@mantine/charts';
 import type { TestCase, TestCasesResponse, TestRun } from '@agent-manager-delux/shared';
 import { Accordion, Alert, Anchor, Badge, Button, Code, Drawer, Group, Loader, Paper, Stack, Text, Textarea, TextInput, Tooltip } from '@mantine/core';
 import { IconAlertTriangle, IconPencil, IconSearch, IconSparkles } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { notifyError } from '../lib/notify';
+import { fileHistory, type HistoryBar } from '../lib/testHistory';
 import { formatAbsolute } from '../lib/time';
 import { usePolling } from '../lib/usePolling';
+import { nonZeroTooltip } from './NonZeroTooltip';
 import { EmptyState, LoadError, TableSkeleton } from './States';
+import { RelativeTime } from './Time';
 
 const NO_CASES: TestCase[] = [];
 
@@ -155,14 +160,75 @@ function TestDrawer({ test, canDescribe, onClose, onChanged }: { test: TestCase 
   );
 }
 
-export function TestCatalog({ project, latestRun }: { project: string | null; latestRun: (project: string) => TestRun | undefined }) {
+const HISTORY_SERIES: { name: keyof Omit<HistoryBar, 'when'>; color: string }[] = [
+  { name: 'Passed', color: 'teal.6' },
+  { name: 'Failed', color: 'red.6' },
+  { name: 'Failed, tests not named', color: 'gray.5' },
+];
+const plainCount = (n: number) => String(n);
+
+/** A file's run history over the period: the runs that ran it each day, passed and failed. */
+function FileHistoryChart({ runs, file, otherFiles, days }: { runs: TestRun[]; file: { project: string; file: string; tests: TestCase[] }; otherFiles: string[]; days: number }) {
+  const history = useMemo(
+    () => fileHistory(runs, file.project, file.file, file.tests[0]?.language ?? '', file.tests, otherFiles, days),
+    [runs, file.project, file.file, file.tests, otherFiles, days],
+  );
+  const period = days <= 1 ? 'the last 24 hours' : `the last ${days} days`;
+  if (!history.runs.length) {
+    return (
+      <Text size="xs" c="dimmed" mb="xs">
+        No run in {period} ran this file.
+      </Text>
+    );
+  }
+  const passed = history.runs.filter((r) => r.outcome === 'passed').length;
+  const failed = history.runs.filter((r) => r.outcome === 'failed').length;
+  const unclear = history.runs.length - passed - failed;
+  const last = history.runs[0]!;
+  const series = HISTORY_SERIES.filter((s) => s.name !== 'Failed, tests not named' || unclear > 0);
+  return (
+    <Paper withBorder p="xs" radius="md" mb="xs">
+      <Text size="xs" c="dimmed" mb={4}>
+        {history.runs.length} run{history.runs.length === 1 ? '' : 's'} in {period}: {passed} passed, {failed} failed
+        {unclear ? `, ${unclear} failed without naming its tests` : ''}. Last {last.outcome === 'passed' ? 'passed' : 'failed'} <RelativeTime iso={last.run.at} span size="xs" />.
+      </Text>
+      <BarChart
+        h={140}
+        data={history.bars}
+        dataKey="when"
+        type="stacked"
+        series={series}
+        gridAxis="y"
+        yAxisProps={{ allowDecimals: false, width: 28 }}
+        withLegend={unclear > 0}
+        valueFormatter={plainCount}
+        barProps={{ radius: [3, 3, 0, 0], isAnimationActive: false }}
+        tooltipProps={nonZeroTooltip(series, plainCount)}
+        aria-label={`Runs of ${file.file} per ${days <= 1 ? 'hour' : 'day'}: passed and failed`}
+      />
+    </Paper>
+  );
+}
+
+export function TestCatalog({ project, runs, days }: { project: string | null; runs: TestRun[]; days: number }) {
   const { data, error, refresh } = usePolling<TestCasesResponse>(`testCases:${project ?? ''}`, (signal) => api.testCases(project, signal), { intervalMs: 120_000 });
   const [search, setSearch] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const [describing, setDescribing] = useState<Set<string>>(new Set());
   // Files Claude was asked about this visit: each at most once, so a failure doesn't repeat.
   const asked = useRef(new Set<string>());
+  const [opened, setOpened] = useState<string[]>([]);
   const cases = data?.cases ?? NO_CASES;
+  const latestRun = (p: string) => runs.find((r) => r.project === p);
+  const filesOf = useMemo(() => {
+    const by = new Map<string, string[]>();
+    for (const c of cases) {
+      const list = by.get(c.project) ?? [];
+      if (!list.includes(c.file)) list.push(c.file);
+      by.set(c.project, list);
+    }
+    return by;
+  }, [cases]);
 
   const q = search.trim().toLowerCase();
   const files = useMemo(() => {
@@ -228,7 +294,16 @@ export function TestCatalog({ project, latestRun }: { project: string | null; la
         </Text>
         <TextInput leftSection={<IconSearch size={14} />} placeholder="Find a test" value={search} onChange={(e) => setSearch(e.currentTarget.value)} w={240} aria-label="Find a test" />
       </Group>
-      <Accordion multiple variant="separated" radius="md" onChange={(keys) => keys.forEach(describeFile)}>
+      <Accordion
+        multiple
+        variant="separated"
+        radius="md"
+        value={opened}
+        onChange={(keys) => {
+          setOpened(keys);
+          keys.forEach(describeFile);
+        }}
+      >
         {files.map((f) => {
           const run = latestRun(f.project);
           const failing = f.tests.filter((t) => failedIn(run, t)).length;
@@ -256,6 +331,7 @@ export function TestCatalog({ project, latestRun }: { project: string | null; la
                 </Group>
               </Accordion.Control>
               <Accordion.Panel>
+                {opened.includes(f.key) && <FileHistoryChart runs={runs} file={f} otherFiles={(filesOf.get(f.project) ?? []).filter((o) => o !== f.file)} days={days} />}
                 <Stack gap={2}>
                   {f.tests.map((t) => (
                     <Paper
