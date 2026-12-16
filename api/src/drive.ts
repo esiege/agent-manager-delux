@@ -145,10 +145,22 @@ export class DriveClient {
   }
 
   /** The folder with this name in `parent` (the Drive's root when null), made if it isn't there. */
-  async folder(name: string, parent: string | null): Promise<string> {
+  /** The folder of that name in `parent` (null: the top of the Drive), or null when there's none. */
+  async findFolder(name: string, parent: string | null): Promise<string | null> {
     const q = `name = '${name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' and mimeType = '${FOLDER}' and '${parent ?? 'root'}' in parents and trashed = false`;
     const found = await this.json<{ files: { id: string }[] }>(`${FILES}?${new URLSearchParams({ q, fields: 'files(id)', pageSize: '1' }).toString()}`);
-    if (found.files[0]) return found.files[0].id;
+    return found.files[0]?.id ?? null;
+  }
+
+  /** Whether the folder holds nothing (that isn't trashed). */
+  async isEmpty(id: string): Promise<boolean> {
+    const q = new URLSearchParams({ q: `'${id}' in parents and trashed = false`, fields: 'files(id)', pageSize: '1' });
+    return (await this.json<{ files: unknown[] }>(`${FILES}?${q.toString()}`)).files.length === 0;
+  }
+
+  async folder(name: string, parent: string | null): Promise<string> {
+    const found = await this.findFolder(name, parent);
+    if (found) return found;
     const made = await this.json<{ id: string }>(`${FILES}?fields=id`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

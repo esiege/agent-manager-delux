@@ -316,4 +316,6 @@ export interface AssetStorageRecord {
     /** The sign-in under way: what Google must send back, and until when. */
     state: { value: string; expiresAt: string } | null;
   } | null;
+  /** Folders (categories) kept even while empty: made by the person, or found in the Drive folder. */
+  folders?: string[];
 }

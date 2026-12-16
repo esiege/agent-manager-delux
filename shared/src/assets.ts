@@ -84,6 +84,24 @@ export interface AssetsResponse {
   storage: 'azure' | 'folder' | 'drive' | null;
   /** The connected Drive folder, when there is one. */
   drive: { folderUrl: string; email: string | null; syncedAt: string | null; error: string | null } | null;
+  /** Every folder (category), A to Z: the ones files are in, and empty ones the person made. */
+  folders: string[];
+}
+
+/**
+ * POST /api/v1/assets/folder: makes a folder (`{name}`), renames one and moves its files along
+ * (`{name, renameTo}`), or deletes an empty one (`{name, remove: true}`).
+ */
+export interface AssetFolderInput {
+  name: string;
+  renameTo?: string;
+  remove?: boolean;
+}
+
+export interface AssetFolderResponse {
+  folders: string[];
+  /** The folder's name as kept (a spelling already in use wins over a case-only difference). */
+  name: string | null;
 }
 
 /** The Assets storage settings as the page sees them: never the secret or the Drive token. */

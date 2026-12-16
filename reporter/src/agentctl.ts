@@ -255,11 +255,11 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Says you've stood by (or done your part), or that you need longer.
   agentctl event done <id> | event cancel <id>
       Ends or calls off one you added.
-  agentctl assets [list] [--category <name>] [--kind audio|video|image|other] [--game <name>] [--json]
+  agentctl assets [list] [--folder <name>] [--kind audio|video|image|other] [--game <name>] [--json]
       The Assets tab: the game's music, sound effects, pictures and videos, each with its id.
   agentctl assets get <id> [--save <folder>]
       Saves one asset's file to the folder (this one when left out), under its file name.
-  agentctl assets add <file> [--category <name>] [--name "<name>"] [--game <name>]
+  agentctl assets add <file> [--folder <name>] [--name "<name>"] [--game <name>]
       Adds a file to the Assets tab, such as a promo clip or a sound you made (up to 2 GB).
   agentctl tests [list] [--game <name>] [--days <n>] [--json]
       The Tests tab: test runs agents made. Runs in your own shell are picked up by themselves.
