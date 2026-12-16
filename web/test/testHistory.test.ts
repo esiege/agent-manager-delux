@@ -1,6 +1,6 @@
 import type { TestCase, TestRun } from '@agent-manager-delux/shared';
 import { describe, expect, it } from 'vitest';
-import { fileHistory, fileOutcome } from '../src/lib/testHistory';
+import { fileOutcome, fileStats, historyBars, runsByFile, shortDuration } from '../src/lib/testHistory';
 
 const run = (over: Partial<TestRun>): TestRun =>
   ({
@@ -46,14 +46,31 @@ describe('fileOutcome', () => {
   });
 });
 
-describe('fileHistory', () => {
-  it('counts runs per day', () => {
-    const now = Date.parse('2026-12-15T12:00:00');
-    const runs = [run({ at: '2026-12-15T09:00:00' }), run({ at: '2026-12-15T08:00:00', outcome: 'failed', failures: ['auth.test.ts'] }), run({ at: '2026-12-13T09:00:00' })];
-    const h = fileHistory(runs, 'p', test.file, 'ts', [test], others, 7, now);
-    expect(h.bars).toHaveLength(7);
-    expect(h.bars[6]).toMatchObject({ Passed: 1, Failed: 1 });
-    expect(h.bars[4]).toMatchObject({ Passed: 1, Failed: 0 });
-    expect(h.runs).toHaveLength(3);
+describe('runsByFile, fileStats and historyBars', () => {
+  const billing = { ...test, id: 'b', file: 'src/billing.test.ts', name: 'billing > adds tax' } as TestCase;
+  const now = Date.parse('2026-12-15T12:00:00');
+  const runs = [
+    run({ at: '2026-12-15T09:00:00', durationMs: 2000 }),
+    run({ at: '2026-12-15T08:00:00', outcome: 'failed', failures: ['auth.test.ts > x'], durationMs: 4000 }),
+    run({ at: '2026-12-13T09:00:00', command: 'npx vitest run billing.test.ts', durationMs: null }),
+  ];
+  const by = runsByFile(runs, 'p', [test, billing]);
+  it('gives each file the runs that ran it', () => {
+    expect(by.get(test.file)!.map((r) => r.outcome)).toEqual(['passed', 'failed']);
+    expect(by.get(billing.file)!.map((r) => r.outcome)).toEqual(['passed', 'passed', 'passed']);
+  });
+  it('counts them and their times', () => {
+    expect(fileStats(by.get(test.file)!)).toMatchObject({ runs: 2, passed: 1, failed: 1, timed: 2, totalMs: 6000, avgMs: 3000 });
+    expect(fileStats(by.get(billing.file)!)).toMatchObject({ runs: 3, timed: 2 });
+    expect(shortDuration(3000)).toBe('3 s');
+    expect(shortDuration(125_000)).toBe('2 min 5 s');
+    expect(shortDuration(7_500_000)).toBe('2 h 5 min');
+  });
+  it('counts runs per day of the period', () => {
+    const { bars, per } = historyBars(by.get(billing.file)!, 7, now);
+    expect(per).toBe('day');
+    expect(bars).toHaveLength(7);
+    expect(bars[6]).toMatchObject({ Passed: 2, Failed: 0 });
+    expect(bars[4]).toMatchObject({ Passed: 1 });
   });
 });
