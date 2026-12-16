@@ -33,6 +33,7 @@ import { linkTaskToWork, startTaskForStory } from './tasks';
 import { deliverProjectComments, taskReviewOrdersSafe } from './taskProjects';
 import { lockReviewOrdersSafe } from './lockReviews';
 import { taskEstimateOrdersSafe } from './taskPoints';
+import { withHeldLocks } from './testRuns';
 
 // A heartbeat doesn't rewrite an agent that reported this recently; it's already fresh.
 const FRESH_MS = 20_000;
@@ -367,5 +368,5 @@ async function storeTestRuns(ctx: Ctx, agent: Agent, runs: TestRunInput[], loop:
     loop,
     receivedAt,
   }));
-  await ctx.store.putTestRuns(stored);
+  await ctx.store.putTestRuns(await withHeldLocks(ctx, stored));
 }

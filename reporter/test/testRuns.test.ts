@@ -36,6 +36,22 @@ describe('which commands run tests', () => {
   });
 });
 
+describe('how long a run took', () => {
+  it("takes the time from the call to its result when the runner didn't say", () => {
+    const at = (id: string, ts: string, command: string) =>
+      JSON.stringify({ type: 'assistant', timestamp: ts, message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
+    const runs = scanTestRuns([at('t1', '2026-12-15T09:58:30.000Z', 'run_scenarios'), result('t1', '3 passed')]);
+    expect(runs[0]?.durationMs).toBe(90_000);
+  });
+  it('times Unreal automation from its log lines', () => {
+    const out = [
+      '[2026.12.15-10.00.00:000][  0]LogInit: Display: Starting',
+      '[2026.12.15-10.01.05:500][ 10]LogAutomationController: Display: Test Completed. Result={Success} Name={A} Path={Level.A}',
+    ].join('\n');
+    expect(readSummary(out)).toMatchObject({ passed: 1, durationMs: 65_500 });
+  });
+});
+
 describe('runs a script reported itself', () => {
   it('counts them once', () => {
     const lines = [call('t1', 'powershell -File Tools/run_scenarios.ps1'), result('t1', '3 passed\nReported: passed, 3 passed. It\'s on the Tests tab.')];

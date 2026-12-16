@@ -5,7 +5,7 @@
 
 import type { TestRun, TestRunsResponse } from '@agent-manager-delux/shared';
 import { Anchor, Badge, Code, Group, Loader, Paper, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, Tooltip } from '@mantine/core';
-import { IconChevronDown, IconChevronRight, IconCircleCheck, IconCircleX } from '@tabler/icons-react';
+import { IconChevronDown, IconChevronRight, IconCircleCheck, IconCircleX, IconLock } from '@tabler/icons-react';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { PageHeader } from '../components/PageHeader';
@@ -86,6 +86,28 @@ function Who({ run }: { run: TestRun }) {
         </Text>
       )}
     </Stack>
+  );
+}
+
+/** The lock the run held, linked to it on the Locks tab. */
+function Held({ run }: { run: TestRun }) {
+  const held = run.held;
+  if (!held) return null;
+  const name = held.lock ?? held.name;
+  const params = new URLSearchParams({ lock: name, ...(run.project ? { project: run.project } : {}) });
+  const waited = held.waitedMs ? ` It waited ${duration(held.waitedMs)} for it.` : '';
+  const label = held.lock
+    ? `Ran holding the lock "${held.lock}"${held.job ? ` (${held.loop}'s ${held.name} job)` : ''}.${waited}`
+    : `Ran in ${held.loop}'s ${held.name} job, whose lock has no name: jobs of that kind take turns.${waited}`;
+  return (
+    <Tooltip label={label} multiline maw={320} openDelay={300}>
+      <Anchor component={Link} to={`/locks?${params}`} size="xs" onClick={(e) => e.stopPropagation()}>
+        <Group gap={3} wrap="nowrap" component="span">
+          <IconLock size={12} aria-hidden />
+          {name}
+        </Group>
+      </Anchor>
+    </Tooltip>
   );
 }
 
@@ -313,7 +335,14 @@ export function TestsPage() {
                             <Table.Td>
                               <Who run={run} />
                             </Table.Td>
-                            <Table.Td style={{ whiteSpace: 'nowrap' }}>{duration(run.durationMs)}</Table.Td>
+                            <Table.Td style={{ whiteSpace: 'nowrap' }}>
+                              <Stack gap={0}>
+                                <Text span size="sm">
+                                  {duration(run.durationMs)}
+                                </Text>
+                                <Held run={run} />
+                              </Stack>
+                            </Table.Td>
                           </Table.Tr>
                           {expanded && (
                             <Table.Tr>

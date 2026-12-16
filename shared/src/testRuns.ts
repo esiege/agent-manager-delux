@@ -2,6 +2,9 @@
 // command that ran a test runner and the summary it printed) and sends them with the report that
 // ends the request; `agentctl tests add` reports one a script ran.
 
+import { LOOP_JOB_MAX_SECONDS } from './contract';
+import type { LockJob } from './locks';
+
 export const TEST_OUTCOMES = ['passed', 'failed'] as const;
 export type TestOutcome = (typeof TEST_OUTCOMES)[number];
 
@@ -38,6 +41,23 @@ export interface TestRunInput {
   excerpt: string | null;
   /** When it finished, ISO 8601. */
   at: string;
+  /** The queue job it ran in (`loop job queue` printed it; AGENT_MANAGER_JOB), when known. */
+  jobId?: string | null;
+  /** The lock it held, when the script named one and no job is known (AGENT_MANAGER_LOCK). */
+  lock?: string | null;
+}
+
+/** The lock a run held: the queue job it ran in. */
+export interface TestRunLock {
+  /** The job's id. */
+  job: string;
+  /** The job's kind ("Tests") and the lock it waited for, where the queue named one. */
+  name: string;
+  lock: string | null;
+  /** The loop that queued it. */
+  loop: string;
+  /** How long it waited for the lock before it ran; null when it was queued already running. */
+  waitedMs: number | null;
 }
 
 /** A stored run: the input, plus who ran it and where. */
@@ -53,7 +73,47 @@ export interface TestRun extends TestRunInput {
   story: string | null;
   /** The loop's title, when a loop's run ran it. */
   loop: string | null;
+  /** The lock it held while it ran, when it ran in a queue job (or the script named a lock). */
+  held?: TestRunLock | null;
   receivedAt: string;
+}
+
+/** A job counts as still holding its lock this long after a run that reported before the job said done. */
+const JOB_SLACK_MS = 2 * 60_000;
+
+/**
+ * The queue job a run ran in: the one it names, else a job on its PC (and project) that held its
+ * lock when the run ended, preferring its loop's, then a test job, then the latest to start.
+ */
+export function jobForRun(jobs: LockJob[], run: { at: string; jobId?: string | null; machine: string; project: string | null; loop: string | null }): LockJob | null {
+  if (run.jobId) {
+    const named = jobs.find((j) => j.id === run.jobId);
+    if (named) return named;
+  }
+  const at = Date.parse(run.at);
+  const held = jobs.filter((j) => {
+    if (j.machine !== run.machine || !j.startedAt) return false;
+    if (run.project && j.project && j.project !== run.project) return false;
+    const start = Date.parse(j.startedAt);
+    const end = j.endedAt ? Date.parse(j.endedAt) : start + LOOP_JOB_MAX_SECONDS * 1000;
+    return start <= at && at <= end + JOB_SLACK_MS;
+  });
+  if (!held.length) return null;
+  const score = (j: LockJob) => (run.loop && j.loop === run.loop ? 4 : 0) + (/test|scenario|spec/i.test(`${j.name} ${j.reason ?? ''}`) ? 2 : 0);
+  return held.sort((a, b) => score(b) - score(a) || Date.parse(b.startedAt!) - Date.parse(a.startedAt!))[0]!;
+}
+
+/** The lock a run held, from its job; and its time, from the job's, when the run gave none. */
+export function withHeldLock<T extends TestRun>(run: T, job: LockJob | null): T {
+  if (!job) return run.lock ? { ...run, held: { job: '', name: 'Tests', lock: run.lock, loop: run.loop ?? '', waitedMs: null } } : run;
+  const started = Date.parse(job.startedAt!);
+  const waited = started - Date.parse(job.queuedAt);
+  const ran = (job.endedAt ? Math.min(Date.parse(job.endedAt), Date.parse(run.at)) : Date.parse(run.at)) - started;
+  return {
+    ...run,
+    durationMs: run.durationMs ?? (ran > 0 ? ran : null),
+    held: { job: job.id, name: job.name, lock: job.lock ?? run.lock ?? null, loop: job.loop, waitedMs: waited > 1000 ? waited : null },
+  };
 }
 
 export interface TestRunsResponse {
@@ -117,6 +177,8 @@ export function readTestRuns(raw: unknown, warnings: string[], fallbackAt: strin
         : [],
       excerpt: cut(entry.excerpt, TEST_RUN_LIMITS.excerptLength),
       at,
+      jobId: cut(entry.jobId, 80),
+      lock: cut(entry.lock, 60),
     });
   }
   if (raw.length > TEST_RUN_LIMITS.perReport) warnings.push(`Only the first ${TEST_RUN_LIMITS.perReport} test runs were kept`);

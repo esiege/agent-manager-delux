@@ -41,7 +41,7 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { IconAlertTriangle, IconInfoCircle, IconLock, IconPencil } from '@tabler/icons-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { LockReviewButton } from '../components/LockReview';
 import { PageHeader } from '../components/PageHeader';
@@ -466,12 +466,22 @@ function WaitsTable({ waits }: { waits: LockWait[] }) {
   );
 }
 
-function LockCard({ lock, waits, total }: { lock: LockTotal; waits: LockWait[]; total: number }) {
+/** Whether a lock is the one a link names (?lock=, from the Tests tab): by its name, the queue's, or a kind of job. */
+function isLock(lock: LockTotal, name: string): boolean {
+  const n = name.toLowerCase();
+  return [lock.name, lock.lock, lock.job, ...lock.groups.flatMap((g) => [g.lock, g.job])].some((v) => v?.toLowerCase() === n);
+}
+
+function LockCard({ lock, waits, total, focused }: { lock: LockTotal; waits: LockWait[]; total: number; focused?: boolean }) {
   const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focused) ref.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [focused]);
   const mine = waits.filter((w) => lockKey(w) === lock.key);
   if (lock.waits === 0) return null;
   return (
-    <Paper withBorder radius="md" p="md">
+    <Paper ref={ref} withBorder radius="md" p="md" style={focused ? { borderColor: 'var(--mantine-color-blue-5)', boxShadow: '0 0 0 2px var(--mantine-color-blue-2)' } : undefined}>
       <Group justify="space-between" align="flex-start" wrap="nowrap">
         <div>
           <Group gap={8}>
@@ -922,6 +932,8 @@ function Gaps({ summary }: { summary: LockSummary }) {
 export function LocksPage() {
   const { params, update } = useUrlState();
   const project = params.get('project');
+  // A lock a link names (a test run on the Tests tab): shown highlighted.
+  const focusLock = params.get('lock');
   // The period as on the Tasks tab (1 h to a year, or a custom length); an old link's ?days=1|7|30 still works.
   const periodParam = params.get('period') ?? params.get('days');
   const period: TaskPeriod = useMemo(() => parsePeriod(periodParam) ?? parsePeriod(DEFAULT_PERIOD)!, [periodParam]);
@@ -1017,8 +1029,13 @@ export function LocksPage() {
               </Text>
             ) : (
               <Stack gap="md">
+                {focusLock && !summary.locks.some((l) => l.waits > 0 && isLock(l, focusLock)) && (
+                  <Text size="sm" c="dimmed">
+                    Nothing waited for “{focusLock}” in this period: the run had it to itself.
+                  </Text>
+                )}
                 {summary.locks.map((l) => (
-                  <LockCard key={l.key} lock={l} waits={summary.waits} total={summary.seconds} />
+                  <LockCard key={l.key} lock={l} waits={summary.waits} total={summary.seconds} focused={focusLock !== null && isLock(l, focusLock)} />
                 ))}
               </Stack>
             )}
