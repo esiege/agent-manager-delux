@@ -10,6 +10,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { PageHeader } from '../components/PageHeader';
 import { TestCatalog } from '../components/TestCatalog';
+import { TestReviewButton } from '../components/TestReview';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
@@ -154,7 +155,10 @@ function ProjectCards({ summaries, onPick }: { summaries: ProjectSummary[]; onPi
               </Text>
               <Outcome run={s.latest} />
             </Group>
-            <Counts run={s.latest} />
+            <Group justify="space-between" wrap="nowrap" gap="xs">
+              <Counts run={s.latest} />
+              {s.project !== NO_PROJECT && <TestReviewButton project={s.project} compact />}
+            </Group>
             <Text size="xs" c="dimmed" mt={4}>
               Latest <RelativeTime iso={s.latest.at} span size="xs" /> · {s.runs} run{s.runs === 1 ? '' : 's'}
               {s.failedRuns ? `, ${s.failedRuns} failed` : ', all passed'}
@@ -260,6 +264,7 @@ export function TestsPage() {
           onChange={(value) => update({ view: value === 'tests' ? 'tests' : null })}
         />
         <UpdatedAgo updatedAt={updatedAt} error={error} />
+        {project && project !== NO_PROJECT && <TestReviewButton project={project} />}
         <Select
           aria-label="Project"
           placeholder="All projects"

@@ -101,7 +101,7 @@ import { BUILT_UPDATE_LOG, noticeAfterUpdate, noticeDue, noticeText, parseUpdate
 import { ensureDaemon, runDaemon } from './daemon';
 import { signInReportCommand } from './signin';
 import { approvalsReportCommand } from './approvals';
-import { runLockReview, runReview, runTaskReview } from './review';
+import { runLockReview, runReview, runTaskReview, runTestReview } from './review';
 import { runChat } from './chat';
 import { runEstimate } from './estimate';
 import { fileSha256, lastAttempt } from './selfupdate';
@@ -2548,6 +2548,13 @@ async function main(argv: string[]): Promise<number> {
         await assetsCommand(args, loadConfig);
         return 0;
       case 'tests':
+        // Started by the heartbeat for a review of a project's tests: no session is calling.
+        if (positional[0] === 'review-run') {
+          const [, project, review] = positional;
+          if (!project || !review || !flags.cwd) throw new UsageError('Usage: agentctl tests review-run <project> <review id> --cwd <folder>');
+          await runTestReview(loadConfig(), project, review, flags.cwd);
+          return 0;
+        }
         await testsCommand(args, loadConfig, () => {
           const s = findCallingSession();
           return { agentId: s.agentId, agentName: s.name, project: s.project, story: readContext(s.sessionId).story ?? null };

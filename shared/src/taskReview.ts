@@ -139,6 +139,8 @@ export interface TaskProject {
   estimate?: TaskEstimateState;
   /** Reviews of its locks (lockReview.ts), newest first, the latest LOCK_REVIEW_LIMITS.reviewsKept. Missing until one is asked. */
   lockReviews?: import('./lockReview').LockReview[];
+  /** Reviews of its tests (testReview.ts), newest first, the latest TEST_REVIEW_LIMITS.reviewsKept. Missing until one is asked. */
+  testReviews?: import('./testReview').TestReview[];
   /** The person's latest request for a release now (Releases tab), on the project as a game. Missing until one is asked. */
   releaseRequest?: import('./releaseSettings').ReleaseRequest | null;
   /** Chat threads with the project's agent (chat.ts), newest first. Missing until a first question. */

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { checkRefs, digestRuns, digestText, extractJson, findClaude, reviewerEnv, reviewLockProjects, reviewTaskProjects, runLockReview, runTaskReview } from '../src/review';
+import { checkRefs, digestRuns, digestText, extractJson, findClaude, reviewerEnv, reviewLockProjects, reviewTaskProjects, reviewTestProjects, runLockReview, runTaskReview, runTestReview } from '../src/review';
 import { registryValue } from '../src/userVariable';
 
 const at = (minute: number, second = 0) => `2026-12-02T10:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}.000Z`;
@@ -183,5 +183,33 @@ describe("a review of a project's locks", () => {
     await reviewLockProjects(config, [{ project: 'No Such Project 7f3a', review: 'ab12cd34', agentId: 'pc/claude/none' }], async (args) => void started.push(args));
     expect(started).toEqual([]);
     expect(posted[0]).toMatchObject({ path: '/locks/review-launch', body: { status: 'failed', machine: 'pc' } });
+  });
+});
+
+describe("a review of a project's tests", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const config = { url: 'https://manager.test', key: 'k', machine: 'pc', messages: true };
+
+  it('runs the reviewer on the test job and sends its answer there, and acks its start on the test path', async () => {
+    const posted: { path: string; body: Record<string, unknown> }[] = [];
+    const got: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: { method?: string; body?: string }) => {
+      const path = url.replace('https://manager.test/api/v1', '');
+      if (!init?.method || init.method === 'GET') {
+        got.push(path);
+        return new Response(JSON.stringify({ review: { answer: null, failed: null }, prompt: 'Review the tests.', apiKey: null }), { status: 200 });
+      }
+      posted.push({ path, body: JSON.parse(init.body ?? '{}') as Record<string, unknown> });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    await runTestReview(config, 'Twisted Vanworld', 'ab12cd34', tmpdir(), async () => ({ text: '{"summary": "Steady tests."}', sessionId: 's1', usd: null, failed: null }));
+    expect(got).toEqual(['/tests/review-job?project=Twisted%20Vanworld&review=ab12cd34']);
+    expect(posted).toEqual([expect.objectContaining({ path: '/tests/review-answer', body: expect.objectContaining({ project: 'Twisted Vanworld', review: 'ab12cd34', answer: { summary: 'Steady tests.' } }) })]);
+
+    posted.length = 0;
+    const started: string[][] = [];
+    await reviewTestProjects(config, [{ project: 'No Such Project 7f3a', review: 'ab12cd34', agentId: 'pc/claude/none' }], async (args) => void started.push(args));
+    expect(started).toEqual([]);
+    expect(posted[0]).toMatchObject({ path: '/tests/review-launch', body: { status: 'failed', machine: 'pc' } });
   });
 });
