@@ -531,7 +531,11 @@ export const assetFile: Handler = async (req, ctx) => {
   const browser = Boolean(req.headers.get('sec-fetch-mode'));
   const signed =
     storageOf(asset) === 'manager' ? manager(ctx).readUrl(fileOf(asset.id), { contentType: asset.contentType, download: download ? asset.fileName : undefined, seconds: READ_SECONDS }) : null;
-  if (signed && (embedded || !browser)) return { status: 302, body: null, headers: { location: signed, 'cache-control': 'private, max-age=1800' } };
+  // Not kept by the browser: a kept redirect from a picture would send the same link, opened in a
+  // tab later, to the storage address that Chrome calls a dangerous site.
+  if (signed && (embedded || !browser)) {
+    return { status: 302, body: null, headers: { location: signed, 'cache-control': 'no-store', vary: 'sec-fetch-dest, sec-fetch-mode' } };
+  }
   const asked = Boolean(req.headers.get('range'));
   if (storageOf(asset) === 'drive' && download && !asked && browser && asset.bytes > SERVE_CHUNK) {
     return { status: 302, body: null, headers: { location: `https://drive.google.com/uc?${new URLSearchParams({ export: 'download', id: asset.driveFileId! }).toString()}` } };
@@ -555,6 +559,7 @@ async function serve(req: Req, get: (range?: MediaRange) => Promise<MediaFile | 
     'content-type': asset.contentType,
     'accept-ranges': 'bytes',
     'cache-control': 'private, max-age=86400, immutable',
+    vary: 'sec-fetch-dest, sec-fetch-mode',
     'content-security-policy': "default-src 'none'; sandbox",
     'content-disposition': download ? `attachment; filename*=UTF-8''${encodeURIComponent(asset.fileName)}` : 'inline',
     'x-content-type-options': 'nosniff',

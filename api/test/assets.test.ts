@@ -75,6 +75,8 @@ describe('assets', () => {
     const get = (extra: object) => call(assetFile, `/api/v1/assets/file?id=${asset.id}`, { owner: true, method: 'GET', ...extra });
     expect((await get({ fetch: { dest: 'image', mode: 'no-cors' } })).headers!.location).toBe('https://blob.test/signed');
     expect((await get({ fetch: { dest: 'video', mode: 'no-cors' } })).status).toBe(302);
+    // The browser doesn't keep the redirect, so the link opened in a tab later still asks the manager.
+    expect((await get({ fetch: { dest: 'image', mode: 'no-cors' } })).headers!['cache-control']).toBe('no-store');
     expect((await get({ key })).headers!.location).toBe('https://blob.test/signed');
     const tab = await get({ fetch: { dest: 'document', mode: 'navigate' } });
     expect(tab.status).toBe(200);
