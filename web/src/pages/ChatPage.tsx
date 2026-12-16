@@ -62,6 +62,7 @@ import { LoopTag } from '../components/LoopTag';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { api, assetFileUrl } from '../lib/api';
+import { downloadAsset } from '../lib/assetDownload';
 import { diffLines, foldDiff } from '../lib/diff';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { taskPath } from '../lib/tasks';
@@ -267,7 +268,7 @@ function AssetPreviews({ refs }: { refs: ChatRef[] }) {
                 {a.label}
                 {a.status ? ` · ${a.status}` : ''}
               </Text>
-              <Anchor href={assetFileUrl(a.id, true)} size="xs" aria-label={`Download ${a.label}`}>
+              <Anchor component="button" type="button" onClick={() => void downloadAsset(a.id, a.label)} size="xs" aria-label={`Download ${a.label}`}>
                 <IconDownload size={12} aria-hidden />
               </Anchor>
             </Group>

@@ -65,6 +65,7 @@ import { PageHeader } from '../components/PageHeader';
 import { PictureViewer } from '../components/PictureViewer';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { api, assetFileUrl } from '../lib/api';
+import { downloadAsset } from '../lib/assetDownload';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
 
@@ -347,7 +348,7 @@ function AssetMenu({ asset, onEdit, onMove, onDelete }: { asset: Asset; onEdit: 
         <Menu.Item leftSection={<IconFolderSymlink size={14} />} onClick={onMove}>
           Move to folder
         </Menu.Item>
-        <Menu.Item leftSection={<IconDownload size={14} />} component="a" href={assetFileUrl(asset.id, true)}>
+        <Menu.Item leftSection={<IconDownload size={14} />} onClick={() => void downloadAsset(asset.id, asset.name, asset.bytes)}>
           Download ({fileSize(asset.bytes)})
         </Menu.Item>
         <Menu.Item
@@ -1071,7 +1072,7 @@ export function AssetsPage() {
                       onOpen={() => {
                         if (a.kind === 'video') setVideo(a);
                         else if (a.kind === 'image') setPictureAt(pictures.indexOf(a));
-                        else window.location.href = assetFileUrl(a.id, true);
+                        else void downloadAsset(a.id, a.name, a.bytes);
                       }}
                       onEdit={() => setEditing(a)}
                       onDelete={() => void remove(a)}
@@ -1101,7 +1102,7 @@ export function AssetsPage() {
             <video src={assetFileUrl(video.id)} controls autoPlay playsInline style={{ width: '100%', maxHeight: '75vh', background: '#000', borderRadius: 4 }} />
             <Group justify="space-between">
               <Meta asset={video} />
-              <Button size="xs" variant="default" component="a" href={assetFileUrl(video.id, true)} leftSection={<IconDownload size={14} />}>
+              <Button size="xs" variant="default" onClick={() => void downloadAsset(video.id, video.name, video.bytes)} leftSection={<IconDownload size={14} />}>
                 Download
               </Button>
             </Group>
