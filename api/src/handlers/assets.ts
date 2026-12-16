@@ -14,6 +14,7 @@ import {
   cleanCategory,
   defaultAssetCategory,
   type Asset,
+  type AssetFolderResponse,
   type AssetMoveResponse,
   type AssetsResponse,
   type AssetStorage,
@@ -103,11 +104,19 @@ function duration(b: Record<string, unknown>): number | undefined {
   return Math.round(v * 10) / 10;
 }
 
+/** Every folder (category): the ones files are in, and the empty ones kept on the settings; A to Z. */
+async function allFolders(ctx: Ctx, rec?: AssetStorageRecord): Promise<string[]> {
+  const kept = (rec ?? (await loadStorage(ctx))).folders ?? [];
+  const used = (await ctx.store.listAssets()).map((a) => a.category);
+  const out = new Map<string, string>();
+  for (const name of [...used, ...kept]) if (!out.has(name.toLowerCase())) out.set(name.toLowerCase(), name);
+  return [...out.values()].sort((a, b) => a.localeCompare(b));
+}
+
 /** The category as written, or the spelling of one already in use that differs only in case. */
 async function category(ctx: Ctx, value: string | undefined, fallback: string): Promise<string> {
   const clean = cleanCategory(value ?? '') || fallback;
-  const existing = (await ctx.store.listAssets()).find((a) => a.category.toLowerCase() === clean.toLowerCase());
-  return existing?.category ?? clean;
+  return (await allFolders(ctx)).find((f) => f.toLowerCase() === clean.toLowerCase()) ?? clean;
 }
 
 async function roomForOne(ctx: Ctx) {
@@ -161,8 +170,73 @@ export const listAssets: Handler = async (req, ctx) => {
     assets,
     storage: rec.use === 'drive' && driveFor(rec) ? 'drive' : !ctx.assetMedia ? null : ctx.assetMedia instanceof BlobMediaStore ? 'azure' : 'folder',
     drive: driveSummary(rec),
+    folders: await allFolders(ctx, rec),
   };
   return ok(res);
+};
+
+/**
+ * POST /api/v1/assets/folder {name, renameTo?, remove?}: makes a folder (kept while empty; in Drive,
+ * a subfolder), renames one with its files, or deletes an empty one.
+ */
+export const assetFolder: Handler = async (req, ctx) => {
+  await writer(req, ctx);
+  const b = obj(readJson(req, MAX_BODY));
+  const asked = cleanCategory(text(b, 'name', ASSET_LIMITS.categoryLength) ?? '');
+  if (!asked) throw new HttpError(400, 'Name the folder');
+  const rec = await loadStorage(ctx);
+  const folders = await allFolders(ctx, rec);
+  const same = (x: string, y: string) => x.toLowerCase() === y.toLowerCase();
+  const existing = folders.find((f) => same(f, asked));
+  const drive = driveFor(rec);
+  const keep = async (list: string[]) => {
+    rec.folders = [...new Set(list)].sort((x, y) => x.localeCompare(y)).slice(0, 500);
+    await ctx.store.putAssetStorage(rec);
+  };
+
+  if (b.remove === true) {
+    if (!existing) throw new HttpError(404, 'No such folder');
+    if ((await ctx.store.listAssets()).some((a) => a.category === existing)) throw new HttpError(409, 'Move or delete its files first: only an empty folder can be deleted');
+    if (drive) {
+      await withDrive(ctx, async () => {
+        const id = await drive.client.findFolder(existing, drive.folderId);
+        if (id && (await drive.client.isEmpty(id))) await drive.client.trash(id);
+      });
+    }
+    await keep((rec.folders ?? []).filter((f) => !same(f, existing)));
+    return ok({ folders: await allFolders(ctx, rec), name: null } satisfies AssetFolderResponse);
+  }
+
+  if (typeof b.renameTo === 'string') {
+    if (!existing) throw new HttpError(404, 'No such folder');
+    const to = cleanCategory(b.renameTo);
+    if (!to) throw new HttpError(400, 'Name the folder');
+    // Into a folder that's already there (other than by case): the two become one.
+    const target = folders.find((f) => same(f, to) && !same(f, existing)) ?? to;
+    const stamp = ctx.now().toISOString();
+    for (const a of (await ctx.store.listAssets()) as Stored[]) {
+      if (a.category !== existing) continue;
+      if (drive && storageOf(a) === 'drive' && a.driveFileId) {
+        await withDrive(ctx, async () => drive.client.moveTo(a.driveFileId!, await categoryFolder(drive, target)));
+      }
+      await ctx.store.putAsset({ ...a, category: target, updatedAt: stamp });
+    }
+    if (drive) {
+      await withDrive(ctx, async () => {
+        await categoryFolder(drive, target);
+        const old = await drive.client.findFolder(existing, drive.folderId);
+        if (old && existing !== target && (await drive.client.isEmpty(old))) await drive.client.trash(old);
+      });
+    }
+    await keep([...(rec.folders ?? []).filter((f) => !same(f, existing)), target]);
+    return ok({ folders: await allFolders(ctx, rec), name: target } satisfies AssetFolderResponse);
+  }
+
+  const name = existing ?? asked;
+  if (!existing && folders.length >= 500) throw new HttpError(409, 'That is too many folders');
+  if (drive) await withDrive(ctx, async () => categoryFolder(drive, name));
+  await keep([...(rec.folders ?? []), name]);
+  return ok({ folders: await allFolders(ctx, rec), name } satisfies AssetFolderResponse);
 };
 
 /**

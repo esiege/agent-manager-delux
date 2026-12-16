@@ -27,6 +27,8 @@ import {
   type AlertsResponse,
   type AssetCreateInput,
   type AssetFromFeedbackInput,
+  type AssetFolderInput,
+  type AssetFolderResponse,
   type AssetMoveResponse,
   type AssetStorageInput,
   type AssetStorageView,
@@ -315,6 +317,8 @@ export const api = {
   deleteAsset: (id: string) => request<{ ok: true }>('/assets/delete', { method: 'POST', body: { id } }),
   /** Moves one part of an asset's file to the storage Settings picks; call again until done. */
   moveAsset: (id: string) => request<AssetMoveResponse>('/assets/move', { method: 'POST', body: { id } }),
+  /** Makes, renames (moving its files) or deletes (when empty) a folder. */
+  assetFolder: (input: AssetFolderInput) => request<AssetFolderResponse>('/assets/folder', { method: 'POST', body: input }),
   assetStorage: (signal?: AbortSignal) => request<AssetStorageView>('/assets/storage', { signal }),
   saveAssetStorage: (input: AssetStorageInput) => request<AssetStorageView>('/assets/storage', { method: 'POST', body: input }),
   /** Reads the Drive folder now, for files added there. */

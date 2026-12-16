@@ -262,6 +262,10 @@ export async function syncDrive(ctx: Ctx, rec: AssetStorageRecord, force = true)
   for (const a of assets) {
     if (storageOf(a) === 'drive' && a.status === 'ready' && a.driveFileId && !a.moving && !seen.has(a.driveFileId)) await ctx.store.deleteAsset(a.id);
   }
+  // Its subfolders are folders here too, empty ones included.
+  const kept = new Map((rec.folders ?? []).map((f) => [f.toLowerCase(), f]));
+  for (const name of tree.folders.values()) if (!kept.has(name.toLowerCase())) kept.set(name.toLowerCase(), name);
+  rec.folders = [...kept.values()].sort((a, b) => a.localeCompare(b)).slice(0, 500);
   rec.drive = { ...rec.drive, syncedAt: stamp, error: null };
   await ctx.store.putAssetStorage(rec);
 }

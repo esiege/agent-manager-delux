@@ -10,8 +10,8 @@ import type { Config } from './config';
 import { get, post, postFile, SendError } from './send';
 
 export const ASSETS_USAGE =
-  'Usage: agentctl assets [list] [--category <name>] [--kind audio|video|image|other] [--game <name>] [--json] | ' +
-  'assets get <id> [--save <folder>] | assets add <file> [--category <name>] [--name "<name>"] [--game <name>]';
+  'Usage: agentctl assets [list] [--folder <name>] [--kind audio|video|image|other] [--game <name>] [--json] | ' +
+  'assets get <id> [--save <folder>] | assets add <file> [--folder <name>] [--name "<name>"] [--game <name>]';
 
 const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
@@ -62,7 +62,9 @@ export async function downloadAsset(config: Config, id: string, total: number): 
 }
 
 export async function assetsCommand(args: ParsedArgs, config: () => Config): Promise<void> {
-  const { positional, flags } = args;
+  const { positional } = args;
+  // The tab calls categories folders: --folder is another name for --category.
+  const flags = args.flags.folder && !args.flags.category ? { ...args.flags, category: args.flags.folder } : args.flags;
   const [verb = 'list', ...rest] = positional;
 
   if (verb === 'list') {
@@ -80,7 +82,7 @@ export async function assetsCommand(args: ParsedArgs, config: () => Config): Pro
       return;
     }
     if (assets.length === 0) {
-      console.log('No assets match. The person adds them on the Assets tab; add one with: agentctl assets add <file> --category <name>');
+      console.log('No assets match. The person adds them on the Assets tab; add one with: agentctl assets add <file> --folder <name>');
       return;
     }
     for (const a of assets) console.log(assetLine(a));

@@ -17,6 +17,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   Chip,
   CloseButton,
   Group,
@@ -42,6 +43,9 @@ import {
   IconDots,
   IconDownload,
   IconFile,
+  IconFolder,
+  IconFolderPlus,
+  IconFolderSymlink,
   IconLink,
   IconMusic,
   IconPencil,
@@ -66,6 +70,15 @@ import { usePolling } from '../lib/usePolling';
 
 const load = (signal: AbortSignal) => api.assets(signal);
 const ALL = '*';
+/** What assets being dragged carry: their ids. */
+const DRAG_TYPE = 'application/x-am-assets';
+
+/** Picking assets to move together, and dragging them to a folder. */
+interface Picking {
+  picked: Set<string>;
+  toggle: (id: string) => void;
+  dragStart: (e: DragEvent, id: string) => void;
+}
 
 function fileSize(bytes: number): string {
   if (bytes === 0) return '0 KB';
@@ -319,7 +332,7 @@ function MusicBar({ track, list, onTrack, playing, onPlaying, audio }: {
 
 // ---- One asset ----
 
-function AssetMenu({ asset, onEdit, onDelete }: { asset: Asset; onEdit: () => void; onDelete: () => void }) {
+function AssetMenu({ asset, onEdit, onMove, onDelete }: { asset: Asset; onEdit: () => void; onMove: () => void; onDelete: () => void }) {
   return (
     <Menu position="bottom-end" withinPortal>
       <Menu.Target>
@@ -330,6 +343,9 @@ function AssetMenu({ asset, onEdit, onDelete }: { asset: Asset; onEdit: () => vo
       <Menu.Dropdown onClick={(e) => e.stopPropagation()}>
         <Menu.Item leftSection={<IconPencil size={14} />} onClick={onEdit}>
           Edit
+        </Menu.Item>
+        <Menu.Item leftSection={<IconFolderSymlink size={14} />} onClick={onMove}>
+          Move to folder
         </Menu.Item>
         <Menu.Item leftSection={<IconDownload size={14} />} component="a" href={assetFileUrl(asset.id, true)}>
           Download ({fileSize(asset.bytes)})
@@ -363,11 +379,29 @@ function Meta({ asset }: { asset: Asset }) {
   );
 }
 
-function SoundRow({ asset, player, list, onEdit, onDelete }: { asset: Asset; player: Player; list: Asset[]; onEdit: () => void; onDelete: () => void }) {
+function SoundRow({ asset, player, list, picking, onEdit, onMove, onDelete }: {
+  asset: Asset;
+  player: Player;
+  list: Asset[];
+  picking: Picking;
+  onEdit: () => void;
+  onMove: () => void;
+  onDelete: () => void;
+}) {
   const on = player.current?.id === asset.id;
+  const picked = picking.picked.has(asset.id);
   return (
-    <Paper withBorder p={6} radius="md" bg={on ? 'var(--mantine-color-blue-light)' : undefined}>
+    <Paper
+      withBorder
+      p={6}
+      radius="md"
+      bg={on ? 'var(--mantine-color-blue-light)' : undefined}
+      draggable
+      onDragStart={(e) => picking.dragStart(e, asset.id)}
+      style={{ outline: picked ? '2px solid var(--mantine-color-blue-filled)' : undefined }}
+    >
       <Group gap="sm" wrap="nowrap">
+        <Checkbox size="xs" checked={picked} onChange={() => picking.toggle(asset.id)} aria-label={`Pick ${asset.name}`} />
         <ActionIcon
           radius="xl"
           size="lg"
@@ -390,16 +424,38 @@ function SoundRow({ asset, player, list, onEdit, onDelete }: { asset: Asset; pla
             </Badge>
           ))}
         </Group>
-        <AssetMenu asset={asset} onEdit={onEdit} onDelete={onDelete} />
+        <AssetMenu asset={asset} onEdit={onEdit} onMove={onMove} onDelete={onDelete} />
       </Group>
     </Paper>
   );
 }
 
-function Tile({ asset, onOpen, onEdit, onDelete }: { asset: Asset; onOpen: () => void; onEdit: () => void; onDelete: () => void }) {
+function Tile({ asset, picking, onOpen, onEdit, onMove, onDelete }: {
+  asset: Asset;
+  picking: Picking;
+  onOpen: () => void;
+  onEdit: () => void;
+  onMove: () => void;
+  onDelete: () => void;
+}) {
   const src = assetFileUrl(asset.id);
+  const picked = picking.picked.has(asset.id);
   return (
-    <Card withBorder padding={0} radius="md">
+    <Card
+      withBorder
+      padding={0}
+      radius="md"
+      draggable
+      onDragStart={(e) => picking.dragStart(e, asset.id)}
+      style={{ position: 'relative', outline: picked ? '2px solid var(--mantine-color-blue-filled)' : undefined }}
+    >
+      <Checkbox
+        size="xs"
+        checked={picked}
+        onChange={() => picking.toggle(asset.id)}
+        aria-label={`Pick ${asset.name}`}
+        style={{ position: 'absolute', top: 6, left: 6, zIndex: 2 }}
+      />
       <UnstyledButton onClick={onOpen} aria-label={`Open ${asset.name}`} style={{ display: 'block', position: 'relative', aspectRatio: '16 / 10', overflow: 'hidden', background: 'var(--mantine-color-dark-7)' }}>
         {asset.kind === 'image' ? (
           <img src={src} alt={asset.name} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
@@ -419,7 +475,7 @@ function Tile({ asset, onOpen, onEdit, onDelete }: { asset: Asset; onOpen: () =>
           </Text>
           <Meta asset={asset} />
         </Stack>
-        <AssetMenu asset={asset} onEdit={onEdit} onDelete={onDelete} />
+        <AssetMenu asset={asset} onEdit={onEdit} onMove={onMove} onDelete={onDelete} />
       </Group>
     </Card>
   );
@@ -448,12 +504,12 @@ function EditAsset({ asset, categories, projects, onClose, onSaved }: { asset: A
     <Modal opened onClose={onClose} title="Edit asset">
       <Stack gap="sm">
         <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={ASSET_LIMITS.nameLength} />
-        <Autocomplete label="Category" description="Pick one, or type a new one" data={categories} value={category} onChange={setCategory} maxLength={ASSET_LIMITS.categoryLength} />
+        <Autocomplete label="Folder" description="Pick one, or type a new one" data={categories} value={category} onChange={setCategory} maxLength={ASSET_LIMITS.categoryLength} />
         <Autocomplete label="Project" description="The game it's for; empty for any" data={projects} value={project} onChange={setProject} maxLength={ASSET_LIMITS.projectLength} />
         <TagsInput label="Tags" value={tags} onChange={setTags} maxTags={ASSET_LIMITS.tags} clearable />
         <Textarea label="Notes" autosize minRows={2} value={notes} onChange={(e) => setNotes(e.currentTarget.value)} maxLength={ASSET_LIMITS.notesLength} />
         <Text size="xs" c="dimmed">
-          {asset.storage === 'drive' ? 'In Google Drive: a new category moves the file to that subfolder. ' : ''}
+          {asset.storage === 'drive' ? 'In Google Drive: another folder moves the file to that subfolder. ' : ''}
           {asset.fileName} · {asset.contentType} · added by {asset.by} on {new Date(asset.createdAt).toLocaleDateString()}
           {asset.source.type === 'feedback' ? ` · from the feedback request "${asset.source.title}"` : ''}
         </Text>
@@ -468,6 +524,102 @@ function EditAsset({ asset, categories, projects, onClose, onSaved }: { asset: A
       </Stack>
     </Modal>
   );
+}
+
+/** Moves picked assets to a folder, made when it's new. */
+function MoveAssets({ ids, folders, onClose, onMove }: { ids: string[]; folders: string[]; onClose: () => void; onMove: (folder: string) => Promise<void> }) {
+  const [folder, setFolder] = useState('');
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    try {
+      await onMove(folder.trim());
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal opened onClose={onClose} title={ids.length === 1 ? 'Move to folder' : `Move ${ids.length} files to folder`}>
+      <Stack gap="sm">
+        <Autocomplete
+          label="Folder"
+          description="Pick one, or type a new one"
+          data={folders}
+          value={folder}
+          onChange={setFolder}
+          maxLength={ASSET_LIMITS.categoryLength}
+          data-autofocus
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && folder.trim()) void go();
+          }}
+        />
+        <Group justify="flex-end">
+          <Button variant="default" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={go} loading={busy} disabled={!folder.trim()}>
+            Move
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+/** Names a new folder, or a folder's new name. */
+function NameFolder({ renaming, onClose, onDone }: { renaming: string | null; onClose: () => void; onDone: (name: string | null) => void }) {
+  const [name, setName] = useState(renaming ?? '');
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const res = renaming ? await api.assetFolder({ name: renaming, renameTo: name }) : await api.assetFolder({ name });
+      onDone(res.name);
+      onClose();
+    } catch (e) {
+      notifyError(e, renaming ? "Couldn't rename the folder" : "Couldn't make the folder");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal opened onClose={onClose} title={renaming ? `Rename "${renaming}"` : 'New folder'}>
+      <Stack gap="sm">
+        <TextInput
+          label="Name"
+          value={name}
+          onChange={(e) => setName(e.currentTarget.value)}
+          maxLength={ASSET_LIMITS.categoryLength}
+          data-autofocus
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && name.trim()) void save();
+          }}
+        />
+        {renaming && (
+          <Text size="xs" c="dimmed">
+            Its files move along. The name of another folder puts the two together.
+          </Text>
+        )}
+        <Group justify="flex-end">
+          <Button variant="default" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={save} loading={busy} disabled={!name.trim() || name.trim() === renaming}>
+            {renaming ? 'Rename' : 'Make folder'}
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+/** A name for a pasted picture, which comes as "image.png". */
+function pastedName(file: File): string {
+  const at = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const ext = (file.type.split('/')[1] ?? 'png').replace('jpeg', 'jpg').replace(/\W.*$/, '');
+  return `Pasted ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.${pad(at.getSeconds())}.${ext}`;
 }
 
 // ---- The page ----
@@ -486,13 +638,24 @@ export function AssetsPage() {
   const [trackList, setTrackList] = useState<Asset[]>([]);
   const [playing, setPlaying] = useState(false);
   const [dragging, setDragging] = useState(false);
+  /** The folder something is being dragged over. */
+  const [dropOn, setDropOn] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const [moving, setMoving] = useState<string[] | null>(null);
+  /** The folder dialog: a new folder (''), or the folder being renamed. */
+  const [naming, setNaming] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   const picker = useRef<HTMLInputElement | null>(null);
+  /** The folder the file picker adds to; undefined: the one picked above, if any. */
+  const pickInto = useRef<string | undefined>(undefined);
 
   const all = useMemo(() => data?.assets ?? [], [data]);
   const ready = useMemo(() => all.filter((a) => a.status === 'ready'), [all]);
   const stuck = useMemo(() => all.filter((a) => a.status === 'uploading' && Date.now() - Date.parse(a.createdAt) > 3_600_000), [all]);
-  const categories = useMemo(() => [...new Set(ready.map((a) => a.category))].sort((a, b) => a.localeCompare(b)), [ready]);
+  const categories = useMemo(
+    () => [...new Set([...(data?.folders ?? []), ...ready.map((a) => a.category)])].sort((a, b) => a.localeCompare(b)),
+    [data, ready],
+  );
   const projects = useMemo(() => [...new Set(ready.map((a) => a.project).filter((p): p is string => Boolean(p)))].sort(), [ready]);
 
   const shown = useMemo(() => {
@@ -508,11 +671,14 @@ export function AssetsPage() {
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   }, [ready, kind, category, project, search]);
 
+  const filtering = kind !== ALL || project !== ALL || search.trim() !== '';
   const groups = useMemo(() => {
     const by = new Map<string, Asset[]>();
+    // Empty folders show too, unless a filter is on.
+    if (!filtering) for (const f of categories) if (category === ALL || f === category) by.set(f, []);
     for (const a of shown) by.set(a.category, [...(by.get(a.category) ?? []), a]);
     return [...by.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [shown]);
+  }, [shown, filtering, categories, category]);
   const pictures = useMemo(() => shown.filter((a) => a.kind === 'image'), [shown]);
   const counts = useMemo(() => {
     const c = new Map<string, number>();
@@ -541,18 +707,115 @@ export function AssetsPage() {
     }
   };
 
-  const addFiles = (files: File[]) => add(files, category === ALL ? undefined : category, project === ALL ? undefined : project);
+  const addFiles = (files: File[], into?: string) => add(files, into ?? (category === ALL ? undefined : category), project === ALL ? undefined : project);
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setDragging(false);
+    setDropOn(null);
     addFiles([...e.dataTransfer.files]);
   };
+
+  // A picture pasted on the page (a snip, a copied image) is added like a dropped file.
+  const pasteInto = useRef(addFiles);
+  pasteInto.current = addFiles;
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.closest('input, textarea, [contenteditable="true"]') || t.isContentEditable)) return;
+      const files = [...(e.clipboardData?.files ?? [])];
+      if (!files.length) return;
+      e.preventDefault();
+      pasteInto.current(files.map((f) => (f.type.startsWith('image/') && /^image\.\w+$/i.test(f.name) ? new File([f], pastedName(f), { type: f.type }) : f)));
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
+
+  const picking: Picking = {
+    picked,
+    toggle: (id) =>
+      setPicked((p) => {
+        const next = new Set(p);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }),
+    dragStart: (e, id) => {
+      const ids = picked.has(id) ? [...picked] : [id];
+      e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
+      e.dataTransfer.effectAllowed = 'move';
+    },
+  };
+
+  const moveTo = async (ids: string[], folder: string) => {
+    const going = ids.map((id) => ready.find((a) => a.id === id)).filter((a): a is Asset => Boolean(a) && a!.category !== folder);
+    let done = 0;
+    try {
+      for (const a of going) {
+        await api.updateAsset({ id: a.id, category: folder });
+        done++;
+      }
+      if (going.length) notifySuccess(`Moved ${going.length === 1 ? `"${going[0]!.name}"` : `${going.length} files`} to ${folder}`);
+      setPicked(new Set());
+    } catch (e) {
+      notifyError(e, done ? `Moved ${done} of ${going.length}, then stopped` : "Couldn't move the files");
+    } finally {
+      refresh();
+    }
+  };
+
+  const removeFolder = async (name: string) => {
+    if (!window.confirm(`Delete the empty folder "${name}"?`)) return;
+    try {
+      await api.assetFolder({ name, remove: true });
+      if (category === name) setCategory(ALL);
+      refresh();
+    } catch (e) {
+      notifyError(e, "Couldn't delete the folder");
+    }
+  };
+
+  /** Lets a folder (a section or a chip) take dragged assets, and, for a section, files from the computer. */
+  const dropTarget = (folder: string, files: boolean) => ({
+    onDragOver: (e: DragEvent) => {
+      const types = [...e.dataTransfer.types];
+      if (!types.includes(DRAG_TYPE) && !(files && types.includes('Files'))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setDragging(false);
+      setDropOn(folder);
+    },
+    onDrop: (e: DragEvent) => {
+      const ids = e.dataTransfer.getData(DRAG_TYPE);
+      if (!ids && !(files && e.dataTransfer.files.length)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setDropOn(null);
+      setDragging(false);
+      if (ids) void moveTo(JSON.parse(ids) as string[], folder);
+      else addFiles([...e.dataTransfer.files], folder);
+    },
+  });
+
+  useEffect(() => {
+    const end = () => {
+      setDropOn(null);
+      setDragging(false);
+    };
+    window.addEventListener('dragend', end);
+    window.addEventListener('drop', end);
+    return () => {
+      window.removeEventListener('dragend', end);
+      window.removeEventListener('drop', end);
+    };
+  }, []);
 
   const totalBytes = ready.reduce((sum, a) => sum + a.bytes, 0);
 
   return (
     <div
       onDragOver={(e) => {
+        setDropOn(null);
         if (![...e.dataTransfer.types].includes('Files')) return;
         e.preventDefault();
         setDragging(true);
@@ -565,7 +828,17 @@ export function AssetsPage() {
     >
       <PageHeader title="Assets">
         <TextInput leftSection={<IconSearch size={14} />} placeholder="Search names, tags, notes" value={search} onChange={(e) => setSearch(e.currentTarget.value)} w={240} />
-        <Button leftSection={<IconCloudUpload size={16} />} onClick={() => picker.current?.click()} disabled={data?.storage === null}>
+        <Button variant="default" leftSection={<IconFolderPlus size={16} />} onClick={() => setNaming('')}>
+          New folder
+        </Button>
+        <Button
+          leftSection={<IconCloudUpload size={16} />}
+          onClick={() => {
+            pickInto.current = undefined;
+            picker.current?.click();
+          }}
+          disabled={data?.storage === null}
+        >
           Add files
         </Button>
         <input
@@ -574,7 +847,7 @@ export function AssetsPage() {
           multiple
           hidden
           onChange={(e) => {
-            addFiles([...(e.currentTarget.files ?? [])]);
+            addFiles([...(e.currentTarget.files ?? [])], pickInto.current);
             e.currentTarget.value = '';
           }}
         />
@@ -635,14 +908,16 @@ export function AssetsPage() {
           <Chip.Group multiple={false} value={category} onChange={setCategory}>
             <Group gap={6}>
               <Chip size="xs" value={ALL}>
-                Every category
+                Every folder
               </Chip>
               {categories
-                .filter((c) => (counts.get(c) ?? 0) > 0 || c === category)
+                .filter((c) => !filtering || (counts.get(c) ?? 0) > 0 || c === category)
                 .map((c) => (
-                  <Chip key={c} size="xs" value={c}>
-                    {c} ({counts.get(c) ?? 0})
-                  </Chip>
+                  <span key={c} {...dropTarget(c, false)} style={{ borderRadius: 16, outline: dropOn === c ? '2px dashed var(--mantine-color-blue-filled)' : undefined }}>
+                    <Chip size="xs" value={c}>
+                      {c} ({counts.get(c) ?? 0})
+                    </Chip>
+                  </span>
                 ))}
             </Group>
           </Chip.Group>
@@ -651,13 +926,13 @@ export function AssetsPage() {
 
       {error && !data && <LoadError message={error.message} onRetry={refresh} />}
       {!data && loading && <TableSkeleton rows={6} />}
-      {data && ready.length === 0 && uploads.length === 0 && (
+      {data && ready.length === 0 && categories.length === 0 && uploads.length === 0 && (
         <EmptyState title="No assets yet">
-          Drop music, sound effects, pictures or videos anywhere on this page, or use Add files. Each file lands in a category (music, sound effects, videos,
-          pictures) that you can rename or change. On the Feedback tab, "Keep as asset" saves a recorded clip here for good.
+          Drop music, sound effects, pictures or videos anywhere on this page, paste a picture, or use Add files. Each file lands in a folder (music, sound
+          effects, videos, pictures) that you can rename or change. On the Feedback tab, "Keep as asset" saves a recorded clip here for good.
         </EmptyState>
       )}
-      {data && ready.length > 0 && shown.length === 0 && <EmptyState title="Nothing matches">Try another category, kind or search.</EmptyState>}
+      {data && ready.length > 0 && shown.length === 0 && filtering && <EmptyState title="Nothing matches">Try another folder, kind or search.</EmptyState>}
 
       {stuck.length > 0 && (
         <Alert color="gray" mb="md" title={`${stuck.length} upload${stuck.length > 1 ? 's' : ''} didn't finish`}>
@@ -671,14 +946,48 @@ export function AssetsPage() {
         </Alert>
       )}
 
+      {picked.size > 0 && (
+        <Paper
+          withBorder
+          shadow="sm"
+          radius="md"
+          p="xs"
+          mb="md"
+          style={{ position: 'sticky', top: 'calc(var(--app-shell-header-height, 0px) + 8px)', zIndex: 20 }}
+        >
+          <Group gap="sm">
+            <Text size="sm" fw={600}>
+              {picked.size} picked
+            </Text>
+            <Button size="xs" leftSection={<IconFolderSymlink size={14} />} onClick={() => setMoving([...picked])}>
+              Move to folder
+            </Button>
+            <Text size="xs" c="dimmed" visibleFrom="sm">
+              or drag them onto a folder
+            </Text>
+            <Button size="xs" variant="subtle" color="gray" onClick={() => setPicked(new Set())} ml="auto">
+              Clear
+            </Button>
+          </Group>
+        </Paper>
+      )}
+
       <Stack gap="lg">
         {groups.map(([name, items]) => {
           const sounds = items.filter((a) => a.kind === 'audio');
           const tiles = items.filter((a) => a.kind !== 'audio');
           return (
-            <section key={name}>
+            <section
+              key={name}
+              {...dropTarget(name, data?.storage !== null)}
+              style={{
+                borderRadius: 8,
+                outline: dropOn === name ? '2px dashed var(--mantine-color-blue-filled)' : undefined,
+                outlineOffset: 6,
+              }}
+            >
               <Group gap="xs" mb="xs">
-                {sounds.length > 0 && tiles.length === 0 && <IconMusic size={18} aria-hidden />}
+                {sounds.length > 0 && tiles.length === 0 ? <IconMusic size={18} aria-hidden /> : <IconFolder size={18} aria-hidden />}
                 <Title order={2} size="h4">
                   {name}
                 </Title>
@@ -690,11 +999,64 @@ export function AssetsPage() {
                     Play all
                   </Button>
                 )}
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  leftSection={<IconCloudUpload size={12} />}
+                  disabled={data?.storage === null}
+                  onClick={() => {
+                    pickInto.current = name;
+                    picker.current?.click();
+                  }}
+                >
+                  Add files
+                </Button>
+                <Menu position="bottom-start" withinPortal>
+                  <Menu.Target>
+                    <ActionIcon variant="subtle" color="gray" size="sm" aria-label={`More for the folder ${name}`}>
+                      <IconDots size={14} />
+                    </ActionIcon>
+                  </Menu.Target>
+                  <Menu.Dropdown>
+                    <Menu.Item leftSection={<IconPencil size={14} />} onClick={() => setNaming(name)}>
+                      Rename folder
+                    </Menu.Item>
+                    <Menu.Item
+                      leftSection={<IconTrash size={14} />}
+                      color="red"
+                      disabled={ready.some((a) => a.category === name)}
+                      onClick={() => void removeFolder(name)}
+                    >
+                      Delete folder{ready.some((a) => a.category === name) ? ' (only when empty)' : ''}
+                    </Menu.Item>
+                  </Menu.Dropdown>
+                </Menu>
+                {dropOn === name && (
+                  <Text size="sm" c="blue">
+                    Drop to put it here
+                  </Text>
+                )}
               </Group>
+              {items.length === 0 && (
+                <Paper withBorder radius="md" p="md" style={{ borderStyle: 'dashed' }}>
+                  <Text size="sm" c="dimmed">
+                    Empty. Drop files here from your computer, drag files in from other folders, or use Add files.
+                  </Text>
+                </Paper>
+              )}
               {sounds.length > 0 && (
                 <SimpleGrid cols={{ base: 1, md: 2, xl: 3 }} spacing={6} mb={tiles.length ? 'sm' : 0}>
                   {sounds.map((a) => (
-                    <SoundRow key={a.id} asset={a} player={player} list={sounds} onEdit={() => setEditing(a)} onDelete={() => void remove(a)} />
+                    <SoundRow
+                      key={a.id}
+                      asset={a}
+                      player={player}
+                      list={sounds}
+                      picking={picking}
+                      onEdit={() => setEditing(a)}
+                      onMove={() => setMoving(picked.has(a.id) ? [...picked] : [a.id])}
+                      onDelete={() => void remove(a)}
+                    />
                   ))}
                 </SimpleGrid>
               )}
@@ -704,6 +1066,8 @@ export function AssetsPage() {
                     <Tile
                       key={a.id}
                       asset={a}
+                      picking={picking}
+                      onMove={() => setMoving(picked.has(a.id) ? [...picked] : [a.id])}
                       onOpen={() => {
                         if (a.kind === 'video') setVideo(a);
                         else if (a.kind === 'image') setPictureAt(pictures.indexOf(a));
@@ -746,6 +1110,17 @@ export function AssetsPage() {
       </Modal>
       <PictureViewer pictures={pictures.map((a) => ({ id: a.id, src: assetFileUrl(a.id), title: a.name }))} at={pictureAt} onAt={setPictureAt} />
       {editing && <EditAsset asset={editing} categories={categories} projects={projects} onClose={() => setEditing(null)} onSaved={refresh} />}
+      {moving && <MoveAssets ids={moving} folders={categories} onClose={() => setMoving(null)} onMove={(folder) => moveTo(moving, folder)} />}
+      {naming !== null && (
+        <NameFolder
+          renaming={naming || null}
+          onClose={() => setNaming(null)}
+          onDone={(name) => {
+            if (naming && category === naming && name) setCategory(name);
+            refresh();
+          }}
+        />
+      )}
     </div>
   );
 }
