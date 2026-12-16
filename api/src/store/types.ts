@@ -7,6 +7,7 @@ import {
   type AgentKind,
   type AgentctlUpdateRequest,
   type CrashRecord,
+  type BottleneckReport,
   type TestCase,
   type TestRun,
   type AgentMessage,
@@ -245,6 +246,11 @@ export interface Store {
   getTestCase(id: string): Promise<TestCase | null>;
   putTestCases(cases: TestCase[]): Promise<void>;
   deleteTestCases(ids: string[]): Promise<void>;
+
+  /** The Bottlenecks tab's reports, newest first. */
+  listBottleneckReports(): Promise<BottleneckReport[]>;
+  putBottleneckReport(report: BottleneckReport): Promise<void>;
+  deleteBottleneckReport(id: string): Promise<void>;
 
   getCrash(id: string): Promise<CrashRecord | null>;
   putCrash(crash: CrashRecord): Promise<void>;

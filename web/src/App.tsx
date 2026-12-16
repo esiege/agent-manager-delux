@@ -21,6 +21,7 @@ const CrashPage = lazy(() => import('./pages/CrashesPage').then((m) => ({ defaul
 const FeedbackPage = lazy(() => import('./pages/FeedbackPage').then((m) => ({ default: m.FeedbackPage })));
 const ReleasesPage = lazy(() => import('./pages/ReleasesPage').then((m) => ({ default: m.ReleasesPage })));
 const LoopsPage = lazy(() => import('./pages/LoopsPage').then((m) => ({ default: m.LoopsPage })));
+const BottlenecksPage = lazy(() => import('./pages/BottlenecksPage').then((m) => ({ default: m.BottlenecksPage })));
 const TestsPage = lazy(() => import('./pages/TestsPage').then((m) => ({ default: m.TestsPage })));
 const AssetsPage = lazy(() => import('./pages/AssetsPage').then((m) => ({ default: m.AssetsPage })));
 const EventsPage = lazy(() => import('./pages/EventsPage').then((m) => ({ default: m.EventsPage })));
@@ -181,6 +182,14 @@ export function App() {
             element={
               <Suspense fallback={<TableSkeleton rows={10} />}>
                 <InstructionsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="bottlenecks"
+            element={
+              <Suspense fallback={<TableSkeleton rows={10} />}>
+                <BottlenecksPage />
               </Suspense>
             }
           />
