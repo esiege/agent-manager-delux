@@ -17,6 +17,17 @@ describe('which commands run tests', () => {
     expect(testRunner('dotnet test Game.sln')).toBe('dotnet');
     expect(testRunner('powershell -File scripts/run-tests.ps1')).toBe('script');
   });
+  it("knows a project's own test scripts by their names", () => {
+    expect(testRunner('powershell -File Tools/run_scenarios.ps1 -Filter Clunk.EveryAbilityWorks')).toBe('script');
+    expect(testRunner('& .\\Tools\\run_scenarios.ps1')).toBe('script');
+    expect(testRunner('run_net_test -Port 7777')).toBe('script');
+    expect(testRunner('Invoke-Tests -Fast')).toBe('script');
+    expect(testRunner('bash e2e-smoke.sh')).toBe('script');
+    expect(testRunner('UnrealEditor-Cmd.exe Game.uproject -ExecCmds="Automation RunTests Level" -unattended')).toBe('unreal');
+    expect(testRunner('Get-Content Saved/Logs/Scenarios_graphics-loop.log -Tail 40')).toBeNull();
+    expect(testRunner('cat run_scenarios.ps1')).toBeNull();
+    expect(testRunner('python tools/build.py')).toBeNull();
+  });
   it('leaves out commands that only mention tests', () => {
     expect(testRunner('git add test/a.test.ts')).toBeNull();
     expect(testRunner('grep -rn vitest package.json')).toBeNull();
@@ -36,6 +47,14 @@ describe('reading summaries', () => {
     expect(readSummary('test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured\ntest result: ok. 3 passed; 0 failed; 0 ignored;')).toMatchObject({ passed: 15, failed: 0, skipped: 1 });
     expect(readSummary('Failed!  - Failed:     1, Passed:    12, Skipped:     0, Total:    13')).toMatchObject({ passed: 12, failed: 1 });
     expect(readSummary('--- PASS: TestA (0.00s)\n--- FAIL: TestB (0.01s)\nFAIL\tgame/x\t0.2s')).toMatchObject({ passed: 1, failed: 1, failures: ['TestB'] });
+  });
+  it('reads Unreal automation', () => {
+    const out = [
+      'LogAutomationController: Display: Test Completed. Result={Success} Name={Atomic Flip} Path={Level.AtomicFlip}',
+      'LogAutomationController: Error: Test Completed. Result={Fail} Name={Every Kind Spawns} Path={Debug.EveryKindSpawns}',
+      'LogAutomationController: Display: Test Completed. Result={Success} Name={Blends} Path={World.AtmosphereBlends}',
+    ].join('\n');
+    expect(readSummary(out)).toMatchObject({ passed: 2, failed: 1, skipped: 0, failures: ['Debug.EveryKindSpawns'] });
   });
   it('finds nothing in output without a summary', () => {
     expect(readSummary('error TS2304: Cannot find name foo')).toBeNull();
