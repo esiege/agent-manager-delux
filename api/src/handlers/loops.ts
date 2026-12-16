@@ -1201,6 +1201,7 @@ export const setLoopQueue: Handler = async (req, ctx) => {
   const by = who.by === 'owner' ? 'owner' : ([found, ...others].find((l) => who.agentId && l.agentId === who.agentId)?.name ?? who.by);
   const names = (l: Pick<Loop, 'name' | 'title'>) => [l.name, l.title].filter((n): n is string => Boolean(n?.trim())).map(loopWords);
   const own = new Set(names(found));
+    if (task.status === 'hold') throw new HttpError(409, `${task.key} is on hold${task.note ? ` (${task.note})` : ''}: move it back to New or In progress before queueing it`);
   const otherOwner = new Map(others.flatMap((l) => names(l).map((w) => [w, l.title?.trim() || l.name] as const)));
   for (const task of tasks) {
     const owner = task.loop ? loopWords(task.loop) : '';

@@ -9,14 +9,19 @@
 import type { Feedback, FeedbackMedia, WorkType } from './contract';
 import type { TaskCommit } from './taskCommits';
 
-/** Blocked tasks show in the In progress column, marked; dropped ones only when asked for. */
-export const TASK_STATUSES = ['new', 'doing', 'blocked', 'done', 'dropped'] as const;
+/**
+ * Blocked tasks show in the In progress column, marked; dropped ones only when asked for. Hold is
+ * the person's (or an agent's) choice to park a task, with a reason (the note): open, but no loop
+ * takes it until it's moved back.
+ */
+export const TASK_STATUSES = ['new', 'doing', 'blocked', 'hold', 'done', 'dropped'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   new: 'New',
   doing: 'In progress',
   blocked: 'Blocked',
+  hold: 'On hold',
   done: 'Done',
   dropped: 'Dropped',
 };
@@ -37,8 +42,12 @@ const STATUS_WORDS: Record<string, TaskStatus> = {
   active: 'doing',
   blocked: 'blocked',
   waiting: 'blocked',
-  'on-hold': 'blocked',
-  onhold: 'blocked',
+  hold: 'hold',
+  'on-hold': 'hold',
+  onhold: 'hold',
+  held: 'hold',
+  paused: 'hold',
+  parked: 'hold',
   stuck: 'blocked',
   done: 'done',
   finished: 'done',
@@ -53,6 +62,12 @@ const STATUS_WORDS: Record<string, TaskStatus> = {
   wontdo: 'dropped',
   "won't-do": 'dropped',
 };
+
+/** Not closed: New, In progress, Blocked or On hold. */
+export const isOpenStatus = (s: TaskStatus): boolean => s === 'new' || s === 'doing' || s === 'blocked' || s === 'hold';
+
+/** A hold needs its reason: the note given with the move. */
+export const HOLD_NEEDS_REASON = 'Give a reason to put a task on hold (--note "<why>").';
 
 /** A status from a word an agent or a folder uses for it ("ToDo", "In progress", "Done"), or null. */
 export function taskStatusOf(word: string | null | undefined): TaskStatus | null {
@@ -652,7 +667,7 @@ export interface ReleaseNotesListResponse {
 
 /** The tasks of each project, counted by status. */
 export function countTasks(tasks: readonly Pick<TaskSummary, 'status'>[]): Record<TaskStatus, number> {
-  const counts: Record<TaskStatus, number> = { new: 0, doing: 0, blocked: 0, done: 0, dropped: 0 };
+  const counts: Record<TaskStatus, number> = { new: 0, doing: 0, blocked: 0, hold: 0, done: 0, dropped: 0 };
   for (const t of tasks) counts[t.status]++;
   return counts;
 }
@@ -690,7 +705,7 @@ export function relatedOpenTasks<T extends Pick<TaskSummary, 'key' | 'status' | 
       const other = byKey.get(k);
       if (!other) continue;
       todo.push(k);
-      if (other.status === 'new' || other.status === 'doing' || other.status === 'blocked') found.push(other);
+      if (isOpenStatus(other.status)) found.push(other);
     }
   }
   return found.sort((a, b) => compareTaskKeys(a.key, b.key));
@@ -748,7 +763,7 @@ export function similarTasks<T extends Pick<TaskSummary, 'key' | 'title' | 'stat
   const titleWords = tellingWords(title);
   if (!mine.size) return [];
   const skipped = new Set(skip.map((k) => k.toUpperCase()));
-  const open = tasks.filter((t) => (t.status === 'new' || t.status === 'doing' || t.status === 'blocked') && !skipped.has(t.key.toUpperCase()));
+  const open = tasks.filter((t) => isOpenStatus(t.status) && !skipped.has(t.key.toUpperCase()));
   const sets = open.map((t) => tellingWords(t.title));
   const seen = new Map<string, number>();
   for (const set of sets) for (const w of set) seen.set(w, (seen.get(w) ?? 0) + 1);

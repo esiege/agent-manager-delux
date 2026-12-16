@@ -99,6 +99,19 @@ describe('tasks', () => {
     expect((taken.body as { error: string }).error).toContain('already has O-008');
   });
 
+  it('puts a task on hold only with a reason, kept as its note and in its history', async () => {
+    await save({ key: 'H-1', title: 'Snow particles' });
+    const bare = await save({ key: 'H-1', status: 'hold' });
+    expect(bare.status).toBe(400);
+    expect((bare.body as { error: string }).error).toContain('reason');
+    const held = ((await save({ key: 'H-1', status: 'on hold', note: 'Waiting for the new art pass' })).body as TaskWriteResponse).stored;
+    expect(held).toMatchObject({ status: 'hold', note: 'Waiting for the new art pass' });
+    expect(held.history.at(-1)).toMatchObject({ status: 'hold', note: 'Waiting for the new art pass' });
+    // Already on hold: other changes need no reason again.
+    expect((await save({ key: 'H-1', priority: 'high' })).status).toBe(200);
+    expect(((await save({ key: 'H-1', status: 'new' })).body as TaskWriteResponse).stored.status).toBe('new');
+  });
+
   it('notes when a task finished, and clears it when it goes back', async () => {
     await save({ key: 'AC-01', title: 'Agent access' });
     clock = new Date('2026-12-05T09:00:00Z');

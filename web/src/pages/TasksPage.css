@@ -55,9 +55,15 @@
 
 .am-task-board {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--mantine-spacing-md);
   align-items: start;
+}
+
+@media (max-width: 75em) {
+  .am-task-board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 62em) {
@@ -256,6 +262,11 @@
 .am-task-note[data-status='blocked'] {
   border-color: var(--mantine-color-red-light-color);
   background: var(--mantine-color-red-light);
+}
+
+.am-task-note[data-status='hold'] {
+  border-color: var(--mantine-color-yellow-light-color);
+  background: var(--mantine-color-yellow-light);
 }
 
 /* Comments: yours on the right, agents' on the left, like a conversation. */

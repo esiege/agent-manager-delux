@@ -54,6 +54,7 @@ import {
   taskPointsOf,
   taskPriorityOf,
   taskStatusOf,
+  HOLD_NEEDS_REASON,
   type Task,
   type TaskCommentResponse,
   type TaskProjectComment,
@@ -283,9 +284,10 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       (agentctl story "T-12: <title>") and it goes to In progress by itself.
       --effort is required: how much work it is, in points, 1 tiny, 2 small, 3 medium, 5 large,
       8 very large, 13 too big (split it). The Tasks tab's metrics count points, not tasks.
-  agentctl tasks start|done|block|drop <key> [--note "<text>"] [--commit <sha>]
-  agentctl tasks move <key> new|doing|blocked|done|dropped [--note "<text>"] [--commit <sha>]
-      Moves a task on the board; the note says why (what it's blocked on, what's left). In a
+  agentctl tasks start|done|block|hold|drop <key> [--note "<text>"] [--commit <sha>]
+  agentctl tasks move <key> new|doing|blocked|hold|done|dropped [--note "<text>"] [--commit <sha>]
+      Moves a task on the board; the note says why (what it's blocked on, what's left). On hold
+      parks it (no loop takes it until it's moved back) and needs --note with the reason. In a
       loop's run the loop is named on it. One task is one commit where it can be, its subject
       starting with the key ("T-12: ..."): done links HEAD when its subject names the task, or
       --commit links the one given, and later sessions read the work there (git show).
@@ -1718,8 +1720,8 @@ async function releaseMoveCommand(from: string, flags: Record<string, string>) {
 
 // ---- tasks ----
 
-const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'drop', 'move', 'edit', 'relate', 'unrelate', 'import', 'sync', 'reply', 'comment', 'answer', 'estimate'];
-const TASK_VERBS: Record<string, TaskStatus> = { start: 'doing', done: 'done', block: 'blocked', drop: 'dropped' };
+const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'hold', 'drop', 'move', 'edit', 'relate', 'unrelate', 'import', 'sync', 'reply', 'comment', 'answer', 'estimate'];
+const TASK_VERBS: Record<string, TaskStatus> = { start: 'doing', done: 'done', block: 'blocked', hold: 'hold', drop: 'dropped' };
 
 /** The calling session, or null when agentctl isn't run from one. */
 function callingSessionOrNull() {
@@ -1757,7 +1759,7 @@ function taskStatusArg(value: string | undefined): TaskStatus {
 }
 
 const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments' | 'priority' | 'points' | 'mediaCount' | 'related'>) =>
-  `${t.key.padEnd(8)} ${TASK_STATUS_LABEL[t.status].padEnd(11)} ${t.points ? `[${t.points} pt${t.points === 1 ? '' : 's'}] ` : ''}${t.priority && t.priority !== 'normal' ? `(${TASK_PRIORITY_LABEL[t.priority]} priority) ` : ''}${t.title}${t.group ? `  [${t.group}]` : ''}${t.status === 'blocked' && t.note ? `  (blocked: ${t.note})` : ''}` +
+  `${t.key.padEnd(8)} ${TASK_STATUS_LABEL[t.status].padEnd(11)} ${t.points ? `[${t.points} pt${t.points === 1 ? '' : 's'}] ` : ''}${t.priority && t.priority !== 'normal' ? `(${TASK_PRIORITY_LABEL[t.priority]} priority) ` : ''}${t.title}${t.group ? `  [${t.group}]` : ''}${t.status === 'blocked' && t.note ? `  (blocked: ${t.note})` : ''}${t.status === 'hold' && t.note ? `  (on hold: ${t.note})` : ''}` +
   (t.openComments ? `  (${t.openComments === 1 ? 'a comment' : `${t.openComments} comments`} from the person to answer)` : '') +
   (t.mediaCount ? `  (${t.mediaCount === 1 ? 'a picture' : `${t.mediaCount} pictures`}: tasks show saves them)` : '') +
   (t.related?.length ? `  (related: ${t.related.join(', ')})` : '');
@@ -1798,7 +1800,7 @@ async function tasksListCommand(flags: Record<string, string>) {
     console.log(`${project} has no tasks${status ? ` ${TASK_STATUS_LABEL[status]}` : ''} yet. Add one with agentctl tasks add "<title>" --effort <points>.`);
     return;
   }
-  const shown: TaskStatus[] = status ? [status] : 'all' in flags ? [...TASK_STATUSES] : ['doing', 'blocked', 'new'];
+  const shown: TaskStatus[] = status ? [status] : 'all' in flags ? [...TASK_STATUSES] : ['doing', 'blocked', 'new', 'hold'];
   for (const st of shown) {
     const list = tasks.filter((t) => t.status === st).sort((a, b) => compareTaskKeys(a.key, b.key));
     if (!list.length) continue;
@@ -1896,6 +1898,7 @@ async function tasksSaveCommand(sub: string, rest: string[], flags: Record<strin
     body.key = key;
     if (sub === 'move') body.status = taskStatusArg(rest[1] ?? flags.status);
     else if (TASK_VERBS[sub]) body.status = TASK_VERBS[sub];
+    if (body.status === 'hold' && !flags.note?.trim()) throw new UsageError(HOLD_NEEDS_REASON);
     else if (flags.status) body.status = taskStatusArg(flags.status);
     if (flags.title?.trim()) body.title = flags.title.trim();
   }
