@@ -4,6 +4,7 @@ import {
   type AgentctlStatusResponse,
   type ChatAskResponse,
   type ChatMediaResponse,
+  type ChatChangeResponse,
   type ChatChange,
   type ChatChangeInput,
   type ChatCloud,
@@ -278,7 +279,7 @@ export const api = {
   /** Turns chat capabilities on or off; only those given change. */
   setChatSettings: (capabilities: ChatSettingsInput['capabilities']) => request<{ settings: ChatSettings }>('/chat/settings', { method: 'POST', body: { capabilities } }),
   /** Applies or dismisses a change an answer proposed. */
-  actOnChatChange: (input: ChatChangeInput) => request<{ thread: ChatThread; change: ChatChange }>('/chat/change', { method: 'POST', body: input }),
+  actOnChatChange: (input: ChatChangeInput) => request<ChatChangeResponse>('/chat/change', { method: 'POST', body: input }),
   /** Stops the question waiting; the queued messages come back, for the input box. */
   stopChat: (project: string, thread: string) => request<ChatStopResponse>('/chat/stop', { method: 'POST', body: { project, thread } }),
   /** Rewrites a question: the chat goes back to it and asks again. */

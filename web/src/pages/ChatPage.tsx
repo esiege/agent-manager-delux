@@ -5,6 +5,7 @@
 // as small tags that open them.
 
 import {
+  CHAT_ALL_CHANGES,
   CHAT_CAPABILITIES,
   CHAT_CAPABILITY_INFO,
   CHAT_LIMITS,
@@ -387,6 +388,41 @@ function loopDiffCounts(change: ChatLoopChange): string {
   return `${added} line${added === 1 ? '' : 's'} added, ${removed} taken out`;
 }
 
+/** Apply all or Dismiss all, for an answer with more than one change still proposed. */
+function AllChanges({ message, thread, project, onChanged }: { message: ChatMessage; thread: ChatThread; project: string; onChanged: () => void }) {
+  const [busy, setBusy] = useState<'apply' | 'dismiss' | null>(null);
+  const proposed = (message.changes ?? []).filter((c) => c.status === 'proposed').length;
+  if (proposed < 2) return null;
+  const act = async (action: 'apply' | 'dismiss') => {
+    setBusy(action);
+    try {
+      const res = await api.actOnChatChange({ project, thread: thread.id, message: message.id, change: CHAT_ALL_CHANGES, action });
+      const done = res.done?.length ?? 0;
+      const failed = res.failed ?? [];
+      if (action === 'apply') {
+        const made = (res.done ?? []).filter((c) => c.kind === 'task' && c.created).length;
+        if (done) notifySuccess(`Applied ${done} change${done === 1 ? '' : 's'}${made ? `, ${made} new task${made === 1 ? '' : 's'}` : ''}`);
+      } else if (done) notifySuccess(`Dismissed ${done} change${done === 1 ? '' : 's'}`);
+      if (failed.length) notifyError(new Error(failed.map((f) => `${f.title}: ${f.reason}`).join('\n')), `${failed.length} couldn’t be applied`);
+      onChanged();
+    } catch (e) {
+      notifyError(e, action === 'apply' ? 'Couldn’t apply the changes' : 'Couldn’t dismiss the changes');
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <Group gap="xs" mt="xs" justify="flex-end">
+      <Button size="compact-sm" variant="subtle" color="gray" onClick={() => void act('dismiss')} loading={busy === 'dismiss'} disabled={busy !== null}>
+        Dismiss all
+      </Button>
+      <Button size="compact-sm" onClick={() => void act('apply')} loading={busy === 'apply'} disabled={busy !== null}>
+        Apply all {proposed}
+      </Button>
+    </Group>
+  );
+}
+
 /** A change an answer proposed: what it changes, and Apply or Dismiss while it's proposed. */
 function ChangeCard({ change, message, thread, project, onChanged }: { change: ChatChange; message: ChatMessage; thread: ChatThread; project: string; onChanged: () => void }) {
   const [busy, setBusy] = useState<'apply' | 'dismiss' | null>(null);
@@ -396,7 +432,7 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
     try {
       const res = await api.actOnChatChange({ project, thread: thread.id, message: message.id, change: change.id, action });
       if (action === 'apply') {
-        const c = res.change;
+        const c = res.change!;
         notifySuccess(
           c.kind === 'loop-instructions'
             ? `${c.loopName}'s instructions changed: its agent gets them at its next run`
@@ -622,7 +658,9 @@ function Bubble({ message, thread, project, actions, isLast }: { message: ChatMe
         ) : (
           <Answer message={message} project={project} />
         )}
+        <AllChanges message={message} thread={thread} project={project} onChanged={actions.onChanged} />
         {message.changes?.map((c) => <ChangeCard key={c.id} change={c} message={message} thread={thread} project={project} onChanged={actions.onChanged} />)}
+        <AllChanges message={message} thread={thread} project={project} onChanged={actions.onChanged} />
         <Text size="xs" c="dimmed" ta={mine ? 'right' : 'left'} mt={4}>
           {ago(message.at)}
           {!mine && message.machine ? ` · ${message.machine}` : ''}
