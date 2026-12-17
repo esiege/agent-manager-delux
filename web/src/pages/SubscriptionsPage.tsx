@@ -26,9 +26,9 @@ import {
   type SubscriptionUsage,
   type SubscriptionWindow,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Anchor, Badge, Button, Checkbox, Code, Group, List, Paper, Progress, SegmentedControl, Select, Stack, Switch, Table, Text, TextInput, Title, Tooltip } from '@mantine/core';
+import { ActionIcon, Anchor, Autocomplete, Badge, Button, Checkbox, Code, Group, List, Paper, Progress, SegmentedControl, Select, Stack, Switch, Table, Text, TextInput, Title, Tooltip } from '@mantine/core';
 import { IconAlertCircle, IconCircleCheck, IconCircleDashed, IconLoader2, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react';
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { CopyIcon } from '../components/Copy';
 import { LoopTag } from '../components/LoopTag';
@@ -43,8 +43,56 @@ import { usePolling } from '../lib/usePolling';
 
 const loadSubscriptions = (signal: AbortSignal) => api.subscriptions(signal);
 const loadLoops = (signal: AbortSignal) => api.loops(signal);
-const CAPS = [50, 60, 70, 75, 80, 85, 90, 95, 99, 100];
+const CAPS = [50, 75, 80, 90, 95, 99, 100];
 
+/** A plan's cap: pick a preset or type any whole percent from 50 to 100; Enter or leaving the field saves it. */
+function CapInput({ cap, disabled, label, onCap }: { cap: number; disabled: boolean; label: string; onCap: (cap: number) => void }) {
+  const [text, setText] = useState(`${cap}%`);
+  const [open, setOpen] = useState(false);
+  const sent = useRef(cap);
+  useEffect(() => {
+    sent.current = cap;
+    setText(`${cap}%`);
+  }, [cap]);
+  const commit = (raw: string) => {
+    const n = Number(raw.replace('%', '').trim());
+    if (raw.trim() !== '' && Number.isInteger(n) && n >= 50 && n <= 100) {
+      setText(`${n}%`);
+      if (n !== sent.current) {
+        sent.current = n;
+        onCap(n);
+      }
+    } else setText(`${sent.current}%`);
+  };
+  return (
+    <Autocomplete
+      size="xs"
+      w={90}
+      disabled={disabled}
+      aria-label={label}
+      title="Pick one or type a whole percent from 50 to 100"
+      data={CAPS.map((n) => `${n}%`)}
+      filter={({ options }) => options}
+      dropdownOpened={open}
+      onDropdownOpen={() => setOpen(true)}
+      onDropdownClose={() => setOpen(false)}
+      value={text}
+      onChange={setText}
+      onOptionSubmit={(v) => {
+        setOpen(false);
+        commit(v);
+      }}
+      onBlur={(e) => commit(e.currentTarget.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          commit(e.currentTarget.value);
+          setOpen(false);
+        }
+        if (e.key === 'Escape') setText(`${sent.current}%`);
+      }}
+    />
+  );
+}
 /** "Fri 14:00": when a window resets, in the browser's time. */
 const resetsAt = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 
@@ -700,16 +748,7 @@ function AccountRow({
       </Table.Td>
       <Table.Td>
         {rank ? (
-          <Select
-            size="xs"
-            w={90}
-            allowDeselect={false}
-            disabled={saving}
-            aria-label={`Cap of ${sub.name}`}
-            data={[...new Set([...CAPS, rank.cap])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: `${n}%` }))}
-            value={String(rank.cap)}
-            onChange={(v) => v && Number(v) !== rank.cap && onCap(Number(v))}
-          />
+          <CapInput cap={rank.cap} disabled={saving} label={`Cap of ${sub.name}`} onCap={onCap} />
         ) : (
           <Text size="sm" c="dimmed">
             —
