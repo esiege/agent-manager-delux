@@ -349,6 +349,8 @@ export interface ChatAskInput {
 /** GET /chat/partial: the answer so far, empty when there's none yet. */
 export interface ChatPartialResponse {
   text: string;
+  /** What the session is doing now, on a PC: "Reading ChatPage.tsx". */
+  doing?: string | null;
 }
 
 export interface ChatMediaResponse {

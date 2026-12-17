@@ -432,34 +432,65 @@ export interface ClaudeOptions {
   systemPrompt?: string;
   /** Folders outside the working one the session may read (pictures for a chat). */
   addDirs?: string[];
-  /** Hears the reply so far as it's written (the message under way; a new message starts it over). */
-  onText?: (soFar: string) => void;
+  /** Hears the reply so far as it's written (the message under way; a new message starts it over), and what the session is doing. */
+  onText?: (soFar: string, doing: string | null) => void;
 }
 
 type ClaudeOutput = { type?: unknown; result?: unknown; session_id?: unknown; total_cost_usd?: unknown; is_error?: unknown };
+
+/** A tool call in a few words: "Reading ChatPage.tsx". */
+export function toolDoing(name: unknown, input: Record<string, unknown>): string {
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  const file = (v: unknown) => str(v).split(/[\\/]/).filter(Boolean).at(-1) ?? '';
+  const cut = (t: string) => (t.length > 60 ? `${t.slice(0, 57)}...` : t);
+  switch (name) {
+    case 'Read':
+      return file(input.file_path) ? `Reading ${cut(file(input.file_path))}` : 'Reading a file';
+    case 'Grep':
+      return str(input.pattern) ? `Searching for "${cut(str(input.pattern))}"` : 'Searching the files';
+    case 'Glob':
+      return str(input.pattern) ? `Looking for ${cut(str(input.pattern))}` : 'Looking for files';
+    default:
+      return typeof name === 'string' && name ? `Using ${cut(name)}` : 'Working';
+  }
+}
 
 /**
  * Reads Claude Code's stream-json lines as they come: the text of the message under way goes to `onText`,
  * and the last line, the result, is what `--output-format json` would have printed.
  */
-export function streamReader(onText: (soFar: string) => void): { add(chunk: string): void; result(): ClaudeOutput | null } {
+export function streamReader(onText: (soFar: string, doing: string | null) => void): { add(chunk: string): void; result(): ClaudeOutput | null } {
   let rest = '';
   let soFar = '';
+  let doing: string | null = null;
   let result: ClaudeOutput | null = null;
+  type Block = { type?: string; name?: unknown; input?: Record<string, unknown> };
   const line = (l: string) => {
     if (!l.trim()) return;
-    let v: { type?: string; event?: { type?: string; delta?: { type?: string; text?: unknown } } } & ClaudeOutput;
+    let v: { type?: string; event?: { type?: string; delta?: { type?: string; text?: unknown }; content_block?: { type?: string } }; message?: { content?: Block[] } } & ClaudeOutput;
     try {
       v = JSON.parse(l) as typeof v;
     } catch {
       return;
     }
     if (v.type === 'result') result = v;
-    else if (v.type === 'stream_event' && v.event) {
+    else if (v.type === 'assistant') {
+      // A tool it calls: said in a few words while it waits.
+      const tool = (v.message?.content ?? []).filter((b) => b.type === 'tool_use').at(-1);
+      if (tool) {
+        doing = toolDoing(tool.name, tool.input ?? {});
+        onText(soFar, doing);
+      }
+    } else if (v.type === 'stream_event' && v.event) {
       if (v.event.type === 'message_start') soFar = '';
+      else if (v.event.type === 'content_block_start' && v.event.content_block?.type === 'thinking') {
+        doing = 'Thinking';
+        onText(soFar, doing);
+      }
       else if (v.event.type === 'content_block_delta' && v.event.delta?.type === 'text_delta' && typeof v.event.delta.text === 'string') {
         soFar += v.event.delta.text;
-        onText(soFar);
+        doing = null;
+        onText(soFar, doing);
       }
     }
   };

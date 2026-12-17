@@ -533,6 +533,8 @@ describe('chat', () => {
       const sent = await call(chatPartial, 'POST', '/api/v1/chat/partial', { key, body: { project: PROJECT, thread: t.id, question: q, text: 'It is half' } });
       expect(sent.body).toEqual({ ok: true });
       expect(await partial(t.id, q)).toBe('It is half');
+      await call(chatPartial, 'POST', '/api/v1/chat/partial', { key, body: { project: PROJECT, thread: t.id, question: q, text: '', doing: 'Reading plan.md' } });
+      expect((await call(chatPartialText, 'GET', `/api/v1/chat/partial?${new URLSearchParams({ project: PROJECT, thread: t.id, question: q })}`, { owner: true })).body).toEqual({ text: '', doing: 'Reading plan.md' });
       // Only a machine key sends it; the page only reads it.
       expect((await call(chatPartial, 'POST', '/api/v1/chat/partial', { body: { project: PROJECT, thread: t.id, question: q, text: 'x' } })).status).toBe(401);
       await call(answerChat, 'POST', '/api/v1/chat/answer', { key, body: { project: PROJECT, thread: t.id, question: q, machine: 'pc', text: 'It is half done.' } });

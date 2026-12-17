@@ -750,6 +750,7 @@ const PARTIAL_MS = 1000;
 /** The question being answered: what's written so far, as it comes, and where it's being answered. */
 function Writing({ p, label, thread, project, onGrow }: { p: ChatPending; label: string; thread: ChatThread; project: string; onGrow: () => void }) {
   const [text, setText] = useState('');
+  const [doing, setDoing] = useState<string | null>(null);
   const started = !!p.startedAt;
   useEffect(() => {
     if (!started) return;
@@ -758,7 +759,11 @@ function Writing({ p, label, thread, project, onGrow }: { p: ChatPending; label:
     const tick = () => {
       api
         .chatPartial(project, thread.id, p.question, stop.signal)
-        .then((r) => !stop.signal.aborted && setText(r.text))
+        .then((r) => {
+          if (stop.signal.aborted) return;
+          setText(r.text);
+          setDoing(r.doing ?? null);
+        })
         .catch(() => undefined)
         .finally(() => {
           if (!stop.signal.aborted) timer = setTimeout(tick, PARTIAL_MS);
@@ -771,31 +776,32 @@ function Writing({ p, label, thread, project, onGrow }: { p: ChatPending; label:
     };
   }, [started, project, thread.id, p.question]);
   // Change blocks show as cards once the answer is in: while it's written, only the words.
-  const shown = useMemo(() => chatChangesIn(text), [text]);
+  const shown = useMemo(() => {
+    const s = chatChangesIn(text);
+    return { text: s.text.trim(), changes: s.changes.length };
+  }, [text]);
   useEffect(() => {
-    if (text) onGrow();
-  }, [text, onGrow]);
+    if (shown.text || doing) onGrow();
+  }, [shown.text, doing, onGrow]);
+  // The status stays under what's written: what the session is doing, or where it's answered.
   const status = (
     <Group gap="xs" c="dimmed">
       <Loader size="xs" type="dots" />
-      <Text size={shown.text ? 'xs' : 'sm'} c="dimmed">
-        {label}
+      <Text size="sm" c="dimmed">
+        {shown.changes > 0 ? `Writing ${shown.changes === 1 ? 'a change' : `${shown.changes} changes`}…` : doing ? `${doing}${p.cloud ? '' : ` on ${p.machine}`}…` : shown.text ? 'Writing…' : label}
       </Text>
     </Group>
   );
   if (!shown.text) return status;
   return (
-    <Group justify="flex-start" wrap="nowrap" gap={4}>
-      <Paper px="md" py="xs" radius="lg" maw="85%" bg="var(--mantine-color-default-hover)" style={{ overflowWrap: 'anywhere' }}>
-        <Answer message={{ id: `partial-${p.question}`, role: 'agent', text: shown.text, at: p.askedAt }} project={project} />
-        {shown.changes.length > 0 && (
-          <Text size="xs" c="dimmed">
-            Writing {shown.changes.length === 1 ? 'a change' : `${shown.changes.length} changes`}…
-          </Text>
-        )}
-        {status}
-      </Paper>
-    </Group>
+    <Stack gap={4}>
+      <Group justify="flex-start" wrap="nowrap" gap={4}>
+        <Paper px="md" py="xs" radius="lg" maw="85%" bg="var(--mantine-color-default-hover)" style={{ overflowWrap: 'anywhere' }}>
+          <Answer message={{ id: `partial-${p.question}`, role: 'agent', text: shown.text, at: p.askedAt }} project={project} />
+        </Paper>
+      </Group>
+      {status}
+    </Stack>
   );
 }
 
