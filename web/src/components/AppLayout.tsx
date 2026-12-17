@@ -279,8 +279,9 @@ function NavGroupSection({
       </div>
     );
   }
-  const label = current ? current.label : group.label;
-  const Icon = current ? current.icon : group.icon;
+  // Closed, a group goes by its own name (Setup, not Instructions), lit when one of its pages is open.
+  const label = group.label;
+  const Icon = group.icon;
   return (
     <div className="am-nav-section">
       <button
@@ -290,7 +291,7 @@ function NavGroupSection({
         aria-controls={id}
         aria-current={current ? 'page' : undefined}
         onClick={onToggle}
-        title={current ? `${group.label}: open its tabs` : undefined}
+        title={current ? `${group.label} (${current.label} is open): open its tabs` : undefined}
       >
         <span className="am-nav-inner">
           <Icon className="am-nav-icon" size={16} stroke={1.75} aria-hidden />
