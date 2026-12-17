@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { connectorKey } from '@agent-manager-delux/shared';
-import { countConnectorUses, frontMatter, inventoryHash, scanProjectConnectors, scanUserConnectors } from '../src/connectors';
+import { countConnectorUses, countWork, frontMatter, inventoryHash, scanProjectConnectors, scanUserConnectors } from '../src/connectors';
 
 const assistant = (blocks: unknown[], extra: Record<string, unknown> = {}) => JSON.stringify({ type: 'assistant', message: { id: 'm1', content: blocks }, ...extra });
 const tool = (id: string, name: string, input: unknown = {}) => ({ type: 'tool_use', id, name, input });
@@ -32,6 +32,20 @@ describe('counting uses', () => {
     expect(connectorKey('mcp', 'claude.ai Gmail')).toBe(connectorKey('mcp', 'claude_ai_Gmail'));
     expect(connectorKey('mcp', 'plugin:engineering:slack')).toBe(connectorKey('mcp', 'plugin_engineering_slack'));
     expect(connectorKey('skill', 'Engineering:Debug')).toBe('skill:engineering:debug');
+  });
+});
+
+describe('counting the work', () => {
+  it('counts steps, tool calls and failed tool calls, a sub-agent\'s lines left out', () => {
+    const lines = [
+      JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [tool('a', 'Bash')] } }),
+      JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [tool('b', 'Read')] } }),
+      JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a', is_error: true, content: 'exit 1' }] } }),
+      JSON.stringify({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'done' }] } }),
+      JSON.stringify({ type: 'assistant', isSidechain: true, message: { id: 'm3', content: [tool('c', 'Bash')] } }),
+    ];
+    expect(countWork(lines)).toEqual({ steps: 2, toolCalls: 2, toolErrors: 1 });
+    expect(countWork(lines, true)).toEqual({ steps: 3, toolCalls: 3, toolErrors: 1 });
   });
 });
 
@@ -93,6 +107,20 @@ describe('scanning a PC', () => {
 
     const project = scanProjectConnectors(repo, home).map((i) => `${i.kind} ${i.scope} ${i.name} ${i.transport}`);
     expect(project).toEqual(['mcp project db stdio', 'mcp local local1 sse']);
+  });
+
+  it("sends a skill's text and its folder's other files, and a repo skill's date from git", () => {
+    const { home, repo } = fakeHome();
+    const dir = join(repo, '.claude', 'skills', 'perf');
+    mkdirSync(join(dir, 'scripts'), { recursive: true });
+    writeFileSync(join(dir, 'SKILL.md'), '---\nname: perf\ndescription: Measure it\n---\nRun the profiler.');
+    writeFileSync(join(dir, 'scripts', 'ab.sh'), 'echo');
+    const perf = scanProjectConnectors(repo, home, () => '2026-12-01T10:00:00.000Z').find((i) => i.name === 'perf');
+    expect(perf).toMatchObject({ source: '---\nname: perf\ndescription: Measure it\n---\nRun the profiler.', files: ['scripts/ab.sh'], addedAt: '2026-12-01T10:00:00.000Z' });
+    // Not in git yet: when the file was made.
+    expect(scanProjectConnectors(repo, home, () => null).find((i) => i.name === 'perf')?.addedAt).toMatch(/^\d{4}-/);
+    const mine = scanUserConnectors(home).find((i) => i.name === 'mine');
+    expect(mine?.source).toContain('body');
   });
 
   it("doesn't count Claude Code's counters as a change", () => {

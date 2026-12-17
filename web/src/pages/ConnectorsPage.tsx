@@ -7,6 +7,7 @@
 import {
   CONNECTOR_USE_RETENTION_DAYS,
   connectorKey,
+  REQUESTS_KEY,
   type ConnectorItem,
   type ConnectorKind,
   type ConnectorNote,
@@ -34,10 +35,11 @@ import {
 } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconPlus, IconPlug, IconPuzzle, IconSearch, IconServer2, IconSparkles } from '@tabler/icons-react';
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { EffectBadge, EffectTable } from '../components/ConnectorEffect';
+import { BeforeAfterTable, EffectBadge, EffectTable } from '../components/ConnectorEffect';
 import { PageHeader } from '../components/PageHeader';
 import { AddConnector, InstallsList } from '../components/AddConnector';
-import { baselines, effectOf, type Effect } from '../lib/connectorStats';
+import { baselines, beforeAfter, effectOf, type Effect } from '../lib/connectorStats';
+import { SkillSourceButton } from '../components/SkillSource';
 import { ProjectSkills } from '../components/ProjectSkills';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
@@ -116,6 +118,11 @@ interface Row {
   /** Its days of use, and what its requests came to against the others. */
   days: ConnectorUseDay[];
   effect: Effect;
+  /** The day it was added (or, not known, first used), and its projects' requests since against before. */
+  since: string | null;
+  sinceGuessed: boolean;
+  beforeAfter: Effect | null;
+  hasSource: boolean;
 }
 
 const NONE = '(no project)';
@@ -150,6 +157,10 @@ function buildRows(data: ConnectorsResponse): Row[] {
         note: notes.get(key) ?? null,
         days: [],
         effect: effectOf([], new Map()),
+        since: null,
+        sinceGuessed: false,
+        beforeAfter: null,
+        hasSource: false,
       };
       rows.set(key, r);
     }
@@ -164,6 +175,8 @@ function buildRows(data: ConnectorsResponse): Row[] {
       r.transport ??= item.transport;
       if (!r.scopes.includes(item.scope)) r.scopes.push(item.scope);
       if (item.uses !== null) r.ccUses = (r.ccUses ?? 0) + item.uses;
+      if (item.addedAt && (!r.since || item.addedAt.slice(0, 10) < r.since)) r.since = item.addedAt.slice(0, 10);
+      if (item.hasSource) r.hasSource = true;
       r.ccLastAt = later(r.ccLastAt, item.lastUsedAt);
     }
   }
@@ -181,7 +194,7 @@ function buildRows(data: ConnectorsResponse): Row[] {
   };
   const plugins = [...rows.values()].filter((r) => r.kind === 'plugin');
   for (const d of data.usage) {
-    if (d.kind === 'all') continue;
+    if (d.kind === 'all' || d.key === REQUESTS_KEY) continue;
     let r = rows.get(d.key);
     if (!r) {
       r = row(d.kind, d.name);
@@ -194,7 +207,20 @@ function buildRows(data: ConnectorsResponse): Row[] {
     if (own) for (const p of plugins) if (p.name.toLowerCase() === own.toLowerCase()) count(p, d);
   }
   const base = baselines(data.usage);
-  for (const r of rows.values()) r.effect = effectOf(r.days, base);
+  for (const r of rows.values()) {
+    r.effect = effectOf(r.days, base);
+    if (r.kind === 'plugin') continue;
+    if (!r.since && r.days.length) {
+      r.since = r.days.reduce((a, d) => (d.day < a ? d.day : a), r.days[0]!.day);
+      r.sinceGuessed = true;
+    }
+    // Its projects: the repos that have it, else where it was used; one every session has counts everywhere.
+    const own = r.installs.filter((i) => i.project).map((i) => i.project!);
+    const everywhere = r.installs.some((i) => !i.project);
+    const projects =
+      own.length && !everywhere ? new Set(own) : r.byProject.size && !everywhere ? new Set([...r.byProject.keys()].map((p) => (p === NONE ? '' : p))) : null;
+    if (r.since) r.beforeAfter = beforeAfter(base, projects, r.since);
+  }
   return [...rows.values()];
 }
 
@@ -317,6 +343,11 @@ function Details({ row, onSaved }: { row: Row; onSaved: (note: ConnectorNote) =>
           Sessions call it <Code>{row.name}</Code>
           {row.plugin && row.kind !== 'plugin' ? ` · from the ${row.plugin} plugin` : ''}
         </Text>
+        {row.kind === 'skill' && !row.scopes.every((sc) => sc === 'builtin' || sc === 'seen') && (
+          <div>
+            <SkillSourceButton skillKey={row.key} name={row.name} project={row.installs.find((i) => i.project)?.project ?? null} />
+          </div>
+        )}
         {row.installs.length > 0 && (
           <div>
             <Text size="sm" fw={600}>
@@ -391,6 +422,7 @@ function Details({ row, onSaved }: { row: Row; onSaved: (note: ConnectorNote) =>
           Worth it?
         </Text>
         <EffectTable effect={row.effect} />
+        {row.beforeAfter && row.since && <BeforeAfterTable effect={row.beforeAfter} since={row.since} guessed={row.sinceGuessed} />}
         <Review row={row} onSaved={onSaved} />
       </Stack>
     </SimpleGrid>
@@ -662,8 +694,8 @@ export function ConnectorsPage() {
           )}
           <Text size="xs" c="dimmed" mt="sm">
             <IconPlug size={12} style={{ verticalAlign: 'middle' }} /> Uses are Skill calls, slash commands and MCP tool calls in agents' requests. Each PC
-            sends what its Claude Code has when a session starts (agentctl connectors scan sends it now); only names, descriptions and kinds go up, never a
-            server's command or address.
+            sends what its Claude Code has when a session starts (agentctl connectors scan sends it now): names, descriptions, kinds and a skill's own text,
+            never a server's command or address.
           </Text>
         </>
       )}

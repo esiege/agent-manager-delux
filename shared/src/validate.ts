@@ -444,6 +444,8 @@ export function validateReport(body: unknown): Result<ReportInput> {
     if (engine) value.engine = engine;
     if (tests?.length) value.tests = tests;
     if (connectors?.length) value.connectors = connectors;
+    const work = readWork(r.get('work'));
+    if (work) value.work = work;
     if (link !== undefined) value.link = link;
     if (permission !== undefined) value.permission = permission;
     if (lostAfterSeconds !== undefined) value.lostAfterSeconds = lostAfterSeconds;
@@ -2128,4 +2130,13 @@ export function validateTaskProjectReply(body: unknown): Result<TaskProjectReply
     ignoreExtra(r);
     return value;
   });
+}
+
+/** A report's steps, tool calls and tool errors; anything else is dropped. */
+function readWork(raw: unknown): import('./connectors').RequestWork | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(100_000, Math.round(v)) : 0);
+  const work = { steps: n(r.steps), toolCalls: n(r.toolCalls), toolErrors: n(r.toolErrors) };
+  return work.steps || work.toolCalls ? work : null;
 }
