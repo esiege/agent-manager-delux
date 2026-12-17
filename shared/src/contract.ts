@@ -2119,6 +2119,8 @@ export const LOOP_JOB_REASON_LENGTH = 120;
 
 /** A job that never said it ended is counted as ended this long after it was queued. */
 export const LOOP_JOB_MAX_SECONDS = 6 * 3600;
+/** A job going this long is flagged (Loops tab, Locks review): most likely one that never said it ended. */
+export const LOOP_JOB_LONG_SECONDS = 3 * 3600;
 
 /** When a job ended, or counts as ended; null while it's still going. */
 export function loopJobEnd(job: LoopJob, now: number): number | null {

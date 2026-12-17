@@ -5,7 +5,7 @@
 // (TaskProject.lockReviews), beside its task reviews. A suggestion is asked of the project's lead
 // loop (a comment), or applied here when it names groups of jobs as one lock.
 
-import type { LoopFinding, LoopReviewItem, LoopReviewSource } from './contract';
+import { LOOP_JOB_LONG_SECONDS, type LoopFinding, type LoopReviewItem, type LoopReviewSource } from './contract';
 import { lockGroupOf, lockKey, lockPeriodText, summarizeLocks, type LockGroup, type LockJob, type LockLabel, type LocksResponse, type LockSummary, type LockTotal } from './locks';
 
 export const LOCK_REVIEW_QUESTIONS = [
@@ -410,7 +410,7 @@ export function lockFindings(summary: LockSummary, now: number): LoopFinding[] {
     });
   }
   // Hours on one job: most likely one that never said it ended.
-  const long = summary.locks.flatMap((l) => l.holding).filter((r, i, all) => all.findIndex((x) => x.jobId === r.jobId) === i && now - Date.parse(r.since) >= 3 * 3_600_000);
+  const long = summary.locks.flatMap((l) => l.holding).filter((r, i, all) => all.findIndex((x) => x.jobId === r.jobId) === i && now - Date.parse(r.since) >= LOOP_JOB_LONG_SECONDS * 1000);
   if (long.length) {
     out.push({
       id: 'running-long',
