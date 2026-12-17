@@ -90,7 +90,11 @@ export async function calendarNotes(ctx: Ctx, loop: Loop, agent: Agent): Promise
     } else if (e.replies.some((r) => r.agentId === agent.id && r.state === 'ready') && !calendarHolds(e.kind)) {
       continue;
     } else if (e.kind === 'shutdown' || e.kind === 'upgrade') {
-      lines.push(`HOLD (event ${e.id}): "${e.title}" on ${where(e)}${until(e)}. Do no work this run, not even the loop's instructions: end your reply with the line "Idle: Held for ${e.title}" and stop.`);
+      lines.push(
+        `HOLD (event ${e.id}): "${e.title}" on ${where(e)}${until(e)}. Do no work this run, not even the loop's instructions: end your reply with the line "Idle: Held for ${e.title}" and stop. ` +
+          `The hold lasts until the person shuts the PC down or cancels the event on the Events tab, however long that takes: a shutdown that hasn't come yet is no reason to start again. ` +
+          `The manager won't queue or start jobs on this PC meanwhile.`,
+      );
     } else lines.push(ask(e));
   }
   return lines;
@@ -140,6 +144,12 @@ async function sayReady(ctx: Ctx, e: CalendarEvent, origin: string): Promise<voi
   }
   const subs = (await ctx.store.listAlerts()).filter((s) => s.enabled && s.events.includes('waiting'));
   await Promise.allSettled(subs.map((s) => deliver(ctx, s, { event: 'waiting', title, body: 'Every loop and session there has stood by.', click: `${origin}/events` })));
+}
+
+/** The shutdown or upgrade on a PC now, if any: no new jobs start there while it's on. */
+export async function machineHold(ctx: Ctx, machine: string): Promise<CalendarEvent | null> {
+  const now = ctx.now().getTime();
+  return (await ctx.store.listCalendarEvents()).find((e) => (e.kind === 'shutdown' || e.kind === 'upgrade') && e.machine !== null && sameMachine(e.machine, machine) && calendarOn(e, now)) ?? null;
 }
 
 /** A PC back after being silent through its shutdown or upgrade: that event is over. */

@@ -121,7 +121,7 @@ import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '
 import { pendingLoopDrafts, takeLoopDraft } from './loopDrafts';
 import { handOverFeedback, loopAsksNote } from './feedback';
 import { recountAfter } from './loopAfter';
-import { calendarNotes } from './calendar';
+import { calendarNotes, machineHold } from './calendar';
 import { withSettledJobs } from './locks';
 import { reviewsKeyFor, subscriptionFor } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
@@ -910,6 +910,18 @@ export const loopJob: Handler = async (req, ctx) => {
   const found = await loopOr404(ctx, input.job ? input.job.slice(0, 32) : input.loop!);
   const at = ctx.now().toISOString();
   const jobs = found.jobs ?? [];
+  // A PC being shut down or upgraded starts nothing new: queuing or starting a job waits for it to be over. Ending one is always fine.
+  if (input.state === 'queued' || input.state === 'running') {
+    const startsWork = !input.job || jobs.find((j) => j.id === input.job)?.state === 'queued';
+    const hold = startsWork ? await machineHold(ctx, found.machine) : null;
+    if (hold) {
+      throw new HttpError(
+        409,
+        `${found.machine} is held for "${hold.title}" (event ${hold.id} on the Events tab): no job is queued or started there until it's over. ` +
+          `Stop here; the job can be queued again after the restart.`,
+      );
+    }
+  }
   let job: LoopJob;
   if (input.job) {
     const had = jobs.find((j) => j.id === input.job);
