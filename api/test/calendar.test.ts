@@ -4,7 +4,7 @@ import { resetAuthState } from '../src/auth';
 import { createCalendarEvent, endCalendarEvent, listCalendar, replyCalendarEvent } from '../src/handlers/calendar';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { endLoopRun, startLoopRun } from '../src/handlers/loops';
+import { endLoopRun, loopJob, startLoopRun } from '../src/handlers/loops';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
 
@@ -65,6 +65,26 @@ describe('events', () => {
     await call(endCalendarEvent, '/api/v1/calendar/end', { owner: true, body: { id: event.id } });
     expect((await listed())[0]!.status).toBe('done');
     expect((await run(TEST, 'Test loop')).warnings.join(' ')).not.toContain('HOLD');
+  });
+
+  it('queues and starts no job on a PC held for a shutdown, but lets one end', async () => {
+    const boss = await run(BOSS, 'Boss loop');
+    const queued = await call(loopJob, '/api/v1/loops/job', { key, body: { loop: boss.stored.id, name: 'Build', state: 'queued' } });
+    expect(queued.status).toBe(201);
+    const running = await call(loopJob, '/api/v1/loops/job', { key, body: { loop: boss.stored.id, name: 'Tests', state: 'running' } });
+    const event = ((await add({ kind: 'shutdown', machine: 'pc' })).body as CalendarWriteResponse).event;
+
+    const refused = await call(loopJob, '/api/v1/loops/job', { key, body: { loop: boss.stored.id, name: 'Tests', state: 'queued' } });
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.body)).toContain(event.id);
+    const job = (queued.body as { stored: { id: string } }).stored.id;
+    expect((await call(loopJob, '/api/v1/loops/job', { key, body: { job, state: 'running' } })).status).toBe(409);
+    // What's already running may still finish.
+    const runningId = (running.body as { stored: { id: string } }).stored.id;
+    expect((await call(loopJob, '/api/v1/loops/job', { key, body: { job: runningId, state: 'done' } })).status).toBe(200);
+
+    await call(endCalendarEvent, '/api/v1/calendar/end', { owner: true, body: { id: event.id } });
+    expect((await call(loopJob, '/api/v1/loops/job', { key, body: { job, state: 'running' } })).status).toBe(200);
   });
 
   it('ends a shutdown when the silent PC comes back', async () => {
