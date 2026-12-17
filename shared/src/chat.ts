@@ -31,6 +31,8 @@ export const CHAT_LIMITS = {
   titleLength: 80,
   /** Messages queued while a question waits. */
   queued: 10,
+  /** Questions sent right away while another waits (ChatThread.alongside). */
+  alongside: 3,
   /** A question no PC picked up in this long has failed. */
   pickUpMs: 5 * 60_000,
   /** A question picked up and not answered in this long has failed. */
@@ -42,6 +44,14 @@ export const CHAT_LIMITS = {
 /** Where a question is answered: a PC with a session of the project (the cloud when none can), only a PC, or the cloud. */
 export type ChatWhere = 'auto' | 'pc' | 'cloud';
 export const CHAT_WHERE: readonly ChatWhere[] = ['auto', 'pc', 'cloud'];
+/** While a question waits, what a new message does: wait in the queue, or go at once. */
+export type ChatSend = 'queue' | 'now';
+
+/** Every question of the thread waiting for an answer: the first, then those sent alongside it. */
+export function chatWaiting(t: Pick<ChatThread, 'pending' | 'alongside'>): ChatPending[] {
+  return [...(t.pending ? [t.pending] : []), ...(t.alongside ?? [])];
+}
+
 /** The answerer's name for a question asked in the cloud, where a PC's name goes otherwise. */
 export const CHAT_CLOUD = 'cloud';
 
@@ -77,6 +87,8 @@ export interface ChatMessage {
   changes?: ChatChange[];
   /** For a question: the pictures the person sent with it (GET /chat/media). */
   media?: FeedbackMedia[];
+  /** For an answer: the question it answers. Missing from older answers (they answer the question before them). */
+  answers?: string;
 }
 
 // ---- Capabilities: what the chat may do beyond answering, each turned on in its settings ----
@@ -222,6 +234,8 @@ export interface ChatThread {
   queue?: ChatQueued[];
   /** The question the person stopped: a late answer to it is dropped. */
   stopped?: string | null;
+  /** Questions sent right away while `pending` waited, each answered on its own, in a fresh session. */
+  alongside?: ChatPending[];
   /** Pictures on no message now (queued and stopped, or on a question edited away): still served, so they can be sent again. */
   held?: FeedbackMedia[];
 }
@@ -305,6 +319,8 @@ export interface ChatAskInput {
   text: string;
   /** Missing: auto. */
   where?: ChatWhere;
+  /** While a question waits: "queue" (missing) holds it until the answer comes; "now" sends it at once, answered alongside. */
+  send?: ChatSend;
   /** Pictures uploaded first with POST /chat/media, as it answered. */
   media?: FeedbackMedia[];
 }

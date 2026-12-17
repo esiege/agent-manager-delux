@@ -12,6 +12,7 @@ import {
   CHAT_STOPPED,
   CHAT_TASK_FIELDS,
   CHAT_WHERE,
+  chatWaiting,
   TASK_PRIORITY_LABEL,
   TASK_STATUS_LABEL,
   chatTagsIn,
@@ -38,6 +39,7 @@ import {
   Badge,
   Box,
   Button,
+  Checkbox,
   FileButton,
   Grid,
   Group,
@@ -76,6 +78,7 @@ import { useUrlState } from '../lib/urlState';
 
 const LAST_PROJECT = 'am:chatProject';
 const LAST_WHERE = 'am:chatWhere';
+const SEND_NOW = 'am:chatSendNow';
 
 const WHERE_LABELS: Record<ChatWhere, string> = { auto: 'PC, else cloud', pc: 'PC only', cloud: 'Cloud' };
 const WHERE_HELP: Record<ChatWhere, string> = {
@@ -695,7 +698,7 @@ function Thread({ thread, project, actions, outgoing }: { thread: ChatThread | n
   const lastQuestion = thread?.messages.filter((m) => m.role === 'user').at(-1)?.id;
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' });
-  }, [count, thread?.pending, thread?.id]);
+  }, [count, thread?.pending, thread?.alongside?.length, thread?.id]);
   if (!thread && outgoing.length) {
     return (
       <Stack gap="sm" p="sm">
@@ -722,19 +725,16 @@ function Thread({ thread, project, actions, outgoing }: { thread: ChatThread | n
       {thread.messages.map((m) => (
         <Bubble key={m.id} message={m} thread={thread} project={project} actions={actions} isLast={m.id === lastQuestion} />
       ))}
-      {thread.pending && (
-        <Group gap="xs" c="dimmed">
+      {chatWaiting(thread).map((p, i, all) => (
+        <Group key={p.question} gap="xs" c="dimmed">
           <Loader size="xs" type="dots" />
           <Text size="sm" c="dimmed">
-            {thread.pending.cloud
-              ? 'Thinking in the cloud…'
-              : thread.pending.startedAt
-                ? `Thinking on ${thread.pending.machine}…`
-                : `Waiting for ${thread.pending.machine} to pick it up…`}
+            {p.cloud ? 'Thinking in the cloud' : p.startedAt ? `Thinking on ${p.machine}` : `Waiting for ${p.machine} to pick it up`}
+            {all.length > 1 ? ` (question ${i + 1} of ${all.length})` : ''}…
           </Text>
         </Group>
-      )}
-      {thread.failed && !thread.pending && (thread.failed === CHAT_STOPPED ? (
+      ))}
+      {thread.failed && !chatWaiting(thread).length && (thread.failed === CHAT_STOPPED ? (
         <Text size="sm" c="dimmed">
           Stopped.
         </Text>
@@ -782,6 +782,8 @@ export function ChatPage() {
   const [attached, setAttached] = useState<Attached[]>([]);
   const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
   const [dragging, setDragging] = useState(false);
+  // While an answer is coming: send at once (answered alongside), or queue.
+  const [sendNow, setSendNow] = useState(() => remembered(SEND_NOW) === '1');
   // Threads as the last send answered, until a poll brings them as new.
   const [answered, setAnswered] = useState<Record<string, ChatThread>>({});
 
@@ -804,7 +806,7 @@ export function ChatPage() {
   threadNow.current = thread?.id ?? null;
   const chain = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
-    setWaiting(threads.some((t) => t.pending));
+    setWaiting(threads.some((t) => chatWaiting(t).length > 0));
   }, [threads]);
 
   // No project picked yet: the one with the latest session.
@@ -867,7 +869,7 @@ export function ChatPage() {
       try {
         const media = (await Promise.all(pictures.map((p) => p.upload))).filter((m): m is FeedbackMedia => !!m);
         if (!text && !media.length) throw new Error('The pictures didn’t upload');
-        const res = await api.askChat(project, text, threadNow.current ?? undefined, where, media);
+        const res = await api.askChat(project, text, threadNow.current ?? undefined, where, media, sendNow ? 'now' : 'queue');
         threadNow.current = res.thread.id;
         setAnswered((prev) => ({ ...prev, [res.thread.id]: res.thread }));
         setWaiting(true);
@@ -926,13 +928,14 @@ export function ChatPage() {
   useEffect(() => {
     if (!project) return;
     for (const t of threads) {
-      const p = t.pending;
-      if (!p?.cloud || p.startedAt || cloudAsked.current.has(p.question)) continue;
-      cloudAsked.current.add(p.question);
-      api
-        .answerChatInCloud(project, t.id)
-        .catch((e) => notifyError(e, 'The cloud couldn’t answer'))
-        .finally(refresh);
+      for (const p of chatWaiting(t)) {
+        if (!p.cloud || p.startedAt || cloudAsked.current.has(p.question)) continue;
+        cloudAsked.current.add(p.question);
+        api
+          .answerChatInCloud(project, t.id, p.question)
+          .catch((e) => notifyError(e, 'The cloud couldn’t answer'))
+          .finally(refresh);
+      }
     }
   }, [threads, project, refresh]);
 
@@ -1050,7 +1053,7 @@ export function ChatPage() {
                       {t.title}
                     </Text>
                     <Text size="xs" c="dimmed">
-                      {t.pending ? 'Waiting for an answer…' : ago(t.updatedAt)}
+                      {chatWaiting(t).length ? 'Waiting for an answer…' : ago(t.updatedAt)}
                     </Text>
                   </UnstyledButton>
                   <Tooltip label="Delete this chat">
@@ -1102,7 +1105,15 @@ export function ChatPage() {
                   </FileButton>
                   <Textarea
                     aria-label="Your question"
-                    placeholder={thread?.pending ? 'Queue a message: it goes out when the answer comes…' : thread ? 'Ask a follow-up…' : `Ask about ${project}…`}
+                    placeholder={
+                      thread?.pending
+                        ? sendNow
+                          ? 'Send now: it’s answered alongside the question waiting…'
+                          : 'Queue a message: it goes out when the answer comes…'
+                        : thread
+                          ? 'Ask a follow-up…'
+                          : `Ask about ${project}…`
+                    }
                     value={draft}
                     onChange={(e) => setDraft(e.currentTarget.value)}
                     onKeyDown={onKey}
@@ -1113,15 +1124,15 @@ export function ChatPage() {
                     maxLength={4000}
                     style={{ flex: 1 }}
                   />
-                  {thread?.pending && (
+                  {thread && chatWaiting(thread).length > 0 && (
                     <Tooltip label="Stop: the answer is dropped, and what's queued comes back here">
                       <ActionIcon size="lg" variant="light" color="red" aria-label="Stop" onClick={() => void stop()}>
                         <IconPlayerStopFilled size={16} />
                       </ActionIcon>
                     </Tooltip>
                   )}
-                  <Tooltip label={thread?.pending ? 'Queue it' : 'Send'}>
-                    <ActionIcon size="lg" variant="filled" aria-label={thread?.pending ? 'Queue' : 'Send'} onClick={send} disabled={!draft.trim() && !attached.length}>
+                  <Tooltip label={thread?.pending && !sendNow ? 'Queue it' : 'Send'}>
+                    <ActionIcon size="lg" variant="filled" aria-label={thread?.pending && !sendNow ? 'Queue' : 'Send'} onClick={send} disabled={!draft.trim() && !attached.length}>
                       <IconSend size={18} />
                     </ActionIcon>
                   </Tooltip>
@@ -1149,6 +1160,23 @@ export function ChatPage() {
                     )}{' '}
                     Enter sends; Shift+Enter starts a new line.
                   </Text>
+                  <Tooltip
+                    multiline
+                    w={260}
+                    label="While an answer is coming: on, a new message goes at once and is answered alongside it, in a fresh session; off, it waits in the queue and goes out when the answer comes."
+                  >
+                    <Checkbox
+                      size="xs"
+                      label="Send now"
+                      checked={sendNow}
+                      onChange={(e) => {
+                        const on = e.currentTarget.checked;
+                        setSendNow(on);
+                        remember(SEND_NOW, on ? '1' : '0');
+                      }}
+                      style={{ whiteSpace: 'nowrap' }}
+                    />
+                  </Tooltip>
                 </Group>
               </Box>
             </Paper>

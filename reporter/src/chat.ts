@@ -101,7 +101,7 @@ export async function runChat(
     );
   let job: ChatJob;
   try {
-    job = await get<ChatJob>(config, `/chat/job?${new URLSearchParams({ project, thread, machine: config.machine })}`);
+    job = await get<ChatJob>(config, `/chat/job?${new URLSearchParams({ project, thread, question, machine: config.machine })}`);
   } catch (e) {
     await send({ failed: `Couldn't get the question from the manager: ${(e as Error).message}` });
     return;
@@ -122,7 +122,7 @@ export async function runChat(
   let run = await ask(prompt, cwd, job.resume ?? undefined, CHAT_TIMEOUT_MS, apiKey, opts);
   // The session to resume is gone (cleaned up, or another folder): start a fresh one.
   if (run.failed && job.resume) {
-    const fresh = await get<ChatJob>(config, `/chat/job?${new URLSearchParams({ project, thread, machine: config.machine, fresh: '1' })}`).catch(() => null);
+    const fresh = await get<ChatJob>(config, `/chat/job?${new URLSearchParams({ project, thread, question, machine: config.machine, fresh: '1' })}`).catch(() => null);
     if (fresh) run = await ask(`${fresh.prompt}${pictures}\n\nYou have no shell here and report to no one. Your whole reply is your answer to the person.`, cwd, undefined, CHAT_TIMEOUT_MS, apiKey, opts);
   }
   if (pictures) rmSync(dir, { recursive: true, force: true });

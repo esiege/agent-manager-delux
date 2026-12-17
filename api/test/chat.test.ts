@@ -471,4 +471,52 @@ describe('chat', () => {
       }
     });
   });
+
+  describe('sending now while an answer is coming', () => {
+    const job = async (thread: string, question?: string) =>
+      (await call(chatJob, 'GET', `/api/v1/chat/job?${new URLSearchParams({ project: PROJECT, thread, machine: 'pc', ...(question ? { question } : {}) })}`, { key })).body as ChatJob;
+    const answer = (thread: string, question: string, text: string, sessionId: string) =>
+      call(answerChat, 'POST', '/api/v1/chat/answer', { key, body: { project: PROJECT, thread, question, machine: 'pc', text, sessionId } });
+
+    it('goes at once, waits beside the first, and each answer lands under its question', async () => {
+      await messagesOn();
+      const first = ((await ask({ text: 'First?' })).body as ChatAskResponse).thread;
+      await answer(first.id, first.pending!.question, 'One.', 'sess-aaaa1');
+      const t = ((await ask({ thread: first.id, text: 'Second?' })).body as ChatAskResponse).thread;
+      const now = (await ask({ thread: t.id, text: 'Third?', send: 'now' })).body as ChatAskResponse;
+      expect(now.queued).toBeUndefined();
+      expect(now.thread.queue ?? []).toEqual([]);
+      expect(now.thread.alongside).toHaveLength(1);
+      const [q2, q3] = [now.thread.pending!.question, now.thread.alongside![0]!.question];
+      // Two inbox messages, one per question.
+      expect((await collect(true)).map((m) => m.chat!.question)).toEqual(expect.arrayContaining([q2, q3]));
+
+      // The first resumes the session; the one alongside starts fresh, and gets its own question.
+      expect((await job(t.id, q2)).resume).toBe('sess-aaaa1');
+      const j3 = await job(t.id, q3);
+      expect(j3.resume).toBeNull();
+      expect(j3.prompt).toContain("## The person's question\nThird?");
+
+      expect((await answer(t.id, q3, 'Three.', 'sess-cccc3')).status).toBe(200);
+      expect((await answer(t.id, q2, 'Two.', 'sess-bbbb2')).status).toBe(200);
+      const after = (await chats()).threads.find((x) => x.id === t.id)!;
+      expect(after.messages.map((m) => m.text)).toEqual(['First?', 'One.', 'Second?', 'Two.', 'Third?', 'Three.']);
+      expect(after.messages.find((m) => m.text === 'Three.')!.answers).toBe(q3);
+      expect(after.pending).toBeNull();
+      expect(after.alongside).toEqual([]);
+      // A follow-up resumes the first question's session, not the one alongside.
+      expect(after.sessionId).toBe('sess-bbbb2');
+    });
+
+    it('queues by default, and stop calls off every question waiting', async () => {
+      await messagesOn();
+      const t = ((await ask({ text: 'First?' })).body as ChatAskResponse).thread;
+      expect(((await ask({ thread: t.id, text: 'Queued' })).body as ChatAskResponse).queued).toBe(true);
+      await ask({ thread: t.id, text: 'Now', send: 'now' });
+      const stoppedRes = (await call(stopChat, 'POST', '/api/v1/chat/stop', { owner: true, body: { project: PROJECT, thread: t.id } })).body as ChatStopResponse;
+      expect(stoppedRes.thread.pending).toBeNull();
+      expect(stoppedRes.thread.alongside).toEqual([]);
+      expect(stoppedRes.queued).toEqual(['Queued']);
+    });
+  });
 });
