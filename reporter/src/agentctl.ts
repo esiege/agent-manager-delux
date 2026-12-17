@@ -85,6 +85,7 @@ import {
 import { eventCommand } from './events';
 import { assetsCommand } from './assets';
 import { spoolTestLogs, testsCommand } from './testsCmd';
+import { connectorsCommand } from './connectorsCmd';
 import {
   FeedbackFileError,
   QUESTION_FLAGS,
@@ -262,6 +263,10 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl assets add <file> [--folder <name>] [--name "<name>"] [--game <name>] [--replaces <id>]
       (the same file name in the same folder makes a new version; the earlier one is kept)
       Adds a file to the Assets tab, such as a promo clip or a sound you made (up to 2 GB).
+  agentctl connectors [list] [--json]
+      The Connectors tab: the skills, plugins and MCP servers this PC's Claude Code has.
+  agentctl connectors scan [--repo <folder>] [--game <name>] [--force]
+      Sends them now (names, descriptions and kinds only). Each session's start does it by itself.
   agentctl tests [list] [--game <name>] [--days <n>] [--json]
       The Tests tab: test runs agents made. Runs in your own shell are picked up by themselves.
   agentctl tests add "<command>" [--output <file>] [--passed <n>] [--failed <n>] [--duration <seconds>] [--job <id>] [--lock <name>] [--game <name>]
@@ -536,6 +541,8 @@ async function hookCommand() {
     appendFileSync(process.env.CLAUDE_ENV_FILE, `export AGENT_MANAGER_SESSION=${input.session_id}\n`);
   }
   if (plan.ensureDaemon) ensureDaemon(scriptPath());
+  // The Connectors tab: what Claude Code here has, sent when it changed (connectorsCmd.ts).
+  if (input.hook_event_name === 'SessionStart' && input.source !== 'compact') scanConnectorsInBackground(plan.session.cwd, input.session_id);
   // Finished work or a run's end, reported without agentctl done or loop end: what they'd sync.
   if (plan.syncTasks) syncTasksInBackground(plan.session.cwd, input.session_id);
   // Test runs: their output goes up apart from the report, then the repo's tests are catalogued.
@@ -2173,6 +2180,23 @@ function syncTasksInBackground(cwd: string, sessionId: string) {
   }
 }
 
+/** Starts agentctl connectors scan in the background: it sends only what changed. */
+function scanConnectorsInBackground(cwd: string, sessionId: string) {
+  try {
+    const repo = findRepoRoot(cwd) ?? cwd;
+    const script = process.argv[1] ?? paths.script();
+    spawn(process.execPath, [script, 'connectors', 'scan', '--repo', repo, '--quiet'], {
+      cwd: repo,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: { ...process.env, AGENT_MANAGER_SESSION: sessionId },
+    }).unref();
+  } catch (e) {
+    logLine(`connectors scan not started: ${(e as Error).message}`);
+  }
+}
+
 /** Starts agentctl tests sync in the background: the waiting logs go up, then the repo's tests are catalogued. */
 function syncTestsInBackground(cwd: string, sessionId: string) {
   try {
@@ -2563,6 +2587,9 @@ async function main(argv: string[]): Promise<number> {
           const s = findCallingSession();
           return { agentId: s.agentId, agentName: s.name, project: s.project, story: readContext(s.sessionId).story ?? null };
         });
+        return 0;
+      case 'connectors':
+        await connectorsCommand(args, loadConfig, () => findCallingSession().project ?? null);
         return 0;
       case 'perf':
         await perfCommand(positional, flags);

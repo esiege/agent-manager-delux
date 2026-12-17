@@ -239,6 +239,8 @@ export interface ReportInput {
   managerUsage?: ManagerUsage;
   /** Test runs the agent made since its last report (the Tests tab), read from the transcript with the usage. */
   tests?: import('./testRuns').TestRunInput[];
+  /** Skills and MCP servers it used since its last report (the Connectors tab), read from the transcript with the usage. */
+  connectors?: import('./connectors').ConnectorUseInput[];
   link?: string | null;
   /** A permission prompt or question the session is stopped on now, which the owner can resolve from the UI. */
   permission?: PermissionAsk;

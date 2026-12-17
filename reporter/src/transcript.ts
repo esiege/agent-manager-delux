@@ -6,6 +6,8 @@ import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import type { ManagerUsage, TokenUsage } from '@agent-manager-delux/shared';
 import { ManagerCounter, type ManagerState, type ManagerStep } from './managerUsage';
 import { scanTestRuns, type LocalTestRun } from './testRuns';
+import { countConnectorUses } from './connectors';
+import type { ConnectorUseInput } from '@agent-manager-delux/shared';
 
 /** Only the end of the transcript is read, so a long session costs the same as a short one. */
 const TAIL_BYTES = 512 * 1024;
@@ -173,6 +175,8 @@ export interface UsageRead {
   manager?: { usage: ManagerUsage | null; carry: Record<string, number>; step?: ManagerStep | null };
   /** The test runs in the lines read (testRuns.ts), for the Tests tab. */
   tests?: LocalTestRun[];
+  /** The skills and MCP servers used in the lines read, for the Connectors tab. */
+  connectors?: ConnectorUseInput[];
 }
 
 /**
@@ -200,11 +204,18 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
     const text = buf.subarray(0, end).toString('utf8');
     const scan = scanUsage(text, subagent, manager);
     const { usage, model, effort } = scan;
+    const lines = text.split('\n');
     let tests: LocalTestRun[] = [];
     try {
-      tests = scanTestRuns(text.split('\n'));
+      tests = scanTestRuns(lines);
     } catch {
       // A transcript this can't read costs the Tests tab a run, never the report.
+    }
+    let connectors: ConnectorUseInput[] = [];
+    try {
+      connectors = countConnectorUses(lines, subagent);
+    } catch {
+      // Likewise for the Connectors tab.
     }
     return {
       usage,
@@ -213,6 +224,7 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
       ...(effort ? { effort } : {}),
       ...(scan.manager ? { manager: scan.manager } : {}),
       ...(tests.length ? { tests } : {}),
+      ...(connectors.length ? { connectors } : {}),
     };
   } catch {
     return null;
