@@ -432,6 +432,50 @@ export interface ClaudeOptions {
   systemPrompt?: string;
   /** Folders outside the working one the session may read (pictures for a chat). */
   addDirs?: string[];
+  /** Hears the reply so far as it's written (the message under way; a new message starts it over). */
+  onText?: (soFar: string) => void;
+}
+
+type ClaudeOutput = { type?: unknown; result?: unknown; session_id?: unknown; total_cost_usd?: unknown; is_error?: unknown };
+
+/**
+ * Reads Claude Code's stream-json lines as they come: the text of the message under way goes to `onText`,
+ * and the last line, the result, is what `--output-format json` would have printed.
+ */
+export function streamReader(onText: (soFar: string) => void): { add(chunk: string): void; result(): ClaudeOutput | null } {
+  let rest = '';
+  let soFar = '';
+  let result: ClaudeOutput | null = null;
+  const line = (l: string) => {
+    if (!l.trim()) return;
+    let v: { type?: string; event?: { type?: string; delta?: { type?: string; text?: unknown } } } & ClaudeOutput;
+    try {
+      v = JSON.parse(l) as typeof v;
+    } catch {
+      return;
+    }
+    if (v.type === 'result') result = v;
+    else if (v.type === 'stream_event' && v.event) {
+      if (v.event.type === 'message_start') soFar = '';
+      else if (v.event.type === 'content_block_delta' && v.event.delta?.type === 'text_delta' && typeof v.event.delta.text === 'string') {
+        soFar += v.event.delta.text;
+        onText(soFar);
+      }
+    }
+  };
+  return {
+    add(chunk) {
+      rest += chunk;
+      const lines = rest.split('\n');
+      rest = lines.pop() ?? '';
+      lines.forEach(line);
+    },
+    result() {
+      if (rest) line(rest);
+      rest = '';
+      return result;
+    },
+  };
 }
 
 /** Runs Claude Code once with no window, read-only, the prompt on its input; on `apiKey` when given. */
@@ -441,7 +485,7 @@ export function runClaude(prompt: string, cwd: string, resume?: string, timeoutM
     const args = [
       '-p',
       '--output-format',
-      'json',
+      ...(opts.onText ? ['stream-json', '--verbose', '--include-partial-messages'] : ['json']),
       ...(opts.tools === 'none' ? ['--tools', ''] : ['--allowedTools', 'Read,Grep,Glob']),
       ...(opts.model ? ['--model', opts.model] : []),
       ...(opts.systemPrompt ? ['--system-prompt', opts.systemPrompt] : []),
@@ -469,12 +513,18 @@ export function runClaude(prompt: string, cwd: string, resume?: string, timeoutM
       child.kill();
       finish({ text: '', sessionId: null, usd: null, failed: `The reviewer took longer than ${timeoutMs / 60_000} minutes and was stopped` });
     }, timeoutMs);
-    child.stdout.on('data', (d: Buffer) => (out += d.toString('utf8')));
+    const reader = opts.onText ? streamReader(opts.onText) : null;
+    // As text, so a character split between two chunks comes whole.
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (text: string) => {
+      if (reader) reader.add(text);
+      else out += text;
+    });
     child.stderr.on('data', (d: Buffer) => (err += d.toString('utf8')));
     child.once('error', (e) => finish({ text: '', sessionId: null, usd: null, failed: `Claude Code could not be started: ${e.message}` }));
     child.once('close', (code) => {
-      type Output = { result?: unknown; session_id?: unknown; total_cost_usd?: unknown; is_error?: unknown };
-      const parsed = ((): Output | null => {
+      type Output = ClaudeOutput;
+      const parsed = reader ? reader.result() : ((): Output | null => {
         try {
           const v = JSON.parse(out.trim()) as unknown;
           return v && typeof v === 'object' ? (v as Output) : null;

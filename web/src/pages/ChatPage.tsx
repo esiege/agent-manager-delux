@@ -13,6 +13,8 @@ import {
   CHAT_TASK_FIELDS,
   CHAT_WHERE,
   chatWaiting,
+  chatChangesIn,
+  type ChatPending,
   TASK_PRIORITY_LABEL,
   TASK_STATUS_LABEL,
   chatTagsIn,
@@ -63,7 +65,7 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import { IconCloud, IconPlug, IconDownload, IconFile, IconLayoutKanban, IconMessageQuestion, IconPencil, IconPhoto, IconPlayerStopFilled, IconPlus, IconRobot, IconSend, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
@@ -742,6 +744,70 @@ function OutgoingBubble({ o }: { o: Outgoing }) {
   );
 }
 
+/** How often the answer so far is fetched while it's written. */
+const PARTIAL_MS = 1000;
+
+/** The question being answered: what's written so far, as it comes, and where it's being answered. */
+function Writing({ p, label, thread, project, onGrow }: { p: ChatPending; label: string; thread: ChatThread; project: string; onGrow: () => void }) {
+  const [text, setText] = useState('');
+  const started = !!p.startedAt;
+  useEffect(() => {
+    if (!started) return;
+    const stop = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = () => {
+      api
+        .chatPartial(project, thread.id, p.question, stop.signal)
+        .then((r) => !stop.signal.aborted && setText(r.text))
+        .catch(() => undefined)
+        .finally(() => {
+          if (!stop.signal.aborted) timer = setTimeout(tick, PARTIAL_MS);
+        });
+    };
+    tick();
+    return () => {
+      stop.abort();
+      clearTimeout(timer);
+    };
+  }, [started, project, thread.id, p.question]);
+  // Change blocks show as cards once the answer is in: while it's written, only the words.
+  const shown = useMemo(() => chatChangesIn(text), [text]);
+  useEffect(() => {
+    if (text) onGrow();
+  }, [text, onGrow]);
+  const status = (
+    <Group gap="xs" c="dimmed">
+      <Loader size="xs" type="dots" />
+      <Text size={shown.text ? 'xs' : 'sm'} c="dimmed">
+        {label}
+      </Text>
+    </Group>
+  );
+  if (!shown.text) return status;
+  return (
+    <Group justify="flex-start" wrap="nowrap" gap={4}>
+      <Paper px="md" py="xs" radius="lg" maw="85%" bg="var(--mantine-color-default-hover)" style={{ overflowWrap: 'anywhere' }}>
+        <Answer message={{ id: `partial-${p.question}`, role: 'agent', text: shown.text, at: p.askedAt }} project={project} />
+        {shown.changes.length > 0 && (
+          <Text size="xs" c="dimmed">
+            Writing {shown.changes.length === 1 ? 'a change' : `${shown.changes.length} changes`}…
+          </Text>
+        )}
+        {status}
+      </Paper>
+    </Group>
+  );
+}
+
+/** The nearest parent that scrolls. */
+function scroller(el: HTMLElement | null): HTMLElement | null {
+  for (let e = el?.parentElement ?? null; e; e = e.parentElement) {
+    const y = getComputedStyle(e).overflowY;
+    if ((y === 'auto' || y === 'scroll') && e.scrollHeight > e.clientHeight) return e;
+  }
+  return null;
+}
+
 function Thread({ thread, project, actions, outgoing }: { thread: ChatThread | null; project: string; actions: ThreadActions; outgoing: Outgoing[] }) {
   const bottom = useRef<HTMLDivElement>(null);
   const count = (thread?.messages.length ?? 0) + (thread?.queue?.length ?? 0) + outgoing.length;
@@ -749,6 +815,11 @@ function Thread({ thread, project, actions, outgoing }: { thread: ChatThread | n
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [count, thread?.pending, thread?.alongside?.length, thread?.id]);
+  // An answer being written keeps in view, unless the person scrolled up to read.
+  const onGrow = useCallback(() => {
+    const box = scroller(bottom.current);
+    if (!box || box.scrollHeight - box.scrollTop - box.clientHeight < 160) bottom.current?.scrollIntoView({ block: 'end' });
+  }, []);
   if (!thread && outgoing.length) {
     return (
       <Stack gap="sm" p="sm">
@@ -776,13 +847,14 @@ function Thread({ thread, project, actions, outgoing }: { thread: ChatThread | n
         <Bubble key={m.id} message={m} thread={thread} project={project} actions={actions} isLast={m.id === lastQuestion} />
       ))}
       {chatWaiting(thread).map((p, i, all) => (
-        <Group key={p.question} gap="xs" c="dimmed">
-          <Loader size="xs" type="dots" />
-          <Text size="sm" c="dimmed">
-            {p.cloud ? 'Thinking in the cloud' : p.startedAt ? `Thinking on ${p.machine}` : `Waiting for ${p.machine} to pick it up`}
-            {all.length > 1 ? ` (question ${i + 1} of ${all.length})` : ''}…
-          </Text>
-        </Group>
+        <Writing
+          key={p.question}
+          p={p}
+          thread={thread}
+          project={project}
+          onGrow={onGrow}
+          label={`${p.cloud ? 'Thinking in the cloud' : p.startedAt ? `Thinking on ${p.machine}` : `Waiting for ${p.machine} to pick it up`}${all.length > 1 ? ` (question ${i + 1} of ${all.length})` : ''}…`}
+        />
       ))}
       {thread.failed && !chatWaiting(thread).length && (thread.failed === CHAT_STOPPED ? (
         <Text size="sm" c="dimmed">

@@ -20,6 +20,7 @@ import {
   chatChanges,
   chatChangesIn,
   chatWaiting,
+  throttledText,
   type ChatPending,
   chatFacts,
   chatLoopInstructions,
@@ -55,6 +56,7 @@ import {
   type ChatState,
   type ChatThread,
   type ChatMediaResponse,
+  type ChatPartialResponse,
   type ChatPicture,
   type Task,
   chatTagsIn,
@@ -268,6 +270,44 @@ export const chatMedia: Handler = async (req, ctx) => {
   const params = query(req);
   const found = await projectOf(ctx, params.get('project')?.trim() || '');
   return serveMedia(req, ctx, mediaOwner(found.project), allMedia(found), params.get('media') ?? '');
+};
+
+/** The answer so far to a question being answered, kept beside the thread so writing it never races the thread's saves. */
+const partialName = (project: string, question: string) => `${mediaOwner(project)}/partial-${question.replace(/[^A-Za-z0-9-]/g, '').slice(0, 64)}`;
+
+async function putPartial(ctx: Ctx, project: string, question: string, text: string): Promise<void> {
+  if (!ctx.media) return;
+  await ctx.media.put(partialName(project, question), Buffer.from(maskSecrets(text.slice(0, CHAT_LIMITS.partialLength)), 'utf8'), 'text/plain; charset=utf-8');
+}
+
+async function dropPartial(ctx: Ctx, project: string, questions: readonly string[]): Promise<void> {
+  if (!ctx.media) return;
+  for (const q of questions) await ctx.media.delete(partialName(project, q)).catch(() => undefined);
+}
+
+/** POST /api/v1/chat/partial {"project","thread","question","text"}: a PC sends the answer so far, while it writes it. */
+export const chatPartial: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const raw = (readJson(req, ANSWER_MAX_BODY) ?? {}) as Record<string, unknown>;
+  const found = await projectOf(ctx, str(raw, 'project', 200));
+  const thread = threadOr404(found, str(raw, 'thread', 64));
+  const question = str(raw, 'question', 64);
+  // Answered, stopped or gone meanwhile: nothing to show it under.
+  if (!waitingFor(thread, question)) return ok({ ok: false });
+  await putPartial(ctx, found.project, question, str(raw, 'text', ANSWER_MAX_BODY, false));
+  return ok({ ok: true });
+};
+
+/** GET /api/v1/chat/partial?project=&thread=&question=: the answer so far, while it's written. */
+export const chatPartialText: Handler = async (req, ctx) => {
+  requireOwner(req, ctx);
+  const params = query(req);
+  const found = await projectOf(ctx, params.get('project')?.trim() || '');
+  const thread = threadOr404(found, params.get('thread')?.trim() || '');
+  const question = params.get('question')?.trim() || '';
+  if (!waitingFor(thread, question) || !ctx.media) return ok({ text: '' } satisfies ChatPartialResponse);
+  const file = await ctx.media.get(partialName(found.project, question)).catch(() => null);
+  return ok({ text: file ? file.bytes.toString('utf8') : '' } satisfies ChatPartialResponse);
 };
 
 /** Tasks a question looks into, at most; and pictures of theirs shown, at most. */
@@ -532,10 +572,11 @@ export interface CloudReply {
 
 /** Asks Claude; tests swap `ask` out. */
 export const chatCloud = {
-  async ask(key: string, prompt: string, long = false, pictures: CloudPicture[] = []): Promise<CloudReply> {
+  /** `onText` hears the answer so far as it's written. */
+  async ask(key: string, prompt: string, long = false, pictures: CloudPicture[] = [], onText?: (soFar: string) => void): Promise<CloudReply> {
     const client = new Anthropic({ apiKey: key, timeout: CLOUD_TIMEOUT_MS, maxRetries: 0 });
     try {
-      const res = await client.beta.messages.create({
+      const stream = client.beta.messages.stream({
         model: 'claude-opus-5-5',
         // A change carries a loop's whole instructions.
         max_tokens: long ? 16_000 : 4000,
@@ -551,6 +592,8 @@ export const chatCloud = {
           },
         ],
       });
+      if (onText) stream.on('text', (_delta, soFar) => onText(soFar));
+      const res = await stream.finalMessage();
       if (res.stop_reason === 'refusal') return { text: null, failed: 'Claude declined to answer this one' };
       const text = res.content.map((b) => (b.type === 'text' ? b.text : '')).join('').trim();
       return text ? { text, failed: null } : { text: null, failed: 'The cloud answered with no text' };
@@ -826,6 +869,7 @@ export const deleteChat: Handler = async (req, ctx) => {
   const gone = threadOr404(found, id);
   await ctx.store.putTaskProject({ ...found, chats: (found.chats ?? []).filter((t) => t.id !== id), updatedAt: ctx.now().toISOString() });
   await dropMedia(ctx, mediaOwner(found.project), allMedia({ ...found, chats: [gone] }));
+  await dropPartial(ctx, found.project, chatWaiting(gone).map((p) => p.question));
   return ok({ ok: true });
 };
 
@@ -852,7 +896,13 @@ export const answerCloud: Handler = async (req, ctx) => {
     const extra = await questionContext(ctx, found.project, thread, question);
     const facts = (await promptFacts(ctx, found.project, settings, started.getTime())) + extra.text;
     const { pictures, note } = await cloudPictures(ctx, extra.pictures);
-    reply = await chatCloud.ask(key.key, chatPrompt(found.project, thread, question, facts, false, started.toISOString(), true, settings) + note, can(settings, 'loop-instructions'), pictures);
+    const soFar = throttledText((text) => putPartial(ctx, found.project, question.id, text));
+    try {
+      reply = await chatCloud.ask(key.key, chatPrompt(found.project, thread, question, facts, false, started.toISOString(), true, settings) + note, can(settings, 'loop-instructions'), pictures, soFar.push);
+    } finally {
+      await soFar.stop();
+    }
+    await dropPartial(ctx, found.project, [question.id]);
   }
   // The thread as it is now: the person may have deleted it meanwhile.
   const now = await projectOf(ctx, found.project);
@@ -1036,6 +1086,7 @@ export const answerChat: Handler = async (req, ctx) => {
   };
   if (!input.text && !input.failed) throw new HttpError(400, 'text or failed is required');
   const found = await projectOf(ctx, input.project);
+  await dropPartial(ctx, found.project, [input.question]);
   const thread = threadOr404(found, input.thread);
   // Called off, or failed by the clock meanwhile: the late answer still shows, as long as it's the latest question's.
   const last = thread.messages.filter((m) => m.role === 'user').at(-1);

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatChange, type ChatStopResponse, type ChatTaskChange, type ChatJob, type ChatThread, type ChatResponse, type CreateKeyResponse, type InboxResponse, type ChatChangeResponse, type ChatMediaResponse, type FeedbackMedia, type TaskMediaResponse } from '@agent-manager-delux/shared';
+import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatChange, type ChatStopResponse, type ChatTaskChange, type ChatJob, type ChatThread, type ChatResponse, type CreateKeyResponse, type InboxResponse, type ChatChangeResponse, type ChatMediaResponse, type ChatPartialResponse, type FeedbackMedia, type TaskMediaResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
-import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatCloud, chatJob, chatMedia, deleteChat, editChat, listChats, setChatKey, setChatSettings, stopChat, unqueueChat } from '../src/handlers/chat';
+import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatCloud, chatJob, chatMedia, chatPartial, chatPartialText, deleteChat, editChat, listChats, setChatKey, setChatSettings, stopChat, unqueueChat } from '../src/handlers/chat';
 import { startLoopRun, updateLoop } from '../src/handlers/loops';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
@@ -517,6 +517,54 @@ describe('chat', () => {
       expect(stoppedRes.thread.pending).toBeNull();
       expect(stoppedRes.thread.alongside).toEqual([]);
       expect(stoppedRes.queued).toEqual(['Queued']);
+    });
+  });
+
+  describe('the answer so far', () => {
+    const KEY = 'sk-ant-api03-' + 'x'.repeat(40) + 'WXYZ';
+    const partial = async (thread: string, question: string) =>
+      ((await call(chatPartialText, 'GET', `/api/v1/chat/partial?${new URLSearchParams({ project: PROJECT, thread, question })}`, { owner: true })).body as ChatPartialResponse).text;
+
+    it('shows what a PC has written while it writes, and goes when the answer comes', async () => {
+      await messagesOn();
+      const t = ((await ask({ text: 'Where is it at?' })).body as ChatAskResponse).thread;
+      const q = t.pending!.question;
+      expect(await partial(t.id, q)).toBe('');
+      const sent = await call(chatPartial, 'POST', '/api/v1/chat/partial', { key, body: { project: PROJECT, thread: t.id, question: q, text: 'It is half' } });
+      expect(sent.body).toEqual({ ok: true });
+      expect(await partial(t.id, q)).toBe('It is half');
+      // Only a machine key sends it; the page only reads it.
+      expect((await call(chatPartial, 'POST', '/api/v1/chat/partial', { body: { project: PROJECT, thread: t.id, question: q, text: 'x' } })).status).toBe(401);
+      await call(answerChat, 'POST', '/api/v1/chat/answer', { key, body: { project: PROJECT, thread: t.id, question: q, machine: 'pc', text: 'It is half done.' } });
+      expect(await partial(t.id, q)).toBe('');
+      // A late one, after the answer, is dropped.
+      expect((await call(chatPartial, 'POST', '/api/v1/chat/partial', { key, body: { project: PROJECT, thread: t.id, question: q, text: 'late' } })).body).toEqual({ ok: false });
+    });
+
+    it('streams a cloud answer as it comes', async () => {
+      const realAsk = chatCloud.ask;
+      let seen = '';
+      let thread = '';
+      let question = '';
+      chatCloud.ask = async (_key, _prompt, _long, _pictures, onText) => {
+        onText?.('Half');
+        await new Promise((r) => setTimeout(r, 50));
+        seen = await partial(thread, question);
+        onText?.('Half and the rest');
+        return { text: 'Half and the rest.', failed: null };
+      };
+      try {
+        await call(setChatKey, 'POST', '/api/v1/chat/key', { owner: true, body: { key: KEY } });
+        const t = ((await ask({ text: 'Hi?', where: 'cloud' })).body as ChatAskResponse).thread;
+        thread = t.id;
+        question = t.pending!.question;
+        await call(answerCloud, 'POST', '/api/v1/chat/cloud', { owner: true, body: { project: PROJECT, thread: t.id } });
+        expect(seen).toBe('Half');
+        expect(await partial(t.id, question)).toBe('');
+        expect((await chats()).threads[0]!.messages.at(-1)!.text).toBe('Half and the rest.');
+      } finally {
+        chatCloud.ask = realAsk;
+      }
     });
   });
 });

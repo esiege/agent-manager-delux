@@ -4,6 +4,7 @@ import {
   type AgentctlStatusResponse,
   type ChatAskResponse,
   type ChatMediaResponse,
+  type ChatPartialResponse,
   type ChatSend,
   type ChatChangeResponse,
   type ChatChange,
@@ -283,6 +284,9 @@ export const api = {
   addChatMedia: (project: string, file: File, contentType: string) =>
     request<ChatMediaResponse>(`/chat/media?${new URLSearchParams({ project, name: file.name }).toString()}`, {}, { bytes: file, contentType }),
   /** Has the question waiting in the cloud answered: returns when it is (up to about 40 seconds). */
+  /** The answer so far to a question being answered. */
+  chatPartial: (project: string, thread: string, question: string, signal?: AbortSignal) =>
+    request<ChatPartialResponse>(`/chat/partial?${new URLSearchParams({ project, thread, question }).toString()}`, { signal }),
   answerChatInCloud: (project: string, thread: string, question?: string) =>
     request<{ ok: true }>('/chat/cloud', { method: 'POST', body: { project, thread, ...(question ? { question } : {}) } }),
   /** Sets the API key cloud answers run on; an empty key removes it. */

@@ -25,6 +25,8 @@ export const CHAT_LIMITS = {
   /** The largest picture the cloud is sent (the API takes 5 MB a picture, in base64). */
   cloudPictureBytes: 3_700_000,
   answerLength: 12_000,
+  /** The answer so far shown while it's written. */
+  partialLength: 60_000,
   /** A loop's instructions, in a change an answer proposes. */
   changeLength: 40_000,
   /** Changes one answer may propose. */
@@ -344,6 +346,11 @@ export interface ChatAskInput {
 }
 
 /** POST /api/v1/chat/media?project=&name=, as the owner: the picture itself is the body. */
+/** GET /chat/partial: the answer so far, empty when there's none yet. */
+export interface ChatPartialResponse {
+  text: string;
+}
+
 export interface ChatMediaResponse {
   stored: FeedbackMedia;
 }
@@ -773,4 +780,45 @@ export function chatLoopInstructions(state: ChatState): string {
 /** A thread's title: its first question, cut short. */
 export function chatTitle(text: string): string {
   return clip(text, CHAT_LIMITS.titleLength);
+}
+
+/**
+ * Sends the latest text at most once every `everyMs`, one send at a time: for the answer so far while
+ * it's written. `stop` drops what's not sent yet and waits for the send under way.
+ */
+export function throttledText(send: (text: string) => Promise<unknown>, everyMs = 800): { push(text: string): void; stop(): Promise<void> } {
+  let latest: string | null = null;
+  let sent: string | null = null;
+  let busy: Promise<void> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let last = 0;
+  let over = false;
+  const run = () => {
+    timer = null;
+    if (over || busy || latest === null || latest === sent) return;
+    const text = latest;
+    last = Date.now();
+    busy = send(text)
+      .then(() => void (sent = text), () => undefined)
+      .finally(() => {
+        busy = null;
+        schedule();
+      });
+  };
+  const schedule = () => {
+    if (over || timer || busy || latest === null || latest === sent) return;
+    timer = setTimeout(run, Math.max(0, last + everyMs - Date.now()));
+  };
+  return {
+    push(text) {
+      latest = text;
+      schedule();
+    },
+    async stop() {
+      over = true;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      await busy;
+    },
+  };
 }

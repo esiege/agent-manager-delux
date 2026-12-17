@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { checkRefs, digestRuns, digestText, extractJson, findClaude, reviewerEnv, reviewLockProjects, reviewTaskProjects, reviewTestProjects, runLockReview, runTaskReview, runTestReview } from '../src/review';
+import { checkRefs, digestRuns, digestText, extractJson, findClaude, reviewerEnv, reviewLockProjects, reviewTaskProjects, reviewTestProjects, runLockReview, runTaskReview, runTestReview, streamReader } from '../src/review';
 import { registryValue } from '../src/userVariable';
 
 const at = (minute: number, second = 0) => `2026-12-02T10:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}.000Z`;
@@ -211,5 +211,19 @@ describe("a review of a project's tests", () => {
     await reviewTestProjects(config, [{ project: 'No Such Project 7f3a', review: 'ab12cd34', agentId: 'pc/claude/none' }], async (args) => void started.push(args));
     expect(started).toEqual([]);
     expect(posted[0]).toMatchObject({ path: '/tests/review-launch', body: { status: 'failed', machine: 'pc' } });
+  });
+});
+
+describe('streamReader', () => {
+  it('hears the message under way, starts over at a new one, and keeps the result line', () => {
+    const heard: string[] = [];
+    const r = streamReader((t) => heard.push(t));
+    const ev = (event: unknown) => JSON.stringify({ type: 'stream_event', event }) + '\n';
+    const delta = (text: string) => ev({ type: 'content_block_delta', delta: { type: 'text_delta', text } });
+    const all = ev({ type: 'message_start' }) + delta('Let me look') + ev({ type: 'message_start' }) + delta('It is ') + delta('done ✓') + JSON.stringify({ type: 'result', result: 'It is done ✓', session_id: 'abcd1234' });
+    // Cut anywhere: a line split between chunks still reads whole.
+    for (let i = 0; i < all.length; i += 7) r.add(all.slice(i, i + 7));
+    expect(heard).toEqual(['Let me look', 'It is ', 'It is done ✓']);
+    expect(r.result()).toMatchObject({ result: 'It is done ✓', session_id: 'abcd1234' });
   });
 });

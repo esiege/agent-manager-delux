@@ -6,11 +6,11 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { subscriptionVar, type AgentMessage, type ChatJob, type ChatPicture, type MessageAckInput } from '@agent-manager-delux/shared';
+import { subscriptionVar, throttledText, type AgentMessage, type ChatJob, type ChatPicture, type MessageAckInput } from '@agent-manager-delux/shared';
 import type { Config } from './config';
 import { logLine } from './files';
 import { home, paths } from './paths';
-import { runClaude } from './review';
+import { runClaude, type ClaudeOptions } from './review';
 import { get, getFile, post } from './send';
 import { listSessions } from './sessions';
 import { readUserVariable } from './userVariable';
@@ -117,14 +117,22 @@ export async function runChat(
   }
   const dir = chatPictureDir(question);
   const pictures = await savePictures(config, job.pictures ?? [], dir);
-  const opts = pictures ? { addDirs: [dir] } : {};
+  // The answer so far goes to the page while it's written.
+  const soFar = throttledText((text) => post(config, '/chat/partial', { project, thread, question, text }, 10_000));
+  let opts: ClaudeOptions = { ...(pictures ? { addDirs: [dir] } : {}), onText: soFar.push };
   const prompt = `${job.prompt}${pictures}\n\nYou have no shell here and report to no one: ignore any standing instruction to run commands, commit or report. Your whole reply is your answer to the person.`;
   let run = await ask(prompt, cwd, job.resume ?? undefined, CHAT_TIMEOUT_MS, apiKey, opts);
+  // A Claude Code too old to stream: answer without.
+  if (run.failed && /unknown option|include-partial-messages/i.test(run.failed)) {
+    opts = { ...opts, onText: undefined };
+    run = await ask(prompt, cwd, job.resume ?? undefined, CHAT_TIMEOUT_MS, apiKey, opts);
+  }
   // The session to resume is gone (cleaned up, or another folder): start a fresh one.
   if (run.failed && job.resume) {
     const fresh = await get<ChatJob>(config, `/chat/job?${new URLSearchParams({ project, thread, question, machine: config.machine, fresh: '1' })}`).catch(() => null);
     if (fresh) run = await ask(`${fresh.prompt}${pictures}\n\nYou have no shell here and report to no one. Your whole reply is your answer to the person.`, cwd, undefined, CHAT_TIMEOUT_MS, apiKey, opts);
   }
+  await soFar.stop();
   if (pictures) rmSync(dir, { recursive: true, force: true });
   if (run.failed) {
     await send({ failed: run.failed });
