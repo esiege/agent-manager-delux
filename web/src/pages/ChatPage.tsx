@@ -748,9 +748,10 @@ function OutgoingBubble({ o }: { o: Outgoing }) {
 const PARTIAL_MS = 1000;
 
 /** The question being answered: what's written so far, as it comes, and where it's being answered. */
-function Writing({ p, label, thread, project, onGrow }: { p: ChatPending; label: string; thread: ChatThread; project: string; onGrow: () => void }) {
+function Writing({ p, label, thread, project, onGrow, onDone }: { p: ChatPending; label: string; thread: ChatThread; project: string; onGrow: () => void; onDone: () => void }) {
   const [text, setText] = useState('');
   const [doing, setDoing] = useState<string | null>(null);
+  const had = useRef(false);
   const started = !!p.startedAt;
   useEffect(() => {
     if (!started) return;
@@ -761,6 +762,12 @@ function Writing({ p, label, thread, project, onGrow }: { p: ChatPending; label:
         .chatPartial(project, thread.id, p.question, stop.signal)
         .then((r) => {
           if (stop.signal.aborted) return;
+          // Gone with nothing in its place: the answer is in, so the words stay until it shows.
+          if (!r.text && !r.doing && had.current) {
+            onDone();
+            return;
+          }
+          had.current = !!r.text;
           setText(r.text);
           setDoing(r.doing ?? null);
         })
@@ -859,6 +866,7 @@ function Thread({ thread, project, actions, outgoing }: { thread: ChatThread | n
           thread={thread}
           project={project}
           onGrow={onGrow}
+          onDone={actions.onChanged}
           label={`${p.cloud ? 'Thinking in the cloud' : p.startedAt ? `Thinking on ${p.machine}` : `Waiting for ${p.machine} to pick it up`}${all.length > 1 ? ` (question ${i + 1} of ${all.length})` : ''}…`}
         />
       ))}
