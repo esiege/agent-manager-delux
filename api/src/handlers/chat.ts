@@ -20,6 +20,8 @@ import {
   chatChanges,
   chatChangesIn,
   chatWaiting,
+  clipSteps,
+  type ChatStep,
   chatUnread,
   throttledText,
   type ChatPending,
@@ -282,9 +284,13 @@ export const chatMedia: Handler = async (req, ctx) => {
 /** The answer so far to a question being answered, kept beside the thread so writing it never races the thread's saves. */
 const partialName = (project: string, question: string) => `${mediaOwner(project)}/partial-${question.replace(/[^A-Za-z0-9-]/g, '').slice(0, 64)}`;
 
-async function putPartial(ctx: Ctx, project: string, question: string, text: string, doing: string | null = null): Promise<void> {
+async function putPartial(ctx: Ctx, project: string, question: string, text: string, doing: string | null = null, steps: ChatStep[] = []): Promise<void> {
   if (!ctx.media) return;
-  const body: ChatPartialResponse = { text: maskSecrets(text.slice(0, CHAT_LIMITS.partialLength)), doing: doing ? maskSecrets(doing.slice(0, 200)) : null };
+  const body: ChatPartialResponse = {
+    text: maskSecrets(text.slice(0, CHAT_LIMITS.partialLength)),
+    doing: doing ? maskSecrets(doing.slice(0, 200)) : null,
+    steps: clipSteps(steps).map((s) => ({ ...s, title: maskSecrets(s.title), detail: maskSecrets(s.detail), ...(s.result ? { result: maskSecrets(s.result) } : {}) })),
+  };
   await ctx.media.put(partialName(project, question), Buffer.from(JSON.stringify(body), 'utf8'), 'application/json');
 }
 
@@ -302,7 +308,7 @@ export const chatPartial: Handler = async (req, ctx) => {
   const question = str(raw, 'question', 64);
   // Answered, stopped or gone meanwhile: nothing to show it under.
   if (!waitingFor(thread, question)) return ok({ ok: false });
-  await putPartial(ctx, found.project, question, str(raw, 'text', ANSWER_MAX_BODY, false), str(raw, 'doing', 400, false) || null);
+  await putPartial(ctx, found.project, question, str(raw, 'text', ANSWER_MAX_BODY, false), str(raw, 'doing', 400, false) || null, clipSteps(raw.steps));
   return ok({ ok: true });
 };
 
@@ -323,7 +329,11 @@ export const chatPartialText: Handler = async (req, ctx) => {
       return null;
     }
   })();
-  return ok({ text: typeof saved?.text === 'string' ? saved.text : '', doing: typeof saved?.doing === 'string' ? saved.doing : null } satisfies ChatPartialResponse);
+  return ok({
+    text: typeof saved?.text === 'string' ? saved.text : '',
+    doing: typeof saved?.doing === 'string' ? saved.doing : null,
+    steps: clipSteps(saved?.steps),
+  } satisfies ChatPartialResponse);
 };
 
 /** Tasks a question looks into, at most; and pictures of theirs shown, at most. */
@@ -588,14 +598,16 @@ export interface CloudReply {
 
 /** Asks Claude; tests swap `ask` out. */
 export const chatCloud = {
-  /** `onText` hears the answer so far as it's written. */
-  async ask(key: string, prompt: string, long = false, pictures: CloudPicture[] = [], onText?: (soFar: string) => void): Promise<CloudReply> {
+  /** `onText` hears the answer so far as it's written, with what it thought on the way. */
+  async ask(key: string, prompt: string, long = false, pictures: CloudPicture[] = [], onText?: (soFar: string, steps: ChatStep[]) => void): Promise<CloudReply> {
     const client = new Anthropic({ apiKey: key, timeout: CLOUD_TIMEOUT_MS, maxRetries: 0 });
     try {
       const stream = client.beta.messages.stream({
         model: 'claude-opus-5-5',
-        // A change carries a loop's whole instructions.
-        max_tokens: long ? 16_000 : 4000,
+        // A change carries a loop's whole instructions; thinking takes some too.
+        max_tokens: long ? 20_000 : 8000,
+        // Summed up, for the page's steps while it's written.
+        thinking: { type: 'adaptive', display: 'summarized' },
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
         output_config: { effort: 'low' },
@@ -608,7 +620,26 @@ export const chatCloud = {
           },
         ],
       });
-      if (onText) stream.on('text', (_delta, soFar) => onText(soFar));
+      if (onText) {
+        let text = '';
+        const steps: ChatStep[] = [];
+        stream.on('streamEvent', (ev) => {
+          if (ev.type === 'content_block_start' && ev.content_block.type === 'thinking') {
+            steps.push({ n: steps.length, kind: 'thinking', title: 'Thinking', detail: '' });
+            onText(text, steps);
+          }
+        });
+        stream.on('thinking', (delta) => {
+          const last = steps.at(-1);
+          if (last?.kind !== 'thinking') return;
+          last.detail += delta;
+          onText(text, steps);
+        });
+        stream.on('text', (_delta, soFar) => {
+          text = soFar;
+          onText(text, steps);
+        });
+      }
       const res = await stream.finalMessage();
       if (res.stop_reason === 'refusal') return { text: null, failed: 'Claude declined to answer this one' };
       const text = res.content.map((b) => (b.type === 'text' ? b.text : '')).join('').trim();
@@ -940,9 +971,12 @@ export const answerCloud: Handler = async (req, ctx) => {
     const extra = await questionContext(ctx, found.project, thread, question);
     const facts = (await promptFacts(ctx, found.project, settings, started.getTime())) + extra.text;
     const { pictures, note } = await cloudPictures(ctx, extra.pictures);
-    const soFar = throttledText((text) => putPartial(ctx, found.project, question.id, text));
+    const soFar = throttledText((now) => {
+      const { text, steps } = JSON.parse(now) as { text: string; steps: ChatStep[] };
+      return putPartial(ctx, found.project, question.id, text, !text && steps.length ? 'Thinking' : null, steps);
+    });
     try {
-      reply = await chatCloud.ask(key.key, chatPrompt(found.project, thread, question, facts, false, started.toISOString(), true, settings) + note, can(settings, 'loop-instructions'), pictures, soFar.push);
+      reply = await chatCloud.ask(key.key, chatPrompt(found.project, thread, question, facts, false, started.toISOString(), true, settings) + note, can(settings, 'loop-instructions'), pictures, (text, steps) => soFar.push(JSON.stringify({ text, steps })));
     } finally {
       await soFar.stop();
     }

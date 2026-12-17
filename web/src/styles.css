@@ -3348,6 +3348,33 @@ button.am-review-row:hover {
   }
 }
 
+/* Chat: a message's copy button, the same way. */
+.am-chat-row .am-chat-copy {
+  display: inline-flex;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.am-chat-row:hover .am-chat-copy,
+.am-chat-row .am-chat-copy:focus-within {
+  opacity: 1;
+}
+@media (hover: none) {
+  .am-chat-row .am-chat-copy {
+    opacity: 1;
+  }
+}
+
+/* Chat: the steps on the way to an answer, compact. */
+.am-chat-steps .mantine-Accordion-item {
+  border-color: var(--mantine-color-default-border);
+}
+.am-chat-steps .mantine-Accordion-label {
+  padding-block: 4px;
+}
+.am-chat-steps .mantine-Accordion-content {
+  padding-top: 0;
+}
+
 @media (hover: hover) {
   .am-nav-group-tabs .am-nav-link:hover .am-nav-inner {
     background-color: var(--mantine-color-default-border);

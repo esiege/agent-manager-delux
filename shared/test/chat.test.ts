@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { chatChangesIn, chatFacts, chatRefs, chatTagsIn, chatTitle, throttledText, type ChatState } from '../src/chat';
+import { chatChangesIn, chatFacts, chatRefs, chatTagsIn, chatTitle, clipSteps, throttledText, type ChatState } from '../src/chat';
 import type { Asset } from '../src/assets';
 
 describe('chatTagsIn', () => {
@@ -117,5 +117,16 @@ describe('releases in chat', () => {
       { kind: 'release', id: 'r1', label: '0.30.0', status: 'Game', detail: null },
       { kind: 'release', id: 'r2', label: '0.31.0', status: 'Game', detail: null },
     ]);
+  });
+});
+
+describe('clipSteps', () => {
+  it('keeps the latest steps, cut short, and drops what is malformed', () => {
+    const many = Array.from({ length: 50 }, (_, n) => ({ n, kind: 'tool', title: 'Reading a', detail: 'x'.repeat(5000), result: null }));
+    const kept = clipSteps([...many, { n: 'x' }, { n: 51, kind: 'other', title: '', detail: '' }]);
+    expect(kept).toHaveLength(40);
+    expect(kept[0]!.n).toBe(10);
+    expect(kept[0]!.detail.length).toBe(3000);
+    expect(clipSteps('nope')).toEqual([]);
   });
 });

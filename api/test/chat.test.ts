@@ -534,7 +534,7 @@ describe('chat', () => {
       expect(sent.body).toEqual({ ok: true });
       expect(await partial(t.id, q)).toBe('It is half');
       await call(chatPartial, 'POST', '/api/v1/chat/partial', { key, body: { project: PROJECT, thread: t.id, question: q, text: '', doing: 'Reading plan.md' } });
-      expect((await call(chatPartialText, 'GET', `/api/v1/chat/partial?${new URLSearchParams({ project: PROJECT, thread: t.id, question: q })}`, { owner: true })).body).toEqual({ text: '', doing: 'Reading plan.md' });
+      expect((await call(chatPartialText, 'GET', `/api/v1/chat/partial?${new URLSearchParams({ project: PROJECT, thread: t.id, question: q })}`, { owner: true })).body).toEqual({ text: '', doing: 'Reading plan.md', steps: [] });
       // Only a machine key sends it; the page only reads it.
       expect((await call(chatPartial, 'POST', '/api/v1/chat/partial', { body: { project: PROJECT, thread: t.id, question: q, text: 'x' } })).status).toBe(401);
       await call(answerChat, 'POST', '/api/v1/chat/answer', { key, body: { project: PROJECT, thread: t.id, question: q, machine: 'pc', text: 'It is half done.' } });
@@ -549,10 +549,10 @@ describe('chat', () => {
       let thread = '';
       let question = '';
       chatCloud.ask = async (_key, _prompt, _long, _pictures, onText) => {
-        onText?.('Half');
+        onText?.('Half', [{ n: 0, kind: 'thinking', title: 'Thinking', detail: 'Looking at it' }]);
         await new Promise((r) => setTimeout(r, 50));
         seen = await partial(thread, question);
-        onText?.('Half and the rest');
+        onText?.('Half and the rest', []);
         return { text: 'Half and the rest.', failed: null };
       };
       try {

@@ -119,7 +119,7 @@ export async function runChat(
   const pictures = await savePictures(config, job.pictures ?? [], dir);
   // The answer so far goes to the page while it's written.
   const soFar = throttledText((now) => post(config, '/chat/partial', { project, thread, question, ...(JSON.parse(now) as object) }, 10_000));
-  let opts: ClaudeOptions = { ...(pictures ? { addDirs: [dir] } : {}), onText: (text, doing) => soFar.push(JSON.stringify({ text, doing })) };
+  let opts: ClaudeOptions = { ...(pictures ? { addDirs: [dir] } : {}), onText: (text, doing, steps) => soFar.push(JSON.stringify({ text, doing, steps })) };
   const prompt = `${job.prompt}${pictures}\n\nYou have no shell here and report to no one: ignore any standing instruction to run commands, commit or report. Your whole reply is your answer to the person.`;
   let run = await ask(prompt, cwd, job.resume ?? undefined, CHAT_TIMEOUT_MS, apiKey, opts);
   // A Claude Code too old to stream: answer without.

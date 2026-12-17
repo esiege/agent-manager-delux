@@ -371,6 +371,46 @@ export interface ChatPartialResponse {
   text: string;
   /** What the session is doing now, on a PC: "Reading ChatPage.tsx". */
   doing?: string | null;
+  /** What it did on the way, oldest first: what it thought, the files it read and searched, what it wrote between. */
+  steps?: ChatStep[];
+}
+
+/** One step on the way to an answer, shown while it's written. */
+export interface ChatStep {
+  /** Its place among all the steps, from 0: stays the same as more come. */
+  n: number;
+  kind: 'thinking' | 'tool' | 'note';
+  /** "Thinking", "Reading ChatPage.tsx", "Wrote". */
+  title: string;
+  /** What it thought, what the tool was given, or what it wrote. */
+  detail: string;
+  /** What the tool gave back, cut short; null while it runs. */
+  result?: string | null;
+}
+
+/** The steps kept for the page: the latest, each cut short. */
+export const CHAT_STEP_LIMITS = { steps: 40, detail: 3000, result: 1200, title: 120 } as const;
+
+const cutTo = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+
+/** Steps as sent and kept: the latest CHAT_STEP_LIMITS.steps, each field cut short; anything malformed left out. */
+export function clipSteps(raw: unknown): ChatStep[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ChatStep[] = [];
+  for (const v of raw) {
+    if (!v || typeof v !== 'object') continue;
+    const s = v as Record<string, unknown>;
+    if (typeof s.n !== 'number' || !Number.isFinite(s.n) || typeof s.title !== 'string' || typeof s.detail !== 'string') continue;
+    if (s.kind !== 'thinking' && s.kind !== 'tool' && s.kind !== 'note') continue;
+    out.push({
+      n: Math.max(0, Math.round(s.n)),
+      kind: s.kind,
+      title: cutTo(s.title, CHAT_STEP_LIMITS.title),
+      detail: cutTo(s.detail, CHAT_STEP_LIMITS.detail),
+      ...(typeof s.result === 'string' ? { result: cutTo(s.result, CHAT_STEP_LIMITS.result) } : s.kind === 'tool' ? { result: null } : {}),
+    });
+  }
+  return out.slice(-CHAT_STEP_LIMITS.steps);
 }
 
 export interface ChatMediaResponse {
