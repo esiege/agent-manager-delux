@@ -27,6 +27,7 @@ import {
   loopRunGoing,
   loopOpenJob,
   LOOP_JOB_MAX_SECONDS,
+  LOOP_JOB_LONG_SECONDS,
   shownLoopStatus,
   ballparkTokens,
   CACHE_READ_FACTOR,
@@ -186,6 +187,32 @@ function stoppedWhy(loop: LoopView): string {
 }
 
 function loopProblem(loop: LoopView, status: LoopStatus, now: number): LoopProblem | null {
+  return scheduleProblem(loop, status, now) ?? longJobProblem(loop, now);
+}
+
+const LONG_JOB = 'Long job';
+
+/** A job it queued (in any run) going for hours without saying it's done: most likely finished unsaid, or stuck. */
+function longJobProblem(loop: LoopView, now: number): LoopProblem | null {
+  const job = loopOpenJob(loop, now);
+  if (!job) return null;
+  const since = Date.parse(job.startedAt ?? job.queuedAt);
+  if (now - since < LOOP_JOB_LONG_SECONDS * 1000) return null;
+  const what = `${job.task ? ` for ${job.task}` : ''}${job.reason ? ` (${job.reason})` : ''}`;
+  const doing = job.state === 'queued' ? `has waited for ${job.lock ? `the ${job.lock} lock` : 'its lock'}` : 'has been running';
+  const later = loop.runs[0] && loop.runs[0].id !== job.runId ? ` Its loop has run since (the last at ${clock(Date.parse(loop.runs[0].startedAt))}) without ending it.` : '';
+  const capAt = Date.parse(job.queuedAt) + LOOP_JOB_MAX_SECONDS * 1000;
+  return {
+    level: 'warning',
+    title: LONG_JOB,
+    why: [
+      `Its ${job.name} job${what} ${doing} for ${span(now - since)}, since ${clock(since)}, and hasn't said it's done.`,
+      `Most likely it finished and its session never ran agentctl loop job done, or it's stuck.${later} A shutdown on ${loop.machine} waits for it; it counts as done at ${clock(capAt)} if it never says so.`,
+    ],
+  };
+}
+
+function scheduleProblem(loop: LoopView, status: LoopStatus, now: number): LoopProblem | null {
   if (loop.paused || status === 'running') return null;
   const run = loop.runs[0];
   const sinceRun = loop.lastRunAt ? now - Date.parse(loop.lastRunAt) : null;
@@ -2682,7 +2709,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
                 {problem ? problem.title : starting ? 'Starting' : STATUS[status].label}
               </Badge>
             </Tooltip>
-            {leftJob && (
+            {leftJob && problem?.title !== LONG_JOB && (
               <Tooltip
                 label={`A ${leftJob.name} job${leftJob.task ? ` for ${leftJob.task}` : ''}${leftJob.reason ? ` (${leftJob.reason})` : ''}, queued by an earlier run at ${clock(Date.parse(leftJob.queuedAt))}, ${leftJob.state === 'queued' ? 'waits for its lock' : `started ${span(now - Date.parse(leftJob.startedAt ?? leftJob.queuedAt))} ago`} and hasn't said it's done. A shutdown on this PC waits for it; it counts as done ${span(LOOP_JOB_MAX_SECONDS * 1000 - (now - Date.parse(leftJob.queuedAt)))} from now if it never says so.`}
                 multiline
