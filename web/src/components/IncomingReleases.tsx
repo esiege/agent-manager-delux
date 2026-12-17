@@ -1,9 +1,7 @@
 // Incoming releases, on the Releases tab: the releases the person asked for (Request one now, in
-// Release settings), and those the game's cadence says are due (its scheduled time passed, or enough
-// stories), that haven't gone out yet, each with where it is and when it should be out
-// (shared/src/incomingRelease.ts). One disappears once its release is announced. Cancel, on a
-// requested one, after a confirmation, takes the request back: its task is dropped and those asked
-// are told not to release.
+// Release settings) that haven't gone out yet, each with where it is and when it should be out
+// (shared/src/incomingRelease.ts). One disappears once its release is announced. Cancel, after a
+// confirmation, takes the request back: its task is dropped and those asked are told not to release.
 
 import { TASK_STATUS_LABEL, type IncomingRelease } from '@agent-manager-delux/shared';
 import { Anchor, Badge, Button, Group, Paper, Popover, Stack, Text, Tooltip } from '@mantine/core';
@@ -30,10 +28,6 @@ function span(ms: number): string {
 const untilOrLate = (since: number): string => (since < 0 ? `in ${span(since)}` : `${span(since)} late`);
 
 function stageText(item: IncomingRelease): string {
-  if (!item.request && item.stage === 'waiting') {
-    if (!item.pickup) return 'Waiting for a session';
-    return item.pickup.running ? `${item.pickup.loop} is running` : `Due at ${item.pickup.loop}'s next run`;
-  }
   if (item.stage === 'releasing') return `Being released${item.task?.agentName ? ` by ${item.task.agentName}` : ''}`;
   if (item.stage === 'blocked') return 'Blocked';
   if (!item.pickup) return 'Waiting for a session';
@@ -113,20 +107,7 @@ function IncomingCard({ item, onCancelled }: { item: IncomingRelease; onCancelle
             </Badge>
           </Group>
           <Text size="xs" c="dimmed">
-            {item.request ? (
-              <>
-                Asked for <RelativeTime iso={item.request.at} size="xs" c="dimmed" />
-              </>
-            ) : item.dueSince ? (
-              <>
-                Scheduled for{' '}
-                <Tooltip label={formatAbsolute(item.dueSince)}>
-                  <span>{formatStamp(item.dueSince)}</span>
-                </Tooltip>
-              </>
-            ) : (
-              'Due by its story count'
-            )}
+            Asked for <RelativeTime iso={item.request.at} size="xs" c="dimmed" />
             {item.task && (
               <>
                 {' · '}
@@ -162,7 +143,7 @@ function IncomingCard({ item, onCancelled }: { item: IncomingRelease; onCancelle
               No estimate
             </Text>
           )}
-          {item.request && <CancelButton item={item} onCancelled={onCancelled} />}
+          <CancelButton item={item} onCancelled={onCancelled} />
         </Stack>
       </Group>
     </Paper>
