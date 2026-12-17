@@ -12,7 +12,7 @@ import { deleteAlert, listAlerts, saveAlert, sweepAlerts, testAlert } from './ha
 import { agentctlStatus, approvalsAck, askApprovals, requestAgentctlUpdate } from './handlers/agentctl';
 import { crashDetail, listCrashes, machineNames, postCrash, setMachineName, unrealCrash } from './handlers/crashes';
 import { ackMessage, inbox, sendMessage } from './handlers/messages';
-import { actOnChatChange, answerChat, answerCloud, askChat, chatJob, deleteChat, editChat, listChats, setChatKey, setChatSettings, stopChat, unqueueChat } from './handlers/chat';
+import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatJob, chatMedia, deleteChat, editChat, listChats, setChatKey, setChatSettings, stopChat, unqueueChat } from './handlers/chat';
 import { hideAgents } from './handlers/hide';
 import { resolvePermission } from './handlers/permissions';
 import { reporting } from './handlers/reporting';
@@ -294,6 +294,8 @@ register('actOnChatChange', 'POST', 'v1/chat/change', actOnChatChange);
 register('stopChat', 'POST', 'v1/chat/stop', stopChat);
 register('editChat', 'POST', 'v1/chat/edit', editChat);
 register('unqueueChat', 'POST', 'v1/chat/unqueue', unqueueChat);
+register('addChatMedia', 'POST', 'v1/chat/media', addChatMedia);
+register('chatMedia', 'GET', 'v1/chat/media', chatMedia);
 
 register('sendMessage', 'POST', 'v1/messages', sendMessage);
 register('inbox', 'POST', 'v1/inbox', inbox);

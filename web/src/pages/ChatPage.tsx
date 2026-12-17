@@ -7,6 +7,7 @@
 import {
   CHAT_CAPABILITIES,
   CHAT_CAPABILITY_INFO,
+  CHAT_LIMITS,
   CHAT_STOPPED,
   CHAT_TASK_FIELDS,
   CHAT_WHERE,
@@ -26,6 +27,7 @@ import {
   type ChatSettings,
   type ChatThread,
   type ChatWhere,
+  type FeedbackMedia,
 } from '@agent-manager-delux/shared';
 import {
   ActionIcon,
@@ -35,6 +37,7 @@ import {
   Badge,
   Box,
   Button,
+  FileButton,
   Grid,
   Group,
   Loader,
@@ -53,17 +56,18 @@ import {
   Typography,
   UnstyledButton,
 } from '@mantine/core';
-import { IconCloud, IconDownload, IconFile, IconLayoutKanban, IconMessageQuestion, IconPencil, IconPlayerStopFilled, IconPlus, IconRobot, IconSend, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { IconCloud, IconDownload, IconFile, IconLayoutKanban, IconMessageQuestion, IconPencil, IconPhoto, IconPlayerStopFilled, IconPlus, IconRobot, IconSend, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { LoopTag } from '../components/LoopTag';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
-import { api, assetFileUrl } from '../lib/api';
+import { api, assetFileUrl, chatMediaUrl } from '../lib/api';
 import { downloadAsset } from '../lib/assetDownload';
 import { diffLines, foldDiff } from '../lib/diff';
+import { mediaTypeOf } from '../lib/media';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { taskPath } from '../lib/tasks';
 import { usePolling } from '../lib/usePolling';
@@ -497,6 +501,41 @@ interface ThreadActions {
   onUnqueue: (id: string) => void;
 }
 
+/** Pictures sent with a question: thumbnails that open full size. */
+function MessagePictures({ urls, names }: { urls: string[]; names: (string | null)[] }) {
+  if (!urls.length) return null;
+  return (
+    <Group gap={6} mt={4} justify="flex-end" wrap="wrap">
+      {urls.map((u, i) => (
+        <a key={u} href={u} target="_blank" rel="noreferrer" className="am-chat-picture">
+          <img src={u} alt={names[i] ?? 'Picture'} loading="lazy" />
+        </a>
+      ))}
+    </Group>
+  );
+}
+
+const pictureUrls = (project: string, media: FeedbackMedia[] | undefined) => (media ?? []).map((m) => chatMediaUrl(project, m.id));
+
+/** A message on its way: shown at once, before the manager has it. */
+interface Outgoing {
+  id: string;
+  /** The thread it goes to; null for a new one. */
+  thread: string | null;
+  text: string;
+  previews: string[];
+}
+
+/** A picture in the input box: uploaded as soon as it's added. */
+interface Attached {
+  key: string;
+  preview: string;
+  name: string;
+  /** Owned by this page (an object URL), so let go when done. */
+  local: boolean;
+  upload: Promise<FeedbackMedia | null>;
+}
+
 /** A question being rewritten: saving drops what came after it and asks again. */
 function EditQuestion({ message, isLast, onEdit, onDone }: { message: ChatMessage; isLast: boolean; onEdit: ThreadActions['onEdit']; onDone: () => void }) {
   const [text, setText] = useState(message.text);
@@ -572,9 +611,14 @@ function Bubble({ message, thread, project, actions, isLast }: { message: ChatMe
         style={{ overflowWrap: 'anywhere' }}
       >
         {mine ? (
-          <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
-            {message.text}
-          </Text>
+          <>
+            {message.text && (
+              <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
+                {message.text}
+              </Text>
+            )}
+            <MessagePictures urls={pictureUrls(project, message.media)} names={(message.media ?? []).map((m) => m.name)} />
+          </>
         ) : (
           <Answer message={message} project={project} />
         )}
@@ -589,13 +633,41 @@ function Bubble({ message, thread, project, actions, isLast }: { message: ChatMe
   );
 }
 
-function Thread({ thread, project, actions }: { thread: ChatThread | null; project: string; actions: ThreadActions }) {
+function OutgoingBubble({ o }: { o: Outgoing }) {
+  return (
+    <Group justify="flex-end" wrap="nowrap">
+      <Paper px="md" py="xs" radius="lg" maw="85%" bg="var(--mantine-primary-color-light)" style={{ overflowWrap: 'anywhere', opacity: 0.8 }}>
+        {o.text && (
+          <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
+            {o.text}
+          </Text>
+        )}
+        <MessagePictures urls={o.previews} names={o.previews.map(() => null)} />
+        <Text size="xs" c="dimmed" ta="right" mt={4}>
+          Sending…
+        </Text>
+      </Paper>
+    </Group>
+  );
+}
+
+function Thread({ thread, project, actions, outgoing }: { thread: ChatThread | null; project: string; actions: ThreadActions; outgoing: Outgoing[] }) {
   const bottom = useRef<HTMLDivElement>(null);
-  const count = (thread?.messages.length ?? 0) + (thread?.queue?.length ?? 0);
+  const count = (thread?.messages.length ?? 0) + (thread?.queue?.length ?? 0) + outgoing.length;
   const lastQuestion = thread?.messages.filter((m) => m.role === 'user').at(-1)?.id;
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [count, thread?.pending, thread?.id]);
+  if (!thread && outgoing.length) {
+    return (
+      <Stack gap="sm" p="sm">
+        {outgoing.map((o) => (
+          <OutgoingBubble key={o.id} o={o} />
+        ))}
+        <div ref={bottom} />
+      </Stack>
+    );
+  }
   if (!thread) {
     return (
       <Stack align="center" justify="center" h="100%" gap={4} py="xl">
@@ -641,14 +713,20 @@ function Thread({ thread, project, actions }: { thread: ChatThread | null; proje
             </ActionIcon>
           </Tooltip>
           <Paper px="md" py="xs" radius="lg" maw="85%" withBorder style={{ overflowWrap: 'anywhere', borderStyle: 'dashed', opacity: 0.75 }}>
-            <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
-              {q.text}
-            </Text>
+            {q.text && (
+              <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
+                {q.text}
+              </Text>
+            )}
+            <MessagePictures urls={pictureUrls(project, q.media)} names={(q.media ?? []).map((m) => m.name)} />
             <Text size="xs" c="dimmed" ta="right" mt={4}>
               {thread.pending ? 'Queued: goes out when the answer comes' : 'Queued: goes out with your next message'}
             </Text>
           </Paper>
         </Group>
+      ))}
+      {outgoing.map((o) => (
+        <OutgoingBubble key={o.id} o={o} />
       ))}
       <div ref={bottom} />
     </Stack>
@@ -663,13 +741,30 @@ export function ChatPage() {
   const [where, setWhere] = useState<ChatWhere>(rememberedWhere);
   const [keyOpen, setKeyOpen] = useState(false);
   const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
+  const [attached, setAttached] = useState<Attached[]>([]);
+  const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
+  const [dragging, setDragging] = useState(false);
+  // Threads as the last send answered, until a poll brings them as new.
+  const [answered, setAnswered] = useState<Record<string, ChatThread>>({});
 
   const [waiting, setWaiting] = useState(false);
   const { data, error, loading, refresh } = usePolling(`chat:${project ?? ''}`, (signal) => api.chats(project, signal), { intervalMs: waiting ? 3000 : 20_000 });
-  const threads = useMemo(() => data?.threads ?? [], [data]);
+  const threads = useMemo(() => {
+    const polled = data?.threads ?? [];
+    const newer = (t: ChatThread) => {
+      const a = answered[t.id];
+      return a && a.updatedAt > t.updatedAt ? a : t;
+    };
+    // A chat just made, before a poll brings it.
+    const missing = Object.values(answered).filter((a) => !polled.some((t) => t.id === a.id));
+    return [...missing, ...polled.map(newer)];
+  }, [data, answered, project]);
   const projects = data?.projects ?? [];
   const thread = threads.find((t) => t.id === threadId) ?? null;
+  // Sends go one after another, each to the thread the one before made.
+  const threadNow = useRef<string | null>(null);
+  threadNow.current = thread?.id ?? null;
+  const chain = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
     setWaiting(threads.some((t) => t.pending));
   }, [threads]);
@@ -678,27 +773,93 @@ export function ChatPage() {
   useEffect(() => {
     if (!project && projects.length) setProject(projects[0]!);
   }, [project, projects]);
+  useEffect(() => setAnswered({}), [project]);
   useEffect(() => {
     if (!project) return;
     remember(LAST_PROJECT, project);
     if (project !== urlProject) update({ project });
   }, [project, urlProject, update]);
 
-  const send = async () => {
-    const text = draft.trim();
-    if (!text || !project || sending) return;
-    setSending(true);
-    try {
-      const res = await api.askChat(project, text, thread?.id, where);
-      setDraft('');
-      setWaiting(true);
-      update({ thread: res.thread.id });
-      refresh();
-    } catch (e) {
-      notifyError(e, 'Couldn’t send the question');
-    } finally {
-      setSending(false);
+  const addPictures = (files: File[]) => {
+    if (!project) return;
+    const room = CHAT_LIMITS.pictures - attached.length;
+    const taken: Attached[] = [];
+    for (const file of files) {
+      const type = mediaTypeOf(file);
+      if (!type.startsWith('image/')) {
+        notifyError(new Error(`${file.name}: attach a picture (PNG, JPEG, WebP or GIF)`), "Can't attach that file");
+        continue;
+      }
+      if (file.size > CHAT_LIMITS.pictureBytes) {
+        notifyError(new Error(`${file.name} is ${(file.size / 1024 / 1024).toFixed(1)} MB; the limit is ${CHAT_LIMITS.pictureBytes / 1024 / 1024} MB`), "Can't attach that picture");
+        continue;
+      }
+      if (taken.length >= room) {
+        notifyError(new Error(`At most ${CHAT_LIMITS.pictures} pictures a message`), "Can't attach more pictures");
+        break;
+      }
+      const upload = api
+        .addChatMedia(project, file, type)
+        .then((r) => r.stored)
+        .catch((e) => {
+          notifyError(e, `Couldn’t upload ${file.name}`);
+          setAttached((prev) => prev.filter((a) => a.upload !== upload));
+          return null;
+        });
+      taken.push({ key: `${Date.now()}-${Math.random()}`, preview: URL.createObjectURL(file), name: file.name, local: true, upload });
     }
+    if (taken.length) setAttached((prev) => [...prev, ...taken]);
+  };
+  const letGo = (list: Attached[]) => list.forEach((a) => a.local && URL.revokeObjectURL(a.preview));
+  const unattach = (a: Attached) => {
+    setAttached((prev) => prev.filter((x) => x !== a));
+    letGo([a]);
+  };
+
+  // Shown at once; the manager gets it right after (pictures still uploading are waited for).
+  const send = () => {
+    const text = draft.trim();
+    const pictures = attached;
+    if ((!text && !pictures.length) || !project) return;
+    const o: Outgoing = { id: `out-${Date.now()}`, thread: threadNow.current, text, previews: pictures.map((p) => p.preview) };
+    setOutgoing((prev) => [...prev, o]);
+    setDraft('');
+    setAttached([]);
+    const go = async () => {
+      try {
+        const media = (await Promise.all(pictures.map((p) => p.upload))).filter((m): m is FeedbackMedia => !!m);
+        if (!text && !media.length) throw new Error('The pictures didn’t upload');
+        const res = await api.askChat(project, text, threadNow.current ?? undefined, where, media);
+        threadNow.current = res.thread.id;
+        setAnswered((prev) => ({ ...prev, [res.thread.id]: res.thread }));
+        setWaiting(true);
+        update({ thread: res.thread.id });
+        letGo(pictures);
+        refresh();
+      } catch (e) {
+        notifyError(e, 'Couldn’t send the question');
+        // Back in the box, to send again.
+        setDraft((d) => [text, d].filter((x) => x.trim()).join('\n\n'));
+        setAttached((prev) => [...pictures, ...prev]);
+      } finally {
+        setOutgoing((prev) => prev.filter((x) => x !== o));
+      }
+    };
+    chain.current = chain.current.then(go);
+  };
+
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    // A screenshot comes as a file with no text; text copied with a picture of it pastes as text.
+    const files = [...e.clipboardData.files];
+    if (!files.length || e.clipboardData.getData('text/plain')) return;
+    e.preventDefault();
+    addPictures(files);
+  };
+  const onDrop = (e: DragEvent) => {
+    if (!e.dataTransfer.files.length) return;
+    e.preventDefault();
+    setDragging(false);
+    addPictures([...e.dataTransfer.files]);
   };
 
   // Ask why on another tab opens this one with ?ask=: it goes out as a new chat once the project is set.
@@ -743,6 +904,11 @@ export function ChatPage() {
       const res = await api.stopChat(project, thread.id);
       // What was queued comes back to the input box, ahead of anything typed since.
       if (res.queued.length) setDraft((d) => [...res.queued, d].filter((x) => x.trim()).join('\n\n'));
+      if (res.queuedMedia?.length) {
+        const back = res.queuedMedia.map((m): Attached => ({ key: m.id, preview: chatMediaUrl(project, m.id), name: m.name ?? 'Picture', local: false, upload: Promise.resolve(m) }));
+        setAttached((prev) => [...back, ...prev].slice(0, CHAT_LIMITS.pictures));
+      }
+      setAnswered((prev) => ({ ...prev, [res.thread.id]: res.thread }));
       refresh();
     } catch (e) {
       notifyError(e, 'Couldn’t stop it');
@@ -775,7 +941,7 @@ export function ChatPage() {
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      void send();
+      send();
     }
   };
 
@@ -783,6 +949,7 @@ export function ChatPage() {
     if (!project) return;
     try {
       await api.deleteChat(project, t.id);
+      setAnswered(({ [t.id]: _gone, ...rest }) => rest);
       if (t.id === threadId) update({ thread: null });
       refresh();
     } catch (e) {
@@ -860,16 +1027,48 @@ export function ChatPage() {
           <Grid.Col span={{ base: 12, md: 9 }}>
             <Paper withBorder radius="md">
               <ScrollArea.Autosize mah="calc(100vh - 300px)" mih={240}>
-                <Thread thread={thread} project={project} actions={actions} />
+                <Thread thread={thread} project={project} actions={actions} outgoing={outgoing.filter((o) => o.thread === (thread?.id ?? null))} />
               </ScrollArea.Autosize>
-              <Box p="sm" style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
+              <Box
+                p="sm"
+                style={{ borderTop: '1px solid var(--mantine-color-default-border)', outline: dragging ? '2px dashed var(--mantine-primary-color-filled)' : undefined, outlineOffset: -4 }}
+                onDragOver={(e) => {
+                  if (![...e.dataTransfer.types].includes('Files')) return;
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={onDrop}
+              >
+                {attached.length > 0 && (
+                  <Group gap="xs" mb={6}>
+                    {attached.map((a) => (
+                      <div key={a.key} className="am-note-picture">
+                        <img src={a.preview} alt={a.name} />
+                        <ActionIcon size="xs" radius="xl" variant="filled" color="dark" onClick={() => unattach(a)} aria-label={`Remove ${a.name}`}>
+                          <IconX size={10} />
+                        </ActionIcon>
+                      </div>
+                    ))}
+                  </Group>
+                )}
                 <Group align="flex-end" gap="xs" wrap="nowrap">
+                  <FileButton onChange={addPictures} accept="image/png,image/jpeg,image/webp,image/gif" multiple>
+                    {(props) => (
+                      <Tooltip label="Add pictures (or paste or drop them here)">
+                        <ActionIcon {...props} size="lg" variant="subtle" color="gray" aria-label="Add pictures">
+                          <IconPhoto size={18} />
+                        </ActionIcon>
+                      </Tooltip>
+                    )}
+                  </FileButton>
                   <Textarea
                     aria-label="Your question"
                     placeholder={thread?.pending ? 'Queue a message: it goes out when the answer comes…' : thread ? 'Ask a follow-up…' : `Ask about ${project}…`}
                     value={draft}
                     onChange={(e) => setDraft(e.currentTarget.value)}
                     onKeyDown={onKey}
+                    onPaste={onPaste}
                     autosize
                     minRows={1}
                     maxRows={8}
@@ -884,7 +1083,7 @@ export function ChatPage() {
                     </Tooltip>
                   )}
                   <Tooltip label={thread?.pending ? 'Queue it' : 'Send'}>
-                    <ActionIcon size="lg" variant="filled" aria-label={thread?.pending ? 'Queue' : 'Send'} onClick={() => void send()} loading={sending} disabled={!draft.trim()}>
+                    <ActionIcon size="lg" variant="filled" aria-label={thread?.pending ? 'Queue' : 'Send'} onClick={send} disabled={!draft.trim() && !attached.length}>
                       <IconSend size={18} />
                     </ActionIcon>
                   </Tooltip>

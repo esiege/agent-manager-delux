@@ -3,6 +3,7 @@
 import {
   type AgentctlStatusResponse,
   type ChatAskResponse,
+  type ChatMediaResponse,
   type ChatChange,
   type ChatChangeInput,
   type ChatCloud,
@@ -265,8 +266,11 @@ export const api = {
   updateAllPcs: (auto?: boolean) => request<AgentctlUpdateResponse>('/agentctl/update', { method: 'POST', body: auto === undefined ? {} : { auto } }),
   sendMessage: (input: SendMessageInput) => request<SendMessageResponse>('/messages', { method: 'POST', body: input }),
   chats: (project: string | null, signal?: AbortSignal) => request<ChatResponse>(`/chat${project ? `?${new URLSearchParams({ project })}` : ''}`, { signal }),
-  askChat: (project: string, text: string, thread?: string, where?: ChatWhere) =>
-    request<ChatAskResponse>('/chat', { method: 'POST', body: { project, text, ...(thread ? { thread } : {}), ...(where ? { where } : {}) } }),
+  askChat: (project: string, text: string, thread?: string, where?: ChatWhere, media?: FeedbackMedia[]) =>
+    request<ChatAskResponse>('/chat', { method: 'POST', body: { project, text, ...(thread ? { thread } : {}), ...(where ? { where } : {}), ...(media?.length ? { media } : {}) } }),
+  /** Uploads a picture for a chat question; it's sent with the question after. */
+  addChatMedia: (project: string, file: File, contentType: string) =>
+    request<ChatMediaResponse>(`/chat/media?${new URLSearchParams({ project, name: file.name }).toString()}`, {}, { bytes: file, contentType }),
   /** Has the question waiting in the cloud answered: returns when it is (up to about 40 seconds). */
   answerChatInCloud: (project: string, thread: string) => request<{ ok: true }>('/chat/cloud', { method: 'POST', body: { project, thread } }),
   /** Sets the API key cloud answers run on; an empty key removes it. */
@@ -431,6 +435,11 @@ export const FEEDBACK_CHANGED_EVENT = 'agent-manager:feedback-changed';
 function feedbackChanged<T>(result: T): T {
   window.dispatchEvent(new Event(FEEDBACK_CHANGED_EVENT));
   return result;
+}
+
+/** A picture sent in a chat, for <img> (same origin, so the sign-in cookie goes along). */
+export function chatMediaUrl(project: string, mediaId: string): string {
+  return `${API_BASE}/chat/media?${new URLSearchParams({ project, media: mediaId }).toString()}`;
 }
 
 /** A task's picture, for <img> (same origin, so the sign-in cookie goes along). */

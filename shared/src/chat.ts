@@ -6,7 +6,7 @@
 // shows as small badges that open them. Threads are kept on the project's document (TaskProject.chats).
 
 import type { Asset } from './assets';
-import type { Agent, Feedback, Loop } from './contract';
+import type { Agent, Feedback, FeedbackMedia, Loop } from './contract';
 import { effectiveState } from './state';
 import { WORK_TYPES, type WorkType } from './contract';
 import { TASK_POINTS, TASK_PRIORITIES, TASK_PRIORITY_LABEL, TASK_STATUSES, TASK_STATUS_LABEL, type TaskPoints, type TaskPriority, type TaskStatus, type TaskSummary } from './tasks';
@@ -17,6 +17,12 @@ export const CHAT_LIMITS = {
   /** Messages kept per thread, oldest dropped first. */
   messagesKept: 40,
   questionLength: 4000,
+  /** Pictures on one question. */
+  pictures: 6,
+  /** A picture's size, uploaded. */
+  pictureBytes: 10 * 1024 * 1024,
+  /** The largest picture the cloud is sent (the API takes 5 MB a picture, in base64). */
+  cloudPictureBytes: 3_700_000,
   answerLength: 12_000,
   /** A loop's instructions, in a change an answer proposes. */
   changeLength: 40_000,
@@ -69,6 +75,8 @@ export interface ChatMessage {
   refs?: ChatRef[];
   /** For an answer: the changes it proposes, which the person applies or dismisses. */
   changes?: ChatChange[];
+  /** For a question: the pictures the person sent with it (GET /chat/media). */
+  media?: FeedbackMedia[];
 }
 
 // ---- Capabilities: what the chat may do beyond answering, each turned on in its settings ----
@@ -200,6 +208,8 @@ export interface ChatThread {
   queue?: ChatQueued[];
   /** The question the person stopped: a late answer to it is dropped. */
   stopped?: string | null;
+  /** Pictures on no message now (queued and stopped, or on a question edited away): still served, so they can be sent again. */
+  held?: FeedbackMedia[];
 }
 
 /** A message sent while the chat was busy. */
@@ -209,6 +219,7 @@ export interface ChatQueued {
   at: string;
   by: string;
   where: ChatWhere;
+  media?: FeedbackMedia[];
 }
 
 /** The thread's `failed` when the person stopped the question. */
@@ -218,6 +229,8 @@ export const CHAT_STOPPED = 'Stopped';
 export interface ChatStopResponse {
   thread: ChatThread;
   queued: string[];
+  /** The queued messages' pictures, for the input box. */
+  queuedMedia?: FeedbackMedia[];
 }
 
 /** POST /api/v1/chat/edit: the person rewrites one of their questions; the chat goes back to it and asks again. */
@@ -227,6 +240,8 @@ export interface ChatEditInput {
   message: string;
   text: string;
   where?: ChatWhere;
+  /** Its pictures; missing: those it had. */
+  media?: FeedbackMedia[];
 }
 
 /** POST /api/v1/chat/unqueue {"project","thread","id"}: takes a queued message out. */
@@ -272,9 +287,17 @@ export interface ChatKeyInput {
 export interface ChatAskInput {
   project: string;
   thread?: string;
+  /** May be empty when it has pictures. */
   text: string;
   /** Missing: auto. */
   where?: ChatWhere;
+  /** Pictures uploaded first with POST /chat/media, as it answered. */
+  media?: FeedbackMedia[];
+}
+
+/** POST /api/v1/chat/media?project=&name=, as the owner: the picture itself is the body. */
+export interface ChatMediaResponse {
+  stored: FeedbackMedia;
 }
 
 export interface ChatAskResponse {
@@ -301,6 +324,20 @@ export interface ChatJob {
   resume: string | null;
   /** As LoopReviewJob's: the API key reviews run on, from the Subscriptions tab. */
   apiKey?: { id: string; name: string } | null;
+  /** Pictures for the session to look at: the question's, and those on the tasks it names. Missing from an older API. */
+  pictures?: ChatPicture[];
+}
+
+/** A picture a chat session is shown, and where agentctl fetches it. */
+export interface ChatPicture {
+  id: string;
+  contentType: string;
+  name: string | null;
+  bytes: number;
+  /** Its address under /api/v1, for a machine key. */
+  path: string;
+  /** What it is, for the prompt: "sent with the question", "on T-12". */
+  about: string;
 }
 
 /** POST /api/v1/chat/answer, with a machine key: the answer, or why there is none. */

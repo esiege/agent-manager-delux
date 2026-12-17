@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatChange, type ChatStopResponse, type ChatTaskChange, type ChatJob, type ChatThread, type ChatResponse, type CreateKeyResponse, type InboxResponse } from '@agent-manager-delux/shared';
+import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatChange, type ChatStopResponse, type ChatTaskChange, type ChatJob, type ChatThread, type ChatResponse, type CreateKeyResponse, type InboxResponse, type ChatMediaResponse, type FeedbackMedia, type TaskMediaResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
-import { actOnChatChange, answerChat, answerCloud, askChat, chatCloud, chatJob, deleteChat, editChat, listChats, setChatKey, setChatSettings, stopChat, unqueueChat } from '../src/handlers/chat';
+import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatCloud, chatJob, chatMedia, deleteChat, editChat, listChats, setChatKey, setChatSettings, stopChat, unqueueChat } from '../src/handlers/chat';
 import { startLoopRun, updateLoop } from '../src/handlers/loops';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { ackMessage, inbox } from '../src/handlers/messages';
-import { projectTasks, saveTask } from '../src/handlers/tasks';
+import { addTaskMedia, projectTasks, saveTask } from '../src/handlers/tasks';
+import { MemoryMediaStore } from '../src/store/media';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
 
@@ -42,7 +43,7 @@ const messagesOn = () =>
 beforeEach(async () => {
   resetAuthState();
   clock = new Date('2026-12-15T12:00:00Z');
-  ctx = { store: new MemoryStore(undefined, () => clock), now: () => clock, env: { OWNER_LOGINS: OWNER } };
+  ctx = { store: new MemoryStore(undefined, () => clock), now: () => clock, env: { OWNER_LOGINS: OWNER }, media: new MemoryMediaStore() };
   key = ((await call(createKey, 'POST', '/api/v1/keys', { owner: true, body: { name: 'pc-studio' } })).body as CreateKeyResponse).secret;
   await call(report, 'POST', '/api/v1/report', {
     key,
@@ -383,6 +384,75 @@ describe('chat', () => {
       const second = (await ask({ text: 'Two?' })).body as ChatAskResponse;
       clock = new Date(clock.getTime() + 4 * 60_000);
       expect((await chats()).threads.find((t) => t.id === second.thread.id)!.failed).toContain('no answer');
+    });
+  });
+
+  describe('pictures', () => {
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('picture bytes')]);
+    const ownerHeaders = (type: string) => {
+      const headers = new Headers({ host: 'manager.test', 'x-forwarded-proto': 'https', 'content-type': type, 'x-agent-manager-write': '1' });
+      headers.set('x-ms-client-principal', Buffer.from(JSON.stringify({ identityProvider: 'github', userDetails: OWNER })).toString('base64'));
+      headers.set(OWNER_WRITE_HEADER, '1');
+      return headers;
+    };
+    const upload = async (type = 'image/png', bytes = png) =>
+      guarded(addChatMedia, () => {})({ method: 'POST', url: `https://manager.test/api/v1/chat/media?project=${encodeURIComponent(PROJECT)}&name=shot.png`, headers: ownerHeaders(type), body: '', raw: bytes }, ctx);
+
+    it('sends a picture with a question, and the PC session is told where to fetch it', async () => {
+      await messagesOn();
+      const up = await upload();
+      expect(up.status).toBe(201);
+      const { stored } = up.body as ChatMediaResponse;
+      // Its size is read from the store, not taken from the page.
+      const asked = await ask({ text: '', media: [{ ...stored, bytes: 1 }] });
+      expect(asked.status).toBe(201);
+      const { thread } = asked.body as ChatAskResponse;
+      expect(thread.title).toBe('A picture');
+      expect(thread.messages[0]!.media).toEqual([expect.objectContaining({ id: stored.id, bytes: png.length, kind: 'image' })]);
+
+      const job = (await call(chatJob, 'GET', `/api/v1/chat/job?project=${encodeURIComponent(PROJECT)}&thread=${thread.id}&machine=pc`, { key })).body as ChatJob;
+      expect(job.prompt).toContain('(The person sent a picture with this');
+      expect(job.pictures).toEqual([expect.objectContaining({ id: stored.id, about: 'sent with the question', path: expect.stringContaining('/chat/media?') })]);
+      const served = await call(chatMedia, 'GET', `/api/v1${job.pictures![0]!.path}`, { key });
+      expect(served.status).toBe(200);
+      expect(Buffer.compare(served.bytes!, png)).toBe(0);
+    });
+
+    it('refuses what is not a picture, and pictures never uploaded', async () => {
+      expect((await upload('video/mp4')).status).toBe(415);
+      await messagesOn();
+      const fake: FeedbackMedia = { id: '00000000-0000-4000-8000-000000000000', contentType: 'image/png', kind: 'image', bytes: 3, name: null, at: '' };
+      expect((await ask({ text: 'Look', media: [fake] })).status).toBe(404);
+    });
+
+    it('gives the session the description and pictures of the tasks a question names', async () => {
+      await messagesOn();
+      const headers = ownerHeaders('image/png');
+      const url = `https://manager.test/api/v1/tasks/media?project=${encodeURIComponent(PROJECT)}&key=T-1&name=ref.png`;
+      const up = (await guarded(addTaskMedia, () => {})({ method: 'POST', url, headers, body: '', raw: png }, ctx)).body as TaskMediaResponse;
+      const { thread } = (await ask({ text: 'What is different in the pictures on T-1?' })).body as ChatAskResponse;
+      const job = (await call(chatJob, 'GET', `/api/v1/chat/job?project=${encodeURIComponent(PROJECT)}&thread=${thread.id}&machine=pc`, { key })).body as ChatJob;
+      expect(job.prompt).toContain('## The tasks this question is about');
+      expect(job.prompt).toContain('### [[task:T-1]] Inventory UI');
+      expect(job.pictures).toEqual([expect.objectContaining({ id: up.stored.id, about: 'on T-1', path: expect.stringContaining('/tasks/media?') })]);
+    });
+
+    it('sends the pictures to the cloud as images', async () => {
+      const realAsk = chatCloud.ask;
+      const seen: number[] = [];
+      chatCloud.ask = async (_key, _prompt, _long, pictures = []) => {
+        seen.push(pictures.length);
+        return { text: 'A screenshot.', failed: null };
+      };
+      try {
+        await call(setChatKey, 'POST', '/api/v1/chat/key', { owner: true, body: { key: `sk-ant-${'a'.repeat(30)}` } });
+        const { stored } = (await upload()).body as ChatMediaResponse;
+        const { thread } = (await ask({ text: 'What is this?', media: [stored], where: 'cloud' })).body as ChatAskResponse;
+        await call(answerCloud, 'POST', '/api/v1/chat/cloud', { owner: true, body: { project: PROJECT, thread: thread.id } });
+        expect(seen).toEqual([1]);
+      } finally {
+        chatCloud.ask = realAsk;
+      }
     });
   });
 });
