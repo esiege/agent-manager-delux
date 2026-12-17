@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { chatChangesIn, chatFacts, chatRefs, chatTagsIn, chatTitle, type ChatState } from '../src/chat';
+import { describe, expect, it, vi } from 'vitest';
+import { chatChangesIn, chatFacts, chatRefs, chatTagsIn, chatTitle, throttledText, type ChatState } from '../src/chat';
 import type { Asset } from '../src/assets';
 
 describe('chatTagsIn', () => {
@@ -63,5 +63,31 @@ describe('asset tags', () => {
 
   it('lists assets with their tags in the facts', () => {
     expect(chatFacts(state, 0)).toContain('- [[asset:a1]] "The Van" in Key art');
+  });
+});
+
+describe('throttledText', () => {
+  it('sends the latest text at most once a while, one at a time, and nothing after stop', async () => {
+    vi.useFakeTimers();
+    try {
+      const sent: string[] = [];
+      const t = throttledText(async (text) => void sent.push(text), 100);
+      t.push('a');
+      t.push('ab');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toEqual(['ab']);
+      t.push('abc');
+      t.push('abcd');
+      await vi.advanceTimersByTimeAsync(50);
+      expect(sent).toEqual(['ab']);
+      await vi.advanceTimersByTimeAsync(60);
+      expect(sent).toEqual(['ab', 'abcd']);
+      t.push('abcde');
+      await t.stop();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(sent).toEqual(['ab', 'abcd']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
