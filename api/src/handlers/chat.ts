@@ -275,9 +275,10 @@ export const chatMedia: Handler = async (req, ctx) => {
 /** The answer so far to a question being answered, kept beside the thread so writing it never races the thread's saves. */
 const partialName = (project: string, question: string) => `${mediaOwner(project)}/partial-${question.replace(/[^A-Za-z0-9-]/g, '').slice(0, 64)}`;
 
-async function putPartial(ctx: Ctx, project: string, question: string, text: string): Promise<void> {
+async function putPartial(ctx: Ctx, project: string, question: string, text: string, doing: string | null = null): Promise<void> {
   if (!ctx.media) return;
-  await ctx.media.put(partialName(project, question), Buffer.from(maskSecrets(text.slice(0, CHAT_LIMITS.partialLength)), 'utf8'), 'text/plain; charset=utf-8');
+  const body: ChatPartialResponse = { text: maskSecrets(text.slice(0, CHAT_LIMITS.partialLength)), doing: doing ? maskSecrets(doing.slice(0, 200)) : null };
+  await ctx.media.put(partialName(project, question), Buffer.from(JSON.stringify(body), 'utf8'), 'application/json');
 }
 
 async function dropPartial(ctx: Ctx, project: string, questions: readonly string[]): Promise<void> {
@@ -294,7 +295,7 @@ export const chatPartial: Handler = async (req, ctx) => {
   const question = str(raw, 'question', 64);
   // Answered, stopped or gone meanwhile: nothing to show it under.
   if (!waitingFor(thread, question)) return ok({ ok: false });
-  await putPartial(ctx, found.project, question, str(raw, 'text', ANSWER_MAX_BODY, false));
+  await putPartial(ctx, found.project, question, str(raw, 'text', ANSWER_MAX_BODY, false), str(raw, 'doing', 400, false) || null);
   return ok({ ok: true });
 };
 
@@ -307,7 +308,15 @@ export const chatPartialText: Handler = async (req, ctx) => {
   const question = params.get('question')?.trim() || '';
   if (!waitingFor(thread, question) || !ctx.media) return ok({ text: '' } satisfies ChatPartialResponse);
   const file = await ctx.media.get(partialName(found.project, question)).catch(() => null);
-  return ok({ text: file ? file.bytes.toString('utf8') : '' } satisfies ChatPartialResponse);
+  if (!file) return ok({ text: '' } satisfies ChatPartialResponse);
+  const saved = (() => {
+    try {
+      return JSON.parse(file.bytes.toString('utf8')) as ChatPartialResponse;
+    } catch {
+      return null;
+    }
+  })();
+  return ok({ text: typeof saved?.text === 'string' ? saved.text : '', doing: typeof saved?.doing === 'string' ? saved.doing : null } satisfies ChatPartialResponse);
 };
 
 /** Tasks a question looks into, at most; and pictures of theirs shown, at most. */

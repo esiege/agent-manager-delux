@@ -226,4 +226,14 @@ describe('streamReader', () => {
     expect(heard).toEqual(['Let me look', 'It is ', 'It is done ✓']);
     expect(r.result()).toMatchObject({ result: 'It is done ✓', session_id: 'abcd1234' });
   });
+
+  it('says what the session is doing while it calls tools', () => {
+    const doing: (string | null)[] = [];
+    const r = streamReader((_t, d) => doing.push(d));
+    const tool = (name: string, input: object) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input }] } }) + '\n';
+    r.add(JSON.stringify({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'thinking' } } }) + '\n');
+    r.add(tool('Read', { file_path: 'C:\\repo\\web\\src\\pages\\ChatPage.tsx' }) + tool('Grep', { pattern: 'chatPartial' }));
+    r.add(JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Done' } } }) + '\n');
+    expect(doing).toEqual(['Thinking', 'Reading ChatPage.tsx', 'Searching for "chatPartial"', null]);
+  });
 });
