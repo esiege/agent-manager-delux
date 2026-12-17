@@ -237,3 +237,22 @@ describe('streamReader', () => {
     expect(doing).toEqual(['Thinking', 'Reading ChatPage.tsx', 'Searching for "chatPartial"', null]);
   });
 });
+
+describe('streamReader steps', () => {
+  it('keeps what it thought, each tool call with what it found, and what it wrote between', () => {
+    let last: import('@agent-manager-delux/shared').ChatStep[] = [];
+    const r = streamReader((_t, _d, steps) => (last = steps.map((s) => ({ ...s }))));
+    const ev = (event: unknown) => JSON.stringify({ type: 'stream_event', event }) + '\n';
+    r.add(ev({ type: 'message_start' }) + ev({ type: 'content_block_start', content_block: { type: 'thinking' } }));
+    r.add(ev({ type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'Look at the ' } }) + ev({ type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'chat page.' } }));
+    r.add(ev({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'Let me look.' } }));
+    r.add(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu1', name: 'Grep', input: { pattern: 'ChatPage' } }] } }) + '\n');
+    r.add(JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'Found 2 files' }] } }) + '\n');
+    r.add(ev({ type: 'message_start' }) + ev({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'It is ChatPage.tsx.' } }));
+    expect(last).toEqual([
+      { n: 0, kind: 'thinking', title: 'Thinking', detail: 'Look at the chat page.' },
+      { n: 1, kind: 'tool', title: 'Searching for "ChatPage"', detail: 'pattern: ChatPage', result: 'Found 2 files' },
+      { n: 2, kind: 'note', title: 'Wrote', detail: 'Let me look.' },
+    ]);
+  });
+});

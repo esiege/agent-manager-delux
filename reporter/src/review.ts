@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { subscriptionVar } from '@agent-manager-delux/shared';
+import { CHAT_STEP_LIMITS, subscriptionVar, type ChatStep } from '@agent-manager-delux/shared';
 import type {
   LockReviewAnswerInput,
   LockReviewJob,
@@ -433,10 +433,26 @@ export interface ClaudeOptions {
   /** Folders outside the working one the session may read (pictures for a chat). */
   addDirs?: string[];
   /** Hears the reply so far as it's written (the message under way; a new message starts it over), and what the session is doing. */
-  onText?: (soFar: string, doing: string | null) => void;
+  onText?: (soFar: string, doing: string | null, steps: ChatStep[]) => void;
 }
 
 type ClaudeOutput = { type?: unknown; result?: unknown; session_id?: unknown; total_cost_usd?: unknown; is_error?: unknown };
+
+const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+
+/** What a tool was given, a line a field: "pattern: chatPartial". */
+export function toolInput(input: Record<string, unknown>): string {
+  return Object.entries(input)
+    .map(([k, v]) => `${k}: ${cut(typeof v === 'string' ? v : JSON.stringify(v) ?? '', 400)}`)
+    .join('\n');
+}
+
+/** A tool result's text: a string, or text blocks. */
+function toolResultText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map((c) => (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : '')).join('\n');
+  return '';
+}
 
 /** A tool call in a few words: "Reading ChatPage.tsx". */
 export function toolDoing(name: unknown, input: Record<string, unknown>): string {
@@ -459,38 +475,78 @@ export function toolDoing(name: unknown, input: Record<string, unknown>): string
  * Reads Claude Code's stream-json lines as they come: the text of the message under way goes to `onText`,
  * and the last line, the result, is what `--output-format json` would have printed.
  */
-export function streamReader(onText: (soFar: string, doing: string | null) => void): { add(chunk: string): void; result(): ClaudeOutput | null } {
+export function streamReader(onText: (soFar: string, doing: string | null, steps: ChatStep[]) => void): { add(chunk: string): void; result(): ClaudeOutput | null } {
   let rest = '';
   let soFar = '';
   let doing: string | null = null;
   let result: ClaudeOutput | null = null;
-  type Block = { type?: string; name?: unknown; input?: Record<string, unknown> };
+  // What it did on the way, for the page's steps; the tool calls by their id, to put each result with its call.
+  const steps: ChatStep[] = [];
+  const calls = new Map<string, ChatStep>();
+  const step = (s: Omit<ChatStep, 'n'>) => {
+    const made = { n: steps.length ? steps.at(-1)!.n + 1 : 0, ...s };
+    steps.push(made);
+    if (steps.length > CHAT_STEP_LIMITS.steps) steps.shift();
+    return made;
+  };
+  const tell = () => onText(soFar, doing, steps);
+  type Block = { type?: string; id?: unknown; name?: unknown; input?: Record<string, unknown>; tool_use_id?: unknown; content?: unknown };
   const line = (l: string) => {
     if (!l.trim()) return;
-    let v: { type?: string; event?: { type?: string; delta?: { type?: string; text?: unknown }; content_block?: { type?: string } }; message?: { content?: Block[] } } & ClaudeOutput;
+    let v: {
+      type?: string;
+      event?: { type?: string; delta?: { type?: string; text?: unknown; thinking?: unknown }; content_block?: { type?: string } };
+      message?: { content?: Block[] | string };
+    } & ClaudeOutput;
     try {
       v = JSON.parse(l) as typeof v;
     } catch {
       return;
     }
+    const content = Array.isArray(v.message?.content) ? v.message.content : [];
     if (v.type === 'result') result = v;
     else if (v.type === 'assistant') {
-      // A tool it calls: said in a few words while it waits.
-      const tool = (v.message?.content ?? []).filter((b) => b.type === 'tool_use').at(-1);
-      if (tool) {
-        doing = toolDoing(tool.name, tool.input ?? {});
-        onText(soFar, doing);
+      // A tool it calls: said in a few words while it waits, and kept as a step.
+      const tools = content.filter((b) => b.type === 'tool_use');
+      for (const tool of tools) {
+        const id = typeof tool.id === 'string' ? tool.id : '';
+        if (id && calls.has(id)) continue;
+        const made = step({ kind: 'tool', title: toolDoing(tool.name, tool.input ?? {}), detail: toolInput(tool.input ?? {}), result: null });
+        if (id) calls.set(id, made);
       }
+      if (tools.length) {
+        doing = toolDoing(tools.at(-1)!.name, tools.at(-1)!.input ?? {});
+        tell();
+      }
+    } else if (v.type === 'user') {
+      // What the tools gave back.
+      let any = false;
+      for (const b of content.filter((x) => x.type === 'tool_result')) {
+        const call = typeof b.tool_use_id === 'string' ? calls.get(b.tool_use_id) : undefined;
+        if (!call) continue;
+        call.result = cut(toolResultText(b.content), CHAT_STEP_LIMITS.result);
+        any = true;
+      }
+      if (any) tell();
     } else if (v.type === 'stream_event' && v.event) {
-      if (v.event.type === 'message_start') soFar = '';
-      else if (v.event.type === 'content_block_start' && v.event.content_block?.type === 'thinking') {
+      if (v.event.type === 'message_start') {
+        // What it wrote before going on (a tool call, more thinking) is a step; the answer is the last message's text.
+        if (soFar.trim()) step({ kind: 'note', title: 'Wrote', detail: cut(soFar.trim(), CHAT_STEP_LIMITS.detail) });
+        soFar = '';
+      } else if (v.event.type === 'content_block_start' && v.event.content_block?.type === 'thinking') {
         doing = 'Thinking';
-        onText(soFar, doing);
-      }
-      else if (v.event.type === 'content_block_delta' && v.event.delta?.type === 'text_delta' && typeof v.event.delta.text === 'string') {
+        step({ kind: 'thinking', title: 'Thinking', detail: '' });
+        tell();
+      } else if (v.event.type === 'content_block_delta' && v.event.delta?.type === 'thinking_delta' && typeof v.event.delta.thinking === 'string') {
+        const last = steps.at(-1);
+        if (last?.kind === 'thinking' && last.detail.length < CHAT_STEP_LIMITS.detail) {
+          last.detail = cut(last.detail + v.event.delta.thinking, CHAT_STEP_LIMITS.detail);
+          tell();
+        }
+      } else if (v.event.type === 'content_block_delta' && v.event.delta?.type === 'text_delta' && typeof v.event.delta.text === 'string') {
         soFar += v.event.delta.text;
         doing = null;
-        onText(soFar, doing);
+        tell();
       }
     }
   };
@@ -516,7 +572,8 @@ export function runClaude(prompt: string, cwd: string, resume?: string, timeoutM
     const args = [
       '-p',
       '--output-format',
-      ...(opts.onText ? ['stream-json', '--verbose', '--include-partial-messages'] : ['json']),
+      // Streaming for the page: with the thinking summed up, which is otherwise left empty.
+      ...(opts.onText ? ['stream-json', '--verbose', '--include-partial-messages', '--settings', '{"showThinkingSummaries":true}'] : ['json']),
       ...(opts.tools === 'none' ? ['--tools', ''] : ['--allowedTools', 'Read,Grep,Glob']),
       ...(opts.model ? ['--model', opts.model] : []),
       ...(opts.systemPrompt ? ['--system-prompt', opts.systemPrompt] : []),

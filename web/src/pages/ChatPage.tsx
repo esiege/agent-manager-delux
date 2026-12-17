@@ -16,6 +16,7 @@ import {
   chatUnreadCount,
   chatChangesIn,
   type ChatPending,
+  type ChatStep,
   TASK_PRIORITY_LABEL,
   TASK_STATUS_LABEL,
   chatTagsIn,
@@ -64,13 +65,14 @@ import {
   Typography,
   UnstyledButton,
 } from '@mantine/core';
-import { IconCloud, IconPlug, IconDownload, IconFile, IconLayoutKanban, IconMessageQuestion, IconPencil, IconPhoto, IconPlayerStopFilled, IconPlus, IconRobot, IconRocket, IconSend, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
+import { IconBulb, IconCloud, IconFileSearch, IconPlug, IconDownload, IconFile, IconLayoutKanban, IconMessageQuestion, IconPencil, IconPhoto, IconPlayerStopFilled, IconPlus, IconRobot, IconRocket, IconSend, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { LoopTag } from '../components/LoopTag';
 import { PageHeader } from '../components/PageHeader';
+import { CopyIcon } from '../components/Copy';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { api, assetFileUrl, CHAT_CHANGED_EVENT, chatMediaUrl } from '../lib/api';
 import { downloadAsset } from '../lib/assetDownload';
@@ -718,14 +720,31 @@ function Bubble({ message, thread, project, actions, isLast }: { message: ChatMe
         <AllChanges message={message} thread={thread} project={project} onChanged={actions.onChanged} />
         {message.changes?.map((c) => <ChangeCard key={c.id} change={c} message={message} thread={thread} project={project} onChanged={actions.onChanged} />)}
         <AllChanges message={message} thread={thread} project={project} onChanged={actions.onChanged} />
-        <Text size="xs" c="dimmed" ta={mine ? 'right' : 'left'} mt={4}>
-          {ago(message.at)}
-          {!mine && message.machine ? ` · ${message.machine}` : ''}
-          {!mine && message.seconds ? ` · ${message.seconds < 90 ? `${message.seconds}s` : `${Math.round(message.seconds / 60)} min`}` : ''}
-        </Text>
+        <Group gap={4} justify={mine ? 'flex-end' : 'flex-start'} mt={4} wrap="nowrap">
+          <Text size="xs" c="dimmed">
+            {ago(message.at)}
+            {!mine && message.machine ? ` · ${message.machine}` : ''}
+            {!mine && message.seconds ? ` · ${message.seconds < 90 ? `${message.seconds}s` : `${Math.round(message.seconds / 60)} min`}` : ''}
+          </Text>
+          {message.text && (
+            <span className="am-chat-copy">
+              <CopyIcon value={plainChatText(message)} label={mine ? 'Copy the question' : 'Copy the answer'} size="xs" />
+            </span>
+          )}
+        </Group>
       </Paper>
     </Group>
   );
+}
+
+/** A message's text to copy: its tags as the names they show as. */
+function plainChatText(message: ChatMessage): string {
+  const refs = message.refs ?? [];
+  return message.text.replace(/\[\[(\w+):([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g, (_all, kind: string, id: string, label?: string) => {
+    if (label) return label;
+    const ref = refs.find((r) => r.kind === kind && r.id.toLowerCase() === id.toLowerCase());
+    return ref ? (ref.kind === 'task' ? ref.id : ref.label) : id;
+  });
 }
 
 function OutgoingBubble({ o }: { o: Outgoing }) {
@@ -753,6 +772,7 @@ const PARTIAL_MS = 1000;
 function Writing({ p, label, thread, project, onGrow, onDone }: { p: ChatPending; label: string; thread: ChatThread; project: string; onGrow: () => void; onDone: () => void }) {
   const [text, setText] = useState('');
   const [doing, setDoing] = useState<string | null>(null);
+  const [steps, setSteps] = useState<ChatStep[]>([]);
   const had = useRef(false);
   const started = !!p.startedAt;
   useEffect(() => {
@@ -772,6 +792,7 @@ function Writing({ p, label, thread, project, onGrow, onDone }: { p: ChatPending
           had.current = !!r.text;
           setText(r.text);
           setDoing(r.doing ?? null);
+          setSteps(r.steps ?? []);
         })
         .catch(() => undefined)
         .finally(() => {
@@ -790,8 +811,8 @@ function Writing({ p, label, thread, project, onGrow, onDone }: { p: ChatPending
     return { text: s.text.trim(), changes: s.changes.length };
   }, [text]);
   useEffect(() => {
-    if (shown.text || doing) onGrow();
-  }, [shown.text, doing, onGrow]);
+    if (shown.text || doing || steps.length) onGrow();
+  }, [shown.text, doing, steps.length, onGrow]);
   // The status stays under what's written: what the session is doing, or where it's answered.
   const status = (
     <Group gap="xs" c="dimmed">
@@ -801,16 +822,76 @@ function Writing({ p, label, thread, project, onGrow, onDone }: { p: ChatPending
       </Text>
     </Group>
   );
-  if (!shown.text) return status;
   return (
     <Stack gap={4}>
-      <Group justify="flex-start" wrap="nowrap" gap={4}>
-        <Paper px="md" py="xs" radius="lg" maw="85%" bg="var(--mantine-color-default-hover)" style={{ overflowWrap: 'anywhere' }}>
-          <Answer message={{ id: `partial-${p.question}`, role: 'agent', text: shown.text, at: p.askedAt }} project={project} />
-        </Paper>
-      </Group>
+      {shown.text && (
+        <Group justify="flex-start" wrap="nowrap" gap={4}>
+          <Paper px="md" py="xs" radius="lg" maw="85%" bg="var(--mantine-color-default-hover)" style={{ overflowWrap: 'anywhere' }}>
+            <Answer message={{ id: `partial-${p.question}`, role: 'agent', text: shown.text, at: p.askedAt }} project={project} />
+          </Paper>
+        </Group>
+      )}
       {status}
+      <Steps steps={steps} />
     </Stack>
+  );
+}
+
+const STEP_ICON: Record<ChatStep['kind'], typeof IconBulb> = { thinking: IconBulb, tool: IconFileSearch, note: IconPencil };
+
+/** What the session did on the way, a row a step: open one to see what it thought, read or found. */
+function Steps({ steps }: { steps: ChatStep[] }) {
+  // Kept by step number, so a row stays open as more steps come.
+  const [open, setOpen] = useState<string[]>([]);
+  if (!steps.length) return null;
+  const last = steps.at(-1)!.n;
+  return (
+    <Accordion multiple value={open} onChange={setOpen} chevronPosition="left" variant="separated" radius="md" maw="85%" className="am-chat-steps">
+      {steps.map((st) => {
+        const Icon = STEP_ICON[st.kind];
+        const running = st.n === last && (st.kind === 'thinking' || (st.kind === 'tool' && st.result == null));
+        const first = st.detail.split('\n')[0] ?? '';
+        return (
+          <Accordion.Item key={st.n} value={String(st.n)}>
+            <Accordion.Control py={2}>
+              <Group gap={6} wrap="nowrap" miw={0}>
+                <Icon size={14} aria-hidden style={{ flexShrink: 0 }} />
+                <Text size="xs" fw={500} style={{ flexShrink: 0 }}>
+                  {st.title}
+                </Text>
+                {st.kind !== 'tool' && first && (
+                  <Text size="xs" c="dimmed" truncate>
+                    {first}
+                  </Text>
+                )}
+                {running && <Loader size={10} type="dots" />}
+              </Group>
+            </Accordion.Control>
+            <Accordion.Panel>
+              {st.kind === 'tool' ? (
+                <Stack gap={4}>
+                  <Code block fz="xs">
+                    {st.detail || '(nothing)'}
+                  </Code>
+                  <Text size="xs" c="dimmed">
+                    {st.result == null ? 'Waiting for it…' : 'What it found:'}
+                  </Text>
+                  {st.result != null && (
+                    <Code block fz="xs" style={{ maxHeight: 240, overflow: 'auto' }}>
+                      {st.result || '(nothing)'}
+                    </Code>
+                  )}
+                </Stack>
+              ) : (
+                <Text size="xs" style={{ whiteSpace: 'pre-wrap' }}>
+                  {st.detail || (running ? 'Thinking…' : '(no summary)')}
+                </Text>
+              )}
+            </Accordion.Panel>
+          </Accordion.Item>
+        );
+      })}
+    </Accordion>
   );
 }
 
