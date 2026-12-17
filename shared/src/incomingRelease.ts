@@ -1,5 +1,6 @@
-// Incoming releases: a release the person asked for (Request one now, in Release settings) that
-// hasn't gone out yet, with a guess of when it will. The Releases tab shows them above the list.
+// Incoming releases: a release the person asked for (Request one now, in Release settings), or one
+// the game's cadence says is due (its scheduled time passed, or enough stories), that hasn't gone
+// out yet, with a guess of when it will. The Releases tab shows them above the list.
 // The guess goes by where the request's task is: waiting for a loop (when the loop expected to take
 // it next runs, then the time a requested release takes), being released (when an agent started it,
 // then that time), or blocked (no time until it's cleared). The time a requested release takes is the
@@ -37,9 +38,16 @@ export interface IncomingTask {
   note: string | null;
 }
 
+/** Why a release is incoming: the person asked for it, or the game's cadence says it's due. */
+export type IncomingReason = 'requested' | 'scheduled' | 'progress';
+
 export interface IncomingRelease {
   game: string;
-  request: ReleaseRequest;
+  reason: IncomingReason;
+  /** The person's request; null when the cadence made it due. */
+  request: ReleaseRequest | null;
+  /** When it became due: the request's time, or the scheduled time it missed (null for a story count). */
+  dueSince: string | null;
   /** The version the plan gives it. */
   next: string | null;
   storiesSince: number;
@@ -57,7 +65,7 @@ export interface IncomingRelease {
   workMeasured: boolean;
 }
 
-/** GET /api/v1/releases/incoming: the releases asked for that haven't gone out, soonest first. */
+/** GET /api/v1/releases/incoming: the releases asked for or due that haven't gone out, soonest first. */
 export interface IncomingReleasesResponse {
   now: string;
   incoming: IncomingRelease[];
@@ -110,7 +118,8 @@ const nameOf = (l: Pick<LoopTiming, 'name' | 'title'>) => l.title?.trim() || l.n
 const minutes = (m: number) => (m >= 120 ? `about ${Math.round(m / 60)} hours` : m >= 60 ? `about an hour${m >= 75 ? ' and a half' : ''}` : `about ${m} minutes`);
 
 export interface EstimateInput {
-  request: ReleaseRequest;
+  /** Null for a release the cadence made due: no one was asked, the lead loop takes it as it runs. */
+  request: ReleaseRequest | null;
   task: IncomingTask | null;
   /** The game's loops. */
   loops: readonly LoopTiming[];
@@ -136,7 +145,7 @@ export function estimateIncoming(input: EstimateInput): Pick<IncomingRelease, 's
     return { ...base, stage: 'blocked', pickup: null, eta: null, basis: `${task.key} is blocked${task.note ? `: ${task.note}` : ''}. No estimate until that's cleared.` };
   }
   if (task?.status === 'doing') {
-    const start = Date.parse(task.startedAt ?? input.request.at);
+    const start = Date.parse(task.startedAt ?? input.request?.at ?? now.toISOString());
     const who = task.agentName ?? task.loop ?? 'An agent';
     return { ...base, stage: 'releasing', pickup: null, eta: new Date(start + workMinutes * MINUTE).toISOString(), basis: `${who} started it; ${work}.` };
   }
@@ -150,8 +159,8 @@ export function estimateIncoming(input: EstimateInput): Pick<IncomingRelease, 's
     const why = task?.loop ? `${task.key}'s loop (${task.loop}) isn't running` : input.loops.length ? 'none of its loops is running' : 'it has no loops';
     return { ...base, stage: 'waiting', pickup: null, eta: null, basis: `No estimate: ${why}, so it waits for a session to take it.` };
   }
-  const role = pick === owner ? 'the loop it was given to' : pick === lead ? 'the lead loop, which was asked' : 'the next loop to run';
-  const when = pick.next.running ? 'is running now' : 'takes it at its next run';
+  const role = pick === owner ? 'the loop it was given to' : pick === lead ? (input.request ? 'the lead loop, which was asked' : 'the lead loop') : 'the next loop to run';
+  const when = pick.next.running ? (input.request ? 'is running now' : 'is running now and should be on it') : 'takes it at its next run';
   return {
     ...base,
     stage: 'waiting',

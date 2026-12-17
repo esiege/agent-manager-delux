@@ -603,6 +603,26 @@ describe('release settings and the plan', () => {
     expect((await call(listIncomingReleases, 'GET', '/api/v1/releases/incoming?game=Elsewhere', { owner: true })).body).toMatchObject({ incoming: [] });
   });
 
+  it('lists a scheduled release as incoming once its time passed with stories done, until it goes out', async () => {
+    const incoming = async () => (await call(listIncomingReleases, 'GET', '/api/v1/releases/incoming', { owner: true })).body as IncomingReleasesResponse;
+    const values = { ...DEFAULT_RELEASE_SETTINGS, cadence: 'scheduled', days: [0, 1, 2, 3, 4, 5, 6], time: '08:00', timeZone: 'UTC' };
+    await call(saveReleaseSettings, 'POST', '/api/v1/releases/settings', { owner: true, body: { game: 'Twisted Vanworld', values } });
+    clock = new Date('2026-11-17T09:00:00Z');
+    await send({ version: 'v0.20.0' });
+    clock = new Date('2026-11-17T10:00:00Z');
+    await done('VW-2: snow');
+    expect((await incoming()).incoming).toEqual([]);
+
+    clock = new Date('2026-11-18T09:00:00Z');
+    const got = (await incoming()).incoming;
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ game: 'Twisted Vanworld', reason: 'scheduled', request: null, dueSince: '2026-11-18T08:00:00.000Z', next: 'v0.20.1', storiesSince: 1, task: null, stage: 'waiting' });
+    expect((await plan()).why).toMatch(/1 story finished/);
+
+    await send({ version: 'v0.20.1' });
+    expect((await incoming()).incoming).toEqual([]);
+  });
+
   it('cancels a requested release: its task is dropped, the session on it is told, and it is no longer due or incoming', async () => {
     const cancel = (game: string, opts: { key?: string; owner?: boolean } = { owner: true }) => call(cancelReleaseRequest, 'POST', '/api/v1/releases/cancel', { ...opts, body: { game } });
     await send({ version: 'v0.20.0' });

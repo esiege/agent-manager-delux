@@ -271,6 +271,8 @@ export interface ReleasePlan {
   why: string;
   /** For a schedule: the next release time. */
   nextAt: string | null;
+  /** For a schedule, while a release is due: the scheduled time it missed. */
+  dueSince?: string | null;
   /** The person's request for a release now, while no release has gone out since (the game's main product only). */
   requested: ReleaseRequest | null;
 }
@@ -291,7 +293,7 @@ export interface PlanInput {
 export const requestOpen = (request: ReleaseRequest | null | undefined, last: { releasedAt: string } | null): boolean =>
   Boolean(request && (!last || Date.parse(last.releasedAt) < Date.parse(request.at)));
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const plural = (n: number, word: string) => (n === 1 ? `${n} ${word}` : `${n} ${word.endsWith('y') ? `${word.slice(0, -1)}ies` : `${word}s`}`);
 
 /** Works out the next version and whether a release is due. `stories` are those since the last release, any order. */
 export function planRelease(input: PlanInput): ReleasePlan {
@@ -305,6 +307,7 @@ export function planRelease(input: PlanInput): ReleasePlan {
   let due = false;
   let why: string;
   let nextAt: string | null = null;
+  let dueSince: string | null = null;
   if (s.cadence === 'progress') {
     due = count >= s.progressStories;
     why = due
@@ -315,6 +318,7 @@ export function planRelease(input: PlanInput): ReleasePlan {
     nextAt = upcoming?.toISOString() ?? null;
     const missed = previous && (!last || Date.parse(last.releasedAt) < previous.getTime());
     due = Boolean(missed && count > 0);
+    if (due) dueSince = previous!.toISOString();
     why = due
       ? `The release scheduled for ${previous!.toISOString()} hasn't gone out, with ${plural(count, 'story')} finished ${since}: release now.`
       : missed && count === 0
@@ -332,5 +336,5 @@ export function planRelease(input: PlanInput): ReleasePlan {
   }
   if (last && !next) why += ` The last version (${last.version}) has no numbers to raise: pick the next one yourself.`;
   if (!last) why += ' There is no release yet: pick the first version yourself (such as 0.1.0 or 1.0.0).';
-  return { game: input.game, product: input.product, settings: s, source: input.source, last, storiesSince: count, stories: stories.slice(0, 30), next, bump: next ? bump : null, hotfix, due, why, nextAt, requested };
+  return { game: input.game, product: input.product, settings: s, source: input.source, last, storiesSince: count, stories: stories.slice(0, 30), next, bump: next ? bump : null, hotfix, due, why, nextAt, dueSince, requested };
 }
