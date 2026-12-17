@@ -146,6 +146,23 @@ async function sayReady(ctx: Ctx, e: CalendarEvent, origin: string): Promise<voi
   await Promise.allSettled(subs.map((s) => deliver(ctx, s, { event: 'waiting', title, body: 'Every loop and session there has stood by.', click: `${origin}/events` })));
 }
 
+/** The shutdown or upgrade a loop's run must hold for now (one it didn't ask for itself), if any. */
+export async function loopHold(ctx: Ctx, loop: Loop, agent: Agent): Promise<CalendarEvent | null> {
+  const hold = await machineHold(ctx, loop.machine);
+  return hold && !calendarOwn(hold, agent.id, loop.id) ? hold : null;
+}
+
+/** What a held run is given in place of its instructions: only the hold. */
+export function holdInstructions(e: CalendarEvent): string {
+  return (
+    `HOLD: "${e.title}" on ${where(e)} (event ${e.id} on the Events tab). The person is shutting this PC down, and every loop on it has stood by.\n\n` +
+    `Do nothing this run. Don't read the loop's own files, chains, queue or notes, don't start, rerun or land anything, don't commit. ` +
+    `End your reply with the line\n  Idle: Held for ${e.title}\nand stop.\n\n` +
+    `The hold lasts until the person shuts the PC down or ends the event, however long that takes: a shutdown that hasn't come yet is no reason to start again. ` +
+    `Your instructions, queue and comments come back at the first run after it.`
+  );
+}
+
 /** The shutdown or upgrade on a PC now, if any: no new jobs start there while it's on. */
 export async function machineHold(ctx: Ctx, machine: string): Promise<CalendarEvent | null> {
   const now = ctx.now().getTime();

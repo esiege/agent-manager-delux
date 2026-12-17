@@ -67,6 +67,21 @@ describe('events', () => {
     expect((await run(TEST, 'Test loop')).warnings.join(' ')).not.toContain('HOLD');
   });
 
+  it('gives a held run only the hold: no instructions to work from, its comments kept for after', async () => {
+    const first = await call(startLoopRun, '/api/v1/loops/run', { key, body: { agentId: BOSS, name: 'Boss loop', instructions: 'Run the chains.' } });
+    const loopId = (first.body as LoopRunResponse).stored.id;
+    await call(endLoopRun, '/api/v1/loops/end', { key, body: { agentId: BOSS, loop: loopId, note: 'done', status: 'Build' } });
+    const event = ((await add({ kind: 'shutdown', machine: 'pc' })).body as CalendarWriteResponse).event;
+    later(20);
+    const held = (await run(BOSS, 'Boss loop'));
+    expect(held.stored.instructions).toContain(`HOLD: "Shutdown"`);
+    expect(held.stored.instructions).not.toContain('Run the chains.');
+    expect(held.warnings.every((w) => w.startsWith('HOLD'))).toBe(true);
+    await call(endCalendarEvent, '/api/v1/calendar/end', { owner: true, body: { id: event.id } });
+    later(20);
+    expect((await run(BOSS, 'Boss loop')).stored.instructions).toBe('Run the chains.');
+  });
+
   it('queues and starts no job on a PC held for a shutdown, but lets one end', async () => {
     const boss = await run(BOSS, 'Boss loop');
     const queued = await call(loopJob, '/api/v1/loops/job', { key, body: { loop: boss.stored.id, name: 'Build', state: 'queued' } });

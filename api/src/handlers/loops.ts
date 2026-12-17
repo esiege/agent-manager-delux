@@ -121,7 +121,7 @@ import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '
 import { pendingLoopDrafts, takeLoopDraft } from './loopDrafts';
 import { handOverFeedback, loopAsksNote } from './feedback';
 import { recountAfter } from './loopAfter';
-import { calendarNotes, machineHold } from './calendar';
+import { calendarNotes, holdInstructions, loopHold, machineHold } from './calendar';
 import { withSettledJobs } from './locks';
 import { reviewsKeyFor, subscriptionFor } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
@@ -679,6 +679,25 @@ export const startLoopRun: Handler = async (req, ctx) => {
   // Events on or coming for its PC (the Events tab): first, since a hold overrides the rest.
   warnings.unshift(...(await calendarNotes(ctx, loop, agent)));
   const loopUrl = loopPage(publicOrigin(req, ctx.env), id);
+  // Held for a shutdown: the run is given only the hold, nothing to work on (a loop given its queue too kept working through one).
+  // What it would have been handed (comments, reviews) waits for the first run after.
+  const hold = input.test ? null : await loopHold(ctx, loop, agent);
+  if (hold) {
+    loop = { ...loop, comments: found?.comments ?? loop.comments, reviews: found?.reviews ?? loop.reviews };
+    await ctx.store.putLoop(loop);
+    await ctx.store.addEvents([loopEvent(agent.id, `Held its run of the loop ${loop.name} for ${hold.title}`, at, loopUrl, id)]);
+    const held: LoopRunResponse = {
+      ok: true,
+      test: false,
+      stored: { ...loop, instructions: holdInstructions(hold), comments: [], queue: [] },
+      runId: run.id,
+      loopUrl,
+      instructionsChanged: false,
+      comments: [],
+      warnings: warnings.filter((w) => w.startsWith('HOLD')),
+    };
+    return ok(held, existing ? 200 : 201);
+  }
   const body: LoopRunResponse = {
     ok: true,
     test: Boolean(input.test),
