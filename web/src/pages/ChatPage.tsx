@@ -44,7 +44,6 @@ import {
   Badge,
   Box,
   Button,
-  Checkbox,
   Code,
   FileButton,
   Grid,
@@ -1291,7 +1290,7 @@ export function ChatPage() {
                     placeholder={
                       thread?.pending
                         ? sendNow
-                          ? 'Send now: it’s answered alongside the question waiting…'
+                          ? 'Send async: it’s answered alongside the question waiting…'
                           : 'Queue a message: it goes out when the answer comes…'
                         : thread
                           ? 'Ask a follow-up…'
@@ -1346,19 +1345,23 @@ export function ChatPage() {
                   <Tooltip
                     multiline
                     w={260}
-                    label="While an answer is coming: on, a new message goes at once and is answered alongside it, in a fresh session; off, it waits in the queue and goes out when the answer comes."
+                    label={
+                      sendNow
+                        ? 'Send async: a message sent while an answer is coming goes at once, answered alongside it in a fresh session. Press for Queue.'
+                        : 'Queue: a message sent while an answer is coming waits, and goes out when the answer comes. Press for Send async.'
+                    }
                   >
-                    <Checkbox
-                      size="xs"
-                      label="Send now"
-                      checked={sendNow}
-                      onChange={(e) => {
-                        const on = e.currentTarget.checked;
-                        setSendNow(on);
-                        remember(SEND_NOW, on ? '1' : '0');
+                    <Button
+                      size="compact-xs"
+                      variant={sendNow ? 'light' : 'default'}
+                      onClick={() => {
+                        setSendNow(!sendNow);
+                        remember(SEND_NOW, sendNow ? '0' : '1');
                       }}
-                      style={{ whiteSpace: 'nowrap' }}
-                    />
+                      style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                    >
+                      {sendNow ? 'Send async' : 'Queue'}
+                    </Button>
                   </Tooltip>
                 </Group>
               </Box>
