@@ -8,7 +8,10 @@ import {
   lockKey,
   lockPeriodDays,
   locksReport,
+  loopJobEnd,
+  settleLoopJobs,
   validateLockLabel,
+  type Loop,
   type LockGroup,
   type LockLabel,
   type LocksResponse,
@@ -19,6 +22,24 @@ import { fail, ok, query, readJson, type Ctx, type Handler } from '../http';
 const MAX_LOOPS = 500;
 const DEFAULT_DAYS = 7;
 const MAX_BODY = 32 * 1024;
+
+/**
+ * The loops with the ends of jobs their own lists lost (settleLoopJobs): a job still open there is
+ * looked up in the history, which keeps each job on its own. Reads the history only when a job is open.
+ */
+export async function withSettledJobs<T extends Loop>(ctx: Ctx, loops: T[]): Promise<T[]> {
+  const now = ctx.now().getTime();
+  const open = loops.flatMap((l) => (l.jobs ?? []).filter((j) => loopJobEnd(j, now) === null));
+  if (open.length === 0) return loops;
+  try {
+    const since = open.map((j) => j.queuedAt).sort()[0]!;
+    const ended = new Map((await ctx.store.listLockJobs(since)).filter((h) => h.endedAt).map((h) => [h.id, h]));
+    return ended.size ? loops.map((l) => settleLoopJobs(l, ended)) : loops;
+  } catch (e) {
+    console.error('settling jobs from the lock history failed', e);
+    return loops;
+  }
+}
 
 /** GET /api/v1/locks?days=<5 minutes to 365, in days: 0.0416 for an hour>: the period's waits for locks, and each loop's Locked time. */
 export const listLocks: Handler = async (req, ctx) => {

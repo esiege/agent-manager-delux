@@ -31,6 +31,7 @@ import { requireKey, requireOwner, requireOwnerOrKey } from '../auth';
 import { HttpError, fail, ok, publicOrigin, readJson, type Ctx, type Handler } from '../http';
 import { queueMessage, whyNoMessages } from './messages';
 import { caller } from './tasks';
+import { withSettledJobs } from './locks';
 
 const MAX_BODY = 16 * 1024;
 const MAX_LOOPS = 500;
@@ -42,7 +43,8 @@ const day = 86_400_000;
 
 async function world(ctx: Ctx): Promise<{ loops: Loop[]; agents: Agent[] }> {
   const [loops, agents] = await Promise.all([ctx.store.listLoops(MAX_LOOPS), ctx.store.listAgentsSeenSince(new Date(ctx.now().getTime() - AGENTS_DAYS * day).toISOString())]);
-  return { loops, agents };
+  // As the Loops tab shows them: a job whose end its loop's copy lost doesn't hold the PC.
+  return { loops: await withSettledJobs(ctx, loops), agents };
 }
 
 function viewOf(e: CalendarEvent, w: { loops: Loop[]; agents: Agent[] }, now: number): CalendarEventView {

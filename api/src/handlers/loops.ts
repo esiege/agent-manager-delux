@@ -122,6 +122,7 @@ import { pendingLoopDrafts, takeLoopDraft } from './loopDrafts';
 import { handOverFeedback, loopAsksNote } from './feedback';
 import { recountAfter } from './loopAfter';
 import { calendarNotes } from './calendar';
+import { withSettledJobs } from './locks';
 import { reviewsKeyFor, subscriptionFor } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
@@ -451,8 +452,10 @@ function settleStatus(loop: Loop, at: string): Loop {
   });
 }
 
-async function view(ctx: Ctx, loops: Loop[]): Promise<LoopView[]> {
+async function view(ctx: Ctx, stored: Loop[]): Promise<LoopView[]> {
   const now = ctx.now().getTime();
+  // A job whose end its loop's copy lost shows ended, as the history has it.
+  const loops = await withSettledJobs(ctx, stored);
   const ids = [...new Set(loops.map((l) => l.agentId))];
   const agents = new Map((await Promise.all(ids.map((id) => ctx.store.getAgent(id)))).map((a, i) => [ids[i]!, a]));
   return loops.map((l) => {
@@ -483,7 +486,9 @@ export const startLoopRun: Handler = async (req, ctx) => {
   const agent = await agentFor(ctx, input.agentId);
   const project = input.project ?? agent.project ?? null;
   const id = loopId(project, agent.name, input.name);
-  const existing = await ctx.store.getLoop(id);
+  // A job end the loop's copy lost is put back here, so the stored loop heals at its next run.
+  const found = await ctx.store.getLoop(id);
+  const existing = found ? (await withSettledJobs(ctx, [found]))[0]! : null;
   const at = ctx.now().toISOString();
 
   let loop: Loop = existing ? settleWanted(existing) : {
