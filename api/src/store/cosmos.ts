@@ -23,6 +23,10 @@ import {
   type CrashRecord,
   type BottleneckReport,
   type TestCase,
+  type ConnectorInventory,
+  type ConnectorNote,
+  type ConnectorUseDay,
+  CONNECTOR_USE_RETENTION_DAYS,
   type TestRun,
   TEST_RUN_RETENTION_DAYS,
   type MachineHardware,
@@ -120,6 +124,10 @@ const CONTAINERS = {
   testLogs: { partitionKey: '/id', defaultTtl: TEST_RUN_RETENTION_DAYS * 86_400 },
   // The Tests tab's catalog: each test with its source and description, until a scan finds it gone.
   testCases: { partitionKey: '/id' },
+  // The Connectors tab: each PC's skills, plugins and MCP servers; their uses by day; the owner's notes.
+  connectorInventories: { partitionKey: '/id' },
+  connectorUse: { partitionKey: '/id', defaultTtl: CONNECTOR_USE_RETENTION_DAYS * 86_400 },
+  connectorNotes: { partitionKey: '/id' },
   // The Bottlenecks tab's reports: the latest few are kept (BOTTLENECK_REPORTS_KEPT).
   bottlenecks: { partitionKey: '/id' },
 } as const;
@@ -650,6 +658,30 @@ export class CosmosStore implements Store {
     } catch (e) {
       if ((e as { code?: number }).code !== 404) throw e;
     }
+  }
+
+  async putConnectorInventory(inv: ConnectorInventory) {
+    await (await this.c('connectorInventories')).items.upsert(inv);
+  }
+  listConnectorInventories() {
+    return this.query<ConnectorInventory>('connectorInventories', 'SELECT * FROM c', []);
+  }
+  async getConnectorUseDays(ids: string[]) {
+    const found = await Promise.all(ids.map((id) => this.read<ConnectorUseDay>('connectorUse', id, id)));
+    return found.filter((d): d is ConnectorUseDay => d !== null);
+  }
+  async putConnectorUseDays(days: ConnectorUseDay[]) {
+    const container = await this.c('connectorUse');
+    for (const d of days) await container.items.upsert(d);
+  }
+  listConnectorUse(since: string) {
+    return this.query<ConnectorUseDay>('connectorUse', 'SELECT * FROM c WHERE c.day >= @since', [{ name: '@since', value: since }]);
+  }
+  listConnectorNotes() {
+    return this.query<ConnectorNote>('connectorNotes', 'SELECT * FROM c', []);
+  }
+  async putConnectorNote(note: ConnectorNote) {
+    await (await this.c('connectorNotes')).items.upsert(note);
   }
 
   getCrash(id: string) {

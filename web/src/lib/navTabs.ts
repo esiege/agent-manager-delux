@@ -3,6 +3,7 @@
 
 import {
   IconAdjustmentsHorizontal,
+  IconPlug,
   IconBriefcase,
   IconCalendarEvent,
   IconChartHistogram,
@@ -70,6 +71,7 @@ export const TABS: readonly NavTab[] = [
   { to: '/performance', label: 'Runtime', icon: IconGauge, group: 'usage' },
   { to: '/bottlenecks', label: 'Bottlenecks', icon: IconHourglassHigh, group: 'usage' },
   { to: '/instructions', label: 'Instructions', icon: IconCompass, group: 'setup' },
+  { to: '/connectors', label: 'Connectors', icon: IconPlug, group: 'setup' },
   { to: '/keys', label: 'Keys', icon: IconKey, group: 'setup' },
   { to: '/settings', label: 'Settings', icon: IconAdjustmentsHorizontal, group: 'setup' },
 ];

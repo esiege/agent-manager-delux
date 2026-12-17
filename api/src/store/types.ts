@@ -9,6 +9,9 @@ import {
   type CrashRecord,
   type BottleneckReport,
   type TestCase,
+  type ConnectorInventory,
+  type ConnectorNote,
+  type ConnectorUseDay,
   type TestRun,
   type AgentMessage,
   type AlertSubscription,
@@ -251,6 +254,17 @@ export interface Store {
   listBottleneckReports(): Promise<BottleneckReport[]>;
   putBottleneckReport(report: BottleneckReport): Promise<void>;
   deleteBottleneckReport(id: string): Promise<void>;
+
+  /** The Connectors tab: each PC's inventory (and each repo's on it), replaced when it's sent again. */
+  putConnectorInventory(inv: ConnectorInventory): Promise<void>;
+  listConnectorInventories(): Promise<ConnectorInventory[]>;
+  /** Uses per day, connector, project and PC. */
+  getConnectorUseDays(ids: string[]): Promise<ConnectorUseDay[]>;
+  putConnectorUseDays(days: ConnectorUseDay[]): Promise<void>;
+  /** The days from `since` (YYYY-MM-DD) on. */
+  listConnectorUse(since: string): Promise<ConnectorUseDay[]>;
+  listConnectorNotes(): Promise<ConnectorNote[]>;
+  putConnectorNote(note: ConnectorNote): Promise<void>;
 
   getCrash(id: string): Promise<CrashRecord | null>;
   putCrash(crash: CrashRecord): Promise<void>;

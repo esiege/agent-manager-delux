@@ -3,6 +3,7 @@
 
 import type { ProjectSettingsAck } from './projectSettings';
 import { readTestRuns } from './testRuns';
+import { readConnectorUses } from './connectors';
 import { lockPeriodDays, type LockGroup, type LockLabelInput } from './locks';
 import { LOCK_REVIEW_KINDS, LOCK_REVIEW_LIMITS, LOCK_REVIEW_QUESTIONS, type LockReviewAnswer, type LockReviewAnswerInput, type LockReviewAskInput, type LockReviewLaunchInput, type LockReviewQuestionId, type LockReviewSuggestion, type LockReviewSuggestionInput } from './lockReview';
 import { checkLoopRunSettings } from './loopRunSettings';
@@ -408,6 +409,8 @@ export function validateReport(body: unknown): Result<ReportInput> {
     }
     const rawTests = r.get('tests');
     const tests = rawTests === undefined || rawTests === null ? undefined : readTestRuns(rawTests, r.warnings, new Date().toISOString());
+    const rawConnectors = r.get('connectors');
+    const connectors = rawConnectors === undefined || rawConnectors === null ? undefined : readConnectorUses(rawConnectors, r.warnings);
     const link = r.optionalLink('link');
     const rawPermission = r.optionalObject('permission');
     const permission = rawPermission ? readPermission(rawPermission) : undefined;
@@ -440,6 +443,7 @@ export function validateReport(body: unknown): Result<ReportInput> {
     if (managerUsage && (managerUsage.requests > 0 || managerUsage.sources.length > 0)) value.managerUsage = managerUsage;
     if (engine) value.engine = engine;
     if (tests?.length) value.tests = tests;
+    if (connectors?.length) value.connectors = connectors;
     if (link !== undefined) value.link = link;
     if (permission !== undefined) value.permission = permission;
     if (lostAfterSeconds !== undefined) value.lostAfterSeconds = lostAfterSeconds;

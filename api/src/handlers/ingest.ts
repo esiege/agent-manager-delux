@@ -1,5 +1,6 @@
 // What agents call, with a machine key: report and heartbeat (R-01, R-02, R-04, R-05).
 
+import { storeConnectorUses } from './connectors';
 import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_LOST_AFTER_SECONDS,
@@ -228,6 +229,8 @@ export const report: Handler = async (req, ctx) => {
     if (workResult?.commit) await linkTaskToWork(ctx, agent, workResult, (loop ?? afterRun)?.name ?? null, at);
     // Test runs it made, for the Tests tab. Best effort: losing one never fails the report.
     if (input.tests?.length) await storeTestRuns(ctx, agent, input.tests, (loop ?? afterRun)?.name ?? null, now).catch(() => {});
+    // Skills and MCP servers it used, for the Connectors tab. Best effort too.
+    if (input.connectors?.length) await storeConnectorUses(ctx, agent, input.connectors, (loop ?? afterRun)?.name ?? null, at).catch(() => {});
     await notify(ctx, existing, agent, publicOrigin(req, ctx.env));
   }
   const body: ReportResponse = {

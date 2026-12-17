@@ -16,6 +16,9 @@ import {
   type CrashRecord,
   type BottleneckReport,
   type TestCase,
+  type ConnectorInventory,
+  type ConnectorNote,
+  type ConnectorUseDay,
   type TestRun,
   type AlertSubscription,
   type Asset,
@@ -89,6 +92,9 @@ export interface Snapshot {
   testRuns?: TestRun[];
   testLogs?: Record<string, string>;
   testCases?: TestCase[];
+  connectorInventories?: ConnectorInventory[];
+  connectorUse?: ConnectorUseDay[];
+  connectorNotes?: ConnectorNote[];
   bottlenecks?: BottleneckReport[];
   /** Missing in files saved before the Locks tab existed. */
   lockJobs?: LockJob[];
@@ -129,6 +135,9 @@ export class MemoryStore implements Store {
   private readonly testRuns = new Map<string, TestRun>();
   private readonly testLogs = new Map<string, string>();
   private readonly testCases = new Map<string, TestCase>();
+  private readonly connectorInventories = new Map<string, ConnectorInventory>();
+  private readonly connectorUse = new Map<string, ConnectorUseDay>();
+  private readonly connectorNotes = new Map<string, ConnectorNote>();
   private readonly bottlenecks = new Map<string, BottleneckReport>();
   private lockJobs = new Map<string, LockJob>();
   private lockLabels: LockLabel[] = [];
@@ -178,6 +187,9 @@ export class MemoryStore implements Store {
       for (const t of snap.testRuns ?? []) this.testRuns.set(t.id, t);
       for (const [id, log] of Object.entries(snap.testLogs ?? {})) this.testLogs.set(id, log);
       for (const c of snap.testCases ?? []) this.testCases.set(c.id, c);
+      for (const c of snap.connectorInventories ?? []) this.connectorInventories.set(c.id, c);
+      for (const c of snap.connectorUse ?? []) this.connectorUse.set(c.id, c);
+      for (const c of snap.connectorNotes ?? []) this.connectorNotes.set(c.id, c);
       for (const r of snap.bottlenecks ?? []) this.bottlenecks.set(r.id, r);
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
@@ -233,6 +245,9 @@ export class MemoryStore implements Store {
       testRuns: [...this.testRuns.values()],
       testLogs: Object.fromEntries(this.testLogs),
       testCases: [...this.testCases.values()],
+      connectorInventories: [...this.connectorInventories.values()],
+      connectorUse: [...this.connectorUse.values()],
+      connectorNotes: [...this.connectorNotes.values()],
       bottlenecks: [...this.bottlenecks.values()],
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
@@ -580,6 +595,31 @@ export class MemoryStore implements Store {
   }
   async deleteBottleneckReport(id: string) {
     this.bottlenecks.delete(id);
+    this.save();
+  }
+
+  async putConnectorInventory(inv: ConnectorInventory) {
+    this.connectorInventories.set(inv.id, structuredClone(inv));
+    this.save();
+  }
+  async listConnectorInventories() {
+    return structuredClone([...this.connectorInventories.values()]);
+  }
+  async getConnectorUseDays(ids: string[]) {
+    return structuredClone(ids.map((id) => this.connectorUse.get(id)).filter((d): d is ConnectorUseDay => Boolean(d)));
+  }
+  async putConnectorUseDays(days: ConnectorUseDay[]) {
+    for (const d of days) this.connectorUse.set(d.id, structuredClone(d));
+    this.save();
+  }
+  async listConnectorUse(since: string) {
+    return structuredClone([...this.connectorUse.values()].filter((d) => d.day >= since));
+  }
+  async listConnectorNotes() {
+    return structuredClone([...this.connectorNotes.values()]);
+  }
+  async putConnectorNote(note: ConnectorNote) {
+    this.connectorNotes.set(note.id, structuredClone(note));
     this.save();
   }
 
