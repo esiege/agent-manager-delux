@@ -39,7 +39,8 @@ export interface IncomingTask {
 }
 
 /** Why a release is incoming: the person asked for it, or the game's cadence says it's due. */
-export type IncomingReason = 'requested' | 'scheduled' | 'progress';
+/** 'started': no one asked and nothing was due, but an agent said it's releasing. */
+export type IncomingReason = 'requested' | 'scheduled' | 'progress' | 'started';
 
 export interface IncomingRelease {
   game: string;
@@ -53,6 +54,8 @@ export interface IncomingRelease {
   storiesSince: number;
   /** Null when its task is gone (or it was asked for without one). */
   task: IncomingTask | null;
+  /** What the agent on it last said (agentctl release progress), with the steps before. */
+  progress: ReleaseProgress | null;
   stage: IncomingStage;
   /** While it waits: the loop expected to take it, and when (now, while one of its runs is going). */
   pickup: { loop: string; at: string; running: boolean; lead: boolean } | null;
@@ -118,6 +121,8 @@ const nameOf = (l: Pick<LoopTiming, 'name' | 'title'>) => l.title?.trim() || l.n
 const minutes = (m: number) => (m >= 120 ? `about ${Math.round(m / 60)} hours` : m >= 60 ? `about an hour${m >= 75 ? ' and a half' : ''}` : `about ${m} minutes`);
 
 export interface EstimateInput {
+  /** The agent's posts on it, while they belong to this release. */
+  progress?: ReleaseProgress | null;
   /** Null for a release the cadence made due: no one was asked, the lead loop takes it as it runs. */
   request: ReleaseRequest | null;
   task: IncomingTask | null;
@@ -141,6 +146,10 @@ export function estimateIncoming(input: EstimateInput): Pick<IncomingRelease, 's
   const work = `${minutes(workMinutes)} ${workMeasured ? 'is what requested releases have taken (the median)' : `is a guess until a requested release has gone out`}`;
   const base = { workMinutes, workMeasured };
 
+  const progress = input.progress ?? null;
+  if (progress?.blocked) {
+    return { ...base, stage: 'blocked', pickup: null, eta: null, basis: `${progress.agentName} is stopped: ${progress.blocked}. No estimate until that's cleared.` };
+  }
   if (task?.status === 'blocked') {
     return { ...base, stage: 'blocked', pickup: null, eta: null, basis: `${task.key} is blocked${task.note ? `: ${task.note}` : ''}. No estimate until that's cleared.` };
   }
@@ -148,6 +157,10 @@ export function estimateIncoming(input: EstimateInput): Pick<IncomingRelease, 's
     const start = Date.parse(task.startedAt ?? input.request?.at ?? now.toISOString());
     const who = task.agentName ?? task.loop ?? 'An agent';
     return { ...base, stage: 'releasing', pickup: null, eta: new Date(start + workMinutes * MINUTE).toISOString(), basis: `${who} started it; ${work}.` };
+  }
+
+  if (progress) {
+    return { ...base, stage: 'releasing', pickup: null, eta: new Date(Date.parse(progress.startedAt) + workMinutes * MINUTE).toISOString(), basis: `${progress.agentName} started it; ${work}.` };
   }
 
   const timed = input.loops.map((l) => ({ loop: l, next: loopNextRun(l, now) })).filter((x): x is { loop: LoopTiming; next: { at: Date; running: boolean } } => x.next !== null);
@@ -169,3 +182,81 @@ export function estimateIncoming(input: EstimateInput): Pick<IncomingRelease, 's
     basis: `${nameOf(pick.loop)}, ${role}, ${when}; then ${work}.`,
   };
 }
+
+// ---- Release progress ----
+// The agent working on a release says where it is as it goes (agentctl release progress): what it's
+// doing now, an error it hit, a retry, or what's blocking it. The incoming release shows the latest
+// and the steps before it. Kept on the game's task project (TaskProject.releaseProgress); a release
+// announced after it, or a post for another version, starts it over.
+
+export const RELEASE_PROGRESS_LIMITS = { text: 400, steps: 40, version: 40 } as const;
+
+/** After this long without a post, the panel says the release has gone quiet. */
+export const RELEASE_PROGRESS_QUIET_MINUTES = 60;
+
+export interface ReleaseProgressStep {
+  at: string;
+  /** What the agent is doing now ("Uploading the zip to Drive"). */
+  status: string;
+  /** An error it hit, in its words. */
+  error: string | null;
+  /** A retry, as the agent counts it ("22/30"). */
+  retry: string | null;
+  /** What stops it, while it's stopped; null when nothing does. */
+  blocked: string | null;
+}
+
+export interface ReleaseProgress {
+  game: string;
+  version: string | null;
+  agentId: string;
+  agentName: string;
+  startedAt: string;
+  updatedAt: string;
+  /** What blocks it now: the last post's (a post without --blocked clears it). */
+  blocked: string | null;
+  /** Oldest first, the newest RELEASE_PROGRESS_LIMITS.steps. */
+  steps: ReleaseProgressStep[];
+}
+
+/** POST /api/v1/releases/progress, with a key. */
+export interface ReleaseProgressInput {
+  agentId: string;
+  /** The game; the agent's project when left out. */
+  game?: string;
+  version?: string;
+  status: string;
+  error?: string;
+  retry?: string;
+  blocked?: string;
+}
+
+export interface ReleaseProgressResponse {
+  progress: ReleaseProgress;
+}
+
+const clip = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+
+/** Reads a progress post: the clean input, or what's wrong with it. Texts are capped; secrets are masked by the API. */
+export function readReleaseProgress(raw: unknown): { ok: true; value: ReleaseProgressInput } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') return { ok: false, error: 'Send a JSON object' };
+  const r = raw as Record<string, unknown>;
+  const agentId = clip(r.agentId, 300);
+  if (!agentId) return { ok: false, error: 'agentId is required: the session sending it' };
+  const status = clip(r.status, RELEASE_PROGRESS_LIMITS.text);
+  if (!status) return { ok: false, error: 'status is required: what you are doing now' };
+  const value: ReleaseProgressInput = { agentId, status };
+  const game = clip(r.game, 200);
+  if (game) value.game = game;
+  const version = clip(r.version, RELEASE_PROGRESS_LIMITS.version);
+  if (version) value.version = version;
+  for (const k of ['error', 'retry', 'blocked'] as const) {
+    const v = clip(r[k], RELEASE_PROGRESS_LIMITS.text);
+    if (v) value[k] = v;
+  }
+  return { ok: true, value };
+}
+
+/** Whether progress belongs to the release still to come: nothing was released since it was last posted. */
+export const progressOpen = (progress: ReleaseProgress | null | undefined, last: { releasedAt: string } | null): progress is ReleaseProgress =>
+  Boolean(progress && (!last || Date.parse(last.releasedAt) < Date.parse(progress.updatedAt)));

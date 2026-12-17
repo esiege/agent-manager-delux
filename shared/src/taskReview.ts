@@ -150,6 +150,8 @@ export interface TaskProject {
   testReviews?: import('./testReview').TestReview[];
   /** The person's latest request for a release now (Releases tab), on the project as a game. Missing until one is asked. */
   releaseRequest?: import('./releaseSettings').ReleaseRequest | null;
+  /** The agent's posts on the release it's working on (agentctl release progress). */
+  releaseProgress?: import('./incomingRelease').ReleaseProgress | null;
   /** Chat threads with the project's agent (chat.ts), newest first. Missing until a first question. */
   chats?: import('./chat').ChatThread[];
 }

@@ -21,6 +21,7 @@ import {
   type ReleaseRequestResponse,
   type ReleaseCancelResponse,
   type IncomingReleasesResponse,
+  type ReleaseProgressResponse,
   type ReleaseSettingsResponse,
   type ReleasesResponse,
   DEFAULT_RELEASE_SETTINGS,
@@ -35,7 +36,7 @@ import { LINKS_KEPT, linkFeedbackTasks } from '../src/handlers/feedbackTasks';
 import { importTasks, saveTask, taskId } from '../src/handlers/tasks';
 import { listLoops, startLoopRun } from '../src/handlers/loops';
 import { ackMessage, inbox } from '../src/handlers/messages';
-import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, deleteReleaseNote, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from '../src/handlers/releases';
+import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, deleteReleaseNote, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, postReleaseProgress, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from '../src/handlers/releases';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
 import { MemoryStore } from '../src/store/memory';
@@ -621,6 +622,46 @@ describe('release settings and the plan', () => {
 
     await send({ version: 'v0.20.1' });
     expect((await incoming()).incoming).toEqual([]);
+  });
+
+  it('shows what the agent on a release says: its steps, errors, retries and what blocks it, until it goes out', async () => {
+    const incoming = async () => (await call(listIncomingReleases, 'GET', '/api/v1/releases/incoming', { owner: true })).body as IncomingReleasesResponse;
+    const say = (body: Record<string, unknown>, opts: { key?: string; owner?: boolean } = { key }) =>
+      call(postReleaseProgress, 'POST', '/api/v1/releases/progress', { ...opts, body: { agentId: SESSION, ...body } });
+    clock = new Date('2026-11-17T09:00:00Z');
+    await send({ version: 'v0.20.0' });
+    expect((await say({ status: 'Building' }, { owner: true })).status).toBe(401);
+    expect((await say({ status: '' })).status).toBe(400);
+    expect((await say({ status: 'x', agentId: 'nobody' })).status).toBe(404);
+
+    // Manual cadence, nothing asked for: a post alone makes it incoming.
+    clock = new Date('2026-11-17T10:00:00Z');
+    expect((await say({ status: 'Building the zip', version: 'v0.20.1' })).status).toBe(200);
+    clock = new Date('2026-11-17T10:20:00Z');
+    await say({ status: 'Uploading to Drive', error: 'Rate limit exceeded', retry: '22/30' });
+    let got = (await incoming()).incoming;
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ game: 'Twisted Vanworld', reason: 'started', next: 'v0.20.1', stage: 'releasing', dueSince: '2026-11-17T10:00:00.000Z' });
+    expect(got[0]!.progress).toMatchObject({ version: 'v0.20.1', agentName: 'Beaverlogger', blocked: null, startedAt: '2026-11-17T10:00:00.000Z' });
+    expect(got[0]!.progress!.steps.map((s) => [s.status, s.error, s.retry])).toEqual([
+      ['Building the zip', null, null],
+      ['Uploading to Drive', 'Rate limit exceeded', '22/30'],
+    ]);
+
+    // Blocked, then cleared by the next post.
+    const blocked = (await say({ status: 'Upload gave up', blocked: 'Drive refuses: over its quota' })).body as ReleaseProgressResponse;
+    expect(blocked.progress.blocked).toBe('Drive refuses: over its quota');
+    expect((await incoming()).incoming[0]).toMatchObject({ stage: 'blocked', eta: null });
+    await say({ status: 'Uploading again' });
+    expect((await incoming()).incoming[0]).toMatchObject({ stage: 'releasing', progress: { blocked: null } });
+
+    // Announcing it ends it; the next post starts over.
+    clock = new Date('2026-11-17T11:00:00Z');
+    await send({ version: 'v0.20.1' });
+    expect((await incoming()).incoming).toEqual([]);
+    clock = new Date('2026-11-18T10:00:00Z');
+    const next = (await say({ status: 'Building', version: 'v0.20.2' })).body as ReleaseProgressResponse;
+    expect(next.progress).toMatchObject({ startedAt: '2026-11-18T10:00:00.000Z', steps: [{ status: 'Building' }] });
   });
 
   it('cancels a requested release: its task is dropped, the session on it is told, and it is no longer due or incoming', async () => {

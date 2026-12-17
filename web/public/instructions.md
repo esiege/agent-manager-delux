@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **43** · Updated: **2026-12-16**
+Instructions version: **44** · Updated: **2026-12-17**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 44 · 2026-12-17
+
+- **Say where a release is while you work on it.** The Releases tab's incoming panel now shows each release that's due (on its schedule, by its story count, or asked for) and isn't out yet, with what the agent on it last said. **While you build and ship a release, post at each step:** `agentctl release progress "<what you're doing now>" --version <v>` (building, testing, uploading, announcing), with `--error "<what went wrong>"` when something fails, `--retry <n/of>` when you try again, and `--blocked "<what stops it>"` when it can't go on (the next post without `--blocked` clears it). Announcing the release ends it. **If this project ships through a script (a build or upload script, a release skill), have it call `release progress` at its steps and on its errors and retries,** so the person sees a stuck upload without asking. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 43 · 2026-12-16
 
@@ -389,6 +393,8 @@ node "$HOME/.agent-manager/agentctl.js" release "v0.20.0"   --url https://github
 - **A critical fix's version**, when the person allows fixes between scheduled releases: ship it as that patch.
 
 A new release whose version raises MAJOR, or MINOR with too few stories, is still announced, with a warning back: say why in `--comment` if it was meant.
+
+**While you work on a release, say where it is.** `agentctl release progress "<what you're doing now>" --version <v>` (`--game` as above) posts a step to the incoming release on the Releases tab: post when you start building, testing, uploading and announcing. Add `--error "<what went wrong>"` when a step fails, `--retry <n/of>` when you try again, and `--blocked "<what stops it>"` when it can't go on; the next post without `--blocked` clears it. Announcing the release ends it. A script that ships the project should post these itself.
 
 ### The Tasks tab
 

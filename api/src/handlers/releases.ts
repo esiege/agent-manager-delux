@@ -17,6 +17,9 @@ import {
   validateRelease,
   checkReleaseSettings,
   estimateIncoming,
+  progressOpen,
+  readReleaseProgress,
+  RELEASE_PROGRESS_LIMITS,
   planRelease,
   releaseWorkMinutes,
   RELEASE_REQUEST_TASK_TITLE,
@@ -31,6 +34,8 @@ import {
   type Feedback,
   type IncomingRelease,
   type IncomingReleasesResponse,
+  type ReleaseProgress,
+  type ReleaseProgressResponse,
   type Loop,
   type PlanStory,
   type ReleasePlan,
@@ -715,6 +720,44 @@ export const cancelReleaseRequest: Handler = async (req, ctx) => {
 };
 
 /**
+ * POST /api/v1/releases/progress, with a key (agentctl release progress): the agent working on a
+ * release says where it is: what it's doing now, an error, a retry, or what blocks it. The incoming
+ * release on the Releases tab shows it. A post after a release went out, or for another version,
+ * starts the steps over.
+ */
+export const postReleaseProgress: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const result = readReleaseProgress(readJson(req, 16_384));
+  if (!result.ok) return fail(400, result.error);
+  const input = result.value;
+  const agent = await ctx.store.getAgent(input.agentId);
+  if (!agent) throw new HttpError(404, `No agent with id ${input.agentId}: report it first (POST /api/v1/report)`);
+  const game = input.game ?? agent.project ?? null;
+  if (!game) throw new HttpError(400, 'game is required: the project being released');
+  const found = await projectOf(ctx, game);
+  const plan = await planFor(ctx, found.project, null);
+  const at = ctx.now().toISOString();
+  const mask = (v: string | undefined) => (v ? maskSecrets(v) : null);
+  const before = progressOpen(found.releaseProgress, plan.last) ? found.releaseProgress : null;
+  const version = input.version ?? before?.version ?? null;
+  const same = before && (!input.version || !before.version || fold(before.version) === fold(input.version)) ? before : null;
+  const step = { at, status: maskSecrets(input.status), error: mask(input.error), retry: mask(input.retry), blocked: mask(input.blocked) };
+  const progress: ReleaseProgress = {
+    game: found.project,
+    version,
+    agentId: agent.id,
+    agentName: agent.name,
+    startedAt: same?.startedAt ?? at,
+    updatedAt: at,
+    blocked: step.blocked,
+    steps: [...(same?.steps ?? []), step].slice(-RELEASE_PROGRESS_LIMITS.steps),
+  };
+  await ctx.store.putTaskProject({ ...found, releaseProgress: progress, updatedAt: at });
+  const body: ReleaseProgressResponse = { progress };
+  return ok(body);
+};
+
+/**
  * The games whose cadence can make a release due by itself (scheduled, or a count of stories): those
  * with settings of their own that aren't manual, and, when the default isn't manual, the games that
  * have released without settings of their own.
@@ -746,10 +789,12 @@ export const listIncomingReleases: Handler = async (req, ctx) => {
   const only = query(req).get('game')?.trim();
   const now = ctx.now();
   const wanted = (game: string) => !only || fold(game) === fold(only);
-  const asked = (await ctx.store.listTaskProjects()).filter((p) => p.releaseRequest && wanted(p.project)).map((p) => p.project);
-  const scheduled = (await cadenceGames(ctx)).filter((g) => wanted(g) && !asked.some((a) => fold(a) === fold(g)));
+  const projects = (await ctx.store.listTaskProjects()).filter((p) => wanted(p.project));
+  const games = new Map<string, string>();
+  for (const p of projects) if (p.releaseRequest || p.releaseProgress) games.set(fold(p.project), p.project);
+  for (const g of await cadenceGames(ctx)) if (wanted(g) && !games.has(fold(g))) games.set(fold(g), g);
   const incoming: IncomingRelease[] = [];
-  if (asked.length || scheduled.length) {
+  if (games.size) {
     const [loops, tasks] = await Promise.all([ctx.store.listLoops(500), ctx.store.listTasks(TASK_LIMITS.listed)]);
     // Requested releases that went out: the owner's release tasks, done, the latest first.
     const done = tasks
@@ -757,20 +802,24 @@ export const listIncomingReleases: Handler = async (req, ctx) => {
       .sort((a, b) => b.doneAt!.localeCompare(a.doneAt!))
       .slice(0, RELEASE_WORK_SAMPLES);
     const workMinutes = releaseWorkMinutes(done);
-    for (const game of [...asked, ...scheduled]) {
+    for (const game of games.values()) {
       const plan = await planFor(ctx, game, null);
-      if (!plan.due) continue;
+      const posted = projects.find((p) => fold(p.project) === fold(game))?.releaseProgress;
+      const progress = progressOpen(posted, plan.last) ? posted : null;
+      if (!plan.due && !progress) continue;
       const loopsOf = loops.filter((l) => fold(l.project) === fold(game));
+      const shared = { game, next: progress?.version ?? plan.next, storiesSince: plan.storiesSince, progress };
       if (plan.requested) {
         const found = plan.requested.task ? await ctx.store.getTask(taskId(game, plan.requested.task)) : null;
         const task = found
           ? { key: found.key, status: found.status, agentName: found.agentName, loop: found.loop ?? null, startedAt: found.status === 'new' ? null : found.startedAt, note: found.note }
           : null;
-        const estimate = estimateIncoming({ request: plan.requested, task, loops: loopsOf, workMinutes, now });
-        incoming.push({ game, reason: 'requested', request: plan.requested, dueSince: plan.requested.at, next: plan.next, storiesSince: plan.storiesSince, task, ...estimate });
-      } else if (plan.settings.cadence !== 'manual') {
-        const estimate = estimateIncoming({ request: null, task: null, loops: loopsOf, workMinutes, now });
-        incoming.push({ game, reason: plan.settings.cadence, request: null, dueSince: plan.dueSince ?? null, next: plan.next, storiesSince: plan.storiesSince, task: null, ...estimate });
+        const estimate = estimateIncoming({ request: plan.requested, task, progress, loops: loopsOf, workMinutes, now });
+        incoming.push({ ...shared, reason: 'requested', request: plan.requested, dueSince: plan.requested.at, task, ...estimate });
+      } else {
+        const reason = plan.due && plan.settings.cadence !== 'manual' ? plan.settings.cadence : 'started';
+        const estimate = estimateIncoming({ request: null, task: null, progress, loops: loopsOf, workMinutes, now });
+        incoming.push({ ...shared, reason, request: null, dueSince: reason === 'started' ? (progress?.startedAt ?? null) : (plan.dueSince ?? null), task: null, ...estimate });
       }
     }
   }
