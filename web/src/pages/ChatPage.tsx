@@ -1276,15 +1276,6 @@ export function ChatPage() {
                   </Group>
                 )}
                 <Group align="flex-end" gap="xs" wrap="nowrap">
-                  <FileButton onChange={addPictures} accept="image/png,image/jpeg,image/webp,image/gif" multiple>
-                    {(props) => (
-                      <Tooltip label="Add pictures (or paste or drop them here)">
-                        <ActionIcon {...props} size="lg" variant="subtle" color="gray" aria-label="Add pictures">
-                          <IconPhoto size={18} />
-                        </ActionIcon>
-                      </Tooltip>
-                    )}
-                  </FileButton>
                   <Textarea
                     aria-label="Your question"
                     placeholder={
@@ -1342,6 +1333,15 @@ export function ChatPage() {
                     )}{' '}
                     Enter sends; Shift+Enter starts a new line.
                   </Text>
+                  <FileButton onChange={addPictures} accept="image/png,image/jpeg,image/webp,image/gif" multiple>
+                    {(props) => (
+                      <Tooltip label="Add pictures (or paste or drop them here)">
+                        <ActionIcon {...props} size="sm" variant="subtle" color="gray" aria-label="Add pictures">
+                          <IconPhoto size={16} />
+                        </ActionIcon>
+                      </Tooltip>
+                    )}
+                  </FileButton>
                   <Tooltip
                     multiline
                     w={260}
