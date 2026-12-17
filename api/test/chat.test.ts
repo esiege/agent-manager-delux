@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatChange, type ChatStopResponse, type ChatTaskChange, type ChatJob, type ChatThread, type ChatResponse, type CreateKeyResponse, type InboxResponse, type ChatMediaResponse, type FeedbackMedia, type TaskMediaResponse } from '@agent-manager-delux/shared';
+import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatChange, type ChatStopResponse, type ChatTaskChange, type ChatJob, type ChatThread, type ChatResponse, type CreateKeyResponse, type InboxResponse, type ChatChangeResponse, type ChatMediaResponse, type FeedbackMedia, type TaskMediaResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
 import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatCloud, chatJob, chatMedia, deleteChat, editChat, listChats, setChatKey, setChatSettings, stopChat, unqueueChat } from '../src/handlers/chat';
 import { startLoopRun, updateLoop } from '../src/handlers/loops';
@@ -323,6 +323,22 @@ describe('chat', () => {
         const t = await askAndAnswer('Block T-1');
         await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-1', status: 'done' } });
         expect((await act(t)).status).toBe(409);
+      });
+
+      it('takes more than four changes, and applies all at once, saying which could not be', async () => {
+        await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { capabilities: { tasks: true } } });
+        const adds = [1, 2, 3, 4, 5, 6].map((n) => `[[change:task]]\n{"title": "Task ${n}"}\n[[/change]]`);
+        reply = ['Seven changes.', ...adds, '[[change:task]]\n{"key": "T-1", "status": "blocked"}\n[[/change]]'].join('\n');
+        const t = await askAndAnswer('Add six tasks and block T-1');
+        expect(t.messages[1]!.changes).toHaveLength(7);
+        // T-1 moves before the person clicks: that one stays proposed.
+        await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-1', status: 'done' } });
+        const all = call(actOnChatChange, 'POST', '/api/v1/chat/change', { owner: true, body: { project: PROJECT, thread: t.id, message: t.messages[1]!.id, change: '*', action: 'apply' } });
+        const res = (await all).body as ChatChangeResponse;
+        expect(res.done).toHaveLength(6);
+        expect(res.failed).toEqual([expect.objectContaining({ title: 'Inventory UI', reason: expect.stringContaining('changed since') })]);
+        expect((await projectTasksOf()).filter((x) => x.title.startsWith('Task '))).toHaveLength(6);
+        expect(res.thread.messages[1]!.changes!.map((c) => c.status)).toEqual([...Array(6).fill('applied'), 'proposed']);
       });
 
       it('reads no task blocks while it is off', async () => {

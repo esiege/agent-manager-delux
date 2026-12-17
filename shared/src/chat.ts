@@ -27,7 +27,7 @@ export const CHAT_LIMITS = {
   /** A loop's instructions, in a change an answer proposes. */
   changeLength: 40_000,
   /** Changes one answer may propose. */
-  changesPerAnswer: 4,
+  changesPerAnswer: 25,
   titleLength: 80,
   /** Messages queued while a question waits. */
   queued: 10,
@@ -171,8 +171,22 @@ export interface ChatChangeInput {
   project: string;
   thread: string;
   message: string;
+  /** The change's id, or CHAT_ALL_CHANGES for every one still proposed on the message. */
   change: string;
   action: 'apply' | 'dismiss';
+}
+
+/** ChatChangeInput.change for all of a message's proposed changes at once. */
+export const CHAT_ALL_CHANGES = '*';
+
+/** POST /api/v1/chat/change's answer. */
+export interface ChatChangeResponse {
+  thread: ChatThread;
+  /** The change acted on; with CHAT_ALL_CHANGES, the last one done. */
+  change: ChatChange | null;
+  /** With CHAT_ALL_CHANGES: those done, and why each other one couldn't be. */
+  done?: ChatChange[];
+  failed?: { change: string; title: string; reason: string }[];
 }
 
 /** The question waiting for an answer. */

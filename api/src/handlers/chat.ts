@@ -9,6 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import Anthropic from '@anthropic-ai/sdk';
 import {
+  CHAT_ALL_CHANGES,
   CHAT_CAPABILITIES,
   CHAT_CAPABILITY_INFO,
   CHAT_CLOUD,
@@ -33,6 +34,7 @@ import {
   type ChatCapability,
   type ChatChange,
   type ChatChangeInput,
+  type ChatChangeResponse,
   type ChatEditInput,
   TASK_POINTS,
   TASK_PRIORITIES,
@@ -68,7 +70,7 @@ import { projectOf, taskProjectId } from './taskProjects';
 import { addOwnerTask, applyInput, projectTasks, taskId, type Who } from './tasks';
 
 const MAX_BODY = 32 * 1024;
-const ANSWER_MAX_BODY = 192 * 1024;
+const ANSWER_MAX_BODY = 384 * 1024;
 /** Sessions seen within this long count as the project's, for the state and for picking a PC. */
 const SESSION_DAYS = 7;
 /** A project's document stays well under Cosmos DB's 2 MB a document: old threads go first. */
@@ -352,7 +354,24 @@ async function applyTaskChange(ctx: Ctx, project: string, change: ChatTaskChange
   return null;
 }
 
-/** POST /api/v1/chat/change {"project","thread","message","change","action"}: the person applies or dismisses a proposed change. */
+/** Applies one change (a loop's new instructions, or a task's); the key of a task it made. Throws why it can't. */
+async function applyChange(ctx: Ctx, project: string, change: ChatChange, at: string): Promise<string | null> {
+  if (change.kind === 'loop-instructions') {
+    const loop = await ctx.store.getLoop(change.loop);
+    if (!loop) throw new HttpError(404, `The loop ${change.loopName} is gone`);
+    if (loop.instructionsRev !== change.baseRev) {
+      throw new HttpError(409, `${change.loopName}'s instructions changed since this was written (revision ${change.baseRev}, now ${loop.instructionsRev}): ask for the change again`);
+    }
+    await ctx.store.putLoop({ ...withInstructions(loop, change.text, 'owner', at), updatedAt: at });
+    return null;
+  }
+  return applyTaskChange(ctx, project, change, at);
+}
+
+/**
+ * POST /api/v1/chat/change {"project","thread","message","change","action"}: the person applies or dismisses a proposed change,
+ * or with change "*" all those still proposed on the message (each that can't be is said, and stays proposed).
+ */
 export const actOnChatChange: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
@@ -366,30 +385,33 @@ export const actOnChatChange: Handler = async (req, ctx) => {
   const found = await projectOf(ctx, input.project);
   const thread = threadOr404(found, input.thread);
   const message = thread.messages.find((m) => m.id === input.message);
-  const change = message?.changes?.find((c) => c.id === input.change);
-  if (!message || !change) throw new HttpError(404, 'No such change in this chat');
-  if (change.status !== 'proposed') throw new HttpError(409, `This change was ${change.status} already`);
+  const all = input.change === CHAT_ALL_CHANGES;
+  const picked = all ? (message?.changes ?? []).filter((c) => c.status === 'proposed') : (message?.changes ?? []).filter((c) => c.id === input.change);
+  if (!message || (!all && !picked.length)) throw new HttpError(404, 'No such change in this chat');
+  if (!all && picked[0]!.status !== 'proposed') throw new HttpError(409, `This change was ${picked[0]!.status} already`);
   const at = ctx.now().toISOString();
-  let created: string | null = null;
-  if (input.action === 'apply') {
-    if (change.kind === 'loop-instructions') {
-      const loop = await ctx.store.getLoop(change.loop);
-      if (!loop) throw new HttpError(404, `The loop ${change.loopName} is gone`);
-      if (loop.instructionsRev !== change.baseRev) {
-        throw new HttpError(409, `${change.loopName}'s instructions changed since this was written (revision ${change.baseRev}, now ${loop.instructionsRev}): ask for the change again`);
+  const done: ChatChange[] = [];
+  const failed: NonNullable<ChatChangeResponse['failed']> = [];
+  // One after another: a task made by one may be what the next changes.
+  for (const change of picked) {
+    let created: string | null = null;
+    if (input.action === 'apply') {
+      try {
+        created = await applyChange(ctx, found.project, change, at);
+      } catch (e) {
+        if (!all) throw e;
+        failed.push({ change: change.id, title: change.kind === 'loop-instructions' ? change.loopName : change.title, reason: (e as Error).message });
+        continue;
       }
-      await ctx.store.putLoop({ ...withInstructions(loop, change.text, 'owner', at), updatedAt: at });
-    } else {
-      created = await applyTaskChange(ctx, found.project, change, at);
     }
+    done.push({ ...change, status: input.action === 'apply' ? 'applied' : 'dismissed', doneAt: at, doneBy: owner.login, ...(created ? { created } : {}) });
   }
-  const done: ChatChange = { ...change, status: input.action === 'apply' ? 'applied' : 'dismissed', doneAt: at, doneBy: owner.login, ...(created ? { created } : {}) };
   const next: ChatThread = {
     ...thread,
-    messages: thread.messages.map((m) => (m.id === message.id ? { ...m, changes: m.changes!.map((c) => (c.id === change.id ? done : c)) } : m)),
+    messages: thread.messages.map((m) => (m.id === message.id ? { ...m, changes: m.changes!.map((c) => done.find((d) => d.id === c.id) ?? c) } : m)),
   };
-  await ctx.store.putTaskProject(withThread(found, next));
-  return ok({ thread: next, change: done });
+  if (done.length) await ctx.store.putTaskProject(withThread(found, next));
+  return ok({ thread: next, change: done.at(-1) ?? null, ...(all ? { done, failed } : {}) } satisfies ChatChangeResponse);
 };
 
 // ---- The cloud ----
@@ -900,7 +922,7 @@ export const answerChat: Handler = async (req, ctx) => {
     thread: str(raw, 'thread', 64),
     question: str(raw, 'question', 64),
     machine: str(raw, 'machine', 200),
-    text: str(raw, 'text', CHAT_LIMITS.answerLength * 2 + CHAT_LIMITS.changeLength * CHAT_LIMITS.changesPerAnswer, false) || undefined,
+    text: str(raw, 'text', ANSWER_MAX_BODY, false) || undefined,
     failed: str(raw, 'failed', 2000, false) || undefined,
     sessionId: typeof raw.sessionId === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(raw.sessionId) ? raw.sessionId : null,
     seconds: typeof raw.seconds === 'number' && Number.isFinite(raw.seconds) ? Math.max(0, Math.round(raw.seconds)) : null,
