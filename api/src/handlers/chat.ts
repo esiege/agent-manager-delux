@@ -100,16 +100,21 @@ function str(body: Record<string, unknown>, name: string, max: number, required 
 export async function chatState(ctx: Ctx, project: string): Promise<ChatState> {
   const now = ctx.now().getTime();
   const since = new Date(now - SESSION_DAYS * 86_400_000).toISOString();
-  const [agents, loops, tasks, feedback, assets, assetStorage] = await Promise.all([
+  const [agents, loops, tasks, feedback, assets, assetStorage, releases, projects] = await Promise.all([
     ctx.store.listAgentsSeenSince(since),
     ctx.store.listLoops(500),
     projectTasks(ctx, project),
     ctx.store.listFeedback(new Date(now - 30 * 86_400_000).toISOString()),
     ctx.store.listAssets(),
     ctx.store.getAssetStorage(),
+    ctx.store.listReleases(300),
+    ctx.store.listTaskProjects(),
   ]);
   const mine = <T extends { project?: string | null }>(x: T) => fold(x.project) === fold(project);
+  const ask = projects.find(mine)?.releaseRequest ?? null;
   return {
+    releases: releases.filter(mine),
+    releaseRequest: ask ? { ...ask, taskStatus: tasks.find((t) => t.key === ask.task)?.status ?? null } : null,
     project,
     agents: agents.filter((a) => mine(a) && !a.parentId && !a.hiddenAt),
     loops: loops.filter(mine),
@@ -993,8 +998,8 @@ const RULES =
   `- You see the descriptions and pictures only of the tasks the question names (or your last answer named): when one would answer it, ` +
   `ask the person to name its key.\n` +
   `- Be short and plain, as in a chat: a few sentences, or a short list. Markdown is fine. No preamble.\n` +
-  `- Name the tasks, loops, sessions, feedback requests and assets you mention by their tag, exactly as listed below: [[task:T-12]], ` +
-  `[[loop:<id>]], [[agent:<id>]], [[feedback:<id>]], [[asset:<id>]]. The page shows each tag as a badge that opens it, so don't repeat its name beside it ` +
+  `- Name the tasks, loops, sessions, feedback requests, releases and assets you mention by their tag, exactly as listed below: [[task:T-12]], ` +
+  `[[loop:<id>]], [[agent:<id>]], [[feedback:<id>]], [[release:<id>]], [[asset:<id>]]. The page shows each tag as a badge that opens it, so don't repeat its name beside it ` +
   `(a task's title may follow its tag); an asset's tag also shows its picture, or plays its sound or video, under your answer. ` +
   `Use only tags listed below.\n` +
   `- Never write dollar or cent amounts or prices.\n` +
