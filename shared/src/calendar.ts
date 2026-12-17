@@ -4,7 +4,7 @@
 // sessions are doing, so it holds even for an agent that never answers.
 
 import { isRunning, effectiveState } from './state';
-import { loopJobEnd, type Agent, type Loop } from './contract';
+import { loopOpenJob, loopRunGoing, type Agent, type Loop } from './contract';
 
 export const CALENDAR_KINDS = ['shutdown', 'upgrade', 'reservation', 'cleanup', 'notice'] as const;
 export type CalendarKind = (typeof CALENDAR_KINDS)[number];
@@ -144,14 +144,15 @@ export function calendarParticipants(e: CalendarEvent, loops: readonly Loop[], a
   const out: CalendarParticipant[] = [];
   const seen = new Set<string>();
 
-  const judge = (agentId: string, working: boolean, job: string | null, runOpen: boolean): Pick<CalendarParticipant, 'state' | 'why'> => {
+  const judge = (agentId: string, working: boolean, job: string | null, running: boolean): Pick<CalendarParticipant, 'state' | 'why'> => {
     const said = reply.get(agentId);
     const note = said?.note ? `: ${said.note}` : '';
     if (holds && job) return { state: 'busy', why: `Its ${job} job is still going` };
     if (said?.state === 'ready') return { state: 'ready', why: `${holds ? 'Says it is ready' : 'Says it is done'}${note}` };
     if (said?.state === 'busy') return { state: 'busy', why: `Says it needs longer${note}` };
     if (!holds) return { state: 'pending', why: 'Not answered yet' };
-    if (working) return { state: 'busy', why: runOpen ? 'In a run' : 'Working on a request' };
+    if (running) return { state: 'busy', why: 'In a run' };
+    if (working) return { state: 'busy', why: 'Working on a request' };
     return { state: 'idle', why: 'Not working' };
   };
 
@@ -159,13 +160,15 @@ export function calendarParticipants(e: CalendarEvent, loops: readonly Loop[], a
     if (!sameMachine(e.machine, loop.machine)) continue;
     seen.add(loop.agentId);
     if (calendarOwn(e, loop.agentId, loop.id)) continue;
-    const job = (loop.jobs ?? []).find((j) => loopJobEnd(j, now) === null)?.name ?? null;
+    // Any job it queued that hasn't said it's done holds the PC, an older run's too: a build can outlast
+    // the run that queued it. The Loops tab shows the same job on the card (loopOpenJob).
+    const job = loopOpenJob(loop, now)?.name ?? null;
     const recent = loop.lastRunAt !== null && now - Date.parse(loop.lastRunAt) < CALENDAR_LOOP_RECENT_HOURS * 3_600_000;
     if (!job && (loop.paused || !recent)) continue;
     const agent = byId.get(loop.agentId);
-    const working = agent ? effectiveState(agent, now) === 'working' : false;
-    const runOpen = Boolean(loop.runs[0] && !loop.runs[0].endedAt);
-    out.push({ agentId: loop.agentId, name: loop.title || loop.name, loopId: loop.id, machine: loop.machine, ...judge(loop.agentId, working, job, runOpen) });
+    const agentState = agent ? effectiveState(agent, now) : null;
+    const running = loopRunGoing({ ...loop, agentState, agentIdleAt: agent?.idleAt ?? null, agentTurnStartedAt: agent?.turn?.startedAt ?? null }, now);
+    out.push({ agentId: loop.agentId, name: loop.title || loop.name, loopId: loop.id, machine: loop.machine, ...judge(loop.agentId, agentState === 'working', job, running) });
   }
 
   for (const agent of agents) {

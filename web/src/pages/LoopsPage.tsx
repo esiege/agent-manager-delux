@@ -24,6 +24,9 @@ import {
   loopJobEnd,
   loopJobStretches,
   lostLoopRun,
+  loopRunGoing,
+  loopOpenJob,
+  LOOP_JOB_MAX_SECONDS,
   shownLoopStatus,
   ballparkTokens,
   CACHE_READ_FACTOR,
@@ -134,10 +137,10 @@ const STARTING_ABOUT = 'Run now was asked: its session starts the run when it re
 
 function statusOf(loop: LoopView, now: number): LoopStatus {
   const alive = loop.agentState === 'working' || loop.agentState === 'waiting' || loop.agentState === 'idle';
-  const run = loop.runs[0];
   // Open, but its session finished requests since without it: not running, whatever it last said.
   if (alive && lostLoopRun(loop, now)) return 'lost';
-  if (run && ((!run.endedAt && alive) || (run.endedAt && runGoing(loop, run, now)))) return 'running';
+  // The Events tab asks the same (loopRunGoing), so a shutdown waits on what shows Running here.
+  if (loopRunGoing(loop, now)) return 'running';
   if (!alive) return 'stopped';
   if (loop.paused) return 'paused';
   if (!loop.cadenceSeconds || !loop.lastRunAt) return 'untimed';
@@ -2520,6 +2523,9 @@ function LoopOptions({ loop, busy, onAddTask, onLead, onDeleted }: { loop: LoopV
 
 function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: LoopView; loops: LoopView[]; asks: Feedback[]; now: number; open: boolean; all: LoopsTotals; onChanged: () => void }) {
   const status = statusOf(loop, now);
+  // A job an earlier run queued that still goes: the ring doesn't show it, but a shutdown waits for it.
+  const openJob = loopOpenJob(loop, now);
+  const leftJob = openJob && openJob.runId !== loop.runs[0]?.id ? openJob : null;
   const still = status === 'stopped' || status === 'paused';
   const foldKey = `${loop.id}:${still ? 'still' : 'running'}`;
   const [, refold] = useState(0);
@@ -2676,6 +2682,17 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
                 {problem ? problem.title : starting ? 'Starting' : STATUS[status].label}
               </Badge>
             </Tooltip>
+            {leftJob && (
+              <Tooltip
+                label={`A ${leftJob.name} job${leftJob.task ? ` for ${leftJob.task}` : ''}${leftJob.reason ? ` (${leftJob.reason})` : ''}, queued by an earlier run at ${clock(Date.parse(leftJob.queuedAt))}, ${leftJob.state === 'queued' ? 'waits for its lock' : `started ${span(now - Date.parse(leftJob.startedAt ?? leftJob.queuedAt))} ago`} and hasn't said it's done. A shutdown on this PC waits for it; it counts as done ${span(LOOP_JOB_MAX_SECONDS * 1000 - (now - Date.parse(leftJob.queuedAt)))} from now if it never says so.`}
+                multiline
+                maw={320}
+              >
+                <Badge variant="light" color="orange" tt="none" style={{ flexShrink: 0 }}>
+                  {leftJob.name} job · {span(now - Date.parse(leftJob.startedAt ?? leftJob.queuedAt))}
+                </Badge>
+              </Tooltip>
+            )}
           </Group>
         </div>
         {/* The tagline gets the card's width, under the name, so it's read whole. */}
