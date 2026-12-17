@@ -1,4 +1,5 @@
-// The Connectors tab: every skill, plugin and MCP server the PCs' Claude Code sessions have, where
+// The Connectors tab. It opens on the projects (ProjectSkills): each repo's own skills, how its
+// sessions use them, and a push to write more. The All view lists every skill, plugin and MCP server the PCs' Claude Code sessions have, where
 // they have it, and how much the sessions use it. agentctl sends each PC's setup at a session's
 // start and counts the uses it reads in the transcripts (Skill calls, slash commands, MCP tool
 // calls), so nothing needs setting up. Each one takes a verdict (keep, review, retire) and a note.
@@ -13,48 +14,83 @@ import {
   type ConnectorScope,
   type ConnectorsResponse,
   type ConnectorUseDay,
-} from '@agent-manager-delux/shared';
-import { Badge, Button, Code, Group, Paper, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, Textarea, TextInput, Tooltip } from '@mantine/core';
-import { IconChevronDown, IconChevronRight, IconPlug, IconPuzzle, IconSearch, IconServer2, IconSparkles } from '@tabler/icons-react';
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { PageHeader } from '../components/PageHeader';
-import { EmptyState, LoadError, TableSkeleton } from '../components/States';
-import { RelativeTime, UpdatedAgo } from '../components/Time';
-import { api } from '../lib/api';
-import { notifyError } from '../lib/notify';
-import { useUrlState } from '../lib/urlState';
-import { usePolling } from '../lib/usePolling';
+} from "@agent-manager-delux/shared";
+import {
+  Badge,
+  Button,
+  Code,
+  Group,
+  Paper,
+  SegmentedControl,
+  Select,
+  SimpleGrid,
+  Stack,
+  Switch,
+  Table,
+  Text,
+  Textarea,
+  TextInput,
+  Tooltip,
+} from "@mantine/core";
+import {
+  IconChevronDown,
+  IconChevronRight,
+  IconPlug,
+  IconPuzzle,
+  IconSearch,
+  IconServer2,
+  IconSparkles,
+} from "@tabler/icons-react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { PageHeader } from "../components/PageHeader";
+import { ProjectSkills } from "../components/ProjectSkills";
+import { EmptyState, LoadError, TableSkeleton } from "../components/States";
+import { RelativeTime, UpdatedAgo } from "../components/Time";
+import { api } from "../lib/api";
+import { notifyError } from "../lib/notify";
+import { useUrlState } from "../lib/urlState";
+import { usePolling } from "../lib/usePolling";
 
-const PERIODS = ['7', '30', '90', '180'] as const;
-const DEFAULT_PERIOD = '30';
+const PERIODS = ["7", "30", "90", "180"] as const;
+const DEFAULT_PERIOD = "30";
 
-const KIND_LABEL: Record<ConnectorKind, string> = { skill: 'Skill', plugin: 'Plugin', mcp: 'MCP server' };
-const KIND_ICON: Record<ConnectorKind, typeof IconSparkles> = { skill: IconSparkles, plugin: IconPuzzle, mcp: IconServer2 };
-const SCOPE_LABEL: Record<ConnectorScope | 'seen', string> = {
-  user: 'This PC',
-  project: 'Repo',
-  local: 'PC + repo',
-  plugin: 'Plugin',
-  synced: 'Synced',
-  builtin: 'Built in',
-  'claude.ai': 'claude.ai',
-  seen: 'Seen in use',
+const KIND_LABEL: Record<ConnectorKind, string> = {
+  skill: "Skill",
+  plugin: "Plugin",
+  mcp: "MCP server",
 };
-const SCOPE_HELP: Record<ConnectorScope | 'seen', string> = {
+const KIND_ICON: Record<ConnectorKind, typeof IconSparkles> = {
+  skill: IconSparkles,
+  plugin: IconPuzzle,
+  mcp: IconServer2,
+};
+const SCOPE_LABEL: Record<ConnectorScope | "seen", string> = {
+  user: "This PC",
+  project: "Repo",
+  local: "PC + repo",
+  plugin: "Plugin",
+  synced: "Synced",
+  builtin: "Built in",
+  "claude.ai": "claude.ai",
+  seen: "Seen in use",
+};
+const SCOPE_HELP: Record<ConnectorScope | "seen", string> = {
   user: "In the PC's own Claude Code setup (~/.claude, ~/.claude.json): every session there has it.",
-  project: "In the repo (.claude/skills, .claude/commands, .mcp.json): every session in the repo has it.",
+  project:
+    "In the repo (.claude/skills, .claude/commands, .mcp.json): every session in the repo has it.",
   local: "In this PC's Claude Code settings for one repo.",
-  plugin: 'A plugin brings it.',
+  plugin: "A plugin brings it.",
   synced: "Synced from the organization's claude.ai account.",
   builtin: "Claude Code's own: no folder holds it, Claude Code counted it.",
-  'claude.ai': 'A connector set up on claude.ai.',
+  "claude.ai": "A connector set up on claude.ai.",
   seen: "Sessions used it, but no PC's setup lists it: the app or the editor gives it to them (Chrome, artifacts).",
 };
-const STATUS: Record<ConnectorReviewStatus, { label: string; color: string }> = {
-  keep: { label: 'Keep', color: 'green' },
-  review: { label: 'Review', color: 'yellow' },
-  retire: { label: 'Retire', color: 'red' },
-};
+const STATUS: Record<ConnectorReviewStatus, { label: string; color: string }> =
+  {
+    keep: { label: "Keep", color: "green" },
+    review: { label: "Review", color: "yellow" },
+    retire: { label: "Retire", color: "red" },
+  };
 
 interface Install {
   machine: string;
@@ -69,7 +105,7 @@ interface Row {
   description: string | null;
   plugin: string | null;
   transport: string | null;
-  scopes: (ConnectorScope | 'seen')[];
+  scopes: (ConnectorScope | "seen")[];
   installs: Install[];
   /** Uses in the period: its own, and for a plugin its skills' and servers'. */
   calls: number;
@@ -86,8 +122,9 @@ interface Row {
   note: ConnectorNote | null;
 }
 
-const NONE = '(no project)';
-const later = (a: string | null, b: string | null) => (!a ? b : !b ? a : a > b ? a : b);
+const NONE = "(no project)";
+const later = (a: string | null, b: string | null) =>
+  !a ? b : !b ? a : a > b ? a : b;
 
 function buildRows(data: ConnectorsResponse): Row[] {
   const rows = new Map<string, Row>();
@@ -133,7 +170,10 @@ function buildRows(data: ConnectorsResponse): Row[] {
       r.ccLastAt = later(r.ccLastAt, item.lastUsedAt);
     }
   }
-  for (const r of rows.values()) r.off = r.installs.length > 0 && r.installs.every((i) => i.item.enabled === false);
+  for (const r of rows.values())
+    r.off =
+      r.installs.length > 0 &&
+      r.installs.every((i) => i.item.enabled === false);
   const count = (r: Row, d: ConnectorUseDay) => {
     r.calls += d.calls;
     for (const s of d.sessions) r.sessions.add(s);
@@ -144,18 +184,21 @@ function buildRows(data: ConnectorsResponse): Row[] {
     r.byMachine.set(d.machine, (r.byMachine.get(d.machine) ?? 0) + d.calls);
     r.lastAt = later(r.lastAt, d.lastAt);
   };
-  const plugins = [...rows.values()].filter((r) => r.kind === 'plugin');
+  const plugins = [...rows.values()].filter((r) => r.kind === "plugin");
   for (const d of data.usage) {
     let r = rows.get(d.key);
     if (!r) {
       r = row(d.kind, d.name);
-      r.scopes.push('seen');
-      if (d.kind === 'skill' && d.name.includes(':')) r.plugin = d.name.split(':')[0]!;
+      r.scopes.push("seen");
+      if (d.kind === "skill" && d.name.includes(":"))
+        r.plugin = d.name.split(":")[0]!;
     }
     count(r, d);
     // A plugin counts what it brings.
     const own = r.plugin;
-    if (own) for (const p of plugins) if (p.name.toLowerCase() === own.toLowerCase()) count(p, d);
+    if (own)
+      for (const p of plugins)
+        if (p.name.toLowerCase() === own.toLowerCase()) count(p, d);
   }
   return [...rows.values()];
 }
@@ -164,8 +207,18 @@ function Scopes({ row }: { row: Row }) {
   return (
     <Group gap={4} wrap="wrap">
       {row.scopes.map((s) => (
-        <Tooltip key={s} label={SCOPE_HELP[s]} multiline maw={300} openDelay={300}>
-          <Badge size="xs" variant={s === 'seen' ? 'outline' : 'light'} color={s === 'builtin' ? 'gray' : s === 'seen' ? 'grape' : 'blue'}>
+        <Tooltip
+          key={s}
+          label={SCOPE_HELP[s]}
+          multiline
+          maw={300}
+          openDelay={300}
+        >
+          <Badge
+            size="xs"
+            variant={s === "seen" ? "outline" : "light"}
+            color={s === "builtin" ? "gray" : s === "seen" ? "grape" : "blue"}
+          >
             {SCOPE_LABEL[s]}
           </Badge>
         </Tooltip>
@@ -185,36 +238,56 @@ function Scopes({ row }: { row: Row }) {
 }
 
 function Where({ row }: { row: Row }) {
-  if (!row.installs.length) return <Text size="sm" c="dimmed">–</Text>;
+  if (!row.installs.length)
+    return (
+      <Text size="sm" c="dimmed">
+        –
+      </Text>
+    );
   const pcs = new Set(row.installs.map((i) => i.machine));
-  const repos = [...new Set(row.installs.map((i) => i.project).filter((p): p is string => p !== null))];
+  const repos = [
+    ...new Set(
+      row.installs.map((i) => i.project).filter((p): p is string => p !== null),
+    ),
+  ];
   return (
     <Stack gap={0}>
       <Text size="sm">
-        {pcs.size} PC{pcs.size === 1 ? '' : 's'}
+        {pcs.size} PC{pcs.size === 1 ? "" : "s"}
       </Text>
       {repos.length > 0 && (
         <Text size="xs" c="dimmed" lineClamp={1}>
-          {repos.join(', ')}
+          {repos.join(", ")}
         </Text>
       )}
     </Stack>
   );
 }
 
-function Review({ row, onSaved }: { row: Row; onSaved: (note: ConnectorNote) => void }) {
-  const [status, setStatus] = useState<string>(row.note?.status ?? 'none');
-  const [note, setNote] = useState(row.note?.note ?? '');
+function Review({
+  row,
+  onSaved,
+}: {
+  row: Row;
+  onSaved: (note: ConnectorNote) => void;
+}) {
+  const [status, setStatus] = useState<string>(row.note?.status ?? "none");
+  const [note, setNote] = useState(row.note?.note ?? "");
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    setStatus(row.note?.status ?? 'none');
-    setNote(row.note?.note ?? '');
+    setStatus(row.note?.status ?? "none");
+    setNote(row.note?.note ?? "");
   }, [row.note]);
-  const changed = status !== (row.note?.status ?? 'none') || note !== (row.note?.note ?? '');
+  const changed =
+    status !== (row.note?.status ?? "none") || note !== (row.note?.note ?? "");
   async function save() {
     setSaving(true);
     try {
-      const res = await api.setConnectorNote(row.key, status === 'none' ? null : (status as ConnectorReviewStatus), note);
+      const res = await api.setConnectorNote(
+        row.key,
+        status === "none" ? null : (status as ConnectorReviewStatus),
+        note,
+      );
       onSaved(res.note);
     } catch (e) {
       notifyError(e, "The review wasn't saved");
@@ -232,13 +305,21 @@ function Review({ row, onSaved }: { row: Row; onSaved: (note: ConnectorNote) => 
         value={status}
         onChange={setStatus}
         data={[
-          { value: 'none', label: 'Not reviewed' },
-          { value: 'keep', label: 'Keep' },
-          { value: 'review', label: 'Review' },
-          { value: 'retire', label: 'Retire' },
+          { value: "none", label: "Not reviewed" },
+          { value: "keep", label: "Keep" },
+          { value: "review", label: "Review" },
+          { value: "retire", label: "Retire" },
         ]}
       />
-      <Textarea size="xs" autosize minRows={2} maxRows={6} placeholder="Why it's here, what to check, who asked for it" value={note} onChange={(e) => setNote(e.currentTarget.value)} />
+      <Textarea
+        size="xs"
+        autosize
+        minRows={2}
+        maxRows={6}
+        placeholder="Why it's here, what to check, who asked for it"
+        value={note}
+        onChange={(e) => setNote(e.currentTarget.value)}
+      />
       <Group gap="xs">
         <Button size="xs" onClick={save} loading={saving} disabled={!changed}>
           Save
@@ -257,14 +338,22 @@ function top(map: Map<string, number>, n = 8): [string, number][] {
   return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, n);
 }
 
-function Details({ row, onSaved }: { row: Row; onSaved: (note: ConnectorNote) => void }) {
+function Details({
+  row,
+  onSaved,
+}: {
+  row: Row;
+  onSaved: (note: ConnectorNote) => void;
+}) {
   return (
     <SimpleGrid cols={{ base: 1, md: 3 }} spacing="lg" py="xs">
       <Stack gap="xs">
         {row.description && <Text size="sm">{row.description}</Text>}
         <Text size="xs" c="dimmed">
           Sessions call it <Code>{row.name}</Code>
-          {row.plugin && row.kind !== 'plugin' ? ` · from the ${row.plugin} plugin` : ''}
+          {row.plugin && row.kind !== "plugin"
+            ? ` · from the ${row.plugin} plugin`
+            : ""}
         </Text>
         {row.installs.length > 0 && (
           <div>
@@ -274,12 +363,14 @@ function Details({ row, onSaved }: { row: Row; onSaved: (note: ConnectorNote) =>
             <Table fz="xs" verticalSpacing={2} withRowBorders={false}>
               <Table.Tbody>
                 {row.installs.map((i) => (
-                  <Table.Tr key={`${i.machine}|${i.project ?? ''}`}>
+                  <Table.Tr key={`${i.machine}|${i.project ?? ""}`}>
                     <Table.Td>{i.machine}</Table.Td>
-                    <Table.Td c="dimmed">{i.project ?? 'every session'}</Table.Td>
+                    <Table.Td c="dimmed">
+                      {i.project ?? "every session"}
+                    </Table.Td>
                     <Table.Td>{SCOPE_LABEL[i.item.scope]}</Table.Td>
-                    <Table.Td>{i.item.version ?? ''}</Table.Td>
-                    <Table.Td>{i.item.enabled === false ? 'off' : ''}</Table.Td>
+                    <Table.Td>{i.item.version ?? ""}</Table.Td>
+                    <Table.Td>{i.item.enabled === false ? "off" : ""}</Table.Td>
                   </Table.Tr>
                 ))}
               </Table.Tbody>
@@ -288,7 +379,8 @@ function Details({ row, onSaved }: { row: Row; onSaved: (note: ConnectorNote) =>
         )}
         {row.ccUses !== null && (
           <Text size="xs" c="dimmed">
-            Claude Code counted {row.ccUses} use{row.ccUses === 1 ? '' : 's'} in all on these PCs
+            Claude Code counted {row.ccUses} use{row.ccUses === 1 ? "" : "s"} in
+            all on these PCs
             {row.ccLastAt ? (
               <>
                 , the latest <RelativeTime iso={row.ccLastAt} span size="xs" />
@@ -304,27 +396,37 @@ function Details({ row, onSaved }: { row: Row; onSaved: (note: ConnectorNote) =>
         </Text>
         {row.calls === 0 ? (
           <Text size="sm" c="dimmed">
-            None. {row.kind === 'plugin' ? 'Neither it nor anything it brings was used.' : 'No session called it.'}
+            None.{" "}
+            {row.kind === "plugin"
+              ? "Neither it nor anything it brings was used."
+              : "No session called it."}
           </Text>
         ) : (
           <>
             <Text size="sm">
-              {row.calls} call{row.calls === 1 ? '' : 's'} in {row.sessions.size} session{row.sessions.size === 1 ? '' : 's'}
+              {row.calls} call{row.calls === 1 ? "" : "s"} in{" "}
+              {row.sessions.size} session{row.sessions.size === 1 ? "" : "s"}
             </Text>
             <Text size="xs" c="dimmed">
-              By project: {top(row.byProject).map(([p, n]) => `${p} ${n}`).join(' · ')}
+              By project:{" "}
+              {top(row.byProject)
+                .map(([p, n]) => `${p} ${n}`)
+                .join(" · ")}
             </Text>
             <Text size="xs" c="dimmed">
-              By PC: {top(row.byMachine).map(([p, n]) => `${p} ${n}`).join(' · ')}
+              By PC:{" "}
+              {top(row.byMachine)
+                .map(([p, n]) => `${p} ${n}`)
+                .join(" · ")}
             </Text>
             {row.loops.size > 0 && (
               <Text size="xs" c="dimmed">
-                Loops: {[...row.loops].join(', ')}
+                Loops: {[...row.loops].join(", ")}
               </Text>
             )}
             <Text size="xs" c="dimmed" lineClamp={3}>
-              Sessions: {[...row.agents].slice(0, 12).join(', ')}
-              {row.agents.size > 12 ? ` and ${row.agents.size - 12} more` : ''}
+              Sessions: {[...row.agents].slice(0, 12).join(", ")}
+              {row.agents.size > 12 ? ` and ${row.agents.size - 12} more` : ""}
             </Text>
           </>
         )}
@@ -356,20 +458,35 @@ function SummaryCard({ kind, rows }: { kind: ConnectorKind; rows: Row[] }) {
 
 export function ConnectorsPage() {
   const { params, update } = useUrlState();
-  const period = (PERIODS as readonly string[]).includes(params.get('days') ?? '') ? params.get('days')! : DEFAULT_PERIOD;
+  const period = (PERIODS as readonly string[]).includes(
+    params.get("days") ?? "",
+  )
+    ? params.get("days")!
+    : DEFAULT_PERIOD;
   const days = Math.min(CONNECTOR_USE_RETENTION_DAYS, Number(period));
-  const kind = (['skill', 'plugin', 'mcp'] as const).find((k) => k === params.get('kind')) ?? null;
-  const project = params.get('project');
-  const search = params.get('q') ?? '';
-  const showBuiltIn = params.get('builtin') === '1';
-  const unusedOnly = params.get('unused') === '1';
+  const kind =
+    (["skill", "plugin", "mcp"] as const).find(
+      (k) => k === params.get("kind"),
+    ) ?? null;
+  const project = params.get("project");
+  const search = params.get("q") ?? "";
+  const showBuiltIn = params.get("builtin") === "1";
+  const unusedOnly = params.get("unused") === "1";
+  const view = params.get("view") === "all" ? "all" : "projects";
   const [open, setOpen] = useState<string | null>(null);
   const [saved, setSaved] = useState<Record<string, ConnectorNote>>({});
-  const { data, error, updatedAt, refresh } = usePolling<ConnectorsResponse>(`connectors:${days}`, (signal) => api.connectors(days, signal), { intervalMs: 60_000 });
+  const { data, error, updatedAt, refresh } = usePolling<ConnectorsResponse>(
+    `connectors:${days}`,
+    (signal) => api.connectors(days, signal),
+    { intervalMs: 60_000 },
+  );
 
   const all = useMemo(() => {
     if (!data) return [];
-    const notes = [...data.notes.filter((n) => !saved[n.id]), ...Object.values(saved)];
+    const notes = [
+      ...data.notes.filter((n) => !saved[n.id]),
+      ...Object.values(saved),
+    ];
     return buildRows({ ...data, notes });
   }, [data, saved]);
   const projects = useMemo(() => {
@@ -382,31 +499,70 @@ export function ConnectorsPage() {
   }, [all]);
   const scoped = all.filter((r) => {
     // Claude Code's own plugins (tips, title, promos) and skills nobody used are noise until asked for.
-    if (!showBuiltIn && r.scopes.every((s) => s === 'builtin') && r.calls === 0) return false;
-    if (project && !r.installs.some((i) => i.project === project || i.project === null) && !r.byProject.has(project)) return false;
+    if (!showBuiltIn && r.scopes.every((s) => s === "builtin") && r.calls === 0)
+      return false;
+    if (
+      project &&
+      !r.installs.some((i) => i.project === project || i.project === null) &&
+      !r.byProject.has(project)
+    )
+      return false;
     return true;
   });
   const q = search.trim().toLowerCase();
   const rows = scoped
-    .filter((r) => (!kind || r.kind === kind) && (!unusedOnly || r.calls === 0) && (!q || r.name.toLowerCase().includes(q) || (r.description ?? '').toLowerCase().includes(q)))
-    .sort((a, b) => b.calls - a.calls || (b.ccUses ?? 0) - (a.ccUses ?? 0) || a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
+    .filter(
+      (r) =>
+        (!kind || r.kind === kind) &&
+        (!unusedOnly || r.calls === 0) &&
+        (!q ||
+          r.name.toLowerCase().includes(q) ||
+          (r.description ?? "").toLowerCase().includes(q)),
+    )
+    .sort(
+      (a, b) =>
+        b.calls - a.calls ||
+        (b.ccUses ?? 0) - (a.ccUses ?? 0) ||
+        a.kind.localeCompare(b.kind) ||
+        a.name.localeCompare(b.name),
+    );
 
   return (
     <>
       <PageHeader title="Connectors">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
         <SegmentedControl
-          aria-label="Kind"
+          aria-label="View"
           data={[
-            { value: 'all', label: 'All' },
-            { value: 'skill', label: 'Skills' },
-            { value: 'plugin', label: 'Plugins' },
-            { value: 'mcp', label: 'MCP servers' },
+            { value: "projects", label: "Projects" },
+            { value: "all", label: "All connectors" },
           ]}
-          value={kind ?? 'all'}
-          onChange={(v) => update({ kind: v === 'all' ? null : v })}
+          value={view}
+          onChange={(v) => update({ view: v === "all" ? "all" : null })}
         />
-        <Select aria-label="Project" placeholder="All projects" data={projects} value={project} onChange={(v) => update({ project: v })} clearable searchable w={180} />
+        {view === "all" && (
+          <SegmentedControl
+            aria-label="Kind"
+            data={[
+              { value: "all", label: "All" },
+              { value: "skill", label: "Skills" },
+              { value: "plugin", label: "Plugins" },
+              { value: "mcp", label: "MCP servers" },
+            ]}
+            value={kind ?? "all"}
+            onChange={(v) => update({ kind: v === "all" ? null : v })}
+          />
+        )}
+        <Select
+          aria-label="Project"
+          placeholder="All projects"
+          data={projects}
+          value={project}
+          onChange={(v) => update({ project: v })}
+          clearable
+          searchable
+          w={180}
+        />
         <SegmentedControl
           aria-label="Period"
           data={PERIODS.map((p) => ({ value: p, label: `${p} d` }))}
@@ -420,10 +576,19 @@ export function ConnectorsPage() {
         ) : (
           <TableSkeleton rows={10} />
         )
+      ) : view === "projects" ? (
+        <ProjectSkills
+          data={data}
+          project={project}
+          onPick={(p) => update({ project: p })}
+          onShowAll={() => update({ view: "all" })}
+        />
       ) : all.length === 0 ? (
         <EmptyState title="No connectors yet">
-          Each PC sends its Claude Code skills, plugins and MCP servers when a session starts there (once its agentctl has updated itself); uses are counted
-          from the sessions' requests. Run <Code>agentctl connectors scan</Code> on a PC to send its now.
+          Each PC sends its Claude Code skills, plugins and MCP servers when a
+          session starts there (once its agentctl has updated itself); uses are
+          counted from the sessions' requests. Run{" "}
+          <Code>agentctl connectors scan</Code> on a PC to send its now.
         </EmptyState>
       ) : (
         <>
@@ -441,15 +606,34 @@ export function ConnectorsPage() {
               onChange={(e) => update({ q: e.currentTarget.value || null })}
               w={280}
             />
-            <Switch label="Unused in this period" checked={unusedOnly} onChange={(e) => update({ unused: e.currentTarget.checked ? '1' : null })} />
-            <Switch label="Claude Code's own" checked={showBuiltIn} onChange={(e) => update({ builtin: e.currentTarget.checked ? '1' : null })} />
+            <Switch
+              label="Unused in this period"
+              checked={unusedOnly}
+              onChange={(e) =>
+                update({ unused: e.currentTarget.checked ? "1" : null })
+              }
+            />
+            <Switch
+              label="Claude Code's own"
+              checked={showBuiltIn}
+              onChange={(e) =>
+                update({ builtin: e.currentTarget.checked ? "1" : null })
+              }
+            />
           </Group>
           {rows.length === 0 ? (
-            <EmptyState title="Nothing here">No connector matches these filters.</EmptyState>
+            <EmptyState title="Nothing here">
+              No connector matches these filters.
+            </EmptyState>
           ) : (
             <Paper withBorder radius="md">
               <Table.ScrollContainer minWidth={860} type="native">
-                <Table highlightOnHover verticalSpacing="xs" fz="sm" aria-label="Connectors">
+                <Table
+                  highlightOnHover
+                  verticalSpacing="xs"
+                  fz="sm"
+                  aria-label="Connectors"
+                >
                   <Table.Thead>
                     <Table.Tr>
                       <Table.Th w={28} />
@@ -468,11 +652,25 @@ export function ConnectorsPage() {
                       const last = r.lastAt ?? r.ccLastAt;
                       return (
                         <Fragment key={r.key}>
-                          <Table.Tr style={{ cursor: 'pointer' }} onClick={() => setOpen(expanded ? null : r.key)} aria-expanded={expanded}>
-                            <Table.Td>{expanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}</Table.Td>
+                          <Table.Tr
+                            style={{ cursor: "pointer" }}
+                            onClick={() => setOpen(expanded ? null : r.key)}
+                            aria-expanded={expanded}
+                          >
+                            <Table.Td>
+                              {expanded ? (
+                                <IconChevronDown size={14} />
+                              ) : (
+                                <IconChevronRight size={14} />
+                              )}
+                            </Table.Td>
                             <Table.Td maw={420}>
                               <Group gap={6} wrap="nowrap">
-                                <Icon size={16} aria-hidden style={{ flexShrink: 0 }} />
+                                <Icon
+                                  size={16}
+                                  aria-hidden
+                                  style={{ flexShrink: 0 }}
+                                />
                                 <Text size="sm" fw={600} truncate="end">
                                   {r.name}
                                 </Text>
@@ -492,14 +690,15 @@ export function ConnectorsPage() {
                             <Table.Td>
                               <Where row={r} />
                             </Table.Td>
-                            <Table.Td style={{ whiteSpace: 'nowrap' }}>
+                            <Table.Td style={{ whiteSpace: "nowrap" }}>
                               {r.calls ? (
                                 <Stack gap={0}>
                                   <Text size="sm" fw={600}>
                                     {r.calls}
                                   </Text>
                                   <Text size="xs" c="dimmed">
-                                    {r.sessions.size} session{r.sessions.size === 1 ? '' : 's'}
+                                    {r.sessions.size} session
+                                    {r.sessions.size === 1 ? "" : "s"}
                                   </Text>
                                 </Stack>
                               ) : (
@@ -508,11 +707,29 @@ export function ConnectorsPage() {
                                 </Badge>
                               )}
                             </Table.Td>
-                            <Table.Td style={{ whiteSpace: 'nowrap' }}>{last ? <RelativeTime iso={last} /> : <Text size="sm" c="dimmed">Never seen</Text>}</Table.Td>
+                            <Table.Td style={{ whiteSpace: "nowrap" }}>
+                              {last ? (
+                                <RelativeTime iso={last} />
+                              ) : (
+                                <Text size="sm" c="dimmed">
+                                  Never seen
+                                </Text>
+                              )}
+                            </Table.Td>
                             <Table.Td>
                               {r.note?.status ? (
-                                <Tooltip label={r.note.note || STATUS[r.note.status].label} multiline maw={320} disabled={!r.note.note}>
-                                  <Badge variant="light" color={STATUS[r.note.status].color}>
+                                <Tooltip
+                                  label={
+                                    r.note.note || STATUS[r.note.status].label
+                                  }
+                                  multiline
+                                  maw={320}
+                                  disabled={!r.note.note}
+                                >
+                                  <Badge
+                                    variant="light"
+                                    color={STATUS[r.note.status].color}
+                                  >
                                     {STATUS[r.note.status].label}
                                   </Badge>
                                 </Tooltip>
@@ -527,7 +744,12 @@ export function ConnectorsPage() {
                             <Table.Tr>
                               <Table.Td />
                               <Table.Td colSpan={6}>
-                                <Details row={r} onSaved={(note) => setSaved((s) => ({ ...s, [note.id]: note }))} />
+                                <Details
+                                  row={r}
+                                  onSaved={(note) =>
+                                    setSaved((s) => ({ ...s, [note.id]: note }))
+                                  }
+                                />
                               </Table.Td>
                             </Table.Tr>
                           )}
@@ -540,8 +762,11 @@ export function ConnectorsPage() {
             </Paper>
           )}
           <Text size="xs" c="dimmed" mt="sm">
-            <IconPlug size={12} style={{ verticalAlign: 'middle' }} /> Uses are Skill calls, slash commands and MCP tool calls in agents' requests. Each PC sends what
-            its Claude Code has when a session starts (agentctl connectors scan sends it now); only names, descriptions and kinds go up, never a server's command or address.
+            <IconPlug size={12} style={{ verticalAlign: "middle" }} /> Uses are
+            Skill calls, slash commands and MCP tool calls in agents' requests.
+            Each PC sends what its Claude Code has when a session starts
+            (agentctl connectors scan sends it now); only names, descriptions
+            and kinds go up, never a server's command or address.
           </Text>
         </>
       )}
