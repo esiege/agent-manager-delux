@@ -2563,6 +2563,31 @@ export function lostLoopRun(loop: Pick<LoopView, 'runs' | 'agentId' | 'status' |
   return { run, lastWord };
 }
 
+/** A job the loop's latest run queued that is still going (the newest), or null. Older runs' jobs don't count: the loop has moved on from them. */
+export function loopRunJob(loop: Pick<Loop, 'runs' | 'jobs'>, now: number): LoopJob | null {
+  const run = loop.runs[0];
+  if (!run) return null;
+  return (loop.jobs ?? []).filter((j) => j.runId === run.id && loopJobEnd(j, now) === null).at(-1) ?? null;
+}
+
+/** The oldest job the loop queued, in any run, that hasn't said it's done (and isn't past LOOP_JOB_MAX_SECONDS), or null. */
+export function loopOpenJob(loop: Pick<Loop, 'jobs'>, now: number): LoopJob | null {
+  return (loop.jobs ?? []).find((j) => loopJobEnd(j, now) === null) ?? null;
+}
+
+/**
+ * Whether a run is going now, as the Loops tab shows it Running: its latest run is open and its session
+ * is alive (and hasn't lost it), or that run has ended and a job it queued still goes. The Events tab
+ * asks the same, so the two never disagree.
+ */
+export function loopRunGoing(loop: Pick<LoopView, 'runs' | 'jobs' | 'agentId' | 'status' | 'agentState' | 'agentIdleAt' | 'agentTurnStartedAt'>, now: number): boolean {
+  const run = loop.runs[0];
+  if (!run) return false;
+  const alive = loop.agentState === 'working' || loop.agentState === 'waiting' || loop.agentState === 'idle';
+  if (!run.endedAt) return alive && !lostLoopRun(loop, now);
+  return loopRunJob(loop, now) !== null;
+}
+
 /** POST /api/v1/loops/run, with a machine key: the start of a run. Makes the loop the first time. */
 export interface LoopRunInput {
   agentId: string;
