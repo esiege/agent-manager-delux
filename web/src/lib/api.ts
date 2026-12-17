@@ -5,6 +5,7 @@ import {
   type ChatAskResponse,
   type ChatMediaResponse,
   type ChatPartialResponse,
+  type ChatUnreadResponse,
   type ChatSend,
   type ChatChangeResponse,
   type ChatChange,
@@ -284,6 +285,10 @@ export const api = {
   addChatMedia: (project: string, file: File, contentType: string) =>
     request<ChatMediaResponse>(`/chat/media?${new URLSearchParams({ project, name: file.name }).toString()}`, {}, { bytes: file, contentType }),
   /** Has the question waiting in the cloud answered: returns when it is (up to about 40 seconds). */
+  /** Chats with an answer not read yet, for the tab's badge. */
+  unreadChats: (signal?: AbortSignal) => request<ChatUnreadResponse>('/chat/unread', { signal }),
+  /** The person read the thread: the tab's badge counts again. */
+  seenChat: (project: string, thread: string) => request<{ thread: ChatThread }>('/chat/seen', { method: 'POST', body: { project, thread } }).then(chatChanged),
   /** The answer so far to a question being answered. */
   chatPartial: (project: string, thread: string, question: string, signal?: AbortSignal) =>
     request<ChatPartialResponse>(`/chat/partial?${new URLSearchParams({ project, thread, question }).toString()}`, { signal }),
@@ -452,6 +457,14 @@ export const api = {
   removeAnswerMedia: (feedbackId: string, mediaId: string) =>
     request<{ feedback: Feedback }>('/feedback/answer-media/remove', { method: 'POST', body: { id: feedbackId, media: mediaId } }),
 };
+
+/** Fired on window when you read a chat, so the tab's badge counts again at once. */
+export const CHAT_CHANGED_EVENT = 'agent-manager:chat-changed';
+
+function chatChanged<T>(result: T): T {
+  window.dispatchEvent(new Event(CHAT_CHANGED_EVENT));
+  return result;
+}
 
 /** Fired on window when you answer, close or reopen feedback, so the tab's badge counts again at once. */
 export const FEEDBACK_CHANGED_EVENT = 'agent-manager:feedback-changed';

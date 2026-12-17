@@ -12,7 +12,7 @@ import { deleteAlert, listAlerts, saveAlert, sweepAlerts, testAlert } from './ha
 import { agentctlStatus, approvalsAck, askApprovals, requestAgentctlUpdate } from './handlers/agentctl';
 import { crashDetail, listCrashes, machineNames, postCrash, setMachineName, unrealCrash } from './handlers/crashes';
 import { ackMessage, inbox, sendMessage } from './handlers/messages';
-import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatJob, chatMedia, chatPartial, chatPartialText, deleteChat, editChat, listChats, setChatKey, setChatSettings, stopChat, unqueueChat } from './handlers/chat';
+import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatJob, chatMedia, chatPartial, chatPartialText, deleteChat, editChat, listChats, seenChat, setChatKey, setChatSettings, stopChat, unqueueChat, unreadChats } from './handlers/chat';
 import { hideAgents } from './handlers/hide';
 import { resolvePermission } from './handlers/permissions';
 import { reporting } from './handlers/reporting';
@@ -306,6 +306,8 @@ register('unqueueChat', 'POST', 'v1/chat/unqueue', unqueueChat);
 register('addChatMedia', 'POST', 'v1/chat/media', addChatMedia);
 register('chatMedia', 'GET', 'v1/chat/media', chatMedia);
 register('chatPartial', 'POST', 'v1/chat/partial', chatPartial);
+register('seenChat', 'POST', 'v1/chat/seen', seenChat);
+register('unreadChats', 'GET', 'v1/chat/unread', unreadChats);
 register('chatPartialText', 'GET', 'v1/chat/partial', chatPartialText);
 
 register('sendMessage', 'POST', 'v1/messages', sendMessage);

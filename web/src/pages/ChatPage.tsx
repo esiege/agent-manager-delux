@@ -13,6 +13,7 @@ import {
   CHAT_TASK_FIELDS,
   CHAT_WHERE,
   chatWaiting,
+  chatUnread,
   chatChangesIn,
   type ChatPending,
   TASK_PRIORITY_LABEL,
@@ -72,7 +73,7 @@ import remarkGfm from 'remark-gfm';
 import { LoopTag } from '../components/LoopTag';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
-import { api, assetFileUrl, chatMediaUrl } from '../lib/api';
+import { api, assetFileUrl, CHAT_CHANGED_EVENT, chatMediaUrl } from '../lib/api';
 import { downloadAsset } from '../lib/assetDownload';
 import { diffLines, foldDiff } from '../lib/diff';
 import { mediaTypeOf } from '../lib/media';
@@ -937,6 +938,39 @@ export function ChatPage() {
   }, [data, answered, project]);
   const projects = data?.projects ?? [];
   const thread = threads.find((t) => t.id === threadId) ?? null;
+  // Read here, before a poll brings it: thread id to when.
+  const [readNow, setReadNow] = useState<Record<string, string>>({});
+  const unread = (t: ChatThread) => chatUnread(readNow[t.id] && (!t.seenAt || readNow[t.id]! > t.seenAt) ? { ...t, seenAt: readNow[t.id] } : t);
+  const openUnread = thread && unread(thread) ? thread : null;
+  // The open chat with an answer not read yet: read, once the page is in view.
+  useEffect(() => {
+    if (!project || !openUnread) return;
+    const mark = () => {
+      if (document.visibilityState !== 'visible') return;
+      document.removeEventListener('visibilitychange', mark);
+      setReadNow((prev) => ({ ...prev, [openUnread.id]: new Date().toISOString() }));
+      api.seenChat(project, openUnread.id).catch(() => undefined);
+    };
+    mark();
+    document.addEventListener('visibilitychange', mark);
+    return () => document.removeEventListener('visibilitychange', mark);
+  }, [project, openUnread]);
+  // Unread chats in the other projects, for the project picker.
+  const [unreadIn, setUnreadIn] = useState<Record<string, number>>({});
+  useEffect(() => {
+    const stop = new AbortController();
+    const load = () =>
+      api
+        .unreadChats(stop.signal)
+        .then((r) => setUnreadIn(r.projects))
+        .catch(() => undefined);
+    load();
+    window.addEventListener(CHAT_CHANGED_EVENT, load);
+    return () => {
+      stop.abort();
+      window.removeEventListener(CHAT_CHANGED_EVENT, load);
+    };
+  }, [data]);
   // Sends go one after another, each to the thread the one before made.
   const threadNow = useRef<string | null>(null);
   threadNow.current = thread?.id ?? null;
@@ -1134,7 +1168,10 @@ export function ChatPage() {
     }
   };
 
-  const projectOptions = [...new Set([...(project ? [project] : []), ...projects])];
+  const projectOptions = [...new Set([...(project ? [project] : []), ...projects])].map((p) => ({
+    value: p,
+    label: p !== project && unreadIn[p] ? `${p} (${unreadIn[p]} unread)` : p,
+  }));
 
   return (
     <>
@@ -1185,9 +1222,12 @@ export function ChatPage() {
                     style={{ flex: 1, minWidth: 0, borderRadius: 'var(--mantine-radius-sm)' }}
                     bg={t.id === threadId ? 'var(--mantine-primary-color-light)' : undefined}
                   >
-                    <Text size="sm" truncate fw={t.id === threadId ? 600 : 400}>
-                      {t.title}
-                    </Text>
+                    <Group gap={6} wrap="nowrap">
+                      {unread(t) && t.id !== threadId && <Box className="am-chat-unread" aria-label="Unread answer" />}
+                      <Text size="sm" truncate fw={t.id === threadId || unread(t) ? 600 : 400}>
+                        {t.title}
+                      </Text>
+                    </Group>
                     <Text size="xs" c="dimmed">
                       {chatWaiting(t).length ? 'Waiting for an answer…' : ago(t.updatedAt)}
                     </Text>

@@ -258,6 +258,21 @@ export interface ChatThread {
   alongside?: ChatPending[];
   /** Pictures on no message now (queued and stopped, or on a question edited away): still served, so they can be sent again. */
   held?: FeedbackMedia[];
+  /** When the person last read it; an answer after it is unread. Chats from before it was kept are read. */
+  seenAt?: string;
+}
+
+/** An answer came that the person hasn't read. */
+export function chatUnread(t: ChatThread): boolean {
+  if (!t.seenAt) return false;
+  const last = t.messages.filter((m) => m.role === 'agent').at(-1);
+  return !!last && last.at > t.seenAt;
+}
+
+/** GET /chat/unread: chats with an answer not read yet, in all and by project. */
+export interface ChatUnreadResponse {
+  count: number;
+  projects: Record<string, number>;
 }
 
 /** A message sent while the chat was busy. */

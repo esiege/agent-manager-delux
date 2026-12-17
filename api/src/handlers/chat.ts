@@ -20,6 +20,7 @@ import {
   chatChanges,
   chatChangesIn,
   chatWaiting,
+  chatUnread,
   throttledText,
   type ChatPending,
   chatFacts,
@@ -57,6 +58,7 @@ import {
   type ChatThread,
   type ChatMediaResponse,
   type ChatPartialResponse,
+  type ChatUnreadResponse,
   type ChatPicture,
   type Task,
   chatTagsIn,
@@ -753,9 +755,10 @@ export const askChat: Handler = async (req, ctx) => {
   if (!input.text && !media.length) throw new HttpError(400, 'text is required');
   const now = ctx.now();
   const at = now.toISOString();
+  // Asking in it, the person has read it so far.
   const thread: ChatThread = input.thread
-    ? settle(threadOr404(found, input.thread), now.getTime())
-    : { id: randomUUID().slice(0, 8), title: chatTitle(input.text || (media.length > 1 ? 'Pictures' : 'A picture')), by: owner.login, createdAt: at, updatedAt: at, messages: [], pending: null, failed: null, sessionId: null, machine: null };
+    ? { ...settle(threadOr404(found, input.thread), now.getTime()), seenAt: at }
+    : { id: randomUUID().slice(0, 8), title: chatTitle(input.text || (media.length > 1 ? 'Pictures' : 'A picture')), by: owner.login, createdAt: at, updatedAt: at, seenAt: at, messages: [], pending: null, failed: null, sessionId: null, machine: null };
   const text = maskSecrets(input.text);
   const where = input.where ?? 'auto';
   if (thread.pending && raw.send === 'now') {
@@ -813,6 +816,33 @@ export const stopChat: Handler = async (req, ctx) => {
   const next: ChatThread = { ...stopped(thread, at), queue: [], ...(queuedMedia.length ? { held: [...(thread.held ?? []), ...queuedMedia].slice(-CHAT_LIMITS.pictures * 2) } : {}) };
   await ctx.store.putTaskProject(withThread(found, next));
   return ok({ thread: next, queued, ...(queuedMedia.length ? { queuedMedia } : {}) } satisfies ChatStopResponse);
+};
+
+/** POST /api/v1/chat/seen {"project","thread"}: the person read the thread, answers and all. */
+export const seenChat: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
+  const found = await projectOf(ctx, str(raw, 'project', 200));
+  const thread = threadOr404(found, str(raw, 'thread', 64));
+  if (!chatUnread(thread)) return ok({ thread });
+  // Not updatedAt: reading changes nothing in the chat itself.
+  const next: ChatThread = { ...thread, seenAt: ctx.now().toISOString() };
+  await ctx.store.putTaskProject({ ...found, chats: (found.chats ?? []).map((t) => (t.id === next.id ? next : t)) });
+  return ok({ thread: next });
+};
+
+/** GET /api/v1/chat/unread: the chats with an answer the person hasn't read, by project, for the tab's badge. */
+export const unreadChats: Handler = async (req, ctx) => {
+  requireOwner(req, ctx);
+  const projects: Record<string, number> = {};
+  let count = 0;
+  for (const p of await ctx.store.listTaskProjects()) {
+    const n = (p.chats ?? []).filter(chatUnread).length;
+    if (!n) continue;
+    projects[p.project] = n;
+    count += n;
+  }
+  return ok({ count, projects } satisfies ChatUnreadResponse);
 };
 
 /** POST /api/v1/chat/unqueue {"project","thread","id"}: takes a queued message out. */
