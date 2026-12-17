@@ -25,6 +25,7 @@ import {
   type TestCase,
   type ConnectorInventory,
   type ConnectorNote,
+  type ConnectorInstall,
   type ConnectorUseDay,
   CONNECTOR_USE_RETENTION_DAYS,
   type TestRun,
@@ -128,6 +129,8 @@ const CONTAINERS = {
   connectorInventories: { partitionKey: '/id' },
   connectorUse: { partitionKey: '/id', defaultTtl: CONNECTOR_USE_RETENTION_DAYS * 86_400 },
   connectorNotes: { partitionKey: '/id' },
+  // Installs asked for on the Connectors tab, by the chat or by agents; history after two weeks, gone after a year.
+  connectorInstalls: { partitionKey: '/id', defaultTtl: 365 * 86_400 },
   // The Bottlenecks tab's reports: the latest few are kept (BOTTLENECK_REPORTS_KEPT).
   bottlenecks: { partitionKey: '/id' },
 } as const;
@@ -682,6 +685,16 @@ export class CosmosStore implements Store {
   }
   async putConnectorNote(note: ConnectorNote) {
     await (await this.c('connectorNotes')).items.upsert(note);
+  }
+
+  getConnectorInstall(id: string) {
+    return this.read<ConnectorInstall>('connectorInstalls', id, id);
+  }
+  async putConnectorInstall(install: ConnectorInstall) {
+    await (await this.c('connectorInstalls')).items.upsert(install);
+  }
+  listConnectorInstalls(since: string) {
+    return this.query<ConnectorInstall>('connectorInstalls', 'SELECT * FROM c WHERE c.createdAt >= @since', [{ name: '@since', value: since }]);
   }
 
   getCrash(id: string) {

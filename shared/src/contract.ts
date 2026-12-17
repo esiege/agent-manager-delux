@@ -6,7 +6,7 @@ import type { ReleaseTask, TaskPriority, TaskSummary } from './tasks';
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 42;
+export const INSTRUCTIONS_VERSION = 43;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-16';
 
@@ -1327,6 +1327,8 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   pings?: import('./subscriptions').PingOrder[];
   /** The owner asked this PC to turn approvals on: agentctl opens a window that asks there (only with messages on). */
   approvals?: { askedAt: string };
+  /** Skills, plugins and MCP servers to add on this PC (the Connectors tab): agentctl adds them (only with messages on) and acks each. */
+  connectorInstalls?: import('./connectors').ConnectorInstallOrder[];
 }
 
 /** One loop to resume: agentctl reopens the session that ran it, in its own folder, and asks it to carry on. */

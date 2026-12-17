@@ -53,12 +53,30 @@ export interface ConnectorUseInput {
   calls: number;
 }
 
-/** A connector's uses on one day, in one project, on one PC. */
-export interface ConnectorUseDay {
+/** What the finished requests on a day came to: for a connector, those that used it; for REQUESTS_KEY, all of the project's. */
+export interface RequestStats {
+  /** Requests that finished. */
+  requests?: number;
+  /** Their tokens (input, output and cache writes: cache reads left out). */
+  tokens?: number;
+  /** Their time, start to end. */
+  seconds?: number;
+  /** Those that ended in a commit. */
+  committed?: number;
+  /** The test runs in them, and how many failed. */
+  testRuns?: number;
+  testsFailed?: number;
+}
+
+/** The key of a project's day of all requests, the baseline a connector's requests are set against. */
+export const REQUESTS_KEY = 'all:requests';
+
+/** A connector's uses on one day, in one project, on one PC (or, under REQUESTS_KEY, all its requests). */
+export interface ConnectorUseDay extends RequestStats {
   id: string;
   /** YYYY-MM-DD, UTC. */
   day: string;
-  kind: 'skill' | 'mcp';
+  kind: 'skill' | 'mcp' | 'all';
   name: string;
   /** connectorKey(kind, name): what an inventory item matches on. */
   key: string;
@@ -88,6 +106,8 @@ export interface ConnectorsResponse {
   inventories: ConnectorInventory[];
   usage: ConnectorUseDay[];
   notes: ConnectorNote[];
+  /** Installs of the last CONNECTOR_INSTALL_DAYS days, newest first. */
+  installs: ConnectorInstall[];
 }
 
 export const CONNECTOR_LIMITS = {
@@ -175,4 +195,136 @@ export function readConnectorUses(raw: unknown, warnings: string[]): ConnectorUs
     if (kind && name && calls) uses.push({ kind, name, calls });
   }
   return uses;
+}
+
+// ---- Adding them: installs the owner, the chat or an agent asks for ----
+
+export const MCP_TRANSPORTS = ['http', 'sse', 'stdio'] as const;
+export type McpTransport = (typeof MCP_TRANSPORTS)[number];
+
+/** What to add. No secrets: a server that needs a key gets it on the PC, or signs in with OAuth. */
+export interface ConnectorSpec {
+  kind: ConnectorKind;
+  /** A skill's name (lowercase, dashes), a plugin's ("name" or "name@marketplace"), a server's. */
+  name: string;
+  /** A skill: when a session should use it (its front matter's description). */
+  description?: string;
+  /** A skill: what it says, in Markdown. */
+  body?: string;
+  /** A plugin: its marketplace (owner/repo, a git or https URL); none for one already added. */
+  source?: string;
+  /** An MCP server. */
+  transport?: McpTransport;
+  url?: string;
+  command?: string;
+  args?: string[];
+}
+
+export interface ConnectorInstallResult {
+  status: 'done' | 'failed';
+  detail: string | null;
+  at: string;
+}
+
+export interface ConnectorInstall {
+  id: string;
+  spec: ConnectorSpec;
+  /** Into this project (a skill: committed to its repo by a task; others: each of its PCs' folders); null: for every session on the PCs. */
+  project: string | null;
+  /** The PCs it goes to; null: every PC (that has the project, for a project's). */
+  machines: string[] | null;
+  /** A project's skill goes to the repo as a task: its key. */
+  task: string | null;
+  by: string;
+  createdAt: string;
+  cancelledAt: string | null;
+  /** What each PC did. */
+  results: Record<string, ConnectorInstallResult>;
+}
+
+/** POST /api/v1/connectors/install */
+export interface ConnectorInstallInput {
+  spec: ConnectorSpec;
+  project: string | null;
+  machines: string[] | null;
+}
+
+/** In the heartbeat's answer: an install for this PC to carry out (with messages on). */
+export interface ConnectorInstallOrder {
+  id: string;
+  spec: ConnectorSpec;
+  project: string | null;
+}
+
+/** POST /api/v1/connectors/install-ack, with a machine key. */
+export interface ConnectorInstallAck {
+  id: string;
+  machine: string;
+  status: 'done' | 'failed';
+  detail?: string | null;
+}
+
+/** Installs are offered to PCs for this long; then they're history. */
+export const CONNECTOR_INSTALL_DAYS = 14;
+
+const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const SERVER_NAME = /^[A-Za-z0-9][\w.-]{0,63}$/;
+const PLUGIN_NAME = /^[A-Za-z0-9][\w.-]{0,80}(@[A-Za-z0-9][\w.-]{0,80})?$/;
+const SOURCE = /^(https?:\/\/[^\s]{3,300}|git@[^\s]{3,300}|[\w.-]{1,80}\/[\w.-]{1,100})$/;
+
+/** A skill's name from free text: "Run the tests" becomes "run-the-tests". */
+export function skillSlug(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+}
+
+/** Reads what to add, or says what's wrong with it in a line. */
+export function readConnectorSpec(raw: unknown): ConnectorSpec | string {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'spec must be an object: {kind, name, ...}';
+  const r = raw as Record<string, unknown>;
+  const kind = (CONNECTOR_KINDS as readonly unknown[]).includes(r.kind) ? (r.kind as ConnectorKind) : null;
+  if (!kind) return `kind must be one of ${CONNECTOR_KINDS.join(', ')}`;
+  const name = typeof r.name === 'string' ? r.name.trim() : '';
+  const s = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
+  if (kind === 'skill') {
+    const slug = SKILL_NAME.test(name) ? name : skillSlug(name);
+    if (!slug) return "A skill needs a name: lowercase letters, digits and dashes, like run-tests";
+    const description = s(r.description, 1024);
+    const body = s(r.body, 40_000);
+    if (!description) return 'A skill needs a description: it tells sessions when to use it';
+    if (!body) return 'A skill needs its instructions (body)';
+    return { kind, name: slug, description: description.replace(/\s+/g, ' '), body };
+  }
+  if (kind === 'plugin') {
+    if (!PLUGIN_NAME.test(name)) return 'A plugin is named like code-review or code-review@claude-plugins-official';
+    const source = s(r.source, 300);
+    if (source && !SOURCE.test(source)) return 'source must be a marketplace: owner/repo, or a git or https URL';
+    return { kind, name, ...(source ? { source } : {}) };
+  }
+  if (!SERVER_NAME.test(name)) return 'An MCP server is named with letters, digits, dots, dashes and underscores';
+  const transport = (MCP_TRANSPORTS as readonly unknown[]).includes(r.transport) ? (r.transport as McpTransport) : r.url ? 'http' : 'stdio';
+  if (transport === 'stdio') {
+    const command = s(r.command, 300);
+    if (!command) return 'A stdio server needs its command, like npx';
+    const args = Array.isArray(r.args) ? r.args.filter((a): a is string => typeof a === 'string').map((a) => a.slice(0, 300)).slice(0, 30) : [];
+    return { kind, name, transport, command, args };
+  }
+  const url = s(r.url, 500);
+  if (!url || !/^https?:\/\//.test(url)) return 'An http or sse server needs its https URL';
+  return { kind, name, transport, url };
+}
+
+/** A skill's SKILL.md. */
+export function skillFile(spec: ConnectorSpec): string {
+  return `---\nname: ${spec.name}\ndescription: ${(spec.description ?? '').replace(/\n/g, ' ')}\n---\n\n${(spec.body ?? '').trim()}\n`;
+}
+
+/** What an install adds, in a few words, for lists and tasks. */
+export function connectorSpecLabel(spec: ConnectorSpec): string {
+  if (spec.kind === 'skill') return `the /${spec.name} skill`;
+  if (spec.kind === 'plugin') return `the ${spec.name} plugin${spec.source ? ` from ${spec.source}` : ''}`;
+  return `the ${spec.name} MCP server (${spec.transport === 'stdio' ? `${spec.command} ${(spec.args ?? []).join(' ')}`.trim() : spec.url})`;
 }

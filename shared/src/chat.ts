@@ -5,6 +5,7 @@
 // answer names tasks, loops, sessions and feedback requests as tags ([[task:T-12]]), which the page
 // shows as small badges that open them. Threads are kept on the project's document (TaskProject.chats).
 
+import { connectorSpecLabel, readConnectorSpec } from './connectors';
 import type { Asset } from './assets';
 import type { Agent, Feedback, FeedbackMedia, Loop } from './contract';
 import { effectiveState } from './state';
@@ -93,7 +94,7 @@ export interface ChatMessage {
 
 // ---- Capabilities: what the chat may do beyond answering, each turned on in its settings ----
 
-export const CHAT_CAPABILITIES = ['loop-instructions', 'tasks'] as const;
+export const CHAT_CAPABILITIES = ['loop-instructions', 'tasks', 'connectors'] as const;
 export type ChatCapability = (typeof CHAT_CAPABILITIES)[number];
 
 export const CHAT_CAPABILITY_INFO: Record<ChatCapability, { title: string; detail: string }> = {
@@ -106,6 +107,11 @@ export const CHAT_CAPABILITY_INFO: Record<ChatCapability, { title: string; detai
     title: 'Add and edit tasks',
     detail:
       'When you ask for it, or agree to one it suggests, the agent writes new tasks for the Tasks tab, or changes to tasks there (status, priority, title, loop, a line added to the description). Each shows under its answer; nothing changes until you apply it.',
+  },
+  connectors: {
+    title: 'Add skills, plugins and MCP servers',
+    detail:
+      'When you ask for one, or the work needs one, the agent proposes a skill, a plugin or an MCP server to add, for this project or every session. Each shows under its answer; applied, it goes to the PCs (a project’s skill goes to its repo as a task). PCs add them only with messages on.',
   },
 };
 
@@ -175,8 +181,20 @@ export interface ChatTaskChange extends ChatChangeBase {
   created?: string | null;
 }
 
+/** A skill, plugin or MCP server to add (the Connectors tab). */
+export interface ChatConnectorChange extends ChatChangeBase {
+  kind: 'connector';
+  title: string;
+  spec: import('./connectors').ConnectorSpec;
+  /** The project it's for; null: every session on the PCs. */
+  project: string | null;
+  /** The install it made, once applied, and the task a project's skill made. */
+  install?: string | null;
+  created?: string | null;
+}
+
 /** A change an answer proposes. */
-export type ChatChange = ChatLoopChange | ChatTaskChange;
+export type ChatChange = ChatLoopChange | ChatTaskChange | ChatConnectorChange;
 
 /** POST /api/v1/chat/change: the person applies or dismisses a proposed change. */
 export interface ChatChangeInput {
@@ -408,12 +426,12 @@ export function chatTagsIn(text: string): ChatTagMatch[] {
 
 // ---- Changes an answer proposes ----
 
-const CHANGE_START = /^\s*\[\[change:(loop-instructions|task)(?::(\[\[loop:[^\]\n]{1,120}\]\]|[^\]\n]{1,120}))?\]\]\s*$/;
+const CHANGE_START = /^\s*\[\[change:(loop-instructions|task|connector)(?::(\[\[loop:[^\]\n]{1,120}\]\]|[^\]\n]{1,120}))?\]\]\s*$/;
 const CHANGE_END = /^\s*\[\[\/change\]\]\s*$/;
 const FENCE = /^\s*(```|~~~)[\w-]*\s*$/;
 
 export interface ChatChangeMatch {
-  kind: 'loop-instructions' | 'task';
+  kind: 'loop-instructions' | 'task' | 'connector';
   /** For loop instructions: the loop's id or name, as the answer gave it. */
   arg: string;
   text: string;
@@ -479,6 +497,7 @@ export type ChatCan = Partial<Record<ChatCapability, boolean>>;
 export function chatChanges(found: ChatChangeMatch[], state: ChatState, can: ChatCan, makeId: () => string): { changes: ChatChange[]; problems: string[] } {
   const loops = new Map<string, ChatLoopChange>();
   const tasks: ChatTaskChange[] = [];
+  const connectors: ChatConnectorChange[] = [];
   const problems: string[] = [];
   for (const c of found) {
     if (c.kind === 'loop-instructions') {
@@ -494,6 +513,11 @@ export function chatChanges(found: ChatChangeMatch[], state: ChatState, can: Cha
       }
       if ((l.instructions ?? '').trim() === c.text) continue;
       loops.set(l.id, { id: makeId(), kind: 'loop-instructions', loop: l.id, loopName: l.title || l.name, text: c.text, before: l.instructions ?? '', baseRev: l.instructionsRev, status: 'proposed' });
+    } else if (c.kind === 'connector') {
+      if (!can.connectors) continue;
+      const k = chatConnectorChange(c.text, state, makeId);
+      if (typeof k === 'string') problems.push(k);
+      else connectors.push(k);
     } else {
       if (!can.tasks) continue;
       const t = chatTaskChange(c.text, state, makeId);
@@ -501,12 +525,26 @@ export function chatChanges(found: ChatChangeMatch[], state: ChatState, can: Cha
       else if (t) tasks.push(t);
     }
   }
-  const changes = [...loops.values(), ...tasks];
+  const changes = [...loops.values(), ...tasks, ...connectors];
   if (changes.length > CHAT_LIMITS.changesPerAnswer) problems.push(`Only the first ${CHAT_LIMITS.changesPerAnswer} changes are shown`);
   return { changes: changes.slice(0, CHAT_LIMITS.changesPerAnswer), problems };
 }
 
 const oneOf = <T>(list: readonly T[], v: unknown): v is T => list.includes(v as T);
+
+/** A connector block's JSON as a change, or why it can't be one. "forProject": false makes it for every session. */
+function chatConnectorChange(text: string, state: ChatState, makeId: () => string): ChatConnectorChange | string {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return 'A connector to add wasn’t valid JSON';
+  }
+  const spec = readConnectorSpec(raw);
+  if (typeof spec === 'string') return `A connector to add couldn’t be read (${spec})`;
+  const project = (raw as Record<string, unknown>).forProject === false ? null : state.project;
+  return { id: makeId(), kind: 'connector', title: connectorSpecLabel(spec), spec, project, status: 'proposed' };
+}
 
 /** A task block's JSON as a change, or why it can't be one; null when it changes nothing. */
 function chatTaskChange(text: string, state: ChatState, makeId: () => string): ChatTaskChange | string | null {

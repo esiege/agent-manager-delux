@@ -18,6 +18,8 @@ import {
   chatTagsIn,
   type ChatCapability,
   type ChatChange,
+  type ChatConnectorChange,
+  skillFile,
   type ChatLoopChange,
   type ChatTaskChange,
   type ChatTaskFields,
@@ -40,6 +42,7 @@ import {
   Box,
   Button,
   Checkbox,
+  Code,
   FileButton,
   Grid,
   Group,
@@ -59,7 +62,7 @@ import {
   Typography,
   UnstyledButton,
 } from '@mantine/core';
-import { IconCloud, IconDownload, IconFile, IconLayoutKanban, IconMessageQuestion, IconPencil, IconPhoto, IconPlayerStopFilled, IconPlus, IconRobot, IconSend, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
+import { IconCloud, IconPlug, IconDownload, IconFile, IconLayoutKanban, IconMessageQuestion, IconPencil, IconPhoto, IconPlayerStopFilled, IconPlus, IconRobot, IconSend, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
@@ -426,6 +429,36 @@ function AllChanges({ message, thread, project, onChanged }: { message: ChatMess
   );
 }
 
+/** A proposed skill, plugin or MCP server: what it is and where it goes. */
+function ConnectorChangeBody({ change }: { change: ChatConnectorChange }) {
+  const s = change.spec;
+  const where = change.project
+    ? s.kind === 'skill'
+      ? `Goes into ${change.project}'s repo: a task asks an agent there to write and commit it.`
+      : `Goes to the PCs that have ${change.project}, for its sessions only.`
+    : 'Goes to every PC, for all their sessions.';
+  return (
+    <Stack gap={6}>
+      <Text size="xs" c="dimmed">
+        {where} PCs add it only with messages on. It shows on the{' '}
+        <Anchor component={Link} to="/connectors?view=all" size="xs">
+          Connectors tab
+        </Anchor>
+        .
+      </Text>
+      {s.kind === 'skill' ? (
+        <Code block style={{ whiteSpace: 'pre-wrap', maxHeight: 360, overflow: 'auto' }}>
+          {skillFile(s)}
+        </Code>
+      ) : (
+        <Code block style={{ whiteSpace: 'pre-wrap' }}>
+          {s.kind === 'plugin' ? `claude plugin install ${s.name}${s.source ? ` --marketplace ${s.source}` : ''}` : s.transport === 'stdio' ? `${s.command} ${(s.args ?? []).join(' ')}` : `${s.transport} ${s.url}`}
+        </Code>
+      )}
+    </Stack>
+  );
+}
+
 /** A change an answer proposed: what it changes, and Apply or Dismiss while it's proposed. */
 function ChangeCard({ change, message, thread, project, onChanged }: { change: ChatChange; message: ChatMessage; thread: ChatThread; project: string; onChanged: () => void }) {
   const [busy, setBusy] = useState<'apply' | 'dismiss' | null>(null);
@@ -437,7 +470,11 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
       if (action === 'apply') {
         const c = res.change!;
         notifySuccess(
-          c.kind === 'loop-instructions'
+          c.kind === 'connector'
+            ? c.created
+              ? `Added ${c.created}: an agent writes the skill into the repo`
+              : `Adding ${c.title}: the PCs add it at their next heartbeat (Connectors tab)`
+            : c.kind === 'loop-instructions'
             ? `${c.loopName}'s instructions changed: its agent gets them at its next run`
             : c.created
               ? `Added ${c.created} to the Tasks tab`
@@ -452,7 +489,7 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
     }
   };
   // An applied task change shows the task it made or changed, as a tag that opens it; a loop's shows when.
-  const taskKey = change.kind === 'task' && change.status === 'applied' ? (change.created ?? change.key ?? null) : null;
+  const taskKey = change.status === 'applied' ? (change.kind === 'task' ? (change.created ?? change.key ?? null) : change.kind === 'connector' ? (change.created ?? null) : null) : null;
   const done =
     change.status === 'applied'
       ? taskKey
@@ -477,6 +514,13 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
                   <LoopTag loop={{ id: change.loop, name: change.loopName, project }} label={change.loopName} tip={change.loopName} link={false} />
                   <Text size="xs" c="dimmed">
                     {counts}
+                  </Text>
+                </>
+              ) : change.kind === 'connector' ? (
+                <>
+                  <IconPlug size={14} aria-hidden />
+                  <Text size="sm" fw={500} lineClamp={1}>
+                    Add {change.title} {change.project ? `to ${change.project}` : 'for every session'}
                   </Text>
                 </>
               ) : (
@@ -513,14 +557,20 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
           </Accordion.Control>
           <Accordion.Panel>
             <Stack gap="xs">
-              {change.kind === 'loop-instructions' ? <LoopChangeBody change={change} /> : <TaskChangeBody change={change} project={project} />}
+              {change.kind === 'loop-instructions' ? (
+                <LoopChangeBody change={change} />
+              ) : change.kind === 'connector' ? (
+                <ConnectorChangeBody change={change} />
+              ) : (
+                <TaskChangeBody change={change} project={project} />
+              )}
               {change.status === 'proposed' && (
                 <Group justify="flex-end" gap="xs">
                   <Button size="xs" variant="subtle" color="gray" loading={busy === 'dismiss'} disabled={!!busy} onClick={() => void act('dismiss')}>
                     Dismiss
                   </Button>
                   <Button size="xs" loading={busy === 'apply'} disabled={!!busy} onClick={() => void act('apply')}>
-                    {change.kind === 'task' && !change.key ? 'Add task' : 'Apply'}
+                    {change.kind === 'task' && !change.key ? 'Add task' : change.kind === 'connector' ? 'Add it' : 'Apply'}
                   </Button>
                 </Group>
               )}

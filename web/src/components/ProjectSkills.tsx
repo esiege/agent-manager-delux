@@ -3,42 +3,20 @@
 // every session in the repo has it, so the project's way of building, testing and shipping is
 // written down once instead of re-explained in every prompt.
 
-import {
-  connectorKey,
-  type ConnectorItem,
-  type ConnectorsResponse,
-  type ConnectorUseDay,
-} from "@agent-manager-delux/shared";
-import {
-  Anchor,
-  Badge,
-  Button,
-  Code,
-  Group,
-  List,
-  Paper,
-  SimpleGrid,
-  Stack,
-  Table,
-  Text,
-  ThemeIcon,
-  Title,
-} from "@mantine/core";
-import {
-  IconBulb,
-  IconMessages,
-  IconPlus,
-  IconSparkles,
-} from "@tabler/icons-react";
-import { useMemo, useState } from "react";
-import { Link } from "react-router";
-import { askInChatPath } from "../lib/askInChat";
-import { NewTask } from "./NewTask";
-import { RelativeTime } from "./Time";
+import { connectorKey, type ConnectorItem, type ConnectorsResponse, type ConnectorUseDay } from '@agent-manager-delux/shared';
+import { Anchor, Badge, Button, Code, Group, List, Paper, SimpleGrid, Stack, Table, Text, ThemeIcon, Title } from '@mantine/core';
+import { IconBulb, IconMessages, IconPlus, IconSparkles } from '@tabler/icons-react';
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router';
+import { askInChatPath } from '../lib/askInChat';
+import { NewTask } from './NewTask';
+import { RelativeTime } from './Time';
+import { EffectBadge } from './ConnectorEffect';
+import { baselines, effectOf, type Stats } from '../lib/connectorStats';
 
 interface Used {
   key: string;
-  kind: "skill" | "mcp";
+  kind: 'skill' | 'mcp';
   name: string;
   calls: number;
   sessions: Set<string>;
@@ -53,6 +31,9 @@ export interface ProjectSummary {
   used: Used[];
   ownCalls: number;
   allCalls: number;
+  /** Its connectors' days, and the baseline: for each skill's effect. */
+  days: ConnectorUseDay[];
+  base: Map<string, Stats>;
 }
 
 function usedIn(days: ConnectorUseDay[]): Used[] {
@@ -60,7 +41,7 @@ function usedIn(days: ConnectorUseDay[]): Used[] {
   for (const d of days) {
     const u = by.get(d.key) ?? {
       key: d.key,
-      kind: d.kind,
+      kind: d.kind as Used['kind'],
       name: d.name,
       calls: 0,
       sessions: new Set<string>(),
@@ -75,34 +56,28 @@ function usedIn(days: ConnectorUseDay[]): Used[] {
 }
 
 export function summarizeProjects(data: ConnectorsResponse): ProjectSummary[] {
+  const base = baselines(data.usage);
   const projects = new Set<string>();
-  for (const inv of data.inventories)
-    if (inv.project) projects.add(inv.project);
+  for (const inv of data.inventories) if (inv.project) projects.add(inv.project);
   for (const d of data.usage) if (d.project) projects.add(d.project);
   return [...projects]
     .map((project) => {
       const own = new Map<string, ConnectorItem>();
-      for (const inv of data.inventories)
-        if (inv.project === project)
-          for (const i of inv.items) own.set(connectorKey(i.kind, i.name), i);
-      const used = usedIn(data.usage.filter((d) => d.project === project));
+      for (const inv of data.inventories) if (inv.project === project) for (const i of inv.items) own.set(connectorKey(i.kind, i.name), i);
+      const days = data.usage.filter((d) => d.project === project && d.kind !== 'all');
+      const used = usedIn(days);
       const ownKeys = new Set(own.keys());
       return {
         project,
-        own: [...own.values()].sort(
-          (a, b) =>
-            a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name),
-        ),
+        own: [...own.values()].sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name)),
         used,
-        ownCalls: used
-          .filter((u) => ownKeys.has(u.key))
-          .reduce((n, u) => n + u.calls, 0),
+        ownCalls: used.filter((u) => ownKeys.has(u.key)).reduce((n, u) => n + u.calls, 0),
         allCalls: used.reduce((n, u) => n + u.calls, 0),
+        days,
+        base,
       };
     })
-    .sort(
-      (a, b) => b.allCalls - a.allCalls || a.project.localeCompare(b.project),
-    );
+    .sort((a, b) => b.allCalls - a.allCalls || a.project.localeCompare(b.project));
 }
 
 const SKILL_QUESTION = (project: string) =>
@@ -119,21 +94,10 @@ function WriteSkills({ project, first }: { project: string; first: boolean }) {
   return (
     <>
       <Group gap="xs">
-        <Button
-          component={Link}
-          to={askInChatPath(project, SKILL_QUESTION(project))}
-          size="xs"
-          variant="light"
-          leftSection={<IconMessages size={14} />}
-        >
+        <Button component={Link} to={askInChatPath(project, SKILL_QUESTION(project))} size="xs" variant="light" leftSection={<IconMessages size={14} />}>
           Suggest skills
         </Button>
-        <Button
-          size="xs"
-          variant={first ? "filled" : "default"}
-          leftSection={<IconPlus size={14} />}
-          onClick={() => setAdding(true)}
-        >
+        <Button size="xs" variant={first ? 'filled' : 'default'} leftSection={<IconPlus size={14} />} onClick={() => setAdding(true)}>
           Add a task to write one
         </Button>
       </Group>
@@ -152,12 +116,7 @@ function WriteSkills({ project, first }: { project: string; first: boolean }) {
 
 function Nudge({ project }: { project: string }) {
   return (
-    <Paper
-      withBorder
-      radius="md"
-      p="md"
-      style={{ borderLeft: "4px solid var(--mantine-color-yellow-6)" }}
-    >
+    <Paper withBorder radius="md" p="md" style={{ borderLeft: '4px solid var(--mantine-color-yellow-6)' }}>
       <Group gap="sm" align="flex-start" wrap="nowrap">
         <ThemeIcon variant="light" color="yellow" size="lg" radius="xl">
           <IconBulb size={18} />
@@ -165,24 +124,13 @@ function Nudge({ project }: { project: string }) {
         <Stack gap={6}>
           <Text fw={600}>{project} has no skills of its own yet</Text>
           <Text size="sm">
-            A project skill is a <Code>SKILL.md</Code> in the repo's{" "}
-            <Code>.claude/skills/&lt;name&gt;/</Code>. Every session in the repo
-            has it, and uses it when its description fits the work, so what
-            you'd otherwise explain in every prompt is written down once. Good
-            first ones:
+            A project skill is a <Code>SKILL.md</Code> in the repo's <Code>.claude/skills/&lt;name&gt;/</Code>. Every session in the repo has it, and uses it
+            when its description fits the work, so what you'd otherwise explain in every prompt is written down once. Good first ones:
           </Text>
           <List size="sm" spacing={2}>
-            <List.Item>
-              How to build and run it, and the test commands that matter
-            </List.Item>
-            <List.Item>
-              The deploy or release steps, in order, with the checks between
-              them
-            </List.Item>
-            <List.Item>
-              Conventions agents keep getting wrong: naming, where files go,
-              what not to touch
-            </List.Item>
+            <List.Item>How to build and run it, and the test commands that matter</List.Item>
+            <List.Item>The deploy or release steps, in order, with the checks between them</List.Item>
+            <List.Item>Conventions agents keep getting wrong: naming, where files go, what not to touch</List.Item>
           </List>
           <WriteSkills project={project} first />
         </Stack>
@@ -191,17 +139,11 @@ function Nudge({ project }: { project: string }) {
   );
 }
 
-function ProjectDetail({
-  s,
-  onShowAll,
-}: {
-  s: ProjectSummary;
-  onShowAll: () => void;
-}) {
+function ProjectDetail({ s, onShowAll }: { s: ProjectSummary; onShowAll: () => void }) {
   const ownKeys = new Set(s.own.map((i) => connectorKey(i.kind, i.name)));
   const uses = new Map(s.used.map((u) => [u.key, u]));
-  const skills = s.own.filter((i) => i.kind === "skill");
-  const servers = s.own.filter((i) => i.kind === "mcp");
+  const skills = s.own.filter((i) => i.kind === 'skill');
+  const servers = s.own.filter((i) => i.kind === 'mcp');
   const others = s.used.filter((u) => !ownKeys.has(u.key));
   return (
     <Stack gap="md">
@@ -215,16 +157,13 @@ function ProjectDetail({
             </Title>
             <WriteSkills project={s.project} first={false} />
           </Group>
-          <Table
-            verticalSpacing="xs"
-            fz="sm"
-            aria-label={`${s.project}'s skills`}
-          >
+          <Table verticalSpacing="xs" fz="sm" aria-label={`${s.project}'s skills`}>
             <Table.Thead>
               <Table.Tr>
                 <Table.Th>Skill</Table.Th>
                 <Table.Th>Uses</Table.Th>
                 <Table.Th>Last used</Table.Th>
+                <Table.Th>Worth it?</Table.Th>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -242,17 +181,23 @@ function ProjectDetail({
                         </Text>
                       )}
                     </Table.Td>
-                    <Table.Td style={{ whiteSpace: "nowrap" }}>
+                    <Table.Td style={{ whiteSpace: 'nowrap' }}>
                       {u ? (
-                        `${u.calls} in ${u.sessions.size} session${u.sessions.size === 1 ? "" : "s"}`
+                        `${u.calls} in ${u.sessions.size} session${u.sessions.size === 1 ? '' : 's'}`
                       ) : (
                         <Badge size="sm" variant="light" color="gray">
                           Unused
                         </Badge>
                       )}
                     </Table.Td>
-                    <Table.Td style={{ whiteSpace: "nowrap" }}>
-                      {u ? <RelativeTime iso={u.lastAt} /> : "–"}
+                    <Table.Td style={{ whiteSpace: 'nowrap' }}>{u ? <RelativeTime iso={u.lastAt} /> : '–'}</Table.Td>
+                    <Table.Td>
+                      <EffectBadge
+                        effect={effectOf(
+                          s.days.filter((d) => d.key === connectorKey(i.kind, i.name)),
+                          s.base,
+                        )}
+                      />
                     </Table.Td>
                   </Table.Tr>
                 );
@@ -261,21 +206,15 @@ function ProjectDetail({
           </Table>
           {skills.some((i) => !uses.has(connectorKey(i.kind, i.name))) && (
             <Text size="xs" c="dimmed" mt="xs">
-              An unused skill usually has a description that doesn't say when to
-              use it: sessions pick a skill by its description.
+              An unused skill usually has a description that doesn't say when to use it: sessions pick a skill by its description.
             </Text>
           )}
         </Paper>
       )}
       {servers.length > 0 && (
         <Text size="sm">
-          MCP servers of its own:{" "}
-          {servers
-            .map(
-              (i) =>
-                `${i.name}${uses.get(connectorKey(i.kind, i.name)) ? ` (${uses.get(connectorKey(i.kind, i.name))!.calls})` : ""}`,
-            )
-            .join(", ")}
+          MCP servers of its own:{' '}
+          {servers.map((i) => `${i.name}${uses.get(connectorKey(i.kind, i.name)) ? ` (${uses.get(connectorKey(i.kind, i.name))!.calls})` : ''}`).join(', ')}
         </Text>
       )}
       <Paper withBorder radius="md" p="md">
@@ -297,10 +236,8 @@ function ProjectDetail({
               <Badge
                 key={u.key}
                 variant="light"
-                color={u.kind === "skill" ? "violet" : "blue"}
-                leftSection={
-                  u.kind === "skill" ? <IconSparkles size={12} /> : undefined
-                }
+                color={u.kind === 'skill' ? 'violet' : 'blue'}
+                leftSection={u.kind === 'skill' ? <IconSparkles size={12} /> : undefined}
               >
                 {u.name} · {u.calls}
               </Badge>
@@ -326,11 +263,7 @@ export function ProjectSkills({
   const summaries = useMemo(() => summarizeProjects(data), [data]);
   const picked = project ? summaries.find((s) => s.project === project) : null;
   if (project) {
-    return picked ? (
-      <ProjectDetail s={picked} onShowAll={onShowAll} />
-    ) : (
-      <Nudge project={project} />
-    );
+    return picked ? <ProjectDetail s={picked} onShowAll={onShowAll} /> : <Nudge project={project} />;
   }
   if (!summaries.length) {
     return (
@@ -339,23 +272,18 @@ export function ProjectSkills({
       </Text>
     );
   }
-  const without = summaries.filter(
-    (s) => !s.own.some((i) => i.kind === "skill"),
-  ).length;
+  const without = summaries.filter((s) => !s.own.some((i) => i.kind === 'skill')).length;
   return (
     <Stack gap="sm">
       {summaries.length > 0 && (
         <Text size="sm" c="dimmed">
-          {without
-            ? `${without} of ${summaries.length} projects have no skills of their own yet. `
-            : "Every project has skills of its own. "}
-          Open one to see its skills, how its sessions use them, and to write
-          more.
+          {without ? `${without} of ${summaries.length} projects have no skills of their own yet. ` : 'Every project has skills of its own. '}
+          Open one to see its skills, how its sessions use them, and to write more.
         </Text>
       )}
       <SimpleGrid cols={{ base: 1, xs: 2, md: 3, xl: 4 }} spacing="sm">
         {summaries.map((s) => {
-          const skills = s.own.filter((i) => i.kind === "skill").length;
+          const skills = s.own.filter((i) => i.kind === 'skill').length;
           return (
             <Paper
               key={s.project}
@@ -363,8 +291,8 @@ export function ProjectSkills({
               radius="md"
               p="sm"
               style={{
-                cursor: "pointer",
-                borderLeft: `4px solid var(--mantine-color-${skills ? "violet" : "yellow"}-6)`,
+                cursor: 'pointer',
+                borderLeft: `4px solid var(--mantine-color-${skills ? 'violet' : 'yellow'}-6)`,
               }}
               onClick={() => onPick(s.project)}
               aria-label={`${s.project}: ${skills} skills. Open`}
@@ -375,7 +303,7 @@ export function ProjectSkills({
                 </Text>
                 {skills ? (
                   <Badge variant="light" color="violet">
-                    {skills} skill{skills === 1 ? "" : "s"}
+                    {skills} skill{skills === 1 ? '' : 's'}
                   </Badge>
                 ) : (
                   <Badge variant="light" color="yellow">
@@ -384,9 +312,7 @@ export function ProjectSkills({
                 )}
               </Group>
               <Text size="xs" c="dimmed" mt={4}>
-                {s.allCalls
-                  ? `${s.allCalls} uses in this period${skills ? `, ${s.ownCalls} of its own skills'` : ""}`
-                  : "No uses in this period"}
+                {s.allCalls ? `${s.allCalls} uses in this period${skills ? `, ${s.ownCalls} of its own skills'` : ''}` : 'No uses in this period'}
               </Text>
             </Paper>
           );

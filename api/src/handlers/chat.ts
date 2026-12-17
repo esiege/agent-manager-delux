@@ -67,6 +67,7 @@ import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '
 import { HttpError, ok, query, readJson, type Ctx, type Handler } from '../http';
 import { dropMedia, looksLike, receiveFile, serveMedia } from './feedback';
 import { withInstructions } from './loops';
+import { createConnectorInstall } from './connectors';
 import { reviewsKeyFor } from './subscriptions';
 import { projectOf, taskProjectId } from './taskProjects';
 import { addOwnerTask, applyInput, projectTasks, taskId, type Who } from './tasks';
@@ -354,7 +355,29 @@ export const setChatSettings: Handler = async (req, ctx) => {
 async function promptFacts(ctx: Ctx, project: string, settings: ChatSettings, at: number): Promise<string> {
   const state = await chatState(ctx, project);
   const facts = chatFacts(state, at);
-  return maskSecrets(can(settings, 'loop-instructions') ? `${facts}\n\n${chatLoopInstructions(state)}` : facts);
+  const withLoops = can(settings, 'loop-instructions') ? `${facts}\n\n${chatLoopInstructions(state)}` : facts;
+  const withConnectors = can(settings, 'connectors') ? `${withLoops}\n\n${await connectorFacts(ctx, project)}` : withLoops;
+  return maskSecrets(withConnectors);
+}
+
+/** What the PCs and the project already have, so the chat proposes only what's missing. */
+async function connectorFacts(ctx: Ctx, project: string): Promise<string> {
+  try {
+    const inventories = await ctx.store.listConnectorInventories();
+    const names = (p: string | null, kind: string) =>
+      [...new Set(inventories.filter((i) => i.project === p).flatMap((i) => i.items.filter((x) => x.kind === kind && x.scope !== 'builtin').map((x) => x.name)))].sort().slice(0, 80);
+    const line = (label: string, list: string[]) => `- ${label}: ${list.length ? list.join(', ') : 'none'}`;
+    return [
+      '## Connectors already there',
+      line(`${project}'s own skills`, names(project, 'skill')),
+      line(`${project}'s own MCP servers`, names(project, 'mcp')),
+      line('Skills every session has', names(null, 'skill')),
+      line('Plugins', names(null, 'plugin')),
+      line('MCP servers every session has', names(null, 'mcp')),
+    ].join('\n');
+  } catch {
+    return '## Connectors already there\n(unknown)';
+  }
 }
 
 /** An answer's text and the changes it proposes (only those the settings allow), its tags resolved. */
@@ -390,6 +413,9 @@ async function applyTaskChange(ctx: Ctx, project: string, change: ChatTaskChange
   return null;
 }
 
+/** The install each applied connector change made, for its entry in the thread. */
+const installMade = new Map<string, string>();
+
 /** Applies one change (a loop's new instructions, or a task's); the key of a task it made. Throws why it can't. */
 async function applyChange(ctx: Ctx, project: string, change: ChatChange, at: string): Promise<string | null> {
   if (change.kind === 'loop-instructions') {
@@ -400,6 +426,11 @@ async function applyChange(ctx: Ctx, project: string, change: ChatChange, at: st
     }
     await ctx.store.putLoop({ ...withInstructions(loop, change.text, 'owner', at), updatedAt: at });
     return null;
+  }
+  if (change.kind === 'connector') {
+    const install = await createConnectorInstall(ctx, { spec: change.spec, project: change.project }, 'chat');
+    installMade.set(change.id, install.id);
+    return install.task;
   }
   return applyTaskChange(ctx, project, change, at);
 }
@@ -440,7 +471,9 @@ export const actOnChatChange: Handler = async (req, ctx) => {
         continue;
       }
     }
-    done.push({ ...change, status: input.action === 'apply' ? 'applied' : 'dismissed', doneAt: at, doneBy: owner.login, ...(created ? { created } : {}) });
+    const install = installMade.get(change.id);
+    installMade.delete(change.id);
+    done.push({ ...change, status: input.action === 'apply' ? 'applied' : 'dismissed', doneAt: at, doneBy: owner.login, ...(created ? { created } : {}), ...(install ? { install } : {}) } as ChatChange);
   }
   const next: ChatThread = {
     ...thread,
@@ -891,7 +924,7 @@ const LOOP_INSTRUCTIONS_RULE =
 const changesNote = (m: ChatMessage) =>
   (m.changes ?? [])
     .map((c) => {
-      const what = c.kind === 'loop-instructions' ? `new instructions for [[loop:${c.loop}]]` : c.key ? `a change to [[task:${c.key}]]` : `a new task, "${c.title}"${c.created ? ` (now [[task:${c.created}]])` : ''}`;
+      const what = c.kind === 'connector' ? `adding ${c.title}${c.project ? ` to ${c.project}` : ' for every session'}` : c.kind === 'loop-instructions' ? `new instructions for [[loop:${c.loop}]]` : c.key ? `a change to [[task:${c.key}]]` : `a new task, "${c.title}"${c.created ? ` (now [[task:${c.created}]])` : ''}`;
       return `\n(You proposed ${what}: ${c.status === 'proposed' ? 'not applied yet' : c.status}.)`;
     })
     .join('');
@@ -905,6 +938,17 @@ const TASKS_RULE =
   `or "bodyAppend": text added to its description}. You see only the descriptions of tasks the question names, so never replace one: add to it with bodyAppend. ` +
   `Each block is applied only when the person clicks Apply: say it's ready to apply, not that it's done.`;
 
+const CONNECTORS_RULE =
+  `- You may add skills, plugins and MCP servers (the Connectors tab): the person turned that on. Propose one when they ask, or when the work ` +
+  `keeps needing something a skill or a server would give (a procedure agents repeat or get wrong is a skill). Check "Connectors already there" first. ` +
+  `For each, end your answer with a block: a line [[change:connector]], one JSON object, and a line [[/change]]. ` +
+  `A skill: {"kind": "skill", "name": "run-tests", "description": "<when a session should use it: the words a session would match on>", "body": "<the instructions, in Markdown: steps, commands, checks>"}. ` +
+  `A plugin: {"kind": "plugin", "name": "<plugin>" or "<plugin>@<marketplace>", "source": "<the marketplace: owner/repo or a git URL, when it isn't added yet>"}. ` +
+  `An MCP server: {"kind": "mcp", "name": "...", "transport": "http", "url": "https://..."} or {"kind": "mcp", "name": "...", "transport": "stdio", "command": "npx", "args": ["-y", "<package>"]}. ` +
+  `Never put a key, token or password in one: a server that needs one signs in by itself (OAuth) or gets it on the PC. ` +
+  `Add "forProject": false for one every session on the PCs should have; by default it's for this project (a skill goes into its repo by a task). ` +
+  `Name only plugins and packages you know exist. Each is added only when the person clicks Apply: say it's ready to apply, not that it's done.`;
+
 /** For a capability that's off: what to say when the person asks for it. */
 const OFF_RULE = (what: string, setting: string) =>
   `- If the person asks you to ${what}, say you can once they turn on "${setting}" in Settings on the Chat tab, then ask again.`;
@@ -917,13 +961,14 @@ function chatRules(cloud: boolean, settings: ChatSettings): string {
   const lines = [cloud ? CLOUD_RULES : RULES];
   lines.push(can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : OFF_RULE("change a loop's instructions", CHAT_CAPABILITY_INFO['loop-instructions'].title));
   lines.push(can(settings, 'tasks') ? TASKS_RULE : OFF_RULE('add or change tasks', CHAT_CAPABILITY_INFO.tasks.title));
+  lines.push(can(settings, 'connectors') ? CONNECTORS_RULE : OFF_RULE('add a skill, a plugin or an MCP server', CHAT_CAPABILITY_INFO.connectors.title));
   if (CHAT_CAPABILITIES.some((c) => can(settings, c))) lines.push(NO_TOOLS_RULE);
   return lines.join('\n');
 }
 
 /** The rules for the capabilities on, for a resumed session (it had the rules from its start, maybe with others on). */
 function capabilityRules(settings: ChatSettings): string {
-  const lines = [can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : '', can(settings, 'tasks') ? TASKS_RULE : ''].filter(Boolean);
+  const lines = [can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : '', can(settings, 'tasks') ? TASKS_RULE : '', can(settings, 'connectors') ? CONNECTORS_RULE : ''].filter(Boolean);
   return lines.length ? `## Rules now (these replace any earlier ones about changes)\n${[...lines, NO_TOOLS_RULE].join('\n')}\n\n` : '';
 }
 

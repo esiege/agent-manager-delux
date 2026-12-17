@@ -1,6 +1,6 @@
 // What agents call, with a machine key: report and heartbeat (R-01, R-02, R-04, R-05).
 
-import { storeConnectorUses } from './connectors';
+import { connectorInstallOrdersFor, requestStats, storeConnectorUses } from './connectors';
 import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_LOST_AFTER_SECONDS,
@@ -230,7 +230,9 @@ export const report: Handler = async (req, ctx) => {
     // Test runs it made, for the Tests tab. Best effort: losing one never fails the report.
     if (input.tests?.length) await storeTestRuns(ctx, agent, input.tests, (loop ?? afterRun)?.name ?? null, now).catch(() => {});
     // Skills and MCP servers it used, for the Connectors tab. Best effort too.
-    if (input.connectors?.length) await storeConnectorUses(ctx, agent, input.connectors, (loop ?? afterRun)?.name ?? null, at).catch(() => {});
+    // A main session's finished request also counts for the effectiveness numbers.
+    const request = ended && ended.outcome === 'finished' && !agent.parentId ? requestStats(input, ended.startedAt, at, Boolean(workResult?.commit)) : null;
+    if (input.connectors?.length || request) await storeConnectorUses(ctx, agent, input.connectors ?? [], (loop ?? afterRun)?.name ?? null, at, request).catch(() => {});
     await notify(ctx, existing, agent, publicOrigin(req, ctx.env));
   }
   const body: ReportResponse = {
@@ -334,6 +336,7 @@ export const heartbeat: Handler = async (req, ctx) => {
   const pings = await pingOrdersFor(ctx, input.machine, Boolean(input.test));
   const approvals = await approvalsOrderFor(ctx, input);
   const projectSettings = await projectSettingsFor(ctx, input.machine, input.agentIds, input.projectSettings, Boolean(input.test));
+  const connectorInstalls = await connectorInstallOrdersFor(ctx, input.machine, Boolean(input.test));
   const body: HeartbeatResponse = {
     ok: true,
     test: Boolean(input.test),
@@ -351,6 +354,7 @@ export const heartbeat: Handler = async (req, ctx) => {
     ...(signIns.length ? { signIns } : {}),
     ...(pings.length ? { pings } : {}),
     ...(approvals ? { approvals } : {}),
+    ...(connectorInstalls.length ? { connectorInstalls } : {}),
   };
   return ok(body);
 };
