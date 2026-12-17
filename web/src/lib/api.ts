@@ -39,6 +39,7 @@ import {
   type AssetsResponse,
   type TestRunsResponse,
   type ConnectorsResponse,
+  ConnectorSource,
   type ConnectorNote,
   type ConnectorReviewStatus,
   type ConnectorInstall,
@@ -315,6 +316,8 @@ export const api = {
   testRuns: (days: number, signal?: AbortSignal) => request<TestRunsResponse>(`/tests?days=${days}`, { signal }),
   /** The Connectors tab: every PC's skills, plugins and MCP servers, their uses over `days`, the owner's reviews. */
   connectors: (days: number, signal?: AbortSignal) => request<ConnectorsResponse>(`/connectors?days=${days}`, { signal }),
+  connectorSource: (key: string, project: string | null, signal?: AbortSignal) =>
+    request<{ sources: ConnectorSource[] }>(`/connectors/source?key=${encodeURIComponent(key)}${project ? `&project=${encodeURIComponent(project)}` : ''}`, { signal }),
   /** Adds a skill, plugin or MCP server: a project's skill as a task, the rest through the PCs' heartbeats. */
   addConnectorInstall: (input: ConnectorInstallInput) => request<{ ok: true; install: ConnectorInstall; label: string }>('/connectors/install', { method: 'POST', body: input }),
   cancelConnectorInstall: (id: string) => request<{ ok: true; install: ConnectorInstall }>('/connectors/install-cancel', { method: 'POST', body: { id } }),

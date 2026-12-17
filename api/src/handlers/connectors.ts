@@ -18,12 +18,14 @@ import {
   readConnectorItems,
   type Agent,
   type ConnectorInventory,
+  type ConnectorSource,
   type ConnectorNote,
   type ConnectorReviewStatus,
   type ConnectorsResponse,
   type ConnectorUseDay,
   type ConnectorUseInput,
   type RequestStats,
+  type RequestWork,
   type TokenUsage,
   REQUESTS_KEY,
 } from '@agent-manager-delux/shared';
@@ -49,7 +51,7 @@ function text(b: Record<string, unknown>, name: string, max: number): string | n
 /** POST /api/v1/connectors/inventory {machine, project, items}: what a PC has, replacing what it sent before. */
 export const addConnectorInventory: Handler = async (req, ctx) => {
   const key = await requireKey(req, ctx);
-  const b = obj(readJson(req, 512 * 1024));
+  const b = obj(readJson(req, 1536 * 1024));
   const warnings: string[] = [];
   const machine = text(b, 'machine', 120) ?? key.name;
   const project = text(b, 'project', 200);
@@ -72,8 +74,33 @@ export const listConnectors: Handler = async (req, ctx) => {
     ctx.store.listConnectorNotes(),
     ctx.store.listConnectorInstalls(installsSince(now)),
   ]);
-  const res: ConnectorsResponse = { now: now.toISOString(), inventories, usage, notes, installs: installs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };
+  // A skill's text is fetched on its own (connectorSource): the list only says it's there.
+  const lean = inventories.map((v) => ({ ...v, items: v.items.map(({ source, ...i }) => (source ? { ...i, hasSource: true } : i)) }));
+  const res: ConnectorsResponse = { now: now.toISOString(), inventories: lean, usage, notes, installs: installs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };
   return ok(res);
+};
+
+/** GET /api/v1/connectors/source?key=skill:name[&project=]: a skill's text from each PC that has it, the same text once. */
+export const connectorSource: Handler = async (req, ctx) => {
+  await requireOwnerOrKey(req, ctx);
+  const q = query(req);
+  const key = q.get('key') ?? '';
+  if (!key.startsWith('skill:')) throw new HttpError(400, 'key must be a skill key, as skill:name');
+  const project = q.get('project');
+  const inventories = await ctx.store.listConnectorInventories();
+  const out: ConnectorSource[] = [];
+  const seen = new Set<string>();
+  // The repo's own copy first, then the PCs'.
+  const ordered = [...inventories].sort((a, b) => Number(b.project === project) - Number(a.project === project) || Number(Boolean(b.project)) - Number(Boolean(a.project)));
+  for (const v of ordered) {
+    if (project && v.project && v.project !== project) continue;
+    for (const i of v.items) {
+      if (i.kind !== 'skill' || !i.source || connectorKey('skill', i.name) !== key || seen.has(i.source)) continue;
+      seen.add(i.source);
+      out.push({ machine: v.machine, project: v.project, scope: i.scope, name: i.name, source: i.source, files: i.files ?? null, addedAt: i.addedAt ?? null });
+    }
+  }
+  return ok({ sources: out });
 };
 
 /** POST /api/v1/connectors/note {key, status, note}: the owner's verdict on a connector. */
@@ -91,20 +118,22 @@ export const setConnectorNote: Handler = async (req, ctx) => {
 
 const addCapped = (list: string[], value: string | null) => (value && !list.includes(value) && list.length < CONNECTOR_LIMITS.sessions ? [...list, value] : list);
 
-const addStats = (a: RequestStats, b: RequestStats | null): RequestStats =>
-  b
-    ? {
-        requests: (a.requests ?? 0) + (b.requests ?? 0),
-        tokens: (a.tokens ?? 0) + (b.tokens ?? 0),
-        seconds: (a.seconds ?? 0) + (b.seconds ?? 0),
-        committed: (a.committed ?? 0) + (b.committed ?? 0),
-        testRuns: (a.testRuns ?? 0) + (b.testRuns ?? 0),
-        testsFailed: (a.testsFailed ?? 0) + (b.testsFailed ?? 0),
-      }
-    : a;
+const STAT_FIELDS = ['requests', 'tokens', 'seconds', 'committed', 'testRuns', 'testsFailed', 'steps', 'toolCalls', 'toolErrors', 'corrected', 'interrupted'] as const;
+
+const addStats = (a: RequestStats, b: RequestStats | null): RequestStats => {
+  if (!b) return a;
+  const out: RequestStats = {};
+  for (const f of STAT_FIELDS) out[f] = (a[f] ?? 0) + (b[f] ?? 0);
+  return out;
+};
 
 /** What one finished request came to, for the effectiveness numbers. */
-export function requestStats(input: { usage?: TokenUsage[]; tests?: { outcome: string }[] }, startedAt: string, endedAt: string, committed: boolean): RequestStats {
+export function requestStats(
+  input: { usage?: TokenUsage[]; tests?: { outcome: string }[]; work?: RequestWork },
+  startedAt: string,
+  endedAt: string,
+  committed: boolean,
+): RequestStats {
   const tokens = (input.usage ?? []).reduce((n, u) => n + u.input + u.output + u.cacheWrite, 0);
   const tests = input.tests ?? [];
   return {
@@ -114,7 +143,33 @@ export function requestStats(input: { usage?: TokenUsage[]; tests?: { outcome: s
     committed: committed ? 1 : 0,
     testRuns: tests.length,
     testsFailed: tests.filter((t) => t.outcome === 'failed').length,
+    steps: input.work?.steps ?? 0,
+    toolCalls: input.work?.toolCalls ?? 0,
+    toolErrors: input.work?.toolErrors ?? 0,
   };
+}
+
+/** A request the person cut off: counted apart, its tokens and time left out of the averages. */
+export const INTERRUPTED: RequestStats = { interrupted: 1 };
+
+/** The day docs a report's uses go to: with `request`, the project's day of all requests too. */
+export function connectorUseDocs(project: string | null, machine: string, uses: { kind: ConnectorUseDay['kind']; name: string }[], at: string, request: boolean) {
+  const day = at.slice(0, 10);
+  const entries = request ? [...uses, { kind: 'all' as const, name: 'requests' }] : uses;
+  return entries.map((u) => {
+    const key = u.kind === 'all' ? REQUESTS_KEY : connectorKey(u.kind, u.name);
+    return { kind: u.kind, name: u.name, key, id: hash(`${day}\n${key}\n${project ?? ''}\n${machine}`) };
+  });
+}
+
+/** A correction is counted this long after the request it pushes back on, at most. */
+const CORRECTION_WINDOW_MS = 12 * 3600_000;
+
+/** The person's next prompt pushed back on a finished request: its day docs count a correction. */
+export async function countCorrection(ctx: Ctx, last: { ids: string[]; at: string }, at: string): Promise<void> {
+  if (Date.parse(at) - Date.parse(last.at) > CORRECTION_WINDOW_MS) return;
+  const docs = await ctx.store.getConnectorUseDays(last.ids);
+  if (docs.length) await ctx.store.putConnectorUseDays(docs.map((d) => ({ ...d, corrected: (d.corrected ?? 0) + 1 })));
 }
 
 /**
@@ -128,12 +183,8 @@ export async function storeConnectorUses(ctx: Ctx, agent: Agent, uses: Connector
   const day = at.slice(0, 10);
   const sessionId = session?.id ?? agent.id;
   const sessionName = session?.name ?? agent.name;
-  const entries: { kind: ConnectorUseDay['kind']; name: string; calls: number }[] = [...uses];
-  if (request) entries.push({ kind: 'all', name: 'requests', calls: 0 });
-  const docs = entries.map((u) => {
-    const key = u.kind === 'all' ? REQUESTS_KEY : connectorKey(u.kind, u.name);
-    return { u, key, id: hash(`${day}\n${key}\n${project ?? ''}\n${agent.machine}`) };
-  });
+  const calls = new Map(uses.map((u) => [`${u.kind}:${u.name}`, u.calls]));
+  const docs = connectorUseDocs(project, agent.machine, uses, at, Boolean(request)).map((d) => ({ ...d, u: { kind: d.kind, name: d.name, calls: calls.get(`${d.kind}:${d.name}`) ?? 0 } }));
   const existing = new Map((await ctx.store.getConnectorUseDays(docs.map((d) => d.id))).map((d) => [d.id, d]));
   const next: ConnectorUseDay[] = docs.map(({ u, key, id }) => {
     const had = existing.get(id);

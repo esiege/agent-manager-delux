@@ -3,16 +3,17 @@
 // every session in the repo has it, so the project's way of building, testing and shipping is
 // written down once instead of re-explained in every prompt.
 
-import { connectorKey, type ConnectorItem, type ConnectorsResponse, type ConnectorUseDay } from '@agent-manager-delux/shared';
-import { Anchor, Badge, Button, Code, Group, List, Paper, SimpleGrid, Stack, Table, Text, ThemeIcon, Title } from '@mantine/core';
-import { IconBulb, IconMessages, IconPlus, IconSparkles } from '@tabler/icons-react';
-import { useMemo, useState } from 'react';
+import { connectorKey, REQUESTS_KEY, type ConnectorItem, type ConnectorsResponse, type ConnectorUseDay } from '@agent-manager-delux/shared';
+import { Anchor, Badge, Button, Code, Group, List, Paper, SimpleGrid, Stack, Table, Text, ThemeIcon, Title, UnstyledButton } from '@mantine/core';
+import { IconBulb, IconChevronDown, IconChevronRight, IconMessages, IconPlus, IconSparkles } from '@tabler/icons-react';
+import { Fragment, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { askInChatPath } from '../lib/askInChat';
 import { NewTask } from './NewTask';
 import { RelativeTime } from './Time';
-import { EffectBadge } from './ConnectorEffect';
-import { baselines, effectOf, type Stats } from '../lib/connectorStats';
+import { BeforeAfterTable, EffectBadge, EffectTable } from './ConnectorEffect';
+import { SkillSourceButton, SkillSourceModal } from './SkillSource';
+import { baselines, beforeAfter, effectOf, type Stats } from '../lib/connectorStats';
 
 interface Used {
   key: string;
@@ -64,7 +65,7 @@ export function summarizeProjects(data: ConnectorsResponse): ProjectSummary[] {
     .map((project) => {
       const own = new Map<string, ConnectorItem>();
       for (const inv of data.inventories) if (inv.project === project) for (const i of inv.items) own.set(connectorKey(i.kind, i.name), i);
-      const days = data.usage.filter((d) => d.project === project && d.kind !== 'all');
+      const days = data.usage.filter((d) => d.project === project && d.kind !== 'all' && d.key !== REQUESTS_KEY);
       const used = usedIn(days);
       const ownKeys = new Set(own.keys());
       return {
@@ -139,7 +140,41 @@ function Nudge({ project }: { project: string }) {
   );
 }
 
+/** A project skill opened: its numbers against the project's other requests, and before and after it was added. */
+function SkillNumbers({ item, project, days, base }: { item: ConnectorItem; project: string; days: ConnectorUseDay[]; base: Map<string, Stats> }) {
+  const effect = effectOf(days, base);
+  const firstUse = days.reduce<string | null>((a, d) => (!a || d.day < a ? d.day : a), null);
+  const since = item.addedAt?.slice(0, 10) ?? firstUse;
+  return (
+    <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg" py={4}>
+      <Stack gap={6}>
+        <Text size="sm" fw={600}>
+          Requests that used it
+        </Text>
+        <EffectTable effect={effect} />
+      </Stack>
+      <Stack gap={6}>
+        <Text size="sm" fw={600}>
+          {project} before and after
+        </Text>
+        {since ? (
+          <BeforeAfterTable effect={beforeAfter(base, new Set([project]), since)} since={since} guessed={!item.addedAt} />
+        ) : (
+          <Text size="xs" c="dimmed">
+            Not used yet, and its add date isn't known yet: it comes with the PCs' next scan.
+          </Text>
+        )}
+        <div>
+          <SkillSourceButton skillKey={connectorKey('skill', item.name)} name={item.name} project={project} />
+        </div>
+      </Stack>
+    </SimpleGrid>
+  );
+}
+
 function ProjectDetail({ s, onShowAll }: { s: ProjectSummary; onShowAll: () => void }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [source, setSource] = useState<ConnectorItem | null>(null);
   const ownKeys = new Set(s.own.map((i) => connectorKey(i.kind, i.name)));
   const uses = new Map(s.used.map((u) => [u.key, u]));
   const skills = s.own.filter((i) => i.kind === 'skill');
@@ -147,6 +182,7 @@ function ProjectDetail({ s, onShowAll }: { s: ProjectSummary; onShowAll: () => v
   const others = s.used.filter((u) => !ownKeys.has(u.key));
   return (
     <Stack gap="md">
+      {source && <SkillSourceModal skillKey={connectorKey('skill', source.name)} name={source.name} project={s.project} onClose={() => setSource(null)} />}
       {skills.length === 0 ? (
         <Nudge project={s.project} />
       ) : (
@@ -168,42 +204,66 @@ function ProjectDetail({ s, onShowAll }: { s: ProjectSummary; onShowAll: () => v
             </Table.Thead>
             <Table.Tbody>
               {skills.map((i) => {
-                const u = uses.get(connectorKey(i.kind, i.name));
+                const key = connectorKey(i.kind, i.name);
+                const u = uses.get(key);
+                const days = s.days.filter((d) => d.key === key);
+                const effect = effectOf(days, s.base);
+                const isOpen = open === key;
                 return (
-                  <Table.Tr key={i.name}>
-                    <Table.Td>
-                      <Text size="sm" fw={600}>
-                        /{i.name}
-                      </Text>
-                      {i.description && (
-                        <Text size="xs" c="dimmed" lineClamp={2}>
-                          {i.description}
-                        </Text>
-                      )}
-                    </Table.Td>
-                    <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                      {u ? (
-                        `${u.calls} in ${u.sessions.size} session${u.sessions.size === 1 ? '' : 's'}`
-                      ) : (
-                        <Badge size="sm" variant="light" color="gray">
-                          Unused
-                        </Badge>
-                      )}
-                    </Table.Td>
-                    <Table.Td style={{ whiteSpace: 'nowrap' }}>{u ? <RelativeTime iso={u.lastAt} /> : '–'}</Table.Td>
-                    <Table.Td>
-                      <EffectBadge
-                        effect={effectOf(
-                          s.days.filter((d) => d.key === connectorKey(i.kind, i.name)),
-                          s.base,
+                  <Fragment key={i.name}>
+                    <Table.Tr style={{ cursor: 'pointer' }} onClick={() => setOpen(isOpen ? null : key)}>
+                      <Table.Td>
+                        <Group gap={6} wrap="nowrap" align="flex-start">
+                          {isOpen ? <IconChevronDown size={14} style={{ marginTop: 3 }} /> : <IconChevronRight size={14} style={{ marginTop: 3 }} />}
+                          <div>
+                            <UnstyledButton
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSource(i);
+                              }}
+                              title="View its source"
+                            >
+                              <Text size="sm" fw={600} c="violet">
+                                /{i.name}
+                              </Text>
+                            </UnstyledButton>
+                            {i.description && (
+                              <Text size="xs" c="dimmed" lineClamp={isOpen ? undefined : 2}>
+                                {i.description}
+                              </Text>
+                            )}
+                          </div>
+                        </Group>
+                      </Table.Td>
+                      <Table.Td style={{ whiteSpace: 'nowrap' }}>
+                        {u ? (
+                          `${u.calls} in ${u.sessions.size} session${u.sessions.size === 1 ? '' : 's'}`
+                        ) : (
+                          <Badge size="sm" variant="light" color="gray">
+                            Unused
+                          </Badge>
                         )}
-                      />
-                    </Table.Td>
-                  </Table.Tr>
+                      </Table.Td>
+                      <Table.Td style={{ whiteSpace: 'nowrap' }}>{u ? <RelativeTime iso={u.lastAt} /> : '–'}</Table.Td>
+                      <Table.Td>
+                        <EffectBadge effect={effect} />
+                      </Table.Td>
+                    </Table.Tr>
+                    {isOpen && (
+                      <Table.Tr>
+                        <Table.Td colSpan={4}>
+                          <SkillNumbers item={i} project={s.project} days={days} base={s.base} />
+                        </Table.Td>
+                      </Table.Tr>
+                    )}
+                  </Fragment>
                 );
               })}
             </Table.Tbody>
           </Table>
+          <Text size="xs" c="dimmed" mt="xs">
+            Click a skill's name for its source, or its row for every number.
+          </Text>
           {skills.some((i) => !uses.has(connectorKey(i.kind, i.name))) && (
             <Text size="xs" c="dimmed" mt="xs">
               An unused skill usually has a description that doesn't say when to use it: sessions pick a skill by its description.

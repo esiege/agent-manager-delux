@@ -2,14 +2,15 @@
 // - countConnectorUses: the skills and MCP servers a transcript's lines used, sent with the report.
 // - scanConnectors: what Claude Code on this PC has (skills, plugins, MCP servers), for all its
 //   sessions or one repo. Claude Code's files change between versions, so every read is best
-//   effort: what can't be read is left out, never an error. Only names, descriptions and kinds
-//   are taken: never a server's command, URL, headers or environment.
+//   effort: what can't be read is left out, never an error. Names, descriptions, kinds and a
+//   skill's own text are taken: never a server's command, URL, headers or environment.
 
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
-import { mcpServerOf, type ConnectorItem, type ConnectorScope, type ConnectorUseInput } from '@agent-manager-delux/shared';
+import { basename, join, relative } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { CONNECTOR_LIMITS, mcpServerOf, type ConnectorItem, type ConnectorScope, type ConnectorUseInput, type RequestWork } from '@agent-manager-delux/shared';
 
 // ---- Uses, from transcript lines ----
 
@@ -73,6 +74,38 @@ export function countConnectorUses(lines: string[], subagent = false): Connector
   return [...counts.values()];
 }
 
+/**
+ * The steps (replies from the model), tool calls and failed tool calls in transcript lines, for
+ * the effectiveness numbers. Like the uses, a session's own lines only unless `subagent`.
+ */
+export function countWork(lines: string[], subagent = false): RequestWork {
+  const messages = new Set<string>();
+  const tools = new Set<string>();
+  let unnamed = 0;
+  let toolErrors = 0;
+  for (const raw of lines) {
+    if (!raw) continue;
+    const assistant = raw.includes('"assistant"');
+    const error = raw.includes('"is_error":true') && raw.includes('"tool_result"');
+    if (!assistant && !error) continue;
+    let line: Line & { message?: { id?: string; content?: unknown } };
+    try {
+      line = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (line.isSidechain && !subagent) continue;
+    const content = line.message?.content;
+    if (line.type === 'assistant') {
+      messages.add(line.message?.id ?? `unnamed-${unnamed++}`);
+      if (Array.isArray(content)) for (const b of content as Block[]) if (b?.type === 'tool_use') tools.add(b.id ?? `unnamed-${unnamed++}`);
+    } else if (line.type === 'user' && Array.isArray(content)) {
+      for (const b of content as { type?: string; is_error?: unknown }[]) if (b?.type === 'tool_result' && b.is_error === true) toolErrors++;
+    }
+  }
+  return { steps: messages.size, toolCalls: tools.size, toolErrors };
+}
+
 // ---- What this PC has ----
 
 const MAX_DEPTH = 6;
@@ -132,33 +165,88 @@ export function frontMatter(text: string): Record<string, string> {
   return out;
 }
 
-function readMd(file: string): Record<string, string> {
+function item(partial: Partial<ConnectorItem> & Pick<ConnectorItem, 'kind' | 'name' | 'scope'>): ConnectorItem {
+  return { description: null, version: null, plugin: null, transport: null, enabled: null, uses: null, lastUsedAt: null, addedAt: null, source: null, files: null, ...partial };
+}
+
+/** A file's text, if it's small enough to be a skill's; else null. */
+function readText(file: string): string | null {
   try {
-    if (statSync(file).size > MAX_FILE) return {};
-    return frontMatter(readFileSync(file, 'utf8'));
+    if (statSync(file).size > MAX_FILE) return null;
+    return readFileSync(file, 'utf8');
   } catch {
-    return {};
+    return null;
   }
 }
 
-function item(partial: Partial<ConnectorItem> & Pick<ConnectorItem, 'kind' | 'name' | 'scope'>): ConnectorItem {
-  return { description: null, version: null, plugin: null, transport: null, enabled: null, uses: null, lastUsedAt: null, ...partial };
+/** When a file was made on this PC (its birth time, else its last change). */
+function madeAt(file: string): string | null {
+  try {
+    const st = statSync(file);
+    const ms = st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs;
+    return ms > 0 ? new Date(ms).toISOString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The files in a skill's folder besides SKILL.md, by path, a few levels down. */
+function skillFiles(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (d: string, depth: number) => {
+    if (depth > 3 || out.length >= CONNECTOR_LIMITS.files) return;
+    let entries;
+    try {
+      entries = readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.name.startsWith('.') || e.name === 'node_modules' || e.name === '__pycache__') continue;
+      const full = join(d, e.name);
+      if (e.isDirectory()) walk(full, depth + 1);
+      else if (e.isFile() && !(depth === 0 && e.name === 'SKILL.md')) out.push(relative(dir, full).replace(/\\/g, '/'));
+      if (out.length >= CONNECTOR_LIMITS.files) return;
+    }
+  };
+  walk(dir, 0);
+  return out.sort();
+}
+
+/** When git first had a path of a repo (its first commit that added it), or null outside git or uncommitted. */
+export type AddedAt = (file: string) => string | null;
+
+export function gitAddedAt(repo: string): AddedAt {
+  return (file) => {
+    try {
+      const out = execFileSync('git', ['log', '--diff-filter=A', '--format=%cI', '--', relative(repo, file)], { cwd: repo, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+      const dates = out.trim().split(/\r?\n/).filter(Boolean);
+      const first = dates[dates.length - 1];
+      return first ? new Date(first).toISOString() : null;
+    } catch {
+      return null;
+    }
+  };
 }
 
 /** The skills in a folder of skill folders (each with a SKILL.md), and a folder of command files. */
-function skillsIn(skillsDir: string, commandsDir: string | null, scope: ConnectorScope, plugin: string | null): ConnectorItem[] {
+function skillsIn(skillsDir: string, commandsDir: string | null, scope: ConnectorScope, plugin: string | null, addedAt: AddedAt = madeAt): ConnectorItem[] {
   const out: ConnectorItem[] = [];
   const named = (n: string) => (plugin ? `${plugin}:${n}` : n);
   for (const d of dirs(skillsDir)) {
     const file = join(skillsDir, d, 'SKILL.md');
     if (!existsSync(file)) continue;
-    const fm = readMd(file);
-    out.push(item({ kind: 'skill', name: named(fm.name || d), scope, plugin, description: fm.description || null }));
+    const text = readText(file);
+    const fm = text ? frontMatter(text) : {};
+    const files = skillFiles(join(skillsDir, d));
+    out.push(item({ kind: 'skill', name: named(fm.name || d), scope, plugin, description: fm.description || null, source: text, files: files.length ? files : null, addedAt: addedAt(file) ?? madeAt(file) }));
   }
   if (commandsDir) {
     for (const f of files(commandsDir, '.md')) {
-      const fm = readMd(join(commandsDir, f));
-      out.push(item({ kind: 'skill', name: named(f.slice(0, -3)), scope, plugin, description: fm.description || null }));
+      const file = join(commandsDir, f);
+      const text = readText(file);
+      const fm = text ? frontMatter(text) : {};
+      out.push(item({ kind: 'skill', name: named(f.slice(0, -3)), scope, plugin, description: fm.description || null, source: text, addedAt: addedAt(file) ?? madeAt(file) }));
     }
   }
   return out;
@@ -220,9 +308,25 @@ function dedupe(items: ConnectorItem[]): ConnectorItem[] {
     const k = `${i.kind}:${i.name.toLowerCase()}`;
     const had = by.get(k);
     if (!had) by.set(k, i);
-    else by.set(k, { ...had, uses: had.uses ?? i.uses, lastUsedAt: had.lastUsedAt ?? i.lastUsedAt, description: had.description ?? i.description });
+    else by.set(k, { ...had, uses: had.uses ?? i.uses, lastUsedAt: had.lastUsedAt ?? i.lastUsedAt, description: had.description ?? i.description, source: had.source ?? i.source });
   }
-  return [...by.values()].sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
+  return capSources([...by.values()].sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name)));
+}
+
+/** The order skills' text goes in when there's too much of it: the repo's and the PC's own first. */
+const SOURCE_FIRST: ConnectorScope[] = ['project', 'local', 'user', 'synced', 'plugin', 'builtin', 'claude.ai'];
+
+/** Each skill's text cut to its limit, and the inventory's to its total: what doesn't fit goes without. */
+function capSources(items: ConnectorItem[]): ConnectorItem[] {
+  let room = CONNECTOR_LIMITS.sourceTotal;
+  const keep = new Set<ConnectorItem>();
+  for (const i of [...items].filter((x) => x.source).sort((a, b) => SOURCE_FIRST.indexOf(a.scope) - SOURCE_FIRST.indexOf(b.scope))) {
+    const len = Math.min(i.source!.length, CONNECTOR_LIMITS.source);
+    if (len > room) continue;
+    room -= len;
+    keep.add(i);
+  }
+  return items.map((i) => (i.source ? (keep.has(i) ? { ...i, source: i.source.slice(0, CONNECTOR_LIMITS.source) } : { ...i, source: null }) : i));
 }
 
 export interface ScanHome {
@@ -302,9 +406,9 @@ export function scanUserConnectors(home: ScanHome = defaultHome()): ConnectorIte
 const samePath = (a: string, b: string) => a.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() === b.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
 /** What a repo adds for its sessions: its .claude skills and commands, its .mcp.json, this PC's servers for it. */
-export function scanProjectConnectors(repo: string, home: ScanHome = defaultHome()): ConnectorItem[] {
+export function scanProjectConnectors(repo: string, home: ScanHome = defaultHome(), addedAt: AddedAt = gitAddedAt(repo)): ConnectorItem[] {
   const items: ConnectorItem[] = [];
-  items.push(...skillsIn(join(repo, '.claude', 'skills'), join(repo, '.claude', 'commands'), 'project', null));
+  items.push(...skillsIn(join(repo, '.claude', 'skills'), join(repo, '.claude', 'commands'), 'project', null, addedAt));
   const mcp = readJson(join(repo, '.mcp.json'));
   items.push(...serversIn(mcp?.mcpServers, 'project', null));
   const cc = readJson(home.claudeJson);

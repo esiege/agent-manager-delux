@@ -1,9 +1,10 @@
 // What agents call, with a machine key: report and heartbeat (R-01, R-02, R-04, R-05).
 
-import { connectorInstallOrdersFor, requestStats, storeConnectorUses } from './connectors';
+import { connectorInstallOrdersFor, connectorUseDocs, countCorrection, INTERRUPTED, requestStats, storeConnectorUses } from './connectors';
 import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_LOST_AFTER_SECONDS,
+  isCorrection,
   LIMITS,
   maskSecrets,
   mergeUsage,
@@ -175,6 +176,14 @@ export const report: Handler = async (req, ctx) => {
     endedAt: state === 'stopped' ? (existing?.endedAt ?? now) : null,
     keyName: key.name,
   };
+  // The Connectors tab's numbers for a main session's request: a finished one's tokens, time and
+  // work, or a count of one the person cut off. A finished one's docs are kept on the agent, so a
+  // next prompt that pushes back on it counts there as a correction.
+  const mainRequest = ended && !agent.parentId;
+  const request = mainRequest && ended.outcome === 'finished' ? requestStats(input, ended.startedAt, at, Boolean(workResult?.commit)) : mainRequest && ended.outcome === 'interrupted' ? INTERRUPTED : null;
+  const corrects = input.turn === 'start' && !ended && !agent.parentId && existing?.lastRequest && isCorrection(prompt) ? existing.lastRequest : null;
+  if (request?.requests) agent.lastRequest = { ids: connectorUseDocs(agent.project, agent.machine, input.connectors ?? [], at, true).map((d) => d.id), at };
+  else if (input.turn === 'start' || existing?.lastRequest) agent.lastRequest = input.turn === 'start' ? null : existing!.lastRequest;
 
   const event: AgentEvent = {
     id: randomUUID(),
@@ -230,9 +239,8 @@ export const report: Handler = async (req, ctx) => {
     // Test runs it made, for the Tests tab. Best effort: losing one never fails the report.
     if (input.tests?.length) await storeTestRuns(ctx, agent, input.tests, (loop ?? afterRun)?.name ?? null, now).catch(() => {});
     // Skills and MCP servers it used, for the Connectors tab. Best effort too.
-    // A main session's finished request also counts for the effectiveness numbers.
-    const request = ended && ended.outcome === 'finished' && !agent.parentId ? requestStats(input, ended.startedAt, at, Boolean(workResult?.commit)) : null;
     if (input.connectors?.length || request) await storeConnectorUses(ctx, agent, input.connectors ?? [], (loop ?? afterRun)?.name ?? null, at, request).catch(() => {});
+    if (corrects) await countCorrection(ctx, corrects, at).catch(() => {});
     await notify(ctx, existing, agent, publicOrigin(req, ctx.env));
   }
   const body: ReportResponse = {

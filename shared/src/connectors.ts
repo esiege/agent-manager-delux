@@ -1,8 +1,11 @@
 // The Connectors tab: the skills, plugins and MCP servers the PCs' Claude Code sessions have, and
 // how much the sessions use them. agentctl scans each PC's Claude Code setup (its own skills, the
 // plugins and what they bring, the MCP servers it knows) and counts the uses it reads in the
-// transcripts: a Skill call or a slash command, an mcp__<server>__<tool> call. Only names,
-// descriptions and kinds go up: never a server's command line, URL or environment.
+// transcripts: a Skill call or a slash command, an mcp__<server>__<tool> call. Names, descriptions
+// and kinds go up, and a skill's own text (its SKILL.md, secrets masked) so the tab can show it:
+// never a server's command line, URL or environment.
+
+import { maskSecrets } from './mask';
 
 export const CONNECTOR_KINDS = ['skill', 'plugin', 'mcp'] as const;
 export type ConnectorKind = (typeof CONNECTOR_KINDS)[number];
@@ -31,6 +34,25 @@ export interface ConnectorItem {
   /** What Claude Code itself counted on this PC (~/.claude.json), all time. */
   uses: number | null;
   lastUsedAt: string | null;
+  /** When it was added: a repo's skill, when git first had it; others, when its file was made. */
+  addedAt?: string | null;
+  /** A skill's own text (its SKILL.md, or the command's file), cut at CONNECTOR_LIMITS.source. */
+  source?: string | null;
+  /** The other files in a skill's folder, by path. */
+  files?: string[] | null;
+  /** In GET /connectors, which leaves `source` out: whether GET /connectors/source has it. */
+  hasSource?: boolean;
+}
+
+/** GET /api/v1/connectors/source?key=&project=: a skill's text, as each PC that has it has it. */
+export interface ConnectorSource {
+  machine: string;
+  project: string | null;
+  scope: ConnectorScope;
+  name: string;
+  source: string;
+  files: string[] | null;
+  addedAt: string | null;
 }
 
 /** POST /api/v1/connectors/inventory: what one PC has, for all its sessions (project null) or a repo's. */
@@ -66,6 +88,30 @@ export interface RequestStats {
   /** The test runs in them, and how many failed. */
   testRuns?: number;
   testsFailed?: number;
+  /** Their steps (replies from the model), tool calls, and the tool calls that came back with an error. */
+  steps?: number;
+  toolCalls?: number;
+  toolErrors?: number;
+  /** Those the person's next prompt pushed back on ("no, ...", "that broke ..."): isCorrection. */
+  corrected?: number;
+  /** Requests the person cut off (Esc, or a new prompt) before they finished: not in `requests`. */
+  interrupted?: number;
+}
+
+/** What a request did, read from its transcript: sent with the report that ends it. */
+export interface RequestWork {
+  steps: number;
+  toolCalls: number;
+  toolErrors: number;
+}
+
+const CORRECTION =
+  /^\s*(?:no\b|nope\b|nah\b|wrong\b|incorrect\b|undo\b|revert\b|stop\b|wait\b|actually\b|hmm+\b|ugh\b)|\b(?:that(?:'s| is) (?:not|wrong)|not what i|didn'?t (?:work|fix|help)|doesn'?t (?:work|look right)|isn'?t (?:working|right|fixed)|still (?:broken|failing|wrong|not|doesn'?t|isn'?t|the same|happening|there)|you broke|(?:it|that|this) broke|broke (?:it|the)|why did you|i (?:said|asked|told you)|try again|that'?s worse|go back|put it back|you (?:missed|forgot|ignored))/i;
+
+/** The person's prompt pushes back on the request before it: a correction, not a new ask. */
+export function isCorrection(prompt: string | null | undefined): boolean {
+  if (!prompt) return false;
+  return CORRECTION.test(prompt.slice(0, 400));
 }
 
 /** The key of a project's day of all requests, the baseline a connector's requests are set against. */
@@ -118,6 +164,11 @@ export const CONNECTOR_LIMITS = {
   usesPerReport: 60,
   sessions: 50,
   note: 2000,
+  /** A skill's own text. */
+  source: 24_000,
+  /** All the skills' text in one inventory. */
+  sourceTotal: 600_000,
+  files: 40,
 } as const;
 
 /** How long a day's uses are kept. */
@@ -153,6 +204,7 @@ export function readConnectorItems(raw: unknown, warnings: string[]): ConnectorI
     return [];
   }
   const items: ConnectorItem[] = [];
+  let sourceTotal = 0;
   for (const entry of raw.slice(0, CONNECTOR_LIMITS.items)) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
     const e = entry as Record<string, unknown>;
@@ -161,7 +213,12 @@ export function readConnectorItems(raw: unknown, warnings: string[]): ConnectorI
     const name = cut(e.name, CONNECTOR_LIMITS.name);
     if (!kind || !scope || !name) continue;
     const uses = typeof e.uses === 'number' && Number.isFinite(e.uses) && e.uses >= 0 ? Math.round(e.uses) : null;
-    const last = typeof e.lastUsedAt === 'string' && !Number.isNaN(Date.parse(e.lastUsedAt)) ? new Date(e.lastUsedAt).toISOString() : null;
+    const date = (v: unknown) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
+    const last = date(e.lastUsedAt);
+    const room = CONNECTOR_LIMITS.sourceTotal - sourceTotal;
+    const source = kind === 'skill' && typeof e.source === 'string' && e.source.trim() && room > 0 ? maskSecrets(e.source.slice(0, Math.min(CONNECTOR_LIMITS.source, room))) : null;
+    sourceTotal += source?.length ?? 0;
+    const files = Array.isArray(e.files) ? e.files.filter((f): f is string => typeof f === 'string' && f.trim() !== '').map((f) => f.slice(0, 200)).slice(0, CONNECTOR_LIMITS.files) : null;
     items.push({
       kind,
       name,
@@ -173,6 +230,9 @@ export function readConnectorItems(raw: unknown, warnings: string[]): ConnectorI
       enabled: typeof e.enabled === 'boolean' ? e.enabled : null,
       uses,
       lastUsedAt: last,
+      addedAt: date(e.addedAt),
+      source,
+      files: files?.length ? files : null,
     });
   }
   if (raw.length > CONNECTOR_LIMITS.items) warnings.push(`Only the first ${CONNECTOR_LIMITS.items} items were kept`);

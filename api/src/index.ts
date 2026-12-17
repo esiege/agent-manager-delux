@@ -32,7 +32,7 @@ import { askLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopD
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, deleteReleaseNote, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from './handlers/releases';
 import { linkFeedbackTasks } from './handlers/feedbackTasks';
-import { ackConnectorInstall, addConnectorInstall, addConnectorInventory, cancelConnectorInstall, listConnectors, setConnectorNote } from './handlers/connectors';
+import { ackConnectorInstall, addConnectorInstall, addConnectorInventory, cancelConnectorInstall, connectorSource, listConnectors, setConnectorNote } from './handlers/connectors';
 import { deleteBottleneckReport, listBottleneckReports, runBottleneckReport } from './handlers/bottlenecks';
 import { addTestCatalog, addTestLog, addTestRuns, describeTests, listTestCases, listTestRuns, setTestDescriptions, testCase, testLog } from './handlers/testRuns';
 import { addAssetPart, assetFile, assetFolder, assetProject, assetVersion, assetFromFeedback, createAsset, deleteAsset, finishAsset, listAssets, moveAsset, updateAsset } from './handlers/assets';
@@ -245,6 +245,7 @@ register('runBottleneckReport', 'POST', 'v1/bottlenecks', runBottleneckReport);
 register('deleteBottleneckReport', 'POST', 'v1/bottlenecks/delete', deleteBottleneckReport);
 
 register('listConnectors', 'GET', 'v1/connectors', listConnectors);
+register('connectorSource', 'GET', 'v1/connectors/source', connectorSource);
 register('addConnectorInventory', 'POST', 'v1/connectors/inventory', addConnectorInventory);
 register('setConnectorNote', 'POST', 'v1/connectors/note', setConnectorNote);
 register('addConnectorInstall', 'POST', 'v1/connectors/install', addConnectorInstall);

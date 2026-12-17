@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { OWNER_WRITE_HEADER, type ConnectorsResponse, type CreateKeyResponse, type HeartbeatResponse } from '@agent-manager-delux/shared';
+import { OWNER_WRITE_HEADER, type ConnectorSource, type ConnectorsResponse, type CreateKeyResponse, type HeartbeatResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
-import { ackConnectorInstall, addConnectorInstall, addConnectorInventory, listConnectors, setConnectorNote } from '../src/handlers/connectors';
+import { ackConnectorInstall, addConnectorInstall, addConnectorInventory, connectorSource, listConnectors, setConnectorNote } from '../src/handlers/connectors';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
@@ -101,5 +101,37 @@ describe('adding connectors', () => {
     const { usage } = await list();
     expect(usage.find((u) => u.key === 'skill:deploy')).toMatchObject({ requests: 1, tokens: 160, seconds: 120, committed: 0 });
     expect(usage.find((u) => u.key === 'all:requests')).toMatchObject({ requests: 1, tokens: 160 });
+  });
+
+  it('counts the work, a correction in the next prompt, and a request cut off', async () => {
+    const base = { agentId: 'pc/claude/s2', kind: 'claude-code', machine: 'pc', name: 's2', project: 'Game' };
+    const send = (body: object) => call(report, 'POST', '/api/v1/report', { key, body: { ...base, ...body } });
+    await send({ state: 'working', turn: 'start', prompt: 'add the boss' });
+    clock = new Date(clock.getTime() + 60_000);
+    await send({ state: 'idle', turn: 'end', work: { steps: 8, toolCalls: 6, toolErrors: 2 }, connectors: [{ kind: 'skill', name: 'deploy', calls: 1 }] });
+    clock = new Date(clock.getTime() + 60_000);
+    await send({ state: 'working', turn: 'start', prompt: "No, that broke the menu. Put it back" });
+    clock = new Date(clock.getTime() + 30_000);
+    // A new prompt before it finished: cut off.
+    await send({ state: 'working', turn: 'start', prompt: 'thanks, now add a door' });
+    const { usage } = await list();
+    expect(usage.find((u) => u.key === 'skill:deploy')).toMatchObject({ requests: 1, steps: 8, toolCalls: 6, toolErrors: 2, corrected: 1 });
+    expect(usage.find((u) => u.key === 'all:requests')).toMatchObject({ requests: 1, corrected: 1, interrupted: 1 });
+  });
+});
+
+describe("a skill's source", () => {
+  it('keeps the text out of the list and serves it on its own, masked, each version once', async () => {
+    const skill = { kind: 'skill', name: 'deploy', scope: 'project', source: '---\nname: deploy\n---\nRun it with token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789', files: ['run.sh'], addedAt: '2026-12-01T00:00:00Z' };
+    await call(addConnectorInventory, 'POST', '/api/v1/connectors/inventory', { key, body: { machine: 'pc', project: 'Game', items: [skill] } });
+    await call(addConnectorInventory, 'POST', '/api/v1/connectors/inventory', { key, body: { machine: 'pc2', project: 'Game', items: [skill] } });
+    const res = await list();
+    expect(res.inventories[0]!.items[0]).toMatchObject({ hasSource: true, addedAt: '2026-12-01T00:00:00.000Z' });
+    expect(res.inventories[0]!.items[0]).not.toHaveProperty('source');
+    const got = (await call(connectorSource, 'GET', '/api/v1/connectors/source?key=skill:deploy&project=Game', { owner: true })).body as { sources: ConnectorSource[] };
+    expect(got.sources).toHaveLength(1);
+    expect(got.sources[0]).toMatchObject({ project: 'Game', files: ['run.sh'] });
+    expect(got.sources[0]!.source).not.toContain('abcdefghijklmnop');
+    expect((await call(connectorSource, 'GET', '/api/v1/connectors/source?key=mcp:x', { owner: true })).status).toBe(400);
   });
 });

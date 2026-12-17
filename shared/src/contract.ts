@@ -241,6 +241,8 @@ export interface ReportInput {
   tests?: import('./testRuns').TestRunInput[];
   /** Skills and MCP servers it used since its last report (the Connectors tab), read from the transcript with the usage. */
   connectors?: import('./connectors').ConnectorUseInput[];
+  /** Steps, tool calls and tool errors since its last report that carried usage, read with it. */
+  work?: import('./connectors').RequestWork;
   link?: string | null;
   /** A permission prompt or question the session is stopped on now, which the owner can resolve from the UI. */
   permission?: PermissionAsk;
@@ -713,6 +715,8 @@ export interface Agent {
    * reports outside a run, and its sub-agents', count for that loop for a while (loopAttribution.ts).
    */
   loopRan?: { id: string; at: string } | null;
+  /** The Connectors tab's day docs its last finished request counted in, so a correction in the next prompt counts there too. */
+  lastRequest?: { ids: string[]; at: string } | null;
 }
 
 /** An agent as the UI sees it: with its derived state. */
