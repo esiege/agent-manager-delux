@@ -715,17 +715,41 @@ export const cancelReleaseRequest: Handler = async (req, ctx) => {
 };
 
 /**
- * GET /api/v1/releases/incoming[?game=<name>], as the owner or with a key: the releases the person
- * asked for (Request one now) that haven't gone out, each with where it is and a guess of when it
- * will be out (estimateIncoming), soonest first.
+ * The games whose cadence can make a release due by itself (scheduled, or a count of stories): those
+ * with settings of their own that aren't manual, and, when the default isn't manual, the games that
+ * have released without settings of their own.
+ */
+async function cadenceGames(ctx: Ctx): Promise<string[]> {
+  const records = await ctx.store.getReleaseSettings();
+  const own = records.filter((r) => r.game.trim());
+  const games = new Map<string, string>();
+  for (const r of own) if (r.values.cadence !== 'manual') games.set(fold(r.game), r.game);
+  const fallback = records.find((r) => !r.game.trim());
+  if (fallback && fallback.values.cadence !== 'manual') {
+    const named = new Set(own.map((r) => fold(r.game)));
+    for (const r of await ctx.store.listReleases(MAX_RELEASES)) {
+      if (!r.project || r.product || releaseTypeOf(r) !== 'game' || named.has(fold(r.project))) continue;
+      if (!games.has(fold(r.project))) games.set(fold(r.project), r.project);
+    }
+  }
+  return [...games.values()];
+}
+
+/**
+ * GET /api/v1/releases/incoming[?game=<name>], as the owner or with a key: the releases that haven't
+ * gone out yet, those the person asked for (Request one now) and those the game's cadence says are
+ * due (a scheduled time passed, or enough stories), each with where it is and a guess of when it will
+ * be out (estimateIncoming), soonest first.
  */
 export const listIncomingReleases: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
   const only = query(req).get('game')?.trim();
   const now = ctx.now();
-  const asked = (await ctx.store.listTaskProjects()).filter((p) => p.releaseRequest && (!only || fold(p.project) === fold(only)));
+  const wanted = (game: string) => !only || fold(game) === fold(only);
+  const asked = (await ctx.store.listTaskProjects()).filter((p) => p.releaseRequest && wanted(p.project)).map((p) => p.project);
+  const scheduled = (await cadenceGames(ctx)).filter((g) => wanted(g) && !asked.some((a) => fold(a) === fold(g)));
   const incoming: IncomingRelease[] = [];
-  if (asked.length) {
+  if (asked.length || scheduled.length) {
     const [loops, tasks] = await Promise.all([ctx.store.listLoops(500), ctx.store.listTasks(TASK_LIMITS.listed)]);
     // Requested releases that went out: the owner's release tasks, done, the latest first.
     const done = tasks
@@ -733,18 +757,25 @@ export const listIncomingReleases: Handler = async (req, ctx) => {
       .sort((a, b) => b.doneAt!.localeCompare(a.doneAt!))
       .slice(0, RELEASE_WORK_SAMPLES);
     const workMinutes = releaseWorkMinutes(done);
-    for (const p of asked) {
-      const plan = await planFor(ctx, p.project, null);
-      if (!plan.requested) continue;
-      const found = plan.requested.task ? await ctx.store.getTask(taskId(p.project, plan.requested.task)) : null;
-      const task = found
-        ? { key: found.key, status: found.status, agentName: found.agentName, loop: found.loop ?? null, startedAt: found.status === 'new' ? null : found.startedAt, note: found.note }
-        : null;
-      const estimate = estimateIncoming({ request: plan.requested, task, loops: loops.filter((l) => fold(l.project) === fold(p.project)), workMinutes, now });
-      incoming.push({ game: p.project, request: plan.requested, next: plan.next, storiesSince: plan.storiesSince, task, ...estimate });
+    for (const game of [...asked, ...scheduled]) {
+      const plan = await planFor(ctx, game, null);
+      if (!plan.due) continue;
+      const loopsOf = loops.filter((l) => fold(l.project) === fold(game));
+      if (plan.requested) {
+        const found = plan.requested.task ? await ctx.store.getTask(taskId(game, plan.requested.task)) : null;
+        const task = found
+          ? { key: found.key, status: found.status, agentName: found.agentName, loop: found.loop ?? null, startedAt: found.status === 'new' ? null : found.startedAt, note: found.note }
+          : null;
+        const estimate = estimateIncoming({ request: plan.requested, task, loops: loopsOf, workMinutes, now });
+        incoming.push({ game, reason: 'requested', request: plan.requested, dueSince: plan.requested.at, next: plan.next, storiesSince: plan.storiesSince, task, ...estimate });
+      } else if (plan.settings.cadence !== 'manual') {
+        const estimate = estimateIncoming({ request: null, task: null, loops: loopsOf, workMinutes, now });
+        incoming.push({ game, reason: plan.settings.cadence, request: null, dueSince: plan.dueSince ?? null, next: plan.next, storiesSince: plan.storiesSince, task: null, ...estimate });
+      }
     }
   }
-  incoming.sort((a, b) => (a.eta ?? '￿').localeCompare(b.eta ?? '￿') || a.request.at.localeCompare(b.request.at));
+  const since = (i: IncomingRelease) => i.dueSince ?? now.toISOString();
+  incoming.sort((a, b) => (a.eta ?? '\uffff').localeCompare(b.eta ?? '\uffff') || since(a).localeCompare(since(b)));
   const body: IncomingReleasesResponse = { now: now.toISOString(), incoming };
   return ok(body);
 };
