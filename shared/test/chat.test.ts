@@ -91,3 +91,31 @@ describe('throttledText', () => {
     }
   });
 });
+
+describe('releases in chat', () => {
+  const release = (id: string, version: string, at: string) =>
+    ({ id, version, url: 'https://example.test/r', type: 'game', title: null, product: null, agentName: 'Lead', notes: 'Faster vans.', releasedAt: at, createdAt: at }) as unknown;
+  const state = {
+    project: 'Game',
+    agents: [],
+    loops: [],
+    tasks: [],
+    feedback: [],
+    releases: [release('r1', '0.30.0', '2026-12-01T10:00:00Z'), release('r2', '0.31.0', '2026-12-10T10:00:00Z')],
+    releaseRequest: { at: '2026-12-16T09:00:00Z', by: 'owner', task: 'T-9', taskStatus: 'doing' },
+  } as unknown as ChatState;
+
+  it('lists them newest first with their tags, and the release asked for', () => {
+    const facts = chatFacts(state, 0);
+    expect(facts).toContain('Requested and not out yet');
+    expect(facts).toContain('[[task:T-9]] is in progress');
+    expect(facts.indexOf('[[release:r2]] 0.31.0')).toBeLessThan(facts.indexOf('[[release:r1]] 0.30.0'));
+  });
+
+  it('resolves a release tag by id or version', () => {
+    expect(chatRefs('[[release:r1]] and [[release:v0.31.0]]', state, 0)).toEqual([
+      { kind: 'release', id: 'r1', label: '0.30.0', status: 'Game', detail: null },
+      { kind: 'release', id: 'r2', label: '0.31.0', status: 'Game', detail: null },
+    ]);
+  });
+});

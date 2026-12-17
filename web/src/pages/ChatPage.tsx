@@ -13,7 +13,7 @@ import {
   CHAT_TASK_FIELDS,
   CHAT_WHERE,
   chatWaiting,
-  chatUnread,
+  chatUnreadCount,
   chatChangesIn,
   type ChatPending,
   TASK_PRIORITY_LABEL,
@@ -65,7 +65,7 @@ import {
   Typography,
   UnstyledButton,
 } from '@mantine/core';
-import { IconCloud, IconPlug, IconDownload, IconFile, IconLayoutKanban, IconMessageQuestion, IconPencil, IconPhoto, IconPlayerStopFilled, IconPlus, IconRobot, IconSend, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
+import { IconCloud, IconPlug, IconDownload, IconFile, IconLayoutKanban, IconMessageQuestion, IconPencil, IconPhoto, IconPlayerStopFilled, IconPlus, IconRobot, IconRocket, IconSend, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
@@ -224,6 +224,8 @@ function ChatTag({ chip, project, children }: { chip: ChatRef; project: string; 
       return badge(`/feedback?${new URLSearchParams({ id: chip.id })}`, 'orange', <IconMessageQuestion size={11} aria-hidden />);
     case 'asset':
       return badge('/assets', 'grape', <IconFile size={11} aria-hidden />);
+    case 'release':
+      return badge(`/releases?${new URLSearchParams({ id: chip.id })}`, 'green', <IconRocket size={11} aria-hidden />);
     case 'loop':
       return <LoopTag loop={{ id: chip.id, name: chip.label, project }} label={String(children)} tip={tip} />;
   }
@@ -940,7 +942,8 @@ export function ChatPage() {
   const thread = threads.find((t) => t.id === threadId) ?? null;
   // Read here, before a poll brings it: thread id to when.
   const [readNow, setReadNow] = useState<Record<string, string>>({});
-  const unread = (t: ChatThread) => chatUnread(readNow[t.id] && (!t.seenAt || readNow[t.id]! > t.seenAt) ? { ...t, seenAt: readNow[t.id] } : t);
+  const unreadCount = (t: ChatThread) => chatUnreadCount(readNow[t.id] && (!t.seenAt || readNow[t.id]! > t.seenAt) ? { ...t, seenAt: readNow[t.id] } : t);
+  const unread = (t: ChatThread) => unreadCount(t) > 0;
   const openUnread = thread && unread(thread) ? thread : null;
   // The open chat with an answer not read yet: read, once the page is in view.
   useEffect(() => {
@@ -1222,11 +1225,15 @@ export function ChatPage() {
                     style={{ flex: 1, minWidth: 0, borderRadius: 'var(--mantine-radius-sm)' }}
                     bg={t.id === threadId ? 'var(--mantine-primary-color-light)' : undefined}
                   >
-                    <Group gap={6} wrap="nowrap">
-                      {unread(t) && t.id !== threadId && <Box className="am-chat-unread" aria-label="Unread answer" />}
+                    <Group gap={6} wrap="nowrap" justify="space-between">
                       <Text size="sm" truncate fw={t.id === threadId || unread(t) ? 600 : 400}>
                         {t.title}
                       </Text>
+                      {unread(t) && t.id !== threadId && (
+                        <Badge size="xs" color="red" radius="xl" px={5} miw={16} style={{ flexShrink: 0 }} aria-label={`${unreadCount(t)} unread`}>
+                          {unreadCount(t)}
+                        </Badge>
+                      )}
                     </Group>
                     <Text size="xs" c="dimmed">
                       {chatWaiting(t).length ? 'Waiting for an answer…' : ago(t.updatedAt)}

@@ -7,7 +7,9 @@
 
 import { connectorSpecLabel, readConnectorSpec } from './connectors';
 import type { Asset } from './assets';
-import type { Agent, Feedback, FeedbackMedia, Loop } from './contract';
+import type { Agent, Feedback, FeedbackMedia, Loop, Release } from './contract';
+import { RELEASE_TYPE_LABEL, releasedAtOf, releaseTypeOf } from './contract';
+import type { ReleaseRequest } from './releaseSettings';
 import { effectiveState } from './state';
 import { WORK_TYPES, type WorkType } from './contract';
 import { TASK_POINTS, TASK_PRIORITIES, TASK_PRIORITY_LABEL, TASK_STATUSES, TASK_STATUS_LABEL, type TaskPoints, type TaskPriority, type TaskStatus, type TaskSummary } from './tasks';
@@ -58,7 +60,7 @@ export function chatWaiting(t: Pick<ChatThread, 'pending' | 'alongside'>): ChatP
 /** The answerer's name for a question asked in the cloud, where a PC's name goes otherwise. */
 export const CHAT_CLOUD = 'cloud';
 
-export const CHAT_TAG_KINDS = ['task', 'loop', 'agent', 'feedback', 'asset'] as const;
+export const CHAT_TAG_KINDS = ['task', 'loop', 'agent', 'feedback', 'asset', 'release'] as const;
 export type ChatTagKind = (typeof CHAT_TAG_KINDS)[number];
 
 /** What a tag in an answer stands for, as the manager knew it when the answer came. */
@@ -262,12 +264,15 @@ export interface ChatThread {
   seenAt?: string;
 }
 
-/** An answer came that the person hasn't read. */
-export function chatUnread(t: ChatThread): boolean {
-  if (!t.seenAt) return false;
-  const last = t.messages.filter((m) => m.role === 'agent').at(-1);
-  return !!last && last.at > t.seenAt;
+/** How many answers came that the person hasn't read. */
+export function chatUnreadCount(t: ChatThread): number {
+  const seen = t.seenAt;
+  if (!seen) return 0;
+  return t.messages.filter((m) => m.role === 'agent' && m.at > seen).length;
 }
+
+/** An answer came that the person hasn't read. */
+export const chatUnread = (t: ChatThread): boolean => chatUnreadCount(t) > 0;
 
 /** GET /chat/unread: chats with an answer not read yet, in all and by project. */
 export interface ChatUnreadResponse {
@@ -426,7 +431,7 @@ export interface ChatAnswerInput {
 
 // ---- Tags ----
 
-const TAG = /\[\[(task|loop|agent|feedback|asset):([^\]|\n]{1,120})(?:\|([^\]\n]{1,120}))?\]\]/g;
+const TAG = /\[\[(task|loop|agent|feedback|asset|release):([^\]|\n]{1,120})(?:\|([^\]\n]{1,120}))?\]\]/g;
 
 export interface ChatTagMatch {
   kind: ChatTagKind;
@@ -633,6 +638,9 @@ export interface ChatState {
   assets?: Asset[];
   /** Where new asset files go. */
   assetStorage?: 'manager' | 'drive';
+  /** The project's releases (the Releases tab), and the release the person asked for that hasn't gone out. */
+  releases?: Release[];
+  releaseRequest?: (ReleaseRequest & { taskStatus: TaskStatus | null }) | null;
 }
 
 /** The refs an answer's tags stand for; tags the state doesn't know are left out (the page shows them as text). */
@@ -666,6 +674,11 @@ function resolve(tag: ChatTagMatch, state: ChatState, now: number): ChatRef | nu
     case 'feedback': {
       const f = state.feedback.find((x) => x.id === tag.id);
       return f ? { kind: 'feedback', id: f.id, label: f.title, status: f.status } : null;
+    }
+    case 'release': {
+      const all = state.releases ?? [];
+      const r = all.find((x) => x.id === tag.id) ?? all.find((x) => fold(x.version) === fold(tag.id).replace(/^v/, '') || fold(`v${x.version}`) === fold(tag.id));
+      return r ? { kind: 'release', id: r.id, label: r.product ? `${r.product} ${r.version}` : r.version, status: RELEASE_TYPE_LABEL[releaseTypeOf(r)], detail: r.title } : null;
     }
     case 'asset': {
       const ready = (state.assets ?? []).filter((x) => x.status === 'ready');
@@ -752,8 +765,36 @@ export function chatFacts(state: ChatState, now: number): string {
   if (!asks.length) lines.push('None.');
   for (const f of asks.slice(0, 30)) lines.push(`- [[feedback:${f.id}]] "${clip(f.title, 120)}" from ${f.agentName}: ${f.status}, asked ${when(f.createdAt)}`);
 
+  lines.push('', ...releaseFacts(state));
   lines.push('', ...assetFacts(state));
   return lines.join('\n');
+}
+
+/** Releases listed, newest first. */
+const RELEASES_LISTED = 15;
+
+/** The Releases tab: what went out, and the release asked for that hasn't yet. */
+function releaseFacts(state: ChatState): string[] {
+  const lines = ['### Releases (the Releases tab), newest first'];
+  const ask = state.releaseRequest;
+  if (ask) {
+    lines.push(
+      `Requested and not out yet: the person asked for a release ${when(ask.at)} (Request one now)` +
+        (ask.task ? `, task [[task:${ask.task}]]${ask.taskStatus ? ` is ${TASK_STATUS_LABEL[ask.taskStatus].toLowerCase()}` : ''}` : '') +
+        '. The Releases tab shows it as incoming until an agent announces the release.',
+    );
+  }
+  const releases = [...(state.releases ?? [])].sort((a, b) => releasedAtOf(b).localeCompare(releasedAtOf(a)));
+  if (!releases.length) lines.push(ask ? 'None announced yet.' : 'None.');
+  for (const r of releases.slice(0, RELEASES_LISTED)) {
+    const name = r.product ? `${r.product} ${r.version}` : r.version;
+    lines.push(
+      `- [[release:${r.id}]] ${name} (${RELEASE_TYPE_LABEL[releaseTypeOf(r)].toLowerCase()})${r.title ? ` "${clip(r.title, 80)}"` : ''}, released ${when(releasedAtOf(r))} by ${r.agentName}` +
+        `${r.url ? `, at ${r.url}` : ''}${r.notes ? `; notes: ${clip(r.notes, 200)}` : ''}`,
+    );
+  }
+  if (releases.length > RELEASES_LISTED) lines.push(`(${releases.length - RELEASES_LISTED} older releases not listed)`);
+  return lines;
 }
 
 /** The Assets tab: what's there, and how the person and agents add and fetch files. */
