@@ -230,9 +230,29 @@ export function mergeLockJobs(loops: readonly Loop[], history: readonly LockJob[
     byId.set(h.id, l ? { ...h, loop: l.name, project: l.project, machine: l.machine } : h);
   }
   for (const l of loops) {
-    for (const j of l.jobs ?? []) byId.set(j.id, { ...j, loopId: l.id, loop: l.name, project: l.project, machine: l.machine });
+    for (const j of l.jobs ?? []) {
+      // An end the history has and the loop's copy lost (see settleLoopJobs) stays.
+      if (!j.endedAt && byId.get(j.id)?.endedAt) continue;
+      byId.set(j.id, { ...j, loopId: l.id, loop: l.name, project: l.project, machine: l.machine });
+    }
   }
   return [...byId.values()];
+}
+
+/**
+ * The loop with the end of any job its own list still has open but the history says ended. The loop
+ * is one document many calls rewrite whole: one that read it before the job's end came writes the
+ * job back as running. The history keeps each job on its own, so it keeps the end.
+ */
+export function settleLoopJobs<T extends Pick<Loop, 'jobs'>>(loop: T, history: ReadonlyMap<string, Pick<LoopJob, 'state' | 'startedAt' | 'endedAt'>>): T {
+  if (!loop.jobs?.some((j) => !j.endedAt && history.get(j.id)?.endedAt)) return loop;
+  return {
+    ...loop,
+    jobs: loop.jobs.map((j) => {
+      const h = history.get(j.id);
+      return !j.endedAt && h?.endedAt ? { ...j, state: h.state, startedAt: j.startedAt ?? h.startedAt, endedAt: h.endedAt } : j;
+    }),
+  };
 }
 
 /** A job with the lock it counts as, once the person's names are given. */

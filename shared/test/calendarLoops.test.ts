@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calendarParticipants, loopOpenJob, loopRunGoing, type Agent, type CalendarEvent, type Loop } from '../src';
+import { calendarParticipants, loopOpenJob, loopRunGoing, mergeLockJobs, settleLoopJobs, type Agent, type CalendarEvent, type Loop } from '../src';
 
 const now = Date.parse('2026-12-17T19:00:00Z');
 const at = (hhmm: string) => `2026-12-17T${hhmm}:00.000Z`;
@@ -20,6 +20,14 @@ describe('the Events tab and the Loops tab agree on loops', () => {
     const l = loop({ jobs: [{ id: 'j', runId: 'r1', name: 'Build', state: 'running', queuedAt: at('15:12'), startedAt: at('15:45'), endedAt: null }] as Loop['jobs'] });
     expect(loopOpenJob(l, now)?.name).toBe('Build');
     expect(calendarParticipants(event, [l], [agent], now)[0]).toMatchObject({ state: 'busy', why: 'Its Build job is still going' });
+  });
+
+  it("takes a job's end from the history when the loop's copy lost it", () => {
+    const l = loop({ jobs: [{ id: 'j', runId: 'r1', name: 'Build', state: 'running', queuedAt: at('15:12'), startedAt: at('15:45'), endedAt: null }] as Loop['jobs'] });
+    const settled = settleLoopJobs(l, new Map([['j', { state: 'failed' as const, startedAt: at('15:45'), endedAt: at('15:47') }]]));
+    expect(settled.jobs![0]).toMatchObject({ state: 'failed', endedAt: at('15:47') });
+    expect(loopOpenJob(settled, now)).toBeNull();
+    expect(mergeLockJobs([l], [{ ...settled.jobs![0]!, loopId: 'l1', loop: 'Task loop', project: null, machine: 'pc' }])[0]!.endedAt).toBe(at('15:47'));
   });
 
   it('is idle when the last run and its jobs are done', () => {
