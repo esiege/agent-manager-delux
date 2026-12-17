@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **42** · Updated: **2026-12-16**
+Instructions version: **43** · Updated: **2026-12-16**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 43 · 2026-12-16
+
+- **Write project skills, and add what the work needs.** The new **Connectors** tab shows each project's skills (`.claude/skills/<name>/SKILL.md` in the repo), the plugins and MCP servers the PCs have, how much sessions use each, and whether the requests that use a skill go better (fewer tokens and minutes, more commits, fewer failed test runs) than the project's others. **When you find yourself repeating, or being told again, how something is done in this project (building, running the tests, deploying, a release checklist, a convention), write it down as a skill:** `agentctl connectors add skill <name> --description "<when a session should use it>" --file <notes.md>` (or `--body "<steps>"`) writes it into the repo; commit it. Loops especially: a step your runs keep re-learning is a skill. A plugin or an MCP server the work needs: `agentctl connectors add plugin <name> --source <owner/repo>` or `agentctl connectors add mcp <name> --url <url>` has the PCs add it (with messages on; never pass keys). Each session's start sends this PC's skills, plugins and servers to the tab by itself. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 42 · 2026-12-16
 

@@ -267,6 +267,12 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       The Connectors tab: the skills, plugins and MCP servers this PC's Claude Code has.
   agentctl connectors scan [--repo <folder>] [--game <name>] [--force]
       Sends them now (names, descriptions and kinds only). Each session's start does it by itself.
+  agentctl connectors add skill <name> --description "<when to use it>" (--file <notes.md> | --body "<steps>") [--every-pc]
+      Writes a project skill into this repo's .claude/skills for you to commit: do it when you keep
+      repeating, or being told, how something is done here. --every-pc: for every session on every PC.
+  agentctl connectors add plugin <name>[@<marketplace>] [--source <owner/repo>] [--game <name> | --every-pc]
+  agentctl connectors add mcp <name> (--url <https url> | --command <cmd> [--arg <a>]...) [--game <name> | --every-pc]
+      Has the PCs add a plugin or an MCP server (only with messages on; never pass keys).
   agentctl tests [list] [--game <name>] [--days <n>] [--json]
       The Tests tab: test runs agents made. Runs in your own shell are picked up by themselves.
   agentctl tests add "<command>" [--output <file>] [--passed <n>] [--failed <n>] [--duration <seconds>] [--job <id>] [--lock <name>] [--game <name>]
@@ -2589,7 +2595,12 @@ async function main(argv: string[]): Promise<number> {
         });
         return 0;
       case 'connectors':
-        await connectorsCommand(args, loadConfig, () => findCallingSession().project ?? null);
+        await connectorsCommand(
+          args,
+          loadConfig,
+          () => findCallingSession().project ?? null,
+          () => findCallingSession().name,
+        );
         return 0;
       case 'perf':
         await perfCommand(positional, flags);

@@ -18,6 +18,7 @@ import { signInAccounts } from './signin';
 import { askForApprovals } from './approvals';
 import { pingAccounts } from './ping';
 import { applyProjectSettings, clearProjectSettingsAcks, pendingProjectSettingsAcks } from './projectSettings';
+import { installConnectors } from './connectorsCmd';
 import { reviewLockProjects, reviewTestProjects, reviewLoops, reviewTaskProjects } from './review';
 import { estimateTaskProjects } from './estimate';
 import { post } from './send';
@@ -153,6 +154,8 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   if (res.testReviews?.length) await reviewTestProjects(config, res.testReviews);
   // Tasks of a project this PC has sessions of came in without effort points: guess them here.
   if (res.taskEstimates?.length) await estimateTaskProjects(config, res.taskEstimates);
+  // Skills, plugins and MCP servers asked for on the Connectors tab (by the owner, the chat or an agent).
+  if (res.connectorInstalls?.length) await installConnectors(config, res.connectorInstalls);
   // The owner asked every PC to update: install the new agentctl, which restarts this heartbeat.
   if (runningSha && shouldUpdate(config, res.update, runningSha)) await selfUpdate(res.update);
   return live.length;

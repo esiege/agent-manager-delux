@@ -41,6 +41,8 @@ import {
   type ConnectorsResponse,
   type ConnectorNote,
   type ConnectorReviewStatus,
+  type ConnectorInstall,
+  type ConnectorInstallInput,
   type BottleneckReport,
   type BottleneckReportsResponse,
   type TestCasesResponse,
@@ -313,6 +315,9 @@ export const api = {
   testRuns: (days: number, signal?: AbortSignal) => request<TestRunsResponse>(`/tests?days=${days}`, { signal }),
   /** The Connectors tab: every PC's skills, plugins and MCP servers, their uses over `days`, the owner's reviews. */
   connectors: (days: number, signal?: AbortSignal) => request<ConnectorsResponse>(`/connectors?days=${days}`, { signal }),
+  /** Adds a skill, plugin or MCP server: a project's skill as a task, the rest through the PCs' heartbeats. */
+  addConnectorInstall: (input: ConnectorInstallInput) => request<{ ok: true; install: ConnectorInstall; label: string }>('/connectors/install', { method: 'POST', body: input }),
+  cancelConnectorInstall: (id: string) => request<{ ok: true; install: ConnectorInstall }>('/connectors/install-cancel', { method: 'POST', body: { id } }),
   setConnectorNote: (key: string, status: ConnectorReviewStatus | null, note: string) => request<{ ok: true; note: ConnectorNote }>('/connectors/note', { method: 'POST', body: { key, status, note } }),
   bottlenecks: (signal?: AbortSignal) => request<BottleneckReportsResponse>('/bottlenecks', { signal }),
   /** Runs a Bottlenecks report now: over `days`, for one project or all. */

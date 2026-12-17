@@ -18,6 +18,7 @@ import {
   type TestCase,
   type ConnectorInventory,
   type ConnectorNote,
+  type ConnectorInstall,
   type ConnectorUseDay,
   type TestRun,
   type AlertSubscription,
@@ -95,6 +96,7 @@ export interface Snapshot {
   connectorInventories?: ConnectorInventory[];
   connectorUse?: ConnectorUseDay[];
   connectorNotes?: ConnectorNote[];
+  connectorInstalls?: ConnectorInstall[];
   bottlenecks?: BottleneckReport[];
   /** Missing in files saved before the Locks tab existed. */
   lockJobs?: LockJob[];
@@ -138,6 +140,7 @@ export class MemoryStore implements Store {
   private readonly connectorInventories = new Map<string, ConnectorInventory>();
   private readonly connectorUse = new Map<string, ConnectorUseDay>();
   private readonly connectorNotes = new Map<string, ConnectorNote>();
+  private readonly connectorInstalls = new Map<string, ConnectorInstall>();
   private readonly bottlenecks = new Map<string, BottleneckReport>();
   private lockJobs = new Map<string, LockJob>();
   private lockLabels: LockLabel[] = [];
@@ -190,6 +193,7 @@ export class MemoryStore implements Store {
       for (const c of snap.connectorInventories ?? []) this.connectorInventories.set(c.id, c);
       for (const c of snap.connectorUse ?? []) this.connectorUse.set(c.id, c);
       for (const c of snap.connectorNotes ?? []) this.connectorNotes.set(c.id, c);
+      for (const c of snap.connectorInstalls ?? []) this.connectorInstalls.set(c.id, c);
       for (const r of snap.bottlenecks ?? []) this.bottlenecks.set(r.id, r);
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
@@ -248,6 +252,7 @@ export class MemoryStore implements Store {
       connectorInventories: [...this.connectorInventories.values()],
       connectorUse: [...this.connectorUse.values()],
       connectorNotes: [...this.connectorNotes.values()],
+      connectorInstalls: [...this.connectorInstalls.values()],
       bottlenecks: [...this.bottlenecks.values()],
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
@@ -621,6 +626,17 @@ export class MemoryStore implements Store {
   async putConnectorNote(note: ConnectorNote) {
     this.connectorNotes.set(note.id, structuredClone(note));
     this.save();
+  }
+
+  async getConnectorInstall(id: string) {
+    return structuredClone(this.connectorInstalls.get(id) ?? null);
+  }
+  async putConnectorInstall(install: ConnectorInstall) {
+    this.connectorInstalls.set(install.id, structuredClone(install));
+    this.save();
+  }
+  async listConnectorInstalls(since: string) {
+    return structuredClone([...this.connectorInstalls.values()].filter((i) => i.createdAt >= since));
   }
 
   async getCrash(id: string) {

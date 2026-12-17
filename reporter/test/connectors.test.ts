@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -103,5 +103,24 @@ describe('scanning a PC', () => {
 
   it('reads folded front matter', () => {
     expect(frontMatter('---\nname: "x"\ndescription: |\n  one\n  two\n---')).toEqual({ name: 'x', description: 'one two' });
+  });
+});
+
+describe('adding on this PC', () => {
+  it('writes a skill for every session into ~/.claude/skills, and turns away a project it has no folder of', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'conn-add-'));
+    process.env.CLAUDE_CONFIG_DIR = dir;
+    try {
+      const { installConnector } = await import('../src/connectorsCmd');
+      const done = await installConnector({ id: 'i1', project: null, spec: { kind: 'skill', name: 'deploy', description: 'Use when deploying', body: 'Run it.' } }, null);
+      expect(done.status).toBe('done');
+      expect(readFileSync(join(dir, 'skills', 'deploy', 'SKILL.md'), 'utf8')).toContain('description: Use when deploying');
+      const none = await installConnector({ id: 'i2', project: 'NoSuchProject', spec: { kind: 'plugin', name: 'x' } }, null);
+      expect(none).toMatchObject({ status: 'failed' });
+      const noClaude = await installConnector({ id: 'i3', project: null, spec: { kind: 'plugin', name: 'x' } }, null);
+      expect(noClaude.detail).toMatch(/Claude Code wasn't found/);
+    } finally {
+      delete process.env.CLAUDE_CONFIG_DIR;
+    }
   });
 });

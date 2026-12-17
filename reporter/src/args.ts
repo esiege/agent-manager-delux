@@ -42,10 +42,12 @@ export const SWITCHES = new Set([
   // tests scan --force, tests catalog --undescribed
   'force',
   'undescribed',
+  // connectors add ... --every-pc
+  'every-pc',
 ]);
 
 /** Flags that can be given more than once; every value is kept in `lists`. */
-export const REPEATED = new Set(['check', 'screenshot', 'image', 'video', 'audio', 'question', 'choice', 'multi', 'rating', 'caption', 'link', 'skip']);
+export const REPEATED = new Set(['check', 'screenshot', 'image', 'video', 'audio', 'question', 'choice', 'multi', 'rating', 'caption', 'link', 'skip', 'arg', 'machine']);
 
 export interface ParsedArgs {
   positional: string[];

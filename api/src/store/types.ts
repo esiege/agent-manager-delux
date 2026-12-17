@@ -11,6 +11,7 @@ import {
   type TestCase,
   type ConnectorInventory,
   type ConnectorNote,
+  type ConnectorInstall,
   type ConnectorUseDay,
   type TestRun,
   type AgentMessage,
@@ -265,6 +266,10 @@ export interface Store {
   listConnectorUse(since: string): Promise<ConnectorUseDay[]>;
   listConnectorNotes(): Promise<ConnectorNote[]>;
   putConnectorNote(note: ConnectorNote): Promise<void>;
+  getConnectorInstall(id: string): Promise<ConnectorInstall | null>;
+  putConnectorInstall(install: ConnectorInstall): Promise<void>;
+  /** Installs made at or after `since`. */
+  listConnectorInstalls(since: string): Promise<ConnectorInstall[]>;
 
   getCrash(id: string): Promise<CrashRecord | null>;
   putCrash(crash: CrashRecord): Promise<void>;
