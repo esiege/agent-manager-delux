@@ -1,7 +1,7 @@
 // A skill's own text: its SKILL.md (or command file) as the PCs that have it sent it, with the
 // other files in its folder. GET /connectors/source; the list leaves the text out.
 
-import type { ConnectorSource } from '@agent-manager-delux/shared';
+import { CONNECTOR_LIMITS, type ConnectorSource } from '@agent-manager-delux/shared';
 import { Alert, Badge, Button, Code, CopyButton, Group, Loader, Modal, ScrollArea, Stack, Text } from '@mantine/core';
 import { IconCode } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
@@ -102,6 +102,11 @@ export function SkillSourceModal({ skillKey, name, project, onClose }: { skillKe
                   {s.source}
                 </Code>
               </ScrollArea.Autosize>
+              {s.source.length >= CONNECTOR_LIMITS.source && (
+                <Text size="xs" c="dimmed">
+                  Cut at {CONNECTOR_LIMITS.source.toLocaleString()} characters: the rest is in the file on {s.machine}.
+                </Text>
+              )}
               {s.files?.length ? (
                 <Text size="xs" c="dimmed">
                   Also in its folder: {s.files.join(', ')}
