@@ -3375,3 +3375,12 @@ button.am-review-row:hover {
 .mantine-AppShell-main {
   overflow-x: clip;
 }
+
+/* A chat with an answer not read yet. */
+.am-chat-unread {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--mantine-color-red-filled);
+}

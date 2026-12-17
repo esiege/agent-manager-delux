@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatChange, type ChatStopResponse, type ChatTaskChange, type ChatJob, type ChatThread, type ChatResponse, type CreateKeyResponse, type InboxResponse, type ChatChangeResponse, type ChatMediaResponse, type ChatPartialResponse, type FeedbackMedia, type TaskMediaResponse } from '@agent-manager-delux/shared';
+import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatChange, type ChatStopResponse, type ChatTaskChange, type ChatJob, type ChatThread, type ChatResponse, type CreateKeyResponse, type InboxResponse, type ChatChangeResponse, type ChatMediaResponse, type ChatPartialResponse, type ChatUnreadResponse, type FeedbackMedia, type TaskMediaResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
-import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatCloud, chatJob, chatMedia, chatPartial, chatPartialText, deleteChat, editChat, listChats, setChatKey, setChatSettings, stopChat, unqueueChat } from '../src/handlers/chat';
+import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatCloud, chatJob, chatMedia, chatPartial, chatPartialText, deleteChat, editChat, listChats, seenChat, setChatKey, setChatSettings, stopChat, unqueueChat, unreadChats } from '../src/handlers/chat';
 import { startLoopRun, updateLoop } from '../src/handlers/loops';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
@@ -568,5 +568,18 @@ describe('chat', () => {
         chatCloud.ask = realAsk;
       }
     });
+  });
+
+  it('counts an answer unread until the person reads the chat', async () => {
+    await messagesOn();
+    const unread = async () => (await call(unreadChats, 'GET', '/api/v1/chat/unread', { owner: true })).body as ChatUnreadResponse;
+    const t = ((await ask({ text: 'Where is it at?' })).body as ChatAskResponse).thread;
+    expect(await unread()).toEqual({ count: 0, projects: {} });
+    clock = new Date(clock.getTime() + 30_000);
+    await call(answerChat, 'POST', '/api/v1/chat/answer', { key, body: { project: PROJECT, thread: t.id, question: t.pending!.question, machine: 'pc', text: 'Halfway.' } });
+    expect(await unread()).toEqual({ count: 1, projects: { [PROJECT]: 1 } });
+    clock = new Date(clock.getTime() + 30_000);
+    expect((await call(seenChat, 'POST', '/api/v1/chat/seen', { owner: true, body: { project: PROJECT, thread: t.id } })).status).toBe(200);
+    expect(await unread()).toEqual({ count: 0, projects: {} });
   });
 });

@@ -14,11 +14,11 @@ import {
 } from '@mantine/core';
 import { INSTRUCTIONS_UPDATED, INSTRUCTIONS_VERSION } from '@agent-manager-delux/shared';
 import { IconChevronDown, IconChevronRight, IconLogout } from '@tabler/icons-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { FlashTargets } from '../lib/flash';
 import { useRememberedFilters } from '../lib/urlState';
-import { api, FEEDBACK_CHANGED_EVENT, LOGOUT_URL } from '../lib/api';
+import { api, CHAT_CHANGED_EVENT, FEEDBACK_CHANGED_EVENT, LOGOUT_URL } from '../lib/api';
 import { navItems, useNavTabs, type NavGroup, type NavGroupId, type NavTab } from '../lib/navTabs';
 import { primePolling } from '../lib/usePolling';
 import { useSiteTheme } from '../lib/siteTheme';
@@ -70,10 +70,41 @@ function useOpenFeedback(pathname: string): number {
   return count;
 }
 
+/** How many chats have an answer you haven't read, for the Chat tab's badge; reloads at once when you read one. */
+function useUnreadChats(pathname: string): number {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    let latest = 0;
+    const load = () => {
+      if (document.visibilityState !== 'visible') return;
+      const mine = ++latest;
+      api
+        .unreadChats(controller.signal)
+        .then((r) => mine === latest && setCount(r.count))
+        .catch(() => {});
+    };
+    load();
+    const timer = setInterval(load, FEEDBACK_COUNT_MS);
+    document.addEventListener('visibilitychange', load);
+    window.addEventListener(CHAT_CHANGED_EVENT, load);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', load);
+      window.removeEventListener(CHAT_CHANGED_EVENT, load);
+    };
+  }, [pathname]);
+  return count;
+}
+
 export function AppLayout() {
   const me = useMe();
   const { pathname } = useLocation();
-  const openFeedback = useOpenFeedback(pathname);
+  const feedbackCount = useOpenFeedback(pathname);
+  const chatCount = useUnreadChats(pathname);
+  // The tabs' badges: what waits on you there.
+  const openFeedback = useMemo<Badges>(() => ({ '/feedback': feedbackCount, '/chat': chatCount }), [feedbackCount, chatCount]);
   const { headerTone } = useSiteTheme();
   const { visible } = useNavTabs();
   const items = navItems(visible);
@@ -159,10 +190,10 @@ export function AppLayout() {
 }
 
 /** How many feedback requests wait on you: a pill, not a circle, since a circle cuts off counts of two digits or more. */
-function WaitingBadge({ count }: { count: number }) {
+function WaitingBadge({ count, label = 'waiting on you' }: { count: number; label?: string }) {
   if (count <= 0) return null;
   return (
-    <Badge size="xs" color="red" radius="xl" px={5} miw={16} aria-label={`${count} waiting on you`} style={{ flexShrink: 0, overflow: 'visible' }}>
+    <Badge size="xs" color="red" radius="xl" px={5} miw={16} aria-label={`${count} ${label}`} style={{ flexShrink: 0, overflow: 'visible' }}>
       {count > 99 ? '99+' : count}
     </Badge>
   );
@@ -194,7 +225,10 @@ function isCurrent(to: string, pathname: string): boolean {
 }
 
 /** One tab in the header row. */
-function TabLink({ tab, openFeedback }: { tab: NavTab; openFeedback: number }) {
+/** Each tab's badge count, by its path. */
+type Badges = Record<string, number>;
+
+function TabLink({ tab, openFeedback }: { tab: NavTab; openFeedback: Badges }) {
   return (
     <NavLink to={tab.to} end={tab.to === '/'} className="am-nav-link">
       <span className="am-nav-inner">
@@ -202,7 +236,7 @@ function TabLink({ tab, openFeedback }: { tab: NavTab; openFeedback: number }) {
         <span className="am-nav-label" data-label={tab.label}>
           {tab.label}
         </span>
-        {tab.to === '/feedback' && <WaitingBadge count={openFeedback} />}
+        <WaitingBadge count={openFeedback[tab.to] ?? 0} label={tab.to === '/chat' ? 'unread' : undefined} />
       </span>
     </NavLink>
   );
@@ -223,12 +257,12 @@ function NavGroupSection({
   group: NavGroup;
   tabs: NavTab[];
   pathname: string;
-  openFeedback: number;
+  openFeedback: Badges;
   open: boolean;
   onToggle: () => void;
 }) {
   const current = tabs.find((tab) => isCurrent(tab.to, pathname));
-  const feedback = tabs.some((tab) => tab.to === '/feedback') ? openFeedback : 0;
+  const feedback = tabs.reduce((n, tab) => n + (openFeedback[tab.to] ?? 0), 0);
   const id = `am-nav-group-${group.id}`;
   if (open) {
     return (
