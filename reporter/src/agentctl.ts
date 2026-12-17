@@ -34,6 +34,7 @@ import {
   type ReleaseCreateResponse,
   type ReleaseMoveResponse,
   type ReleasePlan,
+  type ReleaseProgressResponse,
   type ReleasesResponse,
   type Loop,
   type LoopComment,
@@ -241,6 +242,12 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       the person sets on the Releases tab: the cadence (when they say, on a schedule, or after a
       number of finished stories) and the versioning (MAJOR.MINOR.PATCH: MAJOR is theirs, MINOR
       goes up after enough finished stories, PATCH for anything smaller, such as a critical fix).
+  agentctl release progress "<what you're doing now>" [--version <v>] [--game <name>]
+                  [--error "<what went wrong>"] [--retry <n/of>] [--blocked "<what stops it>"]
+      Says where a release you're working on is: the Releases tab shows it on the incoming
+      release, with the steps before. Post at each step (build, test, upload, announce), at
+      each error and retry, and with --blocked when it can't go on (a post without --blocked
+      clears it). Announcing the release ends it.
   agentctl event [list] | event <id> [--wait <seconds>]
       The Events tab: shutdowns, PC reservations, cleanups and announcements on or coming up,
       and who each one still waits for.
@@ -1593,6 +1600,7 @@ async function releaseCommand(args: ParsedArgs) {
   const { positional, flags, lists } = args;
   if (positional[0] === 'list') return releaseListCommand(flags);
   if (positional[0] === 'plan') return releasePlanCommand(flags);
+  if (positional[0] === 'progress') return releaseProgressCommand(positional.slice(1).join(' ').trim(), flags);
   if (positional[0] === 'move') return releaseMoveCommand(positional.slice(1).join(' ').trim(), flags);
   const usage = 'Usage: agentctl release "<version>" --url <link> [--title "<name>"] [--notes "<Markdown>"] [--comment "<text>"] [--date <YYYY-MM-DD>] (see agentctl help)';
   const version = positional.join(' ').trim();
@@ -1663,6 +1671,20 @@ async function releaseCommand(args: ParsedArgs) {
   if (attached.length) console.log(`Screenshots: ${attached.join(', ')}`);
   for (const m of missed) console.log(`Screenshot not attached: ${m}`);
   for (const w of res.warnings) console.log(`Note: ${w}`);
+}
+
+/** `agentctl release progress`: where the release this session works on is, for the Releases tab. */
+async function releaseProgressCommand(status: string, flags: Record<string, string>) {
+  if (!status) throw new UsageError('Usage: agentctl release progress "<what you\'re doing now>" [--version <v>] [--game <name>] [--error "<text>"] [--retry <n/of>] [--blocked "<why>"]');
+  const body: Record<string, unknown> = { agentId: findCallingSession().agentId, status };
+  for (const k of ['game', 'version', 'error', 'retry', 'blocked'] as const) if (flags[k]?.trim()) body[k] = flags[k].trim();
+  const { progress } = await post<ReleaseProgressResponse>(loadConfig(), '/releases/progress', body);
+  if ('json' in flags) {
+    console.log(JSON.stringify(progress));
+    return;
+  }
+  const name = `${progress.game}${progress.version ? ` ${progress.version}` : ''}`;
+  console.log(`${name}: ${progress.blocked ? `blocked (${progress.blocked})` : status}. Step ${progress.steps.length}, shown on the Releases tab.`);
 }
 
 /** `agentctl release plan`: the version to give the next release, and whether one is due. */

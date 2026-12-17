@@ -1,13 +1,21 @@
 // Incoming releases, on the Releases tab: the releases the person asked for (Request one now, in
 // Release settings), and those the game's cadence says are due (its scheduled time passed, or enough
 // stories), that haven't gone out yet, each with where it is and when it should be out
-// (shared/src/incomingRelease.ts). One disappears once its release is announced. Cancel, on a
+// (shared/src/incomingRelease.ts). What the agent on it says as it goes (agentctl release progress)
+// shows under it: what it's doing now, what blocks it, and the steps before, with errors and retries.
+// One disappears once its release is announced. Cancel, on a
 // requested one, after a confirmation, takes the request back: its task is dropped and those asked
 // are told not to release.
 
-import { TASK_STATUS_LABEL, type IncomingRelease } from '@agent-manager-delux/shared';
-import { Anchor, Badge, Button, Group, Paper, Popover, Stack, Text, Tooltip } from '@mantine/core';
-import { IconRocket, IconX } from '@tabler/icons-react';
+import {
+  RELEASE_PROGRESS_QUIET_MINUTES,
+  TASK_STATUS_LABEL,
+  type IncomingRelease,
+  type ReleaseProgress,
+  type ReleaseProgressStep,
+} from '@agent-manager-delux/shared';
+import { Alert, Anchor, Badge, Button, Collapse, Group, Paper, Popover, Stack, Text, Tooltip } from '@mantine/core';
+import { IconAlertTriangle, IconHandStop, IconRefresh, IconRocket, IconX } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../lib/api';
@@ -29,7 +37,91 @@ function span(ms: number): string {
 /** "in 35m", or "35m late" once the time has passed (from the time since it, negative before). */
 const untilOrLate = (since: number): string => (since < 0 ? `in ${span(since)}` : `${span(since)} late`);
 
+/** One step the agent posted: its time, what it was doing, and an error or retry with it. */
+function StepLine({ step }: { step: ReleaseProgressStep }) {
+  return (
+    <Group gap={6} wrap="nowrap" align="flex-start">
+      <Tooltip label={formatAbsolute(step.at)}>
+        <Text size="xs" c="dimmed" style={{ flex: '0 0 auto', fontVariantNumeric: 'tabular-nums' }}>
+          {formatStamp(step.at)}
+        </Text>
+      </Tooltip>
+      <Stack gap={0} style={{ minWidth: 0 }}>
+        <Text size="xs" style={{ wordBreak: 'break-word' }}>
+          {step.status}
+          {step.retry && (
+            <Badge ml={6} size="xs" variant="light" color="yellow" tt="none" leftSection={<IconRefresh size={10} />}>
+              retry {step.retry}
+            </Badge>
+          )}
+        </Text>
+        {step.error && (
+          <Text size="xs" c="red" style={{ wordBreak: 'break-word' }}>
+            {step.error}
+          </Text>
+        )}
+        {step.blocked && (
+          <Text size="xs" c="red" fw={600} style={{ wordBreak: 'break-word' }}>
+            Blocked: {step.blocked}
+          </Text>
+        )}
+      </Stack>
+    </Group>
+  );
+}
+
+/** What the agent on it says: the latest step, what blocks it, and the earlier steps, folded. */
+function ProgressView({ progress }: { progress: ReleaseProgress }) {
+  const [open, setOpen] = useState(false);
+  const quiet = useSince(progress.updatedAt, (since) => (since > RELEASE_PROGRESS_QUIET_MINUTES * 60_000 ? span(since) : ''));
+  const latest = progress.steps[progress.steps.length - 1];
+  const earlier = progress.steps.slice(0, -1).reverse();
+  const errors = progress.steps.filter((s) => s.error).length;
+  if (!latest) return null;
+  return (
+    <Stack gap={4} mt={4}>
+      {progress.blocked && (
+        <Alert color="red" variant="light" p="xs" icon={<IconHandStop size={16} />} title={`Blocked${progress.version ? ` · ${progress.version}` : ''}`}>
+          <Text size="xs">{progress.blocked}</Text>
+        </Alert>
+      )}
+      <Text size="xs" fw={600}>
+        {progress.agentName} says
+        {quiet && (
+          <Text span size="xs" c="orange" fw={600}>
+            {' '}
+            · nothing new for {quiet}
+          </Text>
+        )}
+      </Text>
+      <StepLine step={latest} />
+      {earlier.length > 0 && (
+        <>
+          <Group gap="xs">
+            <Anchor component="button" type="button" size="xs" onClick={() => setOpen((o) => !o)}>
+              {open ? 'Hide' : 'Show'} {earlier.length} earlier {earlier.length === 1 ? 'step' : 'steps'}
+            </Anchor>
+            {errors > 0 && (
+              <Badge size="xs" variant="light" color="red" tt="none" leftSection={<IconAlertTriangle size={10} />}>
+                {errors} {errors === 1 ? 'error' : 'errors'}
+              </Badge>
+            )}
+          </Group>
+          <Collapse in={open}>
+            <Stack gap={4} pl="xs" style={{ borderLeft: '2px solid var(--mantine-color-default-border)' }}>
+              {earlier.map((s) => (
+                <StepLine key={s.at} step={s} />
+              ))}
+            </Stack>
+          </Collapse>
+        </>
+      )}
+    </Stack>
+  );
+}
+
 function stageText(item: IncomingRelease): string {
+  if (item.progress && item.stage === 'releasing') return `Being released by ${item.progress.agentName}`;
   if (!item.request && item.stage === 'waiting') {
     if (!item.pickup) return 'Waiting for a session';
     return item.pickup.running ? `${item.pickup.loop} is running` : `Due at ${item.pickup.loop}'s next run`;
@@ -124,6 +216,8 @@ function IncomingCard({ item, onCancelled }: { item: IncomingRelease; onCancelle
                   <span>{formatStamp(item.dueSince)}</span>
                 </Tooltip>
               </>
+            ) : item.reason === 'started' ? (
+              'Started without a request or a due date'
             ) : (
               'Due by its story count'
             )}
@@ -141,6 +235,13 @@ function IncomingCard({ item, onCancelled }: { item: IncomingRelease; onCancelle
           <Text size="xs" c="dimmed">
             {item.basis}
           </Text>
+          {item.progress ? (
+            <ProgressView progress={item.progress} />
+          ) : (
+            <Text size="xs" c="dimmed" fs="italic">
+              No word from the agent on it yet.
+            </Text>
+          )}
         </Stack>
         <Stack gap={0} align="flex-end">
           <Text size="xs" c="dimmed">
