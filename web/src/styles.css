@@ -1168,6 +1168,15 @@ html {
 }
 
 /* A picture waiting to go with a playtest note. */
+.am-chat-picture img {
+  display: block;
+  max-width: 220px;
+  max-height: 160px;
+  object-fit: contain;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+}
+
 .am-note-picture {
   position: relative;
   width: 64px;

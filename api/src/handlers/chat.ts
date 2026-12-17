@@ -50,13 +50,21 @@ import {
   type ChatResponse,
   type ChatState,
   type ChatThread,
+  type ChatMediaResponse,
+  type ChatPicture,
+  type Task,
+  chatTagsIn,
+  type FeedbackMedia,
+  type FeedbackMediaType,
+  FEEDBACK_MEDIA_TYPES,
   type TaskProject,
 } from '@agent-manager-delux/shared';
-import { requireKey, requireOwner, requireOwnerWrite } from '../auth';
+import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, ok, query, readJson, type Ctx, type Handler } from '../http';
+import { dropMedia, looksLike, receiveFile, serveMedia } from './feedback';
 import { withInstructions } from './loops';
 import { reviewsKeyFor } from './subscriptions';
-import { projectOf } from './taskProjects';
+import { projectOf, taskProjectId } from './taskProjects';
 import { addOwnerTask, applyInput, projectTasks, taskId, type Who } from './tasks';
 
 const MAX_BODY = 32 * 1024;
@@ -167,6 +175,116 @@ async function answerer(ctx: Ctx, project: string, prefer: string | null): Promi
     null
   );
 }
+
+// ---- Pictures: uploaded first, then sent with a question ----
+
+/** Where a project's chat pictures are kept: `<this>/<picture id>` in the media store. */
+const mediaOwner = (project: string) => `chat-${taskProjectId(project)}`;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Every picture in the project's chats: on questions and on messages queued. */
+const allMedia = (p: TaskProject): FeedbackMedia[] => (p.chats ?? []).flatMap((t) => [...t.messages.flatMap((m) => m.media ?? []), ...(t.queue ?? []).flatMap((q) => q.media ?? []), ...(t.held ?? [])]);
+
+/**
+ * The pictures a question names, as POST /chat/media answered for them. Each must be there, and be
+ * the picture it says: its size and type are read from the store, not taken from the page.
+ */
+async function readMedia(ctx: Ctx, project: string, raw: unknown): Promise<FeedbackMedia[]> {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw new HttpError(400, 'media must be a list');
+  if (raw.length > CHAT_LIMITS.pictures) throw new HttpError(400, `At most ${CHAT_LIMITS.pictures} pictures a message`);
+  if (!raw.length) return [];
+  if (!ctx.media) throw new HttpError(503, "Pictures aren't set up on this Agent Manager Delux (no BLOB_ACCOUNT)");
+  const out: FeedbackMedia[] = [];
+  for (const item of raw as Record<string, unknown>[]) {
+    const id = typeof item?.id === 'string' ? item.id : '';
+    const type = typeof item?.contentType === 'string' ? item.contentType : '';
+    if (!UUID.test(id) || FEEDBACK_MEDIA_TYPES[type as FeedbackMediaType] !== 'image') throw new HttpError(400, 'Each picture needs the id and contentType its upload answered');
+    if (out.some((m) => m.id === id)) continue;
+    const head = await ctx.media.get(`${mediaOwner(project)}/${id}`, { start: 0, end: 15 });
+    if (!head || !looksLike(type as FeedbackMediaType, head.bytes)) throw new HttpError(404, `No picture ${id}: send it again`);
+    const name = typeof item.name === 'string' && item.name ? item.name.slice(0, 200) : null;
+    out.push({ id, contentType: type as FeedbackMediaType, kind: 'image', bytes: head.size, name, at: typeof item.at === 'string' ? item.at.slice(0, 40) : ctx.now().toISOString() });
+  }
+  return out;
+}
+
+/** POST /api/v1/chat/media?project=&name=: a picture for a question, uploaded before it's sent. */
+export const addChatMedia: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const project = query(req).get('project')?.trim();
+  if (!project) throw new HttpError(400, 'project is required');
+  const type = (req.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+  if (FEEDBACK_MEDIA_TYPES[type as FeedbackMediaType] !== 'image') throw new HttpError(415, 'Send a picture: PNG, JPEG, WebP or GIF');
+  const size = (req.raw ?? Buffer.from(req.body, 'utf8')).length;
+  if (size > CHAT_LIMITS.pictureBytes) throw new HttpError(413, `The picture is ${(size / 1024 / 1024).toFixed(1)} MB; the limit is ${CHAT_LIMITS.pictureBytes / 1024 / 1024} MB`);
+  const stored = await receiveFile(req, ctx, mediaOwner(project));
+  return ok({ stored } satisfies ChatMediaResponse, 201);
+};
+
+/** GET /api/v1/chat/media?project=&media=<id>: a picture sent in a chat, for the owner or a PC answering. */
+export const chatMedia: Handler = async (req, ctx) => {
+  await requireOwnerOrKey(req, ctx);
+  const params = query(req);
+  const found = await projectOf(ctx, params.get('project')?.trim() || '');
+  return serveMedia(req, ctx, mediaOwner(found.project), allMedia(found), params.get('media') ?? '');
+};
+
+/** Tasks a question looks into, at most; and pictures of theirs shown, at most. */
+const NAMED_TASKS = 5;
+const TASK_PICTURES = 8;
+const TASK_BODY_CHARS = 4000;
+const KEY_IN_TEXT = /\b[A-Za-z][A-Za-z0-9]{0,15}-\d{1,6}\b/g;
+
+/** The tasks a question is about: those it names, else those the answer before it named. */
+async function namedTasks(ctx: Ctx, project: string, thread: ChatThread, question: ChatMessage): Promise<Task[]> {
+  const keysIn = (text: string) => [...new Set([...chatTagsIn(text).filter((t) => t.kind === 'task').map((t) => t.id), ...(text.match(KEY_IN_TEXT) ?? [])].map((k) => k.toUpperCase()))];
+  const find = async (keys: string[]) => (await Promise.all(keys.slice(0, NAMED_TASKS * 2).map((k) => ctx.store.getTask(taskId(project, k))))).filter((t): t is Task => !!t).slice(0, NAMED_TASKS);
+  const own = await find(keysIn(question.text));
+  if (own.length) return own;
+  const before = thread.messages.filter((m) => m.id !== question.id).slice(-2);
+  return find(before.flatMap((m) => keysIn(m.text)));
+}
+
+/** A picture the session is shown, with where it's kept in the media store. */
+type Shown = ChatPicture & { stored: string };
+
+/**
+ * What the session gets beyond the state: the descriptions of the tasks the question is about, and
+ * the pictures to look at (the question's, then those tasks').
+ */
+async function questionContext(ctx: Ctx, project: string, thread: ChatThread, question: ChatMessage): Promise<{ text: string; pictures: Shown[] }> {
+  const pictures: Shown[] = (question.media ?? []).map((m) => ({
+    id: m.id, contentType: m.contentType, name: m.name, bytes: m.bytes, about: 'sent with the question',
+    path: `/chat/media?${new URLSearchParams({ project, media: m.id })}`, stored: `${mediaOwner(project)}/${m.id}`,
+  }));
+  const tasks = await namedTasks(ctx, project, thread, question);
+  if (!tasks.length) return { text: '', pictures };
+  let room = TASK_PICTURES;
+  const parts = tasks.map((t) => {
+    const body = (t.body ?? '').trim();
+    const images = (t.media ?? []).filter((m) => m.kind === 'image');
+    const shown = images.slice(0, Math.max(0, room));
+    room -= shown.length;
+    for (const m of shown) {
+      pictures.push({
+        id: m.id, contentType: m.contentType, name: m.name, bytes: m.bytes, about: `on ${t.key}`,
+        path: `/tasks/media?${new URLSearchParams({ project: t.project, key: t.key, media: m.id })}`, stored: `${t.id}/${m.id}`,
+      });
+    }
+    const pics = images.length ? `\n(${images.length} picture${images.length === 1 ? '' : 's'} on it${shown.length < images.length ? `, ${shown.length} shown to you` : ', shown to you'}${shown.length ? ': see where below' : ''}.)` : '';
+    return `### [[task:${t.key}]] ${t.title}\n${body ? (body.length > TASK_BODY_CHARS ? `${body.slice(0, TASK_BODY_CHARS)}…` : body) : '(no description)'}${pics}`;
+  });
+  return { text: `\n\n## The tasks this question is about: their descriptions, and pictures\n${maskSecrets(parts.join('\n\n'))}`, pictures };
+}
+
+/** A question as the prompt gives it: its text, and a line for its pictures. */
+const withPictures = (m: Pick<ChatMessage, 'text' | 'media'>, where: string) => {
+  const n = m.media?.length ?? 0;
+  if (!n) return m.text;
+  return `${m.text}${m.text ? '\n\n' : ''}(The person sent ${n === 1 ? 'a picture' : `${n} pictures`} with this${where})`;
+};
 
 // ---- Settings: the capabilities turned on ----
 
@@ -292,6 +410,29 @@ async function cloudInfo(ctx: Ctx): Promise<ChatCloud> {
 /** Within Static Web Apps' 45 seconds a request. */
 const CLOUD_TIMEOUT_MS = 40_000;
 
+/** A picture for the cloud, in base64. */
+export interface CloudPicture {
+  type: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+  data: string;
+}
+
+/** The question's pictures, read from the store; those too big or gone are said in a note. */
+async function cloudPictures(ctx: Ctx, shown: Shown[]): Promise<{ pictures: CloudPicture[]; note: string }> {
+  const pictures: CloudPicture[] = [];
+  const lines: string[] = [];
+  let left = 0;
+  for (const m of shown) {
+    const file = m.bytes <= CHAT_LIMITS.cloudPictureBytes && ctx.media ? await ctx.media.get(m.stored).catch(() => null) : null;
+    if (file) {
+      pictures.push({ type: m.contentType as CloudPicture['type'], data: file.bytes.toString('base64') });
+      lines.push(`- Picture ${pictures.length}: ${m.about}${m.name ? ` (${m.name})` : ''}`);
+    } else left++;
+  }
+  const head = pictures.length ? `\n\n## The pictures with this message, in order\n${lines.join('\n')}` : '';
+  const note = left ? `\n\n(${left} of the pictures couldn't be sent to you here: too big for the cloud, or gone. Say so if the answer needs them.)` : '';
+  return { pictures, note: head + note };
+}
+
 export interface CloudReply {
   text: string | null;
   /** Why there's no text. */
@@ -300,7 +441,7 @@ export interface CloudReply {
 
 /** Asks Claude; tests swap `ask` out. */
 export const chatCloud = {
-  async ask(key: string, prompt: string, long = false): Promise<CloudReply> {
+  async ask(key: string, prompt: string, long = false, pictures: CloudPicture[] = []): Promise<CloudReply> {
     const client = new Anthropic({ apiKey: key, timeout: CLOUD_TIMEOUT_MS, maxRetries: 0 });
     try {
       const res = await client.beta.messages.create({
@@ -310,7 +451,14 @@ export const chatCloud = {
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
         output_config: { effort: 'low' },
-        messages: [{ role: 'user', content: prompt }],
+        messages: [
+          {
+            role: 'user',
+            content: pictures.length
+              ? [...pictures.map((p) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: p.type, data: p.data } })), { type: 'text' as const, text: prompt }]
+              : prompt,
+          },
+        ],
       });
       if (res.stop_reason === 'refusal') return { text: null, failed: 'Claude declined to answer this one' };
       const text = res.content.map((b) => (b.type === 'text' ? b.text : '')).join('').trim();
@@ -411,8 +559,9 @@ async function dispatch(ctx: Ctx, project: string, thread: ChatThread, question:
 function fromQueue(queue: ChatQueued[]): { question: ChatMessage; where: ChatWhere } | null {
   const last = queue.at(-1);
   if (!last) return null;
-  const text = queue.map((q) => q.text).join('\n\n').slice(0, CHAT_LIMITS.questionLength * 2);
-  return { question: { id: randomUUID().slice(0, 8), role: 'user', text, at: last.at, by: last.by }, where: last.where };
+  const text = queue.map((q) => q.text).filter(Boolean).join('\n\n').slice(0, CHAT_LIMITS.questionLength * 2);
+  const media = queue.flatMap((q) => q.media ?? []);
+  return { question: { id: randomUUID().slice(0, 8), role: 'user', text, at: last.at, by: last.by, ...(media.length ? { media } : {}) }, where: last.where };
 }
 
 /** The thread, its question settled: with the queue sent as the next question, if it has one. Saves it. */
@@ -443,26 +592,28 @@ export const askChat: Handler = async (req, ctx) => {
   const input: ChatAskInput = {
     project: str(raw, 'project', 200),
     thread: str(raw, 'thread', 64, false) || undefined,
-    text: str(raw, 'text', CHAT_LIMITS.questionLength),
+    text: str(raw, 'text', CHAT_LIMITS.questionLength, !Array.isArray(raw.media) || raw.media.length === 0),
     where: CHAT_WHERE.includes(raw.where as ChatWhere) ? (raw.where as ChatWhere) : 'auto',
   };
   const found = await projectOf(ctx, input.project);
+  const media = await readMedia(ctx, found.project, raw.media);
+  if (!input.text && !media.length) throw new HttpError(400, 'text is required');
   const now = ctx.now();
   const at = now.toISOString();
   const thread: ChatThread = input.thread
     ? settle(threadOr404(found, input.thread), now.getTime())
-    : { id: randomUUID().slice(0, 8), title: chatTitle(input.text), by: owner.login, createdAt: at, updatedAt: at, messages: [], pending: null, failed: null, sessionId: null, machine: null };
+    : { id: randomUUID().slice(0, 8), title: chatTitle(input.text || (media.length > 1 ? 'Pictures' : 'A picture')), by: owner.login, createdAt: at, updatedAt: at, messages: [], pending: null, failed: null, sessionId: null, machine: null };
   const text = maskSecrets(input.text);
   const where = input.where ?? 'auto';
   if (thread.pending) {
     const queue = thread.queue ?? [];
     if (queue.length >= CHAT_LIMITS.queued) throw new HttpError(409, `${CHAT_LIMITS.queued} messages are queued already: wait for the answer, or stop it`);
-    const queued: ChatThread = { ...thread, queue: [...queue, { id: randomUUID().slice(0, 8), text, at, by: owner.login, where }], updatedAt: at };
+    const queued: ChatThread = { ...thread, queue: [...queue, { id: randomUUID().slice(0, 8), text, at, by: owner.login, where, ...(media.length ? { media } : {}) }], updatedAt: at };
     await ctx.store.putTaskProject(withThread(found, queued));
     return ok({ thread: queued, delivery: 'Queued: it goes out when the answer comes.', queued: true } satisfies ChatAskResponse, 201);
   }
   // Anything still queued (its question failed meanwhile) goes out with this one.
-  const all = fromQueue([...(thread.queue ?? []), { id: '', text, at, by: owner.login, where }])!;
+  const all = fromQueue([...(thread.queue ?? []), { id: '', text, at, by: owner.login, where, ...(media.length ? { media } : {}) }])!;
   const sent = await dispatch(ctx, found.project, { ...thread, queue: [] }, all.question, where);
   await ctx.store.putTaskProject(withThread(found, sent.thread));
   if (sent.message) await ctx.store.putMessage(sent.message);
@@ -491,10 +642,12 @@ export const stopChat: Handler = async (req, ctx) => {
   const thread = threadOr404(found, str(raw, 'thread', 64));
   const at = ctx.now().toISOString();
   await callOff(ctx, thread, at);
-  const queued = (thread.queue ?? []).map((q) => q.text);
-  const next = { ...stopped(thread, at), queue: [] };
+  const queued = (thread.queue ?? []).map((q) => q.text).filter(Boolean);
+  const queuedMedia = (thread.queue ?? []).flatMap((q) => q.media ?? []);
+  // Its pictures stay on the thread, so the page can still show them and send them again.
+  const next: ChatThread = { ...stopped(thread, at), queue: [], ...(queuedMedia.length ? { held: [...(thread.held ?? []), ...queuedMedia].slice(-CHAT_LIMITS.pictures * 2) } : {}) };
   await ctx.store.putTaskProject(withThread(found, next));
-  return ok({ thread: next, queued } satisfies ChatStopResponse);
+  return ok({ thread: next, queued, ...(queuedMedia.length ? { queuedMedia } : {}) } satisfies ChatStopResponse);
 };
 
 /** POST /api/v1/chat/unqueue {"project","thread","id"}: takes a queued message out. */
@@ -520,13 +673,16 @@ export const editChat: Handler = async (req, ctx) => {
     project: str(raw, 'project', 200),
     thread: str(raw, 'thread', 64),
     message: str(raw, 'message', 64),
-    text: str(raw, 'text', CHAT_LIMITS.questionLength),
+    text: str(raw, 'text', CHAT_LIMITS.questionLength, false),
     where: CHAT_WHERE.includes(raw.where as ChatWhere) ? (raw.where as ChatWhere) : 'auto',
   };
   const found = await projectOf(ctx, input.project);
   const thread = threadOr404(found, input.thread);
   const index = thread.messages.findIndex((m) => m.id === input.message);
   if (index < 0 || thread.messages[index]!.role !== 'user') throw new HttpError(404, 'No such question in this chat');
+  // Pictures not given: those the question had.
+  const media = raw.media === undefined ? (thread.messages[index]!.media ?? []) : await readMedia(ctx, found.project, raw.media);
+  if (!input.text && !media.length) throw new HttpError(400, 'text is required');
   const at = ctx.now().toISOString();
   await callOff(ctx, thread, at);
   // The session that answered has seen what came after: the chat starts a fresh one, from the chat so far.
@@ -537,9 +693,11 @@ export const editChat: Handler = async (req, ctx) => {
     sessionId: null,
     machine: null,
     queue: [],
-    ...(index === 0 ? { title: chatTitle(input.text) } : {}),
+    ...(index === 0 ? { title: chatTitle(input.text || (media.length > 1 ? 'Pictures' : 'A picture')) } : {}),
+    // The pictures of what's dropped stay servable until the thread goes.
+    held: [...(thread.held ?? []), ...thread.messages.slice(index).flatMap((m) => m.media ?? [])].filter((m) => !media.some((x) => x.id === m.id)).slice(-CHAT_LIMITS.pictures * 4),
   };
-  const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', text: maskSecrets(input.text), at, by: owner.login };
+  const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', text: maskSecrets(input.text), at, by: owner.login, ...(media.length ? { media } : {}) };
   const sent = await dispatch(ctx, found.project, back, question, input.where ?? 'auto');
   await ctx.store.putTaskProject(withThread(found, sent.thread));
   if (sent.message) await ctx.store.putMessage(sent.message);
@@ -552,8 +710,9 @@ export const deleteChat: Handler = async (req, ctx) => {
   const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
   const found = await projectOf(ctx, str(raw, 'project', 200));
   const id = str(raw, 'thread', 64);
-  threadOr404(found, id);
+  const gone = threadOr404(found, id);
   await ctx.store.putTaskProject({ ...found, chats: (found.chats ?? []).filter((t) => t.id !== id), updatedAt: ctx.now().toISOString() });
+  await dropMedia(ctx, mediaOwner(found.project), allMedia({ ...found, chats: [gone] }));
   return ok({ ok: true });
 };
 
@@ -575,8 +734,10 @@ export const answerCloud: Handler = async (req, ctx) => {
   if (!key) reply = { text: null, failed: 'The cloud needs an API key: set one in Settings on the Chat tab' };
   else {
     const settings = await chatSettings(ctx);
-    const facts = await promptFacts(ctx, found.project, settings, started.getTime());
-    reply = await chatCloud.ask(key.key, chatPrompt(found.project, thread, question, facts, false, started.toISOString(), true, settings), can(settings, 'loop-instructions'));
+    const extra = await questionContext(ctx, found.project, thread, question);
+    const facts = (await promptFacts(ctx, found.project, settings, started.getTime())) + extra.text;
+    const { pictures, note } = await cloudPictures(ctx, extra.pictures);
+    reply = await chatCloud.ask(key.key, chatPrompt(found.project, thread, question, facts, false, started.toISOString(), true, settings) + note, can(settings, 'loop-instructions'), pictures);
   }
   // The thread as it is now: the person may have deleted it meanwhile.
   const now = await projectOf(ctx, found.project);
@@ -621,6 +782,8 @@ export async function chatPickedUp(ctx: Ctx, m: AgentMessage): Promise<void> {
 const RULES =
   `- Answer what was asked, from the manager's state below and, when it helps, the project's own files (plans, task files, code). ` +
   `Where neither says, say so; never guess.\n` +
+  `- You see the descriptions and pictures only of the tasks the question names (or your last answer named): when one would answer it, ` +
+  `ask the person to name its key.\n` +
   `- Be short and plain, as in a chat: a few sentences, or a short list. Markdown is fine. No preamble.\n` +
   `- Name the tasks, loops, sessions, feedback requests and assets you mention by their tag, exactly as listed below: [[task:T-12]], ` +
   `[[loop:<id>]], [[agent:<id>]], [[feedback:<id>]], [[asset:<id>]]. The page shows each tag as a badge that opens it, so don't repeat its name beside it ` +
@@ -658,7 +821,7 @@ const TASKS_RULE =
   `To add a task: {"title": "...", "body": "<Markdown: what it is, and how to tell it's done>", and when known "priority" (${TASK_PRIORITIES.join(', ')}), ` +
   `"group", "loop" (a loop's name, for the loop that should work it), "points" (${TASK_POINTS.join(', ')}), "type" (${WORK_TYPES.join(', ')})}. ` +
   `To change one: {"key": "T-12", and only the fields that change: "title", "status" (${TASK_STATUSES.join(', ')}), "priority", "group", "loop", "points", "type", "note", ` +
-  `or "bodyAppend": text added to its description}. You don't see task descriptions, so never replace one: add to it with bodyAppend. ` +
+  `or "bodyAppend": text added to its description}. You see only the descriptions of tasks the question names, so never replace one: add to it with bodyAppend. ` +
   `Each block is applied only when the person clicks Apply: say it's ready to apply, not that it's done.`;
 
 /** For a capability that's off: what to say when the person asks for it. */
@@ -687,17 +850,18 @@ function capabilityRules(settings: ChatSettings): string {
 export function chatPrompt(project: string, thread: ChatThread, question: ChatMessage, facts: string, resumed: boolean, at: string, cloud = false, settings: ChatSettings = CHAT_SETTINGS_DEFAULT): string {
   const state = `## The manager's state of ${project} now (${at.slice(0, 16).replace('T', ' ')} UTC)\n${facts}`;
   // A resumed session has the rules from its start: those turned on since come again.
-  if (resumed) return `${capabilityRules(settings)}${state}\n\n## The person's next question\n${question.text}`;
+  const pics = cloud ? ': they come with this message' : ': agentctl adds where they are, below';
+  if (resumed) return `${capabilityRules(settings)}${state}\n\n## The person's next question\n${withPictures(question, pics)}`;
   const earlier = thread.messages.filter((m) => m.id !== question.id).slice(-12);
   const history = earlier.length
-    ? `\n\n## The chat so far\n${earlier.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.text}${changesNote(m)}`).join('\n\n')}`
+    ? `\n\n## The chat so far\n${earlier.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${withPictures(m, ', which you saw then')}${changesNote(m)}`).join('\n\n')}`
     : '';
   return (
     `You are the agent for the project ${project}, answering its owner in a chat on the Chat tab of Agent Manager Delux: the dashboard ` +
     `where they follow the AI agents (Claude Code sessions, some running as loops) that work on their projects, the tasks those work from, ` +
     `and the questions agents ask them (feedback requests). You are none of those agents. ` +
     (cloud ? `You run in the cloud, away from the project's files.\n\n` : `You are in the project's folder.\n\n`) +
-    `## Rules\n${chatRules(cloud, settings)}\n\n${state}${history}\n\n## The person's question\n${question.text}`
+    `## Rules\n${chatRules(cloud, settings)}\n\n${state}${history}\n\n## The person's question\n${withPictures(question, pics)}`
   );
 }
 
@@ -715,8 +879,15 @@ export const chatJob: Handler = async (req, ctx) => {
   // fresh=1: the session to resume couldn't be, so the PC starts a new one.
   const resume = !params.get('fresh') && thread.sessionId && thread.machine === machine ? thread.sessionId : null;
   const settings = await chatSettings(ctx);
-  const facts = await promptFacts(ctx, found.project, settings, ctx.now().getTime());
-  const body: ChatJob = { prompt: chatPrompt(found.project, thread, question, facts, resume !== null, ctx.now().toISOString(), false, settings), resume, apiKey: await reviewsKeyFor(ctx) };
+  const extra = await questionContext(ctx, found.project, thread, question);
+  const facts = (await promptFacts(ctx, found.project, settings, ctx.now().getTime())) + extra.text;
+  const pictures = extra.pictures.map(({ stored: _s, ...p }) => p);
+  const body: ChatJob = {
+    prompt: chatPrompt(found.project, thread, question, facts, resume !== null, ctx.now().toISOString(), false, settings),
+    resume,
+    apiKey: await reviewsKeyFor(ctx),
+    ...(pictures.length ? { pictures } : {}),
+  };
   return ok(body);
 };
 

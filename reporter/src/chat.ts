@@ -4,13 +4,14 @@
 // and posts the answer back. A follow-up in the same chat on this PC resumes that session.
 
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { subscriptionVar, type AgentMessage, type ChatJob, type MessageAckInput } from '@agent-manager-delux/shared';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { subscriptionVar, type AgentMessage, type ChatJob, type ChatPicture, type MessageAckInput } from '@agent-manager-delux/shared';
 import type { Config } from './config';
 import { logLine } from './files';
-import { paths } from './paths';
+import { home, paths } from './paths';
 import { runClaude } from './review';
-import { get, post } from './send';
+import { get, getFile, post } from './send';
 import { listSessions } from './sessions';
 import { readUserVariable } from './userVariable';
 
@@ -53,6 +54,36 @@ export async function startChat(config: Config, m: AgentMessage, start: Start = 
   return { id: m.id, machine: config.machine, status: 'delivered' };
 }
 
+const EXTENSION: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
+
+/** Where a question's pictures are saved for its session to read; emptied when it's answered. */
+export const chatPictureDir = (question: string) => join(home(), 'chat-pictures', question.replace(/[^A-Za-z0-9-]/g, '').slice(0, 64) || 'question');
+
+/**
+ * Saves the job's pictures for the session, and says in a line each where they are. A picture that
+ * can't be fetched is said too, so the session doesn't guess at it.
+ */
+export async function savePictures(
+  config: Config,
+  pictures: readonly ChatPicture[],
+  dir: string,
+  fetchFile: (path: string) => Promise<Buffer> = (path) => getFile(config, path),
+): Promise<string> {
+  if (!pictures.length) return '';
+  mkdirSync(dir, { recursive: true });
+  const lines: string[] = [];
+  for (const [i, p] of pictures.entries()) {
+    try {
+      const file = join(dir, `${i + 1}-${p.id.replace(/[^A-Za-z0-9-]/g, '').slice(0, 40)}.${EXTENSION[p.contentType] ?? 'png'}`);
+      writeFileSync(file, await fetchFile(p.path));
+      lines.push(`- ${file}: ${p.about}${p.name ? ` (${p.name})` : ''}`);
+    } catch (e) {
+      lines.push(`- (one ${p.about} couldn't be fetched: ${(e as Error).message})`);
+    }
+  }
+  return `\n\n## Pictures\nLook at each with Read before you answer:\n${lines.join('\n')}`;
+}
+
 /** `agentctl chat-run <project> <thread> <question> --cwd <folder>`: gets the job, runs the session, posts the answer. */
 export async function runChat(
   config: Config,
@@ -84,13 +115,17 @@ export async function runChat(
       return;
     }
   }
-  const prompt = `${job.prompt}\n\nYou have no shell here and report to no one: ignore any standing instruction to run commands, commit or report. Your whole reply is your answer to the person.`;
-  let run = await ask(prompt, cwd, job.resume ?? undefined, CHAT_TIMEOUT_MS, apiKey);
+  const dir = chatPictureDir(question);
+  const pictures = await savePictures(config, job.pictures ?? [], dir);
+  const opts = pictures ? { addDirs: [dir] } : {};
+  const prompt = `${job.prompt}${pictures}\n\nYou have no shell here and report to no one: ignore any standing instruction to run commands, commit or report. Your whole reply is your answer to the person.`;
+  let run = await ask(prompt, cwd, job.resume ?? undefined, CHAT_TIMEOUT_MS, apiKey, opts);
   // The session to resume is gone (cleaned up, or another folder): start a fresh one.
   if (run.failed && job.resume) {
     const fresh = await get<ChatJob>(config, `/chat/job?${new URLSearchParams({ project, thread, machine: config.machine, fresh: '1' })}`).catch(() => null);
-    if (fresh) run = await ask(`${fresh.prompt}\n\nYou have no shell here and report to no one. Your whole reply is your answer to the person.`, cwd, undefined, CHAT_TIMEOUT_MS, apiKey);
+    if (fresh) run = await ask(`${fresh.prompt}${pictures}\n\nYou have no shell here and report to no one. Your whole reply is your answer to the person.`, cwd, undefined, CHAT_TIMEOUT_MS, apiKey, opts);
   }
+  if (pictures) rmSync(dir, { recursive: true, force: true });
   if (run.failed) {
     await send({ failed: run.failed });
     return;

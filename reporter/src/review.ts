@@ -430,6 +430,8 @@ export interface ClaudeOptions {
   model?: string;
   tools?: 'none';
   systemPrompt?: string;
+  /** Folders outside the working one the session may read (pictures for a chat). */
+  addDirs?: string[];
 }
 
 /** Runs Claude Code once with no window, read-only, the prompt on its input; on `apiKey` when given. */
@@ -443,6 +445,7 @@ export function runClaude(prompt: string, cwd: string, resume?: string, timeoutM
       ...(opts.tools === 'none' ? ['--tools', ''] : ['--allowedTools', 'Read,Grep,Glob']),
       ...(opts.model ? ['--model', opts.model] : []),
       ...(opts.systemPrompt ? ['--system-prompt', opts.systemPrompt] : []),
+      ...(opts.addDirs ?? []).flatMap((d) => ['--add-dir', d]),
       ...(resume && /^[A-Za-z0-9-]{8,64}$/.test(resume) ? ['--resume', resume] : []),
     ];
     const claude = findClaude();
