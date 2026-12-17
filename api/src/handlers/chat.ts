@@ -911,12 +911,14 @@ export const answerCloud: Handler = async (req, ctx) => {
     } finally {
       await soFar.stop();
     }
-    await dropPartial(ctx, found.project, [question.id]);
   }
   // The thread as it is now: the person may have deleted it meanwhile.
   const now = await projectOf(ctx, found.project);
   const current = (now.chats ?? []).find((t) => t.id === thread.id);
-  if (!current || !waitingFor(current, question.id)) return ok({ ok: true, thread: current ?? null });
+  if (!current || !waitingFor(current, question.id)) {
+    await dropPartial(ctx, found.project, [question.id]);
+    return ok({ ok: true, thread: current ?? null });
+  }
   const at = ctx.now().toISOString();
   let next: ChatThread;
   if (reply.text) {
@@ -926,7 +928,10 @@ export const answerCloud: Handler = async (req, ctx) => {
   } else {
     next = done(current, question.id, null, maskSecrets(reply.failed ?? 'The cloud gave no answer'), at);
   }
-  return ok({ ok: true, thread: await saveAndDrain(ctx, now, next) });
+  const saved = await saveAndDrain(ctx, now, next);
+  // Only once the answer is saved: the page shows the text so far until the answer takes its place.
+  await dropPartial(ctx, found.project, [question.id]);
+  return ok({ ok: true, thread: saved });
 };
 
 /** POST /api/v1/chat/key {"key"}: the API key cloud answers run on; an empty key removes it. Never sent back. */
@@ -1095,7 +1100,6 @@ export const answerChat: Handler = async (req, ctx) => {
   };
   if (!input.text && !input.failed) throw new HttpError(400, 'text or failed is required');
   const found = await projectOf(ctx, input.project);
-  await dropPartial(ctx, found.project, [input.question]);
   const thread = threadOr404(found, input.thread);
   // Called off, or failed by the clock meanwhile: the late answer still shows, as long as it's the latest question's.
   const last = thread.messages.filter((m) => m.role === 'user').at(-1);
@@ -1113,5 +1117,8 @@ export const answerChat: Handler = async (req, ctx) => {
   } else {
     next = done(thread, input.question, null, maskSecrets(input.failed!), at);
   }
-  return ok({ ok: true, thread: await saveAndDrain(ctx, found, next) });
+  const saved = await saveAndDrain(ctx, found, next);
+  // Only once the answer is saved: the page shows the text so far until the answer takes its place.
+  await dropPartial(ctx, found.project, [input.question]);
+  return ok({ ok: true, thread: saved });
 };
