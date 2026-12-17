@@ -47,8 +47,7 @@ export async function sendConnectors(config: Config, repo: string | null, projec
     const key = part.project ?? '';
     const hash = inventoryHash(part.items);
     const last = sent[key];
-    // A repo with nothing of its own sends nothing, unless it once had something.
-    if (part.project && !part.items.length && !last) continue;
+    // A repo with nothing of its own is sent too: the tab asks it for skills of its own.
     if (!force && last && last.hash === hash && now - last.at < RESEND_MS) continue;
     await post(config, '/connectors/inventory', { machine: config.machine, project: part.project, items: part.items }, 15_000);
     sent[key] = { hash, at: now };

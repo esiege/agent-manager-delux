@@ -26,6 +26,7 @@ export function NewTask({
   projects,
   groups,
   loop,
+  initialText = '',
   onAdded,
 }: {
   opened: boolean;
@@ -35,6 +36,8 @@ export function NewTask({
   groups: string[];
   /** Added for this loop: it owns the task, and the project is the loop's. */
   loop?: NewTaskLoop;
+  /** What the text starts as: a suggested task (the Connectors tab's "write a skill"). */
+  initialText?: string;
   onAdded: (t: Task) => void;
 }) {
   const [text, setText] = useState('');
@@ -43,7 +46,7 @@ export function NewTask({
   const { pictures, add: addPictures, remove: removePicture, clear: clearPictures } = usePictures(TASK_LIMITS.media);
   useEffect(() => {
     if (opened) {
-      setText('');
+      setText(initialText);
       setPriority('normal');
       clearPictures();
     }
@@ -98,7 +101,7 @@ export function NewTask({
   // Clicking off the dialog, Escape or its X asks first when something's typed or attached.
   const dismiss = () => {
     if (saving) return;
-    if ((text.trim() || pictures.length) && !window.confirm('Discard this task? What you typed is lost.')) return;
+    if (((text.trim() && text !== initialText) || pictures.length) && !window.confirm('Discard this task? What you typed is lost.')) return;
     onClose();
   };
 

@@ -61,6 +61,7 @@ export const TABS: readonly NavTab[] = [
   { to: '/feedback', label: 'Feedback', icon: IconMessageQuestion, group: 'work' },
   { to: '/releases', label: 'Releases', icon: IconRocket, group: 'work' },
   { to: '/tests', label: 'Tests', icon: IconTestPipe, group: 'work' },
+  { to: '/connectors', label: 'Connectors', icon: IconPlug, group: 'work' },
   { to: '/assets', label: 'Assets', icon: IconLibraryPhoto, group: 'work' },
   { to: '/agents', label: 'Agents', icon: IconRobot, group: 'agents' },
   { to: '/loops', label: 'Loops', icon: IconRepeat, group: 'agents' },
@@ -71,7 +72,6 @@ export const TABS: readonly NavTab[] = [
   { to: '/performance', label: 'Runtime', icon: IconGauge, group: 'usage' },
   { to: '/bottlenecks', label: 'Bottlenecks', icon: IconHourglassHigh, group: 'usage' },
   { to: '/instructions', label: 'Instructions', icon: IconCompass, group: 'setup' },
-  { to: '/connectors', label: 'Connectors', icon: IconPlug, group: 'setup' },
   { to: '/keys', label: 'Keys', icon: IconKey, group: 'setup' },
   { to: '/settings', label: 'Settings', icon: IconAdjustmentsHorizontal, group: 'setup' },
 ];
