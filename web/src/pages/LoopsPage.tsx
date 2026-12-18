@@ -2137,7 +2137,7 @@ function LoopAsks({ loop, asks, now }: { loop: LoopView; asks: Feedback[]; now: 
     <Popover position="bottom-end" width={380} shadow="md" withArrow>
       <Popover.Target>
         <Tooltip label={title} multiline maw={260}>
-          <Indicator label={asks.length} size={14} color={color} disabled={one} offset={3}>
+          <Indicator label={asks.length} size={14} color={color} disabled={one} offset={3} zIndex={1}>
             <ActionIcon variant="default" size={30} aria-label={`${title}: show ${one ? 'it' : 'them'}`}>
               <IconExclamationMark size={16} stroke={3} color={`var(--mantine-color-${color}-5)`} />
             </ActionIcon>
