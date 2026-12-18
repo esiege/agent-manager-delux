@@ -46,6 +46,7 @@ import {
   type TaskImportResponse,
   type TaskInput,
   type TaskMediaResponse,
+  type TaskMoveResponse,
   type TaskStatus,
   type TaskSummary,
   type TasksResponse,
@@ -665,6 +666,62 @@ export const deleteTask: Handler = async (req, ctx) => {
   if (found?.related?.length) await mirrorRelations(ctx, { ...found, related: [] }, found.related, ctx.now().toISOString(), []);
   if (found?.media?.length) await dropMedia(ctx, found.id, found.media);
   return ok({ ok: true });
+};
+
+/**
+ * POST /api/v1/tasks/move {id, project}, as the owner: puts a task that landed in the wrong project
+ * into another one. It keeps its key when that project has none like it, else takes the next free
+ * T-<n>. Its history, comments, commits and pictures go with it; its related tasks (keys of the old
+ * project) let go of it.
+ */
+export const moveTask: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const body = readJson(req, 4096) as { id?: unknown; project?: unknown };
+  if (typeof body?.id !== 'string' || !/^[0-9a-f]{32}$/.test(body.id)) return fail(400, 'id is required: the task to move');
+  const project = typeof body.project === 'string' ? body.project.trim() : '';
+  if (!project || project.length > LIMITS.idLength) return fail(400, 'project is required: the project to move the task to');
+  const found = await ctx.store.getTask(body.id);
+  if (!found) return fail(404, `No task with id ${body.id}`);
+  const warnings: string[] = [];
+  if (fold(found.project) === fold(project)) {
+    const same: TaskMoveResponse = { task: found, rekeyed: false, warnings };
+    return ok(same);
+  }
+
+  const at = ctx.now().toISOString();
+  const taken = (await projectTasks(ctx, project)).map((t) => t.key);
+  const keyFree = !taken.some((k) => fold(k) === fold(found.key));
+  const key = keyFree ? found.key : nextKey(taken);
+  const step = { at, status: found.status, by: 'owner', note: `Moved from ${found.project}${keyFree ? '' : ` (was ${found.key})`}` };
+  const moved: Task = {
+    ...found,
+    id: taskId(project, key),
+    project,
+    key,
+    related: [],
+    history: [...found.history, step].slice(-TASK_LIMITS.historyKept),
+    updatedAt: at,
+  };
+  // Its pictures are stored under its id: copied to the new one first, so a failed copy leaves the task where it was.
+  if (found.media?.length) {
+    const store = ctx.media;
+    if (!store) throw new HttpError(503, "Pictures aren't set up on this Agent Manager Delux, so this task's can't move with it");
+    for (const m of found.media) {
+      const file = await store.get(`${found.id}/${m.id}`);
+      if (file) await store.put(`${moved.id}/${m.id}`, file.bytes, m.contentType);
+    }
+  }
+  await ctx.store.putTask(moved);
+  const commits = await ctx.store.getTaskCommits(found.id);
+  if (commits) await ctx.store.putTaskCommits({ ...commits, id: moved.id, key, updatedAt: at });
+  await ctx.store.deleteTask(found.id);
+  if (found.media?.length) await dropMedia(ctx, found.id, found.media);
+  if (found.related?.length) {
+    await mirrorRelations(ctx, { ...found, related: [] }, found.related, at, warnings);
+    warnings.push(`It was related to ${found.related.join(', ')} in ${found.project}: those links are off now`);
+  }
+  const res: TaskMoveResponse = { task: moved, rekeyed: !keyFree, warnings };
+  return ok(res);
 };
 
 /**

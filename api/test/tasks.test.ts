@@ -9,6 +9,7 @@ import {
   type TaskDetailResponse,
   type TaskImportResponse,
   type TaskMediaResponse,
+  type TaskMoveResponse,
   type TaskProject,
   type TaskProjectCommentResponse,
   type TaskProjectResponse,
@@ -22,7 +23,7 @@ import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { startLoopRun } from '../src/handlers/loops';
-import { addTaskCommits, addTaskMedia, commentOnTask, deleteTask, importTasks, listTasks, saveTask, taskItem, taskMedia } from '../src/handlers/tasks';
+import { addTaskCommits, addTaskMedia, commentOnTask, deleteTask, importTasks, moveTask, listTasks, saveTask, taskItem, taskMedia } from '../src/handlers/tasks';
 import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskReview, commentOnProject, replyOnProject, taskProject, taskReviewJob, taskReviewLaunchAck } from '../src/handlers/taskProjects';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
@@ -623,6 +624,38 @@ describe('task pictures', () => {
 
     await call(deleteTask, 'POST', '/api/v1/tasks/delete', { owner: true, body: { id: created.id } });
     expect(media.files.size).toBe(0);
+  });
+
+  it('moves a task to another project with its pictures, keeping its key when free, else the next T-<n>', async () => {
+    const media = new MemoryMediaStore();
+    ctx = { ...ctx, media };
+    const move = (body: unknown, owner = true) => call(moveTask, 'POST', '/api/v1/tasks/move', owner ? { owner, body } : { key, body });
+    const created = ((await save({ title: 'Wrong board', relate: [] })).body as TaskWriteResponse).stored;
+    await save({ key: 'T-2', title: 'Its friend', relate: ['T-1'] });
+    const { stored } = (await upload('/api/v1/tasks/media?project=Twisted%20Vanworld&key=T-1&name=shot.png')).body as TaskMediaResponse;
+    await save({ project: 'Shroomancer', title: 'Already there' });
+
+    expect((await move({ id: created.id, project: 'Shroomancer' }, false)).status).toBe(401);
+    expect((await move({ id: created.id })).status).toBe(400);
+    expect((await move({ id: 'f'.repeat(32), project: 'Shroomancer' })).status).toBe(404);
+
+    clock = new Date('2026-12-04T13:00:00Z');
+    const res = (await move({ id: created.id, project: 'Shroomancer' })).body as TaskMoveResponse;
+    expect(res.rekeyed).toBe(true);
+    expect(res.task).toMatchObject({ project: 'Shroomancer', key: 'T-2', title: 'Wrong board', related: [] });
+    expect(res.task.history.at(-1)).toMatchObject({ by: 'owner', note: 'Moved from Twisted Vanworld (was T-1)' });
+    expect(res.warnings.join()).toContain('T-2');
+    expect(media.files.has(`${res.task.id}/${stored.id}`)).toBe(true);
+    expect(media.files.has(`${created.id}/${stored.id}`)).toBe(false);
+    expect((await item('Shroomancer', 'T-2')).media).toEqual([stored]);
+    expect((await call(taskItem, 'GET', '/api/v1/tasks/item?project=Twisted%20Vanworld&key=T-1', { owner: true })).status).toBe(404);
+    expect((await item('Twisted Vanworld', 'T-2')).related ?? []).toEqual([]);
+
+    // Back again: T-2 is taken there, so it takes T-3; then to a project where T-3 is free, it keeps it.
+    const back = (await move({ id: res.task.id, project: 'Twisted Vanworld' })).body as TaskMoveResponse;
+    expect(back).toMatchObject({ rekeyed: true, task: { key: 'T-3' } });
+    const kept = (await move({ id: back.task.id, project: 'Other' })).body as TaskMoveResponse;
+    expect(kept).toMatchObject({ rekeyed: false, task: { project: 'Other', key: 'T-3' } });
   });
 });
 

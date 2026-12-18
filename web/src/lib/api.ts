@@ -141,6 +141,7 @@ import {
   type TasksResponse,
   type TaskSearchResponse,
   type TaskWriteResponse,
+  type TaskMoveResponse,
 } from '@agent-manager-delux/shared';
 
 /** A failed request. `status` is 0 when the server couldn't be reached. */
@@ -427,6 +428,7 @@ export const api = {
   /** Adds a task, or changes the one with this project and key. Only what's given changes. */
   saveTask: (input: TaskInput) => request<TaskWriteResponse>('/tasks', { method: 'POST', body: input }),
   deleteTask: (id: string) => request<{ ok: true }>('/tasks/delete', { method: 'POST', body: { id } }),
+  moveTask: (id: string, project: string) => request<TaskMoveResponse>('/tasks/move', { method: 'POST', body: { id, project } }),
   /** Attaches a picture to a task (one pasted into a new task). */
   addTaskMedia: (project: string, key: string, file: File, contentType: string) =>
     request<TaskMediaResponse>(`/tasks/media?${new URLSearchParams({ project, key, name: file.name }).toString()}`, {}, { bytes: file, contentType }),
