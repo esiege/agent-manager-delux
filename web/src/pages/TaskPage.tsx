@@ -1,5 +1,5 @@
 // One task on a page of its own: /tasks/task?project=<project>&key=<key>. Its description, status,
-// priority, comments and history; edit it or delete it here. The board's cards open it, and so do
+// priority, comments and history; edit it, move it to another project or delete it here. The board's cards open it, and so do
 // the links agentctl prints and the Feedback and Releases tabs show (old /tasks?task=<key> links
 // land here too).
 
@@ -333,6 +333,11 @@ export function TaskPage() {
   const tasksPoll = usePolling('tasks', loadTasks, { intervalMs: null });
   const board = useMemo(() => (tasksPoll.data?.tasks ?? []).filter((t) => fold(t.project) === fold(project)), [tasksPoll.data, project]);
   const groups = useMemo(() => groupsOf(board), [board]);
+  // The projects it can move to: every project with tasks, and its own.
+  const projects = useMemo(
+    () => [...new Set([...(task ? [task.project] : []), ...(tasksPoll.data?.tasks ?? []).map((t) => t.project)])].sort((a, b) => a.localeCompare(b)),
+    [tasksPoll.data, task],
+  );
 
   const agents = agentsPoll.data?.agents ?? [];
   const sessions = useMemo(() => (task ? (sessionsOnTasks(agentsPoll.data?.agents ?? []).get(taskRef(task.project, task.key)) ?? []) : []), [agentsPoll.data, task]);
@@ -425,6 +430,24 @@ export function TaskPage() {
     clearPictures();
     setDraft({ title: t.title, body: t.body ?? '', group: t.group ?? '', type: t.type ?? '', note: t.note ?? '' });
     setEditing(true);
+  }
+
+  /** Moves it to another project: its page there, under the key it got. */
+  async function moveTo(to: string) {
+    if (!task || fold(to) === fold(task.project)) return;
+    setSaving(true);
+    try {
+      const res = await api.moveTask(task.id, to);
+      for (const w of res.warnings) notifyInfo(w);
+      notifySuccess(res.rekeyed ? `Moved to ${res.task.project} as ${res.task.key}: it had a ${task.key} already` : `Moved ${task.key} to ${res.task.project}`);
+      setSaved(null);
+      tasksPoll.refresh();
+      navigate(taskPath(res.task.project, res.task.key), { replace: true, state: location.state });
+    } catch (e) {
+      notifyError(e, "Couldn't move the task");
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function remove() {
@@ -602,6 +625,18 @@ export function TaskPage() {
           <Stack gap="lg">
             <Paper withBorder radius="md" p="md">
               <Stack gap="md">
+                <Detail label="Project">
+                  <Select
+                    aria-label="Project"
+                    size="xs"
+                    data={projects}
+                    value={task.project}
+                    disabled={saving}
+                    allowDeselect={false}
+                    searchable
+                    onChange={(v) => v && void moveTo(v)}
+                  />
+                </Detail>
                 <Detail label="Priority">
                   <Select
                     aria-label="Priority"

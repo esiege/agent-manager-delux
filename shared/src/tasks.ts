@@ -479,6 +479,14 @@ export interface TaskWriteResponse {
   similar?: Pick<TaskSummary, 'key' | 'title' | 'status'>[];
 }
 
+/** POST /api/v1/tasks/move's answer: the task in its new project, under the key it has there. */
+export interface TaskMoveResponse {
+  task: Task;
+  /** Its key changed: the new project had a task with its old one. */
+  rekeyed: boolean;
+  warnings: string[];
+}
+
 /**
  * When an imported task's file says it was added and finished (agentctl reads them from git, or the
  * file's times), for what the manager didn't see itself. An earlier added date replaces the

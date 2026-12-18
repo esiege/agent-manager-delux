@@ -24,7 +24,7 @@ import { actOnLockReviewSuggestion, answerLockReview, askLockReview, cancelLockR
 import { actOnTestReviewSuggestion, answerTestReview, askTestReview, cancelTestReview, testReviewJob, testReviewLaunchAck, testReviews } from './handlers/testReviews';
 import { listProjectSettings, saveProjectSettings } from './handlers/projects';
 import { askPing, askSignIn, listSubscriptions, pingResult, saveSubscriptions, signInAck } from './handlers/subscriptions';
-import { addTaskMedia, commentOnTask, deleteTask, addTaskCommits, importTasks, listTasks, saveTask, taskItem, taskMedia } from './handlers/tasks';
+import { addTaskMedia, commentOnTask, deleteTask, moveTask, addTaskCommits, importTasks, listTasks, saveTask, taskItem, taskMedia } from './handlers/tasks';
 import { searchTasks } from './handlers/taskSearch';
 import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskReview, commentOnProject, replyOnProject, taskProject, taskReviewJob, taskReviewLaunchAck } from './handlers/taskProjects';
 import { askTaskEstimate, saveTaskPoints, taskEstimateDone, unestimatedTasks } from './handlers/taskPoints';
@@ -198,6 +198,7 @@ register('taskMedia', 'GET', 'v1/tasks/media', taskMedia);
 register('searchTasks', 'GET', 'v1/tasks/search', searchTasks);
 register('taskEffort', 'GET', 'v1/tasks/effort', taskEffort);
 register('deleteTask', 'POST', 'v1/tasks/delete', deleteTask);
+register('moveTask', 'POST', 'v1/tasks/move', moveTask);
 register('commentOnTask', 'POST', 'v1/tasks/comment', commentOnTask);
 register('taskProject', 'GET', 'v1/tasks/project', taskProject);
 register('commentOnProject', 'POST', 'v1/tasks/project-comment', commentOnProject);

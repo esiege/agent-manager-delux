@@ -1,5 +1,5 @@
 // A new task, typed as text: the first line is its title, the rest its description. The Tasks tab
-// opens it for the project shown; a loop's card opens it for that loop, which then owns the task.
+// opens it for the project shown, which its Project field starts on and can change; a loop's card opens it for that loop, which then owns the task.
 // It has no effort field: an agent estimates the points of a task added without them (agentctl
 // tasks estimate). An "Effort: 3" line in the text still sets them.
 // Pictures pasted into the text (or added with Add pictures) go on the task once it's added.
@@ -42,20 +42,25 @@ export function NewTask({
 }) {
   const [text, setText] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('normal');
+  /** The project picked in the dialog: the one it opened for, until another is chosen. */
+  const [chosen, setChosen] = useState<string | null>(project);
   const [saving, setSaving] = useState(false);
   const { pictures, add: addPictures, remove: removePicture, clear: clearPictures } = usePictures(TASK_LIMITS.media);
   useEffect(() => {
     if (opened) {
       setText(initialText);
       setPriority('normal');
+      setChosen(project);
       clearPictures();
     }
   }, [opened]);
 
   // What the text gives: title, description, and any Kind:, Group: or Effort: lines.
-  const draft = useMemo(() => draftTask(text, { project, projects, groups }), [text, project, projects, groups]);
+  const draft = useMemo(() => draftTask(text, { project: chosen, projects, groups }), [text, chosen, projects, groups]);
   // A loop's task stays in the loop's project, whatever project the text names.
   const target = loop ? project : (draft?.project ?? null);
+  // The Project field's choices: the projects known, and the one it opened for.
+  const projectChoices = useMemo(() => [...new Set([...(project ? [project] : []), ...projects])], [project, projects]);
   // What the text says, if it does: else an agent estimates them.
   const points = draft?.points ?? null;
 
@@ -133,14 +138,27 @@ export function NewTask({
             : 'Ctrl+Enter adds it. Agents pick it up with agentctl tasks list.'}
         </Text>
         <Group justify="space-between" align="flex-end" wrap="nowrap" gap="md">
-          <Select
-            label="Priority"
-            data={TASK_PRIORITIES.map((p) => ({ value: p, label: TASK_PRIORITY_LABEL[p] }))}
-            value={priority}
-            onChange={(v) => setPriority((v as TaskPriority | null) ?? 'normal')}
-            allowDeselect={false}
-            w={150}
-          />
+          <Group align="flex-end" wrap="nowrap" gap="sm">
+            {!loop && (
+              <Select
+                label="Project"
+                data={projectChoices}
+                value={target ?? chosen}
+                onChange={(v) => v && setChosen(v)}
+                allowDeselect={false}
+                searchable
+                w={220}
+              />
+            )}
+            <Select
+              label="Priority"
+              data={TASK_PRIORITIES.map((p) => ({ value: p, label: TASK_PRIORITY_LABEL[p] }))}
+              value={priority}
+              onChange={(v) => setPriority((v as TaskPriority | null) ?? 'normal')}
+              allowDeselect={false}
+              w={150}
+            />
+          </Group>
           <Group justify="flex-end" gap="xs">
             <Button variant="default" onClick={onClose}>
               Cancel
