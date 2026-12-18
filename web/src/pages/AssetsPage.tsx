@@ -8,7 +8,7 @@ import {
   assetTypeFromName,
   type Asset,
   type AssetKind,
-} from "@agent-manager-delux/shared";
+} from '@agent-manager-delux/shared';
 import {
   ActionIcon,
   Affix,
@@ -38,7 +38,7 @@ import {
   Title,
   Tooltip,
   UnstyledButton,
-} from "@mantine/core";
+} from '@mantine/core';
 import {
   IconChevronDown,
   IconChevronRight,
@@ -67,42 +67,28 @@ import {
   IconTrash,
   IconUpload,
   IconVolume,
-} from "@tabler/icons-react";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type DragEvent,
-  type RefObject,
-} from "react";
-import { Link } from "react-router";
-import { PageHeader } from "../components/PageHeader";
-import { PictureViewer } from "../components/PictureViewer";
-import { EmptyState, LoadError, TableSkeleton } from "../components/States";
-import { api, assetFileUrl, assetLinkUrl } from "../lib/api";
-import { downloadAsset } from "../lib/assetDownload";
-import { notifyError, notifySuccess } from "../lib/notify";
-import { usePolling } from "../lib/usePolling";
+} from '@tabler/icons-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from 'react';
+import { Link } from 'react-router';
+import { PageHeader } from '../components/PageHeader';
+import { PictureViewer } from '../components/PictureViewer';
+import { EmptyState, LoadError, TableSkeleton } from '../components/States';
+import { api, assetFileUrl, assetLinkUrl } from '../lib/api';
+import { copyAssetImage, downloadAsset } from '../lib/assetDownload';
+import { notifyError, notifySuccess } from '../lib/notify';
+import { usePolling } from '../lib/usePolling';
 
 const load = (signal: AbortSignal) => api.assets(signal);
-const ALL = "*";
+const ALL = '*';
 /** The project picker's value for Shared: files of no project. */
-const SHARED = "";
+const SHARED = '';
 /** Where the browser remembers the project picked. */
-const PROJECT_KEY = "am:assetProject";
-const OPEN_KEY = "am:assetOpenFolders";
-const sameProject = (
-  a: string | null | undefined,
-  b: string | null | undefined,
-) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
-const projectOptions = (projects: string[]) => [
-  ...projects.map((p) => ({ value: p, label: p })),
-  { value: SHARED, label: "Shared (no project)" },
-];
+const PROJECT_KEY = 'am:assetProject';
+const OPEN_KEY = 'am:assetOpenFolders';
+const sameProject = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
+const projectOptions = (projects: string[]) => [...projects.map((p) => ({ value: p, label: p })), { value: SHARED, label: 'Shared (no project)' }];
 /** What assets being dragged carry: their ids. */
-const DRAG_TYPE = "application/x-am-assets";
+const DRAG_TYPE = 'application/x-am-assets';
 
 /** Picking assets to move together, and dragging them to a folder. */
 interface Picking {
@@ -112,7 +98,7 @@ interface Picking {
 }
 
 function fileSize(bytes: number): string {
-  if (bytes === 0) return "0 KB";
+  if (bytes === 0) return '0 KB';
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   if (bytes < 1024 ** 3) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
@@ -125,29 +111,24 @@ function clock(seconds: number | undefined): string {
 }
 
 function mmss(seconds: number | undefined): string {
-  if (seconds === undefined || !Number.isFinite(seconds)) return "";
+  if (seconds === undefined || !Number.isFinite(seconds)) return '';
   const s = Math.max(0, Math.round(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 /** How long a sound or clip runs, read by the browser before it goes up; undefined if it can't tell in a few seconds. */
-function measure(
-  file: File,
-  kind: "audio" | "video",
-): Promise<number | undefined> {
+function measure(file: File, kind: 'audio' | 'video'): Promise<number | undefined> {
   return new Promise((resolve) => {
     const el = document.createElement(kind);
     const url = URL.createObjectURL(file);
     const done = (value: number | undefined) => {
       clearTimeout(timer);
       URL.revokeObjectURL(url);
-      el.removeAttribute("src");
-      resolve(
-        value !== undefined && Number.isFinite(value) ? value : undefined,
-      );
+      el.removeAttribute('src');
+      resolve(value !== undefined && Number.isFinite(value) ? value : undefined);
     };
     const timer = setTimeout(() => done(undefined), 4000);
-    el.preload = "metadata";
+    el.preload = 'metadata';
     el.onloadedmetadata = () => done(el.duration);
     el.onerror = () => done(undefined);
     el.src = url;
@@ -161,7 +142,7 @@ interface Upload {
   name: string;
   sent: number;
   total: number;
-  state: "waiting" | "sending" | "done" | "failed";
+  state: 'waiting' | 'sending' | 'done' | 'failed';
   error?: string;
   /** The file is a new version of an asset already there (same name in the same folder, or picked). */
   version?: number;
@@ -169,175 +150,80 @@ interface Upload {
 
 function useUploads(onDone: () => void) {
   const [uploads, setUploads] = useState<Upload[]>([]);
-  const queue = useRef<
-    {
-      key: string;
-      file: File;
-      category?: string;
-      project?: string | null;
-      replaces?: string;
-    }[]
-  >([]);
+  const queue = useRef<{ key: string; file: File; category?: string; project?: string | null; replaces?: string }[]>([]);
   const running = useRef(false);
 
-  const patch = (key: string, next: Partial<Upload>) =>
-    setUploads((list) =>
-      list.map((u) => (u.key === key ? { ...u, ...next } : u)),
-    );
+  const patch = (key: string, next: Partial<Upload>) => setUploads((list) => list.map((u) => (u.key === key ? { ...u, ...next } : u)));
 
   const run = useCallback(async () => {
     if (running.current) return;
     running.current = true;
     while (queue.current.length > 0) {
       const { key, file, category, project, replaces } = queue.current.shift()!;
-      patch(key, { state: "sending" });
+      patch(key, { state: 'sending' });
       try {
         const contentType = file.type || assetTypeFromName(file.name);
-        const kind = contentType.split("/")[0];
-        const duration =
-          kind === "audio" || kind === "video"
-            ? await measure(file, kind)
-            : undefined;
-        const made = await api.createAsset({
-          fileName: file.name,
-          contentType,
-          bytes: file.size,
-          category,
-          project,
-          duration,
-          replaces,
-        });
+        const kind = contentType.split('/')[0];
+        const duration = kind === 'audio' || kind === 'video' ? await measure(file, kind) : undefined;
+        const made = await api.createAsset({ fileName: file.name, contentType, bytes: file.size, category, project, duration, replaces });
         for (let i = 0; i < made.parts; i++) {
-          await api.assetPart(
-            made.asset.id,
-            i,
-            file.slice(i * made.partBytes, (i + 1) * made.partBytes),
-          );
+          await api.assetPart(made.asset.id, i, file.slice(i * made.partBytes, (i + 1) * made.partBytes));
           patch(key, { sent: Math.min(file.size, (i + 1) * made.partBytes) });
         }
         const done = await api.finishAsset(made.asset.id);
-        patch(key, {
-          state: "done",
-          sent: file.size,
-          ...(made.asset.replaces ? { version: done.asset.version } : {}),
-        });
+        patch(key, { state: 'done', sent: file.size, ...(made.asset.replaces ? { version: done.asset.version } : {}) });
         onDone();
       } catch (e) {
-        patch(key, { state: "failed", error: (e as Error).message });
+        patch(key, { state: 'failed', error: (e as Error).message });
       }
     }
     running.current = false;
   }, [onDone]);
 
   const add = useCallback(
-    (
-      files: File[],
-      category?: string,
-      project?: string | null,
-      replaces?: string,
-    ) => {
+    (files: File[], category?: string, project?: string | null, replaces?: string) => {
       const big = files.filter((f) => f.size > ASSET_LIMITS.bytes);
-      if (big.length)
-        notifyError(
-          new Error(
-            `${big.map((f) => f.name).join(", ")}: over ${ASSET_LIMITS.bytes / 1024 ** 3} GB`,
-          ),
-          "Too big to add",
-        );
+      if (big.length) notifyError(new Error(`${big.map((f) => f.name).join(', ')}: over ${ASSET_LIMITS.bytes / 1024 ** 3} GB`), 'Too big to add');
       const fresh = files
         .filter((f) => f.size > 0 && f.size <= ASSET_LIMITS.bytes)
-        .map((file) => ({
-          key: `${Date.now()}-${Math.random()}`,
-          file,
-          category,
-          project,
-          replaces,
-        }));
+        .map((file) => ({ key: `${Date.now()}-${Math.random()}`, file, category, project, replaces }));
       if (fresh.length === 0) return;
       queue.current.push(...fresh);
-      setUploads((list) => [
-        ...list,
-        ...fresh.map((f) => ({
-          key: f.key,
-          name: f.file.name,
-          sent: 0,
-          total: f.file.size,
-          state: "waiting" as const,
-        })),
-      ]);
+      setUploads((list) => [...list, ...fresh.map((f) => ({ key: f.key, name: f.file.name, sent: 0, total: f.file.size, state: 'waiting' as const }))]);
       void run();
     },
     [run],
   );
 
-  const clear = () =>
-    setUploads((list) =>
-      list.filter((u) => u.state === "waiting" || u.state === "sending"),
-    );
+  const clear = () => setUploads((list) => list.filter((u) => u.state === 'waiting' || u.state === 'sending'));
   return { uploads, add, clear };
 }
 
 /** The files being added, in a small panel in the bottom right corner (above the music bar when it shows). */
-function UploadList({
-  uploads,
-  onClear,
-  raised,
-}: {
-  uploads: Upload[];
-  onClear: () => void;
-  raised: boolean;
-}) {
+function UploadList({ uploads, onClear, raised }: { uploads: Upload[]; onClear: () => void; raised: boolean }) {
   const [open, setOpen] = useState(true);
   if (uploads.length === 0) return null;
-  const left = uploads.filter(
-    (u) => u.state !== "done" && u.state !== "failed",
-  ).length;
-  const failed = uploads.filter((u) => u.state === "failed").length;
-  const title =
-    left > 0
-      ? `Adding ${left} file${left > 1 ? "s" : ""}`
-      : `${uploads.length - failed} file${uploads.length - failed === 1 ? "" : "s"} added${failed ? `, ${failed} failed` : ""}`;
+  const left = uploads.filter((u) => u.state !== 'done' && u.state !== 'failed').length;
+  const failed = uploads.filter((u) => u.state === 'failed').length;
+  const title = left > 0
+    ? `Adding ${left} file${left > 1 ? 's' : ''}`
+    : `${uploads.length - failed} file${uploads.length - failed === 1 ? '' : 's'} added${failed ? `, ${failed} failed` : ''}`;
   return (
     <Affix position={{ bottom: raised ? 88 : 16, right: 16 }} zIndex={150}>
-      <Paper
-        withBorder
-        shadow="lg"
-        radius="md"
-        w={340}
-        style={{ overflow: "hidden" }}
-        aria-label="Files being added"
-      >
-        <Group
-          justify="space-between"
-          wrap="nowrap"
-          px="sm"
-          py={8}
-          bg="var(--mantine-color-default-hover)"
-        >
+      <Paper withBorder shadow="lg" radius="md" w={340} style={{ overflow: 'hidden' }} aria-label="Files being added">
+        <Group justify="space-between" wrap="nowrap" px="sm" py={8} bg="var(--mantine-color-default-hover)">
           <Text size="sm" fw={600} truncate>
             {title}
           </Text>
           <Group gap={2} wrap="nowrap">
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              size="sm"
-              onClick={() => setOpen((o) => !o)}
-              aria-label={open ? "Collapse" : "Expand"}
-            >
-              {open ? (
-                <IconChevronDown size={16} />
-              ) : (
-                <IconChevronUp size={16} />
-              )}
+            <ActionIcon variant="subtle" color="gray" size="sm" onClick={() => setOpen((o) => !o)} aria-label={open ? 'Collapse' : 'Expand'}>
+              {open ? <IconChevronDown size={16} /> : <IconChevronUp size={16} />}
             </ActionIcon>
-            {left === 0 && (
-              <CloseButton size="sm" onClick={onClear} aria-label="Close" />
-            )}
+            {left === 0 && <CloseButton size="sm" onClick={onClear} aria-label="Close" />}
           </Group>
         </Group>
         {open && (
-          <Stack gap={8} p="sm" mah={260} style={{ overflowY: "auto" }}>
+          <Stack gap={8} p="sm" mah={260} style={{ overflowY: 'auto' }}>
             {uploads.map((u) => (
               <div key={u.key}>
                 <Group justify="space-between" gap="xs" wrap="nowrap">
@@ -345,38 +231,21 @@ function UploadList({
                     {u.name}
                     {u.version ? (
                       <Text span size="xs" c="dimmed">
-                        {" "}
+                        {' '}
                         · version {u.version}
                       </Text>
                     ) : null}
                   </Text>
-                  {u.state === "done" ? (
-                    <IconCircleCheckFilled
-                      size={16}
-                      color="var(--mantine-color-green-6)"
-                      style={{ flexShrink: 0 }}
-                    />
+                  {u.state === 'done' ? (
+                    <IconCircleCheckFilled size={16} color="var(--mantine-color-green-6)" style={{ flexShrink: 0 }} />
                   ) : (
-                    <Text
-                      size="xs"
-                      c={u.state === "failed" ? "red" : "dimmed"}
-                      style={{ flexShrink: 0 }}
-                    >
-                      {u.state === "failed"
-                        ? u.error
-                        : u.state === "waiting"
-                          ? "Waiting"
-                          : `${fileSize(u.sent)} of ${fileSize(u.total)}`}
+                    <Text size="xs" c={u.state === 'failed' ? 'red' : 'dimmed'} style={{ flexShrink: 0 }}>
+                      {u.state === 'failed' ? u.error : u.state === 'waiting' ? 'Waiting' : `${fileSize(u.sent)} of ${fileSize(u.total)}`}
                     </Text>
                   )}
                 </Group>
-                {u.state !== "done" && (
-                  <Progress
-                    size="xs"
-                    mt={2}
-                    value={(u.sent / u.total) * 100}
-                    color={u.state === "failed" ? "red" : "blue"}
-                  />
+                {u.state !== 'done' && (
+                  <Progress size="xs" mt={2} value={(u.sent / u.total) * 100} color={u.state === 'failed' ? 'red' : 'blue'} />
                 )}
               </div>
             ))}
@@ -396,14 +265,7 @@ interface Player {
   toggle: () => void;
 }
 
-function MusicBar({
-  track,
-  list,
-  onTrack,
-  playing,
-  onPlaying,
-  audio,
-}: {
+function MusicBar({ track, list, onTrack, playing, onPlaying, audio }: {
   track: Asset;
   list: Asset[];
   onTrack: (a: Asset | null) => void;
@@ -413,10 +275,8 @@ function MusicBar({
 }) {
   const [time, setTime] = useState(0);
   const [length, setLength] = useState(track.duration ?? 0);
-  const [volume, setVolume] = useState(() =>
-    Number(localStorage.getItem("am:assetVolume") ?? 0.8),
-  );
-  const [repeat, setRepeat] = useState<"off" | "all" | "one">("off");
+  const [volume, setVolume] = useState(() => Number(localStorage.getItem('am:assetVolume') ?? 0.8));
+  const [repeat, setRepeat] = useState<'off' | 'all' | 'one'>('off');
   const at = list.findIndex((a) => a.id === track.id);
   const step = (by: number) => {
     if (list.length === 0) return;
@@ -426,7 +286,7 @@ function MusicBar({
 
   useEffect(() => {
     if (audio.current) audio.current.volume = volume;
-    localStorage.setItem("am:assetVolume", String(volume));
+    localStorage.setItem('am:assetVolume', String(volume));
   }, [volume, audio]);
 
   return (
@@ -435,14 +295,14 @@ function MusicBar({
       shadow="md"
       p="xs"
       radius="md"
-      style={{ position: "sticky", bottom: 8, zIndex: 20, marginTop: 16 }}
+      style={{ position: 'sticky', bottom: 8, zIndex: 20, marginTop: 16 }}
       aria-label="Music player"
     >
       <audio
         ref={audio}
         src={assetFileUrl(track.id, false, track.version ?? 1)}
         autoPlay
-        loop={repeat === "one"}
+        loop={repeat === 'one'}
         onPlay={() => onPlaying(true)}
         onPause={() => onPlaying(false)}
         onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
@@ -451,38 +311,19 @@ function MusicBar({
           e.currentTarget.volume = volume;
         }}
         onEnded={() => {
-          if (repeat === "all" || at < list.length - 1) step(1);
+          if (repeat === 'all' || at < list.length - 1) step(1);
           else onPlaying(false);
         }}
       />
       <Group gap="sm" wrap="nowrap">
         <Group gap={2} wrap="nowrap">
-          <ActionIcon
-            variant="subtle"
-            onClick={() => step(-1)}
-            aria-label="Previous"
-          >
+          <ActionIcon variant="subtle" onClick={() => step(-1)} aria-label="Previous">
             <IconPlayerSkipBackFilled size={16} />
           </ActionIcon>
-          <ActionIcon
-            size="lg"
-            radius="xl"
-            onClick={() =>
-              playing ? audio.current?.pause() : void audio.current?.play()
-            }
-            aria-label={playing ? "Pause" : "Play"}
-          >
-            {playing ? (
-              <IconPlayerPauseFilled size={18} />
-            ) : (
-              <IconPlayerPlayFilled size={18} />
-            )}
+          <ActionIcon size="lg" radius="xl" onClick={() => (playing ? audio.current?.pause() : void audio.current?.play())} aria-label={playing ? 'Pause' : 'Play'}>
+            {playing ? <IconPlayerPauseFilled size={18} /> : <IconPlayerPlayFilled size={18} />}
           </ActionIcon>
-          <ActionIcon
-            variant="subtle"
-            onClick={() => step(1)}
-            aria-label="Next"
-          >
+          <ActionIcon variant="subtle" onClick={() => step(1)} aria-label="Next">
             <IconPlayerSkipForwardFilled size={16} />
           </ActionIcon>
         </Group>
@@ -509,45 +350,19 @@ function MusicBar({
             aria-label="Seek"
           />
         </Stack>
-        <Tooltip
-          label={
-            repeat === "off"
-              ? "Repeat: off"
-              : repeat === "all"
-                ? "Repeat: the list"
-                : "Repeat: this one"
-          }
-        >
+        <Tooltip label={repeat === 'off' ? 'Repeat: off' : repeat === 'all' ? 'Repeat: the list' : 'Repeat: this one'}>
           <ActionIcon
-            variant={repeat === "off" ? "subtle" : "light"}
-            color={repeat === "off" ? "gray" : "blue"}
-            onClick={() =>
-              setRepeat(
-                repeat === "off" ? "all" : repeat === "all" ? "one" : "off",
-              )
-            }
+            variant={repeat === 'off' ? 'subtle' : 'light'}
+            color={repeat === 'off' ? 'gray' : 'blue'}
+            onClick={() => setRepeat(repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off')}
             aria-label="Repeat"
           >
-            {repeat === "one" ? (
-              <IconRepeatOnce size={16} />
-            ) : (
-              <IconRepeat size={16} />
-            )}
+            {repeat === 'one' ? <IconRepeatOnce size={16} /> : <IconRepeat size={16} />}
           </ActionIcon>
         </Tooltip>
         <Group gap={4} wrap="nowrap" visibleFrom="sm" w={110}>
           <IconVolume size={16} aria-hidden />
-          <Slider
-            size="xs"
-            min={0}
-            max={1}
-            step={0.01}
-            value={volume}
-            onChange={setVolume}
-            label={null}
-            style={{ flex: 1 }}
-            aria-label="Volume"
-          />
+          <Slider size="xs" min={0} max={1} step={0.01} value={volume} onChange={setVolume} label={null} style={{ flex: 1 }} aria-label="Volume" />
         </Group>
         <CloseButton
           onClick={() => {
@@ -574,44 +389,27 @@ interface AssetActions {
   onVersions: () => void;
 }
 
-function copyAssetLink(asset: Asset) {
-  void navigator.clipboard.writeText(assetLinkUrl(asset.id));
-  notifySuccess(
-    "Link copied: it opens for you signed in, and for agents with a key",
-  );
-}
-
-function AssetMenu({
-  asset,
-  onEdit,
-  onMove,
-  onDelete,
-  onReplace,
-  onVersions,
-}: { asset: Asset } & AssetActions) {
+function AssetMenu({ asset, onEdit, onMove, onDelete, onReplace, onVersions }: { asset: Asset } & AssetActions) {
   return (
     <Group gap={2} wrap="nowrap">
-      <Tooltip label="Copy link">
-        <ActionIcon
-          variant="subtle"
-          color="gray"
-          aria-label={`Copy link to ${asset.name}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            copyAssetLink(asset);
-          }}
-        >
-          <IconCopy size={16} />
-        </ActionIcon>
-      </Tooltip>
-      <Menu position="bottom-end" withinPortal>
-        <Menu.Target>
+      {asset.kind === 'image' && (
+        <Tooltip label="Copy image">
           <ActionIcon
             variant="subtle"
             color="gray"
-            aria-label={`More for ${asset.name}`}
-            onClick={(e) => e.stopPropagation()}
+            aria-label={`Copy ${asset.name}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              void copyAssetImage(asset.id, asset.name, asset.bytes, asset.version);
+            }}
           >
+            <IconCopy size={16} />
+          </ActionIcon>
+        </Tooltip>
+      )}
+      <Menu position="bottom-end" withinPortal>
+        <Menu.Target>
+          <ActionIcon variant="subtle" color="gray" aria-label={`More for ${asset.name}`} onClick={(e) => e.stopPropagation()}>
             <IconDots size={16} />
           </ActionIcon>
         </Menu.Target>
@@ -619,42 +417,29 @@ function AssetMenu({
           <Menu.Item leftSection={<IconPencil size={14} />} onClick={onEdit}>
             Edit
           </Menu.Item>
-          <Menu.Item
-            leftSection={<IconFolderSymlink size={14} />}
-            onClick={onMove}
-          >
+          <Menu.Item leftSection={<IconFolderSymlink size={14} />} onClick={onMove}>
             Move to folder
           </Menu.Item>
           <Menu.Item leftSection={<IconUpload size={14} />} onClick={onReplace}>
             Upload new version
           </Menu.Item>
-          <Menu.Item
-            leftSection={<IconHistory size={14} />}
-            onClick={onVersions}
-          >
-            Versions
-            {asset.history?.length ? ` (${asset.history.length + 1})` : ""}
+          <Menu.Item leftSection={<IconHistory size={14} />} onClick={onVersions}>
+            Versions{asset.history?.length ? ` (${asset.history.length + 1})` : ''}
           </Menu.Item>
-          <Menu.Item
-            leftSection={<IconDownload size={14} />}
-            onClick={() =>
-              void downloadAsset(asset.id, asset.name, asset.bytes)
-            }
-          >
+          <Menu.Item leftSection={<IconDownload size={14} />} onClick={() => void downloadAsset(asset.id, asset.name, asset.bytes)}>
             Download ({fileSize(asset.bytes)})
           </Menu.Item>
           <Menu.Item
             leftSection={<IconLink size={14} />}
-            onClick={() => copyAssetLink(asset)}
+            onClick={() => {
+              void navigator.clipboard.writeText(assetLinkUrl(asset.id));
+              notifySuccess('Link copied: it opens for you signed in, and for agents with a key');
+            }}
           >
             Copy link
           </Menu.Item>
           <Menu.Divider />
-          <Menu.Item
-            leftSection={<IconTrash size={14} />}
-            color="red"
-            onClick={onDelete}
-          >
+          <Menu.Item leftSection={<IconTrash size={14} />} color="red" onClick={onDelete}>
             Delete
           </Menu.Item>
         </Menu.Dropdown>
@@ -664,35 +449,17 @@ function AssetMenu({
 }
 
 function Meta({ asset }: { asset: Asset }) {
-  const bits = [
-    asset.history?.length ? `v${asset.version ?? 1}` : "",
-    clock(asset.duration),
-    fileSize(asset.bytes),
-    asset.storage === "drive" ? "Drive" : "",
-  ].filter(Boolean);
+  const bits = [asset.history?.length ? `v${asset.version ?? 1}` : '', clock(asset.duration), fileSize(asset.bytes), asset.storage === 'drive' ? 'Drive' : ''].filter(Boolean);
   return (
     <Text size="xs" c="dimmed" truncate>
-      {bits.join(" · ")}
-      {asset.source.type === "feedback" ? " · from feedback" : ""}
-      {asset.moving
-        ? ` · moving, ${Math.round((asset.moving.sent / asset.bytes) * 100)}%`
-        : ""}
+      {bits.join(' · ')}
+      {asset.source.type === 'feedback' ? ' · from feedback' : ''}
+      {asset.moving ? ` · moving, ${Math.round((asset.moving.sent / asset.bytes) * 100)}%` : ''}
     </Text>
   );
 }
 
-function SoundRow({
-  asset,
-  player,
-  list,
-  picking,
-  ...actions
-}: {
-  asset: Asset;
-  player: Player;
-  list: Asset[];
-  picking: Picking;
-} & AssetActions) {
+function SoundRow({ asset, player, list, picking, ...actions }: { asset: Asset; player: Player; list: Asset[]; picking: Picking } & AssetActions) {
   const on = player.current?.id === asset.id;
   const picked = picking.picked.has(asset.id);
   return (
@@ -700,36 +467,21 @@ function SoundRow({
       withBorder
       p={6}
       radius="md"
-      bg={on ? "var(--mantine-color-blue-light)" : undefined}
+      bg={on ? 'var(--mantine-color-blue-light)' : undefined}
       draggable
       onDragStart={(e) => picking.dragStart(e, asset.id)}
-      style={{
-        outline: picked
-          ? "2px solid var(--mantine-color-blue-filled)"
-          : undefined,
-      }}
+      style={{ outline: picked ? '2px solid var(--mantine-color-blue-filled)' : undefined }}
     >
       <Group gap="sm" wrap="nowrap">
-        <Checkbox
-          size="xs"
-          checked={picked}
-          onChange={() => picking.toggle(asset.id)}
-          aria-label={`Pick ${asset.name}`}
-        />
+        <Checkbox size="xs" checked={picked} onChange={() => picking.toggle(asset.id)} aria-label={`Pick ${asset.name}`} />
         <ActionIcon
           radius="xl"
           size="lg"
-          variant={on ? "filled" : "light"}
+          variant={on ? 'filled' : 'light'}
           onClick={() => (on ? player.toggle() : player.play(asset, list))}
-          aria-label={
-            on && player.playing ? `Pause ${asset.name}` : `Play ${asset.name}`
-          }
+          aria-label={on && player.playing ? `Pause ${asset.name}` : `Play ${asset.name}`}
         >
-          {on && player.playing ? (
-            <IconPlayerPauseFilled size={16} />
-          ) : (
-            <IconPlayerPlayFilled size={16} />
-          )}
+          {on && player.playing ? <IconPlayerPauseFilled size={16} /> : <IconPlayerPlayFilled size={16} />}
         </ActionIcon>
         <Stack gap={0} style={{ flex: 1, minWidth: 0 }}>
           <Text size="sm" fw={500} truncate>
@@ -750,12 +502,7 @@ function SoundRow({
   );
 }
 
-function Tile({
-  asset,
-  picking,
-  onOpen,
-  ...actions
-}: { asset: Asset; picking: Picking; onOpen: () => void } & AssetActions) {
+function Tile({ asset, picking, onOpen, ...actions }: { asset: Asset; picking: Picking; onOpen: () => void } & AssetActions) {
   // By version: the browser keeps each one's file, and shows a new version as soon as it's there.
   const src = assetFileUrl(asset.id, false, asset.version ?? 1);
   const picked = picking.picked.has(asset.id);
@@ -766,75 +513,25 @@ function Tile({
       radius="md"
       draggable
       onDragStart={(e) => picking.dragStart(e, asset.id)}
-      style={{
-        position: "relative",
-        outline: picked
-          ? "2px solid var(--mantine-color-blue-filled)"
-          : undefined,
-      }}
+      style={{ position: 'relative', outline: picked ? '2px solid var(--mantine-color-blue-filled)' : undefined }}
     >
       <Checkbox
         size="xs"
         checked={picked}
         onChange={() => picking.toggle(asset.id)}
         aria-label={`Pick ${asset.name}`}
-        style={{ position: "absolute", top: 6, left: 6, zIndex: 2 }}
+        style={{ position: 'absolute', top: 6, left: 6, zIndex: 2 }}
       />
-      <UnstyledButton
-        onClick={onOpen}
-        aria-label={`Open ${asset.name}`}
-        style={{
-          display: "block",
-          position: "relative",
-          aspectRatio: "16 / 10",
-          overflow: "hidden",
-          background: "var(--mantine-color-dark-7)",
-        }}
-      >
-        {asset.kind === "image" ? (
-          <img
-            src={src}
-            alt={asset.name}
-            loading="lazy"
-            style={{
-              width: "100%",
-              height: "100%",
-              objectFit: "contain",
-              display: "block",
-            }}
-          />
-        ) : asset.kind === "video" ? (
+      <UnstyledButton onClick={onOpen} aria-label={`Open ${asset.name}`} style={{ display: 'block', position: 'relative', aspectRatio: '16 / 10', overflow: 'hidden', background: 'var(--mantine-color-dark-7)' }}>
+        {asset.kind === 'image' ? (
+          <img src={src} alt={asset.name} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
+        ) : asset.kind === 'video' ? (
           <>
-            <video
-              src={`${src}#t=0.5`}
-              preload="metadata"
-              muted
-              playsInline
-              style={{
-                width: "100%",
-                height: "100%",
-                objectFit: "contain",
-                display: "block",
-              }}
-            />
-            <IconPlayerPlayFilled
-              size={36}
-              color="white"
-              style={{
-                position: "absolute",
-                inset: 0,
-                margin: "auto",
-                opacity: 0.85,
-                filter: "drop-shadow(0 0 4px #000)",
-              }}
-            />
+            <video src={`${src}#t=0.5`} preload="metadata" muted playsInline style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
+            <IconPlayerPlayFilled size={36} color="white" style={{ position: 'absolute', inset: 0, margin: 'auto', opacity: 0.85, filter: 'drop-shadow(0 0 4px #000)' }} />
           </>
         ) : (
-          <IconFile
-            size={40}
-            color="gray"
-            style={{ position: "absolute", inset: 0, margin: "auto" }}
-          />
+          <IconFile size={40} color="gray" style={{ position: 'absolute', inset: 0, margin: 'auto' }} />
         )}
       </UnstyledButton>
       <Group gap={4} p={8} wrap="nowrap">
@@ -851,119 +548,47 @@ function Tile({
 }
 
 /** An asset's file now and its earlier versions, newest first: open, download, restore or delete each. */
-function Versions({
-  asset,
-  onClose,
-  onChanged,
-  onReplace,
-}: {
-  asset: Asset;
-  onClose: () => void;
-  onChanged: () => void;
-  onReplace: (a: Asset) => void;
-}) {
+function Versions({ asset, onClose, onChanged, onReplace }: { asset: Asset; onClose: () => void; onChanged: () => void; onReplace: (a: Asset) => void }) {
   const [busy, setBusy] = useState<number | null>(null);
   const current = asset.version ?? 1;
   const rows = [
-    {
-      version: current,
-      fileName: asset.fileName,
-      contentType: asset.contentType,
-      bytes: asset.bytes,
-      by: asset.versionBy ?? asset.by,
-      createdAt: asset.versionAt ?? asset.createdAt,
-    },
+    { version: current, fileName: asset.fileName, contentType: asset.contentType, bytes: asset.bytes, by: asset.versionBy ?? asset.by, createdAt: asset.versionAt ?? asset.createdAt },
     ...(asset.history ?? []),
   ];
-  const change = async (version: number, what: "restore" | "remove") => {
-    if (
-      what === "remove" &&
-      !window.confirm(`Delete version ${version} of "${asset.name}" for good?`)
-    )
-      return;
+  const change = async (version: number, what: 'restore' | 'remove') => {
+    if (what === 'remove' && !window.confirm(`Delete version ${version} of "${asset.name}" for good?`)) return;
     setBusy(version);
     try {
       await api.assetVersion({ id: asset.id, version, [what]: true });
-      notifySuccess(
-        what === "restore"
-          ? `Version ${version} is current again`
-          : `Version ${version} deleted`,
-      );
+      notifySuccess(what === 'restore' ? `Version ${version} is current again` : `Version ${version} deleted`);
       onChanged();
     } catch (e) {
-      notifyError(
-        e,
-        what === "restore"
-          ? "Couldn't restore that version"
-          : "Couldn't delete that version",
-      );
+      notifyError(e, what === 'restore' ? "Couldn't restore that version" : "Couldn't delete that version");
     } finally {
       setBusy(null);
     }
   };
   return (
-    <Modal
-      opened
-      onClose={onClose}
-      title={`Versions of ${asset.name}`}
-      size="lg"
-    >
+    <Modal opened onClose={onClose} title={`Versions of ${asset.name}`} size="lg">
       <Stack gap="sm">
         <Group justify="space-between" wrap="nowrap">
           <Text size="sm" c="dimmed">
-            Adding a file with the same name to this folder makes a new version;
-            the one it replaces is kept here.
+            Adding a file with the same name to this folder makes a new version; the one it replaces is kept here.
           </Text>
-          <Button
-            size="xs"
-            variant="light"
-            leftSection={<IconUpload size={14} />}
-            onClick={() => onReplace(asset)}
-            style={{ flexShrink: 0 }}
-          >
+          <Button size="xs" variant="light" leftSection={<IconUpload size={14} />} onClick={() => onReplace(asset)} style={{ flexShrink: 0 }}>
             Upload new version
           </Button>
         </Group>
         {rows.map((v) => {
           const now = v.version === current;
           return (
-            <Paper
-              key={v.version}
-              withBorder
-              radius="md"
-              p="xs"
-              bg={now ? "var(--mantine-color-blue-light)" : undefined}
-            >
+            <Paper key={v.version} withBorder radius="md" p="xs" bg={now ? 'var(--mantine-color-blue-light)' : undefined}>
               <Group gap="sm" wrap="nowrap">
-                <Anchor
-                  href={assetFileUrl(asset.id, false, v.version)}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{ flexShrink: 0 }}
-                >
-                  {v.contentType.startsWith("image/") ? (
-                    <img
-                      src={assetFileUrl(asset.id, false, v.version)}
-                      alt={`Version ${v.version}`}
-                      style={{
-                        width: 72,
-                        height: 48,
-                        objectFit: "contain",
-                        background: "var(--mantine-color-dark-7)",
-                        borderRadius: 4,
-                        display: "block",
-                      }}
-                    />
+                <Anchor href={assetFileUrl(asset.id, false, v.version)} target="_blank" rel="noreferrer" style={{ flexShrink: 0 }}>
+                  {v.contentType.startsWith('image/') ? (
+                    <img src={assetFileUrl(asset.id, false, v.version)} alt={`Version ${v.version}`} style={{ width: 72, height: 48, objectFit: 'contain', background: 'var(--mantine-color-dark-7)', borderRadius: 4, display: 'block' }} />
                   ) : (
-                    <Group
-                      w={72}
-                      h={48}
-                      justify="center"
-                      style={{
-                        background: "var(--mantine-color-dark-7)",
-                        borderRadius: 4,
-                      }}
-                    >
+                    <Group w={72} h={48} justify="center" style={{ background: 'var(--mantine-color-dark-7)', borderRadius: 4 }}>
                       <IconFile size={20} color="gray" />
                     </Group>
                   )}
@@ -980,46 +605,22 @@ function Versions({
                     )}
                   </Group>
                   <Text size="xs" c="dimmed" truncate>
-                    {v.fileName} · {fileSize(v.bytes)} ·{" "}
-                    {new Date(v.createdAt).toLocaleString()} · {v.by}
+                    {v.fileName} · {fileSize(v.bytes)} · {new Date(v.createdAt).toLocaleString()} · {v.by}
                   </Text>
                 </Stack>
                 <Group gap={4} wrap="nowrap">
                   <Tooltip label="Download">
-                    <ActionIcon
-                      variant="subtle"
-                      color="gray"
-                      onClick={() =>
-                        void downloadAsset(
-                          asset.id,
-                          asset.name,
-                          v.bytes,
-                          v.version,
-                        )
-                      }
-                      aria-label={`Download version ${v.version}`}
-                    >
+                    <ActionIcon variant="subtle" color="gray" onClick={() => void downloadAsset(asset.id, asset.name, v.bytes, v.version)} aria-label={`Download version ${v.version}`}>
                       <IconDownload size={16} />
                     </ActionIcon>
                   </Tooltip>
                   {!now && (
                     <>
-                      <Button
-                        size="xs"
-                        variant="light"
-                        loading={busy === v.version}
-                        onClick={() => void change(v.version, "restore")}
-                      >
+                      <Button size="xs" variant="light" loading={busy === v.version} onClick={() => void change(v.version, 'restore')}>
                         Restore
                       </Button>
                       <Tooltip label="Delete this version">
-                        <ActionIcon
-                          variant="subtle"
-                          color="red"
-                          disabled={busy !== null}
-                          onClick={() => void change(v.version, "remove")}
-                          aria-label={`Delete version ${v.version}`}
-                        >
+                        <ActionIcon variant="subtle" color="red" disabled={busy !== null} onClick={() => void change(v.version, 'remove')} aria-label={`Delete version ${v.version}`}>
                           <IconTrash size={16} />
                         </ActionIcon>
                       </Tooltip>
@@ -1035,36 +636,17 @@ function Versions({
   );
 }
 
-function EditAsset({
-  asset,
-  categories,
-  projects,
-  onClose,
-  onSaved,
-}: {
-  asset: Asset;
-  categories: string[];
-  projects: string[];
-  onClose: () => void;
-  onSaved: () => void;
-}) {
+function EditAsset({ asset, categories, projects, onClose, onSaved }: { asset: Asset; categories: string[]; projects: string[]; onClose: () => void; onSaved: () => void }) {
   const [name, setName] = useState(asset.name);
   const [category, setCategory] = useState(asset.category);
-  const [project, setProject] = useState(asset.project ?? "");
+  const [project, setProject] = useState(asset.project ?? '');
   const [tags, setTags] = useState(asset.tags);
   const [notes, setNotes] = useState(asset.notes);
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
-      await api.updateAsset({
-        id: asset.id,
-        name,
-        category,
-        project: project || null,
-        tags,
-        notes,
-      });
+      await api.updateAsset({ id: asset.id, name, category, project: project || null, tags, notes });
       onSaved();
       onClose();
     } catch (e) {
@@ -1076,52 +658,15 @@ function EditAsset({
   return (
     <Modal opened onClose={onClose} title="Edit asset">
       <Stack gap="sm">
-        <TextInput
-          label="Name"
-          value={name}
-          onChange={(e) => setName(e.currentTarget.value)}
-          maxLength={ASSET_LIMITS.nameLength}
-        />
-        <Autocomplete
-          label="Folder"
-          description="Pick one, or type a new one"
-          data={categories}
-          value={category}
-          onChange={setCategory}
-          maxLength={ASSET_LIMITS.categoryLength}
-        />
-        <Autocomplete
-          label="Project"
-          description="The game it's for; empty for Shared (no project)"
-          data={projects}
-          value={project}
-          onChange={setProject}
-          maxLength={ASSET_LIMITS.projectLength}
-        />
-        <TagsInput
-          label="Tags"
-          value={tags}
-          onChange={setTags}
-          maxTags={ASSET_LIMITS.tags}
-          clearable
-        />
-        <Textarea
-          label="Notes"
-          autosize
-          minRows={2}
-          value={notes}
-          onChange={(e) => setNotes(e.currentTarget.value)}
-          maxLength={ASSET_LIMITS.notesLength}
-        />
+        <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={ASSET_LIMITS.nameLength} />
+        <Autocomplete label="Folder" description="Pick one, or type a new one" data={categories} value={category} onChange={setCategory} maxLength={ASSET_LIMITS.categoryLength} />
+        <Autocomplete label="Project" description="The game it's for; empty for Shared (no project)" data={projects} value={project} onChange={setProject} maxLength={ASSET_LIMITS.projectLength} />
+        <TagsInput label="Tags" value={tags} onChange={setTags} maxTags={ASSET_LIMITS.tags} clearable />
+        <Textarea label="Notes" autosize minRows={2} value={notes} onChange={(e) => setNotes(e.currentTarget.value)} maxLength={ASSET_LIMITS.notesLength} />
         <Text size="xs" c="dimmed">
-          {asset.storage === "drive"
-            ? "In Google Drive: another folder moves the file to that subfolder. "
-            : ""}
-          {asset.fileName} · {asset.contentType} · added by {asset.by} on{" "}
-          {new Date(asset.createdAt).toLocaleDateString()}
-          {asset.source.type === "feedback"
-            ? ` · from the feedback request "${asset.source.title}"`
-            : ""}
+          {asset.storage === 'drive' ? 'In Google Drive: another folder moves the file to that subfolder. ' : ''}
+          {asset.fileName} · {asset.contentType} · added by {asset.by} on {new Date(asset.createdAt).toLocaleDateString()}
+          {asset.source.type === 'feedback' ? ` · from the feedback request "${asset.source.title}"` : ''}
         </Text>
         <Group justify="flex-end">
           <Button variant="default" onClick={onClose}>
@@ -1137,14 +682,7 @@ function EditAsset({
 }
 
 /** Moves picked assets to a folder, in this project or another; a new folder is made. */
-function MoveAssets({
-  ids,
-  project,
-  projects,
-  foldersOf,
-  onClose,
-  onMove,
-}: {
+function MoveAssets({ ids, project, projects, foldersOf, onClose, onMove }: {
   ids: string[];
   project: string;
   projects: string[];
@@ -1153,7 +691,7 @@ function MoveAssets({
   onMove: (project: string | null, folder: string) => Promise<void>;
 }) {
   const [to, setTo] = useState(project);
-  const [folder, setFolder] = useState("");
+  const [folder, setFolder] = useState('');
   const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true);
@@ -1165,35 +703,19 @@ function MoveAssets({
     }
   };
   return (
-    <Modal
-      opened
-      onClose={onClose}
-      title={
-        ids.length === 1
-          ? "Move to folder"
-          : `Move ${ids.length} files to folder`
-      }
-    >
+    <Modal opened onClose={onClose} title={ids.length === 1 ? 'Move to folder' : `Move ${ids.length} files to folder`}>
       <Stack gap="sm">
-        <Select
-          label="Project"
-          data={projectOptions(projects)}
-          value={to}
-          onChange={(v) => setTo(v ?? project)}
-          allowDeselect={false}
-        />
+        <Select label="Project" data={projectOptions(projects)} value={to} onChange={(v) => setTo(v ?? project)} allowDeselect={false} />
         <Autocomplete
           label="Folder"
           description="Pick one, or type a new one"
-          data={foldersOf(to === SHARED ? null : to).sort((a, b) =>
-            a.localeCompare(b),
-          )}
+          data={foldersOf(to === SHARED ? null : to).sort((a, b) => a.localeCompare(b))}
           value={folder}
           onChange={setFolder}
           maxLength={ASSET_LIMITS.categoryLength}
           data-autofocus
           onKeyDown={(e) => {
-            if (e.key === "Enter" && folder.trim()) void go();
+            if (e.key === 'Enter' && folder.trim()) void go();
           }}
         />
         <Group justify="flex-end">
@@ -1210,46 +732,23 @@ function MoveAssets({
 }
 
 /** Names a new folder, or a folder's new name. */
-function NameFolder({
-  project,
-  renaming,
-  onClose,
-  onDone,
-}: {
-  project: string | null;
-  renaming: string | null;
-  onClose: () => void;
-  onDone: (name: string | null) => void;
-}) {
-  const [name, setName] = useState(renaming ?? "");
+function NameFolder({ project, renaming, onClose, onDone }: { project: string | null; renaming: string | null; onClose: () => void; onDone: (name: string | null) => void }) {
+  const [name, setName] = useState(renaming ?? '');
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
-      const res = renaming
-        ? await api.assetFolder({ project, name: renaming, renameTo: name })
-        : await api.assetFolder({ project, name });
+      const res = renaming ? await api.assetFolder({ project, name: renaming, renameTo: name }) : await api.assetFolder({ project, name });
       onDone(res.name);
       onClose();
     } catch (e) {
-      notifyError(
-        e,
-        renaming ? "Couldn't rename the folder" : "Couldn't make the folder",
-      );
+      notifyError(e, renaming ? "Couldn't rename the folder" : "Couldn't make the folder");
     } finally {
       setBusy(false);
     }
   };
   return (
-    <Modal
-      opened
-      onClose={onClose}
-      title={
-        renaming
-          ? `Rename "${renaming}"`
-          : `New folder in ${project ?? "Shared"}`
-      }
-    >
+    <Modal opened onClose={onClose} title={renaming ? `Rename "${renaming}"` : `New folder in ${project ?? 'Shared'}`}>
       <Stack gap="sm">
         <TextInput
           label="Name"
@@ -1258,25 +757,20 @@ function NameFolder({
           maxLength={ASSET_LIMITS.categoryLength}
           data-autofocus
           onKeyDown={(e) => {
-            if (e.key === "Enter" && name.trim()) void save();
+            if (e.key === 'Enter' && name.trim()) void save();
           }}
         />
         {renaming && (
           <Text size="xs" c="dimmed">
-            Its files move along. The name of another folder puts the two
-            together.
+            Its files move along. The name of another folder puts the two together.
           </Text>
         )}
         <Group justify="flex-end">
           <Button variant="default" onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            onClick={save}
-            loading={busy}
-            disabled={!name.trim() || name.trim() === renaming}
-          >
-            {renaming ? "Rename" : "Make folder"}
+          <Button onClick={save} loading={busy} disabled={!name.trim() || name.trim() === renaming}>
+            {renaming ? 'Rename' : 'Make folder'}
           </Button>
         </Group>
       </Stack>
@@ -1285,14 +779,8 @@ function NameFolder({
 }
 
 /** Makes a project on the Assets tab. */
-function NameProject({
-  onClose,
-  onDone,
-}: {
-  onClose: () => void;
-  onDone: (name: string) => void;
-}) {
-  const [name, setName] = useState("");
+function NameProject({ onClose, onDone }: { onClose: () => void; onDone: (name: string) => void }) {
+  const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
@@ -1316,7 +804,7 @@ function NameProject({
           maxLength={ASSET_LIMITS.projectLength}
           data-autofocus
           onKeyDown={(e) => {
-            if (e.key === "Enter" && name.trim()) void save();
+            if (e.key === 'Enter' && name.trim()) void save();
           }}
         />
         <Group justify="flex-end">
@@ -1335,28 +823,22 @@ function NameProject({
 /** A name for a pasted picture, which comes as "image.png". */
 function pastedName(file: File): string {
   const at = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const ext = (file.type.split("/")[1] ?? "png")
-    .replace("jpeg", "jpg")
-    .replace(/\W.*$/, "");
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const ext = (file.type.split('/')[1] ?? 'png').replace('jpeg', 'jpg').replace(/\W.*$/, '');
   return `Pasted ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())}.${pad(at.getSeconds())}.${ext}`;
 }
 
 // ---- The page ----
 
 export function AssetsPage() {
-  const { data, error, loading, refresh } = usePolling("assets", load, {
-    intervalMs: 60_000,
-  });
+  const { data, error, loading, refresh } = usePolling('assets', load, { intervalMs: 60_000 });
   const { uploads, add, clear } = useUploads(refresh);
   const [kind, setKind] = useState<AssetKind | typeof ALL>(ALL);
   const [category, setCategory] = useState<string>(ALL);
   /** The project picked above (SHARED for files of no project); null until picked, then remembered. */
-  const [pickedProject, setPickedProject] = useState<string | null>(() =>
-    localStorage.getItem(PROJECT_KEY),
-  );
+  const [pickedProject, setPickedProject] = useState<string | null>(() => localStorage.getItem(PROJECT_KEY));
   const [newProject, setNewProject] = useState(false);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Asset | null>(null);
   const [video, setVideo] = useState<Asset | null>(null);
   const [pictureAt, setPictureAt] = useState<number | null>(null);
@@ -1385,30 +867,16 @@ export function AssetsPage() {
   const pickInto = useRef<string | undefined>(undefined);
 
   const all = useMemo(() => data?.assets ?? [], [data]);
-  const ready = useMemo(() => all.filter((a) => a.status === "ready"), [all]);
-  const stuck = useMemo(
-    () =>
-      all.filter(
-        (a) =>
-          a.status === "uploading" &&
-          Date.now() - Date.parse(a.createdAt) > 3_600_000,
-      ),
-    [all],
-  );
+  const ready = useMemo(() => all.filter((a) => a.status === 'ready'), [all]);
+  const stuck = useMemo(() => all.filter((a) => a.status === 'uploading' && Date.now() - Date.parse(a.createdAt) > 3_600_000), [all]);
   const projects = useMemo(() => data?.projects ?? [], [data]);
   // The project shown: the one picked, else the one with the most files, else Shared.
   const project = useMemo(() => {
-    if (
-      pickedProject === SHARED ||
-      (pickedProject && projects.some((p) => sameProject(p, pickedProject)))
-    ) {
-      return pickedProject === SHARED
-        ? SHARED
-        : projects.find((p) => sameProject(p, pickedProject))!;
+    if (pickedProject === SHARED || (pickedProject && projects.some((p) => sameProject(p, pickedProject)))) {
+      return pickedProject === SHARED ? SHARED : projects.find((p) => sameProject(p, pickedProject))!;
     }
     const most = new Map<string, number>();
-    for (const a of ready)
-      if (a.project) most.set(a.project, (most.get(a.project) ?? 0) + 1);
+    for (const a of ready) if (a.project) most.set(a.project, (most.get(a.project) ?? 0) + 1);
     return [...most.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? SHARED;
   }, [pickedProject, projects, ready]);
   const proj = project === SHARED ? null : project;
@@ -1418,30 +886,17 @@ export function AssetsPage() {
     setPicked(new Set());
     localStorage.setItem(PROJECT_KEY, p);
   };
-  const inProject = useMemo(
-    () => ready.filter((a) => sameProject(a.project, proj)),
-    [ready, proj],
-  );
+  const inProject = useMemo(() => ready.filter((a) => sameProject(a.project, proj)), [ready, proj]);
   const categories = useMemo(
     () =>
-      [
-        ...new Set([
-          ...(data?.folders ?? [])
-            .filter((f) => sameProject(f.project, proj))
-            .map((f) => f.name),
-          ...inProject.map((a) => a.category),
-        ]),
-      ].sort((a, b) => a.localeCompare(b)),
+      [...new Set([...(data?.folders ?? []).filter((f) => sameProject(f.project, proj)).map((f) => f.name), ...inProject.map((a) => a.category)])].sort((a, b) =>
+        a.localeCompare(b),
+      ),
     [data, inProject, proj],
   );
   /** Folders by project, for moving files to another project. */
   const foldersOf = (p: string | null) => [
-    ...new Set([
-      ...(data?.folders ?? [])
-        .filter((f) => sameProject(f.project, p))
-        .map((f) => f.name),
-      ...ready.filter((a) => sameProject(a.project, p)).map((a) => a.category),
-    ]),
+    ...new Set([...(data?.folders ?? []).filter((f) => sameProject(f.project, p)).map((f) => f.name), ...ready.filter((a) => sameProject(a.project, p)).map((a) => a.category)]),
   ];
 
   const shown = useMemo(() => {
@@ -1450,40 +905,31 @@ export function AssetsPage() {
       .filter((a) => kind === ALL || a.kind === kind)
       .filter((a) => category === ALL || a.category === category)
       .filter((a) => {
-        const hay =
-          `${a.name} ${a.fileName} ${a.category} ${a.tags.join(" ")} ${a.notes}`.toLowerCase();
+        const hay = `${a.name} ${a.fileName} ${a.category} ${a.tags.join(' ')} ${a.notes}`.toLowerCase();
         return words.every((w) => hay.includes(w));
       })
-      .sort((a, b) =>
-        a.name.localeCompare(b.name, undefined, { numeric: true }),
-      );
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   }, [inProject, kind, category, search]);
 
-  const filtering = kind !== ALL || search.trim() !== "";
+  const filtering = kind !== ALL || search.trim() !== '';
   const groups = useMemo(() => {
     const by = new Map<string, Asset[]>();
     // Empty folders show too, unless a filter is on.
-    if (!filtering)
-      for (const f of categories)
-        if (category === ALL || f === category) by.set(f, []);
-    for (const a of shown)
-      by.set(a.category, [...(by.get(a.category) ?? []), a]);
+    if (!filtering) for (const f of categories) if (category === ALL || f === category) by.set(f, []);
+    for (const a of shown) by.set(a.category, [...(by.get(a.category) ?? []), a]);
     return [...by.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [shown, filtering, categories, category]);
   /** Folders opened by hand ("project/folder"), remembered; the rest start collapsed. */
   const [opened, setOpened] = useState<Set<string>>(() => {
     try {
-      return new Set(
-        JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]") as string[],
-      );
+      return new Set(JSON.parse(localStorage.getItem(OPEN_KEY) ?? '[]') as string[]);
     } catch {
       return new Set();
     }
   });
   const folderKey = (name: string) => `${project}/${name}`.toLowerCase();
   // A search, a kind filter or one folder picked above shows its files without opening by hand.
-  const isOpen = (name: string) =>
-    filtering || category !== ALL || opened.has(folderKey(name));
+  const isOpen = (name: string) => filtering || category !== ALL || opened.has(folderKey(name));
   const setOpen = (name: string, on: boolean) =>
     setOpened((prev) => {
       const next = new Set(prev);
@@ -1492,15 +938,10 @@ export function AssetsPage() {
       localStorage.setItem(OPEN_KEY, JSON.stringify([...next]));
       return next;
     });
-  const pictures = useMemo(
-    () => shown.filter((a) => a.kind === "image" && isOpen(a.category)),
-    [shown, opened, filtering, category],
-  ); // eslint-disable-line react-hooks/exhaustive-deps
+  const pictures = useMemo(() => shown.filter((a) => a.kind === 'image' && isOpen(a.category)), [shown, opened, filtering, category]); // eslint-disable-line react-hooks/exhaustive-deps
   const counts = useMemo(() => {
     const c = new Map<string, number>();
-    for (const a of inProject)
-      if (kind === ALL || a.kind === kind)
-        c.set(a.category, (c.get(a.category) ?? 0) + 1);
+    for (const a of inProject) if (kind === ALL || a.kind === kind) c.set(a.category, (c.get(a.category) ?? 0) + 1);
     return c;
   }, [inProject, kind]);
 
@@ -1511,8 +952,7 @@ export function AssetsPage() {
       setTrackList(list);
       setTrack(asset);
     },
-    toggle: () =>
-      playing ? audio.current?.pause() : void audio.current?.play(),
+    toggle: () => (playing ? audio.current?.pause() : void audio.current?.play()),
   };
 
   const remove = async (asset: Asset) => {
@@ -1544,25 +984,14 @@ export function AssetsPage() {
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (
-        t &&
-        (t.closest('input, textarea, [contenteditable="true"]') ||
-          t.isContentEditable)
-      )
-        return;
+      if (t && (t.closest('input, textarea, [contenteditable="true"]') || t.isContentEditable)) return;
       const files = [...(e.clipboardData?.files ?? [])];
       if (!files.length) return;
       e.preventDefault();
-      pasteInto.current(
-        files.map((f) =>
-          f.type.startsWith("image/") && /^image\.\w+$/i.test(f.name)
-            ? new File([f], pastedName(f), { type: f.type })
-            : f,
-        ),
-      );
+      pasteInto.current(files.map((f) => (f.type.startsWith('image/') && /^image\.\w+$/i.test(f.name) ? new File([f], pastedName(f), { type: f.type }) : f)));
     };
-    window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
   }, []);
 
   const picking: Picking = {
@@ -1577,47 +1006,25 @@ export function AssetsPage() {
     dragStart: (e, id) => {
       const ids = picked.has(id) ? [...picked] : [id];
       e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
-      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.effectAllowed = 'move';
     },
   };
 
-  const moveTo = async (
-    ids: string[],
-    toProject: string | null,
-    folder: string,
-  ) => {
+  const moveTo = async (ids: string[], toProject: string | null, folder: string) => {
     const going = ids
       .map((id) => ready.find((a) => a.id === id))
-      .filter(
-        (a): a is Asset =>
-          Boolean(a) &&
-          (a!.category !== folder || !sameProject(a!.project, toProject)),
-      );
+      .filter((a): a is Asset => Boolean(a) && (a!.category !== folder || !sameProject(a!.project, toProject)));
     let done = 0;
     try {
       for (const a of going) {
-        await api.updateAsset({
-          id: a.id,
-          category: folder,
-          ...(sameProject(a.project, toProject) ? {} : { project: toProject }),
-        });
+        await api.updateAsset({ id: a.id, category: folder, ...(sameProject(a.project, toProject) ? {} : { project: toProject }) });
         done++;
       }
-      const where = sameProject(toProject, proj)
-        ? folder
-        : `${toProject ?? "Shared"} / ${folder}`;
-      if (going.length)
-        notifySuccess(
-          `Moved ${going.length === 1 ? `"${going[0]!.name}"` : `${going.length} files`} to ${where}`,
-        );
+      const where = sameProject(toProject, proj) ? folder : `${toProject ?? 'Shared'} / ${folder}`;
+      if (going.length) notifySuccess(`Moved ${going.length === 1 ? `"${going[0]!.name}"` : `${going.length} files`} to ${where}`);
       setPicked(new Set());
     } catch (e) {
-      notifyError(
-        e,
-        done
-          ? `Moved ${done} of ${going.length}, then stopped`
-          : "Couldn't move the files",
-      );
+      notifyError(e, done ? `Moved ${done} of ${going.length}, then stopped` : "Couldn't move the files");
     } finally {
       refresh();
     }
@@ -1638,8 +1045,7 @@ export function AssetsPage() {
   const dropTarget = (folder: string, files: boolean) => ({
     onDragOver: (e: DragEvent) => {
       const types = [...e.dataTransfer.types];
-      if (!types.includes(DRAG_TYPE) && !(files && types.includes("Files")))
-        return;
+      if (!types.includes(DRAG_TYPE) && !(files && types.includes('Files'))) return;
       e.preventDefault();
       e.stopPropagation();
       setDragging(false);
@@ -1662,11 +1068,11 @@ export function AssetsPage() {
       setDropOn(null);
       setDragging(false);
     };
-    window.addEventListener("dragend", end);
-    window.addEventListener("drop", end);
+    window.addEventListener('dragend', end);
+    window.addEventListener('drop', end);
     return () => {
-      window.removeEventListener("dragend", end);
-      window.removeEventListener("drop", end);
+      window.removeEventListener('dragend', end);
+      window.removeEventListener('drop', end);
     };
   }, []);
 
@@ -1676,7 +1082,7 @@ export function AssetsPage() {
     <div
       onDragOver={(e) => {
         setDropOn(null);
-        if (![...e.dataTransfer.types].includes("Files")) return;
+        if (![...e.dataTransfer.types].includes('Files')) return;
         e.preventDefault();
         setDragging(true);
       }}
@@ -1684,7 +1090,7 @@ export function AssetsPage() {
         if (e.currentTarget === e.target) setDragging(false);
       }}
       onDrop={onDrop}
-      style={{ position: "relative", minHeight: "70vh" }}
+      style={{ position: 'relative', minHeight: '70vh' }}
     >
       <PageHeader title="Assets">
         <Group gap={4} wrap="nowrap">
@@ -1699,28 +1105,13 @@ export function AssetsPage() {
             aria-label="Project"
           />
           <Tooltip label="New project">
-            <ActionIcon
-              variant="default"
-              size="lg"
-              onClick={() => setNewProject(true)}
-              aria-label="New project"
-            >
+            <ActionIcon variant="default" size="lg" onClick={() => setNewProject(true)} aria-label="New project">
               <IconPlus size={16} />
             </ActionIcon>
           </Tooltip>
         </Group>
-        <TextInput
-          leftSection={<IconSearch size={14} />}
-          placeholder="Search names, tags, notes"
-          value={search}
-          onChange={(e) => setSearch(e.currentTarget.value)}
-          w={240}
-        />
-        <Button
-          variant="default"
-          leftSection={<IconFolderPlus size={16} />}
-          onClick={() => setNaming("")}
-        >
+        <TextInput leftSection={<IconSearch size={14} />} placeholder="Search names, tags, notes" value={search} onChange={(e) => setSearch(e.currentTarget.value)} w={240} />
+        <Button variant="default" leftSection={<IconFolderPlus size={16} />} onClick={() => setNaming('')}>
           New folder
         </Button>
         <Button
@@ -1740,7 +1131,7 @@ export function AssetsPage() {
           hidden
           onChange={(e) => {
             addFiles([...(e.currentTarget.files ?? [])], pickInto.current);
-            e.currentTarget.value = "";
+            e.currentTarget.value = '';
           }}
         />
         <input
@@ -1751,7 +1142,7 @@ export function AssetsPage() {
             const file = e.currentTarget.files?.[0];
             const a = replacing.current;
             if (file && a) add([file], a.category, a.project, a.id);
-            e.currentTarget.value = "";
+            e.currentTarget.value = '';
           }}
         />
       </PageHeader>
@@ -1760,33 +1151,18 @@ export function AssetsPage() {
         <Paper
           withBorder
           radius="md"
-          style={{
-            position: "absolute",
-            inset: 0,
-            zIndex: 30,
-            borderStyle: "dashed",
-            borderWidth: 2,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background:
-              "color-mix(in srgb, var(--mantine-color-body) 85%, transparent)",
-            pointerEvents: "none",
-          }}
+          style={{ position: 'absolute', inset: 0, zIndex: 30, borderStyle: 'dashed', borderWidth: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'color-mix(in srgb, var(--mantine-color-body) 85%, transparent)', pointerEvents: 'none' }}
         >
           <Stack align="center" gap={4}>
             <IconCloudUpload size={48} />
-            <Text fw={600}>
-              Drop to add{category !== ALL ? ` to ${category}` : ""}
-            </Text>
+            <Text fw={600}>Drop to add{category !== ALL ? ` to ${category}` : ''}</Text>
           </Stack>
         </Paper>
       )}
 
       {data?.storage === null && (
         <Alert color="orange" mb="md" title="No storage">
-          This Agent Manager Delux has no file storage set up (BLOB_ACCOUNT), so
-          assets can't be added.
+          This Agent Manager Delux has no file storage set up (BLOB_ACCOUNT), so assets can't be added.
         </Alert>
       )}
       <UploadList uploads={uploads} onClear={clear} raised={Boolean(track)} />
@@ -1797,35 +1173,23 @@ export function AssetsPage() {
             size="xs"
             value={kind}
             onChange={(v) => setKind(v as AssetKind | typeof ALL)}
-            data={[
-              { value: ALL, label: "All" },
-              ...(["audio", "video", "image", "other"] as const).map((k) => ({
-                value: k,
-                label: ASSET_KIND_LABEL[k],
-              })),
-            ]}
+            data={[{ value: ALL, label: 'All' }, ...(['audio', 'video', 'image', 'other'] as const).map((k) => ({ value: k, label: ASSET_KIND_LABEL[k] }))]}
           />
           {data && (
             <Text size="xs" c="dimmed">
-              {inProject.length} files · {fileSize(totalBytes)} · new files go
-              to{" "}
-              {data.storage === "drive"
-                ? "Google Drive"
-                : data.storage === "azure"
-                  ? "the manager's Azure storage"
-                  : "a local folder"}{" "}
-              (
+              {inProject.length} files · {fileSize(totalBytes)} · new files go to{' '}
+              {data.storage === 'drive' ? 'Google Drive' : data.storage === 'azure' ? "the manager's Azure storage" : 'a local folder'} (
               <Anchor component={Link} to="/settings#asset-storage" size="xs">
                 change
               </Anchor>
               )
               {data.drive && (
                 <>
-                  {" · "}
+                  {' · '}
                   <Anchor href={data.drive.folderUrl} target="_blank" size="xs">
                     Drive folder
                   </Anchor>
-                  {data.drive.error ? ` · Drive: ${data.drive.error}` : ""}
+                  {data.drive.error ? ` · Drive: ${data.drive.error}` : ''}
                 </>
               )}
             </Text>
@@ -1838,22 +1202,9 @@ export function AssetsPage() {
                 Every folder
               </Chip>
               {categories
-                .filter(
-                  (c) =>
-                    !filtering || (counts.get(c) ?? 0) > 0 || c === category,
-                )
+                .filter((c) => !filtering || (counts.get(c) ?? 0) > 0 || c === category)
                 .map((c) => (
-                  <span
-                    key={c}
-                    {...dropTarget(c, false)}
-                    style={{
-                      borderRadius: 16,
-                      outline:
-                        dropOn === c
-                          ? "2px dashed var(--mantine-color-blue-filled)"
-                          : undefined,
-                    }}
-                  >
+                  <span key={c} {...dropTarget(c, false)} style={{ borderRadius: 16, outline: dropOn === c ? '2px dashed var(--mantine-color-blue-filled)' : undefined }}>
                     <Chip size="xs" value={c}>
                       {c} ({counts.get(c) ?? 0})
                     </Chip>
@@ -1864,47 +1215,21 @@ export function AssetsPage() {
         )}
       </Stack>
 
-      {error && !data && (
-        <LoadError message={error.message} onRetry={refresh} />
-      )}
+      {error && !data && <LoadError message={error.message} onRetry={refresh} />}
       {!data && loading && <TableSkeleton rows={6} />}
-      {data &&
-        ready.length === 0 &&
-        categories.length === 0 &&
-        uploads.length === 0 && (
-          <EmptyState title="No assets yet">
-            Drop music, sound effects, pictures or videos anywhere on this page,
-            paste a picture, or use Add files. Each file lands in a folder
-            (music, sound effects, videos, pictures) that you can rename or
-            change. On the Feedback tab, "Keep as asset" saves a recorded clip
-            here for good.
-          </EmptyState>
-        )}
-      {data && ready.length > 0 && shown.length === 0 && filtering && (
-        <EmptyState title="Nothing matches">
-          Try another folder, kind or search.
+      {data && ready.length === 0 && categories.length === 0 && uploads.length === 0 && (
+        <EmptyState title="No assets yet">
+          Drop music, sound effects, pictures or videos anywhere on this page, paste a picture, or use Add files. Each file lands in a folder (music, sound
+          effects, videos, pictures) that you can rename or change. On the Feedback tab, "Keep as asset" saves a recorded clip here for good.
         </EmptyState>
       )}
+      {data && ready.length > 0 && shown.length === 0 && filtering && <EmptyState title="Nothing matches">Try another folder, kind or search.</EmptyState>}
 
       {stuck.length > 0 && (
-        <Alert
-          color="gray"
-          mb="md"
-          title={`${stuck.length} upload${stuck.length > 1 ? "s" : ""} didn't finish`}
-        >
+        <Alert color="gray" mb="md" title={`${stuck.length} upload${stuck.length > 1 ? 's' : ''} didn't finish`}>
           <Group gap="xs">
             {stuck.map((a) => (
-              <Badge
-                key={a.id}
-                variant="default"
-                rightSection={
-                  <CloseButton
-                    size="xs"
-                    onClick={() => void remove(a)}
-                    aria-label={`Delete ${a.name}`}
-                  />
-                }
-              >
+              <Badge key={a.id} variant="default" rightSection={<CloseButton size="xs" onClick={() => void remove(a)} aria-label={`Delete ${a.name}`} />}>
                 {a.name}
               </Badge>
             ))}
@@ -1919,33 +1244,19 @@ export function AssetsPage() {
           radius="md"
           p="xs"
           mb="md"
-          style={{
-            position: "sticky",
-            top: "calc(var(--app-shell-header-height, 0px) + 8px)",
-            zIndex: 20,
-          }}
+          style={{ position: 'sticky', top: 'calc(var(--app-shell-header-height, 0px) + 8px)', zIndex: 20 }}
         >
           <Group gap="sm">
             <Text size="sm" fw={600}>
               {picked.size} picked
             </Text>
-            <Button
-              size="xs"
-              leftSection={<IconFolderSymlink size={14} />}
-              onClick={() => setMoving([...picked])}
-            >
+            <Button size="xs" leftSection={<IconFolderSymlink size={14} />} onClick={() => setMoving([...picked])}>
               Move to folder
             </Button>
             <Text size="xs" c="dimmed" visibleFrom="sm">
               or drag them onto a folder
             </Text>
-            <Button
-              size="xs"
-              variant="subtle"
-              color="gray"
-              onClick={() => setPicked(new Set())}
-              ml="auto"
-            >
+            <Button size="xs" variant="subtle" color="gray" onClick={() => setPicked(new Set())} ml="auto">
               Clear
             </Button>
           </Group>
@@ -1954,8 +1265,8 @@ export function AssetsPage() {
 
       <Stack gap="lg">
         {groups.map(([name, items]) => {
-          const sounds = items.filter((a) => a.kind === "audio");
-          const tiles = items.filter((a) => a.kind !== "audio");
+          const sounds = items.filter((a) => a.kind === 'audio');
+          const tiles = items.filter((a) => a.kind !== 'audio');
           const open = isOpen(name);
           return (
             <section
@@ -1963,31 +1274,20 @@ export function AssetsPage() {
               {...dropTarget(name, data?.storage !== null)}
               style={{
                 borderRadius: 8,
-                outline:
-                  dropOn === name
-                    ? "2px dashed var(--mantine-color-blue-filled)"
-                    : undefined,
+                outline: dropOn === name ? '2px dashed var(--mantine-color-blue-filled)' : undefined,
                 outlineOffset: 6,
               }}
             >
-              <Group gap="xs" mb={open ? "xs" : 0}>
+              <Group gap="xs" mb={open ? 'xs' : 0}>
                 <UnstyledButton
                   onClick={() => setOpen(name, !open)}
                   disabled={filtering || category !== ALL}
                   aria-expanded={open}
-                  aria-label={`${open ? "Collapse" : "Expand"} the folder ${name}`}
+                  aria-label={`${open ? 'Collapse' : 'Expand'} the folder ${name}`}
                 >
                   <Group gap="xs" wrap="nowrap">
-                    {open ? (
-                      <IconChevronDown size={16} aria-hidden />
-                    ) : (
-                      <IconChevronRight size={16} aria-hidden />
-                    )}
-                    {sounds.length > 0 && tiles.length === 0 ? (
-                      <IconMusic size={18} aria-hidden />
-                    ) : (
-                      <IconFolder size={18} aria-hidden />
-                    )}
+                    {open ? <IconChevronDown size={16} aria-hidden /> : <IconChevronRight size={16} aria-hidden />}
+                    {sounds.length > 0 && tiles.length === 0 ? <IconMusic size={18} aria-hidden /> : <IconFolder size={18} aria-hidden />}
                     <Title order={2} size="h4">
                       {name}
                     </Title>
@@ -1997,12 +1297,7 @@ export function AssetsPage() {
                   </Group>
                 </UnstyledButton>
                 {sounds.length > 1 && (
-                  <Button
-                    size="compact-xs"
-                    variant="light"
-                    leftSection={<IconPlayerPlayFilled size={12} />}
-                    onClick={() => player.play(sounds[0]!, sounds)}
-                  >
+                  <Button size="compact-xs" variant="light" leftSection={<IconPlayerPlayFilled size={12} />} onClick={() => player.play(sounds[0]!, sounds)}>
                     Play all
                   </Button>
                 )}
@@ -2020,20 +1315,12 @@ export function AssetsPage() {
                 </Button>
                 <Menu position="bottom-start" withinPortal>
                   <Menu.Target>
-                    <ActionIcon
-                      variant="subtle"
-                      color="gray"
-                      size="sm"
-                      aria-label={`More for the folder ${name}`}
-                    >
+                    <ActionIcon variant="subtle" color="gray" size="sm" aria-label={`More for the folder ${name}`}>
                       <IconDots size={14} />
                     </ActionIcon>
                   </Menu.Target>
                   <Menu.Dropdown>
-                    <Menu.Item
-                      leftSection={<IconPencil size={14} />}
-                      onClick={() => setNaming(name)}
-                    >
+                    <Menu.Item leftSection={<IconPencil size={14} />} onClick={() => setNaming(name)}>
                       Rename folder
                     </Menu.Item>
                     <Menu.Item
@@ -2042,10 +1329,7 @@ export function AssetsPage() {
                       disabled={ready.some((a) => a.category === name)}
                       onClick={() => void removeFolder(name)}
                     >
-                      Delete folder
-                      {ready.some((a) => a.category === name)
-                        ? " (only when empty)"
-                        : ""}
+                      Delete folder{ready.some((a) => a.category === name) ? ' (only when empty)' : ''}
                     </Menu.Item>
                   </Menu.Dropdown>
                 </Menu>
@@ -2056,24 +1340,14 @@ export function AssetsPage() {
                 )}
               </Group>
               {open && items.length === 0 && (
-                <Paper
-                  withBorder
-                  radius="md"
-                  p="md"
-                  style={{ borderStyle: "dashed" }}
-                >
+                <Paper withBorder radius="md" p="md" style={{ borderStyle: 'dashed' }}>
                   <Text size="sm" c="dimmed">
-                    Empty. Drop files here from your computer, drag files in
-                    from other folders, or use Add files.
+                    Empty. Drop files here from your computer, drag files in from other folders, or use Add files.
                   </Text>
                 </Paper>
               )}
               {open && sounds.length > 0 && (
-                <SimpleGrid
-                  cols={{ base: 1, md: 2, xl: 3 }}
-                  spacing={6}
-                  mb={tiles.length ? "sm" : 0}
-                >
+                <SimpleGrid cols={{ base: 1, md: 2, xl: 3 }} spacing={6} mb={tiles.length ? 'sm' : 0}>
                   {sounds.map((a) => (
                     <SoundRow
                       key={a.id}
@@ -2084,31 +1358,23 @@ export function AssetsPage() {
                       onEdit={() => setEditing(a)}
                       onReplace={() => pickVersion(a)}
                       onVersions={() => setVersionsOf(a.id)}
-                      onMove={() =>
-                        setMoving(picked.has(a.id) ? [...picked] : [a.id])
-                      }
+                      onMove={() => setMoving(picked.has(a.id) ? [...picked] : [a.id])}
                       onDelete={() => void remove(a)}
                     />
                   ))}
                 </SimpleGrid>
               )}
               {open && tiles.length > 0 && (
-                <SimpleGrid
-                  cols={{ base: 2, sm: 3, md: 4, xl: 6 }}
-                  spacing="sm"
-                >
+                <SimpleGrid cols={{ base: 2, sm: 3, md: 4, xl: 6 }} spacing="sm">
                   {tiles.map((a) => (
                     <Tile
                       key={a.id}
                       asset={a}
                       picking={picking}
-                      onMove={() =>
-                        setMoving(picked.has(a.id) ? [...picked] : [a.id])
-                      }
+                      onMove={() => setMoving(picked.has(a.id) ? [...picked] : [a.id])}
                       onOpen={() => {
-                        if (a.kind === "video") setVideo(a);
-                        else if (a.kind === "image")
-                          setPictureAt(pictures.indexOf(a));
+                        if (a.kind === 'video') setVideo(a);
+                        else if (a.kind === 'image') setPictureAt(pictures.indexOf(a));
                         else void downloadAsset(a.id, a.name, a.bytes);
                       }}
                       onEdit={() => setEditing(a)}
@@ -2135,69 +1401,24 @@ export function AssetsPage() {
         />
       )}
 
-      <Modal
-        opened={video !== null}
-        onClose={() => setVideo(null)}
-        title={video?.name}
-        size="xl"
-        centered
-      >
+      <Modal opened={video !== null} onClose={() => setVideo(null)} title={video?.name} size="xl" centered>
         {video && (
           <Stack gap="xs">
-            <video
-              src={assetFileUrl(video.id, false, video.version ?? 1)}
-              controls
-              autoPlay
-              playsInline
-              style={{
-                width: "100%",
-                maxHeight: "75vh",
-                background: "#000",
-                borderRadius: 4,
-              }}
-            />
+            <video src={assetFileUrl(video.id, false, video.version ?? 1)} controls autoPlay playsInline style={{ width: '100%', maxHeight: '75vh', background: '#000', borderRadius: 4 }} />
             <Group justify="space-between">
               <Meta asset={video} />
-              <Button
-                size="xs"
-                variant="default"
-                onClick={() =>
-                  void downloadAsset(video.id, video.name, video.bytes)
-                }
-                leftSection={<IconDownload size={14} />}
-              >
+              <Button size="xs" variant="default" onClick={() => void downloadAsset(video.id, video.name, video.bytes)} leftSection={<IconDownload size={14} />}>
                 Download
               </Button>
             </Group>
           </Stack>
         )}
       </Modal>
-      <PictureViewer
-        pictures={pictures.map((a) => ({
-          id: a.id,
-          src: assetFileUrl(a.id, false, a.version ?? 1),
-          title: a.name,
-        }))}
-        at={pictureAt}
-        onAt={setPictureAt}
-      />
+      <PictureViewer pictures={pictures.map((a) => ({ id: a.id, src: assetFileUrl(a.id, false, a.version ?? 1), title: a.name }))} at={pictureAt} onAt={setPictureAt} />
       {versionsOf && all.some((a) => a.id === versionsOf) && (
-        <Versions
-          asset={all.find((a) => a.id === versionsOf)!}
-          onClose={() => setVersionsOf(null)}
-          onChanged={refresh}
-          onReplace={pickVersion}
-        />
+        <Versions asset={all.find((a) => a.id === versionsOf)!} onClose={() => setVersionsOf(null)} onChanged={refresh} onReplace={pickVersion} />
       )}
-      {editing && (
-        <EditAsset
-          asset={editing}
-          categories={foldersOf(editing.project)}
-          projects={projects}
-          onClose={() => setEditing(null)}
-          onSaved={refresh}
-        />
-      )}
+      {editing && <EditAsset asset={editing} categories={foldersOf(editing.project)} projects={projects} onClose={() => setEditing(null)} onSaved={refresh} />}
       {moving && (
         <MoveAssets
           ids={moving}
