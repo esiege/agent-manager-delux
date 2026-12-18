@@ -46,6 +46,7 @@ import {
 } from '@mantine/core';
 import {
   IconArrowBackUp,
+  IconBan,
   IconCheck,
   IconDeviceDesktop,
   IconDeviceFloppy,
@@ -931,6 +932,8 @@ export interface FeedbackCardProps {
   uploadAnswerMedia: (file: File) => Promise<FeedbackMedia>;
   removeAnswerMedia: (mediaId: string) => Promise<void>;
   onAnswer: (action: FeedbackAction, answer: FeedbackAnswer) => Promise<boolean>;
+  /** Ends it as not relevant (out of date); the answer page leaves it out. */
+  onSkip?: () => Promise<boolean>;
   /** Sets its priority; the answer page leaves it out, and shows the priority it has. */
   onPriority?: OnPriority;
   /** Keeps one of its files on the Assets tab (signed in only). */
@@ -949,10 +952,12 @@ export function FeedbackCard({
   uploadAnswerMedia,
   removeAnswerMedia,
   onAnswer,
+  onSkip,
   onPriority,
   onKeepMedia,
   preselect,
 }: FeedbackCardProps) {
+  const [skipping, setSkipping] = useState(false);
   const draft = feedback.draft ?? undefined;
   const [answers, setAnswers] = useState<Answers>(() => initialAnswers(feedback.questions, preselect, draft?.answers));
   const [notes, setNotes] = useState<Notes>(() => ({ ...draft?.notes }));
@@ -970,7 +975,7 @@ export function FeedbackCard({
   const noQuestions = feedback.questions.length === 0;
   const anyNote = Object.values(notes).some((n) => n.trim() !== '');
   const canSend = note.trim() !== '' || anyNote || attached.length > 0 || Object.values(answers).some(hasValue);
-  const working = busy !== null || uploading.length > 0;
+  const working = busy !== null || skipping || uploading.length > 0;
   const current = cleaned(answers, notes, note);
   // What was last saved (or the untouched form), to tell whether there's anything new to save.
   const [savedKey, setSavedKey] = useState(() =>
@@ -1028,6 +1033,12 @@ export function FeedbackCard({
     } finally {
       setRemoving(null);
     }
+  }
+
+  async function skip() {
+    if (working || !onSkip) return;
+    setSkipping(true);
+    if (!(await onSkip())) setSkipping(false);
   }
 
   async function answer(action: FeedbackAction) {
@@ -1190,6 +1201,7 @@ export function FeedbackCard({
                   )}
                 </Text>
               )}
+              {onSkip && <SkipButton loading={skipping} disabled={busy !== null || uploading.length > 0} onSkip={() => void skip()} />}
               <Tooltip label="Keep your answer to finish later. The agent doesn't see it until you close it.">
                 <Button
                   variant="default"
@@ -1218,6 +1230,17 @@ export function FeedbackCard({
         </Stack>
       </Stack>
     </Paper>
+  );
+}
+
+/** Ends a request as not relevant: it's out of date, and the agent shouldn't act on it or ask it again. */
+function SkipButton({ onSkip, loading, disabled }: { onSkip: () => void; loading: boolean; disabled: boolean }) {
+  return (
+    <Tooltip label="Out of date: end it without an answer. The agent is told not to act on it or ask it again." multiline maw={280}>
+      <Button variant="subtle" color="gray" size="compact-xs" leftSection={<IconBan size={14} />} loading={loading} disabled={disabled} onClick={onSkip}>
+        Not relevant
+      </Button>
+    </Tooltip>
   );
 }
 
@@ -1276,14 +1299,23 @@ interface FeedbackProgressCardProps {
   highlighted: boolean;
   mediaUrl: MediaUrl;
   onClose: (feedback: Feedback) => Promise<boolean>;
+  /** Ends it as not relevant (out of date): the agent is told not to act on it. */
+  onSkip?: (feedback: Feedback) => Promise<boolean>;
   onReopen: (feedback: Feedback) => Promise<boolean>;
   onPriority?: OnPriority;
   /** Keeps one of the answer's files on the Assets tab. */
   onKeepMedia?: OnKeep;
 }
 
-export function FeedbackProgressCard({ feedback, findRequest, agent, message, now, release, highlighted, mediaUrl, onClose, onReopen, onPriority, onKeepMedia }: FeedbackProgressCardProps) {
+export function FeedbackProgressCard({ feedback, findRequest, agent, message, now, release, highlighted, mediaUrl, onClose, onSkip, onReopen, onPriority, onKeepMedia }: FeedbackProgressCardProps) {
   const [busy, setBusy] = useState(false);
+  const [skipping, setSkipping] = useState(false);
+
+  async function skip() {
+    if (busy || skipping || !onSkip) return;
+    setSkipping(true);
+    if (!(await onSkip(feedback))) setSkipping(false);
+  }
   const delivery = feedback.status === 'sent' || feedback.status === 'dismissed' ? deliveryLine(feedback, message, now) : null;
 
   async function close() {
@@ -1325,8 +1357,9 @@ export function FeedbackProgressCard({ feedback, findRequest, agent, message, no
           )}
           <Group gap="xs" wrap="nowrap">
             <ReopenButton feedback={feedback} onReopen={onReopen} />
+            {onSkip && <SkipButton loading={skipping} disabled={busy} onSkip={() => void skip()} />}
             <Tooltip label="Close it yourself: for a request the agent will never get back to">
-              <Button variant="subtle" color="gray" size="compact-xs" loading={busy} onClick={() => void close()}>
+              <Button variant="subtle" color="gray" size="compact-xs" loading={busy} disabled={skipping} onClick={() => void close()}>
                 Close
               </Button>
             </Tooltip>

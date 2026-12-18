@@ -893,8 +893,10 @@ export interface HideAgentsResponse {
  * its own when it does), "planning", "implementing", and finally "closed" (done as asked) or
  * "followup" (it has more questions, in a new request that follows this one). "filed" (Filed as
  * task): it went onto the project's Tasks tab, and the task carries it from there (Feedback.tasks).
+ * "skipped" (Not relevant): the owner ended it as out of date, at any step before it's done: the
+ * agent is told not to act on it, and it isn't revisited.
  */
-export const FEEDBACK_STATUSES = ['open', 'sent', 'dismissed', 'viewed', 'planning', 'implementing', 'filed', 'closed', 'followup'] as const;
+export const FEEDBACK_STATUSES = ['open', 'sent', 'dismissed', 'viewed', 'planning', 'implementing', 'filed', 'closed', 'followup', 'skipped'] as const;
 export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number];
 
 /** The statuses an agent sets with POST /feedback/status. "viewed" is also set on its own. */
@@ -902,7 +904,7 @@ export const FEEDBACK_AGENT_STATUSES = ['viewed', 'planning', 'implementing', 'f
 export type FeedbackAgentStatus = (typeof FEEDBACK_AGENT_STATUSES)[number];
 
 /** Nothing more happens to a request in these. A filed one lives on as its task (it can still be closed). */
-export const FEEDBACK_DONE_STATUSES: readonly FeedbackStatus[] = ['closed', 'followup', 'filed'];
+export const FEEDBACK_DONE_STATUSES: readonly FeedbackStatus[] = ['closed', 'followup', 'filed', 'skipped'];
 
 /** POST /api/v1/feedback/link-tasks: what catching up the notes' task links did. */
 export interface FeedbackLinkTasksResponse {
@@ -1171,12 +1173,13 @@ export interface FeedbackCreateResponse extends WriteResponse<Feedback> {
 /**
  * POST /api/v1/feedback/respond, as the owner. "send" answers it (the card's Close button), "save"
  * keeps the answer as a draft and leaves it open, "dismiss" says no opinion, "close" ends one the
- * agent never closed, "reopen" takes it back to open (waiting on you) to change the answer, and
+ * agent never closed, "skip" ends it as not relevant (out of date: the agent is told not to act on
+ * it), "reopen" takes it back to open (waiting on you) to change the answer, and
  * "priority" sets its priority (at any step), which the open tasks it was filed as take.
  */
 export interface RespondFeedbackInput {
   id: string;
-  action: 'send' | 'save' | 'dismiss' | 'close' | 'reopen' | 'priority';
+  action: 'send' | 'save' | 'dismiss' | 'close' | 'skip' | 'reopen' | 'priority';
   answers?: Record<string, FeedbackAnswerValue>;
   /** Notes under questions, by question id. */
   notes?: Record<string, string>;

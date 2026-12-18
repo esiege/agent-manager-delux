@@ -22,6 +22,7 @@ export const FEEDBACK_STATUS_COLOR: Record<FeedbackStatus, string> = {
   filed: 'blue',
   closed: 'teal',
   followup: 'violet',
+  skipped: 'gray',
 };
 
 /** A request's badge color: its status's, and cyan for a filed one whose tasks were all there before it ("Task already exists"). */

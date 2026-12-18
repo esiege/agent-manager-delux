@@ -37,6 +37,7 @@ export const FEEDBACK_STATUS_LABEL: Record<FeedbackStatus, string> = {
   filed: 'Filed as task',
   closed: 'Approved and closed',
   followup: 'Follow-up questions',
+  skipped: 'Not relevant',
 };
 
 /** A filed request whose tasks were all on the board before it was made: it asked for what one already covers. */
@@ -288,7 +289,7 @@ export function canAgentMove(from: FeedbackStatus, to: FeedbackStatus): boolean 
   if (!(FEEDBACK_AGENT_STATUSES as readonly string[]).includes(to)) return false;
   // A filed one can be filed as another task too, and closed once its work is done.
   if (from === 'filed') return to === 'filed' || to === 'closed';
-  if (from === 'closed' || from === 'followup') return false;
+  if (from === 'closed' || from === 'followup' || from === 'skipped') return false;
   // The agent can withdraw a request nobody has answered yet, or say it has more questions.
   if (from === 'open') return to === 'closed' || to === 'followup';
   if (to === 'viewed') return from === 'sent' || from === 'dismissed';
@@ -374,6 +375,7 @@ function answerLine(q: FeedbackQuestion, value: FeedbackAnswerValue | undefined)
 
 /** The owner's answer, question by question, for the agent. */
 export function describeFeedbackAnswer(f: Feedback): string {
+  if (f.status === 'skipped') return "They marked it not relevant: it's out of date. Don't act on it or ask it again.";
   if (f.status === 'dismissed' || (f.response === null && f.history.some((s) => s.status === 'dismissed'))) {
     return 'They dismissed it: no opinion. Go ahead with your default.';
   }
@@ -454,7 +456,7 @@ export function describeFeedback(f: Feedback, agentctl = 'agentctl'): string {
   const filed = (f.tasks ?? []).filter((t) => !t.made);
   if (made) lines.push(`Its task: ${made.key} ("${made.title}"), made for it when it was sent.`);
   if (filed.length) lines.push(`Filed as ${filed.map((t) => `${t.key} ("${t.title}"${t.existing ? ', a task already' : ''})`).join(', ')}: the task carries it.`);
-  if (f.status === 'closed' || f.status === 'followup' || f.status === 'filed') {
+  if (f.status === 'closed' || f.status === 'followup' || f.status === 'filed' || f.status === 'skipped') {
     if (last?.note) lines.push(`Closing note: ${last.note}`);
     if (f.followedBy) lines.push(`Followed up in ${f.followedBy}.`);
   } else {
