@@ -8,7 +8,7 @@
 // on that key (from the PC's user variable), so it draws on the plan's monthly API credits.
 
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { CHAT_STEP_LIMITS, subscriptionVar, type ChatStep } from '@agent-manager-delux/shared';
@@ -34,7 +34,7 @@ import type {
 import type { Config } from './config';
 import { logLine } from './files';
 import { findRepoRoot, repoSummary } from './git';
-import { paths } from './paths';
+import { home, paths } from './paths';
 import { get, post, SendError } from './send';
 import { listSessions, readContext } from './sessions';
 import { readUserVariable } from './userVariable';
@@ -565,6 +565,23 @@ export function streamReader(onText: (soFar: string, doing: string | null, steps
   };
 }
 
+/**
+ * The settings a streamed run needs (the thinking summed up), as a file: passed as JSON text, the
+ * Windows shell a claude.cmd runs through strips its quotes and Claude Code refuses it.
+ */
+export function streamSettingsFile(): string {
+  const file = join(home(), 'chat-settings.json');
+  const want = JSON.stringify({ showThinkingSummaries: true });
+  try {
+    if (readFileSync(file, 'utf8') === want) return file;
+  } catch {
+    // Not there yet.
+  }
+  mkdirSync(home(), { recursive: true });
+  writeFileSync(file, want);
+  return file;
+}
+
 /** Runs Claude Code once with no window, read-only, the prompt on its input; on `apiKey` when given. */
 export function runClaude(prompt: string, cwd: string, resume?: string, timeoutMs = REVIEW_TIMEOUT_MS, apiKey?: string, opts: ClaudeOptions = {}): Promise<ClaudeResult> {
   return new Promise((done) => {
@@ -573,7 +590,7 @@ export function runClaude(prompt: string, cwd: string, resume?: string, timeoutM
       '-p',
       '--output-format',
       // Streaming for the page: with the thinking summed up, which is otherwise left empty.
-      ...(opts.onText ? ['stream-json', '--verbose', '--include-partial-messages', '--settings', '{"showThinkingSummaries":true}'] : ['json']),
+      ...(opts.onText ? ['stream-json', '--verbose', '--include-partial-messages', '--settings', streamSettingsFile()] : ['json']),
       ...(opts.tools === 'none' ? ['--tools', ''] : ['--allowedTools', 'Read,Grep,Glob']),
       ...(opts.model ? ['--model', opts.model] : []),
       ...(opts.systemPrompt ? ['--system-prompt', opts.systemPrompt] : []),

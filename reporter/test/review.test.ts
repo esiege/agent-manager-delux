@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { checkRefs, digestRuns, digestText, extractJson, findClaude, reviewerEnv, reviewLockProjects, reviewTaskProjects, reviewTestProjects, runLockReview, runTaskReview, runTestReview, streamReader } from '../src/review';
+import { checkRefs, digestRuns, digestText, extractJson, findClaude, reviewerEnv, reviewLockProjects, reviewTaskProjects, reviewTestProjects, runLockReview, runTaskReview, runTestReview, streamReader, streamSettingsFile } from '../src/review';
 import { registryValue } from '../src/userVariable';
 
 const at = (minute: number, second = 0) => `2026-12-02T10:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}.000Z`;
@@ -254,5 +254,21 @@ describe('streamReader steps', () => {
       { n: 1, kind: 'tool', title: 'Searching for "ChatPage"', detail: 'pattern: ChatPage', result: 'Found 2 files' },
       { n: 2, kind: 'note', title: 'Wrote', detail: 'Let me look.' },
     ]);
+  });
+});
+
+describe('streamSettingsFile', () => {
+  it('writes the streamed run settings to a file (JSON text loses its quotes through a claude.cmd)', () => {
+    const was = process.env.AGENT_MANAGER_HOME;
+    process.env.AGENT_MANAGER_HOME = join(mkdtempSync(join(tmpdir(), 'am-settings-')), 'home');
+    try {
+      const file = streamSettingsFile();
+      expect(file.endsWith('chat-settings.json')).toBe(true);
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ showThinkingSummaries: true });
+      expect(streamSettingsFile()).toBe(file);
+    } finally {
+      if (was === undefined) delete process.env.AGENT_MANAGER_HOME;
+      else process.env.AGENT_MANAGER_HOME = was;
+    }
   });
 });
