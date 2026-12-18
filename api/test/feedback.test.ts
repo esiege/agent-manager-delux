@@ -426,6 +426,27 @@ describe('answering', () => {
     expect(messages.at(-1)!.text).toMatch(/closed without an answer, and is waiting on them again/);
   });
 
+  it('marks an open request not relevant: done, the session told not to act on it, and it can be reopened', async () => {
+    const res = await respond(id, { action: 'skip' });
+    expect(res.status).toBe(200);
+    const done = (res.body as { feedback: Feedback }).feedback;
+    expect(done.history.at(-1)).toMatchObject({ status: 'skipped', by: OWNER });
+    expect(describeFeedback(done)).toContain("Don't act on it");
+    const { messages } = (await call(inbox, 'POST', '/api/v1/inbox', { key, body: { machine: 'pc' } })).body as InboxResponse;
+    expect(messages.at(-1)!.text).toMatch(/marked your feedback request .* not relevant/);
+    // Done: the agent can't move it on, and it can't be skipped or answered again.
+    expect((await setStatus(id, 'implementing')).status).toBe(409);
+    expect((await respond(id, { action: 'skip' })).status).toBe(409);
+    expect((await respond(id, { note: 'late' })).status).toBe(409);
+    expect(((await respond(id, { action: 'reopen' })).body as { feedback: Feedback }).feedback.status).toBe('open');
+  });
+
+  it('marks one in progress not relevant too', async () => {
+    await respond(id);
+    await setStatus(id, 'planning');
+    expect(((await respond(id, { action: 'skip', note: 'Fixed another way' })).body as { feedback: Feedback }).feedback.history.at(-1)).toMatchObject({ status: 'skipped', note: 'Fixed another way' });
+  });
+
   it('needs the owner and the site header', async () => {
     const res = await call(respondFeedback, 'POST', '/api/v1/feedback/respond', { key, body: { id, action: 'send', note: 'x' } });
     expect(res.status).toBe(401);

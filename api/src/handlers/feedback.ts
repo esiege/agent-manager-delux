@@ -697,6 +697,34 @@ async function answer(ctx: Ctx, found: Feedback, by: string, via: 'site' | 'emai
 
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
+/**
+ * The owner ends a request as not relevant (out of date), at any step before it's done. The session
+ * is told not to act on it (a question it's stopped on is refused with that), and a task it held
+ * goes back to work.
+ */
+async function skip(ctx: Ctx, found: Feedback, by: string, body: unknown): Promise<Feedback> {
+  if (FEEDBACK_DONE_STATUSES.includes(found.status)) throw new HttpError(409, `It's ${FEEDBACK_STATUS_LABEL[found.status].toLowerCase()} already`);
+  const note = optionalText(body, 'note', LIMITS.feedbackAnswerLength);
+  const now = ctx.now();
+  const at = now.toISOString();
+  let next: Feedback = { ...step(found, 'skipped', by, note ?? `Marked not relevant by ${by}`, at), draft: null };
+  const text = `${by} marked your feedback request "${found.title}" (${found.id}) not relevant: it's out of date. Don't act on it or ask it again.${found.holds ? ` ${found.holds.key} waited on it and is back on the Tasks tab.` : ''}`;
+  const agent = await ctx.store.getAgent(found.agentId);
+  const prompt = agent && found.status === 'open' && found.permission && isRunning(effectiveState(agent, now.getTime())) ? openPermission(agent, found.permission.requestId, now) : null;
+  if (agent && prompt) {
+    const decision: PermissionDecision = { requestId: prompt.id, behavior: 'deny', message: text };
+    const message = await queueDecision(ctx, agent, decision, by, text, `Feedback not relevant (${by}): ${preview(found.title)}`, found.id);
+    next = { ...next, messageId: message.id };
+  } else if (agent && !whyNoMessages(agent, now)) {
+    const message = await queueMessage(ctx, agent, text, by, `Feedback not relevant (${by}): ${preview(found.title)}`, found.id);
+    next = { ...next, messageId: message.id };
+  }
+  await ctx.store.putFeedback(next);
+  await releaseHeld(ctx, next, 'owner', 'marked not relevant');
+  await ctx.store.addEvents([feedbackEvent(found.agentId, `Feedback marked not relevant by ${by}: ${preview(found.title)}`, at)]);
+  return next;
+}
+
 /** The request, now the given session's: its answer goes there, and the session moves it on. */
 function readdress(f: Feedback, to: Agent): Feedback {
   return { ...f, agentId: to.id, agentName: to.name, kind: to.kind, machine: to.machine, keyName: to.keyName };
@@ -871,7 +899,7 @@ async function prioritize(ctx: Ctx, found: Feedback, body: unknown): Promise<Res
 
 /**
  * POST /api/v1/feedback/respond: the owner answers a request, saves an answer to finish later,
- * dismisses it, closes one the agent never closed, reopens one to change the answer, or sets its
+ * dismisses it, closes one the agent never closed, marks one not relevant, reopens one to change the answer, or sets its
  * priority.
  */
 export const respondFeedback: Handler = async (req, ctx) => {
@@ -879,14 +907,15 @@ export const respondFeedback: Handler = async (req, ctx) => {
   const body = readJson(req, MAX_BODY);
   const id = feedbackId(field(body, 'id'));
   const action = field(body, 'action');
-  if (action !== 'send' && action !== 'save' && action !== 'dismiss' && action !== 'close' && action !== 'reopen' && action !== 'priority') {
-    throw new HttpError(400, 'action must be send, save, dismiss, close, reopen or priority');
+  if (action !== 'send' && action !== 'save' && action !== 'dismiss' && action !== 'close' && action !== 'skip' && action !== 'reopen' && action !== 'priority') {
+    throw new HttpError(400, 'action must be send, save, dismiss, close, skip, reopen or priority');
   }
   const found = await ctx.store.getFeedback(id);
   if (!found) throw new HttpError(404, `No feedback request with id ${id}`);
   if (action === 'priority') return ok(await prioritize(ctx, found, body));
   if (action === 'save') return ok({ feedback: await saveDraft(ctx, found, owner.login, 'site', body) });
   if (action === 'reopen') return ok({ feedback: await reopen(ctx, found, owner.login) });
+  if (action === 'skip') return ok({ feedback: await skip(ctx, found, owner.login, body) });
 
   if (action === 'close') {
     if (FEEDBACK_DONE_STATUSES.includes(found.status)) throw new HttpError(409, `It's ${FEEDBACK_STATUS_LABEL[found.status].toLowerCase()} already`);

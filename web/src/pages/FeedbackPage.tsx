@@ -428,6 +428,20 @@ export function FeedbackPage() {
     }
   }
 
+  async function onSkip(f: Feedback): Promise<boolean> {
+    try {
+      await api.respondFeedback({ id: f.id, action: 'skip' });
+      setHandled((m) => new Map(m).set(f.id, f.status));
+      notifyUndo(`Marked "${f.title}" not relevant`, () => void undo([f]));
+      refresh();
+      return true;
+    } catch (e) {
+      notifyError(e, "Couldn't mark the request not relevant");
+      refresh();
+      return false;
+    }
+  }
+
   async function onClose(f: Feedback): Promise<boolean> {
     try {
       await api.respondFeedback({ id: f.id, action: 'close' });
@@ -580,6 +594,7 @@ export function FeedbackPage() {
                         await api.removeAnswerMedia(f.id, m);
                       }}
                       onAnswer={(action, answer) => onAnswer(f, action, answer)}
+                      onSkip={() => onSkip(f)}
                       onPriority={(p) => onPriority(f, p)}
                       onKeepMedia={(m) => keepAsAsset(f, m)}
                     />
@@ -611,6 +626,7 @@ export function FeedbackPage() {
                       highlighted={f.id === focusId}
                       mediaUrl={(m) => feedbackMediaUrl(f.id, m)}
                       onClose={onClose}
+                      onSkip={onSkip}
                       onReopen={onReopen}
                       onPriority={(p) => onPriority(f, p)}
                       onKeepMedia={(m) => keepAsAsset(f, m)}
