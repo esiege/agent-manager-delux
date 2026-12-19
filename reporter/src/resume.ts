@@ -575,6 +575,12 @@ export async function startLoops(config: Config, orders: LoopStartOrder[] | unde
       await fail(order, notFoundReason(config.machine));
       continue;
     }
+    const subscription = orderSubscription(order);
+    const variable = subscriptionVar(subscription);
+    if (variable && !launchDeps.hasToken(variable)) {
+      await fail(order, noTokenReason(subscription, config.machine));
+      continue;
+    }
     const folder = projectFolder(order.project, sessions);
     if (!folder) {
       await fail(order, `${config.machine} has no session in ${order.project} on record, so it doesn't know the project's folder: open one there first`);
@@ -590,7 +596,7 @@ export async function startLoops(config: Config, orders: LoopStartOrder[] | unde
       // --no-chrome: with the Chrome extension installed, a first session asks whether to use the
       // browser, and a loop's window has no one to answer, so it would never start.
       const flags = [...launchFlags(dir, `new-${order.draft}`, order.runSettings), '--no-chrome'];
-      writeFileSync(file, newLoopScript(folder, prompt, done, Object.keys(process.env), flags, MAIN_SUBSCRIPTION, dirname(claude)));
+      writeFileSync(file, newLoopScript(folder, prompt, done, Object.keys(process.env), flags, subscription, dirname(claude)));
       const command = resumeCommand(file);
       if (!command) throw new Error('no way to open a window here');
       launchDeps.setUpCli();
@@ -605,6 +611,10 @@ export async function startLoops(config: Config, orders: LoopStartOrder[] | unde
   await new Promise((r) => setTimeout(r, settleMs));
   for (const { order, done } of opened) {
     const code = existsSync(done) ? readFileSync(done, 'utf8').trim() : null;
+    if (code === NO_TOKEN_EXIT) {
+      await fail(order, noTokenReason(orderSubscription(order), config.machine));
+      continue;
+    }
     if (code !== null) {
       await fail(order, `Claude Code started but ended at once (exit code ${code || '?'}); its window on ${config.machine} shows what it said`);
       continue;

@@ -70,7 +70,7 @@ describe('new loops', () => {
   it('hands a start to the PC, again after a while, and records what it says', async () => {
     await beat(true);
     const { draft } = (await make({ machine: 'pc' })).body as LoopDraftResponse;
-    expect((await beat(true)).newLoops).toEqual([{ draft: draft.id, project: 'Game', name: 'Boss loop', cadenceSeconds: 1200, runSettings: null }]);
+    expect((await beat(true)).newLoops).toEqual([{ draft: draft.id, project: 'Game', name: 'Boss loop', cadenceSeconds: 1200, runSettings: null, subscription: 'main' }]);
     expect((await beat(true)).newLoops).toBeUndefined();
     tick(4);
     expect((await beat(true)).newLoops).toHaveLength(1);
@@ -137,7 +137,7 @@ describe('new loops', () => {
     await beat(true);
     const made = (await ask({ machine: 'PC' })).body as LoopDraftResponse;
     expect(made.draft).toMatchObject({ by: `agent ${SESSION}`, byAgent: SESSION, lead: true, start: { machine: 'pc', status: 'asked' } });
-    expect((await beat(true)).newLoops).toEqual([{ draft: made.draft.id, project: 'Game', name: 'Lead loop', cadenceSeconds: 1200, runSettings: null }]);
+    expect((await beat(true)).newLoops).toEqual([{ draft: made.draft.id, project: 'Game', name: 'Lead loop', cadenceSeconds: 1200, runSettings: null, subscription: 'main' }]);
     // Its first run: the instructions and cadence are the agent's, its goal a proposed tagline, and it leads.
     await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Lead loop', cadenceSeconds: 1200 } });
     const loop = ((await call(listLoops, 'GET', '/api/v1/loops', { owner: true })).body as LoopsResponse).loops[0]!;

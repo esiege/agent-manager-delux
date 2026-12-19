@@ -26,6 +26,8 @@ export interface LoopDraftStart {
   /** Why it failed, or what the PC said. */
   reason: string | null;
   at: string | null;
+  /** The plan its session was started on: the best one set up on its PC when the order went out. */
+  subscription?: string;
 }
 
 export interface LoopDraft {
@@ -84,6 +86,8 @@ export interface LoopStartOrder {
   name: string;
   cadenceSeconds: number;
   runSettings?: LoopRunSettings | null;
+  /** The plan to start its session on (main when unset: an older manager). */
+  subscription?: string;
 }
 
 /** POST /api/v1/loops/new-ack, with a machine key: how starting it went. */

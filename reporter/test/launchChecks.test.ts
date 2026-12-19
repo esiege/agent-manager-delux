@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { LoopResumeOrder } from '@agent-manager-delux/shared';
 import type { Config } from '../src/config';
-import { launchDeps, newLoopScript, resumeLoops, resumeScript } from '../src/resume';
+import { launchDeps, newLoopScript, resumeLoops, resumeScript, startLoops } from '../src/resume';
 import { writeSession, type SessionRecord } from '../src/sessions';
 
 const SID = '5d0c2f8e-7a41-4c1e-9b7e-2f4f3c1d9a10';
@@ -60,6 +60,20 @@ describe('what a launch needs, checked before a restart ends anything', () => {
     const text = readFileSync(join(home, 'resume', script), 'utf8');
     expect(text).toContain('set "PATH=C:\\Users\\me\\.vscode\\extensions\\anthropic.claude-code-2.1.340\\resources\\native-binary;%PATH%"');
     expect(text.indexOf('set "PATH=')).toBeLessThan(text.indexOf('call claude --resume'));
+  });
+
+  it.runIf(process.platform === 'win32')("starts a new loop on its order's plan, not main, and not at all without that plan's token", async () => {
+    const sessions: SessionRecord[] = [{ sessionId: SID, agentId: `pc/claude/${SID}`, name: 'x', project: 'game', cwd: home, pid: 1, startedAt: '2026-12-09T10:00:00.000Z', endedAt: null, details: {} }];
+    const newOrder = { draft: 'd1', project: 'game', name: 'Boss loop', cadenceSeconds: 1200, subscription: 'jls' };
+    const opened: string[] = [];
+    Object.assign(launchDeps, { hasToken: () => false, claude: () => 'C:\\claude\\claude.exe', setUpCli: () => true });
+    await startLoops(config, [newOrder], async (c) => void opened.push(c.args.join(' ')), 0, sessions);
+    expect(opened).toEqual([]);
+    expect(readFileSync(join(home, 'reporter.log'), 'utf8')).toContain('pc has no token for the subscription jls');
+    Object.assign(launchDeps, { hasToken: () => true });
+    await startLoops(config, [newOrder], async (c) => void opened.push(c.args.join(' ')), 0, sessions);
+    expect(opened).toHaveLength(1);
+    expect(readFileSync(join(home, 'resume', 'new-d1.cmd'), 'utf8')).toContain('set "AGENT_MANAGER_SUBSCRIPTION=jls"');
   });
 
   it.runIf(process.platform === 'win32')('needs no Claude Code of its own for a main session that goes back to VS Code', async () => {

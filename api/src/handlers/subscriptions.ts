@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import {
   addToHistory,
   canSignIn,
+  capOf,
   checkSubscriptionsInput,
   checkUsageReport,
   defaultSubscriptions,
@@ -123,9 +124,43 @@ async function setUpOnMachine(ctx: Ctx, machine: string): Promise<(id: string) =
   return (id) => setUpOn(id, m?.tokens);
 }
 
-/** The subscription a loop's session on this PC should open on now (bestSubscription; main when every plan it has is at its cap). */
-export async function subscriptionFor(ctx: Ctx, machine: string): Promise<string> {
-  return bestSubscription(await subscriptionsOf(ctx), await ctx.store.getSubscriptionUsage(), ctx.now(), await setUpOnMachine(ctx, machine)) ?? MAIN_SUBSCRIPTION;
+/**
+ * The subscription a loop's session on this PC should open on now (bestSubscription), or why none
+ * can: every plan the PC is set up for is at its cap. That's an error, never main regardless: a
+ * loop opened on a full plan would run past the owner's cap.
+ */
+export async function subscriptionFor(ctx: Ctx, machine: string): Promise<{ id: string } | { error: string }> {
+  const settings = await subscriptionsOf(ctx);
+  const id = bestSubscription(settings, await ctx.store.getSubscriptionUsage(), ctx.now(), await setUpOnMachine(ctx, machine));
+  return id ? { id } : { error: noRoomReason(settings, machine) };
+}
+
+/** Why a loop on this PC can't run: every plan it can sign in with is at its cap. */
+function noRoomReason(settings: SubscriptionsRecord, machine: string): string {
+  const others = planSubscriptions(settings).filter((s) => s.id !== MAIN_SUBSCRIPTION);
+  const fix = others.length ? `sign another account in on ${machine} (Subscriptions tab), ` : 'add an account on the Subscriptions tab, ';
+  return `Every account ${machine} can run loops on is at its cap: ${fix}raise a cap, or wait for a reset`;
+}
+
+/**
+ * For a loop's run: why it must stop now, or null to go on. It must when its session's plan is at
+ * its cap and the manager has nowhere to move it: no other plan with room is set up on its PC.
+ * With somewhere to go, placeLoops moves it instead.
+ */
+export async function cappedReason(ctx: Ctx, loop: Pick<Loop, 'subscriptionNow' | 'machine' | 'kind'>): Promise<string | null> {
+  if (loop.kind !== 'claude-code') return null;
+  const settings = await ctx.store.getSubscriptions();
+  if (!settings?.failover) return null;
+  const current = loop.subscriptionNow?.id ?? MAIN_SUBSCRIPTION;
+  const plan = planSubscriptions(settings).find((s) => s.id === current);
+  if (!plan) return null;
+  const usage = await ctx.store.getSubscriptionUsage();
+  const now = ctx.now();
+  const until = fullUntil(usage.find((u) => u.subscription === current), capOf(plan, settings), now);
+  if (!until) return null;
+  const to = bestSubscription(settings, usage, now, await setUpOnMachine(ctx, loop.machine));
+  if (to && to !== current) return null;
+  return `${plan.name} is at its cap until ${until.slice(0, 16).replace('T', ' ')} UTC. ${noRoomReason(settings, loop.machine)}`;
 }
 
 /** Where the manager would move a loop's session now, and whether it's stuck where it is. Null to leave it. */
