@@ -2627,6 +2627,8 @@ export interface LoopRunResponse extends WriteResponse<Loop> {
   urgentTasks?: import('./loops').UrgentTasks;
   /** The open tasks queued for it, in order (Loop.queue): its warnings say the same. Missing when none ever were. */
   queue?: import('./loops').QueuedTask[];
+  /** Its account is at its cap with no other to move to: why. The run must stop (stored.instructions say how). */
+  capped?: string;
 }
 
 /** Who set a loop's cadence: the owner (on the Loops tab, or by asking an agent), auto (from its runs, which the owner turned on), or its agent's --every. */

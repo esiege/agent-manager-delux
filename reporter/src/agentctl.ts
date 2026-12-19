@@ -1287,6 +1287,13 @@ async function loopCommand(args: ParsedArgs) {
     // The cadence in force, for the reminder after a compaction: the person's when they set one.
     const every = loop.cadenceSeconds ? cadenceFlag(loop.cadenceSeconds) : flags.every?.trim() || null;
     writeContext(s.sessionId, { ...readContext(s.sessionId), loop: { id: loop.id, name: loop.name }, loopRan: { id: loop.id, name: loop.name, every, at: new Date().toISOString() }, loopEnded: undefined });
+    // Its account is at its cap with nowhere to move it: an error, and the run stops here.
+    if (res.capped) {
+      process.exitCode = 1;
+      if ('json' in flags) return console.log(JSON.stringify({ id: loop.id, runId: res.runId, url: res.loopUrl, capped: res.capped, instructions: loop.instructions }));
+      console.error(`Error: ${res.capped}`);
+      return console.log(`Loop "${loop.name}", run ${loop.runCount}: ${res.loopUrl}\n\n${loop.instructions}`);
+    }
     if ('json' in flags) {
       // The notes are also on stderr, stdout staying JSON: a script that wraps this and passes on
       // only the fields it knows (comments, paused) still shows them to the agent.

@@ -123,7 +123,7 @@ import { handOverFeedback, loopAsksNote } from './feedback';
 import { recountAfter } from './loopAfter';
 import { calendarNotes, holdInstructions, loopHold, machineHold } from './calendar';
 import { withSettledJobs } from './locks';
-import { reviewsKeyFor, subscriptionFor } from './subscriptions';
+import { cappedReason, reviewsKeyFor, subscriptionFor } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
 import { caller, markTaskWorked, projectTasks, relatedNoteFor, taskId } from './tasks';
@@ -535,6 +535,8 @@ export const startLoopRun: Handler = async (req, ctx) => {
       loop = { ...loop, cadenceSeconds: draft.cadenceSeconds, cadenceBy: draft.byAgent ? 'agent' : 'owner' };
       // Made as the project's lead: it takes over from the one before.
       if (draft.lead) loop = await withLead(ctx, loop, true, at);
+      // Started by a PC: on the plan its order named, so failover knows where it is.
+      if (draft.start?.subscription) loop = { ...loop, subscriptionNow: { id: draft.start.subscription, at, auto: false } };
     }
   }
   // The agent's instructions are kept only until there are some: after that the manager's are the ones in force.
@@ -698,6 +700,26 @@ export const startLoopRun: Handler = async (req, ctx) => {
     };
     return ok(held, existing ? 200 : 201);
   }
+  // Its plan is at its cap and there's no other to move it to: an error, and the run does nothing,
+  // rather than carry on past the owner's cap. Resume brings it back once a plan has room.
+  const capped = input.test ? null : await cappedReason(ctx, loop);
+  if (capped) {
+    loop = { ...loop, comments: found?.comments ?? loop.comments, reviews: found?.reviews ?? loop.reviews };
+    await ctx.store.putLoop(loop);
+    await ctx.store.addEvents([loopEvent(agent.id, `Stopped the loop ${loop.name}: ${capped}`, at, loopUrl, id)]);
+    const stopped: LoopRunResponse = {
+      ok: true,
+      test: false,
+      stored: { ...loop, instructions: cappedInstructions(capped), comments: [], queue: [] },
+      runId: run.id,
+      loopUrl,
+      instructionsChanged: false,
+      comments: [],
+      capped,
+      warnings: [`CAPPED: ${capped}`],
+    };
+    return ok(stopped, existing ? 200 : 201);
+  }
   const body: LoopRunResponse = {
     ok: true,
     test: Boolean(input.test),
@@ -717,6 +739,11 @@ export const startLoopRun: Handler = async (req, ctx) => {
   await ctx.store.addEvents([loopEvent(agent.id, `${carried ? 'Carried on its run of' : existing ? 'Started a run of' : 'Started'} the loop ${loop.name}`, at, loopUrl, id)]);
   return ok(body, existing ? 200 : 201);
 };
+
+/** What a run on a plan at its cap is told: stop, and don't schedule another. */
+export function cappedInstructions(reason: string): string {
+  return `STOP: ${reason}\n\nDo no work this run and schedule no next run: end your reply with the line\n  Idle: Account at its cap\nand stop. The person resumes the loop from the Loops tab once an account has room.`;
+}
 
 /** POST /api/v1/loops/end: the run is over, with a line on what it did. */
 export const endLoopRun: Handler = async (req, ctx) => {
@@ -1937,7 +1964,10 @@ export const actOnReviewSuggestion: Handler = async (req, ctx) => {
  * open one (restart) at a quiet moment between its runs, unless force says now.
  */
 async function resumeFor(ctx: Ctx, found: Loop, login: string, at: string, open: boolean, force: boolean): Promise<LoopResume> {
-  const subscription = await subscriptionFor(ctx, found.machine);
+  const picked = await subscriptionFor(ctx, found.machine);
+  // Every plan its PC has is at its cap: it fails now, with why, and no order goes to the PC.
+  if ('error' in picked) return { at, by: login, machine: found.machine, agentId: found.agentId, sentAt: null, status: 'failed', reason: picked.error };
+  const subscription = picked.id;
   return { at, by: login, machine: found.machine, agentId: found.agentId, sentAt: null, status: null, reason: null, subscription, ...(open ? { restart: true } : {}), ...(open && force ? { force: true } : {}) };
 }
 

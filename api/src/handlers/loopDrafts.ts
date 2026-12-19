@@ -21,6 +21,7 @@ import {
 import { requireKey, requireOwner, requireOwnerWrite } from '../auth';
 import { HttpError, ok, readJson, type Ctx, type Handler } from '../http';
 import { loopId } from './loops';
+import { subscriptionFor } from './subscriptions';
 
 /** Drafts kept, newest first. */
 const DRAFTS_KEPT = 40;
@@ -192,9 +193,20 @@ export async function loopStartOrdersFor(ctx: Ctx, machine: string, test: boolea
   const now = ctx.now();
   let { drafts, changed } = settle(await ctx.store.getLoopDrafts(), now);
   const due = (d: LoopDraft) => d.start?.machine === machine && d.start.status === 'asked' && (!d.start.sentAt || now.getTime() - Date.parse(d.start.sentAt) >= RESEND_MS);
-  const orders = drafts.filter(due).map((d) => ({ draft: d.id, project: d.project, name: d.name, cadenceSeconds: d.cadenceSeconds, runSettings: d.runSettings ?? null }));
+  // On the best plan set up on this PC, like a resumed loop: not always main, which may be full.
+  // With every one at its cap, starting it fails, with why, rather than run it past a cap.
+  const picked = drafts.some(due) ? await subscriptionFor(ctx, machine) : null;
+  if (picked && 'error' in picked) {
+    if (!test) {
+      const at = now.toISOString();
+      await ctx.store.putLoopDrafts(drafts.map((d) => (due(d) ? { ...d, start: { ...d.start!, status: 'failed' as const, reason: picked.error, at } } : d)));
+    }
+    return [];
+  }
+  const subscription = picked?.id ?? null;
+  const orders: LoopStartOrder[] = drafts.filter(due).map((d) => ({ draft: d.id, project: d.project, name: d.name, cadenceSeconds: d.cadenceSeconds, runSettings: d.runSettings ?? null, ...(subscription ? { subscription } : {}) }));
   if (orders.length && !test) {
-    drafts = drafts.map((d) => (due(d) ? { ...d, start: { ...d.start!, sentAt: now.toISOString() } } : d));
+    drafts = drafts.map((d) => (due(d) ? { ...d, start: { ...d.start!, sentAt: now.toISOString(), ...(subscription ? { subscription } : {}) } } : d));
     changed = true;
   }
   if (changed && !test) await ctx.store.putLoopDrafts(drafts);

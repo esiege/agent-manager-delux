@@ -3,7 +3,7 @@ import { OWNER_WRITE_HEADER, type CreateKeyResponse, type HeartbeatResponse, typ
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { askLoopReview, listLoops, loopReviewJob, resumeLoopAck, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { askLoopReview, listLoops, loopReviewJob, resumeLoop, resumeLoopAck, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { listSubscriptions, saveSubscriptions } from '../src/handlers/subscriptions';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -100,6 +100,29 @@ describe('subscriptions', () => {
     tick(4);
     expect(await beat(undefined, [])).toBeUndefined();
     expect((await loops())[0]!.resume ?? null).toBeNull();
+  });
+
+  it("stops a loop at its plan's cap with an error when its PC has no other plan to move to", async () => {
+    await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: LIST, failover: true, switchAt: 95 });
+    const run = async () => (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass' } })).body as LoopRunResponse;
+    const { stored } = await run();
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    // Main past its 95% cap, and this PC has no token for the second.
+    await beat([{ subscription: 'main', agentId: SESSION, at: clock.toISOString(), sevenDay: week(96) }], []);
+    tick(1);
+    const capped = await run();
+    expect(capped.capped).toMatch(/^Main account is at its cap until .*Every account pc can run loops on is at its cap: sign another account in on pc/);
+    expect(capped.warnings).toEqual([`CAPPED: ${capped.capped}`]);
+    expect(capped.stored.instructions).toContain('schedule no next run');
+    // Resume can't put it back on a full plan either: it fails, with why, and no order goes out.
+    await send({ loop: stored.id, state: 'stopped', turn: 'end' });
+    await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id });
+    expect((await loops())[0]!.resume).toMatchObject({ status: 'failed', reason: expect.stringContaining('at its cap') });
+    expect(await beat(undefined, [])).toBeUndefined();
+    // With the second set up there, the run goes on: the manager moves it instead.
+    tick(1);
+    await beat(undefined, ['CLAUDE_SUB_SECOND']);
+    expect((await run()).capped).toBeUndefined();
   });
 
   it('ends a session stuck at its limit without waiting for a quiet moment', async () => {
