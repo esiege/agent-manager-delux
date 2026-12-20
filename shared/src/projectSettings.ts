@@ -266,6 +266,24 @@ export interface ProjectSettingsRecord {
   applied: Record<string, ProjectSettingsApplied>;
 }
 
+/** A project agents have reported from lately: offered on the Tasks and Loops tabs before it has tasks or loops. */
+export interface KnownProject {
+  project: string;
+  /** The earliest first report of its sessions seen lately: when the manager first saw the project, near enough. */
+  firstSeen: string;
+  lastSeen: string;
+  /** The PCs its sessions run on. */
+  machines: string[];
+}
+
+/** GET /api/v1/projects, as the owner: the projects agents reported from in the last 30 days, the newest first. */
+export interface KnownProjectsResponse {
+  projects: KnownProject[];
+}
+
+/** A project first seen this recently is new: the Overview tab says so. */
+export const NEW_PROJECT_MS = 7 * 86_400_000;
+
 /** GET /api/v1/projects/settings, as the owner: every project's settings, and the projects there are. */
 export interface ProjectSettingsResponse {
   settings: ProjectSettingsRecord[];

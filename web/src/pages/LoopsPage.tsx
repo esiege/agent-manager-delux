@@ -74,6 +74,7 @@ import { LoopReviewButton } from '../components/LoopReview';
 import { LoopRunSettingsButton } from '../components/LoopRunSettings';
 import { NewTask } from '../components/NewTask';
 import { NewLoopButton, PendingLoops } from '../components/NewLoop';
+import { useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
 import { PermissionPrompts } from '../components/PermissionPrompts';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
@@ -3146,7 +3147,12 @@ export function LoopsPage() {
   const offset = useMemo(() => (data && updatedAt ? Date.parse(data.now) - updatedAt : 0), [data, updatedAt]);
   const now = clientNow + offset;
 
-  const projects = useMemo(() => [...new Set((data?.loops ?? []).map((l) => l.project).filter((p): p is string => Boolean(p)))].sort((a, b) => a.localeCompare(b)), [data]);
+  // The projects with loops, then those agents reported from without one yet, so they can get their first.
+  const known = useKnownProjects();
+  const projects = useMemo(() => {
+    const have = [...new Set((data?.loops ?? []).map((l) => l.project).filter((p): p is string => Boolean(p)))].sort((a, b) => a.localeCompare(b));
+    return withKnownProjects(have, known);
+  }, [data, known]);
   const loops = useMemo(() => (data?.loops ?? []).filter((l) => !project || l.project === project), [data, project]);
   // New loops made here that haven't had their first run: placeholders above the cards.
   const pending = useMemo(() => (data?.pending ?? []).filter((d) => !project || d.project === project), [data, project]);
@@ -3210,6 +3216,10 @@ export function LoopsPage() {
       ) : loops.length === 0 ? (
         pending.length > 0 ? (
           <PendingLoops drafts={pending} now={now} onChanged={refresh} />
+        ) : project ? (
+          <EmptyState title={`No loops in ${project} yet`}>
+            Make its first with New loop: a PC with a session open in {project} starts it.
+          </EmptyState>
         ) : (
           <EmptyState title="No loops yet">
             A loop is work an agent repeats on a schedule. An agent reports one by starting each run with <code>agentctl loop run "&lt;name&gt;" --every 1h</code>: see "Running a loop" on the{' '}

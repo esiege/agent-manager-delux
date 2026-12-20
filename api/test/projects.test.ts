@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { OWNER_WRITE_HEADER, type CreateKeyResponse, type HeartbeatResponse, type ProjectSettingsResponse } from '@agent-manager-delux/shared';
+import { OWNER_WRITE_HEADER, type CreateKeyResponse, type HeartbeatResponse, type KnownProjectsResponse, type ProjectSettingsResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { listProjectSettings, saveProjectSettings } from '../src/handlers/projects';
+import { listKnownProjects, listProjectSettings, saveProjectSettings } from '../src/handlers/projects';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
 
@@ -58,5 +58,19 @@ describe('project settings', () => {
     const record = (await list()).settings[0]!;
     expect(record.applied.pc).toMatchObject({ rev: orders[0]!.rev, folders: 1, error: null });
     expect(record.updatedBy).toBe(OWNER);
+  });
+});
+
+describe('known projects', () => {
+  it('lists the projects sessions reported from, newest first, for the owner only', async () => {
+    clock = new Date('2026-12-05T12:00:00Z');
+    await call(report, 'POST', '/api/v1/report', { key, body: { agentId: 'pc2/claude/s2', kind: 'claude-code', machine: 'pc2', name: 'New one', project: 'Fresh', state: 'working' } });
+    await call(report, 'POST', '/api/v1/report', { key, body: { agentId: 'pc/claude/s3', kind: 'claude-code', machine: 'pc', name: 'Later', project: 'Game', state: 'working' } });
+    const res = await call(listKnownProjects, 'GET', '/api/v1/projects', { owner: true });
+    expect(res.status).toBe(200);
+    const { projects } = res.body as KnownProjectsResponse;
+    expect(projects.map((p) => p.project)).toEqual(['Fresh', 'Game']);
+    expect(projects[1]).toMatchObject({ firstSeen: '2026-12-02T12:00:00.000Z', lastSeen: '2026-12-05T12:00:00.000Z', machines: ['pc'] });
+    expect((await call(listKnownProjects, 'GET', '/api/v1/projects', { key })).status).toBe(401);
   });
 });
