@@ -8,6 +8,7 @@
 
 import {
   TASK_POINTS_ABOUT,
+  countTasks,
   TASK_PRIORITY_LABEL,
   TASK_STATUSES,
   TASK_STATUS_LABEL,
@@ -84,6 +85,7 @@ import {
 import { DEFAULT_TASK_PERIOD, hasTopic, parsePeriod, periodStart, taskMetrics } from '../lib/taskMetrics';
 import { OTHER, closedSeriesOf, loopName, taskLoopMetrics } from '../lib/taskLoops';
 import { usePolling } from '../lib/usePolling';
+import { useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
 import { useTaskSearch } from '../lib/useTaskSearch';
 import { useUrlState } from '../lib/urlState';
 import type { TaskPageState } from './TaskPage';
@@ -116,7 +118,9 @@ function ProjectTile({ project, selected, onSelect, periodText }: { project: Pro
   const counted = project.total - counts.dropped;
   const pct = (n: number) => (counted ? (n / counted) * 100 : 0);
   const line =
-    periodText && counted === 0 ? (
+    project.total === 0 && !project.updatedAt ? (
+      'No tasks yet: add its first'
+    ) : periodText && counted === 0 ? (
       `Nothing in the last ${periodText}`
     ) : (
       <>
@@ -588,7 +592,18 @@ export function TasksPage() {
     return { since: periodStart(shownPeriod.days, now), now };
   }, [shownPeriod, tasks]);
   // The tiles count the period's tasks, when there is one.
-  const projects = useMemo(() => summarizeProjects(tasks, on, periodWindow), [tasks, on, periodWindow]);
+  // Projects agents reported from without a task yet come after, empty, so they can get their first.
+  const known = useKnownProjects();
+  const projects = useMemo(() => {
+    const have = summarizeProjects(tasks, on, periodWindow);
+    const empty = withKnownProjects(
+      have.map((p) => p.name),
+      known,
+    )
+      .slice(have.length)
+      .map((name): ProjectSummary => ({ name, total: 0, counts: countTasks([]), progress: 0, updatedAt: '', live: 0 }));
+    return [...have, ...empty];
+  }, [tasks, on, periodWindow, known]);
 
   const wanted = params.get('project');
   const chosen = projects.find((p) => fold(p.name) === fold(wanted)) ?? null;

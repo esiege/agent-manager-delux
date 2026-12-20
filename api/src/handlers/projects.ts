@@ -5,6 +5,8 @@
 import {
   checkProjectSettingValues,
   LIMITS,
+  type KnownProject,
+  type KnownProjectsResponse,
   type ProjectSettingsAck,
   type ProjectSettingsOrder,
   type ProjectSettingsRecord,
@@ -15,6 +17,27 @@ import { HttpError, ok, readJson, type Ctx, type Handler } from '../http';
 
 /** Projects seen this recently are offered on the page. */
 const PROJECTS_SINCE_MS = 30 * 86_400_000;
+
+/**
+ * GET /api/v1/projects, as the owner: the projects agents (top-level sessions) reported from in the
+ * last 30 days, whether or not they have tasks or loops yet, the most recently first seen first.
+ */
+export const listKnownProjects: Handler = async (req, ctx) => {
+  requireOwner(req, ctx);
+  const since = new Date(ctx.now().getTime() - PROJECTS_SINCE_MS).toISOString();
+  const by = new Map<string, KnownProject>();
+  for (const a of await ctx.store.listAgentsSeenSince(since)) {
+    if (a.kind !== 'claude-code' || a.parentId || !a.project) continue;
+    const p = by.get(a.project) ?? { project: a.project, firstSeen: a.firstSeen, lastSeen: a.lastSeen, machines: [] };
+    if (a.firstSeen < p.firstSeen) p.firstSeen = a.firstSeen;
+    if (a.lastSeen > p.lastSeen) p.lastSeen = a.lastSeen;
+    if (!p.machines.includes(a.machine)) p.machines.push(a.machine);
+    by.set(a.project, p);
+  }
+  const projects = [...by.values()].map((p) => ({ ...p, machines: p.machines.sort() })).sort((a, b) => b.firstSeen.localeCompare(a.firstSeen) || a.project.localeCompare(b.project));
+  const body: KnownProjectsResponse = { projects };
+  return ok(body);
+};
 
 /** GET /api/v1/projects/settings, as the owner. */
 export const listProjectSettings: Handler = async (req, ctx) => {

@@ -88,6 +88,7 @@ import {
   type LoopDraftsResponse,
   type ProjectSettingsRecord,
   type ProjectSettingsResponse,
+  type KnownProjectsResponse,
   type LoopCommentResponse,
   type LoopQueueResponse,
   type LoopReview,
@@ -323,6 +324,7 @@ export const api = {
   nameMachines: (machines: string[], name: string) => request<MachineNamesResponse>('/machine-names', { method: 'POST', body: { machines, name } }),
   perfSession: (id: string, signal?: AbortSignal) =>
     request<PerfSessionDetailResponse>(`/perf/session?${new URLSearchParams({ id }).toString()}`, { signal }),
+  knownProjects: (signal?: AbortSignal) => request<KnownProjectsResponse>('/projects', { signal }),
   projectSettings: (signal?: AbortSignal) => request<ProjectSettingsResponse>('/projects/settings', { signal }),
   saveProjectSettings: (input: ProjectSettingsInput) => request<{ settings: ProjectSettingsRecord }>('/projects/settings', { method: 'POST', body: input }),
   releaseSettings: (signal?: AbortSignal) => request<ReleaseSettingsResponse>('/releases/settings', { signal }),
