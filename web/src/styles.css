@@ -3403,3 +3403,26 @@ button.am-review-row:hover {
   overflow-x: clip;
 }
 
+
+/* Offline changes: the sync icon, bottom-left, across from the version tag. */
+.am-offline-corner {
+  position: fixed;
+  left: 10px;
+  bottom: 8px;
+  z-index: 50;
+}
+
+.am-offline-row {
+  padding: 6px 8px;
+  border-radius: var(--mantine-radius-sm);
+  border: 1px solid var(--mantine-color-default-border);
+}
+
+.am-offline-row[data-status='failed'] {
+  border-color: var(--mantine-color-red-light-color);
+  background: var(--mantine-color-red-light);
+}
+
+.am-offline-corner .am-spin {
+  animation: am-spin 1.2s linear infinite;
+}

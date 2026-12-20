@@ -1,13 +1,21 @@
-// Settings: Claude Code settings per project, phone alerts, asset storage, hidden agents and the header's tabs. Keys have their own tab (KeysPage).
+// Settings: Claude Code settings per project, phone alerts, asset storage, hidden agents, the header's tabs and offline changes. Keys have their own tab (KeysPage).
 
 import { AlertsSettings } from '../components/AlertsSettings';
 import { AssetStorageSettings } from '../components/AssetStorageSettings';
 import { HiddenAgents } from '../components/HiddenAgents';
+import { OfflineSettings } from '../components/OfflineSettings';
 import { PageHeader } from '../components/PageHeader';
 import { ProjectSettings } from '../components/ProjectSettings';
 import { TabsSettings } from '../components/TabsSettings';
+import { useEffect } from 'react';
+import { useLocation } from 'react-router';
 
 export function SettingsPage() {
+  const { hash } = useLocation();
+  // The sync icon's "Settings" link opens at its section.
+  useEffect(() => {
+    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [hash]);
   return (
     <>
       <PageHeader title="Settings" />
@@ -16,6 +24,7 @@ export function SettingsPage() {
       <AssetStorageSettings />
       <HiddenAgents />
       <TabsSettings />
+      <OfflineSettings />
     </>
   );
 }
