@@ -1,9 +1,15 @@
 import { Button, Group, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { toRequestError } from './api';
+import { isQueuedOffline } from './offlineQueue';
 
 /** Shows the API's one-line error. */
 export function notifyError(error: unknown, title = 'Request failed'): void {
+  // Not a failure: the change waits in this browser and goes when the connection is back.
+  if (isQueuedOffline(error)) {
+    notifications.show({ id: 'offline-kept', color: 'gray', title: 'Saved offline', message: error.message, autoClose: 6000 });
+    return;
+  }
   notifications.show({ color: 'red', title, message: toRequestError(error).message, autoClose: 8000 });
 }
 

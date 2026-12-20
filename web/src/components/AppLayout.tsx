@@ -24,6 +24,7 @@ import { primePolling } from '../lib/usePolling';
 import { useSiteTheme } from '../lib/siteTheme';
 import { useMe } from './AuthGate';
 import { Logo } from './Logo';
+import { OfflineSyncCorner } from './OfflineSync';
 import { ThemeSwitch } from './ThemeSwitch';
 import { useMediaQuery } from '@mantine/hooks';
 
@@ -185,6 +186,7 @@ export function AppLayout() {
         <FlashTargets />
       </AppShell.Main>
       <VersionTag />
+      <OfflineSyncCorner />
     </AppShell>
   );
 }

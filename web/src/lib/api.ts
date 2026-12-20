@@ -143,6 +143,17 @@ import {
   type TaskWriteResponse,
   type TaskMoveResponse,
 } from '@agent-manager-delux/shared';
+import {
+  base64ToBlob,
+  blobToBase64,
+  flushOffline,
+  hasWaiting,
+  keepChange,
+  MAX_QUEUED_FILE_BYTES,
+  QueuedOfflineError,
+  setOfflineSender,
+  type QueuedChange,
+} from './offlineQueue';
 
 /** A failed request. `status` is 0 when the server couldn't be reached. */
 export class ApiRequestError extends Error {
@@ -184,7 +195,72 @@ interface RawFile {
   contentType: string;
 }
 
-async function request<T>(path: string, { method = 'GET', body, signal }: RequestOptions = {}, file?: RawFile): Promise<T> {
+/** Statuses that mean the manager couldn't be reached (or its gateway couldn't), so a change can wait and go later. */
+function unreachable(status: number): boolean {
+  return status === 0 || status === 502 || status === 503 || status === 504;
+}
+
+/** Keeps a change in this browser to send later; null when it can't be kept. */
+async function keepForLater(path: string, body: unknown, file?: RawFile): Promise<QueuedChange | null> {
+  if (!file) return keepChange(path, body);
+  if (file.bytes.size > MAX_QUEUED_FILE_BYTES) return null;
+  try {
+    return keepChange(path, undefined, { base64: await blobToBase64(file.bytes), contentType: file.contentType, size: file.bytes.size });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Sends a request. A change (a POST) that can't reach the manager, or that would jump ahead of changes
+ * already kept offline, is kept in this browser and sent later: it throws QueuedOfflineError, which
+ * notifyError shows as "saved offline". A change with an abort signal is a live step and is never kept.
+ */
+async function request<T>(path: string, options: RequestOptions = {}, file?: RawFile): Promise<T> {
+  const write = !!file || (options.method ?? 'GET') !== 'GET';
+  if (!write || options.signal) return send<T>(path, options, file);
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (!offline && hasWaiting()) await flushOffline();
+  if (offline || hasWaiting()) {
+    const kept = await keepForLater(path, options.body, file);
+    if (kept) throw new QueuedOfflineError(kept);
+  }
+  try {
+    return await send<T>(path, options, file);
+  } catch (e) {
+    if (!(e instanceof ApiRequestError) || !unreachable(e.status)) throw e;
+    const kept = await keepForLater(path, options.body, file);
+    if (kept) {
+      void flushOffline();
+      throw new QueuedOfflineError(kept);
+    }
+    throw e;
+  }
+}
+
+// How a kept change is sent when the connection is back.
+setOfflineSender(async (change) => {
+  try {
+    await send<unknown>(
+      change.path,
+      { method: 'POST', body: change.body },
+      change.file ? { bytes: base64ToBlob(change.file.base64, change.file.contentType), contentType: change.file.contentType } : undefined,
+    );
+    if (change.path.startsWith('/feedback')) feedbackChanged(null);
+    if (change.path.startsWith('/chat')) chatChanged(null);
+    return { ok: true };
+  } catch (e) {
+    const error = toRequestError(e);
+    return {
+      ok: false,
+      network: unreachable(error.status),
+      auth: error.status === 401 || error.status === 403,
+      message: error.message,
+    };
+  }
+});
+
+async function send<T>(path: string, { method = 'GET', body, signal }: RequestOptions = {}, file?: RawFile): Promise<T> {
   let res: Response;
   try {
     res = await fetch(API_BASE + path, {
