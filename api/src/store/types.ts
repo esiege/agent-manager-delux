@@ -219,6 +219,13 @@ export interface Store {
   getUpdateRequest(): Promise<AgentctlUpdateRequest | null>;
   putUpdateRequest(request: AgentctlUpdateRequest): Promise<void>;
 
+  /** What was last read of Claude Code's releases (claudeReleases.ts), or null. */
+  getClaudeReleases(): Promise<import('@agent-manager-delux/shared').ClaudeReleaseInfo | null>;
+  putClaudeReleases(info: import('@agent-manager-delux/shared').ClaudeReleaseInfo): Promise<void>;
+  /** The owner's latest "Update Claude Code on all PCs", or null. */
+  getClaudeCodeUpdateRequest(): Promise<import('@agent-manager-delux/shared').ClaudeCodeUpdateRequest | null>;
+  putClaudeCodeUpdateRequest(request: import('@agent-manager-delux/shared').ClaudeCodeUpdateRequest): Promise<void>;
+
   /** A loop job as the lock history keeps it (LOCK_HISTORY_DAYS), written as it's queued, runs and ends. */
   putLockJob(job: LockJob): Promise<void>;
   /** Jobs queued at or after `since`, in no order. */

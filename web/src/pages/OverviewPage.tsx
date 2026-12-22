@@ -22,6 +22,7 @@ import { IconChevronRight } from '@tabler/icons-react';
 import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { StateBadge } from '../components/Badges';
+import { NewModelNotice } from '../components/NewModelNotice';
 import { NewProjectsNotice } from '../components/NewProjectsNotice';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
@@ -584,6 +585,7 @@ export function OverviewPage() {
         )
       ) : (
         <>
+          <NewModelNotice />
           <NewProjectsNotice now={now} />
           {agents.length === 0 ? (
             <EmptyState title="No agents yet">

@@ -22,6 +22,8 @@ import {
   type CrashesResponse,
   type MachineNamesResponse,
   type AgentctlUpdateResponse,
+  type ClaudeCodeUpdateResponse,
+  type ClaudeReleasesResponse,
   type ApprovalsAskResponse,
   API_BASE,
   OWNER_WRITE_HEADER,
@@ -353,6 +355,10 @@ export const api = {
   /** Asks one PC to turn approvals on: a window there asks whoever is at it, Y or N. */
   askApprovals: (machine: string) => request<ApprovalsAskResponse>('/agentctl/approvals', { method: 'POST', body: { machine } }),
   updateAllPcs: (auto?: boolean) => request<AgentctlUpdateResponse>('/agentctl/update', { method: 'POST', body: auto === undefined ? {} : { auto } }),
+  /** New Claude models, each PC's Claude Code, and loops pinned to an older model (the Overview's notice). */
+  claudeReleases: (signal?: AbortSignal) => request<ClaudeReleasesResponse>('/claude-releases', { signal }),
+  /** "Update Claude Code on all PCs": each PC on an older one moves to this version (npm's latest when left out). */
+  updateClaudeCode: (version?: string) => request<ClaudeCodeUpdateResponse>('/claude-releases/update', { method: 'POST', body: version ? { version } : {} }),
   sendMessage: (input: SendMessageInput) => request<SendMessageResponse>('/messages', { method: 'POST', body: input }),
   chats: (project: string | null, signal?: AbortSignal) => request<ChatResponse>(`/chat${project ? `?${new URLSearchParams({ project })}` : ''}`, { signal }),
   askChat: (project: string, text: string, thread?: string, where?: ChatWhere, media?: FeedbackMedia[], send?: ChatSend) =>

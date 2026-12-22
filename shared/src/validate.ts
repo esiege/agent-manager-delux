@@ -4,6 +4,7 @@
 import type { ProjectSettingsAck } from './projectSettings';
 import { readTestRuns } from './testRuns';
 import { readConnectorUses } from './connectors';
+import { readClaudeCodeState } from './claudeReleases';
 import { lockPeriodDays, type LockGroup, type LockLabelInput } from './locks';
 import { LOCK_REVIEW_KINDS, LOCK_REVIEW_LIMITS, LOCK_REVIEW_QUESTIONS, type LockReviewAnswer, type LockReviewAnswerInput, type LockReviewAskInput, type LockReviewLaunchInput, type LockReviewQuestionId, type LockReviewSuggestion, type LockReviewSuggestionInput } from './lockReview';
 import { checkLoopRunSettings } from './loopRunSettings';
@@ -482,6 +483,7 @@ export function validateHeartbeat(body: unknown): Result<HeartbeatInput> {
     const tokens = Array.isArray(saved) ? [...new Set(saved.filter((t): t is string => typeof t === 'string' && /^CLAUDE_SUB_[A-Z0-9_]{1,60}$/.test(t)))].slice(0, 20) : undefined;
     const signInRaw = r.get('signIn');
     const signIn = typeof signInRaw === 'string' && /^[a-f0-9]{16}$/.test(signInRaw) ? signInRaw : undefined;
+    const claudeCode = readClaudeCodeState(r.get('claudeCode'));
     const extra = r.unknownKeys();
     if (extra.length) r.warnings.push(`Unknown field(s) ${extra.join(', ')} were ignored`);
     const value: HeartbeatInput = { machine, kind, agentIds: [...new Set(agentIds)] };
@@ -492,6 +494,7 @@ export function validateHeartbeat(body: unknown): Result<HeartbeatInput> {
     if (subscriptions.length) value.subscriptions = subscriptions;
     if (tokens) value.tokens = tokens;
     if (signIn) value.signIn = signIn;
+    if (claudeCode) value.claudeCode = claudeCode;
     if (test !== undefined) value.test = test;
     return value;
   });

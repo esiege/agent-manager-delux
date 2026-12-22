@@ -90,6 +90,8 @@ export async function agentctlForHeartbeat(req: Req, ctx: Ctx, input: HeartbeatI
     ...(input.tokens ? { tokens: input.tokens } : {}),
     ...(input.signIn ? { signIn: input.signIn } : {}),
     ...(approvalsAsk ? { approvalsAsk } : {}),
+    // An older agentctl doesn't say: what an earlier beat said is kept.
+    ...(input.claudeCode ?? before?.claudeCode ? { claudeCode: input.claudeCode ?? before?.claudeCode } : {}),
   });
 
   const latest = latestAgentctl(ctx);
