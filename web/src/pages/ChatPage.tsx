@@ -501,7 +501,9 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
     change.status === 'applied'
       ? taskKey
         ? change.kind === 'task' && change.created
-          ? 'Task created'
+          ? change.auto
+            ? 'Added automatically'
+            : 'Task created'
           : 'Task changed'
         : `Applied ${ago(change.doneAt ?? message.at)}`
       : change.status === 'dismissed'
@@ -997,6 +999,8 @@ export function ChatPage() {
   const threadId = params.get('thread');
   const [project, setProject] = useState<string | null>(urlProject ?? remembered(LAST_PROJECT));
   const [where, setWhere] = useState<ChatWhere>(rememberedWhere);
+  // "Auto-add tasks" flips at once; the save goes on behind it, and a failed one flips back.
+  const [autoMine, setAutoMine] = useState<boolean | null>(null);
   const [keyOpen, setKeyOpen] = useState(false);
   const [draft, setDraft] = useDraft(`chat.question.${project ?? ''}`);
   const [attached, setAttached] = useState<Attached[]>([]);
@@ -1240,6 +1244,21 @@ export function ChatPage() {
     }
   };
 
+  const autoTasks = autoMine ?? data?.settings?.autoTasks === true;
+  const toggleAutoTasks = async (on: boolean) => {
+    setAutoMine(on);
+    try {
+      await api.setChatAutoTasks(on);
+      refresh();
+    } catch (e) {
+      setAutoMine(null);
+      notifyError(e, 'Couldn’t change Auto-add tasks');
+    }
+  };
+  // Once the saved settings come back, they speak for themselves.
+  const settingsAt = data?.settings?.updatedAt;
+  useEffect(() => setAutoMine(null), [settingsAt]);
+
   const remove = async (t: ChatThread) => {
     if (!project) return;
     try {
@@ -1415,6 +1434,27 @@ export function ChatPage() {
                     )}{' '}
                     Enter sends; Shift+Enter starts a new line.
                   </Text>
+                  <Tooltip
+                    multiline
+                    w={280}
+                    label={
+                      autoTasks
+                        ? 'Auto-add tasks is on: the chat adds a task whenever the talk turns up work worth doing, and each shows under its answer as added. Changes to tasks still wait for Apply. Press to turn it off.'
+                        : 'Auto-add tasks: let the chat add tasks on its own whenever the talk turns up work worth doing, with no Apply needed. For every project.'
+                    }
+                  >
+                    <Button
+                      size="compact-xs"
+                      variant={autoTasks ? 'light' : 'default'}
+                      leftSection={<IconLayoutKanban size={12} aria-hidden />}
+                      aria-pressed={autoTasks}
+                      disabled={!data?.settings}
+                      onClick={() => void toggleAutoTasks(!autoTasks)}
+                      style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                    >
+                      Auto-add tasks{autoTasks ? ': on' : ''}
+                    </Button>
+                  </Tooltip>
                   <FileButton onChange={addPictures} accept="image/png,image/jpeg,image/webp,image/gif" multiple>
                     {(props) => (
                       <Tooltip label="Add pictures (or paste or drop them here)">

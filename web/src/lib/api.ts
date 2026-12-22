@@ -383,6 +383,8 @@ export const api = {
   setChatKey: (key: string) => request<{ cloud: ChatCloud }>('/chat/key', { method: 'POST', body: { key } }),
   /** Turns chat capabilities on or off; only those given change. */
   setChatSettings: (capabilities: ChatSettingsInput['capabilities']) => request<{ settings: ChatSettings }>('/chat/settings', { method: 'POST', body: { capabilities } }),
+  /** Turns "Auto-add tasks" on or off. */
+  setChatAutoTasks: (autoTasks: boolean) => request<{ settings: ChatSettings }>('/chat/settings', { method: 'POST', body: { autoTasks } }),
   /** Applies or dismisses a change an answer proposed. */
   actOnChatChange: (input: ChatChangeInput) => request<ChatChangeResponse>('/chat/change', { method: 'POST', body: input }),
   /** Stops the question waiting; the queued messages come back, for the input box. */

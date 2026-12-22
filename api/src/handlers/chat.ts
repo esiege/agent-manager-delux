@@ -397,22 +397,27 @@ export async function chatSettings(ctx: Ctx): Promise<ChatSettings> {
   return (await ctx.store.getChatSettings()) ?? CHAT_SETTINGS_DEFAULT;
 }
 
-const can = (s: ChatSettings, c: ChatCapability) => s.capabilities[c] === true;
+/** Whether a capability is on: tasks are also on while "Auto-add tasks" is. */
+const can = (s: ChatSettings, c: ChatCapability) => s.capabilities[c] === true || (c === 'tasks' && s.autoTasks === true);
+const capabilitiesOn = (s: ChatSettings) => Object.fromEntries(CHAT_CAPABILITIES.map((c) => [c, can(s, c)])) as Record<ChatCapability, boolean>;
 
-/** POST /api/v1/chat/settings {"capabilities":{...}}: turns capabilities on or off. */
+/** POST /api/v1/chat/settings {"capabilities":{...},"autoTasks":bool}: turns capabilities, or "Auto-add tasks", on or off. */
 export const setChatSettings: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
   const given = raw.capabilities;
-  if (!given || typeof given !== 'object' || Array.isArray(given)) throw new HttpError(400, 'capabilities is required');
+  if (given === undefined && raw.autoTasks === undefined) throw new HttpError(400, 'capabilities or autoTasks is required');
+  if (given !== undefined && (!given || typeof given !== 'object' || Array.isArray(given))) throw new HttpError(400, 'capabilities must be an object');
+  if (raw.autoTasks !== undefined && typeof raw.autoTasks !== 'boolean') throw new HttpError(400, 'autoTasks must be true or false');
   const current = await chatSettings(ctx);
   const capabilities = { ...current.capabilities };
-  for (const [k, v] of Object.entries(given as Record<string, unknown>)) {
+  for (const [k, v] of Object.entries((given ?? {}) as Record<string, unknown>)) {
     if (!CHAT_CAPABILITIES.includes(k as ChatCapability)) throw new HttpError(400, `No capability ${k}`);
     if (typeof v !== 'boolean') throw new HttpError(400, `${k} must be true or false`);
     capabilities[k as ChatCapability] = v;
   }
-  const settings: ChatSettings = { capabilities, updatedAt: ctx.now().toISOString(), updatedBy: owner.login };
+  const autoTasks = typeof raw.autoTasks === 'boolean' ? raw.autoTasks : current.autoTasks === true;
+  const settings: ChatSettings = { capabilities, ...(autoTasks ? { autoTasks } : {}), updatedAt: ctx.now().toISOString(), updatedBy: owner.login };
   await ctx.store.putChatSettings(settings);
   return ok({ settings });
 };
@@ -452,9 +457,10 @@ async function answerMessage(ctx: Ctx, project: string, raw: string, extra: Pick
   const state = await chatState(ctx, project);
   const any = CHAT_CAPABILITIES.some((c) => can(settings, c));
   const parsed = any ? chatChangesIn(maskSecrets(raw)) : { text: maskSecrets(raw), changes: [] };
-  const { changes, problems } = chatChanges(parsed.changes, state, settings.capabilities, () => randomUUID().slice(0, 8));
+  const read = chatChanges(parsed.changes, state, capabilitiesOn(settings), () => randomUUID().slice(0, 8));
+  const changes = settings.autoTasks ? await autoAddTasks(ctx, project, read.changes) : read.changes;
   // What couldn't be read is said, so the person knows to ask again.
-  const notes = problems.map((p) => `_${p}: ask again._`).join('\n\n');
+  const notes = read.problems.map((p) => `_${p}: ask again._`).join('\n\n');
   const body = parsed.text || (changes.length ? 'Here is the change.' : '');
   const text = [body.slice(0, CHAT_LIMITS.answerLength), notes].filter(Boolean).join('\n\n');
   const refs = chatRefs(text, state, ctx.now().getTime());
@@ -462,6 +468,25 @@ async function answerMessage(ctx: Ctx, project: string, raw: string, extra: Pick
 }
 
 const OWNER: Who = { by: 'owner', agentId: null, agentName: null, keyName: null };
+
+/** With "Auto-add tasks" on: each new task an answer writes is added now, in order (one that can't be stays proposed). Changes to tasks wait for Apply. */
+async function autoAddTasks(ctx: Ctx, project: string, changes: ChatChange[]): Promise<ChatChange[]> {
+  const at = ctx.now().toISOString();
+  const out: ChatChange[] = [];
+  for (const c of changes) {
+    if (c.kind !== 'task' || c.key) {
+      out.push(c);
+      continue;
+    }
+    try {
+      const created = await applyTaskChange(ctx, project, c, at);
+      out.push({ ...c, status: 'applied', doneAt: at, doneBy: 'chat', auto: true, ...(created ? { created } : {}) });
+    } catch {
+      out.push(c);
+    }
+  }
+  return out;
+}
 
 /** Makes a task change: a new task (its key is returned), or the fields changed on one, unless they changed since. */
 async function applyTaskChange(ctx: Ctx, project: string, change: ChatTaskChange, at: string): Promise<string | null> {
@@ -1071,6 +1096,17 @@ const TASKS_RULE =
   `or "bodyAppend": text added to its description}. You see only the descriptions of tasks the question names, so never replace one: add to it with bodyAppend. ` +
   `Each block is applied only when the person clicks Apply: say it's ready to apply, not that it's done.`;
 
+/** The tasks rule with "Auto-add tasks" on: new tasks are added at once, and the chat is asked to add them unprompted. */
+const AUTO_TASKS_RULE = TASKS_RULE.replace(
+  /Do it only when they ask, or agree to one you suggested\. /,
+  `The person also turned on "Auto-add tasks": add a task whenever the chat turns up work worth doing (a bug, an idea, a follow-up, ` +
+    `something they say they want, a step an answer of yours says is missing), without waiting to be asked. Don't add one that's on the ` +
+    `Tasks tab already (change that one instead, or name it), and keep each to one piece of work. Change existing tasks only when they ask, or agree to it. `,
+).replace(
+  /Each block is applied only when the person clicks Apply: say it's ready to apply, not that it's done\.$/,
+  `A new task is added as soon as your answer comes, so say you added it; a change to a task is applied only when they click Apply: say it's ready to apply.`,
+);
+
 const CONNECTORS_RULE =
   `- You may add skills, plugins and MCP servers (the Connectors tab): the person turned that on. Propose one when they ask, or when the work ` +
   `keeps needing something a skill or a server would give (a procedure agents repeat or get wrong is a skill). Check "Connectors already there" first. ` +
@@ -1089,11 +1125,13 @@ const OFF_RULE = (what: string, setting: string) =>
 const NO_TOOLS_RULE =
   `- Make a change only with a [[change:...]] block: don't edit files, run agentctl or try any other way, which you can't from here.`;
 
+const tasksRule = (s: ChatSettings) => (s.autoTasks ? AUTO_TASKS_RULE : can(s, 'tasks') ? TASKS_RULE : '');
+
 /** The rules a chat answers by: with a line for each capability, on or off. */
 function chatRules(cloud: boolean, settings: ChatSettings): string {
   const lines = [cloud ? CLOUD_RULES : RULES];
   lines.push(can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : OFF_RULE("change a loop's instructions", CHAT_CAPABILITY_INFO['loop-instructions'].title));
-  lines.push(can(settings, 'tasks') ? TASKS_RULE : OFF_RULE('add or change tasks', CHAT_CAPABILITY_INFO.tasks.title));
+  lines.push(tasksRule(settings) || OFF_RULE('add or change tasks', CHAT_CAPABILITY_INFO.tasks.title));
   lines.push(can(settings, 'connectors') ? CONNECTORS_RULE : OFF_RULE('add a skill, a plugin or an MCP server', CHAT_CAPABILITY_INFO.connectors.title));
   if (CHAT_CAPABILITIES.some((c) => can(settings, c))) lines.push(NO_TOOLS_RULE);
   return lines.join('\n');
@@ -1101,7 +1139,7 @@ function chatRules(cloud: boolean, settings: ChatSettings): string {
 
 /** The rules for the capabilities on, for a resumed session (it had the rules from its start, maybe with others on). */
 function capabilityRules(settings: ChatSettings): string {
-  const lines = [can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : '', can(settings, 'tasks') ? TASKS_RULE : '', can(settings, 'connectors') ? CONNECTORS_RULE : ''].filter(Boolean);
+  const lines = [can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : '', tasksRule(settings), can(settings, 'connectors') ? CONNECTORS_RULE : ''].filter(Boolean);
   return lines.length ? `## Rules now (these replace any earlier ones about changes)\n${[...lines, NO_TOOLS_RULE].join('\n')}\n\n` : '';
 }
 

@@ -341,6 +341,26 @@ describe('chat', () => {
         expect(res.thread.messages[1]!.changes!.map((c) => c.status)).toEqual([...Array(6).fill('applied'), 'proposed']);
       });
 
+      it('with Auto-add tasks on, adds new tasks at once and is asked to add them unprompted; changes still wait', async () => {
+        // Tasks capability off: the switch alone turns it on.
+        expect((await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { autoTasks: 'yes' } })).status).toBe(400);
+        const set = await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { autoTasks: true } });
+        expect((set.body as { settings: { autoTasks?: boolean } }).settings.autoTasks).toBe(true);
+        reply = ['Added one.', '[[change:task]]\n{"title": "Fix the save bug"}\n[[/change]]', '[[change:task]]\n{"key": "T-1", "status": "blocked"}\n[[/change]]'].join('\n');
+        const t = await askAndAnswer('The save button loses my work sometimes');
+        expect(prompts[0]).toContain('Auto-add tasks');
+        expect(prompts[0]).toContain('without waiting to be asked');
+        const [add, edit] = t.messages[1]!.changes as ChatTaskChange[];
+        expect(add).toMatchObject({ status: 'applied', auto: true, created: 'T-2' });
+        expect(edit).toMatchObject({ status: 'proposed', key: 'T-1' });
+        expect((await projectTasksOf()).find((x) => x.key === 'T-2')).toMatchObject({ title: 'Fix the save bug', status: 'new' });
+        // Off again: back to asking first.
+        await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { autoTasks: false } });
+        reply = '[[change:task]]\n{"title": "X"}\n[[/change]]';
+        const off = await askAndAnswer('Add X');
+        expect(off.messages[1]!.changes).toBeUndefined();
+      });
+
       it('reads no task blocks while it is off', async () => {
         reply = '[[change:task]]\n{"title": "X"}\n[[/change]]';
         const t = await askAndAnswer('Add X');

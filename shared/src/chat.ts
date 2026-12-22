@@ -122,6 +122,11 @@ export const CHAT_CAPABILITY_INFO: Record<ChatCapability, { title: string; detai
 /** The Chat tab's settings: the capabilities turned on (all off at first). */
 export interface ChatSettings {
   capabilities: Partial<Record<ChatCapability, boolean>>;
+  /**
+   * "Auto-add tasks", the switch by the chat's box: the chat may add tasks (as with the tasks capability), is asked to add one
+   * whenever the talk turns up work worth doing, and each new task it writes is added at once (changes to tasks still wait for Apply).
+   */
+  autoTasks?: boolean;
   updatedAt: string | null;
   updatedBy: string | null;
 }
@@ -130,7 +135,8 @@ export const CHAT_SETTINGS_DEFAULT: ChatSettings = { capabilities: {}, updatedAt
 
 /** POST /api/v1/chat/settings: only the capabilities given change. */
 export interface ChatSettingsInput {
-  capabilities: Partial<Record<ChatCapability, boolean>>;
+  capabilities?: Partial<Record<ChatCapability, boolean>>;
+  autoTasks?: boolean;
 }
 
 interface ChatChangeBase {
@@ -138,6 +144,8 @@ interface ChatChangeBase {
   status: 'proposed' | 'applied' | 'dismissed';
   doneAt?: string | null;
   doneBy?: string | null;
+  /** Applied by itself when the answer came (a new task, with "Auto-add tasks" on). */
+  auto?: boolean;
 }
 
 /** New instructions for a loop. */
