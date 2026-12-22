@@ -11,6 +11,7 @@ import { logLine, readJsonFile, writeJsonFile } from './files';
 import { subagentAgentId } from './hook';
 import { checkInbox } from './inbox';
 import { paths } from './paths';
+import { claudeCodeState, maybeUpdateClaude } from './claudeUpdate';
 import { agentctlState, fileSha256, selfUpdate, settleAttempt, shouldUpdate } from './selfupdate';
 import { isAlive } from './proc';
 import { resumeLoops, startLoops } from './resume';
@@ -119,6 +120,11 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   }
   // Which account main is on this PC, as a fingerprint: the manager spots a PC signed in to another plan.
   const signIn = ownSignIn();
+  // Which Claude Code it runs (the CLI's, and each editor extension's), for the new-model notice.
+  const claudeCode = await claudeCodeState().catch((e: Error) => {
+    logLine(`heartbeat: could not read the Claude Code version: ${e.message}`);
+    return undefined;
+  });
   const res = await post<HeartbeatResponse>(config, '/heartbeat', {
     machine: config.machine,
     kind: 'claude-code',
@@ -128,6 +134,7 @@ export async function beat(config: Config, runningSha: string | null = null, sys
     ...(subscriptions.length ? { subscriptions } : {}),
     ...(tokens ? { tokens } : {}),
     ...(signIn ? { signIn } : {}),
+    ...(claudeCode ? { claudeCode } : {}),
   });
   markSent(live, subscriptions);
 
@@ -160,6 +167,8 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   if (res.taskEstimates?.length) await estimateTaskProjects(config, res.taskEstimates);
   // Skills, plugins and MCP servers asked for on the Connectors tab (by the owner, the chat or an agent).
   if (res.connectorInstalls?.length) await installConnectors(config, res.connectorInstalls);
+  // The owner pressed "Update Claude Code on all PCs": runs in the background, the beats go on.
+  maybeUpdateClaude(config, res.claudeCodeUpdate);
   // The owner asked every PC to update: install the new agentctl, which restarts this heartbeat.
   if (runningSha && shouldUpdate(config, res.update, runningSha)) await selfUpdate(res.update);
   return live.length;

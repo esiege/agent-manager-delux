@@ -13,6 +13,8 @@ import {
   type AgentKind,
   type AgentMessage,
   type AgentctlUpdateRequest,
+  type ClaudeCodeUpdateRequest,
+  type ClaudeReleaseInfo,
   type CrashRecord,
   type BottleneckReport,
   type TestCase,
@@ -81,6 +83,8 @@ export interface Snapshot {
   /** Missing in files saved before self-updates existed. */
   machines?: MachineRecord[];
   updateRequest?: AgentctlUpdateRequest | null;
+  claudeReleases?: ClaudeReleaseInfo | null;
+  claudeCodeUpdateRequest?: ClaudeCodeUpdateRequest | null;
   /** Missing in files saved before releases existed. */
   releases?: Release[];
   /** Missing in files saved before loops existed. */
@@ -128,6 +132,8 @@ export class MemoryStore implements Store {
   private feedback = new Map<string, Feedback>();
   private machines = new Map<string, MachineRecord>();
   private updateRequest: AgentctlUpdateRequest | null = null;
+  private claudeReleases: ClaudeReleaseInfo | null = null;
+  private claudeCodeUpdateRequest: ClaudeCodeUpdateRequest | null = null;
   private releases = new Map<string, Release>();
   private loops = new Map<string, Loop>();
   private tasks = new Map<string, Task>();
@@ -175,6 +181,8 @@ export class MemoryStore implements Store {
       for (const b of snap.blockers ?? []) this.feedback.set(b.id, feedbackFromStored(b));
       for (const m of snap.machines ?? []) this.machines.set(machineKey(m), m);
       this.updateRequest = snap.updateRequest ?? null;
+      this.claudeReleases = snap.claudeReleases ?? null;
+      this.claudeCodeUpdateRequest = snap.claudeCodeUpdateRequest ?? null;
       for (const r of snap.releases ?? []) this.releases.set(r.id, r);
       for (const l of snap.loops ?? []) this.loops.set(l.id, l);
       for (const t of snap.tasks ?? []) this.tasks.set(t.id, t);
@@ -234,6 +242,8 @@ export class MemoryStore implements Store {
       blockers: [...this.feedback.values()],
       machines: [...this.machines.values()],
       updateRequest: this.updateRequest,
+      claudeReleases: this.claudeReleases,
+      claudeCodeUpdateRequest: this.claudeCodeUpdateRequest,
       releases: [...this.releases.values()],
       loops: [...this.loops.values()],
       tasks: [...this.tasks.values()],
@@ -539,6 +549,21 @@ export class MemoryStore implements Store {
   }
   async putUpdateRequest(request: AgentctlUpdateRequest) {
     this.updateRequest = structuredClone(request);
+    this.save();
+  }
+
+  async getClaudeReleases() {
+    return structuredClone(this.claudeReleases);
+  }
+  async putClaudeReleases(info: ClaudeReleaseInfo) {
+    this.claudeReleases = structuredClone(info);
+    this.save();
+  }
+  async getClaudeCodeUpdateRequest() {
+    return structuredClone(this.claudeCodeUpdateRequest);
+  }
+  async putClaudeCodeUpdateRequest(request: ClaudeCodeUpdateRequest) {
+    this.claudeCodeUpdateRequest = structuredClone(request);
     this.save();
   }
 

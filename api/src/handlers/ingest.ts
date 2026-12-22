@@ -23,6 +23,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { notify, sweepLost } from '../alerts';
 import { agentctlForHeartbeat, approvalsOrderFor } from './agentctl';
+import { claudeCodeOrderFor } from './claudeReleases';
 import { endOnReturn, sweepCalendar } from './calendar';
 import { requireKey } from '../auth';
 import { fail, ok, publicOrigin, readJson, type Ctx, type Handler } from '../http';
@@ -345,6 +346,7 @@ export const heartbeat: Handler = async (req, ctx) => {
   const approvals = await approvalsOrderFor(ctx, input);
   const projectSettings = await projectSettingsFor(ctx, input.machine, input.agentIds, input.projectSettings, Boolean(input.test));
   const connectorInstalls = await connectorInstallOrdersFor(ctx, input.machine, Boolean(input.test));
+  const claudeCodeUpdate = await claudeCodeOrderFor(ctx, input).catch(() => undefined);
   const body: HeartbeatResponse = {
     ok: true,
     test: Boolean(input.test),
@@ -363,6 +365,7 @@ export const heartbeat: Handler = async (req, ctx) => {
     ...(pings.length ? { pings } : {}),
     ...(approvals ? { approvals } : {}),
     ...(connectorInstalls.length ? { connectorInstalls } : {}),
+    ...(claudeCodeUpdate ? { claudeCodeUpdate } : {}),
   };
   return ok(body);
 };

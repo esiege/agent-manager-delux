@@ -20,6 +20,8 @@ import {
   type Asset,
   type CalendarEvent,
   type AgentctlUpdateRequest,
+  type ClaudeCodeUpdateRequest,
+  type ClaudeReleaseInfo,
   type CrashRecord,
   type BottleneckReport,
   type TestCase,
@@ -600,6 +602,25 @@ export class CosmosStore implements Store {
     await (await this.c('settings')).items.upsert({ ...request, id: UPDATE_REQUEST_ID });
   }
 
+  async getClaudeReleases() {
+    const doc = await this.read<ClaudeReleaseInfo & { id: string }>('settings', CLAUDE_RELEASES_ID, CLAUDE_RELEASES_ID);
+    if (!doc) return null;
+    const { id: _id, ...info } = doc;
+    return info;
+  }
+  async putClaudeReleases(info: ClaudeReleaseInfo) {
+    await (await this.c('settings')).items.upsert({ ...info, id: CLAUDE_RELEASES_ID });
+  }
+  async getClaudeCodeUpdateRequest() {
+    const doc = await this.read<ClaudeCodeUpdateRequest & { id: string }>('settings', CLAUDE_UPDATE_REQUEST_ID, CLAUDE_UPDATE_REQUEST_ID);
+    if (!doc) return null;
+    const { id: _id, ...request } = doc;
+    return request;
+  }
+  async putClaudeCodeUpdateRequest(request: ClaudeCodeUpdateRequest) {
+    await (await this.c('settings')).items.upsert({ ...request, id: CLAUDE_UPDATE_REQUEST_ID });
+  }
+
   async putLockJob(job: LockJob) {
     await (await this.c('lockJobs')).items.upsert(job);
   }
@@ -830,6 +851,8 @@ export class CosmosStore implements Store {
 }
 
 const UPDATE_REQUEST_ID = 'agentctl-update-request';
+const CLAUDE_RELEASES_ID = 'claude-releases';
+const CLAUDE_UPDATE_REQUEST_ID = 'claude-code-update-request';
 const MACHINE_NAMES_ID = 'machine-names';
 const LOCK_LABELS_ID = 'lock-labels';
 const PROJECT_SETTINGS_ID = 'project-settings';

@@ -31,3 +31,4 @@ export * from './connectors';
 export * from './testReview';
 export * from './reviewOutcome';
 export * from './bottlenecks';
+export * from './claudeReleases';

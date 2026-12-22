@@ -10,6 +10,7 @@ import { agent, agents, me } from './handlers/read';
 import { createKey, listKeys, revokeKey } from './handlers/keys';
 import { deleteAlert, listAlerts, saveAlert, sweepAlerts, testAlert } from './handlers/alerts';
 import { agentctlStatus, approvalsAck, askApprovals, requestAgentctlUpdate } from './handlers/agentctl';
+import { claudeReleases, requestClaudeCodeUpdate } from './handlers/claudeReleases';
 import { crashDetail, listCrashes, machineNames, postCrash, setMachineName, unrealCrash } from './handlers/crashes';
 import { ackMessage, inbox, sendMessage } from './handlers/messages';
 import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatJob, chatMedia, chatPartial, chatPartialText, deleteChat, editChat, listChats, seenChat, setChatKey, setChatSettings, stopChat, unqueueChat, unreadChats } from './handlers/chat';
@@ -291,6 +292,8 @@ register('blocker', 'GET', 'v1/blocker', legacyBlocker);
 
 register('agentctlStatus', 'GET', 'v1/agentctl', agentctlStatus);
 register('requestAgentctlUpdate', 'POST', 'v1/agentctl/update', requestAgentctlUpdate);
+register('claudeReleases', 'GET', 'v1/claude-releases', claudeReleases);
+register('requestClaudeCodeUpdate', 'POST', 'v1/claude-releases/update', requestClaudeCodeUpdate);
 register('askApprovals', 'POST', 'v1/agentctl/approvals', askApprovals);
 register('approvalsAck', 'POST', 'v1/agentctl/approvals-ack', approvalsAck);
 

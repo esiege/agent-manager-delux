@@ -274,6 +274,8 @@ export interface HeartbeatInput {
   tokens?: string[];
   /** A fingerprint of the account this PC's own Claude Code sign-in is (main on this PC): never the id, name or email. Missing when signed out, or from older agentctl. */
   signIn?: string;
+  /** The Claude Code this PC runs, and how its last update went. Missing from older agentctl. */
+  claudeCode?: import('./claudeReleases').ClaudeCodeState;
   test?: boolean;
 }
 
@@ -441,6 +443,8 @@ export interface MachineRecord {
   signIn?: string;
   /** The owner's latest ask to turn approvals on here, and how it went. */
   approvalsAsk?: ApprovalsAsk;
+  /** The Claude Code it runs, at its last heartbeat. Missing from older agentctl. */
+  claudeCode?: import('./claudeReleases').ClaudeCodeState;
 }
 
 export const APPROVALS_ASK_STATUSES = ['asked', 'opened', 'on', 'declined', 'failed'] as const;
@@ -1340,6 +1344,8 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   approvals?: { askedAt: string };
   /** Skills, plugins and MCP servers to add on this PC (the Connectors tab): agentctl adds them (only with messages on) and acks each. */
   connectorInstalls?: import('./connectors').ConnectorInstallOrder[];
+  /** The owner asked the PCs to run this Claude Code version at least, and this one runs an older one. */
+  claudeCodeUpdate?: import('./claudeReleases').ClaudeCodeUpdateOrder;
 }
 
 /** One loop to resume: agentctl reopens the session that ran it, in its own folder, and asks it to carry on. */
