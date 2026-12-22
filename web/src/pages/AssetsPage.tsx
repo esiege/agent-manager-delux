@@ -95,6 +95,14 @@ interface Picking {
   picked: Set<string>;
   toggle: (id: string) => void;
   dragStart: (e: DragEvent, id: string) => void;
+  /** The asset shown briefly lit, after its name in the upload list is clicked. */
+  flash: string | null;
+}
+
+/** The outline of a picked asset, or of the one just jumped to. */
+function outlineOf(picked: boolean, flash: boolean): string | undefined {
+  if (flash) return '3px solid var(--mantine-color-yellow-5)';
+  return picked ? '2px solid var(--mantine-color-blue-filled)' : undefined;
 }
 
 function fileSize(bytes: number): string {
@@ -146,6 +154,8 @@ interface Upload {
   error?: string;
   /** The file is a new version of an asset already there (same name in the same folder, or picked). */
   version?: number;
+  /** The asset it made, once it is there. */
+  asset?: Asset;
 }
 
 function useUploads(onDone: () => void) {
@@ -171,7 +181,7 @@ function useUploads(onDone: () => void) {
           patch(key, { sent: Math.min(file.size, (i + 1) * made.partBytes) });
         }
         const done = await api.finishAsset(made.asset.id);
-        patch(key, { state: 'done', sent: file.size, ...(made.asset.replaces ? { version: done.asset.version } : {}) });
+        patch(key, { state: 'done', sent: file.size, asset: done.asset, ...(made.asset.replaces ? { version: done.asset.version } : {}) });
         onDone();
       } catch (e) {
         patch(key, { state: 'failed', error: (e as Error).message });
@@ -200,7 +210,7 @@ function useUploads(onDone: () => void) {
 }
 
 /** The files being added, in a small panel in the bottom right corner (above the music bar when it shows). */
-function UploadList({ uploads, onClear, raised }: { uploads: Upload[]; onClear: () => void; raised: boolean }) {
+function UploadList({ uploads, onClear, onShow, raised }: { uploads: Upload[]; onClear: () => void; onShow: (asset: Asset) => void; raised: boolean }) {
   const [open, setOpen] = useState(true);
   if (uploads.length === 0) return null;
   const left = uploads.filter((u) => u.state !== 'done' && u.state !== 'failed').length;
@@ -227,7 +237,19 @@ function UploadList({ uploads, onClear, raised }: { uploads: Upload[]; onClear: 
             {uploads.map((u) => (
               <div key={u.key}>
                 <Group justify="space-between" gap="xs" wrap="nowrap">
-                  <Text size="xs" truncate>
+                  <Text
+                    size="xs"
+                    truncate
+                    {...(u.asset
+                      ? {
+                          component: 'button' as const,
+                          type: 'button' as const,
+                          onClick: () => onShow(u.asset!),
+                          title: 'Show it on the page',
+                          style: { background: 'none', border: 0, padding: 0, cursor: 'pointer', textAlign: 'left' as const, color: 'inherit', textDecoration: 'underline dotted' },
+                        }
+                      : {})}
+                  >
                     {u.name}
                     {u.version ? (
                       <Text span size="xs" c="dimmed">
@@ -470,7 +492,8 @@ function SoundRow({ asset, player, list, picking, ...actions }: { asset: Asset; 
       bg={on ? 'var(--mantine-color-blue-light)' : undefined}
       draggable
       onDragStart={(e) => picking.dragStart(e, asset.id)}
-      style={{ outline: picked ? '2px solid var(--mantine-color-blue-filled)' : undefined }}
+      id={`asset-${asset.id}`}
+      style={{ outline: outlineOf(picked, picking.flash === asset.id), transition: 'outline-color 0.3s' }}
     >
       <Group gap="sm" wrap="nowrap">
         <Checkbox size="xs" checked={picked} onChange={() => picking.toggle(asset.id)} aria-label={`Pick ${asset.name}`} />
@@ -513,7 +536,8 @@ function Tile({ asset, picking, onOpen, ...actions }: { asset: Asset; picking: P
       radius="md"
       draggable
       onDragStart={(e) => picking.dragStart(e, asset.id)}
-      style={{ position: 'relative', outline: picked ? '2px solid var(--mantine-color-blue-filled)' : undefined }}
+      id={`asset-${asset.id}`}
+      style={{ position: 'relative', outline: outlineOf(picked, picking.flash === asset.id), transition: 'outline-color 0.3s' }}
     >
       <Checkbox
         size="xs"
@@ -852,6 +876,12 @@ export function AssetsPage() {
   const [moving, setMoving] = useState<string[] | null>(null);
   /** The folder dialog: a new folder (''), or the folder being renamed. */
   const [naming, setNaming] = useState<string | null>(null);
+  /** The folder last used (opened, closed, added to, clicked in): a pasted picture goes there. */
+  const [current, setCurrent] = useState<string | null>(null);
+  /** The asset just jumped to from the upload list, lit for a moment. */
+  const [flash, setFlash] = useState<string | null>(null);
+  /** The asset to scroll to once its folder shows. */
+  const [goTo, setGoTo] = useState<string | null>(null);
   /** The asset whose versions show. */
   const [versionsOf, setVersionsOf] = useState<string | null>(null);
   /** The asset a picked file becomes the new version of. */
@@ -968,7 +998,10 @@ export function AssetsPage() {
 
   const addFiles = (files: File[], into?: string) => {
     const folder = into ?? (category === ALL ? undefined : category);
-    if (folder) setOpen(folder, true);
+    if (folder) {
+      setOpen(folder, true);
+      setCurrent(folder);
+    }
     add(files, folder, proj);
   };
   const onDrop = (e: DragEvent) => {
@@ -981,6 +1014,9 @@ export function AssetsPage() {
   // A picture pasted on the page (a snip, a copied image) is added like a dropped file.
   const pasteInto = useRef(addFiles);
   pasteInto.current = addFiles;
+  // Into the folder last used, if it is still in this project.
+  const pasteFolder = useRef<string | undefined>(undefined);
+  pasteFolder.current = current && categories.includes(current) ? current : undefined;
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement | null;
@@ -988,7 +1024,10 @@ export function AssetsPage() {
       const files = [...(e.clipboardData?.files ?? [])];
       if (!files.length) return;
       e.preventDefault();
-      pasteInto.current(files.map((f) => (f.type.startsWith('image/') && /^image\.\w+$/i.test(f.name) ? new File([f], pastedName(f), { type: f.type }) : f)));
+      pasteInto.current(
+        files.map((f) => (f.type.startsWith('image/') && /^image\.\w+$/i.test(f.name) ? new File([f], pastedName(f), { type: f.type }) : f)),
+        pasteFolder.current,
+      );
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
@@ -1008,7 +1047,32 @@ export function AssetsPage() {
       e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
       e.dataTransfer.effectAllowed = 'move';
     },
+    flash,
   };
+
+  /** Shows an asset just added: its project and folder, scrolled to and lit for a moment. */
+  const showAsset = (a: Asset) => {
+    if (!sameProject(a.project, proj)) setProject(a.project ?? SHARED);
+    setKind(ALL);
+    setSearch('');
+    setCategory(ALL);
+    setOpen(a.category, true);
+    setCurrent(a.category);
+    setGoTo(a.id);
+  };
+  useEffect(() => {
+    if (!goTo) return;
+    const el = document.getElementById(`asset-${goTo}`);
+    if (!el) return; // Not drawn yet: the next refresh or render brings it.
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setFlash(goTo);
+    setGoTo(null);
+  });
+  useEffect(() => {
+    if (!flash) return;
+    const t = window.setTimeout(() => setFlash(null), 2500);
+    return () => window.clearTimeout(t);
+  }, [flash]);
 
   const moveTo = async (ids: string[], toProject: string | null, folder: string) => {
     const going = ids
@@ -1165,7 +1229,7 @@ export function AssetsPage() {
           This Agent Manager Delux has no file storage set up (BLOB_ACCOUNT), so assets can't be added.
         </Alert>
       )}
-      <UploadList uploads={uploads} onClear={clear} raised={Boolean(track)} />
+      <UploadList uploads={uploads} onClear={clear} onShow={showAsset} raised={Boolean(track)} />
 
       <Stack gap="xs" mb="md">
         <Group gap="sm" wrap="wrap">
@@ -1272,6 +1336,7 @@ export function AssetsPage() {
             <section
               key={name}
               {...dropTarget(name, data?.storage !== null)}
+              onMouseDown={() => setCurrent(name)}
               style={{
                 borderRadius: 8,
                 outline: dropOn === name ? '2px dashed var(--mantine-color-blue-filled)' : undefined,
@@ -1288,7 +1353,12 @@ export function AssetsPage() {
                   <Group gap="xs" wrap="nowrap">
                     {open ? <IconChevronDown size={16} aria-hidden /> : <IconChevronRight size={16} aria-hidden />}
                     {sounds.length > 0 && tiles.length === 0 ? <IconMusic size={18} aria-hidden /> : <IconFolder size={18} aria-hidden />}
-                    <Title order={2} size="h4">
+                    <Title
+                      order={2}
+                      size="h4"
+                      td={current === name ? 'underline' : undefined}
+                      title={current === name ? 'A pasted picture goes here' : undefined}
+                    >
                       {name}
                     </Title>
                     <Text size="sm" c="dimmed">
