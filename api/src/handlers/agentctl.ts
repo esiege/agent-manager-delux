@@ -88,6 +88,7 @@ export async function agentctlForHeartbeat(req: Req, ctx: Ctx, input: HeartbeatI
     ...(agentctlSince ? { agentctlSince } : {}),
     ...(input.system ? { system: input.system } : {}),
     ...(input.tokens ? { tokens: input.tokens } : {}),
+    ...(input.signIn ? { signIn: input.signIn } : {}),
     ...(approvalsAsk ? { approvalsAsk } : {}),
   });
 

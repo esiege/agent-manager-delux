@@ -167,6 +167,24 @@ function moveNote(p: LoopPlace, machine: string, name: (id: string) => string): 
   return null;
 }
 
+/** Main's "Ready on your PCs": nothing to set up, unless a PC is signed in to another account. */
+function MainSignIns({ machines }: { machines: readonly SignInMachine[] }) {
+  const off = machines.filter((m) => m.offMain).map((m) => m.machine);
+  return (
+    <Stack gap={4}>
+      <Text size="xs" c="dimmed">
+        Each PC&apos;s own sign-in: nothing to set up
+      </Text>
+      {off.length > 0 && (
+        <Text size="xs" c="orange">
+          {off.join(', ')} {off.length === 1 ? 'is' : 'are'} signed in to another account than your other PCs, so {off.length === 1 ? 'its' : 'their'} readings
+          don&apos;t count for this row. Run /login in Claude Code there to sign in to this account again.
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
 /** Where a loop's session is, or is going. */
 function RunningOn({ loop, place, names }: { loop: LoopView; place: LoopPlace; names: Record<string, string> }) {
   const name = (id: string) => names[id] ?? id;
@@ -719,9 +737,7 @@ function AccountRow({
         {variable ? (
           <ReadyOn sub={sub} variable={variable} machines={machines} requests={signIns} onSignIn={onSignIn} />
         ) : (
-          <Text size="xs" c="dimmed">
-            Each PC&apos;s own sign-in: nothing to set up
-          </Text>
+          <MainSignIns machines={machines} />
         )}
       </Table.Td>
       <Table.Td>

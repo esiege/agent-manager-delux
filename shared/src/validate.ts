@@ -480,6 +480,8 @@ export function validateHeartbeat(body: unknown): Result<HeartbeatInput> {
     // Names only: one that doesn't look like an account's variable is dropped.
     const saved = r.get('tokens');
     const tokens = Array.isArray(saved) ? [...new Set(saved.filter((t): t is string => typeof t === 'string' && /^CLAUDE_SUB_[A-Z0-9_]{1,60}$/.test(t)))].slice(0, 20) : undefined;
+    const signInRaw = r.get('signIn');
+    const signIn = typeof signInRaw === 'string' && /^[a-f0-9]{16}$/.test(signInRaw) ? signInRaw : undefined;
     const extra = r.unknownKeys();
     if (extra.length) r.warnings.push(`Unknown field(s) ${extra.join(', ')} were ignored`);
     const value: HeartbeatInput = { machine, kind, agentIds: [...new Set(agentIds)] };
@@ -489,6 +491,7 @@ export function validateHeartbeat(body: unknown): Result<HeartbeatInput> {
     if (system) value.system = system;
     if (subscriptions.length) value.subscriptions = subscriptions;
     if (tokens) value.tokens = tokens;
+    if (signIn) value.signIn = signIn;
     if (test !== undefined) value.test = test;
     return value;
   });

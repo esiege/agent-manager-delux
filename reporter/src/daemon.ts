@@ -25,6 +25,7 @@ import { post } from './send';
 import { measureSystem } from './system';
 import { markSent, newLimits } from './limits';
 import { savedAccountVariables } from './userVariable';
+import { ownSignIn } from './ownSignIn';
 import { listSessions, listSubagents, pruneSessions, removeSubagent, writeSession, type SessionRecord } from './sessions';
 
 const BEAT_MS = 60_000;
@@ -116,6 +117,8 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   } catch (e) {
     logLine(`heartbeat: could not list the saved accounts: ${(e as Error).message}`);
   }
+  // Which account main is on this PC, as a fingerprint: the manager spots a PC signed in to another plan.
+  const signIn = ownSignIn();
   const res = await post<HeartbeatResponse>(config, '/heartbeat', {
     machine: config.machine,
     kind: 'claude-code',
@@ -124,6 +127,7 @@ export async function beat(config: Config, runningSha: string | null = null, sys
     ...(system ? { system } : {}),
     ...(subscriptions.length ? { subscriptions } : {}),
     ...(tokens ? { tokens } : {}),
+    ...(signIn ? { signIn } : {}),
   });
   markSent(live, subscriptions);
 

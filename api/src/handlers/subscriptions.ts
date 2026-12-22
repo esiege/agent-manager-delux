@@ -16,6 +16,7 @@ import {
   defaultSubscriptions,
   fullUntil,
   mergeSubscriptionUsage,
+  offMainMachines,
   pickSubscription,
   planSubscriptions,
   recentHistory,
@@ -89,23 +90,38 @@ export const saveSubscriptions: Handler = async (req, ctx) => {
   return ok({ settings: record });
 };
 
-/** Keeps what a PC's heartbeat saw of its subscriptions' limits: the newest of each, and how far each rose hour by hour. */
-export async function recordSubscriptionUsage(ctx: Ctx, machine: string, raw: unknown): Promise<void> {
-  if (!Array.isArray(raw) || raw.length === 0) return;
+/** The PCs heard from lately whose own sign-in isn't main's (offMainMachines), lowercase. */
+async function offMain(ctx: Ctx): Promise<Set<string>> {
+  const since = ctx.now().getTime() - SIGN_IN_MACHINES_SINCE_MS;
+  const machines = (await ctx.store.listMachines()).filter((m) => m.kind === 'claude-code' && Date.parse(m.beatAt) >= since);
+  return new Set(offMainMachines(machines).map((m) => m.toLowerCase()));
+}
+
+/**
+ * Keeps what a PC's heartbeat saw of its subscriptions' limits: the newest of each, and how far
+ * each rose hour by hour. Main's readings from a PC signed in to another account are dropped: they
+ * are that account's. Returns how many were kept.
+ */
+export async function recordSubscriptionUsage(ctx: Ctx, machine: string, raw: unknown): Promise<number> {
+  if (!Array.isArray(raw) || raw.length === 0) return 0;
   const now = ctx.now().getTime();
   const reports: SubscriptionUsage[] = [];
+  let notMain: Set<string> | null = null;
   for (const item of raw.slice(0, 50)) {
     const r = checkUsageReport(item);
     // A clock far ahead would pin the newest forever.
-    if (r && Date.parse(r.at) <= now + 5 * 60_000) reports.push({ ...r, machine });
+    if (!r || Date.parse(r.at) > now + 5 * 60_000) continue;
+    if (r.subscription === MAIN_SUBSCRIPTION && (notMain ??= await offMain(ctx)).has(machine.toLowerCase())) continue;
+    reports.push({ ...r, machine });
   }
-  if (!reports.length) return;
+  if (!reports.length) return 0;
   const current = await ctx.store.getSubscriptionUsage();
   const next = mergeSubscriptionUsage(current, reports);
   if (JSON.stringify(next) !== JSON.stringify(current)) await ctx.store.putSubscriptionUsage(next);
   const history = await ctx.store.getSubscriptionHistory();
   const nextHistory = addToHistory(history, reports, ctx.now());
   if (JSON.stringify(nextHistory) !== JSON.stringify(history)) await ctx.store.putSubscriptionHistory(nextHistory);
+  return reports.length;
 }
 
 /**
@@ -262,12 +278,13 @@ async function signInsNow(ctx: Ctx): Promise<SignInRequest[]> {
 async function signInMachines(ctx: Ctx): Promise<SignInMachine[]> {
   const now = ctx.now();
   const since = now.getTime() - SIGN_IN_MACHINES_SINCE_MS;
-  return (await ctx.store.listMachines())
-    .filter((m) => m.kind === 'claude-code' && Date.parse(m.beatAt) >= since)
+  const machines = (await ctx.store.listMachines()).filter((m) => m.kind === 'claude-code' && Date.parse(m.beatAt) >= since);
+  const notMain = new Set(offMainMachines(machines));
+  return machines
     .sort((a, b) => a.machine.localeCompare(b.machine))
     .map((m) => {
       const why = cantStart(m.machine, m, now);
-      return { machine: m.machine, canSignIn: why === null, why, tokens: m.tokens ?? null, beatAt: m.beatAt };
+      return { machine: m.machine, canSignIn: why === null, why, tokens: m.tokens ?? null, beatAt: m.beatAt, ...(notMain.has(m.machine) ? { offMain: true } : {}) };
     });
 }
 
@@ -368,9 +385,10 @@ function latestPings(pings: PingRequest[]): PingRequest[] {
 }
 
 /** Whether this PC can ping the account now: on, with messages on, and its token saved there (main is its own sign-in). */
-function canPing(subscription: string, m: MachineRecord | undefined, now: Date): boolean {
+function canPing(subscription: string, m: MachineRecord | undefined, now: Date, notMain: ReadonlySet<string> = new Set()): boolean {
   if (!m || cantStart(m.machine, m, now)) return false;
-  if (subscription === MAIN_SUBSCRIPTION) return true;
+  // A PC signed in to another account would check that one.
+  if (subscription === MAIN_SUBSCRIPTION) return !notMain.has(m.machine.toLowerCase());
   const variable = subscriptionVar(subscription);
   return Boolean(variable && m.tokens?.includes(variable));
 }
@@ -392,8 +410,9 @@ export const askPing: Handler = async (req, ctx) => {
   const sub = planSubscriptions(await subscriptionsOf(ctx)).find((s) => s.id === id);
   if (!sub) throw new HttpError(404, 'No such Claude plan: add it on the Subscriptions tab first');
   const now = ctx.now();
+  const notMain = await offMain(ctx);
   const machine = (await ctx.store.listMachines())
-    .filter((m) => m.kind === 'claude-code' && canPing(sub.id, m, now))
+    .filter((m) => m.kind === 'claude-code' && canPing(sub.id, m, now, notMain))
     .sort((a, b) => b.beatAt.localeCompare(a.beatAt))[0];
   if (!machine) throw new HttpError(409, `No PC can check ${sub.name} now: it needs one that's on, with messages on and the account signed in there`);
   return ok({ ping: await queuePing(ctx, sub.id, machine.machine, owner.login) });
@@ -412,8 +431,9 @@ export async function pingOrdersFor(ctx: Ctx, machine: string, test: boolean): P
   if (settings) {
     const usage = await ctx.store.getSubscriptionUsage();
     const recent = (t: string) => now.getTime() - Date.parse(t) < PING_STALE_MS;
+    const notMain = await offMain(ctx);
     for (const sub of planSubscriptions(settings)) {
-      if (!canPing(sub.id, m, now)) continue;
+      if (!canPing(sub.id, m, now, notMain)) continue;
       const seen = usage.find((u) => u.subscription === sub.id);
       if (seen && recent(seen.at)) continue;
       if (pings.some((p) => p.subscription === sub.id && recent(p.askedAt))) continue;
@@ -445,8 +465,9 @@ export const pingResult: Handler = async (req, ctx) => {
   let reason = typeof raw.failed === 'string' && raw.failed ? raw.failed.slice(0, 300) : null;
   if (!reason) {
     const report = checkUsageReport({ subscription: ping.subscription, agentId: `${ping.machine}/ping`, at, fiveHour: raw.fiveHour, sevenDay: raw.sevenDay });
-    if (report && (report.fiveHour || report.sevenDay)) await recordSubscriptionUsage(ctx, ping.machine, [report]);
-    else reason = 'Claude Code answered, but gave no limits';
+    if (!report || !(report.fiveHour || report.sevenDay)) reason = 'Claude Code answered, but gave no limits';
+    else if (!(await recordSubscriptionUsage(ctx, ping.machine, [report])))
+      reason = `${ping.machine} is signed in to another account than the other PCs: its reading isn't main's`;
   }
   const next: PingRequest = { ...ping, status: reason ? 'failed' : 'done', reason, at };
   await ctx.store.putPings(pings.map((p) => (p.id === id ? next : p)));
