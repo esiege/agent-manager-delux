@@ -179,4 +179,25 @@ describe('subscriptions', () => {
     expect((await settings()).reviewsOn).toBeNull();
     expect(await job()).toBeNull();
   });
+  it("drops main's readings from a PC signed in to another account than the others, and says which on the page", async () => {
+    await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: LIST, failover: true, switchAt: 95 });
+    const beatAs = (machine: string, signIn: string, subscriptions?: unknown[]) =>
+      call(heartbeat, 'POST', '/api/v1/heartbeat', {
+        key,
+        body: { machine, kind: 'claude-code', agentIds: [], agentctl: { sha256: 'a'.repeat(64), autoUpdate: false, messages: true }, signIn, ...(subscriptions ? { subscriptions } : {}) },
+      });
+    await beatAs('desk', 'a'.repeat(16));
+    await beatAs('laptop', 'a'.repeat(16));
+    // This PC signed in to the other plan: what it sees as main is that plan's.
+    await beatAs('dev', 'b'.repeat(16), [{ subscription: 'main', agentId: 'dev/claude/s', at: clock.toISOString(), sevenDay: week(99) }]);
+    let got = (await call(listSubscriptions, 'GET', '/api/v1/subscriptions', { owner: true })).body as SubscriptionsResponse;
+    expect(got.usage).toEqual([]);
+    expect(got.machines?.filter((m) => m.offMain).map((m) => m.machine)).toEqual(['dev']);
+    // Signed back in: it counts again.
+    tick(1);
+    await beatAs('dev', 'a'.repeat(16), [{ subscription: 'main', agentId: 'dev/claude/s', at: clock.toISOString(), sevenDay: week(40) }]);
+    got = (await call(listSubscriptions, 'GET', '/api/v1/subscriptions', { owner: true })).body as SubscriptionsResponse;
+    expect(got.usage).toEqual([expect.objectContaining({ subscription: 'main', machine: 'dev', sevenDay: week(40) })]);
+    expect(got.machines?.some((m) => m.offMain)).toBe(false);
+  });
 });

@@ -203,3 +203,12 @@ describe('subscriptions', () => {
   });
 
 });
+
+describe('offMainMachines', () => {
+  it('singles out PCs whose own sign-in differs from most, and none on a tie', async () => {
+    const { offMainMachines } = await import('../src/subscriptions');
+    expect(offMainMachines([{ machine: 'a', signIn: 'x' }, { machine: 'b', signIn: 'x' }, { machine: 'c', signIn: 'y' }, { machine: 'd' }])).toEqual(['c']);
+    expect(offMainMachines([{ machine: 'a', signIn: 'x' }, { machine: 'b', signIn: 'y' }])).toEqual([]);
+    expect(offMainMachines([{ machine: 'a', signIn: 'x' }, { machine: 'b' }])).toEqual([]);
+  });
+});

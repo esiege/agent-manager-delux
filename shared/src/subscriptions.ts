@@ -189,6 +189,8 @@ export interface SignInMachine {
   tokens?: string[] | null;
   /** Its last heartbeat. */
   beatAt?: string;
+  /** Its own sign-in is another account than most PCs' (offMainMachines): its sessions on main aren't on main, and don't count for it. */
+  offMain?: boolean;
 }
 
 /** POST /api/v1/subscriptions/sign-in, as the owner. */
@@ -431,6 +433,21 @@ export function setUpOn(id: string, tokens: readonly string[] | null | undefined
 export function homeSubscription(subscription: string | null | undefined, settings: Pick<SubscriptionsRecord, 'subscriptions'> | null): string {
   if (!subscription || !settings) return MAIN_SUBSCRIPTION;
   return planSubscriptions(settings).some((s) => s.id === subscription) ? subscription : MAIN_SUBSCRIPTION;
+}
+
+/**
+ * The PCs whose own Claude Code sign-in isn't main's. Main is each PC's own sign-in, so the account
+ * most PCs are signed in to (by the fingerprint their heartbeat sends) is taken as main's; a PC on
+ * another one has its sessions on "main" running on that plan instead. With a tie, or a single
+ * account, none is singled out.
+ */
+export function offMainMachines(machines: readonly { machine: string; signIn?: string }[]): string[] {
+  const count = new Map<string, number>();
+  for (const m of machines) if (m.signIn) count.set(m.signIn, (count.get(m.signIn) ?? 0) + 1);
+  const ranked = [...count.entries()].sort((a, b) => b[1] - a[1]);
+  if (ranked.length < 2 || ranked[0]![1] === ranked[1]![1]) return [];
+  const main = ranked[0]![0];
+  return machines.filter((m) => m.signIn && m.signIn !== main).map((m) => m.machine);
 }
 
 /** A usage report from a PC as the manager keeps it, or null when it doesn't hold up. */

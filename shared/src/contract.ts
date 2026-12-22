@@ -272,6 +272,8 @@ export interface HeartbeatInput {
   subscriptions?: import('./subscriptions').SubscriptionUsageReport[];
   /** The accounts' user variables saved on this PC (CLAUDE_SUB_*), by name only: never a value. Missing from older agentctl. */
   tokens?: string[];
+  /** A fingerprint of the account this PC's own Claude Code sign-in is (main on this PC): never the id, name or email. Missing when signed out, or from older agentctl. */
+  signIn?: string;
   test?: boolean;
 }
 
@@ -435,6 +437,8 @@ export interface MachineRecord {
   system?: SystemUsage;
   /** The accounts' user variables saved on it (CLAUDE_SUB_*), by name, at its last heartbeat. Missing from older agentctl. */
   tokens?: string[];
+  /** A fingerprint of its own Claude Code sign-in, at its last heartbeat (HeartbeatInput.signIn). */
+  signIn?: string;
   /** The owner's latest ask to turn approvals on here, and how it went. */
   approvalsAsk?: ApprovalsAsk;
 }
