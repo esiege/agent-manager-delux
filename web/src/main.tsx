@@ -9,6 +9,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { App } from './App';
+import { pruneDrafts } from './lib/useDraft';
 import { theme } from './theme';
 
 // After a deploy, an open tab still points at the old build's chunk files, which are gone,
@@ -25,6 +26,9 @@ window.addEventListener('vite:preloadError', (event) => {
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root element');
+
+// Comment drafts nobody touched in a month go.
+pruneDrafts();
 
 createRoot(root).render(
   <StrictMode>

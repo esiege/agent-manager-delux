@@ -39,6 +39,7 @@ import { diffLines, foldDiff } from '../lib/diff';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { RelativeTime } from './Time';
 import { AnswerLine, EffectTable, UndoesBadge, filedNotDone, suggestionDoneAt } from './SuggestionOutcome';
+import { useDraft } from '../lib/useDraft';
 
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
 const SEVERITY_COLOR = { high: 'red', medium: 'orange', low: 'gray' } as const;
@@ -286,7 +287,7 @@ function AskForm({ loop, findings, again, onAsked }: { loop: LoopView; findings:
       // Storage full or off: the pick still holds for now.
     }
   };
-  const [extra, setExtra] = useState('');
+  const [extra, setExtra] = useDraft(`review.loop.${loop.id}`);
   const [byLoopAgent, setByLoopAgent] = useState(false);
   const [busy, setBusy] = useState(false);
   const fresh = loop.kind === 'claude-code' && !byLoopAgent;

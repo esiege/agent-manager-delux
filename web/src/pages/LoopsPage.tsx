@@ -91,6 +91,7 @@ import { formatCount } from '../lib/reporting';
 import { useClientNow } from '../lib/time';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
+import { useDraft } from '../lib/useDraft';
 
 const POLL_MS = 15_000;
 /** A loop shows as Working (busy elsewhere) once it's this far past when its next run was due. */
@@ -1593,7 +1594,7 @@ const COMMENTS_PER_PAGE = 10;
 
 /** A loop's comments, newest first, in pages: the latest page opens first, and the box to write one is above them. */
 function Comments({ loop, onSend }: { loop: LoopView; onSend: (text: string) => Promise<void> }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useDraft(`loop.comment.${loop.id}`);
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(1);
   const entries = useMemo(() => commentEntries(loop.comments).reverse(), [loop.comments]);
