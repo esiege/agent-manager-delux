@@ -29,6 +29,7 @@ import { usePolling } from '../lib/usePolling';
 import { Findings, Part, Refs } from './LoopReview';
 import { RelativeTime } from './Time';
 import { AnswerLine, EffectTable, UndoesBadge, filedNotDone, suggestionDoneAt } from './SuggestionOutcome';
+import { useDraft } from '../lib/useDraft';
 
 const POLL_MS = 30_000;
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
@@ -206,7 +207,7 @@ function AskForm({ project, days, findings, again, onAsked }: { project: string;
       // Storage full or off: the pick still holds for now.
     }
   };
-  const [extra, setExtra] = useState('');
+  const [extra, setExtra] = useDraft(`review.tests.${project}`);
   const [busy, setBusy] = useState(false);
   const ask = async () => {
     setBusy(true);

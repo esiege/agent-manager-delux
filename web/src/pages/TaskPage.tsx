@@ -66,6 +66,7 @@ import { TASK_COLOR, groupsOf, projectSessions, sessionsOnTasks, taskPath, taskR
 import { loopIndex, loopName, taskWorkers } from '../lib/taskLoops';
 import { usePolling } from '../lib/usePolling';
 import './TasksPage.css';
+import { useDraft } from '../lib/useDraft';
 
 /** A place in a loop's queue: 1st, 2nd, 3rd. */
 const ordinal = (n: number) => `${n}${n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'}`;
@@ -101,7 +102,7 @@ function commentStatus(c: TaskComment): string {
  * Yours goes into an agent's session: the one on the task (or that last changed it) unless you pick one.
  */
 function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: AgentView[]; onPosted: (t: Task) => void }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useDraft(`task.comment.${task.id}`);
   const [to, setTo] = useState<string>(AUTO);
   const [sending, setSending] = useState(false);
   const comments = task.comments ?? [];

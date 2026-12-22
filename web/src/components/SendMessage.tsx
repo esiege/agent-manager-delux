@@ -9,6 +9,7 @@ import { useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
 import { notifyError } from '../lib/notify';
 import { RelativeTime } from './Time';
+import { useDraft } from '../lib/useDraft';
 
 const STATUS: Record<MessageStatus, { label: string; color: string; icon: ReactNode }> = {
   pending: { label: 'Waiting for the PC', color: 'blue', icon: <Loader size={12} color="white" /> },
@@ -95,7 +96,7 @@ function MessageRow({ m }: { m: AgentMessage }) {
 
 /** For a top-level Claude Code session only; the page decides. */
 export function SendMessage({ agent, messages, onSent }: { agent: AgentView; messages: AgentMessage[]; onSent: () => void }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useDraft(`session.message.${agent.id}`);
   const [busy, setBusy] = useState(false);
   const [details, setDetails] = useState(false);
   const blocked = blockedReason(agent);

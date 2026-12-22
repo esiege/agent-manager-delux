@@ -31,6 +31,7 @@ import { usePolling } from '../lib/usePolling';
 import { Findings, Part, Refs, Tile } from './LoopReview';
 import { RelativeTime } from './Time';
 import { AnswerLine, EffectTable, UndoesBadge, filedNotDone, suggestionDoneAt } from './SuggestionOutcome';
+import { useDraft } from '../lib/useDraft';
 
 const POLL_MS = 30_000;
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
@@ -263,7 +264,7 @@ function CommentItem({ c }: { c: TaskProjectComment }) {
 }
 
 function Comments({ project, onSend }: { project: TaskProject; onSend: (text: string) => Promise<void> }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useDraft(`project.comment.${project.project}`);
   const [busy, setBusy] = useState(false);
   const send = async () => {
     if (!text.trim() || busy) return;
@@ -360,7 +361,7 @@ function AskForm({ project, findings, again, onAsked }: { project: string; findi
       // Storage full or off: the pick still holds for now.
     }
   };
-  const [extra, setExtra] = useState('');
+  const [extra, setExtra] = useDraft(`review.tasks.${project}`);
   const [busy, setBusy] = useState(false);
   const ask = async () => {
     setBusy(true);

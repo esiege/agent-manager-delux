@@ -78,6 +78,7 @@ import { FeedbackProgress, FeedbackReleaseTag } from './FeedbackProgress';
 import { LoopTag } from './LoopTag';
 import { PictureViewer } from './PictureViewer';
 import { RelativeTime } from './Time';
+import { readDraft, writeDraft } from '../lib/useDraft';
 
 /** A body longer than this starts folded. */
 const FOLD_CHARS = 400;
@@ -648,6 +649,19 @@ function initialAnswers(questions: FeedbackQuestion[], preselect: Preselect | un
 }
 
 /** The answer as it's sent or saved: blanks dropped, text trimmed. */
+/** The unsaved answer kept in this browser for a card, if any. */
+function localDraft(key: string): { answers: Answers; notes: Notes; note: string } | null {
+  const raw = readDraft(key);
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as { answers?: unknown; notes?: unknown; note?: unknown };
+    if (typeof v.answers !== 'object' || !v.answers || typeof v.notes !== 'object' || !v.notes || typeof v.note !== 'string') return null;
+    return { answers: v.answers as Answers, notes: v.notes as Notes, note: v.note };
+  } catch {
+    return null;
+  }
+}
+
 function cleaned(answers: Answers, notes: Notes, note: string): FeedbackAnswer {
   const clean: Answers = {};
   for (const [id, v] of Object.entries(answers)) if (hasValue(v)) clean[id] = typeof v === 'string' ? v.trim() : v;
@@ -959,9 +973,12 @@ export function FeedbackCard({
 }: FeedbackCardProps) {
   const [skipping, setSkipping] = useState(false);
   const draft = feedback.draft ?? undefined;
-  const [answers, setAnswers] = useState<Answers>(() => initialAnswers(feedback.questions, preselect, draft?.answers));
-  const [notes, setNotes] = useState<Notes>(() => ({ ...draft?.notes }));
-  const [note, setNote] = useState(draft?.note ?? '');
+  // What you typed and didn't save is kept in this browser, so a refresh or another tab doesn't lose it.
+  const localKey = `feedback.${feedback.id}`;
+  const [local] = useState(() => localDraft(localKey));
+  const [answers, setAnswers] = useState<Answers>(() => local?.answers ?? initialAnswers(feedback.questions, preselect, draft?.answers));
+  const [notes, setNotes] = useState<Notes>(() => ({ ...(local?.notes ?? draft?.notes) }));
+  const [note, setNote] = useState(local?.note ?? draft?.note ?? '');
   const [busy, setBusy] = useState<FeedbackAction | null>(null);
   const [attached, setAttached] = useState<FeedbackMedia[]>(() => feedback.answerMedia ?? []);
   const [previews, setPreviews] = useState<Record<string, string>>({});
@@ -983,6 +1000,8 @@ export function FeedbackCard({
   );
   const [savedAt, setSavedAt] = useState(draft?.at ?? null);
   const unsaved = JSON.stringify(current) !== savedKey;
+  const typed = JSON.stringify({ answers, notes, note });
+  useEffect(() => writeDraft(localKey, unsaved ? typed : ''), [localKey, typed, unsaved]);
 
   // Local previews are object URLs: let them go with the card.
   useEffect(() => () => Object.values(previewsRef.current).forEach((u) => URL.revokeObjectURL(u)), []);
@@ -1047,6 +1066,7 @@ export function FeedbackCard({
     const act: FeedbackAction = action === 'send' && !canSend ? 'dismiss' : action;
     setBusy(act);
     const done = await onAnswer(act, act === 'dismiss' ? { answers: {}, notes: {}, note: '' } : current);
+    if (done) writeDraft(localKey, '');
     if (act === 'save') {
       setBusy(null);
       if (done) {

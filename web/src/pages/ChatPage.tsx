@@ -82,6 +82,7 @@ import { notifyError, notifySuccess } from '../lib/notify';
 import { taskPath } from '../lib/tasks';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
+import { useDraft } from '../lib/useDraft';
 
 const LAST_PROJECT = 'am:chatProject';
 const LAST_WHERE = 'am:chatWhere';
@@ -997,7 +998,7 @@ export function ChatPage() {
   const [project, setProject] = useState<string | null>(urlProject ?? remembered(LAST_PROJECT));
   const [where, setWhere] = useState<ChatWhere>(rememberedWhere);
   const [keyOpen, setKeyOpen] = useState(false);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useDraft(`chat.question.${project ?? ''}`);
   const [attached, setAttached] = useState<Attached[]>([]);
   const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
   const [dragging, setDragging] = useState(false);
