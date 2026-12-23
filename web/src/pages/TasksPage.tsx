@@ -2,7 +2,7 @@
 // in folders. Agents add and move tasks with agentctl tasks; you can too: drag a card to another
 // column, or open it to change its status, edit it or delete it. A session whose story starts with a
 // task's key ("O-008: ...") shows on that card while it works, and a project tile shows how far its
-// backlog has got. A period (1 h to a year, or a custom length) shows only the tasks touched in it,
+// backlog has got. A period (15 min to a year, or a custom length) shows only the tasks touched in it,
 // on the board too, where All is the default; Metrics always has one. The project, period, search and
 // sprint, loop and status filters live in the URL (the Loops tab's Dispatch map links here with them). A card opens the task's own page (TaskPage); old ?task=<key> links land there too.
 

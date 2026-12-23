@@ -237,7 +237,7 @@ function RunDetails({ run }: { run: TestRun }) {
 
 export function TestsPage() {
   const { params, update } = useUrlState();
-  // The period as on the Tasks and Locks tabs (1 h to a year, or a custom length); an old link's ?days=1|7|30 still works.
+  // The period as on the Tasks and Locks tabs (15 min to a year, or a custom length); an old link's ?days=1|7|30 still works.
   const periodParam = params.get('period') ?? params.get('days');
   const period: TaskPeriod = useMemo(() => parsePeriod(periodParam) ?? parsePeriod(DEFAULT_PERIOD)!, [periodParam]);
   // Whole days fetched (runs are kept TEST_RUN_RETENTION_DAYS), then cut to the period's start.

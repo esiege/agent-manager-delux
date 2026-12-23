@@ -934,7 +934,7 @@ export function LocksPage() {
   const project = params.get('project');
   // A lock a link names (a test run on the Tests tab): shown highlighted.
   const focusLock = params.get('lock');
-  // The period as on the Tasks tab (1 h to a year, or a custom length); an old link's ?days=1|7|30 still works.
+  // The period as on the Tasks tab (15 min to a year, or a custom length); an old link's ?days=1|7|30 still works.
   const periodParam = params.get('period') ?? params.get('days');
   const period: TaskPeriod = useMemo(() => parsePeriod(periodParam) ?? parsePeriod(DEFAULT_PERIOD)!, [periodParam]);
   const days = period.days;
