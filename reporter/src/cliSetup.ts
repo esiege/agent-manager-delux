@@ -7,6 +7,21 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { paths } from './paths';
 import { logLine } from './files';
 
+/**
+ * The flag that keeps a loop's window from stopping at Claude Code's one-time "Claude in Chrome
+ * extension detected" question, which no one is there to answer. Where it was answered before, no
+ * flag: the session keeps the browser setting chosen on this PC. When that can't be read, the flag.
+ */
+export function chromeFlags(file = paths.claudeState()): string[] {
+  try {
+    const state = JSON.parse(readFileSync(file, 'utf8')) as { hasCompletedClaudeInChromeOnboarding?: unknown } | null;
+    if (state?.hasCompletedClaudeInChromeOnboarding === true) return [];
+  } catch {
+    // No file yet, or one being rewritten just then.
+  }
+  return ['--no-chrome'];
+}
+
 /** Marks the terminal Claude Code's first-run setup done, if it isn't. Returns whether it changed the file. */
 export function markCliSetUp(file = paths.claudeState()): boolean {
   try {

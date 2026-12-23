@@ -27,7 +27,7 @@ import {
   type LoopStartOrder,
 } from '@agent-manager-delux/shared';
 import { findRepoRoot } from './git';
-import { markCliSetUp } from './cliSetup';
+import { chromeFlags, markCliSetUp } from './cliSetup';
 import { findClaude } from './review';
 import { readUserVariable } from './userVariable';
 import type { Config } from './config';
@@ -471,7 +471,7 @@ export async function resumeLoops(
     const inVscode = session.details.surface === 'vscode' && flags.length === 0 && subscription === MAIN_SUBSCRIPTION;
     const script = inVscode
       ? vscodeResumeScript(session, resumePrompt(order), done, Object.keys(process.env))
-      : resumeScript(session, resumePrompt(order), done, Object.keys(process.env), flags, subscription, claude ? dirname(claude) : null);
+      : resumeScript(session, resumePrompt(order), done, Object.keys(process.env), [...flags, ...chromeFlags()], subscription, claude ? dirname(claude) : null);
     const command = script ? resumeCommand(file, process.platform, inVscode) : null;
     if (!script || !command) {
       await fail('Its session id is not one agentctl can pass on');

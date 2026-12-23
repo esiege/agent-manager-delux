@@ -121,7 +121,7 @@ describe('restart', () => {
       expect(opened).toHaveLength(1);
       expect(opened[0]).toContain('start "Loop"');
       const script = readdirSync(join(home, 'resume')).find((n) => /^l1-\w+\.cmd$/.test(n))!;
-      expect(readFileSync(join(home, 'resume', script), 'utf8')).toContain(`call claude --resume ${SID} --model claude-opus-5-5 --effort max "/loop 20m`);
+      expect(readFileSync(join(home, 'resume', script), 'utf8')).toContain(`call claude --resume ${SID} --model claude-opus-5-5 --effort max --no-chrome "/loop 20m`);
     } finally {
       delete process.env.AGENT_MANAGER_HOME;
       rmSync(home, { recursive: true, force: true });
@@ -296,7 +296,7 @@ describe('a session no longer on record', () => {
       const script = readdirSync(join(home, 'resume')).find((n) => n.endsWith('.cmd'))!;
       const text = readFileSync(join(home, 'resume', script), 'utf8');
       expect(text).toContain(`cd /d "${home}"`);
-      expect(text).toContain(`call claude --resume ${SID} "/loop 20m`);
+      expect(text).toContain(`call claude --resume ${SID} --no-chrome "/loop 20m`);
     } finally {
       delete process.env.AGENT_MANAGER_HOME;
       rmSync(home, { recursive: true, force: true });
