@@ -3364,6 +3364,117 @@ button.am-review-row:hover {
   }
 }
 
+/* Chat: the chats beside the open one, whose messages scroll on their own. */
+.am-chat-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+  gap: var(--mantine-spacing-md);
+  align-items: start;
+}
+.am-chat-panel {
+  min-width: 0;
+}
+.am-chat-scroll-wrap {
+  position: relative;
+  min-height: 0;
+}
+.am-chat-scroll {
+  min-height: 240px;
+  max-height: calc(100vh - 300px);
+  overflow: hidden auto;
+}
+.am-chat-latest {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  box-shadow: var(--mantine-shadow-sm);
+}
+.am-chat-bubble,
+.am-chat-steps {
+  min-width: 0;
+  max-width: 85%;
+}
+.am-chat-editing {
+  width: 85%;
+}
+.am-chat-bubble pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.am-chat-steps pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.am-chat-change-title {
+  flex: 1 1 12em;
+  min-width: 0;
+}
+.am-chat-table {
+  max-width: 100%;
+  margin-block: var(--mantine-spacing-xs);
+  overflow-x: auto;
+}
+/* Each column is as wide as its words, up to a line that's easy to read; the bubble's "break anywhere" would crush them. */
+.am-chat-table table {
+  display: table;
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  overflow-wrap: break-word;
+}
+.am-chat-table :is(th, td) {
+  max-width: 18em;
+}
+
+/* Chat on a phone or a narrow window: it fills the screen under the header, so only the messages scroll. */
+@media (max-width: 61.99em) {
+  .am-chat-page {
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - var(--app-shell-header-height, 0px) - 2 * var(--app-shell-padding, 0px));
+    min-height: 320px;
+  }
+  .am-chat-columns {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    align-items: stretch;
+  }
+  .am-chat-panel {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+  }
+  .am-chat-scroll-wrap {
+    flex: 1;
+  }
+  .am-chat-scroll {
+    height: 100%;
+    min-height: 0;
+    max-height: none;
+    overscroll-behavior: contain;
+  }
+  .am-chat-bubble,
+  .am-chat-steps {
+    max-width: 100%;
+  }
+  .am-chat-bubble[data-mine] {
+    max-width: 90%;
+  }
+  .am-chat-editing {
+    width: 100%;
+  }
+  /* Smaller than 16px, an iPhone zooms the page in when the box is tapped. */
+  .am-chat-page textarea {
+    font-size: 16px;
+  }
+  /* The version tag would sit on the input's buttons. */
+  body:has(.am-chat-page) .am-version-tag {
+    display: none;
+  }
+}
+
 /* Chat: the steps on the way to an answer, compact. */
 .am-chat-steps .mantine-Accordion-item {
   border-color: var(--mantine-color-default-border);
