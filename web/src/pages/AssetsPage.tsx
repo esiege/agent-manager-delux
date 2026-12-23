@@ -61,6 +61,7 @@ import {
   IconPlayerSkipBackFilled,
   IconPlayerSkipForwardFilled,
   IconPlus,
+  IconReplace,
   IconRepeat,
   IconRepeatOnce,
   IconSearch,
@@ -68,14 +69,15 @@ import {
   IconUpload,
   IconVolume,
 } from '@tabler/icons-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type RefObject } from 'react';
 import { Link } from 'react-router';
 import { PageHeader } from '../components/PageHeader';
 import { PictureViewer } from '../components/PictureViewer';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { api, assetFileUrl, assetLinkUrl } from '../lib/api';
 import { copyAssetImage, downloadAsset } from '../lib/assetDownload';
-import { notifyError, notifySuccess } from '../lib/notify';
+import { replacementFile } from '../lib/assetReplace';
+import { notifyError, notifyInfo, notifySuccess, notifyUndo } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
 
 const load = (signal: AbortSignal) => api.assets(signal);
@@ -97,6 +99,92 @@ interface Picking {
   dragStart: (e: DragEvent, id: string) => void;
   /** The asset shown briefly lit, after its name in the upload list is clicked. */
   flash: string | null;
+  /** Files from the computer are being dragged over the page: each asset shows its Replace zone. */
+  fileDrag: boolean;
+  /** A file dropped on an asset's Replace zone, after holding there: it becomes the asset's new version. */
+  replaceWith: (asset: Asset, files: File[], held: boolean) => void;
+  /** The pointer is on a Replace zone, not on its folder. */
+  overZone: () => void;
+}
+
+/** How long a dragged file must rest on a Replace zone before a drop replaces the asset. */
+const HOLD_MS = 700;
+
+/**
+ * A strip on an asset that shows while files are dragged over the page: hold a file on it until it
+ * fills, then drop, and the file becomes the asset's new version (same name, same folder).
+ */
+function ReplaceZone({ asset, picking, style }: { asset: Asset; picking: Picking; style: CSSProperties }) {
+  const [over, setOver] = useState(false);
+  const [armed, setArmed] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  const reset = () => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    setOver(false);
+    setArmed(false);
+  };
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (!picking.fileDrag) reset();
+  }, [picking.fileDrag]);
+  if (!picking.fileDrag) return null;
+  return (
+    <div
+      aria-label={`Replace ${asset.name}`}
+      onDragOver={(e) => {
+        if (![...e.dataTransfer.types].includes('Files')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = 'copy';
+        picking.overZone();
+        if (!over) setOver(true);
+        if (timer.current === undefined && !armed) timer.current = window.setTimeout(() => setArmed(true), HOLD_MS);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        reset();
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const held = armed;
+        reset();
+        picking.replaceWith(asset, [...e.dataTransfer.files], held);
+      }}
+      style={{
+        position: 'absolute',
+        zIndex: 3,
+        overflow: 'hidden',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        borderRadius: 6,
+        border: `2px dashed ${armed ? 'var(--mantine-color-green-5)' : 'var(--mantine-color-orange-5)'}`,
+        background: armed ? 'color-mix(in srgb, var(--mantine-color-green-9) 85%, transparent)' : 'color-mix(in srgb, var(--mantine-color-dark-8) 85%, transparent)',
+        color: 'white',
+        fontSize: 12,
+        fontWeight: 600,
+        ...style,
+      }}
+    >
+      {/* Fills while the file is held here; once full, a drop replaces. */}
+      <div
+        aria-hidden
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: over ? '100%' : 0,
+          transition: over ? `width ${HOLD_MS}ms linear` : 'none',
+          background: 'color-mix(in srgb, var(--mantine-color-orange-6) 45%, transparent)',
+          pointerEvents: 'none',
+        }}
+      />
+      <IconReplace size={14} style={{ position: 'relative', pointerEvents: 'none' }} />
+      <span style={{ position: 'relative', pointerEvents: 'none' }}>{armed ? 'Drop to replace' : over ? 'Hold…' : 'Replace'}</span>
+    </div>
+  );
 }
 
 /** The outline of a picked asset, or of the one just jumped to. */
@@ -158,7 +246,7 @@ interface Upload {
   asset?: Asset;
 }
 
-function useUploads(onDone: () => void) {
+function useUploads(onDone: () => void, onReplaced?: (asset: Asset) => void) {
   const [uploads, setUploads] = useState<Upload[]>([]);
   const queue = useRef<{ key: string; file: File; category?: string; project?: string | null; replaces?: string }[]>([]);
   const running = useRef(false);
@@ -182,13 +270,15 @@ function useUploads(onDone: () => void) {
         }
         const done = await api.finishAsset(made.asset.id);
         patch(key, { state: 'done', sent: file.size, asset: done.asset, ...(made.asset.replaces ? { version: done.asset.version } : {}) });
+        // A file put in place of a picked asset can be taken back.
+        if (replaces && done.asset.id === replaces && done.asset.history?.length) onReplaced?.(done.asset);
         onDone();
       } catch (e) {
         patch(key, { state: 'failed', error: (e as Error).message });
       }
     }
     running.current = false;
-  }, [onDone]);
+  }, [onDone, onReplaced]);
 
   const add = useCallback(
     (files: File[], category?: string, project?: string | null, replaces?: string) => {
@@ -493,8 +583,9 @@ function SoundRow({ asset, player, list, picking, ...actions }: { asset: Asset; 
       draggable
       onDragStart={(e) => picking.dragStart(e, asset.id)}
       id={`asset-${asset.id}`}
-      style={{ outline: outlineOf(picked, picking.flash === asset.id), transition: 'outline-color 0.3s' }}
+      style={{ position: 'relative', outline: outlineOf(picked, picking.flash === asset.id), transition: 'outline-color 0.3s' }}
     >
+      <ReplaceZone asset={asset} picking={picking} style={{ top: 4, bottom: 4, right: 4, width: '45%' }} />
       <Group gap="sm" wrap="nowrap">
         <Checkbox size="xs" checked={picked} onChange={() => picking.toggle(asset.id)} aria-label={`Pick ${asset.name}`} />
         <ActionIcon
@@ -546,6 +637,8 @@ function Tile({ asset, picking, onOpen, ...actions }: { asset: Asset; picking: P
         aria-label={`Pick ${asset.name}`}
         style={{ position: 'absolute', top: 6, left: 6, zIndex: 2 }}
       />
+      <div style={{ position: 'relative' }}>
+      <ReplaceZone asset={asset} picking={picking} style={{ left: 6, right: 6, bottom: 6, height: 36 }} />
       <UnstyledButton onClick={onOpen} aria-label={`Open ${asset.name}`} style={{ display: 'block', position: 'relative', aspectRatio: '16 / 10', overflow: 'hidden', background: 'var(--mantine-color-dark-7)' }}>
         {asset.kind === 'image' ? (
           <img src={src} alt={asset.name} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
@@ -558,6 +651,7 @@ function Tile({ asset, picking, onOpen, ...actions }: { asset: Asset; picking: P
           <IconFile size={40} color="gray" style={{ position: 'absolute', inset: 0, margin: 'auto' }} />
         )}
       </UnstyledButton>
+      </div>
       <Group gap={4} p={8} wrap="nowrap">
         <Stack gap={0} style={{ flex: 1, minWidth: 0 }}>
           <Text size="sm" fw={500} truncate>
@@ -856,7 +950,31 @@ function pastedName(file: File): string {
 
 export function AssetsPage() {
   const { data, error, loading, refresh } = usePolling('assets', load, { intervalMs: 60_000 });
-  const { uploads, add, clear } = useUploads(refresh);
+  /** After a file replaced an asset: a notice whose Undo brings back the version it replaced and drops the new one. */
+  const onReplaced = useCallback(
+    (a: Asset) => {
+      const before = a.history?.[0]?.version;
+      const now = a.version ?? 1;
+      if (before === undefined) return;
+      notifyUndo(`Replaced "${a.name}" (now version ${now})`, () => {
+        void (async () => {
+          try {
+            await api.assetVersion({ id: a.id, version: before, restore: true });
+            await api.assetVersion({ id: a.id, version: now, remove: true });
+            notifySuccess(`"${a.name}" is back to version ${before}`);
+          } catch (e) {
+            notifyError(e, "Couldn't undo the replace");
+          } finally {
+            refresh();
+          }
+        })();
+      });
+    },
+    [refresh],
+  );
+  const { uploads, add, clear } = useUploads(refresh, onReplaced);
+  /** Files from the computer are being dragged somewhere over the page. */
+  const [fileDrag, setFileDrag] = useState(false);
   const [kind, setKind] = useState<AssetKind | typeof ALL>(ALL);
   const [category, setCategory] = useState<string>(ALL);
   /** The project picked above (SHARED for files of no project); null until picked, then remembered. */
@@ -1048,6 +1166,28 @@ export function AssetsPage() {
       e.dataTransfer.effectAllowed = 'move';
     },
     flash,
+    fileDrag,
+    overZone: () => {
+      setDropOn(null);
+      setDragging(false);
+    },
+    replaceWith: (a, files, held) => {
+      setFileDrag(false);
+      const file = files[0];
+      if (!file) return;
+      if (!held) {
+        notifyInfo(`Hold the file on Replace until it fills, then drop, to replace "${a.name}".`);
+        return;
+      }
+      // It keeps the asset's file name, so nothing needs renaming.
+      const named = replacementFile(a, file);
+      if (typeof named === 'string') {
+        notifyError(new Error(named), "Didn't replace it");
+        return;
+      }
+      if (files.length > 1) notifyInfo(`Only ${file.name} replaced "${a.name}": one file replaces one asset.`);
+      add([named], a.category, a.project, a.id);
+    },
   };
 
   /** Shows an asset just added: its project and folder, scrolled to and lit for a moment. */
@@ -1126,6 +1266,28 @@ export function AssetsPage() {
       else addFiles([...e.dataTransfer.files], folder);
     },
   });
+
+  // Whether files are being dragged over the page, so each asset can show its Replace zone.
+  useEffect(() => {
+    const enter = (e: globalThis.DragEvent) => {
+      if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) setFileDrag(true);
+    };
+    const leave = (e: globalThis.DragEvent) => {
+      if (!e.relatedTarget) setFileDrag(false); // Left the window.
+    };
+    const stop = () => setFileDrag(false);
+    window.addEventListener('dragenter', enter);
+    window.addEventListener('dragleave', leave);
+    // Capturing: a drop handled (and stopped) by a folder or a Replace zone still ends it.
+    window.addEventListener('drop', stop, true);
+    window.addEventListener('dragend', stop, true);
+    return () => {
+      window.removeEventListener('dragenter', enter);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('drop', stop, true);
+      window.removeEventListener('dragend', stop, true);
+    };
+  }, []);
 
   useEffect(() => {
     const end = () => {
