@@ -776,6 +776,24 @@ function EditAsset({ asset, categories, projects, onClose, onSaved }: { asset: A
   return (
     <Modal opened onClose={onClose} title="Edit asset">
       <Stack gap="sm">
+        {/* What is being edited: the picture, the clip or the sound itself. */}
+        {asset.kind === 'image' && (
+          <img
+            src={assetFileUrl(asset.id, false, asset.version ?? 1)}
+            alt={asset.name}
+            style={{ width: '100%', maxHeight: 260, objectFit: 'contain', background: 'var(--mantine-color-dark-7)', borderRadius: 6, display: 'block' }}
+          />
+        )}
+        {asset.kind === 'video' && (
+          <video
+            src={assetFileUrl(asset.id, false, asset.version ?? 1)}
+            controls
+            preload="metadata"
+            playsInline
+            style={{ width: '100%', maxHeight: 260, background: '#000', borderRadius: 6, display: 'block' }}
+          />
+        )}
+        {asset.kind === 'audio' && <audio src={assetFileUrl(asset.id, false, asset.version ?? 1)} controls preload="none" style={{ width: '100%' }} />}
         <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={ASSET_LIMITS.nameLength} />
         <Autocomplete label="Folder" description="Pick one, or type a new one" data={categories} value={category} onChange={setCategory} maxLength={ASSET_LIMITS.categoryLength} />
         <Autocomplete label="Project" description="The game it's for; empty for Shared (no project)" data={projects} value={project} onChange={setProject} maxLength={ASSET_LIMITS.projectLength} />
