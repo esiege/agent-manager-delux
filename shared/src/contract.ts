@@ -2693,6 +2693,9 @@ export const LOOP_REVIEW_QUESTIONS = [
   { id: 'results', title: 'What it delivers', text: 'What has the loop actually delivered lately, and is that worth its time and tokens? What should it stop doing?' },
 ] as const;
 
+/** Fresh sessions reviewing loops on one PC at a time: with more asked (Review all), the rest wait their turn. */
+export const LOOP_REVIEWS_AT_ONCE = 3;
+
 export type LoopReviewQuestionId = (typeof LOOP_REVIEW_QUESTIONS)[number]['id'];
 
 export type LoopReviewSeverity = 'high' | 'medium' | 'low';
@@ -2809,8 +2812,11 @@ export interface LoopReview {
   facts: string;
   /** What came of the earlier reviews of the same item, as the reviewer was told it. Missing on the first, and on reviews from before. */
   earlier?: string;
-  /** For a fresh session: when its PC's heartbeat took the order, and how starting it went. */
-  launch?: { sentAt: string | null; status: 'started' | 'failed' | null; reason: string | null } | null;
+  /**
+   * For a fresh session: when its PC's heartbeat took the order, and how starting it went. `heldAt`
+   * is set on one that waited its turn (LOOP_REVIEWS_AT_ONCE): when it began to, then when its turn came.
+   */
+  launch?: { sentAt: string | null; status: 'started' | 'failed' | null; reason: string | null; heldAt?: string } | null;
   /** For the loop's own agent: posted into the session when asked (messages on), or not. */
   sentNow: boolean;
   /** For the loop's own agent: when a run of the loop handed it over. */

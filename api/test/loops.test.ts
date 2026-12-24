@@ -404,6 +404,33 @@ describe('loops', () => {
     expect((await act(9, 'do')).status).toBe(400);
   });
 
+  it('starts three reviewers at a time on a PC: the rest wait their turn, however long, and then have the whole wait to start', async () => {
+    const beat = async () => ((await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [] } })).body as HeartbeatResponse).reviews ?? [];
+    for (const name of ['One', 'Two', 'Three', 'Four']) {
+      const { stored } = await run({ name, cadenceSeconds: 1800 });
+      expect((await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: [] })).status).toBe(201);
+    }
+    const first = await beat();
+    expect(first).toHaveLength(3);
+    for (const o of first) await call(reviewLaunchAck, 'POST', '/api/v1/loops/review-launch', { key, body: { loop: o.loop, review: o.review, machine: 'pc', status: 'started' } });
+    const held = async () => (await loops()).find((l) => !first.some((o) => o.loop === l.id))!.reviews![0]!;
+    expect((await held()).launch).toMatchObject({ sentAt: null, heldAt: clock.toISOString() });
+    // Longer than a PC gets to start one: still held, not handed to the loop's own agent.
+    tick(20);
+    expect(await beat()).toEqual([]);
+    expect(await held()).toMatchObject({ reviewer: 'session', launch: { sentAt: null, status: null } });
+    // One ends: its place goes to the one waiting, which is sent again if the PC doesn't say it started.
+    await call(answerLoopReview, 'POST', '/api/v1/loops/review-answer', { key, body: { loop: first[0]!.loop, review: first[0]!.review, answer: { summary: 'Fine.' } } });
+    const id = (await held()).id;
+    expect((await beat()).map((o) => o.review)).toEqual([id]);
+    tick(4);
+    expect((await beat()).map((o) => o.review)).toEqual([id]);
+    // Never started since its turn came: the loop's own agent gets it.
+    tick(7);
+    expect(await beat()).toEqual([]);
+    expect(await held()).toMatchObject({ reviewer: 'loop', launch: { status: 'failed' } });
+  });
+
   it("falls to the loop's own agent when its PC can't start a reviewer, and lets a review be called off", async () => {
     const { stored } = await run({ cadenceSeconds: 1800 });
     const asked = (await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: ['time'] })).body as { review: LoopReview };

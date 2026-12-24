@@ -70,7 +70,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { Link } from 'react-router';
 import { LeadMap, type LoopLook } from '../components/LeadMap';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, jobNow, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
-import { LoopReviewButton } from '../components/LoopReview';
+import { LoopReviewButton, ReviewAllLoops } from '../components/LoopReview';
 import { LoopRunSettingsButton } from '../components/LoopRunSettings';
 import { NewTask } from '../components/NewTask';
 import { NewLoopButton, PendingLoops } from '../components/NewLoop';
@@ -3264,6 +3264,7 @@ export function LoopsPage() {
               </Badge>
             )}
             {loops.length > 0 && <SetAllLoops loops={loops} project={oneProject} onChanged={refresh} />}
+            {loops.length > 0 && <ReviewAllLoops loops={byPlace} project={oneProject} onChanged={refresh} />}
           </Group>
           <LoopMetrics all={all} period={metricPeriod} onDays={(value) => update({ days: value === DEFAULT_METRIC_PERIOD ? null : value })} />
           <PendingLoops drafts={pending} now={now} onChanged={refresh} />

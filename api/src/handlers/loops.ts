@@ -37,6 +37,7 @@ import {
   MAIN_SUBSCRIPTION,
   LOOP_RESTART_WAIT_MS,
   LOOP_REVIEW_QUESTIONS,
+  LOOP_REVIEWS_AT_ONCE,
   type LoopReview,
   type LoopReviewAskInput,
   type LoopReviewProblem,
@@ -1769,14 +1770,21 @@ function reviewOr404(loop: Loop, id: string): LoopReview {
 /**
  * The reviews waiting for a PC's heartbeat to start a reviewer for; each is marked sent. One the PC
  * never started falls to the loop's own agent, and one that started and never answered has failed.
+ * Past LOOP_REVIEWS_AT_ONCE on the PC, the rest are held until one of those ends.
  */
 export async function reviewOrdersFor(ctx: Ctx, machine: string, test: boolean): Promise<LoopReviewOrder[]> {
   const now = ctx.now();
   const at = now.toISOString();
   const orders: LoopReviewOrder[] = [];
-  for (const loop of await ctx.store.listLoops(MAX_LOOPS)) {
-    if (loop.machine !== machine) continue;
-    const review = (loop.reviews ?? []).find((r) => reviewOpen(r) && r.reviewer === 'session' && r.launch);
+  const toStart = (l: Loop) => (l.reviews ?? []).find((r) => reviewOpen(r) && r.reviewer === 'session' && r.launch);
+  const loops = (await ctx.store.listLoops(MAX_LOOPS)).filter((l) => l.machine === machine);
+  // Started, or sent to the PC to start: each has one of its places.
+  let going = loops.filter((l) => {
+    const launch = toStart(l)?.launch;
+    return launch && (launch.status === 'started' || (launch.status === null && launch.sentAt));
+  }).length;
+  for (const loop of loops) {
+    const review = toStart(loop);
     if (!review?.launch) continue;
     const launch = review.launch;
     if (launch.status === 'started') {
@@ -1786,7 +1794,13 @@ export async function reviewOrdersFor(ctx: Ctx, machine: string, test: boolean):
       continue;
     }
     if (launch.status !== null) continue;
-    if (now.getTime() - Date.parse(review.askedAt) > REVIEW_LAUNCH_WAIT_MS) {
+    if (!launch.sentAt && going >= LOOP_REVIEWS_AT_ONCE) {
+      if (!launch.heldAt && !test) await ctx.store.putLoop(withReview(loop, { ...review, launch: { ...launch, heldAt: at } }, at));
+      continue;
+    }
+    // One that was held has the whole wait from when its turn came.
+    const turnCame = Boolean(launch.heldAt && !launch.sentAt);
+    if (!turnCame && now.getTime() - Date.parse(launch.heldAt ?? review.askedAt) > REVIEW_LAUNCH_WAIT_MS) {
       if (test) continue;
       const fallen = await reviewByLoopAgent(ctx, loop, { ...review, launch: { ...launch, status: 'failed', reason: `${machine} didn't start a reviewer in ${REVIEW_LAUNCH_WAIT_MS / 60_000} minutes` } }, now);
       await ctx.store.putLoop(withReview(loop, fallen.review, at));
@@ -1794,8 +1808,9 @@ export async function reviewOrdersFor(ctx: Ctx, machine: string, test: boolean):
     }
     // Sent and not answered within a couple of beats: send it again.
     if (launch.sentAt && now.getTime() - Date.parse(launch.sentAt) < 3 * 60_000) continue;
+    if (!launch.sentAt) going += 1;
     orders.push({ loop: loop.id, review: review.id, agentId: loop.agentId, name: loop.name, project: loop.project });
-    if (!test) await ctx.store.putLoop(withReview(loop, { ...review, launch: { ...launch, sentAt: at } }, at));
+    if (!test) await ctx.store.putLoop(withReview(loop, { ...review, launch: { ...launch, sentAt: at, ...(turnCame ? { heldAt: at } : {}) } }, at));
   }
   return orders;
 }

@@ -10,6 +10,7 @@
 
 import {
   LOOP_REVIEW_QUESTIONS,
+  LOOP_REVIEWS_AT_ONCE,
   cadenceFlag,
   tokenCount,
   formatCadence,
@@ -277,16 +278,138 @@ export function Findings({ findings, empty }: { findings: LoopFinding[]; empty?:
 
 // ---- Asking, and waiting ----
 
-function AskForm({ loop, findings, again, onAsked }: { loop: LoopView; findings: LoopFinding[]; again: boolean; onAsked: () => void }) {
-  const [picked, setPickedState] = useState<string[]>(savedQuestions);
-  const setPicked = (next: string[]) => {
-    setPickedState(next);
+/** The standing questions picked, and setting them: one pick for every loop, kept in this browser. */
+function usePickedQuestions(): [string[], (next: string[]) => void] {
+  const [picked, setPicked] = useState<string[]>(savedQuestions);
+  const pick = (next: string[]) => {
+    setPicked(next);
     try {
       localStorage.setItem(PICKED_KEY, JSON.stringify(next));
     } catch {
       // Storage full or off: the pick still holds for now.
     }
   };
+  return [picked, pick];
+}
+
+function StandingQuestions({ picked, onPick }: { picked: string[]; onPick: (next: string[]) => void }) {
+  return (
+    <Accordion variant="contained" chevronPosition="left">
+      <Accordion.Item value="questions">
+        <Accordion.Control>
+          <Text size="sm">Standing questions ({picked.length} of {LOOP_REVIEW_QUESTIONS.length})</Text>
+        </Accordion.Control>
+        <Accordion.Panel>
+          <Checkbox.Group value={picked} onChange={onPick}>
+            <Stack gap={6}>
+              {LOOP_REVIEW_QUESTIONS.map((q) => (
+                <Checkbox key={q.id} value={q.id} label={q.title} description={q.text} />
+              ))}
+            </Stack>
+          </Checkbox.Group>
+        </Accordion.Panel>
+      </Accordion.Item>
+    </Accordion>
+  );
+}
+
+/** Review all: a review of each loop shown, asked in one go. One already under review is left as it is. */
+export function ReviewAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project: string | null; onChanged: () => void }) {
+  const [opened, setOpened] = useState(false);
+  const [picked, setPicked] = usePickedQuestions();
+  const [extra, setExtra] = useState('');
+  // What's unticked, not what's ticked: a loop that shows up meanwhile is in.
+  const [leftOut, setLeftOut] = useState<string[]>([]);
+  const [done, setDone] = useState<number | null>(null);
+  const underWay = (l: LoopView) => (l.reviews ?? []).some(reviewOpen);
+  const free = loops.filter((l) => !underWay(l));
+  const chosen = free.filter((l) => !leftOut.includes(l.id));
+  const byOwnAgent = chosen.filter((l) => l.kind !== 'claude-code').length;
+  const busy = done !== null;
+  const close = () => {
+    if (busy) return;
+    setOpened(false);
+    setExtra('');
+    setLeftOut([]);
+  };
+  const start = async () => {
+    const failed: string[] = [];
+    let asked = 0;
+    setDone(0);
+    for (const [i, l] of chosen.entries()) {
+      try {
+        await api.askLoopReview({ id: l.id, questions: picked as LoopReviewQuestionId[], ...(extra.trim() ? { extra: extra.trim() } : {}) });
+        asked += 1;
+      } catch (err) {
+        failed.push(`${l.title ?? l.name}: ${(err as Error).message}`);
+      }
+      setDone(i + 1);
+    }
+    setDone(null);
+    onChanged();
+    if (asked) notifySuccess(`${asked} ${asked === 1 ? 'review' : 'reviews'} asked for. Each shows on its loop's Review button when it's answered.`);
+    // The dialog stays open on a failure, with what was typed: the loops asked show as under review.
+    if (failed.length) notifyError(new Error(failed.join('; ')), `Couldn't start ${failed.length} of ${chosen.length} reviews`);
+    else {
+      setOpened(false);
+      setExtra('');
+      setLeftOut([]);
+    }
+  };
+  return (
+    <>
+      <Button size="compact-sm" variant="default" leftSection={<IconClipboardCheck size={14} />} onClick={() => setOpened(true)}>
+        Review all
+      </Button>
+      <Modal opened={opened} onClose={close} title={`Review ${project ? `the loops of ${project}` : 'all loops'}`} size="lg">
+        <Stack gap="md">
+          <Text size="sm" c="dimmed">
+            Each loop gets a review of its own: a fresh, read-only Claude Code session on its PC, asked about what that loop's numbers show. Each one uses tokens. A PC runs {LOOP_REVIEWS_AT_ONCE} at a time; the rest wait their turn.
+            {byOwnAgent > 0 ? ` ${byOwnAgent} of them ${byOwnAgent === 1 ? "isn't a Claude Code loop: its own agent reviews it" : "aren't Claude Code loops: their own agents review them"}.` : ''}
+          </Text>
+          <Stack gap={6}>
+            <Checkbox
+              label={`All loops (${chosen.length} of ${free.length})`}
+              fw={600}
+              checked={free.length > 0 && chosen.length === free.length}
+              indeterminate={chosen.length > 0 && chosen.length < free.length}
+              disabled={busy || !free.length}
+              onChange={() => setLeftOut(chosen.length === free.length ? free.map((l) => l.id) : [])}
+            />
+            <ScrollArea.Autosize mah={280}>
+              <Stack gap={6} pl="lg">
+                {loops.map((l) => (
+                  <Checkbox
+                    key={l.id}
+                    size="xs"
+                    label={l.title ?? l.name}
+                    description={[project ? null : l.project, l.machine, underWay(l) ? 'a review is under way' : null].filter(Boolean).join(' · ')}
+                    checked={!underWay(l) && !leftOut.includes(l.id)}
+                    disabled={busy || underWay(l)}
+                    onChange={(e) => setLeftOut(e.currentTarget.checked ? leftOut.filter((id) => id !== l.id) : [...leftOut, l.id])}
+                  />
+                ))}
+              </Stack>
+            </ScrollArea.Autosize>
+          </Stack>
+          <StandingQuestions picked={picked} onPick={setPicked} />
+          <Textarea label="Anything else to ask every one of them" autosize minRows={2} maxRows={6} value={extra} disabled={busy} onChange={(e) => setExtra(e.currentTarget.value)} />
+          <Group justify="flex-end">
+            <Button variant="default" disabled={busy} onClick={close}>
+              Cancel
+            </Button>
+            <Button disabled={busy || !chosen.length} leftSection={busy ? <Loader size={14} /> : <IconClipboardCheck size={14} />} onClick={() => void start()}>
+              {busy ? `Asked ${done} of ${chosen.length}` : `Start ${chosen.length} ${chosen.length === 1 ? 'review' : 'reviews'}`}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+    </>
+  );
+}
+
+function AskForm({ loop, findings, again, onAsked }: { loop: LoopView; findings: LoopFinding[]; again: boolean; onAsked: () => void }) {
+  const [picked, setPicked] = usePickedQuestions();
   const [extra, setExtra] = useDraft(`review.loop.${loop.id}`);
   const [byLoopAgent, setByLoopAgent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -315,22 +438,7 @@ function AskForm({ loop, findings, again, onAsked }: { loop: LoopView; findings:
             : `${loop.agentName}, the loop's own agent, reviews it in its session: at once if messages are on for ${loop.machine}, at the loop's next run otherwise.`}
           {findings.length > 0 ? ` It is asked about each of the ${findings.length} thing${findings.length === 1 ? '' : 's'} above.` : ''}
         </Text>
-        <Accordion variant="contained" chevronPosition="left">
-          <Accordion.Item value="questions">
-            <Accordion.Control>
-              <Text size="sm">Standing questions ({picked.length} of {LOOP_REVIEW_QUESTIONS.length})</Text>
-            </Accordion.Control>
-            <Accordion.Panel>
-              <Checkbox.Group value={picked} onChange={setPicked}>
-                <Stack gap={6}>
-                  {LOOP_REVIEW_QUESTIONS.map((q) => (
-                    <Checkbox key={q.id} value={q.id} label={q.title} description={q.text} />
-                  ))}
-                </Stack>
-              </Checkbox.Group>
-            </Accordion.Panel>
-          </Accordion.Item>
-        </Accordion>
+        <StandingQuestions picked={picked} onPick={setPicked} />
         <Textarea label="Anything else to ask" placeholder="Why did the tour runs get slower this week?" autosize minRows={2} maxRows={6} value={extra} onChange={(e) => setExtra(e.currentTarget.value)} />
         <Group justify="space-between" gap="xs" wrap="wrap">
           {loop.kind === 'claude-code' ? (
@@ -415,7 +523,9 @@ function Pending({ loop, review, onCancel }: { loop: LoopView; review: LoopRevie
           {fresh
             ? review.startedAt
               ? 'The reviewer is reading the project. A review takes a few minutes; this page shows it when it arrives.'
-              : `Waiting for ${loop.machine} to check in, which it does every minute while a session is open there.`
+              : review.launch?.heldAt && !review.launch.sentAt
+                ? `Waiting its turn: ${loop.machine} runs ${LOOP_REVIEWS_AT_ONCE} reviews at a time.`
+                : `Waiting for ${loop.machine} to check in, which it does every minute while a session is open there.`
             : 'The answer shows here when the agent sends it.'}
         </Text>
       </Stack>
