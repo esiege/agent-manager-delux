@@ -31,7 +31,7 @@ import { countForLoop, resumeOrdersFor, reviewOrdersFor } from './loops';
 import { countAfterRun, loopRanAfter } from './loopAfter';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
-import { pingOrdersFor, placeLoops, recordSubscriptionUsage, signInOrdersFor } from './subscriptions';
+import { noteLimitStop, pingOrdersFor, placeLoops, recordSubscriptionUsage, signInOrdersFor } from './subscriptions';
 import { linkTaskToWork, startTaskForStory } from './tasks';
 import { deliverProjectComments, taskReviewOrdersSafe } from './taskProjects';
 import { lockReviewOrdersSafe } from './lockReviews';
@@ -225,6 +225,8 @@ export const report: Handler = async (req, ctx) => {
     const loop = input.loop
       ? await countForLoop(ctx, input.loop, agent, { usage: input.usage, manager: input.managerUsage, engine: input.engine, result: workResult, sub, ended: Boolean(ended) || input.turn === 'end', end: input.loopEnd, at, storyNamed: Boolean(input.storySet) })
       : null;
+    // Its request died on its account's limit: its loop is resumed once there's room.
+    if (newer && input.state === 'failed') await noteLimitStop(ctx, agent, at);
     // Outside a run: a loop's session between runs, or a sub-agent that outlived its run. Its tokens,
     // finished work and the sub-agent count for the loop's run. Best effort: the report counts
     // whatever happens to the loop's.
@@ -273,6 +275,9 @@ function turnEvent(agent: Agent, turn: AgentTurn, at: string, receivedAt: string
     details: null,
   };
 }
+
+/** A PC silent this long was off or asleep: it beats every minute. */
+const AWAY_AFTER_MS = 5 * 60_000;
 
 export const heartbeat: Handler = async (req, ctx) => {
   await requireKey(req, ctx);
@@ -327,13 +332,17 @@ export const heartbeat: Handler = async (req, ctx) => {
   }
   // Before this beat is noted: a PC back from silence ends its shutdown or upgrade.
   if (!input.test) await endOnReturn(ctx, input.machine);
+  // Off or asleep until now: orders made or left waiting meanwhile get their full time from here.
+  const lastBeat = (await ctx.store.listMachines()).find((m) => m.machine === input.machine && m.kind === input.kind)?.beatAt;
+  const back = Boolean(lastBeat && nowDate.getTime() - Date.parse(lastBeat) > AWAY_AFTER_MS);
   const update = await agentctlForHeartbeat(req, ctx, input);
   if (!input.test) await sweepCalendar(ctx, publicOrigin(req, ctx.env));
+  let loopsWaiting = false;
   if (!input.test) {
     await recordSubscriptionUsage(ctx, input.machine, input.subscriptions);
-    await placeLoops(ctx, input.machine);
+    loopsWaiting = await placeLoops(ctx, input.machine);
   }
-  const resume = await resumeOrdersFor(ctx, input.machine, Boolean(input.test));
+  const resume = await resumeOrdersFor(ctx, input.machine, Boolean(input.test), back);
   const reviews = await reviewOrdersFor(ctx, input.machine, Boolean(input.test));
   const taskReviews = await taskReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
   const lockReviews = await lockReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
@@ -342,7 +351,7 @@ export const heartbeat: Handler = async (req, ctx) => {
   const taskEstimates = await taskEstimateOrdersSafe(ctx, input.machine, known.map((a) => a.project), Boolean(input.test));
   const newLoops = await loopStartOrdersFor(ctx, input.machine, Boolean(input.test));
   const signIns = await signInOrdersFor(ctx, input.machine, Boolean(input.test));
-  const pings = await pingOrdersFor(ctx, input.machine, Boolean(input.test));
+  const pings = await pingOrdersFor(ctx, input.machine, Boolean(input.test), loopsWaiting);
   const approvals = await approvalsOrderFor(ctx, input);
   const projectSettings = await projectSettingsFor(ctx, input.machine, input.agentIds, input.projectSettings, Boolean(input.test));
   const connectorInstalls = await connectorInstallOrdersFor(ctx, input.machine, Boolean(input.test));
@@ -354,6 +363,7 @@ export const heartbeat: Handler = async (req, ctx) => {
     warnings: result.warnings,
     ...(update ? { update } : {}),
     ...(resume.length ? { resume } : {}),
+    ...(loopsWaiting ? { loopsWaiting } : {}),
     ...(reviews.length ? { reviews } : {}),
     ...(taskReviews.length ? { taskReviews } : {}),
     ...(lockReviews.length ? { lockReviews } : {}),

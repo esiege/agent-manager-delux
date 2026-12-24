@@ -92,8 +92,11 @@ function fullReport(config: Config, s: SessionRecord, state: ReportInput['state'
   };
 }
 
-/** One beat: notice closed windows, then send the list of live sessions, and how busy the PC is. */
-export async function beat(config: Config, runningSha: string | null = null, system?: SystemUsage): Promise<number> {
+/**
+ * One beat: notice closed windows, then send the list of live sessions, and how busy the PC is.
+ * Gives how many sessions are live, and whether loops of this PC wait for an account to have room.
+ */
+export async function beat(config: Config, runningSha: string | null = null, system?: SystemUsage): Promise<{ live: number; loopsWaiting: boolean }> {
   const now = new Date().toISOString();
   const live: SessionRecord[] = [];
   for (const s of listSessions()) {
@@ -171,7 +174,7 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   maybeUpdateClaude(config, res.claudeCodeUpdate);
   // The owner asked every PC to update: install the new agentctl, which restarts this heartbeat.
   if (runningSha && shouldUpdate(config, res.update, runningSha)) await selfUpdate(res.update);
-  return live.length;
+  return { live: live.length, loopsWaiting: res.loopsWaiting === true };
 }
 
 export async function runDaemon(): Promise<void> {
@@ -195,8 +198,9 @@ export async function runDaemon(): Promise<void> {
         logLine(`heartbeat: could not measure this PC: ${e.message}`);
         return undefined;
       });
-      const live = await beat(config, runningSha, system);
-      idleSince = live > 0 ? null : (idleSince ?? Date.now());
+      const { live, loopsWaiting } = await beat(config, runningSha, system);
+      // Loops stopped at a limit are resumed by this heartbeat: it stays for them with every window closed.
+      idleSince = live > 0 || loopsWaiting ? null : (idleSince ?? Date.now());
     } catch (e) {
       logLine(`heartbeat: ${(e as Error).message}`);
     }

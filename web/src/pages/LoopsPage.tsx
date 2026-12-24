@@ -64,14 +64,14 @@ import {
 import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, FocusTrap, Group, Indicator, Menu, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAdjustmentsHorizontal, IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExclamationMark, IconExternalLink, IconFilePlus, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { IconArrowUp, IconChevronDown, IconChevronRight, IconCrown, IconListNumbers, IconPlaylistAdd, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
+import { IconArrowUp, IconChevronDown, IconChevronRight, IconCrown, IconListNumbers, IconPlaylistAdd, IconRefresh, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { LeadMap, type LoopLook } from '../components/LeadMap';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, jobNow, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
 import { LoopReviewButton, ReviewAllLoops } from '../components/LoopReview';
-import { LoopRunSettingsButton } from '../components/LoopRunSettings';
+import { LoopRunSettingsButton, restartState } from '../components/LoopRunSettings';
 import { NewTask } from '../components/NewTask';
 import { NewLoopButton, PendingLoops } from '../components/NewLoop';
 import { useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
@@ -2478,9 +2478,88 @@ function pointsPerHour(loop: LoopView, loops: LoopView[], board: Map<string, Tas
   return { points, count, hours: seconds / 3600, rate: seconds >= 60 ? points / (seconds / 3600) : null };
 }
 
-/** The card's less used actions, in one menu: add a task, lead, cost and models, delete. */
-function LoopOptions({ loop, busy, onAddTask, onLead, onDeleted }: { loop: LoopView; busy: boolean; onAddTask: () => void; onLead: () => void; onDeleted: () => void }) {
+/** Stopped at an account's limit: that it comes back by itself, and when that's known. */
+function limitedText(loop: LoopView, now: number): string | null {
+  const l = loop.limited;
+  if (!l || loop.paused || (loop.resume && loop.resume.status === null)) return null;
+  const until = l.until ? Date.parse(l.until) : NaN;
+  const when = until > now ? `, at ${new Date(until).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })} or sooner` : '';
+  return l.kind === 'account'
+    ? 'Stopped by a billing or sign-in error on its account. It resumes by itself once the account works again.'
+    : `Stopped at its account's limit. It resumes by itself once an account has room${when}.`;
+}
+
+/** On the card: a restart on its way (or why it failed), or that the loop waits for its account's limit to lift. */
+function SessionNote({ loop, now, onCancel }: { loop: LoopView; now: number; onCancel: () => void }) {
+  const limited = limitedText(loop, now);
+  // Moves the manager makes by itself show on the Subscriptions tab.
+  const restart = loop.resume && (loop.resume.fresh || loop.resume.by !== 'manager') ? restartState(loop) : null;
+  const text = limited ?? restart?.text;
+  if (!text) return null;
+  return (
+    <Text size="xs" c={limited ? 'orange' : restart!.color} className="am-loop-resume-note">
+      {text}{' '}
+      {(limited || restart!.waiting) && (
+        <Anchor component="button" type="button" size="xs" onClick={onCancel}>
+          {limited ? "Don't resume it" : 'Call off'}
+        </Anchor>
+      )}
+    </Text>
+  );
+}
+
+/** Restart in the card's menu: closes the loop's session and starts the loop in a new one. */
+function RestartLoop({ loop, running, opened, onClose, onChanged }: { loop: LoopView; running: boolean; opened: boolean; onClose: () => void; onChanged: () => void }) {
+  const [busy, setBusy] = useState<'now' | 'wait' | null>(null);
+  const name = loop.title?.trim() || loop.name;
+  const restart = async (wait: boolean) => {
+    setBusy(wait ? 'wait' : 'now');
+    try {
+      const { loop: after } = await api.restartLoopFresh(loop.id, wait);
+      if (after.resume?.status === 'failed') notifyError(new Error(after.resume.reason ?? 'no reason given'), "Couldn't restart it now");
+      else notifySuccess(wait ? `${name} restarts once its run is over` : `${loop.machine} restarts ${name} within a minute or so`);
+      onClose();
+      onChanged();
+    } catch (err) {
+      notifyError(err, "Couldn't restart the loop");
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <Modal opened={opened} onClose={onClose} title={<Text fw={600}>Restart {name}?</Text>}>
+      <Stack gap="sm">
+        <Text size="sm">
+          {loop.machine} closes its session and starts the loop in a new one, in a console window, with a new conversation. Its instructions, queue, comments and history stay.
+        </Text>
+        {running && (
+          <Text size="sm" c="orange">
+            A run is going. Restart now cuts it off, and what it hasn't committed stays in its folder unfinished.
+          </Text>
+        )}
+        {loop.paused && <Text size="sm">It's paused: restarting also resumes it.</Text>}
+        <Group justify="flex-end" gap="xs">
+          <Button variant="default" onClick={onClose} disabled={busy !== null}>
+            Cancel
+          </Button>
+          {running && (
+            <Button variant="default" loading={busy === 'wait'} disabled={busy === 'now'} onClick={() => void restart(true)}>
+              After this run
+            </Button>
+          )}
+          <Button loading={busy === 'now'} disabled={busy === 'wait'} onClick={() => void restart(false)}>
+            Restart now
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+/** The card's less used actions, in one menu: add a task, lead, cost and models, restart, delete. */
+function LoopOptions({ loop, busy, running, onAddTask, onLead, onChanged }: { loop: LoopView; busy: boolean; running: boolean; onAddTask: () => void; onLead: () => void; onChanged: () => void }) {
   const [confirming, setConfirming] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const name = loop.title?.trim() || loop.name;
   const remove = async () => {
@@ -2489,7 +2568,7 @@ function LoopOptions({ loop, busy, onAddTask, onLead, onDeleted }: { loop: LoopV
       await api.deleteLoop(loop.id);
       notifySuccess(`Deleted ${name}`);
       setConfirming(false);
-      onDeleted();
+      onChanged();
     } catch (err) {
       notifyError(err, "Couldn't delete the loop");
     } finally {
@@ -2500,7 +2579,7 @@ function LoopOptions({ loop, busy, onAddTask, onLead, onDeleted }: { loop: LoopV
     <>
       <Menu position="bottom-end" withinPortal shadow="md">
         <Menu.Target>
-          <Tooltip label="Options: add a task, lead, cost and models, delete">
+          <Tooltip label="Options: add a task, lead, cost and models, restart, delete">
             <ActionIcon variant="default" size={30} aria-label={`Options for ${name}`}>
               <IconSettings size={14} />
             </ActionIcon>
@@ -2526,11 +2605,17 @@ function LoopOptions({ loop, busy, onAddTask, onLead, onDeleted }: { loop: LoopV
             Cost and models
           </Menu.Item>
           <Menu.Divider />
+          {loop.kind === 'claude-code' && (
+            <Menu.Item leftSection={<IconRefresh size={14} />} onClick={() => setRestarting(true)}>
+              Restart loop
+            </Menu.Item>
+          )}
           <Menu.Item leftSection={<IconTrash size={14} />} color="red" onClick={() => setConfirming(true)}>
             Delete loop
           </Menu.Item>
         </Menu.Dropdown>
       </Menu>
+      <RestartLoop loop={loop} running={running} opened={restarting} onClose={() => setRestarting(false)} onChanged={onChanged} />
       <Modal opened={confirming} onClose={() => setConfirming(false)} title={<Text fw={600}>Delete {name}?</Text>}>
         <Stack gap="sm">
           <Text size="sm">
@@ -2634,7 +2719,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
       await api.resumeLoop(loop.id, cancel, !cancel && open, force);
       notifySuccess(
         cancel
-          ? 'Restart called off'
+          ? 'Called off'
           : open && force
             ? `${loop.machine} ends its session at its next beat, within a minute or so, and reopens it with these`
             : open
@@ -2735,7 +2820,11 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           </Anchor>{' '}
           on {loop.machine}
         </Text>
-        {restartable && restart.note && <div className="am-loop-resume-note">{restart.note}</div>}
+        {restartable && restart.note && !loop.resume?.fresh && !limitedText(loop, now) ? (
+          <div className="am-loop-resume-note">{restart.note}</div>
+        ) : (
+          <SessionNote loop={loop} now={now} onCancel={() => void restartSession(true).catch(() => undefined)} />
+        )}
         <div className="am-loop-actions">
           {restartable && restart.buttons}
           <LoopAsks loop={loop} asks={asks} now={now} />
@@ -2760,7 +2849,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
             onSave={(runSettings) => change({ runSettings }, runSettings ? 'Saved: its session gets them the next time the manager starts, resumes or restarts it' : 'Back to the defaults', true)}
             onRestart={restartSession}
           />
-          <LoopOptions loop={loop} busy={busy} onAddTask={() => setAddingTask(true)} onLead={() => void change({ lead: !loop.lead }, loop.lead ? 'Not the lead now' : `${loop.project}'s lead loop now: its next run is told`)} onDeleted={onChanged} />
+          <LoopOptions loop={loop} busy={busy} running={status === 'running'} onAddTask={() => setAddingTask(true)} onLead={() => void change({ lead: !loop.lead }, loop.lead ? 'Not the lead now' : `${loop.project}'s lead loop now: its next run is told`)} onChanged={onChanged} />
           <Tooltip label={folded ? 'Unfold: its last run, stats and tabs' : 'Fold it to this row'}>
             <ActionIcon variant="subtle" color="gray" size={30} onClick={() => setFolded(!folded)} aria-expanded={!folded} aria-controls={`loop-${loop.id}-body`} aria-label={folded ? `Unfold ${loop.name}` : `Fold ${loop.name}`}>
               <IconChevronDown size={16} style={{ transform: folded ? 'rotate(-90deg)' : undefined, transition: 'transform 150ms' }} />

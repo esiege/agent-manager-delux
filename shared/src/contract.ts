@@ -1322,6 +1322,8 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   update?: { requestedAt: string; sha256: string; url: string };
   /** Loops the owner asked to resume whose last session was on this PC (agentctl acts on them only with messages on). */
   resume?: LoopResumeOrder[];
+  /** Loops of this PC wait for an account to have room, and come back by themselves: the heartbeat stays on for them. */
+  loopsWaiting?: boolean;
   /** Reviews the owner asked for of loops whose session was on this PC: agentctl starts a reviewer for each (only with messages on). */
   reviews?: LoopReviewOrder[];
   /** Reviews the owner asked for of projects' tasks, on this PC: agentctl starts a reviewer in a session's folder (only with messages on). */
@@ -1366,6 +1368,8 @@ export interface LoopResumeOrder {
   subscription?: string | null;
   /** End its session now rather than waiting for a quiet moment: its subscription is full, so it's stuck anyway. */
   force?: boolean;
+  /** Restart on the Loops tab: a new session, with a new conversation, takes the loop over instead of the old one reopening. */
+  fresh?: boolean;
 }
 
 /** POST /api/v1/loops/resume-ack, with a machine key: what agentctl did with a resume order. */
@@ -2434,6 +2438,8 @@ export interface Loop {
   autoCadence?: boolean;
   /** The owner asked to resume it: its PC's heartbeat reopens the session that ran it. */
   resume?: LoopResume | null;
+  /** An account's limit stopped it: the manager resumes it once an account has room. Cleared when its session reopens, or by its next run that isn't stopped. */
+  limited?: LoopLimited | null;
   /** The latest cadence asked for, and how far the agent got with it. */
   cadenceChange?: CadenceChange | null;
   /** Reviews asked of its agent, newest first: the latest LIMITS.loopReviewsKept. */
@@ -2510,6 +2516,20 @@ export interface LoopQueueResponse extends WriteResponse<Loop> {
   tasks: TaskSummary[];
 }
 
+/** Why and since when a loop is stopped at an account's limit, and the manager's tries at bringing it back. */
+export interface LoopLimited {
+  at: string;
+  /** limit: an account at its cap or usage limit, which resets by itself. account: billing or sign-in, which only a working request shows is over. */
+  kind: 'limit' | 'account';
+  /** When an account is expected to have room; null when that isn't known. */
+  until: string | null;
+  /** How often the manager has tried to resume it since, and when it last did: each try waits longer than the one before. */
+  tries?: number;
+  triedAt?: string | null;
+  /** It was to restart in a new session. */
+  fresh?: boolean;
+}
+
 export interface LoopResume {
   at: string;
   by: string;
@@ -2528,6 +2548,10 @@ export interface LoopResume {
   auto?: boolean;
   /** Ends its session without waiting for a quiet moment (its subscription is full, or the owner said Restart now). */
   force?: boolean;
+  /** In a new session, with a new conversation (Restart), rather than the one that ran it. */
+  fresh?: boolean;
+  /** Its PC came back from being off or asleep then: how long the order waits counts from here. */
+  since?: string;
   /** A restart its PC hasn't done yet: what the PC said it waits for, and when it last said so. */
   waiting?: { reason: string; at: string } | null;
 }
@@ -2536,6 +2560,8 @@ export interface LoopResume {
 export const LOOP_RESUME_WAIT_MS = 15 * 60_000;
 /** A restart also waits for a quiet moment between the loop's runs: longer. */
 export const LOOP_RESTART_WAIT_MS = 90 * 60_000;
+/** An order made while its PC was off waits for it to come back, but no longer than this. */
+export const LOOP_RESUME_KEEP_MS = 24 * 60 * 60_000;
 
 /** A loop with how its agent is doing now. */
 export interface LoopView extends Loop {

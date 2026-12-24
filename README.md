@@ -189,6 +189,8 @@ Each loop's card shows whether it's running or waiting, what its last run did, h
 
 The Model button on a card sets the loop's own model, effort, fast mode and when it compacts. A running session keeps the model and effort it started with, so the button shows an orange dot while the loop's last run used something else. Save and restart waits for a quiet moment between runs. Then it ends the loop's session and reopens it with the new settings, in a console window on its PC. This needs messages turned on there.
 
+Restart loop, in a card's options menu, closes the loop's session and starts the loop in a new one, with a new conversation: right away, or after the run that's going. Its instructions, queue, comments and history stay.
+
 ![The Loops tab for one project: where loop time goes, Dispatch folded up, and a card per loop with its timer, model and latest run.](Docs/screenshots/v2/loops/loops.png)
 
 Dispatch, at the top of a project's loops, shows the project's lead loop and the work it hands out. The lead gives every task an owner and keeps the other loops busy. A ribbon runs from the lead to each loop, as wide as the time that loop ran in the period, coloured by what it was doing. From each loop, ribbons as wide as its tasks' effort points carry on to where those tasks stand: to do, in progress, blocked or done. Each loop shows what it's doing now and what it did before that, and one that sat idle in most of today's runs shows in orange. Click a ribbon to open its tasks on the board.
@@ -260,6 +262,8 @@ When one Claude plan isn't enough, list your other accounts here. Each one shows
 ![The Subscriptions tab: two Claude plans with their use, reset times and caps, the loops on each, and use by the hour over 24 hours.](Docs/screenshots/v2/subscriptions/subscriptions.png)
 
 There's nothing to assign: with Move loops automatically on, every loop runs on one plan, as long as it's under its cap. Use first picks which: the plan whose weekly limit resets soonest, since what's left of it is lost then (the default), or the one with the least used. At its cap, of its 5-hour or weekly limit (each plan has its own, such as 90% to keep some for yourself, or 100%), loops move to the next plan, and back once it has room. A move ends the loop's session at a quiet moment between runs and reopens it on the other account, in a console window on its PC. This needs messages turned on there.
+
+When no plan has room, loops stop, and the manager resumes them by itself once one does: at the reset, or sooner if the limit lifts early (the PC checks every 15 minutes). The same goes for a loop whose request died on a usage limit, or on a billing or sign-in error. Its card says so, with a link to leave it stopped. The PC has to be on.
 
 The manager never sees a token. To add an account, press Sign in on its row and pick the PC you're at. That PC opens a window running Claude Code's own sign-in, and Claude's page opens in your browser. Once you've signed in, the window saves the token in a Windows user variable named on this tab, such as `CLAUDE_SUB_SECOND_ULTRA`, and the row says Saved. Do it once on each PC that runs loops; it needs messages on. By hand, save the token from `claude setup-token` with `setx` instead. The PC reads it when it opens a session. Main is whatever account each PC is signed in to.
 

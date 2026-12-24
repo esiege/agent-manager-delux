@@ -36,6 +36,7 @@ import {
   LOOP_RESUME_WAIT_MS,
   MAIN_SUBSCRIPTION,
   LOOP_RESTART_WAIT_MS,
+  LOOP_RESUME_KEEP_MS,
   LOOP_REVIEW_QUESTIONS,
   LOOP_REVIEWS_AT_ONCE,
   type LoopReview,
@@ -124,7 +125,7 @@ import { handOverFeedback, loopAsksNote } from './feedback';
 import { recountAfter } from './loopAfter';
 import { calendarNotes, holdInstructions, loopHold, machineHold } from './calendar';
 import { withSettledJobs } from './locks';
-import { cappedReason, reviewsKeyFor, subscriptionFor } from './subscriptions';
+import { cappedReason, reviewsKeyFor, subscriptionFor, withLimit } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
 import { caller, markTaskWorked, projectTasks, relatedNoteFor, taskId } from './tasks';
@@ -658,6 +659,8 @@ export const startLoopRun: Handler = async (req, ctx) => {
     instructionsSeenRev: loop.instructionsRev,
     // Running again is what resuming was for; a restart still waiting for a quiet moment stays.
     resume: loop.resume?.restart && loop.resume.status === null ? loop.resume : null,
+    // It runs again: whatever limit stopped it is over (a run stopped at one is marked again below).
+    limited: null,
     comments: loop.comments.map((c) => (c.deliveredAt ? c : { ...c, deliveredAt: at })),
     status,
     updatedAt: at,
@@ -702,10 +705,10 @@ export const startLoopRun: Handler = async (req, ctx) => {
     return ok(held, existing ? 200 : 201);
   }
   // Its plan is at its cap and there's no other to move it to: an error, and the run does nothing,
-  // rather than carry on past the owner's cap. Resume brings it back once a plan has room.
+  // rather than carry on past the owner's cap. The manager resumes it once a plan has room (reviveLoops).
   const capped = input.test ? null : await cappedReason(ctx, loop);
   if (capped) {
-    loop = { ...loop, comments: found?.comments ?? loop.comments, reviews: found?.reviews ?? loop.reviews };
+    loop = withLimit({ ...loop, limited: found?.limited ?? null, comments: found?.comments ?? loop.comments, reviews: found?.reviews ?? loop.reviews }, at);
     await ctx.store.putLoop(loop);
     await ctx.store.addEvents([loopEvent(agent.id, `Stopped the loop ${loop.name}: ${capped}`, at, loopUrl, id)]);
     const stopped: LoopRunResponse = {
@@ -743,7 +746,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
 
 /** What a run on a plan at its cap is told: stop, and don't schedule another. */
 export function cappedInstructions(reason: string): string {
-  return `STOP: ${reason}\n\nDo no work this run and schedule no next run: end your reply with the line\n  Idle: Account at its cap\nand stop. The person resumes the loop from the Loops tab once an account has room.`;
+  return `STOP: ${reason}\n\nDo no work this run and schedule no next run: end your reply with the line\n  Idle: Account at its cap\nand stop. The manager resumes the loop by itself once an account has room.`;
 }
 
 /** POST /api/v1/loops/end: the run is over, with a line on what it did. */
@@ -1404,7 +1407,7 @@ export const setAllLoops: Handler = async (req, ctx) => {
     if (input.restart && pending && !ordered && loop.kind === 'claude-code') {
       const agent = await ctx.store.getAgent(loop.agentId);
       if (agent && agent.state !== 'stopped') {
-        loop = { ...loop, resume: await resumeFor(ctx, loop, owner.login, at, true, false) };
+        loop = withResume(loop, await resumeFor(ctx, loop, owner.login, at, true, false));
         restarting++;
       }
     }
@@ -1414,7 +1417,7 @@ export const setAllLoops: Handler = async (req, ctx) => {
       const agent = await ctx.store.getAgent(loop.agentId);
       const state = agent ? effectiveState(agent, ctx.now().getTime()) : 'stopped';
       if (!isRunning(state)) {
-        loop = { ...loop, resume: await resumeFor(ctx, loop, owner.login, at, state !== 'stopped', false) };
+        loop = withResume(loop, await resumeFor(ctx, loop, owner.login, at, state !== 'stopped', false));
         reopening++;
       }
     }
@@ -1973,40 +1976,47 @@ export const actOnReviewSuggestion: Handler = async (req, ctx) => {
  * POST /api/v1/loops/resume: the owner asks to resume a loop whose session is gone. Its PC's
  * heartbeat reopens that session, in its own folder, and asks it to carry on the loop. With
  * `restart`, a session still open is ended first, between runs, so it reopens with the loop's settings.
+ * With `fresh`, whatever is left of its session is closed and a new one takes the loop over.
  */
 /**
  * An order to the loop's PC to reopen its session with the loop's settings: a stopped one now, an
  * open one (restart) at a quiet moment between its runs, unless force says now.
  */
-async function resumeFor(ctx: Ctx, found: Loop, login: string, at: string, open: boolean, force: boolean): Promise<LoopResume> {
+async function resumeFor(ctx: Ctx, found: Loop, login: string, at: string, open: boolean, force: boolean, fresh = false): Promise<LoopResume> {
   const picked = await subscriptionFor(ctx, found.machine);
   // Every plan its PC has is at its cap: it fails now, with why, and no order goes to the PC.
-  if ('error' in picked) return { at, by: login, machine: found.machine, agentId: found.agentId, sentAt: null, status: 'failed', reason: picked.error };
+  if ('error' in picked) return { at, by: login, machine: found.machine, agentId: found.agentId, sentAt: null, status: 'failed', reason: picked.error, ...(fresh ? { fresh: true } : {}) };
   const subscription = picked.id;
-  return { at, by: login, machine: found.machine, agentId: found.agentId, sentAt: null, status: null, reason: null, subscription, ...(open ? { restart: true } : {}), ...(open && force ? { force: true } : {}) };
+  return { at, by: login, machine: found.machine, agentId: found.agentId, sentAt: null, status: null, reason: null, subscription, ...(open ? { restart: true } : {}), ...(open && force ? { force: true } : {}), ...(fresh ? { fresh: true } : {}) };
+}
+
+/** The loop with a resume asked for. One that failed at once had no account with room: it's resumed when there is. */
+function withResume(loop: Loop, resume: LoopResume): Loop {
+  return { ...(resume.status === 'failed' ? withLimit(loop, resume.at, 'limit', null, resume.fresh) : loop), resume };
 }
 
 export const resumeLoop: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
-  const raw = readJson(req, 4096) as { id?: unknown; cancel?: unknown; restart?: unknown; force?: unknown };
+  const raw = readJson(req, 4096) as { id?: unknown; cancel?: unknown; restart?: unknown; force?: unknown; fresh?: unknown };
   if (typeof raw?.id !== 'string' || !LOOP_ID.test(raw.id)) throw new HttpError(400, 'id is required: the loop to resume');
   const found = await loopOr404(ctx, raw.id);
   const at = ctx.now().toISOString();
   let loop: Loop;
-  if (raw.cancel === true) loop = { ...found, resume: null, updatedAt: at };
+  if (raw.cancel === true) loop = { ...found, resume: null, limited: null, updatedAt: at };
   else {
+    const fresh = raw.fresh === true;
     const agent = await ctx.store.getAgent(found.agentId);
     // An open session is restarted only when asked to (to take the loop's settings), and between
     // runs, unless the owner says now (force): what it's doing then is cut off. A failed or lost
     // one isn't running the loop, whatever its window does: it resumes like one that ended.
     const state = agent ? effectiveState(agent, ctx.now().getTime()) : 'stopped';
     const open = isRunning(state);
-    if (open && raw.restart !== true) throw new HttpError(409, 'Its session is still open: comment on the loop instead, and it reads that at its next run');
+    if (open && raw.restart !== true && !fresh) throw new HttpError(409, 'Its session is still open: comment on the loop instead, and it reads that at its next run');
     if (found.kind !== 'claude-code') throw new HttpError(409, 'Only loops run by Claude Code sessions can be resumed from here');
     // Unless it reported closing, its PC may still have it open: the order is then a restart, so
     // the PC ends what's left of it first rather than refusing.
-    const resume = await resumeFor(ctx, found, owner.login, at, state !== 'stopped', raw.force === true);
-    loop = { ...found, paused: open ? found.paused : false, resume, updatedAt: at };
+    const resume = await resumeFor(ctx, found, owner.login, at, state !== 'stopped' || fresh, raw.force === true, fresh);
+    loop = { ...withResume(found, resume), paused: open && !fresh ? found.paused : false, updatedAt: at };
   }
   await ctx.store.putLoop(loop);
   return ok({ loop: (await view(ctx, [loop]))[0]! });
@@ -2063,7 +2073,9 @@ export const resumeLoopAck: Handler = async (req, ctx) => {
   const applied = raw.status === 'opened' && found.runSettingsAt && sent && sent >= found.runSettingsAt ? { runSettingsAppliedAt: at } : {};
   // The subscription it opened on: the order's (main for older resumes, which had none).
   const subscriptionNow = raw.status === 'opened' ? { subscriptionNow: { id: found.resume.subscription ?? MAIN_SUBSCRIPTION, at, auto: Boolean(found.resume.auto) } } : {};
-  const loop: Loop = { ...found, ...applied, ...subscriptionNow, resume: { ...found.resume, status: raw.status, reason, waiting: null }, updatedAt: at };
+  // Open again, on an account with room: no limit holds it now. Stopped at one again, it's marked again.
+  const limited = raw.status === 'opened' ? { limited: null } : {};
+  const loop: Loop = { ...found, ...applied, ...subscriptionNow, ...limited, resume: { ...found.resume, status: raw.status, reason, waiting: null }, updatedAt: at };
   await ctx.store.putLoop(loop);
   return ok({ ok: true });
 };
@@ -2071,18 +2083,26 @@ export const resumeLoopAck: Handler = async (req, ctx) => {
 /** A restart stops waiting for a session stopped on a prompt (Agent.state "waiting") this long into its request. */
 const STUCK_ON_PROMPT_MS = 30 * 60_000;
 
-/** The resume orders waiting for a PC's heartbeat; each is marked sent. Orders past LOOP_RESUME_WAIT_MS (a restart's, LOOP_RESTART_WAIT_MS) are given up. */
-export async function resumeOrdersFor(ctx: Ctx, machine: string, test: boolean): Promise<LoopResumeOrder[]> {
+/**
+ * The resume orders waiting for a PC's heartbeat; each is marked sent. Orders past LOOP_RESUME_WAIT_MS
+ * (a restart's, LOOP_RESTART_WAIT_MS) are given up. `back`: the PC was off or asleep until this
+ * beat, so that time doesn't count, up to LOOP_RESUME_KEEP_MS.
+ */
+export async function resumeOrdersFor(ctx: Ctx, machine: string, test: boolean, back = false): Promise<LoopResumeOrder[]> {
   const now = ctx.now();
   const orders: LoopResumeOrder[] = [];
   for (const loop of await ctx.store.listLoops(MAX_LOOPS)) {
-    const r = loop.resume;
+    let r = loop.resume;
     if (!r || r.machine !== machine || r.status !== null) continue;
+    if (back && now.getTime() - Date.parse(r.at) < LOOP_RESUME_KEEP_MS) {
+      r = { ...r, since: now.toISOString(), sentAt: null };
+      if (!test) await ctx.store.putLoop({ ...loop, resume: r });
+    }
     // Sent and not answered within a couple of beats: send it again, until it's given up. A
     // restart isn't answered until its session has a quiet moment, so it's sent again meanwhile.
     if (r.sentAt && now.getTime() - Date.parse(r.sentAt) < 3 * 60_000) continue;
     const wait = r.restart ? LOOP_RESTART_WAIT_MS : LOOP_RESUME_WAIT_MS;
-    if (now.getTime() - Date.parse(r.at) > wait) {
+    if (now.getTime() - Date.parse(r.since ?? r.at) > wait) {
       const reason = r.restart
         ? `${machine} didn't restart it within ${wait / 60_000} minutes: its session may have stayed busy, or agentctl there may be out of date`
         : `${machine} didn't take it within ${wait / 60_000} minutes: is a session open there, and agentctl up to date?`;
@@ -2105,6 +2125,7 @@ export async function resumeOrdersFor(ctx: Ctx, machine: string, test: boolean):
       ...(r.restart ? { restart: true } : {}),
       ...(r.subscription !== undefined ? { subscription: r.subscription } : {}),
       ...(r.force ? { force: true } : {}),
+      ...(r.fresh ? { fresh: true } : {}),
     });
     if (!test) await ctx.store.putLoop({ ...loop, resume: { ...r, sentAt: now.toISOString() } });
   }

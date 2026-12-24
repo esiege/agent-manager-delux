@@ -524,6 +524,7 @@ async function hookCommand() {
     now: new Date(),
     claudePid: process.ppid || null,
     entrypoint: process.env.CLAUDE_CODE_ENTRYPOINT,
+    launch: process.env.AGENT_MANAGER_LAUNCH,
     project: projectName,
     branch: (cwd) => {
       const root = findRepoRoot(cwd);

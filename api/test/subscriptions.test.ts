@@ -4,7 +4,7 @@ import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { askLoopReview, listLoops, loopReviewJob, resumeLoop, resumeLoopAck, startLoopRun, updateLoop } from '../src/handlers/loops';
-import { listSubscriptions, saveSubscriptions } from '../src/handlers/subscriptions';
+import { listSubscriptions, roomFor, saveSubscriptions } from '../src/handlers/subscriptions';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
 
@@ -123,6 +123,95 @@ describe('subscriptions', () => {
     tick(1);
     await beat(undefined, ['CLAUDE_SUB_SECOND']);
     expect((await run()).capped).toBeUndefined();
+  });
+
+  it('resumes a loop its cap stopped by itself at the reset, once, and again later if nothing came of it', async () => {
+    await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: LIST, failover: true, switchAt: 95 });
+    const run = async () => (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass' } })).body as LoopRunResponse;
+    const { stored } = await run();
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    await beat([{ subscription: 'main', agentId: SESSION, at: clock.toISOString(), sevenDay: week(96) }], []);
+    tick(1);
+    await send({ state: 'working', turn: 'start' });
+    expect((await run()).capped).toBeTruthy();
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    // Still full: it waits, and its card can say until when.
+    tick(5);
+    expect(await beat(undefined, [])).toBeUndefined();
+    expect((await loops())[0]!.limited).toMatchObject({ kind: 'limit', until: '2026-12-14T09:00:00.000Z' });
+    // Reset: its open session, with no next run scheduled, is restarted.
+    clock = new Date('2026-12-14T09:01:00Z');
+    expect(await beat(undefined, [])).toEqual([expect.objectContaining({ loop: stored.id, restart: true, subscription: 'main' })]);
+    await call(resumeLoopAck, 'POST', '/api/v1/loops/resume-ack', { key, body: { loop: stored.id, machine: 'pc', status: 'failed', reason: 'no window' } });
+    tick(1);
+    expect(await beat(undefined, [])).toBeUndefined();
+    tick(15);
+    expect(await beat(undefined, [])).toHaveLength(1);
+    await call(resumeLoopAck, 'POST', '/api/v1/loops/resume-ack', { key, body: { loop: stored.id, machine: 'pc', status: 'opened' } });
+    // Open again: it's left alone from here.
+    expect((await loops())[0]!.limited ?? null).toBeNull();
+    tick(60);
+    expect(await beat(undefined, [])).toBeUndefined();
+  });
+
+  it('resumes a loop whose request died on a limit, as soon as a reading shows room, with no plans set up too', async () => {
+    const { stored } = (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass' } })).body as LoopRunResponse;
+    // Some other API error: not the account's, nothing to wait for.
+    await send({ state: 'failed', activity: 'Stopped by an API error (server_error)' });
+    expect((await loops())[0]!.limited ?? null).toBeNull();
+    await send({ state: 'failed', activity: 'Stopped by an API error (rate_limit)' });
+    await beat([{ subscription: 'main', agentId: SESSION, at: clock.toISOString(), hitLimitAt: clock.toISOString(), sevenDay: week(100) }]);
+    tick(5);
+    expect(await beat()).toBeUndefined();
+    // The plan was renewed days before its reset.
+    expect(await beat([{ subscription: 'main', agentId: SESSION, at: clock.toISOString(), sevenDay: week(2) }])).toEqual([expect.objectContaining({ loop: stored.id, restart: true, subscription: 'main' })]);
+  });
+
+  it('leaves a loop stopped at a limit alone when it is paused or called off', async () => {
+    const { stored } = (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass' } })).body as LoopRunResponse;
+    await send({ state: 'failed', activity: 'Stopped by an API error (rate_limit)' });
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, paused: true });
+    tick(60);
+    expect(await beat()).toBeUndefined();
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, paused: false });
+    await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id, cancel: true });
+    expect(await beat()).toBeUndefined();
+    expect((await loops())[0]!.limited).toBeNull();
+  });
+
+  it('waits for the account to answer after a billing or sign-in error, trying anyway after two hours', () => {
+    const at = '2026-12-08T12:00:00.000Z';
+    const limited = { at, kind: 'account' as const, until: null };
+    const later = (minutes: number) => new Date(Date.parse(at) + minutes * 60_000);
+    const reading = (minutes: number) => [{ subscription: 'main', agentId: SESSION, machine: 'pc', at: later(minutes).toISOString(), fiveHour: null, sevenDay: week(10) }];
+    expect(roomFor(limited, null, reading(-5), later(30))).toEqual({ until: null });
+    expect(roomFor(limited, null, reading(20), later(30))).toEqual({ to: 'main' });
+    expect(roomFor(limited, null, [], later(121))).toEqual({ to: 'main' });
+  });
+
+  it("gives an order its full time once its PC is back from being off", async () => {
+    const { stored } = (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass' } })).body as LoopRunResponse;
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    await beat();
+    await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id, restart: true });
+    tick(8 * 60);
+    expect(await beat()).toEqual([expect.objectContaining({ loop: stored.id, restart: true })]);
+    // Days later it's nobody's wish any more.
+    tick(30 * 60);
+    expect(await beat()).toBeUndefined();
+    expect((await loops())[0]!.resume).toMatchObject({ status: 'failed' });
+  });
+
+  it('restarts a loop in a new session, now or after its run, and unpauses it', async () => {
+    const { stored } = (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass' } })).body as LoopRunResponse;
+    await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, paused: true });
+    // After its run: the order waits while the request goes.
+    expect((await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id, fresh: true })).status).toBe(200);
+    expect((await loops())[0]).toMatchObject({ paused: false, resume: { fresh: true, restart: true, status: null } });
+    expect(await beat()).toBeUndefined();
+    // Now: it goes out mid-run.
+    await owner(resumeLoop, '/api/v1/loops/resume', { id: stored.id, fresh: true, force: true });
+    expect(await beat()).toEqual([expect.objectContaining({ loop: stored.id, fresh: true, restart: true, force: true })]);
   });
 
   it('ends a session stuck at its limit without waiting for a quiet moment', async () => {

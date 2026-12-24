@@ -133,6 +133,12 @@ export function restartState(loop: Pick<LoopView, 'resume'>): { text: string; co
   const r = loop.resume;
   if (!r) return null;
   const verb = r.restart ? 'restart' : 'resume';
+  if (r.fresh) {
+    if (r.status === 'failed') return { text: `Couldn't restart it: ${r.reason ?? 'no reason given'}`, color: 'red', waiting: false, forceable: false };
+    if (r.status === 'opened') return { text: `Restarted on ${r.machine} in a new session: it shows as running at its first run.`, color: 'dimmed', waiting: false, forceable: false };
+    const now = r.force ? `${r.machine} closes its session within a minute or so and starts a new one.` : `Once its run is over, ${r.machine} closes its session and starts a new one.`;
+    return { text: `Restarting: ${now}${r.waiting ? ` It said at ${clockOf(r.waiting.at)}: ${r.waiting.reason}.` : ''}`, color: 'blue', waiting: true, forceable: false };
+  }
   if (r.status === 'failed') return { text: `Couldn't ${verb} it: ${r.reason ?? 'no reason given'}`, color: 'red', waiting: false, forceable: false };
   if (r.status === 'opened') return { text: `${r.restart ? 'Restarted' : 'Reopened'} on ${r.machine}: its next run shows what it runs on.`, color: 'dimmed', waiting: false, forceable: false };
   if (r.restart && r.force) return { text: `Restarting now: ${r.machine} ends its session at its next beat and reopens it with these, in a console window.`, color: 'blue', waiting: true, forceable: false };

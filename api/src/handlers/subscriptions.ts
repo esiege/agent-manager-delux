@@ -23,7 +23,10 @@ import {
   reviewsKey,
   setUpOn,
   MAIN_SUBSCRIPTION,
+  effectiveState,
+  type Agent,
   type Loop,
+  type LoopLimited,
   type LoopResume,
   type SignInMachine,
   type SignInOrder,
@@ -38,6 +41,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerWrite } from '../auth';
 import { HttpError, ok, readJson, type Ctx, type Handler } from '../http';
+import { machineHold } from './calendar';
 import { cantStart } from './loopDrafts';
 
 /** The loops failover looks at, at most. */
@@ -201,14 +205,123 @@ export function placeLoop(
   return { to, stuck };
 }
 
-/** Asks this PC to restart the sessions of its loops that belong on another subscription. Run before the PC's resume orders are made. */
-export async function placeLoops(ctx: Ctx, machine: string): Promise<void> {
-  // Never set up: every loop is on main.
-  const settings = await ctx.store.getSubscriptions();
-  if (!settings) return;
-  const usage = await ctx.store.getSubscriptionUsage();
+// ---- Loops stopped at a limit: resumed by themselves once an account has room ----
+
+/** What agentctl reports when an API error ends a request (its StopFailure hook), for the errors an account's limit, billing or sign-in gives. */
+const LIMIT_STOP = /^Stopped by an API error \((rate_limit|billing_error|authentication_failed|oauth_org_not_allowed)\)/;
+
+/** A stop this fresh is left alone: its session may still be ending the request. */
+const LIMIT_SETTLE_MS = 2 * 60_000;
+/** The wait after a try at resuming a loop: doubled with each try, up to the longest. */
+const REVIVE_RETRY_MS = 15 * 60_000;
+const REVIVE_RETRY_MAX_MS = 4 * 3_600_000;
+/** A billing or sign-in stop with no reading to show it's over is tried anyway after this, then less and less often. */
+const ACCOUNT_BLIND_MS = 2 * 3_600_000;
+
+/** The loop marked stopped at a limit. Marked already, it keeps its tries. */
+export function withLimit(loop: Loop, at: string, kind: LoopLimited['kind'] = 'limit', until: string | null = null, fresh = false): Loop {
+  const old = loop.limited;
+  return { ...loop, limited: { at, kind, until, tries: old?.tries ?? 0, triedAt: old?.triedAt ?? null, ...(fresh || old?.fresh ? { fresh: true } : {}) } };
+}
+
+/** A session's request died on its account's limit, billing or sign-in: its loop never scheduled another run, so it's marked to be resumed. */
+export async function noteLimitStop(ctx: Ctx, agent: Agent, at: string): Promise<void> {
+  const error = agent.state === 'failed' && !agent.parentId ? LIMIT_STOP.exec(agent.activity ?? '')?.[1] : undefined;
+  if (!error) return;
+  for (const loop of await ctx.store.listLoops(MAX_LOOPS)) {
+    if (loop.agentId === agent.id) await ctx.store.putLoop({ ...withLimit(loop, at, error === 'rate_limit' ? 'limit' : 'account'), updatedAt: at });
+  }
+}
+
+/** Where a loop stopped at a limit can go on now, or until when it can't (null: not known). */
+export function roomFor(limited: LoopLimited, settings: SubscriptionsRecord | null, usage: readonly SubscriptionUsage[], now: Date, has: (id: string) => boolean = () => true): { to: string } | { until: string | null } {
+  const s = settings ?? defaultSubscriptions();
+  const full = (id: string) => {
+    const plan = planSubscriptions(s).find((p) => p.id === id);
+    // The caps are the automatic switch's: without it, only the limit itself stops a loop.
+    return fullUntil(usage.find((u) => u.subscription === id), plan && settings?.failover ? capOf(plan, s) : 100, now);
+  };
+  const to = bestSubscription(s, usage, now, has);
+  if (!to) {
+    const ends = planSubscriptions(s).filter((p) => has(p.id)).map((p) => full(p.id)).filter((t): t is string => t !== null);
+    return { until: ends.sort()[0] ?? null };
+  }
+  const until = full(to);
+  if (until) return { until };
+  if (limited.kind === 'account') {
+    // No reset ends this one: a reading taken since shows the account answers again.
+    const seen = usage.find((u) => u.subscription === to);
+    const answers = Boolean(seen && seen.at > limited.at && (seen.fiveHour || seen.sevenDay));
+    if (!answers && now.getTime() - Date.parse(limited.triedAt ?? limited.at) < ACCOUNT_BLIND_MS) return { until: null };
+  }
+  return { to };
+}
+
+/** Whether the manager may try a loop stopped at a limit now: not just stopped, none asked for already, and not tried a moment ago. */
+function reviveDue(loop: Loop, limited: LoopLimited, now: Date): boolean {
+  if (loop.resume && loop.resume.status === null) return false;
+  if (now.getTime() - Date.parse(limited.at) < LIMIT_SETTLE_MS) return false;
+  const wait = Math.min(REVIVE_RETRY_MAX_MS, REVIVE_RETRY_MS * 2 ** Math.max(0, (limited.tries ?? 0) - 1));
+  return !limited.triedAt || now.getTime() - Date.parse(limited.triedAt) >= wait;
+}
+
+/**
+ * Asks this PC to resume its loops stopped at a limit, once an account has room: one whose session
+ * ended is reopened, one still open is restarted between requests, since it has no next run
+ * scheduled. Whether any still waits.
+ */
+async function reviveLoops(ctx: Ctx, machine: string, loops: Loop[], settings: SubscriptionsRecord | null, usage: readonly SubscriptionUsage[], has: (id: string) => boolean): Promise<boolean> {
+  const waiting = loops.filter((l) => l.limited && !l.paused && l.kind === 'claude-code');
+  if (!waiting.length) return false;
+  // Held for a shutdown: nothing starts there until it's over.
+  if (await machineHold(ctx, machine)) return true;
   const now = ctx.now();
+  const at = now.toISOString();
+  for (const loop of waiting) {
+    const limited = loop.limited!;
+    const room = roomFor(limited, settings, usage, now, has);
+    if ('until' in room) {
+      if (room.until !== limited.until) await ctx.store.putLoop({ ...loop, limited: { ...limited, until: room.until } });
+      continue;
+    }
+    if (!reviveDue(loop, limited, now)) continue;
+    const agent = await ctx.store.getAgent(loop.agentId);
+    const open = Boolean(agent && effectiveState(agent, now.getTime()) !== 'stopped');
+    const resume: LoopResume = {
+      at,
+      by: 'manager',
+      machine,
+      agentId: loop.agentId,
+      sentAt: null,
+      status: null,
+      reason: null,
+      subscription: room.to,
+      auto: true,
+      ...(open || limited.fresh ? { restart: true } : {}),
+      ...(limited.fresh ? { fresh: true } : {}),
+    };
+    await ctx.store.putLoop({ ...loop, resume, limited: { ...limited, until: null, tries: (limited.tries ?? 0) + 1, triedAt: at }, updatedAt: at });
+  }
+  return true;
+}
+
+/**
+ * Asks this PC to restart the sessions of its loops that belong on another subscription, and to
+ * resume those a limit stopped once there's room. Run before the PC's resume orders are made. Whether any loop still
+ * waits for room.
+ */
+export async function placeLoops(ctx: Ctx, machine: string): Promise<boolean> {
+  const settings = await ctx.store.getSubscriptions();
+  const usage = await ctx.store.getSubscriptionUsage();
   const has = await setUpOnMachine(ctx, machine);
+  // Never set up: every loop is on main, and there's nowhere to move one.
+  if (settings) await moveLoops(ctx, machine, settings, usage, has);
+  const loops = (await ctx.store.listLoops(MAX_LOOPS)).filter((l) => l.machine === machine);
+  return reviveLoops(ctx, machine, loops, settings, usage, has);
+}
+
+async function moveLoops(ctx: Ctx, machine: string, settings: SubscriptionsRecord, usage: readonly SubscriptionUsage[], has: (id: string) => boolean): Promise<void> {
+  const now = ctx.now();
   for (let loop of await ctx.store.listLoops(MAX_LOOPS)) {
     if (loop.machine !== machine) continue;
     // A move the manager asked for onto a plan this PC isn't set up for (asked before it checked)
@@ -225,7 +338,11 @@ export async function placeLoops(ctx: Ctx, machine: string): Promise<void> {
     if (!agent || agent.state === 'stopped') continue;
     const at = now.toISOString();
     const resume: LoopResume = { at, by: 'manager', machine, agentId: loop.agentId, sentAt: null, status: null, reason: null, restart: true, subscription: move.to, auto: true, ...(move.stuck ? { force: true } : {}) };
-    await ctx.store.putLoop({ ...loop, resume, updatedAt: at });
+    // Leaving a plan at its cap: should the move come to nothing (its PC shut down, say), it's still resumed later.
+    const current = loop.subscriptionNow?.id ?? MAIN_SUBSCRIPTION;
+    const plan = planSubscriptions(settings).find((s) => s.id === current);
+    const full = fullUntil(usage.find((u) => u.subscription === current), plan ? capOf(plan, settings) : 100, now);
+    await ctx.store.putLoop({ ...(full ? withLimit(loop, at) : loop), resume, updatedAt: at });
   }
 }
 
@@ -359,6 +476,8 @@ export const signInAck: Handler = async (req, ctx) => {
 const PINGS_KEPT = 40;
 /** Readings older than this, and no ping since, and the account is pinged again. */
 const PING_STALE_MS = 6 * 3_600_000;
+/** The same while loops wait for room: a limit can lift before its reset (a renewed plan, more bought). */
+const PING_WAITING_MS = 15 * 60_000;
 /** An order the PC hasn't answered goes again after this. */
 const PING_RESEND_MS = 3 * 60_000;
 /** Past this with no answer, the ping has failed. */
@@ -422,7 +541,7 @@ export const askPing: Handler = async (req, ctx) => {
  * For a heartbeat: the accounts this PC should ping. Besides those asked for, the manager asks for
  * a plan by itself when it has no reading from the last few hours and no ping since, of a PC that can.
  */
-export async function pingOrdersFor(ctx: Ctx, machine: string, test: boolean): Promise<PingOrder[]> {
+export async function pingOrdersFor(ctx: Ctx, machine: string, test: boolean, loopsWaiting = false): Promise<PingOrder[]> {
   if (test) return [];
   const now = ctx.now();
   let { pings, changed } = settlePings(await ctx.store.getPings(), now);
@@ -430,7 +549,7 @@ export async function pingOrdersFor(ctx: Ctx, machine: string, test: boolean): P
   const m = (await ctx.store.listMachines()).find((x) => x.machine === machine && x.kind === 'claude-code');
   if (settings) {
     const usage = await ctx.store.getSubscriptionUsage();
-    const recent = (t: string) => now.getTime() - Date.parse(t) < PING_STALE_MS;
+    const recent = (t: string) => now.getTime() - Date.parse(t) < (loopsWaiting ? PING_WAITING_MS : PING_STALE_MS);
     const notMain = await offMain(ctx);
     for (const sub of planSubscriptions(settings)) {
       if (!canPing(sub.id, m, now, notMain)) continue;

@@ -25,6 +25,8 @@ export interface SessionRecord {
   pid: number | null;
   startedAt: string;
   endedAt: string | null;
+  /** The script agentctl opened its window with (resume.ts): deleted, the window closes when the session ends. */
+  launch?: string;
   details: Record<string, unknown>;
 }
 

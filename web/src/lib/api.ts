@@ -490,6 +490,8 @@ export const api = {
    */
   resumeLoop: (id: string, cancel = false, restart = false, force = false) =>
     request<{ loop: LoopView }>('/loops/resume', { method: 'POST', body: { id, ...(cancel ? { cancel } : {}), ...(restart ? { restart } : {}), ...(restart && force ? { force } : {}) } }),
+  /** Closes a loop's session, whatever it's doing (or, with wait, once its run is over), and starts the loop in a new one. */
+  restartLoopFresh: (id: string, wait = false) => request<{ loop: LoopView }>('/loops/resume', { method: 'POST', body: { id, fresh: true, ...(wait ? {} : { force: true }) } }),
   /** Asks a loop's session, waiting between runs, to start its next run now. */
   runLoopNow: (id: string) => request<{ loop: LoopView; delivery: string }>('/loops/run-now', { method: 'POST', body: { id } }),
   deleteLoop: (id: string) => request<{ ok: true }>('/loops/delete', { method: 'POST', body: { id } }),

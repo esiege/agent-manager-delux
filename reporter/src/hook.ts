@@ -66,6 +66,8 @@ export interface PlanContext {
   claudePid: number | null;
   /** CLAUDE_CODE_ENTRYPOINT, when Claude Code sets it. */
   entrypoint: string | undefined;
+  /** AGENT_MANAGER_LAUNCH: the script that opened its window, when agentctl did. */
+  launch?: string;
   project: (cwd: string) => string;
   branch: (cwd: string) => string | null;
   /** The commit HEAD points at (read from .git, fast). */
@@ -164,6 +166,8 @@ export function planHook(
       pid: ctx.claudePid ?? existing?.pid ?? null,
       startedAt: existing?.startedAt ?? now,
       endedAt: null,
+      // Only a console session's own: one in VS Code may have inherited another's.
+      ...(ctx.launch && surface(ctx.entrypoint) === 'terminal' ? { launch: ctx.launch } : {}),
       details: {
         sessionId: sid,
         model: input.model ?? existing?.details.model ?? null,

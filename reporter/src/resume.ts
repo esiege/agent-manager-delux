@@ -6,11 +6,12 @@
 //
 // A restart is a resume of a session still open, so it takes the loop's model and effort: at a
 // quiet moment between runs, the session's Claude Code process is ended (only it: what it started
-// is left alone), then the session is reopened as above.
+// is left alone), then the session is reopened as above. A fresh one (Restart in the loop's menu)
+// also closes its window, and a new session with a new conversation takes the loop over.
 
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { paths } from './paths';
 import {
   MAIN_SUBSCRIPTION,
@@ -82,6 +83,24 @@ function claudePathLine(claudeDir: string | null): string[] {
   return claudeDir ? [`set "PATH=${claudeDir.replace(/["%\r\n]/g, '')};%PATH%"`] : [];
 }
 
+/**
+ * Puts on the line that runs Claude Code: once the script is gone (forgetLaunch), its window closes
+ * when Claude Code ends. On that same line, since cmd reads a batch file a line at a time.
+ */
+const CLOSE_IF_GONE = ' & if not exist "%AGENT_MANAGER_LAUNCH%" exit';
+/** Tells the session's hooks which script opened its window. */
+const LAUNCH_LINE = 'set "AGENT_MANAGER_LAUNCH=%~f0"';
+
+/** Deletes the script a session's window runs, so the window closes with it. Only a script agentctl wrote. */
+export function forgetLaunch(launch: string | undefined, dir = join(dirname(paths.config()), 'resume')): void {
+  if (!launch || !/\.cmd$/i.test(launch) || resolve(dirname(launch)).toLowerCase() !== resolve(dir).toLowerCase()) return;
+  try {
+    rmSync(launch, { force: true });
+  } catch {
+    // The window stays open, saying its session ended.
+  }
+}
+
 /** The subscription an order opens the session on: the order's, else main. */
 export function orderSubscription(order: { subscription?: string | null }): string {
   const id = order.subscription ?? null;
@@ -133,10 +152,11 @@ export function resumeScript(
     ...inherited.filter((n) => /^CLAUDE(CODE|_CODE_\w+)$/.test(n)).map((n) => `set ${n}=`),
     ...subscriptionLines(subscription, done),
     `title Loop: ${clean(prompt).slice(0, 60)}`,
+    LAUNCH_LINE,
     `cd /d "${clean(session.cwd)}"`,
     ...claudePathLine(claudeDir),
     // `call`, so a claude.cmd (an npm install) comes back here when it ends.
-    `call claude --resume ${session.sessionId}${flags.map((f) => ` ${f}`).join('')} "${clean(prompt)}"`,
+    `call claude --resume ${session.sessionId}${flags.map((f) => ` ${f}`).join('')} "${clean(prompt)}"${CLOSE_IF_GONE}`,
     `set CODE=%ERRORLEVEL%`,
     // The redirect first: "echo 3> file" would redirect stream 3.
     `> "${clean(done)}" echo %CODE%`,
@@ -407,9 +427,9 @@ export async function resumeLoops(
       continue;
     }
     // A stopped session long ended may be on record no more: its conversation, if still there, will do.
-    let session = listSessions().find((s) => s.agentId === order.agentId) ?? (order.restart ? undefined : (forgottenSession(order, findTranscript) ?? undefined));
+    let session = listSessions().find((s) => s.agentId === order.agentId) ?? (order.restart && !order.fresh ? undefined : (forgottenSession(order, findTranscript) ?? undefined));
     if (!session) {
-      await fail(`${config.machine} no longer has a record of the session that ran it${order.restart ? '' : ', and Claude Code there no longer has its conversation'}`);
+      await fail(`${config.machine} no longer has a record of the session that ran it${order.restart && !order.fresh ? '' : ', and Claude Code there no longer has its conversation'}`);
       continue;
     }
     if (!session.endedAt && !order.restart) {
@@ -433,7 +453,7 @@ export async function resumeLoops(
       continue;
     }
     const plain = loopLaunchArgs(order.runSettings, loopSettingsFile(order.runSettings) ? 'settings.json' : null).length === 0;
-    const viaVscode = session.details.surface === 'vscode' && plain && subscription === MAIN_SUBSCRIPTION;
+    const viaVscode = !order.fresh && session.details.surface === 'vscode' && plain && subscription === MAIN_SUBSCRIPTION;
     const claude = viaVscode ? null : launchDeps.claude();
     if (!viaVscode && !claude) {
       await fail(notFoundReason(config.machine));
@@ -449,6 +469,7 @@ export async function resumeLoops(
         await ack(config, { loop: order.loop, machine: config.machine, status: 'waiting', reason: busy });
         continue;
       }
+      forgetLaunch(session.launch);
       const why = await end(session.pid);
       if (why) {
         await fail(why);
@@ -468,8 +489,11 @@ export async function resumeLoops(
     // The extension's link takes no flags, so a loop with its own model and so on opens in a console.
     const flags = launchFlags(dir, key, order.runSettings);
     // The extension's link can't set a subscription's token either.
-    const inVscode = session.details.surface === 'vscode' && flags.length === 0 && subscription === MAIN_SUBSCRIPTION;
-    const script = inVscode
+    // Nor can it start a new conversation by itself.
+    const inVscode = !order.fresh && session.details.surface === 'vscode' && flags.length === 0 && subscription === MAIN_SUBSCRIPTION;
+    const script = order.fresh
+      ? newLoopScript(session.cwd, newLoopPrompt(safeLoopName(order.name), order.cadenceSeconds ?? 1800), done, Object.keys(process.env), [...flags, ...chromeFlags()], subscription, claude ? dirname(claude) : null)
+      : inVscode
       ? vscodeResumeScript(session, resumePrompt(order), done, Object.keys(process.env))
       : resumeScript(session, resumePrompt(order), done, Object.keys(process.env), [...flags, ...chromeFlags()], subscription, claude ? dirname(claude) : null);
     const command = script ? resumeCommand(file, process.platform, inVscode) : null;
@@ -504,7 +528,7 @@ export async function resumeLoops(
       await fails(order)(`Claude Code started but ended at once (exit code ${code || '?'}); its window on ${config.machine} shows what it said`);
       continue;
     }
-    logLine(`resume: reopened ${sessionId} for ${order.name}${inVscode ? ' in VS Code' : ''}`);
+    logLine(order.fresh ? `resume: opened a new session for ${order.name}, in place of ${sessionId}` : `resume: reopened ${sessionId} for ${order.name}${inVscode ? ' in VS Code' : ''}`);
     await ack(config, { loop: order.loop, machine: config.machine, status: 'opened' });
   }
 }
@@ -530,9 +554,10 @@ export function newLoopScript(cwd: string, prompt: string, done: string, inherit
     ...inherited.filter((n) => /^CLAUDE(CODE|_CODE_\w+)$/.test(n)).map((n) => `set ${n}=`),
     ...subscriptionLines(subscription, done),
     `title Loop: ${clean(prompt).slice(0, 60)}`,
+    LAUNCH_LINE,
     `cd /d "${clean(cwd)}"`,
     ...claudePathLine(claudeDir),
-    `call claude${flags.map((f) => ` ${f}`).join('')} "${clean(prompt)}"`,
+    `call claude${flags.map((f) => ` ${f}`).join('')} "${clean(prompt)}"${CLOSE_IF_GONE}`,
     `set CODE=%ERRORLEVEL%`,
     `> "${clean(done)}" echo %CODE%`,
     'if not "%CODE%"=="0" (echo. & echo Claude Code ended with code %CODE%. & pause)',

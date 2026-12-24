@@ -1,10 +1,11 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { LoopResumeOrder } from '@agent-manager-delux/shared';
 import type { Config } from '../src/config';
-import { launchDeps, newLoopScript, resumeLoops, resumeScript, startLoops } from '../src/resume';
+import { forgetLaunch, launchDeps, newLoopScript, resumeLoops, resumeScript, startLoops } from '../src/resume';
 import { writeSession, type SessionRecord } from '../src/sessions';
 
 const SID = '5d0c2f8e-7a41-4c1e-9b7e-2f4f3c1d9a10';
@@ -74,6 +75,43 @@ describe('what a launch needs, checked before a restart ends anything', () => {
     await startLoops(config, [newOrder], async (c) => void opened.push(c.args.join(' ')), 0, sessions);
     expect(opened).toHaveLength(1);
     expect(readFileSync(join(home, 'resume', 'new-d1.cmd'), 'utf8')).toContain('set "AGENT_MANAGER_SUBSCRIPTION=jls"');
+  });
+
+  it.runIf(process.platform === 'win32')('restarts in a new session, in a console even from VS Code, closing the old one', async () => {
+    Object.assign(launchDeps, { hasToken: () => true, claude: () => 'C:\\claude\\claude.exe', setUpCli: () => true });
+    const { opened, ended, log } = await run({ ...order, fresh: true, force: true }, 'vscode');
+    expect(ended).toEqual([4242]);
+    expect(opened).toHaveLength(1);
+    const script = readdirSync(join(home, 'resume')).find((n) => /^l1-\w+\.cmd$/.test(n))!;
+    const text = readFileSync(join(home, 'resume', script), 'utf8');
+    expect(text).toContain('"/loop 20m Run the Agent Manager loop named Bot loop.');
+    expect(text).not.toContain('--resume');
+    expect(log).toContain('opened a new session for Bot loop');
+  });
+
+  it("deletes only launch scripts of its own", () => {
+    const dir = join(home, 'resume');
+    mkdirSync(dir);
+    for (const f of [join(dir, 'a.cmd'), join(dir, 'a.exit'), join(home, 'b.cmd')]) writeFileSync(f, '');
+    forgetLaunch(join(dir, 'a.exit'), dir);
+    forgetLaunch(join(home, 'b.cmd'), dir);
+    forgetLaunch(undefined, dir);
+    expect(existsSync(join(dir, 'a.exit')) && existsSync(join(home, 'b.cmd')) && existsSync(join(dir, 'a.cmd'))).toBe(true);
+    forgetLaunch(join(dir, 'a.cmd'), dir);
+    expect(existsSync(join(dir, 'a.cmd'))).toBe(false);
+  });
+
+  // Run for real: the stand-in claude deletes the script, as a restart does before it ends the session.
+  it.runIf(process.platform === 'win32')('closes the window when its script is gone, without the pause for a failure', () => {
+    const file = join(home, 'w.cmd');
+    const done = join(home, 'w.exit');
+    writeFileSync(join(home, 'claude.cmd'), '@echo off\r\ndel "%AGENT_MANAGER_LAUNCH%"\r\nexit /b 1\r\n');
+    writeFileSync(file, newLoopScript(home, 'go', done, []));
+    // /k, as the start command runs it: the window stays unless the script itself exits.
+    const r = spawnSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/k', file], { env: { ...process.env, PATH: `${home};${process.env.PATH}` }, input: 'echo STILL-OPEN\r\nexit\r\n', encoding: 'utf8', timeout: 10_000 });
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(done)).toBe(false);
+    expect(r.stdout).not.toContain('STILL-OPEN');
   });
 
   it.runIf(process.platform === 'win32')('needs no Claude Code of its own for a main session that goes back to VS Code', async () => {
