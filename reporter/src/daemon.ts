@@ -13,8 +13,8 @@ import { checkInbox } from './inbox';
 import { paths } from './paths';
 import { claudeCodeState, maybeUpdateClaude } from './claudeUpdate';
 import { agentctlState, fileSha256, selfUpdate, settleAttempt, shouldUpdate } from './selfupdate';
-import { isAlive } from './proc';
-import { resumeLoops, startLoops } from './resume';
+import { isAlive, processTable } from './proc';
+import { goneSessions, resumeLoops, startLoops } from './resume';
 import { signInAccounts } from './signin';
 import { askForApprovals } from './approvals';
 import { pingAccounts } from './ping';
@@ -93,15 +93,28 @@ function fullReport(config: Config, s: SessionRecord, state: ReportInput['state'
 }
 
 /**
+ * Sessions whose PID was reused while no heartbeat ran (a reboot) look alive: found once as it
+ * starts, since from then on each beat sees a window close.
+ */
+let reused: Set<string> | null = null;
+
+function findReused(): Set<string> {
+  if (!listSessions().some((s) => !s.endedAt && s.pid !== null)) return new Set();
+  return new Set(goneSessions(listSessions(), processTable()).map((s) => s.sessionId));
+}
+
+/**
  * One beat: notice closed windows, then send the list of live sessions, and how busy the PC is.
  * Gives how many sessions are live, and whether loops of this PC wait for an account to have room.
  */
 export async function beat(config: Config, runningSha: string | null = null, system?: SystemUsage): Promise<{ live: number; loopsWaiting: boolean }> {
   const now = new Date().toISOString();
   const live: SessionRecord[] = [];
+  const gone = reused;
+  if (gone) reused = new Set();
   for (const s of listSessions()) {
     if (s.endedAt) continue;
-    if (s.pid !== null && !isAlive(s.pid)) {
+    if (s.pid !== null && (gone?.has(s.sessionId) || !isAlive(s.pid))) {
       // The window closed without a SessionEnd hook.
       writeSession({ ...s, endedAt: now });
       for (const sub of listSubagents(s.sessionId)) removeSubagent(s.sessionId, sub.subagentId);
@@ -187,12 +200,21 @@ export async function runDaemon(): Promise<void> {
 
   let idleSince: number | null = null;
   let lastPrune = 0;
+  let checkedReused = false;
   for (;;) {
     writeJsonFile(paths.daemon(), { pid: process.pid, beatAt: new Date().toISOString() } satisfies DaemonState);
     try {
       if (runningSha) settleAttempt(runningSha);
       const config = loadConfig();
       writeMachineName(config.machine);
+      if (!checkedReused) {
+        checkedReused = true;
+        try {
+          reused = findReused();
+        } catch (e) {
+          logLine(`heartbeat: could not check for sessions a reboot closed: ${(e as Error).message}`);
+        }
+      }
       const sessions = listSessions().flatMap((s) => (!s.endedAt && s.pid ? [{ pid: s.pid, agentId: s.agentId, name: s.name, project: s.project }] : []));
       const system = await measureSystem(sessions).catch((e: Error) => {
         logLine(`heartbeat: could not measure this PC: ${e.message}`);

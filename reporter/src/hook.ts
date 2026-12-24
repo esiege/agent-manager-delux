@@ -164,6 +164,7 @@ export function planHook(
       project,
       cwd,
       pid: ctx.claudePid ?? existing?.pid ?? null,
+      ...(ctx.claudePid ? { pidAt: now } : existing?.pidAt ? { pidAt: existing.pidAt } : {}),
       startedAt: existing?.startedAt ?? now,
       endedAt: null,
       // Only a console session's own: one in VS Code may have inherited another's.

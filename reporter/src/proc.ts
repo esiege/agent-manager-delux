@@ -16,6 +16,8 @@ export interface Proc {
   pid: number;
   ppid: number;
   name: string;
+  /** When it started (ms), where the PC says (Windows). */
+  startedAt?: number;
 }
 
 /** Every process by PID. Slow on Windows (about a second): only for commands and the heartbeat, never hooks. */
@@ -28,13 +30,13 @@ export function processTable(): Map<number, Proc> {
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.Name)" }',
+        'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CreationDate | ForEach-Object { $at = if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }; "$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.Name)`t$at" }',
       ],
       { encoding: 'utf8', windowsHide: true, timeout: 15_000 },
     );
     for (const line of out.split(/\r?\n/)) {
-      const [pid, ppid, name] = line.split('\t');
-      if (pid && ppid) table.set(Number(pid), { pid: Number(pid), ppid: Number(ppid), name: name ?? '' });
+      const [pid, ppid, name, at] = line.split('\t');
+      if (pid && ppid) table.set(Number(pid), { pid: Number(pid), ppid: Number(ppid), name: name ?? '', ...(Number(at) > 0 ? { startedAt: Number(at) } : {}) });
     }
   } else {
     const out = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,comm='], { encoding: 'utf8', timeout: 15_000 });

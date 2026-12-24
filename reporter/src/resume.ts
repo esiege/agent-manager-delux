@@ -366,6 +366,34 @@ function activityOf(session: SessionRecord, now = Date.now()): SessionActivity {
   return { runGoing: Boolean(context.loop), helpers: helpers.length, oldestHelper: oldest, transcriptStillMs: still };
 }
 
+/** Clocks and records are only so exact: a process this much newer than its session's last sign is another. */
+const REUSED_MS = 60_000;
+
+/**
+ * Whether a session's PID now belongs to something else: after a reboot Windows gives the numbers
+ * out again, to any program, another loop's Claude Code included. `knownAt` is when the process was
+ * last known to be the session's (ms).
+ */
+export function pidReused(p: Proc, knownAt: number | null): boolean {
+  if (!looksLikeClaude(p.name)) return true;
+  return knownAt !== null && p.startedAt !== undefined && p.startedAt > knownAt + REUSED_MS;
+}
+
+/** When the session's process was last known to be its own; older records go by its transcript's last line. */
+export function pidKnownAt(session: SessionRecord): number | null {
+  if (session.pidAt) return Date.parse(session.pidAt);
+  const transcript = readContext(session.sessionId).usagePath;
+  return transcript ? changedAt(transcript) : null;
+}
+
+/** The sessions on record as open whose process is gone and its PID reused, so it looks alive. */
+export function goneSessions(sessions: SessionRecord[], table: Map<number, Proc>, knownAt: (s: SessionRecord) => number | null = pidKnownAt): SessionRecord[] {
+  return sessions.filter((s) => {
+    const p = !s.endedAt && s.pid !== null ? table.get(s.pid) : undefined;
+    return p !== undefined && pidReused(p, knownAt(s));
+  });
+}
+
 export interface EndDeps {
   table: () => Map<number, Proc>;
   alive: (pid: number) => boolean;
@@ -385,13 +413,14 @@ const endDeps: EndDeps = {
 
 /**
  * Ends a session's Claude Code process, and only it: its shells, servers and builds are left alone.
- * Null once it's gone, else why not. A PID that's no longer Claude Code's is never touched.
+ * Null once it's gone, else why not. A PID that's been reused is never touched: the session is gone already.
  */
-export async function endClaude(pid: number | null, deps: EndDeps = endDeps): Promise<string | null> {
+export async function endClaude(pid: number | null, deps: EndDeps = endDeps, knownAt: number | null = null): Promise<string | null> {
   if (pid === null) return 'agentctl has no process on record for its session';
   if (!deps.alive(pid)) return null;
   const p = deps.table().get(pid);
-  if (!p || pid === deps.self || !looksLikeClaude(p.name)) return `Its process (${pid}) isn't Claude Code any more: left alone`;
+  if (!p) return deps.alive(pid) ? `Couldn't tell what its process (${pid}) is: left alone` : null;
+  if (pid === deps.self || pidReused(p, knownAt)) return null;
   try {
     deps.kill(pid);
   } catch (e) {
@@ -411,7 +440,7 @@ export async function resumeLoops(
   orders: LoopResumeOrder[] | undefined,
   open = spawnWindow,
   settleMs = SETTLE_MS,
-  end: (pid: number | null) => Promise<string | null> = endClaude,
+  end: (pid: number | null, knownAt: number | null) => Promise<string | null> = (pid, knownAt) => endClaude(pid, endDeps, knownAt),
   activity: (s: SessionRecord) => SessionActivity = activityOf,
   findTranscript: (sessionId: string) => string | null = transcriptOf,
 ): Promise<void> {
@@ -470,7 +499,7 @@ export async function resumeLoops(
         continue;
       }
       forgetLaunch(session.launch);
-      const why = await end(session.pid);
+      const why = await end(session.pid, pidKnownAt(session));
       if (why) {
         await fail(why);
         continue;

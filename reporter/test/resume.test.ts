@@ -17,6 +17,7 @@ import {
   resumeScript,
   safeLoopName,
   sessionBusy,
+  goneSessions,
   helperLive,
   helperTranscript,
   transcriptCwd,
@@ -78,13 +79,33 @@ describe('restart', () => {
     expect(await endClaude(10, d)).toBeNull();
     expect(await endClaude(11, d)).toBeNull();
     expect(killed).toEqual([10, 11]);
-    // A PID that's been reused by something else, or is this heartbeat, is left alone.
-    expect(await endClaude(12, d)).toMatch(/isn't Claude Code/);
-    expect(await endClaude(99, d)).toMatch(/isn't Claude Code/);
+    // A PID reused by something else (after a reboot), or by this heartbeat: left alone, and the session is gone.
+    expect(await endClaude(12, d)).toBeNull();
+    expect(await endClaude(99, d)).toBeNull();
     expect(killed).toEqual([10, 11]);
     // Already gone: nothing to do. No PID on record: can't.
     expect(await endClaude(10, d)).toBeNull();
     expect(await endClaude(null, d)).toMatch(/no process on record/);
+  });
+
+  it('takes a PID reused after a reboot as a session gone, even by another Claude Code', async () => {
+    const seen = Date.parse('2026-12-24T07:33:42Z');
+    const table = new Map([
+      [10, { pid: 10, ppid: 1, name: 'claude.exe', startedAt: seen + 3 * 3_600_000 }],
+      [11, { pid: 11, ppid: 1, name: 'claude.exe', startedAt: seen - 2_000 }],
+      [12, { pid: 12, ppid: 1, name: 'Wispr Flow.exe', startedAt: seen + 3 * 3_600_000 }],
+    ]);
+    const { d, killed } = deps({ 10: 'claude.exe', 11: 'claude.exe', 12: 'Wispr Flow.exe' });
+    const real = { ...d, table: () => table };
+    expect(await endClaude(10, real, seen)).toBeNull();
+    expect(await endClaude(12, real, seen)).toBeNull();
+    expect(killed).toEqual([]);
+    expect(await endClaude(11, real, seen)).toBeNull();
+    expect(killed).toEqual([11]);
+
+    const record = (pid: number | null, endedAt: string | null = null): SessionRecord => ({ sessionId: `s${pid}`, agentId: `pc/claude/s${pid}`, name: 'Loop', project: 'game', cwd: '.', pid, pidAt: new Date(seen).toISOString(), startedAt: '', endedAt, details: {} });
+    expect(goneSessions([record(10), record(11), record(12), record(13), record(null)], table).map((s) => s.pid)).toEqual([10, 12]);
+    expect(goneSessions([record(12, 'ended')], table)).toEqual([]);
   });
 
   it("says so when the process won't end", async () => {

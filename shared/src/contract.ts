@@ -3040,6 +3040,11 @@ export interface LoopSetAllInput {
    * before), at a quiet moment between its runs, so it runs with them. Can be given on its own.
    */
   restart?: boolean;
+  /**
+   * Restarts every one that isn't paused, as Restart loop on its card does: its session is closed,
+   * now or once its run is over, and the loop starts in a new one.
+   */
+  restartAll?: 'now' | 'after-run';
 }
 
 export interface LoopSetAllResponse {
@@ -3050,6 +3055,8 @@ export interface LoopSetAllResponse {
   restarting: number;
   /** How many ended sessions Resume all asked their PCs to reopen. */
   reopening?: number;
+  /** How many restart in a new session (restartAll). */
+  renewing?: number;
 }
 
 /** POST /api/v1/loops/cadence, as the owner: one cadence for every loop of a project. */

@@ -23,6 +23,8 @@ export interface SessionRecord {
   cwd: string;
   /** The Claude Code process, used by the heartbeat to notice closed windows. */
   pid: number | null;
+  /** When that process was last seen to be this session's: one started later has reused its PID. */
+  pidAt?: string;
   startedAt: string;
   endedAt: string | null;
   /** The script agentctl opened its window with (resume.ts): deleted, the window closes when the session ends. */

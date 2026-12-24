@@ -185,7 +185,7 @@ Release settings set when each project releases and how its version goes up. Rel
 <summary><picture><img src="Docs/assets/tab-loops.svg" alt="Loops: Work your agents repeat on a schedule, with a timer to the next run." width="880" align="top"></picture></summary>
 <br>
 
-Each loop's card shows whether it's running or waiting, what its last run did, how long its runs take, and the effort points it finishes per hour of runs. Open one to edit its instructions, leave a comment for the agent, or see its queue, runs and finished work. Run now starts the next run without waiting for the timer, a yellow ! lists the questions the loop has for you, and Set all loops changes the cadence, model or effort of every loop at once, or pauses, resumes or reopens them all.
+Each loop's card shows whether it's running or waiting, what its last run did, how long its runs take, and the effort points it finishes per hour of runs. Open one to edit its instructions, leave a comment for the agent, or see its queue, runs and finished work. Run now starts the next run without waiting for the timer, a yellow ! lists the questions the loop has for you, and Set all loops changes the cadence, model or effort of every loop at once, or pauses, resumes, reopens or restarts them all.
 
 The Model button on a card sets the loop's own model, effort, fast mode and when it compacts. A running session keeps the model and effort it started with, so the button shows an orange dot while the loop's last run used something else. Save and restart waits for a quiet moment between runs. Then it ends the loop's session and reopens it with the new settings, in a console window on its PC. This needs messages turned on there.
 

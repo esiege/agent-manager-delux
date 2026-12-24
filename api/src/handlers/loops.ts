@@ -1374,7 +1374,8 @@ export const setProjectCadence: Handler = async (req, ctx) => {
 /**
  * POST /api/v1/loops/set-all: the owner sets the same cadence, model, effort or pause on many loops
  * at once (Set all loops on the Loops tab), each as its card would. With restart, an open session
- * whose model or effort changed restarts between its runs to take them.
+ * whose model or effort changed restarts between its runs to take them. With restartAll, every one
+ * not paused restarts in a new session.
  */
 export const setAllLoops: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
@@ -1388,6 +1389,7 @@ export const setAllLoops: Handler = async (req, ctx) => {
   let changed = 0;
   let restarting = 0;
   let reopening = 0;
+  let renewing = 0;
   for (const before of found) {
     let loop = before;
     if (input.cadenceSeconds !== undefined) loop = await ownerCadence(ctx, loop, input.cadenceSeconds, owner.login, at);
@@ -1404,7 +1406,17 @@ export const setAllLoops: Handler = async (req, ctx) => {
     // run with them yet, whether they changed now or earlier, unless a restart is already on its way.
     const pending = Boolean(loop.runSettingsAt && !(loop.runSettingsAppliedAt && loop.runSettingsAppliedAt >= loop.runSettingsAt));
     const ordered = Boolean(loop.resume && loop.resume.status === null);
-    if (input.restart && pending && !ordered && loop.kind === 'claude-code') {
+    // Restart all: each in a new session, as its card's Restart loop. A paused one stays as it is,
+    // and one already on its way isn't asked again, unless it's to happen sooner.
+    const renew = Boolean(input.restartAll) && loop.kind === 'claude-code' && !(input.paused ?? loop.paused);
+    if (renew) {
+      const now = input.restartAll === 'now';
+      if (!(ordered && loop.resume!.fresh && (loop.resume!.force || !now))) {
+        loop = withResume(loop, await resumeFor(ctx, loop, owner.login, at, true, now, true));
+        if (loop.resume!.status !== 'failed') renewing++;
+      }
+    }
+    if (!renew && input.restart && pending && !ordered && loop.kind === 'claude-code') {
       const agent = await ctx.store.getAgent(loop.agentId);
       if (agent && agent.state !== 'stopped') {
         loop = withResume(loop, await resumeFor(ctx, loop, owner.login, at, true, false));
@@ -1413,7 +1425,7 @@ export const setAllLoops: Handler = async (req, ctx) => {
     }
     // Resume all also reopens a session that ended (after a restart of its PC, say), as its card's
     // Resume does, unless a resume is already on its way.
-    if (input.paused === false && !ordered && loop.kind === 'claude-code') {
+    if (!renew && input.paused === false && !ordered && loop.kind === 'claude-code') {
       const agent = await ctx.store.getAgent(loop.agentId);
       const state = agent ? effectiveState(agent, ctx.now().getTime()) : 'stopped';
       if (!isRunning(state)) {
@@ -1432,7 +1444,7 @@ export const setAllLoops: Handler = async (req, ctx) => {
     await ctx.store.putLoop(saved);
     loops.push(saved);
   }
-  const body: LoopSetAllResponse = { loops: await view(ctx, loops), changed, restarting, reopening };
+  const body: LoopSetAllResponse = { loops: await view(ctx, loops), changed, restarting, reopening, renewing };
   return ok(body);
 };
 

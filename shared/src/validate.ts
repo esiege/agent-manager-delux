@@ -1267,8 +1267,13 @@ export function validateLoopSetAll(body: unknown): Result<LoopSetAllInput> {
     const paused = r.optionalBool('paused');
     if (paused !== undefined) value.paused = paused;
     if (r.optionalBool('restart')) value.restart = true;
-    if (value.cadenceSeconds === undefined && value.model === undefined && value.effort === undefined && value.paused === undefined && !value.restart) {
-      throw new Invalid('Give at least one of cadenceSeconds, model, effort, paused or restart');
+    const all = r.get('restartAll');
+    if (all !== undefined && all !== null) {
+      if (all !== 'now' && all !== 'after-run') throw new Invalid('restartAll must be now or after-run');
+      value.restartAll = all;
+    }
+    if (value.cadenceSeconds === undefined && value.model === undefined && value.effort === undefined && value.paused === undefined && !value.restart && !value.restartAll) {
+      throw new Invalid('Give at least one of cadenceSeconds, model, effort, paused, restart or restartAll');
     }
     return value;
   });

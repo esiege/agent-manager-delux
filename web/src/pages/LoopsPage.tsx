@@ -3046,6 +3046,7 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
   const [effort, setEffort] = useState<string | null>(null);
   const [running, setRunning] = useState<'keep' | 'pause' | 'resume'>('keep');
   const [restart, setRestart] = useState(true);
+  const [renew, setRenew] = useState<'keep' | 'after-run' | 'now'>('keep');
   const [busy, setBusy] = useState(false);
   const read = typed.trim() ? parseCadenceInput(typed) : null;
   const seconds = read && 'seconds' in read ? read.seconds : null;
@@ -3059,9 +3060,14 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
   const settings = model !== null || effort !== null;
   // Open sessions whose saved model or effort they don't run with yet: a restart alone puts it in.
   const waiting = loops.filter(settingsWaiting).length;
-  const restarts = restart && (settings || waiting > 0);
-  const onlyRestart = Object.keys(change).length === 0 && restarts;
-  const ready = (Object.keys(change).length > 0 || restarts) && !cadenceError;
+  // Restart all: a new session for each loop not paused (or being resumed here); it takes the model and effort too.
+  const renewed = renew === 'keep' || running === 'pause' ? [] : loops.filter((l) => l.kind === 'claude-code' && (!l.paused || running === 'resume'));
+  const renews = renewed.length > 0;
+  const renewPcs = [...new Set(renewed.map((l) => l.machine))];
+  const cutOff = renew === 'now' ? renewed.filter((l) => loopRunGoing(l, Date.now())).length : 0;
+  const restarts = !renews && restart && (settings || waiting > 0);
+  const onlyRestart = Object.keys(change).length === 0 && (restarts || renews);
+  const ready = (Object.keys(change).length > 0 || restarts || renews) && !cadenceError;
   const paused = loops.filter((l) => l.paused).length;
   // Sessions that ended (a PC restart, say): Resume all reopens them, as each card's Resume does.
   const ended = loops.filter((l) => l.kind === 'claude-code' && !(l.agentState === 'working' || l.agentState === 'waiting' || l.agentState === 'idle') && !(l.resume && l.resume.status === null)).length;
@@ -3073,19 +3079,23 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
     setEffort(null);
     setRunning('keep');
     setRestart(true);
+    setRenew('keep');
   };
   const apply = async () => {
     if (!ready) return;
     setBusy(true);
     try {
-      const res = await api.setAllLoops({ ids: loops.map((l) => l.id), ...change, ...(restarts ? { restart: true } : {}) });
+      const res = await api.setAllLoops({ ids: loops.map((l) => l.id), ...change, ...(restarts ? { restart: true } : {}), ...(renews && renew !== 'keep' ? { restartAll: renew } : {}) });
       const notes = [
         ...(onlyRestart ? [] : [`${res.changed} of ${loops.length} loops changed`]),
         ...(seconds !== null ? ['their agents are told to reschedule'] : []),
         ...(res.reopening ? [`${res.reopening} ended ${res.reopening === 1 ? 'session reopens' : 'sessions reopen'} on ${res.reopening === 1 ? 'its PC' : 'their PCs'}`] : []),
+        ...(renews
+          ? [res.renewing ? `${res.renewing} ${res.renewing === 1 ? 'loop restarts' : 'loops restart'} in a new session${renew === 'now' ? ' within a minute or so' : ' once no run is going'}` : 'no other loop restarts: each is on its way already, or has no account with room']
+          : []),
         ...(res.restarting
           ? [`${res.restarting} ${res.restarting === 1 ? 'session restarts' : 'sessions restart'} between runs to use its model and effort`]
-          : settings || onlyRestart
+          : !renews && (settings || onlyRestart)
             ? ['no open session restarts: each uses the model and effort the next time it starts or resumes']
             : []),
       ];
@@ -3148,7 +3158,7 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
               onChange={setEffort}
             />
           </Group>
-          {(settings || waiting > 0) && (
+          {!renews && (settings || waiting > 0) && (
             <Checkbox
               label="Restart their open sessions between runs, so they use the model and effort now"
               description={
@@ -3179,12 +3189,39 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
               A paused loop does nothing at its runs until it's resumed.
             </Text>
           </Stack>
+          <Stack gap={4}>
+            <Text size="sm" fw={500}>
+              Restart
+            </Text>
+            <SegmentedControl
+              aria-label="Restart them all"
+              value={running === 'pause' ? 'keep' : renew}
+              disabled={running === 'pause'}
+              onChange={(v) => setRenew(v as typeof renew)}
+              data={[
+                { value: 'keep', label: 'Leave as is' },
+                { value: 'after-run', label: 'After their runs' },
+                { value: 'now', label: 'Restart all now' },
+              ]}
+            />
+            <Text size="xs" c="dimmed">
+              {renews
+                ? `${renewed.length} ${renewed.length === 1 ? 'loop starts' : 'loops start'} in a new session with a new conversation, each in a console window on ${renewPcs.join(', ')}. Instructions, queue, comments and history stay.`
+                : 'Closes each session and starts the loop in a new one.'}
+              {paused > 0 && running === 'keep' ? ' Paused loops are left alone.' : ''}
+            </Text>
+            {cutOff > 0 && (
+              <Text size="xs" c="orange">
+                {cutOff} {cutOff === 1 ? 'has a run' : 'have runs'} going: restarting now cuts {cutOff === 1 ? 'it' : 'them'} off, and what's not committed stays in the folder unfinished.
+              </Text>
+            )}
+          </Stack>
           <Group justify="flex-end">
             <Button variant="default" onClick={close}>
               Cancel
             </Button>
             <Button loading={busy} disabled={!ready} onClick={() => void apply()}>
-              {onlyRestart ? `Restart ${waiting} ${waiting === 1 ? 'session' : 'sessions'}` : `Set ${loops.length} ${loops.length === 1 ? 'loop' : 'loops'}`}
+              {onlyRestart ? (renews ? `Restart ${renewed.length} ${renewed.length === 1 ? 'loop' : 'loops'}` : `Restart ${waiting} ${waiting === 1 ? 'session' : 'sessions'}`) : `Set ${loops.length} ${loops.length === 1 ? 'loop' : 'loops'}`}
             </Button>
           </Group>
         </Stack>

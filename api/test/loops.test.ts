@@ -593,6 +593,27 @@ describe('loops', () => {
     expect((await owner(setAllLoops, '/api/v1/loops/set-all', { ids: ['f'.repeat(32)], paused: true })).status).toBe(404);
   });
 
+  it('restarts them all in new sessions, now or after their runs, leaving paused ones', async () => {
+    const a = (await run({ cadenceSeconds: 3600 })).stored;
+    const b = (await run({ name: 'Level pass', cadenceSeconds: 120 })).stored;
+    const setAll = async (body: Record<string, unknown>) => owner(setAllLoops, '/api/v1/loops/set-all', { ids: [a.id, b.id], ...body });
+    const resumes = async () => [(await ctx.store.getLoop(a.id))!.resume, (await ctx.store.getLoop(b.id))!.resume];
+    await owner(updateLoop, '/api/v1/loops/update', { id: b.id, paused: true });
+    expect((await setAll({ restartAll: 'after-run' })).body).toMatchObject({ changed: 1, renewing: 1, restarting: 0 });
+    const [first, left] = await resumes();
+    expect(first).toMatchObject({ fresh: true, restart: true, status: null });
+    expect(first!.force).toBeUndefined();
+    expect(left ?? null).toBeNull();
+    // On its way: not asked twice, but now is sooner than after its run.
+    expect((await setAll({ restartAll: 'after-run' })).body).toMatchObject({ changed: 0, renewing: 0 });
+    expect((await setAll({ restartAll: 'now' })).body).toMatchObject({ changed: 1, renewing: 1 });
+    expect((await resumes())[0]).toMatchObject({ fresh: true, force: true });
+    // With Resume all, the paused one too, with one order each.
+    expect((await setAll({ restartAll: 'now', paused: false })).body).toMatchObject({ renewing: 1, reopening: 0 });
+    expect((await ctx.store.getLoop(b.id))!).toMatchObject({ paused: false, resume: { fresh: true, force: true } });
+    expect((await setAll({ restartAll: 'soon' })).status).toBe(400);
+  });
+
   it('reopens ended sessions on Resume all, as each card\'s Resume does, once', async () => {
     const a = (await run({ cadenceSeconds: 3600 })).stored;
     await send({ state: 'stopped' });
