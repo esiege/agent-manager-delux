@@ -3,8 +3,11 @@
 // It has no effort field: an agent estimates the points of a task added without them (agentctl
 // tasks estimate). An "Effort: 3" line in the text still sets them.
 // Pictures pasted into the text (or added with Add pictures) go on the task once it's added.
+// On a phone it fills the screen, with the fields stacked and Add task right under them, so the
+// button stays above the keyboard.
 
-import { Button, Group, Modal, Select, Stack, Text, Textarea } from '@mantine/core';
+import { Button, Flex, Group, Modal, Select, Stack, Text, Textarea } from '@mantine/core';
+import { useMediaQuery } from '@mantine/hooks';
 import { useEffect, useMemo, useState } from 'react';
 import { TASK_LIMITS, TASK_PRIORITIES, TASK_PRIORITY_LABEL, type Task, type TaskPriority } from '@agent-manager-delux/shared';
 import { api } from '../lib/api';
@@ -40,6 +43,9 @@ export function NewTask({
   initialText?: string;
   onAdded: (t: Task) => void;
 }) {
+  const phone = useMediaQuery('(max-width: 36em)', false, { getInitialValueInEffect: false });
+  // 16px text on a phone: iOS zooms the page into a field with anything smaller.
+  const fieldSize = phone ? 'md' : 'sm';
   const [text, setText] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('normal');
   /** The project picked in the dialog: the one it opened for, until another is chosen. */
@@ -111,14 +117,19 @@ export function NewTask({
   };
 
   return (
-    <Modal opened={opened} onClose={dismiss} title={loop ? `New task for ${loop.label}` : 'New task'} size="lg">
+    <Modal opened={opened} onClose={dismiss} title={loop ? `New task for ${loop.label}` : 'New task'} size="lg" fullScreen={phone}>
       <Stack gap="sm">
         <Textarea
           aria-label="The task"
-          placeholder={'What needs doing? The first line is the title, the rest the description.\nSay "Kind: art" or "Group: Sprint 24" on a line of its own to set those. Paste a screenshot to attach it.'}
+          placeholder={
+            phone
+              ? 'What needs doing? The first line is the title, the rest the description.'
+              : 'What needs doing? The first line is the title, the rest the description.\nSay "Kind: art" or "Group: Sprint 24" on a line of its own to set those. Paste a screenshot to attach it.'
+          }
+          size={fieldSize}
           autosize
-          minRows={5}
-          maxRows={16}
+          minRows={phone ? 4 : 5}
+          maxRows={phone ? 8 : 16}
           value={text}
           maxLength={TASK_LIMITS.bodyLength}
           onChange={(e) => setText(e.currentTarget.value)}
@@ -131,14 +142,16 @@ export function NewTask({
           onPaste={pasteImages(addPictures, saving)}
           data-autofocus
         />
-        <PictureRow pictures={pictures} onAdd={addPictures} onRemove={removePicture} disabled={saving} />
-        <Text size="xs" c="dimmed">
-          {loop
-            ? `Ctrl+Enter adds it to ${project ?? 'the project'}'s tasks, owned by ${loop.label}: its runs see it among the tasks it owns.`
-            : 'Ctrl+Enter adds it. Agents pick it up with agentctl tasks list.'}
-        </Text>
-        <Group justify="space-between" align="flex-end" wrap="nowrap" gap="md">
-          <Group align="flex-end" wrap="nowrap" gap="sm">
+        <PictureRow pictures={pictures} onAdd={addPictures} onRemove={removePicture} disabled={saving} touch={phone} />
+        {!phone && (
+          <Text size="xs" c="dimmed">
+            {loop
+              ? `Ctrl+Enter adds it to ${project ?? 'the project'}'s tasks, owned by ${loop.label}: its runs see it among the tasks it owns.`
+              : 'Ctrl+Enter adds it. Agents pick it up with agentctl tasks list.'}
+          </Text>
+        )}
+        <Flex direction={phone ? 'column' : 'row'} justify="space-between" align={phone ? 'stretch' : 'flex-end'} gap="md">
+          <Group align="flex-end" wrap="nowrap" gap="sm" grow={phone} preventGrowOverflow={false}>
             {!loop && (
               <Select
                 label="Project"
@@ -146,8 +159,10 @@ export function NewTask({
                 value={target ?? chosen}
                 onChange={(v) => v && setChosen(v)}
                 allowDeselect={false}
-                searchable
-                w={220}
+                // Searching would bring up the keyboard over the list.
+                searchable={!phone}
+                size={fieldSize}
+                w={phone ? undefined : 220}
               />
             )}
             <Select
@@ -156,18 +171,22 @@ export function NewTask({
               value={priority}
               onChange={(v) => setPriority((v as TaskPriority | null) ?? 'normal')}
               allowDeselect={false}
-              w={150}
+              size={fieldSize}
+              w={phone ? undefined : 150}
             />
           </Group>
           <Group justify="flex-end" gap="xs">
-            <Button variant="default" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button onClick={() => void add()} loading={saving} disabled={!draft || !target}>
+            {/* On a phone the X closes it, and asks first if something's typed. */}
+            {!phone && (
+              <Button variant="default" onClick={onClose}>
+                Cancel
+              </Button>
+            )}
+            <Button size={fieldSize} fullWidth={phone} onClick={() => void add()} loading={saving} disabled={!draft || !target}>
               Add task
             </Button>
           </Group>
-        </Group>
+        </Flex>
       </Stack>
     </Modal>
   );
