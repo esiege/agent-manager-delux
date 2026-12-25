@@ -8,9 +8,11 @@ import '@mantine/charts/styles.css';
 import { BarChart, ChartLegend, ChartTooltip, type ChartTooltipProps } from '@mantine/charts';
 import { TASK_EFFORT_MAX_DAYS, WORK_GROUP_LABEL, WORK_TYPE_INFO, type TaskEffort, type TaskEffortResponse, type TaskMeasure, type TaskSummary, type WorkGroup } from '@agent-manager-delux/shared';
 import { Anchor, Button, Code, Group, Paper, SimpleGrid, Stack, Table, Text, Title, Tooltip, UnstyledButton } from '@mantine/core';
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis, YAxis } from 'recharts';
-import { plural } from '../lib/labels';
+import { ENOUGH_TASKS, engineComparison, shareText, type EngineRow } from '../lib/effortCompare';
+import { modelLabel, plural } from '../lib/labels';
+import { formatCount, formatHours } from '../lib/reporting';
 import { BUCKET_TEXT, formatSpan, projectedDone, inProgressHoursOf, leadHoursOf, periodLabel, waitHoursOf, taskKind, totalOf, type NamedRow, type StateCounts, type TaskMetrics as Metrics, type TopicRow } from '../lib/taskMetrics';
 import { closerName, type Closer, type TaskLoopMetrics } from '../lib/taskLoops';
 import { nonZeroTooltip, withoutZeros } from './NonZeroTooltip';
@@ -692,10 +694,85 @@ function Ages({ m }: { m: Metrics }) {
   );
 }
 
+const engineName = (r: EngineRow) => (r.engine ? `${modelLabel(r.engine.model)}${r.engine.effort ? ` · ${r.engine.effort}` : ''}` : 'Mixed');
+
+/** How tasks turned out by the model and effort they were worked at. */
+function Engines({ tasks, effort, since, periodText }: { tasks: readonly TaskSummary[]; effort: TaskEffortResponse | null; since: number; periodText: string }) {
+  const { rows, unknown } = useMemo(() => engineComparison(tasks, effort?.effort ?? {}, since), [tasks, effort, since]);
+  const { rows: sorted, sort } = useTableSort(rows, {
+    engine: engineName,
+    tasks: (r) => r.tasks,
+    size: (r) => r.pointsPerTask,
+    reopened: (r) => r.reopened / r.tasks,
+    corrected: (r) => r.corrected / r.tasks,
+    time: (r) => r.secondsPerPoint,
+    tokens: (r) => r.tokensPerPoint,
+  });
+  const heads = [
+    ['tasks', 'Tasks', 'Tasks done in the period, and those reopened in it that are not done again yet.'],
+    ['size', 'Points per task', 'How big its tasks were. If one level gets the bigger tasks, its other numbers do not compare fairly.'],
+    ['reopened', 'Reopened', 'Moved from Done back to an open column. Counts against what the task was first done at.'],
+    ['corrected', 'Corrected', "Your next prompt in the session pushed back (\"no, that broke...\"). Loops' tasks rarely get a prompt from you, so theirs stays low."],
+    ['time', 'Agent time per point', 'How long agents worked on the tasks, rework included, for each effort point.'],
+    ['tokens', 'Tokens per point', "Input, output and cache writes, sub-agents' included, without cache reads."],
+  ] as const;
+  return (
+    <Section
+      title="Model and effort"
+      description={
+        <>
+          How the tasks finished in the last {periodText} turned out, by what their agents ran at. Mixed tasks ran at more than one.
+          {effort && unknown > 0 ? ` Not known for ${tasksText(unknown)}, left out.` : ''} Under {ENOUGH_TASKS} tasks, counts show instead of percentages.
+          {since < Date.now() - (TASK_EFFORT_MAX_DAYS + 1) * 86_400_000 ? ` Only the last ${TASK_EFFORT_MAX_DAYS} days are read.` : ''}
+        </>
+      }
+    >
+      {rows.length === 0 ? (
+        <Text size="sm" c="dimmed" py="md" ta="center">
+          {effort ? 'No finished task here has a known model and effort yet.' : 'Counting…'}
+        </Text>
+      ) : (
+        <Table.ScrollContainer minWidth={720} type="native">
+          <Table fz="sm" verticalSpacing={6} aria-label="Tasks by model and effort">
+            <Table.Thead>
+              <Table.Tr>
+                <SortTh sort={sort} col="engine">
+                  Model and effort
+                </SortTh>
+                {heads.map(([col, label, about]) => (
+                  <SortTh key={col} sort={sort} col={col} ta="right">
+                    <Tooltip multiline w={280} label={about}>
+                      <span>{label}</span>
+                    </Tooltip>
+                  </SortTh>
+                ))}
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody style={NUMERIC}>
+              {sorted.map((r) => (
+                <Table.Tr key={r.key}>
+                  <Table.Td>{engineName(r)}</Table.Td>
+                  <Table.Td ta="right">{n(r.tasks)}</Table.Td>
+                  <Table.Td ta="right">{r.pointsPerTask === null ? '–' : r.pointsPerTask.toFixed(1)}</Table.Td>
+                  <Table.Td ta="right">{shareText(r.reopened, r.tasks)}</Table.Td>
+                  <Table.Td ta="right">{shareText(r.corrected, r.tasks)}</Table.Td>
+                  <Table.Td ta="right">{r.secondsPerPoint === null ? '–' : formatSpan(r.secondsPerPoint / 3600)}</Table.Td>
+                  <Table.Td ta="right">{r.tokensPerPoint === null ? '–' : formatCount(r.tokensPerPoint)}</Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Table.ScrollContainer>
+      )}
+    </Section>
+  );
+}
+
 // ---- The view ----
 
 export function TaskMetrics({
   m,
+  tasks,
   loops,
   effort,
   periodText,
@@ -708,6 +785,8 @@ export function TaskMetrics({
   onLoopSegment,
 }: {
   m: Metrics;
+  /** The tasks m counts. */
+  tasks: readonly TaskSummary[];
   /** By loop, once the loops are loaded. */
   loops: TaskLoopMetrics | null;
   /** The finished tasks' agent time, once loaded. */
@@ -726,6 +805,9 @@ export function TaskMetrics({
     <>
       <Tiles m={m} periodText={periodText} />
       {loops && (loops.rows.length > 0 || loops.closedByLoops > 0) && <TaskLoops lm={loops} days={m.days} periodText={periodText} onSegment={onLoopSegment} />}
+      <div style={{ marginBottom: 'var(--mantine-spacing-md)' }}>
+        <Engines tasks={tasks} effort={effort} since={m.since} periodText={periodText} />
+      </div>
       <OverTime m={m} />
       <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md" mb="md">
         <div className="am-span-2">

@@ -6,7 +6,7 @@
 // AnalyzeVision", or "Task 1763: ...") is shown on the task, and starting such a story moves a New
 // task to In progress.
 
-import type { Feedback, FeedbackMedia, WorkType } from './contract';
+import type { Feedback, FeedbackMedia, RunEngine, WorkType } from './contract';
 import type { TaskCommit } from './taskCommits';
 
 /**
@@ -544,9 +544,20 @@ export interface TaskEffort {
   sessions: number;
   /** It may have had requests from before `since`, which weren't read: the time is at least this. */
   partial?: boolean;
+  /** Tokens of those requests and their sub-agents, without cache reads. Missing when none were reported. */
+  tokens?: number;
+  /**
+   * What the requests ran at, each model and effort once: more than one is a mixed task. For a task
+   * that was reopened, only what it ran at before that. Missing when it isn't known.
+   */
+  engines?: RunEngine[];
+  /** The person's next prompt pushed back on one of its requests ("no, that broke ..."): isCorrection. */
+  corrected?: boolean;
+  /** When it was first moved from Done back to an open column. */
+  reopenedAt?: string;
 }
 
-/** GET /api/v1/tasks/effort?days=N, as the owner: the agent time of the tasks done in the last N days. */
+/** GET /api/v1/tasks/effort?days=N, as the owner: the agent time of the tasks done (or reopened) in the last N days. */
 export interface TaskEffortResponse {
   /** By task id; tasks no request named are left out. */
   effort: Record<string, TaskEffort>;

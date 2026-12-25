@@ -67,6 +67,7 @@ import {
   type MessageFilter,
   type Store,
   type StoredKey,
+  type TaskSteps,
   type TaskText,
   type ResultEvent,
   type WorkEvent,
@@ -343,16 +344,19 @@ export class CosmosStore implements Store {
     const { resources } = await container.items
       .query<WorkEvent>({
         query:
-          "SELECT c.agentId, c.type, c.at, c.story, c.turn.startedAt AS startedAt, c.turn.endedAt AS endedAt, c.result.title AS title FROM c WHERE c.at >= @since AND (c.type = 'turn' OR c.type = 'result')",
+          "SELECT c.agentId, c.type, c.at, c.story, c.turn.startedAt AS startedAt, c.turn.endedAt AS endedAt, c.result.title AS title, c.turn.outcome AS outcome, c.turn.engines AS engines, LEFT(c.turn.prompt, 400) AS prompt, c.usage FROM c WHERE c.at >= @since AND (c.type = 'turn' OR c.type = 'result' OR ARRAY_LENGTH(c.usage) > 0)",
         parameters: [{ name: '@since', value: since }],
       }, paged())
       .fetchAll();
     return resources.map((r) => ({
       agentId: r.agentId,
-      type: r.type,
+      type: r.type === 'turn' || r.type === 'result' ? r.type : 'usage',
       at: r.at,
       story: r.story ?? null,
-      ...(r.type === 'turn' ? { startedAt: r.startedAt ?? null, endedAt: r.endedAt ?? null } : { title: r.title ?? null }),
+      ...(r.type === 'turn'
+        ? { startedAt: r.startedAt ?? null, endedAt: r.endedAt ?? null, outcome: r.outcome ?? null, prompt: r.prompt ?? null, ...(r.engines ? { engines: r.engines } : {}) }
+        : { title: r.title ?? null }),
+      ...(r.usage?.length ? { usage: r.usage } : {}),
     }));
   }
 
@@ -544,6 +548,9 @@ export class CosmosStore implements Store {
       `SELECT ${fields} FROM c WHERE (c.priority = 'high' OR c.priority = 'extra-high') AND (c.status = 'new' OR c.status = 'doing' OR c.status = 'blocked')`,
       [],
     );
+  }
+  listTaskSteps(since: string) {
+    return this.query<TaskSteps>('tasks', 'SELECT c.id, ARRAY(SELECT h["at"], h.status FROM h IN c.history) AS steps FROM c WHERE c.updatedAt >= @since', [{ name: '@since', value: since }]);
   }
   listTaskTexts() {
     return this.query<TaskText>('tasks', 'SELECT c.id, c.project, c["key"], c.title, c.body, c.agentName, c.createdAt, c["group"], c.note FROM c', []);

@@ -58,6 +58,7 @@ import {
   type MessageFilter,
   type Store,
   type StoredKey,
+  type TaskSteps,
   type TaskText,
   type ResultEvent,
   type WorkEvent,
@@ -331,13 +332,14 @@ export class MemoryStore implements Store {
 
   async listWorkEvents(since: string): Promise<WorkEvent[]> {
     return this.events
-      .filter((e) => e.at >= since && (e.type === 'turn' || e.type === 'result'))
+      .filter((e) => e.at >= since && (e.type === 'turn' || e.type === 'result' || e.usage?.length))
       .map((e) => ({
         agentId: e.agentId,
-        type: e.type as WorkEvent['type'],
+        type: e.type === 'turn' || e.type === 'result' ? e.type : 'usage',
         at: e.at,
         story: e.story ?? null,
-        ...(e.turn ? { startedAt: e.turn.startedAt, endedAt: e.turn.endedAt } : {}),
+        ...(e.turn ? { startedAt: e.turn.startedAt, endedAt: e.turn.endedAt, outcome: e.turn.outcome, prompt: e.turn.prompt?.slice(0, 400) ?? null, ...(e.turn.engines ? { engines: e.turn.engines } : {}) } : {}),
+        ...(e.usage?.length ? { usage: e.usage } : {}),
         ...(e.result ? { title: e.result.title } : {}),
       }));
   }
@@ -486,6 +488,9 @@ export class MemoryStore implements Store {
   async listUrgentTasks() {
     const open = new Set(['new', 'doing', 'blocked']);
     return (await this.listTasks(Number.MAX_SAFE_INTEGER)).filter((t) => (t.priority === 'high' || t.priority === 'extra-high') && open.has(t.status));
+  }
+  async listTaskSteps(since: string) {
+    return [...this.tasks.values()].filter((t) => t.updatedAt >= since).map((t): TaskSteps => ({ id: t.id, steps: t.history.map(({ at, status }) => ({ at, status })) }));
   }
   async listTaskTexts() {
     return [...this.tasks.values()].map(({ id, project, key, title, body, agentName, createdAt, group, note }): TaskText => ({ id, project, key, title, body, agentName, createdAt, group, note }));

@@ -41,7 +41,11 @@ import {
   type Task,
   type TaskCommitsDoc,
   type TaskProject,
+  type TaskStep,
   type TaskSummary,
+  type TokenUsage,
+  type TurnOutcome,
+  type RunEngine,
 } from '@agent-manager-delux/shared';
 
 /** A machine key as stored: the key's metadata plus a SHA-256 hash of the secret. */
@@ -81,19 +85,32 @@ export type UsageEvent = Pick<AgentEvent, 'agentId' | 'at' | 'loop'> & { usage: 
 export type ResultEvent = Pick<AgentEvent, 'agentId' | 'at' | 'loop'>;
 
 /**
- * A request (turn) or a report of finished work, as listWorkEvents gives them: who, when, the story
- * then, and the request's span or the report's title. For counting the time spent on each task.
+ * A request (turn), a report of finished work, or tokens used, as listWorkEvents gives them: who,
+ * when, the story then, and the request's span or the report's title. For counting what each task took.
  */
 export interface WorkEvent {
   agentId: string;
-  type: 'turn' | 'result';
+  /** "usage" is any other report that carried tokens. */
+  type: 'turn' | 'result' | 'usage';
   at: string;
   story: string | null;
+  /** The tokens it reported. */
+  usage?: TokenUsage[];
   /** A turn's. */
   startedAt?: string | null;
   endedAt?: string | null;
+  outcome?: TurnOutcome | null;
+  engines?: RunEngine[];
+  /** The start of its prompt, to tell a correction. */
+  prompt?: string | null;
   /** A report's. */
   title?: string | null;
+}
+
+/** When a task went to each status, oldest first, as listTaskSteps gives it. */
+export interface TaskSteps {
+  id: string;
+  steps: Pick<TaskStep, 'at' | 'status'>[];
 }
 
 /** Whether an agent is one of these sessions or a sub-agent of one ("<session>/<sub-agent>"). */
@@ -143,6 +160,8 @@ export interface Store {
   listResultEvents(sessions: string[], since: string): Promise<ResultEvent[]>;
   /** Every agent's requests and reports of finished work at or after `since`, in no order. */
   listWorkEvents(since: string): Promise<WorkEvent[]>;
+  /** The status changes of every task changed at or after `since`. */
+  listTaskSteps(since: string): Promise<TaskSteps[]>;
 
   getAlert(id: string): Promise<AlertSubscription | null>;
   listAlerts(): Promise<AlertSubscription[]>;

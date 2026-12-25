@@ -45,10 +45,15 @@ const FRESH_MS = 20_000;
 /** The agent's turn after this report, and the turn it ended if it ended one. */
 export function nextTurn(
   current: AgentTurn | null,
-  input: Pick<ReportInput, 'turn' | 'state' | 'activity'>,
+  input: Pick<ReportInput, 'turn' | 'state' | 'activity' | 'engine'>,
   prompt: string | null | undefined,
   at: string,
 ): { turn: AgentTurn | null; ended: AgentTurn | null } {
+  // A report says what the replies before it ran at, so a new prompt's is the last request's.
+  const e = input.engine;
+  if (current?.outcome === 'running' && e && !current.engines?.some((x) => x.model === e.model && x.effort === e.effort)) {
+    current = { ...current, engines: [...(current.engines ?? []), e].slice(-6) };
+  }
   const end = (outcome: AgentTurn['outcome'], reason: string | null): AgentTurn => ({ ...current!, outcome, reason, endedAt: at });
   const running = current?.outcome === 'running';
   if (input.turn === 'start') {

@@ -135,7 +135,7 @@ Related tasks groups work that belongs together. Link tasks that touch the same 
 
 ![One task opened: what was asked, what done looks like, a picture, its commits, and its priority, effort, loop and related tasks at the side.](Docs/screenshots/v2/tasks/task-open.png)
 
-Metrics shows what got done in the period you pick, in points or in tasks: points closed per day by each loop, then each loop's points per hour of runs, run time and tokens per point.
+Metrics shows what got done in the period you pick, in points or in tasks: points closed per day by each loop, then each loop's points per hour of runs, run time and tokens per point. Model and effort sets the tasks done at each level (Opus at max next to Opus at medium, say) side by side: how many were reopened or corrected, and the agent time and tokens per point.
 
 ![Tasks metrics over 30 days: points done, added and open, points closed per day by loop, and a table of the loops.](Docs/screenshots/v2/tasks/task-metrics.png)
 

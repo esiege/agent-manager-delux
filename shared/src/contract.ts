@@ -604,6 +604,8 @@ export interface AgentTurn {
   outcome: TurnOutcome;
   /** Why it didn't finish, in a few words. */
   reason: string | null;
+  /** The model and effort its replies ran at, each once, in the order seen. Missing when no report said, and on turns from before these were kept. */
+  engines?: RunEngine[];
 }
 
 // ---- Permission prompts resolved from the UI ----

@@ -944,6 +944,7 @@ export function TasksPage() {
           {metrics ? (
             <TaskMetrics
               m={metrics}
+              tasks={filtered}
               loops={loopMetrics}
               effort={effortPoll.data ?? null}
               periodText={period.text}
