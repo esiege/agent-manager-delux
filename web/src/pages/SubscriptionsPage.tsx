@@ -379,7 +379,7 @@ export function SubscriptionsPage() {
 
       <Section
         title="Accounts"
-        intro="Loops run on one Claude plan at a time, picked by use (Use first), as long as it's under its cap. At its cap, of its 5-hour or its weekly limit, loops move to the next plan, and back once it has room. Each move restarts a loop's session between runs. Use and reset times come from Claude Code's status line, and a plan with none lately gets a tiny check request (Check now does one)."
+        intro="Loops run on one Claude plan at a time, picked by use (Use first), as long as it's under its cap. At its cap, of its 5-hour or its weekly limit, loops move to the next plan, and back once it has room. Each move restarts a loop's session between runs. Reviews and Chat answers follow the same order, and try the next plan when one is at its limit. Use and reset times come from Claude Code's status line, and a plan with none lately gets a tiny check request (Check now does one)."
       >
         <Group gap="lg" mb="sm" align="flex-start">
           <Switch

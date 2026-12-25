@@ -74,7 +74,7 @@ import { HttpError, ok, query, readJson, type Ctx, type Handler } from '../http'
 import { dropMedia, looksLike, receiveFile, serveMedia } from './feedback';
 import { withInstructions } from './loops';
 import { createConnectorInstall } from './connectors';
-import { reviewsKeyFor } from './subscriptions';
+import { reviewerRunsOn } from './subscriptions';
 import { projectOf, taskProjectId } from './taskProjects';
 import { addOwnerTask, applyInput, projectTasks, taskId, type Who } from './tasks';
 
@@ -1185,7 +1185,7 @@ export const chatJob: Handler = async (req, ctx) => {
   const body: ChatJob = {
     prompt: chatPrompt(found.project, thread, question, facts, resume !== null, ctx.now().toISOString(), false, settings),
     resume,
-    apiKey: await reviewsKeyFor(ctx),
+    ...(await reviewerRunsOn(ctx, machine)),
     ...(pictures.length ? { pictures } : {}),
   };
   return ok(body);

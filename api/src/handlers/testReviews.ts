@@ -35,7 +35,7 @@ import {
 import { requireKey, requireOwner, requireOwnerWrite } from '../auth';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { postOwnerComment } from './loops';
-import { reviewsKeyFor } from './subscriptions';
+import { reviewerRunsOn } from './subscriptions';
 import { postComment, projectOf, reviewerSession } from './taskProjects';
 import { projectTasks } from './tasks';
 
@@ -293,7 +293,7 @@ export const testReviewJob: Handler = async (req, ctx) => {
   if (!name) throw new HttpError(400, 'project and review are required');
   const found = await projectOf(ctx, name);
   const review = reviewOr404(found, params.get('review') ?? '');
-  const body: TestReviewJob = { review, prompt: testReviewPrompt(review), apiKey: await reviewsKeyFor(ctx) };
+  const body: TestReviewJob = { review, prompt: testReviewPrompt(review), ...(await reviewerRunsOn(ctx, params.get('machine'))) };
   return ok(body);
 };
 

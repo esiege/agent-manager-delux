@@ -126,7 +126,7 @@ import { handOverFeedback, loopAsksNote } from './feedback';
 import { recountAfter } from './loopAfter';
 import { calendarNotes, holdInstructions, loopHold, machineHold } from './calendar';
 import { withSettledJobs } from './locks';
-import { cappedReason, reviewsKeyFor, subscriptionFor, withLimit } from './subscriptions';
+import { cappedReason, reviewerRunsOn, subscriptionFor, withLimit } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
 import { caller, markTaskWorked, projectTasks, relatedNoteFor, taskId } from './tasks';
@@ -1859,7 +1859,7 @@ export const loopReviewJob: Handler = async (req, ctx) => {
   const body: LoopReviewJob = {
     review,
     prompt: reviewPrompt(loop, review),
-    apiKey: await reviewsKeyFor(ctx),
+    ...(await reviewerRunsOn(ctx, params.get('machine'))),
     loop: { id: loop.id, name: loop.name, agentId: loop.agentId, runs: loop.runs.map((r) => ({ agentId: r.agentId, startedAt: r.startedAt, endedAt: r.endedAt, idle: r.idle, note: r.note })) },
   };
   return ok(body);

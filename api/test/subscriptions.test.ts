@@ -268,6 +268,31 @@ describe('subscriptions', () => {
     expect((await settings()).reviewsOn).toBeNull();
     expect(await job()).toBeNull();
   });
+
+  it("names the plans a review may run on: those with room its PC is set up for, best first", async () => {
+    await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: LIST, failover: true, switchAt: 95 });
+    const { stored } = (await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Balance pass' } })).body as LoopRunResponse;
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    const { review } = (await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: ['time'] })).body as { review: LoopReview };
+    const plans = async (machine = '&machine=pc') =>
+      ((await call(loopReviewJob, 'GET', `/api/v1/loops/review-job?loop=${stored.id}&review=${review.id}${machine}`, { key })).body as LoopReviewJob).plans?.map((p) => p.id);
+    const reading = (subscription: string, used: number) => ({ subscription, agentId: SESSION, at: clock.toISOString(), sevenDay: week(used) });
+    await beat([reading('main', 40)]);
+    expect(await plans()).toEqual(['main', 'second']);
+    // An older agentctl doesn't say which PC it is.
+    expect(await plans('')).toBeUndefined();
+    tick(1);
+    await beat([reading('main', 100)]);
+    expect(await plans()).toEqual(['second']);
+    // No token there, or every plan full: main is still tried.
+    await beat(undefined, []);
+    expect(await plans()).toEqual(['main']);
+    await beat([reading('second', 99)]);
+    expect(await plans()).toEqual(['main']);
+    await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: LIST, failover: false, switchAt: 95 });
+    expect(await plans()).toEqual(['main']);
+  });
+
   it("drops main's readings from a PC signed in to another account than the others, and says which on the page", async () => {
     await owner(saveSubscriptions, '/api/v1/subscriptions', { subscriptions: LIST, failover: true, switchAt: 95 });
     const beatAs = (machine: string, signIn: string, subscriptions?: unknown[]) =>

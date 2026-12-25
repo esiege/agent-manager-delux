@@ -80,12 +80,12 @@ describe("a review of a project's tasks", () => {
   const config = { url: 'https://manager.test', key: 'k', machine: 'pc', messages: true };
 
   /** The manager, as fetch sees it: answers the job, keeps what is posted. */
-  function manager(answers: number[] = [], apiKey: { id: string; name: string } | null = null) {
+  function manager(answers: number[] = [], apiKey: { id: string; name: string } | null = null, plans?: { id: string; name: string }[]) {
     const posted: { path: string; body: Record<string, unknown> }[] = [];
     vi.stubGlobal('fetch', async (url: string, init?: { method?: string; body?: string }) => {
       const path = url.replace('https://manager.test/api/v1', '');
       if (!init?.method || init.method === 'GET') {
-        return new Response(JSON.stringify({ review: { answer: null, failed: null }, prompt: 'Review the tasks.', apiKey }), { status: 200 });
+        return new Response(JSON.stringify({ review: { answer: null, failed: null }, prompt: 'Review the tasks.', apiKey, plans }), { status: 200 });
       }
       posted.push({ path, body: JSON.parse(init.body ?? '{}') as Record<string, unknown> });
       const status = answers.shift() ?? 200;
@@ -111,7 +111,7 @@ describe("a review of a project's tasks", () => {
 
   it('runs the reviewer on the API key the job names, and none without that key on the PC', async () => {
     const posted = manager([], { id: 'api-credits', name: 'API credits' });
-    const keys: (string | undefined)[] = [];
+    const keys: unknown[] = [];
     const read: string[] = [];
     const readKey = (name: string) => (read.push(name), 'sk-ant-test');
     await runTaskReview(config, 'Twisted Vanworld', 'ab12cd34', tmpdir(), async (_prompt, _cwd, _resume, _timeout, apiKey) => {
@@ -119,7 +119,7 @@ describe("a review of a project's tasks", () => {
       return { text: '{"summary": "Fine."}', sessionId: 's1', usd: 0.1, failed: null };
     }, readKey);
     expect(read).toEqual(['CLAUDE_SUB_API_CREDITS']);
-    expect(keys).toEqual(['sk-ant-test']);
+    expect(keys).toEqual([{ apiKey: 'sk-ant-test' }]);
     expect(posted[0]!.body).toMatchObject({ answer: { summary: 'Fine.' } });
 
     posted.length = 0;
@@ -129,10 +129,36 @@ describe("a review of a project's tasks", () => {
     expect(posted[0]!.body.failed).toMatch(/^No API key for API credits on this PC: save it as the user variable CLAUDE_SUB_API_CREDITS/);
   });
 
+  it('moves to the next plan when one is at its limit, and stays there for the retry', async () => {
+    const plans = [{ id: 'main', name: 'Main account' }, { id: 'gone', name: 'No token here' }, { id: 'jls', name: 'JLS' }];
+    const full = { text: '', sessionId: null, usd: null, failed: "Claude Code ended with code 1: You've hit your weekly limit · resets Dec 27, 11am" };
+    const readKey = (name: string) => (name === 'CLAUDE_SUB_JLS' ? 'token' : null);
+    let posted = manager([400], null, plans);
+    let on: unknown[] = [];
+    await runTaskReview(config, 'Twisted Vanworld', 'ab12cd34', tmpdir(), async (_p, _c, _r, _t, o) => (on.push(o), o?.token ? { text: '{"summary": "Fine."}', sessionId: 's1', usd: null, failed: null } : full), readKey);
+    expect(on).toEqual([{}, { token: 'token' }, { token: 'token' }]);
+    expect(posted.at(-1)!.body).toMatchObject({ answer: { summary: 'Fine.' } });
+
+    // Every plan full: it says which were tried.
+    posted = manager([], null, plans);
+    await runTaskReview(config, 'Twisted Vanworld', 'ab12cd34', tmpdir(), async () => full, readKey);
+    expect(posted[0]!.body.failed).toMatch(/^JLS: .*weekly limit.*\(tried Main account, then JLS\)$/);
+
+    // Any other failure is the review's own: no second plan is spent on it.
+    posted = manager([], null, plans);
+    on = [];
+    await runTaskReview(config, 'Twisted Vanworld', 'ab12cd34', tmpdir(), async (_p, _c, _r, _t, o) => (on.push(o), { ...full, failed: 'The reviewer took longer than 20 minutes and was stopped' }), readKey);
+    expect(on).toHaveLength(1);
+  });
+
+  it("puts a plan's token in the reviewer's environment, over anything that outranks it", () => {
+    expect(reviewerEnv({ PATH: 'p', CLAUDE_CODE_OAUTH_TOKEN: 'old', ANTHROPIC_AUTH_TOKEN: 'b', ANTHROPIC_API_KEY: 'k' }, { token: 'new' })).toEqual({ PATH: 'p', CLAUDE_CODE_OAUTH_TOKEN: 'new', AGENT_MANAGER_QUIET: '1' });
+  });
+
   it('puts the key in the reviewer\'s environment, over a bearer token, and reads it from the registry', () => {
     const base = { PATH: 'p', CLAUDECODE: '1', CLAUDE_CODE_OAUTH_TOKEN: 'oauth', ANTHROPIC_AUTH_TOKEN: 'bearer' };
     expect(reviewerEnv(base)).toEqual({ PATH: 'p', ANTHROPIC_AUTH_TOKEN: 'bearer', AGENT_MANAGER_QUIET: '1' });
-    expect(reviewerEnv(base, 'sk-ant-test')).toEqual({ PATH: 'p', ANTHROPIC_API_KEY: 'sk-ant-test', AGENT_MANAGER_QUIET: '1' });
+    expect(reviewerEnv(base, { apiKey: 'sk-ant-test' })).toEqual({ PATH: 'p', ANTHROPIC_API_KEY: 'sk-ant-test', AGENT_MANAGER_QUIET: '1' });
     const out = '\r\nHKEY_CURRENT_USER\\Environment\r\n    CLAUDE_SUB_API_CREDITS    REG_SZ    sk-ant-test\r\n\r\n';
     expect(registryValue(out, 'CLAUDE_SUB_API_CREDITS')).toBe('sk-ant-test');
     expect(registryValue(out, 'CLAUDE_SUB_OTHER')).toBeNull();
@@ -174,7 +200,7 @@ describe("a review of a project's locks", () => {
       asked.push(prompt);
       return { text: '{"summary": "One lock."}', sessionId: 's1', usd: 0.1, failed: null };
     });
-    expect(got).toEqual(['/locks/review-job?project=Twisted%20Vanworld&review=ab12cd34']);
+    expect(got).toEqual(['/locks/review-job?project=Twisted%20Vanworld&review=ab12cd34&machine=pc']);
     expect(asked[0]).toMatch(/^Review the locks\./);
     expect(posted).toEqual([expect.objectContaining({ path: '/locks/review-answer', body: expect.objectContaining({ project: 'Twisted Vanworld', review: 'ab12cd34', answer: { summary: 'One lock.' } }) })]);
 
@@ -203,7 +229,7 @@ describe("a review of a project's tests", () => {
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     });
     await runTestReview(config, 'Twisted Vanworld', 'ab12cd34', tmpdir(), async () => ({ text: '{"summary": "Steady tests."}', sessionId: 's1', usd: null, failed: null }));
-    expect(got).toEqual(['/tests/review-job?project=Twisted%20Vanworld&review=ab12cd34']);
+    expect(got).toEqual(['/tests/review-job?project=Twisted%20Vanworld&review=ab12cd34&machine=pc']);
     expect(posted).toEqual([expect.objectContaining({ path: '/tests/review-answer', body: expect.objectContaining({ project: 'Twisted Vanworld', review: 'ab12cd34', answer: { summary: 'Steady tests.' } }) })]);
 
     posted.length = 0;

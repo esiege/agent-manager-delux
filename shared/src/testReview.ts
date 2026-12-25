@@ -156,6 +156,8 @@ export interface TestReviewJob {
   review: TestReview;
   prompt: string;
   apiKey?: { id: string; name: string } | null;
+  /** As LoopReviewJob's. */
+  plans?: { id: string; name: string }[];
 }
 
 /** POST /api/v1/tests/review-answer, with a machine key: the reviewer's answer, or why there is none. */

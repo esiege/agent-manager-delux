@@ -449,6 +449,8 @@ export interface ChatJob {
   resume: string | null;
   /** As LoopReviewJob's: the API key reviews run on, from the Subscriptions tab. */
   apiKey?: { id: string; name: string } | null;
+  /** As LoopReviewJob's. */
+  plans?: { id: string; name: string }[];
   /** Pictures for the session to look at: the question's, and those on the tasks it names. Missing from an older API. */
   pictures?: ChatPicture[];
 }

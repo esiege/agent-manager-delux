@@ -6,12 +6,13 @@
 // tool (from its transcript), and the project's recent commits. Its answer goes back as JSON.
 // When the Subscriptions tab puts reviews on an API key, the job names it and the reviewer runs
 // on that key (from the PC's user variable), so it draws on the plan's monthly API credits.
+// Otherwise the job names the Claude plans to try, best first: one at its limit gives way to the next.
 
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { CHAT_STEP_LIMITS, subscriptionVar, type ChatStep } from '@agent-manager-delux/shared';
+import { CHAT_STEP_LIMITS, MAIN_SUBSCRIPTION, subscriptionVar, type ChatStep } from '@agent-manager-delux/shared';
 import type {
   LockReviewAnswerInput,
   LockReviewJob,
@@ -411,16 +412,27 @@ export function findClaude(env: NodeJS.ProcessEnv = process.env, home = homedir(
   return null;
 }
 
-/** The environment a reviewer runs in: on `apiKey` when given, else the PC's own sign-in. */
-export function reviewerEnv(env: NodeJS.ProcessEnv, apiKey?: string): NodeJS.ProcessEnv {
+/** What a run signs in with: an API key, or a plan's saved token; neither for the PC's own sign-in. */
+export interface RunOn {
+  apiKey?: string;
+  token?: string;
+}
+
+/** The environment a reviewer runs in: on the API key or plan given, else the PC's own sign-in. */
+export function reviewerEnv(env: NodeJS.ProcessEnv, on: RunOn = {}): NodeJS.ProcessEnv {
   // The heartbeat was started from inside a session: without these gone, Claude Code takes the
   // reviewer for a session nested in that one and refuses to start.
   // AGENT_MANAGER_QUIET: the reviewer is not an agent to show on the Agents tab (agentctl's hooks say nothing).
   const out: NodeJS.ProcessEnv = { ...Object.fromEntries(Object.entries(env).filter(([name]) => !/^CLAUDE(CODE|_CODE_\w+)$/.test(name))), AGENT_MANAGER_QUIET: '1' };
-  if (apiKey) {
+  if (on.apiKey) {
     // A bearer token outranks an API key in Claude Code: without it gone, the key would go unused.
     delete out.ANTHROPIC_AUTH_TOKEN;
-    out.ANTHROPIC_API_KEY = apiKey;
+    out.ANTHROPIC_API_KEY = on.apiKey;
+  } else if (on.token) {
+    // Both outrank a plan's token.
+    delete out.ANTHROPIC_AUTH_TOKEN;
+    delete out.ANTHROPIC_API_KEY;
+    out.CLAUDE_CODE_OAUTH_TOKEN = on.token;
   }
   return out;
 }
@@ -582,10 +594,10 @@ export function streamSettingsFile(): string {
   return file;
 }
 
-/** Runs Claude Code once with no window, read-only, the prompt on its input; on `apiKey` when given. */
-export function runClaude(prompt: string, cwd: string, resume?: string, timeoutMs = REVIEW_TIMEOUT_MS, apiKey?: string, opts: ClaudeOptions = {}): Promise<ClaudeResult> {
+/** Runs Claude Code once with no window, read-only, the prompt on its input; on the API key or plan given. */
+export function runClaude(prompt: string, cwd: string, resume?: string, timeoutMs = REVIEW_TIMEOUT_MS, on?: RunOn, opts: ClaudeOptions = {}): Promise<ClaudeResult> {
   return new Promise((done) => {
-    const env = reviewerEnv(process.env, apiKey);
+    const env = reviewerEnv(process.env, on);
     const args = [
       '-p',
       '--output-format',
@@ -647,6 +659,47 @@ export function runClaude(prompt: string, cwd: string, resume?: string, timeoutM
   });
 }
 
+/** Reads a user variable: the API key or plan token a run signs in with. */
+type ReadKey = (name: string) => string | null;
+
+/** A run that ended because its account can't answer now: at its limit, or its sign-in no longer works. */
+const ACCOUNT_STOP = /\b(?:hit|reached) your\b.*\blimit\b|\blimit reached\b|\busage limit\b|failed to authenticate|invalid (?:api key|bearer token)|oauth token|not logged in|run \/login/i;
+
+/**
+ * What a job may run on, in order: its API key alone, or each plan this PC has a token for (main is
+ * its own sign-in). Without the API key here it's refused, rather than run on a plan.
+ */
+export function runsOn(job: { apiKey?: { id: string; name: string } | null; plans?: { id: string; name: string }[] }, readKey: ReadKey): { name: string; on: RunOn }[] | { failed: string } {
+  if (job.apiKey) {
+    const name = subscriptionVar(job.apiKey.id);
+    const apiKey = name && readKey(name);
+    if (!apiKey) return { failed: `No API key for ${job.apiKey.name} on this PC: save it as the user variable ${name ?? job.apiKey.id}, as the Subscriptions tab shows` };
+    return [{ name: job.apiKey.name, on: { apiKey } }];
+  }
+  const runs: { name: string; on: RunOn }[] = [];
+  for (const plan of job.plans ?? []) {
+    const name = subscriptionVar(plan.id);
+    const token = name && readKey(name);
+    if (plan.id === MAIN_SUBSCRIPTION) runs.push({ name: plan.name, on: {} });
+    else if (token) runs.push({ name: plan.name, on: { token } });
+  }
+  return runs.length ? runs : [{ name: 'Main account', on: {} }];
+}
+
+/** Asks on the first account, moving to the next (and staying there) when one is at its limit or signed out. */
+export function askOnFirstWithRoom(ask: typeof runClaude, runs: { name: string; on: RunOn }[]) {
+  let at = 0;
+  return async (prompt: string, cwd: string, resume?: string, timeoutMs?: number, opts?: ClaudeOptions): Promise<ClaudeResult> => {
+    for (;;) {
+      const run = await ask(prompt, cwd, resume, timeoutMs, runs[at]!.on, opts);
+      if (!run.failed || !ACCOUNT_STOP.test(run.failed)) return run;
+      if (at >= runs.length - 1) return runs.length > 1 ? { ...run, failed: `${runs[at]!.name}: ${run.failed} (tried ${runs.map((r) => r.name).join(', then ')})` } : run;
+      logLine(`${runs[at]!.name} can't answer now, trying ${runs[at + 1]!.name}: ${run.failed}`);
+      at++;
+    }
+  };
+}
+
 /** The JSON object in a reply that should have been nothing else: fenced, or with words around it. */
 export function extractJson(text: string): Record<string, unknown> | null {
   const tries = [text.trim(), ...[...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map((m) => m[1]!.trim()).reverse()];
@@ -690,14 +743,11 @@ export function checkRefs(answer: Record<string, unknown>, cwd: string): number 
 interface ReviewTarget {
   /** For the log. */
   review: string;
-  job: () => Promise<{ review: { answer: unknown; failed?: string | null }; prompt: string; apiKey?: { id: string; name: string } | null }>;
+  job: () => Promise<{ review: { answer: unknown; failed?: string | null }; prompt: string; apiKey?: { id: string; name: string } | null; plans?: { id: string; name: string }[] }>;
   send: (body: Omit<LoopReviewAnswerInput, 'loop' | 'review'>) => Promise<unknown>;
   /** This PC's evidence, after the prompt. */
   evidence: (job: never, log: string | null) => string;
 }
-
-/** Reads a user variable: the API key a review runs on. */
-type ReadKey = (name: string) => string | null;
 
 /** Gets the job, adds this PC's evidence, runs the reviewer and sends its answer (one retry when it's refused), or why there is none. */
 async function reviewOnce(target: ReviewTarget, cwd: string, ask: typeof runClaude, readKey: ReadKey): Promise<void> {
@@ -714,13 +764,9 @@ async function reviewOnce(target: ReviewTarget, cwd: string, ask: typeof runClau
     return fail(`Couldn't get the review from the manager: ${(e as Error).message}`);
   }
   if (job.review.answer || job.review.failed) return;
-  // On the API key the Subscriptions tab picked: without it here, no review, rather than one on the plan.
-  let apiKey: string | undefined;
-  if (job.apiKey) {
-    const name = subscriptionVar(job.apiKey.id);
-    apiKey = (name && readKey(name)) || undefined;
-    if (!apiKey) return fail(`No API key for ${job.apiKey.name} on this PC: save it as the user variable ${name ?? job.apiKey.id}, as the Subscriptions tab shows`);
-  }
+  const runs = runsOn(job, readKey);
+  if ('failed' in runs) return fail(runs.failed);
+  const askReviewer = askOnFirstWithRoom(ask, runs);
   const root = findRepoRoot(cwd);
   const repo = root ? repoSummary(root) : { sha: null, fileBase: null, log: null };
   const evidence = target.evidence(job as never, repo.log);
@@ -728,7 +774,7 @@ async function reviewOnce(target: ReviewTarget, cwd: string, ask: typeof runClau
     `${job.prompt}\n\n${evidence ? `${evidence}\n\n` : ''}` +
     `You have no shell here and report to no one: ignore any standing instruction to run commands, commit or report. ` +
     `Now do the review. Your whole reply is the JSON object.`;
-  let run = await ask(prompt, cwd, undefined, undefined, apiKey);
+  let run = await askReviewer(prompt, cwd);
   if (run.failed) return fail(run.failed);
   let usd = run.usd;
   for (let attempt = 0; ; attempt++) {
@@ -753,7 +799,7 @@ async function reviewOnce(target: ReviewTarget, cwd: string, ask: typeof runClau
     }
     // One more go, in the same session, with what was wrong.
     if (attempt >= 1 || !run.sessionId) return fail(`The reviewer's answer couldn't be used. ${problem}`);
-    run = await ask(`${problem} Reply again with the corrected JSON object and nothing else.`, cwd, run.sessionId, undefined, apiKey);
+    run = await askReviewer(`${problem} Reply again with the corrected JSON object and nothing else.`, cwd, run.sessionId);
     if (run.failed) return fail(run.failed);
     if (run.usd !== null) usd = (usd ?? 0) + run.usd;
   }
@@ -768,7 +814,7 @@ export function runReview(config: Config, loop: string, review: string, cwd: str
   return reviewOnce(
     {
       review,
-      job: () => get<LoopReviewJob>(config, `/loops/review-job?loop=${encodeURIComponent(loop)}&review=${encodeURIComponent(review)}`),
+      job: () => get<LoopReviewJob>(config, `/loops/review-job?loop=${encodeURIComponent(loop)}&review=${encodeURIComponent(review)}&machine=${encodeURIComponent(config.machine)}`),
       send: (body) => post<WriteResponse<unknown>>(config, '/loops/review-answer', { loop, review, ...body }, 20_000),
       evidence: (job: LoopReviewJob, log) => reviewEvidence(job, cwd, sessionId, log),
     },
@@ -783,7 +829,7 @@ export function runReview(config: Config, loop: string, review: string, cwd: str
  * review of a project's locks: the same, with the project's recent commits as its evidence.
  */
 export function runLockReview(config: Config, project: string, review: string, cwd: string, ask = runClaude, readKey: ReadKey = readUserVariable): Promise<void> {
-  const ids = `project=${encodeURIComponent(project)}&review=${encodeURIComponent(review)}`;
+  const ids = `project=${encodeURIComponent(project)}&review=${encodeURIComponent(review)}&machine=${encodeURIComponent(config.machine)}`;
   return reviewOnce(
     {
       review,
@@ -803,7 +849,7 @@ ${log}` : ''),
  * review of a project's tests: the same, with the project's recent commits as its evidence.
  */
 export function runTestReview(config: Config, project: string, review: string, cwd: string, ask = runClaude, readKey: ReadKey = readUserVariable): Promise<void> {
-  const ids = `project=${encodeURIComponent(project)}&review=${encodeURIComponent(review)}`;
+  const ids = `project=${encodeURIComponent(project)}&review=${encodeURIComponent(review)}&machine=${encodeURIComponent(config.machine)}`;
   return reviewOnce(
     {
       review,
@@ -822,7 +868,7 @@ export function runTestReview(config: Config, project: string, review: string, c
  * review of a project's tasks: the same, with the project's recent commits as its evidence.
  */
 export function runTaskReview(config: Config, project: string, review: string, cwd: string, ask = runClaude, readKey: ReadKey = readUserVariable): Promise<void> {
-  const ids = `project=${encodeURIComponent(project)}&review=${encodeURIComponent(review)}`;
+  const ids = `project=${encodeURIComponent(project)}&review=${encodeURIComponent(review)}&machine=${encodeURIComponent(config.machine)}`;
   return reviewOnce(
     {
       review,

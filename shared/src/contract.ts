@@ -2921,6 +2921,8 @@ export interface LoopReviewJob {
   prompt: string;
   /** The API key to run the reviewer on (its Windows user variable, from subscriptionVar); missing or null: the PC's own sign-in. */
   apiKey?: { id: string; name: string } | null;
+  /** Without an API key: the plans to try, best first; one stopped at its limit gives way to the next. Missing from an older API: the PC's own sign-in. */
+  plans?: { id: string; name: string }[];
   loop: { id: string; name: string; agentId: string; runs: { agentId: string; startedAt: string; endedAt: string | null; idle: boolean; note: string | null }[] };
 }
 

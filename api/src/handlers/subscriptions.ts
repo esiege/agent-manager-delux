@@ -19,6 +19,7 @@ import {
   offMainMachines,
   pickSubscription,
   planSubscriptions,
+  rankSubscriptions,
   recentHistory,
   reviewsKey,
   setUpOn,
@@ -346,10 +347,23 @@ async function moveLoops(ctx: Ctx, machine: string, settings: SubscriptionsRecor
   }
 }
 
-/** For a reviewer's job: the API key it runs on, or null for its PC's own sign-in. */
-export async function reviewsKeyFor(ctx: Ctx): Promise<{ id: string; name: string } | null> {
-  const key = reviewsKey(await subscriptionsOf(ctx));
-  return key ? { id: key.id, name: key.name } : null;
+/**
+ * For a reviewer's (or a chat answer's) job: the API key it runs on, or the plans its PC may run it
+ * on, best first: those set up there and under their cap, as loops are placed. With automatic off,
+ * or every plan at its cap, main: someone asked for it, so it's tried rather than refused.
+ * An older agentctl doesn't name its PC, and runs on the PC's own sign-in.
+ */
+export async function reviewerRunsOn(ctx: Ctx, machine: string | null | undefined): Promise<{ apiKey: { id: string; name: string } | null; plans?: { id: string; name: string }[] }> {
+  const settings = await subscriptionsOf(ctx);
+  const key = reviewsKey(settings);
+  if (key) return { apiKey: { id: key.id, name: key.name } };
+  const name = machine?.trim();
+  if (!name) return { apiKey: null };
+  const named = (id: string) => ({ id, name: settings.subscriptions.find((s) => s.id === id)?.name ?? id });
+  if (!settings.failover) return { apiKey: null, plans: [named(MAIN_SUBSCRIPTION)] };
+  const has = await setUpOnMachine(ctx, name);
+  const open = rankSubscriptions(settings, await ctx.store.getSubscriptionUsage(), ctx.now()).filter((r) => !r.fullUntil && has(r.id));
+  return { apiKey: null, plans: open.length ? open.map((r) => named(r.id)) : [named(MAIN_SUBSCRIPTION)] };
 }
 
 // ---- Sign in from the Subscriptions tab (shared/src/subscriptions.ts) ----

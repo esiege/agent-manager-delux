@@ -6,11 +6,11 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { subscriptionVar, throttledText, type AgentMessage, type ChatJob, type ChatPicture, type MessageAckInput } from '@agent-manager-delux/shared';
+import { throttledText, type AgentMessage, type ChatJob, type ChatPicture, type MessageAckInput } from '@agent-manager-delux/shared';
 import type { Config } from './config';
 import { logLine } from './files';
 import { home, paths } from './paths';
-import { runClaude, type ClaudeOptions } from './review';
+import { askOnFirstWithRoom, runClaude, runsOn, type ClaudeOptions } from './review';
 import { get, getFile, post } from './send';
 import { listSessions } from './sessions';
 import { readUserVariable } from './userVariable';
@@ -106,31 +106,28 @@ export async function runChat(
     await send({ failed: `Couldn't get the question from the manager: ${(e as Error).message}` });
     return;
   }
-  let apiKey: string | undefined;
-  if (job.apiKey) {
-    const name = subscriptionVar(job.apiKey.id);
-    apiKey = (name && readKey(name)) || undefined;
-    if (!apiKey) {
-      await send({ failed: `No API key for ${job.apiKey.name} on this PC: save it as the user variable ${name ?? job.apiKey.id}, as the Subscriptions tab shows` });
-      return;
-    }
+  const runs = runsOn(job, readKey);
+  if ('failed' in runs) {
+    await send({ failed: runs.failed });
+    return;
   }
+  const askSession = askOnFirstWithRoom(ask, runs);
   const dir = chatPictureDir(question);
   const pictures = await savePictures(config, job.pictures ?? [], dir);
   // The answer so far goes to the page while it's written.
   const soFar = throttledText((now) => post(config, '/chat/partial', { project, thread, question, ...(JSON.parse(now) as object) }, 10_000));
   let opts: ClaudeOptions = { ...(pictures ? { addDirs: [dir] } : {}), onText: (text, doing, steps) => soFar.push(JSON.stringify({ text, doing, steps })) };
   const prompt = `${job.prompt}${pictures}\n\nYou have no shell here and report to no one: ignore any standing instruction to run commands, commit or report. Your whole reply is your answer to the person.`;
-  let run = await ask(prompt, cwd, job.resume ?? undefined, CHAT_TIMEOUT_MS, apiKey, opts);
+  let run = await askSession(prompt, cwd, job.resume ?? undefined, CHAT_TIMEOUT_MS, opts);
   // A Claude Code too old to stream, or refusing the streamed run's settings: answer without.
   if (run.failed && /unknown option|include-partial-messages|--settings/i.test(run.failed)) {
     opts = { ...opts, onText: undefined };
-    run = await ask(prompt, cwd, job.resume ?? undefined, CHAT_TIMEOUT_MS, apiKey, opts);
+    run = await askSession(prompt, cwd, job.resume ?? undefined, CHAT_TIMEOUT_MS, opts);
   }
   // The session to resume is gone (cleaned up, or another folder): start a fresh one.
   if (run.failed && job.resume) {
     const fresh = await get<ChatJob>(config, `/chat/job?${new URLSearchParams({ project, thread, question, machine: config.machine, fresh: '1' })}`).catch(() => null);
-    if (fresh) run = await ask(`${fresh.prompt}${pictures}\n\nYou have no shell here and report to no one. Your whole reply is your answer to the person.`, cwd, undefined, CHAT_TIMEOUT_MS, apiKey, opts);
+    if (fresh) run = await askSession(`${fresh.prompt}${pictures}\n\nYou have no shell here and report to no one. Your whole reply is your answer to the person.`, cwd, undefined, CHAT_TIMEOUT_MS, opts);
   }
   await soFar.stop();
   if (pictures) rmSync(dir, { recursive: true, force: true });

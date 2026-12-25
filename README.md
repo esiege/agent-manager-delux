@@ -271,7 +271,7 @@ A plan with no reading lately (one just signed in, or one nothing runs on in a t
 
 Last 24 hours charts each account's use hour by hour: how many points of the weekly limit, and of the 5-hour limit, each hour used, as the status line showed them rising.
 
-An account can also be a Claude Console API key, saved on each PC the same way. Loops never run on one, but tick Run reviews on an API key and loop, task and lock reviews do. They run headless, so the monthly API credits that come with your plan pay for them instead of its limits. Those credits don't cover interactive Claude Code, which is how loops run.
+An account can also be a Claude Console API key, saved on each PC the same way. Loops never run on one, but tick Run reviews on an API key and reviews and Chat answers do. Without one, they run on the plan loops would use, and move to the next when it's at its limit. They run headless, so the monthly API credits that come with your plan pay for them instead of its limits. Those credits don't cover interactive Claude Code, which is how loops run.
 
 </details>
 
