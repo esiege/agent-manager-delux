@@ -18,7 +18,7 @@ import { hideAgents } from './handlers/hide';
 import { resolvePermission } from './handlers/permissions';
 import { reporting } from './handlers/reporting';
 import { taskEffort } from './handlers/taskEffort';
-import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, loopReviewJob, loopReviews, reviewLaunchAck, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, runLoopNow, setAllLoops, setLoopQueue, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from './handlers/loops';
+import { actOnReviewSuggestion, approveAllSuggestions, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, loopReviewJob, loopReviews, reviewLaunchAck, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, runLoopNow, setAllLoops, setLoopQueue, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from './handlers/loops';
 import { labelLocks, listLocks } from './handlers/locks';
 import { createCalendarEvent, endCalendarEvent, listCalendar, replyCalendarEvent } from './handlers/calendar';
 import { actOnLockReviewSuggestion, answerLockReview, askLockReview, cancelLockReview, lockReviewJob, lockReviewLaunchAck, lockReviews } from './handlers/lockReviews';
@@ -189,6 +189,7 @@ register('pingResult', 'POST', 'v1/subscriptions/ping-result', pingResult);
 register('saveProjectSettings', 'POST', 'v1/projects/settings', saveProjectSettings);
 register('cancelLoopReview', 'POST', 'v1/loops/review-cancel', cancelLoopReview);
 register('actOnReviewSuggestion', 'POST', 'v1/loops/review-suggestion', actOnReviewSuggestion);
+register('approveAllSuggestions', 'POST', 'v1/loops/approve-suggestions', approveAllSuggestions);
 
 register('saveTask', 'POST', 'v1/tasks', saveTask);
 register('listTasks', 'GET', 'v1/tasks', listTasks);

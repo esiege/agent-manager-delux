@@ -2930,6 +2930,16 @@ export interface LoopReviewSuggestionInput {
   action: 'do' | 'skip' | 'reset';
 }
 
+/**
+ * POST /api/v1/loops/approve-suggestions {"ids"}, as the owner (the Loops tab's Approve all): every
+ * review suggestion of these loops neither asked for nor skipped yet is asked of its loop's agent.
+ */
+export interface LoopApproveAllResponse {
+  /** How many suggestions were asked for, and of how many loops. */
+  approved: number;
+  loops: number;
+}
+
 /** How far apart runs may come and still be on a cadence: half again, and two minutes for the run itself. */
 export function cadenceAllowedGapSeconds(seconds: number): number {
   return Math.round(seconds * 1.5) + 120;

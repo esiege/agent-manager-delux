@@ -94,6 +94,7 @@ import {
   type LoopCadenceAllResponse,
   type LoopRunSettings,
   type LoopSetAllResponse,
+  type LoopApproveAllResponse,
   type Agent,
   type AgentEvent,
   type Loop,
@@ -1938,6 +1939,63 @@ export const answerLoopReview: Handler = async (req, ctx) => {
   return ok(body);
 };
 
+/** Asks the loop's agent to do one suggestion of a review: a comment on the loop, whose reply says it's done. Not saved here. */
+async function askSuggestion(ctx: Ctx, found: Loop, review: LoopReview, index: number, login: string, now: Date): Promise<{ loop: Loop; review: LoopReview; delivery: string }> {
+  const at = now.toISOString();
+  const suggestion = review.answer!.suggestions[index]!;
+  const text =
+    `From the review of ${review.answeredAt?.slice(0, 10) ?? 'this loop'}, please do this:\n\n${suggestion.text}` +
+    `${suggestion.why ? `\n\nWhy: ${suggestion.why}` : ''}${suggestion.saves ? `\nIt should save: ${suggestion.saves}` : ''}` +
+    `${suggestion.refs?.length ? `\nWhere: ${suggestion.refs.join(', ')}` : ''}` +
+    `${suggestion.undoes ? `\nIt undoes suggestion ${suggestion.undoes} of an earlier review.` : ''}` +
+    `\n\nCheck it against the code first; if it turns out wrong or not worth it, say why instead. ${SUGGESTION_DONE_ASK}`;
+  const posted = await postOwnerComment(ctx, found, login, text.slice(0, LIMITS.loopCommentLength), now);
+  // It names its review, so the review's comments fold into one line on the Loops tab.
+  const loop = { ...posted.loop, comments: posted.loop.comments.map((c) => (c.id === posted.comment.id ? { ...c, review: review.id } : c)) };
+  const next = withSuggestion(review, index, { ...suggestion, state: 'asked', stateAt: at, commentId: posted.comment.id });
+  return { loop: withReview(loop, next, at), review: next, delivery: posted.delivery };
+}
+
+const withSuggestion = (review: LoopReview, index: number, changed: LoopReviewSuggestion): LoopReview => ({
+  ...review,
+  answer: { ...review.answer!, suggestions: review.answer!.suggestions.map((s, i) => (i === index ? changed : s)) },
+});
+
+/**
+ * POST /api/v1/loops/approve-suggestions {"ids"}: the owner approves every suggestion still waiting
+ * on these loops' reviews at once, each as its Do it would.
+ */
+export const approveAllSuggestions: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = readJson(req, MAX_BODY) as { ids?: unknown } | null;
+  const ids = raw?.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_LOOPS || !ids.every((id): id is string => typeof id === 'string' && LOOP_ID.test(id))) {
+    throw new HttpError(400, 'ids is required: the loops whose suggestions to approve');
+  }
+  const now = ctx.now();
+  const body: LoopApproveAllResponse = { approved: 0, loops: 0 };
+  for (const id of new Set(ids)) {
+    let loop = await ctx.store.getLoop(id);
+    if (!loop) continue;
+    let asked = 0;
+    // Oldest review first, so its agent reads them in the order they were made.
+    for (const { id: reviewId } of [...(loop.reviews ?? [])].sort((a, b) => a.askedAt.localeCompare(b.askedAt))) {
+      let review: LoopReview = reviewOr404(loop, reviewId);
+      for (const [i, s] of (review.answer?.suggestions ?? []).entries()) {
+        if (s.state) continue;
+        ({ loop, review } = await askSuggestion(ctx, loop, review, i, owner.login, now));
+        asked++;
+      }
+    }
+    if (!asked) continue;
+    // Saved loop by loop: one that fails later leaves these asked for once.
+    await ctx.store.putLoop(loop);
+    body.approved += asked;
+    body.loops++;
+  }
+  return ok(body);
+};
+
 /**
  * POST /api/v1/loops/review-suggestion {"id","review","index","action"}: the owner asks the loop's
  * agent to do a suggestion (a comment on the loop, whose reply says it's done), skips it, or takes
@@ -1954,31 +2012,21 @@ export const actOnReviewSuggestion: Handler = async (req, ctx) => {
   if (!review.answer || !suggestion) throw new HttpError(404, 'No such suggestion on this review');
   const now = ctx.now();
   const at = now.toISOString();
-  let loop = found;
+  let loop: Loop;
   let delivery = '';
-  let changed: LoopReviewSuggestion;
   if (input.action === 'do') {
     if (suggestion.state === 'asked') throw new HttpError(409, 'The agent was already asked to do this one');
-    const text =
-      `From the review of ${review.answeredAt?.slice(0, 10) ?? 'this loop'}, please do this:\n\n${suggestion.text}` +
-      `${suggestion.why ? `\n\nWhy: ${suggestion.why}` : ''}${suggestion.saves ? `\nIt should save: ${suggestion.saves}` : ''}` +
-      `${suggestion.refs?.length ? `\nWhere: ${suggestion.refs.join(', ')}` : ''}` +
-      `${suggestion.undoes ? `\nIt undoes suggestion ${suggestion.undoes} of an earlier review.` : ''}` +
-      `\n\nCheck it against the code first; if it turns out wrong or not worth it, say why instead. ${SUGGESTION_DONE_ASK}`;
-    const posted = await postOwnerComment(ctx, found, owner.login, text.slice(0, LIMITS.loopCommentLength), now);
-    // It names its review, so the review's comments fold into one line on the Loops tab.
-    loop = { ...posted.loop, comments: posted.loop.comments.map((c) => (c.id === posted.comment.id ? { ...c, review: review.id } : c)) };
-    delivery = posted.delivery;
-    changed = { ...suggestion, state: 'asked', stateAt: at, commentId: posted.comment.id };
-  } else if (input.action === 'skip') changed = { ...suggestion, state: 'skipped', stateAt: at };
-  else {
-    changed = { ...suggestion };
-    delete changed.state;
-    delete changed.stateAt;
-    delete changed.commentId;
+    ({ loop, delivery } = await askSuggestion(ctx, found, review, input.index, owner.login, now));
+  } else {
+    const changed: LoopReviewSuggestion = { ...suggestion };
+    if (input.action === 'skip') Object.assign(changed, { state: 'skipped', stateAt: at });
+    else {
+      delete changed.state;
+      delete changed.stateAt;
+      delete changed.commentId;
+    }
+    loop = withReview(found, withSuggestion(review, input.index, changed), at);
   }
-  const answer = { ...review.answer, suggestions: review.answer.suggestions.map((s, i) => (i === input.index ? changed : s)) };
-  loop = withReview(loop, { ...review, answer }, at);
   await ctx.store.putLoop(loop);
   return ok({ loop: (await view(ctx, [loop]))[0]!, reviews: await loopReviewsWithOutcomes(ctx, loop), delivery });
 };

@@ -30,7 +30,7 @@ import {
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setAllLoops, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { actOnReviewSuggestion, approveAllSuggestions, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setAllLoops, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { actOnLockReviewSuggestion, answerLockReview, askLockReview, cancelLockReview, lockReviewJob, lockReviewLaunchAck, lockReviews } from '../src/handlers/lockReviews';
 import { labelLocks, listLocks } from '../src/handlers/locks';
 import { inbox } from '../src/handlers/messages';
@@ -402,6 +402,19 @@ describe('loops', () => {
     await act(1, 'reset');
     expect((await full()).answer!.suggestions[1]!.state).toBeUndefined();
     expect((await act(9, 'do')).status).toBe(400);
+
+    // Approve all: what's neither asked for nor skipped is asked for, each as its own comment, once.
+    await act(1, 'skip');
+    const approve = (ids: unknown) => owner(approveAllSuggestions, '/api/v1/loops/approve-suggestions', { ids });
+    expect((await approve([stored.id])).body).toEqual({ approved: 5, loops: 1 });
+    const after = (await full()).answer!.suggestions;
+    expect(after.map((s) => s.state)).toEqual(['asked', 'skipped', 'asked', 'asked', 'asked', 'asked', 'asked']);
+    const [all] = await loops();
+    expect(all!.reviews![0]!.undecided).toBe(0);
+    for (const s of after) if (s.commentId) expect(all!.comments.find((c) => c.id === s.commentId)).toMatchObject({ review: review.id, text: expect.stringContaining(s.text) });
+    expect((await approve([stored.id])).body).toEqual({ approved: 0, loops: 0 });
+    expect((await approve([])).status).toBe(400);
+    expect((await approve(['nope'])).status).toBe(400);
   });
 
   it('starts three reviewers at a time on a PC: the rest wait their turn, however long, and then have the whole wait to start', async () => {

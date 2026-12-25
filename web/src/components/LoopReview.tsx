@@ -33,7 +33,7 @@ import {
   withoutMoneyDeep,
 } from '@agent-manager-delux/shared';
 import { Accordion, Alert, Anchor, Badge, Button, Checkbox, Code, Group, Loader, Modal, Paper, ScrollArea, SimpleGrid, Stack, Table, Tabs, Text, Textarea, ThemeIcon, Tooltip } from '@mantine/core';
-import { IconAlertTriangle, IconBug, IconBulb, IconCircleCheck, IconClipboardCheck } from '@tabler/icons-react';
+import { IconAlertTriangle, IconBug, IconBulb, IconChecks, IconCircleCheck, IconClipboardCheck } from '@tabler/icons-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
 import { diffLines, foldDiff } from '../lib/diff';
@@ -65,12 +65,14 @@ const RUNS_TO_COMPARE = 3;
 const reviewOpen = (r: LoopReview) => !r.answeredAt && !r.failed;
 
 /** The Review button on a loop's card, and the modal it opens. */
+/** What waits on the owner: review suggestions neither asked for nor skipped yet. */
+const undecidedOf = (loop: LoopView) => (loop.reviews ?? []).reduce((n, r) => n + (r.undecided ?? 0), 0);
+
 export function LoopReviewButton({ loop, loops, asks = [], onChanged }: { loop: LoopView; loops: LoopView[]; asks?: readonly LoopAsk[]; onChanged: () => void }) {
   const [opened, setOpened] = useState(false);
   const waiting = (loop.reviews ?? []).some(reviewOpen);
   const findings = useMemo(() => loopFindings(loop, loops, { asks }), [loop, loops, asks]);
-  // The count is what waits on the owner: review suggestions neither asked for nor skipped yet.
-  const undecided = (loop.reviews ?? []).reduce((n, r) => n + (r.undecided ?? 0), 0);
+  const undecided = undecidedOf(loop);
   return (
     <>
       <Tooltip
@@ -313,7 +315,86 @@ function StandingQuestions({ picked, onPick }: { picked: string[]; onPick: (next
   );
 }
 
-/** Review all: a review of each loop shown, asked in one go. One already under review is left as it is. */
+/** Approve all: every suggestion waiting on the loops shown, asked of their agents in one go. */
+function ApproveAll({ loops, count, project, onReviewAll, onChanged }: { loops: LoopView[]; count: number; project: string | null; onReviewAll: () => void; onChanged: () => void }) {
+  const [opened, setOpened] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const withSome = loops.filter((l) => undecidedOf(l) > 0);
+  const approve = async () => {
+    setBusy(true);
+    try {
+      const res = await api.approveAllSuggestions(withSome.map((l) => l.id));
+      notifySuccess(`${res.approved} ${res.approved === 1 ? 'suggestion' : 'suggestions'} approved: ${res.loops === 1 ? 'the loop does it' : 'each loop does its own'} now, or at its next run`);
+      setOpened(false);
+    } catch (err) {
+      notifyError(err, "Couldn't approve them all");
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
+  return (
+    <>
+      <Button size="compact-sm" variant="light" color="orange" leftSection={<IconChecks size={14} />} onClick={() => setOpened(true)}>
+        Approve all ({count})
+      </Button>
+      <Modal opened={opened} onClose={() => !busy && setOpened(false)} title={`Approve ${count === 1 ? 'the suggestion' : `all ${count} suggestions`}${project ? ` for ${project}` : ''}?`}>
+        <Stack gap="md">
+          <Text size="sm" c="dimmed">
+            Each loop's agent is asked to do what its reviews suggest, as Do it on each one would. It checks each against the code first. To read or skip some, open Review on the loop's card.
+          </Text>
+          <ScrollArea.Autosize mah={280}>
+            <Stack gap={4}>
+              {withSome.map((l) => (
+                <Group key={l.id} justify="space-between" wrap="nowrap" gap="sm">
+                  <Text size="sm" truncate>
+                    {l.title ?? l.name}
+                    {!project && l.project ? (
+                      <Text span size="xs" c="dimmed">
+                        {' '}
+                        {l.project}
+                      </Text>
+                    ) : null}
+                  </Text>
+                  <Badge size="sm" variant="light" color="orange">
+                    {undecidedOf(l)}
+                  </Badge>
+                </Group>
+              ))}
+            </Stack>
+          </ScrollArea.Autosize>
+          <Group justify="space-between">
+            <Anchor
+              component="button"
+              type="button"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setOpened(false);
+                onReviewAll();
+              }}
+            >
+              Start new reviews instead
+            </Anchor>
+            <Group gap="xs">
+              <Button variant="default" disabled={busy} onClick={() => setOpened(false)}>
+                Cancel
+              </Button>
+              <Button loading={busy} onClick={() => void approve()}>
+                Approve {count}
+              </Button>
+            </Group>
+          </Group>
+        </Stack>
+      </Modal>
+    </>
+  );
+}
+
+/**
+ * Review all: a review of each loop shown, asked in one go. One already under review is left as it
+ * is. While reviews' suggestions wait on the owner, the button approves those instead.
+ */
 export function ReviewAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project: string | null; onChanged: () => void }) {
   const [opened, setOpened] = useState(false);
   const [picked, setPicked] = usePickedQuestions();
@@ -326,6 +407,7 @@ export function ReviewAllLoops({ loops, project, onChanged }: { loops: LoopView[
   const chosen = free.filter((l) => !leftOut.includes(l.id));
   const byOwnAgent = chosen.filter((l) => l.kind !== 'claude-code').length;
   const busy = done !== null;
+  const undecided = loops.reduce((n, l) => n + undecidedOf(l), 0);
   const close = () => {
     if (busy) return;
     setOpened(false);
@@ -358,9 +440,13 @@ export function ReviewAllLoops({ loops, project, onChanged }: { loops: LoopView[
   };
   return (
     <>
-      <Button size="compact-sm" variant="default" leftSection={<IconClipboardCheck size={14} />} onClick={() => setOpened(true)}>
-        Review all
-      </Button>
+      {undecided > 0 ? (
+        <ApproveAll loops={loops} count={undecided} project={project} onReviewAll={() => setOpened(true)} onChanged={onChanged} />
+      ) : (
+        <Button size="compact-sm" variant="default" leftSection={<IconClipboardCheck size={14} />} onClick={() => setOpened(true)}>
+          Review all
+        </Button>
+      )}
       <Modal opened={opened} onClose={close} title={`Review ${project ? `the loops of ${project}` : 'all loops'}`} size="lg">
         <Stack gap="md">
           <Text size="sm" c="dimmed">

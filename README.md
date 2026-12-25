@@ -219,7 +219,7 @@ When the loop runs again, the warning turns green and says what cleared it. It s
 
 ![A running loop whose Stalled warning cleared after it was asked why, with its answer.](Docs/screenshots/v2/loops/loop-cleared.png)
 
-Review makes a loop better. The manager first flags what its own numbers show, such as a slow start, runs with nothing to do, or time spent waiting on another loop's lock. A fresh, read-only session in the loop's folder then explains why, from the project and the loop's latest runs, and suggests changes, the one that saves most first. Each suggestion has Do it, which asks the loop's agent to make the change, and Skip. Once a few runs have ended, each done suggestion shows its effect: run time, tokens, idle runs and finished work, before and after.
+Review makes a loop better. The manager first flags what its own numbers show, such as a slow start, runs with nothing to do, or time spent waiting on another loop's lock. A fresh, read-only session in the loop's folder then explains why, from the project and the loop's latest runs, and suggests changes, the one that saves most first. Each suggestion has Do it, which asks the loop's agent to make the change, and Skip. Once a few runs have ended, each done suggestion shows its effect: run time, tokens, idle runs and finished work, before and after. While any suggestions wait on you, the Review all button at the top reads Approve all, with how many, and asks every loop to do its own at once.
 
 ![A review of the Optimize loop: the reviewer's summary, then its suggestions, each done by the loop's agent. Since then a run takes 62 seconds instead of 2 minutes and finishes more work.](Docs/screenshots/v2/loops/loop-review.png)
 

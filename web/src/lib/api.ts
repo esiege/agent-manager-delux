@@ -99,6 +99,7 @@ import {
   type LoopRunDetailResponse,
   type LoopUpdateInput,
   type LoopCadenceAllResponse,
+  type LoopApproveAllResponse,
   type LoopSetAllInput,
   type LoopSetAllResponse,
   type LoopView,
@@ -484,6 +485,8 @@ export const api = {
   cancelLoopReview: (id: string, review: string) => request<{ loop: LoopView }>('/loops/review-cancel', { method: 'POST', body: { id, review } }),
   reviewSuggestion: (input: LoopReviewSuggestionInput) =>
     request<{ loop: LoopView; reviews: LoopReview[]; delivery: string }>('/loops/review-suggestion', { method: 'POST', body: input }),
+  /** Approves every review suggestion still waiting on these loops. */
+  approveAllSuggestions: (ids: string[]) => request<LoopApproveAllResponse>('/loops/approve-suggestions', { method: 'POST', body: { ids } }),
   /**
    * Resumes a loop whose session is gone; with restart, one still open is ended between runs and
    * reopened (to take its settings); with force too, now, whatever it's doing.
