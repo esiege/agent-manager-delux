@@ -410,6 +410,13 @@ describe('report of finished work', () => {
     expect(stop.context).toMatchObject({ headAtPrompt: 'theirs' });
   });
 
+  it('names no commit when none of its own is found, though it ran a command that may commit', () => {
+    const stop = planHook(ev('Stop'), started(), [], { ...ctx, context: { headAtPrompt: 'h', committing: true }, head: () => 'theirs', commit: () => null });
+    expect(stop.reports[0]?.report).toMatchObject({ turn: 'end' });
+    expect(stop.reports[0]?.report).not.toHaveProperty('result');
+    expect(stop.syncTasks).toBe(true);
+  });
+
   it('counts a sub-agent commit, or a script that lands one, as the request committing', () => {
     expect(mayCommit('Bash', { command: 'git -C ../wt merge --ff-only task-1586' })).toBe(true);
     expect(mayCommit('PowerShell', { command: './Tools/land.ps1 1586' })).toBe(true);

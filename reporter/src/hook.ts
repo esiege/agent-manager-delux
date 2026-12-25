@@ -73,10 +73,10 @@ export interface PlanContext {
   /** The commit HEAD points at (read from .git, fast). */
   head: (cwd: string) => string | null;
   /**
-   * About a commit, from git (slow: only used when a request ends with a new commit). The commit
-   * the transcript's own git output printed wins over `sha` (HEAD may be another agent's).
+   * The commit this request made, from git (slow: only used when a request ends with HEAD moved):
+   * the one the transcript's own git output printed. Null when there's none; HEAD may be another agent's.
    */
-  commit: (cwd: string, sha: string, transcriptPath?: string, since?: string) => CommitInfo | null;
+  commit: (cwd: string, transcriptPath?: string, since?: string) => CommitInfo | null;
   /** What the transcript says; read at most once per event. */
   transcript: (path: string | undefined) => TranscriptInfo;
   /** The tokens used in a transcript from a byte offset on (transcript.ts readUsage). */
@@ -247,6 +247,7 @@ export function planHook(
   if (event === 'PreToolUse' && !context.committing && mayCommit(input.tool_name ?? '', input.tool_input)) {
     context = { ...context, committing: true };
   }
+  let mayHaveCommitted = false;
   if (main && !PLAIN_EVENTS.has(event)) {
     let transcript: TranscriptInfo | null = null;
     const read = () => (transcript ??= ctx.transcript(input.transcript_path));
@@ -265,8 +266,10 @@ export function planHook(
       // moving isn't enough: in a checkout shared with other agents, it's often their commit.
       const head = context.headAtPrompt !== undefined && !context.reported ? ctx.head(cwd) : null;
       if (head && head !== context.headAtPrompt) {
-        const commit = context.committing ? ctx.commit(cwd, head, input.transcript_path, context.headAtPrompt) : null;
+        const commit = context.committing ? ctx.commit(cwd, input.transcript_path, context.headAtPrompt) : null;
         if (commit) what.result = resultFrom(commit, input.last_assistant_message);
+        // Its commits go to the tasks they name even when none was found as its own (git ran quietly).
+        mayHaveCommitted = Boolean(context.committing);
         context = { ...context, headAtPrompt: head, reported: true, committing: undefined };
       }
       // A run of a loop that agentctl loop end didn't end: the final message's "Run:" or "Idle:"
@@ -321,7 +324,7 @@ export function planHook(
 
   const plan: Plan = { session, sessionChanged, reports: [], ensureDaemon: isNew };
   // What agentctl done and loop end did for imported task folders, now that the request does it.
-  if (what.result || (what.loopEnd && !what.loopEnd.idle)) plan.syncTasks = true;
+  if (what.result || mayHaveCommitted || (what.loopEnd && !what.loopEnd.idle)) plan.syncTasks = true;
   if (context !== ctx.context) plan.context = context;
 
   switch (event) {

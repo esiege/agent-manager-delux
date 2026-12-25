@@ -11,6 +11,8 @@ import type { ConnectorUseInput, RequestWork } from '@agent-manager-delux/shared
 
 /** Only the end of the transcript is read, so a long session costs the same as a short one. */
 const TAIL_BYTES = 512 * 1024;
+/** Further back for a request's own commits, read once as it ends: a long one may commit early on. */
+const COMMITS_TAIL_BYTES = 8 * 1024 * 1024;
 const NARRATION_MAX = 200;
 
 export interface TranscriptInfo {
@@ -120,7 +122,7 @@ const COMMIT_LINE = /\[(?:detached HEAD|[\w./-]+)(?: \(root-commit\))? ([0-9a-f]
 export function readCommitsMade(file: string | undefined): string[] {
   if (!file) return [];
   try {
-    return parseCommitsMade(readTail(file, TAIL_BYTES));
+    return parseCommitsMade(readTail(file, COMMITS_TAIL_BYTES));
   } catch {
     return [];
   }

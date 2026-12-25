@@ -212,6 +212,16 @@ export function resolveOwnCommit(repoRoot: string, ids: string[], since?: string
   return null;
 }
 
+/**
+ * The commit a request made, by the `ids` its own git printed; null when none of them is one. HEAD
+ * is never the answer instead: in a checkout shared with other agents it's often their commit, and
+ * the report would move their task to this session's loop (T-205).
+ */
+export function ownCommitInfo(repoRoot: string, ids: string[], since?: string): CommitInfo | null {
+  const sha = resolveOwnCommit(repoRoot, ids, since);
+  return sha ? commitInfo(repoRoot, sha) : null;
+}
+
 /** True when the working tree has changes that aren't committed. Null when git can't tell. */
 export function hasUncommittedChanges(repoRoot: string): boolean | null {
   try {

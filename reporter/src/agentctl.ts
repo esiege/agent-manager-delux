@@ -109,7 +109,7 @@ import { runChat } from './chat';
 import { runEstimate } from './estimate';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
-import { commitInfo, commitWebUrl, findRepoRoot, hasUncommittedChanges, originUrl, projectName, readBranch, readHead, resolveCommit, resolveOwnCommit } from './git';
+import { commitInfo, commitWebUrl, findRepoRoot, hasUncommittedChanges, originUrl, projectName, readBranch, readHead, ownCommitInfo, resolveCommit } from './git';
 import { compactLoopReminder, planHook, type HookInput, type PlannedReport } from './hook';
 import { cadenceNotice } from './loopCadence';
 import { removeAllInboxes, syncInbox } from './inbox';
@@ -534,9 +534,9 @@ async function hookCommand() {
       const root = findRepoRoot(cwd);
       return root ? readHead(root) : null;
     },
-    commit: (cwd, sha, transcriptPath, since) => {
+    commit: (cwd, transcriptPath, since) => {
       const root = findRepoRoot(cwd);
-      return root ? commitInfo(root, resolveOwnCommit(root, readCommitsMade(transcriptPath), since) ?? sha) : null;
+      return root ? ownCommitInfo(root, readCommitsMade(transcriptPath), since) : null;
     },
     transcript: readTranscript,
     usage: readUsage,
@@ -726,12 +726,10 @@ async function doneCommand(positional: string[], flags: Record<string, string>, 
   // Only a commit made during this request belongs to this report: HEAD moved, and this request ran
   // a command that may commit (in a checkout shared with other agents, HEAD moves for theirs too).
   const madeNow = head !== null && head !== context.headAtPrompt && Boolean(context.committing);
-  // And HEAD may be another agent's commit made after this one: the commit this request's own
-  // git printed wins.
-  const own = root && madeNow ? resolveOwnCommit(root, readCommitsMade(context.usagePath), context.headAtPrompt) : null;
-  const commit = root && head && madeNow ? commitInfo(root, own ?? head) : null;
+  // And HEAD may still be another agent's commit: only one this request's own git printed is named.
+  const commit = root && madeNow ? ownCommitInfo(root, readCommitsMade(context.usagePath), context.headAtPrompt) : null;
   const given = flags.title?.trim() || commit?.subject;
-  if (!given) throw new UsageError('No commit since the prompt to take a title from: commit first, or pass --title "<name>"');
+  if (!given) throw new UsageError('No commit of this request to take a title from: commit first (without -q: it is found by the "[main 1a2b3c4] ..." line git prints), or pass --title "<name>"');
 
   // Checks can also come as a "How to check" list at the end of the summary.
   const split = splitChecks(text);
@@ -754,7 +752,7 @@ async function doneCommand(positional: string[], flags: Record<string, string>, 
   console.log(`Reported "${title}" for ${s.name}: ${res.agentUrl}`);
   syncTasksInBackground(s.cwd, s.sessionId);
   if (commit && !commit.pushed) console.log('The commit is not pushed yet: its link works once it is.');
-  if (!commit && !('uncommitted' in flags)) console.log('No commit was made during this request, so the report has no commit link.');
+  if (!commit && !('uncommitted' in flags)) console.log('No commit of this request was found, so the report has no commit link. One is found by the "[main 1a2b3c4] ..." line git commit prints: leave it in the output (no -q).');
 }
 
 // ---- feedback ----
