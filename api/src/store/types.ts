@@ -23,6 +23,7 @@ import {
   type LockJob,
   type LockLabel,
   type Loop,
+  type LoopRun,
   type MachineKey,
   type MachineHardware,
   type MachineRecord,
@@ -43,7 +44,6 @@ import {
   type TaskProject,
   type TaskStep,
   type TaskSummary,
-  type TokenUsage,
   type TurnOutcome,
   type RunEngine,
 } from '@agent-manager-delux/shared';
@@ -90,12 +90,12 @@ export type ResultEvent = Pick<AgentEvent, 'agentId' | 'at' | 'loop'>;
  */
 export interface WorkEvent {
   agentId: string;
-  /** "usage" is any other report that carried tokens. */
+  /** "usage" is the tokens a report carried, in an entry of its own whatever else the report was. */
   type: 'turn' | 'result' | 'usage';
   at: string;
   story: string | null;
-  /** The tokens it reported. */
-  usage?: TokenUsage[];
+  /** A usage entry's: totalTokens of what was reported (no cache reads). */
+  tokens?: number;
   /** A turn's. */
   startedAt?: string | null;
   endedAt?: string | null;
@@ -106,6 +106,9 @@ export interface WorkEvent {
   /** A report's. */
   title?: string | null;
 }
+
+/** What a loop's run ran at, as listRunEngines gives it. */
+export type RunEngines = Pick<LoopRun, 'agentId' | 'startedAt'> & { engines: RunEngine[] };
 
 /** When a task went to each status, oldest first, as listTaskSteps gives it. */
 export interface TaskSteps {
@@ -162,6 +165,8 @@ export interface Store {
   listWorkEvents(since: string): Promise<WorkEvent[]>;
   /** The status changes of every task changed at or after `since`. */
   listTaskSteps(since: string): Promise<TaskSteps[]>;
+  /** Every loop's runs that say what they ran at: only that much of them, since loops are big. */
+  listRunEngines(): Promise<RunEngines[]>;
 
   getAlert(id: string): Promise<AlertSubscription | null>;
   listAlerts(): Promise<AlertSubscription[]>;

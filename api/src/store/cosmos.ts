@@ -67,6 +67,7 @@ import {
   type MessageFilter,
   type Store,
   type StoredKey,
+  type RunEngines,
   type TaskSteps,
   type TaskText,
   type ResultEvent,
@@ -137,6 +138,9 @@ const CONTAINERS = {
   // The Bottlenecks tab's reports: the latest few are kept (BOTTLENECK_REPORTS_KEPT).
   bottlenecks: { partitionKey: '/id' },
 } as const;
+
+/** How many parts listWorkEvents reads its period in at once. */
+const WORK_READ_PARTS = 4;
 
 /** What task lists read: everything but the body and history, which only one task's page needs. */
 const TASK_SUMMARY_FIELDS: readonly (keyof TaskSummary)[] = [
@@ -341,22 +345,37 @@ export class CosmosStore implements Store {
 
   async listWorkEvents(since: string): Promise<WorkEvent[]> {
     const container = await this.c('events');
-    const { resources } = await container.items
-      .query<WorkEvent>({
-        query:
-          "SELECT c.agentId, c.type, c.at, c.story, c.turn.startedAt AS startedAt, c.turn.endedAt AS endedAt, c.result.title AS title, c.turn.outcome AS outcome, c.turn.engines AS engines, LEFT(c.turn.prompt, 400) AS prompt, c.usage FROM c WHERE c.at >= @since AND (c.type = 'turn' OR c.type = 'result' OR ARRAY_LENGTH(c.usage) > 0)",
-        parameters: [{ name: '@since', value: since }],
-      }, paged())
-      .fetchAll();
-    return resources.map((r) => ({
+    const read = async (query: string, from: string, to?: string) =>
+      (
+        await container.items
+          .query<WorkEvent>({ query, parameters: [{ name: '@from', value: from }, ...(to ? [{ name: '@to', value: to }] : [])] }, paged())
+          .fetchAll()
+      ).resources;
+    const work =
+      "SELECT c.agentId, c.type, c.at, c.story, c.turn.startedAt AS startedAt, c.turn.endedAt AS endedAt, c.result.title AS title, c.turn.outcome AS outcome, c.turn.engines AS engines, LEFT(c.turn.prompt, 400) AS prompt FROM c WHERE c.at >= @from AND (c.type = 'turn' OR c.type = 'result')";
+    const usage =
+      'SELECT c.agentId, c.at, (SELECT VALUE SUM(u.input + u.output + u.cacheWrite) FROM u IN c.usage) AS tokens FROM c WHERE c.at >= @from AND ARRAY_LENGTH(c.usage) > 0';
+    // Pages of one query come one after another, so the period is read in parts, side by side.
+    const start = Date.parse(since);
+    const step = Math.max(1, (Date.now() - start) / WORK_READ_PARTS);
+    const edges = Array.from({ length: WORK_READ_PARTS }, (_, i) => (i ? new Date(start + i * step).toISOString() : since));
+    const parts = await Promise.all(
+      edges.flatMap((from, i) => {
+        const to = edges[i + 1];
+        const until = to ? ' AND c.at < @to' : '';
+        return [read(work + until, from, to), read(usage + until, from, to).then((list) => list.map((r) => ({ ...r, type: 'usage' as const })))];
+      }),
+    );
+    return parts.flat().map((r) => ({
       agentId: r.agentId,
-      type: r.type === 'turn' || r.type === 'result' ? r.type : 'usage',
+      type: r.type,
       at: r.at,
       story: r.story ?? null,
       ...(r.type === 'turn'
         ? { startedAt: r.startedAt ?? null, endedAt: r.endedAt ?? null, outcome: r.outcome ?? null, prompt: r.prompt ?? null, ...(r.engines ? { engines: r.engines } : {}) }
-        : { title: r.title ?? null }),
-      ...(r.usage?.length ? { usage: r.usage } : {}),
+        : r.type === 'usage'
+          ? { tokens: r.tokens ?? 0 }
+          : { title: r.title ?? null }),
     }));
   }
 
@@ -510,6 +529,10 @@ export class CosmosStore implements Store {
   }
   listLoops(limit: number) {
     return this.query<Loop>('loops', 'SELECT TOP @limit * FROM c', [{ name: '@limit', value: limit }]);
+  }
+  async listRunEngines() {
+    const loops = await this.query<{ runs: RunEngines[] }>('loops', 'SELECT ARRAY(SELECT r.agentId, r.startedAt, r.engines FROM r IN c.runs WHERE ARRAY_LENGTH(r.engines) > 0) AS runs FROM c', []);
+    return loops.flatMap((l) => l.runs);
   }
   async deleteLoop(id: string) {
     try {

@@ -12,10 +12,10 @@
 // Alongside the time: the tokens, the model and effort the requests ran at, and how it turned out
 // (moved back out of Done, or the person's next prompt pushing back), for comparing models and efforts.
 
-import { TASK_EFFORT_MAX_DAYS, TASK_LIMITS, isCorrection, normalizeTaskKey, taskKeyOf, taskKeysIn, totalTokens, type Agent, type Loop, type RunEngine, type TaskEffort, type TaskEffortResponse, type TaskSummary } from '@agent-manager-delux/shared';
+import { TASK_EFFORT_MAX_DAYS, TASK_LIMITS, isCorrection, normalizeTaskKey, taskKeyOf, taskKeysIn, type Agent, type RunEngine, type TaskEffort, type TaskEffortResponse, type TaskSummary } from '@agent-manager-delux/shared';
 import { requireOwner } from '../auth';
 import { HttpError, ok, query, type Handler } from '../http';
-import type { TaskSteps, WorkEvent } from '../store/types';
+import type { RunEngines, TaskSteps, WorkEvent } from '../store/types';
 
 const DAY = 86_400_000;
 /** A report can come in just after its request ended (the end of the request sends it). */
@@ -30,7 +30,6 @@ const MAX_LOOKBACK_MS = 14 * DAY;
 const SUB_GRACE_MS = 60 * 60_000;
 /** Moved out of Done this soon, it was put there by mistake: not a reopened task. */
 const UNDO_MS = 2 * 60_000;
-const MAX_LOOPS = 500;
 /** Parents followed to find a sub-agent's session. */
 const MAX_DEPTH = 5;
 
@@ -63,8 +62,8 @@ const sameEngine = (a: RunEngine, b: RunEngine) => a.model === b.model && a.effo
 
 /** More than the time: what taskEffortOf reads when it's there. */
 interface EffortExtras {
-  /** Their runs say what requests ran at from before requests kept it. */
-  loops?: readonly Pick<Loop, 'runs'>[];
+  /** Loops' runs, which say what requests ran at from before requests kept it. */
+  runs?: readonly RunEngines[];
   /** By task id: when it was first reopened. */
   reopened?: ReadonlyMap<string, string>;
 }
@@ -72,7 +71,7 @@ interface EffortExtras {
 type AgentInfo = Pick<Agent, 'id' | 'project' | 'parentId' | 'lastSeen'>;
 
 /** The agent time of each task (by id) that some request named: see the top. */
-export function taskEffortOf(tasks: readonly TaskSummary[], events: readonly WorkEvent[], agents: readonly AgentInfo[], now: number, { loops = [], reopened }: EffortExtras = {}): Map<string, TaskEffort> {
+export function taskEffortOf(tasks: readonly TaskSummary[], events: readonly WorkEvent[], agents: readonly AgentInfo[], now: number, { runs = [], reopened }: EffortExtras = {}): Map<string, TaskEffort> {
   const byKey = new Map<string, TaskSummary>();
   for (const t of tasks) byKey.set(`${fold(t.project)}\n${t.key}`, t);
   const agentById = new Map(agents.map((a) => [a.id, a]));
@@ -123,13 +122,13 @@ export function taskEffortOf(tasks: readonly TaskSummary[], events: readonly Wor
       if (prompt && times.get(prompt) === 1 && list[i - 1]!.finished && isCorrection(prompt)) list[i - 1]!.corrected = true;
     }
   }
-  for (const run of loops.flatMap((l) => l.runs)) {
-    const at = run.engines?.length ? ms(run.startedAt) : null;
+  for (const run of runs) {
+    const at = ms(run.startedAt);
     const turn = at === null ? undefined : turns.get(run.agentId)?.find((t) => t.start <= at && at <= t.end);
-    if (turn && !turn.engines.length) turn.engines = run.engines!;
+    if (turn && !turn.engines.length) turn.engines = run.engines;
   }
   for (const e of events) {
-    if (!e.usage?.length) continue;
+    if (!e.tokens) continue;
     const at = ms(e.at);
     const session = sessionOf(e.agentId);
     // The latest request that began before it.
@@ -138,7 +137,7 @@ export function taskEffortOf(tasks: readonly TaskSummary[], events: readonly Wor
     while (i >= 0 && list[i]!.start >= at!) i--;
     const turn = list[i];
     const grace = session === e.agentId ? REPORT_GRACE_MS : SUB_GRACE_MS;
-    if (turn && at! <= turn.end + grace) turn.tokens += e.usage.reduce((sum, u) => sum + totalTokens(u), 0);
+    if (turn && at! <= turn.end + grace) turn.tokens += e.tokens;
   }
 
   for (const e of events) {
@@ -216,10 +215,10 @@ export const taskEffort: Handler = async (req, ctx) => {
   const firstOf = (t: TaskSummary) => Math.min(ms(t.createdAt) ?? now, ms(t.startedAt) ?? now) - LOOKBACK_MS;
   const since = Math.max(doneSince - MAX_LOOKBACK_MS, Math.min(doneSince, ...tasks.map(firstOf)));
   const sinceIso = new Date(since).toISOString();
-  const [events, agents, loops] = await Promise.all([ctx.store.listWorkEvents(sinceIso), ctx.store.listAgentsSeenSince(sinceIso), ctx.store.listLoops(MAX_LOOPS)]);
+  const [events, agents, runs] = await Promise.all([ctx.store.listWorkEvents(sinceIso), ctx.store.listAgentsSeenSince(sinceIso), ctx.store.listRunEngines()]);
 
   const effort: Record<string, TaskEffort> = {};
-  const counted = taskEffortOf(tasks, events, agents, now, { loops, reopened });
+  const counted = taskEffortOf(tasks, events, agents, now, { runs, reopened });
   for (const t of tasks) {
     const e = counted.get(t.id);
     if (e) effort[t.id] = firstOf(t) < since ? { ...e, partial: true } : e;

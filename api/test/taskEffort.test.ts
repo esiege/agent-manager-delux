@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Agent, AgentEvent, Loop, Task, TaskEffortResponse, TaskSummary } from '@agent-manager-delux/shared';
+import type { Agent, AgentEvent, Task, TaskEffortResponse, TaskSummary } from '@agent-manager-delux/shared';
 import { keysNamedIn, reopenedAt, taskEffort, taskEffortOf } from '../src/handlers/taskEffort';
 import { guarded, type Ctx, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
@@ -107,17 +107,17 @@ describe('what a task ran at and how it turned out', () => {
     type: 'usage',
     at: `2026-12-09T${at}:00Z`,
     story: null,
-    usage: [{ model: 'claude-opus-5-6', input: 10, output, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 5000 }],
+    tokens: output + 10,
   });
 
-  it("keeps each model and effort once, and counts sub-agents' tokens without cache reads", () => {
+  it("keeps each model and effort once, and counts sub-agents' tokens", () => {
     const events = [ran('10:00', '10:30', 'T-1: a'), ran('11:00', '11:30', 'T-1: a', { engines: [MED, MAX] }), used(LOOP, '10:30', 90), used(`${LOOP}/sub`, '10:50', 190), used(LOOP, '15:00', 999)];
     expect(taskEffortOf([task('T-1')], events, agents, NOW).get('id-T-1')).toMatchObject({ engines: [MAX, MED], tokens: 300 });
   });
 
   it("takes a loop run's when the request didn't keep one", () => {
-    const runs = [{ agentId: LOOP, startedAt: '2026-12-09T10:01:00Z', engines: [MED] }] as Loop['runs'];
-    const got = taskEffortOf([task('T-1')], [ran('10:00', '10:30', 'T-1: a', { engines: undefined })], agents, NOW, { loops: [{ runs }] });
+    const runs = [{ agentId: LOOP, startedAt: '2026-12-09T10:01:00Z', engines: [MED] }];
+    const got = taskEffortOf([task('T-1')], [ran('10:00', '10:30', 'T-1: a', { engines: undefined })], agents, NOW, { runs });
     expect(got.get('id-T-1')?.engines).toEqual([MED]);
   });
 
@@ -164,6 +164,7 @@ describe('GET /api/v1/tasks/effort', () => {
     const event = (over: Partial<AgentEvent>): AgentEvent => ({ id: Math.random().toString(36).slice(2), agentId: LOOP, type: 'turn', at: '', receivedAt: clock.toISOString(), state: null, activity: null, link: null, details: null, ...over });
     await store.addEvents([
       event({ type: 'turn', at: '2026-12-09T10:30:00Z', story: 'T-1: the ring', turn: { prompt: null, startedAt: '2026-12-09T10:00:00Z', endedAt: '2026-12-09T10:30:00Z', outcome: 'finished', reason: null } }),
+      event({ type: 'report', at: '2026-12-09T10:30:00Z', usage: [{ model: 'claude-opus-5-6', input: 10, output: 90, cacheWrite: 100, cacheWrite1h: 0, cacheRead: 5000 }] }),
     ]);
 
     const headers = new Headers({ host: 'manager.test', 'x-forwarded-proto': 'https' });
@@ -171,7 +172,7 @@ describe('GET /api/v1/tasks/effort', () => {
     const req: Req = { method: 'GET', url: 'https://manager.test/api/v1/tasks/effort?days=7', headers, body: '' };
     const res = await guarded(taskEffort, () => {})(req, ctx);
     const body = res.body as TaskEffortResponse;
-    expect(body.effort).toEqual({ 'id-T-1': { seconds: 1800, requests: 1, sessions: 1 } });
+    expect(body.effort).toEqual({ 'id-T-1': { seconds: 1800, requests: 1, sessions: 1, tokens: 200 } });
     expect(body.doneSince).toBe('2026-12-01T20:00:00.000Z');
 
     const anon = await guarded(taskEffort, () => {})({ ...req, headers: new Headers({ host: 'manager.test' }) }, ctx);

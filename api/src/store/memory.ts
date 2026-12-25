@@ -6,6 +6,7 @@ import {
   FEEDBACK_DONE_STATUSES,
   feedbackFromStored,
   LOCK_HISTORY_DAYS,
+  totalTokens,
   type LockJob,
   type LockLabel,
   type Agent,
@@ -332,16 +333,18 @@ export class MemoryStore implements Store {
 
   async listWorkEvents(since: string): Promise<WorkEvent[]> {
     return this.events
-      .filter((e) => e.at >= since && (e.type === 'turn' || e.type === 'result' || e.usage?.length))
-      .map((e) => ({
-        agentId: e.agentId,
-        type: e.type === 'turn' || e.type === 'result' ? e.type : 'usage',
-        at: e.at,
-        story: e.story ?? null,
-        ...(e.turn ? { startedAt: e.turn.startedAt, endedAt: e.turn.endedAt, outcome: e.turn.outcome, prompt: e.turn.prompt?.slice(0, 400) ?? null, ...(e.turn.engines ? { engines: e.turn.engines } : {}) } : {}),
-        ...(e.usage?.length ? { usage: e.usage } : {}),
-        ...(e.result ? { title: e.result.title } : {}),
-      }));
+      .filter((e) => e.at >= since)
+      .flatMap((e): WorkEvent[] => {
+        const of = { agentId: e.agentId, at: e.at, story: e.story ?? null };
+        const out: WorkEvent[] = [];
+        if (e.type === 'turn' && e.turn) {
+          const { startedAt, endedAt, outcome, prompt, engines } = e.turn;
+          out.push({ ...of, type: 'turn', startedAt, endedAt, outcome, prompt: prompt?.slice(0, 400) ?? null, ...(engines ? { engines } : {}) });
+        }
+        if (e.type === 'result') out.push({ ...of, type: 'result', title: e.result?.title ?? null });
+        if (e.usage?.length) out.push({ ...of, type: 'usage', tokens: e.usage.reduce((sum, u) => sum + totalTokens(u), 0) });
+        return out;
+      });
   }
 
   async listResultEvents(sessions: string[], since: string): Promise<ResultEvent[]> {
@@ -520,6 +523,9 @@ export class MemoryStore implements Store {
   }
   async listLoops(limit: number) {
     return structuredClone([...this.loops.values()].slice(0, limit));
+  }
+  async listRunEngines() {
+    return [...this.loops.values()].flatMap((l) => l.runs).flatMap(({ agentId, startedAt, engines }) => (engines?.length ? [{ agentId, startedAt, engines }] : []));
   }
   async deleteLoop(id: string) {
     this.loops.delete(id);
