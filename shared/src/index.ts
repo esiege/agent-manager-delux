@@ -23,6 +23,7 @@ export * from './locks';
 export * from './lockReview';
 export * from './taskSearch';
 export * from './calendar';
+export * from './retro';
 export * from './taskCommits';
 export * from './chat';
 export * from './assets';

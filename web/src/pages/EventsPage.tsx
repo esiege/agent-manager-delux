@@ -8,6 +8,7 @@ import {
   CALENDAR_MAX_MINUTES,
   CALENDAR_TITLE_LENGTH,
   calendarHolds,
+  hoursSpan,
   type CalendarEventView,
   type CalendarInput,
   type CalendarKind,
@@ -71,7 +72,8 @@ function EventCard({ event: e, onEnd }: { event: CalendarEventView; onEnd: (e: C
           <Group gap="xs" wrap="wrap">
             <Text fw={600}>{e.title}</Text>
             {e.title !== CALENDAR_KIND_LABEL[e.kind] && <Badge variant="outline" color="gray">{CALENDAR_KIND_LABEL[e.kind]}</Badge>}
-            <Badge variant="default">{e.machine ?? 'Every PC'}</Badge>
+            <Badge variant="default">{e.project ?? e.machine ?? 'Every PC'}</Badge>
+            {e.everyHours && <Badge variant="light">Every {hoursSpan(e.everyHours)}</Badge>}
           </Group>
           {statusBadge(e)}
         </Group>
@@ -163,7 +165,7 @@ function NewEventForm({ initial, machines, onSaved }: { initial: Draft; machines
     <Stack gap="sm" component="form" onSubmit={submit}>
       <Select
         label="What"
-        data={CALENDAR_KINDS.map((k) => ({ value: k, label: CALENDAR_KIND_LABEL[k] }))}
+        data={CALENDAR_KINDS.filter((k) => k !== 'retro').map((k) => ({ value: k, label: CALENDAR_KIND_LABEL[k] }))}
         value={d.kind}
         onChange={(v) => v && set({ kind: v as CalendarKind })}
         allowDeselect={false}

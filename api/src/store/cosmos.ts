@@ -19,6 +19,7 @@ import {
   type AlertSubscription,
   type Asset,
   type CalendarEvent,
+  type Retro,
   type AgentctlUpdateRequest,
   type ClaudeCodeUpdateRequest,
   type ClaudeReleaseInfo,
@@ -121,6 +122,8 @@ const CONTAINERS = {
   taskCommits: { partitionKey: '/id' },
   // The Events tab: shutdowns, reservations and announcements, gone half a year after their last change.
   calendar: { partitionKey: '/id', defaultTtl: 180 * 86_400 },
+  // Each loop's daily retro.
+  retros: { partitionKey: '/id', defaultTtl: 365 * 86_400 },
   // The Assets tab: kept until the owner deletes one, like the files themselves.
   assets: { partitionKey: '/id' },
   // The Tests tab: agents' test runs, gone two months after they ran.
@@ -794,6 +797,15 @@ export class CosmosStore implements Store {
   }
   async putCalendarEvent(event: CalendarEvent) {
     await (await this.c('calendar')).items.upsert(event);
+  }
+  getRetro(id: string) {
+    return this.read<Retro>('retros', id, id);
+  }
+  async putRetro(retro: Retro) {
+    await (await this.c('retros')).items.upsert(retro);
+  }
+  listRetros(since: string) {
+    return this.query<Retro>('retros', 'SELECT * FROM c WHERE c.day >= @since', [{ name: '@since', value: since }]);
   }
   listCalendarEvents() {
     return this.query<CalendarEvent>('calendar', 'SELECT * FROM c', []);

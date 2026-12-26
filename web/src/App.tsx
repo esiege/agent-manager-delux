@@ -26,6 +26,7 @@ const ConnectorsPage = lazy(() => import('./pages/ConnectorsPage').then((m) => (
 const TestsPage = lazy(() => import('./pages/TestsPage').then((m) => ({ default: m.TestsPage })));
 const AssetsPage = lazy(() => import('./pages/AssetsPage').then((m) => ({ default: m.AssetsPage })));
 const EventsPage = lazy(() => import('./pages/EventsPage').then((m) => ({ default: m.EventsPage })));
+const RetrosPage = lazy(() => import('./pages/RetrosPage').then((m) => ({ default: m.RetrosPage })));
 const LocksPage = lazy(() => import('./pages/LocksPage').then((m) => ({ default: m.LocksPage })));
 const SubscriptionsPage = lazy(() => import('./pages/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage })));
 const TasksPage = lazy(() => import('./pages/TasksPage').then((m) => ({ default: m.TasksPage })));
@@ -98,6 +99,14 @@ export function App() {
             element={
               <Suspense fallback={<TableSkeleton rows={10} />}>
                 <AssetsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="retros"
+            element={
+              <Suspense fallback={<TableSkeleton rows={10} />}>
+                <RetrosPage />
               </Suspense>
             }
           />

@@ -1,7 +1,7 @@
 // The Events tab (shared/src/calendar.ts). The person and agents add events; loops learn of them
 // at their next run, sessions that are working get a message, and a heartbeat moves them along.
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   CALENDAR_AHEAD_HOURS,
   CALENDAR_KIND_LABEL,
@@ -16,6 +16,7 @@ import {
   calendarStatus,
   maskSecrets,
   reservationClash,
+  retroCovers,
   sameMachine,
   validateCalendarInput,
   type Agent,
@@ -63,6 +64,12 @@ function ask(e: CalendarEvent): string {
     return `${e.by} has ${e.machine} to itself: ${about}. Let what you're running on it finish and start no builds, tests or other heavy work there until it's over (light work is fine). When nothing heavy of yours is running: agentctl event ready ${e.id}`;
   }
   if (e.kind === 'cleanup') return `Cleanup asked: ${about}. Do your part (only what you or your loop made), then: agentctl event ready ${e.id} "<what you did>"`;
+  if (e.kind === 'retro') {
+    return (
+      `Retro time: ${about}. In this run, write your loop's retro, covering ${retroCovers(e)}: what it worked on, successes, failures, then what to add, keep, drop or improve. ` +
+      `agentctl retro format shows the file; send it with: agentctl retro write "<your loop's name>" --file <retro.json> --event ${e.id}. Sending it answers this event.`
+    );
+  }
   if (e.kind === 'notice') return `Announcement: ${about}. Then: agentctl event ready ${e.id}`;
   return (
     `The PC is about to stop: ${about}. Finish what you're on as soon as you safely can, commit it, start nothing new, ` +
@@ -107,7 +114,9 @@ export async function calendarNotes(ctx: Ctx, loop: Loop, agent: Agent): Promise
 export async function sweepCalendar(ctx: Ctx, origin: string): Promise<void> {
   try {
     const now = ctx.now().getTime();
-    const on = (await ctx.store.listCalendarEvents()).filter((e) => calendarOn(e, now));
+    const all = await ctx.store.listCalendarEvents();
+    await repeatEvents(ctx, all, now);
+    const on = all.filter((e) => calendarOn(e, now));
     if (on.length === 0) return;
     const w = await world(ctx);
     const agents = new Map(w.agents.map((a) => [a.id, a]));
@@ -134,6 +143,44 @@ export async function sweepCalendar(ctx: Ctx, origin: string): Promise<void> {
   } catch (e) {
     console.error(`The events sweep failed: ${(e as Error).message}`);
   }
+}
+
+/** Adds the next of each repeating event that has started. Its id comes from the one before's, so two sweeps at once add one. */
+async function repeatEvents(ctx: Ctx, events: CalendarEvent[], now: number): Promise<void> {
+  for (const e of events) {
+    if (!e.everyHours || e.repeated || e.cancelledAt || Date.parse(e.startsAt) > now) continue;
+    const every = e.everyHours * 3_600_000;
+    // Those missed while no PC was on are skipped.
+    const by = (Math.floor((now - Date.parse(e.startsAt)) / every) + 1) * every;
+    const later = (iso: string) => new Date(Date.parse(iso) + by).toISOString();
+    const id = createHash('sha256').update(`next\n${e.id}`).digest('hex').slice(0, 8);
+    if (!(await ctx.store.getCalendarEvent(id))) {
+      await ctx.store.putCalendarEvent({ ...e, id, startsAt: later(e.startsAt), endsAt: e.endsAt ? later(e.endsAt) : null, createdAt: ctx.now().toISOString(), endedAt: null, endedNote: null, readyAt: null, told: [], replies: [] });
+    }
+    e.repeated = true;
+    await ctx.store.putCalendarEvent(e);
+  }
+}
+
+/** The retro event a loop's retro is for: the one named, else the latest to start that it hasn't answered, else the latest it has. */
+export async function retroEventFor(ctx: Ctx, loop: Loop, named: string | null): Promise<CalendarEvent | null> {
+  const now = ctx.now().getTime();
+  const on = (await ctx.store.listCalendarEvents()).filter((e) => e.kind === 'retro' && calendarOn(e, now) && (e.project ?? '').toLowerCase() === (loop.project ?? '').toLowerCase());
+  if (named) {
+    const found = on.find((e) => e.id === named);
+    if (!found) throw new HttpError(404, `No retro event ${named} is on for ${loop.project}: leave it out to send the day's retro`);
+    return found;
+  }
+  const answered = (e: CalendarEvent) => Number(e.replies.some((r) => r.agentId === loop.agentId && r.state === 'ready'));
+  return on.sort((a, b) => answered(a) - answered(b) || b.startsAt.localeCompare(a.startsAt))[0] ?? null;
+}
+
+/** A loop's retro came in: that answers the event. */
+export async function answerRetroEvent(ctx: Ctx, id: string, loop: Loop): Promise<void> {
+  const e = await ctx.store.getCalendarEvent(id);
+  if (!e) return;
+  const reply = { agentId: loop.agentId, name: loop.title || loop.name, state: 'ready' as const, note: 'Sent its retro', at: ctx.now().toISOString() };
+  await ctx.store.putCalendarEvent({ ...e, replies: [...e.replies.filter((r) => r.agentId !== loop.agentId), reply] });
 }
 
 async function sayReady(ctx: Ctx, e: CalendarEvent, origin: string): Promise<void> {
@@ -230,7 +277,7 @@ export const createCalendarEvent: Handler = async (req, ctx) => {
     details: input.details ? maskSecrets(input.details) : null,
     machine,
     startsAt,
-    endsAt: input.durationMinutes ? new Date(Date.parse(startsAt) + input.durationMinutes * 60_000).toISOString() : null,
+    endsAt: input.everyHours && input.everyHours < 24 && !input.durationMinutes ? new Date(Date.parse(startsAt) + input.everyHours * 3_600_000).toISOString() : input.durationMinutes ? new Date(Date.parse(startsAt) + input.durationMinutes * 60_000).toISOString() : null,
     createdAt: at,
     by: owner ? requireOwner(req, ctx).login : loop?.title || loop?.name || agent!.name,
     byAgentId: agent?.id ?? null,
@@ -241,6 +288,7 @@ export const createCalendarEvent: Handler = async (req, ctx) => {
     readyAt: null,
     told: [],
     replies: [],
+    ...(input.kind === 'retro' ? { project: input.project!, everyHours: input.everyHours ?? null, coversHours: input.coversHours ?? null, coversFrom: input.coversFrom ?? null, coversTo: input.coversTo ?? null } : {}),
   };
   const clash = reservationClash(await ctx.store.listCalendarEvents(), event, ctx.now().getTime());
   if (clash) throw new HttpError(409, `${clash.machine} is reserved by ${clash.by} from ${stamp(clash.startsAt)} to ${stamp(new Date(calendarEnd(clash)).toISOString())} ("${clash.title}"): pick a time after that`);

@@ -61,6 +61,9 @@ import {
   type AlertSubscriptionInput,
   type ApiError,
   type CalendarInput,
+  type RetroKind,
+  type RetroResponse,
+  type RetrosResponse,
   type CalendarResponse,
   type CalendarWriteResponse,
   type CloseManyFeedbackInput,
@@ -452,6 +455,10 @@ export const api = {
   syncDrive: () => request<AssetStorageView>('/assets/drive/sync', { method: 'POST', body: {} }),
   /** Keeps a feedback request's file as an asset (once: a second call answers the same asset). */
   assetFromFeedback: (input: AssetFromFeedbackInput) => request<AssetWriteResponse>('/assets/from-feedback', { method: 'POST', body: input }),
+  retros: (signal?: AbortSignal) => request<RetrosResponse>('/retros', { signal }),
+  decideRetro: (retro: string, item: string, action: 'approve' | 'reject', note?: string) =>
+    request<RetroResponse>('/retros/decide', { method: 'POST', body: { retro, item, action, ...(note ? { note } : {}) } }),
+  addRetroItem: (input: { loop: string; day: string; kind: RetroKind; text: string }) => request<RetroResponse>('/retros/item', { method: 'POST', body: input }),
   calendar: (signal?: AbortSignal) => request<CalendarResponse>('/calendar', { signal }),
   createCalendarEvent: (input: CalendarInput) => request<CalendarWriteResponse>('/calendar', { method: 'POST', body: input }),
   endCalendarEvent: (id: string, cancel: boolean) => request<CalendarWriteResponse>('/calendar/end', { method: 'POST', body: { id, cancel } }),

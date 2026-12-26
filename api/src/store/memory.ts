@@ -27,6 +27,7 @@ import {
   type AlertSubscription,
   type Asset,
   type CalendarEvent,
+  type Retro,
   type Feedback,
   type MachineRecord,
   type ProjectSettingsRecord,
@@ -108,6 +109,7 @@ export interface Snapshot {
   lockJobs?: LockJob[];
   lockLabels?: LockLabel[];
   calendar?: CalendarEvent[];
+  retros?: Retro[];
   assets?: Asset[];
   assetStorage?: AssetStorageRecord | null;
   machineNames?: Record<string, string>;
@@ -153,6 +155,7 @@ export class MemoryStore implements Store {
   private lockJobs = new Map<string, LockJob>();
   private lockLabels: LockLabel[] = [];
   private readonly calendar = new Map<string, CalendarEvent>();
+  private readonly retros = new Map<string, Retro>();
   private readonly assets = new Map<string, Asset>();
   private assetStorage: AssetStorageRecord | null = null;
   private machineNames: Record<string, string> = {};
@@ -195,6 +198,7 @@ export class MemoryStore implements Store {
       this.machineNames = snap.machineNames ?? {};
       this.lockLabels = snap.lockLabels ?? [];
       for (const e of snap.calendar ?? []) this.calendar.set(e.id, e);
+      for (const r of snap.retros ?? []) this.retros.set(r.id, r);
       for (const a of snap.assets ?? []) this.assets.set(a.id, a);
       this.assetStorage = snap.assetStorage ?? null;
       for (const t of snap.testRuns ?? []) this.testRuns.set(t.id, t);
@@ -256,6 +260,7 @@ export class MemoryStore implements Store {
       machineNames: this.machineNames,
       lockLabels: this.lockLabels,
       calendar: [...this.calendar.values()],
+      retros: [...this.retros.values()],
       assets: [...this.assets.values()],
       assetStorage: this.assetStorage,
       testRuns: [...this.testRuns.values()],
@@ -712,6 +717,16 @@ export class MemoryStore implements Store {
   async putCalendarEvent(event: CalendarEvent) {
     this.calendar.set(event.id, structuredClone(event));
     this.save();
+  }
+  async getRetro(id: string) {
+    return structuredClone(this.retros.get(id) ?? null);
+  }
+  async putRetro(retro: Retro) {
+    this.retros.set(retro.id, structuredClone(retro));
+    this.save();
+  }
+  async listRetros(since: string) {
+    return structuredClone([...this.retros.values()].filter((r) => r.day >= since));
   }
   async listCalendarEvents() {
     return structuredClone([...this.calendar.values()]);

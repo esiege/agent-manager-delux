@@ -84,6 +84,7 @@ import {
   reportTitle,
 } from '@agent-manager-delux/shared';
 import { eventCommand } from './events';
+import { retroCommand } from './retro';
 import { assetsCommand } from './assets';
 import { spoolTestLogs, testsCommand } from './testsCmd';
 import { connectorsCommand } from './connectorsCmd';
@@ -263,6 +264,17 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Says you've stood by (or done your part), or that you need longer.
   agentctl event done <id> | event cancel <id>
       Ends or calls off one you added.
+  agentctl retro format
+      The Retro tab: each loop's day, and what to change. Prints the files write and review take.
+  agentctl retro write "<loop>" --file <retro.json> [--event <id>] [--day <YYYY-MM-DD>] [--game <name>]
+      Sends the loop's retro (--event: the retro event it answers): a summary (worked on, successes, failures), then Add, Keep, Drop
+      and Improve items. A change to its instructions gives the exact wording, before and after:
+      the person's Approve makes it. Sending again replaces its undecided items.
+  agentctl retro review "<loop>" --file <review.json> [--day <YYYY-MM-DD>] [--game <name>]
+      The lead's review of another loop's retro: corrections, a yes or no on each proposal with
+      the reason, and items of its own.
+  agentctl retro list [--day <YYYY-MM-DD>] [--game <name>] [--json]
+      The retros, with each item's id, review and the person's answer (30 days with --json).
   agentctl assets [list] [--folder <name>] [--kind audio|video|image|other] [--game <name>] [--json]
       The Assets tab: the game's music, sound effects, pictures and videos, each with its id.
   agentctl assets get <id> [--save <folder>]
@@ -2604,6 +2616,9 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       case 'event':
         await eventCommand(args, loadConfig, () => findCallingSession().agentId!);
+        return 0;
+      case 'retro':
+        await retroCommand(args, loadConfig, () => findCallingSession().agentId!, (c, name) => loopNamed(c, name, flags.game?.trim() || undefined));
         return 0;
       case 'assets':
       case 'asset':

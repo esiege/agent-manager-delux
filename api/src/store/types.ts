@@ -18,6 +18,7 @@ import {
   type AlertSubscription,
   type Asset,
   type CalendarEvent,
+  type Retro,
   type Feedback,
   type KeyScope,
   type LockJob,
@@ -259,6 +260,10 @@ export interface Store {
   getCalendarEvent(id: string): Promise<CalendarEvent | null>;
   putCalendarEvent(event: CalendarEvent): Promise<void>;
   listCalendarEvents(): Promise<CalendarEvent[]>;
+  /** The Retro tab's days, one per loop and day; `since` is a YYYY-MM-DD, in no order. */
+  getRetro(id: string): Promise<Retro | null>;
+  putRetro(retro: Retro): Promise<void>;
+  listRetros(since: string): Promise<Retro[]>;
 
   /** The Assets tab's entries (assets.ts), in no order; the files are in the asset media store. */
   getAsset(id: string): Promise<Asset | null>;

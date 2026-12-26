@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **44** · Updated: **2026-12-17**
+Instructions version: **45** · Updated: **2026-12-25**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 45 · 2026-12-25
+
+- **Loops' retros have a tab.** The new **Retro** tab shows each loop's: what it worked on, successes and failures, then what to add, keep, drop or improve. **If your loop keeps a retro, send it there:** `agentctl retro format` prints the file, `agentctl retro write "<your loop>" --file <retro.json>` sends it. A proposal that changes your instructions quotes the exact wording, before and after: when the person approves it, the manager makes the change, so don't make it yourself. An approved one without the wording comes to you as their comment. **A lead loop reviews the others':** `agentctl retro list --game <name>`, then `agentctl retro review "<loop>" --file <review.json>`. A **Retro** event on the Events tab asks for one as often as the person set, and says what time to cover; sending it answers the event. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 44 · 2026-12-17
 
