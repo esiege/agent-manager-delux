@@ -37,6 +37,7 @@ import { IconAlertTriangle, IconBug, IconBulb, IconChecks, IconCircleCheck, Icon
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
 import { diffLines, foldDiff } from '../lib/diff';
+import { waitingSuggestions, type WaitingSuggestion } from '../lib/loopReviews';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { RelativeTime } from './Time';
 import { AnswerLine, EffectTable, UndoesBadge, filedNotDone, suggestionDoneAt } from './SuggestionOutcome';
@@ -315,11 +316,48 @@ function StandingQuestions({ picked, onPick }: { picked: string[]; onPick: (next
   );
 }
 
+/** A loop's waiting suggestions, one line each; the whole of one shows on hover or tap. */
+function SuggestionLines({ lines }: { lines: WaitingSuggestion[] | 'failed' | undefined }) {
+  if (!lines) return <Loader size="xs" mt={4} />;
+  if (lines === 'failed') {
+    return (
+      <Text size="xs" c="red">
+        Couldn't load its suggestions. Open Review on its card to read them.
+      </Text>
+    );
+  }
+  return (
+    <Stack gap={2} mt={2}>
+      {lines.map((s) => (
+        <Tooltip key={s.key} label={s.saves ? `${s.text} (saves ${s.saves})` : s.text} multiline maw={480} position="bottom-start" events={{ hover: true, focus: true, touch: true }}>
+          <Text size="xs" c="dimmed" truncate tabIndex={0}>
+            • {s.text}
+          </Text>
+        </Tooltip>
+      ))}
+    </Stack>
+  );
+}
+
 /** Approve all: every suggestion waiting on the loops shown, asked of their agents in one go. */
 function ApproveAll({ loops, count, project, onReviewAll, onChanged }: { loops: LoopView[]; count: number; project: string | null; onReviewAll: () => void; onChanged: () => void }) {
   const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState(false);
   const withSome = loops.filter((l) => undecidedOf(l) > 0);
+  // The list every tab polls leaves the suggestions' text out: read here while the dialog is open.
+  const [texts, setTexts] = useState<Record<string, WaitingSuggestion[] | 'failed'>>({});
+  const stamp = withSome.map((l) => `${l.id}:${undecidedOf(l)}`).join('|');
+  useEffect(() => {
+    if (!opened || !stamp) return;
+    const ctl = new AbortController();
+    for (const id of stamp.split('|').map((part) => part.split(':')[0]!)) {
+      api
+        .loopReviews(id, ctl.signal)
+        .then((res) => !ctl.signal.aborted && setTexts((t) => ({ ...t, [id]: waitingSuggestions(res.reviews) })))
+        .catch(() => !ctl.signal.aborted && setTexts((t) => ({ ...t, [id]: 'failed' })));
+    }
+    return () => ctl.abort();
+  }, [opened, stamp]);
   const approve = async () => {
     setBusy(true);
     try {
@@ -338,31 +376,35 @@ function ApproveAll({ loops, count, project, onReviewAll, onChanged }: { loops: 
       <Button size="compact-sm" variant="light" color="orange" leftSection={<IconChecks size={14} />} onClick={() => setOpened(true)}>
         Approve all ({count})
       </Button>
-      <Modal opened={opened} onClose={() => !busy && setOpened(false)} title={`Approve ${count === 1 ? 'the suggestion' : `all ${count} suggestions`}${project ? ` for ${project}` : ''}?`}>
+      <Modal opened={opened} onClose={() => !busy && setOpened(false)} title={`Approve ${count === 1 ? 'the suggestion' : `all ${count} suggestions`}${project ? ` for ${project}` : ''}?`} size="xl">
         <Stack gap="md">
           <Text size="sm" c="dimmed">
             Each loop's agent is asked to do what its reviews suggest, as Do it on each one would. It checks each against the code first. To read or skip some, open Review on the loop's card.
           </Text>
-          <ScrollArea.Autosize mah={280}>
-            <Stack gap={4}>
+          {/* Not a ScrollArea: its content grows as wide as the longest line, so none would be cut short. */}
+          <div style={{ maxHeight: '50vh', overflowY: 'auto', paddingRight: 8 }}>
+            <Stack gap="md">
               {withSome.map((l) => (
-                <Group key={l.id} justify="space-between" wrap="nowrap" gap="sm">
-                  <Text size="sm" truncate>
-                    {l.title ?? l.name}
-                    {!project && l.project ? (
-                      <Text span size="xs" c="dimmed">
-                        {' '}
-                        {l.project}
-                      </Text>
-                    ) : null}
-                  </Text>
-                  <Badge size="sm" variant="light" color="orange">
-                    {undecidedOf(l)}
-                  </Badge>
-                </Group>
+                <div key={l.id}>
+                  <Group justify="space-between" wrap="nowrap" gap="sm">
+                    <Text size="sm" fw={600} truncate>
+                      {l.title ?? l.name}
+                      {!project && l.project ? (
+                        <Text span size="xs" c="dimmed">
+                          {' '}
+                          {l.project}
+                        </Text>
+                      ) : null}
+                    </Text>
+                    <Badge size="sm" variant="light" color="orange" style={{ flexShrink: 0 }}>
+                      {undecidedOf(l)}
+                    </Badge>
+                  </Group>
+                  <SuggestionLines lines={texts[l.id]} />
+                </div>
               ))}
             </Stack>
-          </ScrollArea.Autosize>
+          </div>
           <Group justify="space-between">
             <Anchor
               component="button"
