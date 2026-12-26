@@ -23,7 +23,7 @@ import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { startLoopRun } from '../src/handlers/loops';
-import { addTaskCommits, addTaskMedia, commentOnTask, deleteTask, importTasks, moveTask, listTasks, saveTask, taskItem, taskMedia } from '../src/handlers/tasks';
+import { addTaskCommits, addTaskMedia, commentOnTask, deleteTask, importTasks, moveTask, listTasks, rateTask, saveTask, taskItem, taskMedia } from '../src/handlers/tasks';
 import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskReview, commentOnProject, replyOnProject, taskProject, taskReviewJob, taskReviewLaunchAck } from '../src/handlers/taskProjects';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
@@ -63,6 +63,27 @@ beforeEach(async () => {
   await call(report, 'POST', '/api/v1/report', {
     key,
     body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', name: 'Beaverlogger', project: 'Twisted Vanworld', state: 'idle' },
+  });
+});
+
+describe('ratings', () => {
+  const rate = (id: string, rating: unknown, who: { owner?: boolean; key?: string } = { owner: true }) => call(rateTask, 'POST', '/api/v1/tasks/rate', { ...who, body: { id, rating } });
+
+  it('lets only the owner rate a done task, and keeps the rating and who did the work', async () => {
+    const { id, key: taskKey } = ((await save({ title: 'Snow on the roofs' })).body as TaskWriteResponse).stored;
+    expect((await rate(id, 'good')).status).toBe(409);
+    await save({ key: taskKey, status: 'done' });
+    expect((await rate(id, 'great')).status).toBe(400);
+    expect((await rate('0'.repeat(32), 'good')).status).toBe(404);
+    expect((await rate(id, 'good', { key })).status).toBeGreaterThanOrEqual(401);
+    const before = await item('Twisted Vanworld', taskKey);
+    expect((await rate(id, 'poor')).status).toBe(200);
+    expect(await item('Twisted Vanworld', taskKey)).toEqual({ ...before, rating: 'poor', ratedAt: clock.toISOString() });
+    // Another change keeps it, and an agent can't send one.
+    await save({ key: taskKey, note: 'Shipped', rating: 'good' });
+    expect((await list()).tasks[0]).toMatchObject({ rating: 'poor', note: 'Shipped' });
+    await rate(id, null);
+    expect((await list()).tasks[0]!.rating).toBeUndefined();
   });
 });
 

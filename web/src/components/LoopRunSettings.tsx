@@ -1,10 +1,10 @@
 // The loop's own model, effort, fast mode and compact-at, picked on its card. The manager starts,
 // resumes and restarts the loop's session with them (--model, --effort, --settings).
 
-import { Anchor, Button, Group, Indicator, Modal, SegmentedControl, Select, Stack, Text, ThemeIcon, Tooltip } from '@mantine/core';
+import { Anchor, Button, Group, Indicator, Modal, SegmentedControl, Select, Stack, Switch, Text, ThemeIcon, Tooltip } from '@mantine/core';
 import { IconCpu, IconInfoCircle } from '@tabler/icons-react';
 import { useState } from 'react';
-import { LOOP_COMPACT_AT, LOOP_EFFORTS, LOOP_MODELS, describeLoopRunSettings, type LoopRunSettings, type LoopView } from '@agent-manager-delux/shared';
+import { LOOP_COMPACT_AT, LOOP_EFFORTS, LOOP_MODELS, describeLoopRunSettings, effortTestNow, type LoopEffort, type LoopRunSettings, type LoopView } from '@agent-manager-delux/shared';
 import { lastEngines, sameModel, switchedModel } from '../lib/loopModel';
 
 const DEFAULT = '';
@@ -26,8 +26,46 @@ function modelsUsed(loop: LoopView): string[] {
   return run ? [...new Set(run.usage.map((u) => u.model))] : [];
 }
 
+type EffortPair = [LoopEffort, LoopEffort];
+
+/** Two different efforts: picking the other's swaps them. */
+function EffortPairFields({ pair, onPair, disabled }: { pair: EffortPair; onPair: (pair: EffortPair) => void; disabled?: boolean }) {
+  const pick = (i: 0 | 1, v: string) => {
+    const e = v as LoopEffort;
+    const other = pair[1 - i]!;
+    const kept = e === other ? pair[i] : other;
+    onPair(i === 0 ? [e, kept] : [kept, e]);
+  };
+  return (
+    <Stack gap={6}>
+      {([0, 1] as const).map((i) => (
+        <div key={i}>
+          <Text size="xs" c="dimmed">
+            {i === 0 ? 'First day' : 'Next day'}
+          </Text>
+          <SegmentedControl size="xs" fullWidth disabled={disabled} data={[...LOOP_EFFORTS]} value={pair[i]} onChange={(v) => pick(i, v)} aria-label={i === 0 ? 'Effort on the first day' : 'Effort on the next day'} />
+        </div>
+      ))}
+    </Stack>
+  );
+}
+
 /** The fields, shared by the card's picker and the New loop modal. */
-export function LoopRunSettingsFields({ value, onChange, disabled }: { value: LoopRunSettings; onChange: (next: LoopRunSettings) => void; disabled?: boolean }) {
+export function LoopRunSettingsFields({
+  value,
+  onChange,
+  disabled,
+  pair,
+  onPair,
+}: {
+  value: LoopRunSettings;
+  onChange: (next: LoopRunSettings) => void;
+  disabled?: boolean;
+  /** The two efforts it alternates by day, or null when it doesn't. */
+  pair?: EffortPair | null;
+  /** Given where a loop can alternate. */
+  onPair?: (pair: EffortPair | null) => void;
+}) {
   const set = (patch: LoopRunSettings) => onChange({ ...value, ...patch });
   const known = LOOP_MODELS.some((m) => m.value === value.model);
   return (
@@ -47,6 +85,19 @@ export function LoopRunSettingsFields({ value, onChange, disabled }: { value: Lo
         <Text size="xs" fw={500}>
           Effort
         </Text>
+        {onPair && (
+          <Switch
+            size="xs"
+            my={6}
+            disabled={disabled}
+            label="Compare two efforts: alternate them by day"
+            checked={Boolean(pair)}
+            onChange={(e) => onPair(e.currentTarget.checked ? (value.effort && value.effort !== 'max' ? [value.effort, 'max'] : ['medium', 'max']) : null)}
+          />
+        )}
+        {pair && onPair ? (
+          <EffortPairFields pair={pair} onPair={onPair} disabled={disabled} />
+        ) : (
         <SegmentedControl
           size="xs"
           fullWidth
@@ -55,8 +106,9 @@ export function LoopRunSettingsFields({ value, onChange, disabled }: { value: Lo
           value={value.effort ?? DEFAULT}
           onChange={(v) => set({ effort: (v || null) as LoopRunSettings['effort'] })}
         />
+        )}
         <Text size="xs" c="dimmed" mt={2}>
-          {value.effort ? EFFORT_ABOUT[value.effort] : "The model's own default."}
+          {pair ? 'It works its normal queue, a day at each. Its session restarts between runs to switch. Compare them under Tasks > Metrics, with this loop picked.' : value.effort ? EFFORT_ABOUT[value.effort] : "The model's own default."}
         </Text>
       </div>
       <div>
@@ -164,14 +216,19 @@ export function LoopRunSettingsButton({
 }: {
   loop: LoopView;
   busy: boolean;
-  onSave: (settings: LoopRunSettings | null) => Promise<void>;
+  /** `effortTest` is given when what it alternates changed: null stops it. */
+  onSave: (settings: LoopRunSettings | null, effortTest?: EffortPair | null) => Promise<void>;
   /** Restarts its session with the settings saved (resumes a stopped one); cancel calls it off; force doesn't wait for a quiet moment. */
   onRestart: (cancel?: boolean, force?: boolean) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<LoopRunSettings>({});
   const [restarting, setRestarting] = useState(false);
-  const saved = describeLoopRunSettings(loop.runSettings);
+  const [pair, setPair] = useState<EffortPair | null>(null);
+  const test = loop.effortTest ?? null;
+  const turn = test ? effortTestNow(test, Date.now()) : null;
+  // While it alternates, both efforts are named rather than today's.
+  const saved = test ? [describeLoopRunSettings({ ...loop.runSettings, effort: null }), `${test.efforts.join('/')} by day`].filter(Boolean).join(' · ') : describeLoopRunSettings(loop.runSettings);
   const used = modelsUsed(loop);
   const pending = runSettingsPending(loop);
   const restart = restartState(loop);
@@ -180,16 +237,26 @@ export function LoopRunSettingsButton({
     canRestart(loop) ? `Save and ${openNow ? 'restart' : 'resume'} puts these in` : 'they apply when the manager next starts or resumes it'
   }. In a session open in VS Code, /model and /effort there switch it now.`;
   const start = () => {
-    setDraft({ ...(loop.runSettings ?? {}) });
+    // The effort shown with alternating off is the one it goes back to.
+    setDraft({ ...(loop.runSettings ?? {}), ...(test ? { effort: test.before } : {}) });
+    setPair(test?.efforts ?? null);
     setOpen(true);
   };
   const cleaned = () => {
     const next = Object.fromEntries(Object.entries(draft).filter(([, v]) => v !== null && v !== undefined)) as LoopRunSettings;
     return Object.keys(next).length ? next : null;
   };
+  const pairChanged = (pair?.join() ?? null) !== (test?.efforts.join() ?? null);
+  /** What would be saved differs from what is. While it alternates, the effort is the test's. */
+  const changed = () => {
+    const as = (s: LoopRunSettings | null | undefined) => JSON.stringify([s?.model ?? null, pair ? null : (s?.effort ?? null), s?.fastMode ?? null, s?.compactAt ?? null]);
+    return pairChanged || as(cleaned()) !== as(loop.runSettings);
+  };
+  // Alternating the same two: today's effort goes back as it is, since another one would end it.
+  const store = () => onSave(pair && !pairChanged ? { ...cleaned(), effort: loop.runSettings?.effort ?? null } : cleaned(), pairChanged ? pair : undefined);
   const save = async () => {
     try {
-      await onSave(cleaned());
+      await store();
       setOpen(false);
     } catch {
       // The error's shown; the popover stays open to try again.
@@ -198,8 +265,7 @@ export function LoopRunSettingsButton({
   const saveAndRestart = async () => {
     setRestarting(true);
     try {
-      const next = cleaned();
-      if (JSON.stringify(next) !== JSON.stringify(loop.runSettings ?? null)) await onSave(next);
+      if (changed()) await store();
       await onRestart();
       setOpen(false);
     } catch {
@@ -273,9 +339,17 @@ export function LoopRunSettingsButton({
               </Text>
             )
           )}
-          <LoopRunSettingsFields value={draft} onChange={setDraft} disabled={busy || restarting} />
+          {turn && (
+            <Text size="xs" c="dimmed">
+              Day {turn.day} of alternating: {turn.effort} until {new Date(turn.until).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}.
+            </Text>
+          )}
+          <LoopRunSettingsFields value={draft} onChange={setDraft} disabled={busy || restarting} pair={pair} onPair={loop.kind === 'claude-code' ? setPair : undefined} />
           <Group justify="flex-end" gap="xs">
-            <Button size="xs" variant="subtle" color="gray" onClick={() => setDraft({})} disabled={busy || restarting}>
+            <Button size="xs" variant="subtle" color="gray" onClick={() => {
+              setDraft({});
+              setPair(null);
+            }} disabled={busy || restarting}>
               All to default
             </Button>
             <Button size="xs" variant={canRestart(loop) ? 'default' : 'filled'} onClick={() => void save()} loading={busy && !restarting} disabled={restarting}>

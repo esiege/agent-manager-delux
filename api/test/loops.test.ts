@@ -1479,6 +1479,53 @@ The Unreal Engine build.`,
     expect((await resume()).status).toBe(200);
   });
 
+  it('alternates two efforts by day, restarting its session between runs at each turn', async () => {
+    const { stored } = await run();
+    const update = (body: Record<string, unknown>) => owner(updateLoop, '/api/v1/loops/update', { id: stored.id, ...body });
+    const beat = async () =>
+      ((await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION] } })).body as HeartbeatResponse).resume;
+    const opened = () => call(resumeLoopAck, 'POST', '/api/v1/loops/resume-ack', { key, body: { loop: stored.id, machine: 'pc', status: 'opened' } });
+    const now = async () => (await loops())[0]!;
+
+    await update({ runSettings: { model: 'opus', effort: 'high' } });
+    for (const bad of [['medium'], ['max', 'max'], ['medium', 'huge'], 'max']) expect((await update({ effortTest: bad })).status).toBe(400);
+    expect((await update({ effortTest: ['medium', 'max'] })).status).toBe(200);
+    expect(await now()).toMatchObject({ runSettings: { model: 'opus', effort: 'medium' }, effortTest: { efforts: ['medium', 'max'], before: 'high' } });
+
+    // Mid-run it waits; between runs the restart goes out, once.
+    expect(await beat()).toBeUndefined();
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    expect(await beat()).toEqual([expect.objectContaining({ restart: true, runSettings: { model: 'opus', effort: 'medium' } })]);
+    await opened();
+    expect(await beat()).toBeUndefined();
+    tick(23 * 60);
+    await send({ state: 'idle' });
+    expect(await beat()).toBeUndefined();
+
+    // The next day it's the other's turn. Changing the model keeps the test going.
+    tick(61);
+    await send({ state: 'idle' });
+    expect(await beat()).toEqual([expect.objectContaining({ restart: true, runSettings: { model: 'opus', effort: 'max' } })]);
+    await opened();
+    await update({ runSettings: { model: 'sonnet', effort: 'max' } });
+    expect((await now()).effortTest).toMatchObject({ efforts: ['medium', 'max'] });
+
+    // Paused, nothing turns.
+    await update({ paused: true });
+    tick(24 * 60);
+    await send({ state: 'idle' });
+    expect(await beat()).toBeUndefined();
+    expect((await now()).runSettings).toMatchObject({ effort: 'max' });
+    await update({ paused: false });
+
+    // Ending it puts back the effort from before; so does nothing else but the owner's own pick, which ends it.
+    await update({ effortTest: null });
+    expect(await now()).toMatchObject({ runSettings: { model: 'sonnet', effort: 'high' }, effortTest: null });
+    await update({ effortTest: ['low', 'high'] });
+    await update({ runSettings: { effort: 'xhigh' } });
+    expect(await now()).toMatchObject({ runSettings: { effort: 'xhigh' }, effortTest: null });
+  });
+
   it('restarts a loop whose session is open, between runs, so it takes its settings', async () => {
     const { stored } = await run();
     await owner(updateLoop, '/api/v1/loops/update', { id: stored.id, runSettings: { model: 'claude-opus-5-5', effort: 'max' } });

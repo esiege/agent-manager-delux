@@ -7,7 +7,7 @@ import { readConnectorUses } from './connectors';
 import { readClaudeCodeState } from './claudeReleases';
 import { lockPeriodDays, type LockGroup, type LockLabelInput } from './locks';
 import { LOCK_REVIEW_KINDS, LOCK_REVIEW_LIMITS, LOCK_REVIEW_QUESTIONS, type LockReviewAnswer, type LockReviewAnswerInput, type LockReviewAskInput, type LockReviewLaunchInput, type LockReviewQuestionId, type LockReviewSuggestion, type LockReviewSuggestionInput } from './lockReview';
-import { checkLoopRunSettings } from './loopRunSettings';
+import { checkEffortPair, checkLoopRunSettings } from './loopRunSettings';
 import { MAIN_SUBSCRIPTION, SUBSCRIPTION_ID, checkUsageReport, type SubscriptionUsageReport } from './subscriptions';
 import {
   LOOP_JOB_REASON_LENGTH,
@@ -1205,6 +1205,11 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
       if (!checked.ok) throw new Invalid(checked.error);
       value.runSettings = checked.value;
     }
+    if (r.get('effortTest') !== undefined) {
+      const checked = checkEffortPair(r.get('effortTest'));
+      if (!checked.ok) throw new Invalid(checked.error);
+      value.effortTest = checked.value;
+    }
     const auto = r.optionalBool('autoCadence');
     if (auto !== undefined) value.autoCadence = auto;
     const subscription = r.get('subscription');
@@ -1221,11 +1226,12 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
       value.title === undefined &&
       value.summary === undefined &&
       value.runSettings === undefined &&
+      value.effortTest === undefined &&
       auto === undefined &&
       value.subscription === undefined &&
       lead === undefined
     ) {
-      throw new Invalid('Give instructions, cadenceSeconds, paused, title, summary, runSettings, autoCadence, subscription or lead');
+      throw new Invalid('Give instructions, cadenceSeconds, paused, title, summary, runSettings, effortTest, autoCadence, subscription or lead');
     }
     return value;
   });

@@ -133,6 +133,17 @@ export function taskPointsOf(raw: unknown): TaskPoints | null {
 /** "1 point", "5 points". */
 export const pointsText = (n: number): string => `${Number.isInteger(n) ? n.toLocaleString() : n.toFixed(1)} ${n === 1 ? 'point' : 'points'}`;
 
+/** How well a finished task was done, in the person's eyes. */
+export const TASK_RATINGS = ['good', 'okay', 'poor'] as const;
+export type TaskRating = (typeof TASK_RATINGS)[number];
+export const TASK_RATING_LABEL: Record<TaskRating, string> = { good: 'Good', okay: 'Okay', poor: 'Poor' };
+
+/** POST /api/v1/tasks/rate, as the owner: rates a Done task; null takes the rating back. */
+export interface TaskRateInput {
+  id: string;
+  rating: TaskRating | null;
+}
+
 /** What metrics count: effort points (a task with none yet counts 0), or tasks (each counts 1). */
 export type TaskMeasure = 'points' | 'tasks';
 
@@ -366,6 +377,9 @@ export interface Task {
   priority?: TaskPriority | null;
   /** Effort points (TASK_POINTS). Missing or null: not estimated yet; metrics count it as 0. */
   points?: TaskPoints | null;
+  /** How well it was done, as the person rated it; missing until they do. */
+  rating?: TaskRating;
+  ratedAt?: string;
   /** The points are the estimator's guess from the title and description; set by someone, this goes. */
   pointsGuessed?: boolean;
   /**

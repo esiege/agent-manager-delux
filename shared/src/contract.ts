@@ -2432,6 +2432,8 @@ export interface Loop {
   runSettingsAt?: string | null;
   /** When the manager last started or resumed its session with them: older than runSettingsAt, they're not applied yet. */
   runSettingsAppliedAt?: string | null;
+  /** It alternates two efforts by day: runSettings.effort is the one whose turn it is. */
+  effortTest?: import('./loopRunSettings').LoopEffortTest | null;
   /** Its home subscription (subscriptions.ts), picked on the Subscriptions tab. Unset: main, the account each PC is signed in to. */
   subscription?: string | null;
   /** The subscription the manager last opened its session on, and whether failover picked it. Missing: never opened by the manager, so main. */
@@ -3025,8 +3027,10 @@ export interface LoopUpdateInput {
   title?: string | null;
   /** One line on what it does; null or empty goes back to the one taken from the instructions. */
   summary?: string | null;
-  /** Null goes back to the project's settings. */
+  /** Null goes back to the project's settings. Another effort ends the loop's effort test. */
   runSettings?: import('./loopRunSettings').LoopRunSettings | null;
+  /** Two efforts to alternate by day, the first one first; null ends the test and puts back the effort from before it. */
+  effortTest?: [import('./loopRunSettings').LoopEffort, import('./loopRunSettings').LoopEffort] | null;
   /** Its home subscription's id; null or "main" is main. The manager moves its session there at a quiet moment between runs. */
   subscription?: string | null;
   /** True sets the cadence its runs take (autoCadenceSeconds), and keeps it there; a cadenceSeconds turns it off. */

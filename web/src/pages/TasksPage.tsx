@@ -955,6 +955,7 @@ export function TasksPage() {
               onProject={(name) => update({ project: name, group: null })}
               onOpen={openTask}
               onLoopSegment={openSegment}
+              onRated={refresh}
             />
           ) : (
             <div className="am-task-board">

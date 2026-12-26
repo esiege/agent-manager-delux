@@ -27,7 +27,7 @@ import { claudeCodeOrderFor } from './claudeReleases';
 import { endOnReturn, sweepCalendar } from './calendar';
 import { requireKey } from '../auth';
 import { fail, ok, publicOrigin, readJson, type Ctx, type Handler } from '../http';
-import { countForLoop, resumeOrdersFor, reviewOrdersFor } from './loops';
+import { countForLoop, resumeOrdersFor, reviewOrdersFor, turnEffortTests } from './loops';
 import { countAfterRun, loopRanAfter } from './loopAfter';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
@@ -346,6 +346,8 @@ export const heartbeat: Handler = async (req, ctx) => {
   if (!input.test) {
     await recordSubscriptionUsage(ctx, input.machine, input.subscriptions);
     loopsWaiting = await placeLoops(ctx, input.machine);
+    // Best effort: a beat never fails over it.
+    await turnEffortTests(ctx, input.machine).catch(() => {});
   }
   const resume = await resumeOrdersFor(ctx, input.machine, Boolean(input.test), back);
   const reviews = await reviewOrdersFor(ctx, input.machine, Boolean(input.test));

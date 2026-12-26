@@ -15,6 +15,7 @@ import {
   COMMIT_SHA,
   LIMITS,
   TASK_LIMITS,
+  TASK_RATINGS,
   doneDateUnknown,
   effectiveState,
   HOLD_NEEDS_REASON,
@@ -39,6 +40,7 @@ import {
   type Agent,
   type Task,
   type TaskPriority,
+  type TaskRateInput,
   type TaskComment,
   type TaskCommentResponse,
   type TaskDetailResponse,
@@ -202,6 +204,7 @@ export function applyInput(existing: Task | null, project: string, key: string, 
     history: existing?.history ?? [],
     keyName: existing ? existing.keyName : who.keyName,
     ...(existing?.comments ? { comments: existing.comments, commentCount: existing.commentCount, openComments: existing.openComments } : {}),
+    ...(existing?.rating ? { rating: existing.rating, ratedAt: existing.ratedAt } : {}),
     ...(existing?.importedDone !== undefined ? { importedDone: existing.importedDone } : {}),
     ...(existing?.media?.length ? { media: existing.media, mediaCount: existing.media.length } : {}),
     ...workLinks(existing, input),
@@ -666,6 +669,23 @@ export const deleteTask: Handler = async (req, ctx) => {
   if (found?.related?.length) await mirrorRelations(ctx, { ...found, related: [] }, found.related, ctx.now().toISOString(), []);
   if (found?.media?.length) await dropMedia(ctx, found.id, found.media);
   return ok({ ok: true });
+};
+
+/** POST /api/v1/tasks/rate {"id","rating"}: the owner says how well a Done task was done, or takes that back (null). */
+export const rateTask: Handler = async (req, ctx) => {
+  requireOwnerWrite(req, ctx);
+  const body = readJson(req, 4096) as Partial<TaskRateInput> | null;
+  if (typeof body?.id !== 'string' || !/^[0-9a-f]{32}$/.test(body.id)) return fail(400, 'id is required: the task to rate');
+  const { rating } = body;
+  if (rating !== null && !TASK_RATINGS.some((r) => r === rating)) return fail(400, `rating must be one of ${TASK_RATINGS.join(', ')}, or null`);
+  const found = await ctx.store.getTask(body.id);
+  if (!found) return fail(404, `No task with id ${body.id}`);
+  if (rating && found.status !== 'done') return fail(409, `${found.key} isn't done yet: rate it once it is`);
+  // Who worked on it and when it last changed stay as they were: a rating is about that work.
+  const { rating: _rating, ratedAt: _ratedAt, ...rest } = found;
+  const task: Task = { ...rest, ...(rating ? { rating, ratedAt: ctx.now().toISOString() } : {}) };
+  await ctx.store.putTask(task);
+  return ok({ task });
 };
 
 /**

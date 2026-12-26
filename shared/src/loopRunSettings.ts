@@ -58,6 +58,39 @@ export function checkLoopRunSettings(raw: unknown): { ok: true; value: LoopRunSe
   return { ok: true, value: Object.keys(out).length ? out : null };
 }
 
+/**
+ * A loop that alternates two efforts, a day at each, on its normal queue, so Metrics compares them on
+ * the same kind of work. The heartbeat restarts its session between runs when the day changes.
+ */
+export interface LoopEffortTest {
+  /** The first runs on the first day. */
+  efforts: [LoopEffort, LoopEffort];
+  startedAt: string;
+  by: string;
+  /** Its own effort from before, which it goes back to when the test ends. Null: the default. */
+  before: LoopEffort | null;
+}
+
+/** How long each effort runs before the other's turn. */
+export const EFFORT_TEST_TURN_MS = 24 * 3_600_000;
+
+/** Whose turn it is, which day of the test it is (from 1), and when the other's turn comes. */
+export function effortTestNow(test: Pick<LoopEffortTest, 'efforts' | 'startedAt'>, now: number): { effort: LoopEffort; day: number; until: string } {
+  const start = Date.parse(test.startedAt);
+  const turn = Math.max(0, Math.floor((now - start) / EFFORT_TEST_TURN_MS));
+  return { effort: test.efforts[turn % 2]!, day: turn + 1, until: new Date(start + (turn + 1) * EFFORT_TEST_TURN_MS).toISOString() };
+}
+
+/** Two different efforts, null to end the test, or why not. */
+export function checkEffortPair(raw: unknown): { ok: true; value: [LoopEffort, LoopEffort] | null } | { ok: false; error: string } {
+  if (raw === null) return { ok: true, value: null };
+  const known = (e: unknown): e is LoopEffort => (LOOP_EFFORTS as readonly unknown[]).includes(e);
+  if (!Array.isArray(raw) || raw.length !== 2 || !known(raw[0]) || !known(raw[1]) || raw[0] === raw[1]) {
+    return { ok: false, error: `effortTest must be two different efforts of ${LOOP_EFFORTS.join(', ')}, or null` };
+  }
+  return { ok: true, value: [raw[0], raw[1]] };
+}
+
 /** The settings file's content (for --settings), null when it has nothing to say. */
 export function loopSettingsFile(s: LoopRunSettings | null | undefined): Record<string, unknown> | null {
   if (!s) return null;

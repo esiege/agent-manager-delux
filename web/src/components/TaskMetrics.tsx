@@ -15,6 +15,7 @@ import { modelLabel, plural } from '../lib/labels';
 import { formatCount, formatHours } from '../lib/reporting';
 import { BUCKET_TEXT, formatSpan, projectedDone, inProgressHoursOf, leadHoursOf, periodLabel, waitHoursOf, taskKind, totalOf, type NamedRow, type StateCounts, type TaskMetrics as Metrics, type TopicRow } from '../lib/taskMetrics';
 import { closerName, type Closer, type TaskLoopMetrics } from '../lib/taskLoops';
+import { RateTasksButton } from './RateTasks';
 import { nonZeroTooltip, withoutZeros } from './NonZeroTooltip';
 import { SortTh, useTableSort } from './SortTh';
 import { TaskLoops, type LoopSegment } from './TaskLoops';
@@ -56,13 +57,16 @@ const amount = (v: number, measure: TaskMeasure) => (measure === 'tasks' ? tasks
 const Unit = (measure: TaskMeasure) => (measure === 'tasks' ? 'Tasks' : 'Points');
 const NUMERIC = { fontVariantNumeric: 'tabular-nums' } as const;
 
-function Section({ title, description, className, children }: { title: string; description?: ReactNode; className?: string; children: ReactNode }) {
+function Section({ title, description, className, action, children }: { title: string; description?: ReactNode; className?: string; action?: ReactNode; children: ReactNode }) {
   return (
     <Paper withBorder p="md" radius="md" className={className}>
       <Stack gap={4} mb="sm">
-        <Title order={2} size="h5">
-          {title}
-        </Title>
+        <Group justify="space-between" gap="xs">
+          <Title order={2} size="h5">
+            {title}
+          </Title>
+          {action}
+        </Group>
         {description && (
           <Text size="xs" c="dimmed">
             {description}
@@ -697,12 +701,13 @@ function Ages({ m }: { m: Metrics }) {
 const engineName = (r: EngineRow) => (r.engine ? `${modelLabel(r.engine.model)}${r.engine.effort ? ` · ${r.engine.effort}` : ''}` : 'Mixed');
 
 /** How tasks turned out by the model and effort they were worked at. */
-function Engines({ tasks, effort, since, periodText }: { tasks: readonly TaskSummary[]; effort: TaskEffortResponse | null; since: number; periodText: string }) {
-  const { rows, unknown } = useMemo(() => engineComparison(tasks, effort?.effort ?? {}, since), [tasks, effort, since]);
+function Engines({ tasks, effort, since, periodText, onRated }: { tasks: readonly TaskSummary[]; effort: TaskEffortResponse | null; since: number; periodText: string; onRated: () => void }) {
+  const { rows, unknown, unrated } = useMemo(() => engineComparison(tasks, effort?.effort ?? {}, since), [tasks, effort, since]);
   const { rows: sorted, sort } = useTableSort(rows, {
     engine: engineName,
     tasks: (r) => r.tasks,
     size: (r) => r.pointsPerTask,
+    rated: (r) => (r.rated ? r.ratings.good / r.rated : null),
     reopened: (r) => r.reopened / r.tasks,
     corrected: (r) => r.corrected / r.tasks,
     time: (r) => r.secondsPerPoint,
@@ -711,6 +716,7 @@ function Engines({ tasks, effort, since, periodText }: { tasks: readonly TaskSum
   const heads = [
     ['tasks', 'Tasks', 'Tasks done in the period, and those reopened in it that are not done again yet.'],
     ['size', 'Points per task', 'How big its tasks were. If one level gets the bigger tasks, its other numbers do not compare fairly.'],
+    ['rated', 'Rated good', 'Of the tasks you rated, how many you rated Good. Hover a number for Okay and Poor.'],
     ['reopened', 'Reopened', 'Moved from Done back to an open column. Counts against what the task was first done at.'],
     ['corrected', 'Corrected', "Your next prompt in the session pushed back (\"no, that broke...\"). Loops' tasks rarely get a prompt from you, so theirs stays low."],
     ['time', 'Agent time per point', 'How long agents worked on the tasks, rework included, for each effort point.'],
@@ -719,6 +725,7 @@ function Engines({ tasks, effort, since, periodText }: { tasks: readonly TaskSum
   return (
     <Section
       title="Model and effort"
+      action={rows.length > 0 && <RateTasksButton tasks={unrated} onRated={onRated} />}
       description={
         <>
           How the tasks finished in the last {periodText} turned out, by what their agents ran at. Mixed tasks ran at more than one.
@@ -732,7 +739,7 @@ function Engines({ tasks, effort, since, periodText }: { tasks: readonly TaskSum
           {effort ? 'No finished task here has a known model and effort yet.' : 'Counting…'}
         </Text>
       ) : (
-        <Table.ScrollContainer minWidth={720} type="native">
+        <Table.ScrollContainer minWidth={800} type="native">
           <Table fz="sm" verticalSpacing={6} aria-label="Tasks by model and effort">
             <Table.Thead>
               <Table.Tr>
@@ -754,6 +761,15 @@ function Engines({ tasks, effort, since, periodText }: { tasks: readonly TaskSum
                   <Table.Td>{engineName(r)}</Table.Td>
                   <Table.Td ta="right">{n(r.tasks)}</Table.Td>
                   <Table.Td ta="right">{r.pointsPerTask === null ? '–' : r.pointsPerTask.toFixed(1)}</Table.Td>
+                  <Table.Td ta="right">
+                    {r.rated ? (
+                      <Tooltip label={`${r.ratings.good} good, ${r.ratings.okay} okay, ${r.ratings.poor} poor, of ${tasksText(r.tasks)}`}>
+                        <span>{shareText(r.ratings.good, r.rated)}</span>
+                      </Tooltip>
+                    ) : (
+                      '–'
+                    )}
+                  </Table.Td>
                   <Table.Td ta="right">{shareText(r.reopened, r.tasks)}</Table.Td>
                   <Table.Td ta="right">{shareText(r.corrected, r.tasks)}</Table.Td>
                   <Table.Td ta="right">{r.secondsPerPoint === null ? '–' : formatSpan(r.secondsPerPoint / 3600)}</Table.Td>
@@ -783,6 +799,7 @@ export function TaskMetrics({
   onProject,
   onOpen,
   onLoopSegment,
+  onRated,
 }: {
   m: Metrics;
   /** The tasks m counts. */
@@ -800,13 +817,15 @@ export function TaskMetrics({
   onOpen: (t: TaskSummary) => void;
   /** A click on a segment of the loops' chart. */
   onLoopSegment?: (s: LoopSegment) => void;
+  /** Tasks were rated: load them again. */
+  onRated: () => void;
 }) {
   return (
     <>
       <Tiles m={m} periodText={periodText} />
       {loops && (loops.rows.length > 0 || loops.closedByLoops > 0) && <TaskLoops lm={loops} days={m.days} periodText={periodText} onSegment={onLoopSegment} />}
       <div style={{ marginBottom: 'var(--mantine-spacing-md)' }}>
-        <Engines tasks={tasks} effort={effort} since={m.since} periodText={periodText} />
+        <Engines tasks={tasks} effort={effort} since={m.since} periodText={periodText} onRated={onRated} />
       </div>
       <OverTime m={m} />
       <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md" mb="md">

@@ -146,7 +146,7 @@ const WORK_READ_PARTS = 4;
 const TASK_SUMMARY_FIELDS: readonly (keyof TaskSummary)[] = [
   'id', 'project', 'key', 'title', 'bodyChars', 'status', 'type', 'group', 'source', 'note',
   'agentId', 'agentName', 'createdAt', 'updatedAt', 'startedAt', 'doneAt', 'workedAt', 'keyName', 'commentCount', 'openComments', 'importedDone',
-  'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed', 'mediaCount', 'related',
+  'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed', 'rating', 'ratedAt', 'mediaCount', 'related',
 ];
 
 type Name = keyof typeof CONTAINERS;

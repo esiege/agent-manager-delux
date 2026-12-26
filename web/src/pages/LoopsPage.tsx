@@ -2846,7 +2846,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           <LoopRunSettingsButton
             loop={loop}
             busy={busy}
-            onSave={(runSettings) => change({ runSettings }, runSettings ? 'Saved: its session gets them the next time the manager starts, resumes or restarts it' : 'Back to the defaults', true)}
+            onSave={(runSettings, effortTest) => change({ runSettings, ...(effortTest !== undefined ? { effortTest } : {}) }, effortTest ? `Saved: it alternates ${effortTest.join(' and ')} by day, restarting between runs` : runSettings ? 'Saved: its session gets them the next time the manager starts, resumes or restarts it' : 'Back to the defaults', true)}
             onRestart={restartSession}
           />
           <LoopOptions loop={loop} busy={busy} running={status === 'running'} onAddTask={() => setAddingTask(true)} onLead={() => void change({ lead: !loop.lead }, loop.lead ? 'Not the lead now' : `${loop.project}'s lead loop now: its next run is told`)} onChanged={onChanged} />

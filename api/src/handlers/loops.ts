@@ -93,6 +93,8 @@ import {
   validateLoopSetAll,
   type LoopCadenceAllResponse,
   type LoopRunSettings,
+  type LoopUpdateInput,
+  effortTestNow,
   type LoopSetAllResponse,
   type LoopApproveAllResponse,
   type Agent,
@@ -1325,6 +1327,63 @@ async function withLead(ctx: Ctx, loop: Loop, lead: boolean, at: string): Promis
   return { ...loop, lead: true };
 }
 
+/** The loop with settings saved, stamped only when they changed: that's what tells its session doesn't run with them yet. */
+const settingsSaved = (loop: Loop, settings: LoopRunSettings | null, at: string): Loop =>
+  JSON.stringify(settings) === JSON.stringify(loop.runSettings ?? null) ? loop : { ...loop, runSettings: settings, runSettingsAt: at };
+
+/** Settings with this effort (null: the default), null when none is left. */
+function withEffort(settings: LoopRunSettings | null | undefined, effort: LoopRunSettings['effort']): LoopRunSettings | null {
+  const { effort: _old, ...rest } = settings ?? {};
+  const next: LoopRunSettings = { ...rest, ...(effort ? { effort } : {}) };
+  return Object.keys(next).length ? next : null;
+}
+
+/**
+ * The owner's run settings and effort test on a loop. During a test the effort is the test's to set:
+ * picking another by hand ends it, and ending it puts back the effort from before.
+ */
+function withRunSettings(loop: Loop, input: Pick<LoopUpdateInput, 'runSettings' | 'effortTest'>, by: string, at: string): Loop {
+  const old = loop.effortTest ?? null;
+  const settings = input.runSettings !== undefined ? input.runSettings : (loop.runSettings ?? null);
+  if (input.effortTest) {
+    if (loop.kind !== 'claude-code') throw new HttpError(409, 'Only loops run by Claude Code sessions can alternate efforts');
+    const same = old && old.efforts.join() === input.effortTest.join();
+    const test = same ? old : { efforts: input.effortTest, startedAt: at, by, before: old ? old.before : (loop.runSettings?.effort ?? null) };
+    return { ...settingsSaved(loop, withEffort(settings, effortTestNow(test, Date.parse(at)).effort), at), effortTest: test };
+  }
+  if (!old) return settingsSaved(loop, settings, at);
+  if (input.effortTest === null) return { ...settingsSaved(loop, input.runSettings !== undefined ? settings : withEffort(settings, old.before), at), effortTest: null };
+  const picked = (settings?.effort ?? null) !== (loop.runSettings?.effort ?? null);
+  return { ...settingsSaved(loop, settings, at), ...(picked ? { effortTest: null } : {}) };
+}
+
+/** A restart for a loop's effort test that failed is tried again after this. */
+const EFFORT_TEST_RETRY_MS = 15 * 60_000;
+
+/**
+ * This PC's loops that alternate efforts: at each turn's start the loop's effort is changed, and an
+ * open session is restarted between its runs to take it. A stopped one takes it when it's resumed.
+ */
+export async function turnEffortTests(ctx: Ctx, machine: string): Promise<void> {
+  const now = ctx.now();
+  const at = now.toISOString();
+  const testing = (await ctx.store.listLoops(MAX_LOOPS)).filter((l) => l.machine === machine && l.effortTest && !l.paused && l.kind === 'claude-code');
+  if (!testing.length) return;
+  const held = await machineHold(ctx, machine);
+  for (const found of testing) {
+    let loop = settingsSaved(found, withEffort(found.runSettings, effortTestNow(found.effortTest!, now.getTime()).effort), at);
+    const pending = Boolean(loop.runSettingsAt && !(loop.runSettingsAppliedAt && loop.runSettingsAppliedAt >= loop.runSettingsAt));
+    const r = loop.resume;
+    const busy = Boolean(r && (r.status === null || (r.status === 'failed' && now.getTime() - Date.parse(r.at) < EFFORT_TEST_RETRY_MS)));
+    // One stopped at a limit is resumed, with these settings, once there's room.
+    if (pending && !busy && !held && !loop.limited) {
+      const agent = await ctx.store.getAgent(loop.agentId);
+      if (agent && agent.state !== 'stopped') loop = withResume(loop, await resumeFor(ctx, loop, 'manager', at, true, false));
+    }
+    if (loop !== found) await ctx.store.putLoop({ ...loop, updatedAt: at });
+  }
+}
+
 /** POST /api/v1/loops/update: the owner edits the instructions, sets the cadence, or pauses it. */
 export const updateLoop: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
@@ -1341,7 +1400,7 @@ export const updateLoop: Handler = async (req, ctx) => {
   if (input.title !== undefined) loop = { ...loop, title: input.title && input.title !== loop.name ? maskSecrets(input.title) : null };
   // The person's tagline, or theirs cleared: either way the agent's proposal has been seen.
   if (input.summary !== undefined) loop = { ...loop, summary: input.summary ? maskSecrets(input.summary) : null, proposedSummary: null };
-  if (input.runSettings !== undefined && JSON.stringify(input.runSettings ?? null) !== JSON.stringify(loop.runSettings ?? null)) loop = { ...loop, runSettings: input.runSettings, runSettingsAt: at };
+  if (input.runSettings !== undefined || input.effortTest !== undefined) loop = withRunSettings(loop, input, owner.login, at);
   // Its home subscription: the heartbeat moves its session there at a quiet moment (subscriptions.ts).
   if (input.subscription !== undefined) loop = { ...loop, subscription: input.subscription };
   if (input.lead !== undefined) loop = await withLead(ctx, loop, input.lead, at);
@@ -1401,7 +1460,9 @@ export const setAllLoops: Handler = async (req, ctx) => {
       if (input.effort === null) delete next.effort;
       else if (input.effort !== undefined) next.effort = input.effort;
       const settings = Object.keys(next).length ? next : null;
-      if (JSON.stringify(settings) !== JSON.stringify(loop.runSettings ?? null)) loop = { ...loop, runSettings: settings, runSettingsAt: at };
+      loop = settingsSaved(loop, settings, at);
+      // An effort set for every loop is the owner's pick: it ends a loop's effort test.
+      if (input.effort !== undefined && loop.effortTest) loop = { ...loop, effortTest: null };
     }
     // Saved settings reach a session only when it (re)starts: restart each open one that doesn't
     // run with them yet, whether they changed now or earlier, unless a restart is already on its way.
@@ -1435,7 +1496,7 @@ export const setAllLoops: Handler = async (req, ctx) => {
       }
     }
     if (input.paused !== undefined) loop = { ...loop, paused: input.paused };
-    const shown = (l: Loop) => JSON.stringify([l.cadenceSeconds, l.autoCadence ?? false, l.runSettings ?? null, l.paused, l.resume ?? null]);
+    const shown = (l: Loop) => JSON.stringify([l.cadenceSeconds, l.autoCadence ?? false, l.runSettings ?? null, l.effortTest ?? null, l.paused, l.resume ?? null]);
     if (shown(loop) === shown(before)) {
       loops.push(before);
       continue;
