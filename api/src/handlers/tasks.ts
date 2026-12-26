@@ -15,7 +15,6 @@ import {
   COMMIT_SHA,
   LIMITS,
   TASK_LIMITS,
-  TASK_RATINGS,
   doneDateUnknown,
   effectiveState,
   HOLD_NEEDS_REASON,
@@ -38,9 +37,9 @@ import {
   type TaskCommit,
   type TaskCommitsResponse,
   type Agent,
+  type AgentTurn,
   type Task,
   type TaskPriority,
-  type TaskRateInput,
   type TaskComment,
   type TaskCommentResponse,
   type TaskDetailResponse,
@@ -204,7 +203,7 @@ export function applyInput(existing: Task | null, project: string, key: string, 
     history: existing?.history ?? [],
     keyName: existing ? existing.keyName : who.keyName,
     ...(existing?.comments ? { comments: existing.comments, commentCount: existing.commentCount, openComments: existing.openComments } : {}),
-    ...(existing?.rating ? { rating: existing.rating, ratedAt: existing.ratedAt } : {}),
+    ...(existing?.engines ? { engines: existing.engines } : {}),
     ...(existing?.importedDone !== undefined ? { importedDone: existing.importedDone } : {}),
     ...(existing?.media?.length ? { media: existing.media, mediaCount: existing.media.length } : {}),
     ...workLinks(existing, input),
@@ -671,23 +670,6 @@ export const deleteTask: Handler = async (req, ctx) => {
   return ok({ ok: true });
 };
 
-/** POST /api/v1/tasks/rate {"id","rating"}: the owner says how well a Done task was done, or takes that back (null). */
-export const rateTask: Handler = async (req, ctx) => {
-  requireOwnerWrite(req, ctx);
-  const body = readJson(req, 4096) as Partial<TaskRateInput> | null;
-  if (typeof body?.id !== 'string' || !/^[0-9a-f]{32}$/.test(body.id)) return fail(400, 'id is required: the task to rate');
-  const { rating } = body;
-  if (rating !== null && !TASK_RATINGS.some((r) => r === rating)) return fail(400, `rating must be one of ${TASK_RATINGS.join(', ')}, or null`);
-  const found = await ctx.store.getTask(body.id);
-  if (!found) return fail(404, `No task with id ${body.id}`);
-  if (rating && found.status !== 'done') return fail(409, `${found.key} isn't done yet: rate it once it is`);
-  // Who worked on it and when it last changed stay as they were: a rating is about that work.
-  const { rating: _rating, ratedAt: _ratedAt, ...rest } = found;
-  const task: Task = { ...rest, ...(rating ? { rating, ratedAt: ctx.now().toISOString() } : {}) };
-  await ctx.store.putTask(task);
-  return ok({ task });
-};
-
 /**
  * POST /api/v1/tasks/move {id, project}, as the owner: puts a task that landed in the wrong project
  * into another one. It keeps its key when that project has none like it, else takes the next free
@@ -836,6 +818,30 @@ export async function linkTaskToWork(ctx: Ctx, agent: Agent, result: WorkResult,
       const next: Task = { ...rest, ...links };
       if (!sameTask(task, next)) await ctx.store.putTask({ ...next, updatedAt: at, ...(task.status === 'doing' ? { workedAt: at } : {}) });
       else if (task.status === 'doing' && workedBefore(task, at)) await ctx.store.putTask({ ...task, workedAt: at });
+    } catch {
+      // The task keeps what it had.
+    }
+  }
+}
+
+/** The models and efforts kept on a task, at most: more than a few is only ever a long-lived one. */
+const ENGINES_KEPT = 12;
+
+/**
+ * A request ended: the tasks it named (else the one its session's story starts with) keep the models
+ * and efforts it ran at. A task done before the request began wasn't its work. Who changed the task
+ * and when stay as they were. Best effort: a report never fails over it.
+ */
+export async function recordTaskEngines(ctx: Ctx, project: string | null, story: string | null, turn: AgentTurn): Promise<void> {
+  if (!project || !turn.engines?.length) return;
+  const own = taskKeyOf(story);
+  for (const key of turn.taskKeys ?? (own ? [own] : [])) {
+    try {
+      const task = await ctx.store.getTask(taskId(project, key));
+      if (!task || (isFinished(task.status) && task.doneAt && task.doneAt < turn.startedAt)) continue;
+      const had = task.engines ?? [];
+      const added = turn.engines.filter((e) => !had.some((x) => x.model === e.model && x.effort === e.effort));
+      if (added.length) await ctx.store.putTask({ ...task, engines: [...had, ...added].slice(-ENGINES_KEPT) });
     } catch {
       // The task keeps what it had.
     }

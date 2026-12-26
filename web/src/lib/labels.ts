@@ -109,3 +109,6 @@ export function agentModel(agent: Pick<AgentView, 'details'>): string | null {
   const m = agent.details?.model;
   return typeof m === 'string' && m ? m : null;
 }
+
+/** "Opus 5.6 · max". */
+export const engineLabel = (e: { model: string; effort: string | null }) => `${modelLabel(e.model)}${e.effort ? ` · ${e.effort}` : ''}`;

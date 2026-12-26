@@ -42,24 +42,6 @@ describe('engineComparison', () => {
     expect(rows[0]).toMatchObject({ reopened: 1, corrected: 1, pointsPerTask: 4, secondsPerPoint: 300, tokensPerPoint: 200 });
   });
 
-  it('counts ratings of the first work only, and lists done tasks still to rate', () => {
-    const { rows, unrated } = engineComparison(
-      [
-        task('a', { rating: 'good', ratedAt: '2026-12-10T01:00:00Z' }),
-        // Rated before it was reopened, and after.
-        task('b', { rating: 'poor', ratedAt: '2026-12-10T01:00:00Z' }),
-        task('c', { rating: 'good', ratedAt: '2026-12-12T00:00:00Z' }),
-        task('d', { doneAt: '2026-12-09T00:00:00Z' }),
-        task('e'),
-        task('f', { status: 'doing', doneAt: null }),
-      ],
-      { a: took(), b: took({ reopenedAt: '2026-12-11T00:00:00Z' }), c: took({ reopenedAt: '2026-12-11T00:00:00Z' }), d: took(), e: took(), f: took({ reopenedAt: '2026-12-11T00:00:00Z' }) },
-      SINCE,
-    );
-    expect(rows[0]).toMatchObject({ tasks: 6, rated: 2, ratings: { good: 1, okay: 0, poor: 1 } });
-    expect(unrated.map((t) => t.id)).toEqual(['e', 'd']);
-  });
-
   it('has no numbers per point for tasks with no points', () => {
     const { rows } = engineComparison([task('a', { points: null })], { a: took() }, SINCE);
     expect(rows[0]).toMatchObject({ pointsPerTask: null, secondsPerPoint: null, tokensPerPoint: null });

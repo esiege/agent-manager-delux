@@ -146,8 +146,6 @@ import {
   type TaskSearchResponse,
   type TaskWriteResponse,
   type TaskMoveResponse,
-  type TaskRating,
-  type Task,
 } from '@agent-manager-delux/shared';
 import {
   base64ToBlob,
@@ -520,8 +518,6 @@ export const api = {
   taskEffort: (days: number, signal?: AbortSignal) => request<TaskEffortResponse>(`/tasks/effort?days=${days}`, { signal }),
   /** Adds a task, or changes the one with this project and key. Only what's given changes. */
   saveTask: (input: TaskInput) => request<TaskWriteResponse>('/tasks', { method: 'POST', body: input }),
-  /** How well a Done task was done; null takes it back. */
-  rateTask: (id: string, rating: TaskRating | null) => request<{ task: Task }>('/tasks/rate', { method: 'POST', body: { id, rating } }),
   deleteTask: (id: string) => request<{ ok: true }>('/tasks/delete', { method: 'POST', body: { id } }),
   moveTask: (id: string, project: string) => request<TaskMoveResponse>('/tasks/move', { method: 'POST', body: { id, project } }),
   /** Attaches a picture to a task (one pasted into a new task). */

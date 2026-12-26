@@ -8,6 +8,8 @@ import {
   LIMITS,
   maskSecrets,
   mergeUsage,
+  taskKeyOf,
+  taskKeysIn,
   validateHeartbeat,
   validateReport,
   type Agent,
@@ -32,7 +34,7 @@ import { countAfterRun, loopRanAfter } from './loopAfter';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
 import { noteLimitStop, pingOrdersFor, placeLoops, recordSubscriptionUsage, signInOrdersFor } from './subscriptions';
-import { linkTaskToWork, startTaskForStory } from './tasks';
+import { linkTaskToWork, recordTaskEngines, startTaskForStory } from './tasks';
 import { deliverProjectComments, taskReviewOrdersSafe } from './taskProjects';
 import { lockReviewOrdersSafe } from './lockReviews';
 import { testReviewOrdersSafe } from './testReviews';
@@ -144,6 +146,14 @@ export const report: Handler = async (req, ctx) => {
         at,
       }
     : null;
+  // The tasks this request names, for the models and efforts they keep. A prompt that cut the last
+  // request off names nothing itself.
+  if (newer && turn && !input.parentId && !existing?.parentId && input.turn !== 'start') {
+    const storyKey = story && (input.storySet || story !== existing?.story) ? taskKeyOf(story) : null;
+    const named = [...(storyKey ? [storyKey] : []), ...(workResult ? taskKeysIn(workResult.title) : [])];
+    // `ended` is this same turn when the report ends it.
+    if (named.length && (turn.outcome === 'running' || ended)) turn.taskKeys = [...new Set([...(turn.taskKeys ?? []), ...named])].slice(-20);
+  }
   const permissions = nextPermissions(existing?.permissions, input, newer, at);
   const loopRan = loopRanAfter(existing, input, at);
   const agent: Agent = {
@@ -244,6 +254,8 @@ export const report: Handler = async (req, ctx) => {
         : null;
     // Finished work committed under a task's key links that commit (and the loop) to the task.
     if (workResult?.commit) await linkTaskToWork(ctx, agent, workResult, (loop ?? afterRun)?.name ?? null, at);
+    // After a new prompt cut it off, the story it ran under is the one from before.
+    if (ended && !agent.parentId) await recordTaskEngines(ctx, agent.project, input.turn === 'start' ? (existing?.story ?? null) : agent.story, ended);
     // Test runs it made, for the Tests tab. Best effort: losing one never fails the report.
     if (input.tests?.length) await storeTestRuns(ctx, agent, input.tests, (loop ?? afterRun)?.name ?? null, now).catch(() => {});
     // Skills and MCP servers it used, for the Connectors tab. Best effort too.

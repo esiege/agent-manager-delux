@@ -14,7 +14,7 @@
 
 import { TASK_EFFORT_MAX_DAYS, TASK_LIMITS, isCorrection, normalizeTaskKey, taskKeyOf, taskKeysIn, type Agent, type RunEngine, type TaskEffort, type TaskEffortResponse, type TaskSummary } from '@agent-manager-delux/shared';
 import { requireOwner } from '../auth';
-import { HttpError, ok, query, type Handler } from '../http';
+import { HttpError, ok, query, type Ctx, type Handler } from '../http';
 import type { RunEngines, TaskSteps, WorkEvent } from '../store/types';
 
 const DAY = 86_400_000;
@@ -194,6 +194,20 @@ export function taskEffortOf(tasks: readonly TaskSummary[], events: readonly Wor
   );
 }
 
+/** Tasks given their engines per call, at most, so the first ones aren't slow. */
+const KEEP_AT_ONCE = 40;
+
+/** Tasks from before tasks kept what they ran at get it from what was just read, while that's still there. */
+async function keepEngines(ctx: Ctx, tasks: readonly TaskSummary[], effort: Record<string, TaskEffort>): Promise<void> {
+  const missing = tasks.filter((t) => t.status === 'done' && !t.engines && effort[t.id]?.engines).slice(0, KEEP_AT_ONCE);
+  await Promise.all(
+    missing.map(async (t) => {
+      const task = await ctx.store.getTask(t.id);
+      if (task && !task.engines) await ctx.store.putTask({ ...task, engines: effort[t.id]!.engines! });
+    }),
+  ).catch(() => {});
+}
+
 /** GET /api/v1/tasks/effort?days=N: the agent time of the tasks done or reopened in the last N days (at most TASK_EFFORT_MAX_DAYS). */
 export const taskEffort: Handler = async (req, ctx) => {
   requireOwner(req, ctx);
@@ -221,8 +235,12 @@ export const taskEffort: Handler = async (req, ctx) => {
   const counted = taskEffortOf(tasks, events, agents, now, { runs, reopened });
   for (const t of tasks) {
     const e = counted.get(t.id);
-    if (e) effort[t.id] = firstOf(t) < since ? { ...e, partial: true } : e;
+    if (!e) continue;
+    // What the task itself keeps stands in when no request says; not for a reopened one, whose rework it has too.
+    const engines = e.engines ?? (e.reopenedAt ? undefined : t.engines);
+    effort[t.id] = { ...e, ...(engines ? { engines } : {}), ...(firstOf(t) < since ? { partial: true } : {}) };
   }
+  await keepEngines(ctx, tasks, effort);
   const body: TaskEffortResponse = { effort, since: sinceIso, doneSince: new Date(doneSince).toISOString() };
   return ok(body);
 };

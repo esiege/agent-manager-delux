@@ -19,7 +19,6 @@ import {
   type TaskComment,
   type TaskPoints,
   type TaskPriority,
-  type TaskRating,
   type TaskStatus,
   type TaskSummary,
   type TasksResponse,
@@ -54,7 +53,6 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { MediaStrip } from '../components/FeedbackCard';
 import { HoldReason } from '../components/HoldReason';
-import { RatingButtons } from '../components/RateTasks';
 import { PictureRow, pasteImages, usePictures } from '../components/Pictures';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { LoopTag } from '../components/LoopTag';
@@ -62,7 +60,7 @@ import { SessionPill } from '../components/TaskSessionPill';
 import { TaskCommits } from '../components/TaskCommits';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api, taskMediaUrl } from '../lib/api';
-import { STATE_LABEL } from '../lib/labels';
+import { STATE_LABEL, engineLabel } from '../lib/labels';
 import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
 import { TASK_COLOR, groupsOf, projectSessions, sessionsOnTasks, taskPath, taskRef } from '../lib/tasks';
 import { loopIndex, loopName, taskWorkers } from '../lib/taskLoops';
@@ -383,19 +381,6 @@ export function TaskPage() {
     }
   }
 
-  async function rate(rating: TaskRating | null) {
-    if (!task) return;
-    setSaving(true);
-    try {
-      setSaved((await api.rateTask(task.id, rating)).task);
-      poll.refresh();
-    } catch (e) {
-      notifyError(e, "Couldn't save the rating");
-    } finally {
-      setSaving(false);
-    }
-  }
-
   /** Links it to tasks (both ways), or takes links off. */
   async function saveRelations(relate: string[], unrelate: string[], done: string) {
     if (!task) return;
@@ -653,11 +638,6 @@ export function TaskPage() {
                     onChange={(v) => v && void moveTo(v)}
                   />
                 </Detail>
-                {task.status === 'done' && (
-                  <Detail label="How well was it done?">
-                    <RatingButtons value={task.rating ?? null} disabled={saving} onRate={(r) => void rate(r)} />
-                  </Detail>
-                )}
                 <Detail label="Priority">
                   <Select
                     aria-label="Priority"
@@ -718,6 +698,11 @@ export function TaskPage() {
                         {task.loop}
                       </Text>
                     )}
+                  </Detail>
+                )}
+                {task.engines && (
+                  <Detail label="Ran at">
+                    <Text size="sm">{task.engines.map(engineLabel).join(', ')}</Text>
                   </Detail>
                 )}
                 {queuedIn && task.status !== 'done' && task.status !== 'dropped' && (

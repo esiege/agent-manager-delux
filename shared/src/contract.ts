@@ -606,6 +606,8 @@ export interface AgentTurn {
   reason: string | null;
   /** The model and effort its replies ran at, each once, in the order seen. Missing when no report said, and on turns from before these were kept. */
   engines?: RunEngine[];
+  /** Keys of the tasks it named so far: in a story set during it, or in work it finished. */
+  taskKeys?: string[];
 }
 
 // ---- Permission prompts resolved from the UI ----

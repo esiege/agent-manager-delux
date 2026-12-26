@@ -154,6 +154,7 @@ describe('what a task ran at and how it turned out', () => {
 });
 
 describe('GET /api/v1/tasks/effort', () => {
+  const MAX = { model: 'claude-opus-5-6', effort: 'max' };
   it("gives the owner the agent time of the period's done tasks", async () => {
     const clock = new Date(NOW);
     const store = new MemoryStore(undefined, () => clock);
@@ -174,6 +175,11 @@ describe('GET /api/v1/tasks/effort', () => {
     const body = res.body as TaskEffortResponse;
     expect(body.effort).toEqual({ 'id-T-1': { seconds: 1800, requests: 1, sessions: 1, tokens: 200 } });
     expect(body.doneSince).toBe('2026-12-01T20:00:00.000Z');
+
+    // A task from before tasks kept what they ran at gets it from its requests, once.
+    await store.addEvents([event({ type: 'turn', at: '2026-12-09T11:30:00Z', story: 'T-1: the ring', turn: { prompt: null, startedAt: '2026-12-09T11:00:00Z', endedAt: '2026-12-09T11:30:00Z', outcome: 'finished', reason: null, engines: [MAX] } })]);
+    await guarded(taskEffort, () => {})(req, ctx);
+    expect((await store.getTask('id-T-1'))?.engines).toEqual([MAX]);
 
     const anon = await guarded(taskEffort, () => {})({ ...req, headers: new Headers({ host: 'manager.test' }) }, ctx);
     expect(anon.status).toBe(401);

@@ -23,7 +23,7 @@ import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { startLoopRun } from '../src/handlers/loops';
-import { addTaskCommits, addTaskMedia, commentOnTask, deleteTask, importTasks, moveTask, listTasks, rateTask, saveTask, taskItem, taskMedia } from '../src/handlers/tasks';
+import { addTaskCommits, addTaskMedia, commentOnTask, deleteTask, importTasks, moveTask, listTasks, saveTask, taskItem, taskMedia } from '../src/handlers/tasks';
 import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskReview, commentOnProject, replyOnProject, taskProject, taskReviewJob, taskReviewLaunchAck } from '../src/handlers/taskProjects';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
@@ -66,24 +66,36 @@ beforeEach(async () => {
   });
 });
 
-describe('ratings', () => {
-  const rate = (id: string, rating: unknown, who: { owner?: boolean; key?: string } = { owner: true }) => call(rateTask, 'POST', '/api/v1/tasks/rate', { ...who, body: { id, rating } });
+describe('what a task ran at', () => {
+  const at = (effort: string) => ({ model: 'claude-opus-5-6', effort });
+  const send = (body: Record<string, unknown>) => {
+    clock = new Date(clock.getTime() + 60_000);
+    return call(report, 'POST', '/api/v1/report', { key, body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', ...body } });
+  };
+  const engines = async (k: string) => (await list()).tasks.find((t) => t.key === k)!.engines;
 
-  it('lets only the owner rate a done task, and keeps the rating and who did the work', async () => {
-    const { id, key: taskKey } = ((await save({ title: 'Snow on the roofs' })).body as TaskWriteResponse).stored;
-    expect((await rate(id, 'good')).status).toBe(409);
-    await save({ key: taskKey, status: 'done' });
-    expect((await rate(id, 'great')).status).toBe(400);
-    expect((await rate('0'.repeat(32), 'good')).status).toBe(404);
-    expect((await rate(id, 'good', { key })).status).toBeGreaterThanOrEqual(401);
-    const before = await item('Twisted Vanworld', taskKey);
-    expect((await rate(id, 'poor')).status).toBe(200);
-    expect(await item('Twisted Vanworld', taskKey)).toEqual({ ...before, rating: 'poor', ratedAt: clock.toISOString() });
-    // Another change keeps it, and an agent can't send one.
-    await save({ key: taskKey, note: 'Shipped', rating: 'good' });
-    expect((await list()).tasks[0]).toMatchObject({ rating: 'poor', note: 'Shipped' });
-    await rate(id, null);
-    expect((await list()).tasks[0]!.rating).toBeUndefined();
+  it('keeps each model and effort on the tasks a request named, not on ones done before it', async () => {
+    for (const title of ['Snow', 'Ice', 'Fog']) await save({ title });
+    await send({ state: 'working', turn: 'start', prompt: 'go' });
+    await send({ story: 'T-1: Snow', storySet: true });
+    await send({ story: 'T-2: Ice', storySet: true });
+    await send({ state: 'idle', turn: 'end', engine: at('medium') });
+    expect([await engines('T-1'), await engines('T-2'), await engines('T-3')]).toEqual([[at('medium')], [at('medium')], undefined]);
+
+    // The next request, still under T-2's story, finishes T-3: only what it named counts.
+    await send({ state: 'working', turn: 'start', prompt: 'more' });
+    await send({ result: { title: 'T-3: Fog rolls in', summary: 'Done' } });
+    await send({ state: 'idle', turn: 'end', engine: at('max') });
+    expect([await engines('T-2'), await engines('T-3')]).toEqual([[at('medium')], [at('max')]]);
+
+    // One that names nothing goes by the story, unless that task was done by then.
+    await send({ state: 'working', turn: 'start', prompt: 'polish' });
+    await send({ state: 'idle', turn: 'end', engine: at('max') });
+    expect(await engines('T-2')).toEqual([at('medium'), at('max')]);
+    await save({ key: 'T-2', status: 'done', note: 'Shipped' });
+    await send({ state: 'working', turn: 'start', prompt: 'a question' });
+    await send({ state: 'idle', turn: 'end', engine: at('low') });
+    expect(await engines('T-2')).toEqual([at('medium'), at('max')]);
   });
 });
 
