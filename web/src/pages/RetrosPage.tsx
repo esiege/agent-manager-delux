@@ -1,5 +1,5 @@
-// The Retro tab: one board a day. Each loop's summary (worked on, successes, failures), then what
-// to add, keep, drop and improve. Approve changes the loop's instructions as shown.
+// The Retro tab: one table a day. A row per loop: its summary (worked on, successes, failures), then a
+// column each for what to add, keep, drop and improve. Approve changes the loop's instructions as shown.
 
 import {
   RETRO_KINDS,
@@ -24,8 +24,8 @@ import {
   Paper,
   SegmentedControl,
   Select,
-  SimpleGrid,
   Stack,
+  Table,
   Text,
   Textarea,
   TextInput,
@@ -55,9 +55,9 @@ const today = () => {
 const dayName = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-function Labelled({ label, children }: { label: string; children: string }) {
+function Labelled({ label, clamp, children }: { label: string; clamp?: number | undefined; children: string }) {
   return (
-    <Text size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+    <Text size="sm" lineClamp={clamp} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
       <Text span c="dimmed">
         {label}:{' '}
       </Text>
@@ -195,62 +195,99 @@ function ItemCard({ retro, item, onChanged }: { retro: Retro; item: RetroItem; o
   );
 }
 
-function RetroCard({ retro, onChanged }: { retro: Retro; onChanged: () => void }) {
+/** The loop's column: who, over what time, and its summary, cut short until opened. */
+function LoopCell({ retro }: { retro: Retro }) {
+  const [open, setOpen] = useState(false);
   const waiting = retroWaiting([retro]);
+  const { summary } = retro;
+  const long = !!summary && [summary.workedOn, summary.successes, summary.failures].some((t) => t.length > 120 || t.includes('\n'));
+  const clamp = long && !open ? 3 : undefined;
   return (
-    <Paper withBorder p="md" radius="md">
-      <Stack gap="sm">
-        <Group justify="space-between">
-          <Anchor component={Link} to={`/loops?id=${encodeURIComponent(retro.loop)}`} fw={600}>
-            {retro.loopName}
-          </Anchor>
-          {retro.summary && (
-            <Text size="xs" c="dimmed" style={{ flex: 1 }}>
-              {retro.from ? `${when(retro.from)} to ${when(retro.to)}` : `Up to ${when(retro.to)}`}
-            </Text>
-          )}
-          {waiting > 0 && <Badge color="orange">{waiting} to decide</Badge>}
-        </Group>
-        {retro.summary ? (
-          <Stack gap={4}>
-            <Labelled label="Worked on">{retro.summary.workedOn}</Labelled>
-            <Labelled label="Successes">{retro.summary.successes}</Labelled>
-            <Labelled label="Failures">{retro.summary.failures}</Labelled>
-          </Stack>
-        ) : (
-          <Text size="sm" c="dimmed">
-            This loop hasn't sent its summary.
+    <Stack gap={6}>
+      <Anchor component={Link} to={`/loops?id=${encodeURIComponent(retro.loop)}`} fw={600} style={{ overflowWrap: 'anywhere' }}>
+        {retro.loopName}
+      </Anchor>
+      {waiting > 0 && <Badge color="orange">{waiting} to decide</Badge>}
+      {summary ? (
+        <>
+          <Text size="xs" c="dimmed">
+            {retro.from ? `${when(retro.from)} to ${when(retro.to)}` : `Up to ${when(retro.to)}`}
           </Text>
-        )}
-        {retro.corrections.map((c, i) => (
-          <Alert key={i} variant="light" color="yellow" p="xs">
-            <Labelled label={`${c.by} corrects`}>{c.text}</Labelled>
-          </Alert>
-        ))}
-        {retro.items.length > 0 && (
-          <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm">
+          <Labelled label="Worked on" clamp={clamp}>
+            {summary.workedOn}
+          </Labelled>
+          <Labelled label="Successes" clamp={clamp}>
+            {summary.successes}
+          </Labelled>
+          <Labelled label="Failures" clamp={clamp}>
+            {summary.failures}
+          </Labelled>
+          {long && (
+            <Anchor component="button" type="button" size="xs" aria-expanded={open} style={{ alignSelf: 'flex-start' }} onClick={() => setOpen(!open)}>
+              {open ? 'Show less' : 'Show all'}
+            </Anchor>
+          )}
+        </>
+      ) : (
+        <Text size="sm" c="dimmed">
+          This loop hasn't sent its summary.
+        </Text>
+      )}
+      {retro.corrections.map((c, i) => (
+        <Alert key={i} variant="light" color="yellow" p="xs">
+          <Labelled label={`${c.by} corrects`}>{c.text}</Labelled>
+        </Alert>
+      ))}
+    </Stack>
+  );
+}
+
+/** A row per loop, a column per kind, a panel per item. On narrow screens each row stacks (styles.css). */
+function RetroTable({ retros, onChanged }: { retros: Retro[]; onChanged: () => void }) {
+  return (
+    <Table className="am-retro-table" layout="fixed" withTableBorder withColumnBorders verticalSpacing="sm" stickyHeader stickyHeaderOffset="var(--app-shell-header-offset, 0px)">
+      <Table.Thead>
+        <Table.Tr>
+          <Table.Th>Loop</Table.Th>
+          {RETRO_KINDS.map((kind) => (
+            <Table.Th key={kind}>
+              <Badge variant="light" color={KIND_COLOR[kind]}>
+                {RETRO_KIND_LABEL[kind]}
+              </Badge>
+            </Table.Th>
+          ))}
+        </Table.Tr>
+      </Table.Thead>
+      <Table.Tbody>
+        {retros.map((retro) => (
+          <Table.Tr key={retro.id}>
+            <Table.Td>
+              <LoopCell retro={retro} />
+            </Table.Td>
             {RETRO_KINDS.map((kind) => {
               const items = retro.items.filter((i) => i.kind === kind);
               return (
-                <Stack key={kind} gap="xs">
-                  <Badge variant="light" color={KIND_COLOR[kind]}>
-                    {RETRO_KIND_LABEL[kind]}
-                  </Badge>
-                  {items.length === 0 && (
-                    <Text size="sm" c="dimmed">
-                      Nothing
-                    </Text>
-                  )}
-                  {items.map((i) => (
-                    <ItemCard key={i.id} retro={retro} item={i} onChanged={onChanged} />
-                  ))}
-                </Stack>
+                <Table.Td key={kind} data-empty={items.length === 0 || undefined}>
+                  <Stack gap="xs">
+                    <Badge className="am-retro-kind" variant="light" color={KIND_COLOR[kind]}>
+                      {RETRO_KIND_LABEL[kind]}
+                    </Badge>
+                    {items.length === 0 && (
+                      <Text size="sm" c="dimmed">
+                        Nothing
+                      </Text>
+                    )}
+                    {items.map((i) => (
+                      <ItemCard key={i.id} retro={retro} item={i} onChanged={onChanged} />
+                    ))}
+                  </Stack>
+                </Table.Td>
               );
             })}
-          </SimpleGrid>
-        )}
-      </Stack>
-    </Paper>
+          </Table.Tr>
+        ))}
+      </Table.Tbody>
+    </Table>
   );
 }
 
@@ -567,11 +604,14 @@ export function RetrosPage() {
               instructions are updated.
             </EmptyState>
           )}
-          {[...shown]
-            .sort((a, b) => retroWaiting([b]) - retroWaiting([a]) || a.loopName.localeCompare(b.loopName) || b.to.localeCompare(a.to))
-            .map((r) => (
-              <RetroCard key={r.id} retro={r} onChanged={refresh} />
-            ))}
+          {shown.length > 0 && (
+            <RetroTable
+              retros={[...shown].sort(
+                (a, b) => retroWaiting([b]) - retroWaiting([a]) || a.loopName.localeCompare(b.loopName) || b.to.localeCompare(a.to),
+              )}
+              onChanged={refresh}
+            />
+          )}
         </Stack>
       )}
       {adding && (

@@ -3537,3 +3537,35 @@ button.am-review-row:hover {
 .am-offline-corner .am-spin {
   animation: am-spin 1.2s linear infinite;
 }
+
+/* The Retro tab's table: the loop, then a column per kind of item. Narrow screens stack each row. */
+.am-retro-table td {
+  vertical-align: top;
+}
+
+.am-retro-kind {
+  display: none;
+}
+
+@media (max-width: 62em) {
+  .am-retro-table thead,
+  .am-retro-table td[data-empty] {
+    display: none;
+  }
+
+  .am-retro-table,
+  .am-retro-table tbody,
+  .am-retro-table tr,
+  .am-retro-table tr td {
+    display: block;
+    width: 100%;
+  }
+
+  .am-retro-table tr td {
+    border-inline: 0;
+  }
+
+  .am-retro-kind {
+    display: inline-grid;
+  }
+}
