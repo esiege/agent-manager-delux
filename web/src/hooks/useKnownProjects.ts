@@ -38,5 +38,5 @@ export function projectChoices(projects: readonly string[], known: readonly Know
   ];
 }
 
-/** For a project dropdown: tall enough for a dozen or so, with a scrollbar always in view when there are more. */
-export const PROJECT_LIST = { maxDropdownHeight: 420, scrollAreaProps: { type: 'auto' } } as const;
+/** For a project dropdown: taller than the default but within the window, with a scrollbar always in view when there are more. */
+export const PROJECT_LIST = { maxDropdownHeight: 'min(420px, 40vh)', scrollAreaProps: { type: 'auto' } } as const;
