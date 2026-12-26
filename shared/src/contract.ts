@@ -6,9 +6,9 @@ import type { ReleaseTask, TaskPriority, TaskSummary } from './tasks';
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 45;
+export const INSTRUCTIONS_VERSION = 46;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
-export const INSTRUCTIONS_UPDATED = '2026-12-25';
+export const INSTRUCTIONS_UPDATED = '2026-12-26';
 
 export const AGENT_KINDS = ['claude-code', 'openclaw', 'service', 'other'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];

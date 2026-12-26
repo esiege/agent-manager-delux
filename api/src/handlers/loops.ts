@@ -128,6 +128,7 @@ import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '
 import { pendingLoopDrafts, takeLoopDraft } from './loopDrafts';
 import { handOverFeedback, loopAsksNote } from './feedback';
 import { recountAfter } from './loopAfter';
+import { themesDueNote } from './retros';
 import { calendarNotes, holdInstructions, loopHold, machineHold } from './calendar';
 import { withSettledJobs } from './locks';
 import { cappedReason, reviewerRunsOn, subscriptionFor, withLimit } from './subscriptions';
@@ -679,6 +680,9 @@ export const startLoopRun: Handler = async (req, ctx) => {
     warnings.push(...(await loopAsksNote(ctx, loop, key.name, ctx.now())));
   }
   if (loop.lead && loop.project) warnings.push(leadNote(loop.project));
+  // The loops' retros are in: the lead writes the team's themes. Best effort.
+  const themes = await themesDueNote(ctx, loop).catch(() => null);
+  if (themes) warnings.push(themes);
   const endNote = loop.paused ? null : loopEndNote(loop, run.id);
   if (endNote) warnings.push(endNote);
   const urgent = await urgentFor(ctx, loop);

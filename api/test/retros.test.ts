@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { OWNER_WRITE_HEADER, applyRetroChange, type CalendarResponse, type CreateKeyResponse, type LoopRunResponse, type Retro, type RetroResponse, type RetrosResponse } from '@agent-manager-delux/shared';
+import { OWNER_WRITE_HEADER, applyRetroChange, type CalendarResponse, type CreateKeyResponse, type LoopRunResponse, type Retro, type RetroResponse, type RetroThemesResponse, type RetrosResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
 import { createCalendarEvent, endCalendarEvent, listCalendar } from '../src/handlers/calendar';
 import { report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { setLoop, startLoopRun } from '../src/handlers/loops';
-import { addRetroItem, decideRetro, listRetros, putRetro, reviewRetro } from '../src/handlers/retros';
+import { addRetroItem, decideRetro, decideRetroTheme, listRetros, putRetro, putRetroThemes, reviewRetro } from '../src/handlers/retros';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
 
@@ -31,11 +31,19 @@ function call(handler: Handler, path: string, opts: { body?: unknown; key?: stri
 }
 
 const summary = { workedOn: 'T-1', successes: 'T-1 done', failures: 'none' };
-const improve = { kind: 'improve', text: 'Read less', evidence: 'T-1 took an hour of reading', measure: 'Minutes a run', change: { before: '2. Read the whole log.', after: '2. Read the end of the log.' } };
-const add = { kind: 'add', text: 'Say thanks', evidence: 'Asked for', change: { after: '4. Say thanks.' } };
+const improve = { kind: 'improve', text: 'Read less', evidence: 'T-1 took an hour of reading', measure: 'Minutes a run', title: 'Read less' };
+const add = { kind: 'add', text: 'Say thanks', evidence: 'Asked for' };
 const keep = { kind: 'keep', text: 'Build first' };
 const write = (items: unknown[], more: Record<string, unknown> = {}) => call(putRetro, '/api/v1/retros', { key, body: { loop: boss, day: DAY, agentId: BOSS, summary, items, ...more } });
 const written = async (items: unknown[]) => ((await write(items)).body as RetroResponse).retro;
+/** With the exact wording items had before 2026-12-26: those still waiting can be approved. */
+const wordings = [{ before: '2. Read the whole log.', after: '2. Read the end of the log.' }, { before: null, after: '4. Say thanks.' }];
+const worded = async () => {
+  const sent = await written([improve, add]);
+  const retro = { ...sent, items: sent.items.map((i, n) => ({ ...i, change: wordings[n]! })) };
+  await ctx.store.putRetro(retro);
+  return retro;
+};
 const decide = (retro: Retro, n: number, action: string, note?: string) => call(decideRetro, '/api/v1/retros/decide', { owner: true, body: { retro: retro.id, item: retro.items[n]!.id, action, note } });
 const loop = async () => (await ctx.store.getLoop(boss))!;
 
@@ -54,8 +62,7 @@ beforeEach(async () => {
 
 describe('retros', () => {
   it('changes the instructions on each approval, one after another', async () => {
-    const retro = await written([improve, add, keep]);
-    expect(retro.items.map((i) => i.status)).toEqual(['proposed', 'proposed', 'noted']);
+    const retro = await worded();
     const res = await decide(retro, 0, 'approve');
     expect(res.status).toBe(200);
     expect((await loop()).instructions).toBe(RULES.replace('the whole log', 'the end of the log'));
@@ -65,11 +72,10 @@ describe('retros', () => {
     expect((await loop()).instructionsBy).toBe('owner');
     expect((await loop()).comments).toHaveLength(0);
     expect((await decide(retro, 0, 'approve')).status).toBe(409);
-    expect((await decide(retro, 2, 'approve')).status).toBe(409);
   });
 
   it('leaves the instructions alone on a no, or when they changed since', async () => {
-    const retro = await written([improve, add]);
+    const retro = await worded();
     await decide(retro, 1, 'reject', 'not now');
     expect((await loop()).instructions).toBe(RULES);
     await call(setLoop, '/api/v1/loops/set', { key, body: { agentId: BOSS, name: 'Boss loop', instructions: '# All new' } });
@@ -92,7 +98,7 @@ describe('retros', () => {
     const again = await written([improve, { ...add, text: 'Say thanks twice' }]);
     expect(again.items.map((i) => i.id)).toContain(first.items[0]!.id);
     expect(again.items.map((i) => i.status).sort()).toEqual(['proposed', 'proposed', 'rejected']);
-    const reworded = await written([{ ...improve, change: { ...improve.change, after: 'Never read' } }]);
+    const reworded = await written([{ ...improve, text: 'Never read' }]);
     expect(reworded.items.some((i) => i.id === first.items[0]!.id)).toBe(false);
     expect((await decide(first, 0, 'approve')).status).toBe(404);
   });
@@ -120,7 +126,10 @@ describe('retros', () => {
   });
 
   it('turns away what it should', async () => {
-    expect((await write([{ ...improve, change: { before: 'Not there', after: 'x' } }])).status).toBe(400);
+    expect((await write([{ ...improve, change: { before: 'x', after: 'y' } }])).status).toBe(400);
+    expect((await write([improve, add, keep])).status).toBe(400);
+    expect((await write([{ ...improve, title: 'x'.repeat(81) }])).status).toBe(400);
+    expect((await written([keep])).items[0]!.status).toBe('noted');
     expect((await write([{ ...improve, evidence: '' }])).status).toBe(400);
     expect((await write([], { day: '2026-02-31' })).status).toBe(400);
     expect((await write([], { summary: { workedOn: 'x' } })).status).toBe(400);
@@ -135,6 +144,65 @@ describe('retros', () => {
     expect(applyRetroChange('a a', { before: 'a', after: 'c' })).toHaveProperty('error');
     expect(applyRetroChange('c', { before: 'a', after: 'c' })).toEqual({ text: 'c' });
     expect(applyRetroChange('a $& b', { before: 'a', after: '$&' })).toEqual({ text: '$& $& b' });
+  });
+});
+
+describe('the themes', () => {
+  let lead: string;
+  const theme = (more: object = {}) => ({ title: 'Reading takes too long', text: 'Both loops lost an hour to it.', proposal: 'Read only the end', loops: ['Boss loop', 'lead loop'], items: [], ...more });
+  const send = (themes: unknown[], more: Record<string, unknown> = {}) => call(putRetroThemes, '/api/v1/retros/themes', { key, body: { loop: lead, agentId: LEAD, themes, ...more } });
+  const run = async () => ((await call(startLoopRun, '/api/v1/loops/run', { key, body: { agentId: LEAD, name: 'Lead loop' } })).body as LoopRunResponse).warnings.join(' ');
+  const leadComments = async () => (await ctx.store.getLoop(lead))!.comments;
+  let retro: Retro;
+  beforeEach(async () => {
+    const found = (await ctx.store.listLoops(10)).find((l) => l.name === 'Lead loop')!;
+    lead = found.id;
+    await ctx.store.putLoop({ ...found, lead: true });
+    retro = await written([improve, add]);
+  });
+  const other = () => call(putRetro, '/api/v1/retros', { key, body: { loop: lead, day: DAY, agentId: LEAD, summary, items: [] } });
+
+  it('are asked of the lead once every retro is in, and until it has sent them', async () => {
+    expect(await run()).not.toContain('RETRO THEMES');
+    await other();
+    expect(await run()).toContain('RETRO THEMES');
+    expect((await send([theme()])).status).toBe(200);
+    expect(await run()).not.toContain('RETRO THEMES');
+  });
+
+  it('settle the items they cover with one answer, which the lead is told', async () => {
+    await other();
+    const { themes } = (await send([theme({ items: [retro.items[0]!.id] }), theme({ title: 'Good jokes', proposal: undefined })])).body as RetroThemesResponse;
+    expect(themes.themes.map((t) => t.status)).toEqual(['proposed', 'noted']);
+    expect(themes.themes[0]!.loops).toEqual(['Boss loop', 'Lead loop']);
+    expect((await decide(retro, 0, 'approve')).status).toBe(409);
+    const answer = (n: number) => call(decideRetroTheme, '/api/v1/retros/themes/decide', { owner: true, body: { themes: themes.id, theme: themes.themes[n]!.id, action: 'approve', note: 'please' } });
+    expect((await answer(0)).status).toBe(200);
+    expect((await leadComments())[0]!.text).toMatch(/Read only the end[\s\S]*Boss loop: Read less[\s\S]*please/);
+    expect((await answer(0)).status).toBe(409);
+    expect((await answer(1)).status).toBe(409);
+    // The one no theme covers is still the person's to decide by itself.
+    expect((await decide(retro, 1, 'reject')).status).toBe(200);
+    // Sent again: the decided one stays, the rest are replaced.
+    const again = ((await send([theme({ title: 'New' })])).body as RetroThemesResponse).themes;
+    expect(again.themes.map((t) => [t.title, t.status])).toEqual([['Reading takes too long', 'approved'], ['New', 'proposed']]);
+    const listed = (await call(listRetros, '/api/v1/retros?project=tvw', { key, method: 'GET' })).body as RetrosResponse;
+    expect(listed.themes).toHaveLength(1);
+  });
+
+  it('turn away what they should', async () => {
+    await other();
+    const status = async (t: object, more = {}) => (await send([theme(t)], more)).status;
+    expect(await status({ items: ['nope'] })).toBe(400);
+    expect(await status({ items: [retro.items[0]!.id], proposal: undefined })).toBe(400);
+    expect(await status({ loops: ['Nobody'] })).toBe(400);
+    expect(await status({ loops: [] })).toBe(400);
+    expect(await status({}, { loop: boss, agentId: BOSS })).toBe(409);
+    expect(await status({}, { agentId: BOSS })).toBe(409);
+    expect(await status({}, { day: '2026-12-01' })).toBe(404);
+    expect((await send([])).status).toBe(400);
+    expect((await send(Array(6).fill(theme()))).status).toBe(400);
+    expect((await call(decideRetroTheme, '/api/v1/retros/themes/decide', { key, body: {} })).status).toBe(401);
   });
 });
 

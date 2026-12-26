@@ -269,14 +269,17 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl retro format
       The Retro tab: each loop's day, and what to change. Prints the files write and review take.
   agentctl retro write "<loop>" --file <retro.json> [--event <id>] [--day <YYYY-MM-DD>] [--game <name>]
-      Sends the loop's retro (--event: the retro event it answers): a summary (worked on, successes, failures), then Add, Keep, Drop
-      and Improve items. A change to its instructions gives the exact wording, before and after:
-      the person's Approve makes it. Sending again replaces its undecided items.
+      Sends the loop's retro (--event: the retro event it answers): a summary (worked on, successes, failures) and at most two
+      items (Add, Keep, Drop, Improve), only for what needs the person or touches other loops.
+      Sending again replaces its undecided items.
   agentctl retro review "<loop>" --file <review.json> [--day <YYYY-MM-DD>] [--game <name>]
       The lead's review of another loop's retro: corrections, a yes or no on each proposal with
       the reason, and items of its own.
+  agentctl retro themes "<lead loop>" --file <themes.json> [--event <id> | --day <YYYY-MM-DD>] [--game <name>]
+      The lead's 3 to 5 themes over the loops' retros, one decision each (the latest retros when
+      no event or day is given). Sending again replaces its undecided themes.
   agentctl retro list [--day <YYYY-MM-DD>] [--game <name>] [--json]
-      The retros, with each item's id, review and the person's answer (30 days with --json).
+      The themes and retros, with each item's id, review and the person's answer (30 days with --json).
   agentctl assets [list] [--folder <name>] [--kind audio|video|image|other] [--game <name>] [--json]
       The Assets tab: the game's music, sound effects, pictures and videos, each with its id.
   agentctl assets get <id> [--save <folder>]

@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **45** · Updated: **2026-12-25**
+Instructions version: **46** · Updated: **2026-12-26**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 46 · 2026-12-26
+
+- **Retros are shorter, and the lead sums them up.** A loop's retro (`agentctl retro write`) is its summary and **at most two items**, only for what needs the person or touches other loops, each with a `title` of about 5 words. It no longer carries instruction wording (`change` is refused): small fixes to your own rules, scripts and skills need no approval, so make them, and rewrites of a loop's instructions come from its loop reviews. **If this project's loop instructions say to send more items or exact wording in a retro, change them.** **A lead loop writes the team's themes** once the loops' retros are in (its run says when): 3 to 5, one decision each, listing the loops and items each covers, with `agentctl retro themes "<your loop>" --file <themes.json>` (`agentctl retro format` shows the file). The person decides a theme once for all its items, and the lead is told and gives each part to its loop. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 45 · 2026-12-25
 

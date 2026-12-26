@@ -66,7 +66,7 @@ function ask(e: CalendarEvent): string {
   if (e.kind === 'cleanup') return `Cleanup asked: ${about}. Do your part (only what you or your loop made), then: agentctl event ready ${e.id} "<what you did>"`;
   if (e.kind === 'retro') {
     return (
-      `Retro time: ${about}. In this run, write your loop's retro, covering ${retroCovers(e)}: what it worked on, successes, failures, then what to add, keep, drop or improve. ` +
+      `Retro time: ${about}. In this run, write your loop's retro, covering ${retroCovers(e)}: what it worked on, successes, failures, then at most two items (add, keep, drop or improve), only for what needs the person or touches other loops. Make small fixes to your own rules and scripts yourself. ` +
       `agentctl retro format shows the file; send it with: agentctl retro write "<your loop's name>" --file <retro.json> --event ${e.id}. Sending it answers this event.`
     );
   }

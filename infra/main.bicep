@@ -61,6 +61,7 @@ var containers = [
   { id: 'lockJobs', partitionKey: '/loopId', ttl: 31 * 24 * 3600 }
   { id: 'calendar', partitionKey: '/id', ttl: 180 * 24 * 3600 }
   { id: 'retros', partitionKey: '/id', ttl: 365 * 24 * 3600 }
+  { id: 'retroThemes', partitionKey: '/id', ttl: 365 * 24 * 3600 }
   { id: 'assets', partitionKey: '/id', ttl: null }
   { id: 'testRuns', partitionKey: '/id', ttl: 60 * 24 * 3600 }
   { id: 'testLogs', partitionKey: '/id', ttl: 60 * 24 * 3600 }

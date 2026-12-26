@@ -19,6 +19,7 @@ import {
   type Asset,
   type CalendarEvent,
   type Retro,
+  type RetroThemes,
   type Feedback,
   type KeyScope,
   type LockJob,
@@ -264,6 +265,10 @@ export interface Store {
   getRetro(id: string): Promise<Retro | null>;
   putRetro(retro: Retro): Promise<void>;
   listRetros(since: string): Promise<Retro[]>;
+  /** The lead's themes over a round of retros; `since` as above. */
+  getRetroThemes(id: string): Promise<RetroThemes | null>;
+  putRetroThemes(themes: RetroThemes): Promise<void>;
+  listRetroThemes(since: string): Promise<RetroThemes[]>;
 
   /** The Assets tab's entries (assets.ts), in no order; the files are in the asset media store. */
   getAsset(id: string): Promise<Asset | null>;

@@ -63,6 +63,7 @@ import {
   type CalendarInput,
   type RetroKind,
   type RetroResponse,
+  type RetroThemesResponse,
   type RetrosResponse,
   type CalendarResponse,
   type CalendarWriteResponse,
@@ -458,6 +459,8 @@ export const api = {
   retros: (signal?: AbortSignal) => request<RetrosResponse>('/retros', { signal }),
   decideRetro: (retro: string, item: string, action: 'approve' | 'reject', note?: string) =>
     request<RetroResponse>('/retros/decide', { method: 'POST', body: { retro, item, action, ...(note ? { note } : {}) } }),
+  decideRetroTheme: (themes: string, theme: string, action: 'approve' | 'reject', note?: string) =>
+    request<RetroThemesResponse>('/retros/themes/decide', { method: 'POST', body: { themes, theme, action, ...(note ? { note } : {}) } }),
   addRetroItem: (input: { loop: string; day: string; kind: RetroKind; text: string }) => request<RetroResponse>('/retros/item', { method: 'POST', body: input }),
   calendar: (signal?: AbortSignal) => request<CalendarResponse>('/calendar', { signal }),
   createCalendarEvent: (input: CalendarInput) => request<CalendarWriteResponse>('/calendar', { method: 'POST', body: input }),

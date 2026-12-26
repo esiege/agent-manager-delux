@@ -1,5 +1,5 @@
-// The Retro tab: one table a day. A row per loop: its summary (worked on, successes, failures), then a
-// column each for what to add, keep, drop and improve. Approve changes the loop's instructions as shown.
+// The Retro tab: the lead's themes for the day, one decision each, then one table. A row per loop: its summary (worked on, successes, failures), then a
+// column each for what to add, keep, drop and improve.
 
 import {
   RETRO_KINDS,
@@ -7,11 +7,15 @@ import {
   RETRO_LIMITS,
   calendarOver,
   hoursSpan,
+  retroCovered,
   retroWaiting,
+  themesWaiting,
   type CalendarEventView,
   type Retro,
   type RetroItem,
   type RetroKind,
+  type RetroTheme,
+  type RetroThemes,
 } from '@agent-manager-delux/shared';
 import {
   Alert,
@@ -24,21 +28,24 @@ import {
   Paper,
   SegmentedControl,
   Select,
+  SimpleGrid,
   Stack,
   Table,
   Text,
   Textarea,
   TextInput,
   Title,
+  UnstyledButton,
 } from '@mantine/core';
-import { IconCheck, IconPlus, IconX } from '@tabler/icons-react';
-import { useMemo, useState } from 'react';
+import { IconCheck, IconChecks, IconChevronRight, IconPlus, IconX } from '@tabler/icons-react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
 import { diffLines, foldDiff } from '../lib/diff';
+import { shortText } from '../lib/loopReviews';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
 
@@ -66,9 +73,95 @@ function Labelled({ label, clamp, children }: { label: string; clamp?: number | 
   );
 }
 
-function ItemCard({ retro, item, onChanged }: { retro: Retro; item: RetroItem; onChanged: () => void }) {
+/** A note, Approve and Reject. */
+function Decide({ onDecide }: { onDecide: (action: 'approve' | 'reject', note: string) => Promise<void> }) {
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
   const [note, setNote] = useState('');
+  const decide = async (action: 'approve' | 'reject') => {
+    setBusy(action);
+    await onDecide(action, note.trim());
+    setBusy(null);
+  };
+  return (
+    <>
+      <TextInput
+        size="xs"
+        placeholder="Note (optional)"
+        aria-label="Note"
+        value={note}
+        maxLength={RETRO_LIMITS.note}
+        onChange={(e) => setNote(e.currentTarget.value)}
+      />
+      <Group gap="xs">
+        <Button size="xs" leftSection={<IconCheck size={14} />} loading={busy === 'approve'} disabled={busy !== null} onClick={() => void decide('approve')}>
+          Approve
+        </Button>
+        <Button
+          size="xs"
+          variant="default"
+          leftSection={<IconX size={14} />}
+          loading={busy === 'reject'}
+          disabled={busy !== null}
+          onClick={() => void decide('reject')}
+        >
+          Reject
+        </Button>
+      </Group>
+    </>
+  );
+}
+
+/** What a theme says, below its title. */
+function ThemeDetails({ theme }: { theme: RetroTheme }) {
+  return (
+    <>
+        <Text size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+          {theme.text}
+        </Text>
+        <Text size="xs" c="dimmed">
+          {theme.loops.length} loop{theme.loops.length === 1 ? '' : 's'}: {theme.loops.join(', ')}
+        </Text>
+        {theme.proposal && <Labelled label="Proposal">{theme.proposal}</Labelled>}
+    </>
+  );
+}
+
+/** What several loops' retros say together, with one decision for all of it. */
+function ThemeCard({ themes, theme, onChanged }: { themes: RetroThemes; theme: RetroTheme; onChanged: () => void }) {
+  const decide = async (action: 'approve' | 'reject', note: string) => {
+    try {
+      await api.decideRetroTheme(themes.id, theme.id, action, note);
+      notifySuccess(action === 'approve' ? 'Approved, and the lead loop is told' : 'Rejected, and the lead loop is told');
+    } catch (e) {
+      notifyError(e, "Couldn't save your answer");
+    }
+    onChanged();
+  };
+  return (
+    <Paper withBorder p="md" radius="md">
+      <Stack gap={8}>
+        <Group gap="xs">
+          <Text fw={600} style={{ overflowWrap: 'anywhere' }}>
+            {theme.title}
+          </Text>
+          {theme.status === 'approved' && <Badge color="green">Approved</Badge>}
+          {theme.status === 'rejected' && <Badge color="gray">Rejected</Badge>}
+        </Group>
+        <ThemeDetails theme={theme} />
+        {theme.status === 'proposed' && theme.items.length > 0 && (
+          <Text size="xs" c="dimmed">
+            Settles {theme.items.length} item{theme.items.length === 1 ? '' : 's'} below.
+          </Text>
+        )}
+        {theme.note && <Labelled label="You said">{theme.note}</Labelled>}
+        {theme.status === 'proposed' && <Decide onDecide={decide} />}
+      </Stack>
+    </Paper>
+  );
+}
+
+/** What an item says: the item, why, the change to the instructions if it has one, and the lead's word on it. */
+function ItemDetails({ item }: { item: RetroItem }) {
   const change = item.change;
   const lines = useMemo(() => {
     if (!change) return [];
@@ -76,47 +169,8 @@ function ItemCard({ retro, item, onChanged }: { retro: Retro; item: RetroItem; o
     if (!change.after) return change.before.split('\n').map((text) => ({ type: 'del' as const, text }));
     return foldDiff(diffLines(change.before, change.after));
   }, [change]);
-
-  const decide = async (action: 'approve' | 'reject') => {
-    setBusy(action);
-    try {
-      await api.decideRetro(retro.id, item.id, action, note.trim());
-      notifySuccess(
-        action === 'reject'
-          ? 'Rejected: nothing changes'
-          : change
-            ? `${retro.loopName}'s instructions are changed`
-            : `${retro.loopName} is told to make the change`,
-      );
-    } catch (e) {
-      notifyError(e, "Couldn't save your answer");
-    }
-    setBusy(null);
-    onChanged();
-  };
-
   return (
-    <Paper withBorder p="sm" radius="md">
-      <Stack gap={6}>
-        {(item.from !== 'loop' || item.status === 'approved' || item.status === 'rejected') && (
-          <Group gap={6}>
-            {item.from !== 'loop' && (
-              <Badge size="sm" variant="outline" color="gray">
-                {item.from === 'owner' ? 'You' : item.by}
-              </Badge>
-            )}
-            {item.status === 'approved' && (
-              <Badge size="sm" color="green">
-                {item.appliedRev ? `Approved · revision ${item.appliedRev}` : 'Approved'}
-              </Badge>
-            )}
-            {item.status === 'rejected' && (
-              <Badge size="sm" color="gray">
-                Rejected
-              </Badge>
-            )}
-          </Group>
-        )}
+    <>
         <Text size="sm" fw={500} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
           {item.text}
         </Text>
@@ -151,54 +205,215 @@ function ItemCard({ retro, item, onChanged }: { retro: Retro; item: RetroItem; o
             {item.review.reason}
           </Text>
         )}
-        {item.note && <Labelled label="You said">{item.note}</Labelled>}
-        {item.status === 'proposed' && (
-          <>
-            {!change && (
-              <Text size="xs" c="dimmed">
-                No exact wording given: approving tells the loop to make the change.
-              </Text>
+    </>
+  );
+}
+
+function ItemCard({ retro, item, theme, onChanged }: { retro: Retro; item: RetroItem; theme: RetroTheme | undefined; onChanged: () => void }) {
+  const decide = async (action: 'approve' | 'reject', note: string) => {
+    try {
+      await api.decideRetro(retro.id, item.id, action, note);
+      notifySuccess(
+        action === 'reject'
+          ? 'Rejected: nothing changes'
+          : item.change
+            ? `${retro.loopName}'s instructions are changed`
+            : `${retro.loopName} is told to make the change`,
+      );
+    } catch (e) {
+      notifyError(e, "Couldn't save your answer");
+    }
+    onChanged();
+  };
+
+  return (
+    <Paper withBorder p="sm" radius="md">
+      <Stack gap={6}>
+        {(item.from !== 'loop' || item.status === 'approved' || item.status === 'rejected') && (
+          <Group gap={6}>
+            {item.from !== 'loop' && (
+              <Badge size="sm" variant="outline" color="gray">
+                {item.from === 'owner' ? 'You' : item.by}
+              </Badge>
             )}
-            <TextInput
-              size="xs"
-              placeholder="Note (optional)"
-              aria-label="Note"
-              value={note}
-              maxLength={RETRO_LIMITS.note}
-              onChange={(e) => setNote(e.currentTarget.value)}
-            />
-            <Group gap="xs">
-              <Button
-                size="xs"
-                leftSection={<IconCheck size={14} />}
-                loading={busy === 'approve'}
-                disabled={busy !== null}
-                onClick={() => void decide('approve')}
-              >
-                Approve
-              </Button>
-              <Button
-                size="xs"
-                variant="default"
-                leftSection={<IconX size={14} />}
-                loading={busy === 'reject'}
-                disabled={busy !== null}
-                onClick={() => void decide('reject')}
-              >
-                Reject
-              </Button>
-            </Group>
-          </>
+            {item.status === 'approved' && (
+              <Badge size="sm" color="green">
+                {item.appliedRev ? `Approved · revision ${item.appliedRev}` : 'Approved'}
+              </Badge>
+            )}
+            {item.status === 'rejected' && (
+              <Badge size="sm" color="gray">
+                Rejected
+              </Badge>
+            )}
+          </Group>
         )}
+        <ItemDetails item={item} />
+        {item.note && <Labelled label="You said">{item.note}</Labelled>}
+        {theme && item.status === 'proposed' && (
+          <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+            {theme.status === 'approved' ? 'Approved with' : theme.status === 'rejected' ? 'Rejected with' : 'Decided with'} the theme "{theme.title}"
+          </Text>
+        )}
+        {item.status === 'proposed' && !theme && <Decide onDecide={decide} />}
       </Stack>
     </Paper>
   );
 }
 
-/** The loop's column: who, over what time, and its summary, cut short until opened. */
-function LoopCell({ retro }: { retro: Retro }) {
+/** One thing Approve all would approve. */
+interface Waiting {
+  key: string;
+  group: string;
+  short: string;
+  /** The lead says no to it. */
+  doubted: boolean;
+  details: ReactNode;
+  approve: () => Promise<unknown>;
+}
+
+/** All that waits for the person on a day: the themes first, then each loop's items that no theme covers. */
+function waitingList(themes: RetroThemes[], retros: Retro[], covered: Covered): Waiting[] {
+  return [
+    ...themes.flatMap((t) =>
+      t.themes
+        .filter((x) => x.status === 'proposed')
+        .map((x) => ({ key: x.id, group: 'Themes', short: x.title, doubted: false, details: <ThemeDetails theme={x} />, approve: () => api.decideRetroTheme(t.id, x.id, 'approve') })),
+    ),
+    ...retros.flatMap((r) =>
+      r.items
+        .filter((i) => i.status === 'proposed' && !covered.has(i.id))
+        .map((i) => ({
+          key: i.id,
+          group: r.loopName,
+          short: `${RETRO_KIND_LABEL[i.kind]}: ${i.title?.trim() || shortText(i.text)}`,
+          doubted: i.review?.verdict === 'no',
+          details: <ItemDetails item={i} />,
+          approve: () => api.decideRetro(r.id, i.id, 'approve'),
+        })),
+    ),
+  ];
+}
+
+/** One waiting item, in about 5 words; a click opens the whole of it below. */
+function WaitingLine({ w, error }: { w: Waiting; error: string | undefined }) {
   const [open, setOpen] = useState(false);
-  const waiting = retroWaiting([retro]);
+  return (
+    <div>
+      <UnstyledButton onClick={() => setOpen(!open)} aria-expanded={open} style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
+        <IconChevronRight size={14} style={{ flexShrink: 0, opacity: 0.6, transform: open ? 'rotate(90deg)' : undefined }} />
+        <Text size="sm" truncate>
+          {w.short}
+        </Text>
+        {w.doubted && (
+          <Badge size="xs" color="red" variant="light" style={{ flexShrink: 0 }}>
+            Lead says no
+          </Badge>
+        )}
+      </UnstyledButton>
+      {error && (
+        <Text size="xs" c="red" pl={20} style={{ overflowWrap: 'anywhere' }}>
+          {error}
+        </Text>
+      )}
+      {open && (
+        <Stack gap={6} pl={20} py={6}>
+          {w.details}
+        </Stack>
+      )}
+    </div>
+  );
+}
+
+/** Approve all: what waits on the day shown, listed before anything is approved. It approves exactly what was listed when it opened. */
+function ApproveAll({ waiting, onChanged }: { waiting: Waiting[]; onChanged: () => void }) {
+  const [listed, setListed] = useState<Waiting[] | null>(null);
+  const [done, setDone] = useState<number | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const busy = done !== null;
+  const approve = async () => {
+    const failed: Record<string, string> = {};
+    // One at a time: two for one loop would write over each other.
+    for (const [n, w] of listed!.entries()) {
+      setDone(n);
+      try {
+        await w.approve();
+      } catch (e) {
+        failed[w.key] = e instanceof Error ? e.message : "Couldn't approve it";
+      }
+    }
+    const left = listed!.filter((w) => failed[w.key]);
+    const approved = listed!.length - left.length;
+    if (approved) notifySuccess(`${approved} approved, and the loops are told`);
+    setErrors(failed);
+    setListed(left.length ? left : null);
+    setDone(null);
+    onChanged();
+  };
+  const groups = [...new Set((listed ?? []).map((w) => w.group))];
+  return (
+    <>
+      {waiting.length > 0 && (
+        <Button
+          size="xs"
+          leftSection={<IconChecks size={16} />}
+          onClick={() => {
+            setErrors({});
+            setListed(waiting);
+          }}
+        >
+          Approve all ({waiting.length})
+        </Button>
+      )}
+      <Modal
+        opened={listed !== null}
+        onClose={() => !busy && setListed(null)}
+        size="xl"
+        title={<Text fw={600}>{Object.keys(errors).length ? "These weren't approved" : `Approve ${listed?.length === 1 ? 'this' : `all ${listed?.length ?? 0}`}?`}</Text>}
+      >
+        <Stack gap="md">
+          <Text size="sm" c="dimmed">
+            Click one to read it in full. To leave one out, reject it on the tab first.
+          </Text>
+          <div style={{ maxHeight: '55vh', overflowY: 'auto', paddingRight: 8 }}>
+            <Stack gap="sm">
+              {groups.map((g) => (
+                <Stack key={g} gap={4}>
+                  <Text size="sm" fw={600}>
+                    {g}
+                  </Text>
+                  {listed!.filter((w) => w.group === g).map((w) => (
+                    <WaitingLine key={w.key} w={w} error={errors[w.key]} />
+                  ))}
+                </Stack>
+              ))}
+            </Stack>
+          </div>
+          <Group justify="flex-end">
+            {busy && (
+              <Text size="sm" c="dimmed">
+                {done} of {listed?.length} done
+              </Text>
+            )}
+            <Button variant="default" disabled={busy} onClick={() => setListed(null)}>
+              Cancel
+            </Button>
+            <Button loading={busy} onClick={() => void approve()}>
+              {Object.keys(errors).length ? 'Try again' : 'Approve all'}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+    </>
+  );
+}
+
+type Covered = ReadonlyMap<string, RetroTheme>;
+
+/** The loop's column: who, over what time, and its summary, cut short until opened. */
+function LoopCell({ retro, covered }: { retro: Retro; covered: Covered }) {
+  const [open, setOpen] = useState(false);
+  const waiting = retroWaiting([retro], covered);
   const { summary } = retro;
   const long = !!summary && [summary.workedOn, summary.successes, summary.failures].some((t) => t.length > 120 || t.includes('\n'));
   const clamp = long && !open ? 3 : undefined;
@@ -243,7 +458,7 @@ function LoopCell({ retro }: { retro: Retro }) {
 }
 
 /** A row per loop, a column per kind, a panel per item. On narrow screens each row stacks (styles.css). */
-function RetroTable({ retros, onChanged }: { retros: Retro[]; onChanged: () => void }) {
+function RetroTable({ retros, covered, onChanged }: { retros: Retro[]; covered: Covered; onChanged: () => void }) {
   return (
     <Table className="am-retro-table" layout="fixed" withTableBorder withColumnBorders verticalSpacing="sm" stickyHeader stickyHeaderOffset="var(--app-shell-header-offset, 0px)">
       <Table.Thead>
@@ -262,7 +477,7 @@ function RetroTable({ retros, onChanged }: { retros: Retro[]; onChanged: () => v
         {retros.map((retro) => (
           <Table.Tr key={retro.id}>
             <Table.Td>
-              <LoopCell retro={retro} />
+              <LoopCell retro={retro} covered={covered} />
             </Table.Td>
             {RETRO_KINDS.map((kind) => {
               const items = retro.items.filter((i) => i.kind === kind);
@@ -278,7 +493,7 @@ function RetroTable({ retros, onChanged }: { retros: Retro[]; onChanged: () => v
                       </Text>
                     )}
                     {items.map((i) => (
-                      <ItemCard key={i.id} retro={retro} item={i} onChanged={onChanged} />
+                      <ItemCard key={i.id} retro={retro} item={i} theme={covered.get(i.id)} onChanged={onChanged} />
                     ))}
                   </Stack>
                 </Table.Td>
@@ -315,7 +530,7 @@ function NewItem({ loops, day, onClose, onSaved }: { loops: { value: string; lab
         <SegmentedControl data={RETRO_KINDS.map((k) => ({ value: k, label: RETRO_KIND_LABEL[k] }))} value={kind} onChange={(v) => setKind(v as RetroKind)} />
         <Textarea label="What" value={text} maxLength={RETRO_LIMITS.text} autosize minRows={3} onChange={(e) => setText(e.currentTarget.value)} />
         <Text size="xs" c="dimmed">
-          {kind === 'keep' ? 'The loop is told not to propose dropping it.' : 'The loop proposes the exact rule change in its next retro, for you to approve.'}
+          {kind === 'keep' ? 'The loop is told not to propose dropping it.' : 'The loop is told to make the change.'}
         </Text>
         <Group justify="flex-end">
           <Button loading={busy} disabled={!loop || !text.trim()} onClick={() => void save()}>
@@ -542,11 +757,19 @@ export function RetrosPage() {
   const projects = [...new Set([...retros.map((r) => r.project), ...allLoops.flatMap((l) => (l.project ? [l.project] : []))])];
   const project = params.get('project') ?? projects[0] ?? null;
   const mine = retros.filter((r) => r.project === project);
+  const themes = (data?.themes ?? []).filter((t) => t.project.toLowerCase() === project?.toLowerCase());
+  const covered = retroCovered(themes);
+  const waitingOn = (d: string) =>
+    retroWaiting(
+      mine.filter((r) => r.day === d),
+      covered,
+    ) + themesWaiting(themes.filter((t) => t.day === d));
   const days = [...new Set([...mine.map((r) => r.day), today()])].sort().reverse();
   const picked = params.get('day');
   const day = picked && days.includes(picked) ? picked : (mine[0]?.day ?? today());
   const shown = mine.filter((r) => r.day === day);
-  const older = mine.filter((r) => r.day !== day && retroWaiting([r]) > 0);
+  const shownThemes = themes.filter((t) => t.day === day);
+  const older = days.filter((d) => d !== day && waitingOn(d) > 0);
   const pick = (change: Record<string, string>) => setParams({ ...(project ? { project } : {}), day, ...change }, { replace: true });
   const loopOptions = allLoops.filter((l) => l.project === project).map((l) => ({ value: l.id, label: l.title || l.name }));
 
@@ -567,7 +790,7 @@ export function RetrosPage() {
           aria-label="Day"
           w={280}
           data={days.map((d) => {
-            const n = retroWaiting(mine.filter((r) => r.day === d));
+            const n = waitingOn(d);
             return { value: d, label: `${dayName(d)}${n ? ` · ${n} to decide` : ''}` };
           })}
           value={day}
@@ -588,26 +811,44 @@ export function RetrosPage() {
           {older.length > 0 && (
             <Text size="sm" c="dimmed">
               Also waiting for you:{' '}
-              {[...new Set(older.map((r) => r.day))].map((d) => (
+              {older.map((d) => (
                 <Anchor key={d} component="button" size="sm" mr="xs" onClick={() => pick({ day: d })}>
                   {dayName(d)}
                 </Anchor>
               ))}
             </Text>
           )}
-          <Title order={2} size="h4">
-            {dayName(day)}
-          </Title>
+          <Group>
+            <Title order={2} size="h4">
+              {dayName(day)}
+            </Title>
+            <ApproveAll key={`${project} ${day}`} waiting={waitingList(shownThemes, shown, covered)} onChanged={refresh} />
+          </Group>
           {shown.length === 0 && (
             <EmptyState title="No retros this day">
-              Each loop sends what it worked on, its successes and failures, and what to add, keep, drop or improve. Approve a change here and the loop's
-              instructions are updated.
+              Each loop sends what it worked on, its successes and failures, and what it needs from you. The lead loop then sums them up in a few themes for
+              you to decide.
             </EmptyState>
+          )}
+          {shownThemes.map((t) => (
+            <SimpleGrid key={t.id} cols={{ base: 1, sm: 2, lg: 3 }} spacing="sm">
+              {t.themes.map((x) => (
+                <ThemeCard key={x.id} themes={t} theme={x} onChanged={refresh} />
+              ))}
+            </SimpleGrid>
+          ))}
+          {shown.length > 0 && shownThemes.length === 0 && (
+            <Text size="sm" c="dimmed">
+              {allLoops.some((l) => l.project === project && l.lead)
+                ? "No themes yet: the lead loop writes them once the loops' retros are in."
+                : 'No themes: they need a lead loop, which you pick on the Loops tab.'}
+            </Text>
           )}
           {shown.length > 0 && (
             <RetroTable
+              covered={covered}
               retros={[...shown].sort(
-                (a, b) => retroWaiting([b]) - retroWaiting([a]) || a.loopName.localeCompare(b.loopName) || b.to.localeCompare(a.to),
+                (a, b) => retroWaiting([b], covered) - retroWaiting([a], covered) || a.loopName.localeCompare(b.loopName) || b.to.localeCompare(a.to),
               )}
               onChanged={refresh}
             />
