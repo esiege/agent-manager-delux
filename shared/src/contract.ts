@@ -2950,6 +2950,25 @@ export interface LoopApproveAllResponse {
   loops: number;
 }
 
+/** A review suggestion waiting on the owner that has no short title (its review was from before they were asked for one). */
+export interface UntitledSuggestion {
+  loop: string;
+  name: string;
+  project: string | null;
+  review: string;
+  index: number;
+  text: string;
+}
+
+/** POST /api/v1/loops/suggestion-titles, with a machine key: short titles for waiting suggestions. */
+export interface SuggestionTitle {
+  loop: string;
+  review: string;
+  index: number;
+  /** The change in about 5 words. */
+  title: string;
+}
+
 /** How far apart runs may come and still be on a cadence: half again, and two minutes for the run itself. */
 export function cadenceAllowedGapSeconds(seconds: number): number {
   return Math.round(seconds * 1.5) + 120;

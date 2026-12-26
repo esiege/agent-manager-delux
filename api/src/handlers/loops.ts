@@ -97,6 +97,8 @@ import {
   effortTestNow,
   type LoopSetAllResponse,
   type LoopApproveAllResponse,
+  type SuggestionTitle,
+  type UntitledSuggestion,
   type Agent,
   type AgentEvent,
   type Loop,
@@ -2022,6 +2024,45 @@ const withSuggestion = (review: LoopReview, index: number, changed: LoopReviewSu
   ...review,
   answer: { ...review.answer!, suggestions: review.answer!.suggestions.map((s, i) => (i === index ? changed : s)) },
 });
+
+/** GET /api/v1/loops/suggestion-titles, with a machine key: the waiting suggestions with no short title. */
+export const untitledSuggestions: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const suggestions: UntitledSuggestion[] = (await ctx.store.listLoops(MAX_LOOPS)).flatMap((l) =>
+    (l.reviews ?? []).flatMap((r) =>
+      (r.answer?.suggestions ?? []).flatMap((s, index) => (s.state || s.title ? [] : [{ loop: l.id, name: l.title ?? l.name, project: l.project, review: r.id, index, text: s.text }])),
+    ),
+  );
+  return ok({ suggestions });
+};
+
+/** POST /api/v1/loops/suggestion-titles {"titles"}, with a machine key: gives waiting suggestions a short title. One decided or gone meanwhile is left out. */
+export const titleSuggestions: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const titles = (readJson(req, MAX_BODY) as { titles?: unknown } | null)?.titles;
+  const valid = (t: Partial<SuggestionTitle> | null): t is SuggestionTitle =>
+    typeof t?.loop === 'string' && LOOP_ID.test(t.loop) && typeof t.review === 'string' && Number.isInteger(t.index) && typeof t.title === 'string' && !!t.title.trim() && t.title.trim().length <= 80;
+  if (!Array.isArray(titles) || !titles.length || !titles.every(valid)) throw new HttpError(400, 'titles is required: each with loop, review, index and a title of at most 80 characters');
+  let set = 0;
+  for (const id of new Set(titles.map((t) => t.loop))) {
+    const loop = await ctx.store.getLoop(id);
+    if (!loop) continue;
+    let here = 0;
+    const reviews = (loop.reviews ?? []).map((r) => {
+      if (!r.answer) return r;
+      const suggestions = r.answer.suggestions.map((s, i) => {
+        const t = s.state ? undefined : titles.find((x) => x.loop === id && x.review === r.id && x.index === i);
+        if (!t) return s;
+        here++;
+        return { ...s, title: maskSecrets(t.title.trim()) };
+      });
+      return { ...r, answer: { ...r.answer, suggestions } };
+    });
+    if (here) await ctx.store.putLoop({ ...loop, reviews });
+    set += here;
+  }
+  return ok({ set });
+};
 
 /**
  * POST /api/v1/loops/approve-suggestions {"ids"}: the owner approves every suggestion still waiting

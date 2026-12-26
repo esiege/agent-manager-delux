@@ -30,7 +30,7 @@ import {
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { actOnReviewSuggestion, approveAllSuggestions, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setAllLoops, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { actOnReviewSuggestion, approveAllSuggestions, titleSuggestions, untitledSuggestions, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setAllLoops, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { actOnLockReviewSuggestion, answerLockReview, askLockReview, cancelLockReview, lockReviewJob, lockReviewLaunchAck, lockReviews } from '../src/handlers/lockReviews';
 import { labelLocks, listLocks } from '../src/handlers/locks';
 import { inbox } from '../src/handlers/messages';
@@ -402,6 +402,18 @@ describe('loops', () => {
     await act(1, 'reset');
     expect((await full()).answer!.suggestions[1]!.state).toBeUndefined();
     expect((await act(9, 'do')).status).toBe(400);
+
+    // Short titles for waiting ones without: the decided one (0) is neither listed nor changed.
+    const untitled = async () => ((await call(untitledSuggestions, 'GET', '/api/v1/loops/suggestion-titles', { key })).body as { suggestions: { index: number }[] }).suggestions.map((s) => s.index);
+    const setTitles = (titles: unknown) => call(titleSuggestions, 'POST', '/api/v1/loops/suggestion-titles', { key, body: { titles } });
+    expect(await untitled()).toEqual([1, 2, 3, 4, 5, 6]);
+    const at = { loop: stored.id, review: review.id };
+    expect((await setTitles([{ ...at, index: 0, title: 'No' }, { ...at, index: 2, title: ' Poll less often ' }])).body).toEqual({ set: 1 });
+    expect((await full()).answer!.suggestions[2]!.title).toBe('Poll less often');
+    expect((await full()).answer!.suggestions[0]!.title).toBeUndefined();
+    expect(await untitled()).toEqual([1, 3, 4, 5, 6]);
+    expect((await setTitles([{ ...at, index: 1, title: 'x'.repeat(81) }])).status).toBe(400);
+    expect((await call(untitledSuggestions, 'GET', '/api/v1/loops/suggestion-titles', {})).status).toBe(401);
 
     // Approve all: what's neither asked for nor skipped is asked for, each as its own comment, once.
     await act(1, 'skip');

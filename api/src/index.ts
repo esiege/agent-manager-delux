@@ -18,7 +18,7 @@ import { hideAgents } from './handlers/hide';
 import { resolvePermission } from './handlers/permissions';
 import { reporting } from './handlers/reporting';
 import { taskEffort } from './handlers/taskEffort';
-import { actOnReviewSuggestion, approveAllSuggestions, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, loopReviewJob, loopReviews, reviewLaunchAck, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, runLoopNow, setAllLoops, setLoopQueue, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from './handlers/loops';
+import { actOnReviewSuggestion, approveAllSuggestions, titleSuggestions, untitledSuggestions, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, loopReviewJob, loopReviews, reviewLaunchAck, commentOnLoop, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, runLoopNow, setAllLoops, setLoopQueue, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from './handlers/loops';
 import { labelLocks, listLocks } from './handlers/locks';
 import { addRetroItem, decideRetro, listRetros, putRetro, reviewRetro } from './handlers/retros';
 import { createCalendarEvent, endCalendarEvent, listCalendar, replyCalendarEvent } from './handlers/calendar';
@@ -179,6 +179,8 @@ register('answerLoopReview', 'POST', 'v1/loops/review-answer', answerLoopReview)
 register('reviewLaunchAck', 'POST', 'v1/loops/review-launch', reviewLaunchAck);
 register('loopReviewJob', 'GET', 'v1/loops/review-job', loopReviewJob);
 register('loopReviews', 'GET', 'v1/loops/reviews', loopReviews);
+register('untitledSuggestions', 'GET', 'v1/loops/suggestion-titles', untitledSuggestions);
+register('titleSuggestions', 'POST', 'v1/loops/suggestion-titles', titleSuggestions);
 register('listLoopDrafts', 'GET', 'v1/loops/new', listLoopDrafts);
 register('saveLoopDraft', 'POST', 'v1/loops/new', saveLoopDraft);
 register('askLoopDraft', 'POST', 'v1/loops/new-asked', askLoopDraft);

@@ -39,6 +39,8 @@ import {
   type Loop,
   type LoopComment,
   type LoopReview,
+  type SuggestionTitle,
+  type UntitledSuggestion,
   type LoopJob,
   type LoopDraftResponse,
   type LoopRunResponse,
@@ -428,6 +430,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl loop review "<name>" <review id> --start | --file <answer.json> [--game <name>]
       A review the person asked of the loop: --start says you've begun, --file sends the answer
       (JSON, in the shape the review's message shows).
+  agentctl loop titles [--file <titles.json>]
+      Review suggestions waiting on the person with no short title, as JSON. --file sends titles
+      for them (about 5 words each): [{"loop","review","index","title"}].
   agentctl loop queue "<loop>" <key> <key> <key> [--game <name>]
   agentctl loop queue "<loop>" --clear | agentctl loop queue "<loop>"
       The tasks queued for a loop, in the order to do them (at most 3): its runs are told them
@@ -1580,6 +1585,26 @@ async function loopCommand(args: ParsedArgs) {
     const id = await loopByName(config, name);
     await post(config, '/loops/reply', { loop: id, comment, text });
     console.log(`Answered comment ${comment} on "${name}".`);
+    return;
+  }
+
+  if (verb === 'titles') {
+    const config = loadConfig();
+    if (!flags.file) {
+      const res = await get<{ suggestions: UntitledSuggestion[] }>(config, '/loops/suggestion-titles');
+      console.log(JSON.stringify(res.suggestions, null, 2));
+      return;
+    }
+    const path = resolve(flags.file);
+    if (!existsSync(path)) throw new UsageError(`No file at ${path}`);
+    let titles: SuggestionTitle[];
+    try {
+      titles = JSON.parse(readFileSync(path, 'utf8')) as SuggestionTitle[];
+    } catch (e) {
+      throw new UsageError(`${path} isn't JSON: ${(e as Error).message}`);
+    }
+    const res = await post<{ set: number }>(config, '/loops/suggestion-titles', { titles });
+    console.log(`${res.set} of ${titles.length} titles set. The person sees them in Approve all on the Loops tab.`);
     return;
   }
 
