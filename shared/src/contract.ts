@@ -2786,6 +2786,8 @@ export const LOOP_REVIEW_KINDS = ['instructions', 'code', 'cadence', 'other-loop
 
 /** A change the review suggests, most worth doing first. */
 export interface LoopReviewSuggestion {
+  /** The change in about 5 words, for lists. Missing on reviews from before it was asked for. */
+  title?: string;
   text: string;
   /** The evidence for it. */
   why?: string;

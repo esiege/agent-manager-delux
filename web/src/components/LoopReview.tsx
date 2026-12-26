@@ -32,8 +32,8 @@ import {
   withoutMoney,
   withoutMoneyDeep,
 } from '@agent-manager-delux/shared';
-import { Accordion, Alert, Anchor, Badge, Button, Checkbox, Code, Group, Loader, Modal, Paper, ScrollArea, SimpleGrid, Stack, Table, Tabs, Text, Textarea, ThemeIcon, Tooltip } from '@mantine/core';
-import { IconAlertTriangle, IconBug, IconBulb, IconChecks, IconCircleCheck, IconClipboardCheck } from '@tabler/icons-react';
+import { Accordion, Alert, Anchor, Badge, Button, Checkbox, Code, Group, Loader, Modal, Paper, ScrollArea, SimpleGrid, Stack, Table, Tabs, Text, Textarea, ThemeIcon, Tooltip, UnstyledButton } from '@mantine/core';
+import { IconAlertTriangle, IconBug, IconBulb, IconChecks, IconChevronRight, IconCircleCheck, IconClipboardCheck } from '@tabler/icons-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
 import { diffLines, foldDiff } from '../lib/diff';
@@ -316,7 +316,28 @@ function StandingQuestions({ picked, onPick }: { picked: string[]; onPick: (next
   );
 }
 
-/** A loop's waiting suggestions, one line each; the whole of one shows on hover or tap. */
+/** One waiting suggestion, in about 5 words; a click opens the whole of it below. */
+function SuggestionLine({ s }: { s: WaitingSuggestion }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <UnstyledButton onClick={() => setOpen(!open)} aria-expanded={open} style={{ display: 'flex', alignItems: 'center', gap: 4, width: '100%' }}>
+        <IconChevronRight size={12} style={{ flexShrink: 0, opacity: 0.6, transform: open ? 'rotate(90deg)' : undefined }} />
+        <Text size="xs" c={open ? undefined : 'dimmed'} truncate>
+          {s.short}
+        </Text>
+      </UnstyledButton>
+      {open && (
+        <Text size="xs" c="dimmed" pl={16} pb={6} style={{ overflowWrap: 'anywhere' }}>
+          {s.text}
+          {s.saves ? ` (saves ${s.saves})` : ''}
+        </Text>
+      )}
+    </div>
+  );
+}
+
+/** A loop's waiting suggestions, about 5 words each. */
 function SuggestionLines({ lines }: { lines: WaitingSuggestion[] | 'failed' | undefined }) {
   if (!lines) return <Loader size="xs" mt={4} />;
   if (lines === 'failed') {
@@ -329,11 +350,7 @@ function SuggestionLines({ lines }: { lines: WaitingSuggestion[] | 'failed' | un
   return (
     <Stack gap={2} mt={2}>
       {lines.map((s) => (
-        <Tooltip key={s.key} label={s.saves ? `${s.text} (saves ${s.saves})` : s.text} multiline maw={480} position="bottom-start" events={{ hover: true, focus: true, touch: true }}>
-          <Text size="xs" c="dimmed" truncate tabIndex={0}>
-            • {s.text}
-          </Text>
-        </Tooltip>
+        <SuggestionLine key={s.key} s={s} />
       ))}
     </Stack>
   );
@@ -379,7 +396,7 @@ function ApproveAll({ loops, count, project, onReviewAll, onChanged }: { loops: 
       <Modal opened={opened} onClose={() => !busy && setOpened(false)} title={`Approve ${count === 1 ? 'the suggestion' : `all ${count} suggestions`}${project ? ` for ${project}` : ''}?`} size="xl">
         <Stack gap="md">
           <Text size="sm" c="dimmed">
-            Each loop's agent is asked to do what its reviews suggest, as Do it on each one would. It checks each against the code first. To read or skip some, open Review on the loop's card.
+            Each loop's agent is asked to do what its reviews suggest, as Do it on each one would. It checks each against the code first. Click one to read it in full. To skip some, open Review on the loop's card.
           </Text>
           {/* Not a ScrollArea: its content grows as wide as the longest line, so none would be cut short. */}
           <div style={{ maxHeight: '50vh', overflowY: 'auto', paddingRight: 8 }}>

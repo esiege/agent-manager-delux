@@ -1367,6 +1367,8 @@ function reviewSuggestions(raw: unknown, warnings: string[]): LoopReviewSuggesti
   return reviewList(raw, 'suggestions', LIMITS.loopReviewSuggestions, warnings).map((obj, i) => {
     const at = `answer.suggestions[${i}]`;
     const out: LoopReviewSuggestion = { text: reviewText(obj.text, `${at}.text`, warnings) };
+    const title = optionalReviewText(obj.title, `${at}.title`, warnings);
+    if (title) out.title = title.slice(0, 80);
     const why = optionalReviewText(obj.why, `${at}.why`, warnings);
     if (why) out.why = why;
     const saves = optionalReviewText(obj.saves, `${at}.saves`, warnings);

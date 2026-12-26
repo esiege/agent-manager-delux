@@ -1700,6 +1700,7 @@ const REVIEW_SHAPE = JSON.stringify(
     issues: [{ text: 'A concrete problem and its cause in the code, scripts or instructions.', severity: 'high', refs: ['src/loop/check.ts:40-58'] }],
     suggestions: [
       {
+        title: 'Check the queue first',
         text: 'The change to make, specific enough to do.',
         why: 'The evidence: what you read or the number that shows it.',
         saves: 'about 4 min a run',
@@ -1720,7 +1721,7 @@ const REVIEW_RULES =
   `- Every point rests on something you read or a number given here. Where you could not check, say so in the text; never guess.\n` +
   `- refs are files you opened, as paths from the project root with a line or range: "tools/build.ps1:12-30". No ref is better than a wrong one.\n` +
   `- At most 5 points each in working and notWorking, 8 issues (severity high, medium or low), and 7 suggestions.\n` +
-  `- Suggestions are ranked: the one that saves the most first. Each says what it saves, with a number where you can estimate one (minutes a run, runs avoided, tokens), ` +
+  `- Suggestions are ranked: the one that saves the most first. Each has a title (the change in 5 words or fewer, starting with a verb, clear without the text), says what it saves, with a number where you can estimate one (minutes a run, runs avoided, tokens), ` +
   `its effort (small: minutes, an edit; medium: an hour or two; large: more), and its kind (instructions, code, cadence, other-loop, other). ` +
   `Three suggestions that would change the numbers beat seven that tidy.\n` +
   `- Explain each thing the numbers show (below) by its cause, and answer each question in answers, with the question as asked.\n` +
@@ -1988,7 +1989,7 @@ export const answerLoopReview: Handler = async (req, ctx) => {
         working: a.working.map(mask),
         notWorking: a.notWorking.map(mask),
         issues: a.issues.map(mask),
-        suggestions: a.suggestions.map((s) => ({ ...s, text: maskSecrets(s.text), ...(s.why ? { why: maskSecrets(s.why) } : {}), ...(s.saves ? { saves: maskSecrets(s.saves) } : {}), ...refs(s) })),
+        suggestions: a.suggestions.map((s) => ({ ...s, ...(s.title ? { title: maskSecrets(s.title) } : {}), text: maskSecrets(s.text), ...(s.why ? { why: maskSecrets(s.why) } : {}), ...(s.saves ? { saves: maskSecrets(s.saves) } : {}), ...refs(s) })),
         answers: a.answers.map((x) => ({ ...x, question: maskSecrets(x.question), answer: maskSecrets(x.answer), ...refs(x) })),
         ...(a.instructions ? { instructions: maskSecrets(a.instructions) } : {}),
       },
