@@ -74,7 +74,7 @@ import { LoopReviewButton, ReviewAllLoops } from '../components/LoopReview';
 import { LoopRunSettingsButton, restartState } from '../components/LoopRunSettings';
 import { NewTask } from '../components/NewTask';
 import { NewLoopButton, PendingLoops } from '../components/NewLoop';
-import { useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
+import { PROJECT_LIST, projectChoices, useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
 import { PermissionPrompts } from '../components/PermissionPrompts';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
@@ -3331,7 +3331,7 @@ export function LoopsPage() {
         <UpdatedAgo updatedAt={updatedAt} error={error} />
         <NewLoopButton project={project} onChanged={refresh} />
         {projects.length > 1 && (
-          <Select aria-label="Project" placeholder="All projects" data={projects} value={project} onChange={(value) => update({ project: value })} clearable searchable w={200} />
+          <Select aria-label="Project" placeholder="All projects" data={projectChoices(projects, known, now)} value={project} onChange={(value) => update({ project: value })} clearable searchable w={200} {...PROJECT_LIST} />
         )}
       </PageHeader>
       {!data ? (

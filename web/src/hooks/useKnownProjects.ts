@@ -24,3 +24,19 @@ export function withKnownProjects(have: readonly string[], known: readonly Known
 
 /** The projects first seen within the last week. */
 export const newProjects = (known: readonly KnownProject[], now: number): KnownProject[] => known.filter((k) => now - Date.parse(k.firstSeen) < NEW_PROJECT_MS);
+
+/** A project dropdown's choices: those first seen within the last week on top, under "New this week", then the rest in their order. */
+export function projectChoices(projects: readonly string[], known: readonly KnownProject[], now: number): string[] | { group: string; items: string[] }[] {
+  const fresh = new Set(newProjects(known, now).map((k) => k.project.toLowerCase()));
+  const isNew = (p: string) => fresh.has(p.toLowerCase());
+  const top = projects.filter(isNew);
+  const rest = projects.filter((p) => !isNew(p));
+  if (!top.length || !rest.length) return [...projects];
+  return [
+    { group: 'New this week', items: top },
+    { group: 'Other projects', items: rest },
+  ];
+}
+
+/** For a project dropdown: tall enough for a dozen or so, with a scrollbar always in view when there are more. */
+export const PROJECT_LIST = { maxDropdownHeight: 420, scrollAreaProps: { type: 'auto' } } as const;
