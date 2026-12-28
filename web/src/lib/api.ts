@@ -85,6 +85,9 @@ import {
   type ReleaseSettingsInput,
   type ReleaseSettingsRecord,
   type ReleaseSettingsResponse,
+  type JevResponse,
+  type JevSettings,
+  type JevSettingsInput,
   type CreateKeyResponse,
   type HideAgentsResponse,
   type KeysResponse,
@@ -546,6 +549,9 @@ export const api = {
   taskByKey: (project: string, key: string, signal?: AbortSignal) =>
     request<TaskDetailResponse>(`/tasks/item?${new URLSearchParams({ project, key }).toString()}`, { signal }),
   /** The agent time of the tasks done in the last `days` days (at most TASK_EFFORT_MAX_DAYS). */
+  /** Reporting's Jev tab: its switches, and what Jev and Claude decided. */
+  jev: (days: number, signal?: AbortSignal) => request<JevResponse>(`/jev?days=${days}`, { signal }),
+  saveJevSettings: (input: JevSettingsInput) => request<{ settings: JevSettings }>('/jev/settings', { method: 'POST', body: input }),
   taskEffort: (days: number, signal?: AbortSignal) => request<TaskEffortResponse>(`/tasks/effort?days=${days}`, { signal }),
   /** Adds a task, or changes the one with this project and key. Only what's given changes. */
   saveTask: (input: TaskInput) => request<TaskWriteResponse>('/tasks', { method: 'POST', body: input }),

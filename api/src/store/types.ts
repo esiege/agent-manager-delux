@@ -14,6 +14,8 @@ import {
   type ConnectorInstall,
   type ConnectorUseDay,
   type TestRun,
+  type JevRun,
+  type JevSettings,
   type AgentMessage,
   type AlertSubscription,
   type Asset,
@@ -292,6 +294,12 @@ export interface Store {
   putTestRuns(runs: TestRun[]): Promise<void>;
   /** Runs whose `at` is at or after `since`, newest first. */
   listTestRuns(since: string, limit: number): Promise<TestRun[]>;
+  /** Which functions Jev has (jev.ts); null until a switch is used. */
+  getJevSettings(): Promise<JevSettings | null>;
+  putJevSettings(settings: JevSettings): Promise<void>;
+  putJevRuns(runs: JevRun[]): Promise<void>;
+  /** Runs whose `at` is at or after `since`, newest first. */
+  listJevRuns(since: string, limit: number): Promise<JevRun[]>;
   /** A run's output, under the run's id. */
   putTestLog(id: string, log: string): Promise<void>;
   getTestLog(id: string): Promise<string | null>;

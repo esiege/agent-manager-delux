@@ -24,6 +24,8 @@ import {
   type ConnectorInstall,
   type ConnectorUseDay,
   type TestRun,
+  type JevRun,
+  type JevSettings,
   type AlertSubscription,
   type Asset,
   type CalendarEvent,
@@ -100,6 +102,8 @@ export interface Snapshot {
   taskCommits?: TaskCommitsDoc[];
   crashes?: CrashRecord[];
   testRuns?: TestRun[];
+  jevRuns?: JevRun[];
+  jevSettings?: JevSettings | null;
   testLogs?: Record<string, string>;
   testCases?: TestCase[];
   connectorInventories?: ConnectorInventory[];
@@ -148,6 +152,8 @@ export class MemoryStore implements Store {
   private taskCommits = new Map<string, TaskCommitsDoc>();
   private crashes = new Map<string, CrashRecord>();
   private readonly testRuns = new Map<string, TestRun>();
+  private readonly jevRuns = new Map<string, JevRun>();
+  private jevSettings: JevSettings | null = null;
   private readonly testLogs = new Map<string, string>();
   private readonly testCases = new Map<string, TestCase>();
   private readonly connectorInventories = new Map<string, ConnectorInventory>();
@@ -207,6 +213,8 @@ export class MemoryStore implements Store {
       for (const a of snap.assets ?? []) this.assets.set(a.id, a);
       this.assetStorage = snap.assetStorage ?? null;
       for (const t of snap.testRuns ?? []) this.testRuns.set(t.id, t);
+      for (const r of snap.jevRuns ?? []) this.jevRuns.set(r.id, r);
+      this.jevSettings = snap.jevSettings ?? null;
       for (const [id, log] of Object.entries(snap.testLogs ?? {})) this.testLogs.set(id, log);
       for (const c of snap.testCases ?? []) this.testCases.set(c.id, c);
       for (const c of snap.connectorInventories ?? []) this.connectorInventories.set(c.id, c);
@@ -270,6 +278,8 @@ export class MemoryStore implements Store {
       assets: [...this.assets.values()],
       assetStorage: this.assetStorage,
       testRuns: [...this.testRuns.values()],
+      jevRuns: [...this.jevRuns.values()],
+      jevSettings: this.jevSettings,
       testLogs: Object.fromEntries(this.testLogs),
       testCases: [...this.testCases.values()],
       connectorInventories: [...this.connectorInventories.values()],
@@ -612,6 +622,26 @@ export class MemoryStore implements Store {
     return structuredClone(
       [...this.testRuns.values()]
         .filter((t) => t.at >= since)
+        .sort((a, b) => b.at.localeCompare(a.at))
+        .slice(0, limit),
+    );
+  }
+
+  async getJevSettings() {
+    return structuredClone(this.jevSettings);
+  }
+  async putJevSettings(settings: JevSettings) {
+    this.jevSettings = structuredClone(settings);
+    this.save();
+  }
+  async putJevRuns(runs: JevRun[]) {
+    for (const run of runs) this.jevRuns.set(run.id, structuredClone(run));
+    this.save();
+  }
+  async listJevRuns(since: string, limit: number) {
+    return structuredClone(
+      [...this.jevRuns.values()]
+        .filter((r) => r.at >= since)
         .sort((a, b) => b.at.localeCompare(a.at))
         .slice(0, limit),
     );

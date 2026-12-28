@@ -26,6 +26,7 @@ import { post } from './send';
 import { measureSystem } from './system';
 import { markSent, newLimits } from './limits';
 import { savedAccountVariables } from './userVariable';
+import { jevKey } from './jev';
 import { ownSignIn } from './ownSignIn';
 import { listSessions, listSubagents, pruneSessions, removeSubagent, writeSession, type SessionRecord } from './sessions';
 
@@ -151,6 +152,8 @@ export async function beat(config: Config, runningSha: string | null = null, sys
     ...(tokens ? { tokens } : {}),
     ...(signIn ? { signIn } : {}),
     ...(claudeCode ? { claudeCode } : {}),
+    // Whether it has a Jev key, never the key: Reporting's Jev tab unlocks its switches.
+    jev: jevKey() !== null,
   });
   markSent(live, subscriptions);
 

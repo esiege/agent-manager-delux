@@ -65,6 +65,7 @@ import { linkCitedNotes } from './feedbackTasks';
 import { countTaskDone } from './loopAfter';
 import { queueMessage, whyNoMessages } from './messages';
 import { noteUnestimated } from './taskPoints';
+import { withJev } from './jev';
 
 /** An import carries up to TASK_LIMITS.importTasks bodies. */
 const IMPORT_BYTES = 8 * 1024 * 1024;
@@ -214,6 +215,7 @@ export function applyInput(existing: Task | null, project: string, key: string, 
     ...(existing?.reopens ? { reopens: existing.reopens } : {}),
     ...(existing?.ranAt ? { ranAt: existing.ranAt } : {}),
     ...((input.level !== undefined ? input.level : existing?.level) ? { level: (input.level ?? existing?.level)! } : {}),
+    ...(existing?.jevLevel ? { jevLevel: existing.jevLevel } : {}),
     ...(existing?.rating ? { rating: existing.rating } : {}),
     ...(existing?.importedDone !== undefined ? { importedDone: existing.importedDone } : {}),
     ...(existing?.media?.length ? { media: existing.media, mediaCount: existing.media.length } : {}),
@@ -588,14 +590,14 @@ export const listTasks: Handler = async (req, ctx) => {
   tasks = tasks.slice(0, TASK_LIMITS.listed);
   if (project) tasks = tasks.filter((t) => fold(t.project) === fold(project));
   if (status) tasks = tasks.filter((t) => t.status === status);
-  const body: TasksResponse = { tasks, truncated };
+  const body: TasksResponse = { tasks: await withJev(ctx, tasks), truncated };
   return ok(body);
 };
 
 /** GET /api/v1/tasks/item?id=... or ?project=...&key=...: one task, with its body, history and commits. */
 export const taskItem: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
-  const task = await taskIn(ctx, query(req));
+  const [task] = (await withJev(ctx, [await taskIn(ctx, query(req))])) as [Task];
   const commits = (await ctx.store.getTaskCommits(task.id))?.commits ?? [];
   const body: TaskDetailResponse = { task, ...(commits.length ? { commits } : {}) };
   return ok(body);

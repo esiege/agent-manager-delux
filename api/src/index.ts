@@ -31,6 +31,7 @@ import { askPing, askSignIn, listSubscriptions, pingResult, saveSubscriptions, s
 import { addTaskMedia, commentOnTask, rateTask, deleteTask, moveTask, addTaskCommits, importTasks, listTasks, saveTask, taskItem, taskMedia } from './handlers/tasks';
 import { searchTasks } from './handlers/taskSearch';
 import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskReview, commentOnProject, replyOnProject, taskProject, taskReviewJob, taskReviewLaunchAck } from './handlers/taskProjects';
+import { addJevRuns, jevReport, saveJevSettings } from './handlers/jev';
 import { askTaskEstimate, saveTaskPoints, taskEstimateDone, unestimatedTasks } from './handlers/taskPoints';
 import { askLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopDraft } from './handlers/loopDrafts';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
@@ -239,6 +240,9 @@ register('unestimatedTasks', 'GET', 'v1/tasks/unestimated', unestimatedTasks);
 register('saveTaskPoints', 'POST', 'v1/tasks/points', saveTaskPoints);
 register('askTaskEstimate', 'POST', 'v1/tasks/estimate', askTaskEstimate);
 register('taskEstimateDone', 'POST', 'v1/tasks/estimate-done', taskEstimateDone);
+register('jevReport', 'GET', 'v1/jev', jevReport);
+register('saveJevSettings', 'POST', 'v1/jev/settings', saveJevSettings);
+register('addJevRuns', 'POST', 'v1/jev/runs', addJevRuns);
 
 register('listAssets', 'GET', 'v1/assets', listAssets);
 register('createAsset', 'POST', 'v1/assets', createAsset);

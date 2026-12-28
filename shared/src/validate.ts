@@ -498,6 +498,7 @@ export function validateHeartbeat(body: unknown): Result<HeartbeatInput> {
     const signInRaw = r.get('signIn');
     const signIn = typeof signInRaw === 'string' && /^[a-f0-9]{16}$/.test(signInRaw) ? signInRaw : undefined;
     const claudeCode = readClaudeCodeState(r.get('claudeCode'));
+    const jev = r.optionalBool('jev');
     const extra = r.unknownKeys();
     if (extra.length) r.warnings.push(`Unknown field(s) ${extra.join(', ')} were ignored`);
     const value: HeartbeatInput = { machine, kind, agentIds: [...new Set(agentIds)] };
@@ -509,6 +510,7 @@ export function validateHeartbeat(body: unknown): Result<HeartbeatInput> {
     if (tokens) value.tokens = tokens;
     if (signIn) value.signIn = signIn;
     if (claudeCode) value.claudeCode = claudeCode;
+    if (jev !== undefined) value.jev = jev;
     if (test !== undefined) value.test = test;
     return value;
   });
@@ -1796,6 +1798,11 @@ export function validateTaskPoints(body: unknown): Result<TaskPointsInput> {
       points[normalizeTaskKey(key)] = parsed;
     }
     const value: TaskPointsInput = { project, points };
+    const levels = r.get('levels');
+    if (isObject(levels)) {
+      value.levels = {};
+      for (const [key, v] of Object.entries(levels)) if (TASK_KEY.test(key.trim()) && (TASK_LEVELS as readonly unknown[]).includes(v)) value.levels[normalizeTaskKey(key)] = v as TaskLevel;
+    }
     if (r.optionalBool('guessed')) value.guessed = true;
     const agentId = r.optionalString('agentId', LIMITS.idLength)?.trim();
     if (agentId) value.agentId = agentId;

@@ -32,6 +32,7 @@ import {
 } from '@mantine/core';
 import {
   IconArrowDownRight,
+  IconArrowsExchange,
   IconArrowUpRight,
   IconBook,
   IconBrain,
@@ -61,6 +62,7 @@ import { DataTable } from '../components/DataTable';
 import { TokenUsage } from '../components/TokenUsage';
 import { PageHeader } from '../components/PageHeader';
 import { ReviewExportButton } from '../components/ReviewExport';
+import { Jev } from '../components/Jev';
 import { SortTh, useTableSort, type TableSort } from '../components/SortTh';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
@@ -115,6 +117,7 @@ const VIEWS = [
   { value: 'stories', label: 'Stories', icon: IconBook },
   { value: 'manager', label: 'Delux', icon: IconPlug },
   { value: 'cache', label: 'Cache reads', icon: IconDatabase },
+  { value: 'jev', label: 'Jev', icon: IconArrowsExchange },
   { value: 'computers', label: 'Computers', icon: IconDeviceDesktop },
 ] as const satisfies readonly { value: string; label: string; icon: Icon }[];
 type View = (typeof VIEWS)[number]['value'];
@@ -1273,8 +1276,8 @@ export function ReportingPage() {
               searchable
               w={200}
             />
-            {/* Efficiency sets the models side by side. */}
-            {view !== 'efficiency' && (
+            {/* Efficiency sets the models side by side; Jev is about who decided. */}
+            {view !== 'efficiency' && view !== 'jev' && (
               <Tooltip
                 label="Tokens are known per model. Agent time, requests and finished work go by the model the agent is on now."
                 multiline
@@ -1313,6 +1316,8 @@ export function ReportingPage() {
       </Tabs>
       {view === 'computers' ? (
         <ComputersView picked={params.get('pc')} onPick={(pc) => update({ pc })} />
+      ) : view === 'jev' ? (
+        <Jev project={project} minutes={minutes} period={period.text} />
       ) : (
         <>
           {view === 'summary' && (

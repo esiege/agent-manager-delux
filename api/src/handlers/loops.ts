@@ -135,6 +135,7 @@ import { themesDueNote } from './retros';
 import { calendarNotes, holdInstructions, loopHold, machineHold } from './calendar';
 import { withSettledJobs } from './locks';
 import { idleStep, idleStopInstructions, runCommand, withIdleSettings } from './loopIdle';
+import { withJev } from './jev';
 import { cappedReason, reviewerRunsOn, subscriptionFor, withLimit } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
@@ -1313,7 +1314,7 @@ async function queueFor(ctx: Ctx, loop: Loop): Promise<{ loop: Loop; note: strin
     const on = onTask(loop);
     const keys = [...loop.queue.map((q) => q.key), ...(on ? [on] : [])];
     const tasks = keys.length ? await ctx.store.getTaskSummaries(keys.map((k) => taskId(project, k))) : [];
-    const leveled = new Map(loop.runSettings?.taskLevels ? tasks.map((t) => [t.key, taskLevel(t).level] as const) : []);
+    const leveled = new Map(loop.runSettings?.taskLevels ? (await withJev(ctx, tasks)).map((t) => [t.key, taskLevel(t).level] as const) : []);
     const queued = queuedTasks(loop.queue, tasks, now).map((t) => (leveled.has(t.key) ? { ...t, level: leveled.get(t.key)! } : t));
     const open = new Set(queued.map((t) => t.key.toUpperCase()));
     const kept = loop.queue.filter((q) => open.has(q.key.toUpperCase()));

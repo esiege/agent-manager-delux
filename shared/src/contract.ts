@@ -292,6 +292,8 @@ export interface HeartbeatInput {
   signIn?: string;
   /** The Claude Code this PC runs, and how its last update went. Missing from older agentctl. */
   claudeCode?: import('./claudeReleases').ClaudeCodeState;
+  /** Whether a Jev key is saved on this PC (jev.ts): never the key. Missing from older agentctl. */
+  jev?: boolean;
   test?: boolean;
 }
 
@@ -463,6 +465,8 @@ export interface MachineRecord {
   approvalsAsk?: ApprovalsAsk;
   /** The Claude Code it runs, at its last heartbeat. Missing from older agentctl. */
   claudeCode?: import('./claudeReleases').ClaudeCodeState;
+  /** A Jev key is saved on it (jev.ts), at its last heartbeat. */
+  jev?: boolean;
 }
 
 export const APPROVALS_ASK_STATUSES = ['asked', 'opened', 'on', 'declined', 'failed'] as const;

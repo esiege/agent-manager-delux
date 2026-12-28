@@ -64,6 +64,7 @@ var containers = [
   { id: 'retroThemes', partitionKey: '/id', ttl: 365 * 24 * 3600 }
   { id: 'assets', partitionKey: '/id', ttl: null }
   { id: 'testRuns', partitionKey: '/id', ttl: 60 * 24 * 3600 }
+  { id: 'jevRuns', partitionKey: '/id', ttl: 365 * 24 * 3600 }
   { id: 'testLogs', partitionKey: '/id', ttl: 60 * 24 * 3600 }
   { id: 'testCases', partitionKey: '/id', ttl: null }
   { id: 'connectorInventories', partitionKey: '/id', ttl: null }

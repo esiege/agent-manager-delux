@@ -33,7 +33,10 @@ import {
   type ConnectorUseDay,
   CONNECTOR_USE_RETENTION_DAYS,
   type TestRun,
+  type JevRun,
+  type JevSettings,
   TEST_RUN_RETENTION_DAYS,
+  JEV_RUN_RETENTION_DAYS,
   type MachineHardware,
   type MachineRecord,
   type ProjectSettingsRecord,
@@ -132,6 +135,8 @@ const CONTAINERS = {
   assets: { partitionKey: '/id' },
   // The Tests tab: agents' test runs, gone two months after they ran.
   testRuns: { partitionKey: '/id', defaultTtl: TEST_RUN_RETENTION_DAYS * 86_400 },
+  // Reporting's Jev tab: each batch of decisions, by Jev or by Claude, for a year.
+  jevRuns: { partitionKey: '/id', defaultTtl: JEV_RUN_RETENTION_DAYS * 86_400 },
   // Each run's output, kept as long as the run.
   testLogs: { partitionKey: '/id', defaultTtl: TEST_RUN_RETENTION_DAYS * 86_400 },
   // The Tests tab's catalog: each test with its source and description, until a scan finds it gone.
@@ -153,7 +158,7 @@ const WORK_READ_PARTS = 4;
 const TASK_SUMMARY_FIELDS: readonly (keyof TaskSummary)[] = [
   'id', 'project', 'key', 'title', 'bodyChars', 'status', 'type', 'group', 'source', 'note',
   'agentId', 'agentName', 'createdAt', 'updatedAt', 'startedAt', 'doneAt', 'workedAt', 'keyName', 'commentCount', 'openComments', 'importedDone',
-  'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed', 'level', 'reopens', 'ranAt', 'engines', 'mediaCount', 'related', 'rating',
+  'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed', 'level', 'jevLevel', 'reopens', 'ranAt', 'engines', 'mediaCount', 'related', 'rating',
 ];
 
 type Name = keyof typeof CONTAINERS;
@@ -680,6 +685,23 @@ export class CosmosStore implements Store {
     ]);
   }
 
+  async getJevSettings() {
+    return (await this.read<{ id: string; settings: JevSettings }>('settings', JEV_SETTINGS_ID, JEV_SETTINGS_ID))?.settings ?? null;
+  }
+  async putJevSettings(settings: JevSettings) {
+    await (await this.c('settings')).items.upsert({ id: JEV_SETTINGS_ID, settings });
+  }
+  async putJevRuns(runs: JevRun[]) {
+    const container = await this.c('jevRuns');
+    for (const run of runs) await container.items.upsert(run);
+  }
+  listJevRuns(since: string, limit: number) {
+    return this.query<JevRun>('jevRuns', 'SELECT TOP @limit * FROM c WHERE c.at >= @since ORDER BY c.at DESC', [
+      { name: '@since', value: since },
+      { name: '@limit', value: limit },
+    ]);
+  }
+
   async putTestLog(id: string, log: string) {
     await (await this.c('testLogs')).items.upsert({ id, log });
   }
@@ -922,6 +944,7 @@ const CHAT_SETTINGS_ID = 'chat-settings';
 type ChatKeyRecord = import('@agent-manager-delux/shared').ChatKeyRecord;
 type ChatSettings = import('@agent-manager-delux/shared').ChatSettings;
 const RELEASE_SETTINGS_ID = 'release-settings';
+const JEV_SETTINGS_ID = 'jev-settings';
 const SUBSCRIPTIONS_ID = 'subscriptions';
 const SUBSCRIPTION_USAGE_ID = 'subscription-usage';
 const SUBSCRIPTION_HISTORY_ID = 'subscription-history';

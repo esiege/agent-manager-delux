@@ -375,6 +375,8 @@ export interface Task {
   pointsGuessed?: boolean;
   /** The level the person picked (taskLevel.ts). Missing: the suggested one. */
   level?: import('./taskLevel').TaskLevel;
+  /** The level Jev gave it (jev.ts): it goes before the rules' while Jev has that function. */
+  jevLevel?: import('./taskLevel').TaskLevel;
   /** Times it was done and then opened again. Missing: none, or not since this was kept. */
   reopens?: number;
   /** What sub-agents that worked it ran at, each type, model and effort once. */
@@ -606,7 +608,7 @@ export interface TaskToEstimate {
   type: WorkType | null;
   group: string | null;
   status: TaskStatus;
-  /** The description's start (TASK_ESTIMATE.excerpt characters), or null for none. */
+  /** The description's start (TASK_ESTIMATE.excerpt characters, or JEV_EXCERPT when Jev is on), or null for none. */
   excerpt: string | null;
 }
 
@@ -630,6 +632,8 @@ export interface UnestimatedTasksResponse {
   /** Every task of the project with no points, these included. */
   remaining: number;
   examples: (Pick<TaskToEstimate, 'key' | 'title' | 'type'> & { points: TaskPoints })[];
+  /** The functions Jev has, when it has any: a PC with a key asks it, and Claude for the rest. */
+  jev?: import('./jev').JevSwitches;
 }
 
 /** POST /api/v1/tasks/points, as the owner or with a machine key: points for many tasks of a project at once. */
@@ -639,6 +643,8 @@ export interface TaskPointsInput {
   points: Record<string, number>;
   /** They're guesses (the estimator's): a task given points by someone keeps those. */
   guessed?: boolean;
+  /** The levels Jev gave them, by key. */
+  levels?: Record<string, import('./taskLevel').TaskLevel>;
   agentId?: string;
   test?: boolean;
 }

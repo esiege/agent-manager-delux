@@ -16,7 +16,7 @@ export const TASK_LEVEL_ENGINE: Record<TaskLevel, { model: string; effort: strin
 /** The sub-agent type of a level, as the Agent tool names it. */
 export const levelAgent = (level: TaskLevel) => `task-${level}`;
 
-type LevelInput = Pick<TaskSummary, 'points' | 'type' | 'level' | 'reopens'>;
+type LevelInput = Pick<TaskSummary, 'points' | 'type' | 'level' | 'jevLevel' | 'reopens'>;
 
 const WRITING = new Set(['docs', 'writing', 'community', 'testing', 'planning']);
 const DESIGN = new Set(['game-design', 'level-design', 'art']);
@@ -41,6 +41,7 @@ export function suggestedLevel(t: Omit<LevelInput, 'level'>): { level: TaskLevel
                 : p === 3 && WRITING.has(t.type ?? '')
                   ? ['light', `it is ${t.type} work (${pts})`]
                   : ['standard', `it is ${pts}`];
+  if (t.jevLevel) [level, why] = [t.jevLevel, 'Jev judged it so from its title and description'];
   const back = t.reopens ?? 0;
   if (back > 0) {
     level = TASK_LEVELS[Math.min(TASK_LEVELS.length - 1, TASK_LEVELS.indexOf(level) + back)]!;
@@ -59,7 +60,7 @@ export const reopensIn = (history: readonly { status: TaskStatus }[]): number =>
   history.filter((s, i) => i > 0 && history[i - 1]!.status === 'done' && s.status !== 'done' && s.status !== 'dropped').length;
 
 /** "Level: Heavy (Opus, high effort): it is a hard bug (5 points)". */
-export function levelLine(t: Pick<Task, 'points' | 'type' | 'level' | 'reopens'>): string {
+export function levelLine(t: Pick<Task, 'points' | 'type' | 'level' | 'jevLevel' | 'reopens'>): string {
   const l = taskLevel(t);
   return `Level: ${TASK_LEVEL_LABEL[l.level]} (${TASK_LEVEL_ENGINE[l.level].label}): ${l.why}`;
 }

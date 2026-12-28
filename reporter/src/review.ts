@@ -382,6 +382,8 @@ interface ClaudeResult {
   text: string;
   sessionId: string | null;
   usd: number | null;
+  /** Input, output and cache writes, without cache reads. Missing when it didn't say. */
+  tokens?: number;
   failed: string | null;
 }
 
@@ -457,7 +459,9 @@ export interface ClaudeOptions {
   onText?: (soFar: string, doing: string | null, steps: ChatStep[]) => void;
 }
 
-type ClaudeOutput = { type?: unknown; result?: unknown; session_id?: unknown; total_cost_usd?: unknown; is_error?: unknown };
+type ClaudeOutput = { type?: unknown; result?: unknown; session_id?: unknown; total_cost_usd?: unknown; is_error?: unknown; usage?: Record<string, unknown> };
+
+const used = (u: Record<string, unknown>) => ['input_tokens', 'output_tokens', 'cache_creation_input_tokens'].reduce((n, k) => n + (typeof u[k] === 'number' ? (u[k] as number) : 0), 0);
 
 const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
@@ -661,7 +665,7 @@ export function runClaude(prompt: string, cwd: string, resume?: string, timeoutM
       })();
       const text = typeof parsed?.result === 'string' ? parsed.result : out;
       const failed = code !== 0 || parsed?.is_error === true ? `Claude Code ended with code ${code}: ${short((text || err).trim().replace(/\s+/g, ' '), 400) || 'it said nothing'}` : null;
-      finish({ text, sessionId: typeof parsed?.session_id === 'string' ? parsed.session_id : null, usd: typeof parsed?.total_cost_usd === 'number' ? parsed.total_cost_usd : null, failed });
+      finish({ text, sessionId: typeof parsed?.session_id === 'string' ? parsed.session_id : null, usd: typeof parsed?.total_cost_usd === 'number' ? parsed.total_cost_usd : null, ...(parsed?.usage ? { tokens: used(parsed.usage) } : {}), failed });
     });
     child.stdin.on('error', () => undefined);
     child.stdin.end(prompt);
