@@ -92,6 +92,29 @@ describe('planHook', () => {
     expect(after.context).toEqual({ loop: undefined, loopRan: { ...ran, endedAt: ctx.now.toISOString() } });
   });
 
+  it('keeps a run open when a background command finishes in the middle of it', () => {
+    const id = 'a'.repeat(32);
+    const context = { loop: { id, name: 'Balance pass' }, headAtPrompt: 'old', committing: true, task: 'Tuning' };
+    const inLoop = { ...ctx, context, head: () => 'new', usage: () => ({ usage: [], offset: 0 }) };
+    const notice = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command finished</summary>\n</task-notification>';
+    for (const prompt of [notice, `${notice}\n${notice}\n`, `[SYSTEM NOTIFICATION - NOT USER INPUT]\nNo human input has been received.\n\n${notice}`]) {
+      const plan = planHook(ev('UserPromptSubmit', { prompt }), started(), [], inLoop);
+      // The same request goes on: no new turn (that ends the run on the manager), no new prompt, and its commits stay its own.
+      expect(plan.reports[0]!.report).toMatchObject({ loop: id, state: 'working' });
+      expect(plan.reports[0]!.report).not.toHaveProperty('turn');
+      expect(plan.reports[0]!.report).not.toHaveProperty('prompt');
+      expect({ ...context, ...plan.context }).toMatchObject(context);
+    }
+    // A real request still ends it, also one that comes with a notice.
+    for (const prompt of ['Run the loop', `${notice}\nNow do T-5`]) {
+      const plan = planHook(ev('UserPromptSubmit', { prompt }), started(), [], inLoop);
+      expect(plan.reports[0]!.report).toMatchObject({ loop: id, turn: 'start' });
+      expect(plan.context!.loop).toBeUndefined();
+    }
+    // Once the request is over, a notice wakes the session for a new one, as before.
+    expect(planHook(ev('UserPromptSubmit', { prompt: notice }), started(), [], ctx).reports[0]!.report).toMatchObject({ turn: 'start' });
+  });
+
   it('ends a run with the "Run:" or "Idle:" line of its final message, unless loop end did', () => {
     const id = 'a'.repeat(32);
     const inLoop = { ...ctx, context: { loop: { id, name: 'Balance pass' } }, usage: () => ({ usage: [], offset: 0 }) };

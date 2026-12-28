@@ -107,6 +107,18 @@ const USAGE_EVENTS = new Set(['Stop', 'UserPromptSubmit', 'SessionEnd']);
 // still marked going keeps a restart from its quiet moment.
 const LOOP_END_EVENTS = new Set(['Stop', 'StopFailure', 'UserPromptSubmit', 'SessionEnd']);
 
+/**
+ * A prompt that is only Claude Code's own notice that a background command or agent finished, with
+ * or without the "[SYSTEM NOTIFICATION - NOT USER INPUT]" lines it can put before it.
+ */
+function isTaskNotice(prompt: string | undefined): boolean {
+  if (!prompt?.includes('<task-notification>')) return false;
+  return !prompt
+    .replace(/^\s*\[SYSTEM NOTIFICATION\b[\s\S]*?(?=<task-notification>)/, '')
+    .replace(/<task-notification>[\s\S]*?<\/task-notification>/g, '')
+    .trim();
+}
+
 const END_REASONS: Record<string, string> = {
   clear: 'Session cleared',
   resume: 'Switched to another session',
@@ -201,9 +213,12 @@ export function planHook(
   // A run of a loop (agentctl loop run): what this request uses and finishes counts for the loop.
   // The event that ends the request still carries it, since it carries the request's tokens.
   const loop = ctx.context.loop?.id;
+  // The run's request ends with Stop, which drops the loop: a notice that comes while it's still
+  // here came in the middle of the request, so the request, and its run, go on.
+  const midRunNotice = Boolean(main && loop) && event === 'UserPromptSubmit' && isTaskNotice(input.prompt);
   if (main && loop) {
     what.loop = loop;
-    if (LOOP_END_EVENTS.has(event)) {
+    if (LOOP_END_EVENTS.has(event) && !midRunNotice) {
       // What the session and its sub-agents do after it still counts for the loop for a while (loopAfterRun).
       const ran = context.loopRan;
       context = { ...context, loop: undefined, ...(ran && ran.id === loop ? { loopRan: { ...ran, endedAt: now } } : {}) };
@@ -255,7 +270,7 @@ export function planHook(
     let transcript: TranscriptInfo | null = null;
     const read = () => (transcript ??= ctx.transcript(input.transcript_path));
 
-    if (event === 'UserPromptSubmit') {
+    if (event === 'UserPromptSubmit' && !midRunNotice) {
       // A new prompt starts a new request and task: drop the task agentctl pinned for the last,
       // and note HEAD, so Stop can tell whether this request made a commit.
       context = { ...context, task: undefined, headAtPrompt: ctx.head(cwd) ?? undefined, reported: undefined, committing: undefined };
@@ -343,7 +358,7 @@ export function planHook(
       break;
     }
     case 'UserPromptSubmit':
-      plan.reports.push(sessionReport('working', 'Working on your prompt'));
+      plan.reports.push(sessionReport('working', midRunNotice ? 'A background task finished' : 'Working on your prompt'));
       plan.ensureDaemon = true;
       break;
     case 'PreToolUse': {
