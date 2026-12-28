@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loopAfterRun } from '../src/sessions';
+import { loopAfterRun, loopForStatus } from '../src/sessions';
 
 describe('the loop a session carries on from after its run', () => {
   const id = 'a'.repeat(32);
@@ -18,5 +18,21 @@ describe('the loop a session carries on from after its run', () => {
     expect(loopAfterRun({ loopRan: { id, name: 'Task loop', every: null, at: '2026-12-07T12:00:00Z' } }, ended + 3600_000)).toEqual({ id, name: 'Task loop' });
     expect(loopAfterRun({ loopRan: { name: 'Task loop', every: null, at: '2026-12-07T12:00:00Z' } }, ended)).toBeNull();
     expect(loopAfterRun({}, ended)).toBeNull();
+  });
+});
+
+describe('the loop a status is for', () => {
+  const id = 'a'.repeat(32);
+  const ended = Date.parse('2026-12-07T12:00:00Z');
+  const after = { loopRan: { id, name: 'Task loop', every: '20m', at: '2026-12-07T11:00:00Z', endedAt: '2026-12-07T12:00:00Z' } };
+
+  it('is the run that ended while a helper works on, and none once no helper does', () => {
+    expect(loopForStatus(after, 1, ended + 600_000)).toEqual({ id, name: 'Task loop' });
+    expect(loopForStatus(after, 0, ended + 600_000)).toBeNull();
+    expect(loopForStatus(after, 1, ended + 4 * 3600_000)).toBeNull();
+  });
+
+  it('is the open run, helper or not', () => {
+    expect(loopForStatus({ ...after, loop: { id: 'b'.repeat(32), name: 'Dev loop' } }, 0, ended)).toEqual({ id: 'b'.repeat(32), name: 'Dev loop' });
   });
 });

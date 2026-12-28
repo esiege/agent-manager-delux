@@ -59,6 +59,7 @@ import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req } from '../http';
 import { dropMedia, receiveFile, serveMedia } from './feedback';
 import { linkCitedNotes } from './feedbackTasks';
+import { countTaskDone } from './loopAfter';
 import { queueMessage, whyNoMessages } from './messages';
 import { noteUnestimated } from './taskPoints';
 
@@ -436,6 +437,8 @@ export const saveTask: Handler = async (req, ctx) => {
     await mirrorRelations(ctx, task, existing?.related ?? [], at, result.warnings);
     if (existing?.body !== task.body) await linkNotes(ctx, [task], who, at, result.warnings);
     await noteUnestimated(ctx, task.project, [task]);
+    // Finished by a helper after its loop's run: best effort, the task is saved whatever happens to the loop's count.
+    if (agent && task.status === 'done' && existing?.status !== 'done') await countTaskDone(ctx, agent, task, at).catch(() => {});
   }
   const body: TaskWriteResponse = {
     ok: true,

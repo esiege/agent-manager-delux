@@ -230,8 +230,10 @@ function closeRun(loop: Loop, at: string, note?: string, idle?: boolean, byTurn 
   // (A run with work that names nothing keeps its time unnamed: that was mostly work, not startup.)
   const checked = run.idle && !latest.endedAt && loop.status?.auto && !Object.keys(latest.statusSeconds ?? {}).length;
   const status = checked ? { name: loop.status!.name, since: loop.status!.since } : loop.status;
-  // What it said it was doing ends with the run.
-  const next = settleStatus({ ...loop, status, runs: [run, ...rest], idleCount: loop.idleCount + becameIdle }, latest.endedAt ?? at);
+  // What it said it was doing ends with the run. Named after the run ended, it's a helper's still at
+  // work: that ends now, not back when the run did.
+  const later = latest.endedAt && status && status.since >= latest.endedAt;
+  const next = settleStatus({ ...loop, status, runs: [run, ...rest], idleCount: loop.idleCount + becameIdle }, later ? at : (latest.endedAt ?? at));
   const counted = ran || becameIdle ? countDay(next, run.endedAt!, (d) => ({ ...d, runSeconds: d.runSeconds + ran, idleRuns: Math.max(0, d.idleRuns + becameIdle) })) : next;
   return countJobs(counted, at);
 }
@@ -383,6 +385,48 @@ async function lastActive(ctx: Ctx, loop: Loop, run: LoopRun, cutoff: string | n
   for (const s of run.segments ?? []) if (s.to > end) end = s.to;
   if (loop.status && loop.status.since > end) end = loop.status.since;
   return end < at ? end : at;
+}
+
+/** A session with no sign of life from its PC this long is taken for dead: its open run is closed. */
+const DEAD_AFTER_MS = 30 * 60_000;
+/** How often the heartbeats look for runs left open by sessions that died. */
+const DEAD_SWEEP_MS = 5 * 60_000;
+let lastDeadSweep = -Infinity;
+
+/**
+ * Closes the runs that sessions left open when they died, at each one's last report: those of the
+ * sessions a heartbeat just found gone (`gone`, as they were before it), and now and then those of
+ * sessions whose PC has been silent for half an hour. A session that's still alive keeps its run,
+ * however quiet: its helper or a long command is at work.
+ */
+export async function closeDeadRuns(ctx: Ctx, gone: readonly Agent[]): Promise<void> {
+  const now = ctx.now().getTime();
+  if (!gone.length && now - lastDeadSweep < DEAD_SWEEP_MS && now >= lastDeadSweep) return;
+  lastDeadSweep = now;
+  const at = new Date(now).toISOString();
+  const before = new Map(gone.map((a) => [a.id, a]));
+  for (const { id, runs } of await ctx.store.listLoops(500)) {
+    const run = runs[0];
+    if (!run || run.endedAt) continue;
+    const agent = before.get(run.agentId) ?? (await ctx.store.getAgent(run.agentId));
+    if (!agent) continue;
+    const silent = effectiveState(agent, now) === 'lost' && now - Date.parse(agent.lastSeen) > DEAD_AFTER_MS;
+    if (!before.has(agent.id) && !silent) continue;
+    // A fresh copy: a report may have closed it meanwhile.
+    const loop = await ctx.store.getLoop(id);
+    const open = loop?.runs[0];
+    if (!loop || !open || open.id !== run.id || open.endedAt) continue;
+    const children = await ctx.store.listChildren(agent.id);
+    const signs = [open.resumedAt ?? open.startedAt, agent.lastReportAt, ...children.map((c) => (c.state === 'stopped' ? '' : c.lastReportAt)), loop.status && !loop.status.auto ? loop.status.since : '', ...(open.segments ?? []).map((s) => s.to)];
+    const last = signs.reduce((a, b) => (b > a ? b : a));
+    // As a request's end closes it: a session that turns out alive carries the run on.
+    await ctx.store.putLoop({ ...closeRun(loop, last < at ? last : at, undefined, undefined, true), updatedAt: at });
+  }
+}
+
+/** The loop with the status a helper named after its run ended closed at `at`, now that the last helper is done. */
+export function endHelperStatus(loop: Loop, at: string): Loop {
+  return loop.runs[0]?.endedAt && loop.status && !loop.status.auto ? settleStatus(loop, at) : loop;
 }
 
 /** Reports looked through for the end of a lost run's request. */

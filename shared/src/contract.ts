@@ -2246,6 +2246,8 @@ export interface LoopResult {
   agentId: string;
   title: string;
   commitUrl: string | null;
+  /** The key of the task moved to Done that this is, until a report of its work takes its place. */
+  task?: string;
 }
 
 /** What the owner wrote to a loop: a question, a nudge, an order. The agent reads it at its next run, or at once if the session takes messages. */

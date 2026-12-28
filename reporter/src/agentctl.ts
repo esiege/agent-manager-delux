@@ -129,6 +129,7 @@ import {
   writePermit,
   type SessionRecord,
   loopAfterRun,
+  loopForStatus,
   readContext,
   readInbox,
   readSendState,
@@ -1404,12 +1405,13 @@ async function loopCommand(args: ParsedArgs) {
     if (!status && !('clear' in flags)) throw new UsageError('Usage: agentctl loop status "<what it\'s doing now: Build, Tests, Locked>" [--lock <name>] | agentctl loop status --clear');
     const s = findCallingSession();
     const context = readContext(s.sessionId);
-    if (!context.loop) throw new UsageError('No run of a loop is open in this session: start one with agentctl loop run "<name>"');
+    const loop = loopForStatus(context, listSubagents(s.sessionId).length);
+    if (!loop) throw new UsageError('No run of a loop is open in this session: start one with agentctl loop run "<name>"');
     const lock = flags.lock?.trim();
-    const res = await post<WriteResponse<Loop>>(loadConfig(), '/loops/status', { loop: context.loop.id, status: status || null, ...(lock ? { lock } : {}) });
+    const res = await post<WriteResponse<Loop>>(loadConfig(), '/loops/status', { loop: loop.id, status: status || null, ...(lock ? { lock } : {}) });
     for (const w of res.warnings) console.log(`Note: ${w}`);
     const on = res.stored.status?.lock ? ` (on ${res.stored.status.lock})` : '';
-    console.log(status ? `"${context.loop.name}" is now: ${status}${on}` : `Status cleared for "${context.loop.name}".`);
+    console.log(status ? `"${loop.name}" is now: ${status}${on}` : `Status cleared for "${loop.name}".`);
     return;
   }
 

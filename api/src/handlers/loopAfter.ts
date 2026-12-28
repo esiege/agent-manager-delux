@@ -8,9 +8,12 @@
 import {
   LIMITS,
   LOOP_WINDOW_MAX_MS,
+  effectiveState,
+  isRunning,
   loopAttribution,
   loopWindowMs,
   mergeUsage,
+  taskKeyOf,
   totalTokens,
   withManagerUsage,
   type Agent,
@@ -19,12 +22,13 @@ import {
   type LoopRun,
   type ManagerUsage,
   type RunSubagents,
+  type Task,
   type TokenUsage,
   type WorkResult,
 } from '@agent-manager-delux/shared';
 import type { Ctx } from '../http';
 import type { ResultEvent, UsageEvent } from '../store/types';
-import { addResult, countDay, withSubagentOn, type SubagentReport } from './loops';
+import { addResult, countDay, endHelperStatus, withSubagentOn, type SubagentReport } from './loops';
 import { dedupeUsage } from './reporting';
 
 const DAY_MS = 86_400_000;
@@ -72,18 +76,62 @@ export interface AfterRunReport {
  * a sub-agent. Gives the loop it counted for, or null.
  */
 export async function countAfterRun(ctx: Ctx, session: Agent | null, what: AfterRunReport, at: string): Promise<Loop | null> {
-  const ran = session?.loopRan;
-  if (!session || !ran || !(what.usage?.length || what.result || what.sub?.finished)) return null;
+  if (!session || !(what.usage?.length || what.result || what.sub?.finished)) return null;
+  const found = await loopRanBy(ctx, session, at);
+  if (!found) return null;
+  let loop = what.usage?.length ? addAfter(found, what.usage, at, what.manager) : found;
+  loop = withSubagentOn(loop, what.usage, what.sub);
+  // The last helper is done: so is what it said it was doing.
+  if (what.sub?.finished && loop.status) {
+    const now = ctx.now().getTime();
+    const others = (await ctx.store.listChildren(session.id)).some((c) => c.id !== what.agentId && isRunning(effectiveState(c, now)));
+    if (!others) loop = endHelperStatus(loop, at);
+  }
+  if (what.result) loop = addResult(withoutTaskDone(loop, what.result), what.result, what.agentId, at, true);
+  await ctx.store.putLoop(loop);
+  return loop;
+}
+
+/** The loop the session ran last, while what it does at `at` still counts for it. Null when it doesn't. */
+async function loopRanBy(ctx: Ctx, session: Agent, at: string): Promise<Loop | null> {
+  const ran = session.loopRan;
+  if (!ran) return null;
   const since = Date.parse(at) - Date.parse(ran.at);
   if (since > LOOP_WINDOW_MAX_MS) return null;
   const found = await ctx.store.getLoop(ran.id);
   // A loop that moved to another session doesn't count this one's other work.
-  if (!found || found.agentId !== session.id || since > loopWindowMs(found.cadenceSeconds)) return null;
-  let loop = what.usage?.length ? addAfter(found, what.usage, at, what.manager) : found;
-  loop = withSubagentOn(loop, what.usage, what.sub);
-  if (what.result) loop = addResult(loop, what.result, what.agentId, at, true);
-  await ctx.store.putLoop(loop);
-  return loop;
+  return found && found.agentId === session.id && since <= loopWindowMs(found.cadenceSeconds) ? found : null;
+}
+
+const sameKey = (a: string | null | undefined, b: string | null | undefined) => Boolean(a && b) && a!.toLowerCase() === b!.toLowerCase();
+
+/** The loop without the task it counted as done on its latest run that `result` now reports: the same work, once. */
+function withoutTaskDone(loop: Loop, result: WorkResult): Loop {
+  const [run, ...rest] = loop.runs;
+  const key = taskKeyOf(result.title);
+  const same = run && loop.results.find((r) => r.task && r.at >= run.startedAt && (sameKey(r.task, key) || (r.commitUrl && r.commitUrl === result.commitUrl)));
+  if (!run || !same) return loop;
+  return {
+    ...loop,
+    results: loop.results.filter((r) => r !== same),
+    resultCount: loop.resultCount - 1,
+    runs: [{ ...run, results: run.results - 1, afterResults: Math.max(0, (run.afterResults ?? 0) - 1) }, ...rest],
+  };
+}
+
+/**
+ * A task moved to Done after its loop's run ended, by the session or a helper it left working: it
+ * shows as that run's work, unless a report of it already does.
+ */
+export async function countTaskDone(ctx: Ctx, session: Agent, task: Task, at: string): Promise<void> {
+  const loop = await loopRanBy(ctx, session, at);
+  const run = loop?.runs[0];
+  if (!loop || !run?.endedAt || !task.loop || task.loop.toLowerCase() !== loop.name.toLowerCase()) return;
+  if (loop.results.some((r) => r.at >= run.startedAt && (sameKey(r.task ?? taskKeyOf(r.title), task.key) || (r.commitUrl && r.commitUrl === task.commitUrl)))) return;
+  const work: WorkResult = { title: `${task.key}: ${task.title}`, summary: '', checks: [], prompt: null, commit: task.commit ?? null, commitUrl: task.commitUrl ?? null, branch: null, pushed: null, at };
+  const counted = addResult(loop, work, session.id, at, true);
+  const [done, ...others] = counted.results;
+  await ctx.store.putLoop({ ...counted, results: [{ ...done!, task: task.key }, ...others], updatedAt: at });
 }
 
 /** The kept run a report at `at` follows on from: the latest started by then. */

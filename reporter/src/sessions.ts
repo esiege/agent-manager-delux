@@ -290,3 +290,11 @@ export function loopAfterRun(context: SessionContext, now = Date.now()): { id: s
   const cadence = ran.every ? parseCadence(ran.every) : null;
   return Number.isFinite(from) && now - from <= loopWindowMs(cadence) ? { id: ran.id, name: ran.name } : null;
 }
+
+/**
+ * The loop a status is for: the run that's open, or the one that just ended while a helper of the
+ * session (`helpers` running) works on. With no helper, a status after the run is a mistake: null.
+ */
+export function loopForStatus(context: SessionContext, helpers: number, now = Date.now()): { id: string; name: string } | null {
+  return context.loop ?? (helpers > 0 ? loopAfterRun(context, now) : null);
+}

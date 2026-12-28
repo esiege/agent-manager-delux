@@ -29,7 +29,7 @@ import { claudeCodeOrderFor } from './claudeReleases';
 import { endOnReturn, sweepCalendar } from './calendar';
 import { requireKey } from '../auth';
 import { fail, ok, publicOrigin, readJson, type Ctx, type Handler } from '../http';
-import { countForLoop, resumeOrdersFor, reviewOrdersFor, turnEffortTests } from './loops';
+import { closeDeadRuns, countForLoop, resumeOrdersFor, reviewOrdersFor, turnEffortTests } from './loops';
 import { countAfterRun, loopRanAfter } from './loopAfter';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
@@ -348,6 +348,8 @@ export const heartbeat: Handler = async (req, ctx) => {
     if (events.length) await ctx.store.addEvents(events);
     for (const a of writes) if (a.state === 'stopped') await notify(ctx, before.get(a.id) ?? null, a, publicOrigin(req, ctx.env));
     await sweepLost(ctx, publicOrigin(req, ctx.env));
+    // The runs of sessions that died. Best effort: a beat never fails over it.
+    await closeDeadRuns(ctx, known.filter((a) => stopped.includes(a.id) && !a.parentId)).catch((e) => console.error(`Closing dead sessions' runs failed: ${(e as Error).message}`));
   }
   // Before this beat is noted: a PC back from silence ends its shutdown or upgrade.
   if (!input.test) await endOnReturn(ctx, input.machine);
