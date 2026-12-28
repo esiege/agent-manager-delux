@@ -497,6 +497,20 @@ const PING_RESEND_MS = 3 * 60_000;
 /** Past this with no answer, the ping has failed. */
 const PING_WAIT_MS = 10 * 60_000;
 
+/**
+ * Whether what's known of an account may be wrong, so it's pinged without waiting for its reading
+ * to age: this PC signed in to another account since (main is whatever it's signed in to), or a
+ * request stopped at a limit that no reading explains, which holds loops off the account.
+ */
+function pingAtOnce(sub: string, seen: SubscriptionUsage | undefined, pings: readonly PingRequest[], m: MachineRecord | undefined, now: Date): boolean {
+  const asked = pings.filter((p) => p.subscription === sub).map((p) => p.askedAt).sort().at(-1) ?? '';
+  const switched = sub === MAIN_SUBSCRIPTION ? m?.signInAt : undefined;
+  if (switched && (!seen || seen.at < switched) && asked < switched) return true;
+  const hit = seen?.hitLimitAt;
+  if (!seen || !hit || !fullUntil(seen, 101, now) || fullUntil({ ...seen, hitLimitAt: null }, 100, now)) return false;
+  return asked < hit && (!asked || now.getTime() - Date.parse(asked) >= PING_RESEND_MS);
+}
+
 /** Pings that waited too long are failed. */
 function settlePings(pings: PingRequest[], now: Date): { pings: PingRequest[]; changed: boolean } {
   let changed = false;
@@ -553,7 +567,8 @@ export const askPing: Handler = async (req, ctx) => {
 
 /**
  * For a heartbeat: the accounts this PC should ping. Besides those asked for, the manager asks for
- * a plan by itself when it has no reading from the last few hours and no ping since, of a PC that can.
+ * a plan by itself when it has no reading from the last few hours and no ping since, of a PC that
+ * can; and at once when what it knows may be wrong (pingAtOnce).
  */
 export async function pingOrdersFor(ctx: Ctx, machine: string, test: boolean, loopsWaiting = false): Promise<PingOrder[]> {
   if (test) return [];
@@ -568,8 +583,10 @@ export async function pingOrdersFor(ctx: Ctx, machine: string, test: boolean, lo
     for (const sub of planSubscriptions(settings)) {
       if (!canPing(sub.id, m, now, notMain)) continue;
       const seen = usage.find((u) => u.subscription === sub.id);
-      if (seen && recent(seen.at)) continue;
-      if (pings.some((p) => p.subscription === sub.id && recent(p.askedAt))) continue;
+      if (!pingAtOnce(sub.id, seen, pings, m, now)) {
+        if (seen && recent(seen.at)) continue;
+        if (pings.some((p) => p.subscription === sub.id && recent(p.askedAt))) continue;
+      }
       pings = [{ id: randomUUID().slice(0, 12), subscription: sub.id, machine, by: 'manager', askedAt: now.toISOString(), sentAt: null, status: 'asked', reason: null, at: null }, ...pings];
       changed = true;
     }

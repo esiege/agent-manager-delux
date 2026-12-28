@@ -77,6 +77,7 @@ export async function agentctlForHeartbeat(req: Req, ctx: Ctx, input: HeartbeatI
   const before = (await ctx.store.listMachines()).find((m) => m.machine === input.machine && m.kind === input.kind);
   // Kept while it runs the same agentctl, so the site can say since when.
   const agentctlSince = before && before.agentctl.sha256 === state.sha256 ? before.agentctlSince : at;
+  const signInAt = before?.signIn && input.signIn && before.signIn !== input.signIn ? at : before?.signInAt;
   // An ask to turn approvals on is kept, and is done once the PC says they're on.
   const ask = before?.approvalsAsk;
   const approvalsAsk = ask && state.approvals && (ask.status === 'asked' || ask.status === 'opened') ? { ...ask, status: 'on' as const, at } : ask;
@@ -89,6 +90,7 @@ export async function agentctlForHeartbeat(req: Req, ctx: Ctx, input: HeartbeatI
     ...(input.system ? { system: input.system } : {}),
     ...(input.tokens ? { tokens: input.tokens } : {}),
     ...(input.signIn ? { signIn: input.signIn } : {}),
+    ...(signInAt ? { signInAt } : {}),
     ...(approvalsAsk ? { approvalsAsk } : {}),
     // An older agentctl doesn't say: what an earlier beat said is kept.
     ...(input.claudeCode ?? before?.claudeCode ? { claudeCode: input.claudeCode ?? before?.claudeCode } : {}),

@@ -64,6 +64,36 @@ describe('pinging an account for its limits', () => {
     expect((await beat(['CLAUDE_SUB_JLS'])).pings?.map((p) => p.subscription)).toEqual(expect.arrayContaining(['jls']));
   });
 
+  const beatWith = async (extra: Record<string, unknown>) =>
+    (await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION], agentctl: { sha256: SHA, autoUpdate: true, messages: true }, tokens: [], ...extra } })).body as HeartbeatResponse;
+
+  it('pings main at once after a limit stop no reading explains, once, and not when its week is full', async () => {
+    const reading = (o: Record<string, unknown>) => ({ subscriptions: [{ subscription: 'main', agentId: SESSION, at: clock.toISOString(), ...o }] });
+    expect((await beatWith(reading({ sevenDay: WEEK }))).pings).toBeUndefined();
+    tick(1);
+    const id = (await beatWith(reading({ hitLimitAt: clock.toISOString() }))).pings?.[0]?.id;
+    expect(id).toBeTruthy();
+    tick(1);
+    expect((await beatWith({})).pings).toBeUndefined();
+    await result({ id, fiveHour: FIVE, sevenDay: WEEK });
+    tick(4);
+    expect((await beatWith({})).pings).toBeUndefined();
+    // Its week is full: the stop is explained, so there's nothing to check.
+    expect((await beatWith(reading({ hitLimitAt: clock.toISOString(), sevenDay: { ...WEEK, usedPercent: 100 } }))).pings).toBeUndefined();
+  });
+
+  it('pings main again at once when the PC signs in to another account, whatever the one before showed', async () => {
+    const full = { subscription: 'main', agentId: SESSION, at: clock.toISOString(), sevenDay: { ...WEEK, usedPercent: 100 }, hitLimitAt: clock.toISOString() };
+    expect((await beatWith({ signIn: 'a'.repeat(16), subscriptions: [full] })).pings).toBeUndefined();
+    tick(1);
+    const id = (await beatWith({ signIn: 'b'.repeat(16) })).pings?.[0]?.id;
+    expect(id).toBeTruthy();
+    await result({ id, fiveHour: FIVE, sevenDay: WEEK });
+    expect((await list()).usage).toEqual([expect.objectContaining({ subscription: 'main', sevenDay: WEEK })]);
+    tick(1);
+    expect((await beatWith({ signIn: 'b'.repeat(16) })).pings).toBeUndefined();
+  });
+
   it('keeps why a ping failed', async () => {
     const id = (await beat(['CLAUDE_SUB_JLS'])).pings!.find((p) => p.subscription === 'jls')!.id;
     expect((await call(pingResult, 'POST', '/api/v1/subscriptions/ping-result', { key, body: { id, machine: 'other' } })).status).toBe(404);

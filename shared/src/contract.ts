@@ -441,6 +441,8 @@ export interface MachineRecord {
   tokens?: string[];
   /** A fingerprint of its own Claude Code sign-in, at its last heartbeat (HeartbeatInput.signIn). */
   signIn?: string;
+  /** When its sign-in was last seen to be another account than before: what it saw of main until then was the other one's. */
+  signInAt?: string;
   /** The owner's latest ask to turn approvals on here, and how it went. */
   approvalsAsk?: ApprovalsAsk;
   /** The Claude Code it runs, at its last heartbeat. Missing from older agentctl. */
