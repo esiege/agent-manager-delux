@@ -3754,3 +3754,23 @@ button.am-review-row:hover {
     display: none;
   }
 }
+
+/* A finished request's title opens all of it. */
+.am-feedback-open {
+  min-width: 0;
+}
+
+.am-feedback-open:hover {
+  text-decoration: underline;
+}
+
+.am-feedback-chevron {
+  margin-left: 4px;
+  vertical-align: -3px;
+  opacity: 0.6;
+  transition: transform 120ms;
+}
+
+.am-feedback-chevron[data-open] {
+  transform: rotate(180deg);
+}

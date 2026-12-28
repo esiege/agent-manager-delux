@@ -1390,6 +1390,41 @@ export function FeedbackProgressCard({ feedback, findRequest, agent, message, no
   );
 }
 
+/** All of a finished request, under its line in the Done list: what was asked with its files, each question with its choices, your answer and every step. */
+export function FeedbackDetails({ feedback, mediaUrl, onKeepMedia }: { feedback: Feedback; mediaUrl: MediaUrl; onKeepMedia?: OnKeep }) {
+  return (
+    <Stack gap="sm" py="xs">
+      <MediaStrip items={feedback.media} mediaUrl={mediaUrl} captions={feedback.captions ?? {}} onKeep={onKeepMedia} />
+      {feedback.body && <Body text={feedback.body} />}
+      {feedback.questions.map((q) => (
+        <div key={q.id}>
+          <Text size="sm" fw={600} style={{ overflowWrap: 'anywhere' }}>
+            {q.prompt}
+          </Text>
+          {q.type === 'choice' && (
+            <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+              The choices: {q.options.map((o) => o.label).join(' · ')}
+            </Text>
+          )}
+        </div>
+      ))}
+      <Stack gap={4}>
+        <Text size="sm" fw={600}>
+          Your answer
+        </Text>
+        {feedback.response || feedback.history.some((s) => s.status === 'dismissed') ? (
+          <AnswerSummary feedback={feedback} mediaUrl={mediaUrl} onKeep={onKeepMedia} />
+        ) : (
+          <Text size="sm" c="dimmed">
+            Closed without one.
+          </Text>
+        )}
+      </Stack>
+      <FeedbackProgress feedback={feedback} />
+    </Stack>
+  );
+}
+
 /**
  * A request read-only, for the answer page once it's answered: what was asked, your answer and how
  * far the agent has got.

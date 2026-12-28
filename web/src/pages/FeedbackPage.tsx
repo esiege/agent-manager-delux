@@ -19,8 +19,8 @@ import {
   type FeedbackRelease,
   type TaskPriority,
 } from '@agent-manager-delux/shared';
-import { Anchor, Badge, Button, Group, Pagination, Paper, Select, SimpleGrid, Stack, Tabs, Text, Title, Tooltip } from '@mantine/core';
-import { IconClockX, IconSearch, IconX } from '@tabler/icons-react';
+import { Anchor, Badge, Button, Group, Pagination, Paper, Select, SimpleGrid, Stack, Tabs, Text, Title, Tooltip, UnstyledButton } from '@mantine/core';
+import { IconChevronDown, IconClockX, IconSearch, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { AutoCloseFeedback } from '../components/AutoCloseFeedback';
@@ -30,6 +30,7 @@ import { FilterBar } from '../components/FilterBar';
 import {
   AnswerSummary,
   FeedbackCard,
+  FeedbackDetails,
   FeedbackPriority,
   FeedbackProgressCard,
   ReopenButton,
@@ -184,16 +185,23 @@ function DoneRow({
   f,
   fresh,
   release,
+  focused,
   onReopen,
   onPriority,
+  onKeepMedia,
 }: {
   f: Feedback;
   fresh: boolean;
   /** The release its change went out in (FeedbackListResponse.releases). */
   release: FeedbackRelease | null | undefined;
+  /** A link names it: it starts open. */
+  focused: boolean;
   onReopen: (f: Feedback) => Promise<boolean>;
   onPriority: (f: Feedback, p: TaskPriority) => Promise<boolean>;
+  onKeepMedia: (f: Feedback, m: FeedbackMedia) => Promise<void>;
 }) {
+  const [open, setOpen] = useState(focused);
+  const pictures = f.media.length;
   const last = f.history[f.history.length - 1];
   return (
     <Stack gap={2} py={6} className={fresh ? 'am-feedback-done am-arrive-new' : 'am-feedback-done'} id={`feedback-${f.id}`}>
@@ -201,9 +209,12 @@ function DoneRow({
         <Badge size="sm" variant="light" color={feedbackStatusColor(f)} tt="none" style={{ flexShrink: 0 }}>
           {feedbackStatusLabel(f)}
         </Badge>
-        <Text size="sm" fw={500} style={{ overflowWrap: 'anywhere' }}>
-          {f.title}
-        </Text>
+        <UnstyledButton className="am-feedback-open" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+          <Text size="sm" fw={500} style={{ overflowWrap: 'anywhere' }}>
+            {f.title}
+            <IconChevronDown className="am-feedback-chevron" data-open={open || undefined} size={16} aria-hidden />
+          </Text>
+        </UnstyledButton>
         {f.group && (
           <Badge size="xs" variant="outline" color="gray" tt="none" style={{ flexShrink: 0 }}>
             {f.group}
@@ -221,22 +232,33 @@ function DoneRow({
           on {f.machine} · {last ? `by ${last.by} ` : ''}
           <RelativeTime iso={f.updatedAt} span size="xs" />
         </Text>
-        <ReopenButton feedback={f} onReopen={onReopen} />
+        <div style={{ flexShrink: 0 }}>
+          <ReopenButton feedback={f} onReopen={onReopen} />
+        </div>
       </Group>
-      {last?.note && (
+      {!open && last?.note && (
         <Text size="sm" lineClamp={3} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
           {last.note}
         </Text>
       )}
-      <FeedbackTaskLinks feedback={f} />
+      {!open && <FeedbackTaskLinks feedback={f} />}
       {f.followedBy && (
         <Anchor component="button" type="button" size="xs" onClick={() => scrollToFeedback(f.followedBy!)} style={{ alignSelf: 'flex-start' }}>
           {f.history.some((s) => s.status === 'followup') ? 'See the follow-up' : 'See what replaced it'}
         </Anchor>
       )}
-      <Text size="xs" c="dimmed" component="div">
-        <AnswerSummary feedback={f} lines={2} mediaUrl={(m) => feedbackMediaUrl(f.id, m)} />
-      </Text>
+      {open ? (
+        <FeedbackDetails feedback={f} mediaUrl={(m) => feedbackMediaUrl(f.id, m)} onKeepMedia={(m) => onKeepMedia(f, m)} />
+      ) : (
+        <>
+          <Text size="xs" c="dimmed" component="div">
+            <AnswerSummary feedback={f} lines={2} mediaUrl={(m) => feedbackMediaUrl(f.id, m)} />
+          </Text>
+          <Anchor component="button" type="button" size="xs" onClick={() => setOpen(true)} style={{ alignSelf: 'flex-start' }}>
+            Show all of it{pictures > 0 ? `, with ${plural(pictures, 'file')}` : ''}
+          </Anchor>
+        </>
+      )}
     </Stack>
   );
 }
@@ -652,7 +674,7 @@ export function FeedbackPage() {
                 <>
                   <Paper withBorder px="md" py="xs" radius="md">
                     {donePage.items.map((f) => (
-                      <DoneRow key={f.id} f={f} fresh={doneFresh(f)} release={data.releases?.[f.id]} onReopen={onReopen} onPriority={onPriority} />
+                      <DoneRow key={f.id} f={f} fresh={doneFresh(f)} release={data.releases?.[f.id]} focused={f.id === focusId} onReopen={onReopen} onPriority={onPriority} onKeepMedia={keepAsAsset} />
                     ))}
                   </Paper>
                   <Pager {...donePage} total={done.length} size={PAGE_SIZE.done} onChange={donePage.setPage} anchor="feedback-done" />
