@@ -447,6 +447,11 @@ export function validateReport(body: unknown): Result<ReportInput> {
     if (managerUsage && (managerUsage.requests > 0 || managerUsage.sources.length > 0)) value.managerUsage = managerUsage;
     if (breakdown.length && value.usage) value.breakdown = breakdown;
     if (engine) value.engine = engine;
+    // Never a reason to refuse a report: what isn't right is left out.
+    const context = r.get('context');
+    if (isTokens(context)) value.context = context;
+    const compactions = readCompactions(r.get('compactions'));
+    if (compactions.length) value.compactions = compactions;
     if (tests?.length) value.tests = tests;
     if (connectors?.length) value.connectors = connectors;
     const work = readWork(r.get('work'));
@@ -2276,4 +2281,13 @@ function readWork(raw: unknown): import('./connectors').RequestWork | null {
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(100_000, Math.round(v)) : 0);
   const work = { steps: n(r.steps), toolCalls: n(r.toolCalls), toolErrors: n(r.toolErrors) };
   return work.steps || work.toolCalls ? work : null;
+}
+
+const isTokens = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 10_000_000;
+
+function readCompactions(raw: unknown): NonNullable<ReportInput['compactions']> {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(-20).flatMap((c: { at?: unknown; from?: unknown; to?: unknown } | null) =>
+    c && typeof c.at === 'string' && !Number.isNaN(Date.parse(c.at)) && isTokens(c.from) ? [{ at: new Date(c.at).toISOString(), from: c.from, to: isTokens(c.to) ? c.to : null }] : [],
+  );
 }

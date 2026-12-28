@@ -1,12 +1,17 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **47** · Updated: **2026-12-28**
+Instructions version: **48** · Updated: **2026-12-28**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 48 · 2026-12-28
+
+- **A loop can be kept short between runs.** On the Loops tab the person can have a loop's conversation compacted before its next run once it's long, or every run started in a new session. The session then restarts between runs and carries on: a run may start with only a summary of the earlier ones, so **keep what later runs need in the loop's files or instructions, not only in the conversation**.
+- **Ask for a fresh session** when the conversation has grown too long or muddled: write down what the next one needs, run `agentctl loop restart "<name>"` (at most once an hour), and end the run. A line in your final message asking for a restart does nothing. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 47 · 2026-12-28
 

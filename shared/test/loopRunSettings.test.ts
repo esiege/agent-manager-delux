@@ -19,4 +19,13 @@ describe('loop run settings', () => {
     expect(loopLaunchArgs({ model: 'opus' }, null)).toEqual(['--model', 'opus']);
     expect(describeLoopRunSettings(s)).toBe('Sonnet 5.5 · low effort · fast · compacts at 300K');
   });
+
+  it('gives balanced its own limit during a run, unless the loop has one', () => {
+    expect(checkLoopRunSettings({ compact: 'balanced' })).toEqual({ ok: true, value: { compact: 'balanced' } });
+    expect(checkLoopRunSettings({ compact: 'often' }).ok).toBe(false);
+    expect(loopSettingsFile({ compact: 'balanced' })).toEqual({ autoCompactWindow: 200_000 });
+    expect(loopSettingsFile({ compact: 'balanced', compactAt: 300_000 })).toEqual({ autoCompactWindow: 300_000 });
+    expect(loopSettingsFile({ compact: 'light' })).toBeNull();
+    expect(describeLoopRunSettings({ compact: 'fresh' })).toBe('fresh session each run');
+  });
 });

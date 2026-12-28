@@ -31,6 +31,7 @@ import { requireKey } from '../auth';
 import { fail, ok, publicOrigin, readJson, type Ctx, type Handler } from '../http';
 import { closeDeadRuns, countForLoop, reopenUnwoken, resumeOrdersFor, reviewOrdersFor, turnEffortTests } from './loops';
 import { countAfterRun, loopRanAfter } from './loopAfter';
+import { freshenLoops, noteContext } from './loopContext';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
 import { noteLimitStop, pingOrdersFor, placeLoops, recordSubscriptionUsage, signInOrdersFor } from './subscriptions';
@@ -242,6 +243,8 @@ export const report: Handler = async (req, ctx) => {
     const loop = input.loop
       ? await countForLoop(ctx, input.loop, agent, { usage: input.usage, manager: input.managerUsage, engine: input.engine, result: workResult, sub, ended: Boolean(ended) || input.turn === 'end', end: input.loopEnd, at, storyNamed: Boolean(input.storySet) })
       : null;
+    // How big its conversation is, and what compacting did to it. Best effort.
+    if (input.context || input.compactions) await noteContext(ctx, agent, input).catch((e) => console.error(`Noting a loop's context failed: ${(e as Error).message}`));
     // Its request died on its account's limit: its loop is resumed once there's room.
     if (newer && input.state === 'failed') await noteLimitStop(ctx, agent, at);
     // Outside a run: a loop's session between runs, or a sub-agent that outlived its run. Its tokens,
@@ -366,6 +369,8 @@ export const heartbeat: Handler = async (req, ctx) => {
     await turnEffortTests(ctx, input.machine).catch(() => {});
     // Loops resumed after a pause whose session never got the word. Best effort too.
     await reopenUnwoken(ctx, input.machine).catch((e) => console.error(`Reopening resumed loops failed: ${(e as Error).message}`));
+    // Loops whose next run is due, with a conversation to compact or start over first.
+    await freshenLoops(ctx, input.machine).catch((e) => console.error(`Compacting loops failed: ${(e as Error).message}`));
   }
   const resume = await resumeOrdersFor(ctx, input.machine, Boolean(input.test), back);
   const reviews = await reviewOrdersFor(ctx, input.machine, Boolean(input.test));

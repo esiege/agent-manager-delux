@@ -144,6 +144,8 @@ export function resumeScript(
   subscription: string = MAIN_SUBSCRIPTION,
   /** The folder of the Claude Code to run, when the PATH may not have it. */
   claudeDir: string | null = null,
+  /** The flags to compact its conversation with first, or null not to. */
+  compact: string[] | null = null,
 ): string | null {
   if (!SESSION_ID.test(session.sessionId)) return null;
   const clean = (s: string) => s.replace(/["%^&|<>\r\n]/g, '');
@@ -155,6 +157,7 @@ export function resumeScript(
     LAUNCH_LINE,
     `cd /d "${clean(session.cwd)}"`,
     ...claudePathLine(claudeDir),
+    ...(compact ? compactLines(session.sessionId, compact) : []),
     // `call`, so a claude.cmd (an npm install) comes back here when it ends.
     `call claude --resume ${session.sessionId}${flags.map((f) => ` ${f}`).join('')} "${clean(prompt)}"${CLOSE_IF_GONE}`,
     `set CODE=%ERRORLEVEL%`,
@@ -163,6 +166,20 @@ export function resumeScript(
     'if not "%CODE%"=="0" (echo. & echo Claude Code ended with code %CODE%. & pause)',
     '',
   ].join('\r\n');
+}
+
+/**
+ * Compacts a closed session's conversation, before it's reopened: Claude Code runs its /compact on
+ * it and ends. Its hooks say nothing meanwhile (the session tells of it once it's open). When it
+ * fails the session reopens as it was.
+ */
+function compactLines(sessionId: string, flags: string[]): string[] {
+  return [
+    'echo Compacting the conversation first: about a minute.',
+    'set "AGENT_MANAGER_QUIET=1"',
+    `call claude -p --resume ${sessionId}${flags.map((f) => ` ${f}`).join('')} "/compact" < nul`,
+    'set "AGENT_MANAGER_QUIET="',
+  ];
 }
 
 /** The Claude Code extension's link that reopens a session in VS Code, with a prompt for it. */
@@ -175,7 +192,7 @@ export function vscodeLink(sessionId: string, prompt: string): string {
  * session's folder, then hands VS Code the extension's link, so the session comes back in its
  * editor tab rather than in a console. Only a failure to reach VS Code writes to `done`.
  */
-export function vscodeResumeScript(session: Pick<SessionRecord, 'sessionId' | 'cwd'>, prompt: string, done: string, inherited: string[]): string | null {
+export function vscodeResumeScript(session: Pick<SessionRecord, 'sessionId' | 'cwd'>, prompt: string, done: string, inherited: string[], claudeDir: string | null = null, compact = false): string | null {
   if (!SESSION_ID.test(session.sessionId)) return null;
   const clean = (s: string) => s.replace(/["%^&|<>\r\n]/g, '');
   // In a batch file a % must be doubled; the link is quoted, so its & stays literal.
@@ -184,6 +201,7 @@ export function vscodeResumeScript(session: Pick<SessionRecord, 'sessionId' | 'c
     '@echo off',
     ...inherited.filter((n) => /^CLAUDE(CODE|_CODE_\w+)$/.test(n)).map((n) => `set ${n}=`),
     `cd /d "${clean(session.cwd)}"`,
+    ...(compact ? [...claudePathLine(claudeDir), ...compactLines(session.sessionId, [])] : []),
     // `call`, so code.cmd comes back here; it focuses the folder's window, or opens one.
     `call code "${clean(session.cwd)}"`,
     `set CODE=%ERRORLEVEL%`,
@@ -483,7 +501,7 @@ export async function resumeLoops(
     }
     const plain = loopLaunchArgs(order.runSettings, loopSettingsFile(order.runSettings) ? 'settings.json' : null).length === 0;
     const viaVscode = !order.fresh && session.details.surface === 'vscode' && plain && subscription === MAIN_SUBSCRIPTION;
-    const claude = viaVscode ? null : launchDeps.claude();
+    const claude = viaVscode && !order.compact ? null : launchDeps.claude();
     if (!viaVscode && !claude) {
       await fail(notFoundReason(config.machine));
       continue;
@@ -523,8 +541,8 @@ export async function resumeLoops(
     const script = order.fresh
       ? newLoopScript(session.cwd, newLoopPrompt(safeLoopName(order.name), order.cadenceSeconds ?? 1800), done, Object.keys(process.env), [...flags, ...chromeFlags()], subscription, claude ? dirname(claude) : null)
       : inVscode
-      ? vscodeResumeScript(session, resumePrompt(order), done, Object.keys(process.env))
-      : resumeScript(session, resumePrompt(order), done, Object.keys(process.env), [...flags, ...chromeFlags()], subscription, claude ? dirname(claude) : null);
+      ? vscodeResumeScript(session, resumePrompt(order), done, Object.keys(process.env), claude ? dirname(claude) : null, Boolean(order.compact && claude))
+      : resumeScript(session, resumePrompt(order), done, Object.keys(process.env), [...flags, ...chromeFlags()], subscription, claude ? dirname(claude) : null, order.compact ? flags : null);
     const command = script ? resumeCommand(file, process.platform, inVscode) : null;
     if (!script || !command) {
       await fail('Its session id is not one agentctl can pass on');

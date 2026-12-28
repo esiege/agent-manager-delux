@@ -19,6 +19,23 @@ export const LOOP_MODELS: { value: string; label: string }[] = [
 /** Compact-at choices, in tokens. Claude Code takes no less than 100K. */
 export const LOOP_COMPACT_AT = [100_000, 150_000, 200_000, 300_000, 400_000, 600_000, 800_000] as const;
 
+/**
+ * What happens to the loop's conversation between its runs, so a run doesn't re-read a long one:
+ * light and balanced compact it once it's over a size, fresh starts every run in a new session.
+ * During a run, compactAt is the limit; balanced has one of its own when that's unset.
+ */
+export const LOOP_COMPACT_MODES = ['light', 'balanced', 'fresh'] as const;
+export type LoopCompactMode = (typeof LOOP_COMPACT_MODES)[number];
+/** Between runs, compact a conversation over this many tokens. */
+export const COMPACT_BETWEEN: Record<'light' | 'balanced', number> = { light: 250_000, balanced: 150_000 };
+/** Balanced's limit during a run, unless the loop has its own. */
+export const BALANCED_COMPACT_AT = 200_000;
+
+/** The limit the loop's session compacts at during a run: its own, else balanced's, else null (the model's). */
+export function compactAtOf(s: LoopRunSettings | null | undefined): number | null {
+  return s?.compactAt ?? (s?.compact === 'balanced' ? BALANCED_COMPACT_AT : null);
+}
+
 /** Each one unset (null or missing) leaves it to the project's settings and the account default. */
 export interface LoopRunSettings {
   model?: string | null;
@@ -26,6 +43,8 @@ export interface LoopRunSettings {
   fastMode?: boolean | null;
   /** Compact once the context passes this many tokens (autoCompactWindow). */
   compactAt?: number | null;
+  /** Between runs; unset is off. */
+  compact?: LoopCompactMode | null;
 }
 
 const MODEL = /^[\w.[\]:/@-]{1,80}$/;
@@ -36,7 +55,7 @@ export function checkLoopRunSettings(raw: unknown): { ok: true; value: LoopRunSe
   if (typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'runSettings must be an object' };
   const r = raw as Record<string, unknown>;
   const out: LoopRunSettings = {};
-  for (const key of Object.keys(r)) if (!['model', 'effort', 'fastMode', 'compactAt'].includes(key)) return { ok: false, error: `runSettings has no ${key}` };
+  for (const key of Object.keys(r)) if (!['model', 'effort', 'fastMode', 'compactAt', 'compact'].includes(key)) return { ok: false, error: `runSettings has no ${key}` };
   if (r.model !== undefined && r.model !== null && r.model !== '') {
     if (typeof r.model !== 'string' || !MODEL.test(r.model.trim())) return { ok: false, error: 'model must be a model name or id, such as opus or claude-opus-5-5' };
     out.model = r.model.trim();
@@ -54,6 +73,10 @@ export function checkLoopRunSettings(raw: unknown): { ok: true; value: LoopRunSe
       return { ok: false, error: 'compactAt must be a whole number of tokens from 100000 to 1000000' };
     }
     out.compactAt = r.compactAt;
+  }
+  if (r.compact !== undefined && r.compact !== null) {
+    if (!(LOOP_COMPACT_MODES as readonly unknown[]).includes(r.compact)) return { ok: false, error: `compact must be one of ${LOOP_COMPACT_MODES.join(', ')}` };
+    out.compact = r.compact as LoopCompactMode;
   }
   return { ok: true, value: Object.keys(out).length ? out : null };
 }
@@ -96,7 +119,8 @@ export function loopSettingsFile(s: LoopRunSettings | null | undefined): Record<
   if (!s) return null;
   const out: Record<string, unknown> = {};
   if (typeof s.fastMode === 'boolean') out.fastMode = s.fastMode;
-  if (s.compactAt) out.autoCompactWindow = s.compactAt;
+  const at = compactAtOf(s);
+  if (at) out.autoCompactWindow = at;
   return Object.keys(out).length ? out : null;
 }
 
@@ -119,5 +143,6 @@ export function describeLoopRunSettings(s: LoopRunSettings | null | undefined): 
   if (s.fastMode === true) parts.push('fast');
   if (s.fastMode === false) parts.push('not fast');
   if (s.compactAt) parts.push(`compacts at ${Math.round(s.compactAt / 1000)}K`);
+  if (s.compact) parts.push(s.compact === 'fresh' ? 'fresh session each run' : `${s.compact} compacting`);
   return parts.length ? parts.join(' · ') : null;
 }

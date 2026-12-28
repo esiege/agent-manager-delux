@@ -406,6 +406,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       --reason (or AGENT_MANAGER_REASON) says in a few words what the job does with the lock
       ("records the trailer", "runs the level tests", "checks the build's output"): the Locks
       tab shows it beside the job holding or waiting for the lock.
+  agentctl loop restart "<name>"
+      Asks for a fresh session to take this loop over once the run is done: for a conversation
+      grown too long or muddled. Write what the next session needs to the loop's files first.
   agentctl loop comment "<loop name or id>" "<text>" [--game <name>]
       Leaves a comment on another loop, marked as from you (not the person). Its agent gets it
       at the loop's next run and answers with loop reply; the answer comes back into your
@@ -1439,6 +1442,19 @@ async function loopCommand(args: ParsedArgs) {
     for (const w of res.warnings) console.log(`Note: ${w}`);
     console.log(`Run of "${context.loop.name}" ended${'idle' in flags ? ' (nothing to do)' : ''}.`);
     if (!('idle' in flags)) syncTasksInBackground(s.cwd, s.sessionId);
+    return;
+  }
+
+  if (verb === 'restart') {
+    const [name] = rest;
+    if (!name) throw new UsageError('Usage: agentctl loop restart "<name>"');
+    const config = loadConfig();
+    const s = findCallingSession();
+    // The run it's in, whatever other projects' loops are called.
+    const open = readContext(s.sessionId).loop;
+    const loop = open?.name.toLowerCase() === name.trim().toLowerCase() ? open.id : await jobLoop(config, name, project);
+    await post(config, '/loops/ask-restart', { agentId: s.agentId, loop });
+    console.log(`A fresh session takes "${name}" over once this run is done. It knows only the loop's instructions and files: write down what it needs, then end the run.`);
     return;
   }
 

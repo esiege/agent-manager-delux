@@ -4,7 +4,7 @@
 import { Anchor, Button, Group, Indicator, Modal, SegmentedControl, Select, Stack, Switch, Text, ThemeIcon, Tooltip } from '@mantine/core';
 import { IconCpu, IconInfoCircle } from '@tabler/icons-react';
 import { useState } from 'react';
-import { LOOP_COMPACT_AT, LOOP_EFFORTS, LOOP_MODELS, describeLoopRunSettings, effortTestNow, type LoopEffort, type LoopRunSettings, type LoopView } from '@agent-manager-delux/shared';
+import { BALANCED_COMPACT_AT, COMPACT_BETWEEN, LOOP_COMPACT_AT, LOOP_EFFORTS, LOOP_MODELS, compactAtOf, describeLoopRunSettings, effortTestNow, type LoopCompactMode, type LoopEffort, type LoopRunSettings, type LoopView } from '@agent-manager-delux/shared';
 import { lastEngines, sameModel, switchedModel } from '../lib/loopModel';
 
 const DEFAULT = '';
@@ -24,6 +24,34 @@ function modelsUsed(loop: LoopView): string[] {
   if (withEngines) return withEngines.engines!.map((e) => `${LOOP_MODELS.find((m) => m.value === e.model)?.label ?? e.model}${e.effort ? ` at ${e.effort} effort` : ''}`);
   const run = loop.runs.find((r) => r.usage.length > 0);
   return run ? [...new Set(run.usage.map((u) => u.model))] : [];
+}
+
+const COMPACT_ABOUT: Record<LoopCompactMode | '', string> = {
+  '': 'Its conversation grows until it reaches the limit below.',
+  light: `Over ${COMPACT_BETWEEN.light / 1000}K tokens, it's summarised before the next run.`,
+  balanced: `Over ${COMPACT_BETWEEN.balanced / 1000}K tokens, it's summarised before the next run. During a run, at ${BALANCED_COMPACT_AT / 1000}K unless you pick another limit below.`,
+  fresh: 'Every run starts in a new session, knowing only its instructions and files. For loops that keep good notes.',
+};
+
+const kilo = (n: number) => `${Math.round(n / 1000)}K`;
+
+/** How long the loop's conversation is, and what compacting has done to it lately. Null with nothing known. */
+export function LoopContextLine({ loop }: { loop: LoopView }) {
+  const since = Date.now() - 7 * 86_400_000;
+  const recent = (loop.compactions ?? []).filter((c) => Date.parse(c.at) >= since);
+  const said = (list: typeof recent, who: string) => (list[0] ? `${who} compacted ${list.length === 1 ? 'once' : `${list.length} times`} in 7 days, last from ${kilo(list[0].from)}${list[0].to ? ` to ${kilo(list[0].to)}` : ''}.` : null);
+  const own = recent.filter((c) => !c.sub);
+  const parts = [loop.context ? `Its conversation holds ${kilo(loop.context.tokens)} tokens.` : null, said(own, 'It was'), said(recent.filter((c) => c.sub), 'Its sub-agents were')].filter(Boolean);
+  if (!parts.length) return null;
+  const limits = [loop.runSettings?.compact && loop.runSettings.compact !== 'fresh' ? COMPACT_BETWEEN[loop.runSettings.compact] : null, compactAtOf(loop.runSettings)].filter((n): n is number => n !== null);
+  const left = own[0]?.to ?? null;
+  const low = left !== null && limits.length > 0 && Math.min(...limits) < left * 1.5;
+  return (
+    <Text size="xs" c={low ? 'orange' : 'dimmed'}>
+      {parts.join(' ')}
+      {low && ` That leaves little room under ${kilo(Math.min(...limits))}, so it would compact over and over: pick a higher limit.`}
+    </Text>
+  );
 }
 
 type EffortPair = [LoopEffort, LoopEffort];
@@ -130,15 +158,38 @@ export function LoopRunSettingsFields({
           Each token counts twice against your limits, for up to 2.5 times faster output, and a model without it switches to Opus. Rarely worth it for a loop nobody watches.
         </Text>
       </div>
+      <div>
+        <Text size="xs" fw={500}>
+          Between runs, shorten its conversation
+        </Text>
+        <SegmentedControl
+          size="xs"
+          fullWidth
+          disabled={disabled}
+          data={[
+            { value: DEFAULT, label: 'Off' },
+            { value: 'light', label: 'Light' },
+            { value: 'balanced', label: 'Balanced' },
+            { value: 'fresh', label: 'Aggressive' },
+          ]}
+          value={value.compact ?? DEFAULT}
+          onChange={(v) => set({ compact: (v || null) as LoopRunSettings['compact'] })}
+          aria-label="Between runs, shorten its conversation"
+        />
+        <Text size="xs" c="dimmed" mt={2}>
+          {COMPACT_ABOUT[value.compact ?? '']}
+          {value.compact ? ' Its session restarts for it, in a console.' : ''}
+        </Text>
+      </div>
       <Select
-        label="Compact at"
-        description="How full the context gets before it's summarised. Lower keeps each run's re-read smaller (cheaper), at the cost of what it remembers."
+        label="During a run, compact at"
+        description="How full the context gets before it's summarised. Lower keeps each run's re-read smaller (cheaper), at the cost of what it remembers. Its sub-agents follow it too."
         size="xs"
         disabled={disabled}
         allowDeselect={false}
         comboboxProps={{ withinPortal: true }}
         data={[
-          { value: DEFAULT, label: "Default (the model's window)" },
+          { value: DEFAULT, label: value.compact === 'balanced' ? `Balanced's ${BALANCED_COMPACT_AT / 1000}K tokens` : "Default (the model's window)" },
           ...LOOP_COMPACT_AT.map((n) => ({
             value: String(n),
             label: `${n / 1000}K tokens`,
@@ -194,6 +245,7 @@ export function restartState(loop: Pick<LoopView, 'resume'>): { text: string; co
   if (r.status === 'failed') return { text: `Couldn't ${verb} it: ${r.reason ?? 'no reason given'}`, color: 'red', waiting: false, forceable: false };
   if (r.status === 'opened') return { text: `${r.restart ? 'Restarted' : 'Reopened'} on ${r.machine}: its next run shows what it runs on.`, color: 'dimmed', waiting: false, forceable: false };
   if (r.restart && r.force) return { text: `Restarting now: ${r.machine} ends its session at its next beat and reopens it with these, in a console window.`, color: 'blue', waiting: true, forceable: false };
+  if (r.compact) return { text: `Compacting its conversation before its next run: once it's quiet, ${r.machine} closes its session, shortens it and reopens it.`, color: 'blue', waiting: true, forceable: false };
   if (r.restart) {
     // What the PC said it waits for (an up-to-date agentctl says), else what it's waiting for in general.
     const why = r.waiting ? ` ${r.machine} said at ${clockOf(r.waiting.at)}: ${r.waiting.reason}.` : '';
@@ -249,7 +301,7 @@ export function LoopRunSettingsButton({
   const pairChanged = (pair?.join() ?? null) !== (test?.efforts.join() ?? null);
   /** What would be saved differs from what is. While it alternates, the effort is the test's. */
   const changed = () => {
-    const as = (s: LoopRunSettings | null | undefined) => JSON.stringify([s?.model ?? null, pair ? null : (s?.effort ?? null), s?.fastMode ?? null, s?.compactAt ?? null]);
+    const as = (s: LoopRunSettings | null | undefined) => JSON.stringify([s?.model ?? null, pair ? null : (s?.effort ?? null), s?.fastMode ?? null, s?.compactAt ?? null, s?.compact ?? null]);
     return pairChanged || as(cleaned()) !== as(loop.runSettings);
   };
   // Alternating the same two: today's effort goes back as it is, since another one would end it.
@@ -344,6 +396,7 @@ export function LoopRunSettingsButton({
               Day {turn.day} of alternating: {turn.effort} until {new Date(turn.until).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}.
             </Text>
           )}
+          <LoopContextLine loop={loop} />
           <LoopRunSettingsFields value={draft} onChange={setDraft} disabled={busy || restarting} pair={pair} onPair={loop.kind === 'claude-code' ? setPair : undefined} />
           <Group justify="flex-end" gap="xs">
             <Button size="xs" variant="subtle" color="gray" onClick={() => {

@@ -71,7 +71,7 @@ import { Link } from 'react-router';
 import { LeadMap, type LoopLook } from '../components/LeadMap';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, jobNow, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
 import { LoopReviewButton, ReviewAllLoops } from '../components/LoopReview';
-import { LoopRunSettingsButton, restartState } from '../components/LoopRunSettings';
+import { LoopContextLine, LoopRunSettingsButton, restartState } from '../components/LoopRunSettings';
 import { NewTask } from '../components/NewTask';
 import { NewLoopButton, PendingLoops } from '../components/NewLoop';
 import { PROJECT_LIST, projectChoices, useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
@@ -2999,6 +2999,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           <Comments loop={loop} onSend={comment} />
         </Tabs.Panel>
         <Tabs.Panel value="runs" pt="sm">
+          <LoopContextLine loop={loop} />
           <Runs loop={loop} now={now} colorOf={all.colorOf} focus={runFocus} />
         </Tabs.Panel>
         <Tabs.Panel value="work" pt="sm">

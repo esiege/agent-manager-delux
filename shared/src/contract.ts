@@ -6,7 +6,7 @@ import type { ReleaseTask, TaskPriority, TaskSummary } from './tasks';
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 47;
+export const INSTRUCTIONS_VERSION = 48;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-28';
 
@@ -235,6 +235,10 @@ export interface ReportInput {
   usage?: TokenUsage[];
   /** The model and effort its latest reply ran at, read from the transcript with the usage. */
   engine?: RunEngine;
+  /** How many tokens its conversation holds, as of its latest reply. */
+  context?: number;
+  /** The times its conversation (or, from a sub-agent, that one's) was compacted since its last report. */
+  compactions?: Compaction[];
   /** What Agent Manager Delux itself cost in that usage, read from the transcript with it. */
   managerUsage?: ManagerUsage;
   /** What that usage was, piece by piece (the Token usage subtab), read from the transcript with it. */
@@ -256,6 +260,14 @@ export interface ReportInput {
   at?: string;
   /** Validate without storing (R-04). */
   test?: boolean;
+}
+
+/** A conversation summarised to a smaller one: its tokens before and after. */
+export interface Compaction {
+  at: string;
+  from: number;
+  /** Null when Claude Code didn't say. */
+  to: number | null;
 }
 
 /** POST /api/v1/heartbeat: the agents of one kind still alive on one machine. */
@@ -1382,6 +1394,8 @@ export interface LoopResumeOrder {
   force?: boolean;
   /** Restart on the Loops tab: a new session, with a new conversation, takes the loop over instead of the old one reopening. */
   fresh?: boolean;
+  /** Compact its conversation before it reopens. */
+  compact?: boolean;
 }
 
 /** POST /api/v1/loops/resume-ack, with a machine key: what agentctl did with a resume order. */
@@ -2461,6 +2475,14 @@ export interface Loop {
    * `messageId`: the owner resumed it and that message went out. Cleared by its next run that isn't paused.
    */
   resumeWait?: { since: string; sentAt?: string; messageId?: string } | null;
+  /** How many tokens its session's conversation held at its latest reply. */
+  context?: { tokens: number; at: string; agentId: string } | null;
+  /** The latest compactions of its session's conversation and of its sub-agents' (`sub`), newest first. */
+  compactions?: (Compaction & { sub?: true })[];
+  /** When the manager last asked for its conversation to be compacted between runs. */
+  compactAskedAt?: string;
+  /** When its agent last asked for a fresh session (agentctl loop restart). */
+  freshAskedAt?: string;
   /** An account's limit stopped it: the manager resumes it once an account has room. Cleared when its session reopens, or by its next run that isn't stopped. */
   limited?: LoopLimited | null;
   /** The latest cadence asked for, and how far the agent got with it. */
@@ -2573,6 +2595,8 @@ export interface LoopResume {
   force?: boolean;
   /** In a new session, with a new conversation (Restart), rather than the one that ran it. */
   fresh?: boolean;
+  /** Its conversation is compacted before it reopens (loopContext.ts). */
+  compact?: boolean;
   /** Its PC came back from being off or asleep then: how long the order waits counts from here. */
   since?: string;
   /** A restart its PC hasn't done yet: what the PC said it waits for, and when it last said so. */

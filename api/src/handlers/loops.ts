@@ -2265,7 +2265,7 @@ export const actOnReviewSuggestion: Handler = async (req, ctx) => {
  * An order to the loop's PC to reopen its session with the loop's settings: a stopped one now, an
  * open one (restart) at a quiet moment between its runs, unless force says now.
  */
-async function resumeFor(ctx: Ctx, found: Loop, login: string, at: string, open: boolean, force: boolean, fresh = false): Promise<LoopResume> {
+export async function resumeFor(ctx: Ctx, found: Loop, login: string, at: string, open: boolean, force: boolean, fresh = false): Promise<LoopResume> {
   const picked = await subscriptionFor(ctx, found.machine);
   // Every plan its PC has is at its cap: it fails now, with why, and no order goes to the PC.
   if ('error' in picked) return { at, by: login, machine: found.machine, agentId: found.agentId, sentAt: null, status: 'failed', reason: picked.error, ...(fresh ? { fresh: true } : {}) };
@@ -2274,7 +2274,7 @@ async function resumeFor(ctx: Ctx, found: Loop, login: string, at: string, open:
 }
 
 /** The loop with a resume asked for. One that failed at once had no account with room: it's resumed when there is. */
-function withResume(loop: Loop, resume: LoopResume): Loop {
+export function withResume(loop: Loop, resume: LoopResume): Loop {
   return { ...(resume.status === 'failed' ? withLimit(loop, resume.at, 'limit', null, resume.fresh) : loop), resume };
 }
 
@@ -2409,6 +2409,7 @@ export async function resumeOrdersFor(ctx: Ctx, machine: string, test: boolean, 
       ...(r.subscription !== undefined ? { subscription: r.subscription } : {}),
       ...(r.force ? { force: true } : {}),
       ...(r.fresh ? { fresh: true } : {}),
+      ...(r.compact ? { compact: true } : {}),
     });
     if (!test) await ctx.store.putLoop({ ...loop, resume: { ...r, sentAt: now.toISOString() } });
   }
