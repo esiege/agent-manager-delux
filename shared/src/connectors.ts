@@ -6,6 +6,7 @@
 // never a server's command line, URL or environment.
 
 import { maskSecrets } from './mask';
+import type { ProjectStarts, StartupFile } from './startup';
 
 export const CONNECTOR_KINDS = ['skill', 'plugin', 'mcp'] as const;
 export type ConnectorKind = (typeof CONNECTOR_KINDS)[number];
@@ -60,6 +61,8 @@ export interface ConnectorInventoryInput {
   machine: string;
   project: string | null;
   items: ConnectorItem[];
+  /** The files its sessions load at their start, sizes only (startup.ts). */
+  startup?: StartupFile[];
 }
 
 export interface ConnectorInventory extends ConnectorInventoryInput {
@@ -154,6 +157,10 @@ export interface ConnectorsResponse {
   notes: ConnectorNote[];
   /** Installs of the last CONNECTOR_INSTALL_DAYS days, newest first. */
   installs: ConnectorInstall[];
+  /** What sessions and sub-agents of the last week started with, by project. */
+  starts?: ProjectStarts[];
+  /** The instructions of loops that ran in the last week: read at each run. */
+  loopInstructions?: { project: string; loop: string; chars: number }[];
 }
 
 export const CONNECTOR_LIMITS = {

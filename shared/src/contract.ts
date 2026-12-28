@@ -235,6 +235,8 @@ export interface ReportInput {
   usage?: TokenUsage[];
   /** The model and effort its latest reply ran at, read from the transcript with the usage. */
   engine?: RunEngine;
+  /** What its first request held, with the report that first counts it (startup.ts). */
+  start?: import('./startup').SessionStart;
   /** How many tokens its conversation holds, as of its latest reply. */
   context?: number;
   /** The times its conversation (or, from a sub-agent, that one's) was compacted since its last report. */
@@ -722,6 +724,8 @@ export interface Agent {
   workType?: WorkType | null;
   link: string | null;
   details: Record<string, unknown>;
+  /** What its first request held. */
+  start?: import('./startup').SessionStart;
   /** Tokens it has used in all, one entry per model, counted from its reports' usage. */
   usageTotals?: TokenUsage[];
   lostAfterSeconds: number;

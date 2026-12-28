@@ -1,6 +1,7 @@
 // Validation for what agents send. Errors are one line an agent can act on (R-05).
 // Small mistakes that lose nothing important (too long, unknown fields) are warnings.
 
+import { readSessionStart } from './startup';
 import type { ProjectSettingsAck } from './projectSettings';
 import { readTestRuns } from './testRuns';
 import { readConnectorUses } from './connectors';
@@ -450,6 +451,8 @@ export function validateReport(body: unknown): Result<ReportInput> {
     // Never a reason to refuse a report: what isn't right is left out.
     const context = r.get('context');
     if (isTokens(context)) value.context = context;
+    const start = readSessionStart(r.get('start'));
+    if (start) value.start = start;
     const compactions = readCompactions(r.get('compactions'));
     if (compactions.length) value.compactions = compactions;
     if (tests?.length) value.tests = tests;

@@ -11,6 +11,7 @@ export * from './feedback';
 export * from './feedbackRelease';
 export * from './loops';
 export * from './loopRunSettings';
+export * from './startup';
 export * from './subscriptions';
 export * from './loopReview';
 export * from './loopAttribution';

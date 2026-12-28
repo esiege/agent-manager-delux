@@ -13,6 +13,7 @@ import {
   type ConnectorItem,
   type ConnectorSpec,
   type ConnectorsResponse,
+  type StartupFile,
 } from '@agent-manager-delux/shared';
 import { logLine } from './files';
 import { findClaude } from './review';
@@ -22,6 +23,7 @@ import { UsageError, type ParsedArgs } from './args';
 import type { Config } from './config';
 import { findRepoRoot, projectName } from './git';
 import { paths } from './paths';
+import { projectStartup, userStartup } from './startup';
 import { get, post } from './send';
 import { inventoryHash, scanProjectConnectors, scanUserConnectors } from './connectors';
 
@@ -57,16 +59,17 @@ function writeSent(sent: Sent) {
 export async function sendConnectors(config: Config, repo: string | null, project: string | null, force: boolean): Promise<{ sent: number; items: ConnectorItem[] }> {
   const sent = readSent();
   const now = Date.now();
-  const parts: { project: string | null; items: ConnectorItem[] }[] = [{ project: null, items: scanUserConnectors() }];
-  if (repo && project) parts.push({ project, items: scanProjectConnectors(repo) });
+  const { claudeDir } = defaultHome();
+  const parts: { project: string | null; items: ConnectorItem[]; startup: StartupFile[] }[] = [{ project: null, items: scanUserConnectors(), startup: userStartup(claudeDir) }];
+  if (repo && project) parts.push({ project, items: scanProjectConnectors(repo), startup: projectStartup(repo, claudeDir) });
   let count = 0;
   for (const part of parts) {
     const key = part.project ?? '';
-    const hash = inventoryHash(part.items);
+    const hash = inventoryHash(part.items, part.startup);
     const last = sent[key];
     // A repo with nothing of its own is sent too: the tab asks it for skills of its own.
     if (!force && last && last.hash === hash && now - last.at < RESEND_MS) continue;
-    await post(config, '/connectors/inventory', { machine: config.machine, project: part.project, items: part.items }, 15_000);
+    await post(config, '/connectors/inventory', { machine: config.machine, project: part.project, items: part.items, startup: part.startup }, 15_000);
     sent[key] = { hash, at: now };
     count++;
   }

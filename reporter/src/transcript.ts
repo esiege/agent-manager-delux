@@ -3,8 +3,8 @@
 // between versions, so this is best effort: anything unexpected gives nulls, never an error.
 
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
-import type { Compaction, ManagerUsage, TokenUsage } from '@agent-manager-delux/shared';
-import { ManagerCounter, type ManagerState, type ManagerStep } from './managerUsage';
+import type { Compaction, ManagerUsage, SessionStart, StartPart, TokenUsage } from '@agent-manager-delux/shared';
+import { ManagerCounter, tokensOf, type ManagerState, type ManagerStep } from './managerUsage';
 import { scanTestRuns, type LocalTestRun } from './testRuns';
 import { countConnectorUses, countWork } from './connectors';
 import type { ConnectorUseInput, RequestWork, TokenBreakdown } from '@agent-manager-delux/shared';
@@ -174,6 +174,8 @@ export interface UsageRead {
   effort?: string;
   /** The tokens the conversation holds: what its latest reply read, or what a compaction since left. */
   context?: number;
+  /** What the session's first request held, in the read that first counts it. */
+  start?: SessionStart;
   /** The compactions in the lines read; without an offset, those of the last minutes. */
   compactions?: Compaction[];
   /** Where the next read starts: just past the last whole line. */
@@ -237,6 +239,8 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
       // Likewise for the Connectors tab.
     }
     const { context, compactions } = scanContext(lines, subagent);
+    // From the top: what it began with was written before the first count.
+    const start = usage.length && (offset === 0 || before?.fresh) ? scanStart((offset === 0 ? text : readHead(file, START_BYTES)).split('\n'), subagent) : null;
     let breakdown: UsageRead['breakdown'];
     try {
       const { breakdown: parts, state } = scanBreakdown(lines, subagent, before ?? { last: null, ...(offset === 0 ? { fresh: true } : {}), held: {}, waiting: [] });
@@ -250,6 +254,7 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
       ...(context ? { context } : {}),
+      ...(start ? { start } : {}),
       ...(compactions.length ? { compactions } : {}),
       ...(scan.manager ? { manager: scan.manager } : {}),
       ...(tests.length ? { tests } : {}),
@@ -287,6 +292,49 @@ export function scanContext(lines: readonly string[], subagent = false): { conte
     }
   }
   return { ...(context ? { context } : {}), compactions };
+}
+
+/** Enough of a transcript to reach its first reply. */
+const START_BYTES = 4 * 1024 * 1024;
+
+function readHead(file: string, bytes: number): string {
+  const fd = openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(Math.min(bytes, fstatSync(fd).size));
+    readSync(fd, buf, 0, buf.length, 0);
+    return buf.toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The part of a start each of Claude Code's notes to the session is. */
+const START_PART: Record<string, StartPart> = {
+  skill_listing: 'skills',
+  mcp_instructions_delta: 'connectors',
+  deferred_tools_delta: 'tools',
+  agent_listing_delta: 'agents',
+  instructions: 'instructions',
+};
+
+/** What the first request in these lines held, and what was in it. Null before there's a reply. */
+export function scanStart(lines: readonly string[], subagent = false): SessionStart | null {
+  const parts: SessionStart['parts'] = {};
+  for (const raw of lines) {
+    if (raw.includes('"attachment"')) {
+      const line = parse(raw) as { type?: string; attachment?: { type?: string } } | null;
+      const { type, ...rest } = line?.type === 'attachment' ? (line.attachment ?? {}) : {};
+      const part = type ? START_PART[type] : undefined;
+      if (part) parts[part] = (parts[part] ?? 0) + tokensOf(JSON.stringify(rest).length);
+    } else if (raw.includes('"usage"') && raw.includes('"assistant"')) {
+      const line = parse(raw) as UsageLine | null;
+      const u = line?.message?.usage;
+      if (line?.type !== 'assistant' || (line.isSidechain && !subagent) || !u || line.message?.model?.startsWith('<')) continue;
+      const tokens = count(u.input_tokens) + count(u.cache_creation_input_tokens) + count(u.cache_read_input_tokens);
+      return tokens ? { tokens, parts } : null;
+    }
+  }
+  return null;
 }
 
 type UsageLine = {

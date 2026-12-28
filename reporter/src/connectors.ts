@@ -418,8 +418,8 @@ export function scanProjectConnectors(repo: string, home: ScanHome = defaultHome
 }
 
 /** What an inventory's contents hash to, so an unchanged one isn't sent again. */
-export function inventoryHash(items: ConnectorItem[]): string {
+export function inventoryHash(items: ConnectorItem[], startup: import('@agent-manager-delux/shared').StartupFile[] = []): string {
   // Claude Code's counts change all day: they don't make an inventory new by themselves.
   const stable = items.map(({ uses: _u, lastUsedAt: _l, ...rest }) => rest);
-  return createHash('sha256').update(JSON.stringify(stable)).digest('hex').slice(0, 16);
+  return createHash('sha256').update(JSON.stringify(startup.length ? [stable, startup] : stable)).digest('hex').slice(0, 16);
 }

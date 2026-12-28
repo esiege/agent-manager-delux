@@ -183,6 +183,7 @@ export const report: Handler = async (req, ctx) => {
     hiddenAt: existing?.hiddenAt ?? null,
     ...(permissions.length || existing?.permissions ? { permissions } : {}),
     ...(loopRan ? { loopRan } : {}),
+    ...((input.start ?? existing?.start) ? { start: input.start ?? existing!.start } : {}),
     link: pick(input.link, existing?.link ?? null),
     details: { ...existing?.details, ...input.details },
     ...(input.usage?.length || existing?.usageTotals ? { usageTotals: mergeUsage(existing?.usageTotals ?? [], input.usage ?? []) } : {}),

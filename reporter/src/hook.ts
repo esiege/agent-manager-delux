@@ -209,7 +209,7 @@ export function planHook(
   let context = ctx.context;
   let modelChanged = false;
   const testLogs: { id: string; log: string }[] = [];
-  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'context' | 'compactions' | 'managerUsage' | 'breakdown' | 'loop' | 'loopEnd' | 'engine' | 'tests' | 'connectors' | 'work'> = {};
+  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'context' | 'start' | 'compactions' | 'managerUsage' | 'breakdown' | 'loop' | 'loopEnd' | 'engine' | 'tests' | 'connectors' | 'work'> = {};
   // A run of a loop (agentctl loop run): what this request uses and finishes counts for the loop.
   // The event that ends the request still carries it, since it carries the request's tokens.
   const loop = ctx.context.loop?.id;
@@ -242,6 +242,7 @@ export function planHook(
         if (JSON.stringify(step ?? null) !== JSON.stringify(context.managerStep ?? null)) context = { ...context, managerStep: step };
         if (read.usage.length) what.usage = read.usage;
         if (read.context) what.context = read.context;
+        if (read.start) what.start = read.start;
         if (read.compactions?.length) what.compactions = read.compactions;
         if (read.breakdown) context = { ...context, breakdown: read.breakdown.state };
         if (read.usage.length && read.breakdown?.parts.length) what.breakdown = read.breakdown.parts;
@@ -400,6 +401,7 @@ export function planHook(
         const stopped = subReport(input.agent_id, input.agent_type, 'stopped', 'Finished');
         const read = ctx.usage(input.agent_transcript_path, 0, true);
         if (read?.usage.length) stopped.report.usage = read.usage;
+        if (read?.start) stopped.report.start = read.start;
         if (read?.compactions?.length) stopped.report.compactions = read.compactions;
         if (read?.usage.length && read.breakdown?.parts.length) stopped.report.breakdown = read.breakdown.parts;
         if (read?.connectors?.length) stopped.report.connectors = read.connectors;
