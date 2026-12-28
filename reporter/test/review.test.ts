@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { checkRefs, digestRuns, digestText, extractJson, findClaude, reviewerEnv, reviewLockProjects, reviewTaskProjects, reviewTestProjects, runLockReview, runTaskReview, runTestReview, streamReader, streamSettingsFile } from '../src/review';
+import { checkRefs, digestRuns, digestText, extractJson, findClaude, reviewerEnv, reviewLockProjects, reviewTaskProjects, reviewTestProjects, runLockReview, runTaskReview, runTestReview, runTokenReview, reviewTokenProjects, streamReader, streamSettingsFile } from '../src/review';
 import { registryValue } from '../src/userVariable';
 
 const at = (minute: number, second = 0) => `2026-12-02T10:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}.000Z`;
@@ -237,6 +237,16 @@ describe("a review of a project's tests", () => {
     await reviewTestProjects(config, [{ project: 'No Such Project 7f3a', review: 'ab12cd34', agentId: 'pc/claude/none' }], async (args) => void started.push(args));
     expect(started).toEqual([]);
     expect(posted[0]).toMatchObject({ path: '/tests/review-launch', body: { status: 'failed', machine: 'pc' } });
+
+    // A review of where its tokens go runs the same way, on its own routes.
+    posted.length = 0;
+    got.length = 0;
+    await runTokenReview(config, 'No Such Project 7f3a', 'ab12cd34', tmpdir(), async () => ({ text: '{"summary": "Mostly rebuilds."}', sessionId: 's1', usd: null, failed: null }));
+    expect(got).toEqual(['/tokens/review-job?project=No%20Such%20Project%207f3a&review=ab12cd34&machine=pc']);
+    expect(posted[0]).toMatchObject({ path: '/tokens/review-answer', body: { answer: { summary: 'Mostly rebuilds.' } } });
+    posted.length = 0;
+    await reviewTokenProjects(config, [{ project: 'No Such Project 7f3a', review: 'ab12cd34', agentId: 'pc/claude/none' }], async (args) => void started.push(args));
+    expect(posted[0]).toMatchObject({ path: '/tokens/review-launch', body: { status: 'failed', machine: 'pc' } });
   });
 });
 

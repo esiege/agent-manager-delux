@@ -237,6 +237,8 @@ export interface ReportInput {
   engine?: RunEngine;
   /** What Agent Manager Delux itself cost in that usage, read from the transcript with it. */
   managerUsage?: ManagerUsage;
+  /** What that usage was, piece by piece (the Token usage subtab), read from the transcript with it. */
+  breakdown?: import('./tokenBreakdown').TokenBreakdown[];
   /** Test runs the agent made since its last report (the Tests tab), read from the transcript with the usage. */
   tests?: import('./testRuns').TestRunInput[];
   /** Skills and MCP servers it used since its last report (the Connectors tab), read from the transcript with the usage. */
@@ -761,6 +763,8 @@ export interface AgentEvent {
   usage?: TokenUsage[] | null;
   /** What Agent Manager Delux itself cost in them. */
   managerUsage?: ManagerUsage | null;
+  /** What those tokens were, per model. */
+  breakdown?: import('./tokenBreakdown').TokenBreakdown[] | null;
   /** The loop the report was a run of. */
   loop?: string | null;
   link: string | null;
@@ -1338,6 +1342,8 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   lockReviews?: import('./lockReview').LockReviewOrder[];
   /** Reviews of a project's tests for this PC to start a reviewer for (agentctl tests review-run). */
   testReviews?: import('./testReview').TestReviewOrder[];
+  /** Reviews of where a project's tokens go for this PC to start a reviewer for (agentctl tokens review-run). */
+  tokenReviews?: import('./tokenReview').TokenReviewOrder[];
   /** Projects whose tasks with no effort points this PC should guess: agentctl tasks estimate, with no window (only with messages on). */
   taskEstimates?: import('./tasks').TaskEstimateOrder[];
   /** Settings for the projects of this PC's sessions: agentctl writes them into each project's .claude/settings.local.json. */
@@ -1453,6 +1459,8 @@ export interface ReportingUsage {
   workType: WorkType | null;
   /** The loop whose run it counted for (Loop.id), when it did. */
   loop?: string | null;
+  /** The effort its replies ran at, where the report's breakdown says. */
+  effort?: string | null;
 }
 
 /** A report of finished work. */

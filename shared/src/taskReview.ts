@@ -151,6 +151,8 @@ export interface TaskProject {
   lockReviews?: import('./lockReview').LockReview[];
   /** Reviews of its tests (testReview.ts), newest first, the latest TEST_REVIEW_LIMITS.reviewsKept. Missing until one is asked. */
   testReviews?: import('./testReview').TestReview[];
+  /** Reviews of where its tokens go (tokenReview.ts), newest first, the latest TOKEN_REVIEW_LIMITS.reviewsKept. Missing until one is asked. */
+  tokenReviews?: import('./tokenReview').TokenReview[];
   /** The person's latest request for a release now (Releases tab), on the project as a game. Missing until one is asked. */
   releaseRequest?: import('./releaseSettings').ReleaseRequest | null;
   /** The agent's posts on the release it's working on (agentctl release progress). */

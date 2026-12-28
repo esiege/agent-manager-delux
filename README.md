@@ -279,7 +279,9 @@ An account can also be a Claude Console API key, saved on each PC the same way. 
 <summary><picture><img src="Docs/assets/tab-reporting.svg" alt="Reporting: Where time and tokens go, by kind of work, project, day and model." width="880" align="top"></picture></summary>
 <br>
 
-Each report has a subtab of its own: Summary, Kind of work, Projects, Models, Loops, Stories, Delux, Cache reads and Computers. The Summary has tokens per minute and the burn rate, the totals, and agent time and tokens per day. Pick a period from 5 minutes to a year, and filter every report to one project or model.
+Each report has a subtab of its own: Summary, Token usage, Kind of work, Projects, Models, Loops, Stories, Delux, Cache reads and Computers. The Summary has tokens per minute and the burn rate, the totals, and agent time and tokens per day. Pick a period from 5 minutes to a year, and filter every report to one project or model.
+
+Token usage shows where every token went. What the tokens were splits them by cause: tools (then each tool, program and kind of file), cache rebuilds and why, starting up, thinking, replies, reminders and prompts. Who used them splits them by project, loop, part of a loop, sub-agent, model, effort, kind of work, story, session, PC, size, day, weekday or hour, and any of those by any other. Review has a fresh, read-only session in the project's folder read the instructions and scripts behind the numbers and suggest how to do the same work with fewer tokens. Each suggestion can go to the project's lead loop, and shows its effect once done.
 
 ![The Reporting tab: tokens per minute, totals, and hours by kind of work.](Docs/screenshots/v2/reporting/reporting.png)
 
@@ -403,7 +405,7 @@ Agent Manager Delux is two parts:
 ## What leaves your PC
 
 The reporter sends:
-- **Session events:** start and end, waiting on you, sub-agents, API failures, and token counts.
+- **Session events:** start and end, waiting on you, sub-agents, API failures, and token counts. The counts are broken down by the tool, the program and the kind of file they went to (`Bash`, `git`, `.ts`): names only, never a path or a command.
 - **Tool activity:** the tool's name and its short description only. It never sends commands, their output, or file contents.
 - **Your prompts,** up to 2,000 characters. Pasted text is replaced with `[pasted text]`, and the server masks anything that looks like a secret. To keep prompts on the PC, set `"prompts": false` in `~/.agent-manager/config.json`.
 - **Git details:** the project's name, the branch, and a link to the commit, built from the repo's remote.

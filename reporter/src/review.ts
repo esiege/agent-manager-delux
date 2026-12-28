@@ -21,6 +21,9 @@ import type {
   TestReviewAnswerInput,
   TestReviewJob,
   TestReviewOrder,
+  TokenReviewAnswerInput,
+  TokenReviewJob,
+  TokenReviewOrder,
   LoopReviewAnswer,
   LoopReviewAnswerInput,
   LoopReviewJob,
@@ -38,6 +41,7 @@ import { findRepoRoot, repoSummary } from './git';
 import { home, paths } from './paths';
 import { get, post, SendError } from './send';
 import { listSessions, readContext } from './sessions';
+import { toolSource } from './tokenBreakdown';
 import { readUserVariable } from './userVariable';
 
 // ---- The heartbeat's side: start a reviewer for each order ----
@@ -89,6 +93,11 @@ export function reviewTestProjects(config: Config, orders: TestReviewOrder[] | u
   return reviewProjects(config, orders, { what: 'test review', launch: '/tests/review-launch', command: 'tests' }, start);
 }
 
+/** The same for reviews of where a project's tokens go: agentctl tokens review-run. */
+export function reviewTokenProjects(config: Config, orders: TokenReviewOrder[] | undefined, start: Start = startReviewer): Promise<void> {
+  return reviewProjects(config, orders, { what: 'token review', launch: '/tokens/review-launch', command: 'tokens' }, start);
+}
+
 /** The same for reviews of a project's locks: agentctl locks review-run. */
 export function reviewLockProjects(config: Config, orders: LockReviewOrder[] | undefined, start: Start = startReviewer): Promise<void> {
   return reviewProjects(config, orders, { what: 'lock review', launch: '/locks/review-launch', command: 'locks' }, start);
@@ -96,8 +105,8 @@ export function reviewLockProjects(config: Config, orders: LockReviewOrder[] | u
 
 async function reviewProjects(
   config: Config,
-  orders: (TaskReviewOrder | LockReviewOrder | TestReviewOrder)[] | undefined,
-  kind: { what: string; launch: string; command: 'tasks' | 'locks' | 'tests' },
+  orders: (TaskReviewOrder | LockReviewOrder | TestReviewOrder | TokenReviewOrder)[] | undefined,
+  kind: { what: string; launch: string; command: 'tasks' | 'locks' | 'tests' | 'tokens' },
   start: Start,
 ): Promise<void> {
   for (const order of orders ?? []) {
@@ -856,6 +865,97 @@ export function runTestReview(config: Config, project: string, review: string, c
       job: () => get<TestReviewJob>(config, `/tests/review-job?${ids}`),
       send: (body) => post<WriteResponse<unknown>>(config, '/tests/review-answer', { project, review, ...(body as Omit<TestReviewAnswerInput, 'project' | 'review'>) }, 20_000),
       evidence: (_job, log) => (log ? `## The project's latest commits (hash, month-day time, subject)\n${log}` : ''),
+    },
+    cwd,
+    ask,
+    readKey,
+  );
+}
+
+// ---- What this PC's transcripts say about a project's tokens ----
+
+/** The project's latest sessions here, this many, and only the end of each. */
+const EVIDENCE_SESSIONS = 12;
+const EVIDENCE_BYTES = 24 * 1024 * 1024;
+
+/** The files read most and the longest outputs in transcript texts: what a token review looks into. Paths and commands stay on this PC. */
+export function tokenEvidence(texts: string[], cwd: string): string {
+  type Row = { times: number; chars: number; largest: number; sessions: Set<number> };
+  const files = new Map<string, Row>();
+  const outputs = new Map<string, Row>();
+  const add = (to: Map<string, Row>, key: string, chars: number, session: number) => {
+    const r = to.get(key) ?? { times: 0, chars: 0, largest: 0, sessions: new Set<number>() };
+    r.times++;
+    r.chars += chars;
+    r.largest = Math.max(r.largest, chars);
+    r.sessions.add(session);
+    to.set(key, r);
+  };
+  texts.forEach((text, session) => {
+    const open = new Map<string, { tool: string; what: string }>();
+    for (const raw of text.split('\n')) {
+      if (!raw.includes('"tool_use"') && !raw.includes('"tool_result"')) continue;
+      let line: DigestLine;
+      try {
+        line = JSON.parse(raw) as DigestLine;
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(line.message?.content)) continue;
+      for (const b of line.message.content as (Block & { content?: unknown })[]) {
+        if (b?.type === 'tool_use' && b.id && b.name) open.set(b.id, { tool: b.name, what: describe(b.name, b.input, cwd) || toolSource(b.name, b.input).replace(/^tool:/, '') });
+        else if (b?.type === 'tool_result' && b.tool_use_id) {
+          const call = open.get(b.tool_use_id);
+          open.delete(b.tool_use_id);
+          if (!call) continue;
+          const chars = toolResultText(b.content).length;
+          if (call.tool === 'Read') add(files, call.what, chars, session);
+          else add(outputs, `${call.tool}: ${call.what}`, chars, session);
+        }
+      }
+    }
+  });
+  const k = (chars: number) => `${(chars / 3000).toFixed(1)}K tokens`;
+  const top = (from: Map<string, Row>) =>
+    [...from]
+      .sort((a, b) => b[1].chars - a[1].chars)
+      .slice(0, 25)
+      .map(([key, r]) => `- ${key}: ${r.times} times in ${r.sessions.size} sessions, about ${k(r.chars)} in all, the longest ${k(r.largest)}`);
+  const parts: string[] = [];
+  if (files.size) parts.push(`Files read, most text first:\n${top(files).join('\n')}`);
+  if (outputs.size) parts.push(`Other tool calls by what came back, longest in all first:\n${top(outputs).join('\n')}`);
+  return parts.length ? `## What the project's latest ${texts.length} sessions on this PC read (from their transcripts, sub-agents' left out)\n${parts.join('\n\n')}` : '';
+}
+
+/** The ends of the project's latest transcripts on this PC. */
+function projectTranscripts(project: string): string[] {
+  const same = (p: string | null | undefined) => (p ?? '').trim().toLowerCase() === project.trim().toLowerCase();
+  const out: string[] = [];
+  for (const s of listSessions().filter((x) => same(x.project)).sort((a, b) => b.startedAt.localeCompare(a.startedAt))) {
+    if (out.length >= EVIDENCE_SESSIONS) break;
+    const file = transcriptOf(s.sessionId);
+    try {
+      if (file) out.push(readTail(file, EVIDENCE_BYTES));
+    } catch {
+      // Gone, or not readable now: the others will do.
+    }
+  }
+  return out;
+}
+
+/**
+ * `agentctl tokens review-run <project> <review> --cwd <folder>`, started by the heartbeat for a
+ * review of where a project's tokens go: the same, with what its transcripts here show and its
+ * recent commits as evidence.
+ */
+export function runTokenReview(config: Config, project: string, review: string, cwd: string, ask = runClaude, readKey: ReadKey = readUserVariable): Promise<void> {
+  const ids = `project=${encodeURIComponent(project)}&review=${encodeURIComponent(review)}&machine=${encodeURIComponent(config.machine)}`;
+  return reviewOnce(
+    {
+      review,
+      job: () => get<TokenReviewJob>(config, `/tokens/review-job?${ids}`),
+      send: (body) => post<WriteResponse<unknown>>(config, '/tokens/review-answer', { project, review, ...(body as Omit<TokenReviewAnswerInput, 'project' | 'review'>) }, 20_000),
+      evidence: (_job, log) => [tokenEvidence(projectTranscripts(project), cwd), log ? `## The project's latest commits (hash, month-day time, subject)\n${log}` : ''].filter(Boolean).join('\n\n'),
     },
     cwd,
     ask,

@@ -7,7 +7,8 @@ import type { ManagerUsage, TokenUsage } from '@agent-manager-delux/shared';
 import { ManagerCounter, type ManagerState, type ManagerStep } from './managerUsage';
 import { scanTestRuns, type LocalTestRun } from './testRuns';
 import { countConnectorUses, countWork } from './connectors';
-import type { ConnectorUseInput, RequestWork } from '@agent-manager-delux/shared';
+import type { ConnectorUseInput, RequestWork, TokenBreakdown } from '@agent-manager-delux/shared';
+import { scanBreakdown, startState, type BreakdownState } from './tokenBreakdown';
 
 /** Only the end of the transcript is read, so a long session costs the same as a short one. */
 const TAIL_BYTES = 512 * 1024;
@@ -181,6 +182,8 @@ export interface UsageRead {
   connectors?: ConnectorUseInput[];
   /** Steps, tool calls and tool errors in the lines read. */
   work?: RequestWork;
+  /** What the tokens were, per model (tokenBreakdown.ts), and what the next read carries on with. */
+  breakdown?: { parts: TokenBreakdown[]; state: BreakdownState };
 }
 
 /**
@@ -188,7 +191,7 @@ export interface UsageRead {
  * agentctl hasn't counted yet) it counts nothing and starts from the end, so history that was
  * never counted, or a resumed session's, isn't counted now as if it just happened.
  */
-export function readUsage(file: string | undefined, offset: number | undefined, subagent = false, manager?: ManagerState): UsageRead | null {
+export function readUsage(file: string | undefined, offset: number | undefined, subagent = false, manager?: ManagerState, before?: BreakdownState | null): UsageRead | null {
   if (!file) return null;
   let fd: number;
   try {
@@ -199,7 +202,7 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
   try {
     const size = fstatSync(fd).size;
     // A shorter file than before was rewritten: start over from its end.
-    if (offset === undefined || offset > size) return { usage: [], offset: size };
+    if (offset === undefined || offset > size) return { usage: [], offset: size, breakdown: { parts: [], state: startState(readTail(file, TAIL_BYTES)) } };
     if (size - offset > USAGE_MAX_BYTES) return { usage: [], offset: size };
     const buf = Buffer.alloc(size - offset);
     readSync(fd, buf, 0, buf.length, offset);
@@ -223,6 +226,13 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
     } catch {
       // Likewise for the Connectors tab.
     }
+    let breakdown: UsageRead['breakdown'];
+    try {
+      const { breakdown: parts, state } = scanBreakdown(lines, subagent, before ?? { last: null, ...(offset === 0 ? { fresh: true } : {}), held: {}, waiting: [] });
+      breakdown = { parts, state };
+    } catch {
+      // And for the Token usage subtab.
+    }
     return {
       usage,
       offset: offset + end,
@@ -232,6 +242,7 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
       ...(tests.length ? { tests } : {}),
       ...(connectors.length ? { connectors } : {}),
       ...(work && (work.steps || work.toolCalls) ? { work } : {}),
+      ...(breakdown ? { breakdown } : {}),
     };
   } catch {
     return null;

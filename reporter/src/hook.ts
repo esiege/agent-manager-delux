@@ -6,6 +6,7 @@ import { mayCommit, promptText, storyFrom, taskFromTool } from './context';
 import { describeTool } from './describe';
 import type { CommitInfo } from './git';
 import type { ManagerState } from './managerUsage';
+import type { BreakdownState } from './tokenBreakdown';
 import { resultFrom } from './result';
 import { runEndFrom } from './runEnd';
 import type { SessionContext, SessionRecord, SubagentRecord } from './sessions';
@@ -80,7 +81,7 @@ export interface PlanContext {
   /** What the transcript says; read at most once per event. */
   transcript: (path: string | undefined) => TranscriptInfo;
   /** The tokens used in a transcript from a byte offset on (transcript.ts readUsage). */
-  usage: (path: string | undefined, offset: number | undefined, subagent?: boolean, manager?: ManagerState) => UsageRead | null;
+  usage: (path: string | undefined, offset: number | undefined, subagent?: boolean, manager?: ManagerState, before?: BreakdownState | null) => UsageRead | null;
   /** Tokens of the Agent Manager Delux section in the CLAUDE.md files a session in `cwd` reads (managerUsage.ts). */
   instructionsTokens?: (cwd: string) => number;
   /** The session's context.json. */
@@ -196,7 +197,7 @@ export function planHook(
   let context = ctx.context;
   let modelChanged = false;
   const testLogs: { id: string; log: string }[] = [];
-  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'managerUsage' | 'loop' | 'loopEnd' | 'engine' | 'tests' | 'connectors' | 'work'> = {};
+  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'managerUsage' | 'breakdown' | 'loop' | 'loopEnd' | 'engine' | 'tests' | 'connectors' | 'work'> = {};
   // A run of a loop (agentctl loop run): what this request uses and finishes counts for the loop.
   // The event that ends the request still carries it, since it carries the request's tokens.
   const loop = ctx.context.loop?.id;
@@ -217,7 +218,7 @@ export function planHook(
       // What the manager itself costs is counted alongside: what it left in the context carries on.
       const fresh = restart || !sameFile;
       const manager = { sectionTokens: ctx.instructionsTokens?.(cwd) ?? 0, carry: fresh ? {} : (context.managerCarry ?? {}), step: fresh ? null : (context.managerStep ?? null) };
-      const read = ctx.usage(input.transcript_path, fresh ? undefined : context.usageOffset, false, manager);
+      const read = ctx.usage(input.transcript_path, fresh ? undefined : context.usageOffset, false, manager, fresh ? null : context.breakdown);
       if (read) {
         if (read.offset !== context.usageOffset || !sameFile) context = { ...context, usagePath: input.transcript_path, usageOffset: read.offset };
         const carry = read.manager ? read.manager.carry : fresh ? undefined : context.managerCarry;
@@ -225,6 +226,8 @@ export function planHook(
         const step = read.manager ? (read.manager.step ?? null) : fresh ? undefined : context.managerStep;
         if (JSON.stringify(step ?? null) !== JSON.stringify(context.managerStep ?? null)) context = { ...context, managerStep: step };
         if (read.usage.length) what.usage = read.usage;
+        if (read.breakdown) context = { ...context, breakdown: read.breakdown.state };
+        if (read.usage.length && read.breakdown?.parts.length) what.breakdown = read.breakdown.parts;
         if (read.manager?.usage) what.managerUsage = read.manager.usage;
         if (read.connectors?.length) what.connectors = read.connectors;
         if (read.work) what.work = read.work;
@@ -380,6 +383,7 @@ export function planHook(
         const stopped = subReport(input.agent_id, input.agent_type, 'stopped', 'Finished');
         const read = ctx.usage(input.agent_transcript_path, 0, true);
         if (read?.usage.length) stopped.report.usage = read.usage;
+        if (read?.usage.length && read.breakdown?.parts.length) stopped.report.breakdown = read.breakdown.parts;
         if (read?.connectors?.length) stopped.report.connectors = read.connectors;
         if (read?.tests?.length) {
           stopped.report.tests = read.tests.map(({ log: _log, ...run }) => run);

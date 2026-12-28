@@ -115,6 +115,11 @@ import {
   type LockReviewAskInput,
   type LockReviewsResponse,
   type LockReviewSuggestionInput,
+  type TokenPartsResponse,
+  type TokenReview,
+  type TokenReviewAskInput,
+  type TokenReviewsResponse,
+  type TokenReviewSuggestionInput,
   type TestReview,
   type TestReviewAskInput,
   type TestReviewsResponse,
@@ -471,6 +476,16 @@ export const api = {
   askLockReview: (input: LockReviewAskInput) => request<LockReviewsResponse & { review: LockReview; delivery: string }>('/locks/review', { method: 'POST', body: input }),
   cancelLockReview: (project: string, review: string) => request<LockReviewsResponse>('/locks/review-cancel', { method: 'POST', body: { project, review } }),
   lockReviewSuggestion: (input: LockReviewSuggestionInput) => request<LockReviewsResponse & { delivery: string }>('/locks/review-suggestion', { method: 'POST', body: input }),
+  tokenParts: (q: { days: number; minutes: number; project: string | null; model: string | null }, signal?: AbortSignal) =>
+    request<TokenPartsResponse>(
+      `/reporting/tokens?${new URLSearchParams({ days: String(q.days), minutes: String(q.minutes), ...(q.project ? { project: q.project } : {}), ...(q.model ? { model: q.model } : {}) })}`,
+      { signal },
+    ),
+  tokenReviews: (project: string, days: number | null, signal?: AbortSignal) =>
+    request<TokenReviewsResponse>(`/tokens/reviews?${new URLSearchParams({ project, ...(days ? { days: String(days) } : {}) })}`, { signal }),
+  askTokenReview: (input: TokenReviewAskInput) => request<TokenReviewsResponse & { review: TokenReview; delivery: string }>('/tokens/review', { method: 'POST', body: input }),
+  cancelTokenReview: (project: string, review: string) => request<TokenReviewsResponse>('/tokens/review-cancel', { method: 'POST', body: { project, review } }),
+  tokenReviewSuggestion: (input: TokenReviewSuggestionInput) => request<TokenReviewsResponse & { delivery: string }>('/tokens/review-suggestion', { method: 'POST', body: input }),
   testReviews: (project: string, signal?: AbortSignal) => request<TestReviewsResponse>(`/tests/reviews?${new URLSearchParams({ project })}`, { signal }),
   askTestReview: (input: TestReviewAskInput) => request<TestReviewsResponse & { review: TestReview; delivery: string }>('/tests/review', { method: 'POST', body: input }),
   cancelTestReview: (project: string, review: string) => request<TestReviewsResponse>('/tests/review-cancel', { method: 'POST', body: { project, review } }),

@@ -107,7 +107,7 @@ import { BUILT_UPDATE_LOG, noticeAfterUpdate, noticeDue, noticeText, parseUpdate
 import { ensureDaemon, runDaemon } from './daemon';
 import { signInReportCommand } from './signin';
 import { approvalsReportCommand } from './approvals';
-import { runLockReview, runReview, runTaskReview, runTestReview } from './review';
+import { runLockReview, runReview, runTaskReview, runTestReview, runTokenReview } from './review';
 import { runChat } from './chat';
 import { runEstimate } from './estimate';
 import { fileSha256, lastAttempt } from './selfupdate';
@@ -2665,6 +2665,13 @@ async function main(argv: string[]): Promise<number> {
           return { agentId: s.agentId, agentName: s.name, project: s.project, story: readContext(s.sessionId).story ?? null };
         });
         return 0;
+      case 'tokens': {
+        // Started by the heartbeat for a review of where a project's tokens go: no session is calling.
+        const [sub, project, review] = positional;
+        if (sub !== 'review-run' || !project || !review || !flags.cwd) throw new UsageError('Usage: agentctl tokens review-run <project> <review id> --cwd <folder>');
+        await runTokenReview(loadConfig(), project, review, flags.cwd);
+        return 0;
+      }
       case 'connectors':
         await connectorsCommand(
           args,

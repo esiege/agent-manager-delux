@@ -75,16 +75,17 @@ const CALL = /^(?:&\s*)?(?:node(?:\.exe)?\s+)?["']?[^\s"']*agentctl(?:\.js)?["']
 const QUIET = /^(?:cd|pushd|popd|set-location|echo|write-host|write-output|true|:|tail|head|grep|select-object|select-string|out-null|out-string|sort|sleep)(?=\s|$)/i;
 
 /** Splits a shell command at ; && || | and new lines, outside quotes. */
-function segments(command: string): string[] {
+export function segments(command: string): string[] {
   const out: string[] = [];
   let cur = '';
   let quote: string | null = null;
   for (let i = 0; i < command.length; i++) {
     const c = command[i]!;
     if (quote) {
-      if (c === quote) quote = null;
-      else if (c === '\\' && quote === '"' && i + 1 < command.length) cur += command[i++]!;
       cur += c;
+      if (c === quote) quote = null;
+      // A character after a backslash is itself, a quote included.
+      else if (c === '\\' && quote === '"' && i + 1 < command.length) cur += command[++i]!;
       continue;
     }
     if (c === '"' || c === "'") {

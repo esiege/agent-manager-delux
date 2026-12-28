@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { readJsonFile, writeJsonFile } from './files';
 import type { LimitsRecord } from './limits';
 import type { ManagerStep } from './managerUsage';
+import type { BreakdownState } from './tokenBreakdown';
 import { paths } from './paths';
 
 export interface SessionRecord {
@@ -87,6 +88,8 @@ export interface SessionContext {
   managerCarry?: Record<string, number>;
   /** The session's latest request, so the next read can tell an extra one the manager caused (managerUsage.ts). */
   managerStep?: ManagerStep | null;
+  /** What its conversation is made of, for the next count of what its tokens were (tokenBreakdown.ts). */
+  breakdown?: BreakdownState;
 }
 
 /**

@@ -109,6 +109,8 @@ import {
   type TaskReviewSuggestionInput,
 } from './taskReview';
 import { TASK_COMMIT_LIMITS, type TaskCommitFile, type TaskCommitInput, type TaskCommitsInput } from './taskCommits';
+import { TOKEN_REVIEW_KINDS, TOKEN_REVIEW_LIMITS, TOKEN_REVIEW_QUESTIONS, type TokenReviewAnswer, type TokenReviewAnswerInput, type TokenReviewAskInput, type TokenReviewLaunchInput, type TokenReviewQuestionId, type TokenReviewSuggestion, type TokenReviewSuggestionInput } from './tokenReview';
+import { CONTEXT_LABELS, TOKEN_BREAKDOWN_LIMITS, TOKEN_SOURCE, emptyBands, type TokenBreakdown } from './tokenBreakdown';
 import { TEST_REVIEW_KINDS, TEST_REVIEW_LIMITS, TEST_REVIEW_QUESTIONS, type TestReviewAnswer, type TestReviewAnswerInput, type TestReviewAskInput, type TestReviewLaunchInput, type TestReviewQuestionId, type TestReviewSuggestion, type TestReviewSuggestionInput } from './testReview';
 
 export type Result<T> = { ok: true; value: T; warnings: string[] } | { ok: false; error: string };
@@ -400,6 +402,7 @@ export function validateReport(body: unknown): Result<ReportInput> {
     const usage = rawUsage === undefined || rawUsage === null ? undefined : readUsage(rawUsage);
     const rawManager = r.get('managerUsage');
     const managerUsage = rawManager === undefined || rawManager === null ? undefined : readManagerUsage(rawManager);
+    const breakdown = readBreakdown(r.get('breakdown'));
     const rawEngine = r.get('engine');
     let engine: ReportInput['engine'];
     if (rawEngine && typeof rawEngine === 'object' && !Array.isArray(rawEngine)) {
@@ -442,6 +445,7 @@ export function validateReport(body: unknown): Result<ReportInput> {
     if (loopEnd && loop !== undefined) value.loopEnd = loopEnd;
     if (usage?.length) value.usage = usage;
     if (managerUsage && (managerUsage.requests > 0 || managerUsage.sources.length > 0)) value.managerUsage = managerUsage;
+    if (breakdown.length && value.usage) value.breakdown = breakdown;
     if (engine) value.engine = engine;
     if (tests?.length) value.tests = tests;
     if (connectors?.length) value.connectors = connectors;
@@ -2127,6 +2131,97 @@ export function validateTestReviewSuggestion(body: unknown): Result<TestReviewSu
   }));
 }
 
+function tokenReviewAnswer(raw: Record<string, unknown>, warnings: string[]): TokenReviewAnswer {
+  return {
+    summary: reviewText(raw.summary, 'answer.summary', warnings),
+    working: reviewItems(raw.working, 'working', warnings),
+    notWorking: reviewItems(raw.notWorking, 'notWorking', warnings),
+    issues: reviewItems(raw.issues, 'issues', warnings, true),
+    suggestions: reviewList(raw.suggestions, 'suggestions', LIMITS.loopReviewSuggestions, warnings).map((obj, i) => {
+      const at = `answer.suggestions[${i}]`;
+      const out: TokenReviewSuggestion = { text: reviewText(obj.text, `${at}.text`, warnings) };
+      const why = optionalReviewText(obj.why, `${at}.why`, warnings);
+      if (why) out.why = why;
+      const saves = optionalReviewText(obj.saves, `${at}.saves`, warnings);
+      if (saves) out.saves = saves.slice(0, 200);
+      const effort = oneOfOr(obj.effort, LOOP_REVIEW_EFFORTS);
+      if (effort) out.effort = effort;
+      const kind = oneOfOr(obj.kind, TOKEN_REVIEW_KINDS);
+      if (kind) out.kind = kind;
+      if (Array.isArray(obj.loops)) {
+        const loops = obj.loops.filter((n): n is string => typeof n === 'string' && n.trim().length > 0 && n.length <= LIMITS.loopNameLength).map((n) => n.trim());
+        if (loops.length) out.loops = [...new Set(loops)].slice(0, 10);
+      }
+      const refs = reviewRefs(obj.refs, at, warnings);
+      if (refs) out.refs = refs;
+      const undoes = typeof obj.undoes === 'string' ? obj.undoes.trim().slice(0, 20) : '';
+      if (undoes) out.undoes = undoes;
+      return out;
+    }),
+    answers: reviewList(raw.answers, 'answers', 30, warnings).map((a, i) => {
+      const at = `answer.answers[${i}]`;
+      const out: TokenReviewAnswer['answers'][number] = { question: reviewText(a.question, `${at}.question`, warnings), answer: reviewText(a.answer, `${at}.answer`, warnings) };
+      const refs = reviewRefs(a.refs, at, warnings);
+      if (refs) out.refs = refs;
+      return out;
+    }),
+  };
+}
+
+export function validateTokenReviewAsk(body: unknown): Result<TokenReviewAskInput> {
+  return run(body, "a review of a project's token usage", (r) => {
+    const known = TOKEN_REVIEW_QUESTIONS.map((q) => q.id) as string[];
+    const questions = r.get('questions') === undefined ? [] : r.array('questions');
+    for (const q of questions) {
+      if (typeof q !== 'string' || !known.includes(q)) throw new Invalid(`questions must be from: ${known.join(', ')}`);
+    }
+    const value: TokenReviewAskInput = { project: taskProject(r, true)!, questions: [...new Set(questions as TokenReviewQuestionId[])] };
+    const extra = r.optionalString('extra', TOKEN_REVIEW_LIMITS.extraLength)?.trim();
+    if (extra) value.extra = extra;
+    const days = r.optionalInt('days', 1, 90);
+    if (days !== undefined) value.days = days;
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+/** With a machine key: the reviewer answers a project's token review, or gave up. */
+export function validateTokenReviewAnswer(body: unknown): Result<TokenReviewAnswerInput> {
+  return run(body, "the answer to a review of a project's token usage", (r) => {
+    const value: TokenReviewAnswerInput = { project: taskProject(r, true)!, review: r.requiredString('review', 64) };
+    const answer = r.optionalObject('answer');
+    if (answer) value.answer = tokenReviewAnswer(answer, r.warnings);
+    const failed = r.optionalString('failed', 2000, { truncate: true })?.trim();
+    if (failed) value.failed = failed;
+    Object.assign(value, reviewRunExtras(r));
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+export function validateTokenReviewLaunch(body: unknown): Result<TokenReviewLaunchInput> {
+  return run(body, "the start of a review of a project's token usage", (r) => {
+    const value: TokenReviewLaunchInput = {
+      project: taskProject(r, true)!,
+      review: r.requiredString('review', 64),
+      machine: r.requiredString('machine', LIMITS.idLength),
+      status: r.oneOf('status', ['started', 'failed'] as const, true)!,
+    };
+    const reason = r.optionalString('reason', 500, { truncate: true })?.trim();
+    if (reason) value.reason = reason;
+    return value;
+  });
+}
+
+export function validateTokenReviewSuggestion(body: unknown): Result<TokenReviewSuggestionInput> {
+  return run(body, 'a token review suggestion', (r) => ({
+    project: taskProject(r, true)!,
+    review: r.requiredString('review', 64),
+    index: r.optionalInt('index', 0, LIMITS.loopReviewSuggestions - 1) ?? 0,
+    action: r.oneOf('action', ['do', 'skip', 'reset'] as const, true)!,
+  }));
+}
+
 export function validateTaskProjectComment(body: unknown): Result<TaskProjectCommentInput> {
   return run(body, 'a comment on a project', (r) => {
     const text = r.requiredString('text', TASK_REVIEW_LIMITS.commentLength).trim();
@@ -2149,6 +2244,29 @@ export function validateTaskProjectReply(body: unknown): Result<TaskProjectReply
     ignoreExtra(r);
     return value;
   });
+}
+
+/** What a report's tokens were, per model. It never fails a report: what isn't one is dropped. */
+function readBreakdown(raw: unknown): TokenBreakdown[] {
+  if (!Array.isArray(raw)) return [];
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(1_000_000_000_000, Math.round(v)) : 0);
+  const out: TokenBreakdown[] = [];
+  for (const b of raw.slice(0, LIMITS.usageModels)) {
+    if (!isObject(b) || typeof b.model !== 'string' || !b.model || b.model.length > LIMITS.nameLength) continue;
+    const bands = emptyBands();
+    if (Array.isArray(b.bands)) {
+      b.bands.slice(0, CONTEXT_LABELS.length).forEach((x: unknown, i: number) => {
+        if (isObject(x)) bands[i] = { requests: n(x.requests), tokens: n(x.tokens), cacheReads: n(x.cacheReads) };
+      });
+    }
+    const sources = (Array.isArray(b.sources) ? b.sources : []).slice(0, TOKEN_BREAKDOWN_LIMITS.sources).flatMap((s: unknown) =>
+      isObject(s) && typeof s.source === 'string' && TOKEN_SOURCE.test(s.source)
+        ? [{ source: s.source, calls: n(s.calls), written: n(s.written), added: n(s.added), reread: n(s.reread), largest: n(s.largest) }]
+        : [],
+    );
+    if (sources.length) out.push({ model: b.model, effort: typeof b.effort === 'string' && /^[a-z]{2,10}$/.test(b.effort) ? b.effort : null, requests: n(b.requests), bands, sources });
+  }
+  return out;
 }
 
 /** A report's steps, tool calls and tool errors; anything else is dropped. */

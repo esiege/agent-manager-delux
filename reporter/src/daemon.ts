@@ -20,7 +20,7 @@ import { askForApprovals } from './approvals';
 import { pingAccounts } from './ping';
 import { applyProjectSettings, clearProjectSettingsAcks, pendingProjectSettingsAcks } from './projectSettings';
 import { installConnectors } from './connectorsCmd';
-import { reviewLockProjects, reviewTestProjects, reviewLoops, reviewTaskProjects } from './review';
+import { reviewLockProjects, reviewTestProjects, reviewLoops, reviewTaskProjects, reviewTokenProjects } from './review';
 import { estimateTaskProjects } from './estimate';
 import { post } from './send';
 import { measureSystem } from './system';
@@ -179,6 +179,8 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   if (res.lockReviews?.length) await reviewLockProjects(config, res.lockReviews);
   // And of a project's tests.
   if (res.testReviews?.length) await reviewTestProjects(config, res.testReviews);
+  // And of where a project's tokens go.
+  if (res.tokenReviews?.length) await reviewTokenProjects(config, res.tokenReviews);
   // Tasks of a project this PC has sessions of came in without effort points: guess them here.
   if (res.taskEstimates?.length) await estimateTaskProjects(config, res.taskEstimates);
   // Skills, plugins and MCP servers asked for on the Connectors tab (by the owner, the chat or an agent).

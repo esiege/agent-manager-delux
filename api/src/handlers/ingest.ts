@@ -38,6 +38,7 @@ import { linkTaskToWork, recordTaskEngines, startTaskForStory } from './tasks';
 import { deliverProjectComments, taskReviewOrdersSafe } from './taskProjects';
 import { lockReviewOrdersSafe } from './lockReviews';
 import { testReviewOrdersSafe } from './testReviews';
+import { tokenReviewOrdersSafe } from './tokenReviews';
 import { taskEstimateOrdersSafe } from './taskPoints';
 import { withHeldLocks } from './testRuns';
 
@@ -216,6 +217,7 @@ export const report: Handler = async (req, ctx) => {
     ...(input.workType !== undefined ? { workType: input.workType } : {}),
     ...(input.usage ? { usage: input.usage } : {}),
     ...(input.managerUsage ? { managerUsage: input.managerUsage } : {}),
+    ...(input.breakdown ? { breakdown: input.breakdown } : {}),
     ...(input.loop ? { loop: input.loop } : {}),
     link: input.link ?? null,
     details: input.details && Object.keys(input.details).length ? input.details : null,
@@ -366,6 +368,7 @@ export const heartbeat: Handler = async (req, ctx) => {
   const taskReviews = await taskReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
   const lockReviews = await lockReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
   const testReviews = await testReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
+  const tokenReviews = await tokenReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
   // Projects this PC has sessions of guess their tasks' points here.
   const taskEstimates = await taskEstimateOrdersSafe(ctx, input.machine, known.map((a) => a.project), Boolean(input.test));
   const newLoops = await loopStartOrdersFor(ctx, input.machine, Boolean(input.test));
@@ -387,6 +390,7 @@ export const heartbeat: Handler = async (req, ctx) => {
     ...(taskReviews.length ? { taskReviews } : {}),
     ...(lockReviews.length ? { lockReviews } : {}),
     ...(testReviews.length ? { testReviews } : {}),
+    ...(tokenReviews.length ? { tokenReviews } : {}),
     ...(taskEstimates.length ? { taskEstimates } : {}),
     ...(projectSettings.length ? { projectSettings } : {}),
     ...(newLoops.length ? { newLoops } : {}),

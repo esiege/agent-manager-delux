@@ -3,15 +3,18 @@
 
 import {
   REPORTING_MAX_DAYS,
+  addBreakdowns,
   type Agent,
   type ReportingAgent,
   type ReportingResponse,
   type ReportingResult,
   type ReportingTurn,
   type ReportingUsage,
+  type TokenBreakdown,
+  type TokenPartsResponse,
 } from '@agent-manager-delux/shared';
 import { requireOwner } from '../auth';
-import { HttpError, ok, query, type Handler } from '../http';
+import { HttpError, ok, query, type Ctx, type Handler } from '../http';
 
 const DEFAULT_DAYS = 30;
 /** Enough of the prompt to sort the work by; the full one is on the agent's page. */
@@ -51,13 +54,56 @@ export function dedupeUsage<T extends Pick<ReportingUsage, 'agentId' | 'at' | 'u
   return out;
 }
 
+/** What a report's tokens were, with whose they are. */
+export interface AgentBreakdown {
+  agentId: string;
+  at: string;
+  breakdown: TokenBreakdown[];
+}
+
 export const reporting: Handler = async (req, ctx) => {
   requireOwner(req, ctx);
+  return ok((await reportingData(ctx, daysOf(req))).body);
+};
+
+function daysOf(req: Parameters<Handler>[0]): number {
   const daysParam = query(req).get('days');
   const days = daysParam === null ? DEFAULT_DAYS : Number(daysParam);
   if (!Number.isInteger(days) || days < 1 || days > REPORTING_MAX_DAYS) {
     throw new HttpError(400, `days must be a whole number from 1 to ${REPORTING_MAX_DAYS}`);
   }
+  return days;
+}
+
+/** The project a report's work counts for: the agent's, else its session's. */
+export function projectLookup(agents: readonly ReportingAgent[]): (agentId: string) => string | null {
+  const by = new Map(agents.map((a) => [a.id, a]));
+  return (id) => by.get(id)?.project ?? by.get(by.get(id)?.parentId ?? '')?.project ?? null;
+}
+
+/**
+ * GET /api/v1/reporting/tokens?days=&minutes=&project=&model=, as the owner: what the period's tokens
+ * were (tools, cache rebuilds, starting up, ...), added up here since there are many.
+ */
+export const reportingTokens: Handler = async (req, ctx) => {
+  requireOwner(req, ctx);
+  const params = query(req);
+  const days = daysOf(req);
+  const minutes = params.get('minutes') === null ? days * 1440 : Number(params.get('minutes'));
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > days * 1440) throw new HttpError(400, 'minutes must be a whole number, within the days');
+  const { body, breakdowns } = await reportingData(ctx, days);
+  const since = Date.parse(body.now) - minutes * 60_000;
+  const project = params.get('project');
+  const projectOf = projectLookup(body.agents);
+  const kept = breakdowns.filter((b) => Date.parse(b.at) > since && (!project || projectOf(b.agentId) === project));
+  // A point an hour, or a day past two weeks; a minute's on the shortest periods.
+  const step = minutes <= 60 ? 60_000 : minutes <= 14 * 1440 ? 3_600_000 : 86_400_000;
+  const res: TokenPartsResponse = { now: body.now, parts: addBreakdowns(kept, params.get('model'), step) };
+  return ok(res);
+};
+
+/** The last `days` as the Reporting tab reads them, and what the reports' tokens were. */
+export async function reportingData(ctx: Ctx, days: number): Promise<{ body: ReportingResponse; breakdowns: AgentBreakdown[] }> {
 
   const now = ctx.now();
   const since = new Date(now.getTime() - days * 86_400_000).toISOString();
@@ -66,6 +112,7 @@ export const reporting: Handler = async (req, ctx) => {
   const turns: ReportingTurn[] = [];
   const usage: ReportingUsage[] = [];
   const results: ReportingResult[] = [];
+  const breakdowns = new Map<string, AgentBreakdown>();
   for (const e of events) {
     if (e.type === 'turn' && e.turn) {
       turns.push({
@@ -89,7 +136,9 @@ export const reporting: Handler = async (req, ctx) => {
       });
     }
     if (e.usage?.length || e.managerUsage) {
-      usage.push({ agentId: e.agentId, at: e.at, usage: e.usage ?? [], ...(e.managerUsage ? { manager: e.managerUsage } : {}), story: e.story ?? null, workType: e.workType ?? null, ...(e.loop ? { loop: e.loop } : {}) });
+      const effort = e.breakdown?.find((b) => b.effort)?.effort;
+      if (e.breakdown?.length) breakdowns.set(`${e.agentId}\n${e.at}`, { agentId: e.agentId, at: e.at, breakdown: e.breakdown });
+      usage.push({ agentId: e.agentId, at: e.at, ...(effort ? { effort } : {}), usage: e.usage ?? [], ...(e.managerUsage ? { manager: e.managerUsage } : {}), story: e.story ?? null, workType: e.workType ?? null, ...(e.loop ? { loop: e.loop } : {}) });
     }
   }
 
@@ -125,5 +174,6 @@ export const reporting: Handler = async (req, ctx) => {
     usage: deduped,
     results,
   };
-  return ok(body);
-};
+  // Only the reports kept: one sent twice counts once here too.
+  return { body, breakdowns: deduped.flatMap((u) => breakdowns.get(`${u.agentId}\n${u.at}`) ?? []) };
+}

@@ -38,6 +38,7 @@ import {
   IconCategory,
   IconChevronDown,
   IconChevronRight,
+  IconCoins,
   IconDatabase,
   IconDeviceDesktop,
   IconFlame,
@@ -56,6 +57,7 @@ import { useComputers } from '../components/ComputerUsage';
 import { Computers } from '../components/Computers';
 import { LoopCosts } from '../components/LoopCosts';
 import { DataTable } from '../components/DataTable';
+import { TokenUsage } from '../components/TokenUsage';
 import { PageHeader } from '../components/PageHeader';
 import { ReviewExportButton } from '../components/ReviewExport';
 import { SortTh, useTableSort, type TableSort } from '../components/SortTh';
@@ -102,6 +104,7 @@ const DEFAULT_PERIOD = '43200';
  */
 const VIEWS = [
   { value: 'summary', label: 'Summary', icon: IconLayoutDashboard },
+  { value: 'tokens', label: 'Token usage', icon: IconCoins },
   { value: 'work', label: 'Kind of work', icon: IconCategory },
   { value: 'projects', label: 'Projects', icon: IconFolder },
   { value: 'models', label: 'Models', icon: IconBrain },
@@ -1330,6 +1333,7 @@ export function ReportingPage() {
                   <TimeOverTime report={report} />
                 </>
               )}
+              {view === 'tokens' && <TokenUsage data={data} project={project} model={model} minutes={minutes} days={days} period={period.text} />}
               {view === 'work' && (
                 <>
                   <TimeByType report={report} />
