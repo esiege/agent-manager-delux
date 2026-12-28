@@ -396,7 +396,7 @@ node "$HOME/.agent-manager/agentctl.js" release "v0.20.0"   --url https://github
 
 **Which version, and when.** The person sets each project's release settings on the Releases tab (or one set for every project). Before you ship, run `agentctl release plan` (`--game`, `--product` as above; `--json` for scripts). It prints:
 
-- **The cadence** and whether a release is **due**: *when the person says* (never due by itself), *on a schedule* (days and a time in a time zone: due once a scheduled time passed since the last release and something was finished since), or *after finished stories* (due once that many are finished since the last release).
+- **The cadence** and whether a release is **due**: *when the person says* (never due by itself), *on a schedule* (days and a time in a time zone: due once a scheduled time passed since the last release and something was finished since; a release earlier the same day counts as that day's), or *after finished stories* (due once that many are finished since the last release).
 - **The next version**, by Semantic Versioning's MAJOR.MINOR.PATCH: MAJOR is the person's, so never raise it; MINOR goes up (PATCH back to 0) when enough stories are finished since the last release; anything smaller raises PATCH. A finished story is one you named with `agentctl story` and finished with a commit (or `agentctl done`); finished work without a story counts as one.
 - **A critical fix's version**, when the person allows fixes between scheduled releases: ship it as that patch.
 
