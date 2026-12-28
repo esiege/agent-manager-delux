@@ -100,6 +100,33 @@ describe('what a task ran at', () => {
   });
 });
 
+describe("a task's level", () => {
+  const task = async () => (await list()).tasks[0]!;
+
+  it("is the person's to pick, and later changes keep it", async () => {
+    await save({ title: 'Snow', points: 8 });
+    const res = await save({ key: 'T-1', level: 'light', note: 'x' });
+    expect((res.body as TaskWriteResponse).warnings.join()).toContain("person's to pick");
+    expect((await task()).level).toBeUndefined();
+    await call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project: 'Twisted Vanworld', key: 'T-1', level: 'light' } });
+    await save({ key: 'T-1', points: 13, status: 'doing' });
+    expect((await task()).level).toBe('light');
+    await call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project: 'Twisted Vanworld', key: 'T-1', level: null } });
+    expect((await task()).level).toBeUndefined();
+  });
+
+  it('knows how often it came back after being done, and what its sub-agents ran at', async () => {
+    await save({ title: 'Snow', points: 3 });
+    for (const status of ['doing', 'done', 'doing', 'done', 'new']) await save({ key: 'T-1', status });
+    expect((await task()).reopens).toBe(2);
+    const send = (body: Record<string, unknown>) => call(report, 'POST', '/api/v1/report', { key, body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', ...body } });
+    await send({ state: 'working', story: 'T-1: Snow', storySet: true });
+    const breakdown = [{ model: 'claude-opus-5-6', effort: 'high', requests: 1, bands: [], sources: [{ source: 'tool:Read:.ts', calls: 1, written: 1, added: 1, reread: 0, largest: 1 }] }];
+    for (const id of ['a', 'b']) await send({ agentId: `${SESSION}/${id}`, parentId: SESSION, name: 'task-heavy', state: 'stopped', breakdown, usage: [{ model: 'claude-opus-5-6', input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }] });
+    expect((await task()).ranAt).toEqual([{ agent: 'task-heavy', model: 'claude-opus-5-6', effort: 'high' }]);
+  });
+});
+
 describe('tasks', () => {
   it("adds tasks to the agent's project with the next free key, and lists them without bodies", async () => {
     const first = await save({ title: 'Snow on the roofs', body: '## Why\nIt is winter.', type: 'feature' });

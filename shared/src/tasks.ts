@@ -373,6 +373,12 @@ export interface Task {
   points?: TaskPoints | null;
   /** The points are the estimator's guess from the title and description; set by someone, this goes. */
   pointsGuessed?: boolean;
+  /** The level the person picked (taskLevel.ts). Missing: the suggested one. */
+  level?: import('./taskLevel').TaskLevel;
+  /** Times it was done and then opened again. Missing: none, or not since this was kept. */
+  reopens?: number;
+  /** What sub-agents that worked it ran at, each type, model and effort once. */
+  ranAt?: { agent: string; model: string; effort: string | null }[];
   /**
    * Pictures (or clips) the person attached, oldest first, at most TASK_LIMITS.media: GET
    * /tasks/media gives each, and agentctl tasks show saves them. Not in lists.
@@ -460,6 +466,8 @@ export interface TaskInput {
   priority?: TaskPriority | null;
   /** Effort points: 1, 2, 3, 5, 8 or 13 (another number goes up to the next). New tasks should say. */
   points?: TaskPoints | null;
+  /** The person's pick of its level; null goes back to the suggested one. Only the owner's counts. */
+  level?: import('./taskLevel').TaskLevel | null;
   /**
    * Keys of the project's tasks to relate it to, and to unrelate it from (TaskSummary.related); its
    * other relations stay. Each link is kept on both tasks.

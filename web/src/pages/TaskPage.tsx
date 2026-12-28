@@ -6,6 +6,11 @@
 import {
   TASK_LIMITS,
   TASK_POINTS,
+  TASK_LEVELS,
+  TASK_LEVEL_ENGINE,
+  TASK_LEVEL_LABEL,
+  suggestedLevel,
+  type TaskLevel,
   TASK_POINTS_ABOUT,
   TASK_PRIORITIES,
   TASK_PRIORITY_LABEL,
@@ -395,7 +400,7 @@ export function TaskPage() {
 
   const [holding, setHolding] = useState(false);
 
-  async function save(change: Partial<Pick<Task, 'title' | 'body' | 'group' | 'type' | 'note' | 'status' | 'priority' | 'points'>>, done?: string) {
+  async function save(change: Partial<Pick<Task, 'title' | 'body' | 'group' | 'type' | 'note' | 'status' | 'priority' | 'points' | 'level'>>, done?: string) {
     if (!task) return;
     setSaving(true);
     try {
@@ -695,6 +700,24 @@ export function TaskPage() {
                       A guess from its title and description. Pick the points it is to replace it.
                     </Text>
                   )}
+                </Detail>
+                <Detail label="Level">
+                  <Select
+                    aria-label="Level"
+                    size="xs"
+                    data={[
+                      { value: '', label: `Suggested: ${TASK_LEVEL_LABEL[suggestedLevel(task).level]}` },
+                      ...TASK_LEVELS.map((l) => ({ value: l, label: `${TASK_LEVEL_LABEL[l]} · ${TASK_LEVEL_ENGINE[l].label}` })),
+                    ]}
+                    value={task.level ?? ''}
+                    disabled={saving}
+                    allowDeselect={false}
+                    onChange={(v) => v !== null && v !== (task.level ?? '') && save({ level: (v || null) as TaskLevel })}
+                  />
+                  <Text size="xs" c="dimmed" mt={4}>
+                    {task.level ? 'You picked it: it stays until you change it.' : `${TASK_LEVEL_LABEL[suggestedLevel(task).level]} because ${suggestedLevel(task).why}.`}
+                    {task.ranAt?.length ? ` Its sub-agents ran on ${[...new Set(task.ranAt.map((e) => `${e.model}${e.effort ? ` at ${e.effort} effort` : ''}`))].join(', ')}.` : ''}
+                  </Text>
                 </Detail>
                 <Detail label="On it now">
                   {sessions.length > 0 ? (

@@ -54,6 +54,9 @@ import {
   type TasksResponse,
   type TaskWriteResponse,
   type WorkResult,
+  isOpenStatus,
+  reopensIn,
+  type TokenBreakdown,
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req } from '../http';
@@ -137,8 +140,10 @@ function withStatus(task: Task, status: TaskStatus, who: Who, note: string | nul
   const history = [...task.history, { at, status, by: who.by, ...(note ? { note } : {}) }].slice(-TASK_LIMITS.historyKept);
   // A change made here has its own date: the task is no longer one imported done without one.
   const { importedDone: _dated, ...rest } = task;
+  const back = task.status === 'done' && isOpenStatus(status) ? (task.reopens ?? reopensIn(task.history)) + 1 : 0;
   return {
     ...rest,
+    ...(back ? { reopens: back } : {}),
     status,
     history,
     startedAt: status === 'doing' ? at : task.startedAt,
@@ -206,6 +211,9 @@ export function applyInput(existing: Task | null, project: string, key: string, 
     keyName: existing ? existing.keyName : who.keyName,
     ...(existing?.comments ? { comments: existing.comments, commentCount: existing.commentCount, openComments: existing.openComments } : {}),
     ...(existing?.engines ? { engines: existing.engines } : {}),
+    ...(existing?.reopens ? { reopens: existing.reopens } : {}),
+    ...(existing?.ranAt ? { ranAt: existing.ranAt } : {}),
+    ...((input.level !== undefined ? input.level : existing?.level) ? { level: (input.level ?? existing?.level)! } : {}),
     ...(existing?.rating ? { rating: existing.rating } : {}),
     ...(existing?.importedDone !== undefined ? { importedDone: existing.importedDone } : {}),
     ...(existing?.media?.length ? { media: existing.media, mediaCount: existing.media.length } : {}),
@@ -248,7 +256,7 @@ function relatedOf(existing: Task | null, key: string, input: Pick<TaskInput, 'r
 
 /** Whether a change would alter anything people see (who and when aside). */
 function sameTask(a: Task, b: Task): boolean {
-  const fields: (keyof Task)[] = ['title', 'body', 'status', 'type', 'group', 'source', 'note', 'createdAt', 'doneAt', 'importedDone', 'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed'];
+  const fields: (keyof Task)[] = ['title', 'body', 'status', 'type', 'group', 'source', 'note', 'createdAt', 'doneAt', 'importedDone', 'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed', 'level'];
   return fields.every((f) => (a[f] ?? null) === (b[f] ?? null)) && (a.related ?? []).join() === (b.related ?? []).join();
 }
 
@@ -410,6 +418,10 @@ export const saveTask: Handler = async (req, ctx) => {
   const { who, agent } = await caller(req, ctx, input.agentId);
   const project = input.project ?? agent?.project ?? null;
   if (!project) return fail(400, 'project is required: the game or app the task belongs to (agentctl tasks takes --game)');
+  if (input.level !== undefined && who.by !== 'owner') {
+    delete input.level;
+    result.warnings.push('level is the person\'s to pick, on the Tasks tab; it was left as it is');
+  }
 
   const at = ctx.now().toISOString();
   let key = input.key;
@@ -869,6 +881,24 @@ export async function recordTaskEngines(ctx: Ctx, project: string | null, story:
       // The task keeps what it had.
     }
   }
+}
+
+/** Kinds of sub-agent run kept on a task, at most. */
+const RAN_AT_KEPT = 12;
+
+/**
+ * A sub-agent stopped: the task its session was on keeps the type, model and effort it ran at, so
+ * the suggested levels can be checked against what happened. Best effort.
+ */
+export async function recordTaskSubAgent(ctx: Ctx, sub: Pick<Agent, 'name' | 'project' | 'parentId'>, breakdown: readonly Pick<TokenBreakdown, 'model' | 'effort'>[]): Promise<void> {
+  const session = sub.parentId ? await ctx.store.getAgent(sub.parentId) : null;
+  const key = taskKeyOf(session?.story ?? null);
+  if (!key || !session?.project) return;
+  const task = await ctx.store.getTask(taskId(session.project, key));
+  if (!task || isFinished(task.status)) return;
+  const had = task.ranAt ?? [];
+  const added = breakdown.map((b) => ({ agent: sub.name, model: b.model, effort: b.effort })).filter((e) => !had.some((x) => x.agent === e.agent && x.model === e.model && x.effort === e.effort));
+  if (added.length) await ctx.store.putTask({ ...task, ranAt: [...had, ...added].slice(-RAN_AT_KEPT) });
 }
 
 // ---- Comments ----

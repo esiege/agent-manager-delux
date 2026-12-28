@@ -2,6 +2,7 @@
 // Small mistakes that lose nothing important (too long, unknown fields) are warnings.
 
 import { readSessionStart } from './startup';
+import { TASK_LEVELS, type TaskLevel } from './taskLevel';
 import type { ProjectSettingsAck } from './projectSettings';
 import { readTestRuns } from './testRuns';
 import { readConnectorUses } from './connectors';
@@ -1645,6 +1646,12 @@ function taskFields(r: Reader, value: TaskInput): TaskInput {
     const parsed = taskPointsOf(points);
     if (!parsed) throw new Invalid(`${r.where('points')} must be effort points: ${TASK_POINTS.join(', ')}`);
     value.points = parsed;
+  }
+  const level = r.get('level');
+  if (level === null || level === '') value.level = null;
+  else if (level !== undefined) {
+    if (!(TASK_LEVELS as readonly unknown[]).includes(level)) throw new Invalid(`${r.where('level')} must be one of ${TASK_LEVELS.join(', ')}, or null for the suggested one`);
+    value.level = level as TaskLevel;
   }
   const commitUrl = r.optionalString('commitUrl', TASK_LIMITS.commitUrlLength);
   if (commitUrl !== undefined) {

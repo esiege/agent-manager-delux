@@ -4,7 +4,7 @@
 import { Anchor, Button, Group, Indicator, Modal, SegmentedControl, Select, Stack, Switch, Text, ThemeIcon, Tooltip } from '@mantine/core';
 import { IconCpu, IconInfoCircle } from '@tabler/icons-react';
 import { useState } from 'react';
-import { SUBS_AT_ONCE, SUB_CALLS, BALANCED_COMPACT_AT, COMPACT_BETWEEN, LOOP_COMPACT_AT, LOOP_EFFORTS, LOOP_MODELS, compactAtOf, describeLoopRunSettings, effortTestNow, type LoopCompactMode, type LoopEffort, type LoopRunSettings, type LoopView } from '@agent-manager-delux/shared';
+import { TASK_LEVELS, TASK_LEVEL_ENGINE, TASK_LEVEL_LABEL, SUBS_AT_ONCE, SUB_CALLS, BALANCED_COMPACT_AT, COMPACT_BETWEEN, LOOP_COMPACT_AT, LOOP_EFFORTS, LOOP_MODELS, compactAtOf, describeLoopRunSettings, effortTestNow, type LoopCompactMode, type LoopEffort, type LoopRunSettings, type LoopView } from '@agent-manager-delux/shared';
 import { lastEngines, sameModel, switchedModel } from '../lib/loopModel';
 
 const DEFAULT = '';
@@ -255,6 +255,18 @@ export function LoopRunSettingsFields({
         value={value.subCalls ? String(value.subCalls) : DEFAULT}
         onChange={(v) => set({ subCalls: v ? Number(v) : null })}
       />
+      <div>
+        <Switch
+          size="xs"
+          label="Run each task at its level"
+          disabled={disabled}
+          checked={value.taskLevels === true}
+          onChange={(e) => set({ taskLevels: e.currentTarget.checked || null })}
+        />
+        <Text size="xs" c="dimmed" mt={2}>
+          Each task goes to a sub-agent with the model and effort its level needs ({TASK_LEVELS.map((l) => `${TASK_LEVEL_LABEL[l]}: ${TASK_LEVEL_ENGINE[l].label}`).join('; ')}). You see and change a task's level on the Tasks tab. Work the loop does itself, such as 1-point tasks, still runs on the model picked above.
+        </Text>
+      </div>
     </Stack>
   );
 }
@@ -274,7 +286,7 @@ export function runSettingsPending(loop: LoopView): boolean {
   const engines = lastEngines(loop);
   if (s && (s.model || s.effort) && engines) {
     if (!engines.every((e) => (!s.model || sameModel(s.model, e.model)) && (!s.effort || e.effort === s.effort))) return true;
-    if (s.fastMode == null && compactAtOf(s) === null && s.compactSubsAt == null && s.subsAtOnce == null && s.subCalls == null) return false;
+    if (s.fastMode == null && compactAtOf(s) === null && s.compactSubsAt == null && s.subsAtOnce == null && s.subCalls == null && !s.taskLevels) return false;
   }
   return stamped;
 }
@@ -358,7 +370,7 @@ export function LoopRunSettingsButton({
   const pairChanged = (pair?.join() ?? null) !== (test?.efforts.join() ?? null);
   /** What would be saved differs from what is. While it alternates, the effort is the test's. */
   const changed = () => {
-    const as = (s: LoopRunSettings | null | undefined) => JSON.stringify([s?.model ?? null, pair ? null : (s?.effort ?? null), s?.fastMode ?? null, s?.compactAt ?? null, s?.compactSubsAt ?? null, s?.compact ?? null, s?.subsAtOnce ?? null, s?.subCalls ?? null]);
+    const as = (s: LoopRunSettings | null | undefined) => JSON.stringify([s?.model ?? null, pair ? null : (s?.effort ?? null), s?.fastMode ?? null, s?.compactAt ?? null, s?.compactSubsAt ?? null, s?.compact ?? null, s?.subsAtOnce ?? null, s?.subCalls ?? null, s?.taskLevels ?? null]);
     return pairChanged || as(cleaned()) !== as(loop.runSettings);
   };
   // Alternating the same two: today's effort goes back as it is, since another one would end it.

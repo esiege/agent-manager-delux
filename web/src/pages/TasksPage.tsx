@@ -8,6 +8,10 @@
 
 import {
   TASK_POINTS_ABOUT,
+  TASK_LEVEL_ENGINE,
+  isOpenStatus,
+  TASK_LEVEL_LABEL,
+  taskLevel,
   countTasks,
   TASK_PRIORITY_LABEL,
   TASK_STATUSES,
@@ -317,6 +321,13 @@ function TaskCard({
             <Tooltip label={`${task.points} effort ${task.points === 1 ? 'point' : 'points'}: ${TASK_POINTS_ABOUT[task.points]}${task.pointsGuessed ? '. A guess from its title and description.' : ''}`}>
               <Badge size="xs" variant="light" color="grape" radius="sm" className="am-task-points">
                 {task.points} pt{task.points === 1 ? '' : 's'}
+              </Badge>
+            </Tooltip>
+          )}
+          {task.points && isOpenStatus(task.status) && (
+            <Tooltip label={`${TASK_LEVEL_LABEL[taskLevel(task).level]} (${TASK_LEVEL_ENGINE[taskLevel(task).level].label}): ${task.level ? 'you picked it' : `suggested because ${taskLevel(task).why}`}`}>
+              <Badge size="xs" variant={task.level ? 'light' : 'outline'} color="gray" radius="sm">
+                {TASK_LEVEL_LABEL[taskLevel(task).level]}
               </Badge>
             </Tooltip>
           )}

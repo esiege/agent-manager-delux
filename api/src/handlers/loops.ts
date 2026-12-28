@@ -18,6 +18,7 @@ import {
   idleSettingsOf,
   queueNote,
   queuedTasks,
+  taskLevel,
   taskKeyOf,
   validateLoopQueue,
   type LoopQueueItem,
@@ -1312,7 +1313,8 @@ async function queueFor(ctx: Ctx, loop: Loop): Promise<{ loop: Loop; note: strin
     const on = onTask(loop);
     const keys = [...loop.queue.map((q) => q.key), ...(on ? [on] : [])];
     const tasks = keys.length ? await ctx.store.getTaskSummaries(keys.map((k) => taskId(project, k))) : [];
-    const queued = queuedTasks(loop.queue, tasks, now);
+    const leveled = new Map(loop.runSettings?.taskLevels ? tasks.map((t) => [t.key, taskLevel(t).level] as const) : []);
+    const queued = queuedTasks(loop.queue, tasks, now).map((t) => (leveled.has(t.key) ? { ...t, level: leveled.get(t.key)! } : t));
     const open = new Set(queued.map((t) => t.key.toUpperCase()));
     const kept = loop.queue.filter((q) => open.has(q.key.toUpperCase()));
     // Only the run just started counts: an earlier run's task may be long done.

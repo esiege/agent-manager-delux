@@ -13,6 +13,7 @@ export * from './loops';
 export * from './loopIdle';
 export * from './loopRunSettings';
 export * from './startup';
+export * from './taskLevel';
 export * from './subscriptions';
 export * from './loopReview';
 export * from './loopAttribution';

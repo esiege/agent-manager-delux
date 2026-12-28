@@ -36,7 +36,7 @@ import { wakeIdleLoops } from './loopIdle';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
 import { noteLimitStop, pingOrdersFor, placeLoops, recordSubscriptionUsage, signInOrdersFor } from './subscriptions';
-import { linkTaskToWork, recordTaskEngines, startTaskForStory } from './tasks';
+import { linkTaskToWork, recordTaskEngines, recordTaskSubAgent, startTaskForStory } from './tasks';
 import { deliverProjectComments, taskReviewOrdersSafe } from './taskProjects';
 import { lockReviewOrdersSafe } from './lockReviews';
 import { testReviewOrdersSafe } from './testReviews';
@@ -247,6 +247,7 @@ export const report: Handler = async (req, ctx) => {
       : null;
     // How big its conversation is, and what compacting did to it. Best effort.
     if (input.context || input.compactions || (agent.parentId && input.breakdown)) await noteContext(ctx, agent, input).catch((e) => console.error(`Noting a loop's context failed: ${(e as Error).message}`));
+    if (agent.parentId && input.breakdown?.length) await recordTaskSubAgent(ctx, agent, input.breakdown).catch((e) => console.error(`Noting a task's sub-agent failed: ${(e as Error).message}`));
     // Its request died on its account's limit: its loop is resumed once there's room.
     if (newer && input.state === 'failed') await noteLimitStop(ctx, agent, at);
     // Outside a run: a loop's session between runs, or a sub-agent that outlived its run. Its tokens,

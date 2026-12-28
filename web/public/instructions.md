@@ -1,12 +1,17 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **50** · Updated: **2026-12-28**
+Instructions version: **51** · Updated: **2026-12-28**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 51 · 2026-12-28
+
+- **Tasks have a level**: Light, Standard or Heavy, for how strong a model they need. The manager suggests one from the task's points, kind and whether it came back after being done; the person can pick another on the Tasks tab, and only they can. `agentctl tasks show <key>` prints it. **Give new tasks honest points and a type: the level comes from them.**
+- **A loop can run each task at its level**, when the person turns it on for the loop. `loop run` then says so: hand the task to a sub-agent of type `task-light`, `task-standard` or `task-heavy`, check its result, then commit and close the task yourself. Do 1-point tasks yourself. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 50 · 2026-12-28
 

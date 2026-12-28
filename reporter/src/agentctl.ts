@@ -44,6 +44,8 @@ import {
   type LoopJob,
   type LoopDraftResponse,
   subLimitsNotice,
+  taskLevelsNotice,
+  levelLine,
   type LoopRunResponse,
   type LoopsResponse,
   type WriteResponse,
@@ -86,6 +88,7 @@ import {
   type ReportedState,
   type WorkType,
   reportTitle,
+  isOpenStatus,
 } from '@agent-manager-delux/shared';
 import { eventCommand } from './events';
 import { retroCommand } from './retro';
@@ -1392,6 +1395,8 @@ async function loopCommand(args: ParsedArgs) {
     }
     const limits = loop.paused ? null : subLimitsNotice(loop.runSettings);
     if (limits) console.log(`\n${limits}`);
+    const levels = loop.paused ? null : taskLevelsNotice(loop.runSettings);
+    if (levels) console.log(`\n${levels}`);
     const purpose = loopPurpose(loop);
     if (purpose) console.log(`\n${purposeNotice(purpose)}`);
     if (!loop.paused && !loop.summary && !loop.proposedSummary) console.log(`\n${taglineNotice(quoted)}`);
@@ -1944,6 +1949,7 @@ async function tasksShowCommand(key: string, flags: Record<string, string>) {
   }
   console.log(`${task.key}: ${task.title}`);
   console.log(`${TASK_STATUS_LABEL[task.status]}${task.group ? ` · ${task.group}` : ''}${task.type ? ` · ${task.type}` : ''} · ${task.project}${task.source ? ` · from ${task.source}` : ''}`);
+  if (isOpenStatus(task.status)) console.log(levelLine(task));
   if (task.note) console.log(`Note: ${task.note}`);
   if (task.loop) console.log(`Loop: ${task.loop}`);
   if (task.commit) console.log(`Commit: ${task.commit}${task.commitUrl ? ` (${task.commitUrl})` : ''}: git show ${task.commit.slice(0, 12)} has the work`);

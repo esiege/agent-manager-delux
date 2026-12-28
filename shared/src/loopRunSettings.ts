@@ -2,6 +2,7 @@
 // picks them on the loop's card. They go on the command line (--model, --effort, --settings) when
 // the manager starts or resumes the loop's session, so they're the loop's own, not its project's.
 
+import { TASK_LEVELS, TASK_LEVEL_ENGINE, TASK_LEVEL_LABEL, levelAgent } from './taskLevel';
 export const LOOP_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type LoopEffort = (typeof LOOP_EFFORTS)[number];
 
@@ -51,6 +52,8 @@ export interface LoopRunSettings {
   subsAtOnce?: number | null;
   /** How many tool calls one sub-agent may make: then a hook tells it to write its notes and finish. */
   subCalls?: number | null;
+  /** Hand each task to a sub-agent of its level (taskLevel.ts), with that level's model and effort. */
+  taskLevels?: boolean | null;
 }
 
 export const SUBS_AT_ONCE = [1, 2, 3, 4, 6, 8] as const;
@@ -68,6 +71,17 @@ export function subCallsNote(calls: number, limit: number, told: number): string
   if (calls >= limit - SUB_CALLS_NOTICE && calls < limit && !told) return `${from} you have ${limit - calls} tool calls left of ${limit}. If the task needs more, start no new part of it: leave the files working, then ${notes}`;
   if (calls >= limit && (told < limit || calls - told >= SUB_CALLS_NOTICE)) return `${from} you have made ${calls} tool calls, and the limit is ${limit}. Finish now: leave the files working, then ${notes}`;
   return null;
+}
+
+/** How a loop with levels on runs its tasks, as each run is told; null when it's off. */
+export function taskLevelsNotice(s: LoopRunSettings | null | undefined): string | null {
+  if (!s?.taskLevels) return null;
+  return (
+    `Task levels (the person turned them on for this loop): each task has a level, which picks the model and effort it needs. It's in the queue above and in agentctl tasks show <key>. ` +
+    `Hand the task to a sub-agent of that type (the Agent tool's subagent_type, no model given): ${TASK_LEVELS.map((l) => `${TASK_LEVEL_LABEL[l]} is ${levelAgent(l)}`).join(', ')}. ` +
+    `Give it the key, what to do and how to check it; you check its result, commit and close the task. Do a 1-point task yourself: starting a sub-agent costs more than the task. ` +
+    `If a sub-agent couldn't do it, try once more a level up. If this session doesn't have these types, use general-purpose with the level's model (${TASK_LEVELS.map((l) => `${TASK_LEVEL_LABEL[l]}: ${TASK_LEVEL_ENGINE[l].model}`).join(', ')}).`
+  );
 }
 
 /** The loop's limits on its sub-agents, as each run is told them; null when it has none. */
@@ -93,7 +107,7 @@ export function checkLoopRunSettings(raw: unknown): { ok: true; value: LoopRunSe
   if (typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'runSettings must be an object' };
   const r = raw as Record<string, unknown>;
   const out: LoopRunSettings = {};
-  for (const key of Object.keys(r)) if (!['model', 'effort', 'fastMode', 'compactAt', 'compactSubsAt', 'compact', 'subsAtOnce', 'subCalls'].includes(key)) return { ok: false, error: `runSettings has no ${key}` };
+  for (const key of Object.keys(r)) if (!['model', 'effort', 'fastMode', 'compactAt', 'compactSubsAt', 'compact', 'subsAtOnce', 'subCalls', 'taskLevels'].includes(key)) return { ok: false, error: `runSettings has no ${key}` };
   if (r.model !== undefined && r.model !== null && r.model !== '') {
     if (typeof r.model !== 'string' || !MODEL.test(r.model.trim())) return { ok: false, error: 'model must be a model name or id, such as opus or claude-opus-5-5' };
     out.model = r.model.trim();
@@ -115,6 +129,10 @@ export function checkLoopRunSettings(raw: unknown): { ok: true; value: LoopRunSe
   if (r.compact !== undefined && r.compact !== null) {
     if (!(LOOP_COMPACT_MODES as readonly unknown[]).includes(r.compact)) return { ok: false, error: `compact must be one of ${LOOP_COMPACT_MODES.join(', ')}` };
     out.compact = r.compact as LoopCompactMode;
+  }
+  if (r.taskLevels !== undefined && r.taskLevels !== null) {
+    if (typeof r.taskLevels !== 'boolean') return { ok: false, error: 'taskLevels must be true or false' };
+    if (r.taskLevels) out.taskLevels = true;
   }
   for (const key of ['subsAtOnce', 'subCalls'] as const) {
     const v = r[key];
@@ -190,10 +208,19 @@ const HELPER_AGENT = {
     'When you are done, answer with a short report of what you did and what you found, with the paths and facts the caller needs: it is all they see of your work.',
 };
 
-/** The --agents flag that gives the loop's helpers their own limit, quoted for a batch file; null when they have none. */
+/** The --agents flag: the loop's helpers with their own limit, and one for each task level. Quoted for a batch file; null when it has neither. */
 export function helperAgentsFlag(s: LoopRunSettings | null | undefined): string | null {
-  if (!isLimit(s?.compactSubsAt)) return null;
-  const json = JSON.stringify({ 'general-purpose': { ...HELPER_AGENT, autoCompactWindow: s.compactSubsAt } });
+  const limit = isLimit(s?.compactSubsAt) ? { autoCompactWindow: s.compactSubsAt } : {};
+  const agents: Record<string, unknown> = {};
+  if (isLimit(s?.compactSubsAt)) agents['general-purpose'] = { ...HELPER_AGENT, ...limit };
+  if (s?.taskLevels) {
+    for (const level of TASK_LEVELS) {
+      const { model, effort } = TASK_LEVEL_ENGINE[level];
+      agents[levelAgent(level)] = { description: `Does a task whose level is ${TASK_LEVEL_LABEL[level]}, from start to finish.`, prompt: HELPER_AGENT.prompt, model, effort, ...limit };
+    }
+  }
+  if (!Object.keys(agents).length) return null;
+  const json = JSON.stringify(agents);
   return `"${json.replace(/[%^&|<>\r\n]/g, '').replace(/"/g, '\\"')}"`;
 }
 
@@ -221,6 +248,7 @@ export function describeLoopRunSettings(s: LoopRunSettings | null | undefined): 
   if (s.compactSubsAt) parts.push(`sub-agents at ${Math.round(s.compactSubsAt / 1000)}K`);
   if (s.subsAtOnce) parts.push(`${s.subsAtOnce} sub-agent${s.subsAtOnce === 1 ? '' : 's'} at once`);
   if (s.subCalls) parts.push(`${s.subCalls} calls each`);
+  if (s.taskLevels) parts.push('tasks by level');
   if (s.compact) parts.push(s.compact === 'fresh' ? 'fresh session each run' : `${s.compact} compacting`);
   return parts.length ? parts.join(' · ') : null;
 }

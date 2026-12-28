@@ -1,6 +1,7 @@
 // Loop cadences as people write and read them: "5m", "1h", "1h30m", "1d".
 
 import { LIMITS, LOOP_MAX_SECONDS, LOOP_MIN_SECONDS } from './contract';
+import { TASK_LEVEL_LABEL, type TaskLevel } from './taskLevel';
 import { TASK_PRIORITY_LABEL, TASK_STATUS_LABEL, compareTaskKeys, taskPriorityRank, type TaskPriority, type TaskStatus } from './tasks';
 
 /** The longest line loopSummary takes from the instructions: their whole first sentence, short of a wall of text. */
@@ -268,6 +269,8 @@ export interface QueuedTask {
   status: Extract<TaskStatus, 'new' | 'doing' | 'blocked'>;
   /** Normal when the task names none. */
   priority: TaskPriority;
+  /** The level to run it at, for a loop with levels on (taskLevel.ts). */
+  level?: TaskLevel;
   /** In progress, but no session has worked it for QUEUE_WORKED_HOURS or more: how many hours. */
   staleHours?: number;
 }
@@ -349,7 +352,7 @@ export function queuedStatus(t: Pick<QueuedTask, 'status' | 'staleHours'>): stri
 function queuedLine(t: QueuedTask): string {
   const title = t.title.length > 90 ? `${t.title.slice(0, 89)}…` : t.title;
   const priority = t.priority === 'normal' ? '' : `, ${TASK_PRIORITY_LABEL[t.priority]}`;
-  return `${t.key}  ${queuedStatus(t)}${priority}: ${title}`;
+  return `${t.key}  ${queuedStatus(t)}${priority}${t.level ? `, ${TASK_LEVEL_LABEL[t.level]}` : ''}: ${title}`;
 }
 
 /**
