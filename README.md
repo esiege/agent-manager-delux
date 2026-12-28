@@ -351,6 +351,8 @@ Further down, its timeline of events:
 <summary><picture><img src="Docs/assets/tab-instructions.svg" alt="Instructions: The sentence that sets an agent up, and a button to update every PC." width="880" align="top"></picture></summary>
 <br>
 
+Once a PC is connected, the **New project** tab beside this one starts a project on it: say what it is, take over the setup, mechanics, style or world of one you have, add its first loop, and give the message it writes to Claude Code there.
+
 Send an agent the sentence and it sets itself up. When you deploy a new version, **Auto-update all PCs** moves every connected PC to it: each PC downloads the new `agentctl` at its next heartbeat (about a minute, while a session is open), checks its SHA-256 against what the site deployed, and installs it. No need to visit each machine. `agentctl install --no-auto-update` turns it off on a PC.
 
 ![The Instructions tab: the sentence to copy, and the update and performance options.](Docs/screenshots/v2/instructions/instructions.png)

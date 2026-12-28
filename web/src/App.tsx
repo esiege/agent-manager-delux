@@ -6,6 +6,7 @@ import { TableSkeleton } from './components/States';
 import { AgentDetailPage } from './pages/AgentDetailPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { NewProjectPage } from './pages/NewProjectPage';
 import { KeysPage } from './pages/KeysPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { OverviewPage } from './pages/OverviewPage';
@@ -219,6 +220,7 @@ export function App() {
               </Suspense>
             }
           />
+          <Route path="new-project" element={<NewProjectPage />} />
           <Route path="keys" element={<KeysPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<NotFoundPage />} />
