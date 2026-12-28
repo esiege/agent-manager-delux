@@ -46,10 +46,14 @@ export function LoopContextLine({ loop }: { loop: LoopView }) {
   const limits = [loop.runSettings?.compact && loop.runSettings.compact !== 'fresh' ? COMPACT_BETWEEN[loop.runSettings.compact] : null, compactAtOf(loop.runSettings)].filter((n): n is number => n !== null);
   const left = own[0]?.to ?? null;
   const low = left !== null && limits.length > 0 && Math.min(...limits) < left * 1.5;
+  const subsLeft = recent.find((c) => c.sub)?.to ?? null;
+  const subsAt = loop.runSettings?.compactSubsAt ?? null;
+  const subsLow = subsLeft !== null && subsAt !== null && subsAt < subsLeft * 1.5;
   return (
-    <Text size="xs" c={low ? 'orange' : 'dimmed'}>
+    <Text size="xs" c={low || subsLow ? 'orange' : 'dimmed'}>
       {parts.join(' ')}
       {low && ` That leaves little room under ${kilo(Math.min(...limits))}, so it would compact over and over: pick a higher limit.`}
+      {subsLow && ` Its sub-agents have little room under ${kilo(subsAt!)}: pick a higher limit for them.`}
     </Text>
   );
 }
@@ -183,7 +187,7 @@ export function LoopRunSettingsFields({
       </div>
       <Select
         label="During a run, compact at"
-        description="How full the context gets before it's summarised. Lower keeps each run's re-read smaller (cheaper), at the cost of what it remembers. Its sub-agents follow it too."
+        description="How full the context gets before it's summarised. Lower keeps each run's re-read smaller (cheaper), at the cost of what it remembers."
         size="xs"
         disabled={disabled}
         allowDeselect={false}
@@ -197,6 +201,18 @@ export function LoopRunSettingsFields({
         ]}
         value={value.compactAt ? String(value.compactAt) : DEFAULT}
         onChange={(v) => set({ compactAt: v ? Number(v) : null })}
+      />
+      <Select
+        label="Compact sub-agents at"
+        description="A limit of their own for its general-purpose helpers, which do nearly all its sub-agent work. 200K suits most loops. They then get the manager's own version of that helper's instructions."
+        size="xs"
+        disabled={disabled}
+        allowDeselect={false}
+        comboboxProps={{ withinPortal: true }}
+        data={[{ value: DEFAULT, label: 'Default (the same as during a run)' }, ...LOOP_COMPACT_AT.map((n) => ({ value: String(n), label: `${n / 1000}K tokens` }))]}
+        value={value.compactSubsAt ? String(value.compactSubsAt) : DEFAULT}
+        onChange={(v) => set({ compactSubsAt: v ? Number(v) : null })}
+        error={value.compactSubsAt && value.compactSubsAt > (compactAtOf(value) ?? Infinity) ? `They compact at ${kilo(compactAtOf(value)!)} already, the limit during a run` : undefined}
       />
     </Stack>
   );
@@ -217,7 +233,7 @@ export function runSettingsPending(loop: LoopView): boolean {
   const engines = lastEngines(loop);
   if (s && (s.model || s.effort) && engines) {
     if (!engines.every((e) => (!s.model || sameModel(s.model, e.model)) && (!s.effort || e.effort === s.effort))) return true;
-    if (s.fastMode == null && s.compactAt == null) return false;
+    if (s.fastMode == null && compactAtOf(s) === null && s.compactSubsAt == null) return false;
   }
   return stamped;
 }
@@ -301,7 +317,7 @@ export function LoopRunSettingsButton({
   const pairChanged = (pair?.join() ?? null) !== (test?.efforts.join() ?? null);
   /** What would be saved differs from what is. While it alternates, the effort is the test's. */
   const changed = () => {
-    const as = (s: LoopRunSettings | null | undefined) => JSON.stringify([s?.model ?? null, pair ? null : (s?.effort ?? null), s?.fastMode ?? null, s?.compactAt ?? null, s?.compact ?? null]);
+    const as = (s: LoopRunSettings | null | undefined) => JSON.stringify([s?.model ?? null, pair ? null : (s?.effort ?? null), s?.fastMode ?? null, s?.compactAt ?? null, s?.compactSubsAt ?? null, s?.compact ?? null]);
     return pairChanged || as(cleaned()) !== as(loop.runSettings);
   };
   // Alternating the same two: today's effort goes back as it is, since another one would end it.

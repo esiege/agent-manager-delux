@@ -43,11 +43,15 @@ export interface LoopRunSettings {
   fastMode?: boolean | null;
   /** Compact once the context passes this many tokens (autoCompactWindow). */
   compactAt?: number | null;
+  /** Its sub-agents' own limit, below the session's (HELPER_AGENT); unset, they compact where the session does. */
+  compactSubsAt?: number | null;
   /** Between runs; unset is off. */
   compact?: LoopCompactMode | null;
 }
 
 const MODEL = /^[\w.[\]:/@-]{1,80}$/;
+
+const isLimit = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 100_000 && v <= 1_000_000;
 
 /** The settings as given, or why not. Drops unset ones; null when none is set. */
 export function checkLoopRunSettings(raw: unknown): { ok: true; value: LoopRunSettings | null } | { ok: false; error: string } {
@@ -55,7 +59,7 @@ export function checkLoopRunSettings(raw: unknown): { ok: true; value: LoopRunSe
   if (typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'runSettings must be an object' };
   const r = raw as Record<string, unknown>;
   const out: LoopRunSettings = {};
-  for (const key of Object.keys(r)) if (!['model', 'effort', 'fastMode', 'compactAt', 'compact'].includes(key)) return { ok: false, error: `runSettings has no ${key}` };
+  for (const key of Object.keys(r)) if (!['model', 'effort', 'fastMode', 'compactAt', 'compactSubsAt', 'compact'].includes(key)) return { ok: false, error: `runSettings has no ${key}` };
   if (r.model !== undefined && r.model !== null && r.model !== '') {
     if (typeof r.model !== 'string' || !MODEL.test(r.model.trim())) return { ok: false, error: 'model must be a model name or id, such as opus or claude-opus-5-5' };
     out.model = r.model.trim();
@@ -68,11 +72,11 @@ export function checkLoopRunSettings(raw: unknown): { ok: true; value: LoopRunSe
     if (typeof r.fastMode !== 'boolean') return { ok: false, error: 'fastMode must be true or false' };
     out.fastMode = r.fastMode;
   }
-  if (r.compactAt !== undefined && r.compactAt !== null) {
-    if (typeof r.compactAt !== 'number' || !Number.isInteger(r.compactAt) || r.compactAt < 100_000 || r.compactAt > 1_000_000) {
-      return { ok: false, error: 'compactAt must be a whole number of tokens from 100000 to 1000000' };
-    }
-    out.compactAt = r.compactAt;
+  for (const key of ['compactAt', 'compactSubsAt'] as const) {
+    const at = r[key];
+    if (at === undefined || at === null) continue;
+    if (!isLimit(at)) return { ok: false, error: `${key} must be a whole number of tokens from 100000 to 1000000` };
+    out[key] = at;
   }
   if (r.compact !== undefined && r.compact !== null) {
     if (!(LOOP_COMPACT_MODES as readonly unknown[]).includes(r.compact)) return { ok: false, error: `compact must be one of ${LOOP_COMPACT_MODES.join(', ')}` };
@@ -124,6 +128,27 @@ export function loopSettingsFile(s: LoopRunSettings | null | undefined): Record<
   return Object.keys(out).length ? out : null;
 }
 
+/**
+ * Claude Code takes a limit for sub-agents only as part of an agent's definition, so a loop with one
+ * defines the general-purpose helper (nearly all the helpers loops use) itself, with every tool, as
+ * the built-in has. Plain words only: it goes on a command line in a batch file.
+ */
+const HELPER_AGENT = {
+  description: 'General-purpose agent for researching questions, searching code, and carrying out multi-step tasks, including changes to files.',
+  prompt:
+    'You are an agent working for Claude Code. Use the tools you have to do the task you are given. Do all of it: no extras, and nothing left half done. ' +
+    'Search widely when you do not know where something is, and read the file when you do. Start broad, then narrow down, and try another way when the first finds nothing. ' +
+    'Prefer editing a file that exists to making a new one, and write no documentation files unless asked. ' +
+    'When you are done, answer with a short report of what you did and what you found, with the paths and facts the caller needs: it is all they see of your work.',
+};
+
+/** The --agents flag that gives the loop's helpers their own limit, quoted for a batch file; null when they have none. */
+export function helperAgentsFlag(s: LoopRunSettings | null | undefined): string | null {
+  if (!isLimit(s?.compactSubsAt)) return null;
+  const json = JSON.stringify({ 'general-purpose': { ...HELPER_AGENT, autoCompactWindow: s.compactSubsAt } });
+  return `"${json.replace(/[%^&|<>\r\n]/g, '').replace(/"/g, '\\"')}"`;
+}
+
 /** The command-line flags that start a session with these settings. `settingsFile` is where loopSettingsFile was written. */
 export function loopLaunchArgs(s: LoopRunSettings | null | undefined, settingsFile: string | null): string[] {
   if (!s) return [];
@@ -131,6 +156,8 @@ export function loopLaunchArgs(s: LoopRunSettings | null | undefined, settingsFi
   if (s.model && MODEL.test(s.model)) args.push('--model', s.model);
   if (s.effort && (LOOP_EFFORTS as readonly string[]).includes(s.effort)) args.push('--effort', s.effort);
   if (settingsFile && loopSettingsFile(s)) args.push('--settings', `"${settingsFile.replace(/["%^&|<>\r\n]/g, '')}"`);
+  const agents = helperAgentsFlag(s);
+  if (agents) args.push('--agents', agents);
   return args;
 }
 
@@ -143,6 +170,7 @@ export function describeLoopRunSettings(s: LoopRunSettings | null | undefined): 
   if (s.fastMode === true) parts.push('fast');
   if (s.fastMode === false) parts.push('not fast');
   if (s.compactAt) parts.push(`compacts at ${Math.round(s.compactAt / 1000)}K`);
+  if (s.compactSubsAt) parts.push(`sub-agents at ${Math.round(s.compactSubsAt / 1000)}K`);
   if (s.compact) parts.push(s.compact === 'fresh' ? 'fresh session each run' : `${s.compact} compacting`);
   return parts.length ? parts.join(' · ') : null;
 }

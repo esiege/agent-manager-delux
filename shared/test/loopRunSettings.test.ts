@@ -28,4 +28,17 @@ describe('loop run settings', () => {
     expect(loopSettingsFile({ compact: 'light' })).toBeNull();
     expect(describeLoopRunSettings({ compact: 'fresh' })).toBe('fresh session each run');
   });
+
+  it('gives sub-agents a limit of their own, safe in a batch file', () => {
+    expect(checkLoopRunSettings({ compactSubsAt: 200_000 })).toEqual({ ok: true, value: { compactSubsAt: 200_000 } });
+    expect(checkLoopRunSettings({ compactSubsAt: 50_000 }).ok).toBe(false);
+    expect(loopLaunchArgs({ model: 'opus' }, null)).not.toContain('--agents');
+    const args = loopLaunchArgs({ compactSubsAt: 200_000 }, null);
+    expect(args[0]).toBe('--agents');
+    expect(args[1]).not.toMatch(/[%^&|<>\r\n]/);
+    const agents = JSON.parse(args[1]!.slice(1, -1).replace(/\\"/g, '"'));
+    expect(agents['general-purpose']).toMatchObject({ autoCompactWindow: 200_000 });
+    expect(agents['general-purpose'].tools).toBeUndefined();
+    expect(describeLoopRunSettings({ compactSubsAt: 200_000 })).toBe('sub-agents at 200K');
+  });
 });
