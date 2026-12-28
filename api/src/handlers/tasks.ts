@@ -49,6 +49,7 @@ import {
   type TaskMediaResponse,
   type TaskMoveResponse,
   type TaskStatus,
+  readTaskRate,
   type TaskSummary,
   type TasksResponse,
   type TaskWriteResponse,
@@ -204,6 +205,7 @@ export function applyInput(existing: Task | null, project: string, key: string, 
     keyName: existing ? existing.keyName : who.keyName,
     ...(existing?.comments ? { comments: existing.comments, commentCount: existing.commentCount, openComments: existing.openComments } : {}),
     ...(existing?.engines ? { engines: existing.engines } : {}),
+    ...(existing?.rating ? { rating: existing.rating } : {}),
     ...(existing?.importedDone !== undefined ? { importedDone: existing.importedDone } : {}),
     ...(existing?.media?.length ? { media: existing.media, mediaCount: existing.media.length } : {}),
     ...workLinks(existing, input),
@@ -655,6 +657,24 @@ export const taskMedia: Handler = async (req, ctx) => {
   const params = query(req);
   const task = await taskIn(ctx, params);
   return serveMedia(req, ctx, task.id, task.media ?? [], params.get('media') ?? '');
+};
+
+/**
+ * POST /api/v1/tasks/rate {"id","result"}, as the owner: how a finished task came out, 0 to 5,
+ * "cant-tell", or null to take it back. updatedAt stays: rating a task is no work on it.
+ */
+export const rateTask: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const input = readTaskRate(readJson(req, 4096));
+  if (!input.ok) return fail(400, input.error);
+  const { id, result } = input.value;
+  const task = await ctx.store.getTask(id);
+  if (!task) return fail(404, `No task with id ${id}`);
+  if (result !== null && task.status !== 'done') return fail(409, `${task.key} isn't done: only finished tasks are rated`);
+  const { rating: _old, ...rest } = task;
+  const next: Task = result === null ? rest : { ...rest, rating: { result: result === 'cant-tell' ? null : result, by: owner.login, at: ctx.now().toISOString() } };
+  await ctx.store.putTask(next);
+  return ok({ task: next });
 };
 
 /** POST /api/v1/tasks/delete, as the owner: removes a task for good, with its pictures. */

@@ -141,7 +141,10 @@ import {
   type ResolvePermissionResponse,
   type TaskDetailResponse,
   type TaskMediaResponse,
+  type Task,
   type TaskEffortResponse,
+  type TaskRateInput,
+  type AcceptedSuggestionsResponse,
   type TaskCommentInput,
   type TaskCommentResponse,
   type TaskProject,
@@ -483,6 +486,9 @@ export const api = {
     ),
   tokenReviews: (project: string, days: number | null, signal?: AbortSignal) =>
     request<TokenReviewsResponse>(`/tokens/reviews?${new URLSearchParams({ project, ...(days ? { days: String(days) } : {}) })}`, { signal }),
+  /** Every suggestion accepted from token reviews, with the tokens before and after. */
+  acceptedSuggestions: (project: string | null, signal?: AbortSignal) =>
+    request<AcceptedSuggestionsResponse>(`/tokens/accepted${project ? `?${new URLSearchParams({ project })}` : ''}`, { signal }),
   askTokenReview: (input: TokenReviewAskInput) => request<TokenReviewsResponse & { review: TokenReview; delivery: string }>('/tokens/review', { method: 'POST', body: input }),
   cancelTokenReview: (project: string, review: string) => request<TokenReviewsResponse>('/tokens/review-cancel', { method: 'POST', body: { project, review } }),
   tokenReviewSuggestion: (input: TokenReviewSuggestionInput) => request<TokenReviewsResponse & { delivery: string }>('/tokens/review-suggestion', { method: 'POST', body: input }),
@@ -543,6 +549,8 @@ export const api = {
   taskEffort: (days: number, signal?: AbortSignal) => request<TaskEffortResponse>(`/tasks/effort?days=${days}`, { signal }),
   /** Adds a task, or changes the one with this project and key. Only what's given changes. */
   saveTask: (input: TaskInput) => request<TaskWriteResponse>('/tasks', { method: 'POST', body: input }),
+  /** Your rating of how a finished task came out; null takes it back. */
+  rateTask: (input: TaskRateInput) => request<{ task: Task }>('/tasks/rate', { method: 'POST', body: input }),
   deleteTask: (id: string) => request<{ ok: true }>('/tasks/delete', { method: 'POST', body: { id } }),
   moveTask: (id: string, project: string) => request<TaskMoveResponse>('/tasks/move', { method: 'POST', body: { id, project } }),
   /** Attaches a picture to a task (one pasted into a new task). */

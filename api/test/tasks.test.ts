@@ -4,6 +4,7 @@ import {
   type CreateKeyResponse,
   type HeartbeatResponse,
   type LoopRunResponse,
+  type Task,
   type TaskCommentResponse,
   type TaskCommitsResponse,
   type TaskDetailResponse,
@@ -23,7 +24,7 @@ import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { startLoopRun } from '../src/handlers/loops';
-import { addTaskCommits, addTaskMedia, commentOnTask, deleteTask, importTasks, moveTask, listTasks, saveTask, taskItem, taskMedia } from '../src/handlers/tasks';
+import { addTaskCommits, addTaskMedia, commentOnTask, deleteTask, importTasks, moveTask, listTasks, rateTask, saveTask, taskItem, taskMedia } from '../src/handlers/tasks';
 import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskReview, commentOnProject, replyOnProject, taskProject, taskReviewJob, taskReviewLaunchAck } from '../src/handlers/taskProjects';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
@@ -751,5 +752,21 @@ describe('look-alike tasks', () => {
     expect(linked.similar?.map((s) => s.key) ?? []).not.toContain('T-1');
     // A change to a task names none.
     expect(((await save({ key: 'T-1', note: 'x' })).body as TaskWriteResponse).similar).toBeUndefined();
+  });
+});
+
+describe('rating a finished task', () => {
+  it('keeps the score through later changes, takes it back, and turns away the rest', async () => {
+    const save = async (body: Record<string, unknown>) => ((await call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project: 'Rated', key: 'R-1', ...body } })).body as TaskWriteResponse).stored;
+    const { id } = await save({ title: 'A level', status: 'doing' });
+    const rate = (result: unknown, as: { owner?: boolean; key?: string } = { owner: true }) => call(rateTask, 'POST', '/api/v1/tasks/rate', { ...as, body: { id, result } });
+    expect((await rate(4)).status).toBe(409);
+    await save({ status: 'done' });
+    for (const bad of [6, -1, 2.5, '4', undefined]) expect((await rate(bad)).status).toBe(400);
+    expect((await rate(4, {})).status).toBeGreaterThanOrEqual(401);
+    expect((await rate(0)).body).toMatchObject({ task: { rating: { result: 0 } } });
+    expect(await save({ title: 'A better level' })).toMatchObject({ rating: { result: 0 } });
+    expect((await rate('cant-tell')).body).toMatchObject({ task: { rating: { result: null } } });
+    expect(((await rate(null)).body as { task: Task }).task.rating).toBeUndefined();
   });
 });

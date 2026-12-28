@@ -386,6 +386,8 @@ export interface Task {
    * T-3 to T-7 links T-7 to T-3. Missing when it has none.
    */
   related?: string[];
+  /** The person's rating of how it came out (taskRating.ts). Missing until they rate it. */
+  rating?: import('./taskRating').TaskRating;
 }
 
 /** A task as lists carry it: without its body, history, comments and pictures. */
@@ -560,6 +562,8 @@ export interface TaskEffort {
   corrected?: boolean;
   /** When it was first moved from Done back to an open column. */
   reopenedAt?: string;
+  /** When it had been done that time: how long it held is reopenedAt less this. */
+  reopenedFrom?: string;
 }
 
 /** GET /api/v1/tasks/effort?days=N, as the owner: the agent time of the tasks done (or reopened) in the last N days. */

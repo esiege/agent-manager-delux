@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { OWNER_WRITE_HEADER, type CreateKeyResponse, type HeartbeatResponse, type LoopRunResponse, type LoopsResponse, type TokenReview, type TokenReviewJob, type TokenReviewsResponse, type ReportingResponse, type TokenPartsResponse, type WriteResponse } from '@agent-manager-delux/shared';
+import { OWNER_WRITE_HEADER, type CreateKeyResponse, type HeartbeatResponse, type LoopRunResponse, type LoopsResponse, type AcceptedSuggestionsResponse, type TokenReview, type TokenReviewJob, type TokenReviewsResponse, type ReportingResponse, type TokenPartsResponse, type WriteResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { listLoops, replyLoopComment, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { reporting, reportingTokens } from '../src/handlers/reporting';
-import { actOnTokenReviewSuggestion, answerTokenReview, askTokenReview, cancelTokenReview, tokenReviewJob, tokenReviewLaunchAck, tokenReviews } from '../src/handlers/tokenReviews';
+import { acceptedSuggestions, actOnTokenReviewSuggestion, answerTokenReview, askTokenReview, cancelTokenReview, tokenReviewJob, tokenReviewLaunchAck, tokenReviews } from '../src/handlers/tokenReviews';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
 
@@ -117,8 +117,22 @@ describe('token reviews', () => {
     expect(effect.rows.find((r) => r.label === 'Rebuilding the cache')).toMatchObject({ before: 0.55, after: 0 });
     expect(later.findings!.map((f) => f.id)).toContain('rebuilds');
 
+    // Accepting it saved the numbers before it; once a week has passed since it was done, those after are saved too.
+    const accepted = async () => ((await call(acceptedSuggestions, 'GET', '/api/v1/tokens/accepted', { owner: true })).body as AcceptedSuggestionsResponse).suggestions;
+    expect(await accepted()).toMatchObject([{ project: 'Twisted Vanworld', final: false, before: { tokens: 2000, days: 1, points: 0 }, effect: { enough: true } }]);
+    // A newer review doesn't cut it short.
+    await owner(askTokenReview, '/api/v1/tokens/review', { project: 'Twisted Vanworld', questions: [] });
+    tick(7 * 24 * 60);
+    const final = (await accepted())[0]!;
+    expect(final.final).toBe(true);
+    expect(final.effect!.rows.find((r) => r.label === 'Tokens a request')).toMatchObject({ before: 1000, after: 500 });
+    await spend(9000, 9000, 0);
+    tick(200 * 24 * 60);
+    expect((await accepted())[0]!.effect).toEqual(final.effect);
+    expect((await call(acceptedSuggestions, 'GET', '/api/v1/tokens/accepted', { key })).status).toBeGreaterThanOrEqual(401);
+
     const removed = (await owner(cancelTokenReview, '/api/v1/tokens/review-cancel', { project: 'Twisted Vanworld', review: review.id })).body as TokenReviewsResponse;
-    expect(removed.reviews).toEqual([]);
+    expect(removed.reviews.map((r) => r.id)).not.toContain(review.id);
   });
 
   it('fails a review no PC starts in time', async () => {

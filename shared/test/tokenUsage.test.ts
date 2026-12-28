@@ -112,9 +112,10 @@ describe('the review’s numbers', () => {
     expect(facts).toContain('The cache had expired');
     const m = tokenReviewMetrics(n);
     expect(m).toMatchObject({ tokens: 2100, results: 2, reports: 2 });
-    const effect = tokenSuggestionEffect(m, { ...m, tokens: 1050 }, ago(24), null);
+    const effect = tokenSuggestionEffect({ ...m, points: 2 }, { ...m, tokens: 1050, points: 3 }, ago(24), null);
     expect(effect.enough).toBe(true);
-    expect(effect.rows[0]).toMatchObject({ before: 1050, after: 525, better: 'lower' });
+    expect(effect.rows[0]).toMatchObject({ label: 'Tokens per effort point', after: 350 });
+    expect(effect.rows[1]).toMatchObject({ before: 1050, after: 525, better: 'lower' });
   });
 
   it('say nothing of a project with no tokens', () => {

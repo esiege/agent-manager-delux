@@ -39,6 +39,7 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconCoins,
+  IconGauge,
   IconDatabase,
   IconDeviceDesktop,
   IconFlame,
@@ -82,6 +83,7 @@ import {
 } from '../lib/reporting';
 import { useSortParam, useUrlState } from '../lib/urlState';
 import { usePolling } from '../lib/usePolling';
+import { Efficiency } from '../components/Efficiency';
 
 /** The page's period, in minutes: everything on the page covers the last this long. */
 const PERIODS = [
@@ -104,6 +106,7 @@ const DEFAULT_PERIOD = '43200';
  */
 const VIEWS = [
   { value: 'summary', label: 'Summary', icon: IconLayoutDashboard },
+  { value: 'efficiency', label: 'Efficiency', icon: IconGauge },
   { value: 'tokens', label: 'Token usage', icon: IconCoins },
   { value: 'work', label: 'Kind of work', icon: IconCategory },
   { value: 'projects', label: 'Projects', icon: IconFolder },
@@ -1270,22 +1273,25 @@ export function ReportingPage() {
               searchable
               w={200}
             />
-            <Tooltip
-              label="Tokens are known per model. Agent time, requests and finished work go by the model the agent is on now."
-              multiline
-              maw={300}
-              openDelay={400}
-            >
-              <Select
-                aria-label="Model"
-                placeholder="All models"
-                data={allModels}
-                value={model}
-                onChange={(value) => update({ model: value })}
-                clearable
-                w={200}
-              />
-            </Tooltip>
+            {/* Efficiency sets the models side by side. */}
+            {view !== 'efficiency' && (
+              <Tooltip
+                label="Tokens are known per model. Agent time, requests and finished work go by the model the agent is on now."
+                multiline
+                maw={300}
+                openDelay={400}
+              >
+                <Select
+                  aria-label="Model"
+                  placeholder="All models"
+                  data={allModels}
+                  value={model}
+                  onChange={(value) => update({ model: value })}
+                  clearable
+                  w={200}
+                />
+              </Tooltip>
+            )}
             <SegmentedControl
               aria-label="Period"
               data={PERIODS.map(({ value, label }) => ({ value, label }))}
@@ -1333,6 +1339,7 @@ export function ReportingPage() {
                   <TimeOverTime report={report} />
                 </>
               )}
+              {view === 'efficiency' && <Efficiency project={project} projects={allProjects} minutes={minutes} period={period.text} />}
               {view === 'tokens' && <TokenUsage data={data} project={project} model={model} minutes={minutes} days={days} period={period.text} />}
               {view === 'work' && (
                 <>

@@ -12,6 +12,13 @@ import {
   earlierFromOutcomes,
   earlierReviewsSection,
   tokenSuggestionEffect,
+  TOKEN_EFFECT_DAYS,
+  doneDateUnknown,
+  type AcceptedSuggestion,
+  type AcceptedSuggestionsResponse,
+  type SuggestionEffect,
+  type TaskSummary,
+  type TokenReviewMetrics,
   withOutcomes,
   TOKEN_REVIEW_QUESTIONS,
   maskSecrets,
@@ -50,8 +57,9 @@ const REVIEW_MAX_BODY = 256 * 1024;
 const REVIEW_LAUNCH_WAIT_MS = 10 * 60_000;
 const REVIEW_ANSWER_WAIT_MS = 45 * 60_000;
 const DEFAULT_DAYS = 7;
-/** A suggestion's effect is measured over this long at most. */
-const EFFECT_DAYS = 30;
+/** A suggestion done longer ago than this, and not measured by then, isn't any more: the reports to read are too many. */
+const EFFECT_DAYS = 90;
+const DAY = 86_400_000;
 
 const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
 const reviewOpen = (r: TokenReview) => !r.answer && !r.failed;
@@ -108,14 +116,78 @@ async function withReplies(ctx: Ctx, p: TaskProject): Promise<TokenReview[]> {
   const replied = (s: TokenReviewSuggestion) => (s.reply !== undefined ? { reply: s.reply ?? null, repliedAt: s.repliedAt ?? null } : null);
   // Which are done comes first, with no numbers: the reports since are only read when one is.
   const starts = new Set<string>();
-  withOutcomes(out, tasks, replied, (_r, from) => (starts.add(from), null));
-  if (!starts.size) return withOutcomes(out, tasks, replied, () => null);
+  const ownBefore = (s: TokenReviewSuggestion) => Boolean(s.baseline);
+  withOutcomes(out, tasks, replied, (_r, from, _until, s) => {
+    if (!s.measured) starts.add(from);
+    return null;
+  }, ownBefore);
+  if (!starts.size) return withOutcomes(out, tasks, replied, (_r, _from, _until, s) => s.measured ?? null, ownBefore);
   const oldest = Math.max(now - EFFECT_DAYS * 86_400_000, Math.min(...[...starts].map((s) => Date.parse(s))));
   const between = await projectTokens(ctx, p.project, oldest);
-  return withOutcomes(out, tasks, replied, (r, from, until) =>
-    tokenSuggestionEffect(r.metrics, tokenReviewMetrics(between(Math.max(oldest, Date.parse(from)), until ? Date.parse(until) : now)), from, until),
-  );
+  const final = new Map<string, SuggestionEffect>();
+  const measured = withOutcomes(out, tasks, replied, (r, from, until, s) => {
+    if (s.measured) return s.measured;
+    const start = Date.parse(from);
+    if (start < oldest) return null;
+    const before = s.baseline ?? r.metrics;
+    // As long after it as before it, so a change made long ago isn't measured by what others did since.
+    const end = Math.min(until ? Date.parse(until) : Infinity, start + Math.max(TOKEN_EFFECT_DAYS, before.days) * DAY);
+    const to = Math.min(end, now);
+    const effect = tokenSuggestionEffect(before, metricsOf(between(start, to), tasks, start, to), from, until);
+    if (end < now && s.commentId) final.set(s.commentId, effect);
+    return effect;
+  }, ownBefore);
+  if (final.size) await keepMeasured(ctx, p.project, final).catch(() => {});
+  return measured;
 }
+
+/** Saves effects whose time has passed on their suggestions, by the comment each was asked in: the reports they came from go in time. */
+async function keepMeasured(ctx: Ctx, project: string, final: ReadonlyMap<string, SuggestionEffect>): Promise<void> {
+  const p = await projectOf(ctx, project);
+  const keep = (s: TokenReviewSuggestion) => (s.commentId && !s.measured && final.has(s.commentId) ? { ...s, measured: final.get(s.commentId)! } : s);
+  await ctx.store.putTaskProject({
+    ...p,
+    tokenReviews: reviewsOf(p).map((r) => (r.answer ? { ...r, answer: { ...r.answer, suggestions: r.answer.suggestions.map(keep) } } : r)),
+  });
+}
+
+/** The numbers a suggestion is measured by: the tokens, and the points finished in the same time. */
+function metricsOf(numbers: TokenNumbers, tasks: readonly TaskSummary[], from: number, to: number): TokenReviewMetrics {
+  const finished = tasks.filter((t) => t.status === 'done' && t.doneAt && !doneDateUnknown(t) && Date.parse(t.doneAt) > from && Date.parse(t.doneAt) <= to);
+  return { ...tokenReviewMetrics(numbers), points: finished.reduce((n, t) => n + (t.points ?? 0), 0) };
+}
+
+/** GET /api/v1/tokens/accepted?project=: every suggestion accepted from token reviews, of one project or all, with the tokens before and after it. Newest first. */
+export const acceptedSuggestions: Handler = async (req, ctx) => {
+  requireOwner(req, ctx);
+  const name = query(req).get('project')?.trim();
+  const asked = (p: TaskProject) => reviewsOf(p).some((r) => r.answer?.suggestions.some((s) => s.state === 'asked'));
+  const projects = (await ctx.store.listTaskProjects()).filter((p) => (!name || fold(p.project) === fold(name)) && asked(p));
+  const suggestions: AcceptedSuggestion[] = [];
+  // One at a time: each may read a lot of reports.
+  for (const p of projects) {
+    for (const r of await withReplies(ctx, p)) {
+      r.answer?.suggestions.forEach((s, index) => {
+        if (s.state !== 'asked') return;
+        suggestions.push({
+          project: p.project,
+          review: r.id,
+          index,
+          text: s.text,
+          acceptedAt: s.stateAt ?? r.answeredAt ?? r.askedAt,
+          doneAt: s.progress?.doneAt ?? null,
+          dropped: Boolean(s.progress?.dropped),
+          before: s.baseline ?? r.metrics,
+          effect: s.effect ?? null,
+          final: Boolean(s.measured) || Boolean(s.effect && Date.parse(s.effect.from) + Math.max(TOKEN_EFFECT_DAYS, (s.baseline ?? r.metrics).days) * DAY < ctx.now().getTime()),
+        });
+      });
+    }
+  }
+  suggestions.sort((a, b) => b.acceptedAt.localeCompare(a.acceptedAt));
+  const body: AcceptedSuggestionsResponse = { suggestions };
+  return ok(body);
+};
 
 /** The project's tokens since a time, worked out for any stretch of it. */
 export async function projectTokens(ctx: Ctx, project: string, since: number): Promise<(from: number, to: number) => TokenNumbers> {
@@ -250,7 +322,7 @@ export const askTokenReview: Handler = async (req, ctx) => {
       ...(input.extra ? [maskSecrets(input.extra)] : []),
     ],
     findings,
-    metrics: tokenReviewMetrics(numbers),
+    metrics: metricsOf(numbers, await projectTasks(ctx, found.project), from, now.getTime()),
     facts: maskSecrets(tokenReviewFacts(found.project, numbers)),
     ...(earlier ? { earlier: maskSecrets(earlier) } : {}),
     machine: session.machine,
@@ -425,6 +497,7 @@ export const actOnTokenReviewSuggestion: Handler = async (req, ctx) => {
   const at = now.toISOString();
   let delivery = '';
   let changed: TokenReviewSuggestion;
+  let measuredFrom: TokenReviewMetrics | null = null;
   if (input.action === 'do') {
     if (suggestion.state === 'asked') throw new HttpError(409, 'This one was already asked for');
     const text =
@@ -434,6 +507,12 @@ export const actOnTokenReviewSuggestion: Handler = async (req, ctx) => {
       `${suggestion.refs?.length ? `\nWhere: ${suggestion.refs.join(', ')}` : ''}` +
       `${suggestion.undoes ? `\nIt undoes suggestion ${suggestion.undoes} of an earlier review.` : ''}` +
       `\n\nCheck it against the code and how the work is done first: the work must come out as well as before; if it turns out wrong or not worth it, say why instead. ${SUGGESTION_DONE_ASK}`;
+    // The numbers as it's accepted, saved with it. Without them the review's own stand in.
+    const from = now.getTime() - review.days * DAY;
+    const baseline = await Promise.all([projectTokens(ctx, found.project, from), projectTasks(ctx, found.project)]).then(
+      ([between, tasks]) => metricsOf(between(from, now.getTime()), tasks, from, now.getTime()),
+      () => null,
+    );
     const lead = await leadLoop(ctx, review.project);
     if (lead) {
       const posted = await postOwnerComment(ctx, lead, owner.login, text, now);
@@ -446,6 +525,7 @@ export const actOnTokenReviewSuggestion: Handler = async (req, ctx) => {
       delivery = `${review.project} has no lead loop, so a session of it was asked. ${posted.delivery}`;
       changed = { ...suggestion, state: 'asked', stateAt: at, commentId: posted.comment.id, askedLoop: null };
     }
+    measuredFrom = baseline;
   } else if (input.action === 'skip') changed = { ...suggestion, state: 'skipped', stateAt: at };
   else {
     changed = { ...suggestion };
@@ -454,6 +534,9 @@ export const actOnTokenReviewSuggestion: Handler = async (req, ctx) => {
     delete changed.commentId;
     delete changed.askedLoop;
   }
+  delete changed.measured;
+  delete changed.baseline;
+  if (measuredFrom) changed.baseline = measuredFrom;
   delete changed.reply;
   delete changed.repliedBy;
   delete changed.repliedAt;

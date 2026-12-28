@@ -48,15 +48,17 @@ export function keysNamedIn(text: string | null | undefined): string[] {
   return [...keys];
 }
 
-/** When a task was first moved from Done back to an open column, or null. */
-export function reopenedAt(steps: TaskSteps['steps']): string | null {
+/** When a task was first moved from Done back to an open column, and when it had been done; or null. */
+export function firstReopening(steps: TaskSteps['steps']): { from: string; at: string } | null {
   for (let i = 1; i < steps.length; i++) {
     const [was, now] = [steps[i - 1]!, steps[i]!];
     if (was.status !== 'done' || now.status === 'done' || now.status === 'dropped') continue;
-    if (Date.parse(now.at) - Date.parse(was.at) > UNDO_MS) return now.at;
+    if (Date.parse(now.at) - Date.parse(was.at) > UNDO_MS) return { from: was.at, at: now.at };
   }
   return null;
 }
+
+export const reopenedAt = (steps: TaskSteps['steps']): string | null => firstReopening(steps)?.at ?? null;
 
 const sameEngine = (a: RunEngine, b: RunEngine) => a.model === b.model && a.effort === b.effort;
 
@@ -220,9 +222,12 @@ export const taskEffort: Handler = async (req, ctx) => {
   const doneSince = now - (Math.min(days, TASK_EFFORT_MAX_DAYS) + 1) * DAY;
   const [listed, steps] = await Promise.all([ctx.store.listTasks(TASK_LIMITS.listed), ctx.store.listTaskSteps(new Date(doneSince).toISOString())]);
   const reopened = new Map<string, string>();
+  const heldFrom = new Map<string, string>();
   for (const t of steps) {
-    const at = reopenedAt(t.steps);
-    if (at) reopened.set(t.id, at);
+    const back = firstReopening(t.steps);
+    if (!back) continue;
+    reopened.set(t.id, back.at);
+    heldFrom.set(t.id, back.from);
   }
   // One reopened in the period and not done again yet counts too, against what it was first done at.
   const tasks = listed.filter((t) => (t.status === 'done' && (ms(t.doneAt) ?? 0) >= doneSince) || (t.status !== 'dropped' && (ms(reopened.get(t.id)) ?? 0) >= doneSince));
@@ -238,7 +243,8 @@ export const taskEffort: Handler = async (req, ctx) => {
     if (!e) continue;
     // What the task itself keeps stands in when no request says; not for a reopened one, whose rework it has too.
     const engines = e.engines ?? (e.reopenedAt ? undefined : t.engines);
-    effort[t.id] = { ...e, ...(engines ? { engines } : {}), ...(firstOf(t) < since ? { partial: true } : {}) };
+    const from = heldFrom.get(t.id);
+    effort[t.id] = { ...e, ...(from ? { reopenedFrom: from } : {}), ...(engines ? { engines } : {}), ...(firstOf(t) < since ? { partial: true } : {}) };
   }
   await keepEngines(ctx, tasks, effort);
   const body: TaskEffortResponse = { effort, since: sinceIso, doneSince: new Date(doneSince).toISOString() };

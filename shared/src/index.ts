@@ -19,6 +19,7 @@ export * from './releaseSettings';
 export * from './incomingRelease';
 export * from './loopDraft';
 export * from './tasks';
+export * from './taskRating';
 export * from './taskReview';
 export * from './machineGroups';
 export * from './locks';

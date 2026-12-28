@@ -67,6 +67,8 @@ export interface TokenReviewMetrics {
   rebuildShare: number | null;
   startShare: number | null;
   context: number | null;
+  /** Effort points of the project's tasks finished in it. Missing on reviews from before it was kept. */
+  points?: number;
 }
 
 /** A change the review suggests, most worth doing first. */
@@ -84,6 +86,10 @@ export interface TokenReviewSuggestion {
   state?: 'asked' | 'skipped';
   stateAt?: string;
   commentId?: string;
+  /** The project's tokens just before it was accepted, saved then: what its effect is measured against. */
+  baseline?: TokenReviewMetrics;
+  /** Its effect, saved for good once the time it's measured over has passed. */
+  measured?: import('./reviewOutcome').SuggestionEffect;
   /** The loop it was asked of (its id), or null when a session of the project was. */
   askedLoop?: string | null;
   /** In GET /tokens/reviews only: the answer to the comment it was asked in, and who gave it. */
@@ -456,6 +462,30 @@ const sliceLine = (r: TokenSlice, whole: number) =>
 
 /** Days that must pass after a suggestion was done before its effect is shown. */
 export const TOKEN_DAYS_TO_COMPARE = 1;
+/** The days after a suggestion was done that its effect is measured over: at least this, and as many as before it. */
+export const TOKEN_EFFECT_DAYS = 7;
+
+/** A suggestion the person accepted, with the tokens before and after it: GET /api/v1/tokens/accepted. */
+export interface AcceptedSuggestion {
+  project: string;
+  review: string;
+  index: number;
+  text: string;
+  acceptedAt: string;
+  /** When the change was in; null while it isn't. */
+  doneAt: string | null;
+  /** The tasks it was filed as were all dropped. */
+  dropped: boolean;
+  before: TokenReviewMetrics;
+  /** The numbers since it was done; null until it is, or when a newer review came before that. */
+  effect: SuggestionEffect | null;
+  /** The effect is final: its whole time has passed. */
+  final: boolean;
+}
+
+export interface AcceptedSuggestionsResponse {
+  suggestions: AcceptedSuggestion[];
+}
 
 /** A project's tokens when the review was asked, against the time since the suggestion was done. */
 export function tokenSuggestionEffect(before: TokenReviewMetrics, after: TokenReviewMetrics, from: string, until: string | null): SuggestionEffect {
@@ -473,8 +503,9 @@ export function tokenSuggestionEffect(before: TokenReviewMetrics, after: TokenRe
     until,
     enough: after.days >= TOKEN_DAYS_TO_COMPARE && after.tokens > 0,
     beforeText: plural(before.days, 'day'),
-    afterText: shortSpan(after.days * 86_400),
+    afterText: after.days >= 1 ? plural(Math.round(after.days * 10) / 10, 'day') : shortSpan(after.days * 86_400),
     rows: [
+      row('Tokens per effort point', (m) => each(m.tokens, m.points ?? 0), 'tokens', 'lower'),
       row('Tokens a finished piece of work', (m) => each(m.tokens, m.results), 'tokens', 'lower'),
       row('Tokens a request', (m) => each(m.tokens, m.reports), 'tokens', 'lower'),
       row('Tokens a day', (m) => perDay(m, m.tokens), 'tokens', 'lower'),
