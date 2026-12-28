@@ -49,6 +49,7 @@ import { SortTh, useTableSort } from '../components/SortTh';
 import { TaskPeriodPicker } from '../components/TaskPeriodPicker';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
+import { StackScroll } from '../components/StackScroll';
 import { api } from '../lib/api';
 import { formatHours } from '../lib/reporting';
 import { parsePeriod, type TaskPeriod } from '../lib/taskMetrics';
@@ -402,7 +403,7 @@ function WaitsTable({ waits }: { waits: LockWait[] }) {
   const shown = all ? sorted : sorted.slice(0, WAITS_SHOWN);
   return (
     <>
-      <Table.ScrollContainer minWidth={760}>
+      <StackScroll minWidth={760}>
         <Table verticalSpacing={6} fz="sm" highlightOnHover>
           <Table.Thead>
             <Table.Tr>
@@ -456,7 +457,7 @@ function WaitsTable({ waits }: { waits: LockWait[] }) {
             ))}
           </Table.Tbody>
         </Table>
-      </Table.ScrollContainer>
+      </StackScroll>
       {waits.length > WAITS_SHOWN && (
         <Button variant="subtle" size="compact-sm" mt={4} onClick={() => setAll(!all)}>
           {all ? 'Show fewer' : `Show all ${waits.length}`}
@@ -626,7 +627,7 @@ function WhatsLocked({ locks, waits, now, data, days, onName, onNamed }: { locks
   });
   if (locks.length === 0) return <Text size="sm" c="dimmed">No lock was waited for or held in this period.</Text>;
   return (
-    <Table.ScrollContainer minWidth={820}>
+    <StackScroll minWidth={820}>
       <Table verticalSpacing="sm" fz="sm" className="am-locks-what">
         <Table.Thead>
           <Table.Tr>
@@ -746,7 +747,7 @@ function WhatsLocked({ locks, waits, now, data, days, onName, onNamed }: { locks
           ))}
         </Table.Tbody>
       </Table>
-    </Table.ScrollContainer>
+    </StackScroll>
   );
 }
 

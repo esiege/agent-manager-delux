@@ -43,6 +43,7 @@ import { SkillSourceButton } from '../components/SkillSource';
 import { ProjectSkills } from '../components/ProjectSkills';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
+import { StackScroll } from '../components/StackScroll';
 import { api } from '../lib/api';
 import { notifyError } from '../lib/notify';
 import { useUrlState } from '../lib/urlState';
@@ -582,7 +583,7 @@ export function ConnectorsPage() {
             <EmptyState title="Nothing here">No connector matches these filters.</EmptyState>
           ) : (
             <Paper withBorder radius="md">
-              <Table.ScrollContainer minWidth={860} type="native">
+              <StackScroll minWidth={860}>
                 <Table highlightOnHover verticalSpacing="xs" fz="sm" aria-label="Connectors">
                   <Table.Thead>
                     <Table.Tr>
@@ -689,7 +690,7 @@ export function ConnectorsPage() {
                     })}
                   </Table.Tbody>
                 </Table>
-              </Table.ScrollContainer>
+              </StackScroll>
             </Paper>
           )}
           <Text size="xs" c="dimmed" mt="sm">

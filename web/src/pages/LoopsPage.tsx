@@ -2527,7 +2527,7 @@ function RestartLoop({ loop, running, opened, onClose, onChanged }: { loop: Loop
     }
   };
   return (
-    <Modal opened={opened} onClose={onClose} title={<Text fw={600}>Restart {name}?</Text>}>
+    <Modal className="am-confirm" opened={opened} onClose={onClose} title={<Text fw={600}>Restart {name}?</Text>}>
       <Stack gap="sm">
         <Text size="sm">
           {loop.machine} closes its session and starts the loop in a new one, in a console window, with a new conversation. Its instructions, queue, comments and history stay.
@@ -2616,7 +2616,7 @@ function LoopOptions({ loop, busy, running, onAddTask, onLead, onChanged }: { lo
         </Menu.Dropdown>
       </Menu>
       <RestartLoop loop={loop} running={running} opened={restarting} onClose={() => setRestarting(false)} onChanged={onChanged} />
-      <Modal opened={confirming} onClose={() => setConfirming(false)} title={<Text fw={600}>Delete {name}?</Text>}>
+      <Modal className="am-confirm" opened={confirming} onClose={() => setConfirming(false)} title={<Text fw={600}>Delete {name}?</Text>}>
         <Stack gap="sm">
           <Text size="sm">
             Its card, runs, instructions and comments go. Its session isn't closed: if it starts another run under this name, a new card appears, so stop its /loop there too.

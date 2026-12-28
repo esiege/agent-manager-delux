@@ -27,6 +27,7 @@ import { PageHeader } from '../components/PageHeader';
 import { SortTh, useTableSort } from '../components/SortTh';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
+import { StackScroll } from '../components/StackScroll';
 import { api } from '../lib/api';
 import {
   BOUND_SHORT,
@@ -190,7 +191,7 @@ function Compare({ rows, by, onBy, merge }: { rows: GroupRow[]; by: GroupBy; onB
           barProps={{ radius: [0, 4, 4, 0] }}
         />
       )}
-      <Table.ScrollContainer minWidth={940} type="native">
+      <StackScroll minWidth={940}>
         <Table mt="sm" fz="sm" verticalSpacing={4} aria-label={`Performance by ${GROUP_LABEL[by].toLowerCase()}`}>
           <Table.Thead>
             <Table.Tr>
@@ -255,7 +256,7 @@ function Compare({ rows, by, onBy, merge }: { rows: GroupRow[]; by: GroupBy; onB
             ))}
           </Table.Tbody>
         </Table>
-      </Table.ScrollContainer>
+      </StackScroll>
     </Section>
   );
 }

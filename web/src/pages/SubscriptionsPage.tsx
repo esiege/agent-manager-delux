@@ -205,7 +205,7 @@ function RunningOn({ loop, place, names }: { loop: LoopView; place: LoopPlace; n
   }
   const note = moveNote(place, loop.machine, name);
   return (
-    <Group gap={6} wrap="nowrap">
+    <Group gap={6}>
       <Badge variant="light" tt="none" color="gray">
         {name(place.on)}
       </Badge>
@@ -430,7 +430,7 @@ export function SubscriptionsPage() {
         <Paper withBorder radius="sm" p="xs" mb="md" bg="var(--mantine-color-default-hover)">
           <WhereLoopsGo automatic={settings.failover} priority={settings.priority ?? 'soonest-reset'} ranked={ranked} names={names} />
         </Paper>
-        <Table.ScrollContainer minWidth={860}>
+        <Table.ScrollContainer minWidth={860} className="am-stack-scroll">
           <SortedRows
             rows={[...plans, ...keys]}
             by={{
@@ -557,7 +557,7 @@ export function SubscriptionsPage() {
             Loops show here once they run. See the <Anchor component={Link} to="/loops">Loops tab</Anchor>.
           </EmptyState>
         ) : (
-          <Table.ScrollContainer minWidth={560}>
+          <Table.ScrollContainer minWidth={560} className="am-stack-scroll">
             <SortedRows
               rows={loops}
               by={{
@@ -591,10 +591,10 @@ export function SubscriptionsPage() {
                             {loop.paused ? ' · paused' : ''}
                           </Text>
                         </Table.Td>
-                        <Table.Td>
+                        <Table.Td data-label="PC">
                           <Text size="sm">{loop.machine}</Text>
                         </Table.Td>
-                        <Table.Td>
+                        <Table.Td data-label="Running on">
                           <RunningOn loop={loop} place={placeOf(loop)} names={names} />
                         </Table.Td>
                       </Table.Tr>
@@ -733,14 +733,14 @@ function AccountRow({
           )}
         </Group>
       </Table.Td>
-      <Table.Td maw={340}>
+      <Table.Td maw={340} data-label="Ready on your PCs">
         {variable ? (
           <ReadyOn sub={sub} variable={variable} machines={machines} requests={signIns} onSignIn={onSignIn} />
         ) : (
           <MainSignIns machines={machines} />
         )}
       </Table.Td>
-      <Table.Td>
+      <Table.Td data-label="Use">
         {sub.apiKey ? (
           <Text size="xs" c="dimmed">
             Paid per token by its Console organization: no limits to show
@@ -762,7 +762,7 @@ function AccountRow({
           </Stack>
         )}
       </Table.Td>
-      <Table.Td>
+      <Table.Td data-label="Cap">
         {rank ? (
           <CapInput cap={rank.cap} disabled={saving} label={`Cap of ${sub.name}`} onCap={onCap} />
         ) : (
@@ -771,10 +771,10 @@ function AccountRow({
           </Text>
         )}
       </Table.Td>
-      <Table.Td maw={320}>
+      <Table.Td maw={320} data-label="Loops on it now">
         <LoopTags loops={loops} names={names} />
       </Table.Td>
-      <Table.Td>
+      <Table.Td data-corner>
         {sub.id !== MAIN_SUBSCRIPTION && (
           <Tooltip label={reviews ? "Remove it: reviews go back to each PC's own sign-in" : loops?.length ? `Remove it: its ${loops.length} loop${loops.length === 1 ? '' : 's'} move to another plan` : 'Remove it'}>
             <ActionIcon variant="subtle" color="red" disabled={saving} onClick={onRemove} aria-label={`Remove ${sub.name}`}>

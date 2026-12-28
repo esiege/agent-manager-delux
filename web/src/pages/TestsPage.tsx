@@ -14,6 +14,7 @@ import { TestCatalog } from '../components/TestCatalog';
 import { TestReviewButton } from '../components/TestReview';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
+import { StackScroll } from '../components/StackScroll';
 import { api } from '../lib/api';
 import { parsePeriod, periodStart, type TaskPeriod } from '../lib/taskMetrics';
 import { formatAbsolute } from '../lib/time';
@@ -305,7 +306,7 @@ export function TestsPage() {
             <EmptyState title="Nothing failed">No run failed here in this window.</EmptyState>
           ) : (
             <Paper withBorder radius="md">
-              <Table.ScrollContainer minWidth={860} type="native">
+              <StackScroll minWidth={860}>
                 <Table highlightOnHover verticalSpacing="xs" fz="sm" aria-label="Test runs">
                   <Table.Thead>
                     <Table.Tr>
@@ -366,7 +367,7 @@ export function TestsPage() {
                     })}
                   </Table.Tbody>
                 </Table>
-              </Table.ScrollContainer>
+              </StackScroll>
             </Paper>
           )}
         </>

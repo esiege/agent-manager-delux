@@ -1270,18 +1270,49 @@ html {
   height: 40px;
 }
 
-.am-feedback-full {
-  max-width: min(90vw, 1600px);
-  /* The dialog's height, less its title and the zoom bar under the picture. */
-  max-height: calc(90vh - 130px);
-  max-height: calc(90dvh - 130px);
-  object-fit: contain;
-  display: block;
-}
-
 /* The full-size picture, with paging arrows over its sides. */
 .am-feedback-viewer {
   position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* The picture viewer: all of the screen, the picture's frame taking what the title and the zoom bar leave. */
+.am-viewer-dialog {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.am-viewer-head {
+  flex: none;
+  min-height: 0;
+  padding-block: 8px;
+}
+
+.am-viewer-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.am-viewer-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+}
+
+.am-viewer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.am-viewer-bar {
+  flex: none;
+  padding: 6px 12px calc(6px + env(safe-area-inset-bottom, 0px));
 }
 
 .am-feedback-viewer .am-feedback-page {
@@ -2800,6 +2831,8 @@ button.am-review-row:hover {
 
 /* A picture in the full-size viewer that zooms: scroll, pinch or click to zoom, drag to move it. */
 .am-zoom {
+  position: relative;
+  height: 100%;
   overflow: hidden;
   touch-action: none;
   cursor: zoom-in;
@@ -2815,6 +2848,10 @@ button.am-review-row:hover {
 }
 
 .am-zoom img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
   transform-origin: 0 0;
 }
 
@@ -2963,12 +3000,11 @@ button.am-review-row:hover {
     flex-wrap: wrap;
     row-gap: 8px;
   }
+  /* The words beside the chevron, and the small map under them, as wide as the panel. */
   .am-dispatch-mini {
-    width: 180px;
-    height: 60px;
-  }
-  .am-dispatch-text {
-    flex-basis: 100%;
+    order: 1;
+    width: 100%;
+    height: auto;
   }
   .am-dispatch-hint {
     display: none;
@@ -3125,6 +3161,11 @@ button.am-review-row:hover {
 .am-lead-count[data-zero] {
   opacity: 0.35;
 }
+/* Said in words only on a phone, where nothing hovers to explain the colors. */
+.am-lead-count-label,
+.am-lead-time {
+  display: none;
+}
 /* A loop's queue: a slot per task queued (orange when blocked), hollow for each place to fill. */
 .am-lead-queue {
   display: inline-flex;
@@ -3231,7 +3272,48 @@ button.am-review-row:hover {
     grid-auto-rows: auto;
   }
   .am-lead-row {
-    padding: 8px 10px;
+    padding: 10px 12px;
+    text-align: left;
+  }
+  .am-lead-row-name {
+    gap: 4px;
+  }
+  .am-lead-row .mantine-Group-root {
+    justify-content: flex-start;
+  }
+  .am-lead-counts {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 2px 10px;
+    font-size: 12px;
+  }
+  .am-lead-count[data-zero] {
+    display: none;
+  }
+  .am-lead-count-label {
+    display: inline;
+    font-weight: 400;
+  }
+  .am-lead-queue {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: 0;
+  }
+  .am-lead-queue .am-lead-count-label {
+    margin-left: 4px;
+    color: var(--mantine-color-dimmed);
+  }
+  .am-lead-time {
+    display: grid;
+    gap: 3px;
+    margin-top: 2px;
+  }
+  .am-lead-time-track {
+    display: flex;
+    height: 8px;
+    overflow: hidden;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--mantine-color-text) 7%, transparent);
   }
   .am-lead-states {
     height: auto;
@@ -3567,5 +3649,108 @@ button.am-review-row:hover {
 
   .am-retro-kind {
     display: inline-grid;
+  }
+}
+
+/* On a phone, a dialog fills the screen: nothing in it is squeezed or cut off at its edge. A short yes or
+   no question (am-confirm) stays a small box. */
+@media (max-width: 36em) {
+  .mantine-Modal-root:not(.am-confirm) .mantine-Modal-inner {
+    padding: 0;
+  }
+
+  .mantine-Modal-root:not(.am-confirm) .mantine-Modal-content {
+    flex: 0 0 100%;
+    width: 100%;
+    max-width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+
+  .mantine-Modal-root:not(.am-confirm) .mantine-Modal-body {
+    min-width: 0;
+    max-width: 100vw;
+  }
+}
+
+/* A wide table on a phone: each row is a card, each cell under its column's name (data-label). A cell
+   marked data-corner (a remove button) sits in the card's top right corner. */
+@media (max-width: 48em) {
+  .am-stack-scroll .mantine-Table-scrollContainerInner,
+  .am-stack-scroll .mantine-TableScrollContainer-scrollContainerInner {
+    min-width: 0;
+  }
+
+  .am-stack-scroll table thead {
+    display: none;
+  }
+
+  .am-stack-scroll table,
+  .am-stack-scroll table tbody,
+  .am-stack-scroll table tr,
+  .am-stack-scroll table tr td {
+    display: block;
+    width: 100%;
+    max-width: none;
+  }
+
+  .am-stack-scroll table tr {
+    position: relative;
+    margin-bottom: 10px;
+    padding: 6px 4px;
+    border: 1px solid var(--mantine-color-default-border);
+    border-radius: var(--mantine-radius-md);
+  }
+
+  .am-stack-scroll table tr td {
+    padding-block: 5px;
+  }
+
+  .am-stack-scroll table tr td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    font-size: var(--mantine-font-size-xs);
+    font-weight: 600;
+    color: var(--mantine-color-dimmed);
+  }
+
+  .am-stack-scroll table tr td[data-corner] {
+    position: absolute;
+    top: 6px;
+    right: 4px;
+    width: auto;
+  }
+}
+
+@media (max-width: 48em) {
+  .am-stack-dense .am-stack-scroll table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 8px 10px;
+  }
+
+  .am-stack-dense .am-stack-scroll table tbody tr td {
+    padding: 4px;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Words kept on one line in a column would run over the cell beside them here. */
+  .am-stack-dense .am-stack-scroll table tbody tr td,
+  .am-stack-dense .am-stack-scroll table tbody tr td * {
+    white-space: normal !important;
+  }
+
+  /* What the row is, and a row's details, take the whole line. */
+  .am-stack-dense .am-stack-scroll table tbody tr td:first-child,
+  .am-stack-dense .am-stack-scroll table tbody tr td[colspan] {
+    grid-column: 1 / -1;
+  }
+
+  .am-stack-dense .am-stack-scroll table tbody tr td:empty {
+    display: none;
   }
 }

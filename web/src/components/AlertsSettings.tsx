@@ -199,7 +199,7 @@ function DeleteModal({ target, onClose, onDeleted }: { target: AlertSubscription
     }
   };
   return (
-    <Modal opened={target !== null} onClose={onClose} title={<Text fw={600}>Delete {target?.name}?</Text>}>
+    <Modal className="am-confirm" opened={target !== null} onClose={onClose} title={<Text fw={600}>Delete {target?.name}?</Text>}>
       <Stack gap="md">
         <Text size="sm">Alerts stop going to this topic. The ntfy app keeps the topic until you remove it there.</Text>
         <Group justify="flex-end">

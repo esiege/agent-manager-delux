@@ -305,11 +305,30 @@ function LoopLines({ row, look, now, colorOf }: { row: Row; look: LoopLook; now:
         {STATES.map((st) => (
           <span key={st.key} className={`am-lead-count am-lead-count-${st.key}`} data-zero={q[st.key] === 0 || undefined}>
             {p[st.key]}
+            <span className="am-lead-count-label"> {st.label.toLowerCase()}</span>
           </span>
         ))}
         {(row.loop.queue !== undefined || row.queued.length > 0) && <QueueSlots queued={row.queued} off={row.off} />}
       </div>
     </>
+  );
+}
+
+/** On a phone, in the ribbon's place: a loop's time in the period, as long as its share of the busiest loop's, in its statuses' colors. */
+function TimeBar({ row, most, colorOf }: { row: Row; most: number; colorOf: (name: string) => string }) {
+  const top = row.statuses.filter(([name]) => name !== UNNAMED).slice(0, 3);
+  return (
+    <div className="am-lead-time">
+      <div className="am-lead-time-track" aria-hidden>
+        {row.statuses.map(([name, sec]) => (
+          <span key={name} style={{ width: `${(sec / Math.max(1, most)) * 100}%`, background: colorOf(name) }} />
+        ))}
+      </div>
+      <Text size="xs" c="dimmed" lh={1.3}>
+        {row.seconds > 0 ? `Ran ${formatHours(row.seconds / 3600)}` : 'No runs'}
+        {top.length > 0 && `: ${top.map(([name, sec]) => `${name} ${share(sec, row.seconds)}`).join(', ')}`}
+      </Text>
+    </div>
   );
 }
 
@@ -327,6 +346,10 @@ function QueueSlots({ queued, off }: { queued: readonly QueuedTask[]; off: strin
         return <span key={i} className="am-lead-queue-slot" data-state={!t ? 'empty' : t.staleHours !== undefined ? 'stale' : t.status} aria-hidden />;
       })}
       {off && <span className="am-lead-queue-off" aria-hidden>!</span>}
+      <span className="am-lead-count-label">
+        {' '}
+        {queued.length}/{Math.max(LIMITS.loopQueue, queued.length)} queued
+      </span>
     </span>
   );
 }
@@ -705,6 +728,7 @@ export function LeadMap({
                     ) : null}
                   </Group>
                   <LoopLines row={r} look={lk} now={now} colorOf={colorOf} />
+                  <TimeBar row={r} most={Math.max(...hours)} colorOf={colorOf} />
                 </div>
               </UnstyledButton>
             );
