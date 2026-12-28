@@ -110,6 +110,7 @@ import { approvalsReportCommand } from './approvals';
 import { runLockReview, runReview, runTaskReview, runTestReview, runTokenReview } from './review';
 import { runChat } from './chat';
 import { runEstimate } from './estimate';
+import { endWith } from './exit';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
 import { commitInfo, commitWebUrl, findRepoRoot, hasUncommittedChanges, originUrl, projectName, readBranch, readHead, ownCommitInfo, resolveCommit } from './git';
@@ -2732,4 +2733,4 @@ async function main(argv: string[]): Promise<number> {
   }
 }
 
-main(process.argv.slice(2)).then((code) => process.exit(code));
+main(process.argv.slice(2)).then((code) => endWith(code));
