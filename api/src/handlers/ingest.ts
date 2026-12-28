@@ -29,7 +29,7 @@ import { claudeCodeOrderFor } from './claudeReleases';
 import { endOnReturn, sweepCalendar } from './calendar';
 import { requireKey } from '../auth';
 import { fail, ok, publicOrigin, readJson, type Ctx, type Handler } from '../http';
-import { closeDeadRuns, countForLoop, resumeOrdersFor, reviewOrdersFor, turnEffortTests } from './loops';
+import { closeDeadRuns, countForLoop, reopenUnwoken, resumeOrdersFor, reviewOrdersFor, turnEffortTests } from './loops';
 import { countAfterRun, loopRanAfter } from './loopAfter';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
@@ -364,6 +364,8 @@ export const heartbeat: Handler = async (req, ctx) => {
     loopsWaiting = await placeLoops(ctx, input.machine);
     // Best effort: a beat never fails over it.
     await turnEffortTests(ctx, input.machine).catch(() => {});
+    // Loops resumed after a pause whose session never got the word. Best effort too.
+    await reopenUnwoken(ctx, input.machine).catch((e) => console.error(`Reopening resumed loops failed: ${(e as Error).message}`));
   }
   const resume = await resumeOrdersFor(ctx, input.machine, Boolean(input.test), back);
   const reviews = await reviewOrdersFor(ctx, input.machine, Boolean(input.test));

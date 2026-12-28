@@ -131,7 +131,7 @@ const STATUS: Record<LoopStatus, { label: string; color: string; about: string }
   },
   waiting: { label: 'Waiting', color: 'blue', about: 'Between runs. The ring shows what the last run was doing.' },
   working: { label: 'Working', color: 'blue', about: 'Its next run was due a while ago: the agent is likely busy with something else and will run it when it can.' },
-  paused: { label: 'Paused', color: 'gray', about: 'You paused it: the agent does nothing at each run until you resume it.' },
+  paused: { label: 'Paused', color: 'gray', about: 'You paused it: it does nothing until you resume it, then runs at once.' },
   stopped: { label: 'Stopped', color: 'gray', about: 'The session that ran it has ended or stopped reporting, so nothing runs it until it starts again.' },
   untimed: { label: 'No cadence', color: 'gray', about: "The agent hasn't said how often it runs." },
 };
@@ -147,6 +147,8 @@ function statusOf(loop: LoopView, now: number): LoopStatus {
   if (!alive) return 'stopped';
   if (loop.paused) return 'paused';
   if (!loop.cadenceSeconds || !loop.lastRunAt) return 'untimed';
+  // Just resumed: its session is being asked to run it, however long ago it last ran.
+  if (loop.resumeWait?.sentAt) return 'waiting';
   const elapsed = now - Date.parse(loop.lastRunAt);
   return elapsed > loop.cadenceSeconds * 1000 * LATE_FACTOR + LATE_GRACE_MS ? 'working' : 'waiting';
 }
@@ -215,7 +217,7 @@ function longJobProblem(loop: LoopView, now: number): LoopProblem | null {
 }
 
 function scheduleProblem(loop: LoopView, status: LoopStatus, now: number): LoopProblem | null {
-  if (loop.paused || status === 'running') return null;
+  if (loop.paused || status === 'running' || loop.resumeWait?.sentAt) return null;
   const run = loop.runs[0];
   const sinceRun = loop.lastRunAt ? now - Date.parse(loop.lastRunAt) : null;
   const lost = status === 'lost' ? lostLoopRun(loop, now) : null;
@@ -2702,8 +2704,8 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
   const change = async (what: Parameters<typeof api.updateLoop>[1], done: string, rethrow = false) => {
     setBusy(true);
     try {
-      await api.updateLoop(loop.id, what);
-      notifySuccess(done);
+      const { delivery } = await api.updateLoop(loop.id, what);
+      notifySuccess(delivery ?? done);
       onChanged();
     } catch (err) {
       notifyError(err, "Couldn't change the loop");
@@ -2831,7 +2833,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           <LoopReviewButton loop={loop} loops={loops} asks={asks} onChanged={onChanged} />
           {/* With its agent gone nothing runs it, so there's nothing to pause; a paused loop can still be resumed. */}
           {(loop.paused || status !== 'stopped') && (
-            <Tooltip label={loop.paused ? 'Resume: the agent carries on at its next run' : 'Pause: the agent does nothing at each run until you resume it'} multiline maw={260}>
+            <Tooltip label={loop.paused ? 'Resume: it runs at once, then on its schedule' : 'Pause: it does nothing until you resume it'} multiline maw={260}>
               <ActionIcon
                 variant={loop.paused ? 'filled' : 'default'}
                 size={30}
@@ -3186,7 +3188,7 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
             <Text size="xs" c="dimmed">
               {paused ? `${paused} of them ${paused === 1 ? 'is' : 'are'} paused now. ` : 'None of them is paused now. '}
               {ended ? `${ended} of them ${ended === 1 ? 'has a session that ended' : 'have sessions that ended'}: Resume all reopens ${ended === 1 ? 'it' : 'them'} on ${ended === 1 ? 'its PC' : 'their PCs'}. ` : ''}
-              A paused loop does nothing at its runs until it's resumed.
+              A paused loop does nothing until it's resumed, then runs at once.
             </Text>
           </Stack>
           <Stack gap={4}>

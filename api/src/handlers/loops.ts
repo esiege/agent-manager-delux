@@ -74,6 +74,7 @@ import {
   type LoopResumeOrder,
   effectiveState,
   isRunning,
+  messageStatus,
   loopJobEnd,
   loopJobStretches,
   validateLoopJob,
@@ -358,7 +359,7 @@ function checkCadence(loop: Loop, prev: LoopRun | undefined, startedAt: string):
   // A paused loop's runs still come on its schedule, so one on time shows it took. A late one isn't
   // held against it: its agent may have stopped its schedule while there was nothing to do.
   if (gap <= cadenceAllowedGapSeconds(c.seconds)) return { loop: withCadenceStep(loop, { step: 'onTime', at: startedAt, note }) };
-  if (loop.paused) return { loop };
+  if (loop.paused || loop.resumeWait) return { loop };
   const runs = lastStep.step === 'late' ? (lastStep.runs ?? 1) + 1 : 1;
   const late = { seconds: c.seconds, gapSeconds: gap, runs };
   const step: CadenceStep = { step: 'late', at: startedAt, runs, note: `${note}, not ${gapText(c.seconds)}: its schedule didn't change${runs > 1 ? ` (${runs} runs in a row)` : ''}` };
@@ -777,6 +778,9 @@ export const startLoopRun: Handler = async (req, ctx) => {
     };
     return ok(stopped, existing ? 200 : 201);
   }
+  // Paused, it needs no schedule when a message can start it again.
+  const resumeMessage = loop.paused && !(await messageRefusal(ctx, agent));
+  loop = { ...loop, resumeWait: resumeMessage ? { since: at } : null };
   const body: LoopRunResponse = {
     ok: true,
     test: Boolean(input.test),
@@ -786,6 +790,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
     instructionsChanged,
     comments: waiting,
     ...(cadenceLate ? { cadenceLate } : {}),
+    ...(resumeMessage ? { resumeMessage } : {}),
     ...(reviewsWaiting.length ? { reviews: reviewsWaiting.map((r) => ({ id: r.id, prompt: reviewPrompt(loop, r) })) } : {}),
     ...(urgent ? { urgentTasks: urgent.tasks } : {}),
     ...(queue.tasks ? { queue: queue.tasks } : {}),
@@ -1454,10 +1459,75 @@ export const updateLoop: Handler = async (req, ctx) => {
   // Its home subscription: the heartbeat moves its session there at a quiet moment (subscriptions.ts).
   if (input.subscription !== undefined) loop = { ...loop, subscription: input.subscription };
   if (input.lead !== undefined) loop = await withLead(ctx, loop, input.lead, at);
-  loop = { ...loop, updatedAt: at };
+  const woken = await wakeResumed(ctx, found, loop, owner.login);
+  loop = { ...woken.loop, updatedAt: at };
   await ctx.store.putLoop(loop);
-  return ok({ loop: (await view(ctx, [loop]))[0]! });
+  return ok({ loop: (await view(ctx, [loop]))[0]!, ...(woken.delivery ? { delivery: woken.delivery } : {}) });
 };
+
+/** Why a message can't reach the agent's session now (its own state, or its PC takes none), or null when it can. */
+async function messageRefusal(ctx: Ctx, agent: Agent): Promise<string | null> {
+  const refused = whyNoMessages(agent, ctx.now());
+  if (refused) return refused;
+  const takes = (await ctx.store.listMachines()).some((m) => m.machine === agent.machine && m.kind === agent.kind && m.agentctl.messages);
+  return takes ? null : `Messages are off on ${agent.machine}`;
+}
+
+/**
+ * A loop the owner just resumed runs at once: its session is sent a message to schedule it again and
+ * start a run, or is reopened when it has ended, or when it dropped its schedule and can't be reached.
+ * Not saved here. `delivery` says what happens, for the person.
+ */
+async function wakeResumed(ctx: Ctx, before: Loop, loop: Loop, login: string): Promise<{ loop: Loop; delivery?: string }> {
+  if (!before.paused || loop.paused || loop.kind !== 'claude-code') return { loop };
+  // Already on its way back, or waiting for a plan with room (reviveLoops).
+  if (loop.limited || loop.resume?.status === null) return { loop };
+  // Paused and resumed within a run: it never heard of the pause.
+  if (!loop.resumeWait && loop.runs[0] && !loop.runs[0].endedAt) return { loop };
+  const now = ctx.now();
+  const at = now.toISOString();
+  const agent = await ctx.store.getAgent(loop.agentId);
+  const state = agent ? effectiveState(agent, now.getTime()) : 'stopped';
+  const refused = agent && isRunning(state) ? await messageRefusal(ctx, agent) : 'Its session has ended';
+  if (agent && !refused) {
+    const every = loop.cadenceSeconds ? ` --every ${cadenceFlag(loop.cadenceSeconds)}` : '';
+    const message =
+      `${login} resumed your loop "${loop.name}" (Agent Manager Delux, Loops tab). ` +
+      `If you stopped its schedule while it was paused, make it again${loop.cadenceSeconds ? `, for every ${formatCadence(loop.cadenceSeconds)}` : ''}; if one is still there, keep just that one. ` +
+      `Then start its next run now: agentctl loop run "${loop.name}"${every}, and do what it prints.`;
+    const sent = await queueMessage(ctx, agent, message, login, `Resumed: the loop ${loop.name}, by ${login}`);
+    return { loop: { ...loop, resumeWait: { since: loop.resumeWait?.since ?? at, sentAt: at, messageId: sent.id } }, delivery: 'Resumed: its session is asked to run it now' };
+  }
+  if (isRunning(state) && !loop.resumeWait) return { loop, delivery: 'Resumed: it carries on at its next run' };
+  const resumed = withResume({ ...loop, resumeWait: null }, await resumeFor(ctx, loop, login, at, state !== 'stopped', false));
+  return { loop: resumed, delivery: resumed.resume?.status === 'failed' ? `Resumed, but its session can't reopen yet: ${resumed.resume.reason}` : `Resumed: its session is reopened on ${loop.machine}` };
+}
+
+/** A session that got the message that its loop was resumed, and sits idle without a run this long, is reopened. */
+const RESUME_IGNORED_MS = 10 * 60_000;
+
+/**
+ * This PC's loops whose message on resuming never arrived (the PC was asleep, its inbox refused it) or
+ * did nothing: with no schedule nothing else would start them, so their session is reopened.
+ */
+export async function reopenUnwoken(ctx: Ctx, machine: string): Promise<void> {
+  const now = ctx.now().getTime();
+  const unwoken = (l: Loop) => l.machine === machine && !l.paused && !l.limited && l.resumeWait?.sentAt && l.resume?.status !== null;
+  for (const { id } of (await ctx.store.listLoops(MAX_LOOPS)).filter(unwoken)) {
+    if (await machineHold(ctx, machine)) return;
+    // A fresh copy: its run may have started meanwhile.
+    const loop = await ctx.store.getLoop(id);
+    if (!loop || !unwoken(loop)) continue;
+    const message = loop.resumeWait!.messageId ? await ctx.store.getMessage(machine, loop.resumeWait!.messageId) : null;
+    const status = message ? messageStatus(message, now) : 'expired';
+    if (status === 'pending') continue;
+    const agent = await ctx.store.getAgent(loop.agentId);
+    const state = agent ? effectiveState(agent, now) : 'stopped';
+    if (status === 'delivered' && isRunning(state) && (state !== 'idle' || now - Date.parse(message!.doneAt ?? message!.createdAt) < RESUME_IGNORED_MS)) continue;
+    const at = new Date(now).toISOString();
+    await ctx.store.putLoop({ ...withResume({ ...loop, resumeWait: null }, await resumeFor(ctx, loop, 'manager', at, state !== 'stopped', false)), updatedAt: at });
+  }
+}
 
 /** POST /api/v1/loops/cadence: the owner sets one cadence for every loop of a project. */
 export const setProjectCadence: Handler = async (req, ctx) => {
@@ -1546,6 +1616,7 @@ export const setAllLoops: Handler = async (req, ctx) => {
       }
     }
     if (input.paused !== undefined) loop = { ...loop, paused: input.paused };
+    if (!renew) loop = (await wakeResumed(ctx, before, loop, owner.login)).loop;
     const shown = (l: Loop) => JSON.stringify([l.cadenceSeconds, l.autoCadence ?? false, l.runSettings ?? null, l.effortTest ?? null, l.paused, l.resume ?? null]);
     if (shown(loop) === shown(before)) {
       loops.push(before);
@@ -1568,7 +1639,8 @@ export const setAllLoops: Handler = async (req, ctx) => {
 async function sendCadenceNow(ctx: Ctx, loop: Loop, from: string, now: Date, inSession = false): Promise<Loop> {
   const c = loop.cadenceChange!;
   const agent = await ctx.store.getAgent(loop.agentId);
-  const refused = agent ? whyNoMessages(agent, now) : 'The agent that ran it is gone';
+  // Paused with its schedule stopped, it's told with the message that it's resumed: this one would start the schedule again.
+  const refused = loop.paused && loop.resumeWait ? "it's paused, and has no schedule until you resume it" : agent ? whyNoMessages(agent, now) : 'The agent that ran it is gone';
   let note = `Waiting for its next run, where it's told (${refused})`;
   if (agent && !refused) {
     const every = cadenceFlag(c.seconds);

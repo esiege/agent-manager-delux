@@ -500,7 +500,7 @@ export const api = {
   loopRun: (loop: string, run: string, signal?: AbortSignal) =>
     request<LoopRunDetailResponse>(`/loops/run?loop=${encodeURIComponent(loop)}&run=${encodeURIComponent(run)}`, { signal }),
   /** Edits a loop's instructions, asks for another cadence, or pauses it. Only what's given changes. */
-  updateLoop: (id: string, change: Omit<LoopUpdateInput, 'id'>) => request<{ loop: LoopView }>('/loops/update', { method: 'POST', body: { id, ...change } }),
+  updateLoop: (id: string, change: Omit<LoopUpdateInput, 'id'>) => request<{ loop: LoopView; delivery?: string }>('/loops/update', { method: 'POST', body: { id, ...change } }),
   /** One cadence for every loop of a project. */
   setProjectCadence: (project: string, cadenceSeconds: number) => request<LoopCadenceAllResponse>('/loops/cadence', { method: 'POST', body: { project, cadenceSeconds } }),
   setAllLoops: (change: LoopSetAllInput) => request<LoopSetAllResponse>('/loops/set-all', { method: 'POST', body: change }),

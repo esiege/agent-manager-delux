@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **46** · Updated: **2026-12-26**
+Instructions version: **47** · Updated: **2026-12-28**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 47 · 2026-12-28
+
+- **A paused loop stops its schedule; a message starts it again.** When `loop run` prints PAUSED and says to stop the schedule, cancel what wakes the session for the loop, keep the session open, and end with `Idle: Paused`. No checking back. When the person resumes the loop, a message comes into the session: make the schedule again and start a run at once. Where messages are off, `loop run` still says to check back every 30 minutes. **If a script or a loop's instructions tell a paused loop to check back every 30 minutes, take that out** and do what `loop run` prints (with `--json`: `resumeMessage` is true when a message will come). Nothing changes in the `CLAUDE.md` section.
 
 ### Version 46 · 2026-12-26
 
@@ -481,10 +485,11 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
      apart than it: the schedule that wakes the session never changed. When the person asks you
      for another cadence, set it for them: `agentctl loop set "Balance pass" --every 1h --asked`.
      It's theirs then, as if they set it on the tab. Only for what they asked, in their own words.
-   - **PAUSED.** Do nothing this run: end your reply with the line `Idle: Paused` and stop. While it's
-     paused, run it every 30 minutes whatever its cadence (don't report that with `loop set`),
-     and go back to its own cadence on the first run that isn't paused. A fast loop then stops
-     spending runs, and a slow one notices soon that the person resumed it.
+   - **PAUSED.** Do nothing this run: end your reply with the line `Idle: Paused` and stop. If it
+     says to stop the schedule, cancel what wakes the session for the loop and keep the session
+     open: when the person resumes it, a message says so, and you make the schedule again and run
+     at once. Where messages are off, it says to run every 30 minutes instead, whatever the
+     cadence (don't report that with `loop set`), and go back to its own cadence once resumed.
    - **Questions with no answer yet**: the loop's requests on the Feedback tab still waiting on
      the person. Don't wait on them: go with the default you named, or take the next task.
    - **QUEUE**: the tasks queued for the loop, at most 3, in the order to do them. Work them first

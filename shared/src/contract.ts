@@ -6,9 +6,9 @@ import type { ReleaseTask, TaskPriority, TaskSummary } from './tasks';
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 46;
+export const INSTRUCTIONS_VERSION = 47;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
-export const INSTRUCTIONS_UPDATED = '2026-12-26';
+export const INSTRUCTIONS_UPDATED = '2026-12-28';
 
 export const AGENT_KINDS = ['claude-code', 'openclaw', 'service', 'other'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
@@ -2456,6 +2456,11 @@ export interface Loop {
   autoCadence?: boolean;
   /** The owner asked to resume it: its PC's heartbeat reopens the session that ran it. */
   resume?: LoopResume | null;
+  /**
+   * Paused, its session dropped its schedule: only a message starts it again. `sentAt` and
+   * `messageId`: the owner resumed it and that message went out. Cleared by its next run that isn't paused.
+   */
+  resumeWait?: { since: string; sentAt?: string; messageId?: string } | null;
   /** An account's limit stopped it: the manager resumes it once an account has room. Cleared when its session reopens, or by its next run that isn't stopped. */
   limited?: LoopLimited | null;
   /** The latest cadence asked for, and how far the agent got with it. */
@@ -2681,6 +2686,8 @@ export interface LoopRunResponse extends WriteResponse<Loop> {
   urgentTasks?: import('./loops').UrgentTasks;
   /** The open tasks queued for it, in order (Loop.queue): its warnings say the same. Missing when none ever were. */
   queue?: import('./loops').QueuedTask[];
+  /** Paused, and its session gets a message when it's resumed: stop its schedule, no checking back. */
+  resumeMessage?: true;
   /** Its account is at its cap with no other to move to: why. The run must stop (stored.instructions say how). */
   capped?: string;
 }

@@ -1325,6 +1325,8 @@ async function loopCommand(args: ParsedArgs) {
           runId: res.runId,
           url: res.loopUrl,
           paused: loop.paused,
+          // Paused: a message comes when it's resumed, so stop its schedule instead of checking back.
+          resumeMessage: res.resumeMessage ?? false,
           // The cadence in force, and who set it: the person's (owner) or auto's isn't the agent's to change.
           cadenceSeconds: loop.cadenceSeconds,
           cadenceBy: loop.cadenceBy ?? 'agent',
@@ -1353,10 +1355,13 @@ async function loopCommand(args: ParsedArgs) {
     const isQueue = (w: string) => w.startsWith('QUEUE:') || w.startsWith('Queues:');
     for (const w of res.warnings) if (!isQueue(w)) console.log(`Note: ${w}`);
     const queueBlock = loop.paused ? [] : res.warnings.filter(isQueue);
-    if (loop.paused) {
+    if (loop.paused && res.resumeMessage) {
+      console.log(`\nPAUSED: the person paused this loop. Do nothing this run. Stop its schedule now (cancel the cron job or wake-up that starts it) and don't check back: when the person resumes it, a message comes into this session. Keep the session open. End your reply with the line\n  Idle: Paused`);
+    } else if (loop.paused) {
       console.log(`\nPAUSED: the person paused this loop. Do nothing this run: end your reply with the line\n  Idle: Paused\nand stop. While it's paused, run it every 30 minutes whatever its cadence, and go back to its own cadence on the first run that isn't paused.`);
     }
-    console.log(`\n${cadenceNotice(loop, res.cadenceLate)}`);
+    // With no schedule while it's paused, there's no next run to time.
+    if (!res.resumeMessage) console.log(`\n${cadenceNotice(loop, res.cadenceLate)}`);
     const fromPerson = res.comments.filter((c) => !c.byAgent);
     const fromAgents = res.comments.filter((c) => c.byAgent);
     if (fromPerson.length) {
