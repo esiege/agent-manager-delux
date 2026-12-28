@@ -32,6 +32,7 @@ import { fail, ok, publicOrigin, readJson, type Ctx, type Handler } from '../htt
 import { closeDeadRuns, countForLoop, reopenUnwoken, resumeOrdersFor, reviewOrdersFor, turnEffortTests } from './loops';
 import { countAfterRun, loopRanAfter } from './loopAfter';
 import { freshenLoops, noteContext } from './loopContext';
+import { wakeIdleLoops } from './loopIdle';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
 import { noteLimitStop, pingOrdersFor, placeLoops, recordSubscriptionUsage, signInOrdersFor } from './subscriptions';
@@ -370,6 +371,8 @@ export const heartbeat: Handler = async (req, ctx) => {
     await turnEffortTests(ctx, input.machine).catch(() => {});
     // Loops resumed after a pause whose session never got the word. Best effort too.
     await reopenUnwoken(ctx, input.machine).catch((e) => console.error(`Reopening resumed loops failed: ${(e as Error).message}`));
+    // Loops that slowed down or stopped with nothing to do, and have work now.
+    await wakeIdleLoops(ctx, input.machine).catch((e) => console.error(`Waking idle loops failed: ${(e as Error).message}`));
     // Loops whose next run is due, with a conversation to compact or start over first.
     await freshenLoops(ctx, input.machine).catch((e) => console.error(`Compacting loops failed: ${(e as Error).message}`));
   }

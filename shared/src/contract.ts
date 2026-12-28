@@ -6,7 +6,7 @@ import type { ReleaseTask, TaskPriority, TaskSummary } from './tasks';
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 49;
+export const INSTRUCTIONS_VERSION = 50;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-28';
 
@@ -2479,6 +2479,14 @@ export interface Loop {
    * `messageId`: the owner resumed it and that message went out. Cleared by its next run that isn't paused.
    */
   resumeWait?: { since: string; sentAt?: string; messageId?: string } | null;
+  /** What it does after idle runs in a row (loopIdle.ts), when the owner changed it. */
+  idleSettings?: import('./loopIdle').LoopIdleSettings | null;
+  /** Slowed down after idle runs in a row: it runs this often until a run has work (`over`: one had, and its next run checks its schedule). `wokenAt`: asked to run sooner, for new work. */
+  idleSlow?: { seconds: number; runs: number; at: string; over?: true; wokenAt?: string } | null;
+  /** Stopped after this many idle runs in a row: its session was told to cancel its schedule (resumeWait), and new work starts it again. */
+  idleStop?: { at: string; runs: number } | null;
+  /** Idle runs before this don't count: it was started again, or its cadence was set, then. */
+  idleFrom?: string | null;
   /** How many tokens its session's conversation held at its latest reply. */
   context?: { tokens: number; at: string; agentId: string } | null;
   /** The latest compactions of its session's conversation and of its sub-agents' (`sub`), newest first. */
@@ -2694,6 +2702,8 @@ export interface LoopRunInput {
   instructions?: string;
   /** The status the run starts in, as `/loops/status` takes it. */
   status?: string;
+  /** There is work the manager doesn't know of (the person asked for the run, say): don't stop it for idle runs. */
+  wake?: boolean;
   test?: boolean;
 }
 
@@ -2718,6 +2728,8 @@ export interface LoopRunResponse extends WriteResponse<Loop> {
   queue?: import('./loops').QueuedTask[];
   /** Paused, and its session gets a message when it's resumed: stop its schedule, no checking back. */
   resumeMessage?: true;
+  /** Stopped after idle runs in a row, with nothing new: the run does nothing and cancels the schedule (stored.instructions say how). */
+  idleStopped?: true;
   /** Its account is at its cap with no other to move to: why. The run must stop (stored.instructions say how). */
   capped?: string;
 }
@@ -3109,6 +3121,8 @@ export interface LoopUpdateInput {
   autoCadence?: boolean;
   /** True makes it the project's lead loop (the one there was stops being it); false makes it a loop like the others. */
   lead?: boolean;
+  /** What it does after idle runs in a row; null goes back to the usual. */
+  idleSettings?: import('./loopIdle').LoopIdleSettings | null;
 }
 
 /**
@@ -3125,6 +3139,8 @@ export interface LoopSetAllInput {
   effort?: import('./loopRunSettings').LoopEffort | null;
   /** True pauses them all; false resumes them. */
   paused?: boolean;
+  /** Whether they slow down and stop after idle runs in a row; each keeps its own numbers. */
+  idleStop?: boolean;
   /**
    * Restarts each open session whose saved model or effort it doesn't run with yet (changed now or
    * before), at a quiet moment between its runs, so it runs with them. Can be given on its own.

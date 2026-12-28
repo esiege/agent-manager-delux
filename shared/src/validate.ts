@@ -8,6 +8,7 @@ import { readConnectorUses } from './connectors';
 import { readClaudeCodeState } from './claudeReleases';
 import { lockPeriodDays, type LockGroup, type LockLabelInput } from './locks';
 import { LOCK_REVIEW_KINDS, LOCK_REVIEW_LIMITS, LOCK_REVIEW_QUESTIONS, type LockReviewAnswer, type LockReviewAnswerInput, type LockReviewAskInput, type LockReviewLaunchInput, type LockReviewQuestionId, type LockReviewSuggestion, type LockReviewSuggestionInput } from './lockReview';
+import { checkLoopIdleSettings } from './loopIdle';
 import { checkEffortPair, checkLoopRunSettings } from './loopRunSettings';
 import { MAIN_SUBSCRIPTION, SUBSCRIPTION_ID, checkUsageReport, type SubscriptionUsageReport } from './subscriptions';
 import {
@@ -1119,6 +1120,7 @@ export function validateLoopRun(body: unknown): Result<LoopRunInput> {
     if (status) value.status = status;
     const test = r.optionalBool('test');
     if (test !== undefined) value.test = test;
+    if (r.optionalBool('wake')) value.wake = true;
     ignoreExtra(r);
     return value;
   });
@@ -1231,6 +1233,11 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
     }
     const lead = r.optionalBool('lead');
     if (lead !== undefined) value.lead = lead;
+    if (r.get('idleSettings') !== undefined) {
+      const checked = checkLoopIdleSettings(r.get('idleSettings'));
+      if (!checked.ok) throw new Invalid(checked.error);
+      value.idleSettings = checked.value;
+    }
     if (
       value.instructions === undefined &&
       value.cadenceSeconds === undefined &&
@@ -1241,9 +1248,10 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
       value.effortTest === undefined &&
       auto === undefined &&
       value.subscription === undefined &&
-      lead === undefined
+      lead === undefined &&
+      value.idleSettings === undefined
     ) {
-      throw new Invalid('Give instructions, cadenceSeconds, paused, title, summary, runSettings, effortTest, autoCadence, subscription or lead');
+      throw new Invalid('Give instructions, cadenceSeconds, paused, title, summary, runSettings, effortTest, autoCadence, subscription, lead or idleSettings');
     }
     return value;
   });
@@ -1284,14 +1292,16 @@ export function validateLoopSetAll(body: unknown): Result<LoopSetAllInput> {
     }
     const paused = r.optionalBool('paused');
     if (paused !== undefined) value.paused = paused;
+    const idleStop = r.optionalBool('idleStop');
+    if (idleStop !== undefined) value.idleStop = idleStop;
     if (r.optionalBool('restart')) value.restart = true;
     const all = r.get('restartAll');
     if (all !== undefined && all !== null) {
       if (all !== 'now' && all !== 'after-run') throw new Invalid('restartAll must be now or after-run');
       value.restartAll = all;
     }
-    if (value.cadenceSeconds === undefined && value.model === undefined && value.effort === undefined && value.paused === undefined && !value.restart && !value.restartAll) {
-      throw new Invalid('Give at least one of cadenceSeconds, model, effort, paused, restart or restartAll');
+    if (value.cadenceSeconds === undefined && value.model === undefined && value.effort === undefined && value.paused === undefined && value.idleStop === undefined && !value.restart && !value.restartAll) {
+      throw new Invalid('Give at least one of cadenceSeconds, model, effort, paused, idleStop, restart or restartAll');
     }
     return value;
   });

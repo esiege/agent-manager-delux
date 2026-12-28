@@ -72,6 +72,7 @@ import {
   type TaskWriteResponse,
   cadenceFlag,
   formatCadence,
+  loopEverySeconds,
   loopPurpose,
   parseCadence,
   releasedAtOf,
@@ -366,7 +367,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       commit since the last sync whose subject names a task (jobs' commits too), so the task's page
       lists all its commits and what each changed. --days <n> sends those of the last n days again.
       A request that ends with a commit or ends a loop's run starts it in the background.
-  agentctl loop run "<name>" [--every <cadence>] [--status <name>] [--instructions "<Markdown>"]
+  agentctl loop run "<name>" [--every <cadence>] [--status <name>] [--instructions "<Markdown>"] [--wake]
                   [--instructions-file <file>] [--game <name>] [--json]
       Run it at the start of every run of a loop (work you repeat on a schedule). It makes the
       loop on the Loops tab the first time, starts the run's timer, and prints what to follow:
@@ -376,6 +377,8 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Loops tab, or by asking you: see loop set --asked), theirs is in force and --every doesn't
       change it. --instructions is kept only while the loop has none.
       --status starts the run in that status (see loop status).
+      After idle runs in a row it says to wait longer, then to stop the schedule until a message
+      comes; --wake runs it anyway, when the person asked for the run or you know of work.
       Until the request ends, its tokens and finished work count for the loop. End the run's
       final message with a line of its own, "Run: <what this run did>", or "Idle: <why>" when
       there was nothing to do: that line ends the run, without a call to loop end.
@@ -1306,6 +1309,7 @@ async function loopCommand(args: ParsedArgs) {
       ...(cadenceSeconds !== undefined ? { cadenceSeconds } : {}),
       ...(instructions ? { instructions } : {}),
       ...(flags.status?.trim() ? { status: flags.status.trim() } : {}),
+      ...('wake' in flags ? { wake: true } : {}),
     });
     const loop = res.stored;
     // The session notes its run before anything is printed: a read cut short at its first line
@@ -1330,12 +1334,16 @@ async function loopCommand(args: ParsedArgs) {
           id: loop.id,
           runId: res.runId,
           url: res.loopUrl,
-          paused: loop.paused,
+          // Stopped with nothing to do goes as a pause: a script that wraps this knows to do nothing then.
+          paused: loop.paused || Boolean(res.idleStopped),
+          idleStopped: res.idleStopped ?? false,
           // Paused: a message comes when it's resumed, so stop its schedule instead of checking back.
           resumeMessage: res.resumeMessage ?? false,
           // The cadence in force, and who set it: the person's (owner) or auto's isn't the agent's to change.
           cadenceSeconds: loop.cadenceSeconds,
           cadenceBy: loop.cadenceBy ?? 'agent',
+          // How long to wait before the next run: longer than the cadence while it's slowed down.
+          nextRunSeconds: loopEverySeconds(loop),
           cadenceLate: res.cadenceLate ?? null,
           wantedCadenceSeconds: null,
           // What the person says the loop is for: keep its work to that (see the text output).
@@ -1357,6 +1365,7 @@ async function loopCommand(args: ParsedArgs) {
     }
     const quoted = `"${loop.name}"`;
     console.log(`Loop ${quoted}, run ${loop.runCount}: ${res.loopUrl}`);
+    if (res.idleStopped) return console.log(`\n${loop.instructions}`);
     // The queue is printed as its own block, just above the instructions: it comes before them.
     const isQueue = (w: string) => w.startsWith('QUEUE:') || w.startsWith('Queues:');
     for (const w of res.warnings) if (!isQueue(w)) console.log(`Note: ${w}`);

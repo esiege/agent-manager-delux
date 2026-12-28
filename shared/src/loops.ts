@@ -447,6 +447,8 @@ export interface LeadQueueRow {
   off?: { key: string } | null;
   /** Its latest runs that ended Idle one after another (idleStreak). */
   idle?: number;
+  /** It stopped after idle runs in a row (Loop.idleStop). */
+  stopped?: boolean;
 }
 
 /**
@@ -466,7 +468,7 @@ export function leadQueuesNote(project: string, rows: readonly LeadQueueRow[]): 
     const off = r.off ? `; its runs are on ${r.off.key}, outside its queue` : '';
     const behind = workableBehind(r.queued);
     const idle = (r.idle ?? 0) >= IDLE_WITH_QUEUE_RUNS && behind.length ? `; its last ${r.idle} runs ended Idle with ${behind.map((t) => t.key).join(', ')} workable in its queue` : '';
-    return `  ${name}: ${open <= 0 ? 'full' : r.queued.length ? `${open} to fill` : `empty, ${max} to fill`}${what ? ` (${what})` : ''}${off}${idle}`;
+    return `  ${name}: ${open <= 0 ? 'full' : r.queued.length ? `${open} to fill` : `empty, ${max} to fill`}${what ? ` (${what})` : ''}${off}${idle}${r.stopped ? '; it stopped with nothing to do, and queueing a task starts it again' : ''}`;
   });
   return (
     `Queues: keep each loop's queue at ${max} of the tasks it owns, in the order to do them: its tasks in progress first, then by priority (Extra high, High, Medium, Low). ` +

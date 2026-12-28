@@ -1,12 +1,17 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **49** · Updated: **2026-12-28**
+Instructions version: **50** · Updated: **2026-12-28**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 50 · 2026-12-28
+
+- **A loop with nothing to do slows down, then stops.** After 3 idle runs in a row `loop run` prints **SLOWED DOWN** with a longer wait: schedule the next run by that, and go back to the loop's cadence as soon as a run has work. After 8 it prints **STOP**: cancel what wakes the session for the loop, keep the session open and end with `Idle: Stopped, nothing to do`. A message comes when there's work (a queued task, a comment, an answer, a job that ended): make the schedule again and run at once. Lead loops only slow down. The person can turn it off for a loop. If the person asks you for a run of a stopped loop, start it with `--wake`.
+- **EARLY** means runs keep coming well before the cadence with nothing to do: list what wakes the session and keep one schedule. **If a script wraps `loop run --json`**, wait `nextRunSeconds` before the next run, and treat `idleStopped` as a pause (`paused` is true then too). Nothing changes in the `CLAUDE.md` section.
 
 ### Version 49 · 2026-12-28
 
@@ -499,6 +504,11 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
      open: when the person resumes it, a message says so, and you make the schedule again and run
      at once. Where messages are off, it says to run every 30 minutes instead, whatever the
      cadence (don't report that with `loop set`), and go back to its own cadence once resumed.
+   - **SLOWED DOWN** or **STOP.** The loop's last runs had nothing to do. Slowed down: schedule
+     the next run after the wait it names, and put the schedule back to the loop's cadence once a
+     run has work (don't report the longer wait with `loop set`). Stop: cancel what wakes the
+     session for the loop, keep the session open and end with `Idle: Stopped, nothing to do`; a
+     message comes when there's work. If the person asked for the run, add `--wake`.
    - **Questions with no answer yet**: the loop's requests on the Feedback tab still waiting on
      the person. Don't wait on them: go with the default you named, or take the next task.
    - **QUEUE**: the tasks queued for the loop, at most 3, in the order to do them. Work them first

@@ -10,6 +10,7 @@ export * from './perf';
 export * from './feedback';
 export * from './feedbackRelease';
 export * from './loops';
+export * from './loopIdle';
 export * from './loopRunSettings';
 export * from './startup';
 export * from './subscriptions';

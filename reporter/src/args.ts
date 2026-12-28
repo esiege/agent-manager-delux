@@ -33,6 +33,8 @@ export const SWITCHES = new Set([
   // loop set <name> --lead --asked, --no-lead --asked
   'lead',
   'no-lead',
+  // loop run <name> --wake
+  'wake',
   // tasks estimate --order (what the heartbeat starts)
   'order',
   // tasks list --all

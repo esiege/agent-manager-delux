@@ -3,7 +3,7 @@
 // can't be told to compact, so its PC does it while it's closed: the restart that takes a loop's
 // settings compacts first (reporter resume.ts), or opens a new session instead.
 
-import { COMPACT_BETWEEN, effectiveState, isRunning, type Agent, type Compaction, type Loop, type TokenBreakdown, type WriteResponse } from '@agent-manager-delux/shared';
+import { COMPACT_BETWEEN, effectiveState, isRunning, loopEverySeconds, type Agent, type Compaction, type Loop, type TokenBreakdown, type WriteResponse } from '@agent-manager-delux/shared';
 import { requireKey } from '../auth';
 import { HttpError, ok, readJson, type Ctx, type Handler } from '../http';
 import { machineHold } from './calendar';
@@ -44,14 +44,15 @@ const FAILED_RETRY_MS = 60 * 60_000;
 export function freshenWith(loop: Loop, now: number): 'compact' | 'fresh' | null {
   const mode = loop.runSettings?.compact;
   const run = loop.runs[0];
-  if (!mode || loop.kind !== 'claude-code' || loop.paused || loop.limited || loop.resumeWait?.sentAt) return null;
+  if (!mode || loop.kind !== 'claude-code' || loop.paused || loop.limited || loop.idleStop || loop.resumeWait?.sentAt) return null;
   // Its session has run it, and it's between runs.
   if (!run?.endedAt || run.agentId !== loop.agentId || loop.context?.agentId !== loop.agentId) return null;
   const r = loop.resume;
   if (r && (r.status === null || (r.status === 'failed' && now - Date.parse(r.at) < FAILED_RETRY_MS))) return null;
   // Restarted since its last run: that run comes first.
   if (r?.status === 'opened' && r.at > run.startedAt) return null;
-  if (loop.lastRunAt && loop.cadenceSeconds && now < Date.parse(loop.lastRunAt) + loop.cadenceSeconds * 1000 - LEAD_MS) return null;
+  const every = loopEverySeconds(loop);
+  if (loop.lastRunAt && every && now < Date.parse(loop.lastRunAt) + every * 1000 - LEAD_MS) return null;
   if (mode === 'fresh') return 'fresh';
   if (loop.context.tokens <= COMPACT_BETWEEN[mode]) return null;
   const asked = loop.compactAskedAt;

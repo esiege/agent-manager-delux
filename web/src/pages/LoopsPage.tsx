@@ -20,6 +20,8 @@ import {
   type CadenceStep,
   type CadenceStepName,
   cadenceFlag,
+  idleSettingsOf,
+  loopEverySeconds,
   formatCadence,
   loopJobEnd,
   loopJobStretches,
@@ -36,6 +38,7 @@ import {
   runManagerTokens,
   totalTokens,
   wholeRunUsage,
+  type LoopIdleSettings,
   type LoopComment,
   type LoopRun,
   type RunEngine,
@@ -71,6 +74,7 @@ import { Link } from 'react-router';
 import { LeadMap, type LoopLook } from '../components/LeadMap';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, jobNow, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
 import { LoopReviewButton, ReviewAllLoops } from '../components/LoopReview';
+import { LoopIdleItems, LoopIdleNote, LoopIdleNumbers } from '../components/LoopIdle';
 import { LoopContextLine, LoopSubAgentsLine, LoopRunSettingsButton, restartState } from '../components/LoopRunSettings';
 import { NewTask } from '../components/NewTask';
 import { NewLoopButton, PendingLoops } from '../components/NewLoop';
@@ -120,7 +124,7 @@ const loadFeedback = (signal: AbortSignal) => api.feedback(signal);
 /** The Feedback tab's list, for the questions each loop waits on the person for: as often as the tab's badge. */
 const FEEDBACK_POLL_MS = 20_000;
 
-type LoopStatus = 'running' | 'lost' | 'waiting' | 'working' | 'paused' | 'stopped' | 'untimed';
+type LoopStatus = 'running' | 'lost' | 'waiting' | 'working' | 'paused' | 'resting' | 'stopped' | 'untimed';
 
 const STATUS: Record<LoopStatus, { label: string; color: string; about: string }> = {
   running: { label: 'Running', color: 'green', about: 'A run is going now: the ring fills with what it is doing.' },
@@ -132,6 +136,7 @@ const STATUS: Record<LoopStatus, { label: string; color: string; about: string }
   waiting: { label: 'Waiting', color: 'blue', about: 'Between runs. The ring shows what the last run was doing.' },
   working: { label: 'Working', color: 'blue', about: 'Its next run was due a while ago: the agent is likely busy with something else and will run it when it can.' },
   paused: { label: 'Paused', color: 'gray', about: 'You paused it: it does nothing until you resume it, then runs at once.' },
+  resting: { label: 'Stopped: nothing to do', color: 'gray', about: 'It had nothing to do for a while, so it stopped. New work, or Run now, starts it again.' },
   stopped: { label: 'Stopped', color: 'gray', about: 'The session that ran it has ended or stopped reporting, so nothing runs it until it starts again.' },
   untimed: { label: 'No cadence', color: 'gray', about: "The agent hasn't said how often it runs." },
 };
@@ -146,11 +151,12 @@ function statusOf(loop: LoopView, now: number): LoopStatus {
   if (loopRunGoing(loop, now)) return 'running';
   if (!alive) return 'stopped';
   if (loop.paused) return 'paused';
+  if (loop.idleStop) return 'resting';
   if (!loop.cadenceSeconds || !loop.lastRunAt) return 'untimed';
   // Just resumed: its session is being asked to run it, however long ago it last ran.
   if (loop.resumeWait?.sentAt) return 'waiting';
   const elapsed = now - Date.parse(loop.lastRunAt);
-  return elapsed > loop.cadenceSeconds * 1000 * LATE_FACTOR + LATE_GRACE_MS ? 'working' : 'waiting';
+  return elapsed > loopEverySeconds(loop)! * 1000 * LATE_FACTOR + LATE_GRACE_MS ? 'working' : 'waiting';
 }
 
 /**
@@ -217,7 +223,7 @@ function longJobProblem(loop: LoopView, now: number): LoopProblem | null {
 }
 
 function scheduleProblem(loop: LoopView, status: LoopStatus, now: number): LoopProblem | null {
-  if (loop.paused || status === 'running' || loop.resumeWait?.sentAt) return null;
+  if (loop.paused || status === 'running' || status === 'resting' || loop.resumeWait?.sentAt) return null;
   const run = loop.runs[0];
   const sinceRun = loop.lastRunAt ? now - Date.parse(loop.lastRunAt) : null;
   const lost = status === 'lost' ? lostLoopRun(loop, now) : null;
@@ -239,7 +245,7 @@ function scheduleProblem(loop: LoopView, status: LoopStatus, now: number): LoopP
   const set = cadenceSet(loop);
   // Until its agent follows a new cadence, its runs may still come on the old one.
   const following = !set || set.last.step === 'onTime' || set.last.step === 'rescheduled';
-  const cadence = !following && set.change.fromSeconds ? Math.max(set.change.fromSeconds, loop.cadenceSeconds) : loop.cadenceSeconds;
+  const cadence = !following && set.change.fromSeconds ? Math.max(set.change.fromSeconds, loop.cadenceSeconds) : loopEverySeconds(loop)!;
   const due = cadence * 1000;
   const setAgo = set ? `${span(now - Date.parse(set.change.steps[0]!.at))} ago` : '';
   if (sinceRun < due * STALL_CADENCES || sinceRun - due < STALL_MIN_MS) {
@@ -446,7 +452,7 @@ function Ring({ loop, status, now, colorOf, onOpen, starting = false }: { loop: 
   const currentAt = current ? parts.findIndex(([name]) => name === current) : -1;
   if (currentAt >= 0) parts.push(...parts.splice(currentAt, 1));
   // Between runs, the ring goes on in black for the time it's been idle since the last one.
-  const idle = !going && !lost && shown && status !== 'paused' && status !== 'stopped' ? idleAfter(loop, shown, now) : null;
+  const idle = !going && !lost && shown && status !== 'paused' && status !== 'resting' && status !== 'stopped' ? idleAfter(loop, shown, now) : null;
   if (idle) parts.push([IDLE, (idle.to - idle.from) / 1000]);
   const total = parts.reduce((sum, [, s]) => sum + s, 0);
   // Beside its idle time the run is drawn on a square-root scale, as in the Runs tab, so a few
@@ -475,8 +481,8 @@ function Ring({ loop, status, now, colorOf, onOpen, starting = false }: { loop: 
   } else if (lost) {
     big = span(runSpanSeconds(loop, lost, now) * 1000);
     small = 'not reporting';
-  } else if (status === 'paused' || status === 'stopped') {
-    big = status === 'paused' ? 'Paused' : 'Stopped';
+  } else if (status === 'paused' || status === 'resting' || status === 'stopped') {
+    big = status === 'paused' ? 'Paused' : status === 'resting' ? 'Resting' : 'Stopped';
     small = loop.lastRunAt ? `ran ${span(sinceRun)} ago` : 'never ran';
   } else if (shown) {
     const ran = span(runSpanSeconds(loop, shown, now) * 1000);
@@ -496,7 +502,7 @@ function Ring({ loop, status, now, colorOf, onOpen, starting = false }: { loop: 
     return arc;
   });
   // Past its cadence the ring turns into a spiral, a turn inward for each cadence gone by.
-  const turns = hand ? Math.min(SPIRAL_TURNS, sinceRun / ((loop.cadenceSeconds ?? 1) * 1000)) : 0;
+  const turns = hand ? Math.min(SPIRAL_TURNS, sinceRun / ((loopEverySeconds(loop) ?? 1) * 1000)) : 0;
   const spiral = shown && turns > 1 ? spiralArcs(drawn, drawnTotal, turns) : null;
   // The hand is the pen: it takes the color of the status the loop is in now, black while it's idle.
   const drawing = current ?? (parts.length ? parts[parts.length - 1]![0] : null);
@@ -551,7 +557,7 @@ function Ring({ loop, status, now, colorOf, onOpen, starting = false }: { loop: 
         className="am-loop-timer"
         role="img"
         aria-label={label}
-        data-dim={status === 'paused' || status === 'stopped' || undefined}
+        data-dim={status === 'paused' || status === 'resting' || status === 'stopped' || undefined}
         data-hovering={callout ? true : undefined}
         onMouseMove={pick}
         onMouseLeave={() => setHover(null)}
@@ -591,7 +597,7 @@ function Ring({ loop, status, now, colorOf, onOpen, starting = false }: { loop: 
             ))}
             {hand && (
               // A clock hand from inside the ring out past it: where the loop is in its cadence now.
-              <g className="am-loop-hand" data-over={(hand.over && !pen) || undefined} style={{ ...(pen ? { stroke: pen } : {}), transform: `rotate(${(spiral ? (sinceRun / ((loop.cadenceSeconds ?? 1) * 1000)) % 1 : hand.fraction) * 360}deg)`, transformOrigin: `${RING / 2}px ${RING / 2}px` }}>
+              <g className="am-loop-hand" data-over={(hand.over && !pen) || undefined} style={{ ...(pen ? { stroke: pen } : {}), transform: `rotate(${(spiral ? (sinceRun / ((loopEverySeconds(loop) ?? 1) * 1000)) % 1 : hand.fraction) * 360}deg)`, transformOrigin: `${RING / 2}px ${RING / 2}px` }}>
                 <line x1={RING / 2 + HAND_FROM} y1={RING / 2} x2={RING / 2 + RADIUS + STROKE / 2 + HAND_OUT} y2={RING / 2} strokeWidth={HAND_WIDTH} strokeLinecap="round" />
               </g>
             )}
@@ -666,11 +672,12 @@ function spiralArcs(parts: [string, number][], total: number, turns: number): { 
  * now, a full turn at its next run. Past due, it stays at the top.
  */
 function cadenceHand(loop: LoopView, status: LoopStatus, sinceRun: number): { fraction: number; over: boolean; about: string } | null {
-  if (status === 'paused' || status === 'stopped' || !loop.lastRunAt || !loop.cadenceSeconds) return null;
-  const left = loop.cadenceSeconds * 1000 - sinceRun;
-  const every = formatCadence(loop.cadenceSeconds);
+  const cadenceNow = loopEverySeconds(loop);
+  if (status === 'paused' || status === 'resting' || status === 'stopped' || !loop.lastRunAt || !cadenceNow) return null;
+  const left = cadenceNow * 1000 - sinceRun;
+  const every = formatCadence(cadenceNow);
   return {
-    fraction: Math.min(1, Math.max(0, sinceRun / (loop.cadenceSeconds * 1000))),
+    fraction: Math.min(1, Math.max(0, sinceRun / (cadenceNow * 1000))),
     over: left < 0,
     about: left < 0 ? `Runs every ${every}: its next run is ${span(-left)} past due.` : `Runs every ${every}: next run in about ${span(left)}.`,
   };
@@ -2558,10 +2565,11 @@ function RestartLoop({ loop, running, opened, onClose, onChanged }: { loop: Loop
   );
 }
 
-/** The card's less used actions, in one menu: add a task, lead, cost and models, restart, delete. */
-function LoopOptions({ loop, busy, running, onAddTask, onLead, onChanged }: { loop: LoopView; busy: boolean; running: boolean; onAddTask: () => void; onLead: () => void; onChanged: () => void }) {
+/** The card's less used actions, in one menu: add a task, lead, cost and models, what it does when idle, restart, delete. */
+function LoopOptions({ loop, busy, running, onAddTask, onLead, onIdle, onChanged }: { loop: LoopView; busy: boolean; running: boolean; onAddTask: () => void; onLead: () => void; onIdle: (settings: LoopIdleSettings | null) => void; onChanged: () => void }) {
   const [confirming, setConfirming] = useState(false);
   const [restarting, setRestarting] = useState(false);
+  const [numbers, setNumbers] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const name = loop.title?.trim() || loop.name;
   const remove = async () => {
@@ -2581,7 +2589,7 @@ function LoopOptions({ loop, busy, running, onAddTask, onLead, onChanged }: { lo
     <>
       <Menu position="bottom-end" withinPortal shadow="md">
         <Menu.Target>
-          <Tooltip label="Options: add a task, lead, cost and models, restart, delete">
+          <Tooltip label="Options: add a task, lead, cost and models, stop when idle, restart, delete">
             <ActionIcon variant="default" size={30} aria-label={`Options for ${name}`}>
               <IconSettings size={14} />
             </ActionIcon>
@@ -2606,6 +2614,7 @@ function LoopOptions({ loop, busy, running, onAddTask, onLead, onChanged }: { lo
           >
             Cost and models
           </Menu.Item>
+          {loop.kind === 'claude-code' && <LoopIdleItems loop={loop} busy={busy} onSave={onIdle} onNumbers={() => setNumbers(true)} />}
           <Menu.Divider />
           {loop.kind === 'claude-code' && (
             <Menu.Item leftSection={<IconRefresh size={14} />} onClick={() => setRestarting(true)}>
@@ -2617,6 +2626,7 @@ function LoopOptions({ loop, busy, running, onAddTask, onLead, onChanged }: { lo
           </Menu.Item>
         </Menu.Dropdown>
       </Menu>
+      <LoopIdleNumbers loop={loop} opened={numbers} busy={busy} onClose={() => setNumbers(false)} onSave={onIdle} />
       <RestartLoop loop={loop} running={running} opened={restarting} onClose={() => setRestarting(false)} onChanged={onChanged} />
       <Modal className="am-confirm" opened={confirming} onClose={() => setConfirming(false)} title={<Text fw={600}>Delete {name}?</Text>}>
         <Stack gap="sm">
@@ -2642,7 +2652,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
   // A job an earlier run queued that still goes: the ring doesn't show it, but a shutdown waits for it.
   const openJob = loopOpenJob(loop, now);
   const leftJob = openJob && openJob.runId !== loop.runs[0]?.id ? openJob : null;
-  const still = status === 'stopped' || status === 'paused';
+  const still = status === 'stopped' || status === 'paused' || status === 'resting';
   const foldKey = `${loop.id}:${still ? 'still' : 'running'}`;
   const [, refold] = useState(0);
   const folded = foldsNow()[foldKey] ?? still;
@@ -2780,7 +2790,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
       <div className="am-loop-head">
         <div className="am-loop-head-ring">
           <Ring loop={loop} status={status} now={now} colorOf={all.colorOf} onOpen={openRun} starting={starting} />
-          {status === 'waiting' && !loop.paused && !starting && <RunNow loop={loop} onChanged={onChanged} onStarted={() => setAskedAt({ at: Date.now(), lastRunAt: loop.lastRunAt })} />}
+          {(status === 'waiting' || status === 'resting') && !loop.paused && !starting && <RunNow loop={loop} onChanged={onChanged} onStarted={() => setAskedAt({ at: Date.now(), lastRunAt: loop.lastRunAt })} />}
         </div>
         <div className="am-loop-ident">
           {/* Short on room, the badges go under the name rather than squeeze it. */}
@@ -2827,6 +2837,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
         ) : (
           <SessionNote loop={loop} now={now} onCancel={() => void restartSession(true).catch(() => undefined)} />
         )}
+        <LoopIdleNote loop={loop} />
         <div className="am-loop-actions">
           {restartable && restart.buttons}
           <LoopAsks loop={loop} asks={asks} now={now} />
@@ -2851,7 +2862,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
             onSave={(runSettings, effortTest) => change({ runSettings, ...(effortTest !== undefined ? { effortTest } : {}) }, effortTest ? `Saved: it alternates ${effortTest.join(' and ')} by day, restarting between runs` : runSettings ? 'Saved: its session gets them the next time the manager starts, resumes or restarts it' : 'Back to the defaults', true)}
             onRestart={restartSession}
           />
-          <LoopOptions loop={loop} busy={busy} running={status === 'running'} onAddTask={() => setAddingTask(true)} onLead={() => void change({ lead: !loop.lead }, loop.lead ? 'Not the lead now' : `${loop.project}'s lead loop now: its next run is told`)} onChanged={onChanged} />
+          <LoopOptions loop={loop} busy={busy} running={status === 'running'} onAddTask={() => setAddingTask(true)} onLead={() => void change({ lead: !loop.lead }, loop.lead ? 'Not the lead now' : `${loop.project}'s lead loop now: its next run is told`)} onIdle={(idleSettings) => void change({ idleSettings }, idleSettings?.off ? 'Off: it keeps to its cadence with nothing to do too' : 'On: it slows down, then stops, when it has nothing to do')} onChanged={onChanged} />
           <Tooltip label={folded ? 'Unfold: its last run, stats and tabs' : 'Fold it to this row'}>
             <ActionIcon variant="subtle" color="gray" size={30} onClick={() => setFolded(!folded)} aria-expanded={!folded} aria-controls={`loop-${loop.id}-body`} aria-label={folded ? `Unfold ${loop.name}` : `Fold ${loop.name}`}>
               <IconChevronDown size={16} style={{ transform: folded ? 'rotate(-90deg)' : undefined, transition: 'transform 150ms' }} />
@@ -3050,6 +3061,7 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
   const [model, setModel] = useState<string | null>(null);
   const [effort, setEffort] = useState<string | null>(null);
   const [running, setRunning] = useState<'keep' | 'pause' | 'resume'>('keep');
+  const [idle, setIdle] = useState<'keep' | 'on' | 'off'>('keep');
   const [restart, setRestart] = useState(true);
   const [renew, setRenew] = useState<'keep' | 'after-run' | 'now'>('keep');
   const [busy, setBusy] = useState(false);
@@ -3061,6 +3073,7 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
     ...(model !== null ? { model: model === DEFAULT_PICK ? null : model } : {}),
     ...(effort !== null ? { effort: effort === DEFAULT_PICK ? null : (effort as LoopEffort) } : {}),
     ...(running !== 'keep' ? { paused: running === 'pause' } : {}),
+    ...(idle !== 'keep' ? { idleStop: idle === 'on' } : {}),
   };
   const settings = model !== null || effort !== null;
   // Open sessions whose saved model or effort they don't run with yet: a restart alone puts it in.
@@ -3083,6 +3096,7 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
     setModel(null);
     setEffort(null);
     setRunning('keep');
+    setIdle('keep');
     setRestart(true);
     setRenew('keep');
   };
@@ -3196,6 +3210,24 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
           </Stack>
           <Stack gap={4}>
             <Text size="sm" fw={500}>
+              Slow down and stop when idle
+            </Text>
+            <SegmentedControl
+              aria-label="Slow down and stop them all when idle"
+              value={idle}
+              onChange={(v) => setIdle(v as typeof idle)}
+              data={[
+                { value: 'keep', label: 'Leave as is' },
+                { value: 'on', label: 'On for all' },
+                { value: 'off', label: 'Off for all' },
+              ]}
+            />
+            <Text size="xs" c="dimmed">
+              On for {loops.filter((l) => idleSettingsOf(l).on).length} of {loops.length} now. After a few idle runs in a row a loop waits longer between runs, then stops until there's work. Lead loops only slow down.
+            </Text>
+          </Stack>
+          <Stack gap={4}>
+            <Text size="sm" fw={500}>
               Restart
             </Text>
             <SegmentedControl
@@ -3304,7 +3336,7 @@ export function LoopsPage() {
   const order = (l: LoopView) => (l.lead ? Math.min(rank(l), 1) - 0.5 : rank(l));
   const shownLoops = [...loops].sort((a, b) => order(a) - order(b));
   // Two sections: loops something runs (idle between runs too) on top; stopped and paused ones below.
-  const still = (l: LoopView) => statuses.get(l.id) === 'stopped' || statuses.get(l.id) === 'paused';
+  const still = (l: LoopView) => statuses.get(l.id) === 'stopped' || statuses.get(l.id) === 'paused' || statuses.get(l.id) === 'resting';
   // While the page is open the cards keep the order and section they first had, so none jumps
   // under the pointer; a new loop goes last in its section. Another project, or a reload, sorts again.
   const placed = useRef<{ project: string; at: Map<string, { i: number; still: boolean }> }>({ project: '', at: new Map() });
@@ -3320,7 +3352,7 @@ export function LoopsPage() {
   const look = useCallback(
     (l: LoopView): LoopLook => {
       const s = statusOf(l, now);
-      return { label: STATUS[s].label, color: STATUS[s].color, still: s === 'stopped' || s === 'paused', doing: runNow(l, s, now) };
+      return { label: STATUS[s].label, color: STATUS[s].color, still: s === 'stopped' || s === 'paused' || s === 'resting', doing: runNow(l, s, now) };
     },
     [now],
   );

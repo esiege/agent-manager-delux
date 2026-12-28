@@ -21,6 +21,11 @@ describe('cadenceNotice', () => {
     expect(late).not.toContain('It changed');
   });
 
+  it('gives the longer wait while the loop is slowed down', () => {
+    const text = cadenceNotice({ name: 'Bot', cadenceSeconds: 300, cadenceBy: 'owner', cadenceChange: null, idleSlow: { seconds: 1200, runs: 4, at } });
+    expect(text).toContain('schedule the next run 20 min after this one, and every 5 min again as soon as a run has work');
+  });
+
   it("gives the agent's own cadence as it is, and asks for one when there's none", () => {
     expect(cadenceNotice({ name: 'Bot', cadenceSeconds: 3600, cadenceBy: 'agent', cadenceChange: null })).toBe('Cadence: every 1 hour (3600 s), as this loop\'s runs give it.');
     expect(cadenceNotice({ name: 'Bot', cadenceSeconds: null, cadenceChange: null })).toContain('agentctl loop set "Bot" --every <5m|30m|1h|1d>');
