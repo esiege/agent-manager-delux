@@ -3,12 +3,7 @@
 // project, how much detail and which sections, and says what the setup is; the file explains the
 // numbers and asks the reviewer for an answer Claude Code can act on. See lib/reviewExport.
 
-import {
-  REPORTING_MAX_DAYS,
-  type LoopView,
-  type ReportingResponse,
-  type TaskSummary,
-} from '@agent-manager-delux/shared';
+import { REPORTING_MAX_DAYS } from '@agent-manager-delux/shared';
 import {
   Alert,
   Anchor,
@@ -30,8 +25,9 @@ import {
 } from '@mantine/core';
 import { IconCopy, IconDownload, IconFileExport } from '@tabler/icons-react';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { api, toRequestError } from '../lib/api';
-import { downloadText } from '../lib/csv';
+import { toRequestError } from '../lib/api';
+import { loadExportData, type ExportData } from '../lib/exportData';
+import { exportInBackground, saveExport } from '../lib/exportJob';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { lookup } from '../lib/reporting';
 import {
@@ -40,7 +36,6 @@ import {
   EXPORT_OBJECTIVES,
   EXPORT_SECTIONS,
   buildExport,
-  exportFileName,
   exportText,
   objectiveInfo,
   type ExportDetail,
@@ -48,7 +43,6 @@ import {
   type ExportObjective,
   type ExportSectionId,
 } from '../lib/reviewExport';
-import { fileStamp } from '../lib/time';
 
 const DAY_MS = 86_400_000;
 
@@ -112,18 +106,13 @@ export function ReviewExportButton({ project }: { project: string | null }) {
         Export for review
       </Button>
       <Modal opened={opened} onClose={() => setOpened(false)} title="Export for an outside review" size="min(980px, 94vw)" scrollAreaComponent={ScrollArea.Autosize}>
-        {opened && <ExportForm initialProject={project} />}
+        {opened && <ExportForm initialProject={project} onClose={() => setOpened(false)} />}
       </Modal>
     </>
   );
 }
 
-interface Loaded {
-  days: number;
-  data: ReportingResponse;
-}
-
-function ExportForm({ initialProject }: { initialProject: string | null }) {
+function ExportForm({ initialProject, onClose }: { initialProject: string | null; onClose: () => void }) {
   const saved = useMemo(readSaved, []);
   const [objective, setObjective] = useState<ExportObjective>('health');
   const [detail, setDetail] = useState<ExportDetail>(objectiveInfo('health').detail);
@@ -165,34 +154,26 @@ function ExportForm({ initialProject }: { initialProject: string | null }) {
   /** The data comes by whole days back from now. */
   const days = rangeError ? 0 : Math.min(REPORTING_MAX_DAYS, Math.max(1, Math.ceil((openedAt - from) / DAY_MS)));
 
-  // The reporting data for the range, and the loops and tasks: loaded once, and the data again for a longer range.
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  // The numbers load while the person picks. Nothing waits on them: a download asked for before
+  // they're in goes on in the background (exportJob), with this same load.
+  const [loaded, setLoaded] = useState<ExportData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [loops, setLoops] = useState<LoopView[] | null>(null);
-  const [tasks, setTasks] = useState<TaskSummary[] | null>(null);
-  const [extrasDone, setExtrasDone] = useState(false);
-  useEffect(() => {
-    const ctl = new AbortController();
-    Promise.allSettled([api.loops(ctl.signal), api.tasks(ctl.signal)]).then(([l, t]) => {
-      if (ctl.signal.aborted) return;
-      if (l.status === 'fulfilled') setLoops(l.value.loops);
-      if (t.status === 'fulfilled') setTasks(t.value.tasks);
-      setExtrasDone(true);
-    });
-    return () => ctl.abort();
-  }, []);
   const needDays = loaded && loaded.days >= days ? null : days;
   useEffect(() => {
     if (!needDays) return;
-    const ctl = new AbortController();
+    let gone = false;
     setLoadError(null);
-    api
-      .reporting(needDays, ctl.signal)
-      .then((data) => setLoaded({ days: needDays, data }))
-      .catch((err: unknown) => {
-        if (!ctl.signal.aborted) setLoadError(toRequestError(err).message);
-      });
-    return () => ctl.abort();
+    loadExportData(needDays).promise.then(
+      (d) => {
+        if (!gone) setLoaded(d);
+      },
+      (err: unknown) => {
+        if (!gone) setLoadError(toRequestError(err).message);
+      },
+    );
+    return () => {
+      gone = true;
+    };
   }, [needDays]);
 
   const projects = useMemo(() => {
@@ -204,20 +185,26 @@ function ExportForm({ initialProject }: { initialProject: string | null }) {
   // Typing in the text boxes shouldn't wait on building a large file.
   const deferredBackground = useDeferredValue(background);
   const deferredAsk = useDeferredValue(ask);
-  const ready = !!loaded && loaded.days >= days && extrasDone && !rangeError;
+  const ready = !!loaded && loaded.days >= days && !rangeError;
   const doc = useMemo(
     () =>
       ready
         ? buildExport(
-            { data: loaded!.data, loops, tasks },
+            loaded!,
             { objective, detail, sections, from, to, project, background: deferredBackground, ask: deferredAsk, prompts, generatedAt: Date.now() },
           )
         : null,
-    [ready, loaded, loops, tasks, objective, detail, sections, from, to, project, deferredBackground, deferredAsk, prompts],
+    [ready, loaded, objective, detail, sections, from, to, project, deferredBackground, deferredAsk, prompts],
   );
   const text = useMemo(() => (doc ? exportText(doc, format) : ''), [doc, format]);
 
+  /** Not loaded yet: it's made in the background, and the dialog is done. */
+  const inBackground = (how: 'download' | 'copy') => {
+    onClose();
+    void exportInBackground({ days, format, how, options: { objective, detail, sections, from, to, project, background, ask, prompts } });
+  };
   const copy = async () => {
+    if (!doc) return inBackground('copy');
     try {
       await navigator.clipboard.writeText(text);
       notifySuccess(`Copied: about ${tokensText(text.length)} tokens. Paste it into the reviewing agent.`);
@@ -226,7 +213,8 @@ function ExportForm({ initialProject }: { initialProject: string | null }) {
     }
   };
   const download = () => {
-    downloadText(exportFileName(objective, format, fileStamp()), text, format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8');
+    if (!doc) return inBackground('download');
+    notifySuccess(`Downloaded ${saveExport(text, { format, options: { objective } })}`);
   };
 
   const fullRows = detail === 'full';
@@ -332,9 +320,9 @@ function ExportForm({ initialProject }: { initialProject: string | null }) {
           {loadError}
         </Alert>
       )}
-      {extrasDone && (!loops || !tasks) && (
+      {loaded && (!loaded.loops || !loaded.tasks) && (
         <Alert color="yellow">
-          {!loops && !tasks ? "The loops and tasks couldn't be loaded" : !loops ? "The loops couldn't be loaded" : "The tasks couldn't be loaded"}: their sections will say so.
+          {!loaded.loops && !loaded.tasks ? "The loops and tasks couldn't be loaded" : !loaded.loops ? "The loops couldn't be loaded" : "The tasks couldn't be loaded"}: their sections will say so.
         </Alert>
       )}
 
@@ -354,14 +342,14 @@ function ExportForm({ initialProject }: { initialProject: string | null }) {
             }}
           />
           <Text size="sm" c="dimmed">
-            {doc ? `${kb(text.length)}, about ${tokensText(text.length)} tokens · ${doc.sections.length} sections` : rangeError ? '' : <Loader size="xs" />}
+            {doc ? `${kb(text.length)}, about ${tokensText(text.length)} tokens · ${doc.sections.length} sections` : rangeError || loadError ? '' : <Loader size="xs" aria-label="Working out the size" />}
           </Text>
         </Group>
         <Group gap="sm">
-          <Button variant="default" leftSection={<IconCopy size={16} />} disabled={!doc} onClick={copy}>
+          <Button variant="default" leftSection={<IconCopy size={16} />} disabled={!!rangeError} onClick={copy}>
             Copy
           </Button>
-          <Button leftSection={<IconDownload size={16} />} disabled={!doc} onClick={download}>
+          <Button leftSection={<IconDownload size={16} />} disabled={!!rangeError} onClick={download}>
             Download
           </Button>
         </Group>

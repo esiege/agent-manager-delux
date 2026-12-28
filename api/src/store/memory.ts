@@ -63,6 +63,7 @@ import {
   type StoredKey,
   type TaskSteps,
   type TaskText,
+  type ReportingEvent,
   type ResultEvent,
   type WorkEvent,
   type UsageEvent,
@@ -332,8 +333,12 @@ export class MemoryStore implements Store {
     );
   }
 
-  async listReportingEvents(since: string) {
-    return structuredClone(this.events.filter((e) => e.at >= since && isReportingEvent(e)));
+  async listReportingEvents(since: string, opts: { breakdowns?: boolean } = {}): Promise<ReportingEvent[]> {
+    return structuredClone(
+      this.events
+        .filter((e) => e.at >= since && isReportingEvent(e))
+        .map(({ breakdown, ...e }) => ({ ...e, effort: breakdown?.find((b) => b.effort)?.effort ?? null, ...(opts.breakdowns ? { breakdown } : {}) })),
+    );
   }
   async listUsageEvents(sessions: string[], since: string): Promise<UsageEvent[]> {
     return this.events

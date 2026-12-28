@@ -63,7 +63,7 @@ export interface AgentBreakdown {
 
 export const reporting: Handler = async (req, ctx) => {
   requireOwner(req, ctx);
-  return ok((await reportingData(ctx, daysOf(req))).body);
+  return ok((await reportingData(ctx, daysOf(req), false)).body);
 };
 
 function daysOf(req: Parameters<Handler>[0]): number {
@@ -102,12 +102,12 @@ export const reportingTokens: Handler = async (req, ctx) => {
   return ok(res);
 };
 
-/** The last `days` as the Reporting tab reads them, and what the reports' tokens were. */
-export async function reportingData(ctx: Ctx, days: number): Promise<{ body: ReportingResponse; breakdowns: AgentBreakdown[] }> {
+/** The last `days` as the Reporting tab reads them, and (when asked for) what the reports' tokens were. */
+export async function reportingData(ctx: Ctx, days: number, withBreakdowns = true): Promise<{ body: ReportingResponse; breakdowns: AgentBreakdown[] }> {
 
   const now = ctx.now();
   const since = new Date(now.getTime() - days * 86_400_000).toISOString();
-  const [events, agents] = await Promise.all([ctx.store.listReportingEvents(since), ctx.store.listAgentsSeenSince(since)]);
+  const [events, agents] = await Promise.all([ctx.store.listReportingEvents(since, { breakdowns: withBreakdowns }), ctx.store.listAgentsSeenSince(since)]);
 
   const turns: ReportingTurn[] = [];
   const usage: ReportingUsage[] = [];
@@ -136,7 +136,7 @@ export async function reportingData(ctx: Ctx, days: number): Promise<{ body: Rep
       });
     }
     if (e.usage?.length || e.managerUsage) {
-      const effort = e.breakdown?.find((b) => b.effort)?.effort;
+      const effort = e.effort;
       if (e.breakdown?.length) breakdowns.set(`${e.agentId}\n${e.at}`, { agentId: e.agentId, at: e.at, breakdown: e.breakdown });
       usage.push({ agentId: e.agentId, at: e.at, ...(effort ? { effort } : {}), usage: e.usage ?? [], ...(e.managerUsage ? { manager: e.managerUsage } : {}), story: e.story ?? null, workType: e.workType ?? null, ...(e.loop ? { loop: e.loop } : {}) });
     }

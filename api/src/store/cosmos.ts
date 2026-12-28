@@ -72,6 +72,7 @@ import {
   type RunEngines,
   type TaskSteps,
   type TaskText,
+  type ReportingEvent,
   type ResultEvent,
   type WorkEvent,
   type UsageEvent,
@@ -295,24 +296,28 @@ export class CosmosStore implements Store {
     );
   }
 
-  async listReportingEvents(since: string) {
+  async listReportingEvents(since: string, opts: { breakdowns?: boolean } = {}): Promise<ReportingEvent[]> {
     const container = await this.c('events');
+    const where = "c.at >= @since AND (c.type = 'turn' OR c.type = 'result' OR ARRAY_LENGTH(c.usage) > 0 OR IS_OBJECT(c.managerUsage))";
+    const parameters = [{ name: '@since', value: since }];
+    // Only what reports use: a whole event is several times the size, most of it its breakdown.
     const { resources } = await container.items
-      .query<AgentEvent & { ttl?: number } & Record<string, unknown>>({
-        query: "SELECT * FROM c WHERE c.at >= @since AND (c.type = 'turn' OR c.type = 'result' OR ARRAY_LENGTH(c.usage) > 0 OR IS_OBJECT(c.managerUsage))",
-        parameters: [{ name: '@since', value: since }],
+      .query<Omit<ReportingEvent, 'effort'> & { ttl?: number; efforts?: string[] }>({
+        query: `SELECT c.id, c.agentId, c.type, c.at, c.story, c.workType, c.turn, c.result, c.usage, c.managerUsage, c.loop, c.ttl, ARRAY(SELECT VALUE b.effort FROM b IN c.breakdown WHERE IS_STRING(b.effort)) AS efforts${opts.breakdowns ? ', c.breakdown' : ''} FROM c WHERE ${where}`,
+        parameters,
       }, paged())
       .fetchAll();
     // Events stored before reporting kept them longer still expire with the container's default:
-    // write them once more with the longer TTL (the clock restarts from the write).
-    const old = resources.filter((r) => r.ttl === undefined);
-    for (let i = 0; i < old.length; i += 50) {
-      await Promise.all(old.slice(i, i + 50).map((r) => container.items.upsert(eventDoc(clean<AgentEvent>(r)))));
+    // write them once more, whole, with the longer TTL (the clock restarts from the write).
+    if (resources.some((r) => r.ttl === undefined)) {
+      const { resources: old } = await container.items
+        .query<AgentEvent & Record<string, unknown>>({ query: `SELECT * FROM c WHERE ${where} AND NOT IS_DEFINED(c.ttl)`, parameters }, paged())
+        .fetchAll();
+      for (let i = 0; i < old.length; i += 50) {
+        await Promise.all(old.slice(i, i + 50).map((r) => container.items.upsert(eventDoc(clean<AgentEvent>(r)))));
+      }
     }
-    return resources.map((r) => {
-      const { ttl: _ttl, ...event } = clean<AgentEvent & { ttl?: number }>(r);
-      return event as AgentEvent;
-    });
+    return resources.map(({ ttl: _ttl, efforts, ...event }) => ({ ...event, effort: efforts?.[0] ?? null }));
   }
 
   async listUsageEvents(sessions: string[], since: string) {

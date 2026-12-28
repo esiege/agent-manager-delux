@@ -139,6 +139,12 @@ export const PERF_SAMPLE_RETENTION_SECONDS = PERF_SAMPLE_DAYS * 86_400;
 /** Crashes are kept as long as the sessions they belong to. */
 export const CRASH_RETENTION_SECONDS = PERF_MAX_DAYS * 86_400;
 
+/** An event as reports read it, with the effort its tokens ran at. */
+export type ReportingEvent = Pick<
+  AgentEvent,
+  'id' | 'agentId' | 'type' | 'at' | 'story' | 'workType' | 'turn' | 'result' | 'usage' | 'managerUsage' | 'loop' | 'breakdown'
+> & { effort?: string | null };
+
 export interface Store {
   getKey(id: string): Promise<StoredKey | null>;
   listKeys(): Promise<StoredKey[]>;
@@ -154,8 +160,11 @@ export interface Store {
   addEvents(events: AgentEvent[]): Promise<void>;
   /** Newest first; with `range`, only those with `at` from `range.from` to `range.to`, both included. */
   listEvents(agentId: string, limit: number, range?: { from: string; to: string }): Promise<AgentEvent[]>;
-  /** Every agent's reporting events (isReportingEvent) at or after `since`, in no order. */
-  listReportingEvents(since: string): Promise<AgentEvent[]>;
+  /**
+   * Every agent's reporting events (isReportingEvent) at or after `since`, in no order: only what
+   * reports are made from. The breakdowns of their tokens are big, so they come only when asked for.
+   */
+  listReportingEvents(since: string, opts?: { breakdowns?: boolean }): Promise<ReportingEvent[]>;
   /**
    * The reports with tokens at or after `since` of these sessions and their sub-agents (ids that
    * start with "<session>/"), in no order: only who, when, the tokens and the loop.
