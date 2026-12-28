@@ -10,7 +10,6 @@ import {
   CONTEXT_LABELS,
   REBUILD_INFO,
   SOURCE_KIND_INFO,
-  TOKEN_DIMENSIONS,
   TOKEN_SOURCE_KINDS,
   sliceTokens,
   sourceLabel,
@@ -23,22 +22,25 @@ import {
   tokensFrom,
   type ReportingResponse,
   type SourceNode,
+  type TokenItem,
   type TokenParts,
   type TokenSlice,
   type TokenSourceKind,
   type TokenSums,
 } from '@agent-manager-delux/shared';
-import { Anchor, Badge, Box, Button, Group, Paper, Select, SimpleGrid, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
-import { IconChevronDown, IconChevronRight } from '@tabler/icons-react';
-import { Fragment, useMemo, useState, type ReactNode } from 'react';
+import { Anchor, Badge, Button, Group, SegmentedControl, Select, SimpleGrid, Stack, Table, Text, Tooltip } from '@mantine/core';
+import { Fragment, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../lib/api';
 import { formatCount } from '../lib/reporting';
 import { useUrlState } from '../lib/urlState';
 import { usePolling } from '../lib/usePolling';
+import { bucketFor } from '../lib/taskMetrics';
 import { SortTh, useTableSort } from './SortTh';
 import { LoadError, TableSkeleton } from './States';
 import { TokenReviewButton } from './TokenReview';
+import { PointsView, StoriesView } from './TokenStories';
+import { DIMENSION_OPTIONS, Name, Panel, Share, Tile, orDash, pct, useOpen } from './TokenUsageParts';
 
 const POLL_MS = 5 * 60_000;
 const ROWS = 15;
@@ -55,121 +57,6 @@ const KIND_COLOR: Record<TokenSourceKind, string> = {
   other: 'var(--am-series-other)',
 };
 const KIND_ORDER = Object.keys(KIND_COLOR) as TokenSourceKind[];
-
-const pct = (part: number, whole: number) => {
-  if (!whole) return '–';
-  const p = (part / whole) * 100;
-  return `${p > 0 && p < 0.1 ? '<0.1' : p < 10 ? p.toFixed(1) : Math.round(p)}%`;
-};
-const orDash = (n: number) => (n ? formatCount(n) : '–');
-
-function Panel({ title, description, side, children }: { title: string; description: ReactNode; side?: ReactNode; children: ReactNode }) {
-  return (
-    <Paper withBorder p="md" radius="md" component="section" aria-label={title}>
-      <Group justify="space-between" align="flex-start" gap="sm" mb="sm">
-        <Stack gap={4} style={{ flex: '1 1 320px' }}>
-          <Title order={2} size="h5">
-            {title}
-          </Title>
-          <Text size="xs" c="dimmed">
-            {description}
-          </Text>
-        </Stack>
-        {side}
-      </Group>
-      {children}
-    </Paper>
-  );
-}
-
-function Tile({ label, value, note }: { label: string; value: string; note: string }) {
-  return (
-    <Paper withBorder p="md" radius="md">
-      <Text size="sm" c="dimmed">
-        {label}
-      </Text>
-      <Text fz={28} fw={650} lh={1.25}>
-        {value}
-      </Text>
-      <Text size="xs" c="dimmed">
-        {note}
-      </Text>
-    </Paper>
-  );
-}
-
-/** A share as a number with a thin bar under it. */
-function Share({ part, whole, color = 'var(--am-series-1)' }: { part: number; whole: number; color?: string }) {
-  return (
-    <Box miw={64}>
-      <Text span fz="sm">
-        {pct(part, whole)}
-      </Text>
-      <Box h={4} mt={2} style={{ borderRadius: 2, background: 'var(--mantine-color-default-border)' }} aria-hidden>
-        <Box h={4} w={`${whole ? Math.min(100, (part / whole) * 100) : 0}%`} style={{ borderRadius: 2, background: color }} />
-      </Box>
-    </Box>
-  );
-}
-
-function Name({
-  depth,
-  open,
-  onToggle,
-  tip,
-  color,
-  children,
-}: {
-  depth: number;
-  open: boolean | null;
-  onToggle?: () => void;
-  tip?: string;
-  color?: string;
-  children: ReactNode;
-}) {
-  const text = (
-    <Text span fz="sm" fw={depth ? undefined : 500} truncate="end" maw={420}>
-      {children}
-    </Text>
-  );
-  const body = (
-    <Group gap={6} wrap="nowrap" pl={depth * 20}>
-      {open === null ? (
-        <Box w={14} style={{ flex: 'none' }} />
-      ) : open ? (
-        <IconChevronDown size={14} style={{ flex: 'none' }} />
-      ) : (
-        <IconChevronRight size={14} style={{ flex: 'none' }} />
-      )}
-      {color && <Box w={10} h={10} style={{ borderRadius: 3, background: color, flex: 'none' }} aria-hidden />}
-      {tip ? (
-        <Tooltip label={tip} multiline maw={320} openDelay={300}>
-          {text}
-        </Tooltip>
-      ) : (
-        text
-      )}
-    </Group>
-  );
-  if (!onToggle) return body;
-  return (
-    <Box component="button" type="button" onClick={onToggle} aria-expanded={open ?? undefined} style={{ all: 'unset', cursor: 'pointer', display: 'block' }}>
-      {body}
-    </Box>
-  );
-}
-
-/** Which rows are open, by key. */
-function useOpen(initial: string[] = []) {
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(initial));
-  const toggle = (key: string) =>
-    setOpen((was) => {
-      const next = new Set(was);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
-  return { open, toggle };
-}
 
 // ---- What the tokens were ----
 
@@ -454,8 +341,6 @@ function Slices({ rows, whole, split }: { rows: TokenSlice[]; whole: number; spl
   );
 }
 
-const DIMENSION_OPTIONS = TOKEN_DIMENSIONS.map((d) => ({ value: d.id, label: d.label }));
-
 function Totals({ sums, parts, minutes }: { sums: TokenSums; parts: TokenParts | null; minutes: number }) {
   const rebuilt = parts ? tokensFrom(parts.sources, 'rebuild') : 0;
   return (
@@ -482,6 +367,41 @@ function Totals({ sums, parts, minutes }: { sums: TokenSums; parts: TokenParts |
   );
 }
 
+type View = 'where' | 'stories' | 'points';
+const VIEWS: { value: View; label: string }[] = [
+  { value: 'where', label: 'Where they went' },
+  { value: 'stories', label: 'By story' },
+  { value: 'points', label: 'Per effort point' },
+];
+
+/** By story and Per effort point: they need the tasks, which load only while one of them is open. */
+function TaskViews({
+  view,
+  items,
+  now,
+  minutes,
+  project,
+  period,
+}: {
+  view: View;
+  items: TokenItem[];
+  now: number;
+  minutes: number;
+  project: string | null;
+  period: string;
+}) {
+  const { params, update } = useUrlState();
+  const tasks = usePolling('tasks', (signal) => api.tasks(signal), { intervalMs: POLL_MS });
+  const since = now - minutes * 60_000;
+  if (!tasks.data) return tasks.error ? <LoadError message={tasks.error.message} onRetry={tasks.refresh} /> : <TableSkeleton rows={8} />;
+  if (view === 'points') {
+    return <PointsView items={items} tasks={tasks.data.tasks} since={since} now={now} project={project} bucket={bucketFor(minutes / 1440)} period={period} />;
+  }
+  const picked = tokenDimension(params.get('storyBy'));
+  const then = picked && picked.id !== 'story' ? picked : tokenDimension('model')!;
+  return <StoriesView items={items} tasks={tasks.data.tasks} since={since} then={then} onThen={(id) => update({ storyBy: id })} />;
+}
+
 export function TokenUsage({
   data,
   project,
@@ -505,6 +425,7 @@ export function TokenUsage({
     { intervalMs: POLL_MS },
   );
   const parts = partsPoll.data?.parts ?? null;
+  const view = VIEWS.find((v) => v.value === params.get('tokens'))?.value ?? 'where';
   const by = tokenDimension(params.get('by')) ?? tokenDimension(project ? 'loop' : 'project')!;
   const then = tokenDimension(params.get('then') ?? (project ? 'model' : 'loop'));
   const split = params.get('then') === 'none' || then?.id === by.id ? null : then;
@@ -531,79 +452,96 @@ export function TokenUsage({
         </Text>
         <TokenReviewButton key={project ?? ''} project={project} projects={projects} />
       </Group>
-      <Totals sums={sums} parts={parts} minutes={minutes} />
+      <SegmentedControl
+        aria-label="Token usage view"
+        data={VIEWS}
+        value={view}
+        onChange={(v) => update({ tokens: v === 'where' ? null : v })}
+        style={{ alignSelf: 'flex-start' }}
+      />
+      {view === 'where' ? (
+        <>
+          <Totals sums={sums} parts={parts} minutes={minutes} />
 
-      <Panel
-        title="What the tokens were"
-        description="By what caused them: open a row for the tools, then the programs and kinds of file. The totals are exact; how a request's tokens split between the things in it goes by their length."
-        side={
-          parts && parts.tokens > 0 && covered < 0.98 ? (
-            <Tooltip label="agentctl breaks tokens down since each PC got its newest version. Shares here are of the tokens broken down." multiline maw={280}>
-              <Badge variant="light" color="gray" tt="none">
-                {pct(parts.tokens, sums.tokens)} of tokens broken down so far
-              </Badge>
-            </Tooltip>
-          ) : undefined
-        }
-      >
-        {parts && parts.tokens > 0 ? (
-          <>
-            <Trend parts={parts} minutes={minutes} />
-            <Sources parts={parts} />
-          </>
-        ) : parts ? (
-          <Text size="sm" c="dimmed" py="lg" ta="center">
-            Nothing broken down in this period yet. Each PC does it from its next requests once it runs the newest agentctl: press Update all PCs on the{' '}
-            <Anchor component={Link} to="/keys" size="sm">
-              Keys
-            </Anchor>{' '}
-            tab. The table below covers everything already.
-          </Text>
-        ) : partsPoll.error ? (
-          <LoadError message={partsPoll.error.message} onRetry={partsPoll.refresh} />
-        ) : (
-          <TableSkeleton rows={6} />
-        )}
-      </Panel>
+          <Panel
+            title="What the tokens were"
+            description="By what caused them: open a row for the tools, then the programs and kinds of file. The totals are exact; how a request's tokens split between the things in it goes by their length."
+            side={
+              parts && parts.tokens > 0 && covered < 0.98 ? (
+                <Tooltip
+                  label="agentctl breaks tokens down since each PC got its newest version. Shares here are of the tokens broken down."
+                  multiline
+                  maw={280}
+                >
+                  <Badge variant="light" color="gray" tt="none">
+                    {pct(parts.tokens, sums.tokens)} of tokens broken down so far
+                  </Badge>
+                </Tooltip>
+              ) : undefined
+            }
+          >
+            {parts && parts.tokens > 0 ? (
+              <>
+                <Trend parts={parts} minutes={minutes} />
+                <Sources parts={parts} />
+              </>
+            ) : parts ? (
+              <Text size="sm" c="dimmed" py="lg" ta="center">
+                Nothing broken down in this period yet. Each PC does it from its next requests once it runs the newest agentctl: press Update all PCs on the{' '}
+                <Anchor component={Link} to="/keys" size="sm">
+                  Keys
+                </Anchor>{' '}
+                tab. The table below covers everything already.
+              </Text>
+            ) : partsPoll.error ? (
+              <LoadError message={partsPoll.error.message} onRetry={partsPoll.refresh} />
+            ) : (
+              <TableSkeleton rows={6} />
+            )}
+          </Panel>
 
-      <Panel
-        title="Who used them"
-        description={`${by.about}${split ? ` Open a row to split it by ${split.label.toLowerCase()}; those shares are of the row.` : ''} A report is one request from its prompt to its end, or one sub-agent.`}
-        side={
-          <Group gap="xs">
-            <Select
-              label="Split by"
-              size="xs"
-              w={170}
-              data={DIMENSION_OPTIONS}
-              value={by.id}
-              allowDeselect={false}
-              searchable
-              onChange={(v) => update({ by: v })}
-            />
-            <Select
-              label="Then by"
-              size="xs"
-              w={170}
-              data={[{ value: 'none', label: 'Nothing' }, ...DIMENSION_OPTIONS.filter((d) => d.value !== by.id)]}
-              value={split?.id ?? 'none'}
-              allowDeselect={false}
-              searchable
-              onChange={(v) => update({ then: v })}
-            />
-          </Group>
-        }
-      >
-        <Slices key={`${by.id}:${split?.id ?? ''}`} rows={rows} whole={sums.tokens} split={split !== null} />
-      </Panel>
+          <Panel
+            title="Who used them"
+            description={`${by.about}${split ? ` Open a row to split it by ${split.label.toLowerCase()}; those shares are of the row.` : ''} A report is one request from its prompt to its end, or one sub-agent.`}
+            side={
+              <Group gap="xs">
+                <Select
+                  label="Split by"
+                  size="xs"
+                  w={170}
+                  data={DIMENSION_OPTIONS}
+                  value={by.id}
+                  allowDeselect={false}
+                  searchable
+                  onChange={(v) => update({ by: v })}
+                />
+                <Select
+                  label="Then by"
+                  size="xs"
+                  w={170}
+                  data={[{ value: 'none', label: 'Nothing' }, ...DIMENSION_OPTIONS.filter((d) => d.value !== by.id)]}
+                  value={split?.id ?? 'none'}
+                  allowDeselect={false}
+                  searchable
+                  onChange={(v) => update({ then: v })}
+                />
+              </Group>
+            }
+          >
+            <Slices key={`${by.id}:${split?.id ?? ''}`} rows={rows} whole={sums.tokens} split={split !== null} />
+          </Panel>
 
-      {parts && parts.requests > 0 && (
-        <Panel
-          title="How long the conversations were"
-          description="Each request to a model reads its whole conversation again, so long ones cost the most in cache reads, and the most to write again when the cache expires."
-        >
-          <Bands parts={parts} />
-        </Panel>
+          {parts && parts.requests > 0 && (
+            <Panel
+              title="How long the conversations were"
+              description="Each request to a model reads its whole conversation again, so long ones cost the most in cache reads, and the most to write again when the cache expires."
+            >
+              <Bands parts={parts} />
+            </Panel>
+          )}
+        </>
+      ) : (
+        <TaskViews view={view} items={items} now={Date.parse(data.now)} minutes={minutes} project={project} period={period} />
       )}
     </Stack>
   );
