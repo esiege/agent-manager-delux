@@ -3,7 +3,7 @@
 // can't be told to compact, so its PC does it while it's closed: the restart that takes a loop's
 // settings compacts first (reporter resume.ts), or opens a new session instead.
 
-import { COMPACT_BETWEEN, effectiveState, isRunning, type Agent, type Compaction, type Loop, type WriteResponse } from '@agent-manager-delux/shared';
+import { COMPACT_BETWEEN, effectiveState, isRunning, type Agent, type Compaction, type Loop, type TokenBreakdown, type WriteResponse } from '@agent-manager-delux/shared';
 import { requireKey } from '../auth';
 import { HttpError, ok, readJson, type Ctx, type Handler } from '../http';
 import { machineHold } from './calendar';
@@ -11,9 +11,10 @@ import { resumeFor, withResume } from './loops';
 
 const MAX_LOOPS = 500;
 const COMPACTIONS_KEPT = 40;
+const SUB_AGENTS_KEPT = 60;
 
 /** Notes on the loop a session runs how long its conversation is, and what was compacted, its sub-agents' included. */
-export async function noteContext(ctx: Ctx, agent: Agent, input: { loop?: string; context?: number; compactions?: Compaction[]; at?: string }): Promise<void> {
+export async function noteContext(ctx: Ctx, agent: Agent, input: { loop?: string; context?: number; compactions?: Compaction[]; breakdown?: TokenBreakdown[]; at?: string }): Promise<void> {
   const session = agent.parentId ? await ctx.store.getAgent(agent.parentId) : agent;
   const id = input.loop ?? session?.loopRan?.id;
   const loop = id && session ? await ctx.store.getLoop(id) : null;
@@ -25,8 +26,11 @@ export async function noteContext(ctx: Ctx, agent: Agent, input: { loop?: string
   const fresh = (input.compactions ?? []).filter((c) => !known.some((k) => k.at === c.at && k.from === c.from)).map((c) => (sub ? { ...c, sub: true as const } : c));
   const compactions = fresh.length ? [...fresh, ...known].sort((a, b) => b.at.localeCompare(a.at)).slice(0, COMPACTIONS_KEPT) : loop.compactions;
   const newer = !sub && input.context && !(loop.context && loop.context.agentId === session.id && loop.context.at > at);
-  if (!fresh.length && !newer) return;
-  await ctx.store.putLoop({ ...loop, ...(compactions ? { compactions } : {}), ...(newer ? { context: { tokens: input.context!, at, agentId: session.id } } : {}) });
+  // A sub-agent reports its whole breakdown when it stops; one picked up again reports a longer one.
+  const calls = sub ? (input.breakdown ?? []).flatMap((b) => b.sources).reduce((n, s) => n + (s.source.startsWith('tool:') ? s.calls : 0), 0) : 0;
+  const subAgents = calls ? [{ id: agent.id, name: agent.name, at, calls }, ...(loop.subAgents ?? []).filter((s) => s.id !== agent.id)].slice(0, SUB_AGENTS_KEPT) : null;
+  if (!fresh.length && !newer && !subAgents) return;
+  await ctx.store.putLoop({ ...loop, ...(compactions ? { compactions } : {}), ...(subAgents ? { subAgents } : {}), ...(newer ? { context: { tokens: input.context!, at, agentId: session.id } } : {}) });
 }
 
 /** The order goes out this long before the next run is due: its PC takes it at a heartbeat, once the session has been still a while. */

@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **48** · Updated: **2026-12-28**
+Instructions version: **49** · Updated: **2026-12-28**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 49 · 2026-12-28
+
+- **A loop can have limits on its sub-agents**, set by the person on the Loops tab: how many run at once, and about how many tool calls each may make. `loop run` prints them; keep to them. Near the limit a sub-agent gets a note from Agent Manager Delux telling it to write its notes and finish: that note is real, and nothing cuts the sub-agent off. **Start a fresh sub-agent with those notes** for what's left, and don't resume the long one. **If a loop's instructions set limits of their own, follow the lower.** Nothing changes in the `CLAUDE.md` section.
 
 ### Version 48 · 2026-12-28
 

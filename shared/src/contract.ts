@@ -6,7 +6,7 @@ import type { ReleaseTask, TaskPriority, TaskSummary } from './tasks';
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 48;
+export const INSTRUCTIONS_VERSION = 49;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-28';
 
@@ -2483,6 +2483,8 @@ export interface Loop {
   context?: { tokens: number; at: string; agentId: string } | null;
   /** The latest compactions of its session's conversation and of its sub-agents' (`sub`), newest first. */
   compactions?: (Compaction & { sub?: true })[];
+  /** The latest sub-agents of its session that finished, newest first, and the tool calls each made. */
+  subAgents?: { id: string; name: string; at: string; calls: number }[];
   /** When the manager last asked for its conversation to be compacted between runs. */
   compactAskedAt?: string;
   /** When its agent last asked for a fresh session (agentctl loop restart). */

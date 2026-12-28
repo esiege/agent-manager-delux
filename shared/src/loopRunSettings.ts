@@ -47,6 +47,40 @@ export interface LoopRunSettings {
   compactSubsAt?: number | null;
   /** Between runs; unset is off. */
   compact?: LoopCompactMode | null;
+  /** How many sub-agents may run at once: Claude Code refuses to start more. */
+  subsAtOnce?: number | null;
+  /** How many tool calls one sub-agent may make: then a hook tells it to write its notes and finish. */
+  subCalls?: number | null;
+}
+
+export const SUBS_AT_ONCE = [1, 2, 3, 4, 6, 8] as const;
+export const SUB_CALLS = [50, 100, 150, 200, 300] as const;
+const COUNT_LIMITS = { subsAtOnce: [1, 50], subCalls: [20, 2000] } as const;
+const inLimits = (key: keyof typeof COUNT_LIMITS, v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= COUNT_LIMITS[key][0] && v <= COUNT_LIMITS[key][1];
+
+/** Tool calls before its limit at which a sub-agent is first told, so it can finish within it. */
+const SUB_CALLS_NOTICE = 10;
+
+/** What a sub-agent is told at this tool call, or null for nothing. `told`: the call it was last told at, 0 for never. It's never cut off: its notes come first. */
+export function subCallsNote(calls: number, limit: number, told: number): string | null {
+  const from = 'Agent Manager Delux, by the limit the person set on this loop:';
+  const notes = 'end with your notes (what is done, what is left, the files and facts the next one needs), and a fresh sub-agent carries on from them.';
+  if (calls >= limit - SUB_CALLS_NOTICE && calls < limit && !told) return `${from} you have ${limit - calls} tool calls left of ${limit}. If the task needs more, start no new part of it: leave the files working, then ${notes}`;
+  if (calls >= limit && (told < limit || calls - told >= SUB_CALLS_NOTICE)) return `${from} you have made ${calls} tool calls, and the limit is ${limit}. Finish now: leave the files working, then ${notes}`;
+  return null;
+}
+
+/** The loop's limits on its sub-agents, as each run is told them; null when it has none. */
+export function subLimitsNotice(s: LoopRunSettings | null | undefined): string | null {
+  const parts: string[] = [];
+  if (inLimits('subsAtOnce', s?.subsAtOnce)) parts.push(`Run at most ${s.subsAtOnce} at once: wait for one to finish before you start another.`);
+  if (inLimits('subCalls', s?.subCalls)) {
+    parts.push(
+      `Each may make about ${s.subCalls} tool calls. Give one only as much as fits, and tell it the limit. Near it, a note from Agent Manager Delux tells it to write its notes and finish (that note is real). ` +
+        `Then start a fresh sub-agent with those notes for what's left; don't resume the long one.`,
+    );
+  }
+  return parts.length ? `Sub-agents (the person set these limits for this loop): ${parts.join(' ')}` : null;
 }
 
 const MODEL = /^[\w.[\]:/@-]{1,80}$/;
@@ -59,7 +93,7 @@ export function checkLoopRunSettings(raw: unknown): { ok: true; value: LoopRunSe
   if (typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'runSettings must be an object' };
   const r = raw as Record<string, unknown>;
   const out: LoopRunSettings = {};
-  for (const key of Object.keys(r)) if (!['model', 'effort', 'fastMode', 'compactAt', 'compactSubsAt', 'compact'].includes(key)) return { ok: false, error: `runSettings has no ${key}` };
+  for (const key of Object.keys(r)) if (!['model', 'effort', 'fastMode', 'compactAt', 'compactSubsAt', 'compact', 'subsAtOnce', 'subCalls'].includes(key)) return { ok: false, error: `runSettings has no ${key}` };
   if (r.model !== undefined && r.model !== null && r.model !== '') {
     if (typeof r.model !== 'string' || !MODEL.test(r.model.trim())) return { ok: false, error: 'model must be a model name or id, such as opus or claude-opus-5-5' };
     out.model = r.model.trim();
@@ -81,6 +115,12 @@ export function checkLoopRunSettings(raw: unknown): { ok: true; value: LoopRunSe
   if (r.compact !== undefined && r.compact !== null) {
     if (!(LOOP_COMPACT_MODES as readonly unknown[]).includes(r.compact)) return { ok: false, error: `compact must be one of ${LOOP_COMPACT_MODES.join(', ')}` };
     out.compact = r.compact as LoopCompactMode;
+  }
+  for (const key of ['subsAtOnce', 'subCalls'] as const) {
+    const v = r[key];
+    if (v === undefined || v === null) continue;
+    if (!inLimits(key, v)) return { ok: false, error: `${key} must be a whole number from ${COUNT_LIMITS[key][0]} to ${COUNT_LIMITS[key][1]}` };
+    out[key] = v;
   }
   return { ok: true, value: Object.keys(out).length ? out : null };
 }
@@ -118,13 +158,21 @@ export function checkEffortPair(raw: unknown): { ok: true; value: [LoopEffort, L
   return { ok: true, value: [raw[0], raw[1]] };
 }
 
-/** The settings file's content (for --settings), null when it has nothing to say. */
-export function loopSettingsFile(s: LoopRunSettings | null | undefined): Record<string, unknown> | null {
+/**
+ * The settings file's content (for --settings), null when it has nothing to say. `agentctl` is what
+ * the hook that counts a sub-agent's tool calls runs: only a loop with that limit has the hook.
+ */
+export function loopSettingsFile(s: LoopRunSettings | null | undefined, agentctl = { node: 'node', script: 'agentctl.js' }): Record<string, unknown> | null {
   if (!s) return null;
   const out: Record<string, unknown> = {};
   if (typeof s.fastMode === 'boolean') out.fastMode = s.fastMode;
   const at = compactAtOf(s);
   if (at) out.autoCompactWindow = at;
+  if (inLimits('subsAtOnce', s.subsAtOnce)) out.env = { CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(s.subsAtOnce) };
+  if (inLimits('subCalls', s.subCalls)) {
+    const counted = [{ hooks: [{ type: 'command', command: agentctl.node, args: [agentctl.script, 'sub-calls', String(s.subCalls)], timeout: 10 }] }];
+    out.hooks = { PostToolUse: counted, PostToolUseFailure: counted };
+  }
   return Object.keys(out).length ? out : null;
 }
 
@@ -171,6 +219,8 @@ export function describeLoopRunSettings(s: LoopRunSettings | null | undefined): 
   if (s.fastMode === false) parts.push('not fast');
   if (s.compactAt) parts.push(`compacts at ${Math.round(s.compactAt / 1000)}K`);
   if (s.compactSubsAt) parts.push(`sub-agents at ${Math.round(s.compactSubsAt / 1000)}K`);
+  if (s.subsAtOnce) parts.push(`${s.subsAtOnce} sub-agent${s.subsAtOnce === 1 ? '' : 's'} at once`);
+  if (s.subCalls) parts.push(`${s.subCalls} calls each`);
   if (s.compact) parts.push(s.compact === 'fresh' ? 'fresh session each run' : `${s.compact} compacting`);
   return parts.length ? parts.join(' · ') : null;
 }

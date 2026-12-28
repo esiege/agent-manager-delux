@@ -4,7 +4,7 @@
 import { Anchor, Button, Group, Indicator, Modal, SegmentedControl, Select, Stack, Switch, Text, ThemeIcon, Tooltip } from '@mantine/core';
 import { IconCpu, IconInfoCircle } from '@tabler/icons-react';
 import { useState } from 'react';
-import { BALANCED_COMPACT_AT, COMPACT_BETWEEN, LOOP_COMPACT_AT, LOOP_EFFORTS, LOOP_MODELS, compactAtOf, describeLoopRunSettings, effortTestNow, type LoopCompactMode, type LoopEffort, type LoopRunSettings, type LoopView } from '@agent-manager-delux/shared';
+import { SUBS_AT_ONCE, SUB_CALLS, BALANCED_COMPACT_AT, COMPACT_BETWEEN, LOOP_COMPACT_AT, LOOP_EFFORTS, LOOP_MODELS, compactAtOf, describeLoopRunSettings, effortTestNow, type LoopCompactMode, type LoopEffort, type LoopRunSettings, type LoopView } from '@agent-manager-delux/shared';
 import { lastEngines, sameModel, switchedModel } from '../lib/loopModel';
 
 const DEFAULT = '';
@@ -54,6 +54,25 @@ export function LoopContextLine({ loop }: { loop: LoopView }) {
       {parts.join(' ')}
       {low && ` That leaves little room under ${kilo(Math.min(...limits))}, so it would compact over and over: pick a higher limit.`}
       {subsLow && ` Its sub-agents have little room under ${kilo(subsAt!)}: pick a higher limit for them.`}
+    </Text>
+  );
+}
+
+/** The sub-agents of the last week, and any that went past the loop's limit. Null with none; `overOnly` (on the card): or none over. */
+export function LoopSubAgentsLine({ loop, overOnly = false }: { loop: LoopView; overOnly?: boolean }) {
+  const since = Date.now() - 7 * 86_400_000;
+  const recent = (loop.subAgents ?? []).filter((s) => Date.parse(s.at) >= since);
+  if (!recent.length) return null;
+  const limit = loop.runSettings?.subCalls ?? null;
+  // Those that ran before the limit was set aren't over it.
+  const over = limit ? recent.filter((s) => s.calls > limit && s.at > (loop.runSettingsAt ?? '')) : [];
+  if (overOnly && !over.length) return null;
+  const most = Math.max(...(over.length ? over : recent).map((s) => s.calls));
+  return (
+    <Text size="xs" c={over.length ? 'orange' : 'dimmed'}>
+      {over.length
+        ? `${over.length === 1 ? 'A sub-agent' : `${over.length} of its last ${recent.length} sub-agents`} went over its limit of ${limit} tool calls${over.length === 1 ? `: it made ${most}` : `, the longest with ${most}`}.${runSettingsPending(loop) ? " Its session hasn't restarted with the limit yet." : ' Smaller tasks for each would keep them under it.'}`
+        : `Its last ${recent.length === 1 ? 'sub-agent' : `${recent.length} sub-agents`} made up to ${most} tool calls${recent.length === 1 ? '' : ' each'}${limit ? `, within its limit of ${limit}` : ''}.`}
     </Text>
   );
 }
@@ -214,6 +233,28 @@ export function LoopRunSettingsFields({
         onChange={(v) => set({ compactSubsAt: v ? Number(v) : null })}
         error={value.compactSubsAt && value.compactSubsAt > (compactAtOf(value) ?? Infinity) ? `They compact at ${kilo(compactAtOf(value)!)} already, the limit during a run` : undefined}
       />
+      <Select
+        label="Sub-agents at once"
+        description="Claude Code refuses to start more until one finishes."
+        size="xs"
+        disabled={disabled}
+        allowDeselect={false}
+        comboboxProps={{ withinPortal: true }}
+        data={[{ value: DEFAULT, label: 'No limit of its own' }, ...SUBS_AT_ONCE.map((n) => ({ value: String(n), label: String(n) }))]}
+        value={value.subsAtOnce ? String(value.subsAtOnce) : DEFAULT}
+        onChange={(v) => set({ subsAtOnce: v ? Number(v) : null })}
+      />
+      <Select
+        label="Tool calls for each sub-agent"
+        description="Long sub-agents use the most tokens. Near the limit, one is told to write its notes and finish, and a fresh one carries on. It's never cut off. 100 suits most loops."
+        size="xs"
+        disabled={disabled}
+        allowDeselect={false}
+        comboboxProps={{ withinPortal: true }}
+        data={[{ value: DEFAULT, label: 'No limit' }, ...SUB_CALLS.map((n) => ({ value: String(n), label: `About ${n}` }))]}
+        value={value.subCalls ? String(value.subCalls) : DEFAULT}
+        onChange={(v) => set({ subCalls: v ? Number(v) : null })}
+      />
     </Stack>
   );
 }
@@ -233,7 +274,7 @@ export function runSettingsPending(loop: LoopView): boolean {
   const engines = lastEngines(loop);
   if (s && (s.model || s.effort) && engines) {
     if (!engines.every((e) => (!s.model || sameModel(s.model, e.model)) && (!s.effort || e.effort === s.effort))) return true;
-    if (s.fastMode == null && compactAtOf(s) === null && s.compactSubsAt == null) return false;
+    if (s.fastMode == null && compactAtOf(s) === null && s.compactSubsAt == null && s.subsAtOnce == null && s.subCalls == null) return false;
   }
   return stamped;
 }
@@ -317,7 +358,7 @@ export function LoopRunSettingsButton({
   const pairChanged = (pair?.join() ?? null) !== (test?.efforts.join() ?? null);
   /** What would be saved differs from what is. While it alternates, the effort is the test's. */
   const changed = () => {
-    const as = (s: LoopRunSettings | null | undefined) => JSON.stringify([s?.model ?? null, pair ? null : (s?.effort ?? null), s?.fastMode ?? null, s?.compactAt ?? null, s?.compactSubsAt ?? null, s?.compact ?? null]);
+    const as = (s: LoopRunSettings | null | undefined) => JSON.stringify([s?.model ?? null, pair ? null : (s?.effort ?? null), s?.fastMode ?? null, s?.compactAt ?? null, s?.compactSubsAt ?? null, s?.compact ?? null, s?.subsAtOnce ?? null, s?.subCalls ?? null]);
     return pairChanged || as(cleaned()) !== as(loop.runSettings);
   };
   // Alternating the same two: today's effort goes back as it is, since another one would end it.
@@ -413,6 +454,7 @@ export function LoopRunSettingsButton({
             </Text>
           )}
           <LoopContextLine loop={loop} />
+          <LoopSubAgentsLine loop={loop} />
           <LoopRunSettingsFields value={draft} onChange={setDraft} disabled={busy || restarting} pair={pair} onPair={loop.kind === 'claude-code' ? setPair : undefined} />
           <Group justify="flex-end" gap="xs">
             <Button size="xs" variant="subtle" color="gray" onClick={() => {

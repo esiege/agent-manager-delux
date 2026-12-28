@@ -231,7 +231,7 @@ export function resumeCommand(script: string, platform = process.platform, hidde
  * have no flag of their own, so they go in a settings file beside the script, for --settings.
  */
 export function launchFlags(dir: string, key: string, settings: LoopRunSettings | null | undefined): string[] {
-  const content = loopSettingsFile(settings);
+  const content = loopSettingsFile(settings, { node: process.execPath, script: paths.script() });
   const file = content ? join(dir, `${key}.settings.json`) : null;
   if (file && content) writeFileSync(file, `${JSON.stringify(content, null, 2)}
 `);

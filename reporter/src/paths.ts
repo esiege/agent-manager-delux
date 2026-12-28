@@ -24,6 +24,8 @@ export const paths = {
   testCatalogs: () => join(home(), 'test-catalogs'),
   /** What each Connectors tab inventory last sent, and when (connectorsCmd.ts). */
   connectorScans: () => join(home(), 'connector-scans.json'),
+  /** How many tool calls each limited sub-agent made (subCalls.ts). */
+  subCalls: () => join(home(), 'sub-calls'),
   /** The task folders this PC imported, and what it last sent of each (taskSync.ts). */
   taskFolders: () => join(home(), 'task-folders'),
   claudeSettings: () => process.env.CLAUDE_SETTINGS_PATH || join(homedir(), '.claude', 'settings.json'),

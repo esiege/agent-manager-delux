@@ -43,6 +43,7 @@ import {
   type UntitledSuggestion,
   type LoopJob,
   type LoopDraftResponse,
+  subLimitsNotice,
   type LoopRunResponse,
   type LoopsResponse,
   type WriteResponse,
@@ -149,6 +150,7 @@ import { scanTaskFolder, type ScanResult, type ScannedTask } from './tasks';
 import { readCommitsState, readTaskCommits, writeCommitsState } from './taskCommits';
 import { changedTasks, lockTaskFolder, rememberTaskFolder, taskFolders, unlockTaskFolder } from './taskSync';
 import { instructionsTokens } from './managerUsage';
+import { subCallsOutput } from './subCalls';
 import { readCommitsMade, readTranscript, readUsage } from './transcript';
 
 const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Manager Delux.
@@ -468,6 +470,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
                               Prints only what changed in the instructions after the version you
                               knew (default: the one this PC had before its last update).
   agentctl hook               (used by the hooks) Reads one hook event from stdin.
+  agentctl sub-calls <limit>  (used by the hook of a loop with a limit on its sub-agents)
   agentctl daemon             (started by the hooks) Runs the heartbeat.
 
 Exit codes: 0 done, 1 bad usage, 2 not set up, 3 session not found, 4 Agent Manager Delux refused or
@@ -1378,6 +1381,8 @@ async function loopCommand(args: ParsedArgs) {
     for (const r of res.reviews ?? []) {
       console.log(`\nREVIEW ASKED (${r.id}). Do it in this run, after the loop's own work (or instead of it, if there's nothing to do):\n${r.prompt}`);
     }
+    const limits = loop.paused ? null : subLimitsNotice(loop.runSettings);
+    if (limits) console.log(`\n${limits}`);
     const purpose = loopPurpose(loop);
     if (purpose) console.log(`\n${purposeNotice(purpose)}`);
     if (!loop.paused && !loop.summary && !loop.proposedSummary) console.log(`\n${taglineNotice(quoted)}`);
@@ -2606,6 +2611,14 @@ async function main(argv: string[]): Promise<number> {
         return 0; // a hook never reports failure to Claude Code; the log has it
       case 'daemon':
         await runDaemon();
+        return 0;
+      case 'sub-calls':
+        try {
+          const note = subCallsOutput(await readStdin(), Number(positional[0]), paths.subCalls());
+          if (note) await new Promise<void>((done) => process.stdout.write(`${note}\n`, () => done()));
+        } catch (e) {
+          logLine(`sub-calls: ${(e as Error).message}`);
+        }
         return 0;
       case 'statusline':
         await statusLineCommand();

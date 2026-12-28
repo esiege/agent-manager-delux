@@ -245,7 +245,7 @@ export const report: Handler = async (req, ctx) => {
       ? await countForLoop(ctx, input.loop, agent, { usage: input.usage, manager: input.managerUsage, engine: input.engine, result: workResult, sub, ended: Boolean(ended) || input.turn === 'end', end: input.loopEnd, at, storyNamed: Boolean(input.storySet) })
       : null;
     // How big its conversation is, and what compacting did to it. Best effort.
-    if (input.context || input.compactions) await noteContext(ctx, agent, input).catch((e) => console.error(`Noting a loop's context failed: ${(e as Error).message}`));
+    if (input.context || input.compactions || (agent.parentId && input.breakdown)) await noteContext(ctx, agent, input).catch((e) => console.error(`Noting a loop's context failed: ${(e as Error).message}`));
     // Its request died on its account's limit: its loop is resumed once there's room.
     if (newer && input.state === 'failed') await noteLimitStop(ctx, agent, at);
     // Outside a run: a loop's session between runs, or a sub-agent that outlived its run. Its tokens,

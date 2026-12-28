@@ -130,3 +130,22 @@ describe("keeping a loop's conversation short", () => {
     expect(await call(askLoopRestart, { agentId: 'pc/claude/other', loop: id }, false, true)).toBe(403);
   });
 });
+
+describe("a loop's sub-agents", () => {
+  const breakdown = (calls: number) => [{ model: 'claude-opus-5-5', effort: null, requests: calls, bands: [], sources: [
+    { source: 'tool:Read:.ts', calls: calls - 1, written: 1, added: 1, reread: 0, largest: 1 },
+    { source: 'tool:Bash:git', calls: 1, written: 1, added: 1, reread: 0, largest: 1 },
+    { source: 'reply', calls: 9, written: 1, added: 1, reread: 0, largest: 1 },
+  ] }];
+  const stop = (sub: string, calls: number) => call(report, { agentId: `${SESSION}/${sub}`, parentId: SESSION, kind: 'claude-code', machine: 'pc', name: 'general-purpose', project: 'TVW', state: 'stopped', loop: id, breakdown: breakdown(calls), usage: [{ model: 'claude-opus-5-5', input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }] });
+
+  it('are kept with the tool calls each made, once each', async () => {
+    await stop('a', 40);
+    await stop('b', 130);
+    await stop('a', 55);
+    expect((await loop()).subAgents).toEqual([
+      { id: `${SESSION}/a`, name: 'general-purpose', at: expect.any(String), calls: 55 },
+      { id: `${SESSION}/b`, name: 'general-purpose', at: expect.any(String), calls: 130 },
+    ]);
+  });
+});
