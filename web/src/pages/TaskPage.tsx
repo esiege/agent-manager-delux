@@ -23,6 +23,7 @@ import {
   type TaskSummary,
   type TasksResponse,
   type WorkType,
+  sameSubjectTasks,
 } from '@agent-manager-delux/shared';
 import {
   ActionIcon,
@@ -52,6 +53,7 @@ import Markdown from 'react-markdown';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { MediaStrip } from '../components/FeedbackCard';
+import { GroupTasksButton } from '../components/GroupTasks';
 import { HoldReason } from '../components/HoldReason';
 import { PictureRow, pasteImages, usePictures } from '../components/Pictures';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
@@ -223,6 +225,7 @@ function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: Agen
  */
 function RelatedTasks({ task, board, saving, onChange }: { task: Task; board: readonly TaskSummary[]; saving: boolean; onChange: (relate: string[], unrelate: string[], done: string) => void }) {
   const related = task.related ?? [];
+  const subject = useMemo(() => (task.status === 'done' || task.status === 'dropped' ? [] : sameSubjectTasks(task, board)), [task, board]);
   const byKey = useMemo(() => new Map(board.map((t) => [t.key.toUpperCase(), t])), [board]);
   const choices = useMemo(
     () =>
@@ -240,6 +243,9 @@ function RelatedTasks({ task, board, saving, onChange }: { task: Task; board: re
           Related tasks
         </Title>
       </Group>
+      <Text size="xs" fw={600} c="dimmed" mb={4}>
+        Done together
+      </Text>
       {related.length > 0 ? (
         <Stack gap={6} mb="sm">
           {related.map((k) => {
@@ -268,7 +274,7 @@ function RelatedTasks({ task, board, saving, onChange }: { task: Task; board: re
         </Stack>
       ) : (
         <Text size="xs" c="dimmed" mb="sm">
-          None. Link tasks that touch the same code or system: a loop that starts on one takes the open others along and ships them in the same build.
+          None. A loop that starts on this task takes the open ones linked here along, and ships them in the same build. Link those that touch the same code, or the same thing.
         </Text>
       )}
       <Select
@@ -283,6 +289,30 @@ function RelatedTasks({ task, board, saving, onChange }: { task: Task; board: re
         disabled={saving}
         onChange={(v) => v && onChange([v], [], `${task.key} is related to ${v}`)}
       />
+      {subject.length > 0 && (
+        <>
+          <Text size="xs" fw={600} c="dimmed" mt="md" mb={4}>
+            Same subject
+          </Text>
+          <Stack gap={6}>
+            {subject.map(({ task: t, why }) => (
+              <Group key={t.key} gap={6} wrap="nowrap" justify="space-between">
+                <Tooltip label={why === 'group' ? `Also in ${t.group}` : why === 'both' ? `Alike in words, and also in ${t.group}` : 'Alike in words'}>
+                  <Anchor component={Link} to={taskPath(task.project, t.key)} size="sm" truncate style={{ minWidth: 0 }}>
+                    {t.key} · {t.title}
+                  </Anchor>
+                </Tooltip>
+                <Tooltip label={`Do it together with ${task.key}: one loop, one build`}>
+                  <Button size="compact-xs" variant="light" style={{ flexShrink: 0 }} aria-label={`Link ${t.key}`} disabled={saving} onClick={() => onChange([t.key], [], `${task.key} and ${t.key} are done together now`)}>
+                    Link
+                  </Button>
+                </Tooltip>
+              </Group>
+            ))}
+          </Stack>
+        </>
+      )}
+      <GroupTasksButton project={task.project} mt="md" />
     </Paper>
   );
 }
@@ -553,7 +583,7 @@ export function TaskPage() {
           <Title order={1} size="h2" td={task.status === 'dropped' ? 'line-through' : undefined}>
             {task.title}
           </Title>
-          <Button variant="default" leftSection={<IconPencil size={16} />} onClick={() => startEditing(task)}>
+          <Button variant="default" style={{ flexShrink: 0 }} leftSection={<IconPencil size={16} />} onClick={() => startEditing(task)}>
             Edit
           </Button>
         </Group>

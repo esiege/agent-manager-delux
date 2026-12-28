@@ -826,7 +826,7 @@ export function TasksPage() {
             },
           ]}
         />
-        {project && <ProjectReviewButton project={project.name} tasks={projectTasks} onOpenTask={(key) => openTask({ project: project.name, key })} />}
+        {project && <ProjectReviewButton key={project.name} project={project.name} tasks={projectTasks} startOpen={params.get('reviews') === '1'} onClosed={() => params.has('reviews') && update({ reviews: null })} onOpenTask={(key) => openTask({ project: project.name, key })} />}
         <Button leftSection={<IconPlus size={16} />} onClick={() => setAdding(true)}>
           New task
         </Button>

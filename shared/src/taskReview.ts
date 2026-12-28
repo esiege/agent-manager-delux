@@ -16,7 +16,10 @@ export const TASK_REVIEW_QUESTIONS = [
   {
     id: 'related',
     title: 'Related work',
-    text: 'Which open tasks touch the same code or system and should be done together, in one build? Check the code they would change, group them, and leave out links they already have.',
+    text:
+      'Which open tasks should be done together, in one pass and one build? Group them two ways: tasks that touch the same code or system (check the code they would change), ' +
+      'and tasks on the same subject, such as two changes to the same character or the same part of a level, that would go through the same build, tests and playtest. ' +
+      'Say in why which it is and what doing them together saves. Leave out links they already have, and tasks that only sound alike.',
   },
   { id: 'next', title: 'What next', text: 'What should be done next, in order, and why?' },
 ] as const;

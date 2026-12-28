@@ -735,6 +735,32 @@ export function relatedOpenTasks<T extends Pick<TaskSummary, 'key' | 'status' | 
   return found.sort((a, b) => compareTaskKeys(a.key, b.key));
 }
 
+/**
+ * The open tasks of a project on the same subject as this one, for its page: those in its group (a
+ * sprint or epic) and those whose words are alike (similarTasks), leaving out the ones it's related
+ * to already. Alike in both ways first, then by words, then the rest of its group.
+ */
+export function sameSubjectTasks<T extends Pick<TaskSummary, 'key' | 'title' | 'status' | 'group'>>(
+  task: Pick<Task, 'key' | 'title' | 'body' | 'group' | 'related'>,
+  tasks: readonly T[],
+): { task: T; why: 'both' | 'words' | 'group' }[] {
+  const skip = [task.key, ...(task.related ?? [])];
+  const alike = similarTasks(task.title, task.body, tasks, skip);
+  const skipped = new Set(skip.map((k) => k.toUpperCase()));
+  const group = task.group?.trim().toLowerCase();
+  // Groups the manager makes for playtest notes name a version, not a subject.
+  const inGroup = (t: T) => Boolean(group) && !group!.startsWith('playtest ') && t.group?.trim().toLowerCase() === group;
+  const rest = tasks.filter((t) => isOpenStatus(t.status) && !skipped.has(t.key.toUpperCase()) && !alike.includes(t) && inGroup(t)).sort((a, b) => compareTaskKeys(a.key, b.key));
+  return [
+    ...alike.filter(inGroup).map((t) => ({ task: t, why: 'both' as const })),
+    ...alike.filter((t) => !inGroup(t)).map((t) => ({ task: t, why: 'words' as const })),
+    ...rest.map((t) => ({ task: t, why: 'group' as const })),
+  ].slice(0, SAME_SUBJECT_SHOWN);
+}
+
+/** How many tasks on the same subject a task's page lists at most. */
+export const SAME_SUBJECT_SHOWN = 6;
+
 /** A related task as a note lists it. */
 type RelatedLine = Pick<TaskSummary, 'key' | 'title' | 'status'> & { loop?: string | null };
 

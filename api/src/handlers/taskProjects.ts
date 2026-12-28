@@ -264,8 +264,8 @@ const REVIEW_RULES =
   `- At most 5 points each in working and notWorking, 8 issues (severity high, medium or low), and 7 suggestions.\n` +
   `- Suggestions are ranked: the one that matters most first. Each says what it gains ("unblocks 6 tasks", "drops 30 stale tasks"), its effort ` +
   `(small: minutes; medium: an hour or two; large: more), and its kind: task (do, split, merge, drop or add a task), priority (change the order), ` +
-  `loop (what a loop works on), process (how the work is done), relate (open tasks that touch the same code or system, to link so one loop does them in one build: ` +
-  `list every task of the group in tasks, two or more, and say in why what code they share; one suggestion per group), other. Three that change the work beat seven that tidy.\n` +
+  `loop (what a loop works on), process (how the work is done), relate (open tasks that touch the same code or system, or change the same thing (one character, one part of a level), to link so one loop does them in one build: ` +
+  `list every task of the group in tasks, two or more, and say in why what code or subject they share; one suggestion per group), other. Three that change the work beat seven that tidy.\n` +
   `- Explain each thing the numbers show (below) by its cause, and answer each question in answers, with the question as asked.\n` +
   `- Never write dollar or cent amounts or prices: your answer is shown as is.\n` +
   `- Write plainly, for the person who owns the project: no filler, no praise for its own sake.`;
