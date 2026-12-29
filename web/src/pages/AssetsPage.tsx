@@ -101,88 +101,78 @@ interface Picking {
   flash: string | null;
   /** Files from the computer are being dragged over the page: each asset shows its Replace zone. */
   fileDrag: boolean;
-  /** A file dropped on an asset's Replace zone, after holding there: it becomes the asset's new version. */
-  replaceWith: (asset: Asset, files: File[], held: boolean) => void;
+  /** Files dropped on an asset: one becomes its new version; several are added to its folder. */
+  replaceWith: (asset: Asset, files: File[]) => void;
   /** The pointer is on a Replace zone, not on its folder. */
   overZone: () => void;
 }
 
-/** How long a dragged file must rest on a Replace zone before a drop replaces the asset. */
-const HOLD_MS = 700;
+/** Whether files from outside the page are being dragged, not the page's own assets (a dragged picture carries its file too). */
+function dragsFiles(data: DataTransfer | null): boolean {
+  const types = [...(data?.types ?? [])];
+  return types.includes('Files') && !types.includes(DRAG_TYPE);
+}
 
 /**
- * A strip on an asset that shows while files are dragged over the page: hold a file on it until it
- * fills, then drop, and the file becomes the asset's new version (same name, same folder).
+ * The part of an asset (a picture's whole preview) that shows while files are dragged over the page:
+ * drop a file on it and it becomes the asset's new version (same name, same folder).
  */
 function ReplaceZone({ asset, picking, style }: { asset: Asset; picking: Picking; style: CSSProperties }) {
   const [over, setOver] = useState(false);
-  const [armed, setArmed] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
-  const reset = () => {
-    window.clearTimeout(timer.current);
-    timer.current = undefined;
-    setOver(false);
-    setArmed(false);
-  };
-  useEffect(() => () => window.clearTimeout(timer.current), []);
   useEffect(() => {
-    if (!picking.fileDrag) reset();
+    if (!picking.fileDrag) setOver(false);
   }, [picking.fileDrag]);
   if (!picking.fileDrag) return null;
   return (
     <div
       aria-label={`Replace ${asset.name}`}
       onDragOver={(e) => {
-        if (![...e.dataTransfer.types].includes('Files')) return;
+        if (!dragsFiles(e.dataTransfer)) return;
         e.preventDefault();
         e.stopPropagation();
         e.dataTransfer.dropEffect = 'copy';
         picking.overZone();
         if (!over) setOver(true);
-        if (timer.current === undefined && !armed) timer.current = window.setTimeout(() => setArmed(true), HOLD_MS);
       }}
       onDragLeave={(e) => {
-        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-        reset();
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
       }}
       onDrop={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        const held = armed;
-        reset();
-        picking.replaceWith(asset, [...e.dataTransfer.files], held);
+        setOver(false);
+        picking.replaceWith(asset, [...e.dataTransfer.files]);
       }}
       style={{
         position: 'absolute',
         zIndex: 3,
-        overflow: 'hidden',
         display: 'flex',
-        alignItems: 'center',
+        alignItems: 'flex-end',
         justifyContent: 'center',
-        gap: 6,
+        padding: 4,
         borderRadius: 6,
-        border: `2px dashed ${armed ? 'var(--mantine-color-green-5)' : 'var(--mantine-color-orange-5)'}`,
-        background: armed ? 'color-mix(in srgb, var(--mantine-color-green-9) 85%, transparent)' : 'color-mix(in srgb, var(--mantine-color-dark-8) 85%, transparent)',
-        color: 'white',
-        fontSize: 12,
-        fontWeight: 600,
+        border: `2px dashed ${over ? 'var(--mantine-color-green-5)' : 'var(--mantine-color-orange-5)'}`,
+        background: over ? 'color-mix(in srgb, var(--mantine-color-green-9) 60%, transparent)' : undefined,
         ...style,
       }}
     >
-      {/* Fills while the file is held here; once full, a drop replaces. */}
-      <div
-        aria-hidden
+      <span
         style={{
-          position: 'absolute',
-          inset: 0,
-          width: over ? '100%' : 0,
-          transition: over ? `width ${HOLD_MS}ms linear` : 'none',
-          background: 'color-mix(in srgb, var(--mantine-color-orange-6) 45%, transparent)',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '2px 8px',
+          borderRadius: 4,
+          background: 'color-mix(in srgb, var(--mantine-color-dark-8) 85%, transparent)',
+          color: 'white',
+          fontSize: 12,
+          fontWeight: 600,
           pointerEvents: 'none',
         }}
-      />
-      <IconReplace size={14} style={{ position: 'relative', pointerEvents: 'none' }} />
-      <span style={{ position: 'relative', pointerEvents: 'none' }}>{armed ? 'Drop to replace' : over ? 'Hold…' : 'Replace'}</span>
+      >
+        <IconReplace size={14} />
+        {over ? 'Drop to replace' : 'Replace'}
+      </span>
     </div>
   );
 }
@@ -585,7 +575,7 @@ function SoundRow({ asset, player, list, picking, ...actions }: { asset: Asset; 
       id={`asset-${asset.id}`}
       style={{ position: 'relative', outline: outlineOf(picked, picking.flash === asset.id), transition: 'outline-color 0.3s' }}
     >
-      <ReplaceZone asset={asset} picking={picking} style={{ top: 4, bottom: 4, right: 4, width: '45%' }} />
+      <ReplaceZone asset={asset} picking={picking} style={{ top: 4, bottom: 4, right: 4, width: '45%', alignItems: 'center' }} />
       <Group gap="sm" wrap="nowrap">
         <Checkbox size="xs" checked={picked} onChange={() => picking.toggle(asset.id)} aria-label={`Pick ${asset.name}`} />
         <ActionIcon
@@ -638,8 +628,8 @@ function Tile({ asset, picking, onOpen, ...actions }: { asset: Asset; picking: P
         style={{ position: 'absolute', top: 6, left: 6, zIndex: 2 }}
       />
       <div style={{ position: 'relative' }}>
-      <ReplaceZone asset={asset} picking={picking} style={{ left: 6, right: 6, bottom: 6, height: 36 }} />
-      <UnstyledButton onClick={onOpen} aria-label={`Open ${asset.name}`} style={{ display: 'block', position: 'relative', aspectRatio: '16 / 10', overflow: 'hidden', background: 'var(--mantine-color-dark-7)' }}>
+      <ReplaceZone asset={asset} picking={picking} style={{ inset: 0 }} />
+      <UnstyledButton onClick={onOpen} aria-label={`Open ${asset.name}`} style={{ display: 'block', width: '100%', position: 'relative', aspectRatio: '16 / 10', overflow: 'hidden', background: 'var(--mantine-color-dark-7)' }}>
         {asset.kind === 'image' ? (
           <img src={src} alt={asset.name} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
         ) : asset.kind === 'video' ? (
@@ -1189,12 +1179,13 @@ export function AssetsPage() {
       setDropOn(null);
       setDragging(false);
     },
-    replaceWith: (a, files, held) => {
+    replaceWith: (a, files) => {
       setFileDrag(false);
       const file = files[0];
       if (!file) return;
-      if (!held) {
-        notifyInfo(`Hold the file on Replace until it fills, then drop, to replace "${a.name}".`);
+      if (files.length > 1) {
+        addFiles(files, a.category);
+        notifyInfo(`Added ${files.length} files to ${a.category}. To replace "${a.name}", drop one file on it.`);
         return;
       }
       // It keeps the asset's file name, so nothing needs renaming.
@@ -1203,7 +1194,6 @@ export function AssetsPage() {
         notifyError(new Error(named), "Didn't replace it");
         return;
       }
-      if (files.length > 1) notifyInfo(`Only ${file.name} replaced "${a.name}": one file replaces one asset.`);
       add([named], a.category, a.project, a.id);
     },
   };
@@ -1288,18 +1278,30 @@ export function AssetsPage() {
   // Whether files are being dragged over the page, so each asset can show its Replace zone.
   useEffect(() => {
     const enter = (e: globalThis.DragEvent) => {
-      if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) setFileDrag(true);
+      if (dragsFiles(e.dataTransfer)) setFileDrag(true);
     };
     const leave = (e: globalThis.DragEvent) => {
       if (!e.relatedTarget) setFileDrag(false); // Left the window.
     };
-    const stop = () => setFileDrag(false);
+    // After the drop's own handlers: hiding the zones first would remove the one dropped on before it
+    // handles the drop, and the browser would open the file instead.
+    const stop = () => void window.setTimeout(() => setFileDrag(false));
+    // A file dropped where nothing takes it does nothing, rather than opening in place of the page.
+    const guard = (e: globalThis.DragEvent) => {
+      if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files')) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'none';
+    };
+    window.addEventListener('dragover', guard);
+    window.addEventListener('drop', guard);
     window.addEventListener('dragenter', enter);
     window.addEventListener('dragleave', leave);
     // Capturing: a drop handled (and stopped) by a folder or a Replace zone still ends it.
     window.addEventListener('drop', stop, true);
     window.addEventListener('dragend', stop, true);
     return () => {
+      window.removeEventListener('dragover', guard);
+      window.removeEventListener('drop', guard);
       window.removeEventListener('dragenter', enter);
       window.removeEventListener('dragleave', leave);
       window.removeEventListener('drop', stop, true);
@@ -1326,7 +1328,7 @@ export function AssetsPage() {
     <div
       onDragOver={(e) => {
         setDropOn(null);
-        if (![...e.dataTransfer.types].includes('Files')) return;
+        if (!dragsFiles(e.dataTransfer)) return;
         e.preventDefault();
         setDragging(true);
       }}
