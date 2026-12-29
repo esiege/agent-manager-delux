@@ -18,6 +18,9 @@ import {
   doneDateUnknown,
   effectiveState,
   HOLD_NEEDS_REASON,
+  feedbackIdsIn,
+  taskFeedbackWhy,
+  type TaskFeedback,
   isRunning,
   maskSecrets,
   normalizeTaskKey,
@@ -594,14 +597,38 @@ export const listTasks: Handler = async (req, ctx) => {
   return ok(body);
 };
 
-/** GET /api/v1/tasks/item?id=... or ?project=...&key=...: one task, with its body, history and commits. */
+/** GET /api/v1/tasks/item?id=... or ?project=...&key=...: one task, with its body, history and commits, and for the owner its feedback. */
 export const taskItem: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
   const [task] = (await withJev(ctx, [await taskIn(ctx, query(req))])) as [Task];
   const commits = (await ctx.store.getTaskCommits(task.id))?.commits ?? [];
-  const body: TaskDetailResponse = { task, ...(commits.length ? { commits } : {}) };
+  // For the page only: agents read their own requests with `agentctl feedback`.
+  const feedback = req.headers.get('x-agent-manager-key') ? [] : await feedbackOn(ctx, task);
+  const body: TaskDetailResponse = { task, ...(commits.length ? { commits } : {}), ...(feedback.length ? { feedback } : {}) };
   return ok(body);
 };
+
+/** Requests read for a task's page, and requests its description cites that are looked up. */
+const FEEDBACK_READ = 100;
+const FEEDBACK_CITED = 40;
+
+/** The feedback that has to do with a task, newest first. The page still opens when it can't be read. */
+async function feedbackOn(ctx: Ctx, task: Task): Promise<TaskFeedback[]> {
+  try {
+    const found = new Map((await ctx.store.listFeedbackAbout(task.project, task.key, FEEDBACK_READ)).map((f) => [f.id, f]));
+    const cited = feedbackIdsIn(task.body).filter((id) => !found.has(id)).slice(0, FEEDBACK_CITED);
+    for (const f of await Promise.all(cited.map((id) => ctx.store.getFeedback(id)))) if (f) found.set(f.id, f);
+    return [...found.values()]
+      .flatMap((feedback) => {
+        const why = taskFeedbackWhy(feedback, task);
+        return why ? [{ feedback, why }] : [];
+      })
+      .sort((a, b) => b.feedback.createdAt.localeCompare(a.feedback.createdAt));
+  } catch (e) {
+    console.error(`Couldn't read the feedback on ${task.key}`, e);
+    return [];
+  }
+}
 
 /**
  * POST /api/v1/tasks/commits, with a machine key: commits a PC read from git, each with the tasks

@@ -452,6 +452,18 @@ export class MemoryStore implements Store {
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     );
   }
+  async listFeedbackAbout(project: string, key: string, limit: number) {
+    const p = project.trim().toLowerCase();
+    const k = key.trim().toLowerCase();
+    const isTask = (t: { project: string; key: string }) => t.project.toLowerCase() === p && t.key.toLowerCase() === k;
+    return structuredClone(
+      [...this.feedback.values()]
+        .map(feedbackFromStored)
+        .filter((f) => f.tasks?.some(isTask) || (f.holds && isTask(f.holds)) || (f.project?.toLowerCase() === p && `${f.title}\n${f.body ?? ''}`.toLowerCase().includes(k)))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, limit),
+    );
+  }
 
   async getPerfSession(id: string) {
     return structuredClone(this.perfSessions.get(id) ?? null);

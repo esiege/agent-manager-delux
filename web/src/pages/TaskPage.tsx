@@ -65,6 +65,7 @@ import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { LoopTag } from '../components/LoopTag';
 import { SessionPill } from '../components/TaskSessionPill';
 import { TaskCommits } from '../components/TaskCommits';
+import { TaskFeedbackPanel } from '../components/TaskFeedbackPanel';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api, taskMediaUrl } from '../lib/api';
 import { STATE_LABEL, engineLabel } from '../lib/labels';
@@ -352,6 +353,7 @@ export function TaskPage() {
   const loaded = poll.data?.task ?? null;
   const task = saved && loaded && saved.id === loaded.id ? saved : loaded;
   const commits = poll.data?.commits ?? [];
+  const feedback = poll.data?.feedback ?? [];
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: '', body: '', group: '', type: '' as WorkType | '', note: '' });
@@ -643,6 +645,7 @@ export function TaskPage() {
                 )}
               </Paper>
             )}
+            {!editing && feedback.length > 0 && <TaskFeedbackPanel key={task.id} items={feedback} />}
             {!editing && commits.length > 0 && <TaskCommits commits={commits} taskKey={task.key} />}
             {!editing && (
               <TaskComments

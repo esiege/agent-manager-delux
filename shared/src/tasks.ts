@@ -7,6 +7,7 @@
 // task to In progress.
 
 import type { Feedback, FeedbackMedia, RunEngine, WorkType } from './contract';
+import type { TaskFeedback } from './feedback';
 import type { TaskCommit } from './taskCommits';
 
 /**
@@ -593,6 +594,8 @@ export interface TaskDetailResponse {
   task: Task;
   /** Every commit whose subject names it, newest first (taskCommits.ts). */
   commits?: TaskCommit[];
+  /** The feedback that has to do with it, newest first. Only for the owner, and missing when none. */
+  feedback?: TaskFeedback[];
 }
 
 /** POST /tasks/media: the task with the file added, and the file. */

@@ -204,6 +204,12 @@ export interface Store {
   listFeedbackFor(keyName: string): Promise<Feedback[]>;
   /** Every playtest note (a request with a release), whatever its status or age, oldest first. */
   listReleaseNotes(): Promise<Feedback[]>;
+  /**
+   * Requests that may have to do with a task, whatever their status, newest first, at most `limit`:
+   * filed as it, holding it, or of its project with its key somewhere in the title or text ("T-1"
+   * is in "T-12" too: taskFeedbackWhy decides).
+   */
+  listFeedbackAbout(project: string, key: string, limit: number): Promise<Feedback[]>;
 
   getPerfSession(id: string): Promise<PerfSession | null>;
   putPerfSession(session: PerfSession): Promise<void>;

@@ -486,6 +486,21 @@ export class CosmosStore implements Store {
     const docs = await this.query<Feedback>('blockers', 'SELECT * FROM c WHERE IS_DEFINED(c.release) AND NOT IS_NULL(c.release) ORDER BY c.createdAt ASC', []);
     return docs.map(feedbackFromStored);
   }
+  async listFeedbackAbout(project: string, key: string, limit: number) {
+    const docs = await this.query<Feedback>(
+      'blockers',
+      `SELECT * FROM c WHERE EXISTS(SELECT VALUE t FROM t IN c.tasks WHERE StringEquals(t["key"], @key, true) AND StringEquals(t.project, @project, true))
+         OR (StringEquals(c.holds["key"], @key, true) AND StringEquals(c.holds.project, @project, true))
+         OR (StringEquals(c.project, @project, true) AND (CONTAINS(c.title, @key, true) OR CONTAINS(c.body, @key, true)))
+       ORDER BY c.createdAt DESC OFFSET 0 LIMIT @limit`,
+      [
+        { name: '@project', value: project.trim() },
+        { name: '@key', value: key.trim() },
+        { name: '@limit', value: limit },
+      ],
+    );
+    return docs.map(feedbackFromStored);
+  }
 
   getPerfSession(id: string) {
     return this.read<PerfSession>('perfSessions', id, id);
