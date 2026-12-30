@@ -6,8 +6,9 @@ import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import type { Compaction, ManagerUsage, SessionStart, StartPart, TokenUsage } from '@agent-manager-delux/shared';
 import { ManagerCounter, tokensOf, type ManagerState, type ManagerStep } from './managerUsage';
 import { scanTestRuns, type LocalTestRun } from './testRuns';
+import { scanArtifacts } from './artifacts';
 import { countConnectorUses, countWork } from './connectors';
-import type { ConnectorUseInput, RequestWork, TokenBreakdown } from '@agent-manager-delux/shared';
+import type { ArtifactInput, ConnectorUseInput, RequestWork, TokenBreakdown } from '@agent-manager-delux/shared';
 import { scanBreakdown, startState, type BreakdownState } from './tokenBreakdown';
 
 /** Only the end of the transcript is read, so a long session costs the same as a short one. */
@@ -186,6 +187,8 @@ export interface UsageRead {
   tests?: LocalTestRun[];
   /** The skills and MCP servers used in the lines read, for the Connectors tab. */
   connectors?: ConnectorUseInput[];
+  /** The artifacts published in the lines read, for the Artifacts tab. */
+  artifacts?: ArtifactInput[];
   /** Steps, tool calls and tool errors in the lines read. */
   work?: RequestWork;
   /** What the tokens were, per model (tokenBreakdown.ts), and what the next read carries on with. */
@@ -238,6 +241,12 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
     } catch {
       // Likewise for the Connectors tab.
     }
+    let artifacts: ArtifactInput[] = [];
+    try {
+      artifacts = scanArtifacts(lines, subagent);
+    } catch {
+      // And for the Artifacts tab.
+    }
     const { context, compactions } = scanContext(lines, subagent);
     // From the top: what it began with was written before the first count.
     const start = usage.length && (offset === 0 || before?.fresh) ? scanStart((offset === 0 ? text : readHead(file, START_BYTES)).split('\n'), subagent) : null;
@@ -259,6 +268,7 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
       ...(scan.manager ? { manager: scan.manager } : {}),
       ...(tests.length ? { tests } : {}),
       ...(connectors.length ? { connectors } : {}),
+      ...(artifacts.length ? { artifacts } : {}),
       ...(work && (work.steps || work.toolCalls) ? { work } : {}),
       ...(breakdown ? { breakdown } : {}),
     };

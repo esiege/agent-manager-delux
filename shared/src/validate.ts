@@ -5,6 +5,7 @@ import { readSessionStart } from './startup';
 import { TASK_LEVELS, type TaskLevel } from './taskLevel';
 import type { ProjectSettingsAck } from './projectSettings';
 import { readTestRuns } from './testRuns';
+import { readArtifacts } from './artifacts';
 import { readConnectorUses } from './connectors';
 import { readClaudeCodeState } from './claudeReleases';
 import { lockPeriodDays, type LockGroup, type LockLabelInput } from './locks';
@@ -418,6 +419,8 @@ export function validateReport(body: unknown): Result<ReportInput> {
     const tests = rawTests === undefined || rawTests === null ? undefined : readTestRuns(rawTests, r.warnings, new Date().toISOString());
     const rawConnectors = r.get('connectors');
     const connectors = rawConnectors === undefined || rawConnectors === null ? undefined : readConnectorUses(rawConnectors, r.warnings);
+    const rawArtifacts = r.get('artifacts');
+    const artifacts = rawArtifacts === undefined || rawArtifacts === null ? undefined : readArtifacts(rawArtifacts, r.warnings, new Date().toISOString());
     const link = r.optionalLink('link');
     const rawPermission = r.optionalObject('permission');
     const permission = rawPermission ? readPermission(rawPermission) : undefined;
@@ -459,6 +462,7 @@ export function validateReport(body: unknown): Result<ReportInput> {
     if (compactions.length) value.compactions = compactions;
     if (tests?.length) value.tests = tests;
     if (connectors?.length) value.connectors = connectors;
+    if (artifacts?.length) value.artifacts = artifacts;
     const work = readWork(r.get('work'));
     if (work) value.work = work;
     if (link !== undefined) value.link = link;

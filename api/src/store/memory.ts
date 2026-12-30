@@ -20,6 +20,7 @@ import {
   type BottleneckReport,
   type TestCase,
   type ConnectorInventory,
+  type Artifact,
   type ConnectorNote,
   type ConnectorInstall,
   type ConnectorUseDay,
@@ -110,6 +111,7 @@ export interface Snapshot {
   connectorInventories?: ConnectorInventory[];
   connectorUse?: ConnectorUseDay[];
   connectorNotes?: ConnectorNote[];
+  artifacts?: Artifact[];
   connectorInstalls?: ConnectorInstall[];
   bottlenecks?: BottleneckReport[];
   /** Missing in files saved before the Locks tab existed. */
@@ -161,6 +163,7 @@ export class MemoryStore implements Store {
   private readonly connectorInventories = new Map<string, ConnectorInventory>();
   private readonly connectorUse = new Map<string, ConnectorUseDay>();
   private readonly connectorNotes = new Map<string, ConnectorNote>();
+  private readonly artifacts = new Map<string, Artifact>();
   private readonly connectorInstalls = new Map<string, ConnectorInstall>();
   private readonly bottlenecks = new Map<string, BottleneckReport>();
   private lockJobs = new Map<string, LockJob>();
@@ -223,6 +226,7 @@ export class MemoryStore implements Store {
       for (const c of snap.connectorInventories ?? []) this.connectorInventories.set(c.id, c);
       for (const c of snap.connectorUse ?? []) this.connectorUse.set(c.id, c);
       for (const c of snap.connectorNotes ?? []) this.connectorNotes.set(c.id, c);
+      for (const a of snap.artifacts ?? []) this.artifacts.set(a.id, a);
       for (const c of snap.connectorInstalls ?? []) this.connectorInstalls.set(c.id, c);
       for (const r of snap.bottlenecks ?? []) this.bottlenecks.set(r.id, r);
       this.projectSettings = snap.projectSettings ?? [];
@@ -289,6 +293,7 @@ export class MemoryStore implements Store {
       connectorInventories: [...this.connectorInventories.values()],
       connectorUse: [...this.connectorUse.values()],
       connectorNotes: [...this.connectorNotes.values()],
+      artifacts: [...this.artifacts.values()],
       connectorInstalls: [...this.connectorInstalls.values()],
       bottlenecks: [...this.bottlenecks.values()],
       projectSettings: this.projectSettings,
@@ -455,6 +460,15 @@ export class MemoryStore implements Store {
         .map(feedbackFromStored)
         .filter((f) => f.release)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    );
+  }
+  async listFeedbackMentioning(text: string, limit: number) {
+    return structuredClone(
+      [...this.feedback.values()]
+        .map(feedbackFromStored)
+        .filter((f) => f.body?.includes(text))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, limit),
     );
   }
   async listFeedbackAbout(project: string, key: string, limit: number) {
@@ -717,6 +731,13 @@ export class MemoryStore implements Store {
   }
   async listConnectorUse(since: string) {
     return structuredClone([...this.connectorUse.values()].filter((d) => d.day >= since));
+  }
+  async listArtifacts() {
+    return structuredClone([...this.artifacts.values()]);
+  }
+  async putArtifact(artifact: Artifact) {
+    this.artifacts.set(artifact.id, structuredClone(artifact));
+    this.save();
   }
   async listConnectorNotes() {
     return structuredClone([...this.connectorNotes.values()]);

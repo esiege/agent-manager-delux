@@ -67,6 +67,7 @@ var containers = [
   { id: 'jevRuns', partitionKey: '/id', ttl: 365 * 24 * 3600 }
   { id: 'testLogs', partitionKey: '/id', ttl: 60 * 24 * 3600 }
   { id: 'testCases', partitionKey: '/id', ttl: null }
+  { id: 'artifacts', partitionKey: '/id', ttl: null }
   { id: 'connectorInventories', partitionKey: '/id', ttl: null }
   { id: 'connectorUse', partitionKey: '/id', ttl: 180 * 24 * 3600 }
   { id: 'connectorNotes', partitionKey: '/id', ttl: null }

@@ -10,6 +10,7 @@ import {
   type BottleneckReport,
   type TestCase,
   type ConnectorInventory,
+  type Artifact,
   type ConnectorNote,
   type ConnectorInstall,
   type ConnectorUseDay,
@@ -211,6 +212,8 @@ export interface Store {
    * is in "T-12" too: taskFeedbackWhy decides).
    */
   listFeedbackAbout(project: string, key: string, limit: number): Promise<Feedback[]>;
+  /** Requests whose text contains `text`, whatever their status, newest first. */
+  listFeedbackMentioning(text: string, limit: number): Promise<Feedback[]>;
 
   getPerfSession(id: string): Promise<PerfSession | null>;
   putPerfSession(session: PerfSession): Promise<void>;
@@ -320,6 +323,10 @@ export interface Store {
   listBottleneckReports(): Promise<BottleneckReport[]>;
   putBottleneckReport(report: BottleneckReport): Promise<void>;
   deleteBottleneckReport(id: string): Promise<void>;
+
+  /** The Artifacts tab: every artifact published, kept for good. */
+  listArtifacts(): Promise<Artifact[]>;
+  putArtifact(artifact: Artifact): Promise<void>;
 
   /** The Connectors tab: each PC's inventory (and each repo's on it), replaced when it's sent again. */
   putConnectorInventory(inv: ConnectorInventory): Promise<void>;

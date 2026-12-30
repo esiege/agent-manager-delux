@@ -92,6 +92,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { eventCommand } from './events';
 import { retroCommand } from './retro';
+import { artifactsCommand, artifactsScanned } from './artifacts';
 import { assetsCommand } from './assets';
 import { spoolTestLogs, testsCommand } from './testsCmd';
 import { connectorsCommand } from './connectorsCmd';
@@ -295,6 +296,12 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl assets add <file> [--folder <name>] [--name "<name>"] [--game <name>] [--replaces <id>]
       (the same file name in the same folder makes a new version; the earlier one is kept)
       Adds a file to the Assets tab, such as a promo clip or a sound you made (up to 2 GB).
+  agentctl artifacts [list] [--game <name>] [--json]
+      The Artifacts tab: the Claude artifacts made for each project. What you publish gets there by itself.
+  agentctl artifacts add <claude.ai link> [--title "<title>"] [--game <name>]
+      Adds one agentctl can't see, such as one made in the Claude app.
+  agentctl artifacts scan
+      Reads this PC's older transcripts for artifacts. The first session after an update does it by itself.
   agentctl connectors [list] [--json]
       The Connectors tab: the skills, plugins and MCP servers this PC's Claude Code has.
   agentctl connectors scan [--repo <folder>] [--game <name>] [--force]
@@ -591,6 +598,8 @@ async function hookCommand() {
   if (plan.ensureDaemon) ensureDaemon(scriptPath());
   // The Connectors tab: what Claude Code here has, sent when it changed (connectorsCmd.ts).
   if (input.hook_event_name === 'SessionStart' && input.source !== 'compact') scanConnectorsInBackground(plan.session.cwd, input.session_id);
+  // The Artifacts tab: this PC's older transcripts, once (artifacts.ts).
+  if (input.hook_event_name === 'SessionStart' && !artifactsScanned()) scanArtifactsInBackground();
   // Finished work or a run's end, reported without agentctl done or loop end: what they'd sync.
   if (plan.syncTasks) syncTasksInBackground(plan.session.cwd, input.session_id);
   // Test runs: their output goes up apart from the report, then the repo's tests are catalogued.
@@ -2302,6 +2311,16 @@ function syncTasksInBackground(cwd: string, sessionId: string) {
   }
 }
 
+/** Starts agentctl artifacts scan in the background. Marked first, so sessions starting meanwhile don't each read it all. */
+function scanArtifactsInBackground() {
+  try {
+    writeFileSync(paths.artifactScan(), JSON.stringify({ at: new Date().toISOString() }));
+    spawn(process.execPath, [process.argv[1] ?? paths.script(), 'artifacts', 'scan', '--quiet'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  } catch (e) {
+    logLine(`artifacts scan not started: ${(e as Error).message}`);
+  }
+}
+
 /** Starts agentctl connectors scan in the background: it sends only what changed. */
 function scanConnectorsInBackground(cwd: string, sessionId: string) {
   try {
@@ -2728,6 +2747,10 @@ async function main(argv: string[]): Promise<number> {
         await runTokenReview(loadConfig(), project, review, flags.cwd);
         return 0;
       }
+      case 'artifacts':
+      case 'artifact':
+        await artifactsCommand(args, loadConfig, findCallingSession);
+        return 0;
       case 'connectors':
         await connectorsCommand(
           args,

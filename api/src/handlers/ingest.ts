@@ -1,5 +1,6 @@
 // What agents call, with a machine key: report and heartbeat (R-01, R-02, R-04, R-05).
 
+import { storeArtifacts } from './artifacts';
 import { connectorInstallOrdersFor, connectorUseDocs, countCorrection, INTERRUPTED, requestStats, storeConnectorUses } from './connectors';
 import { randomUUID } from 'node:crypto';
 import {
@@ -269,6 +270,8 @@ export const report: Handler = async (req, ctx) => {
     if (input.tests?.length) await storeTestRuns(ctx, agent, input.tests, (loop ?? afterRun)?.name ?? null, now).catch(() => {});
     // Skills and MCP servers it used, for the Connectors tab. Best effort too.
     if (input.connectors?.length || request) await storeConnectorUses(ctx, agent, input.connectors ?? [], (loop ?? afterRun)?.name ?? null, at, request).catch(() => {});
+    // Artifacts it published, for the Artifacts tab. Best effort too.
+    if (input.artifacts?.length) await storeArtifacts(ctx, agent, input.artifacts, (loop ?? afterRun)?.name ?? null).catch(() => {});
     if (corrects) await countCorrection(ctx, corrects, at).catch(() => {});
     await notify(ctx, existing, agent, publicOrigin(req, ctx.env));
   }

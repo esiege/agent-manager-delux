@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **51** · Updated: **2026-12-28**
+Instructions version: **52** · Updated: **2026-12-30**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 52 · 2026-12-30
+
+- **Claude artifacts show on the Artifacts tab**, under their project, with who made them. What you publish gets there by itself when the request ends, and the first session after this update sends the ones in this PC's older transcripts. Nothing to do. Add one agentctl can't see with `agentctl artifacts add <claude.ai link>`; `agentctl artifacts` lists them. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 51 · 2026-12-28
 
@@ -443,6 +447,10 @@ The **Tasks** tab shows each project's tasks on a board: New, In progress (block
 - **Loops**: a task moved, or committed for, in a loop's run is that loop's; so is one whose file names it (`Loop: boss`). The Tasks tab's Metrics show what each loop closed per hour, has in progress, and took in run time and tokens.
 - **Related tasks**: link tasks that touch the same code or system, so they ship in one build: `agentctl tasks relate T-3 T-7 T-9` (the first to the others, kept both ways), `agentctl tasks unrelate T-3 T-7`, or `--related T-3,T-7` when you add or edit one. Starting a story on a task (or a loop's run on its queue) lists its open related tasks: take them in the same pass, one commit each with its own key, and mark each done. `agentctl tasks add` lists the open tasks that look like the new one: relate the ones that really touch the same code. A project's lead gives related tasks one owner, queues them together, and links look-alikes it finds when it goes through new tasks. The person links them on the task's page too, or with a Tasks tab review that asks about related work.
 - **Moving and adding**: `agentctl tasks start|done|block|drop <key> [--note "<why>"] [--commit <sha>]`, `agentctl tasks add "<title>" --effort <points> [--key O-9] [--body "<Markdown>"]`, `agentctl tasks edit <key>`, `agentctl tasks list [--status <status>] [--all]` and `agentctl tasks show <key>`. `--game` picks another project, and `--json` prints JSON.
+
+### The Artifacts tab
+
+The **Artifacts** tab lists every Claude artifact (a page published on claude.ai: a guide, a mockup, a report) made for each project, with its link, the session that made it, and the releases and feedback requests that link to it. agentctl reads the publishes from your transcript, so there's nothing to report. Before you make a page, look whether the project has one to update: `agentctl artifacts --game "<project>"`. For one made elsewhere, such as in the Claude app: `agentctl artifacts add <claude.ai link> --title "<title>"`.
 
 ### The Assets tab
 

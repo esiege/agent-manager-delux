@@ -2,6 +2,7 @@
 // Most sit in groups, each a menu in the header, so the row fits; a group with one tab showing is a plain tab.
 
 import {
+  IconAppWindow,
   IconAdjustmentsHorizontal,
   IconPlug,
   IconBriefcase,
@@ -61,6 +62,7 @@ export const TABS: readonly NavTab[] = [
   { to: '/tasks', label: 'Tasks', icon: IconLayoutKanban, group: 'work' },
   { to: '/feedback', label: 'Feedback', icon: IconMessageQuestion, group: 'work' },
   { to: '/releases', label: 'Releases', icon: IconRocket, group: 'work' },
+  { to: '/artifacts', label: 'Artifacts', icon: IconAppWindow, group: 'work' },
   { to: '/tests', label: 'Tests', icon: IconTestPipe, group: 'work' },
   { to: '/connectors', label: 'Connectors', icon: IconPlug, group: 'work' },
   { to: '/assets', label: 'Assets', icon: IconLibraryPhoto, group: 'work' },

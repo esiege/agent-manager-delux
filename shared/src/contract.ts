@@ -6,9 +6,9 @@ import type { ReleaseTask, TaskPriority, TaskSummary } from './tasks';
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 51;
+export const INSTRUCTIONS_VERSION = 52;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
-export const INSTRUCTIONS_UPDATED = '2026-12-28';
+export const INSTRUCTIONS_UPDATED = '2026-12-30';
 
 export const AGENT_KINDS = ['claude-code', 'openclaw', 'service', 'other'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
@@ -249,6 +249,8 @@ export interface ReportInput {
   tests?: import('./testRuns').TestRunInput[];
   /** Skills and MCP servers it used since its last report (the Connectors tab), read from the transcript with the usage. */
   connectors?: import('./connectors').ConnectorUseInput[];
+  /** Claude artifacts it published since its last report (the Artifacts tab), read from the transcript with the usage. */
+  artifacts?: import('./artifacts').ArtifactInput[];
   /** Steps, tool calls and tool errors since its last report that carried usage, read with it. */
   work?: import('./connectors').RequestWork;
   link?: string | null;

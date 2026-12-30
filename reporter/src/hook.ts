@@ -209,7 +209,7 @@ export function planHook(
   let context = ctx.context;
   let modelChanged = false;
   const testLogs: { id: string; log: string }[] = [];
-  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'context' | 'start' | 'compactions' | 'managerUsage' | 'breakdown' | 'loop' | 'loopEnd' | 'engine' | 'tests' | 'connectors' | 'work'> = {};
+  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'context' | 'start' | 'compactions' | 'managerUsage' | 'breakdown' | 'loop' | 'loopEnd' | 'engine' | 'tests' | 'connectors' | 'artifacts' | 'work'> = {};
   // A run of a loop (agentctl loop run): what this request uses and finishes counts for the loop.
   // The event that ends the request still carries it, since it carries the request's tokens.
   const loop = ctx.context.loop?.id;
@@ -248,6 +248,7 @@ export function planHook(
         if (read.usage.length && read.breakdown?.parts.length) what.breakdown = read.breakdown.parts;
         if (read.manager?.usage) what.managerUsage = read.manager.usage;
         if (read.connectors?.length) what.connectors = read.connectors;
+        if (read.artifacts?.length) what.artifacts = read.artifacts;
         if (read.work) what.work = read.work;
         if (read.tests?.length) {
           what.tests = read.tests.map(({ log: _log, ...run }) => run);
@@ -405,6 +406,7 @@ export function planHook(
         if (read?.compactions?.length) stopped.report.compactions = read.compactions;
         if (read?.usage.length && read.breakdown?.parts.length) stopped.report.breakdown = read.breakdown.parts;
         if (read?.connectors?.length) stopped.report.connectors = read.connectors;
+        if (read?.artifacts?.length) stopped.report.artifacts = read.artifacts;
         if (read?.tests?.length) {
           stopped.report.tests = read.tests.map(({ log: _log, ...run }) => run);
           testLogs.push(...read.tests.map((r) => ({ id: r.id, log: r.log })));

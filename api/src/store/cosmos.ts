@@ -28,6 +28,7 @@ import {
   type BottleneckReport,
   type TestCase,
   type ConnectorInventory,
+  type Artifact,
   type ConnectorNote,
   type ConnectorInstall,
   type ConnectorUseDay,
@@ -134,6 +135,8 @@ const CONTAINERS = {
   retroThemes: { partitionKey: '/id', defaultTtl: 365 * 86_400 },
   // The Assets tab: kept until the owner deletes one, like the files themselves.
   assets: { partitionKey: '/id' },
+  // The Artifacts tab: Claude artifacts agents published, kept for good.
+  artifacts: { partitionKey: '/id' },
   // The Tests tab: agents' test runs, gone two months after they ran.
   testRuns: { partitionKey: '/id', defaultTtl: TEST_RUN_RETENTION_DAYS * 86_400 },
   // Reporting's Jev tab: each batch of decisions, by Jev or by Claude, for a year.
@@ -487,6 +490,13 @@ export class CosmosStore implements Store {
     const docs = await this.query<Feedback>('blockers', 'SELECT * FROM c WHERE IS_DEFINED(c.release) AND NOT IS_NULL(c.release) ORDER BY c.createdAt ASC', []);
     return docs.map(feedbackFromStored);
   }
+  async listFeedbackMentioning(text: string, limit: number) {
+    const docs = await this.query<Feedback>('blockers', 'SELECT * FROM c WHERE CONTAINS(c.body, @text) ORDER BY c.createdAt DESC OFFSET 0 LIMIT @limit', [
+      { name: '@text', value: text },
+      { name: '@limit', value: limit },
+    ]);
+    return docs.map(feedbackFromStored);
+  }
   async listFeedbackAbout(project: string, key: string, limit: number) {
     const docs = await this.query<Feedback>(
       'blockers',
@@ -779,6 +789,12 @@ export class CosmosStore implements Store {
   }
   listConnectorUse(since: string) {
     return this.query<ConnectorUseDay>('connectorUse', 'SELECT * FROM c WHERE c.day >= @since', [{ name: '@since', value: since }]);
+  }
+  listArtifacts() {
+    return this.query<Artifact>('artifacts', 'SELECT * FROM c', []);
+  }
+  async putArtifact(artifact: Artifact) {
+    await (await this.c('artifacts')).items.upsert(artifact);
   }
   listConnectorNotes() {
     return this.query<ConnectorNote>('connectorNotes', 'SELECT * FROM c', []);

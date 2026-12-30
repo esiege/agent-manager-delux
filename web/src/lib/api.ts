@@ -40,6 +40,7 @@ import {
   type AssetProjectResponse,
   type AssetStorageInput,
   type AssetStorageView,
+  type ArtifactsResponse,
   type AssetsResponse,
   type TestRunsResponse,
   type ConnectorsResponse,
@@ -429,6 +430,9 @@ export const api = {
   assets: (signal?: AbortSignal) => request<AssetsResponse>('/assets', { signal }),
   /** The test runs agents made in the last `days` days, newest first (the Tests tab). */
   testRuns: (days: number, signal?: AbortSignal) => request<TestRunsResponse>(`/tests?days=${days}`, { signal }),
+  /** The Artifacts tab: every Claude artifact agents published, the latest first. */
+  artifacts: (signal?: AbortSignal) => request<ArtifactsResponse>('/artifacts', { signal }),
+  hideArtifact: (url: string, hidden: boolean) => request<{ ok: true }>('/artifacts/hide', { method: 'POST', body: { url, hidden } }),
   /** The Connectors tab: every PC's skills, plugins and MCP servers, their uses over `days`, the owner's reviews. */
   connectors: (days: number, signal?: AbortSignal) => request<ConnectorsResponse>(`/connectors?days=${days}`, { signal }),
   connectorSource: (key: string, project: string | null, signal?: AbortSignal) =>
