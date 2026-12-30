@@ -3,7 +3,7 @@ import type { AgentMessage } from '@agent-manager-delux/shared';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runChat, savePictures, startChat } from '../src/chat';
+import { runChat, savePictures, saveTexts, startChat, wrapLines } from '../src/chat';
 import type { ClaudeOptions } from '../src/review';
 import type { Config } from '../src/config';
 
@@ -42,6 +42,19 @@ describe('savePictures', () => {
 
   it('says nothing when there are none', async () => {
     expect(await savePictures(config, [], 'unused')).toBe('');
+  });
+});
+
+describe('saveTexts', () => {
+  it('saves a long message with no line too long to read, and loses no words', async () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'chat-texts-')), 'q1');
+    const long = `${'word '.repeat(100_000)}THE END\nLast line`;
+    const said = await saveTexts([{ id: 'a', chars: long.length, name: 'message-a.txt', path: '/x' }], dir, async () => long);
+    const saved = readFileSync(join(dir, 'message-a.txt'), 'utf8');
+    expect(Math.max(...saved.split('\n').map((l) => l.length))).toBeLessThanOrEqual(1000);
+    expect(saved.split(/\s+/)).toEqual(long.split(/\s+/));
+    expect(said).toContain('message-a.txt');
+    expect(wrapLines('x'.repeat(2500)).replace(/\n/g, '')).toBe('x'.repeat(2500));
   });
 });
 

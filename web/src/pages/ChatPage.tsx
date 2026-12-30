@@ -30,6 +30,7 @@ import {
   type TaskPriority,
   type TaskStatus,
   type ChatCloud,
+  type ChatLongText,
   type ChatMessage,
   type ChatRef,
   type ChatSettings,
@@ -116,6 +117,13 @@ const WHERE_HELP: Record<ChatWhere, string> = {
   pc: 'A read-only session on a PC with a session of the project answers from its files, usually within a minute or two.',
   cloud: 'Claude answers in the cloud within seconds, from the manager’s tasks, loops and sessions, without the project’s files.',
 };
+/** Says so when a message is past what the manager takes; it stays in the box, never cut. */
+function tooLong(text: string): boolean {
+  if (text.length <= CHAT_LIMITS.questionLength) return false;
+  notifyError(new Error(`It’s ${text.length.toLocaleString()} characters; a message can be ${CHAT_LIMITS.questionLength.toLocaleString()}. Send it in parts.`), 'Too long for one message');
+  return true;
+}
+
 const TAG_HREF = '#chat-tag/';
 /** Too narrow for the chats beside the open one: they go in a drawer, and the chat fills the screen (.am-chat-page). */
 const NARROW = '(max-width: 61.99em)';
@@ -701,6 +709,40 @@ function MessagePictures({ urls, names }: { urls: string[]; names: (string | nul
 
 const pictureUrls = (project: string, media: FeedbackMedia[] | undefined) => (media ?? []).map((m) => chatMediaUrl(project, m.id));
 
+/** The person's own text. Of a long one, the start, with a button that brings the rest. */
+function OwnText({ text, long, project }: { text: string; long?: ChatLongText; project: string }) {
+  const [whole, setWhole] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  if (!text) return null;
+  const toggle = async () => {
+    if (open || whole !== null || !long) return setOpen(!open);
+    setLoading(true);
+    try {
+      setWhole(await api.chatText(project, long.id));
+      setOpen(true);
+    } catch (e) {
+      notifyError(e, 'Couldn’t get the whole message');
+    }
+    setLoading(false);
+  };
+  return (
+    <>
+      <Text size="sm" style={{ whiteSpace: 'pre-wrap', ...(open ? { maxHeight: '60vh', overflowY: 'auto' } : {}) }}>
+        {open && whole !== null ? whole : text}
+      </Text>
+      {long && (
+        <Group gap={4} mt={4}>
+          <Button size="compact-xs" variant="subtle" loading={loading} onClick={() => void toggle()}>
+            {open ? 'Show less' : `Show all ${long.chars.toLocaleString()} characters`}
+          </Button>
+          {open && whole !== null && <CopyIcon value={whole} label="Copy the whole message" size="xs" />}
+        </Group>
+      )}
+    </>
+  );
+}
+
 /** A message on its way: shown at once, before the manager has it. */
 interface Outgoing {
   id: string;
@@ -721,12 +763,31 @@ interface Attached {
 }
 
 /** A question being rewritten: saving drops what came after it and asks again. */
-function EditQuestion({ message, isLast, onEdit, onDone }: { message: ChatMessage; isLast: boolean; onEdit: ThreadActions['onEdit']; onDone: () => void }) {
-  const [text, setText] = useState(message.text);
+function EditQuestion({ message, project, isLast, onEdit, onDone }: { message: ChatMessage; project: string; isLast: boolean; onEdit: ThreadActions['onEdit']; onDone: () => void }) {
+  // Null until a long message's whole text is here: saving only its start would lose the rest.
+  const [loaded, setText] = useState<string | null>(message.long ? null : message.text);
+  const text = loaded ?? '';
+  const longId = message.long?.id;
+  useEffect(() => {
+    if (!longId) return;
+    let gone = false;
+    api
+      .chatText(project, longId)
+      .then((t) => !gone && setText(t))
+      .catch((e) => {
+        if (gone) return;
+        notifyError(e, 'Couldn’t get the whole message');
+        onDone();
+      });
+    return () => {
+      gone = true;
+    };
+    // Once for the message: onDone is new on every render.
+  }, [project, longId]);
   const [saving, setSaving] = useState(false);
   const save = async () => {
     const t = text.trim();
-    if (!t || saving) return;
+    if (!t || saving || tooLong(t)) return;
     setSaving(true);
     if (await onEdit(message, t)) onDone();
     setSaving(false);
@@ -747,7 +808,8 @@ function EditQuestion({ message, isLast, onEdit, onDone }: { message: ChatMessag
         autosize
         minRows={1}
         maxRows={10}
-        maxLength={4000}
+        disabled={loaded === null}
+        placeholder={loaded === null ? 'Getting the whole message…' : undefined}
         autoFocus
       />
       <Group justify="space-between" mt={6} gap="xs">
@@ -785,7 +847,7 @@ function Bubble({
   if (editing) {
     return (
       <Group justify="flex-end" wrap="nowrap">
-        <EditQuestion message={message} isLast={isLast} onEdit={actions.onEdit} onDone={() => setEditing(false)} />
+        <EditQuestion message={message} project={project} isLast={isLast} onEdit={actions.onEdit} onDone={() => setEditing(false)} />
       </Group>
     );
   }
@@ -809,11 +871,7 @@ function Bubble({
       >
         {mine ? (
           <>
-            {message.text && (
-              <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
-                {message.text}
-              </Text>
-            )}
+            <OwnText text={message.text} long={message.long} project={project} />
             <MessagePictures urls={pictureUrls(project, message.media)} names={(message.media ?? []).map((m) => m.name)} />
           </>
         ) : (
@@ -830,7 +888,7 @@ function Bubble({
             {!mine && message.machine ? ` · ${message.machine}` : ''}
             {!mine && message.seconds ? ` · ${message.seconds < 90 ? `${message.seconds}s` : `${Math.round(message.seconds / 60)} min`}` : ''}
           </Text>
-          {message.text && (
+          {message.text && !message.long && (
             <span className="am-chat-copy">
               <CopyIcon value={plainChatText(message)} label={mine ? 'Copy the question' : 'Copy the answer'} size="xs" />
             </span>
@@ -865,7 +923,7 @@ function OutgoingBubble({ o }: { o: Outgoing }) {
       >
         {o.text && (
           <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
-            {o.text}
+            {o.text.length > CHAT_LIMITS.inlineLength ? `${o.text.slice(0, CHAT_LIMITS.previewLength)}…` : o.text}
           </Text>
         )}
         <MessagePictures urls={o.previews} names={o.previews.map(() => null)} />
@@ -1131,11 +1189,7 @@ function Thread({ thread, project, actions, outgoing }: { thread: ChatThread | n
             withBorder
             style={{ overflowWrap: 'anywhere', borderStyle: 'dashed', opacity: 0.75 }}
           >
-            {q.text && (
-              <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
-                {q.text}
-              </Text>
-            )}
+            <OwnText text={q.text} long={q.long} project={project} />
             <MessagePictures urls={pictureUrls(project, q.media)} names={(q.media ?? []).map((m) => m.name)} />
             <Text size="xs" c="dimmed" ta="right" mt={4}>
               {thread.pending ? 'Queued: goes out when the answer comes' : 'Queued: goes out with your next message'}
@@ -1282,7 +1336,7 @@ export function ChatPage() {
   const send = () => {
     const text = draft.trim();
     const pictures = attached;
-    if ((!text && !pictures.length) || !project) return;
+    if ((!text && !pictures.length) || !project || tooLong(text)) return;
     const o: Outgoing = { id: `out-${Date.now()}`, thread: threadNow.current, text, previews: pictures.map((p) => p.preview) };
     setOutgoing((prev) => [...prev, o]);
     setDraft('');
@@ -1605,7 +1659,6 @@ export function ChatPage() {
                   autosize
                   minRows={1}
                   maxRows={8}
-                  maxLength={4000}
                   style={{ flex: 1 }}
                 />
                 {thread && chatWaiting(thread).length > 0 && (

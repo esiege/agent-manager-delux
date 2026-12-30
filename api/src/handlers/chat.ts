@@ -58,6 +58,9 @@ import {
   type ChatResponse,
   type ChatState,
   type ChatThread,
+  type ChatLongText,
+  type ChatTextFile,
+  type ChatTextResponse,
   type ChatMediaResponse,
   type ChatPartialResponse,
   type ChatUnreadResponse,
@@ -78,7 +81,8 @@ import { reviewerRunsOn } from './subscriptions';
 import { projectOf, taskProjectId } from './taskProjects';
 import { addOwnerTask, applyInput, projectTasks, taskId, type Who } from './tasks';
 
-const MAX_BODY = 32 * 1024;
+/** A question of CHAT_LIMITS.questionLength in any script, as JSON. */
+const MAX_BODY = 12 * 1024 * 1024;
 const ANSWER_MAX_BODY = 384 * 1024;
 /** Sessions seen within this long count as the project's, for the state and for picking a PC. */
 const SESSION_DAYS = 7;
@@ -299,6 +303,81 @@ export const chatMedia: Handler = async (req, ctx) => {
   return serveMedia(req, ctx, mediaOwner(found.project), allMedia(found), params.get('media') ?? '');
 };
 
+// ---- Long messages: the thread has the start, the media store the whole ----
+
+/** A text as a message or the queue holds it: all of it, or its start and where the whole is. */
+interface Kept {
+  text: string;
+  long?: ChatLongText;
+}
+
+const textName = (project: string, id: string) => `${mediaOwner(project)}/text-${id}`;
+
+/** Stores a text too long for the thread, and answers what the thread holds of it. */
+async function keepText(ctx: Ctx, project: string, text: string): Promise<Kept> {
+  // With nowhere to put files it stays in the thread.
+  if (text.length <= CHAT_LIMITS.inlineLength || !ctx.media) {
+    if (text.length > MAX_CHAT_CHARS / 4) throw new HttpError(413, "A message this long needs file storage, which isn't set up on this Agent Manager Delux (no BLOB_ACCOUNT)");
+    return { text };
+  }
+  const id = randomUUID();
+  await ctx.media.put(textName(project, id), Buffer.from(text, 'utf8'), 'text/plain; charset=utf-8');
+  return { text: `${text.slice(0, CHAT_LIMITS.previewLength).trimEnd()}…`, long: { id, chars: text.length } };
+}
+
+/** The whole text of a message. */
+async function wholeText(ctx: Ctx, project: string, m: Kept): Promise<string> {
+  if (!m.long) return m.text;
+  const file = await ctx.media?.get(textName(project, m.long.id));
+  return file ? file.bytes.toString('utf8') : `${m.text}\n\n(The rest of this message is gone.)`;
+}
+
+/** Deletes the stored texts of messages no longer in a thread. */
+async function dropTexts(ctx: Ctx, project: string, gone: readonly Kept[]): Promise<void> {
+  for (const m of gone) if (m.long) await ctx.media?.delete(textName(project, m.long.id)).catch(() => undefined);
+}
+
+/** GET /api/v1/chat/text?project=&id=: a long message's whole text, for the owner or a PC answering. */
+export const chatText: Handler = async (req, ctx) => {
+  await requireOwnerOrKey(req, ctx);
+  const params = query(req);
+  const found = await projectOf(ctx, params.get('project')?.trim() || '');
+  const id = params.get('id') ?? '';
+  const held = (found.chats ?? []).flatMap((t): Kept[] => [...t.messages, ...(t.queue ?? [])]).find((m) => m.long?.id === id);
+  if (!held) throw new HttpError(404, 'No such message');
+  return ok({ text: await wholeText(ctx, found.project, held) } satisfies ChatTextResponse);
+};
+
+/** Messages before the question a fresh session gets. */
+const HISTORY = 12;
+
+/**
+ * What a waiting question asks (askedTogether), its long messages whole again. With `files`, those past
+ * what a prompt takes are left as files for agentctl to save. Earlier messages come only when the prompt has them.
+ */
+async function askedInFull(ctx: Ctx, project: string, thread: ChatThread, p: ChatPending, opts: { files?: boolean; history?: boolean } = {}) {
+  const asked = new Set([...(p.also ?? []), p.question]);
+  const recent = new Set(opts.history === false ? [] : thread.messages.slice(-HISTORY - asked.size).map((m) => m.id));
+  const texts: ChatTextFile[] = [];
+  const whole = new Map<string, string>();
+  let room: number = opts.files ? CHAT_LIMITS.promptLength : CHAT_LIMITS.questionLength;
+  const long = thread.messages.filter((m) => m.long && (asked.has(m.id) || recent.has(m.id))).reverse();
+  // What's asked now has the room first, then the latest.
+  for (const m of [...long.filter((x) => asked.has(x.id)), ...long.filter((x) => !asked.has(x.id))]) {
+    const { id, chars } = m.long!;
+    if (chars <= room || (!opts.files && asked.has(m.id))) {
+      room -= chars;
+      whole.set(m.id, await wholeText(ctx, project, m));
+    } else if (opts.files) {
+      const name = `message-${id.slice(0, 8)}.txt`;
+      texts.push({ id, chars, name, path: `/chat/text?${new URLSearchParams({ project, id })}` });
+      whole.set(m.id, `${m.text}\n\n(That is only the start: the whole message is ${chars} characters, in the file ${name}. Where it is is said at the end.)`);
+    } else whole.set(m.id, `${m.text}\n\n(That is only the start of a message of ${chars} characters.)`);
+  }
+  const asks = askedTogether({ ...thread, messages: thread.messages.map((m) => (whole.has(m.id) ? { ...m, text: whole.get(m.id)! } : m)) }, p);
+  return asks && { ...asks, texts };
+}
+
 /** The answer so far to a question being answered, kept beside the thread so writing it never races the thread's saves. */
 const partialName = (project: string, question: string) => `${mediaOwner(project)}/partial-${question.replace(/[^A-Za-z0-9-]/g, '').slice(0, 64)}`;
 
@@ -480,7 +559,8 @@ async function answerMessage(ctx: Ctx, project: string, raw: string, extra: Pick
   // What couldn't be read is said, so the person knows to ask again.
   const notes = read.problems.map((p) => `_${p}: ask again._`).join('\n\n');
   const body = parsed.text || (changes.length ? 'Here is the change.' : '');
-  const text = [body.slice(0, CHAT_LIMITS.answerLength), notes].filter(Boolean).join('\n\n');
+  const cut = body.length > CHAT_LIMITS.answerLength ? `_The answer was longer than ${CHAT_LIMITS.answerLength.toLocaleString('en-US')} characters: the rest isn't shown._` : '';
+  const text = [body.slice(0, CHAT_LIMITS.answerLength), cut, notes].filter(Boolean).join('\n\n');
   const refs = chatRefs(text, state, ctx.now().getTime());
   return { id: randomUUID().slice(0, 8), role: 'agent', text, at: ctx.now().toISOString(), ...extra, ...(refs.length ? { refs } : {}), ...(changes.length ? { changes } : {}) };
 }
@@ -780,18 +860,21 @@ async function dispatch(ctx: Ctx, project: string, thread: ChatThread, question:
   };
 }
 
-/** The queued messages as one question, the latest's "where" for all. */
-function fromQueue(queue: ChatQueued[]): { question: ChatMessage; where: ChatWhere } | null {
+/** The queued messages as one question, the latest's "where" for all; `spent` are those whose stored texts it replaces. */
+async function fromQueue(ctx: Ctx, project: string, queue: ChatQueued[]): Promise<{ question: ChatMessage; where: ChatWhere; spent: Kept[] } | null> {
   const last = queue.at(-1);
   if (!last) return null;
-  const text = queue.map((q) => q.text).filter(Boolean).join('\n\n').slice(0, CHAT_LIMITS.questionLength * 2);
+  const alone = queue.length === 1;
+  const kept: Kept = alone
+    ? { text: last.text, ...(last.long ? { long: last.long } : {}) }
+    : await keepText(ctx, project, (await Promise.all(queue.map((q) => wholeText(ctx, project, q)))).filter(Boolean).join('\n\n'));
   const media = queue.flatMap((q) => q.media ?? []);
-  return { question: { id: randomUUID().slice(0, 8), role: 'user', text, at: last.at, by: last.by, ...(media.length ? { media } : {}) }, where: last.where };
+  return { question: { id: randomUUID().slice(0, 8), role: 'user', ...kept, at: last.at, by: last.by, ...(media.length ? { media } : {}) }, where: last.where, spent: alone ? [] : queue };
 }
 
 /** The thread, its question settled: with the queue sent as the next question, if it has one. Saves it. */
 async function saveAndDrain(ctx: Ctx, found: TaskProject, thread: ChatThread): Promise<ChatThread> {
-  const next = fromQueue(thread.pending ? [] : (thread.queue ?? []));
+  const next = await fromQueue(ctx, found.project, thread.pending ? [] : (thread.queue ?? []));
   if (!next) {
     await ctx.store.putTaskProject(withThread(found, thread));
     return thread;
@@ -803,10 +886,12 @@ async function saveAndDrain(ctx: Ctx, found: TaskProject, thread: ChatThread): P
   } catch (e) {
     const failed = { ...emptied, messages: [...emptied.messages, next.question], failed: (e as Error).message, updatedAt: ctx.now().toISOString() };
     await ctx.store.putTaskProject(withThread(found, failed));
+    await dropTexts(ctx, found.project, next.spent);
     return failed;
   }
   await ctx.store.putTaskProject(withThread(found, sent.thread));
   if (sent.message) await ctx.store.putMessage(sent.message);
+  await dropTexts(ctx, found.project, next.spent);
   return sent.thread;
 }
 
@@ -829,15 +914,20 @@ export const askChat: Handler = async (req, ctx) => {
   const thread: ChatThread = input.thread
     ? { ...settle(threadOr404(found, input.thread), now.getTime()), seenAt: at }
     : { id: randomUUID().slice(0, 8), title: chatTitle(input.text || (media.length > 1 ? 'Pictures' : 'A picture')), by: owner.login, createdAt: at, updatedAt: at, seenAt: at, messages: [], pending: null, failed: null, sessionId: null, machine: null };
-  const text = maskSecrets(input.text);
+  const kept = await keepText(ctx, found.project, maskSecrets(input.text));
+  // Not sent after all: its stored text goes too.
+  const unsent = (...texts: Kept[]) => async (e: unknown): Promise<never> => {
+    await dropTexts(ctx, found.project, texts);
+    throw e;
+  };
   const where = input.where ?? 'auto';
   if (thread.pending && raw.send === 'now') {
-    const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', text, at, by: owner.login, ...(media.length ? { media } : {}) };
+    const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', ...kept, at, by: owner.login, ...(media.length ? { media } : {}) };
     // It joins what's waiting: the answer starts over with every message, and the one under way is dropped when it comes.
     // A session already at work may still be writing to its conversation, so the new one starts fresh, from the chat so far.
     const waiting = chatWaiting(thread);
     const base: ChatThread = { ...thread, pending: null, alongside: [], ...(waiting.some((p) => p.startedAt) ? { sessionId: null } : {}) };
-    const sent = await dispatch(ctx, found.project, base, question, where, unanswered(thread));
+    const sent = await dispatch(ctx, found.project, base, question, where, unanswered(thread)).catch(unsent(kept));
     await callOff(ctx, thread, at, 'Asked again with a message sent after it');
     await ctx.store.putTaskProject(withThread(found, sent.thread));
     if (sent.message) await ctx.store.putMessage(sent.message);
@@ -846,15 +936,16 @@ export const askChat: Handler = async (req, ctx) => {
   }
   if (thread.pending) {
     const queue = thread.queue ?? [];
-    if (queue.length >= CHAT_LIMITS.queued) throw new HttpError(409, `${CHAT_LIMITS.queued} messages are queued already: wait for the answer, or stop it`);
-    const queued: ChatThread = { ...thread, queue: [...queue, { id: randomUUID().slice(0, 8), text, at, by: owner.login, where, ...(media.length ? { media } : {}) }], updatedAt: at };
+    if (queue.length >= CHAT_LIMITS.queued) return unsent(kept)(new HttpError(409, `${CHAT_LIMITS.queued} messages are queued already: wait for the answer, or stop it`));
+    const queued: ChatThread = { ...thread, queue: [...queue, { id: randomUUID().slice(0, 8), ...kept, at, by: owner.login, where, ...(media.length ? { media } : {}) }], updatedAt: at };
     await ctx.store.putTaskProject(withThread(found, queued));
     return ok({ thread: queued, delivery: 'Queued: it goes out when the answer comes.', queued: true } satisfies ChatAskResponse, 201);
   }
   // Anything still queued (its question failed meanwhile) goes out with this one.
-  const all = fromQueue([...(thread.queue ?? []), { id: '', text, at, by: owner.login, where, ...(media.length ? { media } : {}) }])!;
-  const sent = await dispatch(ctx, found.project, { ...thread, queue: [] }, all.question, where);
+  const all = (await fromQueue(ctx, found.project, [...(thread.queue ?? []), { id: '', ...kept, at, by: owner.login, where, ...(media.length ? { media } : {}) }]))!;
+  const sent = await dispatch(ctx, found.project, { ...thread, queue: [] }, all.question, where).catch(unsent(kept, all.question));
   await ctx.store.putTaskProject(withThread(found, sent.thread));
+  await dropTexts(ctx, found.project, all.spent);
   if (sent.message) await ctx.store.putMessage(sent.message);
   return ok({ thread: sent.thread, delivery: sent.delivery, ...(sent.cloud ? { cloud: true } : {}) } satisfies ChatAskResponse, 201);
 };
@@ -885,11 +976,12 @@ export const stopChat: Handler = async (req, ctx) => {
   const thread = threadOr404(found, str(raw, 'thread', 64));
   const at = ctx.now().toISOString();
   await callOff(ctx, thread, at);
-  const queued = (thread.queue ?? []).map((q) => q.text).filter(Boolean);
+  const queued = (await Promise.all((thread.queue ?? []).map((q) => wholeText(ctx, found.project, q)))).filter(Boolean);
   const queuedMedia = (thread.queue ?? []).flatMap((q) => q.media ?? []);
   // Its pictures stay on the thread, so the page can still show them and send them again.
   const next: ChatThread = { ...stopped(thread, at), queue: [], ...(queuedMedia.length ? { held: [...(thread.held ?? []), ...queuedMedia].slice(-CHAT_LIMITS.pictures * 2) } : {}) };
   await ctx.store.putTaskProject(withThread(found, next));
+  await dropTexts(ctx, found.project, thread.queue ?? []);
   return ok({ thread: next, queued, ...(queuedMedia.length ? { queuedMedia } : {}) } satisfies ChatStopResponse);
 };
 
@@ -929,6 +1021,7 @@ export const unqueueChat: Handler = async (req, ctx) => {
   const id = str(raw, 'id', 64);
   const next = { ...thread, queue: (thread.queue ?? []).filter((q) => q.id !== id) };
   await ctx.store.putTaskProject(withThread(found, next));
+  await dropTexts(ctx, found.project, (thread.queue ?? []).filter((q) => q.id === id));
   return ok({ thread: next });
 };
 
@@ -967,12 +1060,17 @@ export const editChat: Handler = async (req, ctx) => {
     // The pictures of what's dropped stay servable until the thread goes.
     held: [...(thread.held ?? []), ...thread.messages.slice(index).flatMap((m) => m.media ?? [])].filter((m) => !media.some((x) => x.id === m.id)).slice(-CHAT_LIMITS.pictures * 4),
   };
-  const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', text: maskSecrets(input.text), at, by: owner.login, ...(media.length ? { media } : {}) };
+  const kept = await keepText(ctx, found.project, maskSecrets(input.text));
+  const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', ...kept, at, by: owner.login, ...(media.length ? { media } : {}) };
   // Rewritten while it waited together with earlier messages: the answer still covers those.
   const waited = unanswered(thread);
   const also = waited.includes(input.message) ? waited.filter((id) => back.messages.some((m) => m.id === id)) : [];
-  const sent = await dispatch(ctx, found.project, back, question, input.where ?? 'auto', also);
+  const sent = await dispatch(ctx, found.project, back, question, input.where ?? 'auto', also).catch(async (e: unknown) => {
+    await dropTexts(ctx, found.project, [kept]);
+    throw e;
+  });
   await ctx.store.putTaskProject(withThread(found, sent.thread));
+  await dropTexts(ctx, found.project, [...thread.messages.slice(index), ...(thread.queue ?? [])]);
   if (sent.message) await ctx.store.putMessage(sent.message);
   return ok({ thread: sent.thread, delivery: sent.delivery, ...(sent.cloud ? { cloud: true } : {}) } satisfies ChatAskResponse);
 };
@@ -986,6 +1084,7 @@ export const deleteChat: Handler = async (req, ctx) => {
   const gone = threadOr404(found, id);
   await ctx.store.putTaskProject({ ...found, chats: (found.chats ?? []).filter((t) => t.id !== id), updatedAt: ctx.now().toISOString() });
   await dropMedia(ctx, mediaOwner(found.project), allMedia({ ...found, chats: [gone] }));
+  await dropTexts(ctx, found.project, [...gone.messages, ...(gone.queue ?? [])]);
   await dropPartial(ctx, found.project, chatWaiting(gone).map((p) => p.question));
   return ok({ ok: true });
 };
@@ -1001,7 +1100,7 @@ export const answerCloud: Handler = async (req, ctx) => {
   const p = asked ? waitingFor(thread, asked) : thread.pending;
   if (!p?.cloud) throw new HttpError(409, 'This chat has no question waiting in the cloud');
   if (p.startedAt) throw new HttpError(409, 'The cloud is already answering this question');
-  const asks = askedTogether(thread, p);
+  const asks = await askedInFull(ctx, found.project, thread, p);
   if (!asks) throw new HttpError(409, 'The question waiting is gone');
   const { question } = asks;
   const key = await cloudKey(ctx);
@@ -1167,7 +1266,7 @@ export function chatPrompt(project: string, thread: ChatThread, question: ChatMe
   // A resumed session has the rules from its start: those turned on since come again.
   const pics = cloud ? ': they come with this message' : ': agentctl adds where they are, below';
   if (resumed) return `${capabilityRules(settings)}${state}\n\n## The person's next question\n${withPictures(question, pics)}`;
-  const earlier = thread.messages.filter((m) => m.id !== question.id).slice(-12);
+  const earlier = thread.messages.filter((m) => m.id !== question.id).slice(-HISTORY);
   const history = earlier.length
     ? `\n\n## The chat so far\n${earlier.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${withPictures(m, ', which you saw then')}${changesNote(m)}`).join('\n\n')}`
     : '';
@@ -1190,13 +1289,14 @@ export const chatJob: Handler = async (req, ctx) => {
   const named = params.get('question')?.trim();
   const p = named ? waitingFor(thread, named) : thread.pending;
   if (!p) throw new HttpError(409, 'This chat has no question waiting');
-  const asks = askedTogether(thread, p);
-  if (!asks) throw new HttpError(409, 'The question waiting is gone');
-  const { question } = asks;
   const machine = params.get('machine')?.trim() || p.machine;
   // fresh=1: the session to resume couldn't be, so the PC starts a new one. One sent alongside another always starts fresh: that session is busy.
   const first = p === thread.pending;
   const resume = first && !params.get('fresh') && thread.sessionId && thread.machine === machine ? thread.sessionId : null;
+  // A resumed session has the earlier messages. An older agentctl saves no files: it gets all in the prompt.
+  const asks = await askedInFull(ctx, found.project, thread, p, { files: params.get('files') === '1', history: resume === null });
+  if (!asks) throw new HttpError(409, 'The question waiting is gone');
+  const { question } = asks;
   const settings = await chatSettings(ctx);
   const extra = await questionContext(ctx, found.project, asks.thread, question);
   const facts = (await promptFacts(ctx, found.project, settings, ctx.now().getTime())) + extra.text;
@@ -1206,6 +1306,7 @@ export const chatJob: Handler = async (req, ctx) => {
     resume,
     ...(await reviewerRunsOn(ctx, machine)),
     ...(pictures.length ? { pictures } : {}),
+    ...(asks.texts.length ? { texts: asks.texts } : {}),
   };
   return ok(body);
 };

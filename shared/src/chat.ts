@@ -19,14 +19,22 @@ export const CHAT_LIMITS = {
   threadsKept: 20,
   /** Messages kept per thread, oldest dropped first. */
   messagesKept: 40,
-  questionLength: 4000,
+  /** A question's text. Past `inlineLength` it's kept in the media store (ChatLongText), so it doesn't fill the project's document. */
+  questionLength: 2_000_000,
+  inlineLength: 8000,
+  /** What a long message shows until all of it is asked for. */
+  previewLength: 1500,
+  /** Long messages up to this much together go in a PC's prompt; past it they're files the session reads in parts. */
+  promptLength: 300_000,
+  /** A question carried in the Chat tab's address (?ask=). */
+  askLength: 4000,
   /** Pictures on one question. */
   pictures: 6,
   /** A picture's size, uploaded. */
   pictureBytes: 10 * 1024 * 1024,
   /** The largest picture the cloud is sent (the API takes 5 MB a picture, in base64). */
   cloudPictureBytes: 3_700_000,
-  answerLength: 12_000,
+  answerLength: 60_000,
   /** The answer so far shown while it's written. */
   partialLength: 60_000,
   /** A loop's instructions, in a change an answer proposes. */
@@ -74,10 +82,24 @@ export interface ChatRef {
   media?: import('./assets').AssetKind;
 }
 
+/** A message too long for the thread: its `text` is only the start, and the whole is at GET /chat/text. */
+export interface ChatLongText {
+  id: string;
+  /** The whole text's length. */
+  chars: number;
+}
+
+/** GET /api/v1/chat/text?project=&id=, as the owner or with a machine key: a long message's whole text. */
+export interface ChatTextResponse {
+  text: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'agent';
   text: string;
+  /** Set when `text` is only the start of a long message. */
+  long?: ChatLongText;
   at: string;
   /** The person's login, for a question. */
   by?: string;
@@ -292,6 +314,8 @@ export interface ChatUnreadResponse {
 export interface ChatQueued {
   id: string;
   text: string;
+  /** As ChatMessage's. */
+  long?: ChatLongText;
   at: string;
   by: string;
   where: ChatWhere;
@@ -453,6 +477,18 @@ export interface ChatJob {
   plans?: { id: string; name: string }[];
   /** Pictures for the session to look at: the question's, and those on the tasks it names. Missing from an older API. */
   pictures?: ChatPicture[];
+  /** Messages too long for the prompt, for agentctl to save as files the session reads. Only when asked for with files=1. */
+  texts?: ChatTextFile[];
+}
+
+/** A long message given to a session as a file. */
+export interface ChatTextFile {
+  id: string;
+  chars: number;
+  /** The file's name, as the prompt calls it. */
+  name: string;
+  /** Its address under /api/v1, for a machine key: a ChatTextResponse. */
+  path: string;
 }
 
 /** A picture a chat session is shown, and where agentctl fetches it. */

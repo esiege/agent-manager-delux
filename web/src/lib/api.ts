@@ -5,6 +5,7 @@ import {
   type ChatAskResponse,
   type ChatMediaResponse,
   type ChatPartialResponse,
+  type ChatTextResponse,
   type ChatUnreadResponse,
   type ChatSend,
   type ChatChangeResponse,
@@ -390,6 +391,8 @@ export const api = {
   addChatMedia: (project: string, file: File, contentType: string) =>
     request<ChatMediaResponse>(`/chat/media?${new URLSearchParams({ project, name: file.name }).toString()}`, {}, { bytes: file, contentType }),
   /** Has the question waiting in the cloud answered: returns when it is (up to about 40 seconds). */
+  /** A long message's whole text (its thread has only the start). */
+  chatText: (project: string, id: string) => request<ChatTextResponse>(`/chat/text?${new URLSearchParams({ project, id }).toString()}`).then((r) => r.text),
   /** Chats with an answer not read yet, for the tab's badge. */
   unreadChats: (signal?: AbortSignal) => request<ChatUnreadResponse>('/chat/unread', { signal }),
   /** The person read the thread: the tab's badge counts again. */

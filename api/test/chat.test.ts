@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatChange, type ChatStopResponse, type ChatTaskChange, type ChatJob, type ChatThread, type ChatResponse, type CreateKeyResponse, type InboxResponse, type ChatChangeResponse, type ChatMediaResponse, type ChatPartialResponse, type ChatUnreadResponse, type FeedbackMedia, type TaskMediaResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
-import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatCloud, chatJob, chatMedia, chatPartial, chatPartialText, deleteChat, editChat, listChats, seenChat, setChatKey, setChatSettings, stopChat, unqueueChat, unreadChats } from '../src/handlers/chat';
+import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatCloud, chatJob, chatMedia, chatPartial, chatPartialText, chatText, deleteChat, editChat, listChats, seenChat, setChatKey, setChatSettings, stopChat, unqueueChat, unreadChats } from '../src/handlers/chat';
 import { startLoopRun, updateLoop } from '../src/handlers/loops';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
@@ -109,6 +109,56 @@ describe('chat', () => {
     const [t] = (await chats()).threads;
     expect(t!.pending).toBeNull();
     expect(t!.failed).toContain("didn't pick the question up");
+  });
+
+  describe('long messages', () => {
+    const transcript = (chars: number) => `${'word '.repeat(chars / 5 - 2)}THE END`;
+    const jobOf = async (t: ChatThread, more = '') =>
+      (await call(chatJob, 'GET', `/api/v1/chat/job?project=${encodeURIComponent(PROJECT)}&thread=${t.id}&machine=pc${more}`, { key })).body as ChatJob;
+    const textOf = (id: string) => call(chatText, 'GET', `/api/v1/chat/text?${new URLSearchParams({ project: PROJECT, id })}`, { owner: true });
+    beforeEach(() => messagesOn());
+
+    it('keeps the start in the thread, and gives the session all of it', async () => {
+      const long = transcript(200_000);
+      const { thread } = (await ask({ text: long })).body as ChatAskResponse;
+      const m = thread.messages[0]!;
+      expect(m.text.length).toBeLessThan(2000);
+      expect(m.long!.chars).toBe(long.length);
+      expect((await textOf(m.long!.id)).body).toEqual({ text: long });
+      expect((await jobOf(thread, '&files=1')).prompt).toContain(long);
+      await call(deleteChat, 'POST', '/api/v1/chat/delete', { owner: true, body: { project: PROJECT, thread: thread.id } });
+      expect((await textOf(m.long!.id)).status).toBe(404);
+    });
+
+    it('gives a very long one as a file, or in the prompt to an agentctl that saves none', async () => {
+      const long = transcript(1_500_000);
+      const { thread } = (await ask({ text: long })).body as ChatAskResponse;
+      const job = await jobOf(thread, '&files=1');
+      expect(job.texts).toHaveLength(1);
+      expect(job.prompt).toContain(job.texts![0]!.name);
+      expect(job.prompt).not.toContain('THE END');
+      const old = await jobOf(thread);
+      expect(old.texts).toBeUndefined();
+      expect(old.prompt).toContain(long);
+    });
+
+    it('cuts nothing from the queue: joined when it goes out, whole when it comes back', async () => {
+      const { thread: t } = (await ask({ text: 'One?' })).body as ChatAskResponse;
+      const [a, b] = [`A ${transcript(50_000)}`, `B ${transcript(60_000)}`];
+      await ask({ thread: t.id, text: a });
+      await ask({ thread: t.id, text: b });
+      await call(answerChat, 'POST', '/api/v1/chat/answer', { key, body: { project: PROJECT, thread: t.id, question: t.pending!.question, machine: 'pc', text: 'Yes.' } });
+      const next = (await chats()).threads[0]!;
+      expect((await textOf(next.messages.at(-1)!.long!.id)).body).toEqual({ text: `${a}\n\n${b}` });
+
+      await ask({ thread: t.id, text: a });
+      const back = (await call(stopChat, 'POST', '/api/v1/chat/stop', { owner: true, body: { project: PROJECT, thread: t.id } })).body as ChatStopResponse;
+      expect(back.queued).toEqual([a]);
+    });
+
+    it('refuses one past the limit, rather than cutting it', async () => {
+      expect((await ask({ text: 'x'.repeat(2_000_001) })).status).toBe(400);
+    });
   });
 
   describe('queue, stop and edit', () => {

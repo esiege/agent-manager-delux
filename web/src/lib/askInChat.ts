@@ -7,6 +7,6 @@ import { CHAT_LIMITS } from '@agent-manager-delux/shared';
 export function askInChatPath(project: string | null | undefined, question: string): string {
   const q = new URLSearchParams();
   if (project) q.set('project', project);
-  q.set('ask', question.slice(0, CHAT_LIMITS.questionLength));
+  q.set('ask', question.slice(0, CHAT_LIMITS.askLength));
   return `/chat?${q}`;
 }
