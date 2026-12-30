@@ -95,6 +95,7 @@ import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { LoopTag } from '../components/LoopTag';
 import { PageHeader } from '../components/PageHeader';
+import { CodeBlock } from '../components/CodeBlock';
 import { CopyIcon } from '../components/Copy';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { api, assetFileUrl, CHAT_CHANGED_EVENT, chatMediaUrl } from '../lib/api';
@@ -296,6 +297,7 @@ function Answer({ message, project }: { message: ChatMessage; project: string })
         remarkPlugins={[remarkGfm]}
         skipHtml
         components={{
+          pre: CodeBlock,
           // A wide table scrolls sideways on its own, with columns wide enough to read.
           table: ({ children }) => (
             <div className="am-chat-table">
@@ -426,7 +428,7 @@ function TaskChangeBody({ change, project }: { change: ChatTaskChange; project: 
             {FIELD_LABEL[change.fields.body ? 'body' : 'bodyAppend']}
           </Text>
           <Typography className="am-markdown" fz="sm">
-            <Markdown remarkPlugins={[remarkGfm]} skipHtml>
+            <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{ pre: CodeBlock }}>
               {change.fields.body ?? change.fields.bodyAppend ?? ''}
             </Markdown>
           </Typography>

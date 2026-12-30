@@ -205,6 +205,13 @@ html {
   margin: 0;
 }
 
+/* Mantine's dark inline-code background also lands on code in a block, where each line then looks selected. */
+.am-markdown pre code {
+  padding: 0;
+  background: none;
+  color: inherit;
+}
+
 .am-markdown table {
   display: block;
   overflow-x: auto;
@@ -219,6 +226,9 @@ html {
   position: absolute;
   top: 6px;
   right: 6px;
+  border-radius: var(--mantine-radius-sm);
+  /* Long lines scroll under the button. */
+  background: var(--mantine-color-default);
 }
 
 .am-code-block pre {
