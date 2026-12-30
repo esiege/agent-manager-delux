@@ -14,6 +14,8 @@ import {
   leadQueuesNote,
   loopWords,
   offQueueTask,
+  openDependencies,
+  tasksByKey,
   idleStreak,
   idleSettingsOf,
   queueNote,
@@ -139,7 +141,7 @@ import { withJev } from './jev';
 import { cappedReason, reviewerRunsOn, subscriptionFor, withLimit } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
-import { caller, markTaskWorked, projectTasks, relatedNoteFor, taskId } from './tasks';
+import { caller, markTaskWorked, projectTasks, relatedNoteFor, taskId, withDependencies } from './tasks';
 
 const MAX_LOOPS = 500;
 const MAX_BODY = 64 * 1024;
@@ -1225,7 +1227,10 @@ async function urgentFor(ctx: Ctx, loop: Loop): Promise<{ tasks: UrgentTasks; no
   if (!loop.project) return null;
   const project = loop.project.trim().toLowerCase();
   try {
-    const tasks = (await ctx.store.listUrgentTasks()).filter((t) => t.project.trim().toLowerCase() === project);
+    const marked = (await ctx.store.listUrgentTasks()).filter((t) => t.project.trim().toLowerCase() === project);
+    // One that waits for a task it depends on can't be taken first.
+    const byKey = tasksByKey(await withDependencies(ctx, project, marked));
+    const tasks = marked.filter((t) => !openDependencies(t, byKey).length);
     if (!tasks.length) return null;
     let urgent = urgentTasksFor(loop, tasks);
     let hasLead = Boolean(loop.lead);
@@ -1300,7 +1305,7 @@ async function queueFor(ctx: Ctx, loop: Loop): Promise<{ loop: Loop; note: strin
       const others = (await ctx.store.listLoops(MAX_LOOPS)).filter((l) => l.id !== loop.id && !l.lead && sameProject(l.project, project));
       if (!others.length) return { loop, note: null };
       const keys = others.flatMap((l) => [...(l.queue ?? []).map((q) => q.key), onTask(l) ?? []].flat()).map((k) => taskId(project, k));
-      const tasks = keys.length ? await ctx.store.getTaskSummaries(keys) : [];
+      const tasks = keys.length ? await withDependencies(ctx, project, await ctx.store.getTaskSummaries(keys)) : [];
       const rows = others
         .filter((l) => l.lastRunAt && (l.idleStop || now - Date.parse(l.lastRunAt) < QUEUE_STALE_MS))
         .map((l) => {
@@ -1315,7 +1320,7 @@ async function queueFor(ctx: Ctx, loop: Loop): Promise<{ loop: Loop; note: strin
     const keys = [...loop.queue.map((q) => q.key), ...(on ? [on] : [])];
     const tasks = keys.length ? await ctx.store.getTaskSummaries(keys.map((k) => taskId(project, k))) : [];
     const leveled = new Map(loop.runSettings?.taskLevels ? (await withJev(ctx, tasks)).map((t) => [t.key, taskLevel(t).level] as const) : []);
-    const queued = queuedTasks(loop.queue, tasks, now).map((t) => (leveled.has(t.key) ? { ...t, level: leveled.get(t.key)! } : t));
+    const queued = queuedTasks(loop.queue, await withDependencies(ctx, project, tasks), now).map((t) => (leveled.has(t.key) ? { ...t, level: leveled.get(t.key)! } : t));
     const open = new Set(queued.map((t) => t.key.toUpperCase()));
     const kept = loop.queue.filter((q) => open.has(q.key.toUpperCase()));
     // Only the run just started counts: an earlier run's task may be long done.
@@ -1373,6 +1378,11 @@ export const setLoopQueue: Handler = async (req, ctx) => {
     if (task.ownSession) throw new HttpError(409, `${task.key} is in a session of its own on ${task.ownSession.machine} (the person pressed Start task): leave it to that session. Moved back to New, it can be queued`);
     if (task.status === 'blocked') warnings.push(`${task.key} is blocked: the loop can't work it until it's unblocked`);
     tasks.push(task);
+  }
+  const byKey = tasksByKey(await withDependencies(ctx, project, tasks.map(summaryOf)));
+  for (const task of tasks) {
+    const waitsOn = openDependencies(task, byKey).map((t) => t.key);
+    if (waitsOn.length) warnings.push(`${task.key} depends on ${waitsOn.join(', ')}: the loop can't work it until ${waitsOn.length === 1 ? "that's" : "those are"} done`);
   }
   const others = (await ctx.store.listLoops(MAX_LOOPS)).filter((l) => l.id !== found.id && sameProject(l.project, project));
   const by = who.by === 'owner' ? 'owner' : ([found, ...others].find((l) => who.agentId && l.agentId === who.agentId)?.name ?? who.by);

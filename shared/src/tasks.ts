@@ -164,6 +164,8 @@ export const TASK_LIMITS = {
   commentMedia: 10,
   /** Tasks one task can be related to. */
   related: 30,
+  /** Tasks one task can depend on. */
+  dependsOn: 30,
 } as const;
 
 /** "O-008", "AC-01", "KEY-123", "T-7": letters and digits, a dash, then a number. */
@@ -397,6 +399,12 @@ export interface Task {
    * T-3 to T-7 links T-7 to T-3. Missing when it has none.
    */
   related?: string[];
+  /**
+   * Keys of the project's tasks that have to be finished before this one can be worked. Kept on this
+   * task only. While one of them is open the task waits (openDependencies): its status stays, but no
+   * loop is given it. Missing when it has none.
+   */
+  dependsOn?: string[];
   /** The person's rating of how it came out (taskRating.ts). Missing until they rate it. */
   rating?: import('./taskRating').TaskRating;
 }
@@ -479,6 +487,12 @@ export interface TaskInput {
    */
   relate?: string[];
   unrelate?: string[];
+  /**
+   * Keys of the project's tasks it can't start before, and ones it no longer waits for
+   * (TaskSummary.dependsOn); its other dependencies stay. One that would make a circle is refused.
+   */
+  depend?: string[];
+  undepend?: string[];
   /** True: only a new task; a key that's taken is refused instead of changed. */
   create?: boolean;
   test?: boolean;
@@ -756,6 +770,60 @@ export function relatedOpenTasks<T extends Pick<TaskSummary, 'key' | 'status' | 
     }
   }
   return found.sort((a, b) => compareTaskKeys(a.key, b.key));
+}
+
+type Dependent = Pick<TaskSummary, 'key' | 'status' | 'dependsOn'>;
+
+/** Tasks by key, whatever its case, for the look-ups below. */
+export const tasksByKey = <T extends { key: string }>(tasks: readonly T[]): Map<string, T> => new Map(tasks.map((t) => [t.key.toUpperCase(), t]));
+
+/**
+ * The tasks an open task still waits for: those it depends on that aren't done or dropped. One that
+ * isn't in `byKey` (deleted) holds nothing up. A finished task waits for none.
+ */
+export function openDependencies<T extends Pick<TaskSummary, 'key' | 'status'>>(task: Pick<Dependent, 'dependsOn'> & { status: string }, byKey: ReadonlyMap<string, T>): T[] {
+  if (!task.dependsOn?.length || task.status === 'done' || task.status === 'dropped') return [];
+  return task.dependsOn.flatMap((k) => {
+    const t = byKey.get(k.toUpperCase());
+    return t && isOpenStatus(t.status) ? [t] : [];
+  });
+}
+
+/** The tasks that depend on this one, in key order. */
+export const dependentsOf = <T extends Pick<TaskSummary, 'key' | 'dependsOn'>>(key: string, tasks: readonly T[]): T[] =>
+  tasks.filter((t) => t.dependsOn?.some((k) => k.toUpperCase() === key.toUpperCase())).sort((a, b) => compareTaskKeys(a.key, b.key));
+
+/**
+ * The circle that `key` depending on `on` would close, as the keys along it (T-1, T-2, T-1), or null.
+ * `tasks` are the project's.
+ */
+export function dependencyCircle(key: string, on: string, tasks: readonly Pick<TaskSummary, 'key' | 'dependsOn'>[]): string[] | null {
+  const byKey = tasksByKey(tasks);
+  const goal = key.toUpperCase();
+  const seen = new Set<string>();
+  const walk = (k: string): string[] | null => {
+    if (k === goal) return [k];
+    if (seen.has(k)) return null;
+    seen.add(k);
+    for (const next of byKey.get(k)?.dependsOn ?? []) {
+      const rest = walk(next.toUpperCase());
+      if (rest) return [k, ...rest];
+    }
+    return null;
+  };
+  const path = walk(on.toUpperCase());
+  return path ? [goal, ...path] : null;
+}
+
+/** What a session starting on a task that still waits for others is told, or null when it waits for none. */
+export function dependsNote(key: string, waitsOn: readonly RelatedLine[]): string | null {
+  if (!waitsOn.length) return null;
+  const lines = waitsOn.map((t) => `  ${t.key}  ${TASK_STATUS_LABEL[t.status].toLowerCase()}${t.loop ? `, loop ${t.loop}` : ''}: ${t.title.length > 80 ? `${t.title.slice(0, 79)}…` : t.title}`);
+  return (
+    `DEPENDS: ${key} depends on ${waitsOn.length === 1 ? "a task that isn't" : `${waitsOn.length} tasks that aren't`} finished yet. ` +
+    `Don't build ${key} before ${waitsOn.length === 1 ? 'it is' : 'they are'} done: do ${waitsOn.length === 1 ? 'that one' : 'those'} first if nobody is on ${waitsOn.length === 1 ? 'it' : 'them'}, else take another task. ` +
+    `If ${key} doesn't need ${waitsOn.length === 1 ? 'it' : 'one'} after all, take the dependency off (agentctl tasks undepend ${key} <key>).\n${lines.join('\n')}`
+  );
 }
 
 /**

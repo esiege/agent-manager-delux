@@ -27,6 +27,8 @@ import {
   type TaskSummary,
   loopWords,
   searchWords,
+  openDependencies,
+  tasksByKey,
 } from '@agent-manager-delux/shared';
 import {
   ActionIcon,
@@ -218,6 +220,7 @@ function PriorityTag({ task, onPriority }: { task: TaskSummary; onPriority: (p: 
 
 function TaskCard({
   task,
+  waitsOn,
   sessions,
   href,
   onOpen,
@@ -230,6 +233,8 @@ function TaskCard({
   snippet,
 }: {
   task: TaskSummary;
+  /** The open tasks it depends on. */
+  waitsOn: TaskSummary[];
   sessions: AgentView[];
   /** The task's page, for Ctrl+click and middle-click to open in a new tab. */
   href: string;
@@ -292,6 +297,14 @@ function TaskCard({
             <Badge size="xs" color="gray" variant="light">
               Dropped
             </Badge>
+          )}
+          {waitsOn.length > 0 && (
+            <Tooltip label={`Depends on ${waitsOn.map((t) => `${t.key} (${TASK_STATUS_LABEL[t.status].toLowerCase()})`).join(', ')}: loops leave it until ${waitsOn.length === 1 ? "that's" : 'those are'} done`} multiline maw={320}>
+              <Badge size="xs" color="orange" variant="light" tt="none">
+                Waits for {waitsOn[0]!.key}
+                {waitsOn.length > 1 ? ` +${waitsOn.length - 1}` : ''}
+              </Badge>
+            </Tooltip>
           )}
           <PriorityTag task={task} onPriority={onPriority} />
         </Group>
@@ -403,6 +416,7 @@ function Column({
   id,
   label,
   tasks,
+  waitsOnOf,
   on,
   dragId,
   setDragId,
@@ -415,6 +429,8 @@ function Column({
   id: ColumnId;
   label: string;
   tasks: TaskSummary[];
+  /** The open tasks a task depends on. */
+  waitsOnOf: (t: TaskSummary) => TaskSummary[];
   on: Map<string, AgentView[]>;
   dragId: string | null;
   setDragId: (id: string | null) => void;
@@ -485,6 +501,7 @@ function Column({
           <TaskCard
             key={t.id}
             task={t}
+            waitsOn={waitsOnOf(t)}
             sessions={on.get(taskRef(t.project, t.key)) ?? []}
             href={taskPath(t.project, t.key)}
             onOpen={() => onOpen(t)}
@@ -751,6 +768,18 @@ export function TasksPage() {
     [metricsView, loopsPoll.data, filtered, period, measure],
   );
 
+  /** Every project's tasks by key, for what a card waits for: the filters don't count. */
+  const byProject = useMemo(() => {
+    const lists = new Map<string, TaskSummary[]>();
+    for (const t of tasks) {
+      const list = lists.get(fold(t.project));
+      if (list) list.push(t);
+      else lists.set(fold(t.project), [t]);
+    }
+    return new Map([...lists].map(([p, list]) => [p, tasksByKey(list)]));
+  }, [tasks]);
+  const waitsOnOf = (t: TaskSummary) => (t.dependsOn?.length ? openDependencies(t, byProject.get(fold(t.project)) ?? new Map<string, TaskSummary>()) : []);
+
   async function move(task: TaskSummary, status: TaskStatus, note?: string) {
     const current = tasks.find((t) => t.id === task.id);
     if (!current || current.status === status) return;
@@ -1016,6 +1045,7 @@ export function TasksPage() {
                   id={c.id}
                   label={c.label}
                   tasks={columnTasks(c.id, filtered, showDropped || words.length > 0, sortAt)}
+                  waitsOnOf={waitsOnOf}
                   on={on}
                   dragId={dragId}
                   setDragId={setDragId}
@@ -1047,6 +1077,7 @@ export function TasksPage() {
         project={project?.name ?? null}
         projects={projects.map((p) => p.name)}
         groups={groups}
+        tasks={tasks}
         onAdded={(t) => {
           refresh();
           update({ project: t.project });

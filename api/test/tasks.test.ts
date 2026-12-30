@@ -797,3 +797,66 @@ describe('rating a finished task', () => {
     expect(((await rate(null)).body as { task: Task }).task.rating).toBeUndefined();
   });
 });
+
+describe('tasks that depend on others', () => {
+  const VAN = 'Twisted Vanworld';
+  const stored = async (body: Record<string, unknown>) => ((await save(body)).body as TaskWriteResponse).stored;
+
+  it('keeps what a task depends on, on that task only, and takes it off', async () => {
+    for (const title of ['Road mesh', 'Road decals', 'Road sounds']) await save({ title });
+    const res = (await save({ key: 'T-3', depend: ['T-1', 't-2', 'T-99'] })).body as TaskWriteResponse;
+    expect(res.stored.dependsOn).toEqual(['T-1', 'T-2']);
+    expect(res.warnings.join()).toContain('T-99');
+    expect((await item(VAN, 'T-1')).dependsOn).toBeUndefined();
+    // Other changes keep it, and lists carry it.
+    await save({ key: 'T-3', note: 'x' });
+    expect((await list()).tasks.find((t) => t.key === 'T-3')!.dependsOn).toEqual(['T-1', 'T-2']);
+    expect((await stored({ key: 'T-3', undepend: ['T-1'] })).dependsOn).toEqual(['T-2']);
+    expect((await stored({ title: 'New one', depend: ['T-1'] })).dependsOn).toEqual(['T-1']);
+  });
+
+  it('refuses a circle, and a task depending on itself', async () => {
+    await save({ title: 'A' });
+    await save({ title: 'B', depend: ['T-1'] });
+    await save({ title: 'C', depend: ['T-2'] });
+    const res = await save({ key: 'T-1', depend: ['T-3'] });
+    expect(res.status).toBe(409);
+    expect(JSON.stringify(res.body)).toContain('T-1 → T-3 → T-2 → T-1');
+    expect((await save({ key: 'T-1', depend: ['T-1'] })).status).toBe(409);
+    expect((await item(VAN, 'T-1')).dependsOn).toBeUndefined();
+  });
+
+  it('leaves a waiting task New when its story starts, until the other is done', async () => {
+    await save({ title: 'Mesh' });
+    await save({ title: 'Decals', depend: ['T-1'] });
+    const note = ((await story('T-2: Decals')).body as { relatedNote?: string }).relatedNote;
+    expect(note).toContain('DEPENDS');
+    expect(note).toContain('T-1');
+    expect((await item(VAN, 'T-2')).status).toBe('new');
+    expect(((await save({ key: 'T-2', status: 'doing' })).body as TaskWriteResponse).warnings.join()).toContain('depends on T-1');
+    await save({ key: 'T-2', status: 'new' });
+    await save({ key: 'T-1', status: 'done' });
+    await story('Something else');
+    expect(((await story('T-2: Decals')).body as { relatedNote?: string }).relatedNote).toBeUndefined();
+    expect((await item(VAN, 'T-2')).status).toBe('doing');
+  });
+
+  it('lets go of a task that is deleted or moved to another project', async () => {
+    for (const title of ['A', 'B']) await save({ title });
+    await save({ title: 'C', depend: ['T-1', 'T-2'] });
+    await call(deleteTask, 'POST', '/api/v1/tasks/delete', { owner: true, body: { id: (await item(VAN, 'T-1')).id } });
+    expect((await item(VAN, 'T-3')).dependsOn).toEqual(['T-2']);
+    const moved = (await call(moveTask, 'POST', '/api/v1/tasks/move', { owner: true, body: { id: (await item(VAN, 'T-3')).id, project: 'Shroomancer' } })).body as TaskMoveResponse;
+    expect(moved.task.dependsOn).toBeUndefined();
+    expect(moved.warnings.join()).toContain('T-2');
+  });
+
+  it('takes dependencies in an import, on tasks later in it too, but no circle', async () => {
+    const tasks = [{ key: 'R-1', title: 'One', depend: ['R-2'] }, { key: 'R-2', title: 'Two', depend: ['R-1'] }];
+    const res = (await call(importTasks, 'POST', '/api/v1/tasks/import', { key, body: { project: VAN, tasks } })).body as TaskImportResponse;
+    expect(res.created).toEqual(['R-1', 'R-2']);
+    expect(res.warnings.join()).toContain('circle');
+    expect((await item(VAN, 'R-1')).dependsOn).toEqual(['R-2']);
+    expect((await item(VAN, 'R-2')).dependsOn).toBeUndefined();
+  });
+});

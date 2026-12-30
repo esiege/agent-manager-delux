@@ -63,6 +63,7 @@ import {
   staleHours,
   loopAsks,
   type TokenUsage,
+  isOpenStatus,
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, FocusTrap, Group, Indicator, Menu, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAdjustmentsHorizontal, IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExclamationMark, IconExternalLink, IconFilePlus, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
@@ -2317,6 +2318,7 @@ function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops:
   const onTask = loop.runs[0]?.task ? board?.get(taskRef(project, loop.runs[0].task)) : undefined;
   const off = onTask ? offQueueTask(loop.runs.slice(0, 1), keys.map((key) => ({ key })), [onTask]) : null;
   const left = LIMITS.loopQueue - items.length;
+  const waitsFor = (t: TaskSummary) => (t.dependsOn ?? []).filter((k) => isOpenStatus(t.status) && isOpenStatus(board?.get(taskRef(project, k))?.status ?? 'done'));
   const options = useMemo(() => {
     if (!board) return [];
     const p = project.trim().toLowerCase();
@@ -2390,6 +2392,13 @@ function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops:
               </Text>
               {task && task.status !== 'new' && (
                 <QueuedStatus task={task} />
+              )}
+              {task && waitsFor(task).length > 0 && (
+                <Tooltip label="It depends on a task that isn't done: the loop works the others until it is">
+                  <Badge size="xs" variant="light" color="orange" tt="none">
+                    Waits for {waitsFor(task).join(', ')}
+                  </Badge>
+                </Tooltip>
               )}
               {task?.priority && task.priority !== 'normal' && (
                 <Badge size="xs" variant="light" color={task.priority === 'low' ? 'gray' : task.priority === 'extra-high' ? 'red' : 'orange'} tt="none">

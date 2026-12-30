@@ -26,6 +26,11 @@ import {
   normalizeTaskKey,
   openTaskComments,
   relatedOpenTasks,
+  dependencyCircle,
+  dependentsOf,
+  dependsNote,
+  openDependencies,
+  tasksByKey,
   similarTasks,
   relatedTasksNote,
   taskKeyNumber,
@@ -231,6 +236,7 @@ export function applyInput(existing: Task | null, project: string, key: string, 
     ...(priorityOf(existing, input) ? { priority: priorityOf(existing, input) } : {}),
     ...pointsOf(existing, input),
     ...relatedOf(existing, key, input),
+    ...dependsOf(existing, key, input),
   };
   return withStatus(base, input.status ?? base.status, who, input.note ? note : null, at);
 }
@@ -264,10 +270,19 @@ function relatedOf(existing: Task | null, key: string, input: Pick<TaskInput, 'r
   return related.length ? { related } : {};
 }
 
+/** The tasks a task depends on: what it had, with the input's depend added and undepend taken out. */
+function dependsOf(existing: Task | null, key: string, input: Pick<TaskInput, 'depend' | 'undepend'>): Pick<Task, 'dependsOn'> {
+  const self = fold(key);
+  const drop = new Set((input.undepend ?? []).map(fold));
+  const keys = [...(existing?.dependsOn ?? []), ...(input.depend ?? [])].filter((k) => fold(k) !== self && !drop.has(fold(k)));
+  const dependsOn = [...new Map(keys.map((k) => [fold(k), normalizeTaskKey(k)])).values()].slice(0, TASK_LIMITS.dependsOn);
+  return dependsOn.length ? { dependsOn } : {};
+}
+
 /** Whether a change would alter anything people see (who and when aside). */
 function sameTask(a: Task, b: Task): boolean {
   const fields: (keyof Task)[] = ['title', 'body', 'status', 'type', 'group', 'source', 'note', 'createdAt', 'doneAt', 'importedDone', 'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed', 'level'];
-  return fields.every((f) => (a[f] ?? null) === (b[f] ?? null)) && (a.related ?? []).join() === (b.related ?? []).join();
+  return fields.every((f) => (a[f] ?? null) === (b[f] ?? null)) && (a.related ?? []).join() === (b.related ?? []).join() && (a.dependsOn ?? []).join() === (b.dependsOn ?? []).join();
 }
 
 /**
@@ -281,6 +296,45 @@ async function knownRelations(ctx: Ctx, project: string, input: Pick<TaskInput, 
   const missing = input.relate.filter((k) => !have.has(fold(k)));
   if (missing.length) warnings.push(`${missing.join(', ')} ${missing.length === 1 ? "isn't a task" : "aren't tasks"} of ${project}: not related`);
   input.relate = input.relate.filter((k) => have.has(fold(k)));
+}
+
+/**
+ * Keeps only the keys of `input.depend` that `key` can depend on: tasks of the project (`board`),
+ * and none that already waits for it. Gives why each other one was left out.
+ */
+function knownDependencies(project: string, key: string, input: Pick<TaskInput, 'depend' | 'undepend'>, board: readonly Pick<TaskSummary, 'key' | 'dependsOn'>[]): string[] {
+  if (!input.depend?.length) return [];
+  const have = new Set(board.map((t) => fold(t.key)));
+  const why: string[] = [];
+  input.depend = input.depend.filter((k) => {
+    const circle = fold(k) === fold(key) ? [key, key] : have.has(fold(k)) ? dependencyCircle(key, k, board) : null;
+    if (circle) why.push(circle.length > 2 ? `${key} can't depend on ${k}: that makes a circle (${circle.join(' → ')})` : `${key} can't depend on itself`);
+    else if (!have.has(fold(k))) why.push(`${k} isn't a task of ${project}: ${key} doesn't depend on it`);
+    return !circle && have.has(fold(k));
+  });
+  return why;
+}
+
+/**
+ * The tasks of the project that depended on `key` now depend on `to`, or, when it's null, let go of
+ * it. `board` is the project's tasks when the caller has them: it's kept up to date.
+ */
+async function moveDependents(ctx: Ctx, project: string, key: string, to: string | null, at: string, board?: readonly TaskSummary[]): Promise<void> {
+  for (const t of dependentsOf(key, board ?? (await projectTasks(ctx, project)))) {
+    const task = await ctx.store.getTask(t.id);
+    if (!task) continue;
+    const { dependsOn: _old, ...rest } = task;
+    const next = dependsOf(task, task.key, { undepend: [key], ...(to ? { depend: [to] } : {}) });
+    await ctx.store.putTask({ ...rest, ...next, updatedAt: at });
+    t.dependsOn = next.dependsOn;
+  }
+}
+
+/** These tasks (of one project) and the ones they depend on, for openDependencies and queuedTasks. */
+export async function withDependencies(ctx: Ctx, project: string, tasks: readonly TaskSummary[]): Promise<TaskSummary[]> {
+  const have = new Set(tasks.map((t) => fold(t.key)));
+  const missing = [...new Set(tasks.flatMap((t) => t.dependsOn ?? []).filter((k) => !have.has(fold(k))))];
+  return missing.length ? [...tasks, ...(await ctx.store.getTaskSummaries(missing.map((k) => taskId(project, k))))] : [...tasks];
 }
 
 /**
@@ -480,7 +534,17 @@ export const saveTask: Handler = async (req, ctx) => {
   // On hold needs its reason, given with the move.
   if (input.status === 'hold' && existing?.status !== 'hold' && !input.note?.trim()) return fail(400, HOLD_NEEDS_REASON);
   await knownRelations(ctx, project, input, result.warnings);
+  if (input.depend?.length) {
+    const refused = knownDependencies(project, existing?.key ?? key, input, board ?? (await projectTasks(ctx, project)));
+    // The change is only this: say no rather than save nothing. With more in it, the rest is saved.
+    if (refused.length && !input.depend.length && existing) return fail(409, refused.join('. '));
+    result.warnings.push(...refused);
+  }
   const task = applyInput(existing, project, key, input, who, at);
+  if (task.status === 'doing' && (existing?.status !== 'doing' || input.depend?.length)) {
+    const waitsOn = openDependencies(task, tasksByKey(await withDependencies(ctx, project, [task])));
+    if (waitsOn.length) result.warnings.push(`${task.key} depends on ${waitsOn.map((t) => t.key).join(', ')}, not finished yet: do ${waitsOn.length === 1 ? 'that' : 'those'} first`);
+  }
   if (!input.test && !(existing && sameTask(existing, task))) {
     await ctx.store.putTask(task);
     await mirrorRelations(ctx, task, existing?.related ?? [], at, result.warnings);
@@ -530,6 +594,8 @@ export const importTasks: Handler = async (req, ctx) => {
   const saved: Task[] = [];
   /** Tasks whose relations changed: mirrored once all are saved, so a link to one added later in the import holds both ways. */
   const relating: { task: Task; before: string[] }[] = [];
+  /** What tasks depend on: added once all are saved, so one can depend on another later in the import. */
+  const depending: { key: string; depend: string[] }[] = [];
 
   /** The task under another key: the same task (history, comments) with the id that key gives. */
   const move = async (from: TaskSummary, key: string): Promise<Task | null> => {
@@ -547,7 +613,8 @@ export const importTasks: Handler = async (req, ctx) => {
     byKey.set(fold(key), moved);
     if (moved.source) bySource.set(moved.source, moved);
     response.rekeyed!.push(`${full.key} → ${key}`);
-    // Its related tasks follow it to the new key.
+    // Its related tasks, and those that depend on it, follow it to the new key.
+    if (!test) await moveDependents(ctx, project, full.key, key, at, [...byKey.values()]);
     if (!test && moved.related?.length) {
       await mirrorRelations(ctx, { ...full, related: [] }, full.related ?? [], at, response.warnings);
       await mirrorRelations(ctx, moved, [], at, response.warnings);
@@ -581,7 +648,8 @@ export const importTasks: Handler = async (req, ctx) => {
     // A finished task keeps the commit it has (one a report linked is the work itself); the import's
     // is the commit that moved its file, for a task the manager had no commit for.
     const { commit: _commit, commitUrl: _url, ...withoutCommit } = item;
-    const fields = existing?.commit && isFinished(existing.status) ? withoutCommit : item;
+    const { depend, ...fields } = existing?.commit && isFinished(existing.status) ? withoutCommit : item;
+    if (depend?.length) depending.push({ key, depend });
     let task: Task;
     try {
       if (fields.relate?.length) {
@@ -608,6 +676,22 @@ export const importTasks: Handler = async (req, ctx) => {
     (existing ? response.updated : response.created).push(key);
   }
   for (const r of relating) await mirrorRelations(ctx, r.task, r.before, at, response.warnings);
+  if (depending.length && !test) {
+    const board = await projectTasks(ctx, project);
+    for (const d of depending) {
+      response.warnings.push(...knownDependencies(project, d.key, d, board));
+      const task = await ctx.store.getTask(taskId(project, d.key));
+      if (!task) continue;
+      const next: Task = { ...task, ...dependsOf(task, task.key, d) };
+      if (sameTask(task, next)) continue;
+      await ctx.store.putTask({ ...next, updatedAt: at });
+      // For the circles the next ones could close.
+      const onBoard = board.find((t) => fold(t.key) === fold(d.key));
+      if (onBoard) onBoard.dependsOn = next.dependsOn;
+      const same = response.unchanged.indexOf(d.key);
+      if (same >= 0) response.updated.push(...response.unchanged.splice(same, 1));
+    }
+  }
   await linkNotes(ctx, citing, who, at, response.warnings);
   await noteUnestimated(ctx, project, saved);
   if (!response.rekeyed!.length) delete response.rekeyed;
@@ -762,6 +846,7 @@ export const deleteTask: Handler = async (req, ctx) => {
   await ctx.store.deleteTask(body.id);
   // The tasks it was related to let go of it.
   if (found?.related?.length) await mirrorRelations(ctx, { ...found, related: [] }, found.related, ctx.now().toISOString(), []);
+  if (found) await moveDependents(ctx, found.project, found.key, null, ctx.now().toISOString());
   if (found?.media?.length) await dropMedia(ctx, found.id, found.media);
   return ok({ ok: true });
 };
@@ -769,8 +854,8 @@ export const deleteTask: Handler = async (req, ctx) => {
 /**
  * POST /api/v1/tasks/move {id, project}, as the owner: puts a task that landed in the wrong project
  * into another one. It keeps its key when that project has none like it, else takes the next free
- * T-<n>. Its history, comments, commits and pictures go with it; its related tasks (keys of the old
- * project) let go of it.
+ * T-<n>. Its history, comments, commits and pictures go with it; its related tasks and
+ * dependencies (keys of the old project) let go of it.
  */
 export const moveTask: Handler = async (req, ctx) => {
   requireOwnerWrite(req, ctx);
@@ -791,8 +876,9 @@ export const moveTask: Handler = async (req, ctx) => {
   const keyFree = !taken.some((k) => fold(k) === fold(found.key));
   const key = keyFree ? found.key : nextKey(taken);
   const step = { at, status: found.status, by: 'owner', note: `Moved from ${found.project}${keyFree ? '' : ` (was ${found.key})`}` };
+  const { dependsOn, ...others } = found;
   const moved: Task = {
-    ...found,
+    ...others,
     id: taskId(project, key),
     project,
     key,
@@ -818,6 +904,8 @@ export const moveTask: Handler = async (req, ctx) => {
     await mirrorRelations(ctx, { ...found, related: [] }, found.related, at, warnings);
     warnings.push(`It was related to ${found.related.join(', ')} in ${found.project}: those links are off now`);
   }
+  await moveDependents(ctx, found.project, found.key, null, at);
+  if (dependsOn?.length) warnings.push(`It depended on ${dependsOn.join(', ')} in ${found.project}: it no longer does`);
   const res: TaskMoveResponse = { task: moved, rekeyed: !keyFree, warnings };
   return ok(res);
 };
@@ -834,9 +922,11 @@ export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string, orig
   try {
     let task = await ctx.store.getTask(taskId(agent.project, key));
     if (!task) return null;
-    note = await relatedNoteFor(ctx, agent.project, [task]);
+    const waitsOn = openDependencies(task, tasksByKey(await withDependencies(ctx, agent.project, [task])));
+    note = [dependsNote(task.key, waitsOn), await relatedNoteFor(ctx, agent.project, [task])].filter(Boolean).join('\n') || null;
     let changed = false;
-    if (task.status === 'new') {
+    // One that waits for another task stays New: it can't be worked yet.
+    if (task.status === 'new' && !waitsOn.length) {
       const who: Who = { by: agent.name, agentId: agent.id, agentName: agent.name, keyName: agent.keyName };
       // Started in a loop's run: the loop is on it.
       const loop = loopId ? (await ctx.store.getLoop(loopId))?.name : undefined;
@@ -869,8 +959,12 @@ export async function relatedNoteFor(ctx: Ctx, project: string, tasks: readonly 
   if (!tasks.some((t) => t.related?.length)) return null;
   const board = await projectTasks(ctx, project);
   const keys = tasks.map((t) => t.key);
-  // One in a session of its own is being done there: not to be taken along.
-  return relatedTasksNote(keys, relatedOpenTasks(keys, board).filter((t) => !t.ownSession));
+  // One in a session of its own is being done there, and one that waits for a task outside this pass
+  // can't be done in it: not to be taken along.
+  const byKey = tasksByKey(board);
+  const found = relatedOpenTasks(keys, board).filter((t) => !t.ownSession);
+  const pass = new Set([...keys, ...found.map((t) => t.key)]);
+  return relatedTasksNote(keys, found.filter((t) => openDependencies(t, byKey).every((d) => pass.has(d.key))));
 }
 
 /** Kept at most this often: a task's workedAt moves on once it's older. */

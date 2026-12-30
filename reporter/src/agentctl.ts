@@ -57,6 +57,9 @@ import {
   TASK_STATUS_LABEL,
   TASK_STATUSES,
   compareTaskKeys,
+  dependentsOf,
+  openDependencies,
+  tasksByKey,
   taskPointsOf,
   taskPriorityOf,
   taskStatusOf,
@@ -330,7 +333,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       The project's tasks, from the Tasks tab: In progress and New, and how many are Done (--all
       lists those too). The project is this session's, or --game.
   agentctl tasks add "<title>" --effort <points> [--key <O-009>] [--body "<Markdown>" | --body-file <file>]
-                  [--type <kind of work>] [--group "<sprint or epic>"] [--status <status>] [--related <key>,<key>] [--game <name>]
+                  [--type <kind of work>] [--group "<sprint or epic>"] [--status <status>] [--related <key>,<key>] [--depends-on <key>,<key>] [--game <name>]
       Adds a task. Without --key it gets the next free T-<n>. Name your story after its key
       (agentctl story "T-12: <title>") and it goes to In progress by itself.
       --effort is required: how much work it is, in points, 1 tiny, 2 small, 3 medium, 5 large,
@@ -344,7 +347,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       --commit links the one given, and later sessions read the work there (git show).
   agentctl tasks edit <key> [--title "<title>"] [--body "<Markdown>" | --body-file <file>]
                   [--type <kind of work>] [--group "<name>"] [--priority low|normal|high|extra-high]
-                  [--effort <points>] [--note "<text>"] [--related <key>,<key>]
+                  [--effort <points>] [--note "<text>"] [--related <key>,<key>] [--depends-on <key>,<key>]
       The person sets a priority on the Tasks tab; take Extra high and High first. A task whose
       size turned out other than its points said: set the points it was.
   agentctl tasks relate <key> <key> [<key>...] | tasks unrelate <key> <key> [<key>...]
@@ -352,6 +355,10 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       ways; unrelate takes links off. A loop that starts on one (its story's key, or its queue) is
       told the open related ones, to do them in the same pass and ship them in one build. Link a
       task you add to the ones it goes with (tasks add ... --related T-3,T-7 does it at once).
+  agentctl tasks depend <key> <key> [<key>...] | tasks undepend <key> <key> [<key>...]
+      The first task can't start before the others are done (or dropped); undepend takes that off.
+      Until then it waits: loops are given other tasks, and a session that starts it is told what it
+      waits for. tasks add ... --depends-on T-3,T-7 does it at once.
   agentctl tasks estimate [--game <name>] [--limit <n>] [--dry-run]
       Guesses the effort points of the project's tasks that have none (an import, an older
       agentctl), from their title and description, with Claude Code here, and marks them as
@@ -1195,10 +1202,10 @@ async function loopNamed(config: Config, name: string, project: string | undefin
 }
 
 /** "in progress, High: the title" */
-function queuedLine(t: { status: string; title: string; priority?: string | null; staleHours?: number }): string {
+function queuedLine(t: { status: string; title: string; priority?: string | null; staleHours?: number; waitsOn?: string[] }): string {
   const status = (TASK_STATUS_LABEL[t.status as keyof typeof TASK_STATUS_LABEL] ?? t.status) + (t.staleHours !== undefined ? `, not worked for ${t.staleHours}h` : '');
   const priority = t.priority && t.priority !== 'normal' ? `, ${TASK_PRIORITY_LABEL[t.priority as keyof typeof TASK_PRIORITY_LABEL] ?? t.priority}` : '';
-  return `${status.toLowerCase()}${priority}: ${t.title.length > 90 ? `${t.title.slice(0, 89)}…` : t.title}`;
+  return `${status.toLowerCase()}${t.waitsOn?.length ? `, waits for ${t.waitsOn.join(' and ')}` : ''}${priority}: ${t.title.length > 90 ? `${t.title.slice(0, 89)}…` : t.title}`;
 }
 
 /** A loop's queue in loop list --game, and what it could queue next when it has places to fill (in progress first, then by priority). */
@@ -1206,7 +1213,7 @@ function queueLine(l: LoopsResponse['loops'][number], board: TasksResponse['task
   const at = Date.now();
   const queued = queuedTasks(l.queue, board, at);
   const open = LIMITS.loopQueue - queued.length;
-  const now = queued.length ? queued.map((t) => `${t.key}${t.status === 'new' ? '' : ` (${queuedStatus(t)})`}`).join(', ') : 'empty';
+  const now = queued.length ? queued.map((t) => `${t.key}${t.status === 'new' && !t.waitsOn ? '' : ` (${queuedStatus(t)})`}`).join(', ') : 'empty';
   const offTask = offQueueTask(l.runs.slice(0, 1), queued, board);
   const off = offTask ? `; its last run was on ${offTask.key}, outside its queue` : '';
   if (open <= 0) return `queue: ${now}${off}`;
@@ -1854,7 +1861,7 @@ async function releaseMoveCommand(from: string, flags: Record<string, string>) {
 
 // ---- tasks ----
 
-const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'hold', 'drop', 'move', 'edit', 'relate', 'unrelate', 'import', 'sync', 'reply', 'comment', 'answer', 'estimate'];
+const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'hold', 'drop', 'move', 'edit', 'relate', 'unrelate', 'depend', 'undepend', 'import', 'sync', 'reply', 'comment', 'answer', 'estimate'];
 const TASK_VERBS: Record<string, TaskStatus> = { start: 'doing', done: 'done', block: 'blocked', hold: 'hold', drop: 'dropped' };
 
 /** The calling session, or null when agentctl isn't run from one. */
@@ -1894,11 +1901,12 @@ function taskStatusArg(value: string | undefined): TaskStatus {
 
 const ownSessionLine = (o: { machine: string }) => `the person started it in a session of its own on ${o.machine}: loops leave it`;
 
-const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments' | 'priority' | 'points' | 'mediaCount' | 'related' | 'ownSession'>) =>
+const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments' | 'priority' | 'points' | 'mediaCount' | 'related' | 'dependsOn' | 'ownSession'>, waitsOn: readonly string[] = []) =>
   `${t.key.padEnd(8)} ${TASK_STATUS_LABEL[t.status].padEnd(11)} ${t.points ? `[${t.points} pt${t.points === 1 ? '' : 's'}] ` : ''}${t.priority && t.priority !== 'normal' ? `(${TASK_PRIORITY_LABEL[t.priority]} priority) ` : ''}${t.title}${t.group ? `  [${t.group}]` : ''}${t.status === 'blocked' && t.note ? `  (blocked: ${t.note})` : ''}${t.status === 'hold' && t.note ? `  (on hold: ${t.note})` : ''}` +
   (t.ownSession ? `  (${ownSessionLine(t.ownSession)})` : '') +
   (t.openComments ? `  (${t.openComments === 1 ? 'a comment' : `${t.openComments} comments`} from the person to answer)` : '') +
   (t.mediaCount ? `  (${t.mediaCount === 1 ? 'a picture' : `${t.mediaCount} pictures`}: tasks show saves them)` : '') +
+  (waitsOn.length ? `  (waits for ${waitsOn.join(', ')})` : '') +
   (t.related?.length ? `  (related: ${t.related.join(', ')})` : '');
 
 /**
@@ -1928,7 +1936,8 @@ async function tasksListCommand(flags: Record<string, string>) {
   const params = new URLSearchParams({ project });
   const status = flags.status ? taskStatusArg(flags.status) : null;
   if (status) params.set('status', status);
-  const { tasks } = await get<TasksResponse>(loadConfig(), `/tasks?${params}`);
+  const config = loadConfig();
+  const { tasks } = await get<TasksResponse>(config, `/tasks?${params}`);
   if ('json' in flags) {
     console.log(JSON.stringify(tasks, null, 2));
     return;
@@ -1937,12 +1946,15 @@ async function tasksListCommand(flags: Record<string, string>) {
     console.log(`${project} has no tasks${status ? ` ${TASK_STATUS_LABEL[status]}` : ''} yet. Add one with agentctl tasks add "<title>" --effort <points>.`);
     return;
   }
+  // One status alone leaves out the tasks these may wait for: the whole board says.
+  const board = status && tasks.some((t) => t.dependsOn?.length) ? (await get<TasksResponse>(config, `/tasks?${new URLSearchParams({ project })}`)).tasks : tasks;
+  const byKey = tasksByKey(board);
   const shown: TaskStatus[] = status ? [status] : 'all' in flags ? [...TASK_STATUSES] : ['doing', 'blocked', 'new', 'hold'];
   for (const st of shown) {
     const list = tasks.filter((t) => t.status === st).sort((a, b) => compareTaskKeys(a.key, b.key));
     if (!list.length) continue;
     console.log(`${TASK_STATUS_LABEL[st]} (${list.length}):`);
-    for (const t of list) console.log(`  ${taskLine(t)}`);
+    for (const t of list) console.log(`  ${taskLine(t, openDependencies(t, byKey).map((d) => d.key))}`);
   }
   const hidden = tasks.filter((t) => !shown.includes(t.status));
   if (hidden.length) console.log(`And ${hidden.length} done or dropped (agentctl tasks list --all).`);
@@ -1966,12 +1978,22 @@ async function tasksShowCommand(key: string, flags: Record<string, string>) {
   if (task.loop) console.log(`Loop: ${task.loop}`);
   if (task.ownSession) console.log(`Own session: ${ownSessionLine(task.ownSession)}`);
   if (task.commit) console.log(`Commit: ${task.commit}${task.commitUrl ? ` (${task.commitUrl})` : ''}: git show ${task.commit.slice(0, 12)} has the work`);
+  const { tasks: board } = await get<TasksResponse>(config, `/tasks?${new URLSearchParams({ project })}`);
+  const byKey = tasksByKey(board);
+  if (task.dependsOn?.length) {
+    const open = openDependencies(task, byKey).length;
+    console.log(`Depends on (${open ? `${open} not finished yet: don't build this before` : 'all finished'}):`);
+    for (const k of task.dependsOn) {
+      const d = byKey.get(k.toUpperCase());
+      console.log(`  ${d ? taskLine(d) : `${k}  (not on the board)`}`);
+    }
+  }
+  const needing = dependentsOf(task.key, board).filter((t) => isOpenStatus(t.status));
+  if (needing.length) console.log(`Tasks that wait for it: ${needing.map((t) => t.key).join(', ')}`);
   if (task.related?.length) {
-    const { tasks: board } = await get<TasksResponse>(config, `/tasks?${new URLSearchParams({ project })}`);
-    const byKey = new Map(board.map((t) => [t.key, t]));
     console.log(`Related (the same code or system: take the open ones together and ship them in one build):`);
     for (const k of task.related) {
-      const r = byKey.get(k);
+      const r = byKey.get(k.toUpperCase());
       console.log(`  ${r ? taskLine(r) : `${k}  (not on the board)`}`);
     }
   }
@@ -2058,6 +2080,7 @@ async function tasksSaveCommand(sub: string, rest: string[], flags: Record<strin
   }
   if (flags.note !== undefined) body.note = flags.note.trim() || null;
   if (flags.related?.trim()) body.relate = flags.related.split(/[\s,]+/).filter(Boolean);
+  if (flags['depends-on']?.trim()) body.depend = flags['depends-on'].split(/[\s,]+/).filter(Boolean);
   const s = callingSessionOrNull();
   // Moved in a loop's run, or by its session or a sub-agent of it after the run: the loop is on it,
   // so the Tasks tab counts it for the loop.
@@ -2078,6 +2101,20 @@ async function tasksSaveCommand(sub: string, rest: string[], flags: Record<strin
     for (const s of res.similar) console.log(`  ${s.key.padEnd(8)} ${TASK_STATUS_LABEL[s.status].padEnd(11)} ${s.title}`);
     console.log(`  agentctl tasks relate ${t.key} ${res.similar.map((s) => s.key).join(' ')}   (keep only the ones that are)`);
   }
+  for (const w of res.warnings) console.log(`Note: ${w}`);
+}
+
+/** depend and undepend: the first task can't start before the others are done, or no longer waits for them. */
+async function tasksDependCommand(sub: 'depend' | 'undepend', rest: string[], flags: Record<string, string>) {
+  const keys = rest.flatMap((k) => k.split(/[\s,]+/)).filter(Boolean);
+  if (keys.length < 2) throw new UsageError(`Usage: agentctl tasks ${sub} <key> <key> [<key>...] (the first task ${sub === 'depend' ? 'waits for' : 'no longer waits for'} the others)`);
+  const res = await post<TaskWriteResponse>(loadConfig(), '/tasks', { ...taskTarget(flags), key: keys[0], [sub]: keys.slice(1) }, 15_000);
+  if ('json' in flags) {
+    console.log(JSON.stringify({ ...res.stored, url: res.taskUrl }));
+    return;
+  }
+  const on = res.stored.dependsOn ?? [];
+  console.log(`${res.stored.key} depends on ${on.length ? on.join(', ') : 'no other task'} (${res.taskUrl})`);
   for (const w of res.warnings) console.log(`Note: ${w}`);
 }
 
@@ -2389,6 +2426,9 @@ async function tasksCommand(args: ParsedArgs) {
     case 'move':
     case 'edit':
       return tasksSaveCommand(sub, rest, flags);
+    case 'depend':
+    case 'undepend':
+      return tasksDependCommand(sub, rest, flags);
     case 'relate':
     case 'unrelate':
       return tasksRelateCommand(sub, rest, flags);

@@ -1665,7 +1665,7 @@ function taskFields(r: Reader, value: TaskInput): TaskInput {
     if (url && !/^https?:\/\/\S+$/i.test(url)) throw new Invalid(`${r.where('commitUrl')} must be an http(s) link`);
     value.commitUrl = url;
   }
-  for (const field of ['relate', 'unrelate'] as const) {
+  for (const field of ['relate', 'unrelate', 'depend', 'undepend'] as const) {
     const raw = r.get(field);
     if (raw === undefined || raw === null) continue;
     const list = typeof raw === 'string' ? raw.split(/[\s,]+/).filter(Boolean) : raw;

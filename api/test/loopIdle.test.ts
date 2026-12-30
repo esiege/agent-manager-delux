@@ -120,6 +120,17 @@ describe('a loop with nothing to do', () => {
     expect((await messages())[0]!.text).toContain('T-2 is its to do');
   });
 
+  it('is started again when the task its own one depends on is done', async () => {
+    await putTask('T-1', { loop: 'Other loop' });
+    await putTask('T-2', { dependsOn: ['T-1'] });
+    await runs(9);
+    expect((await loop()).idleStop).toBeTruthy();
+    tick(11);
+    await putTask('T-1', { loop: 'Other loop', status: 'done', doneAt: clock.toISOString() });
+    await beat();
+    expect((await messages())[0]!.text).toContain('T-2 is its to do');
+  });
+
   it('only slows down with a task it could work, a job going, or no way to message it', async () => {
     await putTask('T-1');
     expect(note(await runs(10), 'SLOWED')).toContain('2 hours');

@@ -7,6 +7,9 @@ import {
   cadenceFlag,
   earlyIdleRuns,
   effectiveState,
+  isWorkable,
+  openDependencies,
+  tasksByKey,
   formatCadence,
   idleRunsInARow,
   idleSettingsOf,
@@ -24,7 +27,7 @@ import type { Ctx } from '../http';
 import type { Store } from '../store/types';
 import { machineHold } from './calendar';
 import { askToRun, messageRefusal } from './loops';
-import { taskId } from './tasks';
+import { taskId, withDependencies } from './tasks';
 
 const MAX_LOOPS = 500;
 const MAX_TASKS = 5000;
@@ -45,6 +48,10 @@ const same = (a: string | null | undefined, b: string | null | undefined) => (a 
 const owns = (loop: Loop, t: Pick<TaskSummary, 'project' | 'loop'>) =>
   same(t.project, loop.project) && Boolean(t.loop) && [loop.name, loop.title].some((n) => n?.trim() && loopWords(n) === loopWords(t.loop!));
 
+/** A task it depends on was finished since: it can be worked now, though nothing on it changed. */
+const freedSince = (t: Pick<TaskSummary, 'dependsOn'>, byKey: ReadonlyMap<string, TaskSummary>, since: string) =>
+  Boolean(t.dependsOn?.some((k) => (byKey.get(k.toUpperCase())?.doneAt ?? '') > since));
+
 /**
  * Work a loop that found none could do, in a few words, or null. A stopped loop (`stopped`) had none
  * at all, so any task it could work counts; one only slowed down had what it has, so only what's new
@@ -64,13 +71,18 @@ export async function loopWork(ctx: Ctx, loop: Loop, since: string, stopped: boo
   }
   if (!loop.project) return null;
   if (loop.queue?.length) {
-    const tasks = await ctx.store.getTaskSummaries(loop.queue.map((q) => taskId(loop.project!, q.key)));
-    const changed = new Set(tasks.filter((t) => t.updatedAt > since).map((t) => t.key));
+    const tasks = await withDependencies(ctx, loop.project, await ctx.store.getTaskSummaries(loop.queue.map((q) => taskId(loop.project!, q.key))));
+    const byKey = tasksByKey(tasks);
+    const changed = new Set(tasks.filter((t) => t.updatedAt > since || freedSince(t, byKey, since)).map((t) => t.key));
     const queuedAt = new Map(loop.queue.map((q) => [q.key.toUpperCase(), q.at]));
-    const next = queuedTasks(loop.queue, tasks).find((t) => t.status !== 'blocked' && (stopped || changed.has(t.key) || (queuedAt.get(t.key.toUpperCase()) ?? '') > since));
+    const next = queuedTasks(loop.queue, tasks).find((t) => isWorkable(t) && (stopped || changed.has(t.key) || (queuedAt.get(t.key.toUpperCase()) ?? '') > since));
     if (next) return `${next.key} is in its queue`;
   }
-  const own = (await allTasks(ctx, fresh)).find((t) => (t.status === 'new' || t.status === 'doing') && owns(loop, t) && (stopped || t.updatedAt > since));
+  const board = (await allTasks(ctx, fresh)).filter((t) => same(t.project, loop.project));
+  const byKey = tasksByKey(board);
+  const own = board.find(
+    (t) => (t.status === 'new' || t.status === 'doing') && owns(loop, t) && !openDependencies(t, byKey).length && (stopped || t.updatedAt > since || freedSince(t, byKey, since)),
+  );
   return own ? `${own.key} is its to do` : null;
 }
 
