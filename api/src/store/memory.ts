@@ -41,6 +41,7 @@ import {
   type PingRequest,
   type SubscriptionUsage,
   type LoopDraft,
+  type TaskStart,
   type PerfSample,
   type PerfSession,
   type Loop,
@@ -123,6 +124,7 @@ export interface Snapshot {
   projectSettings?: ProjectSettingsRecord[];
   releaseSettings?: ReleaseSettingsRecord[];
   loopDrafts?: LoopDraft[];
+  taskStarts?: TaskStart[];
   chatKey?: import('@agent-manager-delux/shared').ChatKeyRecord | null;
   chatSettings?: import('@agent-manager-delux/shared').ChatSettings | null;
   subscriptions?: SubscriptionsRecord | null;
@@ -172,6 +174,7 @@ export class MemoryStore implements Store {
   private projectSettings: ProjectSettingsRecord[] = [];
   private releaseSettings: ReleaseSettingsRecord[] = [];
   private loopDrafts: LoopDraft[] = [];
+  private taskStarts: TaskStart[] = [];
   private chatKey: import('@agent-manager-delux/shared').ChatKeyRecord | null = null;
   private chatSettings: import('@agent-manager-delux/shared').ChatSettings | null = null;
   private subscriptions: SubscriptionsRecord | null = null;
@@ -225,6 +228,7 @@ export class MemoryStore implements Store {
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
       this.loopDrafts = snap.loopDrafts ?? [];
+      this.taskStarts = snap.taskStarts ?? [];
       this.chatKey = snap.chatKey ?? null;
       this.chatSettings = snap.chatSettings ?? null;
       this.subscriptions = snap.subscriptions ?? null;
@@ -290,6 +294,7 @@ export class MemoryStore implements Store {
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
       loopDrafts: this.loopDrafts,
+      taskStarts: this.taskStarts,
       chatKey: this.chatKey,
       chatSettings: this.chatSettings,
       subscriptions: this.subscriptions,
@@ -827,6 +832,13 @@ export class MemoryStore implements Store {
   }
   async putReleaseSettings(records: ReleaseSettingsRecord[]) {
     this.releaseSettings = structuredClone(records);
+    this.save();
+  }
+  async getTaskStarts() {
+    return structuredClone(this.taskStarts);
+  }
+  async putTaskStarts(starts: TaskStart[]) {
+    this.taskStarts = structuredClone(starts);
     this.save();
   }
   async getLoopDrafts() {

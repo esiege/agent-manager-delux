@@ -368,6 +368,8 @@ export interface Task {
    * task for good. Missing when no request that named it said.
    */
   engines?: RunEngine[];
+  /** The person started it in a session of its own, past the loops (taskStart.ts): loops leave it. */
+  ownSession?: import('./taskStart').TaskOwnSession;
   /** Missing or null is Normal. */
   priority?: TaskPriority | null;
   /** Effort points (TASK_POINTS). Missing or null: not estimated yet; metrics count it as 0. */

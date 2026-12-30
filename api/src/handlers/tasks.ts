@@ -42,6 +42,8 @@ import {
   type Agent,
   type AgentTurn,
   type Task,
+  type TaskOwnSession,
+  type TaskStart,
   type TaskPriority,
   type TaskComment,
   type TaskCommentResponse,
@@ -143,11 +145,13 @@ function withStatus(task: Task, status: TaskStatus, who: Who, note: string | nul
   if (task.status === status && task.history.length) return task;
   const history = [...task.history, { at, status, by: who.by, ...(note ? { note } : {}) }].slice(-TASK_LIMITS.historyKept);
   // A change made here has its own date: the task is no longer one imported done without one.
-  const { importedDone: _dated, ...rest } = task;
+  const { importedDone: _dated, ownSession, ...rest } = task;
   const back = task.status === 'done' && isOpenStatus(status) ? (task.reopens ?? reopensIn(task.history)) + 1 : 0;
   return {
     ...rest,
     ...(back ? { reopens: back } : {}),
+    // New again, or finished: it's no longer in a session of its own, so loops may take it.
+    ...(ownSession && status !== 'new' && !isFinished(status) ? { ownSession } : {}),
     status,
     history,
     startedAt: status === 'doing' ? at : task.startedAt,
@@ -211,6 +215,7 @@ export function applyInput(existing: Task | null, project: string, key: string, 
     startedAt: existing?.startedAt ?? null,
     doneAt: existing?.doneAt ?? null,
     ...(existing?.workedAt ? { workedAt: existing.workedAt } : {}),
+    ...(existing?.ownSession ? { ownSession: existing.ownSession } : {}),
     history: existing?.history ?? [],
     keyName: existing ? existing.keyName : who.keyName,
     ...(existing?.comments ? { comments: existing.comments, commentCount: existing.commentCount, openComments: existing.openComments } : {}),
@@ -355,6 +360,33 @@ export async function startTask(ctx: Ctx, project: string, key: string, who: Who
   const started: Task = { ...withStatus(task, 'doing', who, note, at), ...(note ? { note } : {}), agentId: who.agentId, agentName: who.agentName, updatedAt: at };
   await ctx.store.putTask(started);
   return started;
+}
+
+/** Puts an open task in a session of its own (Start task on its page): In progress, and off the loops' hands. */
+export async function giveOwnSession(ctx: Ctx, task: Task, ownSession: TaskOwnSession, who: Who): Promise<Task> {
+  const next: Task = {
+    ...withStatus(task, 'doing', who, `Started in a session of its own on ${ownSession.machine}`, ownSession.at),
+    ownSession,
+    agentId: who.agentId,
+    agentName: who.agentName,
+    updatedAt: ownSession.at,
+  };
+  await ctx.store.putTask(next);
+  return next;
+}
+
+/**
+ * The session a task was to get couldn't be opened: it goes back to what it was, for the loops to
+ * take. Left as it is once a session worked it, or it was moved since.
+ */
+export async function takeOwnSessionBack(ctx: Ctx, start: TaskStart, who: Who, at: string): Promise<void> {
+  const task = await ctx.store.getTask(start.taskId);
+  if (!task || task.ownSession?.start !== start.id) return;
+  const { ownSession: _own, ...others } = task;
+  // Started a second time: the session it had before still has it.
+  const rest: Task = { ...others, ...(start.before.ownSession ? { ownSession: start.before.ownSession } : {}) };
+  const back = task.status === 'doing' ? withStatus(rest, start.before.status, who, `Couldn't start a session on ${start.machine}`, at) : rest;
+  await ctx.store.putTask({ ...back, updatedAt: at });
 }
 
 /** The note a task waits on the person's answer with: it goes back to work only while it still says this. */
@@ -810,7 +842,7 @@ export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string, orig
       const loop = loopId ? (await ctx.store.getLoop(loopId))?.name : undefined;
       task = { ...withStatus(task, 'doing', who, null, at), agentId: agent.id, agentName: agent.name, updatedAt: at, workedAt: at, ...(loop ? { loop } : {}) };
       changed = true;
-    } else if (task.status === 'doing' && workedBefore(task, at)) {
+    } else if (task.status === 'doing' && (workedBefore(task, at) || (task.ownSession && (task.workedAt ?? '') < task.ownSession.at))) {
       // A session took it up again: it isn't stale.
       task = { ...task, workedAt: at };
       changed = true;
@@ -837,7 +869,8 @@ export async function relatedNoteFor(ctx: Ctx, project: string, tasks: readonly 
   if (!tasks.some((t) => t.related?.length)) return null;
   const board = await projectTasks(ctx, project);
   const keys = tasks.map((t) => t.key);
-  return relatedTasksNote(keys, relatedOpenTasks(keys, board));
+  // One in a session of its own is being done there: not to be taken along.
+  return relatedTasksNote(keys, relatedOpenTasks(keys, board).filter((t) => !t.ownSession));
 }
 
 /** Kept at most this often: a task's workedAt moves on once it's older. */

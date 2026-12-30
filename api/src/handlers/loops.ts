@@ -1356,7 +1356,7 @@ export const setLoopQueue: Handler = async (req, ctx) => {
     for (const q of found.queue ?? []) {
       if (q.by !== 'owner' || input.keys.includes(q.key)) continue;
       const t = await ctx.store.getTask(taskId(project, q.key));
-      if (!t || !['new', 'doing', 'blocked'].includes(t.status)) continue;
+      if (!t || t.ownSession || !['new', 'doing', 'blocked'].includes(t.status)) continue;
       input.keys.push(q.key);
       result.warnings.push(`${q.key} stays in the queue: the person queued it`);
     }
@@ -1370,6 +1370,7 @@ export const setLoopQueue: Handler = async (req, ctx) => {
     if (!task) throw new HttpError(404, `${project} has no task ${key}`);
     if (task.status === 'done' || task.status === 'dropped') throw new HttpError(409, `${task.key} is ${TASK_STATUS_LABEL[task.status].toLowerCase()} already: queue open tasks`);
     if (task.status === 'hold') throw new HttpError(409, `${task.key} is on hold${task.note ? ` (${task.note})` : ''}: move it back to New or In progress before queueing it`);
+    if (task.ownSession) throw new HttpError(409, `${task.key} is in a session of its own on ${task.ownSession.machine} (the person pressed Start task): leave it to that session. Moved back to New, it can be queued`);
     if (task.status === 'blocked') warnings.push(`${task.key} is blocked: the loop can't work it until it's unblocked`);
     tasks.push(task);
   }

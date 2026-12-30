@@ -144,9 +144,9 @@ export const openCount = (q: TaskQueue): number => q.new + q.doing + q.blocked;
  * with loopWords), those that name no owner ("none" counts as none), and those whose owner is none of
  * these loops (a stopped loop's old name, a free-text note), by what they say. With `doneSince` (ms),
  * each also counts the tasks it finished since then. `weight` says what a task counts for (its effort
- * points, say); each counts 1 without it.
+ * points, say); each counts 1 without it. One in a session of its own is no loop's: left out.
  */
-export function loopQueues<T extends { status: string; loop?: string | null; doneAt?: string | null }>(
+export function loopQueues<T extends { status: string; loop?: string | null; doneAt?: string | null; ownSession?: object }>(
   loops: readonly { name: string; title?: string | null }[],
   tasks: readonly T[],
   doneSince?: number,
@@ -161,6 +161,7 @@ export function loopQueues<T extends { status: string; loop?: string | null; don
   const unowned = emptyQueue();
   const strays = new Map<string, TaskQueue>();
   for (const t of tasks) {
+    if (t.ownSession) continue;
     const finished = doneSince !== undefined && t.status === 'done' && t.doneAt ? Date.parse(t.doneAt) >= doneSince : false;
     const status = finished ? 'done' : OPEN_STATUSES.find((s) => s === t.status);
     if (!status) continue;
@@ -194,10 +195,10 @@ export interface UrgentTasks {
 }
 
 type LoopNames = { name: string; title?: string | null };
-type UrgentInput = { key: string; title: string; status: string; priority?: string | null; loop?: string | null };
+type UrgentInput = { key: string; title: string; status: string; priority?: string | null; loop?: string | null; ownSession?: object };
 
 const isUrgent = (t: UrgentInput): t is UrgentInput & Pick<UrgentTask, 'priority' | 'status'> =>
-  (t.priority === 'high' || t.priority === 'extra-high') && (t.status === 'new' || t.status === 'doing');
+  (t.priority === 'high' || t.priority === 'extra-high') && (t.status === 'new' || t.status === 'doing') && !t.ownSession;
 
 /** Extra high first; then one in progress before a new one; then the lower key. */
 const urgentOrder = (a: UrgentTask, b: UrgentTask) =>
@@ -283,6 +284,8 @@ type QueueInput = {
   loop?: string | null;
   startedAt?: string | null;
   workedAt?: string | null;
+  /** In a session of its own (Task.ownSession): no loop's to take. */
+  ownSession?: object;
 };
 
 /** A task in progress that no session has worked for this long is stale: it's queued by priority, like a new one. */
@@ -315,8 +318,8 @@ export const queueOrder =
   };
 
 /**
- * A loop's queue as tasks, in its order: the open ones. A task that's done, dropped or gone has left
- * it. `tasks` are its project's (the queued ones at least). With `now`, a stale one says so.
+ * A loop's queue as tasks, in its order: the open ones. A task that's done, dropped or gone, or that
+ * the person started in a session of its own, has left it. `tasks` are its project's (the queued ones at least). With `now`, a stale one says so.
  */
 export function queuedTasks(queue: readonly { key: string }[] | undefined, tasks: readonly QueueInput[], now?: number): QueuedTask[] {
   if (!queue?.length) return [];
@@ -324,7 +327,7 @@ export function queuedTasks(queue: readonly { key: string }[] | undefined, tasks
   const out: QueuedTask[] = [];
   for (const q of queue) {
     const t = byKey.get(q.key.toUpperCase());
-    if (!t || !openStatus(t.status)) continue;
+    if (!t || !openStatus(t.status) || t.ownSession) continue;
     const stale = now === undefined ? null : staleHours(t, now);
     out.push({ key: t.key, title: t.title, status: t.status, priority: t.priority ?? 'normal', ...(stale !== null ? { staleHours: stale } : {}) });
   }
@@ -338,7 +341,7 @@ export function queuedTasks(queue: readonly { key: string }[] | undefined, tasks
 export function queueCandidates<T extends QueueInput>(loop: LoopNames, tasks: readonly T[], queued: ReadonlySet<string>, now: number): T[] {
   const own = new Set([loop.name, loop.title].filter((n): n is string => Boolean(n?.trim())).map(loopWords));
   return tasks
-    .filter((t) => (t.status === 'new' || t.status === 'doing') && t.loop && own.has(loopWords(t.loop)) && !queued.has(t.key.toUpperCase()))
+    .filter((t) => (t.status === 'new' || t.status === 'doing') && !t.ownSession && t.loop && own.has(loopWords(t.loop)) && !queued.has(t.key.toUpperCase()))
     .sort(queueOrder(now));
 }
 

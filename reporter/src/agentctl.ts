@@ -1883,8 +1883,11 @@ function taskStatusArg(value: string | undefined): TaskStatus {
   return status;
 }
 
-const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments' | 'priority' | 'points' | 'mediaCount' | 'related'>) =>
+const ownSessionLine = (o: { machine: string }) => `the person started it in a session of its own on ${o.machine}: loops leave it`;
+
+const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments' | 'priority' | 'points' | 'mediaCount' | 'related' | 'ownSession'>) =>
   `${t.key.padEnd(8)} ${TASK_STATUS_LABEL[t.status].padEnd(11)} ${t.points ? `[${t.points} pt${t.points === 1 ? '' : 's'}] ` : ''}${t.priority && t.priority !== 'normal' ? `(${TASK_PRIORITY_LABEL[t.priority]} priority) ` : ''}${t.title}${t.group ? `  [${t.group}]` : ''}${t.status === 'blocked' && t.note ? `  (blocked: ${t.note})` : ''}${t.status === 'hold' && t.note ? `  (on hold: ${t.note})` : ''}` +
+  (t.ownSession ? `  (${ownSessionLine(t.ownSession)})` : '') +
   (t.openComments ? `  (${t.openComments === 1 ? 'a comment' : `${t.openComments} comments`} from the person to answer)` : '') +
   (t.mediaCount ? `  (${t.mediaCount === 1 ? 'a picture' : `${t.mediaCount} pictures`}: tasks show saves them)` : '') +
   (t.related?.length ? `  (related: ${t.related.join(', ')})` : '');
@@ -1952,6 +1955,7 @@ async function tasksShowCommand(key: string, flags: Record<string, string>) {
   if (isOpenStatus(task.status)) console.log(levelLine(task));
   if (task.note) console.log(`Note: ${task.note}`);
   if (task.loop) console.log(`Loop: ${task.loop}`);
+  if (task.ownSession) console.log(`Own session: ${ownSessionLine(task.ownSession)}`);
   if (task.commit) console.log(`Commit: ${task.commit}${task.commitUrl ? ` (${task.commitUrl})` : ''}: git show ${task.commit.slice(0, 12)} has the work`);
   if (task.related?.length) {
     const { tasks: board } = await get<TasksResponse>(config, `/tasks?${new URLSearchParams({ project })}`);

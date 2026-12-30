@@ -93,6 +93,9 @@ import {
   type KeysResponse,
   type ProjectSettingsInput,
   type LoopDraftInput,
+  type TaskStartInput,
+  type TaskStartResponse,
+  type TaskStartsResponse,
   type LoopDraftResponse,
   type LoopDraftsResponse,
   type ProjectSettingsRecord,
@@ -557,6 +560,10 @@ export const api = {
   saveTask: (input: TaskInput) => request<TaskWriteResponse>('/tasks', { method: 'POST', body: input }),
   /** Your rating of how a finished task came out; null takes it back. */
   rateTask: (input: TaskRateInput) => request<{ task: Task }>('/tasks/rate', { method: 'POST', body: input }),
+  /** The task's latest start in a session of its own, and the PCs that can start it. */
+  taskStarts: (id: string, signal?: AbortSignal) => request<TaskStartsResponse>(`/tasks/start?${new URLSearchParams({ id })}`, { signal }),
+  /** Start task: a PC opens a new session for it, past the loops. */
+  startTask: (input: TaskStartInput) => request<TaskStartResponse>('/tasks/start', { method: 'POST', body: input }),
   deleteTask: (id: string) => request<{ ok: true }>('/tasks/delete', { method: 'POST', body: { id } }),
   moveTask: (id: string, project: string) => request<TaskMoveResponse>('/tasks/move', { method: 'POST', body: { id, project } }),
   /** Attaches a picture to a task (one pasted into a new task). */

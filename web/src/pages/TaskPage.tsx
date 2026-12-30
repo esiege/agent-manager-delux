@@ -63,6 +63,7 @@ import { HoldReason } from '../components/HoldReason';
 import { PictureRow, pasteImages, usePictures } from '../components/Pictures';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { LoopTag } from '../components/LoopTag';
+import { StartTaskButton, StartTaskStatus, useTaskStart } from '../components/StartTask';
 import { SessionPill } from '../components/TaskSessionPill';
 import { TaskCommits } from '../components/TaskCommits';
 import { TaskFeedbackPanel } from '../components/TaskFeedbackPanel';
@@ -355,6 +356,22 @@ export function TaskPage() {
   const commits = poll.data?.commits ?? [];
   const feedback = poll.data?.feedback ?? [];
 
+  const starts = useTaskStart(loaded?.id ?? null);
+  /** The PC a start was asked for that is at your limit: the panel offers the way past it. */
+  const [cappedOn, setCappedOn] = useState<string | null>(null);
+  useEffect(() => setCappedOn(null), [project, key]);
+  const onStarted = (t: Task) => {
+    setCappedOn(null);
+    setSaved(t);
+    starts.refresh();
+    poll.refresh();
+  };
+  // Its session opened, or couldn't: the task changed with it.
+  const startStatus = starts.data?.start?.status;
+  useEffect(() => {
+    if (startStatus === 'opened' || startStatus === 'failed') poll.refresh();
+  }, [startStatus]);
+
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: '', body: '', group: '', type: '' as WorkType | '', note: '' });
   const [saving, setSaving] = useState(false);
@@ -586,19 +603,29 @@ export function TaskPage() {
           </Stack>
         </Paper>
       ) : (
-        <Group justify="space-between" align="flex-start" wrap="nowrap" mb="md">
-          <Title order={1} size="h2" td={task.status === 'dropped' ? 'line-through' : undefined}>
+        <Group justify="space-between" align="flex-start" mb="md">
+          <Title order={1} size="h2" style={{ flex: '1 1 280px', minWidth: 0 }} td={task.status === 'dropped' ? 'line-through' : undefined}>
             {task.title}
           </Title>
-          <Button variant="default" style={{ flexShrink: 0 }} leftSection={<IconPencil size={16} />} onClick={() => startEditing(task)}>
-            Edit
-          </Button>
+          <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
+            <StartTaskButton
+              task={task}
+              starts={starts}
+              sessions={sessions}
+              onStarted={onStarted}
+              onCapped={setCappedOn}
+            />
+            <Button variant="default" leftSection={<IconPencil size={16} />} onClick={() => startEditing(task)}>
+              Edit
+            </Button>
+          </Group>
         </Group>
       )}
 
       <Grid gutter="xl">
         <Grid.Col span={{ base: 12, md: 8 }}>
           <Stack gap="lg">
+            <StartTaskStatus task={task} starts={starts} sessions={sessions} cappedOn={cappedOn} onStarted={onStarted} />
             <SegmentedControl
               fullWidth
               value={task.status}

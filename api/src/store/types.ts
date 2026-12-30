@@ -39,6 +39,7 @@ import {
   type PingRequest,
   type SubscriptionUsage,
   type LoopDraft,
+  type TaskStart,
   type MessageStatus,
   type PerfSample,
   type PerfSession,
@@ -365,6 +366,9 @@ export interface Store {
   getChatSettings(): Promise<import('@agent-manager-delux/shared').ChatSettings | null>;
   putChatSettings(settings: import('@agent-manager-delux/shared').ChatSettings): Promise<void>;
   putLoopDrafts(drafts: LoopDraft[]): Promise<void>;
+  /** Tasks started in sessions of their own, newest first (taskStart.ts). */
+  getTaskStarts(): Promise<TaskStart[]>;
+  putTaskStarts(starts: TaskStart[]): Promise<void>;
 
   /** The owner's subscriptions (subscriptions.ts); null until first saved. */
   getSubscriptions(): Promise<SubscriptionsRecord | null>;

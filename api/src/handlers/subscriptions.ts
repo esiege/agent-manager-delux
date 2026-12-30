@@ -15,6 +15,8 @@ import {
   checkUsageReport,
   defaultSubscriptions,
   fullUntil,
+  roomPastCap,
+  type StartCapped,
   mergeSubscriptionUsage,
   offMainMachines,
   pickSubscription,
@@ -154,6 +156,15 @@ export async function subscriptionFor(ctx: Ctx, machine: string): Promise<{ id: 
   const settings = await subscriptionsOf(ctx);
   const id = bestSubscription(settings, await ctx.store.getSubscriptionUsage(), ctx.now(), await setUpOnMachine(ctx, machine));
   return id ? { id } : { error: noRoomReason(settings, machine) };
+}
+
+/** When every plan the PC is set up for is at its cap: which still has room past it. Null when one is under its cap. */
+export async function cappedOn(ctx: Ctx, machine: string): Promise<StartCapped | null> {
+  const settings = await subscriptionsOf(ctx);
+  const usage = await ctx.store.getSubscriptionUsage();
+  const has = await setUpOnMachine(ctx, machine);
+  if (bestSubscription(settings, usage, ctx.now(), has)) return null;
+  return { room: roomPastCap(settings, usage, ctx.now(), has), until: rankSubscriptions(settings, usage, ctx.now()).find((r) => has(r.id))?.fullUntil ?? null };
 }
 
 /** Why a loop on this PC can't run: every plan it can sign in with is at its cap. */

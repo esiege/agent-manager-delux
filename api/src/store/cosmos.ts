@@ -47,6 +47,7 @@ import {
   type PingRequest,
   type SubscriptionUsage,
   type LoopDraft,
+  type TaskStart,
   type Feedback,
   type LockJob,
   type LockLabel,
@@ -157,7 +158,7 @@ const WORK_READ_PARTS = 4;
 /** What task lists read: everything but the body and history, which only one task's page needs. */
 const TASK_SUMMARY_FIELDS: readonly (keyof TaskSummary)[] = [
   'id', 'project', 'key', 'title', 'bodyChars', 'status', 'type', 'group', 'source', 'note',
-  'agentId', 'agentName', 'createdAt', 'updatedAt', 'startedAt', 'doneAt', 'workedAt', 'keyName', 'commentCount', 'openComments', 'importedDone',
+  'agentId', 'agentName', 'createdAt', 'updatedAt', 'startedAt', 'doneAt', 'workedAt', 'ownSession', 'keyName', 'commentCount', 'openComments', 'importedDone',
   'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed', 'level', 'jevLevel', 'reopens', 'ranAt', 'engines', 'mediaCount', 'related', 'rating',
 ];
 
@@ -895,6 +896,13 @@ export class CosmosStore implements Store {
   async putLoopDrafts(drafts: LoopDraft[]) {
     await (await this.c('settings')).items.upsert({ id: LOOP_DRAFTS_ID, drafts });
   }
+  async getTaskStarts() {
+    const doc = await this.read<{ id: string; starts: TaskStart[] }>('settings', TASK_STARTS_ID, TASK_STARTS_ID);
+    return doc?.starts ?? [];
+  }
+  async putTaskStarts(starts: TaskStart[]) {
+    await (await this.c('settings')).items.upsert({ id: TASK_STARTS_ID, starts });
+  }
   async getChatKey() {
     const doc = await this.read<{ id: string; record: ChatKeyRecord | null }>('settings', CHAT_KEY_ID, CHAT_KEY_ID);
     return doc?.record ?? null;
@@ -953,6 +961,7 @@ const MACHINE_NAMES_ID = 'machine-names';
 const LOCK_LABELS_ID = 'lock-labels';
 const PROJECT_SETTINGS_ID = 'project-settings';
 const LOOP_DRAFTS_ID = 'loop-drafts';
+const TASK_STARTS_ID = 'task-starts';
 const CHAT_KEY_ID = 'chat-key';
 const ASSET_STORAGE_ID = 'asset-storage';
 const CHAT_SETTINGS_ID = 'chat-settings';

@@ -16,16 +16,20 @@ import { paths } from './paths';
 import {
   MAIN_SUBSCRIPTION,
   SUBSCRIPTION_ID,
+  TASK_KEY,
   cadenceFlag,
   loopLaunchArgs,
   loopSettingsFile,
   newLoopPrompt,
   subscriptionVar,
+  taskStartPrompt,
   type LoopRunSettings,
   type LoopResumeAckInput,
   type LoopResumeOrder,
   type LoopStartAckInput,
   type LoopStartOrder,
+  type TaskStartAckInput,
+  type TaskStartOrder,
 } from '@agent-manager-delux/shared';
 import { findRepoRoot } from './git';
 import { chromeFlags, markCliSetUp } from './cliSetup';
@@ -591,16 +595,16 @@ export function spawnWindow(command: { file: string; args: string[]; hidden?: bo
   });
 }
 
-// ---- New loops: a fresh session in the project's folder ----
+// ---- New loops, and tasks started on their own: a fresh session in the project's folder ----
 
 /** The batch file that starts a new session with the loop's prompt, in a console of its own. */
-export function newLoopScript(cwd: string, prompt: string, done: string, inherited: string[], flags: string[] = [], subscription: string = MAIN_SUBSCRIPTION, claudeDir: string | null = null): string {
+export function newLoopScript(cwd: string, prompt: string, done: string, inherited: string[], flags: string[] = [], subscription: string = MAIN_SUBSCRIPTION, claudeDir: string | null = null, title = `Loop: ${prompt}`): string {
   const clean = (s: string) => s.replace(/["%^&|<>\r\n]/g, '');
   return [
     '@echo off',
     ...inherited.filter((n) => /^CLAUDE(CODE|_CODE_\w+)$/.test(n)).map((n) => `set ${n}=`),
     ...subscriptionLines(subscription, done),
-    `title Loop: ${clean(prompt).slice(0, 60)}`,
+    `title ${clean(title).slice(0, 66)}`,
     LAUNCH_LINE,
     `cd /d "${clean(cwd)}"`,
     ...claudePathLine(claudeDir),
@@ -622,76 +626,143 @@ export function projectFolder(project: string, sessions: SessionRecord[] = listS
   return null;
 }
 
-async function startAck(config: Config, input: LoopStartAckInput) {
-  await post(config, '/loops/new-ack', input).catch((e: Error) => logLine(`new loop: could not report on ${input.draft}: ${e.message}`));
+/** A session to open in a project's folder: a new loop's first, or a task's own. */
+interface NewSession {
+  /** The start of its files' names in the resume folder. */
+  file: string;
+  /** What the log calls it. */
+  what: string;
+  /** Its window's title. */
+  title: string;
+  project: string;
+  prompt: string;
+  runSettings?: LoopRunSettings | null;
+  subscription?: string;
+  ack: (status: 'opened' | 'failed', reason?: string) => Promise<unknown>;
 }
 
-/** Acts on the heartbeat's new-loop orders: opens a session for each in its project's folder, and says how it went. */
-export async function startLoops(config: Config, orders: LoopStartOrder[] | undefined, open = spawnWindow, settleMs = SETTLE_MS, sessions?: SessionRecord[]): Promise<void> {
-  const fail = (order: LoopStartOrder, reason: string) => {
-    logLine(`new loop: ${order.name}: ${reason}`);
-    return startAck(config, { draft: order.draft, machine: config.machine, status: 'failed', reason });
+/** Opens each in a console window of its own, and says how it went. */
+async function openSessions(config: Config, list: NewSession[], open: typeof spawnWindow, settleMs: number, sessions?: SessionRecord[]): Promise<void> {
+  const fail = (s: NewSession, reason: string) => {
+    logLine(`${s.what}: ${reason}`);
+    return s.ack('failed', reason);
   };
-  const opened: { order: LoopStartOrder; done: string }[] = [];
-  for (const order of orders ?? []) {
+  const opened: { s: NewSession; done: string }[] = [];
+  for (const s of list) {
     if (!config.messages) {
-      await fail(order, `Messages are off on ${config.machine}: run agentctl install --allow-messages there to let the manager start sessions`);
+      await fail(s, `Messages are off on ${config.machine}: run agentctl install --allow-messages there to let the manager start sessions`);
       continue;
     }
     if (process.platform !== 'win32') {
-      await fail(order, `Starting sessions works on Windows only for now, not on ${process.platform}`);
+      await fail(s, `Starting sessions works on Windows only for now, not on ${process.platform}`);
       continue;
     }
     const claude = launchDeps.claude();
     if (!claude) {
-      await fail(order, notFoundReason(config.machine));
+      await fail(s, notFoundReason(config.machine));
       continue;
     }
-    const subscription = orderSubscription(order);
+    const subscription = orderSubscription(s);
     const variable = subscriptionVar(subscription);
     if (variable && !launchDeps.hasToken(variable)) {
-      await fail(order, noTokenReason(subscription, config.machine));
+      await fail(s, noTokenReason(subscription, config.machine));
       continue;
     }
-    const folder = projectFolder(order.project, sessions);
+    const folder = projectFolder(s.project, sessions);
     if (!folder) {
-      await fail(order, `${config.machine} has no session in ${order.project} on record, so it doesn't know the project's folder: open one there first`);
+      await fail(s, `${config.machine} has no session in ${s.project} on record, so it doesn't know the project's folder: open one there first`);
       continue;
     }
     const dir = join(dirname(paths.config()), 'resume');
     mkdirSync(dir, { recursive: true });
-    const done = join(dir, `new-${order.draft}.exit`);
-    const file = join(dir, `new-${order.draft}.cmd`);
+    const done = join(dir, `${s.file}.exit`);
+    const file = join(dir, `${s.file}.cmd`);
     rmSync(done, { force: true });
-    const prompt = newLoopPrompt(safeLoopName(order.name), order.cadenceSeconds);
     try {
       // --no-chrome: with the Chrome extension installed, a first session asks whether to use the
-      // browser, and a loop's window has no one to answer, so it would never start.
-      const flags = [...launchFlags(dir, `new-${order.draft}`, order.runSettings), '--no-chrome'];
-      writeFileSync(file, newLoopScript(folder, prompt, done, Object.keys(process.env), flags, subscription, dirname(claude)));
+      // browser, and a window nobody sits at has no one to answer, so it would never start.
+      const flags = [...launchFlags(dir, s.file, s.runSettings), '--no-chrome'];
+      writeFileSync(file, newLoopScript(folder, s.prompt, done, Object.keys(process.env), flags, subscription, dirname(claude), s.title));
       const command = resumeCommand(file);
       if (!command) throw new Error('no way to open a window here');
       launchDeps.setUpCli();
       await open(command, folder);
     } catch (e) {
-      await fail(order, `Couldn't open it: ${(e as Error).message}`);
+      rmSync(file, { force: true });
+      await fail(s, `Couldn't open it: ${(e as Error).message}`);
       continue;
     }
-    opened.push({ order, done });
+    opened.push({ s, done });
   }
   if (opened.length === 0) return;
   await new Promise((r) => setTimeout(r, settleMs));
-  for (const { order, done } of opened) {
+  for (const { s, done } of opened) {
     const code = existsSync(done) ? readFileSync(done, 'utf8').trim() : null;
     if (code === NO_TOKEN_EXIT) {
-      await fail(order, noTokenReason(orderSubscription(order), config.machine));
+      await fail(s, noTokenReason(orderSubscription(s), config.machine));
       continue;
     }
     if (code !== null) {
-      await fail(order, `Claude Code started but ended at once (exit code ${code || '?'}); its window on ${config.machine} shows what it said`);
+      await fail(s, `Claude Code started but ended at once (exit code ${code || '?'}); its window on ${config.machine} shows what it said`);
       continue;
     }
-    logLine(`new loop: opened a session for ${order.name}`);
-    await startAck(config, { draft: order.draft, machine: config.machine, status: 'opened' });
+    logLine(`${s.what}: opened a session`);
+    await s.ack('opened');
   }
+}
+
+/** Acts on the heartbeat's new-loop orders: opens a session for each in its project's folder, and says how it went. */
+export async function startLoops(config: Config, orders: LoopStartOrder[] | undefined, open = spawnWindow, settleMs = SETTLE_MS, sessions?: SessionRecord[]): Promise<void> {
+  const list = (orders ?? []).map((order): NewSession => {
+    const prompt = newLoopPrompt(safeLoopName(order.name), order.cadenceSeconds);
+    return {
+      file: `new-${order.draft}`,
+      what: `new loop: ${order.name}`,
+      title: `Loop: ${prompt}`,
+      project: order.project,
+      prompt,
+      runSettings: order.runSettings,
+      subscription: order.subscription,
+      ack: (status, reason) =>
+        post(config, '/loops/new-ack', { draft: order.draft, machine: config.machine, status, ...(reason ? { reason } : {}) } satisfies LoopStartAckInput).catch((e: Error) =>
+          logLine(`new loop: could not report on ${order.draft}: ${e.message}`),
+        ),
+    };
+  });
+  await openSessions(config, list, open, settleMs, sessions);
+}
+
+/** The start ids the manager makes: they name files here. */
+const START_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+/**
+ * Acts on the heartbeat's task orders (Start task on a task's page): opens a session of its own for
+ * each. One it opened already (its answer got lost, so the order came again) isn't opened twice.
+ */
+export async function startTasks(config: Config, orders: TaskStartOrder[] | undefined, open = spawnWindow, settleMs = SETTLE_MS, sessions?: SessionRecord[]): Promise<void> {
+  const list: NewSession[] = [];
+  for (const order of orders ?? []) {
+    if (!START_ID.test(order.start) || !TASK_KEY.test(order.key)) {
+      logLine('start task: left out an order that names no task');
+      continue;
+    }
+    const s: NewSession = {
+      file: `task-${order.start}`,
+      what: `start task: ${order.key}`,
+      title: `Task ${order.key}`,
+      project: order.project,
+      prompt: taskStartPrompt(order.key, safeLoopName(order.project)),
+      runSettings: order.runSettings,
+      subscription: order.subscription,
+      ack: (status, reason) =>
+        post(config, '/tasks/start-ack', { start: order.start, machine: config.machine, status, ...(reason ? { reason } : {}) } satisfies TaskStartAckInput).catch((e: Error) =>
+          logLine(`start task: could not report on ${order.key}: ${e.message}`),
+        ),
+    };
+    const at = join(dirname(paths.config()), 'resume', s.file);
+    const code = existsSync(`${at}.exit`) ? readFileSync(`${at}.exit`, 'utf8').trim() : '0';
+    if (existsSync(`${at}.cmd`) && code === '0') await s.ack('opened');
+    else list.push(s);
+  }
+  await openSessions(config, list, open, settleMs, sessions);
 }

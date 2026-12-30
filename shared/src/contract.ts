@@ -1370,6 +1370,8 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   projectSettings?: import('./projectSettings').ProjectSettingsOrder[];
   /** New loops the owner asked this PC to start: agentctl opens a session for each (only with messages on). */
   newLoops?: import('./loopDraft').LoopStartOrder[];
+  /** Tasks the owner pressed Start task on, for this PC: agentctl opens a session for each (only with messages on). */
+  taskStarts?: import('./taskStart').TaskStartOrder[];
   /** Accounts the owner asked this PC to sign in: agentctl opens Claude Code's sign-in for each (only with messages on). */
   signIns?: import('./subscriptions').SignInOrder[];
   /** Accounts this PC should ping for their limits: agentctl runs Claude Code once on each, with no window. */

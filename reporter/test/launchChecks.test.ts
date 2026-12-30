@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { LoopResumeOrder } from '@agent-manager-delux/shared';
 import type { Config } from '../src/config';
-import { forgetLaunch, launchDeps, newLoopScript, resumeLoops, resumeScript, startLoops } from '../src/resume';
+import { forgetLaunch, launchDeps, newLoopScript, resumeLoops, resumeScript, startLoops, startTasks } from '../src/resume';
 import { writeSession, type SessionRecord } from '../src/sessions';
 
 const SID = '5d0c2f8e-7a41-4c1e-9b7e-2f4f3c1d9a10';
@@ -75,6 +75,23 @@ describe('what a launch needs, checked before a restart ends anything', () => {
     await startLoops(config, [newOrder], async (c) => void opened.push(c.args.join(' ')), 0, sessions);
     expect(opened).toHaveLength(1);
     expect(readFileSync(join(home, 'resume', 'new-d1.cmd'), 'utf8')).toContain('set "AGENT_MANAGER_SUBSCRIPTION=jls"');
+  });
+
+  it.runIf(process.platform === 'win32')('opens a session of its own for a task, once however often the order comes, and nothing for a bad key', async () => {
+    const sessions: SessionRecord[] = [{ sessionId: SID, agentId: `pc/claude/${SID}`, name: 'x', project: 'game', cwd: home, pid: 1, startedAt: '2026-12-09T10:00:00.000Z', endedAt: null, details: {} }];
+    const opened: string[] = [];
+    Object.assign(launchDeps, { hasToken: () => true, claude: () => 'C:\\claude\\claude.exe', setUpCli: () => true });
+    const start = (key: string, id: string) => startTasks(config, [{ start: id, project: 'game', key, runSettings: { model: 'opus', effort: 'high' } }], async (c) => void opened.push(c.args.join(' ')), 0, sessions);
+    await start('T-1" & calc', 'bad1');
+    expect(opened).toEqual([]);
+    await start('T-12', 's1');
+    await start('T-12', 's1');
+    expect(opened).toHaveLength(1);
+    const text = readFileSync(join(home, 'resume', 'task-s1.cmd'), 'utf8');
+    expect(text).toContain('title Task T-12');
+    expect(text).toContain('--model opus --effort high');
+    expect(text).toContain('"Work on task T-12 of the project game,');
+    expect(text).not.toContain('/loop');
   });
 
   it.runIf(process.platform === 'win32')('restarts in a new session, in a console even from VS Code, closing the old one', async () => {

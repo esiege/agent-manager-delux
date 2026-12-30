@@ -14,7 +14,7 @@ import { paths } from './paths';
 import { claudeCodeState, maybeUpdateClaude } from './claudeUpdate';
 import { agentctlState, fileSha256, selfUpdate, settleAttempt, shouldUpdate } from './selfupdate';
 import { isAlive, processTable } from './proc';
-import { goneSessions, resumeLoops, startLoops } from './resume';
+import { goneSessions, resumeLoops, startLoops, startTasks } from './resume';
 import { signInAccounts } from './signin';
 import { askForApprovals } from './approvals';
 import { pingAccounts } from './ping';
@@ -167,6 +167,8 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   if (res.resume?.length) await resumeLoops(config, res.resume);
   // The owner made a new loop on the Loops tab and asked this PC to start it.
   if (res.newLoops?.length) await startLoops(config, res.newLoops);
+  // The owner pressed Start task on a task's page and this PC is to open its session.
+  if (res.taskStarts?.length) await startTasks(config, res.taskStarts);
   // The owner pressed Sign in on an account on the Subscriptions tab and picked this PC.
   if (res.signIns?.length) await signInAccounts(config, res.signIns);
   // The owner pressed "Turn on approvals" for this PC: a window asks whoever is here.

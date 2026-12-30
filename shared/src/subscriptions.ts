@@ -419,6 +419,28 @@ export function pickSubscription(
   return best && !best.fullUntil ? best.id : null;
 }
 
+/** How much of its fuller limit an account has used (percent), of the windows that haven't reset yet. */
+export function limitUsed(usage: SubscriptionUsageReport | null | undefined, now: Date): number {
+  const open = [usage?.fiveHour, usage?.sevenDay].filter((w) => w && Date.parse(w.resetsAt) > now.getTime());
+  return Math.max(0, ...open.map((w) => w!.usedPercent));
+}
+
+/** Of the plans the PC can run, all at their caps: the one with the most of its real limit left, or null when none has any. */
+export function roomPastCap(
+  settings: Pick<SubscriptionsRecord, 'subscriptions' | 'switchAt'>,
+  usage: readonly SubscriptionUsageReport[],
+  now: Date,
+  has: (id: string) => boolean = () => true,
+): { id: string; name: string; cap: number; used: number } | null {
+  const seen = (id: string) => usage.find((u) => u.subscription === id);
+  return (
+    planSubscriptions(settings)
+      .filter((s) => has(s.id) && !fullUntil(seen(s.id), 100, now))
+      .map((s) => ({ id: s.id, name: s.name, cap: capOf(s, settings), used: limitUsed(seen(s.id), now) }))
+      .sort((a, b) => a.used - b.used)[0] ?? null
+  );
+}
+
 /**
  * Whether a PC can open sessions on a plan: main is its own sign-in; another needs its token saved
  * there, which the PC's heartbeat names (`tokens`, never their values). A PC that hasn't said (an

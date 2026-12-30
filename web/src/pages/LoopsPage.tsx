@@ -2330,7 +2330,7 @@ function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops:
     const now = Date.now();
     const own = queueCandidates(loop, tasks, queued, now).slice(0, QUEUE_OFFERED);
     const unowned = tasks
-      .filter((t) => (t.status === 'new' || t.status === 'doing') && (!t.loop || loopWords(t.loop) === 'none') && !queued.has(t.key.toUpperCase()))
+      .filter((t) => (t.status === 'new' || t.status === 'doing') && !t.ownSession && (!t.loop || loopWords(t.loop) === 'none') && !queued.has(t.key.toUpperCase()))
       .sort(queueOrder(now))
       .slice(0, QUEUE_OFFERED);
     return [

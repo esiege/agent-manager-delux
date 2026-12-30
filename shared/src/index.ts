@@ -25,6 +25,7 @@ export * from './loopDraft';
 export * from './tasks';
 export * from './taskRating';
 export * from './taskReview';
+export * from './taskStart';
 export * from './machineGroups';
 export * from './locks';
 export * from './lockReview';

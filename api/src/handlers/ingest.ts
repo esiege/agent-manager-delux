@@ -35,6 +35,7 @@ import { freshenLoops, noteContext } from './loopContext';
 import { wakeIdleLoops } from './loopIdle';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
+import { taskStartOrdersSafe } from './taskStart';
 import { noteLimitStop, pingOrdersFor, placeLoops, recordSubscriptionUsage, signInOrdersFor } from './subscriptions';
 import { linkTaskToWork, recordTaskEngines, recordTaskSubAgent, startTaskForStory } from './tasks';
 import { deliverProjectComments, taskReviewOrdersSafe } from './taskProjects';
@@ -386,6 +387,7 @@ export const heartbeat: Handler = async (req, ctx) => {
   // Projects this PC has sessions of guess their tasks' points here.
   const taskEstimates = await taskEstimateOrdersSafe(ctx, input.machine, known.map((a) => a.project), Boolean(input.test));
   const newLoops = await loopStartOrdersFor(ctx, input.machine, Boolean(input.test));
+  const taskStarts = await taskStartOrdersSafe(ctx, input.machine, Boolean(input.test));
   const signIns = await signInOrdersFor(ctx, input.machine, Boolean(input.test));
   const pings = await pingOrdersFor(ctx, input.machine, Boolean(input.test), loopsWaiting);
   const approvals = await approvalsOrderFor(ctx, input);
@@ -408,6 +410,7 @@ export const heartbeat: Handler = async (req, ctx) => {
     ...(taskEstimates.length ? { taskEstimates } : {}),
     ...(projectSettings.length ? { projectSettings } : {}),
     ...(newLoops.length ? { newLoops } : {}),
+    ...(taskStarts.length ? { taskStarts } : {}),
     ...(signIns.length ? { signIns } : {}),
     ...(pings.length ? { pings } : {}),
     ...(approvals ? { approvals } : {}),
