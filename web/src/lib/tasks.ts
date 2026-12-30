@@ -9,6 +9,8 @@ import {
   countTasks,
   doneDateUnknown,
   hasWords,
+  isOpenStatus,
+  loopWords,
   normalizeTaskKey,
   numberedTaskKey,
   searchWords,
@@ -16,6 +18,7 @@ import {
   taskKeyOf,
   taskPointsOf,
   type AgentView,
+  type Loop,
   type TaskPoints,
   type TaskPriority,
   type TaskStatus,
@@ -103,6 +106,49 @@ export function sessionsOnTasks(agents: readonly AgentView[]): Map<string, Agent
   }
   for (const list of on.values()) list.sort((x, y) => (x.effectiveState === 'working' ? 0 : 1) - (y.effectiveState === 'working' ? 0 : 1));
   return on;
+}
+
+/** The board's assignment filter: assigned to anyone, to no one, or to one session or loop. */
+export type AssignmentFilter = 'yes' | 'no' | `agent:${string}` | `loop:${string}`;
+
+export const parseAssignment = (v: string | null): AssignmentFilter | null => (v && /^(yes|no|(agent|loop):.+)$/.test(v) ? (v as AssignmentFilter) : null);
+
+type AssigningLoop = Pick<Loop, 'id' | 'name' | 'title' | 'project' | 'queue'>;
+
+/**
+ * Whether a task passes the assignment filter. An open task is assigned when a live session is on it
+ * (`on`), it was started in a session of its own, or it's a loop's: in its queue, or naming it as its
+ * owner (its Loop: line). A loop that's no longer there counts for nothing; until the loops are known
+ * (`loops` null), any owner named counts. A finished task is neither assigned nor waiting for anyone.
+ */
+export function assignmentTest(filter: AssignmentFilter | null, on: Map<string, AgentView[]>, loops: readonly AssigningLoop[] | null): (t: TaskSummary) => boolean {
+  if (!filter) return () => true;
+  const queued = new Map<string, Set<string>>();
+  const owners = new Map<string, string>();
+  for (const l of loops ?? []) {
+    if (!l.project) continue;
+    for (const q of l.queue ?? []) {
+      const ref = taskRef(l.project, q.key);
+      queued.set(ref, (queued.get(ref) ?? new Set()).add(l.id));
+    }
+    for (const n of [l.name, l.title]) if (n?.trim()) owners.set(`${fold(l.project)}\n${loopWords(n)}`, l.id);
+  }
+  return (t) => {
+    if (!isOpenStatus(t.status)) return false;
+    const ref = taskRef(t.project, t.key);
+    const sessions = on.get(ref) ?? [];
+    if (filter.startsWith('agent:')) return sessions.some((a) => a.id === filter.slice('agent:'.length));
+    const words = t.loop ? loopWords(t.loop) : '';
+    // Started in a session of its own, it's no loop's.
+    const owner = t.ownSession ? undefined : owners.get(`${fold(t.project)}\n${words}`);
+    const inQueues = t.ownSession ? undefined : queued.get(ref);
+    if (filter.startsWith('loop:')) {
+      const id = filter.slice('loop:'.length);
+      return owner === id || !!inQueues?.has(id);
+    }
+    const assigned = sessions.length > 0 || !!t.ownSession || !!owner || !!inQueues || (!loops && !!words && words !== 'none');
+    return assigned === (filter === 'yes');
+  };
 }
 
 /** A stretch of time to count tasks in, as ms: from `since` to `now`. */
