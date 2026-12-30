@@ -1266,7 +1266,7 @@ function SkipButton({ onSkip, loading, disabled }: { onSkip: () => void; loading
 
 // ---- A request you've answered, while the agent works on it ----
 
-/** Takes a request back to "Waiting on you", with its answer filled in to change. */
+/** Opens a request again where it is, with its answer filled in to change. It counts as waiting on you. */
 export function ReopenButton({ feedback, onReopen }: { feedback: Feedback; onReopen: (feedback: Feedback) => Promise<boolean> }) {
   const [busy, setBusy] = useState(false);
   // Answered but not yet acted on: taking it back is unsending it.
@@ -1275,8 +1275,8 @@ export function ReopenButton({ feedback, onReopen }: { feedback: Feedback; onReo
     <Tooltip
       label={
         unsend
-          ? 'Take your answer back: the request goes back to Waiting on you, with your answer filled in to change. The agent is told to wait for the new one.'
-          : 'Back to Waiting on you, with your answer filled in to change. The agent is told to wait for the new one.'
+          ? 'Take your answer back: it opens right here, filled in for you to change. The agent is told to wait for the new one.'
+          : 'Opens right here, with your answer filled in to change. The agent is told to wait for the new one.'
       }
       multiline
       maw={280}

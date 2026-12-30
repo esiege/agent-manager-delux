@@ -43,6 +43,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api, feedbackMediaUrl } from '../lib/api';
+import { shownSection, statusSection, withLatest, type FeedbackSection } from '../lib/feedbackPlace';
 import { flashIds, flashState } from '../lib/flash';
 import { mediaTypeOf } from '../lib/media';
 import { agentPath, plural } from '../lib/labels';
@@ -289,9 +290,13 @@ export function FeedbackPage() {
   const flashFeedback = flashIds(useLocation().state).find((id) => id.startsWith('feedback-'))?.slice('feedback-'.length) ?? null;
   // Answered or closed here but not yet reloaded: hidden so the panel goes as soon as you act.
   const [handled, setHandled] = useState<ReadonlyMap<string, string>>(new Map());
+  // Reopened here: each stays in the section it was in, to edit there, until another tab, filter or sort (`key`).
+  const [reopened, setReopened] = useState<{ key: string; from: ReadonlyMap<string, FeedbackSection> }>({ key: '', from: new Map() });
+  // What reopening or answering in place returned, shown until the next load has it.
+  const [latest, setLatest] = useState<ReadonlyMap<string, Feedback>>(new Map());
   const [autoClose, setAutoClose] = useState(false);
 
-  const everything = useMemo(() => data?.feedback ?? [], [data]);
+  const everything = useMemo(() => withLatest(data?.feedback ?? [], latest), [data, latest]);
   const byId = new Map(everything.map((f) => [f.id, f]));
   const loopById = useMemo(() => new Map(everything.map((f) => [f.id, loopOf(f, data?.agents ?? {})])), [everything, data]);
   const loops = useMemo(() => [...new Map([...loopById.values()].filter((l): l is FeedbackLoop => l !== null).map((l) => [l.id, l])).values()], [loopById]);
@@ -333,24 +338,32 @@ export function FeedbackPage() {
   // Hidden only while the list still shows the status it had when you acted.
   const shown = (f: Feedback) => handled.get(f.id) !== f.status;
   const resetKey = [tab, sort, game, loopId, agentName, machine, group, q].join('|');
+  const stayed: ReadonlyMap<string, FeedbackSection> = reopened.key === resetKey ? reopened.from : new Map();
+  useEffect(() => setReopened((r) => (r.key === resetKey ? r : { key: resetKey, from: new Map() })), [resetKey]);
+  const inSection = (section: FeedbackSection) => matching.filter((f) => shownSection(f, stayed) === section);
   // A temporary order while you're on the page: a request that arrives (or moves into a section) goes at the
   // end and fades in, instead of pushing the ones you're reading around. Another sort, filter or tab sorts again.
   // Not on what an earlier visit loaded: what came in since then sorts in, rather than going at the end.
   const ready = Boolean(data) && !stale;
   const byFeedbackId = (f: Feedback) => f.id;
-  const waitingNow = matching.filter((f) => f.status === 'open' && shown(f));
-  const progressNow = matching.filter((f) => f.status !== 'open' && !isDone(f) && shown(f));
+  const waitingNow = inSection('waiting').filter(shown);
+  const progressNow = inSection('progress').filter(shown);
   const { items: open, isFresh: openFresh } = useStableOrder(waitingNow, byFeedbackId, resetKey, ready);
   const { items: progress, isFresh: progressFresh } = useStableOrder(progressNow, byFeedbackId, resetKey, ready);
-  const { items: done, isFresh: doneFresh } = useStableOrder(matching.filter(isDone), byFeedbackId, resetKey, ready);
-  const counts: Record<StatusTab, number> = { all: open.length + progress.length + done.length, waiting: open.length, progress: progress.length, done: done.length };
+  const { items: done, isFresh: doneFresh } = useStableOrder(inSection('done'), byFeedbackId, resetKey, ready);
+  // By status, not by where it shows: a reopened one is waiting on you wherever it sits.
+  const counts: Record<StatusTab, number> = { all: 0, waiting: 0, progress: 0, done: 0 };
+  for (const f of [...open, ...progress, ...done]) {
+    counts.all++;
+    counts[statusSection(f)]++;
+  }
   const show = (section: Exclude<StatusTab, 'all'>) => tab === 'all' || tab === section;
   const openPage = usePage(open, PAGE_SIZE.waiting, resetKey, focusId);
   const progressPage = usePage(progress, PAGE_SIZE.progress, resetKey, focusId ?? flashFeedback);
   const donePage = usePage(done, PAGE_SIZE.done, resetKey, focusId);
   // For Auto-close: what the tab and filters show, and what's on screen now (done ones never close).
-  const shownOpen = [...(show('waiting') ? open : []), ...(show('progress') ? progress : [])];
-  const onPage = [...(show('waiting') ? openPage.items : []), ...(show('progress') ? progressPage.items : [])];
+  const shownOpen = [...(show('waiting') ? open : []), ...(show('progress') ? progress : []), ...(show('done') ? done.filter((f) => !isDone(f)) : [])];
+  const onPage = [...(show('waiting') ? openPage.items : []), ...(show('progress') ? progressPage.items : []), ...(show('done') ? donePage.items.filter((f) => !isDone(f)) : [])];
   const messages = new Map((data?.messages ?? []).map((m) => [m.id, m]));
 
   // A link from an alert opens the page on that request: show it whatever the filters say.
@@ -366,11 +379,15 @@ export function FeedbackPage() {
 
   async function onAnswer(f: Feedback, action: FeedbackAction, { answers, notes, note }: FeedbackAnswer): Promise<boolean> {
     try {
-      await api.respondFeedback({ id: f.id, action, answers, notes, note: note || null });
+      const { feedback: next } = await api.respondFeedback({ id: f.id, action, answers, notes, note: note || null });
       // A saved answer stays where it is, to finish later.
       if (action === 'save') notifySuccess(`Saved your answer to "${f.title}"`);
       else {
-        setHandled((m) => new Map(m).set(f.id, f.status));
+        // One you reopened turns back into its progress card at once, in the same spot.
+        if (stayed.has(f.id)) {
+          setLatest((m) => new Map(m).set(f.id, next));
+          if (stayed.get(f.id) === 'done') forgetReopened(f.id);
+        } else setHandled((m) => new Map(m).set(f.id, f.status));
         notifyUndo(`${action === 'dismiss' ? 'Dismissed' : 'Sent'} "${f.title}"`, () => void undo([f]), () => viewInProgress(f));
       }
       refresh();
@@ -411,11 +428,18 @@ export function FeedbackPage() {
     refresh();
   }
 
+  function forgetReopened(id: string) {
+    setReopened((r) => ({ ...r, from: new Map([...r.from].filter(([k]) => k !== id)) }));
+  }
+
+  /** Opens a request again where it is, with its answer to change. */
   async function onReopen(f: Feedback): Promise<boolean> {
     try {
-      await api.respondFeedback({ id: f.id, action: 'reopen' });
-      setHandled((m) => new Map(m).set(f.id, f.status));
-      notifySuccess(`"${f.title}" is waiting on you again`);
+      const { feedback: next } = await api.respondFeedback({ id: f.id, action: 'reopen' });
+      setHandled((m) => new Map([...m].filter(([k]) => k !== f.id)));
+      setLatest((m) => new Map(m).set(f.id, next));
+      setReopened((r) => ({ ...r, from: new Map(r.from).set(f.id, statusSection(f)) }));
+      notifySuccess(`"${f.title}" is open again: change your answer right here`);
       refresh();
       return true;
     } catch (e) {
@@ -483,6 +507,24 @@ export function FeedbackPage() {
   async function uploadAnswerMedia(f: Feedback, file: File) {
     return (await api.addAnswerMedia(f.id, file, mediaTypeOf(file))).stored;
   }
+
+  const answerCard = (f: Feedback) => (
+    <FeedbackCard
+      feedback={f}
+      findRequest={findRequest}
+      agent={data?.agents[f.agentId]}
+      highlighted={f.id === focusId}
+      mediaUrl={(m) => feedbackMediaUrl(f.id, m)}
+      uploadAnswerMedia={(file) => uploadAnswerMedia(f, file)}
+      removeAnswerMedia={async (m) => {
+        await api.removeAnswerMedia(f.id, m);
+      }}
+      onAnswer={(action, answer) => onAnswer(f, action, answer)}
+      onSkip={() => onSkip(f)}
+      onPriority={(p) => onPriority(f, p)}
+      onKeepMedia={(m) => keepAsAsset(f, m)}
+    />
+  );
 
   return (
     <>
@@ -582,7 +624,7 @@ export function FeedbackPage() {
             <EmptyState title="Nothing matches these filters">Clear a filter to see more.</EmptyState>
           )}
 
-          {!show('waiting') || (activeCount > 0 && open.length === 0) ? null : open.length === 0 ? (
+          {!show('waiting') || (open.length === 0 && (activeCount > 0 || counts.waiting > 0)) ? null : open.length === 0 ? (
             <EmptyState title="Nothing waiting on you">
               When an agent wants your view on something it made, or can't get past something without you, it asks here. Agents
               ask with{' '}
@@ -599,27 +641,13 @@ export function FeedbackPage() {
             <Stack gap="sm" id="feedback-waiting">
               <SectionTitle title="Waiting on you" />
               <Text size="sm" c="dimmed">
-                {plural(open.length, 'request is', 'requests are')} waiting on you. Pick, rate or write, then press Close when you're done, or Save
+                {plural(counts.waiting, 'request is', 'requests are')} waiting on you. Pick, rate or write, then press Close when you're done, or Save
                 to come back to it later.
               </Text>
               <SimpleGrid cols={{ base: 1, md: 2, xl: 3 }} spacing="md" verticalSpacing="md">
                 {openPage.items.map((f) => (
                   <div key={f.id} className={openFresh(f) ? 'am-arrive am-arrive-new' : 'am-arrive'}>
-                    <FeedbackCard
-                      feedback={f}
-                      findRequest={findRequest}
-                      agent={data.agents[f.agentId]}
-                      highlighted={f.id === focusId}
-                      mediaUrl={(m) => feedbackMediaUrl(f.id, m)}
-                      uploadAnswerMedia={(file) => uploadAnswerMedia(f, file)}
-                      removeAnswerMedia={async (m) => {
-                        await api.removeAnswerMedia(f.id, m);
-                      }}
-                      onAnswer={(action, answer) => onAnswer(f, action, answer)}
-                      onSkip={() => onSkip(f)}
-                      onPriority={(p) => onPriority(f, p)}
-                      onKeepMedia={(m) => keepAsAsset(f, m)}
-                    />
+                    {answerCard(f)}
                   </div>
                 ))}
               </SimpleGrid>
@@ -638,21 +666,25 @@ export function FeedbackPage() {
               <SimpleGrid cols={{ base: 1, md: 2, xl: 3 }} spacing="md" verticalSpacing="md">
                 {progressPage.items.map((f) => (
                   <div key={f.id} className={progressFresh(f) ? 'am-arrive am-arrive-new' : 'am-arrive'}>
-                    <FeedbackProgressCard
-                      feedback={f}
-                      findRequest={findRequest}
-                      agent={data.agents[f.agentId]}
-                      message={f.messageId ? messages.get(f.messageId) : undefined}
-                      now={data.now}
-                      release={data.releases?.[f.id]}
-                      highlighted={f.id === focusId}
-                      mediaUrl={(m) => feedbackMediaUrl(f.id, m)}
-                      onClose={onClose}
-                      onSkip={onSkip}
-                      onReopen={onReopen}
-                      onPriority={(p) => onPriority(f, p)}
-                      onKeepMedia={(m) => keepAsAsset(f, m)}
-                    />
+                    {f.status === 'open' ? (
+                      answerCard(f)
+                    ) : (
+                      <FeedbackProgressCard
+                        feedback={f}
+                        findRequest={findRequest}
+                        agent={data.agents[f.agentId]}
+                        message={f.messageId ? messages.get(f.messageId) : undefined}
+                        now={data.now}
+                        release={data.releases?.[f.id]}
+                        highlighted={f.id === focusId}
+                        mediaUrl={(m) => feedbackMediaUrl(f.id, m)}
+                        onClose={onClose}
+                        onSkip={onSkip}
+                        onReopen={onReopen}
+                        onPriority={(p) => onPriority(f, p)}
+                        onKeepMedia={(m) => keepAsAsset(f, m)}
+                      />
+                    )}
                   </div>
                 ))}
               </SimpleGrid>
@@ -673,9 +705,15 @@ export function FeedbackPage() {
               ) : (
                 <>
                   <Paper withBorder px="md" py="xs" radius="md">
-                    {donePage.items.map((f) => (
-                      <DoneRow key={f.id} f={f} fresh={doneFresh(f)} release={data.releases?.[f.id]} focused={f.id === focusId} onReopen={onReopen} onPriority={onPriority} onKeepMedia={keepAsAsset} />
-                    ))}
+                    {donePage.items.map((f) =>
+                      f.status === 'open' ? (
+                        <div key={f.id} className="am-feedback-done" style={{ paddingBlock: 10 }}>
+                          <div style={{ maxWidth: 720 }}>{answerCard(f)}</div>
+                        </div>
+                      ) : (
+                        <DoneRow key={f.id} f={f} fresh={doneFresh(f)} release={data.releases?.[f.id]} focused={f.id === focusId} onReopen={onReopen} onPriority={onPriority} onKeepMedia={keepAsAsset} />
+                      ),
+                    )}
                   </Paper>
                   <Pager {...donePage} total={done.length} size={PAGE_SIZE.done} onChange={donePage.setPage} anchor="feedback-done" />
                 </>
