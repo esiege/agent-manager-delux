@@ -31,6 +31,11 @@ import { ownSignIn } from './ownSignIn';
 import { listSessions, listSubagents, pruneSessions, removeSubagent, writeSession, type SessionRecord } from './sessions';
 
 const BEAT_MS = 60_000;
+/**
+ * How long a beat waits for its answer. The answer carries the orders (sessions to open, updates), and
+ * the manager counts them as handed over: giving up early loses them. It takes 4 to 6 s with many loops.
+ */
+export const BEAT_WAIT_MS = 45_000;
 /** How often it asks for messages from the owner, when they're on (inbox.ts). */
 const INBOX_MS = 5_000;
 const EXIT_AFTER_IDLE_MS = 10 * 60_000;
@@ -154,7 +159,7 @@ export async function beat(config: Config, runningSha: string | null = null, sys
     ...(claudeCode ? { claudeCode } : {}),
     // Whether it has a Jev key, never the key: Reporting's Jev tab unlocks its switches.
     jev: jevKey() !== null,
-  });
+  }, BEAT_WAIT_MS);
   markSent(live, subscriptions);
 
   // Sessions the manager has never heard of (its first report failed, or it started before

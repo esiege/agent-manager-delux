@@ -378,22 +378,29 @@ export const heartbeat: Handler = async (req, ctx) => {
     // Loops whose next run is due, with a conversation to compact or start over first.
     await freshenLoops(ctx, input.machine).catch((e) => console.error(`Compacting loops failed: ${(e as Error).message}`));
   }
-  const resume = await resumeOrdersFor(ctx, input.machine, Boolean(input.test), back);
-  const reviews = await reviewOrdersFor(ctx, input.machine, Boolean(input.test));
-  const taskReviews = await taskReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
-  const lockReviews = await lockReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
-  const testReviews = await testReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
-  const tokenReviews = await tokenReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
-  // Projects this PC has sessions of guess their tasks' points here.
-  const taskEstimates = await taskEstimateOrdersSafe(ctx, input.machine, known.map((a) => a.project), Boolean(input.test));
-  const newLoops = await loopStartOrdersFor(ctx, input.machine, Boolean(input.test));
-  const taskStarts = await taskStartOrdersSafe(ctx, input.machine, Boolean(input.test));
-  const signIns = await signInOrdersFor(ctx, input.machine, Boolean(input.test));
-  const pings = await pingOrdersFor(ctx, input.machine, Boolean(input.test), loopsWaiting);
-  const approvals = await approvalsOrderFor(ctx, input);
-  const projectSettings = await projectSettingsFor(ctx, input.machine, input.agentIds, input.projectSettings, Boolean(input.test));
-  const connectorInstalls = await connectorInstallOrdersFor(ctx, input.machine, Boolean(input.test));
-  const claudeCodeUpdate = await claudeCodeOrderFor(ctx, input).catch(() => undefined);
+  const test = Boolean(input.test);
+  // The PC waits for this answer, so what doesn't touch the same documents is read at once. The
+  // first group writes loops and projects' task documents: one after the other.
+  const [[resume, reviews, taskReviews, lockReviews, testReviews, tokenReviews, taskEstimates], newLoops, taskStarts, [signIns, pings], approvals, projectSettings, connectorInstalls, claudeCodeUpdate] = await Promise.all([
+    (async () =>
+      [
+        await resumeOrdersFor(ctx, input.machine, test, back),
+        await reviewOrdersFor(ctx, input.machine, test),
+        await taskReviewOrdersSafe(ctx, input.machine, test),
+        await lockReviewOrdersSafe(ctx, input.machine, test),
+        await testReviewOrdersSafe(ctx, input.machine, test),
+        await tokenReviewOrdersSafe(ctx, input.machine, test),
+        // Projects this PC has sessions of guess their tasks' points here.
+        await taskEstimateOrdersSafe(ctx, input.machine, known.map((a) => a.project), test),
+      ] as const)(),
+    loopStartOrdersFor(ctx, input.machine, test),
+    taskStartOrdersSafe(ctx, input.machine, test),
+    (async () => [await signInOrdersFor(ctx, input.machine, test), await pingOrdersFor(ctx, input.machine, test, loopsWaiting)] as const)(),
+    approvalsOrderFor(ctx, input),
+    projectSettingsFor(ctx, input.machine, input.agentIds, input.projectSettings, test),
+    connectorInstallOrdersFor(ctx, input.machine, test),
+    claudeCodeOrderFor(ctx, input).catch(() => undefined),
+  ]);
   const body: HeartbeatResponse = {
     ok: true,
     test: Boolean(input.test),

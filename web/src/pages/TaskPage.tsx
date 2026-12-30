@@ -625,7 +625,7 @@ export function TaskPage() {
       <Grid gutter="xl">
         <Grid.Col span={{ base: 12, md: 8 }}>
           <Stack gap="lg">
-            <StartTaskStatus task={task} starts={starts} sessions={sessions} cappedOn={cappedOn} onStarted={onStarted} />
+            <StartTaskStatus task={task} starts={starts} sessions={sessions} cappedOn={cappedOn} onStarted={onStarted} onCapped={setCappedOn} />
             <SegmentedControl
               fullWidth
               value={task.status}

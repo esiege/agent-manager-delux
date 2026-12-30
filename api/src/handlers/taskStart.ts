@@ -61,7 +61,7 @@ async function settledStarts(ctx: Ctx): Promise<TaskStart[]> {
           ctx,
           s,
           s.sentAt
-            ? `${s.machine} was handed it but never said it opened a session: is agentctl there up to date, with messages on?`
+            ? `${s.machine} was sent it but never said it opened a session: try again. If it keeps happening, check that agentctl there is up to date, with messages on`
             : `${s.machine} didn't pick it up within 10 minutes: is it on, with a session open so its heartbeat runs?`,
         ),
       );

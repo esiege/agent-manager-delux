@@ -913,7 +913,7 @@ function ManagerCost({ report, project }: { report: Report; project: string | nu
               note={
                 m.extraRequests
                   ? `made only to carry on after an agentctl call on its own: each read the conversation again, ${formatCount(m.extraTokens / m.extraRequests)} cache reads`
-                  : 'none counted yet. PCs count them once they run the newest agentctl (Update all PCs on the Keys tab).'
+                  : 'none counted yet. PCs count them once they run the newest agentctl (Update all PCs on the Instructions tab).'
               }
             />
           </SimpleGrid>

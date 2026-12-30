@@ -15,7 +15,7 @@ import { ActionIcon, Alert, Anchor, Button, Group, Loader, Menu, Modal, Text, To
 import { IconChevronDown, IconPlayerPlay } from '@tabler/icons-react';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
-import { notifyError, notifySuccess } from '../lib/notify';
+import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
 import { usePolling, type Polled } from '../lib/usePolling';
 
 /** While a PC is being asked, look often; else now and then, for PCs that come on. */
@@ -173,7 +173,7 @@ export function StartTaskButton({
             loading={busy}
             data-disabled={disabled || undefined}
             aria-disabled={disabled}
-            onClick={() => !disabled && press(first!)}
+            onClick={() => (disabled ? why && notifyInfo(why, "Can't start it now") : press(first!))}
           >
             Start task
           </Button>
@@ -217,6 +217,7 @@ export function StartTaskStatus({
   sessions,
   cappedOn,
   onStarted,
+  onCapped,
 }: {
   task: Task;
   starts: Polled<TaskStartsResponse | null>;
@@ -224,13 +225,28 @@ export function StartTaskStatus({
   /** The PC you just pressed Start task for that is at your limit, if any. */
   cappedOn: string | null;
   onStarted: (task: Task) => void;
+  onCapped: (machine: string | null) => void;
 }) {
+  const [retrying, setRetrying] = useState(false);
   const s = starts.data?.start;
   if (!isOpenStatus(task.status)) return null;
   const panel = (machine: string | null) => {
     const capped = starts.data?.machines.find((m) => m.machine === machine)?.capped;
     return machine && capped ? <CappedPanel task={task} machine={machine} capped={capped} sessions={sessions} onStarted={onStarted} /> : null;
   };
+  /** Starts it again on the PC that failed; at your limit, the panel asks first. */
+  async function retry(m: TaskStartMachine) {
+    if (m.capped) return onCapped(m.machine);
+    setRetrying(true);
+    try {
+      onStarted((await api.startTask({ id: task.id, machine: m.machine })).task);
+    } catch (e) {
+      notifyError(e, "Couldn't start the task");
+      starts.refresh();
+    } finally {
+      setRetrying(false);
+    }
+  }
   if (cappedOn && s?.status !== 'asked') {
     const shown = panel(cappedOn);
     if (shown) return shown;
@@ -240,11 +256,23 @@ export function StartTaskStatus({
     // Since then it moved on: old news.
     if ((task.ownSession && task.ownSession.at > s.askedAt) || (task.startedAt && s.at && task.startedAt > s.at)) return null;
     // It failed on your limit (before the page checked that first): the same panel, with the way past it.
+    const pc = starts.data!.machines.find((m) => m.machine === s.machine);
     const shown = s.reason?.startsWith('Every account') ? panel(s.machine) : null;
     if (shown) return shown;
     return (
       <Alert color="red" variant="light" p="sm" title={`${s.machine} couldn't start it`}>
         <Text size="sm">{s.reason}</Text>
+        {pc?.canStart ? (
+          <Anchor component="button" type="button" size="sm" fw={600} mt={4} disabled={retrying} onClick={() => void retry(pc)}>
+            {retrying ? 'Trying again…' : 'Try again'}
+          </Anchor>
+        ) : (
+          pc && (
+            <Text size="sm" fw={600} mt={4}>
+              You can't try again yet: {pc.why}.
+            </Text>
+          )
+        )}
       </Alert>
     );
   }

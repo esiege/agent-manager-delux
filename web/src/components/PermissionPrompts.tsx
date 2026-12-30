@@ -158,7 +158,7 @@ function askProblem(machine: string, ask: ApprovalsAsk | undefined, error: strin
   if (ask.status === 'asked' && Date.now() - Date.parse(ask.askedAt) > NO_WORD_MS) {
     return {
       problem: `No word from ${machine} yet.`,
-      fix: `Its agentctl may be older than this: press Update all PCs on the Keys tab, then ask again. It also needs a session open there for its heartbeat to run.`,
+      fix: `Its agentctl may be older than this: press Update all PCs on the Instructions tab, then ask again. It also needs a session open there for its heartbeat to run.`,
     };
   }
   if (ask.status === 'declined') return { problem: `Declined on ${machine}.`, fix: `Someone at ${machine} pressed N, or closed the window. Ask again when someone is there.` };
