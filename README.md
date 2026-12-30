@@ -56,7 +56,7 @@ And you can see where it all went. Reporting splits the hours and tokens by kind
 - **What each one is doing.** The story it's working on, its current step, and your latest prompt to it.
 - **Finished work, with what to check.** When an agent finishes, it reports what it did in a few bullets, a list of things for you to check, and a link to the commit.
 - **Reporting.** Work sorted by type (features, bug fixes, docs and so on), with the tokens each kind of work used, and what uses each PC's memory, down to each Claude Code session.
-- **Tasks.** Each project's backlog as a board, with effort points, priorities and metrics. Related tasks are linked, so an agent takes them together and ships them in one build.
+- **Tasks.** Each project's backlog as a board, with effort points, priorities and metrics. Related tasks are linked, so an agent takes them together and ships them in one build. A task can depend on others, and loops leave it until those are done.
 - **Loops.** Work your agents repeat on a schedule. A lead loop hands the tasks out and keeps each loop's queue of next tasks full.
 - **Reviews.** Press Review on a loop, a lock or a project's tasks, and a fresh, read-only session says what to change, the most worth doing first. Once a loop's or a lock's changes are in, you see the numbers before and after.
 - **Locks.** Which loops wait for the same build, test run or editor, and whose jobs hold the others up.
@@ -133,6 +133,8 @@ Each project's backlog as a board: New, In progress and Done, kept in the manage
 Open a task to see what was asked, what done looks like, its notes and pictures, every commit that names it, and its history. You can change its status, priority or effort there, or write a comment to the agent working on it.
 
 Related tasks groups work that belongs together. Link tasks that touch the same code or system, and an agent that starts one takes the open others along, so they ship in one build. Agents link them too: adding a task names the open ones that look like it.
+
+A task can also depend on others: pick them on its page or when you add it. It shows what it waits for, and loops work on other tasks until those are done.
 
 ![One task opened: what was asked, what done looks like, a picture, its commits, and its priority, effort, loop and related tasks at the side.](Docs/screenshots/v2/tasks/task-open.png)
 

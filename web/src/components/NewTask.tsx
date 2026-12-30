@@ -6,10 +6,10 @@
 // On a phone it fills the screen, with the fields stacked and Add task right under them, so the
 // button stays above the keyboard.
 
-import { Button, Flex, Group, Modal, Select, Stack, Text, Textarea } from '@mantine/core';
+import { Button, Flex, Group, Modal, MultiSelect, Select, Stack, Text, Textarea } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { useEffect, useMemo, useState } from 'react';
-import { TASK_LIMITS, TASK_PRIORITIES, TASK_PRIORITY_LABEL, type Task, type TaskPriority } from '@agent-manager-delux/shared';
+import { TASK_LIMITS, TASK_PRIORITIES, TASK_PRIORITY_LABEL, compareTaskKeys, isOpenStatus, type Task, type TaskPriority, type TaskSummary } from '@agent-manager-delux/shared';
 import { api } from '../lib/api';
 import { mediaTypeOf } from '../lib/media';
 import { notifyError, notifySuccess } from '../lib/notify';
@@ -29,6 +29,7 @@ export function NewTask({
   projects,
   groups,
   loop,
+  tasks,
   initialText = '',
   onAdded,
 }: {
@@ -39,6 +40,8 @@ export function NewTask({
   groups: string[];
   /** Added for this loop: it owns the task, and the project is the loop's. */
   loop?: NewTaskLoop;
+  /** Every project's tasks, to pick the ones it depends on. Left out, the dialog doesn't ask. */
+  tasks?: readonly TaskSummary[];
   /** What the text starts as: a suggested task (the Connectors tab's "write a skill"). */
   initialText?: string;
   onAdded: (t: Task) => void;
@@ -50,12 +53,14 @@ export function NewTask({
   const [priority, setPriority] = useState<TaskPriority>('normal');
   /** The project picked in the dialog: the one it opened for, until another is chosen. */
   const [chosen, setChosen] = useState<string | null>(project);
+  const [dependsOn, setDependsOn] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const { pictures, add: addPictures, remove: removePicture, clear: clearPictures } = usePictures(TASK_LIMITS.media);
   useEffect(() => {
     if (opened) {
       setText(initialText);
       setPriority('normal');
+      setDependsOn([]);
       setChosen(project);
       clearPictures();
     }
@@ -67,6 +72,17 @@ export function NewTask({
   const target = loop ? project : (draft?.project ?? null);
   // The Project field's choices: the projects known, and the one it opened for.
   const projectChoices = useMemo(() => [...new Set([...(project ? [project] : []), ...projects])], [project, projects]);
+  // The open tasks it could wait for: keys belong to a project, so another project has others.
+  const inProject = (target ?? chosen)?.trim().toLowerCase();
+  const dependChoices = useMemo(
+    () =>
+      (tasks ?? [])
+        .filter((t) => isOpenStatus(t.status) && t.project.trim().toLowerCase() === inProject)
+        .sort((a, b) => compareTaskKeys(b.key, a.key))
+        .map((t) => ({ value: t.key, label: `${t.key} · ${t.title}` })),
+    [tasks, inProject],
+  );
+  useEffect(() => setDependsOn([]), [inProject]);
   // What the text says, if it does: else an agent estimates them.
   const points = draft?.points ?? null;
 
@@ -84,6 +100,7 @@ export function NewTask({
         ...(draft.type ? { type: draft.type } : {}),
         ...(priority !== 'normal' ? { priority } : {}),
         ...(points ? { points } : {}),
+        ...(dependsOn.length ? { depend: dependsOn } : {}),
         ...(loop ? { loop: loop.name } : {}),
       });
       let added = res.stored;
@@ -149,6 +166,20 @@ export function NewTask({
               ? `Ctrl+Enter adds it to ${project ?? 'the project'}'s tasks, owned by ${loop.label}: its runs see it among the tasks it owns.`
               : 'Ctrl+Enter adds it. Agents pick it up with agentctl tasks list.'}
           </Text>
+        )}
+        {dependChoices.length > 0 && (
+          <MultiSelect
+            label="Depends on"
+            placeholder={dependsOn.length ? undefined : 'Tasks to finish first (optional)'}
+            data={dependChoices}
+            value={dependsOn}
+            onChange={setDependsOn}
+            maxValues={TASK_LIMITS.dependsOn}
+            searchable
+            hidePickedOptions
+            nothingFoundMessage="No such open task"
+            size={fieldSize}
+          />
         )}
         <Flex direction={phone ? 'column' : 'row'} justify="space-between" align={phone ? 'stretch' : 'flex-end'} gap="md">
           <Group align="flex-end" wrap="nowrap" gap="sm" grow={phone} preventGrowOverflow={false}>

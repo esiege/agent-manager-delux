@@ -5,7 +5,7 @@
 // no one asked, and a review sends the same to its reviewer.
 
 import type { LoopFinding, LoopReviewItem, LoopReviewSource } from './contract';
-import { TASK_PRIORITY_LABEL, compareTaskKeys, doneDateUnknown, type TaskEstimateState, type TaskSummary } from './tasks';
+import { TASK_PRIORITY_LABEL, compareTaskKeys, doneDateUnknown, openDependencies, tasksByKey, type TaskEstimateState, type TaskSummary } from './tasks';
 
 export const TASK_REVIEW_QUESTIONS = [
   { id: 'direction', title: 'Direction', text: 'Is the work heading where the project needs to go? Do the recent and open tasks match its goals and plans (its docs, roadmap, design), or is effort drifting?' },
@@ -469,6 +469,9 @@ export function taskReviewFacts(project: string, tasks: readonly TaskSummary[], 
   if (doing.length) parts.push(`In progress (longest first, at most 25):\n${doing.slice(0, 25).map((t) => row(t, [`${ago(t.startedAt ?? t.updatedAt, now)}`, by(t)].filter(Boolean).join(' · '))).join('\n')}`);
   const blocked = tasks.filter((t) => t.status === 'blocked');
   if (blocked.length) parts.push(`Blocked (at most 20):\n${blocked.slice(0, 20).map((t) => row(t, t.note ? line(t.note, 120) : '')).join('\n')}`);
+  const byKey = tasksByKey(tasks);
+  const waiting = tasks.filter((t) => openDependencies(t, byKey).length);
+  if (waiting.length) parts.push(`Waiting for a task they depend on (at most 20):\n${waiting.slice(0, 20).map((t) => row(t, `waits for ${openDependencies(t, byKey).map((d) => d.key).join(', ')}`)).join('\n')}`);
   const done = tasks.filter((t) => doneWithin(t, now, 14)).sort((a, b) => b.doneAt!.localeCompare(a.doneAt!));
   if (done.length) parts.push(`Closed in the last 14 days (newest first, at most 40):\n${done.slice(0, 40).map((t) => row(t, [t.doneAt!.slice(0, 10), by(t)].filter(Boolean).join(' · '))).join('\n')}`);
   const committed = tasks.filter((t) => t.commit && now - Date.parse(t.updatedAt) <= 7 * DAY).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -486,7 +489,7 @@ export function taskReviewFacts(project: string, tasks: readonly TaskSummary[], 
       `Every open task, for finding related ones (at most ${RELATED_LISTED}; "related" are links it has already):\n` +
         open
           .slice(0, RELATED_LISTED)
-          .map((t) => `- ${t.key} · ${line(t.title, 70)}${t.type ? ` · ${t.type}` : ''}${t.group ? ` · ${line(t.group, 30)}` : ''}${t.related?.length ? ` · related ${t.related.join(', ')}` : ''}`)
+          .map((t) => `- ${t.key} · ${line(t.title, 70)}${t.type ? ` · ${t.type}` : ''}${t.group ? ` · ${line(t.group, 30)}` : ''}${t.related?.length ? ` · related ${t.related.join(', ')}` : ''}${t.dependsOn?.length ? ` · depends on ${t.dependsOn.join(', ')}` : ''}`)
           .join('\n'),
     );
   }

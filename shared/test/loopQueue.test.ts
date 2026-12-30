@@ -192,3 +192,23 @@ describe('idle runs with a workable queue', () => {
     expect(lead).toContain('its last 4 runs ended Idle with T-2 workable in its queue');
   });
 });
+
+describe('queued tasks that depend on others', () => {
+  const t = (key: string, status: string, dependsOn?: string[]) => ({ key, title: key, status, loop: 'Task loop', ...(dependsOn ? { dependsOn } : {}) });
+
+  it('says what one waits for, and starts with one that can be worked', () => {
+    const queue = [{ key: 'T-2' }, { key: 'T-3' }];
+    const queued = queuedTasks(queue, [t('T-1', 'doing'), t('T-2', 'new', ['T-1']), t('T-3', 'new')]);
+    expect(queued.map((q) => q.waitsOn)).toEqual([['T-1'], undefined]);
+    const note = queueNote(queued, { queue })!;
+    expect(note).toContain('T-2  new, waits for T-1');
+    expect(note).toContain('agentctl story "T-3: <title>"');
+    // Done, dropped or gone: it waits for nothing.
+    for (const board of [[t('T-1', 'done')], [t('T-1', 'dropped')], []]) expect(queuedTasks(queue, [...board, t('T-2', 'new', ['T-1'])])[0]!.waitsOn).toBeUndefined();
+  });
+
+  it('offers only tasks that wait for none', () => {
+    const board = [t('T-1', 'new'), t('T-2', 'new', ['T-1']), t('T-3', 'new', ['T-9'])];
+    expect(queueCandidates({ name: 'Task loop' }, board, new Set(), Date.now()).map((x) => x.key)).toEqual(['T-1', 'T-3']);
+  });
+});
