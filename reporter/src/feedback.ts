@@ -46,7 +46,7 @@ export function readFeedbackFile(path: string): FeedbackFile {
 }
 
 /**
- * Captures the whole screen to a temporary JPEG and reads it. Not on Windows: Defender's script
+ * Captures the whole screen to a temporary PNG and reads it. Not on Windows: Defender's script
  * scanning (AMSI) blocks a PowerShell screen grab as malware, and agentctl doesn't work around it.
  */
 export function captureScreen(): FeedbackFile {
@@ -55,10 +55,10 @@ export function captureScreen(): FeedbackFile {
       "--screen doesn't work on Windows (Defender blocks scripted screen captures). Attach a screenshot you have instead: --image <file>",
     );
   }
-  const path = join(tmpdir(), `agent-manager-delux-screen-${Date.now()}.jpg`);
+  const path = join(tmpdir(), `agent-manager-delux-screen-${Date.now()}.png`);
   try {
     if (process.platform === 'darwin') {
-      execFileSync('screencapture', ['-x', '-t', 'jpg', path], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 30_000 });
+      execFileSync('screencapture', ['-x', '-t', 'png', path], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 30_000 });
     } else {
       captureLinux(path);
     }
@@ -68,7 +68,7 @@ export function captureScreen(): FeedbackFile {
   }
   if (!existsSync(path)) throw new FeedbackFileError("Couldn't capture the screen: no image was written");
   try {
-    return { ...readFeedbackFile(path), name: 'screen.jpg' };
+    return { ...readFeedbackFile(path), name: 'screen.png' };
   } finally {
     rmSync(path, { force: true });
   }

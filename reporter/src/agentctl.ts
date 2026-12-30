@@ -195,7 +195,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Asks the person for feedback on the Feedback tab: one item, named in the title. --body is
       Markdown ("-" reads it from stdin): what's built, what changed, what the question is not
       about, the default you go ahead with if they don't answer. Files up to 25 MB: pictures, clips and
-      sounds show; any other file (--file, such as a log) is a download. --screen captures the screen (macOS, Linux).
+      sounds show; any other file (--file, such as a log) is a download. --screen captures the screen as a PNG (macOS, Linux).
       Question flags, in order (without any, they get one free-text box):
         --question "<question>"                    free text
         --choice "<question>|<the option you recommend>*|<other option>"

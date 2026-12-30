@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **53** · Updated: **2026-12-30**
+Instructions version: **54** · Updated: **2026-12-30**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 54 · 2026-12-30
+
+- **Pictures are PNG by default**: save the ones you make (screenshots, renders, mockups, contact sheets) as `.png`, not `.jpg`. **If a script or a loop's instructions in this project make JPEGs of those, change them to PNG.** Leave a type the app itself needs (what it stores or serves to its users), and don't convert old files. `feedback ask --screen` now captures a PNG. JPEG, WebP and GIF files can still be attached. The `CLAUDE.md` section has a new line on this: update it.
 
 ### Version 53 · 2026-12-30
 
@@ -360,6 +364,8 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
 - An agentctl call in a command of its own costs a whole extra request that reads your context
   again. Put each one in the same command as the work next to it, joined with `;`
   (`node "$HOME/.agent-manager/agentctl.js" loop status Build; npm run build`).
+- Save every picture you make (screenshots, renders, mockups, contact sheets) as PNG, not JPEG, and set
+  scripts that make them to PNG. Use another type only when the person asks or what reads it needs it.
 - Keep everything short and plain. Never include secrets, file contents or command lines.
 ```
 
@@ -384,7 +390,7 @@ node "$HOME/.agent-manager/agentctl.js" feedback ask "New Clunk: Beaverlogger" \
 ```
 
 - **Questions**, in the order given: `--question` (free text), `--choice "<question>|<the option you recommend>*|<other option>"` (pick one; `*` marks the one option you recommend, which starts picked, as does `(recommended)` at the end of its label; agentctl prints which one it is), `--multi` (pick any), `--rating "<question>|<low end>|<high end>"` (1 to 5; add a fourth part, such as `|Didn't see it`, to let them say they couldn't judge it). With none, the person gets one free-text box. They can add a note under any question, and attach their own pictures, clips or sounds.
-- **Files**: `--image` (PNG, JPEG, WebP, GIF), `--video` (MP4, WebM), `--audio` (MP3, WAV, OGG, M4A) show on the card; `--file` takes any other file (a log, a save) as a download. Each up to 25 MB, as many as 12. `--caption "<file>=<text>"` puts a caption under one. `--screen` captures the screen on macOS and Linux. If a file doesn't attach, agentctl says so and exits with 7: fix it and ask again with `--supersedes <id>`.
+- **Files**: `--image` (PNG, JPEG, WebP, GIF), `--video` (MP4, WebM), `--audio` (MP3, WAV, OGG, M4A) show on the card; `--file` takes any other file (a log, a save) as a download. Each up to 25 MB, as many as 12. `--caption "<file>=<text>"` puts a caption under one. `--screen` captures the screen as a PNG on macOS and Linux. Save the pictures you make as PNG. If a file doesn't attach, agentctl says so and exits with 7: fix it and ask again with `--supersedes <id>`.
 - **Pictures as options** (an A/B pick) and anything more: write the form as JSON and pass `--form form.json`. It's a list of questions, each `{"type": "text" | "choice" | "rating", "prompt", "options": [{"label", "detail", "media": "gold.png"}], "recommended": "<an option's label>", "multiple", "max" (2 to 10), "low", "high", "notApplicable": "Didn't see it", "media": ["clip.mp4"]}`. Ids are optional (filled in as q1, q2… and 1, 2…). Anywhere a file goes, `{"file": "gold.png", "caption": "Gold teeth, from the front"}` adds a caption. Every file the form names is attached for you, relative to the form; if one isn't there, nothing is sent.
 - **Groups**: `--group v0.20.0` tags the request (a release, say), so the person can filter by it. For a release with several items, ask once per item with the same group.
 - **A task that waits on the answer**: `--task <key>` (`--game` for another project's task) names the task that can't go on until the person answers. It goes to Blocked on the Tasks tab ("Waiting on your answer on the Feedback tab"), and back to In progress or New when the person answers, dismisses or closes the question. Take the next task meanwhile.
