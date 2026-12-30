@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { AgentView, TaskSummary } from '@agent-manager-delux/shared';
-import { assignmentTest, boardSortAt, columnTasks, draftTask, groupsOf, inTaskWindow, matchesSearch, nextPriority, projectSessions, sessionsOnTasks, summarizeProjects, taskRef, workTypeOf, tasksNamedIn } from '../src/lib/tasks';
+import type { AgentView, TaskFeedback, TaskSummary } from '@agent-manager-delux/shared';
+import { assignmentTest, awaitedInNote, boardSortAt, columnTasks, draftTask, groupsOf, inTaskWindow, matchesSearch, nextPriority, projectSessions, sessionsOnTasks, summarizeProjects, taskRef, workTypeOf, tasksNamedIn } from '../src/lib/tasks';
 
 const task = (key: string, status: TaskSummary['status'], extra: Partial<TaskSummary> = {}): TaskSummary => ({
   id: key,
@@ -266,5 +266,26 @@ describe('tasksBoardPath', () => {
     const { tasksBoardPath } = await import('../src/lib/tasks');
     expect(tasksBoardPath({ project: 'Twisted Vanworld', loop: 'Media Loop', status: 'new', period: '1' })).toBe('/tasks?project=Twisted+Vanworld&loop=Media+Loop&status=new&period=1');
     expect(tasksBoardPath({ project: 'P', status: 'done' })).toBe('/tasks?project=P&status=done');
+  });
+});
+
+describe('awaitedInNote', () => {
+  const asked = (id: string, title: string, why: TaskFeedback['why'] = 'waiting') => ({ feedback: { id, title }, why }) as unknown as TaskFeedback;
+  const note = (title: string) => `Waiting on your answer on the Feedback tab: "${title}"`;
+
+  it('finds the request the note names, among those the task waits on', () => {
+    const items = [asked('a', 'Other'), asked('b', 'The "depot" number', 'named'), asked('c', 'The "depot" number')];
+    expect(awaitedInNote(note('The "depot" number'), items)).toEqual({ id: 'c', before: 'Waiting on your answer on the Feedback tab: "', title: 'The "depot" number', after: '"' });
+  });
+
+  it('matches a title the note cut short', () => {
+    const long = 'x'.repeat(150);
+    expect(awaitedInNote(note(`${long.slice(0, 119)}…`), [asked('a', long)])?.id).toBe('a');
+  });
+
+  it('leaves other notes, and requests it cannot find, alone', () => {
+    expect(awaitedInNote('Needs a key', [asked('a', 'Needs a key')])).toBeNull();
+    expect(awaitedInNote(null, [])).toBeNull();
+    expect(awaitedInNote(note('Gone'), [asked('a', 'Other')])).toBeNull();
   });
 });

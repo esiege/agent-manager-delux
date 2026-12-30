@@ -19,6 +19,7 @@ import {
   taskPointsOf,
   type AgentView,
   type Loop,
+  type TaskFeedback,
   type TaskPoints,
   type TaskPriority,
   type TaskStatus,
@@ -367,4 +368,17 @@ export function projectSessions(agents: readonly AgentView[], project: string): 
   return agents
     .filter((a) => !a.hiddenAt && !a.parentId && a.kind === 'claude-code' && fold(a.project) === fold(project) && ['working', 'waiting', 'idle'].includes(a.effectiveState))
     .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
+
+/**
+ * The request a held task's note says it waits on (the API's answerWaitNote), with the note split
+ * around its title so the title can link to it. Null when the note says something else. A long title
+ * is cut short in the note, with an ellipsis.
+ */
+export function awaitedInNote(note: string | null | undefined, items: readonly TaskFeedback[]): { id: string; before: string; title: string; after: string } | null {
+  const said = /^(Waiting on your answer on the Feedback tab: ")(.+)(")$/s.exec(note ?? '');
+  if (!said) return null;
+  const [, before, title, after] = said as unknown as [string, string, string, string];
+  const item = items.find(({ feedback: f, why }) => why === 'waiting' && (f.title === title || (title.endsWith('…') && f.title.startsWith(title.slice(0, -1)))));
+  return item ? { id: item.feedback.id, before, title, after } : null;
 }

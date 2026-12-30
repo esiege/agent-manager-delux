@@ -77,7 +77,8 @@ import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api, taskMediaUrl } from '../lib/api';
 import { STATE_LABEL, engineLabel } from '../lib/labels';
 import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
-import { TASK_COLOR, groupsOf, projectSessions, sessionsOnTasks, taskPath, taskRef } from '../lib/tasks';
+import { flashState } from '../lib/flash';
+import { TASK_COLOR, awaitedInNote, groupsOf, projectSessions, sessionsOnTasks, taskPath, taskRef } from '../lib/tasks';
 import { loopIndex, loopName, taskWorkers } from '../lib/taskLoops';
 import { usePolling } from '../lib/usePolling';
 import './TasksPage.css';
@@ -446,6 +447,7 @@ export function TaskPage() {
   const task = saved && loaded && saved.id === loaded.id ? saved : loaded;
   const commits = poll.data?.commits ?? [];
   const feedback = poll.data?.feedback ?? [];
+  const awaited = awaitedInNote(task?.note, feedback);
 
   const starts = useTaskStart(loaded?.id ?? null);
   /** The PC a start was asked for that is at your limit: the panel offers the way past it. */
@@ -752,7 +754,19 @@ export function TaskPage() {
                     Hold reason
                   </Text>
                 )}
-                <Text size="sm">{task.note}</Text>
+                <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
+                  {awaited ? (
+                    <>
+                      {awaited.before}
+                      <Anchor component={Link} to={`/feedback?id=${encodeURIComponent(awaited.id)}`} state={flashState([`feedback-${awaited.id}`])} inherit>
+                        {awaited.title}
+                      </Anchor>
+                      {awaited.after}
+                    </>
+                  ) : (
+                    task.note
+                  )}
+                </Text>
               </Paper>
             )}
             {!editing && (
