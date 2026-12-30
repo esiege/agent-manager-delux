@@ -275,7 +275,7 @@ export interface Store {
   /** Jobs queued at or after `since`, in no order. */
   listLockJobs(since: string): Promise<LockJob[]>;
 
-  /** The Events tab's entries (calendar.ts), in no order. */
+  /** Shutdowns and other events (calendar.ts), in no order. */
   getCalendarEvent(id: string): Promise<CalendarEvent | null>;
   putCalendarEvent(event: CalendarEvent): Promise<void>;
   listCalendarEvents(): Promise<CalendarEvent[]>;

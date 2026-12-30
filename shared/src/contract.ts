@@ -2685,7 +2685,7 @@ export function loopOpenJob(loop: Pick<Loop, 'jobs'>, now: number): LoopJob | nu
 
 /**
  * Whether a run is going now, as the Loops tab shows it Running: its latest run is open and its session
- * is alive (and hasn't lost it), or that run has ended and a job it queued still goes. The Events tab
+ * is alive (and hasn't lost it), or that run has ended and a job it queued still goes. A shutdown
  * asks the same, so the two never disagree.
  */
 export function loopRunGoing(loop: Pick<LoopView, 'runs' | 'jobs' | 'agentId' | 'status' | 'agentState' | 'agentIdleAt' | 'agentTurnStartedAt'>, now: number): boolean {

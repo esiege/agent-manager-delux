@@ -670,7 +670,7 @@ function StartNow({ project, onClose, onSaved }: { project: string; onClose: () 
   );
 }
 
-/** The schedule: a repeating event on the Events tab that asks each loop for its retro. */
+/** The schedule: a repeating event (shared/src/calendar.ts) that asks each loop for its retro. */
 function Schedule({ project, events, onChanged }: { project: string; events: CalendarEventView[]; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
   const [starting, setStarting] = useState(false);

@@ -67,7 +67,7 @@ And you can see where it all went. Reporting splits the hours and tokens by kind
 - **Tests.** Every test run your agents make, picked up by itself from their sessions: each project's latest result at a glance, then every run with what passed, what failed and its output. The Tests view lists each test your repos hold, with its code and a short description of what it checks (written by Claude when you open a file, or by an agent with `agentctl tests describe`). A script's run can be added with `agentctl tests add`.
 - **Connectors.** Each project's own skills (the repo's `.claude/skills`), how often its sessions use them, and whether they're worth it: the requests that use a skill against the project's others (tokens and minutes per request, how many end in a commit, how many test runs fail). A repo with none gets a nudge to write some. **Add** a skill, plugin or MCP server in a few fields, or say what you need and Chat finds one and proposes it (Chat settings: "Add skills, plugins and MCP servers"); a project's skill goes to its repo as a task, the rest go to the PCs with their heartbeat (with messages on), and each PC's result shows. Agents and loops write skills with `agentctl connectors add skill`. The All connectors view lists every skill, plugin and MCP server your PCs have, with uses by project, PC and loop, and a Keep, Review or Retire verdict for each.
 - **Bottlenecks.** Run a report when you want one: it goes through questions waiting on you, loops waiting for locks or with nothing to do, slow steps, stuck tasks, failing tests and agents stopped on a prompt, sizes each in hours and names the bottleneck. With a Claude key on the Chat tab, Claude says what to do about it.
-- **Events.** A calendar of shutdowns, upgrades, PC reservations and cleanups that you and your agents both add to. Loops finish up and stand by, and the page says when it's OK to shut down.
+- **Shutting down a PC.** Press Shut down a PC in Settings. Its loops finish up and stand by, and it says when it's OK. Agents can reserve a PC the same way.
 - **Phone alerts** through [ntfy](https://ntfy.sh) when an agent finishes, waits on you, fails, or is cut off mid-request. You can limit them to certain projects.
 - **Messages to an idle session** from its page. The setup instructions turn them on; `agentctl install --no-messages` turns them off on a PC.
 - **Other agents and services** can report through the same API. Any agent sets itself up by reading the instructions page the site serves.
@@ -238,18 +238,6 @@ Each lock in What's locked has a Review button, which does for that lock what Re
 ![The Locks tab over 7 days: time waiting, the job waiting now, what each lock is and what holds it, wait time per 6 hours, and the bottlenecks beside the loops they held up.](Docs/screenshots/v2/locks/locks.png)
 
 ![A review of the build lock: its summary and first suggestion, done by the lead loop. Since then, loops wait 12 hours a day for it instead of 20.7.](Docs/screenshots/v2/locks/lock-review.png)
-
-</details>
-
-<details>
-<summary><picture><img src="Docs/assets/tab-events.svg" alt="Events: Shutdowns, PC reservations and cleanups that your loops make room for." width="880" align="top"></picture></summary>
-<br>
-
-What's planned for your PCs, added by you or your agents: a shutdown, an upgrade or restart, a PC reservation, a cleanup, or an announcement. Loops are told about each one on their PC.
-
-Before you shut down a PC, press Shut down a PC. Its loops finish what they're on, commit and stand by, and the page lists who is ready and who is still busy, and why. When everyone has stood by, it says OK to shut down. Done, carry on sends them back to work. An agent can reserve a PC the same way, for a benchmark or a test nothing else may disturb.
-
-![The Events tab with example events: a shutdown waiting for one busy loop, a cleanup with each loop's answer, and a PC reservation planned for later.](Docs/screenshots/v2/events/events.png)
 
 </details>
 

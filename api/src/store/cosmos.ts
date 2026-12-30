@@ -126,7 +126,7 @@ const CONTAINERS = {
   taskProjects: { partitionKey: '/id' },
   // Each task's commits, under the task's id: kept apart so saving a task never drops them.
   taskCommits: { partitionKey: '/id' },
-  // The Events tab: shutdowns, reservations and announcements, gone half a year after their last change.
+  // Events: shutdowns, reservations and announcements, gone half a year after their last change.
   calendar: { partitionKey: '/id', defaultTtl: 180 * 86_400 },
   // Each loop's daily retro.
   retros: { partitionKey: '/id', defaultTtl: 365 * 86_400 },

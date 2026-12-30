@@ -26,7 +26,6 @@ const BottlenecksPage = lazy(() => import('./pages/BottlenecksPage').then((m) =>
 const ConnectorsPage = lazy(() => import('./pages/ConnectorsPage').then((m) => ({ default: m.ConnectorsPage })));
 const TestsPage = lazy(() => import('./pages/TestsPage').then((m) => ({ default: m.TestsPage })));
 const AssetsPage = lazy(() => import('./pages/AssetsPage').then((m) => ({ default: m.AssetsPage })));
-const EventsPage = lazy(() => import('./pages/EventsPage').then((m) => ({ default: m.EventsPage })));
 const RetrosPage = lazy(() => import('./pages/RetrosPage').then((m) => ({ default: m.RetrosPage })));
 const LocksPage = lazy(() => import('./pages/LocksPage').then((m) => ({ default: m.LocksPage })));
 const SubscriptionsPage = lazy(() => import('./pages/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage })));
@@ -127,14 +126,8 @@ export function App() {
               </Suspense>
             }
           />
-          <Route
-            path="events"
-            element={
-              <Suspense fallback={<TableSkeleton rows={6} />}>
-                <EventsPage />
-              </Suspense>
-            }
-          />
+          {/* The Events tab is gone: old alert links land on its shutdowns, now in Settings. */}
+          <Route path="events" element={<Navigate to="/settings#shutdown" replace />} />
           <Route
             path="subscriptions"
             element={

@@ -147,7 +147,7 @@ function statusOf(loop: LoopView, now: number): LoopStatus {
   const alive = loop.agentState === 'working' || loop.agentState === 'waiting' || loop.agentState === 'idle';
   // Open, but its session finished requests since without it: not running, whatever it last said.
   if (alive && lostLoopRun(loop, now)) return 'lost';
-  // The Events tab asks the same (loopRunGoing), so a shutdown waits on what shows Running here.
+  // Shutdowns ask the same (loopRunGoing), so a shutdown waits on what shows Running here.
   if (loopRunGoing(loop, now)) return 'running';
   if (!alive) return 'stopped';
   if (loop.paused) return 'paused';

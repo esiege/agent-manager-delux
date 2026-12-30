@@ -1,4 +1,4 @@
-// The Events tab (shared/src/calendar.ts). The person and agents add events; loops learn of them
+// Shutdowns, reservations and other events (shared/src/calendar.ts). The person and agents add events; loops learn of them
 // at their next run, sessions that are working get a message, and a heartbeat moves them along.
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -99,7 +99,7 @@ export async function calendarNotes(ctx: Ctx, loop: Loop, agent: Agent): Promise
     } else if (e.kind === 'shutdown' || e.kind === 'upgrade') {
       lines.push(
         `HOLD (event ${e.id}): "${e.title}" on ${where(e)}${until(e)}. Do no work this run, not even the loop's instructions: end your reply with the line "Idle: Held for ${e.title}" and stop. ` +
-          `The hold lasts until the person shuts the PC down or cancels the event on the Events tab, however long that takes: a shutdown that hasn't come yet is no reason to start again. ` +
+          `The hold lasts until the person shuts the PC down or cancels the event in Settings, however long that takes: a shutdown that hasn't come yet is no reason to start again. ` +
           `The manager won't queue or start jobs on this PC meanwhile.`,
       );
     } else lines.push(ask(e));
@@ -128,7 +128,7 @@ export async function sweepCalendar(ctx: Ctx, origin: string): Promise<void> {
         if (!agent || found.told.includes(p.agentId) || told.includes(p.agentId) || (p.state !== 'busy' && p.state !== 'pending')) continue;
         // Only a working session is interrupted: a loop between runs is told at its next one.
         if (agent.state !== 'working' || whyNoMessages(agent, ctx.now())) continue;
-        await queueMessage(ctx, agent, `${ask(found)}\n(Agent Manager Delux, Events tab.)`, found.by, `Event sent: ${found.title}`);
+        await queueMessage(ctx, agent, `${ask(found)}\n(Agent Manager Delux.)`, found.by, `Event sent: ${found.title}`);
         told.push(p.agentId);
       }
       const ready = view.status === 'ready' && !found.readyAt;
@@ -190,7 +190,7 @@ async function sayReady(ctx: Ctx, e: CalendarEvent, origin: string): Promise<voi
     await queueMessage(ctx, holder, `${title}. Everyone else there has stood by (Agent Manager Delux, event ${e.id}). When you're done: agentctl event done ${e.id}`, 'Agent Manager Delux', title);
   }
   const subs = (await ctx.store.listAlerts()).filter((s) => s.enabled && s.events.includes('waiting'));
-  await Promise.allSettled(subs.map((s) => deliver(ctx, s, { event: 'waiting', title, body: 'Every loop and session there has stood by.', click: `${origin}/events` })));
+  await Promise.allSettled(subs.map((s) => deliver(ctx, s, { event: 'waiting', title, body: 'Every loop and session there has stood by.', click: `${origin}/settings#shutdown` })));
 }
 
 /** The shutdown or upgrade a loop's run must hold for now (one it didn't ask for itself), if any. */
@@ -202,7 +202,7 @@ export async function loopHold(ctx: Ctx, loop: Loop, agent: Agent): Promise<Cale
 /** What a held run is given in place of its instructions: only the hold. */
 export function holdInstructions(e: CalendarEvent): string {
   return (
-    `HOLD: "${e.title}" on ${where(e)} (event ${e.id} on the Events tab). The person is shutting this PC down, and every loop on it has stood by.\n\n` +
+    `HOLD: "${e.title}" on ${where(e)} (event ${e.id}). The person is shutting this PC down, and every loop on it has stood by.\n\n` +
     `Do nothing this run. Don't read the loop's own files, chains, queue or notes, don't start, rerun or land anything, don't commit. ` +
     `End your reply with the line\n  Idle: Held for ${e.title}\nand stop.\n\n` +
     `The hold lasts until the person shuts the PC down or ends the event, however long that takes: a shutdown that hasn't come yet is no reason to start again. ` +

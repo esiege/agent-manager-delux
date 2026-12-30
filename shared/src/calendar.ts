@@ -1,4 +1,4 @@
-// The Events tab: what's planned for the PCs, set by the person or by agents. A shutdown, an
+// Events: what's planned for the PCs, set by the person or by agents. A shutdown, an
 // upgrade or a reservation holds the loops on its PC; a cleanup asks them to do something; an
 // announcement only tells them. Whether the PC is ready is worked out from what its loops and
 // sessions are doing, so it holds even for an agent that never answers.

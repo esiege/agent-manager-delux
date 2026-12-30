@@ -260,7 +260,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       each error and retry, and with --blocked when it can't go on (a post without --blocked
       clears it). Announcing the release ends it.
   agentctl event [list] | event <id> [--wait <seconds>]
-      The Events tab: shutdowns, PC reservations, cleanups and announcements on or coming up,
+      Shutdowns, PC reservations, cleanups and announcements on or coming up,
       and who each one still waits for.
   agentctl event reserve "<what for>" --minutes <n> [--at <time>] [--machine <pc>]
       Reserves this PC (or another) for you alone, such as for a test nothing may disturb: its

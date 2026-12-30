@@ -91,7 +91,7 @@ Don't read all of `$MANAGER_URL/instructions.md` for this: `changes` prints just
      tab and go with your default. If the task can't go on without the answer, ask with
      `--task <key>` (it waits as Blocked until they answer) and take the next task: there's always
      something to work on, so waiting on an answer is no reason to idle.
-   - The person and agents plan shutdowns, PC reservations and cleanups on the Events tab. When a
+   - The person and agents plan shutdowns, PC reservations and cleanups. When a
      message or `loop run` tells you of one, do what it says. If you need a PC to yourself (a test
      nothing may disturb), reserve it first: `agentctl event reserve "<what for>" --minutes <n>`. When
      the person tells you they want to shut down or upgrade a PC, add it: `agentctl event add shutdown

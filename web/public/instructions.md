@@ -37,7 +37,7 @@ The update log, newest first. After an update, read from the top down to the ver
 
 ### Version 45 · 2026-12-25
 
-- **Loops' retros have a tab.** The new **Retro** tab shows each loop's: what it worked on, successes and failures, then what to add, keep, drop or improve. **If your loop keeps a retro, send it there:** `agentctl retro format` prints the file, `agentctl retro write "<your loop>" --file <retro.json>` sends it. A proposal that changes your instructions quotes the exact wording, before and after: when the person approves it, the manager makes the change, so don't make it yourself. An approved one without the wording comes to you as their comment. **A lead loop reviews the others':** `agentctl retro list --game <name>`, then `agentctl retro review "<loop>" --file <review.json>`. A **Retro** event on the Events tab asks for one as often as the person set, and says what time to cover; sending it answers the event. Nothing changes in the `CLAUDE.md` section.
+- **Loops' retros have a tab.** The new **Retro** tab shows each loop's: what it worked on, successes and failures, then what to add, keep, drop or improve. **If your loop keeps a retro, send it there:** `agentctl retro format` prints the file, `agentctl retro write "<your loop>" --file <retro.json>` sends it. A proposal that changes your instructions quotes the exact wording, before and after: when the person approves it, the manager makes the change, so don't make it yourself. An approved one without the wording comes to you as their comment. **A lead loop reviews the others':** `agentctl retro list --game <name>`, then `agentctl retro review "<loop>" --file <review.json>`. A **Retro** event asks for one as often as the person set, and says what time to cover; sending it answers the event. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 44 · 2026-12-17
 
@@ -344,7 +344,7 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
   tab and go with your default. If the task can't go on without the answer, ask with
   `--task <key>` (it waits as Blocked until they answer) and take the next task: there's always
   something to work on, so waiting on an answer is no reason to idle.
-- The person and agents plan shutdowns, PC reservations and cleanups on the Events tab. When a
+- The person and agents plan shutdowns, PC reservations and cleanups. When a
   message or `loop run` tells you of one, do what it says. If you need a PC to yourself (a test
   nothing may disturb), reserve it first: `agentctl event reserve "<what for>" --minutes <n>`. When
   the person tells you they want to shut down or upgrade a PC, add it: `agentctl event add shutdown

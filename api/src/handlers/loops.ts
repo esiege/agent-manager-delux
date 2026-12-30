@@ -745,7 +745,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
   const queue = await queueFor(ctx, loop);
   loop = queue.loop;
   if (queue.note) warnings.push(queue.note);
-  // Events on or coming for its PC (the Events tab): first, since a hold overrides the rest.
+  // Events on or coming for its PC (calendar.ts): first, since a hold overrides the rest.
   warnings.unshift(...(await calendarNotes(ctx, loop, agent)));
   const loopUrl = loopPage(publicOrigin(req, ctx.env), id);
   // Held for a shutdown: the run is given only the hold, nothing to work on (a loop given its queue too kept working through one).
@@ -1064,7 +1064,7 @@ export const loopJob: Handler = async (req, ctx) => {
     if (hold) {
       throw new HttpError(
         409,
-        `${found.machine} is held for "${hold.title}" (event ${hold.id} on the Events tab): no job is queued or started there until it's over. ` +
+        `${found.machine} is held for "${hold.title}" (event ${hold.id}, in Settings): no job is queued or started there until it's over. ` +
           `Stop here; the job can be queued again after the restart.`,
       );
     }
