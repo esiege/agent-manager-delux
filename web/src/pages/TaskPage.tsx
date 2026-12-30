@@ -450,11 +450,7 @@ export function TaskPage() {
   const awaited = awaitedInNote(task?.note, feedback);
 
   const starts = useTaskStart(loaded?.id ?? null);
-  /** The PC a start was asked for that is at your limit: the panel offers the way past it. */
-  const [cappedOn, setCappedOn] = useState<string | null>(null);
-  useEffect(() => setCappedOn(null), [project, key]);
   const onStarted = (t: Task) => {
-    setCappedOn(null);
     setSaved(t);
     starts.refresh();
     poll.refresh();
@@ -702,13 +698,7 @@ export function TaskPage() {
             {task.title}
           </Title>
           <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
-            <StartTaskButton
-              task={task}
-              starts={starts}
-              sessions={sessions}
-              onStarted={onStarted}
-              onCapped={setCappedOn}
-            />
+            <StartTaskButton task={task} starts={starts} sessions={sessions} onStarted={onStarted} />
             <Button variant="default" leftSection={<IconPencil size={16} />} onClick={() => startEditing(task)}>
               Edit
             </Button>
@@ -719,7 +709,7 @@ export function TaskPage() {
       <Grid gutter="xl">
         <Grid.Col span={{ base: 12, md: 8 }}>
           <Stack gap="lg">
-            <StartTaskStatus task={task} starts={starts} sessions={sessions} cappedOn={cappedOn} onStarted={onStarted} onCapped={setCappedOn} />
+            <StartTaskStatus task={task} starts={starts} sessions={sessions} onStarted={onStarted} />
             <SegmentedControl
               fullWidth
               value={task.status}

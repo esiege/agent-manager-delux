@@ -30,7 +30,7 @@ export interface TaskStart {
   at: string | null;
   /** The model and effort of the level the person picked for the task; null runs it on the PC's own default. */
   runSettings: LoopRunSettings | null;
-  /** The person let it run past their own cap on the account (Start anyway): a cap holds back loops, and this is their own call. */
+  /** It runs past the person's own cap on the account: a cap holds back loops, not what they start themselves. */
   pastCap?: boolean;
   /** The plan its session was started on. */
   subscription?: string;
@@ -42,8 +42,6 @@ export interface TaskStart {
 export interface TaskStartInput {
   id: string;
   machine?: string | null;
-  /** Run it past the person's own cap on the account, while the account itself has room. */
-  pastCap?: boolean;
 }
 
 export interface TaskStartResponse {
@@ -63,7 +61,7 @@ export interface TaskStartMachine {
   machine: string;
   canStart: boolean;
   why: string | null;
-  /** Set when every account it can use is at its cap: a start there needs pastCap. */
+  /** Set when every account it can use is at its cap, and one still has room: a start there runs past the cap. */
   capped?: StartCapped;
 }
 

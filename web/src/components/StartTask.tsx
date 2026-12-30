@@ -41,89 +41,20 @@ const defaultMachine = (machines: readonly TaskStartMachine[]) => machines.find(
 const onItNow = (sessions: readonly AgentView[]) =>
   `${sessions.map((s) => s.name).join(', ')} ${sessions.length === 1 ? "is on it now, and won't stop by itself" : "are on it now, and won't stop by themselves"}.`;
 
-/**
- * The panel for a PC at your limit. When only your own limit is in the way and the account has
- * tokens left, a link runs this one task past it, once you confirm.
- */
-function CappedPanel({
-  task,
-  machine,
-  capped,
-  sessions,
-  onStarted,
-}: {
-  task: Task;
-  machine: string;
-  capped: StartCapped;
-  sessions: readonly AgentView[];
-  onStarted: (task: Task) => void;
-}) {
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const { room, until } = capped;
-  if (!room) {
-    return (
-      <Alert color="red" variant="light" p="sm" title={`${machine} has no tokens left`}>
-        <Text size="sm">
-          Every account it can use has reached its real limit{until ? `, until ${at(until)}` : ''}. Wait for a reset, or sign another account in on the
-          Subscriptions tab.
-        </Text>
-      </Alert>
-    );
-  }
-  async function override() {
-    setBusy(true);
-    try {
-      const res = await api.startTask({ id: task.id, machine, pastCap: true });
-      setConfirming(false);
-      onStarted(res.task);
-      notifySuccess(`${res.start.machine} opens a new session for ${task.key} within a minute or so`);
-    } catch (e) {
-      notifyError(e, "Couldn't start the task");
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Alert color="yellow" variant="light" p="sm" title={`Not started: ${machine} is at the limit you set`}>
-      <Text size="sm">
-        Your limit for {room.name} is set to {room.cap}%, and it's at {Math.round(room.used)}%. You still have tokens to run this task.{' '}
-        <Anchor component="button" type="button" size="sm" fw={600} onClick={() => setConfirming(true)}>
-          Override the limit for this task
-        </Anchor>
-      </Text>
-      <Modal className="am-confirm" opened={confirming} onClose={() => setConfirming(false)} title={`Run ${task.key} past your limit?`} centered>
-        <Text size="sm">
-          It runs on {room.name}, which is at {Math.round(room.used)}%, and can use what's left of it. Your {room.cap}% limit stays as it is for loops.
-          {sessions.length > 0 && ` ${onItNow(sessions)}`}
-        </Text>
-        <Group justify="flex-end" mt="md">
-          <Button variant="default" onClick={() => setConfirming(false)}>
-            Cancel
-          </Button>
-          <Button loading={busy} onClick={() => void override()}>
-            Override and start
-          </Button>
-        </Group>
-      </Modal>
-    </Alert>
-  );
-}
+/** "Main account is at 85%, over the 80% limit you set." */
+const overLimit = ({ room }: StartCapped) => (room ? `${room.name} is at ${Math.round(room.used)}%, over the ${room.cap}% limit you set.` : '');
 
 export function StartTaskButton({
   task,
   starts,
   sessions,
   onStarted,
-  onCapped,
 }: {
   task: Task;
   starts: Polled<TaskStartsResponse | null>;
   /** The sessions on it now: starting another asks first. */
   sessions: readonly AgentView[];
   onStarted: (task: Task) => void;
-  /** The PC is at your limit, so nothing was started: the panel says so, with the way past it. Null once one starts. */
-  onCapped: (machine: string | null) => void;
 }) {
   const [busy, setBusy] = useState(false);
   /** The PC picked, while the question before it starts is open. */
@@ -145,7 +76,6 @@ export function StartTaskButton({
 
   async function start(machine: string) {
     setAsking(null);
-    onCapped(null);
     setBusy(true);
     try {
       const res = await api.startTask({ id: task.id, machine });
@@ -158,7 +88,7 @@ export function StartTaskButton({
       starts.refresh();
     }
   }
-  const press = (m: TaskStartMachine) => (m.capped ? onCapped(m.machine) : sessions.length ? setAsking(m.machine) : void start(m.machine));
+  const press = (m: TaskStartMachine) => (sessions.length ? setAsking(m.machine) : void start(m.machine));
 
   return (
     <>
@@ -166,7 +96,10 @@ export function StartTaskButton({
         <Tooltip
           multiline
           maw={320}
-          label={why ?? `Opens a new session${first ? ` on ${first.machine}` : ''} that works on this task only. No loop is involved.`}
+          label={
+            why ??
+            `Opens a new session${first ? ` on ${first.machine}` : ''} that works on this task only. No loop is involved.${first?.capped ? ` ${overLimit(first.capped)} It starts anyway.` : ''}`
+          }
         >
           <Button
             leftSection={<IconPlayerPlay size={16} />}
@@ -190,7 +123,7 @@ export function StartTaskButton({
               {able.map((m) => (
                 <Menu.Item key={m.machine} onClick={() => press(m)}>
                   {m.machine}
-                  {m.capped ? (m.capped.room ? ' (at your limit)' : ' (used up)') : ''}
+                  {m.capped ? ' (over your limit)' : ''}
                 </Menu.Item>
               ))}
             </Menu.Dropdown>
@@ -215,28 +148,18 @@ export function StartTaskStatus({
   task,
   starts,
   sessions,
-  cappedOn,
   onStarted,
-  onCapped,
 }: {
   task: Task;
   starts: Polled<TaskStartsResponse | null>;
   sessions: readonly AgentView[];
-  /** The PC you just pressed Start task for that is at your limit, if any. */
-  cappedOn: string | null;
   onStarted: (task: Task) => void;
-  onCapped: (machine: string | null) => void;
 }) {
   const [retrying, setRetrying] = useState(false);
   const s = starts.data?.start;
   if (!isOpenStatus(task.status)) return null;
-  const panel = (machine: string | null) => {
-    const capped = starts.data?.machines.find((m) => m.machine === machine)?.capped;
-    return machine && capped ? <CappedPanel task={task} machine={machine} capped={capped} sessions={sessions} onStarted={onStarted} /> : null;
-  };
-  /** Starts it again on the PC that failed; at your limit, the panel asks first. */
+  /** Starts it again on the PC that failed. */
   async function retry(m: TaskStartMachine) {
-    if (m.capped) return onCapped(m.machine);
     setRetrying(true);
     try {
       onStarted((await api.startTask({ id: task.id, machine: m.machine })).task);
@@ -247,18 +170,11 @@ export function StartTaskStatus({
       setRetrying(false);
     }
   }
-  if (cappedOn && s?.status !== 'asked') {
-    const shown = panel(cappedOn);
-    if (shown) return shown;
-  }
   if (!s) return null;
   if (s.status === 'failed') {
     // Since then it moved on: old news.
     if ((task.ownSession && task.ownSession.at > s.askedAt) || (task.startedAt && s.at && task.startedAt > s.at)) return null;
-    // It failed on your limit (before the page checked that first): the same panel, with the way past it.
     const pc = starts.data!.machines.find((m) => m.machine === s.machine);
-    const shown = s.reason?.startsWith('Every account') ? panel(s.machine) : null;
-    if (shown) return shown;
     return (
       <Alert color="red" variant="light" p="sm" title={`${s.machine} couldn't start it`}>
         <Text size="sm">{s.reason}</Text>
@@ -278,6 +194,7 @@ export function StartTaskStatus({
   }
   if (task.ownSession?.start !== s.id) return null;
   const runs = describeLoopRunSettings(s.runSettings);
+  const capped = starts.data!.machines.find((m) => m.machine === s.machine)?.capped;
   return (
     <Alert
       color="blue"
@@ -294,9 +211,13 @@ export function StartTaskStatus({
           : sessions.length
             ? 'It shows under On it now.'
             : 'Its window is open there. It shows under On it now while it works.'}
-        {runs ? ` It runs on ${runs}.` : ''}
-        {s.pastCap ? ' You let it run past your limit.' : ''} Loops leave this task alone; move it back to New to give it to them.
+        {runs ? ` It runs on ${runs}.` : ''} Loops leave this task alone; move it back to New to give it to them.
       </Text>
+      {s.pastCap && (
+        <Text size="xs" c="yellow" mt={4}>
+          {capped ? overLimit(capped) : 'It runs over the limit you set.'} It runs anyway: the limit only holds back loops.
+        </Text>
+      )}
     </Alert>
   );
 }

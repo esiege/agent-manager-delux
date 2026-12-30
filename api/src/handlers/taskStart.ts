@@ -81,9 +81,10 @@ async function machinesFor(ctx: Ctx, project: string): Promise<TaskStartMachine[
   const known = new Map((await ctx.store.listMachines()).filter((m) => m.kind === 'claude-code').map((m) => [m.machine, m]));
   const out: TaskStartMachine[] = [];
   for (const [machine] of [...last].sort((a, b) => b[1].localeCompare(a[1]))) {
-    const why = cantStart(machine, known.get(machine), now);
+    let why = cantStart(machine, known.get(machine), now);
     const capped = why === null ? await cappedOn(ctx, machine) : null;
-    out.push({ machine, canStart: why === null, why, ...(capped ? { capped } : {}) });
+    if (capped && !capped.room) why = `Every account on ${machine} has used up its limit${capped.until ? ` until ${capped.until.slice(0, 16).replace('T', ' ')} UTC` : ''}: wait for a reset, or sign another one in (Subscriptions tab)`;
+    out.push({ machine, canStart: why === null, why, ...(capped?.room ? { capped } : {}) });
   }
   return out;
 }
@@ -122,10 +123,8 @@ export const askTaskStart: Handler = async (req, ctx) => {
   const pc = wanted ? machines.find((m) => fold(m.machine) === fold(wanted)) : (machines.find((m) => m.canStart && !m.capped) ?? machines.find((m) => m.canStart) ?? machines[0]);
   if (!pc) throw new HttpError(409, `${wanted || 'No PC'} has had ${wanted ? 'no' : 'a'} session of ${task.project} in the last 30 days: open one there first, so it knows the project's folder`);
   if (pc.why) throw new HttpError(409, pc.why);
-  // A cap is there to hold back loops: the person can start their own task past it, while the account has room.
-  const pastCap = raw.pastCap === true && Boolean(pc.capped);
-  if (pc.capped && !pc.capped.room) throw new HttpError(409, `Every account on ${pc.machine} has used up its limit: wait for a reset, or sign another one in (Subscriptions tab)`);
-  if (pc.capped?.room && !pastCap) throw new HttpError(409, `${pc.capped.room.name} is past the ${pc.capped.room.cap}% limit you set, at ${pc.capped.room.used}%: start it anyway to run past it`);
+  // A cap is there to hold back loops: the person's own start goes past it, while the account has room.
+  const pastCap = Boolean(pc.capped);
 
   const at = ctx.now().toISOString();
   const start: TaskStart = {
@@ -165,7 +164,7 @@ async function taskStartOrdersFor(ctx: Ctx, machine: string): Promise<TaskStartO
   starts = kept;
   // On the best plan set up on this PC, as a new loop.
   const picked = starts.some(due) ? await subscriptionFor(ctx, machine) : null;
-  // For one the person started past their cap: the account with the most room left.
+  // Every account at the person's cap: the one with the most room left, as a cap only holds back loops.
   const past = picked && 'error' in picked ? (await cappedOn(ctx, machine))?.room : null;
   const orders: TaskStartOrder[] = [];
   const out: TaskStart[] = [];
@@ -174,10 +173,10 @@ async function taskStartOrdersFor(ctx: Ctx, machine: string): Promise<TaskStartO
       out.push(s);
       continue;
     }
-    const on = 'id' in picked ? picked.id : s.pastCap ? past?.id : undefined;
+    const on = 'id' in picked ? picked.id : past?.id;
     if (on) {
       orders.push({ start: s.id, project: s.project, key: s.key, runSettings: s.runSettings, subscription: on });
-      out.push({ ...s, sentAt: now.toISOString(), subscription: on });
+      out.push({ ...s, sentAt: now.toISOString(), subscription: on, pastCap: 'error' in picked });
     } else out.push(await failStart(ctx, s, 'error' in picked ? picked.error : 'No account to run it on'));
   }
   await ctx.store.putTaskStarts(out);

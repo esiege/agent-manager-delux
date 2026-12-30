@@ -118,7 +118,7 @@ describe('Start task', () => {
     expect(await task()).toMatchObject({ status: 'doing', ownSession: { start: first.id } });
   });
 
-  it("runs past the person's own cap only when they say so, and never on an account that is used up", async () => {
+  it("runs past the person's own cap without asking, and never on an account that is used up", async () => {
     const use = (usedPercent: number) =>
       ctx.store.putSubscriptionUsage(['main', 'second'].map((subscription) => ({ subscription, at: clock.toISOString(), machine: 'pc', fiveHour: null, sevenDay: { usedPercent, resetsAt: '2027-01-03T09:00:00.000Z' } })) as never);
     await ctx.store.putSubscriptions({ subscriptions: [{ id: 'main', name: 'Main account' }, { id: 'second', name: 'Second' }], failover: true, switchAt: 80, reviewsOn: null, updatedAt: null, updatedBy: null });
@@ -126,14 +126,19 @@ describe('Start task', () => {
     await use(85);
     // Second isn't signed in on this PC, so it isn't offered.
     expect((await latest()).machines[0]).toMatchObject({ canStart: true, capped: { room: { id: 'main', cap: 80, used: 85 } } });
-    expect((await start()).status).toBe(409);
-    expect((await task()).status).toBe('new');
-    expect((await start({ pastCap: true })).status).toBe(200);
+    expect(((await start()).body as TaskStartResponse).start).toMatchObject({ pastCap: true });
     expect((await beat()).taskStarts).toMatchObject([{ key: 'T-1', subscription: 'main' }]);
     await ack((await latest()).start!.id, 'opened');
+    // Under the cap when they pressed it, over it by the PC's next heartbeat: it starts all the same.
+    await use(70);
+    expect(((await start()).body as TaskStartResponse).start.pastCap).toBeUndefined();
+    await use(85);
+    expect((await beat()).taskStarts).toHaveLength(1);
+    expect((await latest()).start).toMatchObject({ status: 'asked', pastCap: true });
+    await ack((await latest()).start!.id, 'opened');
     await use(100);
-    expect((await latest()).machines[0]!.capped).toMatchObject({ room: null });
-    expect((await start({ pastCap: true })).status).toBe(409);
+    expect((await latest()).machines[0]).toMatchObject({ canStart: false, why: expect.stringContaining('used up its limit') });
+    expect((await start()).status).toBe(409);
   });
 
   it('counts as opened when a session took the task up but the PC never said so', async () => {
