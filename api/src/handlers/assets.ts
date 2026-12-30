@@ -12,6 +12,7 @@ import {
   ASSET_SHARED_FOLDER,
   ASSET_VERSIONS_FOLDER,
   ASSET_VERSIONS_KEPT,
+  assetDownloadName,
   assetInline,
   assetKind,
   cleanCategory,
@@ -732,7 +733,7 @@ export const assetFile: Handler = async (req, ctx) => {
   // A copied link (link=1) opened in a browser is never sent to storage, whatever it asks for.
   const linked = q.get('link') === '1' && browser;
   const signed =
-    storageOf(asset) === 'manager' ? manager(ctx).readUrl(currentFile(asset).key, { contentType: asset.contentType, download: download ? asset.fileName : undefined, seconds: READ_SECONDS }) : null;
+    storageOf(asset) === 'manager' ? manager(ctx).readUrl(currentFile(asset).key, { contentType: asset.contentType, download: download ? assetDownloadName(asset) : undefined, seconds: READ_SECONDS }) : null;
   // Not kept by the browser: a kept redirect from a picture would send the same link, opened in a
   // tab later, to the storage address that Chrome calls a dangerous site.
   if (signed && !linked && (embedded || !browser)) {
@@ -764,7 +765,7 @@ async function serve(req: Req, get: (range?: MediaRange) => Promise<MediaFile | 
     'cache-control': pinned ? 'private, max-age=86400, immutable' : 'private, no-cache',
     vary: 'sec-fetch-dest, sec-fetch-mode',
     'content-security-policy': "default-src 'none'; sandbox",
-    'content-disposition': download ? `attachment; filename*=UTF-8''${encodeURIComponent(asset.fileName)}` : 'inline',
+    'content-disposition': download ? `attachment; filename*=UTF-8''${encodeURIComponent(assetDownloadName(asset))}` : 'inline',
     'x-content-type-options': 'nosniff',
   };
   if (range) headers['content-range'] = `bytes ${range.start}-${range.start + file.bytes.length - 1}/${file.size}`;

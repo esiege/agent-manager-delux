@@ -34,7 +34,7 @@ async function fetchAsset(id: string, bytes?: number, version?: number): Promise
   return { blob: new Blob(parts, { type }), name };
 }
 
-/** Downloads the asset `id` (its `version`, if given), under its file name; `label` names it in messages. */
+/** Downloads the asset `id` (its `version`, if given), under the name it has on the Assets tab; `label` names it in messages. */
 export async function downloadAsset(id: string, label: string, bytes?: number, version?: number): Promise<void> {
   if (bytes && bytes > ASSET_LIMITS.partBytes) notifySuccess(`Downloading ${label}`);
   try {

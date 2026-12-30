@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { ASSET_LIMITS, OWNER_WRITE_HEADER, type Asset, type AssetsResponse, type AssetWriteResponse, type CreateKeyResponse, type Feedback } from '@agent-manager-delux/shared';
+import { ASSET_LIMITS, OWNER_WRITE_HEADER, type Asset, type AssetsResponse, type AssetWriteResponse, type CreateKeyResponse, type Feedback, assetDownloadName } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
 import { addAssetPart, assetFile, assetFromFeedback, assetVersion, createAsset, deleteAsset, finishAsset, listAssets, updateAsset } from '../src/handlers/assets';
 import { createKey } from '../src/handlers/keys';
@@ -118,6 +118,21 @@ describe('assets', () => {
     await call(deleteAsset, '/api/v1/assets/delete', { owner: true, body: { id: asset.id } });
     expect(await listed()).toEqual([]);
     expect(files.files.size).toBe(0);
+  });
+
+  it("downloads under the asset's name, not the file's", async () => {
+    const asset = await upload(Buffer.from('png'), { fileName: 'ChatGPT Image 3.png', contentType: 'image/png' });
+    await call(updateAsset, '/api/v1/assets/update', { owner: true, body: { id: asset.id, name: 'Hero: día 1' } });
+    const file = await call(assetFile, `/api/v1/assets/file?id=${asset.id}&download=1`, { owner: true, method: 'GET', range: 'bytes=0-2' });
+    expect(file.headers!['content-disposition']).toBe(`attachment; filename*=UTF-8''${encodeURIComponent('Hero- día 1.png')}`);
+
+    const named = (name: string, fileName = 'a.png', contentType = 'image/png') => assetDownloadName({ name, fileName, contentType });
+    expect(named('hero.PNG')).toBe('hero.png');
+    expect(named('v1.5 logo')).toBe('v1.5 logo.png');
+    expect(named('Is it good?.')).toBe('Is it good-.png');
+    expect(named('Dash', 'image-12345678', 'image/jpeg')).toBe('Dash.jpg');
+    expect(named('...')).toBe('a.png');
+    expect(named('cut \ud83d')).toBe('cut.png');
   });
 
   it('keeps a feedback clip as an asset, once', async () => {

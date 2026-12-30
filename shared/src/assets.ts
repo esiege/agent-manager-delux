@@ -51,7 +51,7 @@ export interface Asset {
   project: string | null;
   /** What it's called on the tab; the file's name to start with. */
   name: string;
-  /** The file's own name, for downloads. */
+  /** The file's own name, as it was added. Downloads are named by `assetDownloadName`. */
   fileName: string;
   kind: AssetKind;
   contentType: string;
@@ -290,6 +290,24 @@ const EXTENSION_TYPES: Record<string, string> = {
 export function assetTypeFromName(fileName: string): string {
   const ext = /\.([A-Za-z0-9]+)$/.exec(fileName)?.[1]?.toLowerCase() ?? '';
   return EXTENSION_TYPES[ext] ?? 'application/octet-stream';
+}
+
+/**
+ * The file name an asset downloads under: the name it has on the tab, with its file's extension,
+ * and without the characters Windows or macOS refuse in a file name.
+ */
+export function assetDownloadName(asset: Pick<Asset, 'name' | 'fileName' | 'contentType'>): string {
+  const type = asset.contentType.toLowerCase();
+  const known = Object.keys(EXTENSION_TYPES).find((e) => EXTENSION_TYPES[e] === type);
+  const ext = /\.[A-Za-z0-9]+$/.exec(asset.fileName)?.[0] ?? (known ? `.${known}` : '');
+  const clean = asset.name
+    .replace(/[\p{Cc}\p{Cs}]/gu, '')
+    .replace(/[<>:"/\\|?*]+/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const base = ext && clean.toLowerCase().endsWith(ext.toLowerCase()) ? clean.slice(0, -ext.length) : clean;
+  const stem = base.replace(/^[. ]+|[. ]+$/g, '');
+  return stem ? `${stem}${ext}` : asset.fileName;
 }
 
 /**
