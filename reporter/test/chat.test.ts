@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentMessage } from '@agent-manager-delux/shared';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { savePictures, startChat } from '../src/chat';
+import { runChat, savePictures, startChat } from '../src/chat';
+import type { ClaudeOptions } from '../src/review';
 import type { Config } from '../src/config';
 
 const config = { machine: 'pc', messages: true } as Config;
@@ -41,5 +42,28 @@ describe('savePictures', () => {
 
   it('says nothing when there are none', async () => {
     expect(await savePictures(config, [], 'unused')).toBe('');
+  });
+});
+
+describe('runChat', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('ends the session, and sends no answer, once the manager says the question no longer waits', async () => {
+    const posted: string[] = [];
+    vi.stubGlobal('fetch', async (url: string | URL) => {
+      const path = String(url);
+      posted.push(path);
+      return new Response(JSON.stringify(path.includes('/chat/job') ? { prompt: 'Hi', resume: 'sess-aaaa1' } : { ok: false }), { status: 200 });
+    });
+    const ask = vi.fn((_p: string, _c: string, _r?: string, _t?: number, _on?: unknown, opts?: ClaudeOptions) => {
+      opts!.onText!('So far', null, []);
+      return new Promise<{ text: string; sessionId: null; usd: null; failed: string }>((done) =>
+        opts!.stop!.addEventListener('abort', () => done({ text: '', sessionId: null, usd: null, failed: 'Stopped' })),
+      );
+    });
+    await runChat({ url: 'https://manager.test', key: 'k', machine: 'pc' } as unknown as Config, 'Vanworld', 't1', 'q1', '.', ask, () => null);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(posted.some((p) => p.includes('/chat/partial'))).toBe(true);
+    expect(posted.some((p) => p.includes('/chat/answer'))).toBe(false);
   });
 });

@@ -1165,7 +1165,7 @@ export function ChatPage() {
   const [attached, setAttached] = useState<Attached[]>([]);
   const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
   const [dragging, setDragging] = useState(false);
-  // While an answer is coming: send at once (answered alongside), or queue.
+  // While an answer is coming: send at once (it joins the question waiting: one answer covers both), or queue.
   const [sendNow, setSendNow] = useState(() => remembered(SEND_NOW) === '1');
   // Threads as the last send answered, until a poll brings them as new.
   const [answered, setAnswered] = useState<Record<string, ChatThread>>({});
@@ -1592,7 +1592,7 @@ export function ChatPage() {
                   placeholder={
                     thread?.pending
                       ? sendNow
-                        ? 'Send async: it’s answered alongside the question waiting…'
+                        ? 'Send async: it joins your question, for one answer…'
                         : 'Queue a message: it goes out when the answer comes…'
                       : thread
                         ? 'Ask a follow-up…'
@@ -1673,7 +1673,7 @@ export function ChatPage() {
                   w={260}
                   label={
                     sendNow
-                      ? 'Send async: a message sent while an answer is coming goes at once, answered alongside it in a fresh session. Press for Queue.'
+                      ? 'Send async: a message sent while an answer is coming joins your question: the answer starts over and covers everything you sent. Press for Queue.'
                       : 'Queue: a message sent while an answer is coming waits, and goes out when the answer comes. Press for Send async.'
                   }
                 >

@@ -492,43 +492,58 @@ describe('chat', () => {
     });
   });
 
-  describe('sending now while an answer is coming', () => {
+  describe('sending async while an answer is coming', () => {
     const job = async (thread: string, question?: string) =>
       (await call(chatJob, 'GET', `/api/v1/chat/job?${new URLSearchParams({ project: PROJECT, thread, machine: 'pc', ...(question ? { question } : {}) })}`, { key })).body as ChatJob;
     const answer = (thread: string, question: string, text: string, sessionId: string) =>
       call(answerChat, 'POST', '/api/v1/chat/answer', { key, body: { project: PROJECT, thread, question, machine: 'pc', text, sessionId } });
 
-    it('goes at once, waits beside the first, and each answer lands under its question', async () => {
+    it('joins the question waiting: one answer covers every message, and the one under way is dropped', async () => {
       await messagesOn();
       const first = ((await ask({ text: 'First?' })).body as ChatAskResponse).thread;
       await answer(first.id, first.pending!.question, 'One.', 'sess-aaaa1');
       const t = ((await ask({ thread: first.id, text: 'Second?' })).body as ChatAskResponse).thread;
-      const now = (await ask({ thread: t.id, text: 'Third?', send: 'now' })).body as ChatAskResponse;
-      expect(now.queued).toBeUndefined();
-      expect(now.thread.queue ?? []).toEqual([]);
-      expect(now.thread.alongside).toHaveLength(1);
-      const [q2, q3] = [now.thread.pending!.question, now.thread.alongside![0]!.question];
-      // Two inbox messages, one per question.
-      expect((await collect(true)).map((m) => m.chat!.question)).toEqual(expect.arrayContaining([q2, q3]));
+      const q2 = t.pending!.question;
+      // Before a PC took it: only the latest goes out, and it still resumes the session.
+      const joined = ((await ask({ thread: t.id, text: 'Third?', send: 'now' })).body as ChatAskResponse).thread;
+      const q3 = joined.pending!.question;
+      expect(joined.queue ?? []).toEqual([]);
+      expect(joined.pending!.also).toEqual([q2]);
+      const taken = (await collect(true)).filter((m) => [q2, q3].includes(m.chat!.question));
+      expect(taken.map((m) => m.chat!.question)).toEqual([q3]);
+      expect((await job(t.id, q3)).resume).toBe('sess-aaaa1');
+      await call(ackMessage, 'POST', '/api/v1/inbox/ack', { key, body: { id: taken[0]!.id, machine: 'pc', status: 'delivered' } });
 
-      // The first resumes the session; the one alongside starts fresh, and gets its own question.
-      expect((await job(t.id, q2)).resume).toBe('sess-aaaa1');
-      const j3 = await job(t.id, q3);
-      expect(j3.resume).toBeNull();
-      expect(j3.prompt).toContain("## The person's question\nThird?");
+      // Once a session is at work: a fresh one gets all three, as one question.
+      const now = ((await ask({ thread: t.id, text: 'Fourth?', send: 'now' })).body as ChatAskResponse).thread;
+      const q4 = now.pending!.question;
+      expect(now.pending!.also).toEqual([q2, q3]);
+      const j = await job(t.id, q4);
+      expect(j.resume).toBeNull();
+      expect(j.prompt).toContain("## The person's question\nSecond?\n\nThird?\n\nFourth?");
+      expect(j.prompt).not.toContain('Person: Second?');
+      expect(j.prompt).toContain('Person: First?');
 
-      expect((await answer(t.id, q3, 'Three.', 'sess-cccc3')).status).toBe(200);
-      expect((await answer(t.id, q2, 'Two.', 'sess-bbbb2')).status).toBe(200);
+      // The session at work is told to stop, and its answer is refused.
+      const late = await call(chatPartial, 'POST', '/api/v1/chat/partial', { key, body: { project: PROJECT, thread: t.id, question: q3, text: 'Thr' } });
+      expect(late.body).toEqual({ ok: false });
+      expect((await answer(t.id, q3, 'Three.', 'sess-cccc3')).status).toBe(409);
+      expect((await answer(t.id, q4, 'All of them.', 'sess-dddd4')).status).toBe(200);
       const after = (await chats()).threads.find((x) => x.id === t.id)!;
-      expect(after.messages.map((m) => m.text)).toEqual(['First?', 'One.', 'Second?', 'Two.', 'Third?', 'Three.']);
-      expect(after.messages.find((m) => m.text === 'Three.')!.answers).toBe(q3);
+      expect(after.messages.map((m) => m.text)).toEqual(['First?', 'One.', 'Second?', 'Third?', 'Fourth?', 'All of them.']);
       expect(after.pending).toBeNull();
-      expect(after.alongside).toEqual([]);
-      // A follow-up resumes the first question's session, not the one alongside.
-      expect(after.sessionId).toBe('sess-bbbb2');
+      expect(after.sessionId).toBe('sess-dddd4');
     });
 
-    it('queues by default, and stop calls off every question waiting', async () => {
+    it('keeps the earlier messages when the latest is edited while they wait', async () => {
+      await messagesOn();
+      const t = ((await ask({ text: 'First?' })).body as ChatAskResponse).thread;
+      const now = ((await ask({ thread: t.id, text: 'Secnd?', send: 'now' })).body as ChatAskResponse).thread;
+      const edited = ((await call(editChat, 'POST', '/api/v1/chat/edit', { owner: true, body: { project: PROJECT, thread: t.id, message: now.pending!.question, text: 'Second?' } })).body as ChatAskResponse).thread;
+      expect((await job(t.id, edited.pending!.question)).prompt).toContain("## The person's question\nFirst?\n\nSecond?");
+    });
+
+    it('queues by default, and stop calls off what is waiting', async () => {
       await messagesOn();
       const t = ((await ask({ text: 'First?' })).body as ChatAskResponse).thread;
       expect(((await ask({ thread: t.id, text: 'Queued' })).body as ChatAskResponse).queued).toBe(true);

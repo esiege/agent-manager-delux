@@ -457,6 +457,8 @@ export interface ClaudeOptions {
   addDirs?: string[];
   /** Hears the reply so far as it's written (the message under way; a new message starts it over), and what the session is doing. */
   onText?: (soFar: string, doing: string | null, steps: ChatStep[]) => void;
+  /** Ends the run early: its reply isn't wanted any more. */
+  stop?: AbortSignal;
 }
 
 type ClaudeOutput = { type?: unknown; result?: unknown; session_id?: unknown; total_cost_usd?: unknown; is_error?: unknown; usage?: Record<string, unknown> };
@@ -643,6 +645,12 @@ export function runClaude(prompt: string, cwd: string, resume?: string, timeoutM
       child.kill();
       finish({ text: '', sessionId: null, usd: null, failed: `The reviewer took longer than ${timeoutMs / 60_000} minutes and was stopped` });
     }, timeoutMs);
+    const halt = () => {
+      child.kill();
+      finish({ text: '', sessionId: null, usd: null, failed: 'Stopped' });
+    };
+    if (opts.stop?.aborted) halt();
+    else opts.stop?.addEventListener('abort', halt, { once: true });
     const reader = opts.onText ? streamReader(opts.onText) : null;
     // As text, so a character split between two chunks comes whole.
     child.stdout.setEncoding('utf8');

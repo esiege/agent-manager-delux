@@ -114,9 +114,14 @@ export async function runChat(
   const askSession = askOnFirstWithRoom(ask, runs);
   const dir = chatPictureDir(question);
   const pictures = await savePictures(config, job.pictures ?? [], dir);
-  // The answer so far goes to the page while it's written.
-  const soFar = throttledText((now) => post(config, '/chat/partial', { project, thread, question, ...(JSON.parse(now) as object) }, 10_000));
-  let opts: ClaudeOptions = { ...(pictures ? { addDirs: [dir] } : {}), onText: (text, doing, steps) => soFar.push(JSON.stringify({ text, doing, steps })) };
+  // The answer so far goes to the page while it's written. The manager says when the question no longer waits
+  // (stopped, or asked again together with a later message): the session is ended, its answer isn't wanted.
+  const unwanted = new AbortController();
+  const soFar = throttledText(async (now) => {
+    const res = await post<{ ok?: boolean }>(config, '/chat/partial', { project, thread, question, ...(JSON.parse(now) as object) }, 10_000);
+    if (res?.ok === false) unwanted.abort();
+  });
+  let opts: ClaudeOptions = { stop: unwanted.signal, ...(pictures ? { addDirs: [dir] } : {}), onText: (text, doing, steps) => soFar.push(JSON.stringify({ text, doing, steps })) };
   const prompt = `${job.prompt}${pictures}\n\nYou have no shell here and report to no one: ignore any standing instruction to run commands, commit or report. Your whole reply is your answer to the person.`;
   let run = await askSession(prompt, cwd, job.resume ?? undefined, CHAT_TIMEOUT_MS, opts);
   // A Claude Code too old to stream, or refusing the streamed run's settings: answer without.
@@ -125,12 +130,16 @@ export async function runChat(
     run = await askSession(prompt, cwd, job.resume ?? undefined, CHAT_TIMEOUT_MS, opts);
   }
   // The session to resume is gone (cleaned up, or another folder): start a fresh one.
-  if (run.failed && job.resume) {
+  if (run.failed && job.resume && !unwanted.signal.aborted) {
     const fresh = await get<ChatJob>(config, `/chat/job?${new URLSearchParams({ project, thread, question, machine: config.machine, fresh: '1' })}`).catch(() => null);
     if (fresh) run = await askSession(`${fresh.prompt}${pictures}\n\nYou have no shell here and report to no one. Your whole reply is your answer to the person.`, cwd, undefined, CHAT_TIMEOUT_MS, opts);
   }
   await soFar.stop();
   if (pictures) rmSync(dir, { recursive: true, force: true });
+  if (unwanted.signal.aborted) {
+    logLine(`chat: a question about ${project} was stopped or asked again: its session was ended`);
+    return;
+  }
   if (run.failed) {
     await send({ failed: run.failed });
     return;

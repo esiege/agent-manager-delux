@@ -169,6 +169,24 @@ function placeAnswer(messages: ChatMessage[], question: string, answer: ChatMess
 /** The waiting question that is `question`: the first, or one sent alongside it. */
 const waitingFor = (t: ChatThread, question: string) => chatWaiting(t).find((p) => p.question === question) ?? null;
 
+/** Every message waiting for an answer, in the thread's order. */
+function unanswered(t: ChatThread): string[] {
+  const ids = new Set(chatWaiting(t).flatMap((p) => [...(p.also ?? []), p.question]));
+  return t.messages.filter((m) => ids.has(m.id)).map((m) => m.id);
+}
+
+/** What a waiting question asks, as one: its message with the earlier ones it covers, and the chat without those. Null when it's gone. */
+function askedTogether(t: ChatThread, p: ChatPending): { question: ChatMessage; thread: ChatThread } | null {
+  const own = t.messages.find((m) => m.id === p.question);
+  if (!own) return null;
+  const parts = t.messages.filter((m) => m === own || p.also?.includes(m.id));
+  const media = parts.flatMap((m) => m.media ?? []);
+  return {
+    question: { ...own, text: parts.map((m) => m.text).filter(Boolean).join('\n\n'), ...(media.length ? { media } : {}) },
+    thread: { ...t, messages: t.messages.filter((m) => m === own || !parts.includes(m)) },
+  };
+}
+
 /** The thread with a waiting question changed (its start noted). */
 const withWaiting = (t: ChatThread, question: string, change: Partial<ChatPending>): ChatThread =>
   t.pending?.question === question
@@ -702,19 +720,10 @@ interface Dispatched {
 
 /**
  * Adds the question to the thread and sends it: to a PC's inbox, or to wait for the cloud (the page asks
- * POST /chat/cloud). Throws when nothing can answer it. Saves nothing: the caller does.
+ * POST /chat/cloud). Its answer covers the messages in `also` too. Throws when nothing can answer it. Saves nothing: the caller does.
  */
-async function dispatch(ctx: Ctx, project: string, thread: ChatThread, question: ChatMessage, where: ChatWhere, alongside = false): Promise<Dispatched> {
-  const sent = await dispatchFirst(ctx, project, thread, question, where);
-  if (!alongside) return sent;
-  // Sent while another waits: it waits beside it, and the session that answered last stays the one a follow-up resumes.
-  return {
-    ...sent,
-    thread: { ...sent.thread, pending: thread.pending, alongside: [...(thread.alongside ?? []), sent.thread.pending!], failed: thread.failed, sessionId: thread.sessionId, machine: thread.machine },
-  };
-}
-
-async function dispatchFirst(ctx: Ctx, project: string, thread: ChatThread, question: ChatMessage, where: ChatWhere): Promise<Dispatched> {
+async function dispatch(ctx: Ctx, project: string, thread: ChatThread, question: ChatMessage, where: ChatWhere, also: string[] = []): Promise<Dispatched> {
+  const joined = also.length ? { also } : {};
   const now = ctx.now();
   const at = now.toISOString();
   const agent = where === 'cloud' ? null : await answerer(ctx, project, thread.machine);
@@ -729,7 +738,7 @@ async function dispatchFirst(ctx: Ctx, project: string, thread: ChatThread, ques
       thread: {
         ...thread,
         messages: [...thread.messages, question],
-        pending: { question: question.id, askedAt: at, machine: CHAT_CLOUD, agentId: '', messageId: '', startedAt: null, cloud: true },
+        pending: { question: question.id, ...joined, askedAt: at, machine: CHAT_CLOUD, agentId: '', messageId: '', startedAt: null, cloud: true },
         failed: null,
         updatedAt: at,
         sessionId: null,
@@ -760,7 +769,7 @@ async function dispatchFirst(ctx: Ctx, project: string, thread: ChatThread, ques
     thread: {
       ...thread,
       messages: [...thread.messages, question],
-      pending: { question: question.id, askedAt: at, machine: agent.machine, agentId: agent.id, messageId: message.id, startedAt: null },
+      pending: { question: question.id, ...joined, askedAt: at, machine: agent.machine, agentId: agent.id, messageId: message.id, startedAt: null },
       failed: null,
       updatedAt: at,
       ...(samePc ? {} : { sessionId: null, machine: null }),
@@ -801,7 +810,7 @@ async function saveAndDrain(ctx: Ctx, found: TaskProject, thread: ChatThread): P
   return sent.thread;
 }
 
-/** POST /api/v1/chat {"project","thread"?,"text"}: the person asks; the question goes to a PC's inbox, or the cloud. While one waits, it's queued. */
+/** POST /api/v1/chat {"project","thread"?,"text"}: the person asks; the question goes to a PC's inbox, or the cloud. While one waits, it's queued, or with send "now" joins it. */
 export const askChat: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const raw = (readJson(req, MAX_BODY) ?? {}) as Record<string, unknown>;
@@ -823,12 +832,17 @@ export const askChat: Handler = async (req, ctx) => {
   const text = maskSecrets(input.text);
   const where = input.where ?? 'auto';
   if (thread.pending && raw.send === 'now') {
-    if ((thread.alongside ?? []).length >= CHAT_LIMITS.alongside) throw new HttpError(409, `${CHAT_LIMITS.alongside + 1} questions are waiting already: wait for an answer, or queue this one`);
     const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', text, at, by: owner.login, ...(media.length ? { media } : {}) };
-    const sent = await dispatch(ctx, found.project, thread, question, where, true);
+    // It joins what's waiting: the answer starts over with every message, and the one under way is dropped when it comes.
+    // A session already at work may still be writing to its conversation, so the new one starts fresh, from the chat so far.
+    const waiting = chatWaiting(thread);
+    const base: ChatThread = { ...thread, pending: null, alongside: [], ...(waiting.some((p) => p.startedAt) ? { sessionId: null } : {}) };
+    const sent = await dispatch(ctx, found.project, base, question, where, unanswered(thread));
+    await callOff(ctx, thread, at, 'Asked again with a message sent after it');
     await ctx.store.putTaskProject(withThread(found, sent.thread));
     if (sent.message) await ctx.store.putMessage(sent.message);
-    return ok({ thread: sent.thread, delivery: `Sent now, answered alongside the question waiting. ${sent.delivery}`, ...(sent.cloud ? { cloud: true } : {}) } satisfies ChatAskResponse, 201);
+    await dropPartial(ctx, found.project, waiting.map((p) => p.question));
+    return ok({ thread: sent.thread, delivery: `Sent now: one answer covers it and what was waiting. ${sent.delivery}`, ...(sent.cloud ? { cloud: true } : {}) } satisfies ChatAskResponse, 201);
   }
   if (thread.pending) {
     const queue = thread.queue ?? [];
@@ -855,11 +869,11 @@ function stopped(thread: ChatThread, at: string): ChatThread {
 }
 
 /** The inbox message carrying a question no PC picked up yet is called off. */
-async function callOff(ctx: Ctx, thread: ChatThread, at: string): Promise<void> {
+async function callOff(ctx: Ctx, thread: ChatThread, at: string, reason = 'Stopped on the Chat tab'): Promise<void> {
   for (const p of chatWaiting(thread)) {
     if (!p.messageId || p.startedAt) continue;
     const m = await ctx.store.getMessage(p.machine, p.messageId);
-    if (m?.status === 'pending') await ctx.store.putMessage({ ...m, status: 'failed', doneAt: at, reason: 'Stopped on the Chat tab' });
+    if (m?.status === 'pending') await ctx.store.putMessage({ ...m, status: 'failed', doneAt: at, reason });
   }
 }
 
@@ -954,7 +968,10 @@ export const editChat: Handler = async (req, ctx) => {
     held: [...(thread.held ?? []), ...thread.messages.slice(index).flatMap((m) => m.media ?? [])].filter((m) => !media.some((x) => x.id === m.id)).slice(-CHAT_LIMITS.pictures * 4),
   };
   const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', text: maskSecrets(input.text), at, by: owner.login, ...(media.length ? { media } : {}) };
-  const sent = await dispatch(ctx, found.project, back, question, input.where ?? 'auto');
+  // Rewritten while it waited together with earlier messages: the answer still covers those.
+  const waited = unanswered(thread);
+  const also = waited.includes(input.message) ? waited.filter((id) => back.messages.some((m) => m.id === id)) : [];
+  const sent = await dispatch(ctx, found.project, back, question, input.where ?? 'auto', also);
   await ctx.store.putTaskProject(withThread(found, sent.thread));
   if (sent.message) await ctx.store.putMessage(sent.message);
   return ok({ thread: sent.thread, delivery: sent.delivery, ...(sent.cloud ? { cloud: true } : {}) } satisfies ChatAskResponse);
@@ -984,8 +1001,9 @@ export const answerCloud: Handler = async (req, ctx) => {
   const p = asked ? waitingFor(thread, asked) : thread.pending;
   if (!p?.cloud) throw new HttpError(409, 'This chat has no question waiting in the cloud');
   if (p.startedAt) throw new HttpError(409, 'The cloud is already answering this question');
-  const question = thread.messages.find((m) => m.id === p.question);
-  if (!question) throw new HttpError(409, 'The question waiting is gone');
+  const asks = askedTogether(thread, p);
+  if (!asks) throw new HttpError(409, 'The question waiting is gone');
+  const { question } = asks;
   const key = await cloudKey(ctx);
   const started = ctx.now();
   await ctx.store.putTaskProject(withThread(found, withWaiting(thread, p.question, { startedAt: started.toISOString() })));
@@ -993,7 +1011,7 @@ export const answerCloud: Handler = async (req, ctx) => {
   if (!key) reply = { text: null, failed: 'The cloud needs an API key: set one in Settings on the Chat tab' };
   else {
     const settings = await chatSettings(ctx);
-    const extra = await questionContext(ctx, found.project, thread, question);
+    const extra = await questionContext(ctx, found.project, asks.thread, question);
     const facts = (await promptFacts(ctx, found.project, settings, started.getTime())) + extra.text;
     const { pictures, note } = await cloudPictures(ctx, extra.pictures);
     const soFar = throttledText((now) => {
@@ -1001,7 +1019,7 @@ export const answerCloud: Handler = async (req, ctx) => {
       return putPartial(ctx, found.project, question.id, text, !text && steps.length ? 'Thinking' : null, steps);
     });
     try {
-      reply = await chatCloud.ask(key.key, chatPrompt(found.project, thread, question, facts, false, started.toISOString(), true, settings) + note, can(settings, 'loop-instructions'), pictures, (text, steps) => soFar.push(JSON.stringify({ text, steps })));
+      reply = await chatCloud.ask(key.key, chatPrompt(found.project, asks.thread, question, facts, false, started.toISOString(), true, settings) + note, can(settings, 'loop-instructions'), pictures, (text, steps) => soFar.push(JSON.stringify({ text, steps })));
     } finally {
       await soFar.stop();
     }
@@ -1172,18 +1190,19 @@ export const chatJob: Handler = async (req, ctx) => {
   const named = params.get('question')?.trim();
   const p = named ? waitingFor(thread, named) : thread.pending;
   if (!p) throw new HttpError(409, 'This chat has no question waiting');
-  const question = thread.messages.find((m) => m.id === p.question);
-  if (!question) throw new HttpError(409, 'The question waiting is gone');
+  const asks = askedTogether(thread, p);
+  if (!asks) throw new HttpError(409, 'The question waiting is gone');
+  const { question } = asks;
   const machine = params.get('machine')?.trim() || p.machine;
   // fresh=1: the session to resume couldn't be, so the PC starts a new one. One sent alongside another always starts fresh: that session is busy.
   const first = p === thread.pending;
   const resume = first && !params.get('fresh') && thread.sessionId && thread.machine === machine ? thread.sessionId : null;
   const settings = await chatSettings(ctx);
-  const extra = await questionContext(ctx, found.project, thread, question);
+  const extra = await questionContext(ctx, found.project, asks.thread, question);
   const facts = (await promptFacts(ctx, found.project, settings, ctx.now().getTime())) + extra.text;
   const pictures = extra.pictures.map(({ stored: _s, ...p }) => p);
   const body: ChatJob = {
-    prompt: chatPrompt(found.project, thread, question, facts, resume !== null, ctx.now().toISOString(), false, settings),
+    prompt: chatPrompt(found.project, asks.thread, question, facts, resume !== null, ctx.now().toISOString(), false, settings),
     resume,
     ...(await reviewerRunsOn(ctx, machine)),
     ...(pictures.length ? { pictures } : {}),
