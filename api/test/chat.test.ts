@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatChange, type ChatStopResponse, type ChatTaskChange, type ChatJob, type ChatThread, type ChatResponse, type CreateKeyResponse, type InboxResponse, type ChatChangeResponse, type ChatMediaResponse, type ChatPartialResponse, type ChatUnreadResponse, type FeedbackMedia, type TaskMediaResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
-import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatCloud, chatJob, chatMedia, chatPartial, chatPartialText, chatText, deleteChat, editChat, listChats, seenChat, sendQueuedChat, setChatKey, setChatSettings, stopChat, unqueueChat, unreadChats } from '../src/handlers/chat';
+import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatCloud, chatJob, chatMedia, chatPartial, chatPartialText, chatText, deleteChat, editChat, listChats, nameChat, seenChat, sendQueuedChat, setChatKey, setChatSettings, stopChat, unqueueChat, unreadChats } from '../src/handlers/chat';
 import { startLoopRun, updateLoop } from '../src/handlers/loops';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
@@ -710,6 +710,65 @@ describe('chat', () => {
       } finally {
         chatCloud.ask = realAsk;
       }
+    });
+  });
+
+  describe('renaming', () => {
+    const rename = (thread: string, where?: string) => call(nameChat, 'POST', '/api/v1/chat/name', { owner: true, body: { project: PROJECT, thread, ...(where ? { where } : {}) } });
+    const named = (thread: string, question: string, body: Record<string, unknown>) =>
+      call(answerChat, 'POST', '/api/v1/chat/answer', { key, body: { project: PROJECT, thread, question, machine: 'pc', ...body } });
+    const first = async () => (await chats()).threads[0]!;
+
+    it('has a PC read the whole chat and name it, with a question still waiting', async () => {
+      await messagesOn();
+      const long = `Goal: ${'word '.repeat(4000)}THE END`;
+      const t = ((await ask({ text: long })).body as ChatAskResponse).thread;
+      await collect(true);
+      const before = await first();
+      expect((await rename(t.id)).status).toBe(200);
+      const naming = (await first()).naming!;
+      expect(naming.machine).toBe('pc');
+      // Pressed again, it's still the one.
+      await rename(t.id);
+      const orders = (await collect(true)).filter((m) => m.chat!.question === naming.id);
+      expect(orders).toHaveLength(1);
+      await call(ackMessage, 'POST', '/api/v1/inbox/ack', { key, body: { id: orders[0]!.id, machine: 'pc', status: 'delivered' } });
+
+      const job = (await call(chatJob, 'GET', `/api/v1/chat/job?${new URLSearchParams({ project: PROJECT, thread: t.id, question: naming.id, machine: 'pc', files: '1' })}`, { key })).body as ChatJob;
+      expect(job.resume).toBeNull();
+      expect(job.prompt).toContain('THE END');
+      // agentctl ends a session whose text so far isn't wanted.
+      expect((await call(chatPartial, 'POST', '/api/v1/chat/partial', { key, body: { project: PROJECT, thread: t.id, question: naming.id, text: 'Fri' } })).body).toEqual({ ok: true });
+      expect((await named(t.id, naming.id, { text: '**"Friends test 2 on Steam."**', sessionId: 'abcd1234-ef' })).status).toBe(200);
+      expect(await first()).toEqual({ ...before, title: 'Friends test 2 on Steam', naming: null, nameFailed: null });
+    });
+
+    it('keeps the old name when none comes, and says why', async () => {
+      await messagesOn();
+      const t = ((await ask({ text: 'Where is it at?' })).body as ChatAskResponse).thread;
+      await rename(t.id);
+      await named(t.id, (await first()).naming!.id, { failed: 'Out of room' });
+      expect(await first()).toMatchObject({ title: 'Where is it at?', naming: null, nameFailed: 'Out of room', failed: null });
+      await rename(t.id);
+      const order = (await collect(true)).find((m) => m.chat!.question.startsWith('name-') && m.chat!.question !== t.pending!.question)!;
+      expect(order).toBeTruthy();
+      clock = new Date(clock.getTime() + 6 * 60_000);
+      expect((await first()).nameFailed).toContain('gave no name');
+    });
+
+    it('names it in the cloud when no PC can, and needs one or the other', async () => {
+      await messagesOn();
+      const t = ((await ask({ text: 'Where is it at?' })).body as ChatAskResponse).thread;
+      expect((await rename(t.id, 'cloud')).status).toBe(409);
+      const realAsk = chatCloud.ask;
+      try {
+        chatCloud.ask = async () => ({ text: 'UI story progress', failed: null });
+        ctx.env.ANTHROPIC_API_KEY = 'sk-ant-test';
+        expect(((await rename(t.id, 'cloud')).body as { thread: ChatThread }).thread).toMatchObject({ title: 'UI story progress', naming: null });
+      } finally {
+        chatCloud.ask = realAsk;
+      }
+      expect((await call(nameChat, 'POST', '/api/v1/chat/name', { key, body: { project: PROJECT, thread: t.id } })).status).toBeGreaterThanOrEqual(401);
     });
   });
 

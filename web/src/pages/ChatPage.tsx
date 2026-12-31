@@ -91,6 +91,7 @@ import {
   IconRocket,
   IconSend,
   IconSettings,
+  IconSparkles,
   IconTrash,
   IconX,
 } from '@tabler/icons-react';
@@ -1470,8 +1471,17 @@ export function ChatPage() {
   threadNow.current = thread?.id ?? null;
   const chain = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
-    setWaiting(threads.some((t) => chatWaiting(t).length > 0));
+    setWaiting(threads.some((t) => t.naming || chatWaiting(t).length > 0));
   }, [threads]);
+  // Chats being renamed, from the click until a poll says how it went.
+  const [renaming, setRenaming] = useState<Record<string, 'asked' | 'answered'>>({});
+  const namingBefore = useRef(new Set<string>());
+  useEffect(() => {
+    setRenaming((prev) => Object.fromEntries(Object.entries(prev).filter(([, s]) => s === 'asked')));
+    const polled = data?.threads ?? [];
+    for (const t of polled) if (!t.naming && t.nameFailed && namingBefore.current.has(t.id)) notifyError(new Error(t.nameFailed), 'Couldn’t rename the chat');
+    namingBefore.current = new Set(polled.filter((t) => t.naming).map((t) => t.id));
+  }, [data]);
 
   // No project picked yet: the one with the latest session.
   useEffect(() => {
@@ -1695,6 +1705,21 @@ export function ChatPage() {
   const settingsAt = data?.settings?.updatedAt;
   useEffect(() => setAutoMine(null), [settingsAt]);
 
+  const rename = async (t: ChatThread) => {
+    if (!project) return;
+    setRenaming((prev) => ({ ...prev, [t.id]: 'asked' }));
+    try {
+      await api.nameChat(project, t.id, where);
+      // A failure in the cloud comes with the next poll, as a PC's does.
+      namingBefore.current.add(t.id);
+      setRenaming((prev) => ({ ...prev, [t.id]: 'answered' }));
+      refresh();
+    } catch (e) {
+      setRenaming(({ [t.id]: _gone, ...rest }) => rest);
+      notifyError(e, 'Couldn’t rename the chat');
+    }
+  };
+
   const remove = async (t: ChatThread) => {
     if (!project) return;
     try {
@@ -1762,6 +1787,18 @@ export function ChatPage() {
               {chatWaiting(t).length ? 'Waiting for an answer…' : ago(t.updatedAt)}
             </Text>
           </UnstyledButton>
+          <Tooltip label={t.naming || renaming[t.id] ? 'Reading the chat to name it…' : 'Rename: Claude reads the whole chat and names it'}>
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size="sm"
+              aria-label={`Rename the chat "${t.title}"`}
+              loading={!!t.naming || !!renaming[t.id]}
+              onClick={() => void rename(t)}
+            >
+              <IconSparkles size={14} />
+            </ActionIcon>
+          </Tooltip>
           <Tooltip label="Delete this chat">
             <ActionIcon variant="subtle" color="gray" size="sm" aria-label={`Delete the chat "${t.title}"`} onClick={() => void remove(t)}>
               <IconTrash size={14} />

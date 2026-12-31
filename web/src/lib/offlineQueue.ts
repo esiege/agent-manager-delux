@@ -88,7 +88,7 @@ export function isQueuedOffline(e: unknown): e is QueuedOfflineError {
 const NEVER_KEPT = [
   /^\/assets(\?|$)/, // starts an upload whose parts follow
   /^\/assets\/(part|done|version|drive\/sync)/,
-  /^\/chat\/(media|stop)/,
+  /^\/chat\/(media|stop|name)/,
   /^\/keys(\?|$)/, // a new key is shown only once
   /^\/bottlenecks(\?|$)/, // runs a report and shows it
   /^\/tests\/describe/,

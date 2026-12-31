@@ -118,7 +118,7 @@ You can change how a loop works from here too. Say what you want in your own wor
 
 ![A chat answer with a loop's new instructions: the lines taken out in red, the lines added in green, and a badge that says the change was applied.](Docs/screenshots/v2/chat/chat-change-loop.png)
 
-Each question goes to one of your PCs that has a session of the project, where a fresh Claude Code session answers it, so your working agents aren't interrupted. That session can only read your files. Ask a follow-up in the same chat and it keeps the thread. Each project keeps its latest 20 chats. That PC needs messages turned on.
+Each question goes to one of your PCs that has a session of the project, where a fresh Claude Code session answers it, so your working agents aren't interrupted. That session can only read your files. Ask a follow-up in the same chat and it keeps the thread. The sparkle button beside a chat has Claude read all of it and give it a short name. Each project keeps its latest 20 chats. That PC needs messages turned on.
 
 </details>
 
