@@ -160,6 +160,7 @@ export interface Store {
   putAgent(agent: Agent): Promise<void>;
   /** Agents whose lastSeen is at or after `since` (ISO time). */
   listAgentsSeenSince(since: string): Promise<Agent[]>;
+  /** A PC's agents of a kind. In Cosmos: those seen in the last month, or not stopped. */
   listAgentsOn(machine: string, kind: AgentKind): Promise<Agent[]>;
   listChildren(parentId: string): Promise<Agent[]>;
 

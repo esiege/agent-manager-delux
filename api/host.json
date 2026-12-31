@@ -1,7 +1,15 @@
 {
   "version": "2.0",
   "logging": {
+    "logLevel": {
+      "default": "Warning",
+      "Host.Results": "Information",
+      "Host.Aggregator": "None",
+      "Function": "Warning",
+      "Microsoft.Azure.WebJobs.Script.Diagnostics.HealthChecks": "None"
+    },
     "applicationInsights": {
+      "enablePerformanceCountersCollection": false,
       "samplingSettings": {
         "isEnabled": true,
         "excludedTypes": "Request"
