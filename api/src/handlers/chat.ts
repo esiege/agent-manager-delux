@@ -1411,6 +1411,14 @@ const CLOUD_RULES = RULES.replace(
   ' (you can\'t see the project\'s files from here; if the question needs them, say so: a PC with a session of the project can answer it)',
 ).replace(/You change nothing and run nothing: you can only read \(Read, Grep, Glob\)\./, 'You change nothing and run nothing.');
 
+/** How the person gets a task going: without it the chat gave them messages to paste into sessions. */
+const START_RULE =
+  `- The person can start a task themselves: "Start task" on the task's page (its badge opens it) opens a new session on one of their PCs that does ` +
+  `that task and nothing else, with no loop involved. So when an open task should be worked on now, name it by its tag and say to press Start task. Don't tell ` +
+  `them to paste a message into a session, or write one for them to paste, for work a task covers: if the task lacks something the session needs, that ` +
+  `belongs in the task. If a session or loop is on it already, say so instead: starting it again would have two doing the same work. You can't press it ` +
+  `yourself, and adding or changing a task doesn't start it. If the button is off, it says why.`;
+
 const LOOP_INSTRUCTIONS_RULE =
   `- You may change a loop's instructions: the person turned that on. Do it only when they ask for a change, or agree to one you suggested; ` +
   `when unsure what they want, ask first. To change them, say in a line or two what you changed, then end your answer with the loop's ` +
@@ -1524,6 +1532,7 @@ function chatRules(cloud: boolean, settings: ChatSettings, stores: boolean): str
   const lines = [cloud ? CLOUD_RULES : RULES];
   lines.push(can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : OFF_RULE("change a loop's instructions", CHAT_CAPABILITY_INFO['loop-instructions'].title));
   lines.push(tasksRule(settings) || OFF_RULE('add or change tasks', CHAT_CAPABILITY_INFO.tasks.title));
+  lines.push(START_RULE);
   lines.push(EFFORT_RULE);
   if (tasksRule(settings)) lines.push(SAVING_RULE);
   lines.push(can(settings, 'connectors') ? CONNECTORS_RULE : OFF_RULE('add a skill, a plugin or an MCP server', CHAT_CAPABILITY_INFO.connectors.title));
@@ -1545,7 +1554,8 @@ export function chatPrompt(project: string, thread: ChatThread, question: ChatMe
   const stores = aboutStores(settings, thread, question);
   // A resumed session has the rules from its start: those turned on since come again.
   const pics = cloud ? ': they come with this message' : ': agentctl adds where they are, below';
-  if (resumed) return `${capabilityRules(settings, stores)}${state}\n\n## The person's next question\n${withPictures(question, pics)}`;
+  // Starting tasks comes every time: a session from before that rule never had it.
+  if (resumed) return `${capabilityRules(settings, stores)}## Starting tasks\n${START_RULE}\n\n${state}\n\n## The person's next question\n${withPictures(question, pics)}`;
   const earlier = thread.messages.filter((m) => m.id !== question.id).slice(-HISTORY);
   const history = earlier.length
     ? `\n\n## The chat so far\n${earlier.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${withPictures(m, ', which you saw then')}${changesNote(m)}`).join('\n\n')}`

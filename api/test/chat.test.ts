@@ -73,6 +73,7 @@ describe('chat', () => {
 
     const job = (await call(chatJob, 'GET', `/api/v1/chat/job?project=${encodeURIComponent(PROJECT)}&thread=${thread.id}&machine=pc`, { key })).body as ChatJob;
     expect(job.resume).toBeNull();
+    expect(job.prompt).toContain('say to press Start task');
     expect(job.prompt).toContain('[[task:T-1]] Inventory UI');
     expect(job.prompt).toContain(`[[agent:${SESSION}]] "Beaverlogger" on pc: working`);
     expect(job.prompt).toContain("## The person's question\nWhere is the UI story at?");
@@ -95,6 +96,7 @@ describe('chat', () => {
     const next = (await call(chatJob, 'GET', `/api/v1/chat/job?project=${encodeURIComponent(PROJECT)}&thread=${thread.id}&machine=pc`, { key })).body as ChatJob;
     expect(next.resume).toBe('abcd1234-ef');
     expect(next.prompt).not.toContain('## Rules');
+    expect(next.prompt).toContain('say to press Start task');
     expect(next.prompt).toContain("## The person's next question\nWho is on it?");
     expect(again.thread.messages).toHaveLength(3);
 
