@@ -352,6 +352,8 @@ function Batch({ b, view, run }: { b: YouTubeBatchView; view: YouTubeBatchesView
   const waiting = b.state === 'running' && !now && (view.today.waitUntil !== null || view.today.count >= view.today.most);
   // The uploader reports every half minute; while it waits, every five.
   const quiet = b.state === 'running' && Date.parse(view.now) - Date.parse(b.seenAt ?? b.createdAt) > 12 * 60_000;
+  // Nothing has begun: the PC picks a batch up at its next heartbeat, then sends its first part.
+  const starting = b.state === 'running' && !now && !waiting && !quiet && b.items.every((i) => i.status === 'queued');
   const [color, label] = STATE[b.state];
   const act = (action: YouTubeBatchControl['action'], failedWhat: string) => void run(() => api.controlYouTubeBatch({ id: b.id, action }), failedWhat);
   return (
@@ -359,7 +361,7 @@ function Batch({ b, view, run }: { b: YouTubeBatchView; view: YouTubeBatchesView
       <Stack gap="xs">
         <Group justify="space-between" wrap="wrap">
           <Group gap="xs">
-            <Badge color={waiting ? 'gray' : color}>{waiting ? 'Waiting for tomorrow' : label}</Badge>
+            <Badge color={waiting ? 'gray' : color}>{waiting ? 'Waiting for tomorrow' : starting ? 'Starting' : label}</Badge>
             <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
               {b.folder} on {b.machine}
             </Text>
@@ -394,15 +396,28 @@ function Batch({ b, view, run }: { b: YouTubeBatchView; view: YouTubeBatchesView
             )}
           </Group>
         </Group>
-        <Progress value={(bytes / Math.max(1, b.bytes)) * 100} color={failed.length ? 'orange' : undefined} />
+        <Progress
+          value={starting ? 100 : (bytes / Math.max(1, b.bytes)) * 100}
+          animated={starting}
+          color={starting ? 'gray' : failed.length ? 'orange' : undefined}
+          aria-label={starting ? 'Starting' : 'The whole batch'}
+        />
         <Text size="sm">
           {done} of {b.count} uploaded, {size(bytes)} of {size(b.bytes)} · {YOUTUBE_PRIVACY_LABEL[b.settings.privacy]} on {b.channel}
           {b.settings.playlist ? ` · in ${b.settings.playlist.title}` : ''}
         </Text>
-        {now && b.state === 'running' && (
-          <Text size="sm" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
-            Now: {now.title}, {Math.round((now.sent / now.bytes) * 100)}% of {size(now.bytes)}
+        {starting && (
+          <Text size="sm" c="dimmed">
+            Waiting for {b.machine} to start. The first progress shows within a minute or two.
           </Text>
+        )}
+        {now && b.state === 'running' && (
+          <Stack gap={4}>
+            <Text size="sm" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+              Now: {now.title}, {Math.round((now.sent / now.bytes) * 100)}% of {size(now.bytes)}
+            </Text>
+            <Progress size="xs" value={(now.sent / now.bytes) * 100} aria-label="This video" />
+          </Stack>
         )}
         {waiting && (
           <Text size="sm" c="dimmed">
