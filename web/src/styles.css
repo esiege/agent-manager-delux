@@ -3501,7 +3501,7 @@ button.am-review-row:hover {
   box-shadow: var(--mantine-shadow-sm);
 }
 .am-chat-bubble,
-.am-chat-steps {
+.am-chat-working {
   min-width: 0;
   max-width: 85%;
 }
@@ -3511,10 +3511,6 @@ button.am-review-row:hover {
 .am-chat-bubble pre {
   max-width: 100%;
   overflow-x: auto;
-}
-.am-chat-steps pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .am-chat-change-title {
   flex: 1 1 12em;
@@ -3546,7 +3542,7 @@ button.am-review-row:hover {
     grid-template-columns: minmax(0, 1fr);
   }
   .am-chat-bubble,
-  .am-chat-steps {
+  .am-chat-working {
     max-width: 100%;
   }
   .am-chat-bubble[data-mine] {
@@ -3565,15 +3561,12 @@ button.am-review-row:hover {
   }
 }
 
-/* Chat: the steps on the way to an answer, compact. */
-.am-chat-steps .mantine-Accordion-item {
-  border-color: var(--mantine-color-default-border);
-}
-.am-chat-steps .mantine-Accordion-label {
-  padding-block: 4px;
-}
-.am-chat-steps .mantine-Accordion-content {
-  padding-top: 0;
+/* Chat: the bar under an answer being written. */
+.am-chat-working {
+  height: 34px;
+  padding-inline: var(--mantine-spacing-sm);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
 }
 
 @media (hover: hover) {

@@ -344,7 +344,10 @@ export interface ChatEditInput {
   media?: FeedbackMedia[];
 }
 
-/** POST /api/v1/chat/unqueue {"project","thread","id"}: takes a queued message out. */
+/**
+ * POST /api/v1/chat/unqueue {"project","thread","id"}: takes a queued message out.
+ * POST /api/v1/chat/send-queued, the same body: sends it now, joining the question waiting. Both answer 409 once it's gone out.
+ */
 export interface ChatUnqueueInput {
   project: string;
   thread: string;

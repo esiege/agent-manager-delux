@@ -572,6 +572,12 @@ export class MemoryStore implements Store {
     this.taskProjects.set(project.id, structuredClone(project));
     this.save();
   }
+  async updateTaskProject(id: string, change: (current: TaskProject) => TaskProject | null) {
+    const current = this.taskProjects.get(id);
+    const next = current ? change(structuredClone(current)) : null;
+    if (next) await this.putTaskProject(next);
+    return next;
+  }
   async listTaskProjects() {
     return structuredClone([...this.taskProjects.values()]);
   }

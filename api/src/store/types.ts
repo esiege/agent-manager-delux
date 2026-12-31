@@ -252,6 +252,11 @@ export interface Store {
   /** Each project's comments and reviews on the Tasks tab, one document per project. */
   getTaskProject(id: string): Promise<TaskProject | null>;
   putTaskProject(project: TaskProject): Promise<void>;
+  /**
+   * Changes the document as it is now, so a save going on at the same time isn't written over: `change` runs again
+   * when another got in first, so it must do nothing else. It returns null to change nothing. Resolves to what was saved, or null.
+   */
+  updateTaskProject(id: string, change: (current: TaskProject) => TaskProject | null): Promise<TaskProject | null>;
   listTaskProjects(): Promise<TaskProject[]>;
 
   getLoop(id: string): Promise<Loop | null>;

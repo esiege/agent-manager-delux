@@ -156,6 +156,9 @@ const CONTAINERS = {
   bottlenecks: { partitionKey: '/id' },
 } as const;
 
+/** How often updateTaskProject tries again when other saves keep getting in first. */
+const UPDATE_ATTEMPTS = 10;
+
 /** How many parts listWorkEvents reads its period in at once. */
 const WORK_READ_PARTS = 4;
 
@@ -634,6 +637,21 @@ export class CosmosStore implements Store {
   }
   async putTaskProject(project: TaskProject) {
     await (await this.c('taskProjects')).items.upsert(project);
+  }
+  async updateTaskProject(id: string, change: (current: TaskProject) => TaskProject | null) {
+    const item = (await this.c('taskProjects')).item(id, id);
+    for (let attempt = 1; ; attempt++) {
+      const { resource, etag } = await item.read<TaskProject & Record<string, unknown>>();
+      const next = resource ? change(clean<TaskProject>(resource)) : null;
+      if (!next) return null;
+      try {
+        await item.replace(next, { accessCondition: { type: 'IfMatch', condition: etag } });
+        return next;
+      } catch (e) {
+        // 412: another save got in between; read it again and change that.
+        if ((e as { code?: number }).code !== 412 || attempt >= UPDATE_ATTEMPTS) throw e;
+      }
+    }
   }
   listTaskProjects() {
     return this.query<TaskProject>('taskProjects', 'SELECT TOP 500 * FROM c', []);

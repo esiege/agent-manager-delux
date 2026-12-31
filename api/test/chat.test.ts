@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatChange, type ChatStopResponse, type ChatTaskChange, type ChatJob, type ChatThread, type ChatResponse, type CreateKeyResponse, type InboxResponse, type ChatChangeResponse, type ChatMediaResponse, type ChatPartialResponse, type ChatUnreadResponse, type FeedbackMedia, type TaskMediaResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
-import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatCloud, chatJob, chatMedia, chatPartial, chatPartialText, chatText, deleteChat, editChat, listChats, seenChat, setChatKey, setChatSettings, stopChat, unqueueChat, unreadChats } from '../src/handlers/chat';
+import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatCloud, chatJob, chatMedia, chatPartial, chatPartialText, chatText, deleteChat, editChat, listChats, seenChat, sendQueuedChat, setChatKey, setChatSettings, stopChat, unqueueChat, unreadChats } from '../src/handlers/chat';
 import { startLoopRun, updateLoop } from '../src/handlers/loops';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
@@ -190,6 +190,58 @@ describe('chat', () => {
       const job = (await call(chatJob, 'GET', `/api/v1/chat/job?project=${encodeURIComponent(PROJECT)}&thread=${t.id}&machine=pc`, { key })).body as ChatJob;
       expect(job.resume).toBe('abcd1234-ef');
       expect(job.prompt).toContain("## The person's next question\nTwo?\n\nFour?");
+    });
+
+    const queued = (handler: Handler, thread: string, id: string) => call(handler, 'POST', '/api/v1/chat/queued', { owner: true, body: { project: PROJECT, thread, id } });
+
+    it('keeps a message out of the queue when it is taken out while the answer is being saved', async () => {
+      const t = await first();
+      const q = ((await ask({ thread: t.id, text: 'Two?' })).body as ChatAskResponse).thread.queue![0]!;
+      // The answer has read the chat, and is still being put together when the person takes the message out.
+      const read = ctx.store.getChatSettings.bind(ctx.store);
+      let out = 0;
+      ctx.store.getChatSettings = async () => {
+        if (!out) out = (await queued(unqueueChat, t.id, q.id)).status;
+        return read();
+      };
+      const after = ((await answer(t.id, t.pending!.question, 'One.')).body as { thread: ChatThread }).thread;
+      expect(out).toBe(200);
+      expect(after.messages.map((m) => m.text)).toEqual(['One?', 'One.']);
+      expect(after).toMatchObject({ pending: null, queue: [] });
+      expect((await queued(unqueueChat, t.id, q.id)).status).toBe(409);
+    });
+
+    it('sends the queue once when the chat changes just before the save', async () => {
+      const t = await first();
+      const two = ((await ask({ thread: t.id, text: 'Two?' })).body as ChatAskResponse).thread.queue![0]!;
+      await ask({ thread: t.id, text: 'Three?' });
+      const update = ctx.store.updateTaskProject.bind(ctx.store);
+      ctx.store.updateTaskProject = async (id, change) => {
+        ctx.store.updateTaskProject = update;
+        await queued(unqueueChat, t.id, two.id);
+        return update(id, change);
+      };
+      const after = ((await answer(t.id, t.pending!.question, 'One.')).body as { thread: ChatThread }).thread;
+      expect(after.messages.map((m) => m.text)).toEqual(['One?', 'One.', 'Three?']);
+      expect((await collect(true)).filter((m) => m.chat!.question === after.messages[2]!.id)).toHaveLength(1);
+    });
+
+    it('sends a queued message now: it joins the question waiting, and the rest stay queued', async () => {
+      const t = await first();
+      await ask({ thread: t.id, text: 'Two?' });
+      const q = ((await ask({ thread: t.id, text: 'Three?' })).body as ChatAskResponse).thread.queue!;
+      const res = await queued(sendQueuedChat, t.id, q[1]!.id);
+      expect(res.status).toBe(201);
+      const now = (res.body as ChatAskResponse).thread;
+      expect(now.messages.map((m) => m.text)).toEqual(['One?', 'Three?']);
+      expect(now.queue!.map((x) => x.text)).toEqual(['Two?']);
+      expect(now.pending).toMatchObject({ question: now.messages[1]!.id, also: [t.pending!.question] });
+      // The first question's inbox message is called off: only the joined one goes out.
+      expect((await collect(true)).map((m) => m.chat!.question)).toEqual([now.pending!.question]);
+      expect((await answer(t.id, t.pending!.question, 'Late.')).status).toBe(409);
+      expect((await queued(sendQueuedChat, t.id, q[1]!.id)).status).toBe(409);
+      const after = ((await answer(t.id, now.pending!.question, 'Both.')).body as { thread: ChatThread }).thread;
+      expect(after.messages.map((m) => m.text)).toEqual(['One?', 'Three?', 'Both.', 'Two?']);
     });
 
     it('stops a question: the queue comes back and a late answer is dropped', async () => {

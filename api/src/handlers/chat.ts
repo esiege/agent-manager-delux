@@ -872,28 +872,62 @@ async function fromQueue(ctx: Ctx, project: string, queue: ChatQueued[]): Promis
   return { question: { id: randomUUID().slice(0, 8), role: 'user', ...kept, at: last.at, by: last.by, ...(media.length ? { media } : {}) }, where: last.where, spent: alone ? [] : queue };
 }
 
-/** The thread, its question settled: with the queue sent as the next question, if it has one. Saves it. */
-async function saveAndDrain(ctx: Ctx, found: TaskProject, thread: ChatThread): Promise<ChatThread> {
-  const next = await fromQueue(ctx, found.project, thread.pending ? [] : (thread.queue ?? []));
-  if (!next) {
-    await ctx.store.putTaskProject(withThread(found, thread));
-    return thread;
-  }
-  const emptied = { ...thread, queue: [] };
-  let sent: Dispatched;
-  try {
-    sent = await dispatch(ctx, found.project, emptied, next.question, next.where);
-  } catch (e) {
-    const failed = { ...emptied, messages: [...emptied.messages, next.question], failed: (e as Error).message, updatedAt: ctx.now().toISOString() };
-    await ctx.store.putTaskProject(withThread(found, failed));
-    await dropTexts(ctx, found.project, next.spent);
-    return failed;
-  }
-  await ctx.store.putTaskProject(withThread(found, sent.thread));
-  if (sent.message) await ctx.store.putMessage(sent.message);
-  await dropTexts(ctx, found.project, next.spent);
-  return sent.thread;
+/** Saves `next` in place of the thread as it was read. False, with nothing saved, when the thread changed since. */
+async function replaceThread(ctx: Ctx, project: string, was: ChatThread, next: ChatThread): Promise<boolean> {
+  const before = JSON.stringify(was);
+  return !!(await ctx.store.updateTaskProject(taskProjectId(project), (p) =>
+    JSON.stringify((p.chats ?? []).find((t) => t.id === was.id)) === before ? withThread(p, next) : null,
+  ));
 }
+
+/** How often a chat's save starts over because the person changed the chat meanwhile. */
+const SAVE_ATTEMPTS = 8;
+
+/** Runs `attempt` until it saves: it returns undefined when the chat changed under it. */
+async function untilSaved<T>(attempt: () => Promise<T | undefined>): Promise<T> {
+  for (let i = 0; i < SAVE_ATTEMPTS; i++) {
+    const saved = await attempt();
+    if (saved !== undefined) return saved;
+  }
+  throw new HttpError(409, 'The chat keeps changing: try again');
+}
+
+/**
+ * Settles the thread's question with `change`, sends the queue as the next question if it has one, and saves it.
+ * It works on the thread as it is at the save, so a message taken out of the queue meanwhile stays out. Null when
+ * the thread is gone or `change` says there's nothing to do.
+ */
+async function saveAndDrain(ctx: Ctx, project: string, id: string, change: (now: ChatThread) => ChatThread | null): Promise<ChatThread | null> {
+  return untilSaved(async () => {
+    const was = ((await projectOf(ctx, project)).chats ?? []).find((t) => t.id === id);
+    const thread = was ? change(was) : null;
+    if (!was || !thread) return null;
+    const next = await fromQueue(ctx, project, thread.pending ? [] : (thread.queue ?? []));
+    if (!next) return (await replaceThread(ctx, project, was, thread)) ? thread : undefined;
+    const emptied = { ...thread, queue: [] };
+    let sent: Pick<Dispatched, 'thread' | 'message'>;
+    try {
+      sent = await dispatch(ctx, project, emptied, next.question, next.where);
+    } catch (e) {
+      sent = { thread: { ...emptied, messages: [...emptied.messages, next.question], failed: (e as Error).message, updatedAt: ctx.now().toISOString() }, message: null };
+    }
+    if (!(await replaceThread(ctx, project, was, sent.thread))) {
+      // The joined text was stored for this try only.
+      if (next.spent.length) await dropTexts(ctx, project, [next.question]);
+      return undefined;
+    }
+    if (sent.message) await ctx.store.putMessage(sent.message);
+    await dropTexts(ctx, project, next.spent);
+    return sent.thread;
+  });
+}
+
+/**
+ * The thread with its waiting question put aside, for one that joins it: the answer starts over with every message, and the one
+ * under way is dropped when it comes. A session already at work may still be writing to its conversation, so the new one starts
+ * fresh, from the chat so far.
+ */
+const startingOver = (t: ChatThread): ChatThread => ({ ...t, pending: null, alongside: [], ...(chatWaiting(t).some((p) => p.startedAt) ? { sessionId: null } : {}) });
 
 /** POST /api/v1/chat {"project","thread"?,"text"}: the person asks; the question goes to a PC's inbox, or the cloud. While one waits, it's queued, or with send "now" joins it. */
 export const askChat: Handler = async (req, ctx) => {
@@ -923,11 +957,8 @@ export const askChat: Handler = async (req, ctx) => {
   const where = input.where ?? 'auto';
   if (thread.pending && raw.send === 'now') {
     const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', ...kept, at, by: owner.login, ...(media.length ? { media } : {}) };
-    // It joins what's waiting: the answer starts over with every message, and the one under way is dropped when it comes.
-    // A session already at work may still be writing to its conversation, so the new one starts fresh, from the chat so far.
     const waiting = chatWaiting(thread);
-    const base: ChatThread = { ...thread, pending: null, alongside: [], ...(waiting.some((p) => p.startedAt) ? { sessionId: null } : {}) };
-    const sent = await dispatch(ctx, found.project, base, question, where, unanswered(thread)).catch(unsent(kept));
+    const sent = await dispatch(ctx, found.project, startingOver(thread), question, where, unanswered(thread)).catch(unsent(kept));
     await callOff(ctx, thread, at, 'Asked again with a message sent after it');
     await ctx.store.putTaskProject(withThread(found, sent.thread));
     if (sent.message) await ctx.store.putMessage(sent.message);
@@ -994,7 +1025,7 @@ export const seenChat: Handler = async (req, ctx) => {
   if (!chatUnread(thread)) return ok({ thread });
   // Not updatedAt: reading changes nothing in the chat itself.
   const next: ChatThread = { ...thread, seenAt: ctx.now().toISOString() };
-  await ctx.store.putTaskProject({ ...found, chats: (found.chats ?? []).map((t) => (t.id === next.id ? next : t)) });
+  await ctx.store.updateTaskProject(found.id, (p) => ({ ...p, chats: (p.chats ?? []).map((t) => (t.id === next.id ? { ...t, seenAt: next.seenAt } : t)) }));
   return ok({ thread: next });
 };
 
@@ -1017,12 +1048,49 @@ export const unqueueChat: Handler = async (req, ctx) => {
   requireOwnerWrite(req, ctx);
   const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
   const found = await projectOf(ctx, str(raw, 'project', 200));
-  const thread = threadOr404(found, str(raw, 'thread', 64));
+  const threadId = str(raw, 'thread', 64);
+  threadOr404(found, threadId);
   const id = str(raw, 'id', 64);
-  const next = { ...thread, queue: (thread.queue ?? []).filter((q) => q.id !== id) };
-  await ctx.store.putTaskProject(withThread(found, next));
-  await dropTexts(ctx, found.project, (thread.queue ?? []).filter((q) => q.id === id));
-  return ok({ thread: next });
+  let taken: Kept | undefined;
+  let next: ChatThread | undefined;
+  await ctx.store.updateTaskProject(found.id, (p) => {
+    const thread = threadOr404(p, threadId);
+    taken = queuedOr409(thread, id);
+    next = { ...thread, queue: thread.queue!.filter((q) => q.id !== id) };
+    return withThread(p, next);
+  });
+  await dropTexts(ctx, found.project, [taken!]);
+  return ok({ thread: next! });
+};
+
+function queuedOr409(thread: ChatThread, id: string): ChatQueued {
+  const q = (thread.queue ?? []).find((x) => x.id === id);
+  if (!q) throw new HttpError(409, 'That message isn’t in the queue anymore: it went out, or was taken out');
+  return q;
+}
+
+/** POST /api/v1/chat/send-queued {"project","thread","id"}: a queued message goes out now, joining the question waiting; the rest stay queued. */
+export const sendQueuedChat: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
+  const { project } = await projectOf(ctx, str(raw, 'project', 200));
+  const threadId = str(raw, 'thread', 64);
+  const id = str(raw, 'id', 64);
+  const { was, sent, at } = await untilSaved(async () => {
+    const now = ctx.now();
+    const at = now.toISOString();
+    const was = threadOr404(await projectOf(ctx, project), threadId);
+    const { where, ...q } = queuedOr409(was, id);
+    const thread = settle(was, now.getTime());
+    const base: ChatThread = { ...startingOver(thread), queue: thread.queue!.filter((x) => x.id !== id), seenAt: at };
+    const question: ChatMessage = { ...q, id: randomUUID().slice(0, 8), role: 'user', at, by: owner.login };
+    const sent = await dispatch(ctx, project, base, question, where, unanswered(thread));
+    return (await replaceThread(ctx, project, was, sent.thread)) ? { was, sent, at } : undefined;
+  });
+  await callOff(ctx, was, at, 'Asked again with a message sent after it');
+  if (sent.message) await ctx.store.putMessage(sent.message);
+  await dropPartial(ctx, project, chatWaiting(was).map((p) => p.question));
+  return ok({ thread: sent.thread, delivery: sent.delivery, ...(sent.cloud ? { cloud: true } : {}) } satisfies ChatAskResponse, 201);
 };
 
 /**
@@ -1124,22 +1192,18 @@ export const answerCloud: Handler = async (req, ctx) => {
     }
   }
   // The thread as it is now: the person may have deleted it meanwhile.
-  const now = await projectOf(ctx, found.project);
-  const current = (now.chats ?? []).find((t) => t.id === thread.id);
-  if (!current || !waitingFor(current, question.id)) {
+  const current = async () => ((await projectOf(ctx, found.project)).chats ?? []).find((t) => t.id === thread.id) ?? null;
+  const still = await current();
+  if (!still || !waitingFor(still, question.id)) {
     await dropPartial(ctx, found.project, [question.id]);
-    return ok({ ok: true, thread: current ?? null });
+    return ok({ ok: true, thread: still });
   }
   const at = ctx.now().toISOString();
-  let next: ChatThread;
-  if (reply.text) {
-    const seconds = Math.round((ctx.now().getTime() - started.getTime()) / 1000);
-    const answer = await answerMessage(ctx, found.project, reply.text, { machine: CHAT_CLOUD, seconds });
-    next = done(current, question.id, answer, null, at);
-  } else {
-    next = done(current, question.id, null, maskSecrets(reply.failed ?? 'The cloud gave no answer'), at);
-  }
-  const saved = await saveAndDrain(ctx, now, next);
+  const seconds = Math.round((ctx.now().getTime() - started.getTime()) / 1000);
+  const answer = reply.text ? await answerMessage(ctx, found.project, reply.text, { machine: CHAT_CLOUD, seconds }) : null;
+  const failed = answer ? null : maskSecrets(reply.failed ?? 'The cloud gave no answer');
+  const saved =
+    (await saveAndDrain(ctx, found.project, thread.id, (t) => (waitingFor(t, question.id) ? done(t, question.id, answer, failed, at) : null))) ?? (await current());
   // Only once the answer is saved: the page shows the text so far until the answer takes its place.
   await dropPartial(ctx, found.project, [question.id]);
   return ok({ ok: true, thread: saved });
@@ -1158,14 +1222,13 @@ export const setChatKey: Handler = async (req, ctx) => {
 /** agentctl said whether it started a session for a chat question (from POST /inbox/ack). */
 export async function chatPickedUp(ctx: Ctx, m: AgentMessage): Promise<void> {
   if (!m.chat) return;
-  const found = await projectOf(ctx, m.chat.project);
-  const thread = (found.chats ?? []).find((t) => t.id === m.chat!.thread);
-  const p = thread ? chatWaiting(thread).find((x) => x.messageId === m.id) : null;
-  if (!thread || !p) return;
+  const { project } = await projectOf(ctx, m.chat.project);
   const at = ctx.now().toISOString();
-  const next: ChatThread =
-    m.status === 'delivered' ? withWaiting(thread, p.question, { startedAt: at }) : done(thread, p.question, null, `${m.machine} couldn't answer: ${m.reason ?? 'no reason given'}`, at);
-  await saveAndDrain(ctx, found, next);
+  await saveAndDrain(ctx, project, m.chat.thread, (thread) => {
+    const p = chatWaiting(thread).find((x) => x.messageId === m.id);
+    if (!p) return null;
+    return m.status === 'delivered' ? withWaiting(thread, p.question, { startedAt: at }) : done(thread, p.question, null, `${m.machine} couldn't answer: ${m.reason ?? 'no reason given'}`, at);
+  });
 }
 
 const RULES =
@@ -1327,24 +1390,25 @@ export const answerChat: Handler = async (req, ctx) => {
   };
   if (!input.text && !input.failed) throw new HttpError(400, 'text or failed is required');
   const found = await projectOf(ctx, input.project);
-  const thread = threadOr404(found, input.thread);
   // Called off, or failed by the clock meanwhile: the late answer still shows, as long as it's the latest question's.
-  const last = thread.messages.filter((m) => m.role === 'user').at(-1);
-  const waiting = waitingFor(thread, input.question);
-  if (!waiting && last?.id !== input.question) throw new HttpError(409, 'This is not the latest question of the chat');
-  if (thread.stopped === input.question) throw new HttpError(409, 'The person stopped this question');
+  const wanted = (thread: ChatThread) => {
+    const last = thread.messages.filter((m) => m.role === 'user').at(-1);
+    const waiting = waitingFor(thread, input.question);
+    if (!waiting && last?.id !== input.question) throw new HttpError(409, 'This is not the latest question of the chat');
+    if (thread.stopped === input.question) throw new HttpError(409, 'The person stopped this question');
+    return waiting;
+  };
+  wanted(threadOr404(found, input.thread));
   const at = ctx.now().toISOString();
-  // The first question's session is the one a follow-up resumes; one alongside leaves it be.
-  const first = !waiting || waiting === thread.pending;
-  let next: ChatThread;
-  if (input.text) {
-    const answer = await answerMessage(ctx, found.project, input.text, { machine: input.machine, seconds: input.seconds ?? null });
-    next = done(thread, input.question, answer, null, at);
-    if (first) next = { ...next, sessionId: input.sessionId ?? null, machine: input.sessionId ? input.machine : null };
-  } else {
-    next = done(thread, input.question, null, maskSecrets(input.failed!), at);
-  }
-  const saved = await saveAndDrain(ctx, found, next);
+  const answer = input.text ? await answerMessage(ctx, found.project, input.text, { machine: input.machine, seconds: input.seconds ?? null }) : null;
+  const saved = await saveAndDrain(ctx, found.project, input.thread, (thread) => {
+    const waiting = wanted(thread);
+    const next = done(thread, input.question, answer, answer ? null : maskSecrets(input.failed!), at);
+    // The first question's session is the one a follow-up resumes; one alongside leaves it be.
+    const first = !waiting || waiting === thread.pending;
+    return answer && first ? { ...next, sessionId: input.sessionId ?? null, machine: input.sessionId ? input.machine : null } : next;
+  });
+  if (!saved) throw new HttpError(404, `No chat ${input.thread} in ${found.project}`);
   // Only once the answer is saved: the page shows the text so far until the answer takes its place.
   await dropPartial(ctx, found.project, [input.question]);
   return ok({ ok: true, thread: saved });

@@ -16,7 +16,6 @@ import {
   chatUnreadCount,
   chatChangesIn,
   type ChatPending,
-  type ChatStep,
   TASK_PRIORITY_LABEL,
   TASK_STATUS_LABEL,
   chatTagsIn,
@@ -69,9 +68,7 @@ import {
 import { useMediaQuery } from '@mantine/hooks';
 import {
   IconArrowDown,
-  IconBulb,
   IconCloud,
-  IconFileSearch,
   IconPlug,
   IconDownload,
   IconFile,
@@ -693,6 +690,10 @@ interface ThreadActions {
   /** Rewrites a question; resolves true when it went. */
   onEdit: (message: ChatMessage, text: string) => Promise<boolean>;
   onUnqueue: (id: string) => void;
+  /** Sends a queued message now: it joins the question waiting. */
+  onSendQueued: (id: string) => void;
+  /** Queued messages on their way out after Send now. */
+  sendingQueued: ReadonlySet<string>;
 }
 
 /** Pictures sent with a question: thumbnails that open full size. */
@@ -943,8 +944,6 @@ const PARTIAL_MS = 1000;
 /** The question being answered: what's written so far, as it comes, and where it's being answered. */
 function Writing({ p, label, thread, project, onDone }: { p: ChatPending; label: string; thread: ChatThread; project: string; onDone: () => void }) {
   const [text, setText] = useState('');
-  const [doing, setDoing] = useState<string | null>(null);
-  const [steps, setSteps] = useState<ChatStep[]>([]);
   const had = useRef(false);
   const started = !!p.startedAt;
   useEffect(() => {
@@ -963,8 +962,6 @@ function Writing({ p, label, thread, project, onDone }: { p: ChatPending; label:
           }
           had.current = !!r.text;
           setText(r.text);
-          setDoing(r.doing ?? null);
-          setSteps(r.steps ?? []);
         })
         .catch(() => undefined)
         .finally(() => {
@@ -978,95 +975,27 @@ function Writing({ p, label, thread, project, onDone }: { p: ChatPending; label:
     };
   }, [started, project, thread.id, p.question]);
   // Change blocks show as cards once the answer is in: while it's written, only the words.
-  const shown = useMemo(() => {
-    const s = chatChangesIn(text);
-    return { text: s.text.trim(), changes: s.changes.length };
-  }, [text]);
-  // The status stays under what's written: what the session is doing, or where it's answered.
+  const shown = useMemo(() => chatChangesIn(text).text.trim(), [text]);
+  // One bar, always the same height, so nothing around it moves while the session works.
   const status = (
-    <Group gap="xs" c="dimmed">
+    <Group gap="xs" wrap="nowrap" className="am-chat-working" role="status">
       <Loader size="xs" type="dots" />
-      <Text size="sm" c="dimmed">
-        {shown.changes > 0
-          ? `Writing ${shown.changes === 1 ? 'a change' : `${shown.changes} changes`}…`
-          : doing
-            ? `${doing}${p.cloud ? '' : ` on ${p.machine}`}…`
-            : shown.text
-              ? 'Writing…'
-              : label}
+      <Text size="sm" c="dimmed" truncate>
+        {shown ? 'Adding details…' : label}
       </Text>
     </Group>
   );
   return (
     <Stack gap={4}>
-      {shown.text && (
+      {shown && (
         <Group justify="flex-start" wrap="nowrap" gap={4}>
           <Paper px="md" py="xs" radius="lg" className="am-chat-bubble" bg="var(--mantine-color-default-hover)" style={{ overflowWrap: 'anywhere' }}>
-            <Answer message={{ id: `partial-${p.question}`, role: 'agent', text: shown.text, at: p.askedAt }} project={project} />
+            <Answer message={{ id: `partial-${p.question}`, role: 'agent', text: shown, at: p.askedAt }} project={project} />
           </Paper>
         </Group>
       )}
       {status}
-      <Steps steps={steps} />
     </Stack>
-  );
-}
-
-const STEP_ICON: Record<ChatStep['kind'], typeof IconBulb> = { thinking: IconBulb, tool: IconFileSearch, note: IconPencil };
-
-/** What the session did on the way, a row a step: open one to see what it thought, read or found. */
-function Steps({ steps }: { steps: ChatStep[] }) {
-  // Kept by step number, so a row stays open as more steps come.
-  const [open, setOpen] = useState<string[]>([]);
-  if (!steps.length) return null;
-  const last = steps.at(-1)!.n;
-  return (
-    <Accordion multiple value={open} onChange={setOpen} chevronPosition="left" variant="separated" radius="md" className="am-chat-steps">
-      {steps.map((st) => {
-        const Icon = STEP_ICON[st.kind];
-        const running = st.n === last && (st.kind === 'thinking' || (st.kind === 'tool' && st.result == null));
-        const first = st.detail.split('\n')[0] ?? '';
-        return (
-          <Accordion.Item key={st.n} value={String(st.n)}>
-            <Accordion.Control py={2}>
-              <Group gap={6} wrap="nowrap" miw={0}>
-                <Icon size={14} aria-hidden style={{ flexShrink: 0 }} />
-                <Text size="xs" fw={500} truncate style={{ flexShrink: st.kind === 'tool' ? 1 : 0 }}>
-                  {st.title}
-                </Text>
-                {st.kind !== 'tool' && first && (
-                  <Text size="xs" c="dimmed" truncate>
-                    {first}
-                  </Text>
-                )}
-                {running && <Loader size={10} type="dots" />}
-              </Group>
-            </Accordion.Control>
-            <Accordion.Panel>
-              {st.kind === 'tool' ? (
-                <Stack gap={4}>
-                  <Code block fz="xs">
-                    {st.detail || '(nothing)'}
-                  </Code>
-                  <Text size="xs" c="dimmed">
-                    {st.result == null ? 'Waiting for it…' : 'What it found:'}
-                  </Text>
-                  {st.result != null && (
-                    <Code block fz="xs" style={{ maxHeight: 240, overflow: 'auto' }}>
-                      {st.result || '(nothing)'}
-                    </Code>
-                  )}
-                </Stack>
-              ) : (
-                <Text size="xs" style={{ whiteSpace: 'pre-wrap' }}>
-                  {st.detail || (running ? 'Thinking…' : '(no summary)')}
-                </Text>
-              )}
-            </Accordion.Panel>
-          </Accordion.Item>
-        );
-      })}
-    </Accordion>
   );
 }
 
@@ -1075,7 +1004,7 @@ const AWAY_PX = 120;
 
 /**
  * The open chat's messages, scrolling on their own. It goes to the end when a chat opens and when the person
- * sends something, and otherwise stays where they are reading: an answer being written, its steps and the
+ * sends something, and otherwise stays where they are reading: an answer being written and the
  * polls never move it. "Latest" goes to the end.
  */
 function ThreadScroll({ id, sent, children }: { id: string | null; sent: number; children: ReactNode }) {
@@ -1177,11 +1106,13 @@ function Thread({ thread, project, actions, outgoing }: { thread: ChatThread | n
         ))}
       {thread.queue?.map((q) => (
         <Group key={q.id} justify="flex-end" wrap="nowrap" gap={4}>
-          <Tooltip label="Take it out of the queue">
-            <ActionIcon variant="subtle" color="gray" size="sm" aria-label="Take this message out of the queue" onClick={() => actions.onUnqueue(q.id)}>
-              <IconX size={14} />
-            </ActionIcon>
-          </Tooltip>
+          {!actions.sendingQueued.has(q.id) && (
+            <Tooltip label="Take it out of the queue">
+              <ActionIcon variant="subtle" color="gray" size="md" aria-label="Take this message out of the queue" onClick={() => actions.onUnqueue(q.id)}>
+                <IconX size={14} />
+              </ActionIcon>
+            </Tooltip>
+          )}
           <Paper
             px="md"
             py="xs"
@@ -1193,9 +1124,22 @@ function Thread({ thread, project, actions, outgoing }: { thread: ChatThread | n
           >
             <OwnText text={q.text} long={q.long} project={project} />
             <MessagePictures urls={pictureUrls(project, q.media)} names={(q.media ?? []).map((m) => m.name)} />
-            <Text size="xs" c="dimmed" ta="right" mt={4}>
-              {thread.pending ? 'Queued: goes out when the answer comes' : 'Queued: goes out with your next message'}
-            </Text>
+            {actions.sendingQueued.has(q.id) ? (
+              <Text size="xs" c="dimmed" ta="right" mt={4}>
+                Sending…
+              </Text>
+            ) : (
+              <Group gap="xs" justify="flex-end" mt={4}>
+                <Text size="xs" c="dimmed">
+                  {thread.pending ? 'Queued: goes out when the answer comes' : 'Queued: goes out with your next message'}
+                </Text>
+                <Tooltip multiline w={240} label={thread.pending ? 'Send async: it joins your question now, and the answer starts over to cover both' : 'Send it now'}>
+                  <Button size="compact-xs" variant="light" leftSection={<IconSend size={12} aria-hidden />} onClick={() => actions.onSendQueued(q.id)}>
+                    Send now
+                  </Button>
+                </Tooltip>
+              </Group>
+            )}
           </Paper>
         </Group>
       ))}
@@ -1225,6 +1169,9 @@ export function ChatPage() {
   const [sendNow, setSendNow] = useState(() => remembered(SEND_NOW) === '1');
   // Threads as the last send answered, until a poll brings them as new.
   const [answered, setAnswered] = useState<Record<string, ChatThread>>({});
+  // Queued messages taken out (gone at once, whatever a poll already on its way says) or being sent now. A failure puts them back.
+  const [leaving, setLeaving] = useState<Record<string, 'out' | 'sending'>>({});
+  const sendingQueued = useMemo(() => new Set(Object.keys(leaving).filter((id) => leaving[id] === 'sending')), [leaving]);
 
   const [waiting, setWaiting] = useState(false);
   const { data, error, loading, refresh } = usePolling(`chat:${project ?? ''}`, (signal) => api.chats(project, signal), {
@@ -1238,8 +1185,10 @@ export function ChatPage() {
     };
     // A chat just made, before a poll brings it.
     const missing = Object.values(answered).filter((a) => !polled.some((t) => t.id === a.id));
-    return [...missing, ...polled.map(newer)];
-  }, [data, answered, project]);
+    return [...missing, ...polled.map(newer)].map((t) =>
+      t.queue?.some((q) => leaving[q.id] === 'out') ? { ...t, queue: t.queue.filter((q) => leaving[q.id] !== 'out') } : t,
+    );
+  }, [data, answered, leaving, project]);
   const projects = data?.projects ?? [];
   const thread = threads.find((t) => t.id === threadId) ?? null;
   // Read here, before a poll brings it: thread id to when.
@@ -1440,6 +1389,7 @@ export function ChatPage() {
     }
   };
 
+  const stay = (id: string) => setLeaving(({ [id]: _back, ...rest }) => rest);
   const actions: ThreadActions = {
     onChanged: refresh,
     onEdit: async (message, text) => {
@@ -1456,11 +1406,31 @@ export function ChatPage() {
     },
     onUnqueue: (id) => {
       if (!project || !thread) return;
+      setLeaving((prev) => ({ ...prev, [id]: 'out' }));
       api
         .unqueueChat(project, thread.id, id)
-        .catch((e) => notifyError(e, 'Couldn’t take it out'))
+        .catch((e) => {
+          stay(id);
+          notifyError(e, 'Couldn’t take it out');
+        })
         .finally(refresh);
     },
+    onSendQueued: (id) => {
+      if (!project || !thread) return;
+      setLeaving((prev) => ({ ...prev, [id]: 'sending' }));
+      api
+        .sendQueuedChat(project, thread.id, id)
+        .then((res) => {
+          setAnswered((prev) => ({ ...prev, [res.thread.id]: res.thread }));
+          setWaiting(true);
+        })
+        .catch((e) => {
+          stay(id);
+          notifyError(e, 'Couldn’t send it');
+        })
+        .finally(refresh);
+    },
+    sendingQueued,
   };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
