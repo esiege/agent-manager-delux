@@ -6,7 +6,7 @@ import { guarded, type Ctx, type Handler } from './http';
 import { getStore } from './store';
 import { getAssetMediaStore, getMediaStore, getReleaseMediaStore } from './store/media';
 import { heartbeat, report } from './handlers/ingest';
-import { agent, agents, me } from './handlers/read';
+import { agent, agents, blocked, me } from './handlers/read';
 import { createKey, listKeys, revokeKey } from './handlers/keys';
 import { deleteAlert, listAlerts, saveAlert, sweepAlerts, testAlert } from './handlers/alerts';
 import { agentctlStatus, approvalsAck, askApprovals, requestAgentctlUpdate } from './handlers/agentctl';
@@ -104,6 +104,7 @@ register('heartbeat', 'POST', 'v1/heartbeat', heartbeat);
 
 register('me', 'GET', 'v1/me', me);
 register('agents', 'GET', 'v1/agents', agents);
+register('blockedAgents', 'GET', 'v1/agents/blocked', blocked);
 register('agent', 'GET', 'v1/agent', agent);
 register('hideAgents', 'POST', 'v1/agents/hide', hideAgents);
 register('resolvePermission', 'POST', 'v1/agents/permission', resolvePermission);

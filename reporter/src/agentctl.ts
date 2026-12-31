@@ -152,7 +152,7 @@ import {
 } from './sessions';
 import { PERMIT_EVENT, hasAgentctlHooks, hasAgentctlStatusLine, hasPermitHook, withAgentctlHooks, withAgentctlStatusLine, withoutAgentctlHooks } from './settings';
 import { keepLimits, markLimitHit, statusLineText, subscriptionFromEnv, type StatusLineInput } from './limits';
-import { clearPermits, decisionOutput, permissionAsk, waitForDecision } from './permit';
+import { clearPermits, decisionOutput, expirePermit, PERMIT_WAIT_MS, permissionAsk, waitForDecision } from './permit';
 import { splitChecks } from './result';
 import { scanTaskFolder, type ScanResult, type ScannedTask } from './tasks';
 import { readCommitsState, readTaskCommits, writeCommitsState } from './taskCommits';
@@ -642,6 +642,8 @@ async function permitCommand(input: HookInput, config: Config, session: SessionR
   const at = new Date().toISOString();
   const ask = permissionAsk(input, randomUUID(), at);
   writePermit(sid, { id: ask.id, pid: process.pid, at, tool: ask.tool });
+  const startedAt = Date.now();
+  let gaveUp = false;
   try {
     ensureDaemon(scriptPath());
     const report: ReportInput = {
@@ -659,11 +661,15 @@ async function permitCommand(input: HookInput, config: Config, session: SessionR
     await post(config, '/report', report);
     writeSendState(sid, session.agentId, { lastSentAt: Date.now(), pendingSeq: '' });
     const decision = await waitForDecision(sid, ask.id, { parentPid: process.ppid || null });
-    if (!decision) return;
+    if (!decision) {
+      gaveUp = Date.now() - startedAt >= PERMIT_WAIT_MS;
+      return;
+    }
     logLine(`permit: ${ask.tool} ${decision.behavior === 'allow' ? 'approved' : 'denied'} from Agent Manager Delux`);
     await new Promise<void>((done) => process.stdout.write(`${JSON.stringify(decisionOutput(input, decision))}\n`, () => done()));
   } finally {
-    removePermit(sid, ask.id);
+    if (gaveUp) expirePermit(sid, ask.id);
+    else removePermit(sid, ask.id);
   }
 }
 

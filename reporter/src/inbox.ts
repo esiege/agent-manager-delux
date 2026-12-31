@@ -11,7 +11,7 @@ import type { AgentMessage, InboxResponse, MessageAckInput } from '@agent-manage
 import type { Config } from './config';
 import { logLine } from './files';
 import { startChat } from './chat';
-import { deliverDecision, hasWaitingPrompt } from './permit';
+import { answeredPrompts, deliverDecision, hasWaitingPrompt } from './permit';
 import { isAlive } from './proc';
 import { post } from './send';
 import { listSessions, readInbox, removeInbox, writeInbox, type InboxRecord } from './sessions';
@@ -106,6 +106,10 @@ export async function checkInbox(config: Config): Promise<void> {
   for (const s of live) {
     const inbox = readInbox(s.sessionId);
     if (inbox) inboxes.set(s.agentId, inbox);
+  }
+  // Prompts answered here, not on the site: say so now, since the session itself won't until its tool is done.
+  for (const over of answeredPrompts(live, config.machine)) {
+    await post(config, '/report', over).catch((e: Error) => logLine(`permit: could not report an answered prompt: ${e.message}`));
   }
   // Nothing here can take a message, no prompt is waiting for a decision, and (messages off) no chat question can come.
   if (inboxes.size === 0 && !config.messages && !(config.approvals && hasWaitingPrompt(live))) return;

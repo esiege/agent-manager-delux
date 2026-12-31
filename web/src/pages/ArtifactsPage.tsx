@@ -15,6 +15,7 @@ import { PageHeader } from '../components/PageHeader';
 import { StackScroll } from '../components/StackScroll';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
+import { useBlocked } from '../hooks/useBlocked';
 import { api, toRequestError } from '../lib/api';
 import { PROJECT_LIST, projectChoices, useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
 import { commentsByArtifact, filterArtifacts, isOffList, NO_PROJECT, projectCounts } from '../lib/artifacts';
@@ -156,6 +157,7 @@ export function ArtifactsPage() {
   const project = params.get('project');
   const search = params.get('q') ?? '';
   const showHidden = params.get('hidden') === '1';
+  const blockedNow = useBlocked();
   const [shown, setShown] = useState(PAGE);
   // Rows opened or closed since; the one the link names starts open.
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -288,7 +290,7 @@ export function ArtifactsPage() {
                             )}
                           </Table.Td>
                           <Table.Td>
-                            <Tooltip label={notesByStatus(comments.get(a.id) ?? []) || 'Comment on it: each comment becomes a task'} openDelay={300}>
+                            <Tooltip label={notesByStatus(comments.get(a.id) ?? [], blockedNow) || 'Comment on it: each comment becomes a task'} openDelay={300}>
                               <Button
                                 size="compact-sm"
                                 variant={isOpen(a) ? 'light' : 'subtle'}

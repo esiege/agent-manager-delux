@@ -15,6 +15,7 @@ import { FilterBar } from '../components/FilterBar';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
+import { BlockedSessions } from '../components/BlockedSessions';
 import { useAgentsFeed } from '../hooks/useAgentsFeed';
 import { useLoopWork, withLoopWork } from '../hooks/useLoopWork';
 import {
@@ -96,6 +97,8 @@ export function AgentsPage() {
         <UpdatedAgo updatedAt={updatedAt} error={error} />
         <ExportMenu baseName="agents" rows={exportRows} columns={AGENT_CSV_COLUMNS} count={tree.flat.length} />
       </PageHeader>
+
+      <BlockedSessions onChange={refresh} />
 
       <FilterBar activeCount={activeCount}>
         <DebouncedTextInput

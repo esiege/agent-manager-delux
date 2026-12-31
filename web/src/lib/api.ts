@@ -32,6 +32,7 @@ import {
   type SendMessageResponse,
   type AgentDetailResponse,
   type AgentsResponse,
+  type BlockedResponse,
   type AlertsResponse,
   type AssetCreateInput,
   type AssetFromFeedbackInput,
@@ -347,6 +348,8 @@ async function send<T>(path: string, { method = 'GET', body, signal }: RequestOp
 export const api = {
   me: (signal?: AbortSignal) => request<MeResponse>('/me', { signal }),
   agents: (days: number, signal?: AbortSignal) => request<AgentsResponse>(`/agents?days=${days}`, { signal }),
+  /** The sessions stopped on a prompt, waiting on you (hooks/useBlocked.tsx loads it for every page). */
+  blocked: (signal?: AbortSignal) => request<BlockedResponse>('/agents/blocked', { signal }),
   agent: (id: string, signal?: AbortSignal) =>
     request<AgentDetailResponse>(`/agent?${new URLSearchParams({ id }).toString()}`, { signal }),
   reporting: (days: number, signal?: AbortSignal) => request<ReportingResponse>(`/reporting?days=${days}`, { signal }),

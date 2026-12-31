@@ -13,16 +13,18 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { INSTRUCTIONS_UPDATED, INSTRUCTIONS_VERSION } from '@agent-manager-delux/shared';
-import { IconChevronDown, IconChevronRight, IconLogout } from '@tabler/icons-react';
+import { IconChevronDown, IconChevronRight, IconHandStop, IconLogout } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
-import { FlashTargets } from '../lib/flash';
+import { BlockedProvider, useBlocked } from '../hooks/useBlocked';
+import { FlashTargets, flashState } from '../lib/flash';
 import { useRememberedFilters } from '../lib/urlState';
 import { api, CHAT_CHANGED_EVENT, FEEDBACK_CHANGED_EVENT, LOGOUT_URL } from '../lib/api';
 import { navItems, useNavTabs, type NavGroup, type NavGroupId, type NavTab } from '../lib/navTabs';
 import { primePolling } from '../lib/usePolling';
 import { useSiteTheme } from '../lib/siteTheme';
 import { useMe } from './AuthGate';
+import { BLOCKED_ID } from './BlockedSessions';
 import { Logo } from './Logo';
 import { OfflineSyncCorner } from './OfflineSync';
 import { ThemeSwitch } from './ThemeSwitch';
@@ -99,7 +101,27 @@ function useUnreadChats(pathname: string): number {
   return count;
 }
 
+/** How many sessions are stopped waiting on you, first in the tabs on every page: opens them on the Overview. Its own count, not one of Feedback's. */
+function BlockedLink() {
+  const { list } = useBlocked();
+  if (list.length === 0) return null;
+  return (
+    <Link to="/" state={flashState([BLOCKED_ID])} className="am-nav-blocked" aria-label={`${list.length} ${list.length === 1 ? 'session is' : 'sessions are'} stopped, waiting on you: see ${list.length === 1 ? 'it' : 'them'} on the Overview`}>
+      <IconHandStop size={14} aria-hidden />
+      {list.length} blocked
+    </Link>
+  );
+}
+
 export function AppLayout() {
+  return (
+    <BlockedProvider>
+      <Shell />
+    </BlockedProvider>
+  );
+}
+
+function Shell() {
   const me = useMe();
   const { pathname } = useLocation();
   const feedbackCount = useOpenFeedback(pathname);
@@ -159,6 +181,7 @@ export function AppLayout() {
             </Group>
           </Group>
           <nav className="am-nav" aria-label="Sections">
+            <BlockedLink />
             {items.map((item) =>
               item.kind === 'tab' ? (
                 <TabLink key={item.tab.to} tab={item.tab} openFeedback={openFeedback} />

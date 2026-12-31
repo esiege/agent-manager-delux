@@ -7,6 +7,7 @@
 // sprint, loop, status and assignment filters live in the URL (the Loops tab's Dispatch map links here with them). A card opens the task's own page (TaskPage); old ?task=<key> links land there too.
 
 import {
+  blockedOn,
   TASK_LEVEL_ENGINE,
   isOpenStatus,
   TASK_LEVEL_LABEL,
@@ -92,6 +93,8 @@ import {
 } from '../lib/tasks';
 import { DEFAULT_TASK_PERIOD, hasTopic, parsePeriod, periodStart, taskMetrics } from '../lib/taskMetrics';
 import { OTHER, closedSeriesOf, loopName, taskLoopMetrics } from '../lib/taskLoops';
+import { useBlocked } from '../hooks/useBlocked';
+import { withBlocked } from '../lib/blocked';
 import { usePolling } from '../lib/usePolling';
 import { useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
 import { useTaskSearch } from '../lib/useTaskSearch';
@@ -250,6 +253,7 @@ function TaskCard({
   snippet: string | null;
 }) {
   const working = sessions.some((s) => s.effectiveState === 'working');
+  const stopped = sessions.find((s) => s.effectiveState === 'waiting');
   const url = useHref(href);
   const open = (newTab: boolean) => (newTab ? window.open(url, '_blank', 'noopener') : onOpen());
   return (
@@ -283,6 +287,13 @@ function TaskCard({
         <Group gap={4} wrap="nowrap" style={{ minWidth: 0 }}>
           <IconGripVertical size={14} className="am-task-grip" aria-hidden />
           <Code className="am-task-key">{task.key}</Code>
+          {stopped && (
+            <Tooltip label={`${stopped.name} is stopped: ${blockedOn({ permissions: stopped.permissions ?? [], activity: stopped.activity })}. Open the task to answer.`} multiline maw={320}>
+              <Badge size="xs" color="orange" variant="filled">
+                Waiting on you
+              </Badge>
+            </Tooltip>
+          )}
           {task.status === 'blocked' && (
             <Badge size="xs" color="red" variant="light">
               Blocked
@@ -612,7 +623,8 @@ export function TasksPage() {
       }),
     [data, moved, prioritized],
   );
-  const on = useMemo(() => sessionsOnTasks(agentsPoll.data?.agents ?? []), [agentsPoll.data]);
+  const blocked = useBlocked();
+  const on = useMemo(() => sessionsOnTasks(withBlocked(agentsPoll.data?.agents ?? [], blocked, agentsPoll.data?.now ?? '')), [agentsPoll.data, blocked]);
   // The period's window, as of the latest load: each load (tasks) moves it on to now.
   const periodWindow = useMemo(() => {
     if (!shownPeriod || !tasks) return undefined;
@@ -1007,7 +1019,9 @@ export function TasksPage() {
             <TaskSearchResults
               search={search}
               words={words}
-              onBoard={filtered.length}
+              onBoard={filtered.filter((t) => showDropped || t.status !== 'dropped').length}
+              dropped={showDropped ? 0 : filtered.filter((t) => t.status === 'dropped').length}
+              onShowDropped={() => update({ dropped: '1' })}
               elsewhere={elsewhere}
               project={project?.name ?? null}
               hits={found.hits}
@@ -1040,7 +1054,7 @@ export function TasksPage() {
                   key={c.id}
                   id={c.id}
                   label={c.label}
-                  tasks={columnTasks(c.id, filtered, showDropped || words.length > 0, sortAt)}
+                  tasks={columnTasks(c.id, filtered, showDropped, sortAt)}
                   waitsOnOf={waitsOnOf}
                   on={on}
                   dragId={dragId}

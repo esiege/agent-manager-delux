@@ -71,6 +71,7 @@ import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { agentPath, STATE_COLOR, STATE_LABEL } from '../lib/labels';
 import { whyNotAttach } from '../lib/media';
+import { READ_AFTER_ANSWER, unreadUntilAnswered } from '../lib/blocked';
 import { notifyError } from '../lib/notify';
 import { PRIORITY_COLOR } from '../lib/tasks';
 import { formatAbsolute } from '../lib/time';
@@ -1298,8 +1299,9 @@ export function ReopenButton({ feedback, onReopen }: { feedback: Feedback; onReo
 }
 
 /** What happened to the message that carried the answer, or the server's note on why none went. */
-function deliveryLine(f: Feedback, message: AgentMessage | undefined, now: string): { text: string; color: string } {
+function deliveryLine(f: Feedback, message: AgentMessage | undefined, now: string, blockedSince: string | null): { text: string; color: string } {
   if (!message) return { text: f.delivery ?? '', color: 'dimmed' };
+  if (message.status === 'delivered' && blockedSince && unreadUntilAnswered(message.doneAt, { since: blockedSince })) return { text: READ_AFTER_ANSWER, color: 'orange' };
   if (message.status === 'delivered') return { text: 'Posted to the session', color: 'teal' };
   if (message.status === 'failed') return { text: `Not delivered: ${message.reason ?? 'agentctl couldn’t post it'}`, color: 'red' };
   if (message.expiresAt < now) {
@@ -1325,9 +1327,11 @@ interface FeedbackProgressCardProps {
   onPriority?: OnPriority;
   /** Keeps one of the answer's files on the Assets tab. */
   onKeepMedia?: OnKeep;
+  /** Its session is stopped on a prompt: since when, and the prompt with its buttons. */
+  blocked?: { since: string; prompts: ReactNode } | null;
 }
 
-export function FeedbackProgressCard({ feedback, findRequest, agent, message, now, release, highlighted, mediaUrl, onClose, onSkip, onReopen, onPriority, onKeepMedia }: FeedbackProgressCardProps) {
+export function FeedbackProgressCard({ blocked, feedback, findRequest, agent, message, now, release, highlighted, mediaUrl, onClose, onSkip, onReopen, onPriority, onKeepMedia }: FeedbackProgressCardProps) {
   const [busy, setBusy] = useState(false);
   const [skipping, setSkipping] = useState(false);
 
@@ -1336,7 +1340,7 @@ export function FeedbackProgressCard({ feedback, findRequest, agent, message, no
     setSkipping(true);
     if (!(await onSkip(feedback))) setSkipping(false);
   }
-  const delivery = feedback.status === 'sent' || feedback.status === 'dismissed' ? deliveryLine(feedback, message, now) : null;
+  const delivery = feedback.status === 'sent' || feedback.status === 'dismissed' ? deliveryLine(feedback, message, now, agent?.blockedSince ?? null) : null;
 
   async function close() {
     if (busy) return;
@@ -1366,7 +1370,8 @@ export function FeedbackProgressCard({ feedback, findRequest, agent, message, no
           <FeedbackReleaseTag release={release} />
         </Group>
         <AnswerSummary feedback={feedback} lines={4} mediaUrl={mediaUrl} onKeep={onKeepMedia} />
-        <FeedbackProgress feedback={feedback} />
+        <FeedbackProgress feedback={feedback} blockedSince={blocked?.since} />
+        {blocked?.prompts}
         <Group justify="space-between" wrap="wrap" gap="xs">
           {delivery?.text ? (
             <Text size="xs" c={delivery.color}>

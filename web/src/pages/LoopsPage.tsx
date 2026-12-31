@@ -82,6 +82,8 @@ import { NewLoopButton, PendingLoops } from '../components/NewLoop';
 import { PROJECT_LIST, projectChoices, useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
 import { PermissionPrompts } from '../components/PermissionPrompts';
 import { PageHeader } from '../components/PageHeader';
+import { useBlocked } from '../hooks/useBlocked';
+import { loopsWithBlocked } from '../lib/blocked';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
@@ -3309,7 +3311,9 @@ export function LoopsPage() {
   // The chart's and Dispatch's period, the Tasks tab's kind (?days=: a preset, or a custom "45m", "6h", "3d").
   const metricPeriod = useMemo(() => parsePeriod(params.get('days')) ?? parsePeriod(DEFAULT_METRIC_PERIOD)!, [params]);
   const metricDays = metricPeriod.days;
-  const { data, error, updatedAt, refresh } = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: POLL_MS });
+  const { data: loaded, error, updatedAt, refresh } = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: POLL_MS });
+  const blocked = useBlocked();
+  const data = useMemo(() => loaded && { ...loaded, loops: loopsWithBlocked(loaded.loops, blocked, loaded.now) }, [loaded, blocked]);
   const { data: feedback } = usePolling<FeedbackListResponse>('feedback', loadFeedback, { intervalMs: FEEDBACK_POLL_MS });
   // The tasks there are, so a card's finished work can open the task it names.
   const { data: tasks } = usePolling<TasksResponse>('tasks', loadTasks, { intervalMs: TASKS_POLL_MS });

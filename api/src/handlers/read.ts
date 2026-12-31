@@ -2,6 +2,7 @@
 
 import {
   RECENT_DAYS,
+  blockedSessions,
   effectiveState,
   isRunning,
   messageStatus,
@@ -9,6 +10,7 @@ import {
   type AgentDetailResponse,
   type AgentsResponse,
   type AgentView,
+  type BlockedResponse,
   type MeResponse,
 } from '@agent-manager-delux/shared';
 import { requireOwner } from '../auth';
@@ -56,6 +58,18 @@ export const agents: Handler = async (req, ctx) => {
   const list = await ctx.store.listAgentsSeenSince(since);
   await sweepLost(ctx, publicOrigin(req, ctx.env), { agents: list });
   const body: AgentsResponse = { now: now.toISOString(), agents: toViews(list, now.getTime()) };
+  return ok(body);
+};
+
+/** Every open session is seen by its PC's heartbeat well within this. */
+const BLOCKED_WITHIN_MS = 86_400_000;
+
+/** GET /api/v1/agents/blocked: the sessions stopped on a prompt, longest waiting first. Every page asks this every few seconds, so it's small. */
+export const blocked: Handler = async (req, ctx) => {
+  requireOwner(req, ctx);
+  const now = ctx.now();
+  const list = await ctx.store.listAgentsSeenSince(new Date(now.getTime() - BLOCKED_WITHIN_MS).toISOString());
+  const body: BlockedResponse = { now: now.toISOString(), blocked: blockedSessions(list, now.getTime()) };
   return ok(body);
 };
 

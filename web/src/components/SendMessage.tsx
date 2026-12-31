@@ -4,9 +4,10 @@
 
 import { LIMITS, isRunning, type AgentMessage, type AgentView, type MessageStatus } from '@agent-manager-delux/shared';
 import { Alert, Anchor, Button, Collapse, Group, Loader, Paper, Stack, Text, Textarea, ThemeIcon } from '@mantine/core';
-import { IconAlertCircle, IconChevronDown, IconCircleCheck, IconClockX, IconMessageCircle, IconPlugConnectedX, IconSend } from '@tabler/icons-react';
+import { IconAlertCircle, IconChevronDown, IconCircleCheck, IconClockX, IconHandStop, IconMessageCircle, IconPlugConnectedX, IconSend } from '@tabler/icons-react';
 import { useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
+import { READ_AFTER_ANSWER, unreadUntilAnswered } from '../lib/blocked';
 import { notifyError } from '../lib/notify';
 import { RelativeTime } from './Time';
 import { useDraft } from '../lib/useDraft';
@@ -26,7 +27,7 @@ function blockedReason(agent: AgentView): string | null {
 }
 
 /** The status bar: can it send, and did the latest message get through? */
-function StatusBar({ agent, latest, blocked }: { agent: AgentView; latest: AgentMessage | undefined; blocked: string | null }) {
+function StatusBar({ agent, latest, blocked, blockedSince }: { agent: AgentView; latest: AgentMessage | undefined; blocked: string | null; blockedSince: string | null }) {
   if (blocked) {
     return (
       <Alert color="gray" variant="light" icon={<IconPlugConnectedX size={18} />} title="Can’t send now">
@@ -44,9 +45,17 @@ function StatusBar({ agent, latest, blocked }: { agent: AgentView; latest: Agent
   const when = <RelativeTime iso={latest.doneAt ?? latest.createdAt} span size="sm" />;
   switch (latest.status) {
     case 'delivered':
+      // Posted is not read: a session stopped on a prompt gets to it once that's answered.
+      if (blockedSince && unreadUntilAnswered(latest.doneAt, { since: blockedSince })) {
+        return (
+          <Alert color="orange" variant="light" icon={<IconHandStop size={18} />}>
+            {READ_AFTER_ANSWER}
+          </Alert>
+        );
+      }
       return (
-        <Alert color="teal" variant="light" icon={<IconCircleCheck size={18} />} title="Working">
-          The last message was posted to the session {when}.
+        <Alert color="gray" variant="light" icon={<IconCircleCheck size={18} />} title="Last message delivered">
+          It was posted to the session {when}.{blockedSince ? ' The session is stopped now: it reads a new one after you answer the prompt.' : ''}
         </Alert>
       );
     case 'pending':
@@ -95,7 +104,7 @@ function MessageRow({ m }: { m: AgentMessage }) {
 }
 
 /** For a top-level Claude Code session only; the page decides. */
-export function SendMessage({ agent, messages, onSent }: { agent: AgentView; messages: AgentMessage[]; onSent: () => void }) {
+export function SendMessage({ agent, blockedSince, messages, onSent }: { agent: AgentView; /** When it stopped on a prompt, while it is. */ blockedSince: string | null; messages: AgentMessage[]; onSent: () => void }) {
   const [text, setText] = useDraft(`session.message.${agent.id}`);
   const [busy, setBusy] = useState(false);
   const [details, setDetails] = useState(false);
@@ -119,7 +128,7 @@ export function SendMessage({ agent, messages, onSent }: { agent: AgentView; mes
   return (
     <Paper withBorder p="md" radius="md">
       <Stack gap="sm">
-        <StatusBar agent={agent} latest={messages[0]} blocked={blocked} />
+        <StatusBar agent={agent} latest={messages[0]} blocked={blocked} blockedSince={blockedSince} />
         <Textarea
           aria-label="Message to the session"
           placeholder={blocked ? undefined : 'What should the session do? Ctrl+Enter sends.'}

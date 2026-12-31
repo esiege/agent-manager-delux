@@ -2,7 +2,9 @@ import { RECENT_DAYS, type AgentsResponse, type AgentView } from '@agent-manager
 import { useMemo } from 'react';
 import { api } from '../lib/api';
 import { syncServerClock } from '../lib/time';
+import { withBlocked } from '../lib/blocked';
 import { usePolling } from '../lib/usePolling';
+import { useBlocked } from './useBlocked';
 import { useStateFlash } from './useStateFlash';
 
 export const AGENTS_POLL_MS = 5000;
@@ -29,7 +31,8 @@ export function withoutHidden(agents: AgentView[]): AgentView[] {
 /** Every agent seen in the last week except hidden ones, reloaded every 5 s while the tab is visible. */
 export function useAgentsFeed() {
   const polled = usePolling('agents', loadAgents, { intervalMs: AGENTS_POLL_MS });
-  const data = useMemo(() => polled.data && { ...polled.data, agents: withoutHidden(polled.data.agents) }, [polled.data]);
+  const blocked = useBlocked();
+  const data = useMemo(() => polled.data && { ...polled.data, agents: withBlocked(withoutHidden(polled.data.agents), blocked, polled.data.now) }, [polled.data, blocked]);
   const flashing = useStateFlash(data?.agents);
   return { ...polled, data, flashing };
 }

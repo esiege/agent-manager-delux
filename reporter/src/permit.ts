@@ -7,11 +7,33 @@
 // The owner's decision comes back with the heartbeat's inbox check (inbox.ts), which writes it to
 // decision-<prompt>.json; the waiting hook prints it for Claude Code and exits.
 
-import { LIMITS, type AgentMessage, type MessageAckInput, type PermissionAsk, type PermissionDecision, type PermissionQuestion } from '@agent-manager-delux/shared';
+import {
+  INSTRUCTIONS_VERSION,
+  LIMITS,
+  type AgentMessage,
+  type MessageAckInput,
+  type PermissionAsk,
+  type PermissionDecision,
+  type PermissionQuestion,
+  type ReportInput,
+} from '@agent-manager-delux/shared';
+import { join } from 'node:path';
 import { describeTool } from './describe';
+import { readJsonFile } from './files';
 import type { HookInput } from './hook';
+import { paths } from './paths';
 import { isAlive } from './proc';
-import { listPermits, readDecision, readPermit, removeDecision, removePermit, writeDecision, type SessionRecord } from './sessions';
+import {
+  listPermits,
+  readDecision,
+  readPermit,
+  removeDecision,
+  removePermit,
+  writeDecision,
+  writePermit,
+  type PermitRecord,
+  type SessionRecord,
+} from './sessions';
 
 /** How long Claude Code lets the hook wait, in seconds. Its own prompt stays up all that time. */
 export const PERMIT_HOOK_TIMEOUT_S = 4 * 3600;
@@ -101,6 +123,60 @@ export function clearPermits(sessionId: string, event: string) {
   for (const p of listPermits(sessionId)) removePermit(sessionId, p.id);
 }
 
+/** The hook gave up waiting (PERMIT_WAIT_MS) with the prompt still open: keep its note, so a late decision is told so. */
+export function expirePermit(sessionId: string, id: string) {
+  const permit = readPermit(sessionId, id);
+  if (permit) writePermit(sessionId, { ...permit, expired: true });
+}
+
+/**
+ * True when Claude Code says it stopped waiting on the person after this prompt came up: it was
+ * answered in the session. The hook isn't told, and may wait on until the approved tool is done.
+ * Older versions of Claude Code don't say; then only the hook's end tells.
+ */
+function answeredHere(session: SessionRecord, permit: PermitRecord): boolean {
+  if (session.pid === null) return false;
+  const now = readJsonFile<{ sessionId?: string; status?: string; statusUpdatedAt?: number }>(join(paths.claudeSessions(), `${session.pid}.json`));
+  return (
+    now?.sessionId === session.sessionId &&
+    (now.status === 'busy' || now.status === 'idle') &&
+    typeof now.statusUpdatedAt === 'number' &&
+    now.statusUpdatedAt > Date.parse(permit.at)
+  );
+}
+
+/** True when a session closed with a prompt still open: the heartbeat says so at once, not at its next beat. */
+export function closedWhileWaiting(sessions: SessionRecord[], alive: (pid: number) => boolean = isAlive): boolean {
+  return sessions.some((s) => !s.endedAt && s.pid !== null && !alive(s.pid) && listPermits(s.sessionId).length > 0);
+}
+
+/**
+ * Prompts answered in the session itself: no hook says so until the approved tool is done, which
+ * can take hours. Their notes go (which ends a hook still waiting), and each gives a report that
+ * the prompt is over.
+ */
+export function answeredPrompts(sessions: SessionRecord[], machine: string, now = new Date(), alive: (pid: number) => boolean = isAlive): ReportInput[] {
+  return sessions.flatMap((s) =>
+    listPermits(s.sessionId)
+      .filter((p: PermitRecord) => answeredHere(s, p) || (!p.expired && !alive(p.pid)))
+      .map((p): ReportInput => {
+        removePermit(s.sessionId, p.id);
+        return {
+          agentId: s.agentId,
+          kind: 'claude-code',
+          machine,
+          name: s.name,
+          project: s.project,
+          instructionsVersion: INSTRUCTIONS_VERSION,
+          at: now.toISOString(),
+          state: 'working',
+          activity: 'Prompt answered in the session',
+          permissionOver: p.id,
+        };
+      }),
+  );
+}
+
 /** True when a session here has a prompt waiting for a decision. */
 export function hasWaitingPrompt(sessions: SessionRecord[]): boolean {
   return sessions.some((s) => listPermits(s.sessionId).some((p) => isAlive(p.pid)));
@@ -112,6 +188,13 @@ export async function deliverDecision(m: AgentMessage, sessions: SessionRecord[]
   const decision = m.decision!;
   const session = sessions.find((s) => s.agentId === m.agentId);
   const permit = session ? readPermit(session.sessionId, decision.requestId) : null;
+  if (session && permit && answeredHere(session, permit)) {
+    removePermit(session.sessionId, permit.id);
+    return failed('The prompt was answered on the PC already');
+  }
+  if (permit?.expired) {
+    return { ...failed('This prompt has waited over 4 hours, so it can only be answered in the session now'), stillOpen: true };
+  }
   if (!session || !permit || !isAlive(permit.pid)) {
     if (session && permit) removePermit(session.sessionId, permit.id);
     return failed('The prompt was answered on the PC already, or the session moved on');
@@ -124,5 +207,5 @@ export async function deliverDecision(m: AgentMessage, sessions: SessionRecord[]
     await sleep(100);
   }
   removeDecision(session.sessionId, decision.requestId);
-  return failed('The waiting prompt didn’t take the decision');
+  return { ...failed('The waiting prompt didn’t take the decision: answer it in the session'), stillOpen: true };
 }

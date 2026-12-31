@@ -424,6 +424,7 @@ export function validateReport(body: unknown): Result<ReportInput> {
     const link = r.optionalLink('link');
     const rawPermission = r.optionalObject('permission');
     const permission = rawPermission ? readPermission(rawPermission) : undefined;
+    const permissionOver = r.optionalString('permissionOver', 64);
     const details = { ...(r.optionalObject('details') ?? {}) };
     const lostAfterSeconds = r.optionalInt('lostAfterSeconds', 30, 7 * 24 * 3600);
     const instructionsVersion = r.optionalInt('instructionsVersion', 1, 10_000);
@@ -467,6 +468,7 @@ export function validateReport(body: unknown): Result<ReportInput> {
     if (work) value.work = work;
     if (link !== undefined) value.link = link;
     if (permission !== undefined) value.permission = permission;
+    if (permissionOver) value.permissionOver = permissionOver;
     if (lostAfterSeconds !== undefined) value.lostAfterSeconds = lostAfterSeconds;
     if (instructionsVersion !== undefined) value.instructionsVersion = instructionsVersion;
     if (at !== undefined) value.at = at;

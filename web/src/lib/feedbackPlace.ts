@@ -5,15 +5,15 @@ import { FEEDBACK_DONE_STATUSES, type Feedback } from '@agent-manager-delux/shar
 
 export type FeedbackSection = 'waiting' | 'progress' | 'done';
 
-/** The section a request's status puts it in. */
-export function statusSection(f: Pick<Feedback, 'status'>): FeedbackSection {
-  if (f.status === 'open') return 'waiting';
+/** The section a request's status puts it in. One whose agent had picked it up and is stopped on a prompt (`blocked`) waits on you. */
+export function statusSection(f: Pick<Feedback, 'status'>, blocked = false): FeedbackSection {
+  if (f.status === 'open' || blocked) return 'waiting';
   return FEEDBACK_DONE_STATUSES.includes(f.status) ? 'done' : 'progress';
 }
 
 /** The section it shows in: one reopened here (`reopened`: id to the section it was in) stays there while it's open. */
-export function shownSection(f: Pick<Feedback, 'id' | 'status'>, reopened: ReadonlyMap<string, FeedbackSection>): FeedbackSection {
-  return (f.status === 'open' && reopened.get(f.id)) || statusSection(f);
+export function shownSection(f: Pick<Feedback, 'id' | 'status'>, reopened: ReadonlyMap<string, FeedbackSection>, blocked = false): FeedbackSection {
+  return (f.status === 'open' && reopened.get(f.id)) || statusSection(f, blocked);
 }
 
 /** The list with what your own actions returned, until a load catches up with them. */

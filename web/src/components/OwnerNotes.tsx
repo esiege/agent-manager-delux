@@ -6,7 +6,9 @@ import { ActionIcon, Anchor, Badge, Box, Button, FileButton, Group, Stack, Text,
 import { IconPhoto, IconPlus, IconTrash, IconX } from '@tabler/icons-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { useBlocked } from '../hooks/useBlocked';
 import { api, feedbackMediaUrl } from '../lib/api';
+import { BLOCKED_LABEL, NOTHING_BLOCKED, blockedFeedback, type BlockedNow } from '../lib/blocked';
 import { mediaTypeOf, whyNotAttach } from '../lib/media';
 import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
 import { MediaStrip } from './FeedbackCard';
@@ -44,10 +46,10 @@ function noteColor(f: Feedback): string {
 }
 
 /** Where the notes are, for a folded row: "3 Filed as task, 1 Agent planning". */
-export function notesByStatus(notes: Feedback[]): string {
+export function notesByStatus(notes: Feedback[], now: BlockedNow = NOTHING_BLOCKED): string {
   const counts = new Map<string, number>();
   for (const f of notes) {
-    const label = waiting(f) ? 'Waiting' : feedbackStatusLabel(f);
+    const label = blockedFeedback(f, now) ? BLOCKED_LABEL : waiting(f) ? 'Waiting' : feedbackStatusLabel(f);
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   return [...counts].map(([label, n]) => `${n} ${label}`).join(', ');
@@ -75,6 +77,7 @@ export function OwnerNotes({
   onSaved: () => void;
 }) {
   const [drafts, setDrafts] = useState<NoteDraft[]>([]);
+  const blockedNow = useBlocked();
   const [busy, setBusy] = useState(false);
   // The sent note asked about before it's deleted, and the one being deleted.
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -165,8 +168,8 @@ export function OwnerNotes({
         {sent.map((f) => (
           <div key={f.id}>
             <Group gap="xs" wrap="nowrap" align="flex-start">
-              <Badge size="xs" variant="light" color={noteColor(f)} tt="none" mt={3} style={{ flexShrink: 0 }}>
-                {waiting(f) ? 'Waiting' : feedbackStatusLabel(f)}
+              <Badge size="xs" variant="light" color={blockedFeedback(f, blockedNow) ? 'orange' : noteColor(f)} tt="none" mt={3} style={{ flexShrink: 0 }}>
+                {blockedFeedback(f, blockedNow) ? BLOCKED_LABEL : waiting(f) ? 'Waiting' : feedbackStatusLabel(f)}
               </Badge>
               <Box style={{ flex: 1, minWidth: 0 }}>
                 <Anchor component={Link} to={`/feedback?id=${encodeURIComponent(f.id)}`} size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>

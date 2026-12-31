@@ -39,6 +39,7 @@ import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { SteamPanel } from '../components/SteamPanel';
 import { SteamSettings } from '../components/SteamSettings';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
+import { useBlocked } from '../hooks/useBlocked';
 import { api, releaseScreenshotUrl } from '../lib/api';
 import { agentPath } from '../lib/labels';
 import { notifyError, notifySuccess } from '../lib/notify';
@@ -227,6 +228,7 @@ interface ReleaseCardProps {
 
 /** A folded release: one row with its project, version, name and date. */
 function ReleaseRow({ release: r, latest, highlighted, onToggle, notes }: ReleaseCardProps) {
+  const blockedNow = useBlocked();
   const shots = r.screenshots?.length ?? 0;
   return (
     <Paper withBorder radius="md" px="sm" py={6} className="am-release" id={`release-${r.id}`} data-latest={latest || undefined} data-highlighted={highlighted || undefined}>
@@ -269,7 +271,7 @@ function ReleaseRow({ release: r, latest, highlighted, onToggle, notes }: Releas
           </Tooltip>
         )}
         {notes.length > 0 && (
-          <Tooltip label={notesByStatus(notes)} multiline maw={320}>
+          <Tooltip label={notesByStatus(notes, blockedNow)} multiline maw={320}>
             <Badge size="xs" variant="light" tt="none" visibleFrom="xs" style={{ flexShrink: 0 }}>
               {notes.length} note{notes.length === 1 ? '' : 's'}
             </Badge>

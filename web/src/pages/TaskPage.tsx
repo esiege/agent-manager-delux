@@ -70,6 +70,9 @@ import { HoldReason } from '../components/HoldReason';
 import { PictureRow, pasteImages, usePictures } from '../components/Pictures';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { LoopTag } from '../components/LoopTag';
+import { BlockedSessions } from '../components/BlockedSessions';
+import { useBlocked } from '../hooks/useBlocked';
+import { READ_AFTER_ANSWER, unreadUntilAnswered, withBlocked, type BlockedNow } from '../lib/blocked';
 import { StartTaskButton, StartTaskStatus, useTaskStart } from '../components/StartTask';
 import { SessionPill } from '../components/TaskSessionPill';
 import { TaskCommits } from '../components/TaskCommits';
@@ -108,8 +111,9 @@ export interface TaskPageState {
 const AUTO = 'auto';
 
 /** Where one of your comments got to: which session has it, whether it answered. */
-function commentStatus(c: TaskComment): string {
+function commentStatus(c: TaskComment, blocked: BlockedNow): string {
   if (c.answeredAt) return `Answered by ${c.answeredBy ?? 'an agent'}`;
+  if (c.sentTo && unreadUntilAnswered(c.deliveredAt, blocked.byId.get(c.sentTo))) return READ_AFTER_ANSWER;
   if (c.deliveredAt) return `Sent to ${c.sentToName ?? 'an agent'}`;
   return 'Waiting for an agent to start on the task';
 }
@@ -122,6 +126,7 @@ function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: Agen
   const [text, setText] = useDraft(`task.comment.${task.id}`);
   const [to, setTo] = useState<string>(AUTO);
   const [sending, setSending] = useState(false);
+  const blocked = useBlocked();
   const comments = task.comments ?? [];
   const thread = useRef<HTMLDivElement>(null);
   const { pictures, add: addPictures, remove: removePicture, clear: clearPictures, upload } = usePictures(TASK_LIMITS.commentMedia);
@@ -180,7 +185,7 @@ function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: Agen
               )}
               {!c.byAgent && (
                 <Text size="xs" c="dimmed">
-                  {commentStatus(c)}
+                  {commentStatus(c, blocked)}
                 </Text>
               )}
             </div>
@@ -485,8 +490,11 @@ export function TaskPage() {
     [tasksPoll.data, task],
   );
 
-  const agents = agentsPoll.data?.agents ?? [];
-  const sessions = useMemo(() => (task ? (sessionsOnTasks(agentsPoll.data?.agents ?? []).get(taskRef(task.project, task.key)) ?? []) : []), [agentsPoll.data, task]);
+  const blocked = useBlocked();
+  const agents = useMemo(() => withBlocked(agentsPoll.data?.agents ?? [], blocked, agentsPoll.data?.now ?? ''), [agentsPoll.data, blocked]);
+  const sessions = useMemo(() => (task ? (sessionsOnTasks(agents).get(taskRef(task.project, task.key)) ?? []) : []), [agents, task]);
+  // Whatever the task's own status says, a session on it that's stopped comes first.
+  const stopped = useMemo(() => blocked.list.filter((b) => task && b.taskKey && b.project && taskRef(b.project, b.taskKey) === taskRef(task.project, task.key)), [blocked.list, task]);
   const commentTo = useMemo(() => (task ? projectSessions(agents, task.project) : []), [agents, task]);
   // The loops that worked on it, and each of the project's loops by its session's name, for the history.
   const loopsPoll = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: LOOPS_POLL_MS });
@@ -710,6 +718,19 @@ export function TaskPage() {
       <Grid gutter="xl">
         <Grid.Col span={{ base: 12, md: 8 }}>
           <Stack gap="lg">
+            {task && stopped.length > 0 && (
+              <BlockedSessions
+                only={stopped.map((b) => b.id)}
+                mb="0"
+                title={isOpenStatus(task.status) ? `${task.key} is stopped, waiting on you` : `Marked ${TASK_STATUS_LABEL[task.status]}, but a session on it is stopped, waiting on you`}
+                onChange={agentsPoll.refresh}
+              />
+            )}
+            {stopped.length === 0 && !isOpenStatus(task.status) && sessions.some((s) => s.effectiveState === 'working') && (
+              <Text size="sm" c="blue">
+                Marked {TASK_STATUS_LABEL[task.status]}, but {sessions.find((s) => s.effectiveState === 'working')!.name} is still working on it.
+              </Text>
+            )}
             <StartTaskStatus task={task} starts={starts} sessions={sessions} onStarted={onStarted} />
             <SegmentedControl
               fullWidth

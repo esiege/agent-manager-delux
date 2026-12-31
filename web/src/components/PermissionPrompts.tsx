@@ -4,10 +4,11 @@
 
 import { MESSAGE_TTL_SECONDS, isRunning, type AgentPermission, type AgentView, type AgentctlStatusResponse, type ApprovalsAsk } from '@agent-manager-delux/shared';
 import { Alert, Anchor, Button, Code, Group, List, Loader, Stack, Text } from '@mantine/core';
-import { IconCheck, IconHandStop, IconMessageQuestion, IconShieldCheck, IconX } from '@tabler/icons-react';
+import { IconAlertCircle, IconCheck, IconHandStop, IconMessageQuestion, IconShieldCheck, IconX } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api } from '../lib/api';
+import { useBlocked } from '../hooks/useBlocked';
 import { notifyError } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
 
@@ -24,13 +25,20 @@ function inFlight(p: AgentPermission): boolean {
 }
 
 /** The session's fields these need: an agent's page has them all, a loop's card these. */
-export type PromptAgent = Pick<AgentView, 'id' | 'kind' | 'machine' | 'effectiveState' | 'permissions'>;
+export type PromptAgent = Pick<AgentView, 'id' | 'kind' | 'machine' | 'effectiveState' | 'permissions'> & { name?: string };
+
+/** A decision the PC takes usually gets there in 5 seconds; after this long the page says it hasn't. */
+const SLOW_MS = 30_000;
 
 function Prompt({ agent, p, onChange }: { agent: PromptAgent; p: AgentPermission; onChange: () => void }) {
   const navigate = useNavigate();
   const [busy, setBusy] = useState<'approve' | 'deny' | null>(null);
   const question = Boolean(p.questions?.length);
+  const { follow } = useBlocked();
   const sending = inFlight(p);
+  const slow = sending && Date.now() - Date.parse(p.decidedAt!) > SLOW_MS;
+  // Decided, and the PC never picked it up; or it did, and the prompt didn't take it.
+  const missed = p.missed ?? (p.decision && !sending ? { decision: p.decision, at: p.decidedAt!, reason: `${agent.machine} didn't pick it up in time.` } : null);
 
   async function resolve(action: 'approve' | 'deny') {
     if (busy) return;
@@ -38,7 +46,11 @@ function Prompt({ agent, p, onChange }: { agent: PromptAgent; p: AgentPermission
     try {
       const res = await api.resolvePermission({ agentId: agent.id, requestId: p.id, action });
       if (res.feedbackId) navigate(feedbackPath(res.feedbackId));
-      else onChange();
+      else {
+        const sent = res.agent.permissions?.find((x) => x.id === p.id)?.messageId;
+        follow(agent, p, sent, action);
+        onChange();
+      }
     } catch (err) {
       notifyError(err, question && action === 'approve' ? "Couldn't send the question to the Feedback tab" : `Couldn't ${action} it`);
       onChange();
@@ -79,6 +91,15 @@ function Prompt({ agent, p, onChange }: { agent: PromptAgent; p: AgentPermission
           </Text>
           {p.summary && p.summary !== p.tool ? `: ${p.summary}` : ''}
         </Text>
+      )}
+      {(missed || slow) && (
+        <Alert color="red" variant="light" p="xs" icon={<IconAlertCircle size={16} />} role="alert">
+          <Text size="sm">
+            {slow
+              ? `Your answer hasn't reached the session: ${agent.machine} hasn't picked it up. Check that it's on and online, or answer the prompt there.`
+              : `Your ${missed!.decision === 'allow' ? (question ? 'answer' : 'approval') : 'denial'} didn't reach the session, which is still stopped. ${missed!.reason}`}
+          </Text>
+        </Alert>
       )}
       <Group gap="xs" align="center">
         {sending ? (
@@ -121,8 +142,8 @@ function Prompt({ agent, p, onChange }: { agent: PromptAgent; p: AgentPermission
   );
 }
 
-/** For a top-level Claude Code session; shows nothing when it isn't stopped on anything. `bare`: no box of its own, inside another alert. */
-export function PermissionPrompts({ agent, onChange, bare = false }: { agent: PromptAgent; onChange: () => void; bare?: boolean }) {
+/** For a top-level Claude Code session; shows nothing when it isn't stopped on anything. `bare`: no box of its own, inside another alert. `brief`: no note on what leaves the PC, in a list of them. */
+export function PermissionPrompts({ agent, onChange, bare = false, brief = false }: { agent: PromptAgent; onChange: () => void; bare?: boolean; brief?: boolean }) {
   if (agent.kind !== 'claude-code' || !isRunning(agent.effectiveState)) return null;
   const prompts = agent.permissions ?? [];
   if (prompts.length === 0) {
@@ -135,9 +156,9 @@ export function PermissionPrompts({ agent, onChange, bare = false }: { agent: Pr
       {prompts.map((p) => (
         <Prompt key={p.id} agent={agent} p={p} onChange={onChange} />
       ))}
-      <Text size="xs" c="dimmed">
+      {!brief && <Text size="xs" c="dimmed">
         Only the tool&apos;s name and its own description leave {agent.machine}, never the command or file. The prompt in the session stays open too: whichever is answered first wins.
-      </Text>
+      </Text>}
     </Stack>
   );
   if (bare) return list;

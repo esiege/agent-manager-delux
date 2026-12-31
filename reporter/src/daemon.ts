@@ -13,6 +13,7 @@ import { checkInbox } from './inbox';
 import { paths } from './paths';
 import { claudeCodeState, maybeUpdateClaude } from './claudeUpdate';
 import { agentctlState, fileSha256, selfUpdate, settleAttempt, shouldUpdate } from './selfupdate';
+import { closedWhileWaiting } from './permit';
 import { isAlive, processTable } from './proc';
 import { goneSessions, resumeLoops, startLoops, startTasks } from './resume';
 import { signInAccounts } from './signin';
@@ -252,7 +253,7 @@ export async function runDaemon(): Promise<void> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
-/** Waits for the next beat. With messages or approvals on, it checks for them every few seconds meanwhile. */
+/** Waits for the next beat. With messages or approvals on, it checks for them every few seconds meanwhile, and cuts the wait short when a session closed on an open prompt. */
 async function untilNextBeat() {
   const next = Date.now() + BEAT_MS;
   while (Date.now() < next) {
@@ -265,5 +266,6 @@ async function untilNextBeat() {
     if (!config?.messages && !config?.approvals) return sleep(next - Date.now());
     await sleep(Math.min(INBOX_MS, next - Date.now()));
     await checkInbox(config).catch((e: Error) => logLine(`inbox: ${e.message}`));
+    if (closedWhileWaiting(listSessions())) return;
   }
 }

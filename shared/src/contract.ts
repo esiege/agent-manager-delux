@@ -256,6 +256,8 @@ export interface ReportInput {
   link?: string | null;
   /** A permission prompt or question the session is stopped on now, which the owner can resolve from the UI. */
   permission?: PermissionAsk;
+  /** The id of a prompt that is over: answered in the session itself. A waiting session with no other prompt goes on. */
+  permissionOver?: string;
   details?: Record<string, unknown>;
   /** How long silence means Lost. Agents that heartbeat rarely raise it. */
   lostAfterSeconds?: number;
@@ -672,6 +674,8 @@ export interface AgentPermission extends PermissionAsk {
   messageId?: string;
   /** The feedback request made from its questions, where the owner answers them. */
   feedbackId?: string;
+  /** The last decision that didn't reach the prompt, which is still open: what it was and why. */
+  missed?: { decision: 'allow' | 'deny'; at: string; reason: string };
 }
 
 /** What agentctl hands the waiting prompt; an AgentMessage carries it to the PC. */
@@ -748,6 +752,8 @@ export interface Agent {
   hiddenAt?: string | null;
   /** Permission prompts and questions it is stopped on, oldest first. */
   permissions?: AgentPermission[];
+  /** When it began waiting on the person, while it is. */
+  waitingAt?: string | null;
   /**
    * The loop it ran last (a session, not a sub-agent) and its latest report in a run of it: its
    * reports outside a run, and its sub-agents', count for that loop for a while (loopAttribution.ts).
@@ -912,6 +918,8 @@ export interface MessageAckInput {
   machine: string;
   status: 'delivered' | 'failed';
   reason?: string;
+  /** Failed, for a decision on a prompt: the prompt is still open in the session. */
+  stillOpen?: boolean;
 }
 
 /** POST /api/v1/agents/hide, as the owner: hide agents from the UI, or show them again. */
@@ -1312,6 +1320,8 @@ export interface FeedbackAgentInfo {
   state: AgentState;
   /** Why an answer can't go to the session as a message, or null when it can. */
   noMessages: string | null;
+  /** When it stopped on a prompt, while it is: set by the page (withBlocked). */
+  blockedSince?: string | null;
   /** The loop its session ran last: the tag for its requests from before Feedback.loop was kept. */
   loop?: FeedbackLoop | null;
 }

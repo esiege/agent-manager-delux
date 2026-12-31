@@ -48,6 +48,9 @@ import { flashIds, flashState } from '../lib/flash';
 import { mediaTypeOf } from '../lib/media';
 import { agentPath, plural } from '../lib/labels';
 import { notifyError, notifySuccess, notifyUndo } from '../lib/notify';
+import { blockedFeedback } from '../lib/blocked';
+import { useBlocked } from '../hooks/useBlocked';
+import { PermissionPrompts } from '../components/PermissionPrompts';
 import { usePolling } from '../lib/usePolling';
 import { useStableOrder } from '../lib/useStableOrder';
 import { useUrlState } from '../lib/urlState';
@@ -296,6 +299,16 @@ export function FeedbackPage() {
   const [latest, setLatest] = useState<ReadonlyMap<string, Feedback>>(new Map());
   const [autoClose, setAutoClose] = useState(false);
 
+  const blockedNow = useBlocked();
+  const isBlocked = (f: Feedback) => blockedFeedback(f, blockedNow) !== null;
+  /** Its session as the blocked list has it, which is newer than what came with the requests. */
+  const agentOf = (f: Feedback): FeedbackAgentInfo | undefined => {
+    const info = data?.agents[f.agentId];
+    const b = blockedNow.byId.get(f.agentId);
+    if (!info) return info;
+    if (b) return { ...info, state: 'waiting', blockedSince: b.since };
+    return info.state === 'waiting' && blockedNow.at !== null && blockedNow.at > data!.now ? { ...info, state: 'working' } : info;
+  };
   const everything = useMemo(() => withLatest(data?.feedback ?? [], latest), [data, latest]);
   const byId = new Map(everything.map((f) => [f.id, f]));
   const loopById = useMemo(() => new Map(everything.map((f) => [f.id, loopOf(f, data?.agents ?? {})])), [everything, data]);
@@ -334,13 +347,13 @@ export function FeedbackPage() {
       );
     })
     // Blockers first, whatever the sort: work stands still until they're answered.
-    .sort((a, b) => Number(isBlocker(b)) - Number(isBlocker(a)) || COMPARE[sort](a, b));
+    .sort((a, b) => Number(isBlocked(b)) - Number(isBlocked(a)) || Number(isBlocker(b)) - Number(isBlocker(a)) || COMPARE[sort](a, b));
   // Hidden only while the list still shows the status it had when you acted.
   const shown = (f: Feedback) => handled.get(f.id) !== f.status;
   const resetKey = [tab, sort, game, loopId, agentName, machine, group, q].join('|');
   const stayed: ReadonlyMap<string, FeedbackSection> = reopened.key === resetKey ? reopened.from : new Map();
   useEffect(() => setReopened((r) => (r.key === resetKey ? r : { key: resetKey, from: new Map() })), [resetKey]);
-  const inSection = (section: FeedbackSection) => matching.filter((f) => shownSection(f, stayed) === section);
+  const inSection = (section: FeedbackSection) => matching.filter((f) => shownSection(f, stayed, isBlocked(f)) === section);
   // A temporary order while you're on the page: a request that arrives (or moves into a section) goes at the
   // end and fades in, instead of pushing the ones you're reading around. Another sort, filter or tab sorts again.
   // Not on what an earlier visit loaded: what came in since then sorts in, rather than going at the end.
@@ -348,14 +361,14 @@ export function FeedbackPage() {
   const byFeedbackId = (f: Feedback) => f.id;
   const waitingNow = inSection('waiting').filter(shown);
   const progressNow = inSection('progress').filter(shown);
-  const { items: open, isFresh: openFresh } = useStableOrder(waitingNow, byFeedbackId, resetKey, ready);
+  const { items: open, isFresh: openFresh } = useStableOrder(waitingNow, byFeedbackId, `${resetKey}|${blockedNow.list.map((b) => b.id).join()}`, ready);
   const { items: progress, isFresh: progressFresh } = useStableOrder(progressNow, byFeedbackId, resetKey, ready);
   const { items: done, isFresh: doneFresh } = useStableOrder(inSection('done'), byFeedbackId, resetKey, ready);
   // By status, not by where it shows: a reopened one is waiting on you wherever it sits.
   const counts: Record<StatusTab, number> = { all: 0, waiting: 0, progress: 0, done: 0 };
   for (const f of [...open, ...progress, ...done]) {
     counts.all++;
-    counts[statusSection(f)]++;
+    counts[statusSection(f, isBlocked(f))]++;
   }
   const show = (section: Exclude<StatusTab, 'all'>) => tab === 'all' || tab === section;
   const openPage = usePage(open, PAGE_SIZE.waiting, resetKey, focusId);
@@ -512,7 +525,7 @@ export function FeedbackPage() {
     <FeedbackCard
       feedback={f}
       findRequest={findRequest}
-      agent={data?.agents[f.agentId]}
+      agent={agentOf(f)}
       highlighted={f.id === focusId}
       mediaUrl={(m) => feedbackMediaUrl(f.id, m)}
       uploadAnswerMedia={(file) => uploadAnswerMedia(f, file)}
@@ -525,6 +538,28 @@ export function FeedbackPage() {
       onKeepMedia={(m) => keepAsAsset(f, m)}
     />
   );
+
+  const progressCard = (f: Feedback) => {
+    const b = blockedFeedback(f, blockedNow);
+    return (
+      <FeedbackProgressCard
+        feedback={f}
+        findRequest={findRequest}
+        agent={agentOf(f)}
+        blocked={b && { since: b.since, prompts: <PermissionPrompts agent={b} brief onChange={() => (blockedNow.refresh(), refresh())} /> }}
+        message={f.messageId ? messages.get(f.messageId) : undefined}
+        now={data!.now}
+        release={data!.releases?.[f.id]}
+        highlighted={f.id === focusId}
+        mediaUrl={(m) => feedbackMediaUrl(f.id, m)}
+        onClose={onClose}
+        onSkip={onSkip}
+        onReopen={onReopen}
+        onPriority={(p) => onPriority(f, p)}
+        onKeepMedia={(m) => keepAsAsset(f, m)}
+      />
+    );
+  };
 
   return (
     <>
@@ -647,7 +682,7 @@ export function FeedbackPage() {
               <SimpleGrid cols={{ base: 1, md: 2, xl: 3 }} spacing="md" verticalSpacing="md">
                 {openPage.items.map((f) => (
                   <div key={f.id} className={openFresh(f) ? 'am-arrive am-arrive-new' : 'am-arrive'}>
-                    {answerCard(f)}
+                    {f.status === 'open' ? answerCard(f) : progressCard(f)}
                   </div>
                 ))}
               </SimpleGrid>
@@ -669,21 +704,7 @@ export function FeedbackPage() {
                     {f.status === 'open' ? (
                       answerCard(f)
                     ) : (
-                      <FeedbackProgressCard
-                        feedback={f}
-                        findRequest={findRequest}
-                        agent={data.agents[f.agentId]}
-                        message={f.messageId ? messages.get(f.messageId) : undefined}
-                        now={data.now}
-                        release={data.releases?.[f.id]}
-                        highlighted={f.id === focusId}
-                        mediaUrl={(m) => feedbackMediaUrl(f.id, m)}
-                        onClose={onClose}
-                        onSkip={onSkip}
-                        onReopen={onReopen}
-                        onPriority={(p) => onPriority(f, p)}
-                        onKeepMedia={(m) => keepAsAsset(f, m)}
-                      />
+                      progressCard(f)
                     )}
                   </div>
                 ))}

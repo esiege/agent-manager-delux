@@ -6,7 +6,9 @@ import { Anchor, Badge, Box, Group, Paper, Stack, Text, Title } from '@mantine/c
 import { IconMessageQuestion } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { useBlocked } from '../hooks/useBlocked';
 import { feedbackMediaUrl } from '../lib/api';
+import { BLOCKED_LABEL, blockedFeedback } from '../lib/blocked';
 import { AnswerSummary } from './FeedbackCard';
 import { feedbackStatusColor } from './FeedbackProgress';
 import { RelativeTime } from './Time';
@@ -26,6 +28,7 @@ const whyText = ({ feedback, why }: TaskFeedback) => (why === 'waiting' && feedb
 
 export function TaskFeedbackPanel({ items }: { items: readonly TaskFeedback[] }) {
   const [all, setAll] = useState(false);
+  const blockedNow = useBlocked();
   const open = items.filter((i) => i.feedback.status === 'open');
   const sorted = [...open, ...items.filter((i) => i.feedback.status !== 'open')];
   const rows = all ? sorted : sorted.slice(0, FIRST_ROWS);
@@ -44,10 +47,11 @@ export function TaskFeedbackPanel({ items }: { items: readonly TaskFeedback[] })
       <Stack gap="md">
         {rows.map((item) => {
           const f = item.feedback;
+          const stopped = blockedFeedback(f, blockedNow) !== null;
           return (
             <Group key={f.id} gap={8} wrap="nowrap" align="flex-start">
-              <Badge size="xs" variant="light" color={feedbackStatusColor(f)} tt="none" mt={3} style={{ flexShrink: 0 }}>
-                {feedbackStatusLabel(f)}
+              <Badge size="xs" variant="light" color={stopped ? 'orange' : feedbackStatusColor(f)} tt="none" mt={3} style={{ flexShrink: 0 }}>
+                {stopped ? BLOCKED_LABEL : feedbackStatusLabel(f)}
               </Badge>
               <Box style={{ minWidth: 0, flex: 1 }}>
                 <Anchor component={Link} to={`/feedback?id=${encodeURIComponent(f.id)}`} size="sm" style={{ overflowWrap: 'anywhere' }}>

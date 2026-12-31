@@ -1,9 +1,19 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentMessage } from '@agent-manager-delux/shared';
-import { clearPermits, decisionOutput, deliverDecision, hasWaitingPrompt, permissionAsk, waitForDecision } from '../src/permit';
+import {
+  answeredPrompts,
+  clearPermits,
+  closedWhileWaiting,
+  decisionOutput,
+  expirePermit,
+  deliverDecision,
+  hasWaitingPrompt,
+  permissionAsk,
+  waitForDecision,
+} from '../src/permit';
 import { listPermits, readPermit, removePermit, writePermit, writeSession, type SessionRecord } from '../src/sessions';
 import { hasPermitHook, withAgentctlHooks, withoutAgentctlHooks } from '../src/settings';
 
@@ -67,7 +77,9 @@ describe('permissionAsk', () => {
   it('sends the tool and its own description, never its input', () => {
     const ask = permissionAsk({ tool_name: 'Bash', tool_input: { command: 'rm -rf secrets', description: 'Run the tests' } }, 'p1', AT);
     expect(ask).toEqual({ id: 'p1', tool: 'Bash', summary: 'Run the tests', at: AT });
-    expect(JSON.stringify(permissionAsk({ tool_name: 'Write', tool_input: { file_path: 'C:/secret.txt', content: 'hunter2' } }, 'p2', AT))).not.toMatch(/secret|hunter2/);
+    expect(JSON.stringify(permissionAsk({ tool_name: 'Write', tool_input: { file_path: 'C:/secret.txt', content: 'hunter2' } }, 'p2', AT))).not.toMatch(
+      /secret|hunter2/,
+    );
   });
 
   it('sends a question dialog’s questions, which are written for the person', () => {
@@ -79,10 +91,14 @@ describe('permissionAsk', () => {
 
 describe('decisionOutput', () => {
   const out = (tool: string, input: unknown, d: AgentMessage['decision']) =>
-    (decisionOutput({ tool_name: tool, tool_input: input }, d!) as { hookSpecificOutput: { hookEventName: string; decision: Record<string, unknown> } }).hookSpecificOutput;
+    (decisionOutput({ tool_name: tool, tool_input: input }, d!) as { hookSpecificOutput: { hookEventName: string; decision: Record<string, unknown> } })
+      .hookSpecificOutput;
 
   it('approves a tool call as it is', () => {
-    expect(out('Bash', { command: 'npm test' }, { requestId: 'p1', behavior: 'allow' })).toEqual({ hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } });
+    expect(out('Bash', { command: 'npm test' }, { requestId: 'p1', behavior: 'allow' })).toEqual({
+      hookEventName: 'PermissionRequest',
+      decision: { behavior: 'allow' },
+    });
   });
 
   it('denies with what the session is told', () => {
@@ -98,7 +114,75 @@ describe('decisionOutput', () => {
   });
 
   it('gives a plan back unchanged when approving it', () => {
-    expect(out('ExitPlanMode', { plan: 'Do it' }, { requestId: 'p1', behavior: 'allow' }).decision).toEqual({ behavior: 'allow', updatedInput: { plan: 'Do it' } });
+    expect(out('ExitPlanMode', { plan: 'Do it' }, { requestId: 'p1', behavior: 'allow' }).decision).toEqual({
+      behavior: 'allow',
+      updatedInput: { plan: 'Do it' },
+    });
+  });
+});
+
+describe('a prompt answered in the session', () => {
+  const now = new Date('2026-11-30T12:01:00.000Z');
+
+  it('is reported over once Claude Code has ended the hook that waited on it, once', () => {
+    writePermit('s1', { id: 'p1', pid: GONE, at: AT, tool: 'Bash' });
+    writePermit('s1', { id: 'p2', pid: process.pid, at: AT, tool: 'Bash' });
+    expect(answeredPrompts([SESSION], 'pc', now)).toMatchObject([{ agentId: SESSION.agentId, state: 'working', permissionOver: 'p1', at: now.toISOString() }]);
+    expect(readPermit('s1', 'p1')).toBeNull();
+    expect(readPermit('s1', 'p2')).not.toBeNull();
+    expect(answeredPrompts([SESSION], 'pc', now)).toEqual([]);
+  });
+
+  it('is reported over as soon as Claude Code stops waiting, while the hook still runs', async () => {
+    const claude = mkdtempSync(join(tmpdir(), 'claude-'));
+    vi.stubEnv('CLAUDE_CONFIG_DIR', claude);
+    mkdirSync(join(claude, 'sessions'));
+    const says = (over: object) =>
+      writeFileSync(
+        join(claude, 'sessions', `${process.pid}.json`),
+        JSON.stringify({ sessionId: 's1', status: 'waiting', statusUpdatedAt: Date.parse(AT) + 1000, ...over }),
+      );
+    try {
+      writePermit('s1', { id: 'p1', pid: process.pid, at: AT, tool: 'Bash' });
+      says({});
+      expect(answeredPrompts([SESSION], 'pc', now)).toEqual([]);
+      // Busy since before the prompt: its "waiting" isn't written yet. Another session's file says nothing of this one.
+      says({ status: 'busy', statusUpdatedAt: Date.parse(AT) - 1000 });
+      expect(answeredPrompts([SESSION], 'pc', now)).toEqual([]);
+      says({ status: 'busy', sessionId: 'other' });
+      expect(answeredPrompts([SESSION], 'pc', now)).toEqual([]);
+      says({ status: 'busy' });
+      expect(answeredPrompts([SESSION], 'pc', now)).toMatchObject([{ state: 'working', permissionOver: 'p1' }]);
+      expect(readPermit('s1', 'p1')).toBeNull();
+      // A click on the site that comes just after is told so.
+      writePermit('s1', { id: 'p1', pid: process.pid, at: AT, tool: 'Bash' });
+      const ack = await deliverDecision(decision(), [SESSION], 'pc', 200);
+      expect(ack).toMatchObject({ status: 'failed', reason: expect.stringContaining('answered on the PC') });
+      expect(ack.stillOpen).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(claude, { recursive: true, force: true });
+    }
+  });
+
+  it('notices a session that closed on an open prompt', () => {
+    writePermit('s1', { id: 'p1', pid: GONE, at: AT, tool: 'Bash' });
+    expect(closedWhileWaiting([SESSION])).toBe(false);
+    expect(closedWhileWaiting([{ ...SESSION, pid: GONE }])).toBe(true);
+    expect(closedWhileWaiting([{ ...SESSION, pid: GONE, endedAt: AT }])).toBe(false);
+    removePermit('s1', 'p1');
+    expect(closedWhileWaiting([{ ...SESSION, pid: GONE }])).toBe(false);
+  });
+
+  it('is not taken for answered when the hook only ran out of time: a late decision is told so', async () => {
+    writePermit('s1', { id: 'p1', pid: GONE, at: AT, tool: 'Bash' });
+    expirePermit('s1', 'p1');
+    expect(answeredPrompts([SESSION], 'pc', now)).toEqual([]);
+    expect(await deliverDecision(decision(), [SESSION], 'pc')).toMatchObject({
+      status: 'failed',
+      stillOpen: true,
+      reason: expect.stringContaining('in the session'),
+    });
   });
 });
 

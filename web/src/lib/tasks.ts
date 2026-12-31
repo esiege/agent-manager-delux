@@ -105,7 +105,9 @@ export function sessionsOnTasks(agents: readonly AgentView[]): Map<string, Agent
     const ref = taskRef(a.project, key);
     on.set(ref, [...(on.get(ref) ?? []), a]);
   }
-  for (const list of on.values()) list.sort((x, y) => (x.effectiveState === 'working' ? 0 : 1) - (y.effectiveState === 'working' ? 0 : 1));
+  // The one waiting on you first, then the ones at work.
+  const rank = (a: AgentView) => (a.effectiveState === 'waiting' ? 0 : a.effectiveState === 'working' ? 1 : 2);
+  for (const list of on.values()) list.sort((x, y) => rank(x) - rank(y));
   return on;
 }
 

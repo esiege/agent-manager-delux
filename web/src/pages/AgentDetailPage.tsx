@@ -1,7 +1,7 @@
 // U-03: one agent: header (the way back into its session (C-07), story, task, prompt), its latest
 // finished work, sub-agents, timeline and details.
 
-import {
+import { blockedSince,
   isRunning,
   mergeUsage,
   totalTokens,
@@ -33,6 +33,8 @@ import { SortTh, useTableSort } from '../components/SortTh';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { AGENTS_POLL_MS } from '../hooks/useAgentsFeed';
+import { useBlocked } from '../hooks/useBlocked';
+import { withBlocked } from '../lib/blocked';
 import { useStateFlash } from '../hooks/useStateFlash';
 import { api } from '../lib/api';
 import { AGENT_CSV_COLUMNS } from '../lib/agents';
@@ -523,10 +525,12 @@ export function AgentDetailPage() {
   const [params] = useSearchParams();
   const id = params.get('id') ?? '';
   const load = useCallback((signal: AbortSignal) => loadDetail(id, signal), [id]);
-  const { data, error, updatedAt, refresh } = usePolling(`agent:${id}`, load, {
+  const blocked = useBlocked();
+  const { data: loaded, error, updatedAt, refresh } = usePolling(`agent:${id}`, load, {
     intervalMs: id ? AGENTS_POLL_MS : null,
     quietStatuses: [404],
   });
+  const data = useMemo(() => loaded && { ...loaded, agent: withBlocked([loaded.agent], blocked, loaded.now)[0]! }, [loaded, blocked]);
   const watched = useMemo(() => (data ? [data.agent, ...data.children] : undefined), [data]);
   const flashing = useStateFlash(watched);
 
@@ -570,7 +574,7 @@ export function AgentDetailPage() {
           <AgentHeader agent={data.agent} flash={flashing.has(data.agent.id)} onChange={refresh} />
           {data.agent.kind === 'claude-code' && !data.agent.parentId && (
             <Section title="Message this session">
-              <SendMessage agent={data.agent} messages={data.messages ?? []} onSent={refresh} />
+              <SendMessage agent={data.agent} blockedSince={data.agent.effectiveState === 'waiting' ? blockedSince(data.agent) : null} messages={data.messages ?? []} onSent={refresh} />
             </Section>
           )}
           {data.agent.result && (

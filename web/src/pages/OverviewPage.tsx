@@ -22,12 +22,14 @@ import { IconChevronRight } from '@tabler/icons-react';
 import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { StateBadge } from '../components/Badges';
+import { BlockedSessions } from '../components/BlockedSessions';
 import { NewModelNotice } from '../components/NewModelNotice';
 import { NewProjectsNotice } from '../components/NewProjectsNotice';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { useAgentsFeed } from '../hooks/useAgentsFeed';
+import { useBlocked } from '../hooks/useBlocked';
 import { activeLoopsByAgent, withLoopWork } from '../hooks/useLoopWork';
 import { countByState } from '../lib/agents';
 import { api } from '../lib/api';
@@ -102,7 +104,8 @@ function attentionItems(agents: AgentView[], feeds: Feeds, now: number): Attenti
       at: f.createdAt,
     });
   }
-  for (const a of agents.filter((x) => needsYou(x, now))) {
+  // Sessions stopped on a prompt have their own list above this one (BlockedSessions), where none is cut off.
+  for (const a of agents.filter((x) => needsYou(x, now) && (x.effectiveState !== 'waiting' || x.parentId))) {
     const reason = unfinishedReason(a);
     items.push({
       key: `a:${a.id}`,
@@ -141,14 +144,14 @@ function attentionItems(agents: AgentView[], feeds: Feeds, now: number): Attenti
   return items.sort((a, b) => (b.at ? Date.parse(b.at) : 0) - (a.at ? Date.parse(a.at) : 0));
 }
 
-function Headline({ items, agents }: { items: Attention[]; agents: AgentView[] }) {
+function Headline({ needs, agents }: { needs: number; agents: AgentView[] }) {
   const counts = countByState(agents);
   const machines = new Set(agents.filter((a) => a.effectiveState !== 'stopped').map((a) => a.machine)).size;
   const live = counts.working + counts.idle + counts.waiting;
   return (
     <Stack gap={4} mb="md">
-      <Title order={2} size="h3" c={items.length ? undefined : 'teal'}>
-        {items.length ? `${plural(items.length, 'thing')} need${items.length === 1 ? 's' : ''} you` : 'All clear'}
+      <Title order={2} size="h3" c={needs ? undefined : 'teal'}>
+        {needs ? `${plural(needs, 'thing')} need${needs === 1 ? 's' : ''} you` : 'All clear'}
       </Title>
       <Text c="dimmed" size="sm">
         {live ? `${counts.working} working, ${counts.idle} idle on ${plural(machines, 'machine')}.` : 'Nothing is running.'}
@@ -161,7 +164,9 @@ const ATTENTION_SHOWN = 8;
 
 function NeedsYou({ items, flashing }: { items: Attention[]; flashing: ReadonlySet<string> }) {
   const navigate = useNavigate();
+  const { list: blocked } = useBlocked();
   if (items.length === 0) {
+    if (blocked.length > 0) return null;
     return (
       <Paper withBorder radius="md" p="md" mb="xl">
         <Text size="sm" c="dimmed">
@@ -567,6 +572,7 @@ function TabCards({ agents, feeds, now }: { agents: AgentView[]; feeds: Feeds; n
 
 export function OverviewPage() {
   const { data, error, updatedAt, refresh, flashing } = useAgentsFeed();
+  const { list: blocked } = useBlocked();
   const feeds = useFeeds();
   const now = Date.now();
   const agents = data?.agents ?? [];
@@ -577,6 +583,8 @@ export function OverviewPage() {
       <PageHeader title="Overview">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
       </PageHeader>
+      {/* Above everything, news included: these agents do nothing until you answer. */}
+      <BlockedSessions onChange={refresh} />
       {!data ? (
         error ? (
           <LoadError message={error.message} onRetry={refresh} />
@@ -596,7 +604,7 @@ export function OverviewPage() {
               tab.
             </EmptyState>
           ) : (
-            <Headline items={items} agents={agents} />
+            <Headline needs={items.length + blocked.length} agents={agents} />
           )}
           <NeedsYou items={items} flashing={flashing} />
           <TabCards agents={agents} feeds={feeds} now={now} />

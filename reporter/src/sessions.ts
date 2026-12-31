@@ -203,6 +203,8 @@ export interface PermitRecord {
   pid: number;
   at: string;
   tool: string;
+  /** The hook waited as long as Claude Code lets it: the prompt is still open, but only the session can answer it now. */
+  expired?: boolean;
 }
 
 const permitFile = (sessionId: string, id: string) => join(dirOf(sessionId), `permit-${safe(id)}.json`);

@@ -86,11 +86,13 @@ const PERMISSION_SETTLE_MS = 3000;
 /** The prompts the agent is stopped on after this report. */
 export function nextPermissions(
   current: AgentPermission[] | undefined,
-  input: Pick<ReportInput, 'permission' | 'state'>,
+  input: Pick<ReportInput, 'permission' | 'permissionOver' | 'state'>,
   newer: boolean,
   at: string,
 ): AgentPermission[] {
   const list = current ?? [];
+  // Only that prompt: the session may be on its next one already.
+  if (input.permissionOver) return list.filter((x) => x.id !== input.permissionOver);
   if (input.permission) {
     const p = input.permission;
     const asked: AgentPermission = {
@@ -131,6 +133,12 @@ export const report: Handler = async (req, ctx) => {
   const newer = !existing || at >= existing.lastReportAt;
   const pick = <T>(incoming: T | undefined, current: T): T => (newer && incoming !== undefined ? incoming : current);
 
+  const permissions = nextPermissions(existing?.permissions, input, newer, at);
+  // A prompt answered in the session says only that. It goes on if that's what it was waiting on; a later report knows better.
+  if (input.permissionOver && existing && (existing.state !== 'waiting' || permissions.length)) {
+    delete input.state;
+    delete input.activity;
+  }
   const state = pick(input.state, existing?.state ?? 'working');
   // Story, task and prompt can quote what the person typed: mask anything that looks like a secret.
   const masked = (v: string | null | undefined) => (typeof v === 'string' ? maskSecrets(v) : v);
@@ -159,7 +167,6 @@ export const report: Handler = async (req, ctx) => {
     // `ended` is this same turn when the report ends it.
     if (named.length && (turn.outcome === 'running' || ended)) turn.taskKeys = [...new Set([...(turn.taskKeys ?? []), ...named])].slice(-20);
   }
-  const permissions = nextPermissions(existing?.permissions, input, newer, at);
   const loopRan = loopRanAfter(existing, input, at);
   const agent: Agent = {
     id: input.agentId,
@@ -185,6 +192,8 @@ export const report: Handler = async (req, ctx) => {
     lostAlertFor: existing?.lostAlertFor ?? null,
     hiddenAt: existing?.hiddenAt ?? null,
     ...(permissions.length || existing?.permissions ? { permissions } : {}),
+    // Since when, kept while it goes on waiting: Claude Code says so again a few seconds in.
+    waitingAt: state === 'waiting' ? (existing?.state === 'waiting' ? (existing.waitingAt ?? existing.lastReportAt) : at) : null,
     ...(loopRan ? { loopRan } : {}),
     ...((input.start ?? existing?.start) ? { start: input.start ?? existing!.start } : {}),
     link: pick(input.link, existing?.link ?? null),
