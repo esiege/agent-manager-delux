@@ -86,6 +86,8 @@ import {
   type UsageEvent,
 } from './types';
 
+import { LiveCopy, type CosmosDoc } from './liveCopy';
+
 const TTL_SECONDS = RETENTION_DAYS * 86_400;
 
 /**
@@ -188,6 +190,13 @@ export function agentDocId(agentId: string): string {
 
 type AgentDoc = Omit<Agent, 'id'> & { id: string; agentId: string };
 
+/** The agents kept in memory: seen within this many days, or not stopped. Nothing but Reporting looks further back. */
+const AGENT_COPY_DAYS = 31;
+/** A list this recent is a cheap query, not worth loading the whole copy for. */
+const AGENT_QUERY_DAYS = 2;
+/** Documents kept in memory for reads by id. */
+const KEPT_READS = 200;
+
 export function toAgentDoc(agent: Agent): AgentDoc {
   return { ...agent, id: agentDocId(agent.id), agentId: agent.id };
 }
@@ -249,6 +258,32 @@ export class CosmosStore implements Store {
     return resources.map(clean<T>);
   }
 
+  /** What readKept read last, by container and id, with the version it was. */
+  private readonly kept = new Map<string, { etag: string; json: string }>();
+
+  /**
+   * Reads a big document that's read far more often than it changes. Cosmos sends it again only
+   * when it changed since this instance read it: 1 request unit when it didn't, not up to 150.
+   */
+  private async readKept<T>(name: Name, id: string): Promise<{ doc: T; etag: string } | null> {
+    const key = `${name}/${id}`;
+    const had = this.kept.get(key);
+    const item = (await this.c(name)).item(id, id);
+    const res = await item.read<T & Record<string, unknown>>(had ? { accessCondition: { type: 'IfNoneMatch', condition: had.etag } } : undefined);
+    this.kept.delete(key);
+    if (had && res.statusCode === 304) {
+      this.kept.set(key, had);
+      return { doc: JSON.parse(had.json) as T, etag: had.etag };
+    }
+    if (!res.resource) return null;
+    const doc = clean<T>(res.resource);
+    const etag = res.etag;
+    if (etag) this.kept.set(key, { etag, json: JSON.stringify(doc) });
+    // The one read longest ago goes.
+    if (this.kept.size > KEPT_READS) this.kept.delete(this.kept.keys().next().value!);
+    return { doc, etag };
+  }
+
   private async read<T>(name: Name, id: string, partitionKey: string): Promise<T | null> {
     const container = await this.c(name);
     const { resource } = await container.item(id, partitionKey).read<T & Record<string, unknown>>();
@@ -273,17 +308,43 @@ export class CosmosStore implements Store {
   async putAgent(agent: Agent) {
     await (await this.c('agents')).items.upsert(toAgentDoc(agent));
   }
+  /** A query's documents with their system fields, for the copies kept in memory. */
+  private async raw<T>(name: Name, sql: string, parameters: SqlParameter[] = []): Promise<T[]> {
+    return (await (await this.c(name)).items.query<T>({ query: sql, parameters }, paged()).fetchAll()).resources;
+  }
+
+  private readonly loopCopy = new LiveCopy<Loop & CosmosDoc>(
+    {
+      all: () => this.raw('loops', 'SELECT * FROM c'),
+      since: (ts) => this.raw('loops', 'SELECT * FROM c WHERE c._ts >= @ts', [{ name: '@ts', value: ts }]),
+      ids: async () => (await this.raw<{ id: string }>('loops', 'SELECT c.id FROM c')).map((d) => d.id),
+    },
+    () => null,
+  );
+
+  /** Agents are never deleted, so there are no ids to check. */
+  private readonly agentCopy = new LiveCopy<AgentDoc & CosmosDoc, Pick<Agent, 'lastSeen' | 'machine' | 'kind'>>(
+    {
+      all: () => this.raw('agents', "SELECT * FROM c WHERE c.lastSeen >= @since OR c.state != 'stopped'", [{ name: '@since', value: new Date(Date.now() - AGENT_COPY_DAYS * 86_400_000).toISOString() }]),
+      since: (ts) => this.raw('agents', 'SELECT * FROM c WHERE c._ts >= @ts', [{ name: '@ts', value: ts }]),
+    },
+    (a) => ({ lastSeen: a.lastSeen, machine: a.machine, kind: a.kind }),
+  );
+
   private async queryAgents(sql: string, parameters: SqlParameter[]) {
     return (await this.query<AgentDoc>('agents', sql, parameters)).map(fromAgentDoc);
   }
   listAgentsSeenSince(since: string) {
+    const days = (Date.now() - Date.parse(since)) / 86_400_000;
+    // The copy reaches a day less back than it was loaded for, as an instance can live a while.
+    if (days <= AGENT_COPY_DAYS - 1 && (this.agentCopy.loaded || days > AGENT_QUERY_DAYS)) return this.copiedAgents((a) => a.lastSeen >= since);
     return this.queryAgents('SELECT * FROM c WHERE c.lastSeen >= @since', [{ name: '@since', value: since }]);
   }
+  private async copiedAgents(pick: (a: Pick<Agent, 'lastSeen' | 'machine' | 'kind'>) => boolean): Promise<Agent[]> {
+    return (await this.agentCopy.list(pick)).map((d) => fromAgentDoc(clean<AgentDoc>(d as AgentDoc & CosmosDoc & Record<string, unknown>)));
+  }
   listAgentsOn(machine: string, kind: AgentKind) {
-    return this.queryAgents('SELECT * FROM c WHERE c.machine = @machine AND c.kind = @kind', [
-      { name: '@machine', value: machine },
-      { name: '@kind', value: kind },
-    ]);
+    return this.copiedAgents((a) => a.machine === machine && a.kind === kind);
   }
   listChildren(parentId: string) {
     return this.queryAgents('SELECT * FROM c WHERE c.parentId = @parentId', [{ name: '@parentId', value: parentId }]);
@@ -569,14 +630,14 @@ export class CosmosStore implements Store {
     return latest.reverse();
   }
 
-  getLoop(id: string) {
-    return this.read<Loop>('loops', id, id);
+  async getLoop(id: string) {
+    return (await this.readKept<Loop>('loops', id))?.doc ?? null;
   }
   async putLoop(loop: Loop) {
     await (await this.c('loops')).items.upsert(loop);
   }
-  listLoops(limit: number) {
-    return this.query<Loop>('loops', 'SELECT TOP @limit * FROM c', [{ name: '@limit', value: limit }]);
+  async listLoops(limit: number) {
+    return (await this.loopCopy.list()).slice(0, limit).map((d) => clean<Loop>(d as Loop & CosmosDoc & Record<string, unknown>));
   }
   async listRunEngines() {
     const loops = await this.query<{ runs: RunEngines[] }>('loops', 'SELECT ARRAY(SELECT r.agentId, r.startedAt, r.engines FROM r IN c.runs WHERE ARRAY_LENGTH(r.engines) > 0) AS runs FROM c', []);
@@ -643,8 +704,8 @@ export class CosmosStore implements Store {
     }
   }
 
-  getTaskProject(id: string) {
-    return this.read<TaskProject>('taskProjects', id, id);
+  async getTaskProject(id: string) {
+    return (await this.readKept<TaskProject>('taskProjects', id))?.doc ?? null;
   }
   async putTaskProject(project: TaskProject) {
     await (await this.c('taskProjects')).items.upsert(project);
@@ -652,11 +713,11 @@ export class CosmosStore implements Store {
   async updateTaskProject(id: string, change: (current: TaskProject) => TaskProject | null) {
     const item = (await this.c('taskProjects')).item(id, id);
     for (let attempt = 1; ; attempt++) {
-      const { resource, etag } = await item.read<TaskProject & Record<string, unknown>>();
-      const next = resource ? change(clean<TaskProject>(resource)) : null;
+      const found = await this.readKept<TaskProject>('taskProjects', id);
+      const next = found ? change(found.doc) : null;
       if (!next) return null;
       try {
-        await item.replace(next, { accessCondition: { type: 'IfMatch', condition: etag } });
+        await item.replace(next, { accessCondition: { type: 'IfMatch', condition: found!.etag } });
         return next;
       } catch (e) {
         // 412: another save got in between; read it again and change that.
