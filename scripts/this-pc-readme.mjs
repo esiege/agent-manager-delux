@@ -1,6 +1,7 @@
 // Turns README.md (Cloud tab selected) into the same page with the Your PC tab selected, in place.
 // .github/workflows/this-pc.yml runs it to make the this-pc branch, which the Your PC tab links to.
 // Fails if the README no longer has the parts it changes.
+// On a PC it only checks: main's README must keep the Cloud tab selected, so never commit what this makes there.
 import { readFileSync, writeFileSync } from 'node:fs';
 
 let text = readFileSync('README.md', 'utf8').replace(/\r\n/g, '\n');
@@ -59,4 +60,5 @@ for (const start of ['alt="', '<rp>']) {
   swap('step 2 prompt', `${start}Read https://&lt;your-site&gt;/instructions.md`, `${start}Read http://localhost:5173/instructions.md`);
 }
 
-writeFileSync('README.md', text);
+if (process.env.GITHUB_ACTIONS) writeFileSync('README.md', text);
+else console.log('README.md is OK: the Your PC version can be made from it. Nothing was written.');
