@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { repoProject } from '../src/git';
 import { scanArtifacts, scanTranscripts } from '../src/artifacts';
 
 const AT = '2026-12-08T22:36:15.733Z';
@@ -52,5 +53,17 @@ describe('finding published artifacts', () => {
     expect(found).toHaveLength(2);
     expect(found[0]).toMatchObject({ agentId: 'pc/claude/s1', project: 'MyGame', title: 'Loop hierarchy' });
     expect(await scanTranscripts(join(root, 'nope'), 'pc')).toEqual([]);
+  });
+
+  it("names a worktree's project after its main repo, and guesses nothing for a folder that's gone", () => {
+    const root = mkdtempSync(join(tmpdir(), 'repo-'));
+    const git = join(root, 'MyGame', '.git');
+    mkdirSync(join(git, 'worktrees', 'copy'), { recursive: true });
+    writeFileSync(join(git, 'worktrees', 'copy', 'commondir'), '../..\n');
+    mkdirSync(join(root, '.wt-copy', 'src'), { recursive: true });
+    writeFileSync(join(root, '.wt-copy', '.git'), `gitdir: ${join(git, 'worktrees', 'copy')}\n`);
+    expect(repoProject(join(root, 'MyGame'))).toBe('MyGame');
+    expect(repoProject(join(root, '.wt-copy', 'src'))).toBe('MyGame');
+    expect(repoProject(join(root, 'gone'))).toBeNull();
   });
 });

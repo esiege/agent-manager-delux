@@ -10,7 +10,7 @@ import { artifactLinks, ARTIFACT_LIMITS, type ArtifactInput, type ArtifactsPost,
 import { UsageError, type ParsedArgs } from './args';
 import type { Config } from './config';
 import { defaultHome } from './connectors';
-import { projectName } from './git';
+import { projectName, repoProject } from './git';
 import { paths } from './paths';
 import { get, post } from './send';
 
@@ -153,7 +153,8 @@ export async function scanTranscripts(projectsDir: string, machine: string): Pro
       // A file that went, or can't be read: the rest still count.
     }
     for (const { artifact, sessionId, cwd } of scanner.found) {
-      found.push({ ...artifact, ...(sessionId ? { agentId: `${machine}/claude/${sessionId}` } : {}), project: cwd ? projectName(cwd) : null });
+      const known = cwd ? repoProject(cwd) : null;
+      found.push({ ...artifact, ...(sessionId ? { agentId: `${machine}/claude/${sessionId}` } : {}), project: known ?? (cwd ? projectName(cwd) : null), ...(known ? { projectKnown: true } : {}) });
     }
   }
   return found.sort((a, b) => a.at.localeCompare(b.at));
@@ -205,8 +206,8 @@ export async function artifactsCommand(args: ParsedArgs, config: () => Config, c
       // Outside a session: it goes without one.
     }
     const project = flags.game?.trim() || session.project || projectName(process.cwd());
-    await send(config(), [{ url: link, ...(flags.title ? { title: flags.title } : {}), at: new Date().toISOString(), project, ...(session.agentId ? { agentId: session.agentId } : {}) }]);
-    console.log(`On the Artifacts tab, under ${project}.`);
+    await send(config(), [{ url: link, ...(flags.title ? { title: flags.title } : {}), at: new Date().toISOString(), added: true, project, ...(flags.game?.trim() ? { projectKnown: true } : {}), ...(session.agentId ? { agentId: session.agentId } : {}) }]);
+    console.log(flags.game?.trim() ? `On the Artifacts tab, under ${project}.` : "It's on the Artifacts tab.");
     return;
   }
 

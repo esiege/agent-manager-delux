@@ -21,6 +21,7 @@ import {
   type TestCase,
   type ConnectorInventory,
   type Artifact,
+  isOwnerNote,
   type ConnectorNote,
   type ConnectorInstall,
   type ConnectorUseDay,
@@ -454,11 +455,11 @@ export class MemoryStore implements Store {
     );
   }
 
-  async listReleaseNotes() {
+  async listOwnerNotes() {
     return structuredClone(
       [...this.feedback.values()]
         .map(feedbackFromStored)
-        .filter((f) => f.release)
+        .filter(isOwnerNote)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     );
   }

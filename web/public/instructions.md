@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **54** · Updated: **2026-12-30**
+Instructions version: **55** · Updated: **2026-12-30**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 55 · 2026-12-30
+
+- **The person can comment on an artifact**, on the Artifacts tab. Each comment becomes a task on its project's board and goes to the session that made the artifact, as a playtest note on a release does. **Work it as that task, publish the change as a new version of the same artifact** (its link stays the same; don't make a new one), then close the comment: `agentctl feedback status <id> closed --note "<what you did>"`. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 54 · 2026-12-30
 
@@ -461,7 +465,7 @@ The **Tasks** tab shows each project's tasks on a board: New, In progress (block
 
 ### The Artifacts tab
 
-The **Artifacts** tab lists every Claude artifact (a page published on claude.ai: a guide, a mockup, a report) made for each project, with its link, the session that made it, and the releases and feedback requests that link to it. agentctl reads the publishes from your transcript, so there's nothing to report. Before you make a page, look whether the project has one to update: `agentctl artifacts --game "<project>"`. For one made elsewhere, such as in the Claude app: `agentctl artifacts add <claude.ai link> --title "<title>"`.
+The **Artifacts** tab lists every Claude artifact (a page published on claude.ai: a guide, a mockup, a report) made for each project, with its link, the session that made it, and the releases and feedback requests that link to it. agentctl reads the publishes from your transcript, so there's nothing to report. Before you make a page, look whether the project has one to update: `agentctl artifacts --game "<project>"`. The person can comment on an artifact there: each comment is a task to update it. Read the artifact as it is now, publish the change as a new version of it so its link stays the same, then close the comment (`agentctl feedback status <id> closed --note "<what you did>"`), which finishes the task. For one made elsewhere, such as in the Claude app: `agentctl artifacts add <claude.ai link> --title "<title>"`.
 
 ### The Assets tab
 

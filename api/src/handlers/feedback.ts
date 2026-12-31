@@ -25,6 +25,7 @@ import {
   effectiveState,
   feedbackNextSteps,
   maskSecrets,
+  madeTaskOf,
   releaseNameOf,
   readFeedbackAnswers,
   feedbackReleases,
@@ -685,7 +686,8 @@ async function answer(ctx: Ctx, found: Feedback, by: string, via: 'site' | 'emai
   } else {
     const verb = action === 'send' ? 'Feedback sent' : 'Feedback dismissed';
     const toLoop = await answerToLoop(ctx, agent, next, by, verb, now);
-    next = toLoop ?? { ...next, delivery: `Not sent as a message: ${lowerFirst(refused!)}. The agent sees it when it checks its feedback.` };
+    const task = found.artifact ? madeTaskOf(next) : null;
+    next = toLoop ?? { ...next, delivery: task ? `The session that made it isn't running, so its task ${task.key} waits on the Tasks tab for the next one to take.` : `Not sent as a message: ${lowerFirst(refused!)}. The agent sees it when it checks its feedback.` };
   }
   await ctx.store.putFeedback(next);
   await releaseHeld(ctx, next, 'owner', action === 'send' ? 'answered' : 'dismissed');
@@ -1100,19 +1102,76 @@ export async function playtestNote(ctx: Ctx, release: Release, by: string, text:
   const loop = release.loop ? await ctx.store.getLoop(release.loop.id) : null;
   const agent = (loop && (await ctx.store.getAgent(loop.agentId))) || (await ctx.store.getAgent(release.agentId));
   if (!agent) throw new HttpError(404, `The agent that sent ${release.version} (${release.agentName}) is gone, so there's no one to send notes to`);
+  return ownerNote(
+    ctx,
+    {
+      agentId: agent.id,
+      agentName: agent.name,
+      kind: agent.kind,
+      project: release.project,
+      machine: agent.machine,
+      title: maskSecrets(`Playtest ${release.version}: ${shortLine(text)}`).slice(0, LIMITS.feedbackTitleLength),
+      body: maskSecrets(`Playtest note from ${by} on [${releaseNameOf(release)} ${release.version}](${releaseUrl}).`),
+      group: release.version.slice(0, LIMITS.feedbackGroupLength),
+      release: release.id,
+      ...(loop ? { loop: loopTag(loop) } : {}),
+      // The key of the session it goes to, so that session can move it on.
+      keyName: loop ? agent.keyName : release.keyName,
+    },
+    by,
+    text,
+    send,
+    book,
+  );
+}
+
+/** A note's first line, short enough for a title. */
+function shortLine(text: string): string {
+  const first = text.split(/\r?\n/).find((l) => l.trim())?.trim() ?? text;
+  return first.length > 100 ? `${first.slice(0, 99)}…` : first;
+}
+
+/**
+ * A comment the owner adds on an artifact (the Artifacts tab): a Feedback item for the session that
+ * made it, answered as it's made, with a task on the project's board to update the artifact. When
+ * that session is gone the task alone carries it: `keyName` is then a key whose agents work on the
+ * project, so the one that takes the task can close the comment.
+ */
+export async function artifactComment(ctx: Ctx, about: { url: string; title: string; project: string; agentId: string | null }, fallback: Agent | null, by: string, text: string, page: string, send: boolean, book: TaskKeyBook): Promise<Feedback> {
+  const agent = about.agentId ? await ctx.store.getAgent(about.agentId) : null;
+  return ownerNote(
+    ctx,
+    {
+      agentId: agent?.id ?? 'artifacts/no-session',
+      agentName: agent?.name ?? 'Artifacts',
+      kind: agent?.kind ?? 'other',
+      project: about.project,
+      machine: agent?.machine ?? fallback?.machine ?? 'none',
+      title: maskSecrets(`${about.title}: ${shortLine(text)}`).slice(0, LIMITS.feedbackTitleLength),
+      body: maskSecrets(`Comment from ${by} on the artifact [${about.title}](${about.url}) ([its row on the Artifacts tab](${page})).`),
+      artifact: { url: about.url, title: about.title },
+      keyName: agent?.keyName ?? fallback?.keyName ?? '',
+    },
+    by,
+    text,
+    send,
+    book,
+  );
+}
+
+/** A note the owner writes: a request made and answered at once, so it goes to the session and gets its task. */
+async function ownerNote(
+  ctx: Ctx,
+  about: Pick<Feedback, 'agentId' | 'agentName' | 'kind' | 'project' | 'machine' | 'title' | 'body' | 'keyName'> & Pick<Partial<Feedback>, 'group' | 'release' | 'artifact' | 'loop'>,
+  by: string,
+  text: string,
+  send: boolean,
+  book?: TaskKeyBook,
+): Promise<Feedback> {
   const at = ctx.now().toISOString();
-  const game = releaseNameOf(release);
-  const firstLine = text.split(/\r?\n/).find((l) => l.trim())?.trim() ?? text;
-  const short = firstLine.length > 100 ? `${firstLine.slice(0, 99)}…` : firstLine;
   const open: Feedback = {
+    ...about,
     id: randomUUID(),
-    agentId: agent.id,
-    agentName: agent.name,
-    kind: agent.kind,
-    project: release.project,
-    machine: agent.machine,
-    title: maskSecrets(`Playtest ${release.version}: ${short}`).slice(0, LIMITS.feedbackTitleLength),
-    body: maskSecrets(`Playtest note from ${by} on [${game} ${release.version}](${releaseUrl}).`),
     questions: [],
     media: [],
     status: 'open',
@@ -1123,9 +1182,6 @@ export async function playtestNote(ctx: Ctx, release: Release, by: string, text:
     follows: null,
     supersedes: null,
     followedBy: null,
-    group: release.version.slice(0, LIMITS.feedbackGroupLength),
-    release: release.id,
-    ...(loop ? { loop: loopTag(loop) } : {}),
     captions: {},
     answerMedia: [],
     // The owner wrote it: no alert or email about it.
@@ -1133,8 +1189,6 @@ export async function playtestNote(ctx: Ctx, release: Release, by: string, text:
     expectFiles: 0,
     delivery: null,
     messageId: null,
-    // The key of the session it goes to, so that session can move it on.
-    keyName: loop ? agent.keyName : release.keyName,
   };
   if (send) return answer(ctx, open, by, 'site', 'send', { note: text }, book);
   // Held open for its pictures: the text waits as the draft, and the site sends it once they're attached.

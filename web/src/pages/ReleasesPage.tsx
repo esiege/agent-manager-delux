@@ -17,25 +17,25 @@
 // Change notes link the tasks they name ("1020: UFOs only in Las Vegas", "T-12") that are on the
 // project's board, with the task's status and title on hover.
 
-import { LIMITS, TASK_STATUS_LABEL, feedbackReleases, feedbackStatusLabel, madeTaskOf, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type FeedbackRelease, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type TaskSummary } from '@agent-manager-delux/shared';
-import { ActionIcon, Anchor, Badge, Box, Button, FileButton, Group, Paper, Select, Stack, Switch, Text, Textarea, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
-import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconPlus, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { TASK_STATUS_LABEL, feedbackReleases, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type FeedbackRelease, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type TaskSummary } from '@agent-manager-delux/shared';
+import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, Select, Stack, Switch, Text, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
+import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconSettings, IconX } from '@tabler/icons-react';
+import { useEffect, useMemo, useState } from 'react';
 import Markdown, { type Components, type Options } from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { MediaStrip } from '../components/FeedbackCard';
-import { FeedbackReleaseTag, FeedbackTaskLinks, feedbackStatusColor, taskLinkKey } from '../components/FeedbackProgress';
+import { taskLinkKey } from '../components/FeedbackProgress';
 import { FilterBar } from '../components/FilterBar';
 import { IncomingReleases } from '../components/IncomingReleases';
+import { notesByStatus, OwnerNotes } from '../components/OwnerNotes';
 import { PageHeader } from '../components/PageHeader';
 import { ReleaseSettings } from '../components/ReleaseSettings';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
-import { api, feedbackMediaUrl, releaseScreenshotUrl } from '../lib/api';
+import { api, releaseScreenshotUrl } from '../lib/api';
 import { agentPath } from '../lib/labels';
-import { mediaTypeOf, whyNotAttach } from '../lib/media';
-import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
+import { notifyError, notifySuccess } from '../lib/notify';
 import { remarkTaskLinks, type TaskLinkOf } from '../lib/taskLinks';
 import { taskPath } from '../lib/tasks';
 import { usePolling } from '../lib/usePolling';
@@ -117,15 +117,6 @@ function Notes({ text, project, tasks }: { text: string; project: string | null;
     </div>
   );
 }
-
-interface NoteDraft {
-  text: string;
-  /** Pictures to send with the note, each with a local preview. */
-  pictures: { file: File; preview: string }[];
-}
-
-/** A note answered that no session has: its session stopped, so it waits (Feedback.delivery says for what). */
-const waiting = (f: Feedback) => (f.status === 'sent' || f.status === 'dismissed') && !f.messageId;
 
 const fold = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
 
@@ -210,246 +201,6 @@ function NotesGoTo({ release, onChanged }: { release: Release; onChanged: () => 
   );
 }
 
-/** A note with only pictures still needs words for the agent. */
-const noteText = (d: NoteDraft) => d.text.trim() || (d.pictures.length ? (d.pictures.length === 1 ? 'See the picture.' : 'See the pictures.') : '');
-
-/** The notes sent on a release, and a form to write more, each with pictures if you like. */
-function PlaytestNotes({
-  release,
-  sent,
-  tasks,
-  fixedIn,
-  onSaved,
-}: {
-  release: Release;
-  sent: Feedback[];
-  tasks: ReadonlyMap<string, TaskSummary>;
-  /** The release each note's change went out in, by note id (feedbackReleases). */
-  fixedIn: Readonly<Record<string, FeedbackRelease | null>>;
-  onSaved: () => void;
-}) {
-  const [drafts, setDrafts] = useState<NoteDraft[]>([]);
-  const [busy, setBusy] = useState(false);
-  // The sent note asked about before it's deleted, and the one being deleted.
-  const [confirming, setConfirming] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState<string | null>(null);
-  const filled = drafts.filter((d) => noteText(d));
-  const change = (i: number, next: (d: NoteDraft) => NoteDraft) => setDrafts((prev) => prev.map((d, j) => (j === i ? next(d) : d)));
-  // Previews are object URLs: let them go with the card.
-  const previews = useRef(new Set<string>());
-  useEffect(() => () => previews.current.forEach((u) => URL.revokeObjectURL(u)), []);
-
-  const addPictures = (i: number, files: File[]) => {
-    const room = LIMITS.feedbackAnswerMedia - (drafts[i]?.pictures.length ?? 0);
-    const taken: NoteDraft['pictures'] = [];
-    for (const file of files) {
-      const type = mediaTypeOf(file);
-      const why = !type.startsWith('image/') ? `${file.name}: attach a picture (PNG, JPEG, WebP or GIF)` : whyNotAttach(file);
-      if (why) {
-        notifyError(new Error(why), "Can't attach that file");
-        continue;
-      }
-      if (taken.length >= room) {
-        notifyError(new Error(`A note holds at most ${LIMITS.feedbackAnswerMedia} pictures`), "Can't attach more pictures");
-        break;
-      }
-      const preview = URL.createObjectURL(file);
-      previews.current.add(preview);
-      taken.push({ file, preview });
-    }
-    if (taken.length) change(i, (d) => ({ ...d, pictures: [...d.pictures, ...taken] }));
-  };
-
-  const save = async () => {
-    setBusy(true);
-    // Sent so far, so a failure part-way doesn't send those again on the next try.
-    const done = new Set<NoteDraft>();
-    // Where the notes went: a note its session can't take yet says what it waits for.
-    let waitingNote: Feedback | undefined;
-    // The tasks made for them as they went out, for the toast.
-    const made: string[] = [];
-    const tasksOf = (list: Feedback[]) => made.push(...list.flatMap((f) => (madeTaskOf(f) ? [madeTaskOf(f)!.key] : [])));
-    try {
-      const plain = filled.filter((d) => d.pictures.length === 0);
-      if (plain.length) {
-        const sent = (await api.addReleaseNotes(release.id, plain.map(noteText))).feedback;
-        waitingNote = sent.find(waiting);
-        tasksOf(sent);
-        plain.forEach((d) => done.add(d));
-      }
-      // A note with pictures is held open while they upload, then sent, so the agent is told about them.
-      for (const d of filled.filter((x) => x.pictures.length > 0)) {
-        const [held] = (await api.addReleaseNotes(release.id, [noteText(d)], true)).feedback;
-        if (!held) throw new Error("The note wasn't saved");
-        done.add(d);
-        for (const p of d.pictures) await api.addAnswerMedia(held.id, p.file, mediaTypeOf(p.file));
-        const sent = (await api.respondFeedback({ id: held.id, action: 'send', note: noteText(d) })).feedback;
-        if (waiting(sent)) waitingNote = sent;
-        tasksOf([sent]);
-      }
-      const asTasks = made.length ? ` ${made.length === 1 ? 'Its task' : 'Their tasks'}: ${made.join(', ')}.` : '';
-      if (waitingNote?.delivery) notifyInfo(`${waitingNote.delivery}${asTasks}`, filled.length === 1 ? 'Note saved, not delivered yet' : 'Notes saved, not delivered yet');
-      else notifySuccess(`${filled.length === 1 ? 'Note sent to the agent' : `${filled.length} notes sent to the agent`}.${asTasks}`);
-      setDrafts([]);
-    } catch (err) {
-      notifyError(err, done.size ? "Couldn't finish a note: it's waiting on the Feedback tab, where you can attach its pictures and send it" : "Couldn't save the notes");
-      setDrafts((prev) => prev.filter((d) => !done.has(d)));
-    } finally {
-      setBusy(false);
-      onSaved();
-    }
-  };
-  const remove = async (f: Feedback) => {
-    setDeleting(f.id);
-    try {
-      const { told } = await api.deleteReleaseNote(f.id);
-      notifyInfo(told, 'Note deleted');
-      setConfirming(null);
-    } catch (err) {
-      notifyError(err, "Couldn't delete the note");
-    } finally {
-      setDeleting(null);
-      onSaved();
-    }
-  };
-  return (
-    <div>
-      <NotesGoTo release={release} onChanged={onSaved} />
-      <Stack gap="xs">
-        {sent.map((f) => (
-          <div key={f.id}>
-            <Group gap="xs" wrap="nowrap" align="flex-start">
-              <Badge size="xs" variant="light" color={noteColor(f)} tt="none" mt={3} style={{ flexShrink: 0 }}>
-                {waiting(f) ? 'Waiting' : feedbackStatusLabel(f)}
-              </Badge>
-              <Box style={{ flex: 1, minWidth: 0 }}>
-                <Anchor component={Link} to={`/feedback?id=${encodeURIComponent(f.id)}`} size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-                  {f.response?.note ?? f.draft?.note ?? f.title}
-                </Anchor>
-              </Box>
-              <Box mt={3}>
-                <FeedbackReleaseTag release={fixedIn[f.id]} />
-              </Box>
-              {confirming !== f.id && (
-                <Tooltip label="Delete this note: posted on the wrong release?">
-                  <ActionIcon variant="subtle" color="gray" size="sm" onClick={() => setConfirming(f.id)} disabled={deleting !== null} aria-label="Delete this note">
-                    <IconTrash size={14} />
-                  </ActionIcon>
-                </Tooltip>
-              )}
-            </Group>
-            {confirming === f.id && (
-              <Group gap="xs" mt={4} wrap="wrap">
-                <Text size="xs" c="dimmed">
-                  {f.status === 'open' ? 'Delete this note? It was never sent.' : "Delete this note? If the agent has it, it's told the note was posted here by mistake."}
-                </Text>
-                <Button size="compact-xs" variant="default" onClick={() => setConfirming(null)} disabled={deleting === f.id}>
-                  Keep it
-                </Button>
-                <Button size="compact-xs" color="red" onClick={() => void remove(f)} loading={deleting === f.id}>
-                  Delete
-                </Button>
-              </Group>
-            )}
-            {waiting(f) && f.delivery && (
-              <Text size="xs" c="dimmed" mt={2}>
-                {f.delivery}
-              </Text>
-            )}
-            {(f.tasks ?? []).length > 0 && (
-              <Box mt={4}>
-                <FeedbackTaskLinks feedback={f} tasks={tasks} />
-              </Box>
-            )}
-            {(f.answerMedia ?? []).length > 0 && (
-              <Box mt={4}>
-                <MediaStrip items={f.answerMedia ?? []} mediaUrl={(mediaId) => feedbackMediaUrl(f.id, mediaId)} captions={{}} />
-              </Box>
-            )}
-          </div>
-        ))}
-        {drafts.map((d, i) => (
-          <Group key={i} gap="xs" wrap="nowrap" align="flex-start">
-            <Stack gap={6} style={{ flex: 1, minWidth: 0 }}>
-              <Textarea
-                value={d.text}
-                onChange={(e) => {
-                  const text = e.currentTarget.value;
-                  change(i, (x) => ({ ...x, text }));
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                    e.preventDefault();
-                    if (!busy && filled.length > 0) void save();
-                  }
-                }}
-                onPaste={(e) => {
-                  const files = [...e.clipboardData.files];
-                  if (files.length === 0 || busy) return;
-                  e.preventDefault();
-                  addPictures(i, files);
-                }}
-                placeholder="What you noticed: a bug, a feel, an idea. Paste a screenshot to attach it. Ctrl+Enter saves."
-                autosize
-                minRows={2}
-                maxLength={4000}
-                size="sm"
-                autoFocus={i === drafts.length - 1}
-                aria-label={`Playtest note ${i + 1}`}
-              />
-              <Group gap="xs" wrap="wrap" align="center">
-                {d.pictures.map((p) => (
-                  <div key={p.preview} className="am-note-picture">
-                    <img src={p.preview} alt={p.file.name} />
-                    <ActionIcon
-                      size="xs"
-                      radius="xl"
-                      variant="filled"
-                      color="dark"
-                      disabled={busy}
-                      onClick={() => change(i, (x) => ({ ...x, pictures: x.pictures.filter((y) => y !== p) }))}
-                      aria-label={`Remove ${p.file.name}`}
-                    >
-                      <IconX size={10} />
-                    </ActionIcon>
-                  </div>
-                ))}
-                <FileButton onChange={(files) => addPictures(i, files)} accept="image/png,image/jpeg,image/webp,image/gif" multiple disabled={busy}>
-                  {(props) => (
-                    <Button {...props} variant="subtle" size="compact-xs" leftSection={<IconPhoto size={14} />}>
-                      Add pictures
-                    </Button>
-                  )}
-                </FileButton>
-              </Group>
-            </Stack>
-            <Tooltip label="Remove this note">
-              <ActionIcon variant="subtle" color="gray" mt={4} onClick={() => setDrafts((prev) => prev.filter((_, j) => j !== i))} aria-label={`Remove note ${i + 1}`}>
-                <IconX size={16} />
-              </ActionIcon>
-            </Tooltip>
-          </Group>
-        ))}
-        <Group gap="xs">
-          <Button variant="default" size="xs" leftSection={<IconPlus size={14} />} onClick={() => setDrafts((prev) => [...prev, { text: '', pictures: [] }])} disabled={busy}>
-            Add a note
-          </Button>
-          {drafts.length > 0 && (
-            <Button size="xs" onClick={save} loading={busy} disabled={filled.length === 0}>
-              Save
-            </Button>
-          )}
-        </Group>
-        {drafts.length > 0 && (
-          <Text size="xs" c="dimmed">
-            Saving sends each note, with its pictures, to {release.agentName} as feedback. They show on the Feedback tab under In progress.
-          </Text>
-        )}
-      </Stack>
-    </div>
-  );
-}
-
 interface ReleaseCardProps {
   release: Release;
   latest: boolean;
@@ -464,23 +215,6 @@ interface ReleaseCardProps {
   /** The release each note's change went out in, by note id. */
   fixedIn: Readonly<Record<string, FeedbackRelease | null>>;
   onNotesSaved: () => void;
-}
-
-/** A note's status badge color: green once closed, orange while it waits, cyan for "Task already exists", else blue. */
-function noteColor(f: Feedback): string {
-  if (f.status === 'closed') return 'green';
-  if (waiting(f)) return 'orange';
-  return feedbackStatusColor(f) === 'cyan' ? 'cyan' : 'blue';
-}
-
-/** Where a release's notes are, for its folded row: "3 Filed as task, 1 Agent planning". */
-function notesByStatus(notes: Feedback[]): string {
-  const counts = new Map<string, number>();
-  for (const f of notes) {
-    const label = waiting(f) ? 'Waiting' : feedbackStatusLabel(f);
-    counts.set(label, (counts.get(label) ?? 0) + 1);
-  }
-  return [...counts].map(([label, n]) => `${n} ${label}`).join(', ');
 }
 
 /** A folded release: one row with its project, version, name and date. */
@@ -631,7 +365,22 @@ function ReleaseCard(props: ReleaseCardProps) {
           </Box>
         )}
 
-        <PlaytestNotes release={r} sent={notes} tasks={tasks} fixedIn={fixedIn} onSaved={onNotesSaved} />
+        <OwnerNotes
+          add={(list, draft) => api.addReleaseNotes(r.id, list, draft)}
+          words={{
+            name: 'Playtest note',
+            addLabel: 'Add a note',
+            placeholder: 'What you noticed: a bug, a feel, an idea. Paste a screenshot to attach it. Ctrl+Enter saves.',
+            savingDoes: `Saving sends each note, with its pictures, to ${r.agentName} as feedback. They show on the Feedback tab under In progress.`,
+            deleteTip: 'Delete this note: posted on the wrong release?',
+            deleteAsk: "Delete this note? If the agent has it, it's told the note was posted here by mistake.",
+          }}
+          header={<NotesGoTo release={r} onChanged={onNotesSaved} />}
+          sent={notes}
+          tasks={tasks}
+          fixedIn={fixedIn}
+          onSaved={onNotesSaved}
+        />
 
         <Text size="xs" c="dimmed" component="div">
           Released{' '}

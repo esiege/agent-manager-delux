@@ -486,8 +486,8 @@ export class CosmosStore implements Store {
     return docs.map(feedbackFromStored);
   }
 
-  async listReleaseNotes() {
-    const docs = await this.query<Feedback>('blockers', 'SELECT * FROM c WHERE IS_DEFINED(c.release) AND NOT IS_NULL(c.release) ORDER BY c.createdAt ASC', []);
+  async listOwnerNotes() {
+    const docs = await this.query<Feedback>('blockers', 'SELECT * FROM c WHERE (IS_DEFINED(c.release) AND NOT IS_NULL(c.release)) OR (IS_DEFINED(c.artifact) AND NOT IS_NULL(c.artifact)) ORDER BY c.createdAt ASC', []);
     return docs.map(feedbackFromStored);
   }
   async listFeedbackMentioning(text: string, limit: number) {

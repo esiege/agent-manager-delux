@@ -302,7 +302,8 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl artifacts [list] [--game <name>] [--json]
       The Artifacts tab: the Claude artifacts made for each project. What you publish gets there by itself.
   agentctl artifacts add <claude.ai link> [--title "<title>"] [--game <name>]
-      Adds one agentctl can't see, such as one made in the Claude app.
+      Adds one agentctl can't see, such as one made in the Claude app. For one that's listed already,
+      --game moves it to that project and --title renames it in the list.
   agentctl artifacts scan
       Reads this PC's older transcripts for artifacts. The first session after an update does it by itself.
   agentctl connectors [list] [--json]

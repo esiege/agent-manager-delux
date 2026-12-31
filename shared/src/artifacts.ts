@@ -2,8 +2,9 @@
 // report, a doc) made for the projects. agentctl finds the publishes in the sessions' transcripts;
 // links in releases and feedback requests bring in the ones no transcript here still has.
 
-import type { FeedbackStatus } from './contract';
+import type { Feedback, FeedbackStatus } from './contract';
 import { maskSecrets } from './mask';
+import type { TaskSummary } from './tasks';
 
 export const ARTIFACT_LIMITS = {
   title: 200,
@@ -55,6 +56,8 @@ export interface Artifact {
   title: string | null;
   description: string | null;
   project: string | null;
+  /** The owner picked its project: nothing an agent sends changes it. */
+  projectByOwner?: boolean;
   machine: string | null;
   /** The session that first published it. */
   agentId: string | null;
@@ -87,12 +90,37 @@ export interface ArtifactRow extends Artifact {
 export interface ArtifactsResponse {
   now: string;
   artifacts: ArtifactRow[];
+  /** For the owner: the comments on artifacts, oldest first, done or not, with the tasks they became as they are now. */
+  comments?: Feedback[];
+  tasks?: TaskSummary[];
+}
+
+/** POST /api/v1/artifacts/comments, as the owner: comments on an artifact. Each goes to the agent that made it, and becomes a task. */
+export interface ArtifactCommentsInput {
+  url: string;
+  notes: string[];
+  /** True keeps each open so its pictures can be attached first, as for a release's notes (ReleaseNotesInput). */
+  draft?: boolean;
+}
+
+/** POST /api/v1/artifacts/edit, as the owner: what the list says about an artifact. Its page on claude.ai isn't touched. */
+export interface ArtifactEdit {
+  url: string;
+  hidden?: boolean;
+  project?: string;
 }
 
 /** POST /api/v1/artifacts, with a key: publishes found in old transcripts, or one an agent names. */
 export interface ArtifactsPost {
   machine: string;
-  artifacts: (ArtifactInput & { agentId?: string; project?: string | null })[];
+  artifacts: (ArtifactInput & {
+    agentId?: string;
+    project?: string | null;
+    /** The project was read from the repo or named, not guessed: it wins over the session's. */
+    projectKnown?: boolean;
+    /** Added by hand: not a publish of one that's listed already. */
+    added?: boolean;
+  })[];
 }
 
 const cut = (v: unknown, max: number): string | undefined => {

@@ -41,6 +41,7 @@ import {
   type AssetProjectResponse,
   type AssetStorageInput,
   type AssetStorageView,
+  type ArtifactEdit,
   type ArtifactsResponse,
   type AssetsResponse,
   type TestRunsResponse,
@@ -435,7 +436,11 @@ export const api = {
   testRuns: (days: number, signal?: AbortSignal) => request<TestRunsResponse>(`/tests?days=${days}`, { signal }),
   /** The Artifacts tab: every Claude artifact agents published, the latest first. */
   artifacts: (signal?: AbortSignal) => request<ArtifactsResponse>('/artifacts', { signal }),
-  hideArtifact: (url: string, hidden: boolean) => request<{ ok: true }>('/artifacts/hide', { method: 'POST', body: { url, hidden } }),
+  /** Hides an artifact or shows it again, or says which project it's for. */
+  editArtifact: (edit: ArtifactEdit) => request<{ ok: true }>('/artifacts/edit', { method: 'POST', body: edit }),
+  /** Comments on an artifact: each goes to the agent that made it, with a task to update it. Drafts are held open for their pictures. */
+  addArtifactComments: (url: string, notes: string[], draft = false) =>
+    request<ReleaseNotesResponse>('/artifacts/comments', { method: 'POST', body: { url, notes, ...(draft ? { draft: true } : {}) } }),
   /** The Connectors tab: every PC's skills, plugins and MCP servers, their uses over `days`, the owner's reviews. */
   connectors: (days: number, signal?: AbortSignal) => request<ConnectorsResponse>(`/connectors?days=${days}`, { signal }),
   connectorSource: (key: string, project: string | null, signal?: AbortSignal) =>

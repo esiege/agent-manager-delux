@@ -6,7 +6,7 @@ import type { ReleaseTask, TaskPriority, TaskSummary } from './tasks';
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 54;
+export const INSTRUCTIONS_VERSION = 55;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2026-12-30';
 
@@ -1128,6 +1128,8 @@ export interface Feedback {
   group?: string | null;
   /** The release a playtest note is about (its id), for notes the owner adds on the Releases tab. */
   release?: string | null;
+  /** The Claude artifact a comment is about, for comments the owner adds on the Artifacts tab. */
+  artifact?: { url: string; title: string } | null;
   /** The session's question prompt this request was made from: its answer goes into that prompt. */
   permission?: { requestId: string } | null;
   /** Captions for attached files, by file name. */

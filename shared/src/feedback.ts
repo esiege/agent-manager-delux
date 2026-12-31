@@ -395,6 +395,9 @@ export function describeFeedbackAnswer(f: Feedback): string {
   return lines.join('\n');
 }
 
+/** A note the owner wrote on their own (a playtest note on a release, a comment on an artifact), not an answer to an agent: it gets a task. */
+export const isOwnerNote = (f: Pick<Feedback, 'release' | 'artifact'>): boolean => Boolean(f.release || f.artifact);
+
 /** The task the manager made for a note when it was sent, while it's still the note's. */
 export function madeTaskOf(f: Pick<Feedback, 'tasks'>): FeedbackTaskLink | null {
   return f.tasks?.find((t) => t.made) ?? null;
@@ -417,7 +420,11 @@ export function feedbackNextSteps(f: Feedback, agentctl = 'agentctl'): string {
         '',
       ]
     : [];
+  const artifact = f.artifact
+    ? [`It's about the artifact "${f.artifact.title}": ${f.artifact.url}. Read it as it is now, then publish the change as a new version of that artifact, so its link stays the same. Don't make a new one.`, '']
+    : [];
   return [
+    ...artifact,
     ...task,
     ...priority,
     'Keep the person posted on this feedback as you go:',

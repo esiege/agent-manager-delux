@@ -38,7 +38,7 @@ import { askLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopD
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, deleteReleaseNote, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, postReleaseProgress, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from './handlers/releases';
 import { linkFeedbackTasks } from './handlers/feedbackTasks';
-import { addArtifacts, hideArtifact, listArtifacts } from './handlers/artifacts';
+import { addArtifactComments, addArtifacts, editArtifact, listArtifacts } from './handlers/artifacts';
 import { ackConnectorInstall, addConnectorInstall, addConnectorInventory, cancelConnectorInstall, connectorSource, listConnectors, setConnectorNote } from './handlers/connectors';
 import { deleteBottleneckReport, listBottleneckReports, runBottleneckReport } from './handlers/bottlenecks';
 import { addTestCatalog, addTestLog, addTestRuns, describeTests, listTestCases, listTestRuns, setTestDescriptions, testCase, testLog } from './handlers/testRuns';
@@ -283,7 +283,8 @@ register('deleteBottleneckReport', 'POST', 'v1/bottlenecks/delete', deleteBottle
 
 register('listArtifacts', 'GET', 'v1/artifacts', listArtifacts);
 register('addArtifacts', 'POST', 'v1/artifacts', addArtifacts);
-register('hideArtifact', 'POST', 'v1/artifacts/hide', hideArtifact);
+register('editArtifact', 'POST', 'v1/artifacts/edit', editArtifact);
+register('addArtifactComments', 'POST', 'v1/artifacts/comments', addArtifactComments);
 register('listConnectors', 'GET', 'v1/connectors', listConnectors);
 register('connectorSource', 'GET', 'v1/connectors/source', connectorSource);
 register('addConnectorInventory', 'POST', 'v1/connectors/inventory', addConnectorInventory);

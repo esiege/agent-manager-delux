@@ -54,7 +54,7 @@ export function TaskFeedbackPanel({ items }: { items: readonly TaskFeedback[] })
                   {f.title}
                 </Anchor>
                 <Text size="xs" c="dimmed" mb={4}>
-                  {f.release ? 'Playtest note' : `Asked by ${f.agentName}`} <RelativeTime iso={f.createdAt} inherit /> · {whyText(item)}
+                  {f.release ? 'Playtest note' : f.artifact ? 'Comment on an artifact' : `Asked by ${f.agentName}`} <RelativeTime iso={f.createdAt} inherit /> · {whyText(item)}
                 </Text>
                 {f.status !== 'open' && <AnswerSummary feedback={f} lines={3} mediaUrl={(mediaId) => feedbackMediaUrl(f.id, mediaId)} />}
               </Box>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ArtifactRow } from '@agent-manager-delux/shared';
-import { filterArtifacts, NO_PROJECT, projectCounts } from '../src/lib/artifacts';
+import type { ArtifactRow, Feedback } from '@agent-manager-delux/shared';
+import { commentsByArtifact, filterArtifacts, NO_PROJECT, projectCounts } from '../src/lib/artifacts';
 
 const row = (id: string, extra: Partial<ArtifactRow> = {}): ArtifactRow => ({
   id, url: `https://claude.ai/artifact/${id}`, keys: [id], title: id, description: null, project: 'Game', machine: 'pc', agentId: null, agentName: null, loop: null,
@@ -20,5 +20,12 @@ describe('the Artifacts tab', () => {
 
   it('counts what each project lists', () => {
     expect(projectCounts(all, false)).toEqual([{ project: NO_PROJECT, count: 1 }, { project: 'Game', count: 1 }]);
+  });
+
+  it('finds an artifact\'s comments by any of its links', () => {
+    const f = (id: string, url: string) => ({ id, artifact: { url, title: 'x' } }) as Feedback;
+    const by = commentsByArtifact([row('guide1', { keys: ['guide1', 'slug-guide1'] })], [f('a', 'https://claude.ai/artifact/guide1'), f('b', 'https://claude.ai/code/artifact/slug-guide1'), f('c', 'https://claude.ai/artifact/other11')]);
+    expect(by.get('guide1')!.map((x) => x.id)).toEqual(['a', 'b']);
+    expect(by.size).toBe(1);
   });
 });

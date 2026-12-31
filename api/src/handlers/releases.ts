@@ -7,6 +7,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  isOwnerNote,
   LIMITS,
   LOOP_ID,
   maskSecrets,
@@ -291,6 +292,16 @@ export const deleteRelease: Handler = async (req, ctx) => {
   return ok({ ok: true });
 };
 
+/** The notes to save, or a 400 that says what's wrong with them. */
+export function noteTexts(raw: unknown): string[] {
+  if (!Array.isArray(raw) || raw.some((n) => typeof n !== 'string')) throw new HttpError(400, 'notes must be a list of text');
+  const notes = (raw as string[]).map((n) => n.trim()).filter(Boolean);
+  if (notes.length === 0) throw new HttpError(400, 'Write a note first');
+  if (notes.length > LIMITS.releaseNotesPerSave) throw new HttpError(400, `Save at most ${LIMITS.releaseNotesPerSave} notes at once`);
+  if (notes.some((n) => n.length > LIMITS.feedbackAnswerLength)) throw new HttpError(400, `A note is longer than ${LIMITS.feedbackAnswerLength} characters`);
+  return notes;
+}
+
 /**
  * POST /api/v1/releases/notes {"id","notes":["…"]}: the owner's playtest notes on a release.
  * "draft": true keeps them open instead of sending them, so pictures can be attached first.
@@ -299,12 +310,7 @@ export const addReleaseNotes: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const raw = readJson(req, LIMITS.reportBytes) as { id?: unknown; notes?: unknown; draft?: unknown };
   const id = idParam(typeof raw?.id === 'string' ? raw.id : null);
-  if (!Array.isArray(raw?.notes) || raw.notes.some((n) => typeof n !== 'string')) throw new HttpError(400, 'notes must be a list of text');
-  const notes = (raw.notes as string[]).map((n) => n.trim()).filter(Boolean);
-  if (notes.length === 0) throw new HttpError(400, 'Write a note first');
-  if (notes.length > LIMITS.releaseNotesPerSave) throw new HttpError(400, `Save at most ${LIMITS.releaseNotesPerSave} notes at once`);
-  const tooLong = notes.find((n) => n.length > LIMITS.feedbackAnswerLength);
-  if (tooLong) throw new HttpError(400, `A note is longer than ${LIMITS.feedbackAnswerLength} characters`);
+  const notes = noteTexts(raw?.notes);
   const release = await ctx.store.getRelease(id);
   if (!release) throw new HttpError(404, `No release with id ${id}`);
   const url = releasePage(publicOrigin(req, ctx.env), id);
@@ -348,19 +354,23 @@ async function tellNoteDeleted(ctx: Ctx, f: Feedback, loop: Loop | null, by: str
   const release = f.release ? await ctx.store.getRelease(f.release) : null;
   const where = release ? `${releaseNameOf(release)} ${release.version}` : (f.group ?? 'a release');
   const note = f.response?.note ?? f.draft?.note ?? f.title;
+  const what = f.artifact ? 'to drop it' : 'it was posted by mistake';
   const quoted = note.length > 300 ? `${note.slice(0, 299)}…` : note;
   // The task made for it is dropped already (deleteReleaseNote): only those the agent filed it as.
   const tasks = (f.tasks ?? []).filter((t) => !t.existing && !t.made).map((t) => t.key);
   const text =
-    `${by} deleted a playtest note they posted on ${where} (${f.id}): it was meant for another release, posted here by mistake. ` +
+    (f.artifact
+      ? `${by} deleted a comment they left on the artifact "${f.artifact.title}" (${f.id}). `
+      : `${by} deleted a playtest note they posted on ${where} (${f.id}): it was meant for another release, posted here by mistake. `) +
     `Drop it: don't act on it any further, and stop any work you started for it.` +
-    (tasks.length ? ` You filed it as ${tasks.join(', ')}: drop ${tasks.length === 1 ? 'that task' : 'those tasks'} (agentctl tasks drop <key> --note "Playtest note posted on the wrong release").` : '') +
-    ` If it belongs on another release, they'll post it there and it reaches you as a new note.\n\nThe note was:\n> ${quoted.replace(/\r?\n/g, '\n> ')}`;
+    (tasks.length ? ` You filed it as ${tasks.join(', ')}: drop ${tasks.length === 1 ? 'that task' : 'those tasks'} (agentctl tasks drop <key> --note "${f.artifact ? 'Comment deleted' : 'Playtest note posted on the wrong release'}").` : '') +
+    (f.artifact ? '' : ` If it belongs on another release, they'll post it there and it reaches you as a new note.`) +
+    `\n\nThe note was:\n> ${quoted.replace(/\r?\n/g, '\n> ')}`;
   const agent = await ctx.store.getAgent(f.agentId);
   const refused = agent ? whyNoMessages(agent, now) : 'the session that had it is gone';
   if (agent && !refused) {
-    await queueMessage(ctx, agent, text, by, `Playtest note deleted by ${by}: ${preview(f.title)}`);
-    return `${agent.name} is told it was posted by mistake, as a message. It arrives if messages are on for ${agent.machine}.`;
+    await queueMessage(ctx, agent, text, by, `${f.artifact ? 'Comment' : 'Playtest note'} deleted by ${by}: ${preview(f.title)}`);
+    return `${agent.name} is told ${what}, as a message. It arrives if messages are on for ${agent.machine}.`;
   }
   // Its loop, or the one its session ran, as answers go (answerToLoop).
   const ran = loop ?? (agent?.loopRan ? await ctx.store.getLoop(agent.loopRan.id) : null);
@@ -368,14 +378,14 @@ async function tellNoteDeleted(ctx: Ctx, f: Feedback, loop: Loop | null, by: str
     const posted = await postOwnerComment(ctx, ran, by, text, now);
     await ctx.store.putLoop(posted.loop);
     const name = ran.title || ran.name;
-    return posted.comment.sentNow ? `The loop "${name}" is told it was posted by mistake, as a message.` : `The loop "${name}" is told it was posted by mistake at its next run.`;
+    return posted.comment.sentNow ? `The loop "${name}" is told ${what}, as a message.` : `The loop "${name}" is told ${what} at its next run.`;
   }
   return `The agent wasn't told: ${refused!.charAt(0).toLowerCase()}${refused!.slice(1)}. It won't get the note from now on.`;
 }
 
 /**
  * POST /api/v1/releases/notes/delete {"id"}: the owner takes back a playtest note, posted on the
- * wrong release, say. It goes for good, with its pictures. One that hasn't reached the agent yet is
+ * wrong release, say, or a comment on an artifact. It goes for good, with its pictures. One that hasn't reached the agent yet is
  * withdrawn; the agent that may have read it is told it was posted by mistake and to drop it.
  */
 export const deleteReleaseNote: Handler = async (req, ctx) => {
@@ -383,11 +393,11 @@ export const deleteReleaseNote: Handler = async (req, ctx) => {
   const raw = readJson(req, 4096) as { id?: unknown } | null;
   if (typeof raw?.id !== 'string' || !NOTE_ID.test(raw.id)) throw new HttpError(400, 'id is required: the playtest note to delete');
   const f = await ctx.store.getFeedback(raw.id);
-  if (!f?.release) throw new HttpError(404, `No playtest note with id ${raw.id}`);
+  if (!f || !isOwnerNote(f)) throw new HttpError(404, `No playtest note or comment with id ${raw.id}`);
   const now = ctx.now();
   const at = now.toISOString();
   const { unread, loop } = await withdrawNote(ctx, f, at);
-  const dropped = await dropNoteTask(ctx, f, 'Playtest note deleted: posted on the wrong release');
+  const dropped = await dropNoteTask(ctx, f, f.artifact ? 'Comment deleted' : 'Playtest note deleted: posted on the wrong release');
   const told =
     (unread ? "It hadn't reached the agent yet, so it was withdrawn." : await tellNoteDeleted(ctx, f, loop, owner.login, now)) +
     (dropped ? ` Its task ${dropped} is dropped.` : '');
@@ -400,7 +410,7 @@ export const deleteReleaseNote: Handler = async (req, ctx) => {
     at,
     receivedAt: at,
     state: null,
-    activity: `Playtest note deleted by ${owner.login} (posted on the wrong release): ${preview(f.title)}`,
+    activity: `${f.artifact ? `Comment deleted by ${owner.login}` : `Playtest note deleted by ${owner.login} (posted on the wrong release)`}: ${preview(f.title)}`,
     link: null,
     details: null,
   };
@@ -415,7 +425,7 @@ export const deleteReleaseNote: Handler = async (req, ctx) => {
  */
 export const listReleaseNotes: Handler = async (req, ctx) => {
   requireOwner(req, ctx);
-  const feedback = await ctx.store.listReleaseNotes();
+  const feedback = (await ctx.store.listOwnerNotes()).filter((f) => f.release);
   const tasks = await ctx.store.getTaskSummaries(feedback.flatMap((f) => (f.tasks ?? []).map((t) => taskId(t.project, t.key))));
   const body: ReleaseNotesListResponse = { now: ctx.now().toISOString(), feedback, tasks };
   return ok(body);

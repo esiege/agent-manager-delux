@@ -45,6 +45,25 @@ export function projectName(cwd: string): string {
   return basename(findRepoRoot(cwd) ?? resolve(cwd)) || cwd;
 }
 
+/**
+ * The project a folder belongs to for sure: its repo's main folder, also from a worktree or a copy
+ * git made of it. Null when the folder is gone or in no repo.
+ */
+export function repoProject(cwd: string): string | null {
+  try {
+    if (!existsSync(cwd)) return null;
+    const root = findRepoRoot(cwd);
+    const gitDir = root && gitDirOf(root);
+    if (!root || !gitDir) return null;
+    const shared = join(gitDir, 'commondir');
+    if (!existsSync(shared)) return basename(root) || null;
+    const common = resolve(gitDir, readFileSync(shared, 'utf8').trim());
+    return basename(basename(common) === '.git' ? dirname(common) : root) || null;
+  } catch {
+    return null;
+  }
+}
+
 /** The commit HEAD points at, or null (no commits yet, or not readable). */
 export function readHead(repoRoot: string): string | null {
   try {

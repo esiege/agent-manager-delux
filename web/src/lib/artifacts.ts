@@ -1,6 +1,6 @@
 // What the Artifacts tab lists, and its filters.
 
-import type { ArtifactRow } from '@agent-manager-delux/shared';
+import { artifactKey, type ArtifactRow, type Feedback } from '@agent-manager-delux/shared';
 
 export const NO_PROJECT = '(no project)';
 
@@ -15,6 +15,17 @@ export function filterArtifacts(all: readonly ArtifactRow[], f: { project: strin
     const text = [a.title, a.description, a.project, a.agentName, a.loop, ...a.mentions.map((m) => m.label)].join('\n').toLowerCase();
     return words.every((w) => text.includes(w));
   });
+}
+
+/** Each artifact's comments, by its id, in the order given. A comment names it by a link, and it can have more than one. */
+export function commentsByArtifact(all: readonly ArtifactRow[], comments: readonly Feedback[]): Map<string, Feedback[]> {
+  const idOf = new Map(all.flatMap((a) => a.keys.map((k) => [k, a.id] as const)));
+  const by = new Map<string, Feedback[]>();
+  for (const f of comments) {
+    const id = idOf.get(artifactKey(f.artifact?.url ?? '') ?? '');
+    if (id) by.set(id, [...(by.get(id) ?? []), f]);
+  }
+  return by;
 }
 
 /** Each project with how many artifacts it lists, by name. */

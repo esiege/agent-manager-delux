@@ -204,8 +204,8 @@ export interface Store {
   listFeedback(since: string): Promise<Feedback[]>;
   /** One machine key's requests that aren't closed or followed up, newest first. */
   listFeedbackFor(keyName: string): Promise<Feedback[]>;
-  /** Every playtest note (a request with a release), whatever its status or age, oldest first. */
-  listReleaseNotes(): Promise<Feedback[]>;
+  /** Every playtest note (a request with a release) and comment on an artifact, whatever its status or age, oldest first. */
+  listOwnerNotes(): Promise<Feedback[]>;
   /**
    * Requests that may have to do with a task, whatever their status, newest first, at most `limit`:
    * filed as it, holding it, or of its project with its key somewhere in the title or text ("T-1"
