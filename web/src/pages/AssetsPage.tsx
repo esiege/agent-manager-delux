@@ -76,6 +76,7 @@ import { PictureViewer } from '../components/PictureViewer';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { api, assetFileUrl, assetLinkUrl } from '../lib/api';
 import { copyAssetImage, downloadAsset } from '../lib/assetDownload';
+import { convertsTo, PICTURE_FORMATS, usePictureFormat } from '../lib/pictureFormat';
 import { replacementFile } from '../lib/assetReplace';
 import { notifyError, notifyInfo, notifySuccess, notifyUndo } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
@@ -492,6 +493,8 @@ interface AssetActions {
 }
 
 function AssetMenu({ asset, onEdit, onMove, onDelete, onReplace, onVersions }: { asset: Asset } & AssetActions) {
+  const format = usePictureFormat();
+  const converts = convertsTo(asset.contentType, format) !== null;
   return (
     <Group gap={2} wrap="nowrap">
       {asset.kind === 'image' && (
@@ -529,8 +532,13 @@ function AssetMenu({ asset, onEdit, onMove, onDelete, onReplace, onVersions }: {
             Versions{asset.history?.length ? ` (${asset.history.length + 1})` : ''}
           </Menu.Item>
           <Menu.Item leftSection={<IconDownload size={14} />} onClick={() => void downloadAsset(asset.id, asset.name, asset.bytes)}>
-            Download ({fileSize(asset.bytes)})
+            {converts ? `Download as ${PICTURE_FORMATS.find((f) => f.value === format)!.label}` : `Download (${fileSize(asset.bytes)})`}
           </Menu.Item>
+          {converts && (
+            <Menu.Item leftSection={<IconDownload size={14} />} onClick={() => void downloadAsset(asset.id, asset.name, asset.bytes, undefined, 'original')}>
+              Download as uploaded ({fileSize(asset.bytes)})
+            </Menu.Item>
+          )}
           <Menu.Item
             leftSection={<IconLink size={14} />}
             onClick={() => {
