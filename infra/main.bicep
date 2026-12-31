@@ -202,6 +202,8 @@ resource site 'Microsoft.Web/staticSites@2023-12-01' = {
   properties: {}
 }
 
+// A deploy of this replaces every setting: STEAM_PUBLISHER_KEY (scripts/set-steam-key.ps1) isn't here,
+// so run that script again after one.
 resource siteSettings 'Microsoft.Web/staticSites/config@2023-12-01' = {
   parent: site
   name: 'appsettings'

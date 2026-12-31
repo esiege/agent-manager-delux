@@ -182,6 +182,8 @@ Release settings set when each project releases and how its version goes up. Rel
 
 ![Release settings for every project: the cadence, critical fixes, and the Versioning panel.](Docs/screenshots/v2/releases/release-settings.png)
 
+A game on Steam can have a staging branch and a production one. Agents upload each build and set it live on staging; the Steam panel shows which version is on each, and what players would get. **Promote to production** makes that same build live for everyone, with no rebuild, and **Roll back** puts the one before it back. For a game that's out, Steam asks you to approve it on your phone. To set it up, run `./scripts/set-steam-key.ps1` with a Steam publisher key, then open Steam settings on the tab. Only you can promote: agents' keys can't.
+
 </details>
 
 <details>

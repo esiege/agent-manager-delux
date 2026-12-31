@@ -42,6 +42,7 @@ import {
   type MachineRecord,
   type ProjectSettingsRecord,
   type ReleaseSettingsRecord,
+  type SteamRecord,
   type SubscriptionsRecord,
   type SubscriptionHistory,
   type SignInRequest,
@@ -847,6 +848,13 @@ export class CosmosStore implements Store {
   async putProjectSettings(records: ProjectSettingsRecord[]) {
     await (await this.c('settings')).items.upsert({ id: PROJECT_SETTINGS_ID, records });
   }
+  async getSteamRecords() {
+    const doc = await this.read<{ id: string; records: SteamRecord[] }>('settings', STEAM_ID, STEAM_ID);
+    return doc?.records ?? [];
+  }
+  async putSteamRecords(records: SteamRecord[]) {
+    await (await this.c('settings')).items.upsert({ id: STEAM_ID, records });
+  }
   async getReleaseSettings() {
     const doc = await this.read<{ id: string; records: ReleaseSettingsRecord[] }>('settings', RELEASE_SETTINGS_ID, RELEASE_SETTINGS_ID);
     return doc?.records ?? [];
@@ -984,6 +992,7 @@ const CHAT_SETTINGS_ID = 'chat-settings';
 type ChatKeyRecord = import('@agent-manager-delux/shared').ChatKeyRecord;
 type ChatSettings = import('@agent-manager-delux/shared').ChatSettings;
 const RELEASE_SETTINGS_ID = 'release-settings';
+const STEAM_ID = 'steam';
 const JEV_SETTINGS_ID = 'jev-settings';
 const SUBSCRIPTIONS_ID = 'subscriptions';
 const SUBSCRIPTION_USAGE_ID = 'subscription-usage';

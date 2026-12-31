@@ -88,6 +88,10 @@ import {
   type ReleaseSettingsInput,
   type ReleaseSettingsRecord,
   type ReleaseSettingsResponse,
+  type SteamGameView,
+  type SteamPromoteInput,
+  type SteamResponse,
+  type SteamSettingsInput,
   type JevResponse,
   type JevSettings,
   type JevSettingsInput,
@@ -353,6 +357,12 @@ export const api = {
   saveProjectSettings: (input: ProjectSettingsInput) => request<{ settings: ProjectSettingsRecord }>('/projects/settings', { method: 'POST', body: input }),
   releaseSettings: (signal?: AbortSignal) => request<ReleaseSettingsResponse>('/releases/settings', { signal }),
   saveReleaseSettings: (input: ReleaseSettingsInput) => request<{ settings: ReleaseSettingsRecord | null }>('/releases/settings', { method: 'POST', body: input }),
+  /** What Steam has live on staging and for players, for each game set up for it. */
+  steam: (signal?: AbortSignal) => request<SteamResponse>('/releases/steam', { signal }),
+  // The Steam changes carry a signal, so they're never kept offline: a promotion sent hours later could surprise players.
+  saveSteamSettings: (input: SteamSettingsInput) => request<{ ok: true }>('/releases/steam/settings', { method: 'POST', body: input, signal: new AbortController().signal }),
+  promoteSteam: (input: SteamPromoteInput) => request<SteamGameView>('/releases/steam/promote', { method: 'POST', body: input, signal: new AbortController().signal }),
+  stopSteamWait: (game: string) => request<SteamGameView>('/releases/steam/stop', { method: 'POST', body: { game }, signal: new AbortController().signal }),
   releasePlan: (game: string, signal?: AbortSignal) => request<ReleasePlan>(`/releases/plan?${new URLSearchParams({ game }).toString()}`, { signal }),
   /** Request one now: a High priority release task for the game, and its lead loop asked. */
   requestRelease: (game: string) => request<ReleaseRequestResponse>('/releases/request', { method: 'POST', body: { game } }),

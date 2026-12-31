@@ -34,6 +34,7 @@ import {
   type MachineRecord,
   type ProjectSettingsRecord,
   type ReleaseSettingsRecord,
+  type SteamRecord,
   type SubscriptionsRecord,
   type SubscriptionHistory,
   type SignInRequest,
@@ -363,6 +364,9 @@ export interface Store {
   /** Release cadence and versioning by game (releaseSettings.ts). */
   getReleaseSettings(): Promise<ReleaseSettingsRecord[]>;
   putReleaseSettings(records: ReleaseSettingsRecord[]): Promise<void>;
+  /** Games promoted on Steam, with what waits and what went live (steam.ts). */
+  getSteamRecords(): Promise<SteamRecord[]>;
+  putSteamRecords(records: SteamRecord[]): Promise<void>;
 
   /** New loops made on the Loops tab, newest first (loopDraft.ts). */
   getLoopDrafts(): Promise<LoopDraft[]>;

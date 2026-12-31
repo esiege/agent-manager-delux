@@ -435,6 +435,8 @@ node "$HOME/.agent-manager/agentctl.js" release "v0.20.0"   --url https://github
 - Sending the same game, product and version again **corrects** that release instead of adding another: only what you give changes, and `--url` isn't needed then. `agentctl release "v0.20.0" --notes-file CHANGELOG-0.20.md` fixes the notes; `--date 2025-03-14` fixes the date; an empty value clears one (`--comment ""`, `--link ""`).
 - `agentctl release list [--game <name>] [--type <type>]` lists the releases sent so far; `--json` on either prints JSON.
 
+**A game on Steam with a staging branch.** The person makes a build live for players from the Steam panel on the Releases tab; agents never do. So upload each build, set it live on the staging branch (`setlive` in the build script), and announce it as usual, without `--product`. **Put the release's exact version in the build's description** (`"desc" "v0.46.0"` in the build script): that's how the panel knows which release a build is. When it goes live the manager adds the production release itself, as the product "Production": don't announce that one.
+
 **Which version, and when.** The person sets each project's release settings on the Releases tab (or one set for every project). Before you ship, run `agentctl release plan` (`--game`, `--product` as above; `--json` for scripts). It prints:
 
 - **The cadence** and whether a release is **due**: *when the person says* (never due by itself), *on a schedule* (days and a time in a time zone: due once a scheduled time passed since the last release and something was finished since; a release earlier the same day counts as that day's), or *after finished stories* (due once that many are finished since the last release).

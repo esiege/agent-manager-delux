@@ -37,6 +37,7 @@ import {
   type MachineRecord,
   type ProjectSettingsRecord,
   type ReleaseSettingsRecord,
+  type SteamRecord,
   type SubscriptionsRecord,
   type SubscriptionHistory,
   type SignInRequest,
@@ -126,6 +127,7 @@ export interface Snapshot {
   machineNames?: Record<string, string>;
   projectSettings?: ProjectSettingsRecord[];
   releaseSettings?: ReleaseSettingsRecord[];
+  steam?: SteamRecord[];
   loopDrafts?: LoopDraft[];
   taskStarts?: TaskStart[];
   chatKey?: import('@agent-manager-delux/shared').ChatKeyRecord | null;
@@ -177,6 +179,7 @@ export class MemoryStore implements Store {
   private machineNames: Record<string, string> = {};
   private projectSettings: ProjectSettingsRecord[] = [];
   private releaseSettings: ReleaseSettingsRecord[] = [];
+  private steam: SteamRecord[] = [];
   private loopDrafts: LoopDraft[] = [];
   private taskStarts: TaskStart[] = [];
   private chatKey: import('@agent-manager-delux/shared').ChatKeyRecord | null = null;
@@ -232,6 +235,7 @@ export class MemoryStore implements Store {
       for (const r of snap.bottlenecks ?? []) this.bottlenecks.set(r.id, r);
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
+      this.steam = snap.steam ?? [];
       this.loopDrafts = snap.loopDrafts ?? [];
       this.taskStarts = snap.taskStarts ?? [];
       this.chatKey = snap.chatKey ?? null;
@@ -299,6 +303,7 @@ export class MemoryStore implements Store {
       bottlenecks: [...this.bottlenecks.values()],
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
+      steam: this.steam,
       loopDrafts: this.loopDrafts,
       taskStarts: this.taskStarts,
       chatKey: this.chatKey,
@@ -847,6 +852,13 @@ export class MemoryStore implements Store {
   }
   async putProjectSettings(records: ProjectSettingsRecord[]) {
     this.projectSettings = structuredClone(records);
+    this.save();
+  }
+  async getSteamRecords() {
+    return structuredClone(this.steam);
+  }
+  async putSteamRecords(records: SteamRecord[]) {
+    this.steam = structuredClone(records);
     this.save();
   }
   async getReleaseSettings() {

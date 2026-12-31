@@ -37,6 +37,7 @@ import { askTaskEstimate, saveTaskPoints, taskEstimateDone, unestimatedTasks } f
 import { askLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopDraft } from './handlers/loopDrafts';
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, deleteReleaseNote, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, postReleaseProgress, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from './handlers/releases';
+import { listSteam, promoteSteam, saveSteamSettings, stopSteamWait } from './handlers/steam';
 import { linkFeedbackTasks } from './handlers/feedbackTasks';
 import { addArtifactComments, addArtifacts, editArtifact, listArtifacts } from './handlers/artifacts';
 import { ackConnectorInstall, addConnectorInstall, addConnectorInventory, cancelConnectorInstall, connectorSource, listConnectors, setConnectorNote } from './handlers/connectors';
@@ -124,6 +125,10 @@ register('deleteRelease', 'POST', 'v1/releases/delete', deleteRelease);
 register('moveReleases', 'POST', 'v1/releases/move', moveReleases);
 register('releaseSettings', 'GET', 'v1/releases/settings', listReleaseSettings);
 register('saveReleaseSettings', 'POST', 'v1/releases/settings', saveReleaseSettings);
+register('listSteam', 'GET', 'v1/releases/steam', listSteam);
+register('saveSteamSettings', 'POST', 'v1/releases/steam/settings', saveSteamSettings);
+register('promoteSteam', 'POST', 'v1/releases/steam/promote', promoteSteam);
+register('stopSteamWait', 'POST', 'v1/releases/steam/stop', stopSteamWait);
 register('releasePlan', 'GET', 'v1/releases/plan', releasePlan);
 register('requestRelease', 'POST', 'v1/releases/request', requestRelease);
 register('incomingReleases', 'GET', 'v1/releases/incoming', listIncomingReleases);

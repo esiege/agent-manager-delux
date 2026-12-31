@@ -14,12 +14,14 @@
 // Release settings (the header button): each game's cadence and versioning rules (ReleaseSettings.tsx).
 // Incoming releases, above the list: the ones asked for with Request one now that haven't gone out,
 // with when each should be out (IncomingReleases.tsx).
+// Steam, above those: what's on staging and what players have, with Promote to production
+// (SteamPanel.tsx), for the games set up in Steam settings (SteamSettings.tsx).
 // Change notes link the tasks they name ("1020: UFOs only in Las Vegas", "T-12") that are on the
 // project's board, with the task's status and title on hover.
 
-import { TASK_STATUS_LABEL, feedbackReleases, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type FeedbackRelease, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type TaskSummary } from '@agent-manager-delux/shared';
+import { TASK_STATUS_LABEL, feedbackReleases, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type FeedbackRelease, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type SteamResponse, type TaskSummary } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, Select, Stack, Switch, Text, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
-import { IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconSettings, IconX } from '@tabler/icons-react';
+import { IconBrandSteam, IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconSettings, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
 import Markdown, { type Components, type Options } from 'react-markdown';
 import { Link } from 'react-router';
@@ -32,6 +34,8 @@ import { notesByStatus, OwnerNotes } from '../components/OwnerNotes';
 import { PageHeader } from '../components/PageHeader';
 import { ReleaseSettings } from '../components/ReleaseSettings';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
+import { SteamPanel } from '../components/SteamPanel';
+import { SteamSettings } from '../components/SteamSettings';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api, releaseScreenshotUrl } from '../lib/api';
 import { agentPath } from '../lib/labels';
@@ -48,6 +52,7 @@ const FOLD_LINES = 14;
 const loadReleases = (signal: AbortSignal) => api.releases(signal, { tasks: true });
 const loadNotes = (signal: AbortSignal) => api.releaseNotes(signal);
 const loadIncoming = (signal: AbortSignal) => api.incomingReleases(signal);
+const loadSteam = (signal: AbortSignal) => api.steam(signal);
 
 const projectOf = (r: Release) => r.project ?? r.agentName;
 
@@ -408,6 +413,7 @@ export function ReleasesPage() {
   const { data, error, updatedAt, refresh } = usePolling<ReleasesResponse>('releases', loadReleases, { intervalMs: POLL_MS });
   const notesPoll = usePolling<ReleaseNotesListResponse>('release-notes', loadNotes, { intervalMs: POLL_MS });
   const incomingPoll = usePolling<IncomingReleasesResponse>('releases-incoming', loadIncoming, { intervalMs: POLL_MS });
+  const steamPoll = usePolling<SteamResponse>('releases-steam', loadSteam, { intervalMs: POLL_MS });
   const { params, update } = useUrlState();
   const focusId = params.get('id');
   const latestOnly = params.get('show') === 'latest';
@@ -416,6 +422,7 @@ export function ReleasesPage() {
   const [fold, setFold] = useState<'older' | 'all' | 'none'>('older');
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [steamOpen, setSteamOpen] = useState(false);
 
   const foldAll = (value: boolean) => {
     setFold(value ? 'all' : 'none');
@@ -500,11 +507,23 @@ export function ReleasesPage() {
     <>
       <PageHeader title="Releases">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
+        <Button variant="default" size="xs" leftSection={<IconBrandSteam size={14} />} onClick={() => setSteamOpen(true)}>
+          Steam settings
+        </Button>
         <Button variant="default" size="xs" leftSection={<IconSettings size={14} />} onClick={() => setSettingsOpen(true)}>
           Release settings
         </Button>
       </PageHeader>
       <ReleaseSettings opened={settingsOpen} onClose={() => setSettingsOpen(false)} games={games} initialGame={game} onRequested={incomingPoll.refresh} />
+      <SteamSettings opened={steamOpen} onClose={() => setSteamOpen(false)} games={games} initialGame={game} data={steamPoll.data} onSaved={steamPoll.refresh} />
+      <SteamPanel
+        data={steamPoll.data}
+        game={game}
+        onChanged={() => {
+          steamPoll.refresh();
+          refresh();
+        }}
+      />
       {Boolean(incoming.length) && (
         <Box maw={960} mb="md">
           <IncomingReleases items={incoming} onCancelled={incomingPoll.refresh} />
