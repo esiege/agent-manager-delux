@@ -37,6 +37,7 @@ export * from './retro';
 export * from './taskCommits';
 export * from './chat';
 export * from './assets';
+export * from './youtube';
 export * from './artifacts';
 export * from './testRuns';
 export * from './connectors';

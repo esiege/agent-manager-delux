@@ -71,6 +71,10 @@ export interface Asset {
   driveFileId?: string;
   /** A move to the other storage under way, a part at a time (POST /assets/move). */
   moving?: { to: AssetStorage; sent: number };
+  /** An upload to YouTube under way (youtube.ts). */
+  youtubeUpload?: import('./youtube').AssetYouTubeUpload;
+  /** The YouTube videos made from it, newest first. */
+  youtube?: import('./youtube').AssetYouTubeVideo[];
   /** The owner's login or the key's name. */
   by: string;
   createdAt: string;

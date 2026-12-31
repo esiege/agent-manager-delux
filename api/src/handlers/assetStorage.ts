@@ -125,7 +125,7 @@ async function projectLayout(ctx: Ctx, rec: AssetStorageRecord, drive: Connected
   return true;
 }
 
-function redirectUri(req: Req, ctx: Ctx): string {
+export function googleRedirectUri(req: Req, ctx: Ctx): string {
   return `${publicOrigin(req, ctx.env)}/api/v1/assets/drive/callback`;
 }
 
@@ -156,7 +156,7 @@ async function view(req: Req, ctx: Ctx, rec: AssetStorageRecord): Promise<AssetS
           error: d.error,
         }
       : null,
-    redirectUri: redirectUri(req, ctx),
+    redirectUri: googleRedirectUri(req, ctx),
     counts: {
       manager: assets.filter((a) => storageOf(a) === 'manager').length,
       drive: assets.filter((a) => storageOf(a) === 'drive').length,
@@ -219,7 +219,7 @@ export const connectDrive: Handler = async (req, ctx) => {
   const value = randomBytes(24).toString('base64url');
   rec.drive.state = { value, expiresAt: new Date(ctx.now().getTime() + STATE_MINUTES * 60_000).toISOString() };
   await ctx.store.putAssetStorage(rec);
-  return { status: 302, body: null, headers: { location: driveAuthUrl(rec.drive.clientId, redirectUri(req, ctx), value) } };
+  return { status: 302, body: null, headers: { location: driveAuthUrl(rec.drive.clientId, googleRedirectUri(req, ctx), value) } };
 };
 
 const back = (req: Req, ctx: Ctx, outcome: string, why?: string) => ({
@@ -245,7 +245,7 @@ export const driveCallback: Handler = async (req, ctx) => {
   await ctx.store.putAssetStorage(rec);
   if (q.get('error')) return back(req, ctx, 'error', q.get('error') === 'access_denied' ? 'You said no on the Google page' : q.get('error')!);
   try {
-    const { refreshToken, email } = await driveExchange(d.clientId, d.clientSecret, q.get('code') ?? '', redirectUri(req, ctx));
+    const { refreshToken, email } = await driveExchange(d.clientId, d.clientSecret, q.get('code') ?? '', googleRedirectUri(req, ctx));
     const client = new DriveClient({ clientId: d.clientId, clientSecret: d.clientSecret, refreshToken });
     // The folder from before, if it's still there; else a new one at the top of the Drive.
     const folderId = d.folderId && (await client.exists(d.folderId)) ? d.folderId : await client.folder(DRIVE_FOLDER_NAME, null);

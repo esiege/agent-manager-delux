@@ -131,7 +131,7 @@ export async function chatState(ctx: Ctx, project: string): Promise<ChatState> {
     loops: loops.filter(mine),
     tasks,
     feedback: feedback.filter(mine),
-    assets: assets.filter((a) => !a.project || mine(a)).map(({ driveSession: _s, ...a }: typeof assets[number] & { driveSession?: string }) => a),
+    assets: assets.filter((a) => !a.project || mine(a)).map(({ driveSession: _s, youtubeSession: _y, ...a }: typeof assets[number] & { driveSession?: string; youtubeSession?: string }) => a),
     assetStorage: assetStorage?.use ?? 'manager',
   };
 }

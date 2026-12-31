@@ -6,6 +6,8 @@ import {
   ASSET_KIND_LABEL,
   ASSET_LIMITS,
   assetTypeFromName,
+  YOUTUBE_PRIVACY_LABEL,
+  youtubeUrl,
   type Asset,
   type AssetKind,
 } from '@agent-manager-delux/shared';
@@ -25,6 +27,7 @@ import {
   Menu,
   Modal,
   Paper,
+  Portal,
   Progress,
   SegmentedControl,
   Select,
@@ -40,6 +43,7 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import {
+  IconBrandYoutube,
   IconChevronDown,
   IconChevronRight,
   IconChevronUp,
@@ -69,10 +73,12 @@ import {
   IconUpload,
   IconVolume,
 } from '@tabler/icons-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type RefObject } from 'react';
 import { Link } from 'react-router';
 import { PageHeader } from '../components/PageHeader';
 import { PictureViewer } from '../components/PictureViewer';
+import { YouTubeUpload } from '../components/YouTubeUpload';
+import { leaveYouTubeUpload, sendToYouTube, useYouTubeSending } from '../lib/youtubeUpload';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { api, assetFileUrl, assetLinkUrl } from '../lib/api';
 import { copyAssetImage, downloadAsset } from '../lib/assetDownload';
@@ -490,35 +496,45 @@ interface AssetActions {
   onReplace: () => void;
   /** Its earlier versions, to look at or restore. */
   onVersions: () => void;
+  /** For a video: the dialog that uploads it to YouTube. */
+  onYouTube: () => void;
+  /** Goes on with an upload to YouTube that stopped part way. */
+  onYouTubeResume: () => void;
+  onYouTubeStop: () => void;
 }
 
-function AssetMenu({ asset, onEdit, onMove, onDelete, onReplace, onVersions }: { asset: Asset } & AssetActions) {
+/** Where a right-click opened the menu, on the screen. */
+type MenuPoint = { x: number; y: number };
+
+/** Right-click on an asset opens its menu there. With Shift, the browser's own menu comes. */
+function useRightClick() {
+  const [at, setAt] = useState<MenuPoint | null>(null);
+  const onContextMenu = (e: MouseEvent) => {
+    if (e.shiftKey) return;
+    e.preventDefault();
+    setAt({ x: e.clientX, y: e.clientY });
+  };
+  return { at, onContextMenu, closeMenu: () => setAt(null) };
+}
+
+function AssetMenu({
+  asset,
+  at,
+  onCloseAt,
+  onEdit,
+  onMove,
+  onDelete,
+  onReplace,
+  onVersions,
+  onYouTube,
+  onYouTubeResume,
+  onYouTubeStop,
+}: { asset: Asset; at: MenuPoint | null; onCloseAt: () => void } & AssetActions) {
+  const sending = useYouTubeSending().has(asset.id);
   const format = usePictureFormat();
   const converts = convertsTo(asset.contentType, format) !== null;
-  return (
-    <Group gap={2} wrap="nowrap">
-      {asset.kind === 'image' && (
-        <Tooltip label="Copy image">
-          <ActionIcon
-            variant="subtle"
-            color="gray"
-            aria-label={`Copy ${asset.name}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              void copyAssetImage(asset.id, asset.name, asset.bytes, asset.version);
-            }}
-          >
-            <IconCopy size={16} />
-          </ActionIcon>
-        </Tooltip>
-      )}
-      <Menu position="bottom-end" withinPortal>
-        <Menu.Target>
-          <ActionIcon variant="subtle" color="gray" aria-label={`More for ${asset.name}`} onClick={(e) => e.stopPropagation()}>
-            <IconDots size={16} />
-          </ActionIcon>
-        </Menu.Target>
-        <Menu.Dropdown onClick={(e) => e.stopPropagation()}>
+  const items = (
+        <Menu.Dropdown onClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}>
           <Menu.Item leftSection={<IconPencil size={14} />} onClick={onEdit}>
             Edit
           </Menu.Item>
@@ -548,23 +564,90 @@ function AssetMenu({ asset, onEdit, onMove, onDelete, onReplace, onVersions }: {
           >
             Copy link
           </Menu.Item>
+          {asset.kind === 'video' &&
+            (asset.youtubeUpload ? (
+              <>
+                {!sending && (
+                  <Menu.Item leftSection={<IconBrandYoutube size={14} />} onClick={onYouTubeResume}>
+                    Resume YouTube upload
+                  </Menu.Item>
+                )}
+                <Menu.Item leftSection={<IconBrandYoutube size={14} />} onClick={onYouTubeStop}>
+                  Stop YouTube upload
+                </Menu.Item>
+              </>
+            ) : (
+              <Menu.Item leftSection={<IconBrandYoutube size={14} />} onClick={onYouTube}>
+                Upload to YouTube
+              </Menu.Item>
+            ))}
+          {asset.youtube?.[0] && (
+            <Menu.Item leftSection={<IconBrandYoutube size={14} />} component="a" href={youtubeUrl(asset.youtube[0].videoId)} target="_blank">
+              Watch on YouTube
+            </Menu.Item>
+          )}
           <Menu.Divider />
           <Menu.Item leftSection={<IconTrash size={14} />} color="red" onClick={onDelete}>
             Delete
           </Menu.Item>
         </Menu.Dropdown>
+  );
+  return (
+    <Group gap={2} wrap="nowrap">
+      {asset.kind === 'image' && (
+        <Tooltip label="Copy image">
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            aria-label={`Copy ${asset.name}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              void copyAssetImage(asset.id, asset.name, asset.bytes, asset.version);
+            }}
+          >
+            <IconCopy size={16} />
+          </ActionIcon>
+        </Tooltip>
+      )}
+      <Menu position="bottom-end" withinPortal>
+        <Menu.Target>
+          <ActionIcon variant="subtle" color="gray" aria-label={`More for ${asset.name}`} onClick={(e) => e.stopPropagation()}>
+            <IconDots size={16} />
+          </ActionIcon>
+        </Menu.Target>
+        {items}
       </Menu>
+      {at && (
+        <Portal>
+          <Menu key={`${at.x},${at.y}`} opened onClose={onCloseAt} position="bottom-start" offset={2} withinPortal>
+            <Menu.Target>
+              <div style={{ position: 'fixed', left: at.x, top: at.y, width: 1, height: 1 }} />
+            </Menu.Target>
+            {items}
+          </Menu>
+        </Portal>
+      )}
     </Group>
   );
 }
 
 function Meta({ asset }: { asset: Asset }) {
+  const sending = useYouTubeSending().has(asset.id);
   const bits = [asset.history?.length ? `v${asset.version ?? 1}` : '', clock(asset.duration), fileSize(asset.bytes), asset.storage === 'drive' ? 'Drive' : ''].filter(Boolean);
   return (
     <Text size="xs" c="dimmed" truncate>
       {bits.join(' · ')}
       {asset.source.type === 'feedback' ? ' · from feedback' : ''}
       {asset.moving ? ` · moving, ${Math.round((asset.moving.sent / asset.bytes) * 100)}%` : ''}
+      {asset.youtubeUpload ? ` · to YouTube, ${Math.round((asset.youtubeUpload.sent / asset.youtubeUpload.bytes) * 100)}%${sending ? '' : ' (stopped)'}` : ''}
+      {asset.youtube?.[0] && (
+        <>
+          {' · '}
+          <Anchor href={youtubeUrl(asset.youtube[0].videoId)} target="_blank" size="xs" title={`${asset.youtube[0].title}, uploaded as ${YOUTUBE_PRIVACY_LABEL[asset.youtube[0].privacy].toLowerCase()}`}>
+            YouTube
+          </Anchor>
+        </>
+      )}
     </Text>
   );
 }
@@ -572,6 +655,7 @@ function Meta({ asset }: { asset: Asset }) {
 function SoundRow({ asset, player, list, picking, ...actions }: { asset: Asset; player: Player; list: Asset[]; picking: Picking } & AssetActions) {
   const on = player.current?.id === asset.id;
   const picked = picking.picked.has(asset.id);
+  const { at, onContextMenu, closeMenu } = useRightClick();
   return (
     <Paper
       withBorder
@@ -580,6 +664,7 @@ function SoundRow({ asset, player, list, picking, ...actions }: { asset: Asset; 
       bg={on ? 'var(--mantine-color-blue-light)' : undefined}
       draggable
       onDragStart={(e) => picking.dragStart(e, asset.id)}
+      onContextMenu={onContextMenu}
       id={`asset-${asset.id}`}
       style={{ position: 'relative', outline: outlineOf(picked, picking.flash === asset.id), transition: 'outline-color 0.3s' }}
     >
@@ -608,7 +693,7 @@ function SoundRow({ asset, player, list, picking, ...actions }: { asset: Asset; 
             </Badge>
           ))}
         </Group>
-        <AssetMenu asset={asset} {...actions} />
+        <AssetMenu asset={asset} at={at} onCloseAt={closeMenu} {...actions} />
       </Group>
     </Paper>
   );
@@ -618,6 +703,7 @@ function Tile({ asset, picking, onOpen, ...actions }: { asset: Asset; picking: P
   // By version: the browser keeps each one's file, and shows a new version as soon as it's there.
   const src = assetFileUrl(asset.id, false, asset.version ?? 1);
   const picked = picking.picked.has(asset.id);
+  const { at, onContextMenu, closeMenu } = useRightClick();
   return (
     <Card
       withBorder
@@ -625,6 +711,7 @@ function Tile({ asset, picking, onOpen, ...actions }: { asset: Asset; picking: P
       radius="md"
       draggable
       onDragStart={(e) => picking.dragStart(e, asset.id)}
+      onContextMenu={onContextMenu}
       id={`asset-${asset.id}`}
       style={{ position: 'relative', outline: outlineOf(picked, picking.flash === asset.id), transition: 'outline-color 0.3s' }}
     >
@@ -657,7 +744,7 @@ function Tile({ asset, picking, onOpen, ...actions }: { asset: Asset; picking: P
           </Text>
           <Meta asset={asset} />
         </Stack>
-        <AssetMenu asset={asset} {...actions} />
+        <AssetMenu asset={asset} at={at} onCloseAt={closeMenu} {...actions} />
       </Group>
     </Card>
   );
@@ -1018,6 +1105,19 @@ export function AssetsPage() {
   const [goTo, setGoTo] = useState<string | null>(null);
   /** The asset whose versions show. */
   const [versionsOf, setVersionsOf] = useState<string | null>(null);
+  /** The video being put on YouTube. */
+  const [toYouTube, setToYouTube] = useState<Asset | null>(null);
+  const stopYouTube = async (a: Asset) => {
+    if (!a.youtubeUpload || !window.confirm(`Stop uploading "${a.youtubeUpload.title}" to YouTube? What's sent so far is dropped, and nothing shows on your channel.`)) return;
+    leaveYouTubeUpload(a.id);
+    try {
+      await api.stopYouTubeUpload({ id: a.id, startedAt: a.youtubeUpload.startedAt });
+    } catch (e) {
+      notifyError(e, "Couldn't stop the upload");
+    } finally {
+      refresh();
+    }
+  };
   /** The asset a picked file becomes the new version of. */
   const replacing = useRef<Asset | null>(null);
   const versionPicker = useRef<HTMLInputElement | null>(null);
@@ -1618,6 +1718,9 @@ export function AssetsPage() {
                       onEdit={() => setEditing(a)}
                       onReplace={() => pickVersion(a)}
                       onVersions={() => setVersionsOf(a.id)}
+                      onYouTube={() => setToYouTube(a)}
+                      onYouTubeResume={() => void sendToYouTube(a, refresh)}
+                      onYouTubeStop={() => void stopYouTube(a)}
                       onMove={() => setMoving(picked.has(a.id) ? [...picked] : [a.id])}
                       onDelete={() => void remove(a)}
                     />
@@ -1640,6 +1743,9 @@ export function AssetsPage() {
                       onEdit={() => setEditing(a)}
                       onReplace={() => pickVersion(a)}
                       onVersions={() => setVersionsOf(a.id)}
+                      onYouTube={() => setToYouTube(a)}
+                      onYouTubeResume={() => void sendToYouTube(a, refresh)}
+                      onYouTubeStop={() => void stopYouTube(a)}
                       onDelete={() => void remove(a)}
                     />
                   ))}
@@ -1667,9 +1773,24 @@ export function AssetsPage() {
             <video src={assetFileUrl(video.id, false, video.version ?? 1)} controls autoPlay playsInline style={{ width: '100%', maxHeight: '75vh', background: '#000', borderRadius: 4 }} />
             <Group justify="space-between">
               <Meta asset={video} />
-              <Button size="xs" variant="default" onClick={() => void downloadAsset(video.id, video.name, video.bytes)} leftSection={<IconDownload size={14} />}>
-                Download
-              </Button>
+              <Group gap="xs">
+                {!video.youtubeUpload && (
+                  <Button
+                    size="xs"
+                    variant="default"
+                    onClick={() => {
+                      setToYouTube(video);
+                      setVideo(null);
+                    }}
+                    leftSection={<IconBrandYoutube size={14} />}
+                  >
+                    Upload to YouTube
+                  </Button>
+                )}
+                <Button size="xs" variant="default" onClick={() => void downloadAsset(video.id, video.name, video.bytes)} leftSection={<IconDownload size={14} />}>
+                  Download
+                </Button>
+              </Group>
             </Group>
           </Stack>
         )}
@@ -1677,6 +1798,16 @@ export function AssetsPage() {
       <PictureViewer pictures={pictures.map((a) => ({ id: a.id, src: assetFileUrl(a.id, false, a.version ?? 1), title: a.name }))} at={pictureAt} onAt={setPictureAt} />
       {versionsOf && all.some((a) => a.id === versionsOf) && (
         <Versions asset={all.find((a) => a.id === versionsOf)!} onClose={() => setVersionsOf(null)} onChanged={refresh} onReplace={pickVersion} />
+      )}
+      {toYouTube && (
+        <YouTubeUpload
+          asset={toYouTube}
+          onClose={() => setToYouTube(null)}
+          onStarted={(a) => {
+            refresh();
+            void sendToYouTube(a, refresh);
+          }}
+        />
       )}
       {editing && <EditAsset asset={editing} categories={foldersOf(editing.project)} projects={projects} onClose={() => setEditing(null)} onSaved={refresh} />}
       {moving && (

@@ -370,6 +370,9 @@ export interface Store {
   /** Release cadence and versioning by game (releaseSettings.ts). */
   getReleaseSettings(): Promise<ReleaseSettingsRecord[]>;
   putReleaseSettings(records: ReleaseSettingsRecord[]): Promise<void>;
+  /** The YouTube channel videos are uploaded to, with its sign-in (youtube.ts); null before it's connected. */
+  getYouTube(): Promise<YouTubeRecord | null>;
+  putYouTube(record: YouTubeRecord): Promise<void>;
   /** Games promoted on Steam, with what waits and what went live (steam.ts). */
   getSteamRecords(): Promise<SteamRecord[]>;
   putSteamRecords(records: SteamRecord[]): Promise<void>;
@@ -408,6 +411,18 @@ export interface Store {
 }
 
 /** The Assets tab's storage settings. Holds secrets: never sent to the page as is (AssetStorageView). */
+/** The owner's YouTube sign-in. Its Google client is the one in AssetStorageRecord.drive. */
+export interface YouTubeRecord {
+  /** The client it was made with: with another one saved, it no longer works. */
+  clientId: string;
+  refreshToken: string | null;
+  email: string | null;
+  channel: { id: string; title: string } | null;
+  connectedAt: string | null;
+  error: string | null;
+  state: { value: string; expiresAt: string } | null;
+}
+
 export interface AssetStorageRecord {
   use: import('@agent-manager-delux/shared').AssetStorage;
   drive: {

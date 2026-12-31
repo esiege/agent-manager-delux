@@ -65,6 +65,7 @@ import {
   REPORTING_RETENTION_DAYS,
   RETENTION_DAYS,
   type AssetStorageRecord,
+  type YouTubeRecord,
   type MessageFilter,
   type Store,
   type StoredKey,
@@ -129,6 +130,7 @@ export interface Snapshot {
   projectSettings?: ProjectSettingsRecord[];
   releaseSettings?: ReleaseSettingsRecord[];
   steam?: SteamRecord[];
+  youtube?: YouTubeRecord | null;
   epic?: EpicRecord[];
   loopDrafts?: LoopDraft[];
   taskStarts?: TaskStart[];
@@ -182,6 +184,7 @@ export class MemoryStore implements Store {
   private projectSettings: ProjectSettingsRecord[] = [];
   private releaseSettings: ReleaseSettingsRecord[] = [];
   private steam: SteamRecord[] = [];
+  private youtube: YouTubeRecord | null = null;
   private epic: EpicRecord[] = [];
   private loopDrafts: LoopDraft[] = [];
   private taskStarts: TaskStart[] = [];
@@ -239,6 +242,7 @@ export class MemoryStore implements Store {
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
       this.steam = snap.steam ?? [];
+      this.youtube = snap.youtube ?? null;
       this.epic = snap.epic ?? [];
       this.loopDrafts = snap.loopDrafts ?? [];
       this.taskStarts = snap.taskStarts ?? [];
@@ -308,6 +312,7 @@ export class MemoryStore implements Store {
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
       steam: this.steam,
+      youtube: this.youtube,
       epic: this.epic,
       loopDrafts: this.loopDrafts,
       taskStarts: this.taskStarts,
@@ -870,6 +875,13 @@ export class MemoryStore implements Store {
   }
   async putEpicRecords(records: EpicRecord[]) {
     this.epic = structuredClone(records);
+    this.save();
+  }
+  async getYouTube() {
+    return structuredClone(this.youtube);
+  }
+  async putYouTube(record: YouTubeRecord) {
+    this.youtube = structuredClone(record);
     this.save();
   }
   async getSteamRecords() {

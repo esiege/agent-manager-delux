@@ -60,6 +60,10 @@ import {
   type AssetUpdateInput,
   type AssetVersionInput,
   type AssetWriteResponse,
+  type YouTubeUploadInput,
+  type YouTubeUploadRef,
+  type YouTubeUploadResponse,
+  type YouTubeView,
   type AlertSubscription,
   type AlertSubscriptionInput,
   type ApiError,
@@ -499,6 +503,14 @@ export const api = {
   saveAssetStorage: (input: AssetStorageInput) => request<AssetStorageView>('/assets/storage', { method: 'POST', body: input }),
   /** Reads the Drive folder now, for files added there. */
   syncDrive: () => request<AssetStorageView>('/assets/drive/sync', { method: 'POST', body: {} }),
+  /** The YouTube channel videos go to. */
+  youtube: (signal?: AbortSignal) => request<YouTubeView>('/assets/youtube', { signal }),
+  // The YouTube changes carry a signal, so they're never kept offline: a video published hours later could surprise.
+  disconnectYouTube: () => request<YouTubeView>('/assets/youtube/disconnect', { method: 'POST', body: {}, signal: new AbortController().signal }),
+  startYouTubeUpload: (input: YouTubeUploadInput) => request<YouTubeUploadResponse>('/assets/youtube/upload', { method: 'POST', body: input, signal: new AbortController().signal }),
+  /** Sends the next part of an upload; call it until done. */
+  sendYouTubePart: (ref: YouTubeUploadRef) => request<YouTubeUploadResponse>('/assets/youtube/part', { method: 'POST', body: ref, signal: new AbortController().signal }),
+  stopYouTubeUpload: (ref: YouTubeUploadRef) => request<YouTubeUploadResponse>('/assets/youtube/stop', { method: 'POST', body: ref, signal: new AbortController().signal }),
   /** Keeps a feedback request's file as an asset (once: a second call answers the same asset). */
   assetFromFeedback: (input: AssetFromFeedbackInput) => request<AssetWriteResponse>('/assets/from-feedback', { method: 'POST', body: input }),
   retros: (signal?: AbortSignal) => request<RetrosResponse>('/retros', { signal }),
@@ -661,6 +673,7 @@ export function feedbackMediaUrl(feedbackId: string, mediaId: string): string {
 
 /** Where the browser goes to allow Google Drive; Google sends it back to Settings. */
 export const DRIVE_CONNECT_URL = `${API_BASE}/assets/drive/connect`;
+export const YOUTUBE_CONNECT_URL = `${API_BASE}/assets/youtube/connect`;
 
 /**
  * An asset's file, for <img>, <video> or <audio>, or a download. The API sends the browser on to

@@ -489,6 +489,8 @@ The **Assets** tab holds the files a game's people and agents share: music, soun
 - `agentctl assets get <id> [--save <folder>]` saves one under its file name, to use in the game or a build.
 - `agentctl assets add <file> --category "<name>" [--name "<shown name>"] [--game <project>]` adds a file, up to 2 GB. Use a category that's already there when one fits (`agentctl assets` shows them). Add finished things worth sharing, such as a promo cut, a trailer, a track or key art: not raw footage, test captures or build output. To update a file, add it again with the same file name, folder and `--game`: it becomes the asset's new version (same id and links) and the earlier one is kept, to restore on the tab; `--replaces <id>` does the same for a file of another name.
 
+The person can upload a video from this tab to their YouTube channel (right-click it, **Upload to YouTube**); agents can't. So when a video is meant for YouTube, add it here, and put a title and description they can paste in your final message.
+
 ### Running a loop
 
 A loop is work you repeat on a schedule: a `/loop`, a scheduled wake-up, a cron job that prompts

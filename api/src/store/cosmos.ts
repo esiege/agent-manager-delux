@@ -73,6 +73,7 @@ import {
   REPORTING_RETENTION_DAYS,
   RETENTION_DAYS,
   type AssetStorageRecord,
+  type YouTubeRecord,
   type MessageFilter,
   type Store,
   type StoredKey,
@@ -874,6 +875,13 @@ export class CosmosStore implements Store {
   async putEpicRecords(records: EpicRecord[]) {
     await (await this.c('settings')).items.upsert({ id: EPIC_ID, records });
   }
+  async getYouTube() {
+    const doc = await this.read<{ id: string; record: YouTubeRecord }>('settings', YOUTUBE_ID, YOUTUBE_ID);
+    return doc?.record ?? null;
+  }
+  async putYouTube(record: YouTubeRecord) {
+    await (await this.c('settings')).items.upsert({ id: YOUTUBE_ID, record });
+  }
   async getSteamRecords() {
     const doc = await this.read<{ id: string; records: SteamRecord[] }>('settings', STEAM_ID, STEAM_ID);
     return doc?.records ?? [];
@@ -1019,6 +1027,7 @@ type ChatKeyRecord = import('@agent-manager-delux/shared').ChatKeyRecord;
 type ChatSettings = import('@agent-manager-delux/shared').ChatSettings;
 const RELEASE_SETTINGS_ID = 'release-settings';
 const STEAM_ID = 'steam';
+const YOUTUBE_ID = 'youtube';
 const EPIC_ID = 'epic';
 const JEV_SETTINGS_ID = 'jev-settings';
 const SUBSCRIPTIONS_ID = 'subscriptions';

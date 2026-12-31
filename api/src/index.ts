@@ -45,7 +45,8 @@ import { ackConnectorInstall, addConnectorInstall, addConnectorInventory, cancel
 import { deleteBottleneckReport, listBottleneckReports, runBottleneckReport } from './handlers/bottlenecks';
 import { addTestCatalog, addTestLog, addTestRuns, describeTests, listTestCases, listTestRuns, setTestDescriptions, testCase, testLog } from './handlers/testRuns';
 import { addAssetPart, assetFile, assetFolder, assetProject, assetVersion, assetFromFeedback, createAsset, deleteAsset, finishAsset, listAssets, moveAsset, updateAsset } from './handlers/assets';
-import { connectDrive, driveCallback, getAssetStorage, saveAssetStorage, syncDriveNow } from './handlers/assetStorage';
+import { connectYouTube, disconnectYouTube, getYouTube, googleCallback, sendYouTubePart, startYouTubeUpload, stopYouTubeUpload } from './handlers/youtube';
+import { connectDrive, getAssetStorage, saveAssetStorage, syncDriveNow } from './handlers/assetStorage';
 import {
   addAnswerMedia,
   addFeedbackMedia,
@@ -273,7 +274,13 @@ register('assetVersion', 'POST', 'v1/assets/version', assetVersion);
 register('getAssetStorage', 'GET', 'v1/assets/storage', getAssetStorage);
 register('saveAssetStorage', 'POST', 'v1/assets/storage', saveAssetStorage);
 register('connectDrive', 'GET', 'v1/assets/drive/connect', connectDrive);
-register('driveCallback', 'GET', 'v1/assets/drive/callback', driveCallback);
+register('googleCallback', 'GET', 'v1/assets/drive/callback', googleCallback);
+register('getYouTube', 'GET', 'v1/assets/youtube', getYouTube);
+register('connectYouTube', 'GET', 'v1/assets/youtube/connect', connectYouTube);
+register('disconnectYouTube', 'POST', 'v1/assets/youtube/disconnect', disconnectYouTube);
+register('startYouTubeUpload', 'POST', 'v1/assets/youtube/upload', startYouTubeUpload);
+register('sendYouTubePart', 'POST', 'v1/assets/youtube/part', sendYouTubePart);
+register('stopYouTubeUpload', 'POST', 'v1/assets/youtube/stop', stopYouTubeUpload);
 register('syncDrive', 'POST', 'v1/assets/drive/sync', syncDriveNow);
 
 register('listTestRuns', 'GET', 'v1/tests', listTestRuns);
