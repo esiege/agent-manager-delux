@@ -3561,12 +3561,30 @@ button.am-review-row:hover {
   }
 }
 
-/* Chat: the bar under an answer being written. */
-.am-chat-working {
-  height: 34px;
-  padding-inline: var(--mantine-spacing-sm);
-  border: 1px solid var(--mantine-color-default-border);
-  border-radius: var(--mantine-radius-md);
+/* Chat: the bar under an answer being written, and the steps inside it, compact. */
+.am-chat-working .mantine-Accordion-item {
+  border-color: var(--mantine-color-default-border);
+}
+.am-chat-working .mantine-Accordion-label {
+  padding-block: 4px;
+}
+/* Before its first step there's nothing to open: it looks the same, without the arrow. */
+.am-chat-working .mantine-Accordion-control:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.am-chat-working .mantine-Accordion-control:disabled .mantine-Accordion-chevron {
+  visibility: hidden;
+}
+.am-chat-working .mantine-Accordion-content {
+  padding-top: 0;
+}
+.am-chat-steps .mantine-Accordion-item + .mantine-Accordion-item {
+  margin-top: 4px;
+}
+.am-chat-steps pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 @media (hover: hover) {

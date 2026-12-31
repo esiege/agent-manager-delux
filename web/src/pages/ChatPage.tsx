@@ -16,6 +16,7 @@ import {
   chatUnreadCount,
   chatChangesIn,
   type ChatPending,
+  type ChatStep,
   TASK_PRIORITY_LABEL,
   TASK_STATUS_LABEL,
   chatTagsIn,
@@ -68,7 +69,9 @@ import {
 import { useMediaQuery } from '@mantine/hooks';
 import {
   IconArrowDown,
+  IconBulb,
   IconCloud,
+  IconFileSearch,
   IconPlug,
   IconDownload,
   IconFile,
@@ -944,6 +947,7 @@ const PARTIAL_MS = 1000;
 /** The question being answered: what's written so far, as it comes, and where it's being answered. */
 function Writing({ p, label, thread, project, onDone }: { p: ChatPending; label: string; thread: ChatThread; project: string; onDone: () => void }) {
   const [text, setText] = useState('');
+  const [steps, setSteps] = useState<ChatStep[]>([]);
   const had = useRef(false);
   const started = !!p.startedAt;
   useEffect(() => {
@@ -962,6 +966,7 @@ function Writing({ p, label, thread, project, onDone }: { p: ChatPending; label:
           }
           had.current = !!r.text;
           setText(r.text);
+          setSteps(r.steps ?? []);
         })
         .catch(() => undefined)
         .finally(() => {
@@ -976,14 +981,23 @@ function Writing({ p, label, thread, project, onDone }: { p: ChatPending; label:
   }, [started, project, thread.id, p.question]);
   // Change blocks show as cards once the answer is in: while it's written, only the words.
   const shown = useMemo(() => chatChangesIn(text).text.trim(), [text]);
-  // One bar, always the same height, so nothing around it moves while the session works.
+  // One bar, closed until the person opens it, so nothing around it moves while the session works. Its steps are inside.
   const status = (
-    <Group gap="xs" wrap="nowrap" className="am-chat-working" role="status">
-      <Loader size="xs" type="dots" />
-      <Text size="sm" c="dimmed" truncate>
-        {shown ? 'Adding details…' : label}
-      </Text>
-    </Group>
+    <Accordion chevronPosition="left" variant="separated" radius="md" className="am-chat-working">
+      <Accordion.Item value="steps">
+        <Accordion.Control disabled={!steps.length}>
+          <Group gap="xs" wrap="nowrap" miw={0}>
+            <Loader size="xs" type="dots" />
+            <Text size="sm" c="dimmed" truncate role="status">
+              {shown ? 'Adding details…' : label}
+            </Text>
+          </Group>
+        </Accordion.Control>
+        <Accordion.Panel>
+          <Steps steps={steps} />
+        </Accordion.Panel>
+      </Accordion.Item>
+    </Accordion>
   );
   return (
     <Stack gap={4}>
@@ -996,6 +1010,64 @@ function Writing({ p, label, thread, project, onDone }: { p: ChatPending; label:
       )}
       {status}
     </Stack>
+  );
+}
+
+const STEP_ICON: Record<ChatStep['kind'], typeof IconBulb> = { thinking: IconBulb, tool: IconFileSearch, note: IconPencil };
+
+/** What the session did on the way, a row a step: open one to see what it thought, read or found. */
+function Steps({ steps }: { steps: ChatStep[] }) {
+  // Kept by step number, so a row stays open as more steps come.
+  const [open, setOpen] = useState<string[]>([]);
+  if (!steps.length) return null;
+  const last = steps.at(-1)!.n;
+  return (
+    <Accordion multiple value={open} onChange={setOpen} chevronPosition="left" variant="separated" radius="md" className="am-chat-steps">
+      {steps.map((st) => {
+        const Icon = STEP_ICON[st.kind];
+        const running = st.n === last && (st.kind === 'thinking' || (st.kind === 'tool' && st.result == null));
+        const first = st.detail.split('\n')[0] ?? '';
+        return (
+          <Accordion.Item key={st.n} value={String(st.n)}>
+            <Accordion.Control py={2}>
+              <Group gap={6} wrap="nowrap" miw={0}>
+                <Icon size={14} aria-hidden style={{ flexShrink: 0 }} />
+                <Text size="xs" fw={500} truncate style={{ flexShrink: st.kind === 'tool' ? 1 : 0 }}>
+                  {st.title}
+                </Text>
+                {st.kind !== 'tool' && first && (
+                  <Text size="xs" c="dimmed" truncate>
+                    {first}
+                  </Text>
+                )}
+                {running && <Loader size={10} type="dots" />}
+              </Group>
+            </Accordion.Control>
+            <Accordion.Panel>
+              {st.kind === 'tool' ? (
+                <Stack gap={4}>
+                  <Code block fz="xs">
+                    {st.detail || '(nothing)'}
+                  </Code>
+                  <Text size="xs" c="dimmed">
+                    {st.result == null ? 'Waiting for it…' : 'What it found:'}
+                  </Text>
+                  {st.result != null && (
+                    <Code block fz="xs" style={{ maxHeight: 240, overflow: 'auto' }}>
+                      {st.result || '(nothing)'}
+                    </Code>
+                  )}
+                </Stack>
+              ) : (
+                <Text size="xs" style={{ whiteSpace: 'pre-wrap' }}>
+                  {st.detail || (running ? 'Thinking…' : '(no summary)')}
+                </Text>
+              )}
+            </Accordion.Panel>
+          </Accordion.Item>
+        );
+      })}
+    </Accordion>
   );
 }
 
