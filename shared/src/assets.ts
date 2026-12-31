@@ -70,7 +70,12 @@ export interface Asset {
   /** The file's id in Google Drive, when it's there. */
   driveFileId?: string;
   /** A move to the other storage under way, a part at a time (POST /assets/move). */
-  moving?: { to: AssetStorage; sent: number };
+  moving?: {
+    to: AssetStorage;
+    sent: number;
+    /** The earlier version whose file is moving; left out: the current file. */
+    version?: number;
+  };
   /** An upload to YouTube under way (youtube.ts). */
   youtubeUpload?: import('./youtube').AssetYouTubeUpload;
   /** The YouTube videos made from it, newest first. */
@@ -186,6 +191,8 @@ export interface AssetStorageView {
     syncedAt: string | null;
     /** The last thing Drive refused, such as a revoked sign-in. */
     error: string | null;
+    /** Room left in the Google account; null when Google doesn't say or sets no limit. */
+    freeBytes: number | null;
   } | null;
   /** What to enter as the OAuth client's "Authorized redirect URI" in Google Cloud. */
   redirectUri: string;
@@ -205,7 +212,7 @@ export interface AssetStorageInput {
 
 export interface AssetMoveResponse {
   asset: Asset;
-  /** True once the file is in the new storage and gone from the old one. */
+  /** True once the file and its earlier versions are in the new storage and gone from the old one. */
   done: boolean;
 }
 

@@ -3937,3 +3937,47 @@ button.am-review-row:hover {
     animation: am-effort-turn 1.2s ease-in-out 0.3s backwards;
   }
 }
+
+/* Settings, "Asset storage": Azure and Google Drive side by side, and the move between them. */
+.am-move {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr);
+  align-items: center;
+  max-width: 640px;
+}
+.am-move-place {
+  border-top: 3px solid var(--am-move-color);
+}
+.am-move-number {
+  font-variant-numeric: tabular-nums;
+}
+.am-move-arrow {
+  display: grid;
+  place-items: center;
+  color: var(--mantine-color-dimmed);
+}
+.am-move-arrow-on {
+  color: var(--mantine-color-teal-6);
+}
+.am-move-arrow-on svg {
+  animation: am-move-go 1.2s ease-in-out infinite;
+}
+@keyframes am-move-go {
+  0% { transform: translateX(-8px); opacity: 0.2; }
+  50% { opacity: 1; }
+  100% { transform: translateX(8px); opacity: 0.2; }
+}
+.am-move-kind {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr) 120px;
+  gap: 10px;
+  align-items: center;
+  max-width: 640px;
+}
+@media (max-width: 480px) {
+  .am-move { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .am-move-arrow svg { rotate: 90deg; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .am-move-arrow-on svg { animation: none; }
+}

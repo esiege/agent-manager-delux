@@ -662,57 +662,114 @@ export const assetFromFeedback: Handler = async (req, ctx) => {
   return ok({ asset: out(asset) } satisfies AssetWriteResponse, 201);
 };
 
+/** The next of an asset's files that isn't in `to`: the current one, then its earlier versions. */
+function nextToMove(a: Stored, to: AssetStorage): AssetVersion | null {
+  const all = [asVersion(a), ...(a.history ?? [])];
+  return all.find((v) => v.storage !== to) ?? null;
+}
+
+/** The asset with that version's file (its current one, or one in its history) at a new place. */
+function placed(a: Stored, version: number, at: Pick<AssetVersion, 'storage' | 'driveFileId' | 'fileKey'>): Stored {
+  if (version === (a.version ?? 1)) return { ...a, driveFileId: undefined, fileKey: undefined, ...at };
+  return { ...a, history: a.history?.map((v) => (v.version === version ? { ...v, driveFileId: undefined, fileKey: undefined, ...at } : v)) };
+}
+
 /**
- * POST /api/v1/assets/move {id}: carries one part of the asset's file to the storage Settings
- * picks (manager or Drive). Call it again until `done`; the old copy goes once the new one is whole.
+ * POST /api/v1/assets/move {id}: carries one part of the asset's file to the storage Settings picks
+ * (manager or Drive), then of its earlier versions. Call it again until `done`. An old copy goes
+ * only once the new one is whole and saved as the asset's file.
  */
 export const moveAsset: Handler = async (req, ctx) => {
   await writer(req, ctx);
-  const asset = await mustGet(ctx, assetId(obj(readJson(req, MAX_BODY)).id));
+  const id = assetId(obj(readJson(req, MAX_BODY)).id);
+  const asset = await mustGet(ctx, id);
   if (asset.status !== 'ready') throw new HttpError(409, "That asset's upload hasn't finished");
   const rec = await loadStorage(ctx);
   const to = target(ctx, rec);
-  const from = storageOf(asset);
-  if (from === to) {
+  const file = nextToMove(asset, to);
+  if (!file) {
     const still: Stored = { ...settled(asset), moving: undefined };
     if (asset.moving) await ctx.store.putAsset(still);
     return ok({ asset: out(still), done: true } satisfies AssetMoveResponse);
   }
-  // A move toward the other storage (Settings changed mid-way), or a Drive session lost: start over.
-  let sent = asset.moving?.to === to ? asset.moving.sent : 0;
+  const current = file.version === (asset.version ?? 1);
+  const mark = (sent: number) => ({ to, sent, ...(current ? {} : { version: file.version }) });
+  // A move of another file or toward the other storage (Settings changed mid-way), or a Drive session lost: start over.
+  let sent = asset.moving?.to === to && asset.moving.version === (current ? undefined : file.version) ? asset.moving.sent : 0;
   if (to === 'drive' && !asset.driveSession) sent = 0;
-  const end = Math.min(asset.bytes, sent + ASSET_LIMITS.partBytes);
-  const chunk = await read(ctx, rec, currentFile(asset), { start: sent, end: end - 1 });
-  if (!chunk) throw new HttpError(404, "The file is gone from where it was kept; delete the asset");
+  const end = Math.min(file.bytes, sent + ASSET_LIMITS.partBytes);
+  const chunk = await read(ctx, rec, versionFile(file), { start: sent, end: end - 1 });
+  if (!chunk) throw new HttpError(404, current ? 'The file is gone from where it was kept; delete the asset' : `Version ${file.version}'s file is gone from where it was kept; delete that version`);
   if (chunk.bytes.length !== end - sent) throw new HttpError(502, `Read ${chunk.bytes.length} bytes of the file, not ${end - sent}; try again`);
-  let next: Stored;
-  if (to === 'drive') {
-    const session = sent === 0 ? await driveSession(ctx, rec, asset) : asset.driveSession!;
-    const drive = mustDrive(rec);
-    const fileId = await withDrive(ctx, () => drive.client.putChunk(session, sent, chunk.bytes, asset.bytes));
-    if (fileId) {
-      await removeFile(ctx, rec, currentFile(asset));
-      next = { ...settled(asset), storage: 'drive', driveFileId: fileId, fileKey: undefined, moving: undefined };
-    } else {
-      next = { ...asset, driveSession: session, moving: { to, sent: end } };
-    }
-  } else {
+
+  /** The asset as it is now: the person may have edited, replaced or deleted it while the part went over. */
+  const latest = async (): Promise<Stored | null> => {
+    const now = await ctx.store.getAsset(id);
+    const still = now && [asVersion(now), ...((now as Stored).history ?? [])].find((v) => v.version === file.version);
+    return still && still.storage === file.storage && still.driveFileId === file.driveFileId && still.fileKey === file.fileKey ? now : null;
+  };
+  const save = async (next: Stored) => {
+    next.updatedAt = ctx.now().toISOString();
+    await ctx.store.putAsset(next);
+    return ok({ asset: out(next), done: !next.moving && !nextToMove(next, to) } satisfies AssetMoveResponse);
+  };
+  const CHANGED = 'The asset changed while its file was moving; move it again';
+
+  if (to === 'manager') {
     const store = manager(ctx);
-    // Its own place per version, so it never lands on an earlier version's file.
-    const key = `${asset.id}/v${asset.version ?? 1}`;
+    // Its own place per version, so it never lands on another version's file.
+    const key = `${id}/v${file.version}`;
     await store.putPart(key, sent / ASSET_LIMITS.partBytes, chunk.bytes);
-    if (end === asset.bytes) {
-      const size = await store.commitParts(key, partsOf(asset.bytes), asset.contentType);
-      if (size !== asset.bytes) throw new HttpError(502, `The moved file is ${size} bytes, not ${asset.bytes}; move it again`);
-      await removeFile(ctx, rec, currentFile(asset));
-      next = { ...settled(asset), storage: 'manager', driveFileId: undefined, fileKey: key, moving: undefined };
-    } else {
-      next = { ...settled(asset), moving: { to, sent: end } };
-    }
+    const now = await latest();
+    if (!now) throw new HttpError(409, CHANGED);
+    if (end < file.bytes) return save({ ...settled(now), moving: mark(end) });
+    const size = await store.commitParts(key, partsOf(file.bytes), file.contentType);
+    if (size !== file.bytes) throw new HttpError(502, `The moved file is ${size} bytes, not ${file.bytes}; move it again`);
+    // Out of the Drive folder before it's saved as here, or a read of the folder would take it for a new file.
+    await removeFile(ctx, rec, versionFile(file));
+    return save({ ...placed(settled(now), file.version, { storage: 'manager', fileKey: key }), moving: undefined });
   }
-  next.updatedAt = ctx.now().toISOString();
-  await ctx.store.putAsset(next);
-  return ok({ asset: out(next), done: !next.moving } satisfies AssetMoveResponse);
+
+  const drive = mustDrive(rec);
+  let session = asset.driveSession;
+  if (sent === 0) {
+    session = await withDrive(ctx, async () =>
+      current
+        ? drive.client.startUpload(file.fileName, file.contentType, file.bytes, await categoryFolder(drive, asset.project, asset.category))
+        : drive.client.startUpload(versionName(file.fileName, file.version), file.contentType, file.bytes, await versionsFolder(drive, asset.project, asset.category)),
+    );
+    // Marked before the file can show in Drive, so a read of the folder knows whose it is.
+    const now = await latest();
+    if (!now) throw new HttpError(409, CHANGED);
+    await ctx.store.putAsset({ ...now, driveSession: session, moving: mark(0) } as Stored);
+  }
+  let fileId: string | null;
+  try {
+    fileId = await withDrive(ctx, () => drive.client.putChunk(session!, sent, chunk.bytes, file.bytes));
+  } catch (e) {
+    // The session may be over: the next try starts the file again.
+    const now = await latest();
+    if (now) await ctx.store.putAsset({ ...settled(now), moving: undefined } as Stored);
+    throw e;
+  }
+  const now = await latest();
+  if (!fileId) {
+    if (!now) throw new HttpError(409, CHANGED);
+    return save({ ...now, driveSession: session, moving: mark(end) });
+  }
+  // Azure keeps no trash: its copy goes only when Drive has every byte and the asset points there.
+  const size = await withDrive(ctx, () => drive.client.size(fileId));
+  if (!now || size !== file.bytes) {
+    await withDrive(ctx, () => drive.client.trash(fileId));
+    if (now) await ctx.store.putAsset({ ...settled(now), moving: undefined } as Stored);
+    throw now ? new HttpError(502, `Google Drive has ${size ?? 0} bytes of the file, not ${file.bytes}; move it again`) : new HttpError(409, CHANGED);
+  }
+  const next: Stored = { ...placed(settled(now), file.version, { storage: 'drive', driveFileId: fileId }), moving: undefined };
+  const res = await save(next);
+  await removeFile(ctx, rec, versionFile(file));
+  // Put in another folder on the tab while it went over: there in Drive too.
+  if (sent > 0 || now.category !== asset.category || !sameProject(now.project, asset.project)) await placeInDrive(ctx, rec, next);
+  return res;
 };
 
 /**

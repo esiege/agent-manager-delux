@@ -140,7 +140,8 @@ export function driveSummary(rec: AssetStorageRecord) {
 
 async function view(req: Req, ctx: Ctx, rec: AssetStorageRecord): Promise<AssetStorageView> {
   const d = rec.drive;
-  const assets = await ctx.store.listAssets();
+  // Best effort: Settings still shows when Google doesn't answer.
+  const [assets, freeBytes] = await Promise.all([ctx.store.listAssets(), driveFor(rec)?.client.freeBytes().catch(() => null) ?? null]);
   return {
     use: rec.use,
     managerAvailable: Boolean(ctx.assetMedia),
@@ -154,6 +155,7 @@ async function view(req: Req, ctx: Ctx, rec: AssetStorageRecord): Promise<AssetS
           connectedAt: d.connectedAt,
           syncedAt: d.syncedAt,
           error: d.error,
+          freeBytes,
         }
       : null,
     redirectUri: googleRedirectUri(req, ctx),
@@ -270,6 +272,9 @@ export async function syncDrive(ctx: Ctx, rec: AssetStorageRecord, force = true)
   const now = ctx.now();
   if (!force && rec.drive.syncedAt && now.getTime() - Date.parse(rec.drive.syncedAt) < SYNC_EVERY_MS) return;
   let tree: Awaited<ReturnType<DriveClient['tree']>>;
+  // The assets before and after the folder is read: files move in and out of Drive meanwhile (a move
+  // of everything takes an hour), and one that did must not look new, or gone.
+  const before = await ctx.store.listAssets();
   try {
     // Files from before project folders move into them first; reading waits until that's done.
     if (!(await projectLayout(ctx, rec, drive))) return;
@@ -286,15 +291,17 @@ export async function syncDrive(ctx: Ctx, rec: AssetStorageRecord, force = true)
   const assets = await ctx.store.listAssets();
   const byFile = new Map(assets.filter((a) => a.driveFileId).map((a) => [a.driveFileId!, a]));
   const seen = new Set<string>();
+  const hadBefore = new Map(before.filter((a) => a.driveFileId).map((a) => [a.id, a.driveFileId!]));
+  const filesBefore = new Set(hadBefore.values());
   const stamp = now.toISOString();
   // A file whose upload or move is finishing right now gets its asset from that call, not here.
-  const arriving = new Set(assets.filter((a) => a.status === 'uploading' || a.moving).map((a) => a.fileName));
+  const arriving = new Set([...before, ...assets].filter((a) => a.status === 'uploading' || a.moving).map((a) => a.fileName));
   // Earlier versions of assets (in each folder's Versions folder) are part of their asset, wherever they are.
   const versions = new Set(assets.flatMap((a) => (a.history ?? []).map((v) => v.driveFileId).filter(Boolean)));
   for (const f of tree.files) {
     seen.add(f.id);
     if (versions.has(f.id)) continue;
-    if (!byFile.has(f.id) && arriving.has(f.name)) continue;
+    if (!byFile.has(f.id) && (arriving.has(f.name) || filesBefore.has(f.id))) continue;
     const project = projectOf(f.path[0]);
     const category = f.path[1] ?? null;
     const had = byFile.get(f.id);
@@ -333,7 +340,7 @@ export async function syncDrive(ctx: Ctx, rec: AssetStorageRecord, force = true)
   }
   // Taken out of the folder (or trashed) in Drive: gone from the tab too. Not ones mid-move.
   for (const a of assets) {
-    if (storageOf(a) === 'drive' && a.status === 'ready' && a.driveFileId && !a.moving && !seen.has(a.driveFileId)) await ctx.store.deleteAsset(a.id);
+    if (storageOf(a) === 'drive' && a.status === 'ready' && a.driveFileId && !a.moving && hadBefore.get(a.id) === a.driveFileId && !seen.has(a.driveFileId)) await ctx.store.deleteAsset(a.id);
   }
   // Its project folders and their folders show here too, empty ones included.
   const projects = new Map((rec.projects ?? []).map((p) => [fold(p), p]));

@@ -4,7 +4,7 @@
 
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { ASSET_KINDS, assetTypeFromName, type Asset, type AssetKind, type AssetsResponse, type AssetWriteResponse } from '@agent-manager-delux/shared';
+import { ASSET_KINDS, ASSET_STORAGE_LABEL, assetTypeFromName, type Asset, type AssetKind, type AssetsResponse, type AssetWriteResponse } from '@agent-manager-delux/shared';
 import { UsageError, type ParsedArgs } from './args';
 import type { Config } from './config';
 import { get, post, postFile, SendError } from './send';
@@ -20,6 +20,13 @@ export function assetLine(a: Asset): string {
   const length = a.duration !== undefined ? `, ${Math.floor(a.duration / 60)}:${String(Math.round(a.duration % 60)).padStart(2, '0')}` : '';
   const tags = a.tags.length ? `  [${a.tags.join(', ')}]` : '';
   return `${a.id}  ${a.category} / ${a.name}  (${a.fileName}, ${size(a.bytes)}${length}${a.project ? `, ${a.project}` : ''})${tags}`;
+}
+
+/** Where the person has new files kept, so an agent never has to ask or pick. */
+export function storageLine(res: Pick<AssetsResponse, 'storage' | 'drive'>): string {
+  if (res.storage === null) return "New files can't be added: no storage is set up. The person sets it in Settings, under Asset storage.";
+  const where = res.storage === 'drive' ? 'Google Drive' : res.storage === 'azure' ? ASSET_STORAGE_LABEL.manager : 'a folder on the PC that runs the manager';
+  return `New files go to ${where}, as the person set it. agentctl assets add puts them there: don't upload them anywhere else.`;
 }
 
 /** A long video takes a while to come down or go up. */
@@ -72,7 +79,8 @@ export async function assetsCommand(args: ParsedArgs, config: () => Config): Pro
     const kind = flags.kind as AssetKind | undefined;
     if (kind && !ASSET_KINDS.includes(kind)) throw new UsageError(`--kind must be one of ${ASSET_KINDS.join(', ')}`);
     const fold = (s: string) => s.toLowerCase();
-    const assets = (await get<AssetsResponse>(config(), '/assets')).assets
+    const res = await get<AssetsResponse>(config(), '/assets');
+    const assets = res.assets
       .filter((a) => a.status === 'ready')
       .filter((a) => !kind || a.kind === kind)
       .filter((a) => !flags.category || fold(a.category) === fold(flags.category))
@@ -84,10 +92,12 @@ export async function assetsCommand(args: ParsedArgs, config: () => Config): Pro
     }
     if (assets.length === 0) {
       console.log('No assets match. The person adds them on the Assets tab; add one with: agentctl assets add <file> --folder <name>');
+      console.log(storageLine(res));
       return;
     }
     for (const a of assets) console.log(assetLine(a));
     console.log(`\n${assets.length} assets. Save one with: agentctl assets get <id> --save <folder>`);
+    console.log(storageLine(res));
     return;
   }
 
@@ -129,6 +139,7 @@ export async function assetsCommand(args: ParsedArgs, config: () => Config): Pro
         ? `Added as version ${done.asset.version} (the earlier one is kept in its Versions): ${assetLine(done.asset)}`
         : `Added: ${assetLine(done.asset)}`,
     );
+    console.log(`Kept in ${ASSET_STORAGE_LABEL[done.asset.storage ?? 'manager']}, where the person has new files go.`);
     return;
   }
 

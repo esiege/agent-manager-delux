@@ -17,6 +17,7 @@ import { IconChevronDown, IconChevronRight, IconHandStop, IconLogout } from '@ta
 import { useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { BlockedProvider, useBlocked } from '../hooks/useBlocked';
+import { resumeAssetMove } from '../lib/assetMover';
 import { FlashTargets, flashState } from '../lib/flash';
 import { useRememberedFilters } from '../lib/urlState';
 import { api, CHAT_CHANGED_EVENT, FEEDBACK_CHANGED_EVENT, LOGOUT_URL } from '../lib/api';
@@ -114,6 +115,8 @@ function BlockedLink() {
 }
 
 export function AppLayout() {
+  // A move of the assets to Drive carries on, whichever page the site opens on.
+  useEffect(resumeAssetMove, []);
   return (
     <BlockedProvider>
       <Shell />
