@@ -29,6 +29,7 @@ import { markSent, newLimits } from './limits';
 import { savedAccountVariables } from './userVariable';
 import { jevKey } from './jev';
 import { ownSignIn } from './ownSignIn';
+import { startYouTube } from './youtube';
 import { listSessions, listSubagents, pruneSessions, removeSubagent, writeSession, type SessionRecord } from './sessions';
 
 const BEAT_MS = 60_000;
@@ -114,7 +115,7 @@ function findReused(): Set<string> {
  * One beat: notice closed windows, then send the list of live sessions, and how busy the PC is.
  * Gives how many sessions are live, and whether loops of this PC wait for an account to have room.
  */
-export async function beat(config: Config, runningSha: string | null = null, system?: SystemUsage): Promise<{ live: number; loopsWaiting: boolean }> {
+export async function beat(config: Config, runningSha: string | null = null, system?: SystemUsage): Promise<{ live: number; loopsWaiting: boolean; youtube: boolean }> {
   const now = new Date().toISOString();
   const live: SessionRecord[] = [];
   const gone = reused;
@@ -196,11 +197,13 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   if (res.taskEstimates?.length) await estimateTaskProjects(config, res.taskEstimates);
   // Skills, plugins and MCP servers asked for on the Connectors tab (by the owner, the chat or an agent).
   if (res.connectorInstalls?.length) await installConnectors(config, res.connectorInstalls);
+  // A folder of videos to list, or a batch to upload to YouTube: a process of its own does it.
+  if (res.youtube) startYouTube(config);
   // The owner pressed "Update Claude Code on all PCs": runs in the background, the beats go on.
   maybeUpdateClaude(config, res.claudeCodeUpdate);
   // The owner asked every PC to update: install the new agentctl, which restarts this heartbeat.
   if (runningSha && shouldUpdate(config, res.update, runningSha)) await selfUpdate(res.update);
-  return { live: live.length, loopsWaiting: res.loopsWaiting === true };
+  return { live: live.length, loopsWaiting: res.loopsWaiting === true, youtube: res.youtube === true && config.messages === true };
 }
 
 export async function runDaemon(): Promise<void> {
@@ -233,9 +236,9 @@ export async function runDaemon(): Promise<void> {
         logLine(`heartbeat: could not measure this PC: ${e.message}`);
         return undefined;
       });
-      const { live, loopsWaiting } = await beat(config, runningSha, system);
-      // Loops stopped at a limit are resumed by this heartbeat: it stays for them with every window closed.
-      idleSince = live > 0 || loopsWaiting ? null : (idleSince ?? Date.now());
+      const { live, loopsWaiting, youtube } = await beat(config, runningSha, system);
+      // Loops stopped at a limit are resumed by this heartbeat: it stays for them with every window closed. So it does for a YouTube batch.
+      idleSince = live > 0 || loopsWaiting || youtube ? null : (idleSince ?? Date.now());
     } catch (e) {
       logLine(`heartbeat: ${(e as Error).message}`);
     }

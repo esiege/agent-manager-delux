@@ -114,6 +114,7 @@ import { ConfigError, defaultMachineName, loadConfig, writeMachineName, type Con
 import { parseArgs, UsageError, type ParsedArgs } from './args';
 import { BUILT_UPDATE_LOG, noticeAfterUpdate, noticeDue, noticeText, parseUpdateLog, readNotice, versionOf, writeNotice } from './notice';
 import { ensureDaemon, runDaemon } from './daemon';
+import { runYouTube } from './youtube';
 import { signInReportCommand } from './signin';
 import { approvalsReportCommand } from './approvals';
 import { runLockReview, runReview, runTaskReview, runTestReview, runTokenReview } from './review';
@@ -2697,6 +2698,11 @@ async function main(argv: string[]): Promise<number> {
         return 0; // a hook never reports failure to Claude Code; the log has it
       case 'daemon':
         await runDaemon();
+        return 0;
+      case 'youtube':
+        // Started by the heartbeat for a batch the owner started on the site: no session is calling.
+        if (positional[0] !== 'run') throw new UsageError('Usage: agentctl youtube run (the heartbeat starts it; the person starts batches on the Assets tab)');
+        await runYouTube(loadConfig());
         return 0;
       case 'sub-calls':
         try {

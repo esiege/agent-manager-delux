@@ -1465,6 +1465,9 @@ export function AssetsPage() {
           </Tooltip>
         </Group>
         <TextInput leftSection={<IconSearch size={14} />} placeholder="Search names, tags, notes" value={search} onChange={(e) => setSearch(e.currentTarget.value)} w={240} />
+        <Button variant="default" component={Link} to="/assets/youtube" leftSection={<IconBrandYoutube size={16} />}>
+          YouTube batch
+        </Button>
         <Button variant="default" leftSection={<IconFolderPlus size={16} />} onClick={() => setNaming('')}>
           New folder
         </Button>

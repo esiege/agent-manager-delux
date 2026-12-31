@@ -131,6 +131,7 @@ export interface Snapshot {
   releaseSettings?: ReleaseSettingsRecord[];
   steam?: SteamRecord[];
   youtube?: YouTubeRecord | null;
+  youtubeDocs?: Record<string, unknown>;
   epic?: EpicRecord[];
   loopDrafts?: LoopDraft[];
   taskStarts?: TaskStart[];
@@ -185,6 +186,7 @@ export class MemoryStore implements Store {
   private releaseSettings: ReleaseSettingsRecord[] = [];
   private steam: SteamRecord[] = [];
   private youtube: YouTubeRecord | null = null;
+  private youtubeDocs: Record<string, unknown> = {};
   private epic: EpicRecord[] = [];
   private loopDrafts: LoopDraft[] = [];
   private taskStarts: TaskStart[] = [];
@@ -243,6 +245,7 @@ export class MemoryStore implements Store {
       this.releaseSettings = snap.releaseSettings ?? [];
       this.steam = snap.steam ?? [];
       this.youtube = snap.youtube ?? null;
+      this.youtubeDocs = snap.youtubeDocs ?? {};
       this.epic = snap.epic ?? [];
       this.loopDrafts = snap.loopDrafts ?? [];
       this.taskStarts = snap.taskStarts ?? [];
@@ -313,6 +316,7 @@ export class MemoryStore implements Store {
       releaseSettings: this.releaseSettings,
       steam: this.steam,
       youtube: this.youtube,
+      youtubeDocs: this.youtubeDocs,
       epic: this.epic,
       loopDrafts: this.loopDrafts,
       taskStarts: this.taskStarts,
@@ -887,6 +891,17 @@ export class MemoryStore implements Store {
   }
   async putYouTube(record: YouTubeRecord) {
     this.youtube = structuredClone(record);
+    this.save();
+  }
+  async getYouTubeDoc<T>(name: string) {
+    return structuredClone((this.youtubeDocs[name] as T | undefined) ?? null);
+  }
+  async putYouTubeDoc(name: string, value: unknown) {
+    this.youtubeDocs[name] = structuredClone(value);
+    this.save();
+  }
+  async deleteYouTubeDoc(name: string) {
+    delete this.youtubeDocs[name];
     this.save();
   }
   async getSteamRecords() {

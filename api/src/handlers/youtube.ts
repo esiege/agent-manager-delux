@@ -5,6 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import {
   ASSET_LIMITS,
+  YOUTUBE_BATCH,
   checkYouTubeDetails,
   type AssetYouTubeVideo,
   type YouTubeUploadInput,
@@ -15,21 +16,31 @@ import { requireOwner, requireOwnerWrite } from '../auth';
 import { driveExchange } from '../drive';
 import { HttpError, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req } from '../http';
 import type { AssetStorageRecord, YouTubeRecord } from '../store/types';
-import { YouTubeClient, YouTubeError, youtubeAuthUrl, youtubeScopesGiven, type UploadProgress } from '../youtube';
+import { isSealed, seal, unseal } from '../secretBox';
+import { YouTubeClient, YouTubeError, youtubeAuthUrl, youtubePlaylistsGiven, youtubeScopesGiven, type UploadProgress } from '../youtube';
 import { driveCallback, googleRedirectUri, loadStorage } from './assetStorage';
+import { countUpload, readDay } from './youtubeDay';
 import { assetId, mustGet, obj, out, readVersion, type Stored } from './assets';
 
 const MAX_BODY = 32 * 1024;
 const STATE_MINUTES = 15;
+/** What the sign-in is sealed as. */
+const SIGN_IN = 'youtube-sign-in';
 
 const EMPTY: Omit<YouTubeRecord, 'clientId'> = { refreshToken: null, email: null, channel: null, connectedAt: null, error: null, state: null };
 
-/** The saved connection; a sign-in made with another Google client no longer counts. */
-async function load(ctx: Ctx): Promise<{ storage: AssetStorageRecord; rec: YouTubeRecord }> {
+/** The saved connection, its sign-in still sealed; one made with another Google client no longer counts. */
+export async function loadYouTube(ctx: Ctx): Promise<{ storage: AssetStorageRecord; rec: YouTubeRecord }> {
   const storage = await loadStorage(ctx);
   const clientId = storage.drive?.clientId ?? '';
   const saved = await ctx.store.getYouTube();
-  return { storage, rec: saved?.clientId === clientId ? saved : { clientId, ...EMPTY } };
+  if (saved?.clientId !== clientId) return { storage, rec: { clientId, ...EMPTY } };
+  // Saved before sign-ins were encrypted.
+  if (saved.refreshToken && !isSealed(saved.refreshToken)) {
+    saved.refreshToken = seal(ctx.env, SIGN_IN, saved.refreshToken);
+    await ctx.store.putYouTube(saved);
+  }
+  return { storage, rec: saved };
 }
 
 const clientReady = (s: AssetStorageRecord) => Boolean(s.drive?.clientId && s.drive.clientSecret);
@@ -41,6 +52,7 @@ function view(storage: AssetStorageRecord, rec: YouTubeRecord): YouTubeView {
     channel: rec.channel,
     email: rec.email,
     connectedAt: rec.connectedAt,
+    playlists: Boolean(rec.playlists),
     error: rec.error,
   };
 }
@@ -48,28 +60,32 @@ function view(storage: AssetStorageRecord, rec: YouTubeRecord): YouTubeView {
 /** GET /api/v1/assets/youtube: the connected channel, without its secrets. */
 export const getYouTube: Handler = async (req, ctx) => {
   requireOwner(req, ctx);
-  const { storage, rec } = await load(ctx);
+  const { storage, rec } = await loadYouTube(ctx);
   return ok(view(storage, rec));
 };
 
 /** POST /api/v1/assets/youtube/disconnect: forgets the sign-in. Videos stay on YouTube. */
 export const disconnectYouTube: Handler = async (req, ctx) => {
   requireOwnerWrite(req, ctx);
-  const { storage, rec } = await load(ctx);
+  const { storage, rec } = await loadYouTube(ctx);
   // Not revoked at Google: that would end the Drive sign-in of the same client too.
   const next: YouTubeRecord = { clientId: rec.clientId, ...EMPTY };
   await ctx.store.putYouTube(next);
   return ok(view(storage, next));
 };
 
-/** GET /api/v1/assets/youtube/connect: sends the browser to Google to pick a channel. */
+/** GET /api/v1/assets/youtube/connect?playlists=1: sends the browser to Google to pick a channel, and to allow playlists when asked for (or allowed before). */
 export const connectYouTube: Handler = async (req, ctx) => {
   requireOwner(req, ctx);
-  const { storage, rec } = await load(ctx);
+  const { storage, rec } = await loadYouTube(ctx);
   if (!clientReady(storage)) throw new HttpError(409, 'Save the OAuth client ID and secret in Settings first');
   const value = randomBytes(24).toString('base64url');
   await ctx.store.putYouTube({ ...rec, state: { value, expiresAt: new Date(ctx.now().getTime() + STATE_MINUTES * 60_000).toISOString() } });
-  return { status: 302, body: null, headers: { location: youtubeAuthUrl(rec.clientId, googleRedirectUri(req, ctx), value) } };
+  return {
+    status: 302,
+    body: null,
+    headers: { location: youtubeAuthUrl(rec.clientId, googleRedirectUri(req, ctx), value, query(req).get('playlists') === '1' || Boolean(rec.playlists)) },
+  };
 };
 
 const back = (req: Req, ctx: Ctx, outcome: string, why?: string) => ({
@@ -87,7 +103,7 @@ const back = (req: Req, ctx: Ctx, outcome: string, why?: string) => ({
  */
 export const googleCallback: Handler = async (req, ctx) => {
   const q = query(req);
-  const { storage, rec } = await load(ctx);
+  const { storage, rec } = await loadYouTube(ctx);
   const state = q.get('state');
   if (!state || rec.state?.value !== state) return driveCallback(req, ctx);
   const late = rec.state.expiresAt < ctx.now().toISOString();
@@ -100,29 +116,52 @@ export const googleCallback: Handler = async (req, ctx) => {
     if (!youtubeScopesGiven(scope)) return back(req, ctx, 'error', "Google's page has a box for each thing it asks: connect again and tick both YouTube ones");
     const channel = await new YouTubeClient({ clientId, clientSecret, refreshToken }).channel();
     if (!channel) return back(req, ctx, 'error', 'This Google account has no YouTube channel yet: make one on YouTube first');
-    await ctx.store.putYouTube({ clientId, refreshToken, email, channel, connectedAt: ctx.now().toISOString(), error: null, state: null });
+    await ctx.store.putYouTube({
+      clientId,
+      refreshToken: seal(ctx.env, SIGN_IN, refreshToken),
+      playlists: youtubePlaylistsGiven(scope),
+      // The lock is on the Google client's uploads, whichever channel they go to.
+      testConfirmedAt: rec.testConfirmedAt ?? null,
+      email,
+      channel,
+      connectedAt: ctx.now().toISOString(),
+      error: null,
+      state: null,
+    });
     return back(req, ctx, 'connected');
   } catch (e) {
     return back(req, ctx, 'error', (e as Error).message);
   }
 };
 
-async function connected(ctx: Ctx) {
-  const { storage, rec } = await load(ctx);
+/** Keeps that YouTube refused the sign-in, for Settings to show. */
+export async function noteYouTubeSignIn(ctx: Ctx, error: string): Promise<void> {
+  const { rec } = await loadYouTube(ctx);
+  await ctx.store.putYouTube({ ...rec, error });
+}
+
+export async function confirmYouTubeTest(ctx: Ctx, yes: boolean): Promise<void> {
+  const { rec } = await loadYouTube(ctx);
+  await ctx.store.putYouTube({ ...rec, testConfirmedAt: yes ? ctx.now().toISOString() : null });
+}
+
+export async function connectedYouTube(ctx: Ctx) {
+  const { storage, rec } = await loadYouTube(ctx);
   if (!clientReady(storage) || !rec.refreshToken || !rec.channel) throw new HttpError(409, "YouTube isn't connected: connect it in Settings");
   const { clientId, clientSecret } = storage.drive!;
-  return { storage, channel: rec.channel, client: new YouTubeClient({ clientId, clientSecret, refreshToken: rec.refreshToken }) };
+  const refreshToken = unseal(ctx.env, SIGN_IN, rec.refreshToken);
+  if (!refreshToken) throw new HttpError(409, "The saved YouTube sign-in can't be read any more: connect YouTube again in Settings");
+  return { storage, channel: rec.channel, client: new YouTubeClient({ clientId, clientSecret, refreshToken }) };
 }
 
 /** Runs a YouTube call; a failed sign-in is kept for Settings to show. */
-async function withYouTube<T>(ctx: Ctx, fn: () => Promise<T>): Promise<T> {
+export async function withYouTube<T>(ctx: Ctx, fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (e) {
     if (!(e instanceof YouTubeError)) throw e;
     if (e.kind === 'signIn') {
-      const { rec } = await load(ctx);
-      await ctx.store.putYouTube({ ...rec, error: e.message });
+      await noteYouTubeSignIn(ctx, e.message);
       throw new HttpError(409, `${e.message}. Connect YouTube again in Settings.`);
     }
     throw new HttpError(e.kind === 'other' ? 502 : 409, e.message);
@@ -167,7 +206,9 @@ export const startYouTubeUpload: Handler = async (req, ctx) => {
   if (asset.kind !== 'video') throw new HttpError(400, 'Only videos go to YouTube');
   if (asset.status !== 'ready') throw new HttpError(409, "That asset's upload hasn't finished");
   if (asset.youtubeUpload) throw new HttpError(409, 'This video is already on its way to YouTube: resume or stop that upload first');
-  const { client, channel } = await connected(ctx);
+  const { client, channel } = await connectedYouTube(ctx);
+  if ((await readDay(ctx)).count >= YOUTUBE_BATCH.mostPerDay) throw new HttpError(409, "Today's uploads to YouTube are used up (99 a day); try again tomorrow");
+  await countUpload(ctx);
   const session = await withYouTube(ctx, () => client.start(d, asset.bytes, asset.contentType));
   const next = await save(ctx, asset.id, () => ({
     youtubeSession: session,
@@ -200,7 +241,7 @@ export const sendYouTubePart: Handler = async (req, ctx) => {
     if (asset.youtube?.some((v) => v.startedAt === b.startedAt)) return ok({ asset: out(asset), done: true } satisfies YouTubeUploadResponse);
     throw new HttpError(409, 'That upload to YouTube was stopped');
   }
-  const { client, storage } = await connected(ctx);
+  const { client, storage } = await connectedYouTube(ctx);
   let at: UploadProgress;
   try {
     at = await client.status(session, up.bytes);

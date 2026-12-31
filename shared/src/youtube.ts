@@ -47,6 +47,8 @@ export interface YouTubeView {
   channel: { id: string; title: string } | null;
   email: string | null;
   connectedAt: string | null;
+  /** The sign-in may also make playlists and add videos to them. */
+  playlists: boolean;
   /** The last thing YouTube refused about the sign-in. */
   error: string | null;
 }

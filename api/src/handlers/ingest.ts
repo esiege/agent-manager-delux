@@ -37,6 +37,7 @@ import { wakeIdleLoops } from './loopIdle';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
 import { taskStartOrdersSafe } from './taskStart';
+import { youtubeWorkFor } from './youtubeBatch';
 import { noteLimitStop, pingOrdersFor, placeLoops, recordSubscriptionUsage, signInOrdersFor } from './subscriptions';
 import { linkTaskToWork, recordTaskEngines, recordTaskSubAgent, startTaskForStory } from './tasks';
 import { deliverProjectComments, taskReviewOrdersSafe } from './taskProjects';
@@ -393,7 +394,7 @@ export const heartbeat: Handler = async (req, ctx) => {
   const test = Boolean(input.test);
   // The PC waits for this answer, so what doesn't touch the same documents is read at once. The
   // first group writes loops and projects' task documents: one after the other.
-  const [[resume, reviews, taskReviews, lockReviews, testReviews, tokenReviews, taskEstimates], newLoops, taskStarts, [signIns, pings], approvals, projectSettings, connectorInstalls, claudeCodeUpdate] = await Promise.all([
+  const [[resume, reviews, taskReviews, lockReviews, testReviews, tokenReviews, taskEstimates], newLoops, taskStarts, [signIns, pings], approvals, projectSettings, connectorInstalls, claudeCodeUpdate, youtube] = await Promise.all([
     (async () =>
       [
         await resumeOrdersFor(ctx, input.machine, test, back),
@@ -412,6 +413,7 @@ export const heartbeat: Handler = async (req, ctx) => {
     projectSettingsFor(ctx, input.machine, input.agentIds, input.projectSettings, test),
     connectorInstallOrdersFor(ctx, input.machine, test),
     claudeCodeOrderFor(ctx, input).catch(() => undefined),
+    test ? false : youtubeWorkFor(ctx, input.machine),
   ]);
   const body: HeartbeatResponse = {
     ok: true,
@@ -433,6 +435,7 @@ export const heartbeat: Handler = async (req, ctx) => {
     ...(signIns.length ? { signIns } : {}),
     ...(pings.length ? { pings } : {}),
     ...(approvals ? { approvals } : {}),
+    ...(youtube ? { youtube: true as const } : {}),
     ...(connectorInstalls.length ? { connectorInstalls } : {}),
     ...(claudeCodeUpdate ? { claudeCodeUpdate } : {}),
   };

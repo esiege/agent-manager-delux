@@ -61,6 +61,9 @@ import {
   type AssetUpdateInput,
   type AssetVersionInput,
   type AssetWriteResponse,
+  type YouTubeBatchControl,
+  type YouTubeBatchesView,
+  type YouTubeBatchInput,
   type YouTubeUploadInput,
   type YouTubeUploadRef,
   type YouTubeUploadResponse,
@@ -513,6 +516,13 @@ export const api = {
   startYouTubeUpload: (input: YouTubeUploadInput) => request<YouTubeUploadResponse>('/assets/youtube/upload', { method: 'POST', body: input, signal: new AbortController().signal }),
   /** Sends the next part of an upload; call it until done. */
   sendYouTubePart: (ref: YouTubeUploadRef) => request<YouTubeUploadResponse>('/assets/youtube/part', { method: 'POST', body: ref, signal: new AbortController().signal }),
+  /** Batches of videos from a PC's folder, and what's needed to start one. */
+  youtubeBatches: (signal?: AbortSignal) => request<YouTubeBatchesView>('/youtube/batches', { signal }),
+  youtubePlaylists: (signal?: AbortSignal) => request<{ playlists: { id: string; title: string }[] }>('/youtube/playlists', { signal }),
+  confirmYouTubeTest: (yes: boolean) => request<YouTubeBatchesView>('/youtube/test', { method: 'POST', body: { ok: yes }, signal: new AbortController().signal }),
+  scanForYouTube: (machine: string, folder: string) => request<YouTubeBatchesView>('/youtube/scan', { method: 'POST', body: { machine, folder }, signal: new AbortController().signal }),
+  startYouTubeBatch: (input: YouTubeBatchInput) => request<YouTubeBatchesView>('/youtube/batches', { method: 'POST', body: input, signal: new AbortController().signal }),
+  controlYouTubeBatch: (input: YouTubeBatchControl) => request<YouTubeBatchesView>('/youtube/batches/control', { method: 'POST', body: input, signal: new AbortController().signal }),
   stopYouTubeUpload: (ref: YouTubeUploadRef) => request<YouTubeUploadResponse>('/assets/youtube/stop', { method: 'POST', body: ref, signal: new AbortController().signal }),
   /** Keeps a feedback request's file as an asset (once: a second call answers the same asset). */
   assetFromFeedback: (input: AssetFromFeedbackInput) => request<AssetWriteResponse>('/assets/from-feedback', { method: 'POST', body: input }),
@@ -677,6 +687,8 @@ export function feedbackMediaUrl(feedbackId: string, mediaId: string): string {
 /** Where the browser goes to allow Google Drive; Google sends it back to Settings. */
 export const DRIVE_CONNECT_URL = `${API_BASE}/assets/drive/connect`;
 export const YOUTUBE_CONNECT_URL = `${API_BASE}/assets/youtube/connect`;
+/** The same sign-in, also asking to make playlists and add videos to them. */
+export const YOUTUBE_PLAYLISTS_URL = `${YOUTUBE_CONNECT_URL}?playlists=1`;
 
 /**
  * An asset's file, for <img>, <video> or <audio>, or a download. The API sends the browser on to

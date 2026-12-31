@@ -1392,6 +1392,8 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   pings?: import('./subscriptions').PingOrder[];
   /** The owner asked this PC to turn approvals on: agentctl opens a window that asks there (only with messages on). */
   approvals?: { askedAt: string };
+  /** This PC has a folder of videos to list or a YouTube batch to upload: agentctl youtube run does it (only with messages on). */
+  youtube?: true;
   /** Skills, plugins and MCP servers to add on this PC (the Connectors tab): agentctl adds them (only with messages on) and acks each. */
   connectorInstalls?: import('./connectors').ConnectorInstallOrder[];
   /** The owner asked the PCs to run this Claude Code version at least, and this one runs an older one. */

@@ -375,6 +375,10 @@ export interface Store {
   /** The YouTube channel videos are uploaded to, with its sign-in (youtube.ts); null before it's connected. */
   getYouTube(): Promise<YouTubeRecord | null>;
   putYouTube(record: YouTubeRecord): Promise<void>;
+  /** The YouTube batches' own documents (youtubeBatch.ts), by name. */
+  getYouTubeDoc<T>(name: string): Promise<T | null>;
+  putYouTubeDoc(name: string, value: unknown): Promise<void>;
+  deleteYouTubeDoc(name: string): Promise<void>;
   /** Games promoted on Steam, with what waits and what went live (steam.ts). */
   getSteamRecords(): Promise<SteamRecord[]>;
   putSteamRecords(records: SteamRecord[]): Promise<void>;
@@ -417,7 +421,12 @@ export interface Store {
 export interface YouTubeRecord {
   /** The client it was made with: with another one saved, it no longer works. */
   clientId: string;
+  /** Encrypted (secretBox.ts). */
   refreshToken: string | null;
+  /** It covers playlists too. */
+  playlists?: boolean;
+  /** When the owner said a test video wasn't locked to private: batches wait for it. */
+  testConfirmedAt?: string | null;
   email: string | null;
   channel: { id: string; title: string } | null;
   connectedAt: string | null;
