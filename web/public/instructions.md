@@ -1,12 +1,18 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **55** · Updated: **2026-12-30**
+Instructions version: **56** · Updated: **2026-12-31**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 56 · 2026-12-31
+
+- **Say how much work things are.** The person often can't see that a small request ("just use another background") is a big job. When they ask for something, or you add a task, **tell them its effort in points**. At 8 or more, also say about how many hours of work it is, and offer a cheaper way with its effort: "Recording it all again is a 21, about 100 hours. The screenshots we have might do, and that's a 5."
+- **When a change makes a task bigger, say so first**: "This takes T-12 from a 3 to a 21: about 100 more hours of work, because every area is recorded again." Then set it: `agentctl tasks edit T-12 --effort 21`. agentctl reminds you when a task's effort jumps.
+- **The scale now goes to 21**: 13 is huge (split it), 21 is massive (100 hours or so: split it or find a cheaper way). Effort shows as a numbered badge, green for 1 to red for 21. The `CLAUDE.md` section has a new line on this: update it.
 
 ### Version 55 · 2026-12-30
 
@@ -370,6 +376,10 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
   (`node "$HOME/.agent-manager/agentctl.js" loop status Build; npm run build`).
 - Save every picture you make (screenshots, renders, mockups, contact sheets) as PNG, not JPEG, and set
   scripts that make them to PNG. Use another type only when the person asks or what reads it needs it.
+- Say how much work things are, in effort points (1 tiny, 2 small, 3 medium, 5 large, 8 very large, 13 huge,
+  21 massive). When the person asks for something, or you add a task, tell them its effort; at 8 or more, also
+  about how many hours, and a cheaper way with its effort. When a change makes a task bigger, say so first:
+  "This takes T-12 from a 3 to a 21: about 100 more hours of work, because ...", and set its new effort.
 - Keep everything short and plain. Never include secrets, file contents or command lines.
 ```
 
@@ -457,7 +467,7 @@ The **Tasks** tab shows each project's tasks on a board: New, In progress (block
 - **Comments**: the person can comment on a task on the Tasks tab. A comment comes into the session on the task (or the one that last changed it) as a message, and one that no session could take comes in when a session starts a story with the task's key. `agentctl tasks show <key>` shows them too, and `agentctl tasks list` names the tasks with comments to answer. Act on it if it asks for something, then answer: `agentctl tasks reply <key> "<your answer>"`.
 - **Pictures**: the person can paste screenshots into a task when adding it on the Tasks tab. `agentctl tasks list` says which tasks have them, and `agentctl tasks show <key>` saves them to a folder and prints their paths (`--save <folder>` picks the folder): look at them before working on the task.
 - **Priority**: a task is Low, Medium, High or Extra high (the person sets it on the Tasks tab; `agentctl tasks list` shows any that isn't Medium). Take Extra high and High tasks first. A loop's `agentctl loop run` lists the High and Extra high tasks it owns, to take before the rest of its work, whatever order its instructions give; a project's lead gets the ones no loop owns, to give owners (in a project with no lead, every loop gets them). Set one with `agentctl tasks edit <key> --priority high`, or a `Priority: high` line in the task's file.
-- **Effort**: every task has effort points, how much work it is next to the others: 1 tiny (a line, a setting), 2 small, 3 medium (a few files), 5 large (a feature or a tricky bug), 8 very large (many parts, or unknowns), 13 too big (split it). The Tasks tab's metrics count points, not tasks. Give them when you add a task (`agentctl tasks add "<title>" --effort 3`, required), and set what it really was when it turned out bigger or smaller (`agentctl tasks edit <key> --effort 5`, or an `Effort: 5` line in its file). Tasks that come without points get a guess from a PC with a session of the project: `agentctl tasks estimate` makes one by hand.
+- **Effort**: every task has effort points, how much work it is next to the others: 1 tiny (a line, a setting), 2 small, 3 medium (a few files), 5 large (a feature or a tricky bug), 8 very large (many parts, or unknowns), 13 huge (split it), 21 massive (100 hours or so: split it or find a cheaper way). The Tasks tab's metrics count points, not tasks. **Tell the person the effort of what they ask for before you start**, and when it goes up: from what, to what, about how many more hours, and why. Hours are a rough estimate: count the parts and the time each takes, with the waiting (recordings, renders, builds, test runs); if you can't tell, say what it depends on. At 8 or more, offer a cheaper way with its effort: something that exists already, fewer places, a smaller first version. Give them when you add a task (`agentctl tasks add "<title>" --effort 3`, required), and set what it really was when it turned out bigger or smaller (`agentctl tasks edit <key> --effort 5`, or an `Effort: 5` line in its file). Tasks that come without points get a guess from a PC with a session of the project: `agentctl tasks estimate` makes one by hand.
 - **Comments on the project**: the person can also write to a project's tasks as a whole (Comments and reviews, on the Tasks tab). It comes into a running session of the project as a message with the comment's id, or into the next one that starts a story. Act on it, then answer: `agentctl tasks answer <comment id> "<your answer>"`. A review of the tasks runs by itself in a fresh, read-only session; its suggestions come to you the same way, as comments.
 - **One task, one commit**: where you can, finish a task in a commit of its own whose subject starts with its key (`T-12: ...`). The report of finished work links it to the task, as does `agentctl tasks done` (HEAD, when its subject names the task, or `--commit <sha>`). The Tasks tab links the task to it, and the next session reads the work there (`git show <sha>`) instead of copying notes into the task.
 - **Loops**: a task moved, or committed for, in a loop's run is that loop's; so is one whose file names it (`Loop: boss`). The Tasks tab's Metrics show what each loop closed per hour, has in progress, and took in run time and tokens.

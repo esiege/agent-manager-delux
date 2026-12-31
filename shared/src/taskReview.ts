@@ -450,7 +450,7 @@ export function taskReviewFacts(project: string, tasks: readonly TaskSummary[], 
     `Project: ${project}. As of ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
     `Open: ${m.open} (New ${m.newCount}, in progress ${m.doing}, blocked ${m.blocked}). Closed in 7 days: ${m.done7} (added ${m.added7}). In 30 days: closed ${m.done30}, added ${m.added30}, dropped ${m.dropped30}.` +
       (m.leadHours !== null ? ` From added to done (30 days, median): ${hoursText(m.leadHours)}.` : ''),
-    `Effort points closed (1 tiny to 13 too big): ${m.points7} in 7 days, ${m.points30} in 30 days.` +
+    `Effort points closed (1 tiny to 21 massive): ${m.points7} in 7 days, ${m.points30} in 30 days.` +
       (m.unestimated ? ` ${plural(m.unestimated, 'task')} have no points yet and count 0.` : ''),
   ];
   if (m.imported || m.undated) {

@@ -12,7 +12,7 @@ import { RELEASE_TYPE_LABEL, releasedAtOf, releaseTypeOf } from './contract';
 import type { ReleaseRequest } from './releaseSettings';
 import { effectiveState } from './state';
 import { WORK_TYPES, type WorkType } from './contract';
-import { TASK_POINTS, TASK_PRIORITIES, TASK_PRIORITY_LABEL, TASK_STATUSES, TASK_STATUS_LABEL, type TaskPoints, type TaskPriority, type TaskStatus, type TaskSummary } from './tasks';
+import { TASK_PRIORITIES, TASK_PRIORITY_LABEL, TASK_STATUSES, TASK_STATUS_LABEL, type TaskPoints, type TaskPriority, type TaskStatus, type TaskSummary, taskPointsOf } from './tasks';
 
 export const CHAT_LIMITS = {
   /** Threads kept per project, newest first. */
@@ -78,6 +78,8 @@ export interface ChatRef {
   status?: string | null;
   /** For a task: its title. */
   detail?: string | null;
+  /** For a task: its effort points, when it has them. */
+  points?: TaskPoints;
   /** For an asset: what the page shows under the answer (a picture, a player, or a download). */
   media?: import('./assets').AssetKind;
 }
@@ -108,7 +110,7 @@ export interface ChatMessage {
   seconds?: number | null;
   /** The tags its text has that the manager knows. */
   refs?: ChatRef[];
-  /** For an answer: the changes it proposes, which the person applies or dismisses. */
+  /** For an answer: the changes it makes (tasks) or proposes, which the person applies or dismisses. */
   changes?: ChatChange[];
   /** For a question: the pictures the person sent with it (GET /chat/media). */
   media?: FeedbackMedia[];
@@ -130,7 +132,7 @@ export const CHAT_CAPABILITY_INFO: Record<ChatCapability, { title: string; detai
   tasks: {
     title: 'Add and edit tasks',
     detail:
-      'When you ask for it, or agree to one it suggests, the agent writes new tasks for the Tasks tab, or changes to tasks there (status, priority, title, loop, a line added to the description). Each shows under its answer; nothing changes until you apply it.',
+      'When you ask for it, or agree to one it suggests, the agent writes new tasks for the Tasks tab, or changes to tasks there (status, priority, title, loop, a line added to the description). Each is made at once and shows under its answer. A cheaper way to do a task comes with a button: nothing changes until you press it.',
   },
   connectors: {
     title: 'Add skills, plugins and MCP servers',
@@ -143,8 +145,8 @@ export const CHAT_CAPABILITY_INFO: Record<ChatCapability, { title: string; detai
 export interface ChatSettings {
   capabilities: Partial<Record<ChatCapability, boolean>>;
   /**
-   * "Auto-add tasks", the switch by the chat's box: the chat may add tasks (as with the tasks capability), is asked to add one
-   * whenever the talk turns up work worth doing, and each new task it writes is added at once (changes to tasks still wait for Apply).
+   * "Auto-add tasks", the switch by the chat's box: the chat may add tasks (as with the tasks capability), and is asked to add one
+   * whenever the talk turns up work worth doing, not only when the person asks.
    */
   autoTasks?: boolean;
   updatedAt: string | null;
@@ -164,7 +166,7 @@ interface ChatChangeBase {
   status: 'proposed' | 'applied' | 'dismissed';
   doneAt?: string | null;
   doneBy?: string | null;
-  /** Applied by itself when the answer came (a new task, with "Auto-add tasks" on). */
+  /** Applied by itself when the answer came (a task added or changed). */
   auto?: boolean;
 }
 
@@ -209,8 +211,26 @@ export interface ChatTaskChange extends ChatChangeBase {
   fields: ChatTaskFields;
   /** For a change: what the fields changed held when the answer came. Applying fails if one changed since. */
   before: ChatTaskFields | null;
+  /** For a change that leaves its effort as it was: the points the task has. */
+  points?: TaskPoints;
   /** The key the new task got. */
   created?: string | null;
+}
+
+/** A cheaper way to do a task: one press swaps it into the task and brings its effort down. */
+export interface ChatSavingChange extends ChatChangeBase {
+  kind: 'saving';
+  /** The task's key; null while it's one the same answer adds that isn't on the board (`newTask`). */
+  key: string | null;
+  /** The id of the change, in the same answer, that adds the task. */
+  newTask?: string;
+  taskTitle: string;
+  /** The idea in a few words ("Use the backgrounds we have"), and what it means, given up included. */
+  title: string;
+  idea: string;
+  /** The task's effort now and with this. Applying fails if the task's changed since. */
+  from: TaskPoints;
+  to: TaskPoints;
 }
 
 /** A skill, plugin or MCP server to add (the Connectors tab). */
@@ -226,7 +246,7 @@ export interface ChatConnectorChange extends ChatChangeBase {
 }
 
 /** A change an answer proposes. */
-export type ChatChange = ChatLoopChange | ChatTaskChange | ChatConnectorChange;
+export type ChatChange = ChatLoopChange | ChatTaskChange | ChatConnectorChange | ChatSavingChange;
 
 /** POST /api/v1/chat/change: the person applies or dismisses a proposed change. */
 export interface ChatChangeInput {
@@ -544,12 +564,12 @@ export function chatTagsIn(text: string): ChatTagMatch[] {
 
 // ---- Changes an answer proposes ----
 
-const CHANGE_START = /^\s*\[\[change:(loop-instructions|task|connector)(?::(\[\[loop:[^\]\n]{1,120}\]\]|[^\]\n]{1,120}))?\]\]\s*$/;
+const CHANGE_START = /^\s*\[\[change:(loop-instructions|task|connector|saving)(?::(\[\[loop:[^\]\n]{1,120}\]\]|[^\]\n]{1,120}))?\]\]\s*$/;
 const CHANGE_END = /^\s*\[\[\/change\]\]\s*$/;
 const FENCE = /^\s*(```|~~~)[\w-]*\s*$/;
 
 export interface ChatChangeMatch {
-  kind: 'loop-instructions' | 'task' | 'connector';
+  kind: 'loop-instructions' | 'task' | 'connector' | 'saving';
   /** For loop instructions: the loop's id or name, as the answer gave it. */
   arg: string;
   text: string;
@@ -616,6 +636,7 @@ export function chatChanges(found: ChatChangeMatch[], state: ChatState, can: Cha
   const loops = new Map<string, ChatLoopChange>();
   const tasks: ChatTaskChange[] = [];
   const connectors: ChatConnectorChange[] = [];
+  const savings: string[] = [];
   const problems: string[] = [];
   for (const c of found) {
     if (c.kind === 'loop-instructions') {
@@ -636,6 +657,8 @@ export function chatChanges(found: ChatChangeMatch[], state: ChatState, can: Cha
       const k = chatConnectorChange(c.text, state, makeId);
       if (typeof k === 'string') problems.push(k);
       else connectors.push(k);
+    } else if (c.kind === 'saving') {
+      if (can.tasks) savings.push(c.text);
     } else {
       if (!can.tasks) continue;
       const t = chatTaskChange(c.text, state, makeId);
@@ -643,7 +666,14 @@ export function chatChanges(found: ChatChangeMatch[], state: ChatState, can: Cha
       else if (t) tasks.push(t);
     }
   }
-  const changes = [...loops.values(), ...tasks, ...connectors];
+  // Read last: a saving can be on a task this answer adds or makes bigger.
+  const cheaper: ChatSavingChange[] = [];
+  for (const text of savings) {
+    const s = chatSavingChange(text, state, tasks, makeId);
+    if (typeof s === 'string') problems.push(s);
+    else cheaper.push(s);
+  }
+  const changes = [...loops.values(), ...tasks, ...connectors, ...cheaper];
   if (changes.length > CHAT_LIMITS.changesPerAnswer) problems.push(`Only the first ${CHAT_LIMITS.changesPerAnswer} changes are shown`);
   return { changes: changes.slice(0, CHAT_LIMITS.changesPerAnswer), problems };
 }
@@ -662,6 +692,30 @@ function chatConnectorChange(text: string, state: ChatState, makeId: () => strin
   if (typeof spec === 'string') return `A connector to add couldn’t be read (${spec})`;
   const project = (raw as Record<string, unknown>).forProject === false ? null : state.project;
   return { id: makeId(), kind: 'connector', title: connectorSpecLabel(spec), spec, project, status: 'proposed' };
+}
+
+/** A saving block's JSON as a change, or why it can't be one. "task" is a key, or the title of a task the same answer adds. */
+function chatSavingChange(text: string, state: ChatState, tasks: ChatTaskChange[], makeId: () => string): ChatSavingChange | string {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return 'A cheaper way wasn’t valid JSON';
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'A cheaper way wasn’t a JSON object';
+  const r = raw as Record<string, unknown>;
+  const word = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  const named = word(r.task ?? r.key, 200);
+  const title = word(r.title, 120);
+  const idea = word(r.idea, 2000);
+  const to = taskPointsOf(r.points);
+  if (!named || !title || !idea || !to) return 'A cheaper way was missing its task, title, idea or points';
+  const task = state.tasks.find((t) => fold(t.key) === fold(named));
+  const change = task ? tasks.filter((c) => c.key === task.key && c.fields.points !== undefined).at(-1) : tasks.find((c) => !c.key && fold(c.title) === fold(named));
+  if (!task && !change) return `A cheaper way was written for a task the manager doesn't know (${clip(named, 60)})`;
+  const from = (change ? change.fields.points : task?.points) ?? null;
+  if (!from || to >= from) return `The cheaper way "${clip(title, 60)}" doesn't bring the task's effort down`;
+  return { id: makeId(), kind: 'saving', key: task?.key ?? null, ...(task ? {} : { newTask: change!.id }), taskTitle: task?.title ?? change!.title, title, idea, from, to, status: 'proposed' };
 }
 
 /** A task block's JSON as a change, or why it can't be one; null when it changes nothing. */
@@ -690,7 +744,8 @@ function chatTaskChange(text: string, state: ChatState, makeId: () => string): C
   if (oneOf(TASK_STATUSES, r.status)) fields.status = r.status;
   if (oneOf(TASK_PRIORITIES, r.priority)) fields.priority = r.priority;
   if (r.points === null) fields.points = null;
-  else if (oneOf(TASK_POINTS, r.points)) fields.points = r.points;
+  else fields.points = taskPointsOf(r.points) ?? undefined;
+  if (fields.points === undefined) delete fields.points;
   if (r.type === null) fields.type = null;
   else if (oneOf(WORK_TYPES, r.type)) fields.type = r.type;
   const key = typeof r.key === 'string' && r.key.trim() ? r.key.trim() : null;
@@ -711,7 +766,7 @@ function chatTaskChange(text: string, state: ChatState, makeId: () => string): C
     else (before as Record<string, unknown>)[name] = now[name] ?? null;
   }
   if (!Object.keys(fields).length) return null;
-  return { id: makeId(), kind: 'task', key: t.key, title: fields.title ?? t.title, fields, before, status: 'proposed' };
+  return { id: makeId(), kind: 'task', key: t.key, title: fields.title ?? t.title, fields, before, ...(fields.points === undefined && t.points ? { points: t.points } : {}), status: 'proposed' };
 }
 
 const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
@@ -750,7 +805,7 @@ function resolve(tag: ChatTagMatch, state: ChatState, now: number): ChatRef | nu
   switch (tag.kind) {
     case 'task': {
       const t = state.tasks.find((x) => fold(x.key) === fold(tag.id));
-      return t ? { kind: 'task', id: t.key, label: t.key, status: TASK_STATUS_LABEL[t.status], detail: t.title } : null;
+      return t ? { kind: 'task', id: t.key, label: t.key, status: TASK_STATUS_LABEL[t.status], detail: t.title, ...(t.points ? { points: t.points } : {}) } : null;
     }
     case 'loop': {
       const l = state.loops.find((x) => x.id === tag.id) ?? state.loops.find((x) => fold(x.name) === fold(tag.id));
@@ -825,6 +880,7 @@ export function chatFacts(state: ChatState, now: number): string {
   if (!state.tasks.length) lines.push('None on the Tasks tab.');
   const task = (t: TaskSummary) => {
     const bits = [
+      t.points ? `effort ${t.points}${t.pointsGuessed ? ', a guess' : ''}` : '',
       t.loop ? `loop ${t.loop}` : '',
       t.group ? `group "${clip(t.group, 60)}"` : '',
       t.priority && t.priority !== 'normal' ? `${TASK_PRIORITY_LABEL[t.priority].toLowerCase()} priority` : '',

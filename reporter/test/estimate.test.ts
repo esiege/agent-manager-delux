@@ -15,7 +15,8 @@ describe('effort points from a task file', () => {
     expect(pointsFromDoc('# Ice\n\nEffort: 3\n')).toBe(3);
     expect(pointsFromDoc('# Ice\n**Story points:** 4\n')).toBe(5);
     expect(pointsFromDoc('- Estimate: M\n')).toBe(3);
-    expect(pointsFromDoc('- Points: 21 (huge)\n')).toBe(13);
+    expect(pointsFromDoc('- Points: 21 (huge)\n')).toBe(21);
+    expect(pointsFromDoc('- Points: 34\n')).toBe(21);
     expect(pointsFromDoc('The effort here: lots.')).toBeNull();
   });
 });
@@ -40,7 +41,7 @@ describe('guessing effort points', () => {
 
   it('asks with the scale, the examples and each task, and keeps only keys asked and points on the scale', () => {
     const prompt = estimatePrompt(job(['T-1', 'T-2']));
-    expect(prompt).toContain('13: Too big: split it');
+    expect(prompt).toContain('21: Massive: 100 hours or so');
     expect(prompt).toContain('T-9 | bugfix | Sized one = 8');
     expect(prompt).toContain('T-1 | feature | Title of T-1\n  Snow on every roof.');
     expect(parseEstimates('```json\n{"T-1": 3, "t-2": 4, "T-7": 2, "T-3": "big"}\n```', ['T-1', 'T-2', 'T-3'])).toEqual({ 'T-1': 3, 'T-2': 5 });

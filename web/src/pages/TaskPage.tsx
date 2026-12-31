@@ -63,6 +63,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import Markdown from 'react-markdown';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import remarkGfm from 'remark-gfm';
+import { EffortBadge } from '../components/EffortBadge';
 import { MediaStrip } from '../components/FeedbackCard';
 import { GroupTasksButton } from '../components/GroupTasks';
 import { HoldReason } from '../components/HoldReason';
@@ -829,8 +830,15 @@ export function TaskPage() {
                     aria-label="Effort points"
                     size="xs"
                     placeholder="Not set: counts 0 points"
-                    data={TASK_POINTS.map((p) => ({ value: String(p), label: `${p} · ${TASK_POINTS_ABOUT[p]}` }))}
+                    data={TASK_POINTS.map((p) => ({ value: String(p), label: TASK_POINTS_ABOUT[p] }))}
                     value={task.points ? String(task.points) : null}
+                    leftSection={task.points ? <EffortBadge points={task.points} guessed={task.pointsGuessed} /> : undefined}
+                    renderOption={({ option }) => (
+                      <Group gap={8} wrap="nowrap">
+                        <EffortBadge points={Number(option.value) as TaskPoints} />
+                        <span>{TASK_POINTS_ABOUT[Number(option.value) as TaskPoints]}</span>
+                      </Group>
+                    )}
                     disabled={saving}
                     allowDeselect={false}
                     onChange={(v) => v && (Number(v) !== task.points || task.pointsGuessed) && save({ points: Number(v) as TaskPoints })}

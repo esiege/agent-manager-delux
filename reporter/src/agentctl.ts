@@ -338,7 +338,8 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Adds a task. Without --key it gets the next free T-<n>. Name your story after its key
       (agentctl story "T-12: <title>") and it goes to In progress by itself.
       --effort is required: how much work it is, in points, 1 tiny, 2 small, 3 medium, 5 large,
-      8 very large, 13 too big (split it). The Tasks tab's metrics count points, not tasks.
+      8 very large, 13 huge (split it), 21 massive (100 hours or so: split it or find a cheaper
+      way). Tell the person the effort of what they ask for, and when it goes up.
   agentctl tasks start|done|block|hold|drop <key> [--note "<text>"] [--commit <sha>]
   agentctl tasks move <key> new|doing|blocked|hold|done|dropped [--note "<text>"] [--commit <sha>]
       Moves a task on the board; the note says why (what it's blocked on, what's left). On hold

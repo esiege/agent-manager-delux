@@ -7,7 +7,6 @@
 // sprint, loop, status and assignment filters live in the URL (the Loops tab's Dispatch map links here with them). A card opens the task's own page (TaskPage); old ?task=<key> links land there too.
 
 import {
-  TASK_POINTS_ABOUT,
   TASK_LEVEL_ENGINE,
   isOpenStatus,
   TASK_LEVEL_LABEL,
@@ -63,6 +62,7 @@ import type { LoopSegment } from '../components/TaskLoops';
 import { ALL_PERIOD, TaskPeriodPicker } from '../components/TaskPeriodPicker';
 import { TaskSearchResults } from '../components/TaskSearchResults';
 import { ProjectReviewButton } from '../components/TaskProjectReview';
+import { EffortBadge } from '../components/EffortBadge';
 import { SessionPill } from '../components/TaskSessionPill';
 import { UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
@@ -333,11 +333,7 @@ function TaskCard({
       {(task.group || task.type || task.points || (task.commentCount ?? 0) > 0 || (task.related?.length ?? 0) > 0) && (
         <Group gap={6} mt={6} wrap="wrap" align="center">
           {task.points && (
-            <Tooltip label={`${task.points} effort ${task.points === 1 ? 'point' : 'points'}: ${TASK_POINTS_ABOUT[task.points]}${task.pointsGuessed ? '. A guess from its title and description.' : ''}`}>
-              <Badge size="xs" variant="light" color="grape" radius="sm" className="am-task-points">
-                {task.points} pt{task.points === 1 ? '' : 's'}
-              </Badge>
-            </Tooltip>
+            <EffortBadge points={task.points} guessed={task.pointsGuessed} />
           )}
           {task.points && isOpenStatus(task.status) && (
             <Tooltip label={`${TASK_LEVEL_LABEL[taskLevel(task).level]} (${TASK_LEVEL_ENGINE[taskLevel(task).level].label}): ${task.level ? 'you picked it' : `suggested because ${taskLevel(task).why}`}`}>

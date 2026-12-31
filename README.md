@@ -114,11 +114,11 @@ Pick a project and ask in your own words: "Where's the UI story at?", "What did 
 
 ![The Chat tab: a question about whether a loop saw some screenshots, and an answer that names the tasks and loops involved as tags you can click.](Docs/screenshots/v2/chat/chat.png)
 
-You can change how a loop works from here too. Say what you want in your own words, and the agent writes the loop's new instructions and shows what's added and taken out. Click Apply and the loop follows them from its next run. It can add and edit tasks the same way. Both are off until you turn them on in the chat's Settings.
+You can change how a loop works from here too. Say what you want in your own words, and the agent writes the loop's new instructions and shows what's added and taken out. Click Apply and the loop follows them from its next run. It can add and edit tasks too, right away. When a request is a lot of work it says so, with the task's effort as a numbered badge (green for 1, red for 21), and a cheaper way comes as a small card: press its button and the task switches to that plan. Both are off until you turn them on in the chat's Settings.
 
 ![A chat answer with a loop's new instructions: the lines taken out in red, the lines added in green, and a badge that says the change was applied.](Docs/screenshots/v2/chat/chat-change-loop.png)
 
-Each question goes to one of your PCs that has a session of the project, where a fresh Claude Code session answers it, so your working agents aren't interrupted. That session can only read, so nothing changes unless you apply it yourself. Ask a follow-up in the same chat and it keeps the thread. Each project keeps its latest 20 chats. That PC needs messages turned on.
+Each question goes to one of your PCs that has a session of the project, where a fresh Claude Code session answers it, so your working agents aren't interrupted. That session can only read your files. Ask a follow-up in the same chat and it keeps the thread. Each project keeps its latest 20 chats. That PC needs messages turned on.
 
 </details>
 

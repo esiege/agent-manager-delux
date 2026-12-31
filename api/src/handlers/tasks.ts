@@ -29,6 +29,7 @@ import {
   dependencyCircle,
   dependentsOf,
   dependsNote,
+  effortJumped,
   openDependencies,
   tasksByKey,
   similarTasks,
@@ -544,6 +545,11 @@ export const saveTask: Handler = async (req, ctx) => {
   if (task.status === 'doing' && (existing?.status !== 'doing' || input.depend?.length)) {
     const waitsOn = openDependencies(task, tasksByKey(await withDependencies(ctx, project, [task])));
     if (waitsOn.length) result.warnings.push(`${task.key} depends on ${waitsOn.map((t) => t.key).join(', ')}, not finished yet: do ${waitsOn.length === 1 ? 'that' : 'those'} first`);
+  }
+  if (who.by !== 'owner' && !existing?.pointsGuessed && effortJumped(existing?.points, task.points)) {
+    result.warnings.push(
+      `${task.key}'s effort went from ${existing!.points} to ${task.points}. Tell the person so, with about how many more hours of work that is, why, and a cheaper way if there is one`,
+    );
   }
   if (!input.test && !(existing && sameTask(existing, task))) {
     await ctx.store.putTask(task);

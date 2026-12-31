@@ -387,78 +387,84 @@ describe('chat', () => {
       const act = (t: ChatThread, action = 'apply', i = 0) =>
         call(actOnChatChange, 'POST', '/api/v1/chat/change', { owner: true, body: { project: PROJECT, thread: t.id, message: t.messages[1]!.id, change: t.messages[1]!.changes![i]!.id, action } });
 
-      it('adds a task and changes one, each when applied', async () => {
-        await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { capabilities: { tasks: true } } });
+      const tasksOn = () => call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { capabilities: { tasks: true } } });
+      const block = (kind: string, json: unknown) => `[[change:${kind}]]\n${JSON.stringify(json)}\n[[/change]]`;
+
+      it('adds a task and changes one as the answer comes, with nothing to click', async () => {
+        await tasksOn();
         reply = [
           'Two changes.',
-          '[[change:task]]',
-          '{"title": "Lint the build", "body": "Run the linter.", "priority": "high", "points": 3, "bogus": 1}',
-          '[[/change]]',
-          '[[change:task]]',
-          '{"key": "t-1", "status": "blocked", "note": "Waits on art", "bodyAppend": "Art comes Friday.", "title": "Inventory UI"}',
-          '[[/change]]',
+          block('task', { title: 'Lint the build', body: 'Run the linter.', priority: 'high', points: 3, bogus: 1 }),
+          block('task', { key: 't-1', status: 'blocked', note: 'Waits on art', bodyAppend: 'Art comes Friday.', title: 'Inventory UI' }),
         ].join('\n');
         const t = await askAndAnswer('Add a lint task and block T-1');
         expect(prompts[0]).toContain('[[change:task]]');
+        expect(prompts[0]).toContain('nothing for the person to click');
+        expect(prompts[0]).not.toContain('Auto-add tasks');
         expect(t.messages[1]!.text).toBe('Two changes.');
         const [add, edit] = t.messages[1]!.changes as ChatTaskChange[];
-        expect(add).toMatchObject({ kind: 'task', key: null, title: 'Lint the build', fields: { title: 'Lint the build', body: 'Run the linter.', priority: 'high', points: 3 } });
+        expect(add).toMatchObject({ kind: 'task', status: 'applied', auto: true, created: 'T-2', fields: { title: 'Lint the build', body: 'Run the linter.', priority: 'high', points: 3 } });
         // The title it has already isn't a change.
-        expect(edit).toMatchObject({ key: 'T-1', fields: { status: 'blocked', note: 'Waits on art', bodyAppend: 'Art comes Friday.' }, before: { status: 'doing', note: null } });
-
-        const added = await act(t);
-        expect(added.status).toBe(200);
-        const created = (added.body as { change: ChatTaskChange }).change.created!;
-        expect(created).toBe('T-2');
+        expect(edit).toMatchObject({ key: 'T-1', status: 'applied', auto: true, fields: { status: 'blocked', note: 'Waits on art', bodyAppend: 'Art comes Friday.' }, before: { status: 'doing', note: null } });
         const tasks = await projectTasksOf();
         expect(tasks.find((x) => x.key === 'T-2')).toMatchObject({ title: 'Lint the build', priority: 'high', points: 3, status: 'new' });
-
-        expect((await act(t, 'apply', 1)).status).toBe(200);
-        const t1 = (await projectTasksOf()).find((x) => x.key === 'T-1')!;
-        expect(t1).toMatchObject({ status: 'blocked', note: 'Waits on art' });
-        expect(t1.body).toBe('Art comes Friday.');
-      });
-
-      it("won't apply over a field changed since", async () => {
-        await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { capabilities: { tasks: true } } });
-        reply = '[[change:task]]\n{"key": "T-1", "status": "blocked"}\n[[/change]]';
-        const t = await askAndAnswer('Block T-1');
-        await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-1', status: 'done' } });
+        expect(tasks.find((x) => x.key === 'T-1')).toMatchObject({ status: 'blocked', note: 'Waits on art', body: 'Art comes Friday.' });
         expect((await act(t)).status).toBe(409);
       });
 
-      it('takes more than four changes, and applies all at once, saying which could not be', async () => {
-        await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { capabilities: { tasks: true } } });
-        const adds = [1, 2, 3, 4, 5, 6].map((n) => `[[change:task]]\n{"title": "Task ${n}"}\n[[/change]]`);
-        reply = ['Seven changes.', ...adds, '[[change:task]]\n{"key": "T-1", "status": "blocked"}\n[[/change]]'].join('\n');
-        const t = await askAndAnswer('Add six tasks and block T-1');
-        expect(t.messages[1]!.changes).toHaveLength(7);
-        // T-1 moves before the person clicks: that one stays proposed.
-        await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-1', status: 'done' } });
-        const all = call(actOnChatChange, 'POST', '/api/v1/chat/change', { owner: true, body: { project: PROJECT, thread: t.id, message: t.messages[1]!.id, change: '*', action: 'apply' } });
-        const res = (await all).body as ChatChangeResponse;
-        expect(res.done).toHaveLength(6);
-        expect(res.failed).toEqual([expect.objectContaining({ title: 'Inventory UI', reason: expect.stringContaining('changed since') })]);
-        expect((await projectTasksOf()).filter((x) => x.title.startsWith('Task '))).toHaveLength(6);
-        expect(res.thread.messages[1]!.changes!.map((c) => c.status)).toEqual([...Array(6).fill('applied'), 'proposed']);
+      it('says the effort rules, and offers cheaper ways that a press puts in the task', async () => {
+        await tasksOn();
+        reply = [
+          'That is a 21.',
+          block('task', { title: 'Record every area again', body: 'All of them.', points: 21 }),
+          block('saving', { task: 'Record every area again', title: 'Use the screenshots', idea: 'No new recordings.', points: 5 }),
+          block('saving', { task: 'record every area again', title: 'Only the first area', idea: 'One recording.', points: 8 }),
+          block('saving', { task: 'T-99', title: 'Unknown', idea: 'x', points: 1 }),
+        ].join('\n');
+        const t = await askAndAnswer('Just use another background');
+        expect(prompts[0]).toContain("Never raise a task's effort without saying so");
+        expect(prompts[0]).toContain('[[change:saving]]');
+        expect(t.messages[1]!.text).toContain("doesn't know (T-99)");
+        expect(t.messages[1]!.changes).toHaveLength(3);
+        expect(t.messages[1]!.changes![1]).toMatchObject({ kind: 'saving', key: 'T-2', from: 21, to: 5, status: 'proposed' });
+
+        const res = await act(t, 'apply', 1);
+        expect(res.status).toBe(200);
+        expect((res.body as ChatChangeResponse).thread.messages[1]!.changes!.map((c) => c.status)).toEqual(['applied', 'applied', 'dismissed']);
+        const task = (await projectTasksOf()).find((x) => x.key === 'T-2')!;
+        expect(task.points).toBe(5);
+        expect(task.body).toContain('All of them.');
+        expect(task.body).toContain('Use the screenshots');
       });
 
-      it('with Auto-add tasks on, adds new tasks at once and is asked to add them unprompted; changes still wait', async () => {
+      it("won't take a cheaper way once the task's effort changed, or one that isn't cheaper", async () => {
+        await tasksOn();
+        await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-1', points: 3 } });
+        // The same answer raises it first: the saving counts from there.
+        reply = [block('task', { key: 'T-1', points: 13 }), block('saving', { task: 'T-1', title: 'Smaller', idea: 'Less.', points: 5 }), block('saving', { task: 'T-1', title: 'Same', idea: 'No.', points: 13 })].join('\n');
+        const t = await askAndAnswer('Make it for every level');
+        expect(t.messages[1]!.changes).toHaveLength(2);
+        expect(t.messages[1]!.changes![1]).toMatchObject({ from: 13, to: 5 });
+        await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-1', points: 8 } });
+        expect((await act(t, 'apply', 1)).status).toBe(409);
+        // Apply all is never for these.
+        const all = await call(actOnChatChange, 'POST', '/api/v1/chat/change', { owner: true, body: { project: PROJECT, thread: t.id, message: t.messages[1]!.id, change: '*', action: 'apply' } });
+        expect((all.body as ChatChangeResponse).done).toEqual([]);
+      });
+
+      it('with Auto-add tasks on, is asked to add tasks unprompted', async () => {
         // Tasks capability off: the switch alone turns it on.
         expect((await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { autoTasks: 'yes' } })).status).toBe(400);
         const set = await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { autoTasks: true } });
         expect((set.body as { settings: { autoTasks?: boolean } }).settings.autoTasks).toBe(true);
-        reply = ['Added one.', '[[change:task]]\n{"title": "Fix the save bug"}\n[[/change]]', '[[change:task]]\n{"key": "T-1", "status": "blocked"}\n[[/change]]'].join('\n');
+        reply = `Added one.\n${block('task', { title: 'Fix the save bug' })}`;
         const t = await askAndAnswer('The save button loses my work sometimes');
         expect(prompts[0]).toContain('Auto-add tasks');
         expect(prompts[0]).toContain('without waiting to be asked');
-        const [add, edit] = t.messages[1]!.changes as ChatTaskChange[];
-        expect(add).toMatchObject({ status: 'applied', auto: true, created: 'T-2' });
-        expect(edit).toMatchObject({ status: 'proposed', key: 'T-1' });
-        expect((await projectTasksOf()).find((x) => x.key === 'T-2')).toMatchObject({ title: 'Fix the save bug', status: 'new' });
-        // Off again: back to asking first.
+        expect(t.messages[1]!.changes![0]).toMatchObject({ status: 'applied', auto: true, created: 'T-2' });
+        // Off again: no tasks at all, as the capability is off.
         await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { autoTasks: false } });
-        reply = '[[change:task]]\n{"title": "X"}\n[[/change]]';
+        reply = block('task', { title: 'X' });
         const off = await askAndAnswer('Add X');
         expect(off.messages[1]!.changes).toBeUndefined();
       });

@@ -43,10 +43,12 @@ import {
   type ChatChangeResponse,
   type ChatEditInput,
   TASK_POINTS,
+  TASK_POINTS_ABOUT,
   TASK_PRIORITIES,
   TASK_STATUSES,
   WORK_TYPES,
   type ChatQueued,
+  type ChatSavingChange,
   type ChatTaskChange,
   type TaskInput,
   type ChatStopResponse,
@@ -555,7 +557,7 @@ async function answerMessage(ctx: Ctx, project: string, raw: string, extra: Pick
   const any = CHAT_CAPABILITIES.some((c) => can(settings, c));
   const parsed = any ? chatChangesIn(maskSecrets(raw)) : { text: maskSecrets(raw), changes: [] };
   const read = chatChanges(parsed.changes, state, capabilitiesOn(settings), () => randomUUID().slice(0, 8));
-  const changes = settings.autoTasks ? await autoAddTasks(ctx, project, read.changes) : read.changes;
+  const changes = await autoApplyTasks(ctx, project, read.changes);
   // What couldn't be read is said, so the person knows to ask again.
   const notes = read.problems.map((p) => `_${p}: ask again._`).join('\n\n');
   const body = parsed.text || (changes.length ? 'Here is the change.' : '');
@@ -567,13 +569,17 @@ async function answerMessage(ctx: Ctx, project: string, raw: string, extra: Pick
 
 const OWNER: Who = { by: 'owner', agentId: null, agentName: null, keyName: null };
 
-/** With "Auto-add tasks" on: each new task an answer writes is added now, in order (one that can't be stays proposed). Changes to tasks wait for Apply. */
-async function autoAddTasks(ctx: Ctx, project: string, changes: ChatChange[]): Promise<ChatChange[]> {
+/**
+ * Each task an answer adds or changes is done now, in order (one that can't be stays proposed), and a cheaper way for a task just
+ * added gets its key. What waits for a press: cheaper ways, and what changes how the PCs work (loops' instructions, connectors).
+ */
+async function autoApplyTasks(ctx: Ctx, project: string, changes: ChatChange[]): Promise<ChatChange[]> {
   const at = ctx.now().toISOString();
   const out: ChatChange[] = [];
   for (const c of changes) {
-    if (c.kind !== 'task' || c.key) {
-      out.push(c);
+    if (c.kind !== 'task') {
+      const made = c.kind === 'saving' && c.newTask ? out.find((x) => x.id === c.newTask) : undefined;
+      out.push(made?.kind === 'task' && made.created ? ({ ...c, key: made.created } as ChatSavingChange) : c);
       continue;
     }
     try {
@@ -602,6 +608,18 @@ async function applyTaskChange(ctx: Ctx, project: string, change: ChatTaskChange
   return null;
 }
 
+/** Swaps a cheaper way into its task: the effort it says, and the plan at the end of the description, unless the effort changed since. */
+async function applySaving(ctx: Ctx, project: string, change: ChatSavingChange, at: string): Promise<void> {
+  if (!change.key) throw new HttpError(409, `Add the task "${change.taskTitle}" first`);
+  const task = await ctx.store.getTask(taskId(project, change.key));
+  if (!task) throw new HttpError(404, `${change.key} is gone`);
+  if (task.status === 'done' || task.status === 'dropped') throw new HttpError(409, `${change.key} is ${task.status} already`);
+  if (task.points !== change.from) throw new HttpError(409, `${change.key}'s effort changed since this was written: ask for a cheaper way again`);
+  const plan = `**Do it this way instead (picked in chat, effort ${change.from} to ${change.to}): ${change.title}**\n\n${change.idea}`;
+  const body = task.body?.trim() ? `${task.body.trimEnd()}\n\n${plan}` : plan;
+  await ctx.store.putTask(applyInput(task, project, task.key, { points: change.to, body } as TaskInput, OWNER, at));
+}
+
 /** The install each applied connector change made, for its entry in the thread. */
 const installMade = new Map<string, string>();
 
@@ -620,6 +638,10 @@ async function applyChange(ctx: Ctx, project: string, change: ChatChange, at: st
     const install = await createConnectorInstall(ctx, { spec: change.spec, project: change.project }, 'chat');
     installMade.set(change.id, install.id);
     return install.task;
+  }
+  if (change.kind === 'saving') {
+    await applySaving(ctx, project, change, at);
+    return null;
   }
   return applyTaskChange(ctx, project, change, at);
 }
@@ -642,7 +664,7 @@ export const actOnChatChange: Handler = async (req, ctx) => {
   const thread = threadOr404(found, input.thread);
   const message = thread.messages.find((m) => m.id === input.message);
   const all = input.change === CHAT_ALL_CHANGES;
-  const picked = all ? (message?.changes ?? []).filter((c) => c.status === 'proposed') : (message?.changes ?? []).filter((c) => c.id === input.change);
+  const picked = all ? (message?.changes ?? []).filter((c) => c.status === 'proposed' && c.kind !== 'saving') : (message?.changes ?? []).filter((c) => c.id === input.change);
   if (!message || (!all && !picked.length)) throw new HttpError(404, 'No such change in this chat');
   if (!all && picked[0]!.status !== 'proposed') throw new HttpError(409, `This change was ${picked[0]!.status} already`);
   const at = ctx.now().toISOString();
@@ -664,9 +686,17 @@ export const actOnChatChange: Handler = async (req, ctx) => {
     installMade.delete(change.id);
     done.push({ ...change, status: input.action === 'apply' ? 'applied' : 'dismissed', doneAt: at, doneBy: owner.login, ...(created ? { created } : {}), ...(install ? { install } : {}) } as ChatChange);
   }
+  // A task just added gives its cheaper ways their key; one way picked, the task's others are off.
+  const after = (c: ChatChange): ChatChange => {
+    const acted = done.find((d) => d.id === c.id);
+    if (acted || c.kind !== 'saving' || c.status !== 'proposed') return acted ?? c;
+    if (done.some((d) => d.kind === 'saving' && d.status === 'applied' && d.key === c.key)) return { ...c, status: 'dismissed', doneAt: at, doneBy: owner.login };
+    const made = done.find((d) => d.id === c.newTask);
+    return made?.kind === 'task' && made.created ? { ...c, key: made.created } : c;
+  };
   const next: ChatThread = {
     ...thread,
-    messages: thread.messages.map((m) => (m.id === message.id ? { ...m, changes: m.changes!.map((c) => done.find((d) => d.id === c.id) ?? c) } : m)),
+    messages: thread.messages.map((m) => (m.id === message.id ? { ...m, changes: m.changes!.map(after) } : m)),
   };
   if (done.length) await ctx.store.putTaskProject(withThread(found, next));
   return ok({ thread: next, change: done.at(-1) ?? null, ...(all ? { done, failed } : {}) } satisfies ChatChangeResponse);
@@ -1262,7 +1292,10 @@ const LOOP_INSTRUCTIONS_RULE =
 const changesNote = (m: ChatMessage) =>
   (m.changes ?? [])
     .map((c) => {
-      const what = c.kind === 'connector' ? `adding ${c.title}${c.project ? ` to ${c.project}` : ' for every session'}` : c.kind === 'loop-instructions' ? `new instructions for [[loop:${c.loop}]]` : c.key ? `a change to [[task:${c.key}]]` : `a new task, "${c.title}"${c.created ? ` (now [[task:${c.created}]])` : ''}`;
+      if (c.kind === 'saving') {
+        return `\n(You offered a cheaper way for ${c.key ? `[[task:${c.key}]]` : `"${c.taskTitle}"`}, "${c.title}", effort ${c.from} to ${c.to}: ${c.status === 'applied' ? 'the person picked it, and the task says so' : 'not picked'}.)`;
+      }
+      const what = c.kind === 'connector' ? `adding ${c.title}${c.project ? ` to ${c.project}` : ' for every session'}` : c.kind === 'loop-instructions' ? `new instructions for [[loop:${c.loop}]]` : c.key ? `a change to [[task:${c.key}]]${c.fields.points ? `, its effort from ${c.before?.points ?? 'none'} to ${c.fields.points}` : ''}` : `a new task, "${c.title}"${c.fields.points ? `, effort ${c.fields.points}` : ''}${c.created ? ` (now [[task:${c.created}]])` : ''}`;
       return `\n(You proposed ${what}: ${c.status === 'proposed' ? 'not applied yet' : c.status}.)`;
     })
     .join('');
@@ -1274,17 +1307,35 @@ const TASKS_RULE =
   `"group", "loop" (a loop's name, for the loop that should work it), "points" (${TASK_POINTS.join(', ')}), "type" (${WORK_TYPES.join(', ')})}. ` +
   `To change one: {"key": "T-12", and only the fields that change: "title", "status" (${TASK_STATUSES.join(', ')}), "priority", "group", "loop", "points", "type", "note", ` +
   `or "bodyAppend": text added to its description}. You see only the descriptions of tasks the question names, so never replace one: add to it with bodyAppend. ` +
-  `Each block is applied only when the person clicks Apply: say it's ready to apply, not that it's done.`;
+  `Each block is done as soon as your answer comes, with nothing for the person to click: say you added or changed it, not that it's ready to apply.`;
 
-/** The tasks rule with "Auto-add tasks" on: new tasks are added at once, and the chat is asked to add them unprompted. */
+/** Effort said in the open: what work costs, cheaper ways, and every rise. The person often can't see how big a request is. */
+const EFFORT_RULE =
+  `- Be open about effort. The scale: ${TASK_POINTS.map((p) => `${p} (${TASK_POINTS_ABOUT[p]})`).join('; ')}. ` +
+  `Whenever you suggest, add or change a task, or the person asks for something that is work, say its effort in your answer, not only in a block. ` +
+  `A few words can hide a lot of work ("just use another background" can mean recording every area again): when it's bigger than their words suggest, say so first, and why.\n` +
+  `- At 8 or more, also say about how many hours of work it is, and offer one or two cheaper ways with the effort of each: something that exists already, fewer places, a smaller first version. ` +
+  `Such as: "Recording it all again is a 21, about 100 hours. The screenshots we have might do, and that's a 5." Say which you'd pick.\n` +
+  `- When a change makes a task bigger, start your answer with the jump, how many hours it adds and why: "This takes T-12 from a 3 to a 21: about 100 more hours of work, because every area is recorded again." ` +
+  `Then the cheaper way, if there is one. Never raise a task's effort without saying so. Say it in a few words when it gets smaller too.\n` +
+  `- Hours are your rough estimate: count the parts and the time each takes, with the waiting (recordings, renders, builds, test runs), and say "about". If you can't tell, say what it depends on.\n` +
+  `- Every new task's block has "points", and a change that makes a task bigger or smaller has its new "points".`;
+
+/** With tasks on: a cheaper way comes as a block the page shows with a button. */
+const SAVING_RULE =
+  `- Give each cheaper way for a task as a block too, after the task's own if it has one: a line [[change:saving]], one JSON object, and a line [[/change]]: ` +
+  `{"task": "T-12" (or the exact title of a task this answer adds), "title": "<the idea in under 8 words: Use the backgrounds we have>", ` +
+  `"idea": "<one to three sentences: what is done instead, and what is given up>", "points": <the task's effort done this way, lower than now>}. ` +
+  `The page shows it as a small card with a button that takes the task's effort down (8 to 3). Pressing it approves the plan and puts it in the task, ` +
+  `so don't change the task to the cheaper way yourself unless they say so in words. Two at most for a task, and only ones you'd stand behind. ` +
+  `In your answer, name the idea in a line and leave the details to the card.`;
+
+/** The tasks rule with "Auto-add tasks" on: the chat is asked to add tasks unprompted. */
 const AUTO_TASKS_RULE = TASKS_RULE.replace(
   /Do it only when they ask, or agree to one you suggested\. /,
   `The person also turned on "Auto-add tasks": add a task whenever the chat turns up work worth doing (a bug, an idea, a follow-up, ` +
     `something they say they want, a step an answer of yours says is missing), without waiting to be asked. Don't add one that's on the ` +
     `Tasks tab already (change that one instead, or name it), and keep each to one piece of work. Change existing tasks only when they ask, or agree to it. `,
-).replace(
-  /Each block is applied only when the person clicks Apply: say it's ready to apply, not that it's done\.$/,
-  `A new task is added as soon as your answer comes, so say you added it; a change to a task is applied only when they click Apply: say it's ready to apply.`,
 );
 
 const CONNECTORS_RULE =
@@ -1312,6 +1363,8 @@ function chatRules(cloud: boolean, settings: ChatSettings): string {
   const lines = [cloud ? CLOUD_RULES : RULES];
   lines.push(can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : OFF_RULE("change a loop's instructions", CHAT_CAPABILITY_INFO['loop-instructions'].title));
   lines.push(tasksRule(settings) || OFF_RULE('add or change tasks', CHAT_CAPABILITY_INFO.tasks.title));
+  lines.push(EFFORT_RULE);
+  if (tasksRule(settings)) lines.push(SAVING_RULE);
   lines.push(can(settings, 'connectors') ? CONNECTORS_RULE : OFF_RULE('add a skill, a plugin or an MCP server', CHAT_CAPABILITY_INFO.connectors.title));
   if (CHAT_CAPABILITIES.some((c) => can(settings, c))) lines.push(NO_TOOLS_RULE);
   return lines.join('\n');
@@ -1319,7 +1372,7 @@ function chatRules(cloud: boolean, settings: ChatSettings): string {
 
 /** The rules for the capabilities on, for a resumed session (it had the rules from its start, maybe with others on). */
 function capabilityRules(settings: ChatSettings): string {
-  const lines = [can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : '', tasksRule(settings), can(settings, 'connectors') ? CONNECTORS_RULE : ''].filter(Boolean);
+  const lines = [can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : '', tasksRule(settings), tasksRule(settings) && `${EFFORT_RULE}\n${SAVING_RULE}`, can(settings, 'connectors') ? CONNECTORS_RULE : ''].filter(Boolean);
   return lines.length ? `## Rules now (these replace any earlier ones about changes)\n${[...lines, NO_TOOLS_RULE].join('\n')}\n\n` : '';
 }
 

@@ -25,8 +25,10 @@ import {
   type ChatConnectorChange,
   skillFile,
   type ChatLoopChange,
+  type ChatSavingChange,
   type ChatTaskChange,
   type ChatTaskFields,
+  type TaskPoints,
   type TaskPriority,
   type TaskStatus,
   type ChatCloud,
@@ -67,6 +69,7 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
+import { EffortBadge, EffortChange } from '../components/EffortBadge';
 import {
   IconArrowDown,
   IconBulb,
@@ -274,7 +277,12 @@ function ChatTag({ chip, project, children }: { chip: ChatRef; project: string; 
   );
   switch (chip.kind) {
     case 'task':
-      return badge(taskPath(project, chip.id), 'blue', <IconLayoutKanban size={11} aria-hidden />);
+      return (
+        <>
+          {badge(taskPath(project, chip.id), 'blue', <IconLayoutKanban size={11} aria-hidden />)}
+          {chip.points && <EffortBadge points={chip.points} className="am-effort-after" />}
+        </>
+      );
     case 'agent':
       return badge(`/agents/detail?${new URLSearchParams({ id: chip.id })}`, 'teal', <IconRobot size={11} aria-hidden />);
     case 'feedback':
@@ -378,16 +386,25 @@ const FIELD_LABEL: Record<keyof ChatTaskFields, string> = {
   priority: 'Priority',
   group: 'Group',
   loop: 'Loop',
-  points: 'Points',
+  points: 'Effort',
   type: 'Kind of work',
   note: 'Note',
 };
 
-function fieldText(name: keyof ChatTaskFields, v: unknown): string {
+function fieldText(name: keyof ChatTaskFields, v: unknown): ReactNode {
   if (v === null || v === undefined || v === '') return '—';
   if (name === 'status') return TASK_STATUS_LABEL[v as TaskStatus];
   if (name === 'priority') return TASK_PRIORITY_LABEL[v as TaskPriority];
+  if (name === 'points') return <EffortBadge points={v as TaskPoints} />;
   return String(v);
+}
+
+/** A task change's effort: a new task's, the task's own, or the old one turning into the new one. */
+function ChangeEffort({ change }: { change: ChatTaskChange }) {
+  const to = change.fields.points;
+  if (!change.key) return <EffortBadge points={to ?? null} label />;
+  if (to === undefined) return change.points ? <EffortBadge points={change.points} label /> : null;
+  return <EffortChange from={change.before?.points ?? null} to={to} />;
 }
 
 /** What a task change does: a new task's fields, or each field's old and new value. */
@@ -413,7 +430,7 @@ function TaskChangeBody({ change, project }: { change: ChatTaskChange; project: 
           </Text>
           {change.key && (
             <>
-              <Text span td="line-through" c="dimmed">
+              <Text span td={n === 'points' ? undefined : 'line-through'} c="dimmed">
                 {fieldText(n, change.before?.[n])}
               </Text>{' '}
               →{' '}
@@ -477,7 +494,7 @@ function loopDiffCounts(change: ChatLoopChange): string {
 /** Apply all or Dismiss all, for an answer with more than one change still proposed. */
 function AllChanges({ message, thread, project, onChanged }: { message: ChatMessage; thread: ChatThread; project: string; onChanged: () => void }) {
   const [busy, setBusy] = useState<'apply' | 'dismiss' | null>(null);
-  const proposed = (message.changes ?? []).filter((c) => c.status === 'proposed').length;
+  const proposed = (message.changes ?? []).filter((c) => c.status === 'proposed' && c.kind !== 'saving').length;
   if (proposed < 2) return null;
   const act = async (action: 'apply' | 'dismiss') => {
     setBusy(action);
@@ -543,6 +560,55 @@ function ConnectorChangeBody({ change }: { change: ChatConnectorChange }) {
   );
 }
 
+/** A cheaper way to do a task: the idea, and one button that takes the task's effort down and puts the plan in it. */
+function SavingCard({ change, message, thread, project, onChanged }: { change: ChatSavingChange; message: ChatMessage; thread: ChatThread; project: string; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const pick = async () => {
+    setBusy(true);
+    try {
+      await api.actOnChatChange({ project, thread: thread.id, message: message.id, change: change.id, action: 'apply' });
+      notifySuccess(`${change.key} is now an effort ${change.to}, done the cheaper way`);
+      onChanged();
+    } catch (e) {
+      notifyError(e, 'Couldn’t switch to this plan');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const picked = change.status === 'applied';
+  return (
+    <Paper withBorder radius="md" mt="xs" px="md" py="sm" bg="var(--mantine-color-body)" className="am-chat-saving" data-status={change.status}>
+      <Group gap={6} className="am-chat-change-head">
+        <IconBulb size={14} aria-hidden />
+        <Text size="sm" fw={500} className="am-chat-change-title">
+          {change.title}
+        </Text>
+        {picked && (
+          <Badge size="sm" variant="light" color="green" style={{ flexShrink: 0 }}>
+            Plan approved
+          </Badge>
+        )}
+        {change.key && (
+          <Badge component={Link} to={taskPath(project, change.key)} size="sm" variant="light" color="blue" tt="none" leftSection={<IconLayoutKanban size={11} aria-hidden />} style={{ cursor: 'pointer', flexShrink: 0 }}>
+            {change.key}
+          </Badge>
+        )}
+        {change.status !== 'proposed' && <EffortChange from={change.from} to={change.to} />}
+      </Group>
+      <Text size="sm" mt={4} style={{ whiteSpace: 'pre-wrap' }}>
+        {change.idea}
+      </Text>
+      {change.status === 'proposed' && (
+        <Group justify="flex-end" mt="xs">
+          <Button size="xs" variant="default" loading={busy} disabled={!change.key} onClick={() => void pick()} rightSection={<EffortChange from={change.from} to={change.to} />}>
+            Do it this way
+          </Button>
+        </Group>
+      )}
+    </Paper>
+  );
+}
+
 /** A change an answer proposed: what it changes, and Apply or Dismiss while it's proposed. */
 function ChangeCard({
   change,
@@ -551,7 +617,7 @@ function ChangeCard({
   project,
   onChanged,
 }: {
-  change: ChatChange;
+  change: Exclude<ChatChange, ChatSavingChange>;
   message: ChatMessage;
   thread: ChatThread;
   project: string;
@@ -564,7 +630,7 @@ function ChangeCard({
     try {
       const res = await api.actOnChatChange({ project, thread: thread.id, message: message.id, change: change.id, action });
       if (action === 'apply') {
-        const c = res.change!;
+        const c = res.change as typeof change;
         notifySuccess(
           c.kind === 'connector'
             ? c.created
@@ -600,7 +666,9 @@ function ChangeCard({
           ? change.auto
             ? 'Added automatically'
             : 'Task created'
-          : 'Task changed'
+          : change.auto
+            ? 'Changed automatically'
+            : 'Task changed'
         : `Applied ${ago(change.doneAt ?? message.at)}`
       : change.status === 'dismissed'
         ? 'Dismissed'
@@ -634,6 +702,7 @@ function ChangeCard({
                   <Text size="sm" fw={500} lineClamp={2} className="am-chat-change-title">
                     {change.key ? `Change ${change.key}: ${change.title}` : `New task: ${change.title}`}
                   </Text>
+                  <ChangeEffort change={change} />
                 </>
               )}
               {done && (
@@ -884,9 +953,13 @@ function Bubble({
           <Answer message={message} project={project} />
         )}
         <AllChanges message={message} thread={thread} project={project} onChanged={actions.onChanged} />
-        {message.changes?.map((c) => (
-          <ChangeCard key={c.id} change={c} message={message} thread={thread} project={project} onChanged={actions.onChanged} />
-        ))}
+        {message.changes?.map((c) =>
+          c.kind === 'saving' ? (
+            <SavingCard key={c.id} change={c} message={message} thread={thread} project={project} onChanged={actions.onChanged} />
+          ) : (
+            <ChangeCard key={c.id} change={c} message={message} thread={thread} project={project} onChanged={actions.onChanged} />
+          ),
+        )}
         <AllChanges message={message} thread={thread} project={project} onChanged={actions.onChanged} />
         <Group gap={4} justify={mine ? 'flex-end' : 'flex-start'} mt={4} wrap="nowrap">
           <Text size="xs" c="dimmed">
@@ -1740,8 +1813,8 @@ export function ChatPage() {
                   w={280}
                   label={
                     autoTasks
-                      ? 'Auto-add tasks is on: the chat adds a task whenever the talk turns up work worth doing, and each shows under its answer as added. Changes to tasks still wait for Apply. Press to turn it off.'
-                      : 'Auto-add tasks: let the chat add tasks on its own whenever the talk turns up work worth doing, with no Apply needed. For every project.'
+                      ? 'Auto-add tasks is on: the chat adds a task whenever the talk turns up work worth doing, and each shows under its answer as added. Press to turn it off.'
+                      : 'Auto-add tasks: let the chat add tasks on its own whenever the talk turns up work worth doing, not only when you ask. For every project.'
                   }
                 >
                   <Button

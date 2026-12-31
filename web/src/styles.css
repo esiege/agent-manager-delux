@@ -3793,3 +3793,100 @@ button.am-review-row:hover {
 .am-feedback-chevron[data-open] {
   transform: rotate(180deg);
 }
+
+/* Effort points: deep green (1) to red (21). The number says it too, so the color is never alone. */
+.am-effort-wrap {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  vertical-align: middle;
+}
+.am-chat-saving[data-status='dismissed'] {
+  opacity: 0.6;
+}
+.am-effort-after {
+  margin-left: 3px;
+}
+.am-effort-label {
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-dimmed);
+}
+.am-effort {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding-inline: 4px;
+  border-radius: 5px;
+  background: var(--mantine-color-gray-6);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.am-effort[data-points='1'] {
+  background: #17692f;
+  color: #fff;
+}
+.am-effort[data-points='2'] {
+  background: #2a8238;
+  color: #fff;
+}
+.am-effort[data-points='3'] {
+  background: #94c11f;
+  color: #1a1b1e;
+}
+.am-effort[data-points='5'] {
+  background: #f2c200;
+  color: #1a1b1e;
+}
+.am-effort[data-points='8'] {
+  background: #f59f00;
+  color: #1a1b1e;
+}
+.am-effort[data-points='13'] {
+  background: #f0701a;
+  color: #1a1b1e;
+}
+.am-effort[data-points='21'] {
+  background: #c92a2a;
+  color: #fff;
+}
+.am-effort[data-from='1'] {
+  --effort-from: #17692f;
+}
+.am-effort[data-from='2'] {
+  --effort-from: #2a8238;
+}
+.am-effort[data-from='3'] {
+  --effort-from: #94c11f;
+}
+.am-effort[data-from='5'] {
+  --effort-from: #f2c200;
+}
+.am-effort[data-from='8'] {
+  --effort-from: #f59f00;
+}
+.am-effort[data-from='13'] {
+  --effort-from: #f0701a;
+}
+.am-effort[data-from='21'] {
+  --effort-from: #c92a2a;
+}
+@keyframes am-effort-turn {
+  from {
+    background: var(--effort-from);
+    transform: scale(0.8);
+  }
+  60% {
+    transform: scale(1.2);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .am-effort[data-from] {
+    animation: am-effort-turn 1.2s ease-in-out 0.3s backwards;
+  }
+}

@@ -100,9 +100,10 @@ export const taskPriorityRank = (p: TaskPriority | null | undefined): number => 
 
 /**
  * Effort points: how much work a task is next to the others, on a Fibonacci scale. Metrics count
- * these instead of tasks, so a big task weighs more than a one-line fix. 13 is too big: split it.
+ * these instead of tasks, so a big task weighs more than a one-line fix. 13 and 21 are too big to
+ * take in one go: split them, or find a cheaper way.
  */
-export const TASK_POINTS = [1, 2, 3, 5, 8, 13] as const;
+export const TASK_POINTS = [1, 2, 3, 5, 8, 13, 21] as const;
 export type TaskPoints = (typeof TASK_POINTS)[number];
 
 export const TASK_POINTS_ABOUT: Record<TaskPoints, string> = {
@@ -111,15 +112,16 @@ export const TASK_POINTS_ABOUT: Record<TaskPoints, string> = {
   3: 'Medium: a few files, some thought',
   5: 'Large: a feature or a tricky bug',
   8: 'Very large: many parts, or unknowns',
-  13: 'Too big: split it',
+  13: 'Huge: a project of its own, split it',
+  21: 'Massive: 100 hours or so, split it or find a cheaper way',
 };
 
 const SIZE_WORDS: Record<string, TaskPoints> = {
-  xs: 1, tiny: 1, trivial: 1, s: 2, small: 2, m: 3, medium: 3, l: 5, large: 5, xl: 8, 'very large': 8, xxl: 13, huge: 13,
+  xs: 1, tiny: 1, trivial: 1, s: 2, small: 2, m: 3, medium: 3, l: 5, large: 5, xl: 8, 'very large': 8, xxl: 13, huge: 13, xxxl: 21, massive: 21,
 };
 
 /** A number on the scale, rounding up to the next step (4 → 5); null for none. */
-const snapPoints = (n: number): TaskPoints | null => (!Number.isFinite(n) || n <= 0 ? null : (TASK_POINTS.find((p) => n <= p) ?? 13));
+const snapPoints = (n: number): TaskPoints | null => (!Number.isFinite(n) || n <= 0 ? null : (TASK_POINTS.find((p) => n <= p) ?? 21));
 
 /** Points from a number or a size: 3, "3 points", "4" (→ 5, the next step up), "M" (→ 3); null for anything else. */
 export function taskPointsOf(raw: unknown): TaskPoints | null {
@@ -129,6 +131,12 @@ export function taskPointsOf(raw: unknown): TaskPoints | null {
   const num = /^(\d{1,3}(?:\.\d+)?)\s*(?:points?|pts?|sp)?$/.exec(text);
   if (num) return snapPoints(Number(num[1]));
   return SIZE_WORDS[text.replace(/[\s_-]+/g, ' ')] ?? null;
+}
+
+/** Whether a task's effort went up enough to tell the person: two steps or more on the scale, or up to a 13 or 21. */
+export function effortJumped(from: TaskPoints | null | undefined, to: TaskPoints | null | undefined): boolean {
+  if (!from || !to || to <= from) return false;
+  return to >= 13 || TASK_POINTS.indexOf(to) - TASK_POINTS.indexOf(from) >= 2;
 }
 
 /** "1 point", "5 points". */
@@ -477,7 +485,7 @@ export interface TaskInput {
   commitUrl?: string | null;
   /** low, normal, high or extra-high; null goes back to Normal. */
   priority?: TaskPriority | null;
-  /** Effort points: 1, 2, 3, 5, 8 or 13 (another number goes up to the next). New tasks should say. */
+  /** Effort points: 1, 2, 3, 5, 8, 13 or 21 (another number goes up to the next). New tasks should say. */
   points?: TaskPoints | null;
   /** The person's pick of its level; null goes back to the suggested one. Only the owner's counts. */
   level?: import('./taskLevel').TaskLevel | null;
