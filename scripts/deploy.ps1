@@ -44,6 +44,19 @@ if (-not $SkipInfra -and -not $OwnerLogins) {
   throw 'Pass -OwnerLogins with the GitHub username(s) allowed to sign in, for example -OwnerLogins your-github-username'
 }
 
+# SECRET_KEY encrypts the sign-ins kept in the database (api/src/secretBox.ts). Made once; never shown.
+function Get-SecretKey {
+  # A failed read stops the deploy: taking it for "no key" would replace the one in use.
+  if ((Invoke-Native 'Looking for the resource group' { az group exists --name $ResourceGroup }) -ne 'true') { return '' }
+  $site = Invoke-Native 'Looking for the site' { az staticwebapp list --resource-group $ResourceGroup --query "[0].name" -o tsv }
+  if (-not $site) { return '' }
+  $key = Invoke-Native 'Reading the encryption key' { az staticwebapp appsettings list --name $site --resource-group $ResourceGroup --query properties.SECRET_KEY -o tsv }
+  if (-not $key -or $key -eq 'None') { return '' }
+  return [string]$key
+}
+# Read first: deploying the infrastructure replaces every setting, and what was encrypted needs the same key.
+$secretKey = Get-SecretKey
+
 if (-not $SkipInfra) {
   Invoke-Native "Creating resource group $ResourceGroup" { az group create --name $ResourceGroup --location $Location --output none } | Out-Null
   $outputs = Invoke-Native 'Deploying infra/main.bicep' {
@@ -60,6 +73,21 @@ if (-not $SkipInfra) {
   $siteUrl = 'https://' + (Invoke-Native 'Reading its address' {
     az staticwebapp show --name $siteName --resource-group $ResourceGroup --query defaultHostname -o tsv
   })
+}
+
+$haveKey = [bool]$secretKey
+if (-not $haveKey) {
+  $bytes = New-Object byte[] 32
+  $random = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+  $random.GetBytes($bytes)
+  $random.Dispose()
+  $secretKey = [Convert]::ToBase64String($bytes)
+}
+if (-not $SkipInfra -or -not $haveKey) {
+  # --output none: az prints every setting, secrets included, otherwise.
+  Invoke-Native 'Saving the encryption key' {
+    az staticwebapp appsettings set --name $siteName --resource-group $ResourceGroup --setting-names "SECRET_KEY=$secretKey" --output none
+  } | Out-Null
 }
 
 Invoke-Native 'Building reporter, API and web UI' { npm run build } | Out-Host

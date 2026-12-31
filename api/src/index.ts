@@ -46,6 +46,18 @@ import { deleteBottleneckReport, listBottleneckReports, runBottleneckReport } fr
 import { addTestCatalog, addTestLog, addTestRuns, describeTests, listTestCases, listTestRuns, setTestDescriptions, testCase, testLog } from './handlers/testRuns';
 import { addAssetPart, assetFile, assetFolder, assetProject, assetVersion, assetFromFeedback, createAsset, deleteAsset, finishAsset, listAssets, moveAsset, updateAsset } from './handlers/assets';
 import { connectYouTube, disconnectYouTube, getYouTube, googleCallback, sendYouTubePart, startYouTubeUpload, stopYouTubeUpload } from './handlers/youtube';
+import {
+  askYouTubeScan,
+  controlYouTubeBatch,
+  startYouTubeBatch,
+  youtubeBatches,
+  youtubePcBegin,
+  youtubePcNext,
+  youtubePcReport,
+  youtubePcScan,
+  youtubePlaylists,
+  youtubeTest,
+} from './handlers/youtubeBatch';
 import { connectDrive, getAssetStorage, saveAssetStorage, syncDriveNow } from './handlers/assetStorage';
 import {
   addAnswerMedia,
@@ -276,6 +288,16 @@ register('getAssetStorage', 'GET', 'v1/assets/storage', getAssetStorage);
 register('saveAssetStorage', 'POST', 'v1/assets/storage', saveAssetStorage);
 register('connectDrive', 'GET', 'v1/assets/drive/connect', connectDrive);
 register('googleCallback', 'GET', 'v1/assets/drive/callback', googleCallback);
+register('youtubeBatches', 'GET', 'v1/youtube/batches', youtubeBatches);
+register('startYouTubeBatch', 'POST', 'v1/youtube/batches', startYouTubeBatch);
+register('controlYouTubeBatch', 'POST', 'v1/youtube/batches/control', controlYouTubeBatch);
+register('youtubePlaylists', 'GET', 'v1/youtube/playlists', youtubePlaylists);
+register('youtubeTest', 'POST', 'v1/youtube/test', youtubeTest);
+register('askYouTubeScan', 'POST', 'v1/youtube/scan', askYouTubeScan);
+register('youtubePcNext', 'POST', 'v1/youtube/pc/next', youtubePcNext);
+register('youtubePcScan', 'POST', 'v1/youtube/pc/scan', youtubePcScan);
+register('youtubePcBegin', 'POST', 'v1/youtube/pc/begin', youtubePcBegin);
+register('youtubePcReport', 'POST', 'v1/youtube/pc/report', youtubePcReport);
 register('getYouTube', 'GET', 'v1/assets/youtube', getYouTube);
 register('connectYouTube', 'GET', 'v1/assets/youtube/connect', connectYouTube);
 register('disconnectYouTube', 'POST', 'v1/assets/youtube/disconnect', disconnectYouTube);

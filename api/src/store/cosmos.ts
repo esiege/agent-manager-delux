@@ -891,6 +891,19 @@ export class CosmosStore implements Store {
   async putYouTube(record: YouTubeRecord) {
     await (await this.c('settings')).items.upsert({ id: YOUTUBE_ID, record });
   }
+  async getYouTubeDoc<T>(name: string) {
+    const id = `${YOUTUBE_ID}-${name}`;
+    return (await this.read<{ id: string; value: T }>('settings', id, id))?.value ?? null;
+  }
+  async putYouTubeDoc(name: string, value: unknown) {
+    await (await this.c('settings')).items.upsert({ id: `${YOUTUBE_ID}-${name}`, value });
+  }
+  async deleteYouTubeDoc(name: string) {
+    const id = `${YOUTUBE_ID}-${name}`;
+    await (await this.c('settings')).item(id, id).delete().catch((e: { code?: number }) => {
+      if (e.code !== 404) throw e;
+    });
+  }
   async getSteamRecords() {
     const doc = await this.read<{ id: string; records: SteamRecord[] }>('settings', STEAM_ID, STEAM_ID);
     return doc?.records ?? [];

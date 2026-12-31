@@ -5,7 +5,7 @@ import { Alert, Anchor, Button, Group, List, Paper, Stack, Text, Title } from '@
 import { IconBrandYoutube } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { api, YOUTUBE_CONNECT_URL } from '../lib/api';
+import { api, YOUTUBE_CONNECT_URL, YOUTUBE_PLAYLISTS_URL } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
 import { GoogleClientSetup } from './AssetStorageSettings';
@@ -83,6 +83,11 @@ export function YouTubeSettings({ storage, onSaved }: { storage: AssetStorageVie
                 <Button size="xs" variant="default" component="a" href={YOUTUBE_CONNECT_URL}>
                   Connect again or switch channel
                 </Button>
+                {!v.playlists && (
+                  <Button size="xs" variant="default" component="a" href={YOUTUBE_PLAYLISTS_URL}>
+                    Allow playlists
+                  </Button>
+                )}
                 <Button size="xs" variant="subtle" color="red" disabled={busy} onClick={() => void disconnect()}>
                   Disconnect
                 </Button>

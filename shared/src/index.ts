@@ -39,6 +39,7 @@ export * from './taskCommits';
 export * from './chat';
 export * from './assets';
 export * from './youtube';
+export * from './youtubeBatch';
 export * from './artifacts';
 export * from './testRuns';
 export * from './connectors';

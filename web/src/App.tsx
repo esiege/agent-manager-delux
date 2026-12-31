@@ -26,6 +26,7 @@ const BottlenecksPage = lazy(() => import('./pages/BottlenecksPage').then((m) =>
 const ConnectorsPage = lazy(() => import('./pages/ConnectorsPage').then((m) => ({ default: m.ConnectorsPage })));
 const TestsPage = lazy(() => import('./pages/TestsPage').then((m) => ({ default: m.TestsPage })));
 const ArtifactsPage = lazy(() => import('./pages/ArtifactsPage').then((m) => ({ default: m.ArtifactsPage })));
+const YouTubeBatchPage = lazy(() => import('./pages/YouTubeBatchPage').then((m) => ({ default: m.YouTubeBatchPage })));
 const AssetsPage = lazy(() => import('./pages/AssetsPage').then((m) => ({ default: m.AssetsPage })));
 const RetrosPage = lazy(() => import('./pages/RetrosPage').then((m) => ({ default: m.RetrosPage })));
 const LocksPage = lazy(() => import('./pages/LocksPage').then((m) => ({ default: m.LocksPage })));
@@ -108,6 +109,14 @@ export function App() {
             element={
               <Suspense fallback={<TableSkeleton rows={10} />}>
                 <AssetsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="assets/youtube"
+            element={
+              <Suspense fallback={<TableSkeleton rows={10} />}>
+                <YouTubeBatchPage />
               </Suspense>
             }
           />
