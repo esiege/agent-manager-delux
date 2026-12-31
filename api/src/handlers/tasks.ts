@@ -32,6 +32,7 @@ import {
   effortJumped,
   openDependencies,
   tasksByKey,
+  isTasksFile,
   similarTasks,
   relatedTasksNote,
   taskKeyNumber,
@@ -122,6 +123,9 @@ export async function projectTasks(ctx: Ctx, project: string): Promise<TaskSumma
   return (await ctx.store.listTasks(TASK_LIMITS.listed)).filter((t) => fold(t.project) === fold(project));
 }
 
+/** A task file's name, without its folders. */
+const fileName = (path: string) => fold(path.split(/[\\/]/).at(-1));
+
 /** The next free T-<n> in a project. */
 function nextKey(taken: Iterable<string>): string {
   let max = 0;
@@ -142,6 +146,20 @@ async function takeKey(ctx: Ctx, project: string, book?: TaskKeyBook): Promise<s
   const key = nextKey(taken);
   taken.add(key);
   return key;
+}
+
+/** Tries at a free key when others add tasks at the same moment. */
+const KEY_TRIES = 5;
+
+/** Stores a new task under a key nobody has: when another took it a moment ago, the next free one. Never writes over a task. */
+async function putNew(ctx: Ctx, task: Task): Promise<Task> {
+  let next = task;
+  for (let i = 0; i < KEY_TRIES; i++) {
+    if (await ctx.store.addTask(next)) return next;
+    const key = nextKey([next.key, ...(await projectTasks(ctx, task.project)).map((t) => t.key)]);
+    next = { ...task, id: taskId(task.project, key), key };
+  }
+  throw new HttpError(409, 'Many tasks are being added at once: try again');
 }
 
 const isFinished = (status: TaskStatus) => status === 'done' || status === 'dropped';
@@ -381,8 +399,8 @@ async function linkNotes(ctx: Ctx, tasks: Task[], who: Who, at: string, warnings
 export async function addOwnerTask(ctx: Ctx, project: string, input: TaskInput, book?: TaskKeyBook): Promise<Task> {
   const who: Who = { by: 'owner', agentId: null, agentName: null, keyName: null };
   const key = await takeKey(ctx, project, book);
-  const task = applyInput(null, project, key, input, who, ctx.now().toISOString());
-  await ctx.store.putTask(task);
+  const task = await putNew(ctx, applyInput(null, project, key, input, who, ctx.now().toISOString()));
+  book?.get(fold(project))?.add(task.key);
   await noteUnestimated(ctx, task.project, [task]);
   return task;
 }
@@ -541,7 +559,7 @@ export const saveTask: Handler = async (req, ctx) => {
     if (refused.length && !input.depend.length && existing) return fail(409, refused.join('. '));
     result.warnings.push(...refused);
   }
-  const task = applyInput(existing, project, key, input, who, at);
+  let task = applyInput(existing, project, key, input, who, at);
   if (task.status === 'doing' && (existing?.status !== 'doing' || input.depend?.length)) {
     const waitsOn = openDependencies(task, tasksByKey(await withDependencies(ctx, project, [task])));
     if (waitsOn.length) result.warnings.push(`${task.key} depends on ${waitsOn.map((t) => t.key).join(', ')}, not finished yet: do ${waitsOn.length === 1 ? 'that' : 'those'} first`);
@@ -552,7 +570,9 @@ export const saveTask: Handler = async (req, ctx) => {
     );
   }
   if (!input.test && !(existing && sameTask(existing, task))) {
-    await ctx.store.putTask(task);
+    if (existing) await ctx.store.putTask(task);
+    else if (!input.key) task = await putNew(ctx, task);
+    else if (!(await ctx.store.addTask(task))) return fail(409, `Someone added ${task.key} to ${project} at the same moment: leave the key out to get the next free one`);
     await mirrorRelations(ctx, task, existing?.related ?? [], at, result.warnings);
     if (existing?.body !== task.body) await linkNotes(ctx, [task], who, at, result.warnings);
     await noteUnestimated(ctx, task.project, [task]);
@@ -578,6 +598,8 @@ export const saveTask: Handler = async (req, ctx) => {
  * POST /api/v1/tasks/import: many tasks of one project, matched by their file (source), then by key.
  * A file's task whose key isn't the one the file gives (its number) moves to it, keeping everything
  * else; a task of another file that holds that key moves to a free one until its own file comes.
+ * A file that only shares its number with a task added here is another task: it gets a free key, and
+ * the task here keeps its own (it was once written over, title and description).
  */
 export const importTasks: Handler = async (req, ctx) => {
   const result = validateTaskImport(readJson(req, IMPORT_BYTES));
@@ -629,7 +651,24 @@ export const importTasks: Handler = async (req, ctx) => {
   };
 
   for (const item of input.tasks) {
-    const summary = (item.source ? bySource.get(item.source) : undefined) ?? (item.key ? byKey.get(fold(item.key)) : undefined);
+    let summary = item.source ? bySource.get(item.source) : undefined;
+    /** The key for a new task. */
+    let free = item.key;
+    const holds = !summary && item.key ? byKey.get(fold(item.key)) : undefined;
+    if (holds && isTasksFile(holds, item)) summary = holds;
+    else if (holds) {
+      // The file may have come before under another key, and moved to another folder since.
+      summary = known.find((t) => t.source && fileName(t.source) === fileName(item.source!) && byKey.get(fold(t.key))?.id === t.id);
+      if (!summary) {
+        const spare = nextKey(taken);
+        taken.add(spare);
+        if (holds.source) await move(holds, spare);
+        else {
+          free = spare;
+          response.warnings.push(`${item.source} is ${spare}, not ${item.key}: ${item.key} is "${holds.title}", another task, added here`);
+        }
+      }
+    }
     let existing = summary ? await ctx.store.getTask(summary.id) : null;
     if (existing && item.key && fold(existing.key) !== fold(item.key)) {
       const holder = byKey.get(fold(item.key));
@@ -644,7 +683,7 @@ export const importTasks: Handler = async (req, ctx) => {
         existing = await move(existing, item.key);
       }
     }
-    const key = existing?.key ?? item.key ?? nextKey(taken);
+    const key = existing?.key ?? free ?? nextKey(taken);
     if (seen.has(fold(key))) {
       response.warnings.push(`${key} was in the import twice: the first one was kept`);
       continue;
@@ -675,7 +714,11 @@ export const importTasks: Handler = async (req, ctx) => {
       response.unchanged.push(key);
       continue;
     }
-    if (!test) await ctx.store.putTask(task);
+    if (!test && existing) await ctx.store.putTask(task);
+    else if (!test && !(await ctx.store.addTask(task))) {
+      response.warnings.push(`${key} was left out: another task took that key at the same moment. Import again`);
+      continue;
+    }
     if (!test && (task.related ?? []).join() !== (existing?.related ?? []).join()) relating.push({ task, before: existing?.related ?? [] });
     if (!test && existing?.body !== task.body) citing.push(task);
     if (!test) saved.push(task);

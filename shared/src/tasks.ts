@@ -899,6 +899,31 @@ function tellingWords(text: string): Set<string> {
   return new Set(words);
 }
 
+/** Two titles of what is likely one task: the shorter one's telling words are at least half in the other. */
+export function titlesAlike(a: string, b: string): boolean {
+  const x = tellingWords(a);
+  const y = tellingWords(b);
+  if (!x.size || !y.size) return a.trim().toLowerCase() === b.trim().toLowerCase();
+  const shared = [...x].filter((w) => y.has(w)).length;
+  return shared / Math.min(x.size, y.size) >= 0.5;
+}
+
+/**
+ * Whether an imported file with a task's key is that task's own file, not another one that took the
+ * same number: its name has the whole key ("T-12-..."), the task's file had that number or name too
+ * (it moved, or was renamed), or their titles are alike. A file named by a bare number ("12-...")
+ * says nothing by itself: whoever wrote it may not have known the board had that number.
+ */
+export function isTasksFile(task: Pick<TaskSummary, 'key' | 'title' | 'source'>, file: { source?: string | null; title?: string }): boolean {
+  if (!file.source || !file.title) return true;
+  const base = (path: string) => path.split(/[\\/]/).at(-1)!.toLowerCase();
+  const name = base(file.source);
+  const [letters, digits] = task.key.toLowerCase().split('-');
+  if (new RegExp(`(^|[^a-z0-9])${letters}-?0*${Number(digits)}([^0-9]|$)`).test(name)) return true;
+  if (task.source && (base(task.source) === name || new RegExp(`(^|[^0-9])0*${Number(digits)}([^0-9]|$)`).test(base(task.source)))) return true;
+  return titlesAlike(task.title, file.title);
+}
+
 /** How many look-alikes tasks add shows at most. */
 export const SIMILAR_TASKS_SHOWN = 5;
 

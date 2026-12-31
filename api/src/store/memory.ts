@@ -548,6 +548,11 @@ export class MemoryStore implements Store {
     this.taskCommits.set(doc.id, structuredClone(doc));
     this.save();
   }
+  async addTask(task: Task) {
+    if (this.tasks.has(task.id)) return false;
+    await this.putTask(task);
+    return true;
+  }
   async putTask(task: Task) {
     this.tasks.set(task.id, structuredClone(task));
     this.save();

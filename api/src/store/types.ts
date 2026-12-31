@@ -236,6 +236,8 @@ export interface Store {
 
   getTask(id: string): Promise<Task | null>;
   putTask(task: Task): Promise<void>;
+  /** Stores a new task; false, and nothing stored, when there's one with its id already. */
+  addTask(task: Task): Promise<boolean>;
   /** Every project's tasks without their body and history, latest change first. */
   listTasks(limit: number): Promise<TaskSummary[]>;
   /** These tasks (by id), without their body and history; ids with no task are left out. */

@@ -599,6 +599,15 @@ export class CosmosStore implements Store {
   async putTaskCommits(doc: TaskCommitsDoc) {
     await (await this.c('taskCommits')).items.upsert(doc);
   }
+  async addTask(task: Task) {
+    try {
+      await (await this.c('tasks')).items.create(task);
+      return true;
+    } catch (e) {
+      if ((e as { code?: number | string }).code === 409) return false;
+      throw e;
+    }
+  }
   async putTask(task: Task) {
     await (await this.c('tasks')).items.upsert(task);
   }

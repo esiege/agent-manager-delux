@@ -345,6 +345,43 @@ describe('tasks', () => {
     expect((await item('Twisted Vanworld', 'T-1824')).comments?.[0]?.text).toBe('Half the spiral?');
   });
 
+  it('gives tasks added at the same moment a number each', async () => {
+    const add = (title: string) => call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project: 'Busy', title } });
+    const made = await Promise.all(['One', 'Two', 'Three'].map(add));
+    expect(new Set(made.map((r) => (r.body as TaskWriteResponse).stored.key)).size).toBe(3);
+    for (const r of made) {
+      const { stored } = r.body as TaskWriteResponse;
+      expect((await item('Busy', stored.key)).title).toBe(stored.title);
+    }
+  });
+
+  it('never writes a file over another task that has its number', async () => {
+    const project = 'Twisted Vanworld';
+    const imp = async (task: Record<string, unknown>) => (await call(importTasks, 'POST', '/api/v1/tasks/import', { key, body: { project, tasks: [task] } })).body as TaskImportResponse;
+    const add = (k: string, title: string) => call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project, key: k, title, body: 'Mine' } });
+    await add('T-23', 'Friends test 2: friend-only STEAM JOIN, test commands off');
+    await add('T-24', 'Too many stars up there');
+    await add('T-25', 'Fewer stars in the sky');
+
+    // Only the number is the same: the task here stays, the file's gets a free key, and keeps it.
+    const file = { key: 'T-23', source: 'Tasks/23-steam-action-screenshots.md', title: 'Steam action screenshots: boss fights and combat' };
+    const first = await imp(file);
+    expect(first).toMatchObject({ created: ['T-26'], updated: [] });
+    expect(first.warnings.join()).toContain('T-23 is "Friends test 2');
+    expect(await item(project, 'T-23')).toMatchObject({ title: 'Friends test 2: friend-only STEAM JOIN, test commands off', body: 'Mine', source: null });
+    expect((await imp({ ...file, status: 'done' })).updated).toEqual(['T-26']);
+    expect(await imp({ ...file, source: 'Tasks/done/23-steam-action-screenshots.md', status: 'done' })).toMatchObject({ created: [], updated: ['T-26'] });
+
+    // A file named with the whole key, or with a title alike, is the task's own.
+    expect((await imp({ key: 'T-24', source: 'Tasks/T-24-calmer-night.md', title: 'A calmer night' })).updated).toEqual(['T-24']);
+    expect((await imp({ key: 'T-25', source: 'Tasks/25-fewer-stars.md', title: 'Fewer stars' })).updated).toEqual(['T-25']);
+
+    // A new file whose number a file's task was given: that task moves, and the new one gets its number.
+    const later = await imp({ key: 'T-26', source: 'Tasks/26-louder-horn.md', title: 'A louder horn' });
+    expect(later).toMatchObject({ created: ['T-26'], rekeyed: ['T-26 → T-27'] });
+    expect((await item(project, 'T-27')).title).toContain('Steam action screenshots');
+  });
+
   it('keeps a priority: words for it are taken, Normal is not stored, and an edit without one keeps it', async () => {
     const a = (await save({ title: 'Ice on the lake', priority: 'Extra high' })).body as TaskWriteResponse;
     expect(a.stored.priority).toBe('extra-high');
