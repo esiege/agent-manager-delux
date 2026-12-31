@@ -102,7 +102,7 @@ import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { LoopTag } from '../components/LoopTag';
 import { PageHeader } from '../components/PageHeader';
-import { CodeBlock } from '../components/CodeBlock';
+import { CodeBlock, QuoteBlock, quotedMarkdown } from '../components/CodeBlock';
 import { CopyIcon } from '../components/Copy';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { api, assetFileUrl, CHAT_CHANGED_EVENT, chatMediaUrl } from '../lib/api';
@@ -263,6 +263,9 @@ function withTagLinks(text: string, refs: ChatRef[]): string {
   return out + text.slice(at);
 }
 
+/** Markdown with the links `withTagLinks` made put back to their words. */
+const withoutTagLinks = (text: string): string => text.replace(/\[([^[\]]*)\]\(#chat-tag\/\d+\)/g, '$1');
+
 function ChatTag({ chip, project, children }: { chip: ChatRef; project: string; children: ReactNode }) {
   const tip = [chip.detail, chip.status].filter(Boolean).join(' · ') || chip.label;
   const badge = (to: string, color: string, icon: ReactNode) => (
@@ -306,6 +309,14 @@ function ChatTag({ chip, project, children }: { chip: ChatRef; project: string; 
 function Answer({ message, project }: { message: ChatMessage; project: string }) {
   const refs = message.refs ?? [];
   const text = useMemo(() => withTagLinks(message.text, refs), [message.text, refs]);
+  // Kept between renders, so a button that says "Copied" isn't replaced by a new one.
+  const quote = useMemo(
+    () =>
+      function Quote({ node, children }: { node?: unknown; children?: ReactNode }) {
+        return <QuoteBlock value={withoutTagLinks(quotedMarkdown(text, node))}>{children}</QuoteBlock>;
+      },
+    [text],
+  );
   return (
     <Typography className="am-markdown" fz="sm">
       <Markdown
@@ -313,6 +324,7 @@ function Answer({ message, project }: { message: ChatMessage; project: string })
         skipHtml
         components={{
           pre: CodeBlock,
+          blockquote: quote,
           // A wide table scrolls sideways on its own, with columns wide enough to read.
           table: ({ children }) => (
             <div className="am-chat-table">

@@ -245,13 +245,32 @@ html {
   margin-block: var(--mantine-spacing-md);
 }
 
-.am-code-block .am-code-copy {
+.am-quote-block {
+  position: relative;
+}
+
+.am-quote-block > blockquote {
+  padding-right: 44px;
+}
+
+/* The outer block's button copies a quote inside it too. */
+.am-quote-block .am-quote-block > .am-code-copy {
+  display: none;
+}
+
+.am-code-block .am-code-copy,
+.am-quote-block > .am-code-copy {
   position: absolute;
   top: 6px;
   right: 6px;
   border-radius: var(--mantine-radius-sm);
   /* Long lines scroll under the button. */
   background: var(--mantine-color-default);
+}
+
+/* The text keeps clear of this one, so the box shows through. */
+.am-quote-block > .am-code-copy {
+  background: none;
 }
 
 .am-code-block pre {
