@@ -23,7 +23,7 @@
 import { TASK_STATUS_LABEL, feedbackReleases, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type EpicResponse, type Feedback, type FeedbackMedia, type FeedbackRelease, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type SteamResponse, type TaskSummary } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, Select, Stack, Switch, Text, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
 import { IconBrandSteam, IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconSettings, IconX } from '@tabler/icons-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Markdown, { type Components, type Options } from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
@@ -429,6 +429,11 @@ export function ReleasesPage() {
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [steamOpen, setSteamOpen] = useState(false);
+  const refreshSteam = steamPoll.refresh;
+  const steamChanged = useCallback(() => {
+    refreshSteam();
+    refresh();
+  }, [refreshSteam, refresh]);
 
   const foldAll = (value: boolean) => {
     setFold(value ? 'all' : 'none');
@@ -525,10 +530,7 @@ export function ReleasesPage() {
       <SteamPanel
         data={steamPoll.data}
         game={game}
-        onChanged={() => {
-          steamPoll.refresh();
-          refresh();
-        }}
+        onChanged={steamChanged}
       />
       <EpicPanel
         data={epicPoll.data}

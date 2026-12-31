@@ -24,6 +24,7 @@ import {
   type ChatChange,
   type ChatConnectorChange,
   type ChatStoreChange,
+  type SteamUpload,
   chatCapabilityOn,
   skillFile,
   type ChatLoopChange,
@@ -532,6 +533,29 @@ function AllChanges({ message, thread, project, onChanged }: { message: ChatMess
   );
 }
 
+/** The upload in a proposed Steam profile: every step as it would run. */
+const uploadRows = (u: SteamUpload): [string, string][] => [
+  ['Upload', u.name],
+  ['Depot', String(u.depotId)],
+  ['PC', u.machine],
+  ['Package', u.package],
+  ['Build', u.build],
+  ['Steam has a build already', u.hasBuild ? 'Yes' : 'No'],
+  ...u.steps.map((s, i): [string, string] => [
+    `Step ${i + 1}`,
+    [
+      `${s.title}: ${[s.script, ...s.args].join(' ')}`,
+      s.firstArgs.length ? `with ${s.firstArgs.join(' ')} while Steam has no build` : '',
+      s.says.length ? `must say ${s.says.map((t) => `"${t}"`).join(' and ')}` : '',
+      s.never.length ? `no line with ${s.never.join(' or ')}` : '',
+      s.kind === 'check' ? '' : 'you sign in to Steam in its window',
+      s.kind === 'upload' ? 'only you can start it' : '',
+    ]
+      .filter(Boolean)
+      .join('; '),
+  ]),
+];
+
 /** A proposed release profile for a store: what would be saved. */
 function StoreChangeBody({ change }: { change: ChatStoreChange }) {
   const p = change.profile;
@@ -540,7 +564,8 @@ function StoreChangeBody({ change }: { change: ChatStoreChange }) {
       ? [
           ['App ID', String(p.appId)],
           ['Staging branch', p.stagingBranch],
-          ['Approving SteamID', p.steamId],
+          ['Approving SteamID', p.steamId || 'None: only promotions need one'],
+          ...(p.upload ? uploadRows(p.upload) : []),
         ]
       : [
           ['Dev Portal page', p.portalUrl],
@@ -561,7 +586,7 @@ function StoreChangeBody({ change }: { change: ChatStoreChange }) {
         <Anchor component={Link} to="/releases" size="xs">
           Releases tab
         </Anchor>
-        {p.store === 'steam' ? ', where you turn promotions on.' : '.'}
+        {p.store === 'steam' ? (p.upload ? ', where you start the upload.' : ', where you turn promotions on.') : '.'}
       </Text>
     </Stack>
   );

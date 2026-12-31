@@ -6,6 +6,7 @@
 // https://partner.steamgames.com/doc/webapi/ISteamApps
 
 import { releasedAtOf, type Release } from './contract';
+import { checkSteamUpload, type SteamUpload, type SteamUploadView } from './steamUpload';
 
 /** Steam's name for the branch players get, in its Web API. */
 export const STEAM_PUBLIC_BRANCH = 'public';
@@ -18,11 +19,13 @@ export interface SteamConfig {
   /** The game as releases name it. */
   game: string;
   appId: number;
-  /** SteamID64 of the account that approves on its phone. Text: it's past what a number holds. */
+  /** SteamID64 of the account that approves on its phone, '' while promotions are off. Text: it's past what a number holds. */
   steamId: string;
   stagingBranch: string;
   /** Off until the owner turns it on, which needs a check of Steam to pass. */
   promotions: boolean;
+  /** Uploading from a PC (steamUpload.ts). Null: none; left out in a change: as it was. */
+  upload?: SteamUpload | null;
 }
 
 /** 'waiting': sent to Steam, not live yet. 'live': Steam showed it live. 'stopped': the owner stopped waiting. */
@@ -76,6 +79,8 @@ export interface SteamGameView {
   changesCount: number;
   /** Why Steam couldn't be read. */
   error: string | null;
+  /** The uploads from a PC, when the profile has that. */
+  upload: SteamUploadView | null;
 }
 
 /** GET /api/v1/releases/steam, as the owner. */
@@ -107,13 +112,20 @@ export function checkSteamConfig(raw: unknown): { ok: true; value: Omit<SteamCon
   const r = raw as Record<string, unknown>;
   if (!Number.isInteger(r.appId) || (r.appId as number) < 1 || (r.appId as number) > 0xffffffff)
     return { ok: false, error: "The app ID is the number in the game's Steam address" };
-  if (typeof r.steamId !== 'string' || !/^7656119\d{10}$/.test(r.steamId)) return { ok: false, error: 'The SteamID is 17 digits and starts with 7656119' };
+  if (typeof r.promotions !== 'boolean') return { ok: false, error: 'promotions must be true or false' };
+  // Only promotions need the account that approves.
+  const steamId = r.steamId === undefined || r.steamId === null ? '' : r.steamId;
+  if (typeof steamId !== 'string' || !(/^7656119\d{10}$/.test(steamId) || (steamId === '' && !r.promotions)))
+    return { ok: false, error: 'The SteamID is 17 digits and starts with 7656119' };
   if (typeof r.stagingBranch !== 'string' || !BRANCH.test(r.stagingBranch))
     return { ok: false, error: 'The staging branch is its name in Steamworks: letters, numbers, dots, dashes and underscores' };
   if (['public', 'default'].includes(r.stagingBranch.toLowerCase()))
     return { ok: false, error: 'Staging needs a branch of its own: that one is what players get' };
-  if (typeof r.promotions !== 'boolean') return { ok: false, error: 'promotions must be true or false' };
-  return { ok: true, value: { appId: r.appId as number, steamId: r.steamId, stagingBranch: r.stagingBranch, promotions: r.promotions } };
+  const value = { appId: r.appId as number, steamId, stagingBranch: r.stagingBranch, promotions: r.promotions };
+  if (r.upload === undefined) return { ok: true, value };
+  if (r.upload === null) return { ok: true, value: { ...value, upload: null } };
+  const upload = checkSteamUpload(r.upload, value.appId);
+  return upload.ok ? { ok: true, value: { ...value, upload: upload.value } } : upload;
 }
 
 // ---- Reading Steam's answers ----

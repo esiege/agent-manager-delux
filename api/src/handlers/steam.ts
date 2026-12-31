@@ -25,6 +25,7 @@ import {
 import { requireOwner, requireOwnerWrite } from '../auth';
 import { HttpError, ok, readJson, type Ctx, type Handler } from '../http';
 import { inAzure } from '../store';
+import { steamUploadMachine, steamUploadView } from './steamUpload';
 import { gameIn, putProduction, releasesOf } from './storeReleases';
 
 const STEAM_API = 'https://partner.steam-api.com';
@@ -94,6 +95,7 @@ const configOf = (r: SteamRecord): SteamConfig => ({
   steamId: r.steamId,
   stagingBranch: r.stagingBranch,
   promotions: r.promotions,
+  upload: r.upload ?? null,
 });
 
 /** Changes one game's record, read again first so another game's change isn't lost. */
@@ -133,6 +135,7 @@ async function settle(ctx: Ctx, record: SteamRecord, live: Live, own: readonly R
 export async function steamView(ctx: Ctx, stored: SteamRecord): Promise<SteamGameView> {
   let record = stored;
   const base = { staging: null, production: null, previous: null, changes: null, changesCount: 0 };
+  const upload = await steamUploadView(ctx, stored);
   try {
     const own = await releasesOf(ctx, record.game);
     const live = await readSteam(ctx, record);
@@ -156,10 +159,11 @@ export async function steamView(ctx: Ctx, stored: SteamRecord): Promise<SteamGam
       changes: changes.notes,
       changesCount: changes.count,
       error: null,
+      upload,
     };
   } catch (e) {
     if (!(e instanceof HttpError)) throw e;
-    return { ...base, config: configOf(record), pending: record.pending, history: record.history.slice(0, 10), error: e.message };
+    return { ...base, config: configOf(record), pending: record.pending, history: record.history.slice(0, 10), error: e.message, upload };
   }
 }
 
@@ -184,9 +188,12 @@ export async function saveSteamProfile(ctx: Ctx, by: string, game: string, confi
   if (before?.pending && (otherApp || before.stagingBranch !== config.stagingBranch))
     throw new HttpError(409, 'A promotion is waiting: finish it or stop waiting first');
   if (config.promotions || (check && keyOf(ctx))) await readSteam(ctx, { game, ...config });
+  // Left out: as it was. Another app's depot and package are no use to this one.
+  const upload = config.upload ? await steamUploadMachine(ctx, config.upload) : config.upload === undefined && !otherApp ? (before?.upload ?? null) : null;
   const record: SteamRecord = {
     game: before?.game ?? game,
     ...config,
+    upload,
     pending: before?.pending ?? null,
     // Another app's builds are nothing to roll back to.
     history: otherApp ? [] : (before?.history ?? []),
@@ -200,7 +207,7 @@ export async function saveSteamProfile(ctx: Ctx, by: string, game: string, confi
 /** POST /api/v1/releases/steam/settings: sets a game up, or removes it. Turning promotions on checks Steam first. */
 export const saveSteamSettings: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
-  const raw = readJson(req, 4096) as Record<string, unknown> | null;
+  const raw = readJson(req, 32 * 1024) as Record<string, unknown> | null;
   const game = gameIn(raw);
   const before = await recordOf(ctx, game);
   if (raw!.config === null) {

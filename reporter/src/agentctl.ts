@@ -114,6 +114,7 @@ import { ConfigError, defaultMachineName, loadConfig, writeMachineName, type Con
 import { parseArgs, UsageError, type ParsedArgs } from './args';
 import { BUILT_UPDATE_LOG, noticeAfterUpdate, noticeDue, noticeText, parseUpdateLog, readNotice, versionOf, writeNotice } from './notice';
 import { ensureDaemon, runDaemon } from './daemon';
+import { steamCommand } from './steam';
 import { runYouTube } from './youtube';
 import { signInReportCommand } from './signin';
 import { approvalsReportCommand } from './approvals';
@@ -264,6 +265,12 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       release, with the steps before. Post at each step (build, test, upload, announce), at
       each error and retry, and with --blocked when it can't go on (a post without --blocked
       clears it). Announcing the release ends it.
+  agentctl steam [--game <name>] [--json]
+      How each game's Steam upload stands: its build, its steps and its last run.
+  agentctl steam check --game <name>
+      Runs the steps before the upload, in a window on the PC its profile names. A step that signs in
+      to Steam waits for the person there: never ask for that sign-in. Only the person starts an
+      upload, on the Releases tab.
   agentctl event [list] | event <id> [--wait <seconds>]
       Shutdowns, PC reservations, cleanups and announcements on or coming up,
       and who each one still waits for.
@@ -2699,6 +2706,8 @@ async function main(argv: string[]): Promise<number> {
       case 'daemon':
         await runDaemon();
         return 0;
+      case 'steam':
+        return await steamCommand(loadConfig(), positional, flags);
       case 'youtube':
         // Started by the heartbeat for a batch the owner started on the site: no session is calling.
         if (positional[0] !== 'run') throw new UsageError('Usage: agentctl youtube run (the heartbeat starts it; the person starts batches on the Assets tab)');

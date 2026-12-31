@@ -82,6 +82,7 @@ import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '
 import { HttpError, ok, query, readJson, type Ctx, type Handler } from '../http';
 import { saveEpicProfile } from './epic';
 import { keyOf, saveSteamProfile, steamView } from './steam';
+import { steamUploadView } from './steamUpload';
 import { dropMedia, looksLike, receiveFile, serveMedia } from './feedback';
 import { withInstructions } from './loops';
 import { createConnectorInstall } from './connectors';
@@ -573,7 +574,14 @@ async function storeFacts(ctx: Ctx, project: string): Promise<string> {
     const lines = ['### Store releases (Steam and Epic, on the Releases tab)', `- Steam publisher key: ${keyOf(ctx) ? 'set' : 'not set yet'}`];
     if (s) {
       const v = keyOf(ctx) ? await steamView(ctx, s) : null;
-      lines.push(`- Steam profile: app ${s.appId}, staging branch ${s.stagingBranch}, approving SteamID ${s.steamId}, promotions ${s.promotions ? 'on' : 'off'}`);
+      lines.push(`- Steam profile: app ${s.appId}, staging branch ${s.stagingBranch}, approving SteamID ${s.steamId || 'none'}, promotions ${s.promotions ? 'on' : 'off'}`);
+      const up = s.upload && (await steamUploadView(ctx, s));
+      if (s.upload && up) {
+        lines.push(`- Its upload from a PC, as saved: ${JSON.stringify(s.upload)}`);
+        lines.push(`- Steam has ${up.first ? 'no build yet, so the next upload is the first' : 'a build'}; the PC can be asked now: ${up.why ? `no (${up.why})` : 'yes'}`);
+        const r = up.runs[0];
+        if (r) lines.push(`- Its last run (${r.scope}, ${r.askedAt}): ${r.state}${r.error ? `, ${r.error}` : ''}${r.buildId ? `, Steam build ${r.buildId}` : ''}`);
+      } else lines.push('- Its upload from a PC: not set up');
       if (v?.error) lines.push(`- Steam can't be read: ${v.error}`);
       else if (v) {
         const name = (b: typeof v.staging) => (b ? (b.release?.version ?? `build ${b.buildId}`) : 'nothing');
@@ -704,7 +712,9 @@ async function applyChange(ctx: Ctx, project: string, change: ChatChange, at: st
       const { store: _, ...config } = change.profile;
       // Promotions stay as the person has them, and start off for a new app.
       const before = (await ctx.store.getSteamRecords()).find((r) => fold(r.game) === fold(project));
-      await saveSteamProfile(ctx, by, project, { ...config, promotions: before?.appId === config.appId && before.promotions }, true);
+      const same = before?.appId === config.appId;
+      const steamId = config.steamId || (same ? before!.steamId : '');
+      await saveSteamProfile(ctx, by, project, { ...config, steamId, promotions: same && before!.promotions }, true);
     }
     return null;
   }
@@ -1477,10 +1487,19 @@ const STORES_RULE =
   `  Steam, in order: (1) the app ID, the number in its store or Steamworks address; (2) in Steamworks, under SteamPipe, Builds: a branch named staging with a password; ` +
   `(3) the publisher key: in Steamworks, Users & Permissions, Manage Groups, a Web API key, then they run ./scripts/set-steam-key.ps1 in the Agent Manager Delux repo, which asks for it; ` +
   `(4) the SteamID (17 digits, starting 7656119) of the account that approves releases on its phone, which needs the Edit App and Publish permissions. ` +
-  `The key isn't needed to save the profile, only to promote. Then end your answer with a block: a line [[change:store]], ` +
+  `The key and the SteamID are needed only to promote: leave both out if the person doesn't want that. Then end your answer with a block: a line [[change:store]], ` +
   `{"store": "steam", "appId": 480, "steamId": "<17 digits, in quotes>", "stagingBranch": "staging"}, and a line [[/change]]. ` +
   `Once it's applied, tell them to open Steam settings on the Releases tab and turn on Allow promotions: that's theirs to do, never yours. ` +
   `A build then goes to players with Promote to production.\n` +
+  `  The profile can also hold the upload itself, run on one of their PCs from the Steam panel. Add "upload" to the block when they ask for that or give you its steps: ` +
+  `{"name": "<what they call it>", "depotId": 481, "machine": "<the PC>", "package": "<its folder inside the project's, with />", "build": "<the one build it may upload: version and commit, exactly as the script prints it>", ` +
+  `"hasBuild": false (true if Steam has a build of the app already), "steps": [ ... ]}. Each step: {"title": "...", "kind": "check" | "preview" | "upload", "script": "Scripts/x.ps1", "args": ["-Preview"], ` +
+  `"firstArgs": [arguments added only while Steam has no build], "says": [text a check must print], "never": [words no line may have, such as "ERROR"], "logs": "<the folder SteamPipe's logs go to>"}. ` +
+  `"check" is a step with no Steam sign-in, and its output is read. "preview" and "upload" sign in: the person types it in the window that opens on that PC, so nothing on it is read or kept; for them give "never" and "logs", and no "says". ` +
+  `The upload is the last step. In "says", {build}, {app}, {depot} and {branch} stand for the profile's values, and one check must have {build}: that's what keeps any other build from going up. ` +
+  `Only .ps1 scripts inside the project, with switches and plain values. Take script names, arguments and expected text from the person or the project's files: never guess them. ` +
+  `What it does: stops at the first failure; only the person can start the upload (Start upload on the Steam panel); agents can start only the steps before it, with agentctl steam check; it shows Steam's build ID and, after the first upload, a reminder to make the branch and set the build live on it. ` +
+  `It never uploads to the default branch. If they want something it can't do, say exactly what before they apply it. When the profile has an upload, no task for an upload step is needed.\n` +
   `  Epic, in order: (1) the game's page in the Dev Portal, a link starting https://dev.epicgames.com/; (2) its store page, starting https://store.epicgames.com/, if it has one yet. ` +
   `The block's JSON: {"store": "epic", "portalUrl": "...", "storeUrl": "..." or null}. ` +
   `Say plainly that Epic has no one-click promote: they push a build to Stage in its portal, Epic's team reviews it, they push it to Live, and then they mark it live on the Releases tab.\n` +

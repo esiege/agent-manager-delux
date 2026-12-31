@@ -29,6 +29,7 @@ import { markSent, newLimits } from './limits';
 import { savedAccountVariables } from './userVariable';
 import { jevKey } from './jev';
 import { ownSignIn } from './ownSignIn';
+import { openSteamRuns } from './steam';
 import { startYouTube } from './youtube';
 import { listSessions, listSubagents, pruneSessions, removeSubagent, writeSession, type SessionRecord } from './sessions';
 
@@ -197,6 +198,8 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   if (res.taskEstimates?.length) await estimateTaskProjects(config, res.taskEstimates);
   // Skills, plugins and MCP servers asked for on the Connectors tab (by the owner, the chat or an agent).
   if (res.connectorInstalls?.length) await installConnectors(config, res.connectorInstalls);
+  // An upload to Steam, or its checks: a window here runs the steps and asks for the Steam sign-in.
+  if (res.steamRuns?.length) await openSteamRuns(config, res.steamRuns);
   // A folder of videos to list, or a batch to upload to YouTube: a process of its own does it.
   if (res.youtube) startYouTube(config);
   // The owner pressed "Update Claude Code on all PCs": runs in the background, the beats go on.

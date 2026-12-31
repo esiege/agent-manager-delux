@@ -8,8 +8,9 @@ import { useMediaQuery } from '@mantine/hooks';
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
+import { draftOf, NEW_UPLOAD, SteamUploadForm, uploadOf, type UploadDraft } from './SteamUploadForm';
 
-const EMPTY = { appId: '', steamId: '', stagingBranch: 'staging', promotions: false };
+const EMPTY = { appId: '', steamId: '', stagingBranch: 'staging', promotions: false, upload: null as UploadDraft | null };
 
 export function SteamSettings({
   opened,
@@ -35,7 +36,11 @@ export function SteamSettings({
   const pick = (g: string | null) => {
     setGame(g);
     const c = data?.games.find((x) => x.config.game === g)?.config;
-    setDraft(c ? { appId: String(c.appId), steamId: c.steamId, stagingBranch: c.stagingBranch, promotions: c.promotions } : EMPTY);
+    setDraft(
+      c
+        ? { appId: String(c.appId), steamId: c.steamId, stagingBranch: c.stagingBranch, promotions: c.promotions, upload: c.upload ? draftOf(c.upload) : null }
+        : EMPTY,
+    );
   };
   useEffect(() => {
     if (opened) pick(initialGame ?? data?.games[0]?.config.game ?? null);
@@ -51,7 +56,13 @@ export function SteamSettings({
         game,
         config: remove
           ? null
-          : { appId: Number(draft.appId), steamId: draft.steamId.trim(), stagingBranch: draft.stagingBranch.trim(), promotions: draft.promotions },
+          : {
+              appId: Number(draft.appId),
+              steamId: draft.steamId.trim(),
+              stagingBranch: draft.stagingBranch.trim(),
+              promotions: draft.promotions,
+              upload: draft.upload && uploadOf(draft.upload),
+            },
       });
       notifySuccess(remove ? `${game} is off the Steam panel` : `Saved ${game}'s Steam settings`);
       onSaved();
@@ -67,10 +78,10 @@ export function SteamSettings({
     <Modal opened={opened} onClose={onClose} title={<Text fw={600}>Steam settings</Text>} size="md" fullScreen={narrow}>
       <Stack gap="md">
         {data && !data.keySet && (
-          <Alert color="orange" variant="light" title="The publisher key isn't set">
+          <Alert color="gray" variant="light" title="The publisher key isn't set">
             <Text size="sm">
-              Make one in Steamworks (Users &amp; Permissions, Manage Groups), then run <Code>./scripts/set-steam-key.ps1</Code> in this site's repo. It asks
-              for the key and puts it in the site's settings; it never shows here.
+              Only promotions need it, not uploads. Make one in Steamworks (Users &amp; Permissions, Manage Groups), then run{' '}
+              <Code>./scripts/set-steam-key.ps1</Code> in this site's repo. It asks for the key and puts it in the site's settings; it never shows here.
             </Text>
           </Alert>
         )}
@@ -95,9 +106,16 @@ export function SteamSettings({
           value={draft.stagingBranch}
           onChange={(e) => setDraft({ ...draft, stagingBranch: e.currentTarget.value })}
         />
+        <Switch
+          label="Upload from a PC"
+          description="Runs the project's own scripts there, in order, when you press Start upload"
+          checked={draft.upload !== null}
+          onChange={(e) => setDraft({ ...draft, upload: e.currentTarget.checked ? (saved?.upload ? draftOf(saved.upload) : NEW_UPLOAD) : null })}
+        />
+        {draft.upload && <SteamUploadForm draft={draft.upload} onChange={(upload) => setDraft({ ...draft, upload })} />}
         <TextInput
           label="Approving account's SteamID"
-          description="17 digits. It approves on its phone, and needs the Edit App and Publish permissions"
+          description="Only for promotions. 17 digits. It approves on its phone, and needs the Edit App and Publish permissions"
           value={draft.steamId}
           onChange={(e) => setDraft({ ...draft, steamId: e.currentTarget.value.replace(/\D/g, '') })}
           inputMode="numeric"
@@ -117,7 +135,11 @@ export function SteamSettings({
           ) : (
             <span />
           )}
-          <Button onClick={() => void save(false)} loading={busy} disabled={!game || !draft.appId || !draft.steamId || !draft.stagingBranch.trim()}>
+          <Button
+            onClick={() => void save(false)}
+            loading={busy}
+            disabled={!game || !draft.appId || (draft.promotions && !draft.steamId) || !draft.stagingBranch.trim()}
+          >
             Save
           </Button>
         </Group>
