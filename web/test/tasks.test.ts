@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { AgentView, TaskSummary } from '@agent-manager-delux/shared';
-import { boardSortAt, columnTasks, draftTask, groupsOf, inTaskWindow, matchesSearch, nextPriority, projectSessions, sessionsOnTasks, summarizeProjects, taskRef, workTypeOf, tasksNamedIn } from '../src/lib/tasks';
+import type { AgentView, TaskFeedback, TaskSummary } from '@agent-manager-delux/shared';
+import { assignmentTest, awaitedInNote, boardSortAt, columnTasks, draftTask, groupsOf, inTaskWindow, matchesSearch, nextPriority, projectSessions, sessionsOnTasks, summarizeProjects, taskRef, workTypeOf, tasksNamedIn } from '../src/lib/tasks';
 
 const task = (key: string, status: TaskSummary['status'], extra: Partial<TaskSummary> = {}): TaskSummary => ({
   id: key,
@@ -38,6 +38,38 @@ describe('sessionsOnTasks', () => {
     expect(on.get(taskRef('Vanworld', 'T-2'))!.map((a) => a.name)).toEqual(['busy', 'idle-one']);
     expect(on.has(taskRef('Vanworld', 'T-3'))).toBe(false);
     expect(on.get(taskRef('VANWORLD', 't-1763'))!.map((a) => a.name)).toEqual(['numbered']);
+  });
+});
+
+describe('assignmentTest', () => {
+  const tasks = [
+    task('T-1', 'doing'),
+    task('T-2', 'new', { loop: 'Boss' }),
+    task('T-3', 'new'),
+    task('T-4', 'new', { loop: 'old loop' }),
+    task('T-5', 'new'),
+    task('T-6', 'doing', { loop: 'Boss', ownSession: { start: 's', at: '2026-12-01T00:00:00Z', machine: 'pc' } }),
+    task('T-7', 'done', { loop: 'Boss' }),
+    task('T-8', 'done'),
+    task('T-3', 'new', { project: 'Shroomancer' }),
+  ];
+  const on = sessionsOnTasks([agent('busy', 'T-1: tests', 'working')]);
+  const loops = [{ id: 'l1', name: 'boss-loop', title: 'Big bosses', project: 'vanworld', queue: [{ key: 'T-3' }] }] as unknown as NonNullable<Parameters<typeof assignmentTest>[2]>;
+  const keys = (f: Parameters<typeof assignmentTest>[0], l: typeof loops | null = loops) => tasks.filter(assignmentTest(f, on, l)).map((t) => `${t.project[0]}:${t.key}`);
+
+  it('counts a session, a session of its own, a queue and an owner that exists; finished tasks are neither', () => {
+    expect(keys('yes')).toEqual(['V:T-1', 'V:T-2', 'V:T-3', 'V:T-6']);
+    expect(keys('no')).toEqual(['V:T-4', 'V:T-5', 'S:T-3']);
+    expect(keys(null)).toHaveLength(tasks.length);
+  });
+
+  it('narrows to one session or one loop', () => {
+    expect(keys('agent:busy')).toEqual(['V:T-1']);
+    expect(keys('loop:l1')).toEqual(['V:T-2', 'V:T-3']);
+  });
+
+  it('takes any named owner until the loops are known', () => {
+    expect(keys('no', null)).toEqual(['V:T-3', 'V:T-5', 'S:T-3']);
   });
 });
 
@@ -234,5 +266,26 @@ describe('tasksBoardPath', () => {
     const { tasksBoardPath } = await import('../src/lib/tasks');
     expect(tasksBoardPath({ project: 'Twisted Vanworld', loop: 'Media Loop', status: 'new', period: '1' })).toBe('/tasks?project=Twisted+Vanworld&loop=Media+Loop&status=new&period=1');
     expect(tasksBoardPath({ project: 'P', status: 'done' })).toBe('/tasks?project=P&status=done');
+  });
+});
+
+describe('awaitedInNote', () => {
+  const asked = (id: string, title: string, why: TaskFeedback['why'] = 'waiting') => ({ feedback: { id, title }, why }) as unknown as TaskFeedback;
+  const note = (title: string) => `Waiting on your answer on the Feedback tab: "${title}"`;
+
+  it('finds the request the note names, among those the task waits on', () => {
+    const items = [asked('a', 'Other'), asked('b', 'The "depot" number', 'named'), asked('c', 'The "depot" number')];
+    expect(awaitedInNote(note('The "depot" number'), items)).toEqual({ id: 'c', before: 'Waiting on your answer on the Feedback tab: "', title: 'The "depot" number', after: '"' });
+  });
+
+  it('matches a title the note cut short', () => {
+    const long = 'x'.repeat(150);
+    expect(awaitedInNote(note(`${long.slice(0, 119)}…`), [asked('a', long)])?.id).toBe('a');
+  });
+
+  it('leaves other notes, and requests it cannot find, alone', () => {
+    expect(awaitedInNote('Needs a key', [asked('a', 'Needs a key')])).toBeNull();
+    expect(awaitedInNote(null, [])).toBeNull();
+    expect(awaitedInNote(note('Gone'), [asked('a', 'Other')])).toBeNull();
   });
 });

@@ -210,6 +210,7 @@ describe('periods', () => {
   it('reads a preset or a custom length from the URL, a preset for a custom one it has', () => {
     expect(parsePeriod('1h')).toMatchObject({ value: '1h', text: 'hour' });
     expect(parsePeriod('1h')!.days).toBeCloseTo(1 / 24);
+    expect(parsePeriod('15m')).toMatchObject({ value: '15m', label: '15 min', text: '15 minutes' });
     expect(parsePeriod('45m')).toMatchObject({ value: '45m', label: '45 min', text: '45 minutes' });
     expect(parsePeriod('6h')).toMatchObject({ value: '6h', label: '6 h', text: '6 hours', days: 0.25 });
     expect(parsePeriod('3d')).toMatchObject({ value: '3d', label: '3 days', text: '3 days', days: 3 });
@@ -230,8 +231,17 @@ describe('periods', () => {
     ]);
   });
 
-  it('shows 5 minutes at a time up to an hour, 15 up to 6 hours, then hours up to 2 days', () => {
-    expect([5 / 1440, 1 / 24, 3 / 24, 0.25, 0.5, 1, 2, 3].map(bucketFor)).toEqual(['min5', 'min5', 'min15', 'min15', 'hour', 'hour', 'hour', 'day']);
+  it('shows a minute at a time up to 15 minutes, 5 up to an hour, 15 up to 6 hours, then hours up to 2 days', () => {
+    expect([5 / 1440, parsePeriod('15m')!.days, 0.5 / 24, 1 / 24, 3 / 24, 0.25, 0.5, 1, 2, 3].map(bucketFor)).toEqual(['min1', 'min1', 'min5', 'min5', 'min15', 'min15', 'hour', 'hour', 'hour', 'day']);
+  });
+
+  it('counts the last 15 minutes by the minute', () => {
+    const at = (h: number, min: number) => new Date(2026, 11, 4, h, min).toISOString();
+    const m = taskMetrics([task('T-1', 'done', { createdAt: at(14, 0), doneAt: at(14, 47) }), task('T-2', 'done', { createdAt: at(14, 0), doneAt: at(14, 40) })], 15 / 1440, NOW, 'tasks');
+    expect(m.bucket).toBe('min1');
+    expect(m.periods).toHaveLength(15);
+    expect(m.totals).toMatchObject({ done: 1, donePrev: 1 });
+    expect(m.periods.find((p) => p.key === '2026-12-04T14:47')).toMatchObject({ done: 1 });
   });
 
   it('counts the last hour by 5 minutes, against the hour before', () => {

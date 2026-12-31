@@ -77,4 +77,17 @@ describe('the plan', () => {
     const fresh = { ...last, releasedAt: '2026-12-03T08:30:00Z' };
     expect(planRelease({ ...base, settings, last: fresh, stories: stories(2) }).due).toBe(false);
   });
+
+  it("counts a release earlier the same day, in the schedule's time zone, as that day's", () => {
+    const settings = { ...DEFAULT_RELEASE_SETTINGS, cadence: 'scheduled' as const, days: [0, 1, 2, 3, 4, 5, 6], time: '08:00', timeZone: 'America/Los_Angeles' };
+    const plan = (releasedAt: string, now: string) => planRelease({ ...base, settings, last: { ...last, releasedAt }, stories: stories(2), now: new Date(now) });
+    // Out at 07:55, asked at 10:00: that was today's, and the next is tomorrow's.
+    expect(plan('2026-12-28T15:55:16Z', '2026-12-28T18:00:00Z')).toMatchObject({ due: false, dueSince: null, nextAt: '2026-12-29T16:00:00.000Z' });
+    // Asked at 07:58, before today's time: today's is already out.
+    expect(plan('2026-12-28T15:55:16Z', '2026-12-28T15:58:00Z')).toMatchObject({ due: false, nextAt: '2026-12-29T16:00:00.000Z' });
+    // Out at 23:00 the evening before (the same day in UTC): today's is still due.
+    expect(plan('2026-12-28T07:00:00Z', '2026-12-28T18:00:00Z')).toMatchObject({ due: true, dueSince: '2026-12-28T16:00:00.000Z' });
+    // The day after, it's due again.
+    expect(plan('2026-12-28T15:55:16Z', '2026-12-29T16:01:00Z').due).toBe(true);
+  });
 });

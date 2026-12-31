@@ -5,6 +5,7 @@ import {
   type ChatAskResponse,
   type ChatMediaResponse,
   type ChatPartialResponse,
+  type ChatTextResponse,
   type ChatUnreadResponse,
   type ChatSend,
   type ChatChangeResponse,
@@ -31,6 +32,7 @@ import {
   type SendMessageResponse,
   type AgentDetailResponse,
   type AgentsResponse,
+  type BlockedResponse,
   type AlertsResponse,
   type AssetCreateInput,
   type AssetFromFeedbackInput,
@@ -40,6 +42,8 @@ import {
   type AssetProjectResponse,
   type AssetStorageInput,
   type AssetStorageView,
+  type ArtifactEdit,
+  type ArtifactsResponse,
   type AssetsResponse,
   type TestRunsResponse,
   type ConnectorsResponse,
@@ -57,10 +61,18 @@ import {
   type AssetUpdateInput,
   type AssetVersionInput,
   type AssetWriteResponse,
+  type YouTubeUploadInput,
+  type YouTubeUploadRef,
+  type YouTubeUploadResponse,
+  type YouTubeView,
   type AlertSubscription,
   type AlertSubscriptionInput,
   type ApiError,
   type CalendarInput,
+  type RetroKind,
+  type RetroResponse,
+  type RetroThemesResponse,
+  type RetrosResponse,
   type CalendarResponse,
   type CalendarWriteResponse,
   type CloseManyFeedbackInput,
@@ -81,11 +93,25 @@ import {
   type ReleaseSettingsInput,
   type ReleaseSettingsRecord,
   type ReleaseSettingsResponse,
+  type EpicGameView,
+  type EpicLiveInput,
+  type EpicResponse,
+  type EpicSettingsInput,
+  type SteamGameView,
+  type SteamPromoteInput,
+  type SteamResponse,
+  type SteamSettingsInput,
+  type JevResponse,
+  type JevSettings,
+  type JevSettingsInput,
   type CreateKeyResponse,
   type HideAgentsResponse,
   type KeysResponse,
   type ProjectSettingsInput,
   type LoopDraftInput,
+  type TaskStartInput,
+  type TaskStartResponse,
+  type TaskStartsResponse,
   type LoopDraftResponse,
   type LoopDraftsResponse,
   type ProjectSettingsRecord,
@@ -99,6 +125,7 @@ import {
   type LoopRunDetailResponse,
   type LoopUpdateInput,
   type LoopCadenceAllResponse,
+  type LoopApproveAllResponse,
   type LoopSetAllInput,
   type LoopSetAllResponse,
   type LoopView,
@@ -110,6 +137,11 @@ import {
   type LockReviewAskInput,
   type LockReviewsResponse,
   type LockReviewSuggestionInput,
+  type TokenPartsResponse,
+  type TokenReview,
+  type TokenReviewAskInput,
+  type TokenReviewsResponse,
+  type TokenReviewSuggestionInput,
   type TestReview,
   type TestReviewAskInput,
   type TestReviewsResponse,
@@ -131,7 +163,10 @@ import {
   type ResolvePermissionResponse,
   type TaskDetailResponse,
   type TaskMediaResponse,
+  type Task,
   type TaskEffortResponse,
+  type TaskRateInput,
+  type AcceptedSuggestionsResponse,
   type TaskCommentInput,
   type TaskCommentResponse,
   type TaskProject,
@@ -313,6 +348,8 @@ async function send<T>(path: string, { method = 'GET', body, signal }: RequestOp
 export const api = {
   me: (signal?: AbortSignal) => request<MeResponse>('/me', { signal }),
   agents: (days: number, signal?: AbortSignal) => request<AgentsResponse>(`/agents?days=${days}`, { signal }),
+  /** The sessions stopped on a prompt, waiting on you (hooks/useBlocked.tsx loads it for every page). */
+  blocked: (signal?: AbortSignal) => request<BlockedResponse>('/agents/blocked', { signal }),
   agent: (id: string, signal?: AbortSignal) =>
     request<AgentDetailResponse>(`/agent?${new URLSearchParams({ id }).toString()}`, { signal }),
   reporting: (days: number, signal?: AbortSignal) => request<ReportingResponse>(`/reporting?days=${days}`, { signal }),
@@ -331,6 +368,15 @@ export const api = {
   saveProjectSettings: (input: ProjectSettingsInput) => request<{ settings: ProjectSettingsRecord }>('/projects/settings', { method: 'POST', body: input }),
   releaseSettings: (signal?: AbortSignal) => request<ReleaseSettingsResponse>('/releases/settings', { signal }),
   saveReleaseSettings: (input: ReleaseSettingsInput) => request<{ settings: ReleaseSettingsRecord | null }>('/releases/settings', { method: 'POST', body: input }),
+  /** What Steam has live on staging and for players, for each game set up for it. */
+  steam: (signal?: AbortSignal) => request<SteamResponse>('/releases/steam', { signal }),
+  // The Steam changes carry a signal, so they're never kept offline: a promotion sent hours later could surprise players.
+  saveSteamSettings: (input: SteamSettingsInput) => request<{ ok: true }>('/releases/steam/settings', { method: 'POST', body: input, signal: new AbortController().signal }),
+  promoteSteam: (input: SteamPromoteInput) => request<SteamGameView>('/releases/steam/promote', { method: 'POST', body: input, signal: new AbortController().signal }),
+  stopSteamWait: (game: string) => request<SteamGameView>('/releases/steam/stop', { method: 'POST', body: { game }, signal: new AbortController().signal }),
+  epic: (signal?: AbortSignal) => request<EpicResponse>('/releases/epic', { signal }),
+  saveEpicSettings: (input: EpicSettingsInput) => request<{ ok: true }>('/releases/epic/settings', { method: 'POST', body: input, signal: new AbortController().signal }),
+  markEpicLive: (input: EpicLiveInput) => request<EpicGameView>('/releases/epic/live', { method: 'POST', body: input, signal: new AbortController().signal }),
   releasePlan: (game: string, signal?: AbortSignal) => request<ReleasePlan>(`/releases/plan?${new URLSearchParams({ game }).toString()}`, { signal }),
   /** Request one now: a High priority release task for the game, and its lead loop asked. */
   requestRelease: (game: string) => request<ReleaseRequestResponse>('/releases/request', { method: 'POST', body: { game } }),
@@ -370,6 +416,8 @@ export const api = {
   addChatMedia: (project: string, file: File, contentType: string) =>
     request<ChatMediaResponse>(`/chat/media?${new URLSearchParams({ project, name: file.name }).toString()}`, {}, { bytes: file, contentType }),
   /** Has the question waiting in the cloud answered: returns when it is (up to about 40 seconds). */
+  /** A long message's whole text (its thread has only the start). */
+  chatText: (project: string, id: string) => request<ChatTextResponse>(`/chat/text?${new URLSearchParams({ project, id }).toString()}`).then((r) => r.text),
   /** Chats with an answer not read yet, for the tab's badge. */
   unreadChats: (signal?: AbortSignal) => request<ChatUnreadResponse>('/chat/unread', { signal }),
   /** The person read the thread: the tab's badge counts again. */
@@ -383,6 +431,8 @@ export const api = {
   setChatKey: (key: string) => request<{ cloud: ChatCloud }>('/chat/key', { method: 'POST', body: { key } }),
   /** Turns chat capabilities on or off; only those given change. */
   setChatSettings: (capabilities: ChatSettingsInput['capabilities']) => request<{ settings: ChatSettings }>('/chat/settings', { method: 'POST', body: { capabilities } }),
+  /** Turns "Auto-add tasks" on or off. */
+  setChatAutoTasks: (autoTasks: boolean) => request<{ settings: ChatSettings }>('/chat/settings', { method: 'POST', body: { autoTasks } }),
   /** Applies or dismisses a change an answer proposed. */
   actOnChatChange: (input: ChatChangeInput) => request<ChatChangeResponse>('/chat/change', { method: 'POST', body: input }),
   /** Stops the question waiting; the queued messages come back, for the input box. */
@@ -390,6 +440,8 @@ export const api = {
   /** Rewrites a question: the chat goes back to it and asks again. */
   editChat: (input: ChatEditInput) => request<ChatAskResponse>('/chat/edit', { method: 'POST', body: input }),
   unqueueChat: (project: string, thread: string, id: string) => request<{ thread: ChatThread }>('/chat/unqueue', { method: 'POST', body: { project, thread, id } }),
+  /** Sends a queued message now: it joins the question waiting, for one answer. */
+  sendQueuedChat: (project: string, thread: string, id: string) => request<ChatAskResponse>('/chat/send-queued', { method: 'POST', body: { project, thread, id } }),
   deleteChat: (project: string, thread: string) => request<{ ok: true }>('/chat/delete', { method: 'POST', body: { project, thread } }),
   feedback: (signal?: AbortSignal) => request<FeedbackListResponse>('/feedback', { signal }),
   /** With tasks, the tasks their change notes name too, for the Releases tab's links. */
@@ -408,6 +460,13 @@ export const api = {
   assets: (signal?: AbortSignal) => request<AssetsResponse>('/assets', { signal }),
   /** The test runs agents made in the last `days` days, newest first (the Tests tab). */
   testRuns: (days: number, signal?: AbortSignal) => request<TestRunsResponse>(`/tests?days=${days}`, { signal }),
+  /** The Artifacts tab: every Claude artifact agents published, the latest first. */
+  artifacts: (signal?: AbortSignal) => request<ArtifactsResponse>('/artifacts', { signal }),
+  /** Hides an artifact or shows it again, or says which project it's for. */
+  editArtifact: (edit: ArtifactEdit) => request<{ ok: true }>('/artifacts/edit', { method: 'POST', body: edit }),
+  /** Comments on an artifact: each goes to the agent that made it, with a task to update it. Drafts are held open for their pictures. */
+  addArtifactComments: (url: string, notes: string[], draft = false) =>
+    request<ReleaseNotesResponse>('/artifacts/comments', { method: 'POST', body: { url, notes, ...(draft ? { draft: true } : {}) } }),
   /** The Connectors tab: every PC's skills, plugins and MCP servers, their uses over `days`, the owner's reviews. */
   connectors: (days: number, signal?: AbortSignal) => request<ConnectorsResponse>(`/connectors?days=${days}`, { signal }),
   connectorSource: (key: string, project: string | null, signal?: AbortSignal) =>
@@ -447,8 +506,22 @@ export const api = {
   saveAssetStorage: (input: AssetStorageInput) => request<AssetStorageView>('/assets/storage', { method: 'POST', body: input }),
   /** Reads the Drive folder now, for files added there. */
   syncDrive: () => request<AssetStorageView>('/assets/drive/sync', { method: 'POST', body: {} }),
+  /** The YouTube channel videos go to. */
+  youtube: (signal?: AbortSignal) => request<YouTubeView>('/assets/youtube', { signal }),
+  // The YouTube changes carry a signal, so they're never kept offline: a video published hours later could surprise.
+  disconnectYouTube: () => request<YouTubeView>('/assets/youtube/disconnect', { method: 'POST', body: {}, signal: new AbortController().signal }),
+  startYouTubeUpload: (input: YouTubeUploadInput) => request<YouTubeUploadResponse>('/assets/youtube/upload', { method: 'POST', body: input, signal: new AbortController().signal }),
+  /** Sends the next part of an upload; call it until done. */
+  sendYouTubePart: (ref: YouTubeUploadRef) => request<YouTubeUploadResponse>('/assets/youtube/part', { method: 'POST', body: ref, signal: new AbortController().signal }),
+  stopYouTubeUpload: (ref: YouTubeUploadRef) => request<YouTubeUploadResponse>('/assets/youtube/stop', { method: 'POST', body: ref, signal: new AbortController().signal }),
   /** Keeps a feedback request's file as an asset (once: a second call answers the same asset). */
   assetFromFeedback: (input: AssetFromFeedbackInput) => request<AssetWriteResponse>('/assets/from-feedback', { method: 'POST', body: input }),
+  retros: (signal?: AbortSignal) => request<RetrosResponse>('/retros', { signal }),
+  decideRetro: (retro: string, item: string, action: 'approve' | 'reject', note?: string) =>
+    request<RetroResponse>('/retros/decide', { method: 'POST', body: { retro, item, action, ...(note ? { note } : {}) } }),
+  decideRetroTheme: (themes: string, theme: string, action: 'approve' | 'reject', note?: string) =>
+    request<RetroThemesResponse>('/retros/themes/decide', { method: 'POST', body: { themes, theme, action, ...(note ? { note } : {}) } }),
+  addRetroItem: (input: { loop: string; day: string; kind: RetroKind; text: string }) => request<RetroResponse>('/retros/item', { method: 'POST', body: input }),
   calendar: (signal?: AbortSignal) => request<CalendarResponse>('/calendar', { signal }),
   createCalendarEvent: (input: CalendarInput) => request<CalendarWriteResponse>('/calendar', { method: 'POST', body: input }),
   endCalendarEvent: (id: string, cancel: boolean) => request<CalendarWriteResponse>('/calendar/end', { method: 'POST', body: { id, cancel } }),
@@ -458,6 +531,19 @@ export const api = {
   askLockReview: (input: LockReviewAskInput) => request<LockReviewsResponse & { review: LockReview; delivery: string }>('/locks/review', { method: 'POST', body: input }),
   cancelLockReview: (project: string, review: string) => request<LockReviewsResponse>('/locks/review-cancel', { method: 'POST', body: { project, review } }),
   lockReviewSuggestion: (input: LockReviewSuggestionInput) => request<LockReviewsResponse & { delivery: string }>('/locks/review-suggestion', { method: 'POST', body: input }),
+  tokenParts: (q: { days: number; minutes: number; project: string | null; model: string | null }, signal?: AbortSignal) =>
+    request<TokenPartsResponse>(
+      `/reporting/tokens?${new URLSearchParams({ days: String(q.days), minutes: String(q.minutes), ...(q.project ? { project: q.project } : {}), ...(q.model ? { model: q.model } : {}) })}`,
+      { signal },
+    ),
+  tokenReviews: (project: string, days: number | null, signal?: AbortSignal) =>
+    request<TokenReviewsResponse>(`/tokens/reviews?${new URLSearchParams({ project, ...(days ? { days: String(days) } : {}) })}`, { signal }),
+  /** Every suggestion accepted from token reviews, with the tokens before and after. */
+  acceptedSuggestions: (project: string | null, signal?: AbortSignal) =>
+    request<AcceptedSuggestionsResponse>(`/tokens/accepted${project ? `?${new URLSearchParams({ project })}` : ''}`, { signal }),
+  askTokenReview: (input: TokenReviewAskInput) => request<TokenReviewsResponse & { review: TokenReview; delivery: string }>('/tokens/review', { method: 'POST', body: input }),
+  cancelTokenReview: (project: string, review: string) => request<TokenReviewsResponse>('/tokens/review-cancel', { method: 'POST', body: { project, review } }),
+  tokenReviewSuggestion: (input: TokenReviewSuggestionInput) => request<TokenReviewsResponse & { delivery: string }>('/tokens/review-suggestion', { method: 'POST', body: input }),
   testReviews: (project: string, signal?: AbortSignal) => request<TestReviewsResponse>(`/tests/reviews?${new URLSearchParams({ project })}`, { signal }),
   askTestReview: (input: TestReviewAskInput) => request<TestReviewsResponse & { review: TestReview; delivery: string }>('/tests/review', { method: 'POST', body: input }),
   cancelTestReview: (project: string, review: string) => request<TestReviewsResponse>('/tests/review-cancel', { method: 'POST', body: { project, review } }),
@@ -466,7 +552,7 @@ export const api = {
   loopRun: (loop: string, run: string, signal?: AbortSignal) =>
     request<LoopRunDetailResponse>(`/loops/run?loop=${encodeURIComponent(loop)}&run=${encodeURIComponent(run)}`, { signal }),
   /** Edits a loop's instructions, asks for another cadence, or pauses it. Only what's given changes. */
-  updateLoop: (id: string, change: Omit<LoopUpdateInput, 'id'>) => request<{ loop: LoopView }>('/loops/update', { method: 'POST', body: { id, ...change } }),
+  updateLoop: (id: string, change: Omit<LoopUpdateInput, 'id'>) => request<{ loop: LoopView; delivery?: string }>('/loops/update', { method: 'POST', body: { id, ...change } }),
   /** One cadence for every loop of a project. */
   setProjectCadence: (project: string, cadenceSeconds: number) => request<LoopCadenceAllResponse>('/loops/cadence', { method: 'POST', body: { project, cadenceSeconds } }),
   setAllLoops: (change: LoopSetAllInput) => request<LoopSetAllResponse>('/loops/set-all', { method: 'POST', body: change }),
@@ -482,12 +568,16 @@ export const api = {
   cancelLoopReview: (id: string, review: string) => request<{ loop: LoopView }>('/loops/review-cancel', { method: 'POST', body: { id, review } }),
   reviewSuggestion: (input: LoopReviewSuggestionInput) =>
     request<{ loop: LoopView; reviews: LoopReview[]; delivery: string }>('/loops/review-suggestion', { method: 'POST', body: input }),
+  /** Approves every review suggestion still waiting on these loops. */
+  approveAllSuggestions: (ids: string[]) => request<LoopApproveAllResponse>('/loops/approve-suggestions', { method: 'POST', body: { ids } }),
   /**
    * Resumes a loop whose session is gone; with restart, one still open is ended between runs and
    * reopened (to take its settings); with force too, now, whatever it's doing.
    */
   resumeLoop: (id: string, cancel = false, restart = false, force = false) =>
     request<{ loop: LoopView }>('/loops/resume', { method: 'POST', body: { id, ...(cancel ? { cancel } : {}), ...(restart ? { restart } : {}), ...(restart && force ? { force } : {}) } }),
+  /** Closes a loop's session, whatever it's doing (or, with wait, once its run is over), and starts the loop in a new one. */
+  restartLoopFresh: (id: string, wait = false) => request<{ loop: LoopView }>('/loops/resume', { method: 'POST', body: { id, fresh: true, ...(wait ? {} : { force: true }) } }),
   /** Asks a loop's session, waiting between runs, to start its next run now. */
   runLoopNow: (id: string) => request<{ loop: LoopView; delivery: string }>('/loops/run-now', { method: 'POST', body: { id } }),
   deleteLoop: (id: string) => request<{ ok: true }>('/loops/delete', { method: 'POST', body: { id } }),
@@ -508,9 +598,18 @@ export const api = {
   taskByKey: (project: string, key: string, signal?: AbortSignal) =>
     request<TaskDetailResponse>(`/tasks/item?${new URLSearchParams({ project, key }).toString()}`, { signal }),
   /** The agent time of the tasks done in the last `days` days (at most TASK_EFFORT_MAX_DAYS). */
+  /** Reporting's Jev tab: its switches, and what Jev and Claude decided. */
+  jev: (days: number, signal?: AbortSignal) => request<JevResponse>(`/jev?days=${days}`, { signal }),
+  saveJevSettings: (input: JevSettingsInput) => request<{ settings: JevSettings }>('/jev/settings', { method: 'POST', body: input }),
   taskEffort: (days: number, signal?: AbortSignal) => request<TaskEffortResponse>(`/tasks/effort?days=${days}`, { signal }),
   /** Adds a task, or changes the one with this project and key. Only what's given changes. */
   saveTask: (input: TaskInput) => request<TaskWriteResponse>('/tasks', { method: 'POST', body: input }),
+  /** Your rating of how a finished task came out; null takes it back. */
+  rateTask: (input: TaskRateInput) => request<{ task: Task }>('/tasks/rate', { method: 'POST', body: input }),
+  /** The task's latest start in a session of its own, and the PCs that can start it. */
+  taskStarts: (id: string, signal?: AbortSignal) => request<TaskStartsResponse>(`/tasks/start?${new URLSearchParams({ id })}`, { signal }),
+  /** Start task: a PC opens a new session for it, past the loops. */
+  startTask: (input: TaskStartInput) => request<TaskStartResponse>('/tasks/start', { method: 'POST', body: input }),
   deleteTask: (id: string) => request<{ ok: true }>('/tasks/delete', { method: 'POST', body: { id } }),
   moveTask: (id: string, project: string) => request<TaskMoveResponse>('/tasks/move', { method: 'POST', body: { id, project } }),
   /** Attaches a picture to a task (one pasted into a new task). */
@@ -577,6 +676,7 @@ export function feedbackMediaUrl(feedbackId: string, mediaId: string): string {
 
 /** Where the browser goes to allow Google Drive; Google sends it back to Settings. */
 export const DRIVE_CONNECT_URL = `${API_BASE}/assets/drive/connect`;
+export const YOUTUBE_CONNECT_URL = `${API_BASE}/assets/youtube/connect`;
 
 /**
  * An asset's file, for <img>, <video> or <audio>, or a download. The API sends the browser on to

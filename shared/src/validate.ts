@@ -1,13 +1,17 @@
 // Validation for what agents send. Errors are one line an agent can act on (R-05).
 // Small mistakes that lose nothing important (too long, unknown fields) are warnings.
 
+import { readSessionStart } from './startup';
+import { TASK_LEVELS, type TaskLevel } from './taskLevel';
 import type { ProjectSettingsAck } from './projectSettings';
 import { readTestRuns } from './testRuns';
+import { readArtifacts } from './artifacts';
 import { readConnectorUses } from './connectors';
 import { readClaudeCodeState } from './claudeReleases';
 import { lockPeriodDays, type LockGroup, type LockLabelInput } from './locks';
 import { LOCK_REVIEW_KINDS, LOCK_REVIEW_LIMITS, LOCK_REVIEW_QUESTIONS, type LockReviewAnswer, type LockReviewAnswerInput, type LockReviewAskInput, type LockReviewLaunchInput, type LockReviewQuestionId, type LockReviewSuggestion, type LockReviewSuggestionInput } from './lockReview';
-import { checkLoopRunSettings } from './loopRunSettings';
+import { checkLoopIdleSettings } from './loopIdle';
+import { checkEffortPair, checkLoopRunSettings } from './loopRunSettings';
 import { MAIN_SUBSCRIPTION, SUBSCRIPTION_ID, checkUsageReport, type SubscriptionUsageReport } from './subscriptions';
 import {
   LOOP_JOB_REASON_LENGTH,
@@ -109,6 +113,8 @@ import {
   type TaskReviewSuggestionInput,
 } from './taskReview';
 import { TASK_COMMIT_LIMITS, type TaskCommitFile, type TaskCommitInput, type TaskCommitsInput } from './taskCommits';
+import { TOKEN_REVIEW_KINDS, TOKEN_REVIEW_LIMITS, TOKEN_REVIEW_QUESTIONS, type TokenReviewAnswer, type TokenReviewAnswerInput, type TokenReviewAskInput, type TokenReviewLaunchInput, type TokenReviewQuestionId, type TokenReviewSuggestion, type TokenReviewSuggestionInput } from './tokenReview';
+import { CONTEXT_LABELS, TOKEN_BREAKDOWN_LIMITS, TOKEN_SOURCE, emptyBands, type TokenBreakdown } from './tokenBreakdown';
 import { TEST_REVIEW_KINDS, TEST_REVIEW_LIMITS, TEST_REVIEW_QUESTIONS, type TestReviewAnswer, type TestReviewAnswerInput, type TestReviewAskInput, type TestReviewLaunchInput, type TestReviewQuestionId, type TestReviewSuggestion, type TestReviewSuggestionInput } from './testReview';
 
 export type Result<T> = { ok: true; value: T; warnings: string[] } | { ok: false; error: string };
@@ -400,6 +406,7 @@ export function validateReport(body: unknown): Result<ReportInput> {
     const usage = rawUsage === undefined || rawUsage === null ? undefined : readUsage(rawUsage);
     const rawManager = r.get('managerUsage');
     const managerUsage = rawManager === undefined || rawManager === null ? undefined : readManagerUsage(rawManager);
+    const breakdown = readBreakdown(r.get('breakdown'));
     const rawEngine = r.get('engine');
     let engine: ReportInput['engine'];
     if (rawEngine && typeof rawEngine === 'object' && !Array.isArray(rawEngine)) {
@@ -412,9 +419,12 @@ export function validateReport(body: unknown): Result<ReportInput> {
     const tests = rawTests === undefined || rawTests === null ? undefined : readTestRuns(rawTests, r.warnings, new Date().toISOString());
     const rawConnectors = r.get('connectors');
     const connectors = rawConnectors === undefined || rawConnectors === null ? undefined : readConnectorUses(rawConnectors, r.warnings);
+    const rawArtifacts = r.get('artifacts');
+    const artifacts = rawArtifacts === undefined || rawArtifacts === null ? undefined : readArtifacts(rawArtifacts, r.warnings, new Date().toISOString());
     const link = r.optionalLink('link');
     const rawPermission = r.optionalObject('permission');
     const permission = rawPermission ? readPermission(rawPermission) : undefined;
+    const permissionOver = r.optionalString('permissionOver', 64);
     const details = { ...(r.optionalObject('details') ?? {}) };
     const lostAfterSeconds = r.optionalInt('lostAfterSeconds', 30, 7 * 24 * 3600);
     const instructionsVersion = r.optionalInt('instructionsVersion', 1, 10_000);
@@ -442,13 +452,23 @@ export function validateReport(body: unknown): Result<ReportInput> {
     if (loopEnd && loop !== undefined) value.loopEnd = loopEnd;
     if (usage?.length) value.usage = usage;
     if (managerUsage && (managerUsage.requests > 0 || managerUsage.sources.length > 0)) value.managerUsage = managerUsage;
+    if (breakdown.length && value.usage) value.breakdown = breakdown;
     if (engine) value.engine = engine;
+    // Never a reason to refuse a report: what isn't right is left out.
+    const context = r.get('context');
+    if (isTokens(context)) value.context = context;
+    const start = readSessionStart(r.get('start'));
+    if (start) value.start = start;
+    const compactions = readCompactions(r.get('compactions'));
+    if (compactions.length) value.compactions = compactions;
     if (tests?.length) value.tests = tests;
     if (connectors?.length) value.connectors = connectors;
+    if (artifacts?.length) value.artifacts = artifacts;
     const work = readWork(r.get('work'));
     if (work) value.work = work;
     if (link !== undefined) value.link = link;
     if (permission !== undefined) value.permission = permission;
+    if (permissionOver) value.permissionOver = permissionOver;
     if (lostAfterSeconds !== undefined) value.lostAfterSeconds = lostAfterSeconds;
     if (instructionsVersion !== undefined) value.instructionsVersion = instructionsVersion;
     if (at !== undefined) value.at = at;
@@ -484,6 +504,7 @@ export function validateHeartbeat(body: unknown): Result<HeartbeatInput> {
     const signInRaw = r.get('signIn');
     const signIn = typeof signInRaw === 'string' && /^[a-f0-9]{16}$/.test(signInRaw) ? signInRaw : undefined;
     const claudeCode = readClaudeCodeState(r.get('claudeCode'));
+    const jev = r.optionalBool('jev');
     const extra = r.unknownKeys();
     if (extra.length) r.warnings.push(`Unknown field(s) ${extra.join(', ')} were ignored`);
     const value: HeartbeatInput = { machine, kind, agentIds: [...new Set(agentIds)] };
@@ -495,6 +516,7 @@ export function validateHeartbeat(body: unknown): Result<HeartbeatInput> {
     if (tokens) value.tokens = tokens;
     if (signIn) value.signIn = signIn;
     if (claudeCode) value.claudeCode = claudeCode;
+    if (jev !== undefined) value.jev = jev;
     if (test !== undefined) value.test = test;
     return value;
   });
@@ -1107,6 +1129,7 @@ export function validateLoopRun(body: unknown): Result<LoopRunInput> {
     if (status) value.status = status;
     const test = r.optionalBool('test');
     if (test !== undefined) value.test = test;
+    if (r.optionalBool('wake')) value.wake = true;
     ignoreExtra(r);
     return value;
   });
@@ -1205,6 +1228,11 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
       if (!checked.ok) throw new Invalid(checked.error);
       value.runSettings = checked.value;
     }
+    if (r.get('effortTest') !== undefined) {
+      const checked = checkEffortPair(r.get('effortTest'));
+      if (!checked.ok) throw new Invalid(checked.error);
+      value.effortTest = checked.value;
+    }
     const auto = r.optionalBool('autoCadence');
     if (auto !== undefined) value.autoCadence = auto;
     const subscription = r.get('subscription');
@@ -1214,6 +1242,11 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
     }
     const lead = r.optionalBool('lead');
     if (lead !== undefined) value.lead = lead;
+    if (r.get('idleSettings') !== undefined) {
+      const checked = checkLoopIdleSettings(r.get('idleSettings'));
+      if (!checked.ok) throw new Invalid(checked.error);
+      value.idleSettings = checked.value;
+    }
     if (
       value.instructions === undefined &&
       value.cadenceSeconds === undefined &&
@@ -1221,11 +1254,13 @@ export function validateLoopUpdate(body: unknown): Result<LoopUpdateInput> {
       value.title === undefined &&
       value.summary === undefined &&
       value.runSettings === undefined &&
+      value.effortTest === undefined &&
       auto === undefined &&
       value.subscription === undefined &&
-      lead === undefined
+      lead === undefined &&
+      value.idleSettings === undefined
     ) {
-      throw new Invalid('Give instructions, cadenceSeconds, paused, title, summary, runSettings, autoCadence, subscription or lead');
+      throw new Invalid('Give instructions, cadenceSeconds, paused, title, summary, runSettings, effortTest, autoCadence, subscription, lead or idleSettings');
     }
     return value;
   });
@@ -1266,9 +1301,16 @@ export function validateLoopSetAll(body: unknown): Result<LoopSetAllInput> {
     }
     const paused = r.optionalBool('paused');
     if (paused !== undefined) value.paused = paused;
+    const idleStop = r.optionalBool('idleStop');
+    if (idleStop !== undefined) value.idleStop = idleStop;
     if (r.optionalBool('restart')) value.restart = true;
-    if (value.cadenceSeconds === undefined && value.model === undefined && value.effort === undefined && value.paused === undefined && !value.restart) {
-      throw new Invalid('Give at least one of cadenceSeconds, model, effort, paused or restart');
+    const all = r.get('restartAll');
+    if (all !== undefined && all !== null) {
+      if (all !== 'now' && all !== 'after-run') throw new Invalid('restartAll must be now or after-run');
+      value.restartAll = all;
+    }
+    if (value.cadenceSeconds === undefined && value.model === undefined && value.effort === undefined && value.paused === undefined && value.idleStop === undefined && !value.restart && !value.restartAll) {
+      throw new Invalid('Give at least one of cadenceSeconds, model, effort, paused, idleStop, restart or restartAll');
     }
     return value;
   });
@@ -1356,6 +1398,8 @@ function reviewSuggestions(raw: unknown, warnings: string[]): LoopReviewSuggesti
   return reviewList(raw, 'suggestions', LIMITS.loopReviewSuggestions, warnings).map((obj, i) => {
     const at = `answer.suggestions[${i}]`;
     const out: LoopReviewSuggestion = { text: reviewText(obj.text, `${at}.text`, warnings) };
+    const title = optionalReviewText(obj.title, `${at}.title`, warnings);
+    if (title) out.title = title.slice(0, 80);
     const why = optionalReviewText(obj.why, `${at}.why`, warnings);
     if (why) out.why = why;
     const saves = optionalReviewText(obj.saves, `${at}.saves`, warnings);
@@ -1611,13 +1655,19 @@ function taskFields(r: Reader, value: TaskInput): TaskInput {
     if (!parsed) throw new Invalid(`${r.where('points')} must be effort points: ${TASK_POINTS.join(', ')}`);
     value.points = parsed;
   }
+  const level = r.get('level');
+  if (level === null || level === '') value.level = null;
+  else if (level !== undefined) {
+    if (!(TASK_LEVELS as readonly unknown[]).includes(level)) throw new Invalid(`${r.where('level')} must be one of ${TASK_LEVELS.join(', ')}, or null for the suggested one`);
+    value.level = level as TaskLevel;
+  }
   const commitUrl = r.optionalString('commitUrl', TASK_LIMITS.commitUrlLength);
   if (commitUrl !== undefined) {
     const url = commitUrl?.trim() || null;
     if (url && !/^https?:\/\/\S+$/i.test(url)) throw new Invalid(`${r.where('commitUrl')} must be an http(s) link`);
     value.commitUrl = url;
   }
-  for (const field of ['relate', 'unrelate'] as const) {
+  for (const field of ['relate', 'unrelate', 'depend', 'undepend'] as const) {
     const raw = r.get(field);
     if (raw === undefined || raw === null) continue;
     const list = typeof raw === 'string' ? raw.split(/[\s,]+/).filter(Boolean) : raw;
@@ -1754,6 +1804,11 @@ export function validateTaskPoints(body: unknown): Result<TaskPointsInput> {
       points[normalizeTaskKey(key)] = parsed;
     }
     const value: TaskPointsInput = { project, points };
+    const levels = r.get('levels');
+    if (isObject(levels)) {
+      value.levels = {};
+      for (const [key, v] of Object.entries(levels)) if (TASK_KEY.test(key.trim()) && (TASK_LEVELS as readonly unknown[]).includes(v)) value.levels[normalizeTaskKey(key)] = v as TaskLevel;
+    }
     if (r.optionalBool('guessed')) value.guessed = true;
     const agentId = r.optionalString('agentId', LIMITS.idLength)?.trim();
     if (agentId) value.agentId = agentId;
@@ -2114,6 +2169,97 @@ export function validateTestReviewSuggestion(body: unknown): Result<TestReviewSu
   }));
 }
 
+function tokenReviewAnswer(raw: Record<string, unknown>, warnings: string[]): TokenReviewAnswer {
+  return {
+    summary: reviewText(raw.summary, 'answer.summary', warnings),
+    working: reviewItems(raw.working, 'working', warnings),
+    notWorking: reviewItems(raw.notWorking, 'notWorking', warnings),
+    issues: reviewItems(raw.issues, 'issues', warnings, true),
+    suggestions: reviewList(raw.suggestions, 'suggestions', LIMITS.loopReviewSuggestions, warnings).map((obj, i) => {
+      const at = `answer.suggestions[${i}]`;
+      const out: TokenReviewSuggestion = { text: reviewText(obj.text, `${at}.text`, warnings) };
+      const why = optionalReviewText(obj.why, `${at}.why`, warnings);
+      if (why) out.why = why;
+      const saves = optionalReviewText(obj.saves, `${at}.saves`, warnings);
+      if (saves) out.saves = saves.slice(0, 200);
+      const effort = oneOfOr(obj.effort, LOOP_REVIEW_EFFORTS);
+      if (effort) out.effort = effort;
+      const kind = oneOfOr(obj.kind, TOKEN_REVIEW_KINDS);
+      if (kind) out.kind = kind;
+      if (Array.isArray(obj.loops)) {
+        const loops = obj.loops.filter((n): n is string => typeof n === 'string' && n.trim().length > 0 && n.length <= LIMITS.loopNameLength).map((n) => n.trim());
+        if (loops.length) out.loops = [...new Set(loops)].slice(0, 10);
+      }
+      const refs = reviewRefs(obj.refs, at, warnings);
+      if (refs) out.refs = refs;
+      const undoes = typeof obj.undoes === 'string' ? obj.undoes.trim().slice(0, 20) : '';
+      if (undoes) out.undoes = undoes;
+      return out;
+    }),
+    answers: reviewList(raw.answers, 'answers', 30, warnings).map((a, i) => {
+      const at = `answer.answers[${i}]`;
+      const out: TokenReviewAnswer['answers'][number] = { question: reviewText(a.question, `${at}.question`, warnings), answer: reviewText(a.answer, `${at}.answer`, warnings) };
+      const refs = reviewRefs(a.refs, at, warnings);
+      if (refs) out.refs = refs;
+      return out;
+    }),
+  };
+}
+
+export function validateTokenReviewAsk(body: unknown): Result<TokenReviewAskInput> {
+  return run(body, "a review of a project's token usage", (r) => {
+    const known = TOKEN_REVIEW_QUESTIONS.map((q) => q.id) as string[];
+    const questions = r.get('questions') === undefined ? [] : r.array('questions');
+    for (const q of questions) {
+      if (typeof q !== 'string' || !known.includes(q)) throw new Invalid(`questions must be from: ${known.join(', ')}`);
+    }
+    const value: TokenReviewAskInput = { project: taskProject(r, true)!, questions: [...new Set(questions as TokenReviewQuestionId[])] };
+    const extra = r.optionalString('extra', TOKEN_REVIEW_LIMITS.extraLength)?.trim();
+    if (extra) value.extra = extra;
+    const days = r.optionalInt('days', 1, 90);
+    if (days !== undefined) value.days = days;
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+/** With a machine key: the reviewer answers a project's token review, or gave up. */
+export function validateTokenReviewAnswer(body: unknown): Result<TokenReviewAnswerInput> {
+  return run(body, "the answer to a review of a project's token usage", (r) => {
+    const value: TokenReviewAnswerInput = { project: taskProject(r, true)!, review: r.requiredString('review', 64) };
+    const answer = r.optionalObject('answer');
+    if (answer) value.answer = tokenReviewAnswer(answer, r.warnings);
+    const failed = r.optionalString('failed', 2000, { truncate: true })?.trim();
+    if (failed) value.failed = failed;
+    Object.assign(value, reviewRunExtras(r));
+    ignoreExtra(r);
+    return value;
+  });
+}
+
+export function validateTokenReviewLaunch(body: unknown): Result<TokenReviewLaunchInput> {
+  return run(body, "the start of a review of a project's token usage", (r) => {
+    const value: TokenReviewLaunchInput = {
+      project: taskProject(r, true)!,
+      review: r.requiredString('review', 64),
+      machine: r.requiredString('machine', LIMITS.idLength),
+      status: r.oneOf('status', ['started', 'failed'] as const, true)!,
+    };
+    const reason = r.optionalString('reason', 500, { truncate: true })?.trim();
+    if (reason) value.reason = reason;
+    return value;
+  });
+}
+
+export function validateTokenReviewSuggestion(body: unknown): Result<TokenReviewSuggestionInput> {
+  return run(body, 'a token review suggestion', (r) => ({
+    project: taskProject(r, true)!,
+    review: r.requiredString('review', 64),
+    index: r.optionalInt('index', 0, LIMITS.loopReviewSuggestions - 1) ?? 0,
+    action: r.oneOf('action', ['do', 'skip', 'reset'] as const, true)!,
+  }));
+}
+
 export function validateTaskProjectComment(body: unknown): Result<TaskProjectCommentInput> {
   return run(body, 'a comment on a project', (r) => {
     const text = r.requiredString('text', TASK_REVIEW_LIMITS.commentLength).trim();
@@ -2138,6 +2284,29 @@ export function validateTaskProjectReply(body: unknown): Result<TaskProjectReply
   });
 }
 
+/** What a report's tokens were, per model. It never fails a report: what isn't one is dropped. */
+function readBreakdown(raw: unknown): TokenBreakdown[] {
+  if (!Array.isArray(raw)) return [];
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(1_000_000_000_000, Math.round(v)) : 0);
+  const out: TokenBreakdown[] = [];
+  for (const b of raw.slice(0, LIMITS.usageModels)) {
+    if (!isObject(b) || typeof b.model !== 'string' || !b.model || b.model.length > LIMITS.nameLength) continue;
+    const bands = emptyBands();
+    if (Array.isArray(b.bands)) {
+      b.bands.slice(0, CONTEXT_LABELS.length).forEach((x: unknown, i: number) => {
+        if (isObject(x)) bands[i] = { requests: n(x.requests), tokens: n(x.tokens), cacheReads: n(x.cacheReads) };
+      });
+    }
+    const sources = (Array.isArray(b.sources) ? b.sources : []).slice(0, TOKEN_BREAKDOWN_LIMITS.sources).flatMap((s: unknown) =>
+      isObject(s) && typeof s.source === 'string' && TOKEN_SOURCE.test(s.source)
+        ? [{ source: s.source, calls: n(s.calls), written: n(s.written), added: n(s.added), reread: n(s.reread), largest: n(s.largest) }]
+        : [],
+    );
+    if (sources.length) out.push({ model: b.model, effort: typeof b.effort === 'string' && /^[a-z]{2,10}$/.test(b.effort) ? b.effort : null, requests: n(b.requests), bands, sources });
+  }
+  return out;
+}
+
 /** A report's steps, tool calls and tool errors; anything else is dropped. */
 function readWork(raw: unknown): import('./connectors').RequestWork | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -2145,4 +2314,13 @@ function readWork(raw: unknown): import('./connectors').RequestWork | null {
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(100_000, Math.round(v)) : 0);
   const work = { steps: n(r.steps), toolCalls: n(r.toolCalls), toolErrors: n(r.toolErrors) };
   return work.steps || work.toolCalls ? work : null;
+}
+
+const isTokens = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 10_000_000;
+
+function readCompactions(raw: unknown): NonNullable<ReportInput['compactions']> {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(-20).flatMap((c: { at?: unknown; from?: unknown; to?: unknown } | null) =>
+    c && typeof c.at === 'string' && !Number.isNaN(Date.parse(c.at)) && isTokens(c.from) ? [{ at: new Date(c.at).toISOString(), from: c.from, to: isTokens(c.to) ? c.to : null }] : [],
+  );
 }

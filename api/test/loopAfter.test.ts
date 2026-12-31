@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { OWNER_WRITE_HEADER, type CreateKeyResponse, type Loop, type LoopRunResponse, type LoopsResponse, type TokenUsage } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
-import { report } from '../src/handlers/ingest';
+import { heartbeat, report } from '../src/handlers/ingest';
+import { saveTask } from '../src/handlers/tasks';
 import { createKey } from '../src/handlers/keys';
-import { listLoops, startLoopRun } from '../src/handlers/loops';
+import { listLoops, startLoopRun, setLoopStatus } from '../src/handlers/loops';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
 
@@ -226,5 +227,94 @@ describe("what a loop's runs use after their requests", () => {
     expect(loop!.runs[0]!.managerReads).toEqual({ instructions: 45, 'loop run': 900 });
     expect(loop!.runs[0]!.manager).toBeUndefined();
     expect(loop!.runs[0]!.managerRequests).toBe(900);
+  });
+});
+
+describe('a helper that works on after its loop ended its turn', () => {
+  const status = (loop: string, name: string) => call(setLoopStatus, 'POST', '/api/v1/loops/status', { key, body: { loop, status: name } });
+  const helper = (state: string, id = 'helper') => send({ parentId: SESSION, name: id, state }, `${SESSION}/${id}`);
+
+  it('has the time it names counted on that run, until the last helper finishes', async () => {
+    const { stored } = await run();
+    await helper('working');
+    await helper('working', 'second');
+    tick(2);
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    expect((await status(stored.id, 'Build')).status).toBe(200);
+    tick(5);
+    // The PC's heartbeat lists the helpers too, so one that's quiet isn't taken for lost.
+    await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION, `${SESSION}/helper`, `${SESSION}/second`] } });
+    await helper('stopped', 'second');
+    tick(5);
+    await status(stored.id, 'Tests');
+    tick(4);
+    await helper('stopped');
+    tick(60);
+    const [loop] = await loops();
+    expect(loop!.status).toBeNull();
+    expect(loop!.runs[0]!.statusSeconds).toMatchObject({ Build: 600, Tests: 240 });
+  });
+
+  it('keeps that time on its own run when the next one starts first', async () => {
+    const { stored } = await run();
+    await helper('working');
+    tick(2);
+    await send({ loop: stored.id, state: 'idle', turn: 'end', loopEnd: { note: 'Handed it over', idle: false } });
+    await status(stored.id, 'Build');
+    tick(30);
+    await send({ state: 'working', turn: 'start' });
+    await run();
+    const [loop] = await loops();
+    expect(loop!.runs).toHaveLength(2);
+    expect(loop!.runs[1]!.statusSeconds).toMatchObject({ Build: 1800 });
+  });
+
+  it('has the tasks it finishes shown as the run\'s work, each once', async () => {
+    const { stored } = await run();
+    tick(2);
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    tick(30);
+    const done = (key_: string) => call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: key_, title: 'Softer rain', status: 'done', loop: stored.name } });
+    expect((await done('T-7')).status).toBe(201);
+    await done('T-7');
+    let [loop] = await loops();
+    expect(loop!.runs[0]).toMatchObject({ results: 1, afterResults: 1 });
+    expect(loop!.results[0]!.title).toBe('T-7: Softer rain');
+    // The report of its commit is the same work.
+    await send({ state: 'idle', result: { title: 'T-7: The rain is softer', summary: 'Done.' } });
+    [loop] = await loops();
+    expect(loop!.runs[0]).toMatchObject({ results: 1, afterResults: 1 });
+    expect(loop!.results.map((r) => r.title)).toEqual(['T-7: The rain is softer']);
+  });
+});
+
+describe('a session that dies in the middle of a run', () => {
+  const beat = (machine: string, agentIds: string[]) => call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine, kind: 'claude-code', agentIds } });
+
+  it('has its run closed at its last report once its PC says it is gone', async () => {
+    const { stored } = await run();
+    tick(5);
+    await send({ loop: stored.id, state: 'working', activity: 'Running tests' });
+    // A long command, or a helper at work: the session is alive, however quiet.
+    tick(90);
+    await beat('pc', [SESSION]);
+    expect((await loops())[0]!.runs[0]!.endedAt).toBeNull();
+    tick(9 * 60);
+    await beat('pc', []);
+    const [loop] = await loops();
+    expect(loop!.runs[0]!.endedAt).toBe('2026-12-07T12:05:00.000Z');
+    expect(loop!.days?.['2026-12-07']?.runSeconds).toBe(300);
+  });
+
+  it('has its run closed after half an hour without a sign of its PC', async () => {
+    const { stored } = await run();
+    tick(5);
+    await send({ loop: stored.id, state: 'working' });
+    tick(20);
+    await beat('other-pc', []);
+    expect((await loops())[0]!.runs[0]!.endedAt).toBeNull();
+    tick(15);
+    await beat('other-pc', []);
+    expect((await loops())[0]!.runs[0]!.endedAt).toBe('2026-12-07T12:05:00.000Z');
   });
 });

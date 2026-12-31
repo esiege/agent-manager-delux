@@ -17,6 +17,8 @@ import {
   connectorKey,
   readConnectorItems,
   type Agent,
+  projectStarts,
+  readStartupFiles,
   type ConnectorInventory,
   type ConnectorSource,
   type ConnectorNote,
@@ -56,7 +58,8 @@ export const addConnectorInventory: Handler = async (req, ctx) => {
   const machine = text(b, 'machine', 120) ?? key.name;
   const project = text(b, 'project', 200);
   const items = readConnectorItems(b.items, warnings);
-  const inv: ConnectorInventory = { id: hash(`${machine}\n${project ?? ''}`), machine, project, items, scannedAt: ctx.now().toISOString() };
+  const startup = readStartupFiles(b.startup);
+  const inv: ConnectorInventory = { id: hash(`${machine}\n${project ?? ''}`), machine, project, items, startup, scannedAt: ctx.now().toISOString() };
   await ctx.store.putConnectorInventory(inv);
   return ok({ ok: true, items: items.length, warnings });
 };
@@ -68,15 +71,19 @@ export const listConnectors: Handler = async (req, ctx) => {
   const days = Number.isFinite(raw) ? Math.min(CONNECTOR_USE_RETENTION_DAYS, Math.max(1, Math.round(raw))) : 30;
   const now = ctx.now();
   const since = new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10);
-  const [inventories, usage, notes, installs] = await Promise.all([
+  const week = new Date(now.getTime() - 7 * 86_400_000).toISOString();
+  const [inventories, usage, notes, installs, agents, loops] = await Promise.all([
     ctx.store.listConnectorInventories(),
     ctx.store.listConnectorUse(since),
     ctx.store.listConnectorNotes(),
     ctx.store.listConnectorInstalls(installsSince(now)),
+    ctx.store.listAgentsSeenSince(week),
+    ctx.store.listLoops(500),
   ]);
+  const loopInstructions = loops.flatMap((l) => (l.project && l.instructions && (l.lastRunAt ?? '') > week ? [{ project: l.project, loop: l.title?.trim() || l.name, chars: l.instructions.length }] : []));
   // A skill's text is fetched on its own (connectorSource): the list only says it's there.
   const lean = inventories.map((v) => ({ ...v, items: v.items.map(({ source, ...i }) => (source ? { ...i, hasSource: true } : i)) }));
-  const res: ConnectorsResponse = { now: now.toISOString(), inventories: lean, usage, notes, installs: installs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) };
+  const res: ConnectorsResponse = { now: now.toISOString(), inventories: lean, usage, notes, installs: installs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)), starts: projectStarts(agents), loopInstructions };
   return ok(res);
 };
 

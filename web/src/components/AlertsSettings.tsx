@@ -22,6 +22,7 @@ import { IconBell, IconPlus, IconRefresh, IconSend } from '@tabler/icons-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useAgentsFeed } from '../hooks/useAgentsFeed';
+import { canNotify, noticesOn, setNotices } from '../hooks/useBlocked';
 import { api } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
@@ -199,7 +200,7 @@ function DeleteModal({ target, onClose, onDeleted }: { target: AlertSubscription
     }
   };
   return (
-    <Modal opened={target !== null} onClose={onClose} title={<Text fw={600}>Delete {target?.name}?</Text>}>
+    <Modal className="am-confirm" opened={target !== null} onClose={onClose} title={<Text fw={600}>Delete {target?.name}?</Text>}>
       <Stack gap="md">
         <Text size="sm">Alerts stop going to this topic. The ntfy app keeps the topic until you remove it there.</Text>
         <Group justify="flex-end">
@@ -313,6 +314,22 @@ function SubscriptionCard({ sub, onEdit, onDelete, onChanged }: CardProps) {
   );
 }
 
+/** The browser's own notifications for sessions stopped on a prompt (hooks/useBlocked.tsx), in this browser. */
+function BrowserNotices() {
+  const [on, setOn] = useState(noticesOn);
+  if (!canNotify()) return null;
+  const denied = Notification.permission === 'denied';
+  return (
+    <Switch
+      label="Notify me in this browser when a session is stopped, waiting on you"
+      description={denied ? 'This browser blocks notifications from this site: allow them in its site settings first.' : 'After 1 minute, and once more after 10. The site has to be open in a tab.'}
+      checked={on}
+      disabled={denied}
+      onChange={(e) => void setNotices(e.currentTarget.checked).then(setOn)}
+    />
+  );
+}
+
 export function AlertsSettings() {
   const { data, error, refresh } = usePolling('alerts', loadAlerts, { intervalMs: null });
   const [editing, setEditing] = useState<Draft | null>(null);
@@ -329,6 +346,7 @@ export function AlertsSettings() {
           Add alert
         </Button>
       </Group>
+      <BrowserNotices />
       <Text size="sm" c="dimmed">
         Alerts go to your phone through{' '}
         <Anchor href="https://ntfy.sh" target="_blank" rel="noopener noreferrer" size="sm">

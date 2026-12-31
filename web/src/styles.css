@@ -51,6 +51,29 @@ html {
   display: none;
 }
 
+.am-nav-blocked {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  align-self: center;
+  margin-inline: 4px 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--mantine-color-orange-8);
+  color: var(--mantine-color-white);
+  font-size: var(--mantine-font-size-xs);
+  font-weight: 700;
+  line-height: 20px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.am-nav-blocked:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
 .am-nav-link {
   position: relative;
   flex: none;
@@ -205,6 +228,13 @@ html {
   margin: 0;
 }
 
+/* Mantine's dark inline-code background also lands on code in a block, where each line then looks selected. */
+.am-markdown pre code {
+  padding: 0;
+  background: none;
+  color: inherit;
+}
+
 .am-markdown table {
   display: block;
   overflow-x: auto;
@@ -219,6 +249,9 @@ html {
   position: absolute;
   top: 6px;
   right: 6px;
+  border-radius: var(--mantine-radius-sm);
+  /* Long lines scroll under the button. */
+  background: var(--mantine-color-default);
 }
 
 .am-code-block pre {
@@ -1270,18 +1303,49 @@ html {
   height: 40px;
 }
 
-.am-feedback-full {
-  max-width: min(90vw, 1600px);
-  /* The dialog's height, less its title and the zoom bar under the picture. */
-  max-height: calc(90vh - 130px);
-  max-height: calc(90dvh - 130px);
-  object-fit: contain;
-  display: block;
-}
-
 /* The full-size picture, with paging arrows over its sides. */
 .am-feedback-viewer {
   position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* The picture viewer: all of the screen, the picture's frame taking what the title and the zoom bar leave. */
+.am-viewer-dialog {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.am-viewer-head {
+  flex: none;
+  min-height: 0;
+  padding-block: 8px;
+}
+
+.am-viewer-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.am-viewer-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+}
+
+.am-viewer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.am-viewer-bar {
+  flex: none;
+  padding: 6px 12px calc(6px + env(safe-area-inset-bottom, 0px));
 }
 
 .am-feedback-viewer .am-feedback-page {
@@ -1456,6 +1520,11 @@ html {
 .am-feedback-step[data-tone='gray'] {
   background: var(--mantine-color-gray-light);
   color: var(--mantine-color-gray-light-color);
+}
+
+.am-feedback-step[data-tone='orange'] {
+  background: var(--mantine-color-orange-light);
+  color: var(--mantine-color-orange-light-color);
 }
 
 .am-feedback-step[data-tone='violet'] {
@@ -2800,6 +2869,8 @@ button.am-review-row:hover {
 
 /* A picture in the full-size viewer that zooms: scroll, pinch or click to zoom, drag to move it. */
 .am-zoom {
+  position: relative;
+  height: 100%;
   overflow: hidden;
   touch-action: none;
   cursor: zoom-in;
@@ -2815,6 +2886,10 @@ button.am-review-row:hover {
 }
 
 .am-zoom img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
   transform-origin: 0 0;
 }
 
@@ -2963,12 +3038,11 @@ button.am-review-row:hover {
     flex-wrap: wrap;
     row-gap: 8px;
   }
+  /* The words beside the chevron, and the small map under them, as wide as the panel. */
   .am-dispatch-mini {
-    width: 180px;
-    height: 60px;
-  }
-  .am-dispatch-text {
-    flex-basis: 100%;
+    order: 1;
+    width: 100%;
+    height: auto;
   }
   .am-dispatch-hint {
     display: none;
@@ -3125,6 +3199,11 @@ button.am-review-row:hover {
 .am-lead-count[data-zero] {
   opacity: 0.35;
 }
+/* Said in words only on a phone, where nothing hovers to explain the colors. */
+.am-lead-count-label,
+.am-lead-time {
+  display: none;
+}
 /* A loop's queue: a slot per task queued (orange when blocked), hollow for each place to fill. */
 .am-lead-queue {
   display: inline-flex;
@@ -3231,7 +3310,48 @@ button.am-review-row:hover {
     grid-auto-rows: auto;
   }
   .am-lead-row {
-    padding: 8px 10px;
+    padding: 10px 12px;
+    text-align: left;
+  }
+  .am-lead-row-name {
+    gap: 4px;
+  }
+  .am-lead-row .mantine-Group-root {
+    justify-content: flex-start;
+  }
+  .am-lead-counts {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 2px 10px;
+    font-size: 12px;
+  }
+  .am-lead-count[data-zero] {
+    display: none;
+  }
+  .am-lead-count-label {
+    display: inline;
+    font-weight: 400;
+  }
+  .am-lead-queue {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: 0;
+  }
+  .am-lead-queue .am-lead-count-label {
+    margin-left: 4px;
+    color: var(--mantine-color-dimmed);
+  }
+  .am-lead-time {
+    display: grid;
+    gap: 3px;
+    margin-top: 2px;
+  }
+  .am-lead-time-track {
+    display: flex;
+    height: 8px;
+    overflow: hidden;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--mantine-color-text) 7%, transparent);
   }
   .am-lead-states {
     height: auto;
@@ -3364,15 +3484,135 @@ button.am-review-row:hover {
   }
 }
 
-/* Chat: the steps on the way to an answer, compact. */
-.am-chat-steps .mantine-Accordion-item {
+/* Chat: it fills the screen under the header, so the page stays put: the list of chats and the open
+   chat's messages each scroll on their own. */
+.am-chat-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--app-shell-header-height, 0px) - 2 * var(--app-shell-padding, 0px));
+  min-height: 420px;
+}
+.am-chat-columns {
+  display: grid;
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+  gap: var(--mantine-spacing-md);
+  min-height: 0;
+}
+.am-chat-list {
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.am-chat-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.am-chat-scroll-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.am-chat-scroll {
+  height: 100%;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.am-chat-latest {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  box-shadow: var(--mantine-shadow-sm);
+}
+.am-chat-bubble,
+.am-chat-working {
+  min-width: 0;
+  max-width: 85%;
+}
+.am-chat-editing {
+  width: 85%;
+}
+.am-chat-bubble pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.am-chat-change-title {
+  flex: 1 1 12em;
+  min-width: 0;
+}
+.am-chat-table {
+  max-width: 100%;
+  margin-block: var(--mantine-spacing-xs);
+  overflow-x: auto;
+}
+/* Each column is as wide as its words, up to a line that's easy to read; the bubble's "break anywhere" would crush them. */
+.am-chat-table table {
+  display: table;
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  overflow-wrap: break-word;
+}
+.am-chat-table :is(th, td) {
+  max-width: 18em;
+}
+
+/* Chat on a phone or a narrow window: the chats are in a drawer, so the open one has the whole width. */
+@media (max-width: 61.99em) {
+  .am-chat-page {
+    min-height: 320px;
+  }
+  .am-chat-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .am-chat-bubble,
+  .am-chat-working {
+    max-width: 100%;
+  }
+  .am-chat-bubble[data-mine] {
+    max-width: 90%;
+  }
+  .am-chat-editing {
+    width: 100%;
+  }
+  /* Smaller than 16px, an iPhone zooms the page in when the box is tapped. */
+  .am-chat-page textarea {
+    font-size: 16px;
+  }
+  /* The version tag would sit on the input's buttons. */
+  body:has(.am-chat-page) .am-version-tag {
+    display: none;
+  }
+}
+
+/* Chat: the bar under an answer being written, and the steps inside it, compact. */
+.am-chat-working .mantine-Accordion-item {
   border-color: var(--mantine-color-default-border);
 }
-.am-chat-steps .mantine-Accordion-label {
+.am-chat-working .mantine-Accordion-label {
   padding-block: 4px;
 }
-.am-chat-steps .mantine-Accordion-content {
+/* Before its first step there's nothing to open: it looks the same, without the arrow. */
+.am-chat-working .mantine-Accordion-control:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.am-chat-working .mantine-Accordion-control:disabled .mantine-Accordion-chevron {
+  visibility: hidden;
+}
+.am-chat-working .mantine-Accordion-content {
   padding-top: 0;
+}
+.am-chat-steps .mantine-Accordion-item + .mantine-Accordion-item {
+  margin-top: 4px;
+}
+.am-chat-steps pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 @media (hover: hover) {
@@ -3425,4 +3665,256 @@ button.am-review-row:hover {
 
 .am-offline-corner .am-spin {
   animation: am-spin 1.2s linear infinite;
+}
+
+/* The Retro tab's table: the loop, then a column per kind of item. Narrow screens stack each row. */
+.am-retro-table td {
+  vertical-align: top;
+}
+
+.am-retro-kind {
+  display: none;
+}
+
+@media (max-width: 62em) {
+  .am-retro-table thead,
+  .am-retro-table td[data-empty] {
+    display: none;
+  }
+
+  .am-retro-table,
+  .am-retro-table tbody,
+  .am-retro-table tr,
+  .am-retro-table tr td {
+    display: block;
+    width: 100%;
+  }
+
+  .am-retro-table tr td {
+    border-inline: 0;
+  }
+
+  .am-retro-kind {
+    display: inline-grid;
+  }
+}
+
+/* On a phone, a dialog fills the screen: nothing in it is squeezed or cut off at its edge. A short yes or
+   no question (am-confirm) stays a small box. */
+@media (max-width: 36em) {
+  .mantine-Modal-root:not(.am-confirm) .mantine-Modal-inner {
+    padding: 0;
+  }
+
+  .mantine-Modal-root:not(.am-confirm) .mantine-Modal-content {
+    flex: 0 0 100%;
+    width: 100%;
+    max-width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+
+  .mantine-Modal-root:not(.am-confirm) .mantine-Modal-body {
+    min-width: 0;
+    max-width: 100vw;
+  }
+}
+
+/* A wide table on a phone: each row is a card, each cell under its column's name (data-label). A cell
+   marked data-corner (a remove button) sits in the card's top right corner. */
+@media (max-width: 48em) {
+  .am-stack-scroll .mantine-Table-scrollContainerInner,
+  .am-stack-scroll .mantine-TableScrollContainer-scrollContainerInner {
+    min-width: 0;
+  }
+
+  .am-stack-scroll table thead {
+    display: none;
+  }
+
+  .am-stack-scroll table,
+  .am-stack-scroll table tbody,
+  .am-stack-scroll table tr,
+  .am-stack-scroll table tr td {
+    display: block;
+    width: 100%;
+    max-width: none;
+  }
+
+  .am-stack-scroll table tr {
+    position: relative;
+    margin-bottom: 10px;
+    padding: 6px 4px;
+    border: 1px solid var(--mantine-color-default-border);
+    border-radius: var(--mantine-radius-md);
+  }
+
+  .am-stack-scroll table tr td {
+    padding-block: 5px;
+  }
+
+  .am-stack-scroll table tr td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    font-size: var(--mantine-font-size-xs);
+    font-weight: 600;
+    color: var(--mantine-color-dimmed);
+  }
+
+  .am-stack-scroll table tr td[data-corner] {
+    position: absolute;
+    top: 6px;
+    right: 4px;
+    width: auto;
+  }
+}
+
+@media (max-width: 48em) {
+  .am-stack-dense .am-stack-scroll table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 8px 10px;
+  }
+
+  .am-stack-dense .am-stack-scroll table tbody tr td {
+    padding: 4px;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Words kept on one line in a column would run over the cell beside them here. */
+  .am-stack-dense .am-stack-scroll table tbody tr td,
+  .am-stack-dense .am-stack-scroll table tbody tr td * {
+    white-space: normal !important;
+  }
+
+  /* What the row is, and a row's details, take the whole line. */
+  .am-stack-dense .am-stack-scroll table tbody tr td:first-child,
+  .am-stack-dense .am-stack-scroll table tbody tr td[colspan] {
+    grid-column: 1 / -1;
+  }
+
+  .am-stack-dense .am-stack-scroll table tbody tr td:empty {
+    display: none;
+  }
+}
+
+/* A finished request's title opens all of it. */
+.am-feedback-open {
+  min-width: 0;
+}
+
+.am-feedback-open:hover {
+  text-decoration: underline;
+}
+
+.am-feedback-chevron {
+  margin-left: 4px;
+  vertical-align: -3px;
+  opacity: 0.6;
+  transition: transform 120ms;
+}
+
+.am-feedback-chevron[data-open] {
+  transform: rotate(180deg);
+}
+
+/* Effort points: deep green (1) to red (21). The number says it too, so the color is never alone. */
+.am-effort-wrap {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  vertical-align: middle;
+}
+.am-chat-saving[data-status='dismissed'] {
+  opacity: 0.6;
+}
+.am-effort-after {
+  margin-left: 3px;
+}
+.am-effort-label {
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-dimmed);
+}
+.am-effort {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding-inline: 4px;
+  border-radius: 5px;
+  background: var(--mantine-color-gray-6);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.am-effort[data-points='1'] {
+  background: #17692f;
+  color: #fff;
+}
+.am-effort[data-points='2'] {
+  background: #2a8238;
+  color: #fff;
+}
+.am-effort[data-points='3'] {
+  background: #94c11f;
+  color: #1a1b1e;
+}
+.am-effort[data-points='5'] {
+  background: #f2c200;
+  color: #1a1b1e;
+}
+.am-effort[data-points='8'] {
+  background: #f59f00;
+  color: #1a1b1e;
+}
+.am-effort[data-points='13'] {
+  background: #f0701a;
+  color: #1a1b1e;
+}
+.am-effort[data-points='21'] {
+  background: #c92a2a;
+  color: #fff;
+}
+.am-effort[data-from='1'] {
+  --effort-from: #17692f;
+}
+.am-effort[data-from='2'] {
+  --effort-from: #2a8238;
+}
+.am-effort[data-from='3'] {
+  --effort-from: #94c11f;
+}
+.am-effort[data-from='5'] {
+  --effort-from: #f2c200;
+}
+.am-effort[data-from='8'] {
+  --effort-from: #f59f00;
+}
+.am-effort[data-from='13'] {
+  --effort-from: #f0701a;
+}
+.am-effort[data-from='21'] {
+  --effort-from: #c92a2a;
+}
+@keyframes am-effort-turn {
+  from {
+    background: var(--effort-from);
+    transform: scale(0.8);
+  }
+  60% {
+    transform: scale(1.2);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .am-effort[data-from] {
+    animation: am-effort-turn 1.2s ease-in-out 0.3s backwards;
+  }
 }

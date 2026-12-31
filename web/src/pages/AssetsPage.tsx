@@ -6,6 +6,8 @@ import {
   ASSET_KIND_LABEL,
   ASSET_LIMITS,
   assetTypeFromName,
+  YOUTUBE_PRIVACY_LABEL,
+  youtubeUrl,
   type Asset,
   type AssetKind,
 } from '@agent-manager-delux/shared';
@@ -25,6 +27,7 @@ import {
   Menu,
   Modal,
   Paper,
+  Portal,
   Progress,
   SegmentedControl,
   Select,
@@ -40,6 +43,7 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import {
+  IconBrandYoutube,
   IconChevronDown,
   IconChevronRight,
   IconChevronUp,
@@ -61,6 +65,7 @@ import {
   IconPlayerSkipBackFilled,
   IconPlayerSkipForwardFilled,
   IconPlus,
+  IconReplace,
   IconRepeat,
   IconRepeatOnce,
   IconSearch,
@@ -68,14 +73,18 @@ import {
   IconUpload,
   IconVolume,
 } from '@tabler/icons-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type RefObject } from 'react';
 import { Link } from 'react-router';
 import { PageHeader } from '../components/PageHeader';
 import { PictureViewer } from '../components/PictureViewer';
+import { YouTubeUpload } from '../components/YouTubeUpload';
+import { leaveYouTubeUpload, sendToYouTube, useYouTubeSending } from '../lib/youtubeUpload';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { api, assetFileUrl, assetLinkUrl } from '../lib/api';
 import { copyAssetImage, downloadAsset } from '../lib/assetDownload';
-import { notifyError, notifySuccess } from '../lib/notify';
+import { convertsTo, PICTURE_FORMATS, usePictureFormat } from '../lib/pictureFormat';
+import { replacementFile } from '../lib/assetReplace';
+import { notifyError, notifyInfo, notifySuccess, notifyUndo } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
 
 const load = (signal: AbortSignal) => api.assets(signal);
@@ -97,6 +106,82 @@ interface Picking {
   dragStart: (e: DragEvent, id: string) => void;
   /** The asset shown briefly lit, after its name in the upload list is clicked. */
   flash: string | null;
+  /** Files from the computer are being dragged over the page: each asset shows its Replace zone. */
+  fileDrag: boolean;
+  /** Files dropped on an asset: one becomes its new version; several are added to its folder. */
+  replaceWith: (asset: Asset, files: File[]) => void;
+  /** The pointer is on a Replace zone, not on its folder. */
+  overZone: () => void;
+}
+
+/** Whether files from outside the page are being dragged, not the page's own assets (a dragged picture carries its file too). */
+function dragsFiles(data: DataTransfer | null): boolean {
+  const types = [...(data?.types ?? [])];
+  return types.includes('Files') && !types.includes(DRAG_TYPE);
+}
+
+/**
+ * The part of an asset (a picture's whole preview) that shows while files are dragged over the page:
+ * drop a file on it and it becomes the asset's new version (same name, same folder).
+ */
+function ReplaceZone({ asset, picking, style }: { asset: Asset; picking: Picking; style: CSSProperties }) {
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    if (!picking.fileDrag) setOver(false);
+  }, [picking.fileDrag]);
+  if (!picking.fileDrag) return null;
+  return (
+    <div
+      aria-label={`Replace ${asset.name}`}
+      onDragOver={(e) => {
+        if (!dragsFiles(e.dataTransfer)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = 'copy';
+        picking.overZone();
+        if (!over) setOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setOver(false);
+        picking.replaceWith(asset, [...e.dataTransfer.files]);
+      }}
+      style={{
+        position: 'absolute',
+        zIndex: 3,
+        display: 'flex',
+        alignItems: 'flex-end',
+        justifyContent: 'center',
+        padding: 4,
+        borderRadius: 6,
+        border: `2px dashed ${over ? 'var(--mantine-color-green-5)' : 'var(--mantine-color-orange-5)'}`,
+        background: over ? 'color-mix(in srgb, var(--mantine-color-green-9) 60%, transparent)' : undefined,
+        ...style,
+      }}
+    >
+      <span
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '2px 8px',
+          borderRadius: 4,
+          background: 'color-mix(in srgb, var(--mantine-color-dark-8) 85%, transparent)',
+          color: 'white',
+          fontSize: 12,
+          fontWeight: 600,
+          pointerEvents: 'none',
+        }}
+      >
+        <IconReplace size={14} />
+        {over ? 'Drop to replace' : 'Replace'}
+      </span>
+    </div>
+  );
 }
 
 /** The outline of a picked asset, or of the one just jumped to. */
@@ -158,7 +243,7 @@ interface Upload {
   asset?: Asset;
 }
 
-function useUploads(onDone: () => void) {
+function useUploads(onDone: () => void, onReplaced?: (asset: Asset) => void) {
   const [uploads, setUploads] = useState<Upload[]>([]);
   const queue = useRef<{ key: string; file: File; category?: string; project?: string | null; replaces?: string }[]>([]);
   const running = useRef(false);
@@ -182,13 +267,15 @@ function useUploads(onDone: () => void) {
         }
         const done = await api.finishAsset(made.asset.id);
         patch(key, { state: 'done', sent: file.size, asset: done.asset, ...(made.asset.replaces ? { version: done.asset.version } : {}) });
+        // A file put in place of a picked asset can be taken back.
+        if (replaces && done.asset.id === replaces && done.asset.history?.length) onReplaced?.(done.asset);
         onDone();
       } catch (e) {
         patch(key, { state: 'failed', error: (e as Error).message });
       }
     }
     running.current = false;
-  }, [onDone]);
+  }, [onDone, onReplaced]);
 
   const add = useCallback(
     (files: File[], category?: string, project?: string | null, replaces?: string) => {
@@ -409,9 +496,102 @@ interface AssetActions {
   onReplace: () => void;
   /** Its earlier versions, to look at or restore. */
   onVersions: () => void;
+  /** For a video: the dialog that uploads it to YouTube. */
+  onYouTube: () => void;
+  /** Goes on with an upload to YouTube that stopped part way. */
+  onYouTubeResume: () => void;
+  onYouTubeStop: () => void;
 }
 
-function AssetMenu({ asset, onEdit, onMove, onDelete, onReplace, onVersions }: { asset: Asset } & AssetActions) {
+/** Where a right-click opened the menu, on the screen. */
+type MenuPoint = { x: number; y: number };
+
+/** Right-click on an asset opens its menu there. With Shift, the browser's own menu comes. */
+function useRightClick() {
+  const [at, setAt] = useState<MenuPoint | null>(null);
+  const onContextMenu = (e: MouseEvent) => {
+    if (e.shiftKey) return;
+    e.preventDefault();
+    setAt({ x: e.clientX, y: e.clientY });
+  };
+  return { at, onContextMenu, closeMenu: () => setAt(null) };
+}
+
+function AssetMenu({
+  asset,
+  at,
+  onCloseAt,
+  onEdit,
+  onMove,
+  onDelete,
+  onReplace,
+  onVersions,
+  onYouTube,
+  onYouTubeResume,
+  onYouTubeStop,
+}: { asset: Asset; at: MenuPoint | null; onCloseAt: () => void } & AssetActions) {
+  const sending = useYouTubeSending().has(asset.id);
+  const format = usePictureFormat();
+  const converts = convertsTo(asset.contentType, format) !== null;
+  const items = (
+        <Menu.Dropdown onClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}>
+          <Menu.Item leftSection={<IconPencil size={14} />} onClick={onEdit}>
+            Edit
+          </Menu.Item>
+          <Menu.Item leftSection={<IconFolderSymlink size={14} />} onClick={onMove}>
+            Move to folder
+          </Menu.Item>
+          <Menu.Item leftSection={<IconUpload size={14} />} onClick={onReplace}>
+            Upload new version
+          </Menu.Item>
+          <Menu.Item leftSection={<IconHistory size={14} />} onClick={onVersions}>
+            Versions{asset.history?.length ? ` (${asset.history.length + 1})` : ''}
+          </Menu.Item>
+          <Menu.Item leftSection={<IconDownload size={14} />} onClick={() => void downloadAsset(asset.id, asset.name, asset.bytes)}>
+            {converts ? `Download as ${PICTURE_FORMATS.find((f) => f.value === format)!.label}` : `Download (${fileSize(asset.bytes)})`}
+          </Menu.Item>
+          {converts && (
+            <Menu.Item leftSection={<IconDownload size={14} />} onClick={() => void downloadAsset(asset.id, asset.name, asset.bytes, undefined, 'original')}>
+              Download as uploaded ({fileSize(asset.bytes)})
+            </Menu.Item>
+          )}
+          <Menu.Item
+            leftSection={<IconLink size={14} />}
+            onClick={() => {
+              void navigator.clipboard.writeText(assetLinkUrl(asset.id));
+              notifySuccess('Link copied: it opens for you signed in, and for agents with a key');
+            }}
+          >
+            Copy link
+          </Menu.Item>
+          {asset.kind === 'video' &&
+            (asset.youtubeUpload ? (
+              <>
+                {!sending && (
+                  <Menu.Item leftSection={<IconBrandYoutube size={14} />} onClick={onYouTubeResume}>
+                    Resume YouTube upload
+                  </Menu.Item>
+                )}
+                <Menu.Item leftSection={<IconBrandYoutube size={14} />} onClick={onYouTubeStop}>
+                  Stop YouTube upload
+                </Menu.Item>
+              </>
+            ) : (
+              <Menu.Item leftSection={<IconBrandYoutube size={14} />} onClick={onYouTube}>
+                Upload to YouTube
+              </Menu.Item>
+            ))}
+          {asset.youtube?.[0] && (
+            <Menu.Item leftSection={<IconBrandYoutube size={14} />} component="a" href={youtubeUrl(asset.youtube[0].videoId)} target="_blank">
+              Watch on YouTube
+            </Menu.Item>
+          )}
+          <Menu.Divider />
+          <Menu.Item leftSection={<IconTrash size={14} />} color="red" onClick={onDelete}>
+            Delete
+          </Menu.Item>
+        </Menu.Dropdown>
+  );
   return (
     <Group gap={2} wrap="nowrap">
       {asset.kind === 'image' && (
@@ -435,48 +615,39 @@ function AssetMenu({ asset, onEdit, onMove, onDelete, onReplace, onVersions }: {
             <IconDots size={16} />
           </ActionIcon>
         </Menu.Target>
-        <Menu.Dropdown onClick={(e) => e.stopPropagation()}>
-          <Menu.Item leftSection={<IconPencil size={14} />} onClick={onEdit}>
-            Edit
-          </Menu.Item>
-          <Menu.Item leftSection={<IconFolderSymlink size={14} />} onClick={onMove}>
-            Move to folder
-          </Menu.Item>
-          <Menu.Item leftSection={<IconUpload size={14} />} onClick={onReplace}>
-            Upload new version
-          </Menu.Item>
-          <Menu.Item leftSection={<IconHistory size={14} />} onClick={onVersions}>
-            Versions{asset.history?.length ? ` (${asset.history.length + 1})` : ''}
-          </Menu.Item>
-          <Menu.Item leftSection={<IconDownload size={14} />} onClick={() => void downloadAsset(asset.id, asset.name, asset.bytes)}>
-            Download ({fileSize(asset.bytes)})
-          </Menu.Item>
-          <Menu.Item
-            leftSection={<IconLink size={14} />}
-            onClick={() => {
-              void navigator.clipboard.writeText(assetLinkUrl(asset.id));
-              notifySuccess('Link copied: it opens for you signed in, and for agents with a key');
-            }}
-          >
-            Copy link
-          </Menu.Item>
-          <Menu.Divider />
-          <Menu.Item leftSection={<IconTrash size={14} />} color="red" onClick={onDelete}>
-            Delete
-          </Menu.Item>
-        </Menu.Dropdown>
+        {items}
       </Menu>
+      {at && (
+        <Portal>
+          <Menu key={`${at.x},${at.y}`} opened onClose={onCloseAt} position="bottom-start" offset={2} withinPortal>
+            <Menu.Target>
+              <div style={{ position: 'fixed', left: at.x, top: at.y, width: 1, height: 1 }} />
+            </Menu.Target>
+            {items}
+          </Menu>
+        </Portal>
+      )}
     </Group>
   );
 }
 
 function Meta({ asset }: { asset: Asset }) {
+  const sending = useYouTubeSending().has(asset.id);
   const bits = [asset.history?.length ? `v${asset.version ?? 1}` : '', clock(asset.duration), fileSize(asset.bytes), asset.storage === 'drive' ? 'Drive' : ''].filter(Boolean);
   return (
     <Text size="xs" c="dimmed" truncate>
       {bits.join(' · ')}
       {asset.source.type === 'feedback' ? ' · from feedback' : ''}
       {asset.moving ? ` · moving, ${Math.round((asset.moving.sent / asset.bytes) * 100)}%` : ''}
+      {asset.youtubeUpload ? ` · to YouTube, ${Math.round((asset.youtubeUpload.sent / asset.youtubeUpload.bytes) * 100)}%${sending ? '' : ' (stopped)'}` : ''}
+      {asset.youtube?.[0] && (
+        <>
+          {' · '}
+          <Anchor href={youtubeUrl(asset.youtube[0].videoId)} target="_blank" size="xs" title={`${asset.youtube[0].title}, uploaded as ${YOUTUBE_PRIVACY_LABEL[asset.youtube[0].privacy].toLowerCase()}`}>
+            YouTube
+          </Anchor>
+        </>
+      )}
     </Text>
   );
 }
@@ -484,6 +655,7 @@ function Meta({ asset }: { asset: Asset }) {
 function SoundRow({ asset, player, list, picking, ...actions }: { asset: Asset; player: Player; list: Asset[]; picking: Picking } & AssetActions) {
   const on = player.current?.id === asset.id;
   const picked = picking.picked.has(asset.id);
+  const { at, onContextMenu, closeMenu } = useRightClick();
   return (
     <Paper
       withBorder
@@ -492,9 +664,11 @@ function SoundRow({ asset, player, list, picking, ...actions }: { asset: Asset; 
       bg={on ? 'var(--mantine-color-blue-light)' : undefined}
       draggable
       onDragStart={(e) => picking.dragStart(e, asset.id)}
+      onContextMenu={onContextMenu}
       id={`asset-${asset.id}`}
-      style={{ outline: outlineOf(picked, picking.flash === asset.id), transition: 'outline-color 0.3s' }}
+      style={{ position: 'relative', outline: outlineOf(picked, picking.flash === asset.id), transition: 'outline-color 0.3s' }}
     >
+      <ReplaceZone asset={asset} picking={picking} style={{ top: 4, bottom: 4, right: 4, width: '45%', alignItems: 'center' }} />
       <Group gap="sm" wrap="nowrap">
         <Checkbox size="xs" checked={picked} onChange={() => picking.toggle(asset.id)} aria-label={`Pick ${asset.name}`} />
         <ActionIcon
@@ -519,7 +693,7 @@ function SoundRow({ asset, player, list, picking, ...actions }: { asset: Asset; 
             </Badge>
           ))}
         </Group>
-        <AssetMenu asset={asset} {...actions} />
+        <AssetMenu asset={asset} at={at} onCloseAt={closeMenu} {...actions} />
       </Group>
     </Paper>
   );
@@ -529,6 +703,7 @@ function Tile({ asset, picking, onOpen, ...actions }: { asset: Asset; picking: P
   // By version: the browser keeps each one's file, and shows a new version as soon as it's there.
   const src = assetFileUrl(asset.id, false, asset.version ?? 1);
   const picked = picking.picked.has(asset.id);
+  const { at, onContextMenu, closeMenu } = useRightClick();
   return (
     <Card
       withBorder
@@ -536,6 +711,7 @@ function Tile({ asset, picking, onOpen, ...actions }: { asset: Asset; picking: P
       radius="md"
       draggable
       onDragStart={(e) => picking.dragStart(e, asset.id)}
+      onContextMenu={onContextMenu}
       id={`asset-${asset.id}`}
       style={{ position: 'relative', outline: outlineOf(picked, picking.flash === asset.id), transition: 'outline-color 0.3s' }}
     >
@@ -546,7 +722,9 @@ function Tile({ asset, picking, onOpen, ...actions }: { asset: Asset; picking: P
         aria-label={`Pick ${asset.name}`}
         style={{ position: 'absolute', top: 6, left: 6, zIndex: 2 }}
       />
-      <UnstyledButton onClick={onOpen} aria-label={`Open ${asset.name}`} style={{ display: 'block', position: 'relative', aspectRatio: '16 / 10', overflow: 'hidden', background: 'var(--mantine-color-dark-7)' }}>
+      <div style={{ position: 'relative' }}>
+      <ReplaceZone asset={asset} picking={picking} style={{ inset: 0 }} />
+      <UnstyledButton onClick={onOpen} aria-label={`Open ${asset.name}`} style={{ display: 'block', width: '100%', position: 'relative', aspectRatio: '16 / 10', overflow: 'hidden', background: 'var(--mantine-color-dark-7)' }}>
         {asset.kind === 'image' ? (
           <img src={src} alt={asset.name} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
         ) : asset.kind === 'video' ? (
@@ -558,6 +736,7 @@ function Tile({ asset, picking, onOpen, ...actions }: { asset: Asset; picking: P
           <IconFile size={40} color="gray" style={{ position: 'absolute', inset: 0, margin: 'auto' }} />
         )}
       </UnstyledButton>
+      </div>
       <Group gap={4} p={8} wrap="nowrap">
         <Stack gap={0} style={{ flex: 1, minWidth: 0 }}>
           <Text size="sm" fw={500} truncate>
@@ -565,7 +744,7 @@ function Tile({ asset, picking, onOpen, ...actions }: { asset: Asset; picking: P
           </Text>
           <Meta asset={asset} />
         </Stack>
-        <AssetMenu asset={asset} {...actions} />
+        <AssetMenu asset={asset} at={at} onCloseAt={closeMenu} {...actions} />
       </Group>
     </Card>
   );
@@ -682,6 +861,24 @@ function EditAsset({ asset, categories, projects, onClose, onSaved }: { asset: A
   return (
     <Modal opened onClose={onClose} title="Edit asset">
       <Stack gap="sm">
+        {/* What is being edited: the picture, the clip or the sound itself. */}
+        {asset.kind === 'image' && (
+          <img
+            src={assetFileUrl(asset.id, false, asset.version ?? 1)}
+            alt={asset.name}
+            style={{ width: '100%', maxHeight: 260, objectFit: 'contain', background: 'var(--mantine-color-dark-7)', borderRadius: 6, display: 'block' }}
+          />
+        )}
+        {asset.kind === 'video' && (
+          <video
+            src={assetFileUrl(asset.id, false, asset.version ?? 1)}
+            controls
+            preload="metadata"
+            playsInline
+            style={{ width: '100%', maxHeight: 260, background: '#000', borderRadius: 6, display: 'block' }}
+          />
+        )}
+        {asset.kind === 'audio' && <audio src={assetFileUrl(asset.id, false, asset.version ?? 1)} controls preload="none" style={{ width: '100%' }} />}
         <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={ASSET_LIMITS.nameLength} />
         <Autocomplete label="Folder" description="Pick one, or type a new one" data={categories} value={category} onChange={setCategory} maxLength={ASSET_LIMITS.categoryLength} />
         <Autocomplete label="Project" description="The game it's for; empty for Shared (no project)" data={projects} value={project} onChange={setProject} maxLength={ASSET_LIMITS.projectLength} />
@@ -856,7 +1053,31 @@ function pastedName(file: File): string {
 
 export function AssetsPage() {
   const { data, error, loading, refresh } = usePolling('assets', load, { intervalMs: 60_000 });
-  const { uploads, add, clear } = useUploads(refresh);
+  /** After a file replaced an asset: a notice whose Undo brings back the version it replaced and drops the new one. */
+  const onReplaced = useCallback(
+    (a: Asset) => {
+      const before = a.history?.[0]?.version;
+      const now = a.version ?? 1;
+      if (before === undefined) return;
+      notifyUndo(`Replaced "${a.name}" (now version ${now})`, () => {
+        void (async () => {
+          try {
+            await api.assetVersion({ id: a.id, version: before, restore: true });
+            await api.assetVersion({ id: a.id, version: now, remove: true });
+            notifySuccess(`"${a.name}" is back to version ${before}`);
+          } catch (e) {
+            notifyError(e, "Couldn't undo the replace");
+          } finally {
+            refresh();
+          }
+        })();
+      });
+    },
+    [refresh],
+  );
+  const { uploads, add, clear } = useUploads(refresh, onReplaced);
+  /** Files from the computer are being dragged somewhere over the page. */
+  const [fileDrag, setFileDrag] = useState(false);
   const [kind, setKind] = useState<AssetKind | typeof ALL>(ALL);
   const [category, setCategory] = useState<string>(ALL);
   /** The project picked above (SHARED for files of no project); null until picked, then remembered. */
@@ -884,6 +1105,19 @@ export function AssetsPage() {
   const [goTo, setGoTo] = useState<string | null>(null);
   /** The asset whose versions show. */
   const [versionsOf, setVersionsOf] = useState<string | null>(null);
+  /** The video being put on YouTube. */
+  const [toYouTube, setToYouTube] = useState<Asset | null>(null);
+  const stopYouTube = async (a: Asset) => {
+    if (!a.youtubeUpload || !window.confirm(`Stop uploading "${a.youtubeUpload.title}" to YouTube? What's sent so far is dropped, and nothing shows on your channel.`)) return;
+    leaveYouTubeUpload(a.id);
+    try {
+      await api.stopYouTubeUpload({ id: a.id, startedAt: a.youtubeUpload.startedAt });
+    } catch (e) {
+      notifyError(e, "Couldn't stop the upload");
+    } finally {
+      refresh();
+    }
+  };
   /** The asset a picked file becomes the new version of. */
   const replacing = useRef<Asset | null>(null);
   const versionPicker = useRef<HTMLInputElement | null>(null);
@@ -1048,6 +1282,28 @@ export function AssetsPage() {
       e.dataTransfer.effectAllowed = 'move';
     },
     flash,
+    fileDrag,
+    overZone: () => {
+      setDropOn(null);
+      setDragging(false);
+    },
+    replaceWith: (a, files) => {
+      setFileDrag(false);
+      const file = files[0];
+      if (!file) return;
+      if (files.length > 1) {
+        addFiles(files, a.category);
+        notifyInfo(`Added ${files.length} files to ${a.category}. To replace "${a.name}", drop one file on it.`);
+        return;
+      }
+      // It keeps the asset's file name, so nothing needs renaming.
+      const named = replacementFile(a, file);
+      if (typeof named === 'string') {
+        notifyError(new Error(named), "Didn't replace it");
+        return;
+      }
+      add([named], a.category, a.project, a.id);
+    },
   };
 
   /** Shows an asset just added: its project and folder, scrolled to and lit for a moment. */
@@ -1127,6 +1383,40 @@ export function AssetsPage() {
     },
   });
 
+  // Whether files are being dragged over the page, so each asset can show its Replace zone.
+  useEffect(() => {
+    const enter = (e: globalThis.DragEvent) => {
+      if (dragsFiles(e.dataTransfer)) setFileDrag(true);
+    };
+    const leave = (e: globalThis.DragEvent) => {
+      if (!e.relatedTarget) setFileDrag(false); // Left the window.
+    };
+    // After the drop's own handlers: hiding the zones first would remove the one dropped on before it
+    // handles the drop, and the browser would open the file instead.
+    const stop = () => void window.setTimeout(() => setFileDrag(false));
+    // A file dropped where nothing takes it does nothing, rather than opening in place of the page.
+    const guard = (e: globalThis.DragEvent) => {
+      if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files')) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'none';
+    };
+    window.addEventListener('dragover', guard);
+    window.addEventListener('drop', guard);
+    window.addEventListener('dragenter', enter);
+    window.addEventListener('dragleave', leave);
+    // Capturing: a drop handled (and stopped) by a folder or a Replace zone still ends it.
+    window.addEventListener('drop', stop, true);
+    window.addEventListener('dragend', stop, true);
+    return () => {
+      window.removeEventListener('dragover', guard);
+      window.removeEventListener('drop', guard);
+      window.removeEventListener('dragenter', enter);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('drop', stop, true);
+      window.removeEventListener('dragend', stop, true);
+    };
+  }, []);
+
   useEffect(() => {
     const end = () => {
       setDropOn(null);
@@ -1146,7 +1436,7 @@ export function AssetsPage() {
     <div
       onDragOver={(e) => {
         setDropOn(null);
-        if (![...e.dataTransfer.types].includes('Files')) return;
+        if (!dragsFiles(e.dataTransfer)) return;
         e.preventDefault();
         setDragging(true);
       }}
@@ -1428,6 +1718,9 @@ export function AssetsPage() {
                       onEdit={() => setEditing(a)}
                       onReplace={() => pickVersion(a)}
                       onVersions={() => setVersionsOf(a.id)}
+                      onYouTube={() => setToYouTube(a)}
+                      onYouTubeResume={() => void sendToYouTube(a, refresh)}
+                      onYouTubeStop={() => void stopYouTube(a)}
                       onMove={() => setMoving(picked.has(a.id) ? [...picked] : [a.id])}
                       onDelete={() => void remove(a)}
                     />
@@ -1450,6 +1743,9 @@ export function AssetsPage() {
                       onEdit={() => setEditing(a)}
                       onReplace={() => pickVersion(a)}
                       onVersions={() => setVersionsOf(a.id)}
+                      onYouTube={() => setToYouTube(a)}
+                      onYouTubeResume={() => void sendToYouTube(a, refresh)}
+                      onYouTubeStop={() => void stopYouTube(a)}
                       onDelete={() => void remove(a)}
                     />
                   ))}
@@ -1477,9 +1773,24 @@ export function AssetsPage() {
             <video src={assetFileUrl(video.id, false, video.version ?? 1)} controls autoPlay playsInline style={{ width: '100%', maxHeight: '75vh', background: '#000', borderRadius: 4 }} />
             <Group justify="space-between">
               <Meta asset={video} />
-              <Button size="xs" variant="default" onClick={() => void downloadAsset(video.id, video.name, video.bytes)} leftSection={<IconDownload size={14} />}>
-                Download
-              </Button>
+              <Group gap="xs">
+                {!video.youtubeUpload && (
+                  <Button
+                    size="xs"
+                    variant="default"
+                    onClick={() => {
+                      setToYouTube(video);
+                      setVideo(null);
+                    }}
+                    leftSection={<IconBrandYoutube size={14} />}
+                  >
+                    Upload to YouTube
+                  </Button>
+                )}
+                <Button size="xs" variant="default" onClick={() => void downloadAsset(video.id, video.name, video.bytes)} leftSection={<IconDownload size={14} />}>
+                  Download
+                </Button>
+              </Group>
             </Group>
           </Stack>
         )}
@@ -1487,6 +1798,16 @@ export function AssetsPage() {
       <PictureViewer pictures={pictures.map((a) => ({ id: a.id, src: assetFileUrl(a.id, false, a.version ?? 1), title: a.name }))} at={pictureAt} onAt={setPictureAt} />
       {versionsOf && all.some((a) => a.id === versionsOf) && (
         <Versions asset={all.find((a) => a.id === versionsOf)!} onClose={() => setVersionsOf(null)} onChanged={refresh} onReplace={pickVersion} />
+      )}
+      {toYouTube && (
+        <YouTubeUpload
+          asset={toYouTube}
+          onClose={() => setToYouTube(null)}
+          onStarted={(a) => {
+            refresh();
+            void sendToYouTube(a, refresh);
+          }}
+        />
       )}
       {editing && <EditAsset asset={editing} categories={foldersOf(editing.project)} projects={projects} onClose={() => setEditing(null)} onSaved={refresh} />}
       {moving && (

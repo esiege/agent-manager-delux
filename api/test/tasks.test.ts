@@ -4,6 +4,7 @@ import {
   type CreateKeyResponse,
   type HeartbeatResponse,
   type LoopRunResponse,
+  type Task,
   type TaskCommentResponse,
   type TaskCommitsResponse,
   type TaskDetailResponse,
@@ -23,7 +24,7 @@ import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { startLoopRun } from '../src/handlers/loops';
-import { addTaskCommits, addTaskMedia, commentOnTask, deleteTask, importTasks, moveTask, listTasks, saveTask, taskItem, taskMedia } from '../src/handlers/tasks';
+import { addTaskCommits, addTaskMedia, commentOnTask, deleteTask, importTasks, moveTask, listTasks, rateTask, saveTask, taskItem, taskMedia } from '../src/handlers/tasks';
 import { actOnTaskReviewSuggestion, answerTaskReview, askTaskReview, cancelTaskReview, commentOnProject, replyOnProject, taskProject, taskReviewJob, taskReviewLaunchAck } from '../src/handlers/taskProjects';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
@@ -63,6 +64,66 @@ beforeEach(async () => {
   await call(report, 'POST', '/api/v1/report', {
     key,
     body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', name: 'Beaverlogger', project: 'Twisted Vanworld', state: 'idle' },
+  });
+});
+
+describe('what a task ran at', () => {
+  const at = (effort: string) => ({ model: 'claude-opus-5-6', effort });
+  const send = (body: Record<string, unknown>) => {
+    clock = new Date(clock.getTime() + 60_000);
+    return call(report, 'POST', '/api/v1/report', { key, body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', ...body } });
+  };
+  const engines = async (k: string) => (await list()).tasks.find((t) => t.key === k)!.engines;
+
+  it('keeps each model and effort on the tasks a request named, not on ones done before it', async () => {
+    for (const title of ['Snow', 'Ice', 'Fog']) await save({ title });
+    await send({ state: 'working', turn: 'start', prompt: 'go' });
+    await send({ story: 'T-1: Snow', storySet: true });
+    await send({ story: 'T-2: Ice', storySet: true });
+    await send({ state: 'idle', turn: 'end', engine: at('medium') });
+    expect([await engines('T-1'), await engines('T-2'), await engines('T-3')]).toEqual([[at('medium')], [at('medium')], undefined]);
+
+    // The next request, still under T-2's story, finishes T-3: only what it named counts.
+    await send({ state: 'working', turn: 'start', prompt: 'more' });
+    await send({ result: { title: 'T-3: Fog rolls in', summary: 'Done' } });
+    await send({ state: 'idle', turn: 'end', engine: at('max') });
+    expect([await engines('T-2'), await engines('T-3')]).toEqual([[at('medium')], [at('max')]]);
+
+    // One that names nothing goes by the story, unless that task was done by then.
+    await send({ state: 'working', turn: 'start', prompt: 'polish' });
+    await send({ state: 'idle', turn: 'end', engine: at('max') });
+    expect(await engines('T-2')).toEqual([at('medium'), at('max')]);
+    await save({ key: 'T-2', status: 'done', note: 'Shipped' });
+    await send({ state: 'working', turn: 'start', prompt: 'a question' });
+    await send({ state: 'idle', turn: 'end', engine: at('low') });
+    expect(await engines('T-2')).toEqual([at('medium'), at('max')]);
+  });
+});
+
+describe("a task's level", () => {
+  const task = async () => (await list()).tasks[0]!;
+
+  it("is the person's to pick, and later changes keep it", async () => {
+    await save({ title: 'Snow', points: 8 });
+    const res = await save({ key: 'T-1', level: 'light', note: 'x' });
+    expect((res.body as TaskWriteResponse).warnings.join()).toContain("person's to pick");
+    expect((await task()).level).toBeUndefined();
+    await call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project: 'Twisted Vanworld', key: 'T-1', level: 'light' } });
+    await save({ key: 'T-1', points: 13, status: 'doing' });
+    expect((await task()).level).toBe('light');
+    await call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project: 'Twisted Vanworld', key: 'T-1', level: null } });
+    expect((await task()).level).toBeUndefined();
+  });
+
+  it('knows how often it came back after being done, and what its sub-agents ran at', async () => {
+    await save({ title: 'Snow', points: 3 });
+    for (const status of ['doing', 'done', 'doing', 'done', 'new']) await save({ key: 'T-1', status });
+    expect((await task()).reopens).toBe(2);
+    const send = (body: Record<string, unknown>) => call(report, 'POST', '/api/v1/report', { key, body: { agentId: SESSION, kind: 'claude-code', machine: 'pc', ...body } });
+    await send({ state: 'working', story: 'T-1: Snow', storySet: true });
+    const breakdown = [{ model: 'claude-opus-5-6', effort: 'high', requests: 1, bands: [], sources: [{ source: 'tool:Read:.ts', calls: 1, written: 1, added: 1, reread: 0, largest: 1 }] }];
+    for (const id of ['a', 'b']) await send({ agentId: `${SESSION}/${id}`, parentId: SESSION, name: 'task-heavy', state: 'stopped', breakdown, usage: [{ model: 'claude-opus-5-6', input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }] });
+    expect((await task()).ranAt).toEqual([{ agent: 'task-heavy', model: 'claude-opus-5-6', effort: 'high' }]);
   });
 });
 
@@ -282,6 +343,43 @@ describe('tasks', () => {
     expect((await list()).tasks.map((t) => `${t.key} ${t.title}`).sort()).toEqual(['T-1 First task', 'T-1824 Spiral tower']);
     // The comment went with its task.
     expect((await item('Twisted Vanworld', 'T-1824')).comments?.[0]?.text).toBe('Half the spiral?');
+  });
+
+  it('gives tasks added at the same moment a number each', async () => {
+    const add = (title: string) => call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project: 'Busy', title } });
+    const made = await Promise.all(['One', 'Two', 'Three'].map(add));
+    expect(new Set(made.map((r) => (r.body as TaskWriteResponse).stored.key)).size).toBe(3);
+    for (const r of made) {
+      const { stored } = r.body as TaskWriteResponse;
+      expect((await item('Busy', stored.key)).title).toBe(stored.title);
+    }
+  });
+
+  it('never writes a file over another task that has its number', async () => {
+    const project = 'Twisted Vanworld';
+    const imp = async (task: Record<string, unknown>) => (await call(importTasks, 'POST', '/api/v1/tasks/import', { key, body: { project, tasks: [task] } })).body as TaskImportResponse;
+    const add = (k: string, title: string) => call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project, key: k, title, body: 'Mine' } });
+    await add('T-23', 'Friends test 2: friend-only STEAM JOIN, test commands off');
+    await add('T-24', 'Too many stars up there');
+    await add('T-25', 'Fewer stars in the sky');
+
+    // Only the number is the same: the task here stays, the file's gets a free key, and keeps it.
+    const file = { key: 'T-23', source: 'Tasks/23-steam-action-screenshots.md', title: 'Steam action screenshots: boss fights and combat' };
+    const first = await imp(file);
+    expect(first).toMatchObject({ created: ['T-26'], updated: [] });
+    expect(first.warnings.join()).toContain('T-23 is "Friends test 2');
+    expect(await item(project, 'T-23')).toMatchObject({ title: 'Friends test 2: friend-only STEAM JOIN, test commands off', body: 'Mine', source: null });
+    expect((await imp({ ...file, status: 'done' })).updated).toEqual(['T-26']);
+    expect(await imp({ ...file, source: 'Tasks/done/23-steam-action-screenshots.md', status: 'done' })).toMatchObject({ created: [], updated: ['T-26'] });
+
+    // A file named with the whole key, or with a title alike, is the task's own.
+    expect((await imp({ key: 'T-24', source: 'Tasks/T-24-calmer-night.md', title: 'A calmer night' })).updated).toEqual(['T-24']);
+    expect((await imp({ key: 'T-25', source: 'Tasks/25-fewer-stars.md', title: 'Fewer stars' })).updated).toEqual(['T-25']);
+
+    // A new file whose number a file's task was given: that task moves, and the new one gets its number.
+    const later = await imp({ key: 'T-26', source: 'Tasks/26-louder-horn.md', title: 'A louder horn' });
+    expect(later).toMatchObject({ created: ['T-26'], rekeyed: ['T-26 → T-27'] });
+    expect((await item(project, 'T-27')).title).toContain('Steam action screenshots');
   });
 
   it('keeps a priority: words for it are taken, Normal is not stored, and an edit without one keeps it', async () => {
@@ -718,5 +816,84 @@ describe('look-alike tasks', () => {
     expect(linked.similar?.map((s) => s.key) ?? []).not.toContain('T-1');
     // A change to a task names none.
     expect(((await save({ key: 'T-1', note: 'x' })).body as TaskWriteResponse).similar).toBeUndefined();
+  });
+});
+
+describe('rating a finished task', () => {
+  it('keeps the score through later changes, takes it back, and turns away the rest', async () => {
+    const save = async (body: Record<string, unknown>) => ((await call(saveTask, 'POST', '/api/v1/tasks', { owner: true, body: { project: 'Rated', key: 'R-1', ...body } })).body as TaskWriteResponse).stored;
+    const { id } = await save({ title: 'A level', status: 'doing' });
+    const rate = (result: unknown, as: { owner?: boolean; key?: string } = { owner: true }) => call(rateTask, 'POST', '/api/v1/tasks/rate', { ...as, body: { id, result } });
+    expect((await rate(4)).status).toBe(409);
+    await save({ status: 'done' });
+    for (const bad of [6, -1, 2.5, '4', undefined]) expect((await rate(bad)).status).toBe(400);
+    expect((await rate(4, {})).status).toBeGreaterThanOrEqual(401);
+    expect((await rate(0)).body).toMatchObject({ task: { rating: { result: 0 } } });
+    expect(await save({ title: 'A better level' })).toMatchObject({ rating: { result: 0 } });
+    expect((await rate('cant-tell')).body).toMatchObject({ task: { rating: { result: null } } });
+    expect(((await rate(null)).body as { task: Task }).task.rating).toBeUndefined();
+  });
+});
+
+describe('tasks that depend on others', () => {
+  const VAN = 'Twisted Vanworld';
+  const stored = async (body: Record<string, unknown>) => ((await save(body)).body as TaskWriteResponse).stored;
+
+  it('keeps what a task depends on, on that task only, and takes it off', async () => {
+    for (const title of ['Road mesh', 'Road decals', 'Road sounds']) await save({ title });
+    const res = (await save({ key: 'T-3', depend: ['T-1', 't-2', 'T-99'] })).body as TaskWriteResponse;
+    expect(res.stored.dependsOn).toEqual(['T-1', 'T-2']);
+    expect(res.warnings.join()).toContain('T-99');
+    expect((await item(VAN, 'T-1')).dependsOn).toBeUndefined();
+    // Other changes keep it, and lists carry it.
+    await save({ key: 'T-3', note: 'x' });
+    expect((await list()).tasks.find((t) => t.key === 'T-3')!.dependsOn).toEqual(['T-1', 'T-2']);
+    expect((await stored({ key: 'T-3', undepend: ['T-1'] })).dependsOn).toEqual(['T-2']);
+    expect((await stored({ title: 'New one', depend: ['T-1'] })).dependsOn).toEqual(['T-1']);
+  });
+
+  it('refuses a circle, and a task depending on itself', async () => {
+    await save({ title: 'A' });
+    await save({ title: 'B', depend: ['T-1'] });
+    await save({ title: 'C', depend: ['T-2'] });
+    const res = await save({ key: 'T-1', depend: ['T-3'] });
+    expect(res.status).toBe(409);
+    expect(JSON.stringify(res.body)).toContain('T-1 → T-3 → T-2 → T-1');
+    expect((await save({ key: 'T-1', depend: ['T-1'] })).status).toBe(409);
+    expect((await item(VAN, 'T-1')).dependsOn).toBeUndefined();
+  });
+
+  it('leaves a waiting task New when its story starts, until the other is done', async () => {
+    await save({ title: 'Mesh' });
+    await save({ title: 'Decals', depend: ['T-1'] });
+    const note = ((await story('T-2: Decals')).body as { relatedNote?: string }).relatedNote;
+    expect(note).toContain('DEPENDS');
+    expect(note).toContain('T-1');
+    expect((await item(VAN, 'T-2')).status).toBe('new');
+    expect(((await save({ key: 'T-2', status: 'doing' })).body as TaskWriteResponse).warnings.join()).toContain('depends on T-1');
+    await save({ key: 'T-2', status: 'new' });
+    await save({ key: 'T-1', status: 'done' });
+    await story('Something else');
+    expect(((await story('T-2: Decals')).body as { relatedNote?: string }).relatedNote).toBeUndefined();
+    expect((await item(VAN, 'T-2')).status).toBe('doing');
+  });
+
+  it('lets go of a task that is deleted or moved to another project', async () => {
+    for (const title of ['A', 'B']) await save({ title });
+    await save({ title: 'C', depend: ['T-1', 'T-2'] });
+    await call(deleteTask, 'POST', '/api/v1/tasks/delete', { owner: true, body: { id: (await item(VAN, 'T-1')).id } });
+    expect((await item(VAN, 'T-3')).dependsOn).toEqual(['T-2']);
+    const moved = (await call(moveTask, 'POST', '/api/v1/tasks/move', { owner: true, body: { id: (await item(VAN, 'T-3')).id, project: 'Shroomancer' } })).body as TaskMoveResponse;
+    expect(moved.task.dependsOn).toBeUndefined();
+    expect(moved.warnings.join()).toContain('T-2');
+  });
+
+  it('takes dependencies in an import, on tasks later in it too, but no circle', async () => {
+    const tasks = [{ key: 'R-1', title: 'One', depend: ['R-2'] }, { key: 'R-2', title: 'Two', depend: ['R-1'] }];
+    const res = (await call(importTasks, 'POST', '/api/v1/tasks/import', { key, body: { project: VAN, tasks } })).body as TaskImportResponse;
+    expect(res.created).toEqual(['R-1', 'R-2']);
+    expect(res.warnings.join()).toContain('circle');
+    expect((await item(VAN, 'R-1')).dependsOn).toEqual(['R-2']);
+    expect((await item(VAN, 'R-2')).dependsOn).toBeUndefined();
   });
 });

@@ -47,6 +47,8 @@ export function feedbackReleases(list: readonly Feedback[], releases: readonly R
 
   const out: Record<string, FeedbackRelease | null> = {};
   for (const f of list) {
+    // A comment on an artifact is done when the artifact is: no release brings it.
+    if (f.artifact) continue;
     const rs = f.project ? byGame.get(fold(f.project)) : undefined;
     if (!rs?.length) continue;
     const keys = (f.tasks ?? []).filter((t) => fold(t.project) === fold(f.project)).map((t) => t.key.toUpperCase());

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { markCliSetUp } from '../src/cliSetup';
+import { chromeFlags, markCliSetUp } from '../src/cliSetup';
 
 describe("the terminal Claude Code's first-run setup, marked done before a loop window opens", () => {
   let dir: string;
@@ -23,6 +23,17 @@ describe("the terminal Claude Code's first-run setup, marked done before a loop 
     writeFileSync(file, before);
     expect(markCliSetUp(file)).toBe(false);
     expect(readFileSync(file, 'utf8')).toBe(before);
+  });
+
+  it('turns the browser off for a loop window only where the Chrome question is still to come', () => {
+    const file = join(dir, '.claude.json');
+    expect(chromeFlags(file)).toEqual(['--no-chrome']);
+    writeFileSync(file, '{"half":');
+    expect(chromeFlags(file)).toEqual(['--no-chrome']);
+    writeFileSync(file, JSON.stringify({ hasCompletedOnboarding: true }));
+    expect(chromeFlags(file)).toEqual(['--no-chrome']);
+    writeFileSync(file, JSON.stringify({ hasCompletedClaudeInChromeOnboarding: true }));
+    expect(chromeFlags(file)).toEqual([]);
   });
 
   it("makes the file when there's none, and leaves one that isn't JSON alone", () => {

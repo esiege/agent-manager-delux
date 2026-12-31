@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OWNER_WRITE_HEADER, type ChatAskResponse, type ChatChange, type ChatStopResponse, type ChatTaskChange, type ChatJob, type ChatThread, type ChatResponse, type CreateKeyResponse, type InboxResponse, type ChatChangeResponse, type ChatMediaResponse, type ChatPartialResponse, type ChatUnreadResponse, type FeedbackMedia, type TaskMediaResponse } from '@agent-manager-delux/shared';
 import { resetAuthState } from '../src/auth';
-import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatCloud, chatJob, chatMedia, chatPartial, chatPartialText, deleteChat, editChat, listChats, seenChat, setChatKey, setChatSettings, stopChat, unqueueChat, unreadChats } from '../src/handlers/chat';
+import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatCloud, chatJob, chatMedia, chatPartial, chatPartialText, chatText, deleteChat, editChat, listChats, seenChat, sendQueuedChat, setChatKey, setChatSettings, stopChat, unqueueChat, unreadChats } from '../src/handlers/chat';
 import { startLoopRun, updateLoop } from '../src/handlers/loops';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
@@ -111,6 +111,56 @@ describe('chat', () => {
     expect(t!.failed).toContain("didn't pick the question up");
   });
 
+  describe('long messages', () => {
+    const transcript = (chars: number) => `${'word '.repeat(chars / 5 - 2)}THE END`;
+    const jobOf = async (t: ChatThread, more = '') =>
+      (await call(chatJob, 'GET', `/api/v1/chat/job?project=${encodeURIComponent(PROJECT)}&thread=${t.id}&machine=pc${more}`, { key })).body as ChatJob;
+    const textOf = (id: string) => call(chatText, 'GET', `/api/v1/chat/text?${new URLSearchParams({ project: PROJECT, id })}`, { owner: true });
+    beforeEach(() => messagesOn());
+
+    it('keeps the start in the thread, and gives the session all of it', async () => {
+      const long = transcript(200_000);
+      const { thread } = (await ask({ text: long })).body as ChatAskResponse;
+      const m = thread.messages[0]!;
+      expect(m.text.length).toBeLessThan(2000);
+      expect(m.long!.chars).toBe(long.length);
+      expect((await textOf(m.long!.id)).body).toEqual({ text: long });
+      expect((await jobOf(thread, '&files=1')).prompt).toContain(long);
+      await call(deleteChat, 'POST', '/api/v1/chat/delete', { owner: true, body: { project: PROJECT, thread: thread.id } });
+      expect((await textOf(m.long!.id)).status).toBe(404);
+    });
+
+    it('gives a very long one as a file, or in the prompt to an agentctl that saves none', async () => {
+      const long = transcript(1_500_000);
+      const { thread } = (await ask({ text: long })).body as ChatAskResponse;
+      const job = await jobOf(thread, '&files=1');
+      expect(job.texts).toHaveLength(1);
+      expect(job.prompt).toContain(job.texts![0]!.name);
+      expect(job.prompt).not.toContain('THE END');
+      const old = await jobOf(thread);
+      expect(old.texts).toBeUndefined();
+      expect(old.prompt).toContain(long);
+    });
+
+    it('cuts nothing from the queue: joined when it goes out, whole when it comes back', async () => {
+      const { thread: t } = (await ask({ text: 'One?' })).body as ChatAskResponse;
+      const [a, b] = [`A ${transcript(50_000)}`, `B ${transcript(60_000)}`];
+      await ask({ thread: t.id, text: a });
+      await ask({ thread: t.id, text: b });
+      await call(answerChat, 'POST', '/api/v1/chat/answer', { key, body: { project: PROJECT, thread: t.id, question: t.pending!.question, machine: 'pc', text: 'Yes.' } });
+      const next = (await chats()).threads[0]!;
+      expect((await textOf(next.messages.at(-1)!.long!.id)).body).toEqual({ text: `${a}\n\n${b}` });
+
+      await ask({ thread: t.id, text: a });
+      const back = (await call(stopChat, 'POST', '/api/v1/chat/stop', { owner: true, body: { project: PROJECT, thread: t.id } })).body as ChatStopResponse;
+      expect(back.queued).toEqual([a]);
+    });
+
+    it('refuses one past the limit, rather than cutting it', async () => {
+      expect((await ask({ text: 'x'.repeat(2_000_001) })).status).toBe(400);
+    });
+  });
+
   describe('queue, stop and edit', () => {
     const answer = (thread: string, question: string, text: string) =>
       call(answerChat, 'POST', '/api/v1/chat/answer', { key, body: { project: PROJECT, thread, question, machine: 'pc', text, sessionId: 'abcd1234-ef' } });
@@ -140,6 +190,58 @@ describe('chat', () => {
       const job = (await call(chatJob, 'GET', `/api/v1/chat/job?project=${encodeURIComponent(PROJECT)}&thread=${t.id}&machine=pc`, { key })).body as ChatJob;
       expect(job.resume).toBe('abcd1234-ef');
       expect(job.prompt).toContain("## The person's next question\nTwo?\n\nFour?");
+    });
+
+    const queued = (handler: Handler, thread: string, id: string) => call(handler, 'POST', '/api/v1/chat/queued', { owner: true, body: { project: PROJECT, thread, id } });
+
+    it('keeps a message out of the queue when it is taken out while the answer is being saved', async () => {
+      const t = await first();
+      const q = ((await ask({ thread: t.id, text: 'Two?' })).body as ChatAskResponse).thread.queue![0]!;
+      // The answer has read the chat, and is still being put together when the person takes the message out.
+      const read = ctx.store.getChatSettings.bind(ctx.store);
+      let out = 0;
+      ctx.store.getChatSettings = async () => {
+        if (!out) out = (await queued(unqueueChat, t.id, q.id)).status;
+        return read();
+      };
+      const after = ((await answer(t.id, t.pending!.question, 'One.')).body as { thread: ChatThread }).thread;
+      expect(out).toBe(200);
+      expect(after.messages.map((m) => m.text)).toEqual(['One?', 'One.']);
+      expect(after).toMatchObject({ pending: null, queue: [] });
+      expect((await queued(unqueueChat, t.id, q.id)).status).toBe(409);
+    });
+
+    it('sends the queue once when the chat changes just before the save', async () => {
+      const t = await first();
+      const two = ((await ask({ thread: t.id, text: 'Two?' })).body as ChatAskResponse).thread.queue![0]!;
+      await ask({ thread: t.id, text: 'Three?' });
+      const update = ctx.store.updateTaskProject.bind(ctx.store);
+      ctx.store.updateTaskProject = async (id, change) => {
+        ctx.store.updateTaskProject = update;
+        await queued(unqueueChat, t.id, two.id);
+        return update(id, change);
+      };
+      const after = ((await answer(t.id, t.pending!.question, 'One.')).body as { thread: ChatThread }).thread;
+      expect(after.messages.map((m) => m.text)).toEqual(['One?', 'One.', 'Three?']);
+      expect((await collect(true)).filter((m) => m.chat!.question === after.messages[2]!.id)).toHaveLength(1);
+    });
+
+    it('sends a queued message now: it joins the question waiting, and the rest stay queued', async () => {
+      const t = await first();
+      await ask({ thread: t.id, text: 'Two?' });
+      const q = ((await ask({ thread: t.id, text: 'Three?' })).body as ChatAskResponse).thread.queue!;
+      const res = await queued(sendQueuedChat, t.id, q[1]!.id);
+      expect(res.status).toBe(201);
+      const now = (res.body as ChatAskResponse).thread;
+      expect(now.messages.map((m) => m.text)).toEqual(['One?', 'Three?']);
+      expect(now.queue!.map((x) => x.text)).toEqual(['Two?']);
+      expect(now.pending).toMatchObject({ question: now.messages[1]!.id, also: [t.pending!.question] });
+      // The first question's inbox message is called off: only the joined one goes out.
+      expect((await collect(true)).map((m) => m.chat!.question)).toEqual([now.pending!.question]);
+      expect((await answer(t.id, t.pending!.question, 'Late.')).status).toBe(409);
+      expect((await queued(sendQueuedChat, t.id, q[1]!.id)).status).toBe(409);
+      const after = ((await answer(t.id, now.pending!.question, 'Both.')).body as { thread: ChatThread }).thread;
+      expect(after.messages.map((m) => m.text)).toEqual(['One?', 'Three?', 'Both.', 'Two?']);
     });
 
     it('stops a question: the queue comes back and a late answer is dropped', async () => {
@@ -285,60 +387,86 @@ describe('chat', () => {
       const act = (t: ChatThread, action = 'apply', i = 0) =>
         call(actOnChatChange, 'POST', '/api/v1/chat/change', { owner: true, body: { project: PROJECT, thread: t.id, message: t.messages[1]!.id, change: t.messages[1]!.changes![i]!.id, action } });
 
-      it('adds a task and changes one, each when applied', async () => {
-        await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { capabilities: { tasks: true } } });
+      const tasksOn = () => call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { capabilities: { tasks: true } } });
+      const block = (kind: string, json: unknown) => `[[change:${kind}]]\n${JSON.stringify(json)}\n[[/change]]`;
+
+      it('adds a task and changes one as the answer comes, with nothing to click', async () => {
+        await tasksOn();
         reply = [
           'Two changes.',
-          '[[change:task]]',
-          '{"title": "Lint the build", "body": "Run the linter.", "priority": "high", "points": 3, "bogus": 1}',
-          '[[/change]]',
-          '[[change:task]]',
-          '{"key": "t-1", "status": "blocked", "note": "Waits on art", "bodyAppend": "Art comes Friday.", "title": "Inventory UI"}',
-          '[[/change]]',
+          block('task', { title: 'Lint the build', body: 'Run the linter.', priority: 'high', points: 3, bogus: 1 }),
+          block('task', { key: 't-1', status: 'blocked', note: 'Waits on art', bodyAppend: 'Art comes Friday.', title: 'Inventory UI' }),
         ].join('\n');
         const t = await askAndAnswer('Add a lint task and block T-1');
         expect(prompts[0]).toContain('[[change:task]]');
+        expect(prompts[0]).toContain('nothing for the person to click');
+        expect(prompts[0]).not.toContain('Auto-add tasks');
         expect(t.messages[1]!.text).toBe('Two changes.');
         const [add, edit] = t.messages[1]!.changes as ChatTaskChange[];
-        expect(add).toMatchObject({ kind: 'task', key: null, title: 'Lint the build', fields: { title: 'Lint the build', body: 'Run the linter.', priority: 'high', points: 3 } });
+        expect(add).toMatchObject({ kind: 'task', status: 'applied', auto: true, created: 'T-2', fields: { title: 'Lint the build', body: 'Run the linter.', priority: 'high', points: 3 } });
         // The title it has already isn't a change.
-        expect(edit).toMatchObject({ key: 'T-1', fields: { status: 'blocked', note: 'Waits on art', bodyAppend: 'Art comes Friday.' }, before: { status: 'doing', note: null } });
-
-        const added = await act(t);
-        expect(added.status).toBe(200);
-        const created = (added.body as { change: ChatTaskChange }).change.created!;
-        expect(created).toBe('T-2');
+        expect(edit).toMatchObject({ key: 'T-1', status: 'applied', auto: true, fields: { status: 'blocked', note: 'Waits on art', bodyAppend: 'Art comes Friday.' }, before: { status: 'doing', note: null } });
         const tasks = await projectTasksOf();
         expect(tasks.find((x) => x.key === 'T-2')).toMatchObject({ title: 'Lint the build', priority: 'high', points: 3, status: 'new' });
-
-        expect((await act(t, 'apply', 1)).status).toBe(200);
-        const t1 = (await projectTasksOf()).find((x) => x.key === 'T-1')!;
-        expect(t1).toMatchObject({ status: 'blocked', note: 'Waits on art' });
-        expect(t1.body).toBe('Art comes Friday.');
-      });
-
-      it("won't apply over a field changed since", async () => {
-        await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { capabilities: { tasks: true } } });
-        reply = '[[change:task]]\n{"key": "T-1", "status": "blocked"}\n[[/change]]';
-        const t = await askAndAnswer('Block T-1');
-        await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-1', status: 'done' } });
+        expect(tasks.find((x) => x.key === 'T-1')).toMatchObject({ status: 'blocked', note: 'Waits on art', body: 'Art comes Friday.' });
         expect((await act(t)).status).toBe(409);
       });
 
-      it('takes more than four changes, and applies all at once, saying which could not be', async () => {
-        await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { capabilities: { tasks: true } } });
-        const adds = [1, 2, 3, 4, 5, 6].map((n) => `[[change:task]]\n{"title": "Task ${n}"}\n[[/change]]`);
-        reply = ['Seven changes.', ...adds, '[[change:task]]\n{"key": "T-1", "status": "blocked"}\n[[/change]]'].join('\n');
-        const t = await askAndAnswer('Add six tasks and block T-1');
-        expect(t.messages[1]!.changes).toHaveLength(7);
-        // T-1 moves before the person clicks: that one stays proposed.
-        await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-1', status: 'done' } });
-        const all = call(actOnChatChange, 'POST', '/api/v1/chat/change', { owner: true, body: { project: PROJECT, thread: t.id, message: t.messages[1]!.id, change: '*', action: 'apply' } });
-        const res = (await all).body as ChatChangeResponse;
-        expect(res.done).toHaveLength(6);
-        expect(res.failed).toEqual([expect.objectContaining({ title: 'Inventory UI', reason: expect.stringContaining('changed since') })]);
-        expect((await projectTasksOf()).filter((x) => x.title.startsWith('Task '))).toHaveLength(6);
-        expect(res.thread.messages[1]!.changes!.map((c) => c.status)).toEqual([...Array(6).fill('applied'), 'proposed']);
+      it('says the effort rules, and offers cheaper ways that a press puts in the task', async () => {
+        await tasksOn();
+        reply = [
+          'That is a 21.',
+          block('task', { title: 'Record every area again', body: 'All of them.', points: 21 }),
+          block('saving', { task: 'Record every area again', title: 'Use the screenshots', idea: 'No new recordings.', points: 5 }),
+          block('saving', { task: 'record every area again', title: 'Only the first area', idea: 'One recording.', points: 8 }),
+          block('saving', { task: 'T-99', title: 'Unknown', idea: 'x', points: 1 }),
+        ].join('\n');
+        const t = await askAndAnswer('Just use another background');
+        expect(prompts[0]).toContain("Never raise a task's effort without saying so");
+        expect(prompts[0]).toContain('[[change:saving]]');
+        expect(t.messages[1]!.text).toContain("doesn't know (T-99)");
+        expect(t.messages[1]!.changes).toHaveLength(3);
+        expect(t.messages[1]!.changes![1]).toMatchObject({ kind: 'saving', key: 'T-2', from: 21, to: 5, status: 'proposed' });
+
+        const res = await act(t, 'apply', 1);
+        expect(res.status).toBe(200);
+        expect((res.body as ChatChangeResponse).thread.messages[1]!.changes!.map((c) => c.status)).toEqual(['applied', 'applied', 'dismissed']);
+        const task = (await projectTasksOf()).find((x) => x.key === 'T-2')!;
+        expect(task.points).toBe(5);
+        expect(task.body).toContain('All of them.');
+        expect(task.body).toContain('Use the screenshots');
+      });
+
+      it("won't take a cheaper way once the task's effort changed, or one that isn't cheaper", async () => {
+        await tasksOn();
+        await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-1', points: 3 } });
+        // The same answer raises it first: the saving counts from there.
+        reply = [block('task', { key: 'T-1', points: 13 }), block('saving', { task: 'T-1', title: 'Smaller', idea: 'Less.', points: 5 }), block('saving', { task: 'T-1', title: 'Same', idea: 'No.', points: 13 })].join('\n');
+        const t = await askAndAnswer('Make it for every level');
+        expect(t.messages[1]!.changes).toHaveLength(2);
+        expect(t.messages[1]!.changes![1]).toMatchObject({ from: 13, to: 5 });
+        await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-1', points: 8 } });
+        expect((await act(t, 'apply', 1)).status).toBe(409);
+        // Apply all is never for these.
+        const all = await call(actOnChatChange, 'POST', '/api/v1/chat/change', { owner: true, body: { project: PROJECT, thread: t.id, message: t.messages[1]!.id, change: '*', action: 'apply' } });
+        expect((all.body as ChatChangeResponse).done).toEqual([]);
+      });
+
+      it('with Auto-add tasks on, is asked to add tasks unprompted', async () => {
+        // Tasks capability off: the switch alone turns it on.
+        expect((await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { autoTasks: 'yes' } })).status).toBe(400);
+        const set = await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { autoTasks: true } });
+        expect((set.body as { settings: { autoTasks?: boolean } }).settings.autoTasks).toBe(true);
+        reply = `Added one.\n${block('task', { title: 'Fix the save bug' })}`;
+        const t = await askAndAnswer('The save button loses my work sometimes');
+        expect(prompts[0]).toContain('Auto-add tasks');
+        expect(prompts[0]).toContain('without waiting to be asked');
+        expect(t.messages[1]!.changes![0]).toMatchObject({ status: 'applied', auto: true, created: 'T-2' });
+        // Off again: no tasks at all, as the capability is off.
+        await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { autoTasks: false } });
+        reply = block('task', { title: 'X' });
+        const off = await askAndAnswer('Add X');
+        expect(off.messages[1]!.changes).toBeUndefined();
       });
 
       it('reads no task blocks while it is off', async () => {
@@ -472,43 +600,58 @@ describe('chat', () => {
     });
   });
 
-  describe('sending now while an answer is coming', () => {
+  describe('sending async while an answer is coming', () => {
     const job = async (thread: string, question?: string) =>
       (await call(chatJob, 'GET', `/api/v1/chat/job?${new URLSearchParams({ project: PROJECT, thread, machine: 'pc', ...(question ? { question } : {}) })}`, { key })).body as ChatJob;
     const answer = (thread: string, question: string, text: string, sessionId: string) =>
       call(answerChat, 'POST', '/api/v1/chat/answer', { key, body: { project: PROJECT, thread, question, machine: 'pc', text, sessionId } });
 
-    it('goes at once, waits beside the first, and each answer lands under its question', async () => {
+    it('joins the question waiting: one answer covers every message, and the one under way is dropped', async () => {
       await messagesOn();
       const first = ((await ask({ text: 'First?' })).body as ChatAskResponse).thread;
       await answer(first.id, first.pending!.question, 'One.', 'sess-aaaa1');
       const t = ((await ask({ thread: first.id, text: 'Second?' })).body as ChatAskResponse).thread;
-      const now = (await ask({ thread: t.id, text: 'Third?', send: 'now' })).body as ChatAskResponse;
-      expect(now.queued).toBeUndefined();
-      expect(now.thread.queue ?? []).toEqual([]);
-      expect(now.thread.alongside).toHaveLength(1);
-      const [q2, q3] = [now.thread.pending!.question, now.thread.alongside![0]!.question];
-      // Two inbox messages, one per question.
-      expect((await collect(true)).map((m) => m.chat!.question)).toEqual(expect.arrayContaining([q2, q3]));
+      const q2 = t.pending!.question;
+      // Before a PC took it: only the latest goes out, and it still resumes the session.
+      const joined = ((await ask({ thread: t.id, text: 'Third?', send: 'now' })).body as ChatAskResponse).thread;
+      const q3 = joined.pending!.question;
+      expect(joined.queue ?? []).toEqual([]);
+      expect(joined.pending!.also).toEqual([q2]);
+      const taken = (await collect(true)).filter((m) => [q2, q3].includes(m.chat!.question));
+      expect(taken.map((m) => m.chat!.question)).toEqual([q3]);
+      expect((await job(t.id, q3)).resume).toBe('sess-aaaa1');
+      await call(ackMessage, 'POST', '/api/v1/inbox/ack', { key, body: { id: taken[0]!.id, machine: 'pc', status: 'delivered' } });
 
-      // The first resumes the session; the one alongside starts fresh, and gets its own question.
-      expect((await job(t.id, q2)).resume).toBe('sess-aaaa1');
-      const j3 = await job(t.id, q3);
-      expect(j3.resume).toBeNull();
-      expect(j3.prompt).toContain("## The person's question\nThird?");
+      // Once a session is at work: a fresh one gets all three, as one question.
+      const now = ((await ask({ thread: t.id, text: 'Fourth?', send: 'now' })).body as ChatAskResponse).thread;
+      const q4 = now.pending!.question;
+      expect(now.pending!.also).toEqual([q2, q3]);
+      const j = await job(t.id, q4);
+      expect(j.resume).toBeNull();
+      expect(j.prompt).toContain("## The person's question\nSecond?\n\nThird?\n\nFourth?");
+      expect(j.prompt).not.toContain('Person: Second?');
+      expect(j.prompt).toContain('Person: First?');
 
-      expect((await answer(t.id, q3, 'Three.', 'sess-cccc3')).status).toBe(200);
-      expect((await answer(t.id, q2, 'Two.', 'sess-bbbb2')).status).toBe(200);
+      // The session at work is told to stop, and its answer is refused.
+      const late = await call(chatPartial, 'POST', '/api/v1/chat/partial', { key, body: { project: PROJECT, thread: t.id, question: q3, text: 'Thr' } });
+      expect(late.body).toEqual({ ok: false });
+      expect((await answer(t.id, q3, 'Three.', 'sess-cccc3')).status).toBe(409);
+      expect((await answer(t.id, q4, 'All of them.', 'sess-dddd4')).status).toBe(200);
       const after = (await chats()).threads.find((x) => x.id === t.id)!;
-      expect(after.messages.map((m) => m.text)).toEqual(['First?', 'One.', 'Second?', 'Two.', 'Third?', 'Three.']);
-      expect(after.messages.find((m) => m.text === 'Three.')!.answers).toBe(q3);
+      expect(after.messages.map((m) => m.text)).toEqual(['First?', 'One.', 'Second?', 'Third?', 'Fourth?', 'All of them.']);
       expect(after.pending).toBeNull();
-      expect(after.alongside).toEqual([]);
-      // A follow-up resumes the first question's session, not the one alongside.
-      expect(after.sessionId).toBe('sess-bbbb2');
+      expect(after.sessionId).toBe('sess-dddd4');
     });
 
-    it('queues by default, and stop calls off every question waiting', async () => {
+    it('keeps the earlier messages when the latest is edited while they wait', async () => {
+      await messagesOn();
+      const t = ((await ask({ text: 'First?' })).body as ChatAskResponse).thread;
+      const now = ((await ask({ thread: t.id, text: 'Secnd?', send: 'now' })).body as ChatAskResponse).thread;
+      const edited = ((await call(editChat, 'POST', '/api/v1/chat/edit', { owner: true, body: { project: PROJECT, thread: t.id, message: now.pending!.question, text: 'Second?' } })).body as ChatAskResponse).thread;
+      expect((await job(t.id, edited.pending!.question)).prompt).toContain("## The person's question\nFirst?\n\nSecond?");
+    });
+
+    it('queues by default, and stop calls off what is waiting', async () => {
       await messagesOn();
       const t = ((await ask({ text: 'First?' })).body as ChatAskResponse).thread;
       expect(((await ask({ thread: t.id, text: 'Queued' })).body as ChatAskResponse).queued).toBe(true);

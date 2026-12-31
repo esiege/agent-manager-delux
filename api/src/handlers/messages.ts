@@ -140,6 +140,8 @@ export const ackMessage: Handler = async (req, ctx) => {
   if (rawReason !== undefined && rawReason !== null && typeof rawReason !== 'string') throw new HttpError(400, 'reason must be a string');
   const reason = typeof rawReason === 'string' && rawReason.trim() ? rawReason.trim().slice(0, REASON_LENGTH) : null;
 
+  const stillOpen = status === 'failed' && field(body, 'stillOpen') === true;
+
   const message = await ctx.store.getMessage(machine, id);
   if (!message || message.keyName !== key.name) throw new HttpError(404, `No message with id ${id} for this machine key`);
   // A repeated ack (the first answer was lost) changes nothing.
@@ -157,7 +159,7 @@ export const ackMessage: Handler = async (req, ctx) => {
   }
   if (message.decision) {
     // A decision on a permission prompt, not text for the session.
-    await settleDecision(ctx, done, at);
+    await settleDecision(ctx, done, at, stillOpen);
     return ok({ message: done });
   }
   const activity = status === 'delivered' ? "Message posted to the session's inbox" : `Message not delivered: ${done.reason}`;

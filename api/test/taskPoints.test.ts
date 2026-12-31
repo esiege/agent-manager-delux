@@ -72,6 +72,13 @@ describe('effort points', () => {
     expect((await save({ key: a.key, points: null })).points).toBeUndefined();
   });
 
+  it('tells an agent that raises the effort a lot to say so, and not on a small step', async () => {
+    const a = await save({ title: 'Another background', points: 3 });
+    const edit = async (points: number) => ((await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: a.key, points } })).body as { warnings: string[] }).warnings.join();
+    expect(await edit(5)).not.toContain('effort went');
+    expect(await edit(21)).toContain('effort went from 5 to 21');
+  });
+
   it('gives the estimator the tasks with no points, open ones first, with examples; guesses never replace points someone set', async () => {
     await save({ title: 'Sized by a person', points: 8 });
     const done = await save({ title: 'Old work', body: 'It took **all** week.', status: 'done' });

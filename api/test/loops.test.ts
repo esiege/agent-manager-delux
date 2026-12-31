@@ -30,7 +30,7 @@ import {
 import { resetAuthState } from '../src/auth';
 import { heartbeat, report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
-import { actOnReviewSuggestion, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setAllLoops, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from '../src/handlers/loops';
+import { actOnReviewSuggestion, approveAllSuggestions, titleSuggestions, untitledSuggestions, agentCommentOnLoop, answerLoopReview, askLoopReview, askWhy, cancelLoopReview, commentOnLoop, loopReviewJob, loopReviews, reviewLaunchAck, deleteLoop, endLoopRun, listLoops, loopJob, loopRunDetail, replyLoopComment, resumeLoop, resumeLoopAck, setAllLoops, setLoopStatus, setLoop, setProjectCadence, startLoopRun, updateLoop } from '../src/handlers/loops';
 import { actOnLockReviewSuggestion, answerLockReview, askLockReview, cancelLockReview, lockReviewJob, lockReviewLaunchAck, lockReviews } from '../src/handlers/lockReviews';
 import { labelLocks, listLocks } from '../src/handlers/locks';
 import { inbox } from '../src/handlers/messages';
@@ -402,6 +402,58 @@ describe('loops', () => {
     await act(1, 'reset');
     expect((await full()).answer!.suggestions[1]!.state).toBeUndefined();
     expect((await act(9, 'do')).status).toBe(400);
+
+    // Short titles for waiting ones without: the decided one (0) is neither listed nor changed.
+    const untitled = async () => ((await call(untitledSuggestions, 'GET', '/api/v1/loops/suggestion-titles', { key })).body as { suggestions: { index: number }[] }).suggestions.map((s) => s.index);
+    const setTitles = (titles: unknown) => call(titleSuggestions, 'POST', '/api/v1/loops/suggestion-titles', { key, body: { titles } });
+    expect(await untitled()).toEqual([1, 2, 3, 4, 5, 6]);
+    const at = { loop: stored.id, review: review.id };
+    expect((await setTitles([{ ...at, index: 0, title: 'No' }, { ...at, index: 2, title: ' Poll less often ' }])).body).toEqual({ set: 1 });
+    expect((await full()).answer!.suggestions[2]!.title).toBe('Poll less often');
+    expect((await full()).answer!.suggestions[0]!.title).toBeUndefined();
+    expect(await untitled()).toEqual([1, 3, 4, 5, 6]);
+    expect((await setTitles([{ ...at, index: 1, title: 'x'.repeat(81) }])).status).toBe(400);
+    expect((await call(untitledSuggestions, 'GET', '/api/v1/loops/suggestion-titles', {})).status).toBe(401);
+
+    // Approve all: what's neither asked for nor skipped is asked for, each as its own comment, once.
+    await act(1, 'skip');
+    const approve = (ids: unknown) => owner(approveAllSuggestions, '/api/v1/loops/approve-suggestions', { ids });
+    expect((await approve([stored.id])).body).toEqual({ approved: 5, loops: 1 });
+    const after = (await full()).answer!.suggestions;
+    expect(after.map((s) => s.state)).toEqual(['asked', 'skipped', 'asked', 'asked', 'asked', 'asked', 'asked']);
+    const [all] = await loops();
+    expect(all!.reviews![0]!.undecided).toBe(0);
+    for (const s of after) if (s.commentId) expect(all!.comments.find((c) => c.id === s.commentId)).toMatchObject({ review: review.id, text: expect.stringContaining(s.text) });
+    expect((await approve([stored.id])).body).toEqual({ approved: 0, loops: 0 });
+    expect((await approve([])).status).toBe(400);
+    expect((await approve(['nope'])).status).toBe(400);
+  });
+
+  it('starts three reviewers at a time on a PC: the rest wait their turn, however long, and then have the whole wait to start', async () => {
+    const beat = async () => ((await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [] } })).body as HeartbeatResponse).reviews ?? [];
+    for (const name of ['One', 'Two', 'Three', 'Four']) {
+      const { stored } = await run({ name, cadenceSeconds: 1800 });
+      expect((await owner(askLoopReview, '/api/v1/loops/review', { id: stored.id, questions: [] })).status).toBe(201);
+    }
+    const first = await beat();
+    expect(first).toHaveLength(3);
+    for (const o of first) await call(reviewLaunchAck, 'POST', '/api/v1/loops/review-launch', { key, body: { loop: o.loop, review: o.review, machine: 'pc', status: 'started' } });
+    const held = async () => (await loops()).find((l) => !first.some((o) => o.loop === l.id))!.reviews![0]!;
+    expect((await held()).launch).toMatchObject({ sentAt: null, heldAt: clock.toISOString() });
+    // Longer than a PC gets to start one: still held, not handed to the loop's own agent.
+    tick(20);
+    expect(await beat()).toEqual([]);
+    expect(await held()).toMatchObject({ reviewer: 'session', launch: { sentAt: null, status: null } });
+    // One ends: its place goes to the one waiting, which is sent again if the PC doesn't say it started.
+    await call(answerLoopReview, 'POST', '/api/v1/loops/review-answer', { key, body: { loop: first[0]!.loop, review: first[0]!.review, answer: { summary: 'Fine.' } } });
+    const id = (await held()).id;
+    expect((await beat()).map((o) => o.review)).toEqual([id]);
+    tick(4);
+    expect((await beat()).map((o) => o.review)).toEqual([id]);
+    // Never started since its turn came: the loop's own agent gets it.
+    tick(7);
+    expect(await beat()).toEqual([]);
+    expect(await held()).toMatchObject({ reviewer: 'loop', launch: { status: 'failed' } });
   });
 
   it("falls to the loop's own agent when its PC can't start a reviewer, and lets a review be called off", async () => {
@@ -564,6 +616,27 @@ describe('loops', () => {
     expect((await setAll({})).status).toBe(400);
     expect((await setAll({ effort: 'huge' })).status).toBe(400);
     expect((await owner(setAllLoops, '/api/v1/loops/set-all', { ids: ['f'.repeat(32)], paused: true })).status).toBe(404);
+  });
+
+  it('restarts them all in new sessions, now or after their runs, leaving paused ones', async () => {
+    const a = (await run({ cadenceSeconds: 3600 })).stored;
+    const b = (await run({ name: 'Level pass', cadenceSeconds: 120 })).stored;
+    const setAll = async (body: Record<string, unknown>) => owner(setAllLoops, '/api/v1/loops/set-all', { ids: [a.id, b.id], ...body });
+    const resumes = async () => [(await ctx.store.getLoop(a.id))!.resume, (await ctx.store.getLoop(b.id))!.resume];
+    await owner(updateLoop, '/api/v1/loops/update', { id: b.id, paused: true });
+    expect((await setAll({ restartAll: 'after-run' })).body).toMatchObject({ changed: 1, renewing: 1, restarting: 0 });
+    const [first, left] = await resumes();
+    expect(first).toMatchObject({ fresh: true, restart: true, status: null });
+    expect(first!.force).toBeUndefined();
+    expect(left ?? null).toBeNull();
+    // On its way: not asked twice, but now is sooner than after its run.
+    expect((await setAll({ restartAll: 'after-run' })).body).toMatchObject({ changed: 0, renewing: 0 });
+    expect((await setAll({ restartAll: 'now' })).body).toMatchObject({ changed: 1, renewing: 1 });
+    expect((await resumes())[0]).toMatchObject({ fresh: true, force: true });
+    // With Resume all, the paused one too, with one order each.
+    expect((await setAll({ restartAll: 'now', paused: false })).body).toMatchObject({ renewing: 1, reopening: 0 });
+    expect((await ctx.store.getLoop(b.id))!).toMatchObject({ paused: false, resume: { fresh: true, force: true } });
+    expect((await setAll({ restartAll: 'soon' })).status).toBe(400);
   });
 
   it('reopens ended sessions on Resume all, as each card\'s Resume does, once', async () => {
@@ -1416,6 +1489,53 @@ The Unreal Engine build.`,
     tick(24 * 60);
     expect((await loops())[0]!.agentState).toBe('lost');
     expect((await resume()).status).toBe(200);
+  });
+
+  it('alternates two efforts by day, restarting its session between runs at each turn', async () => {
+    const { stored } = await run();
+    const update = (body: Record<string, unknown>) => owner(updateLoop, '/api/v1/loops/update', { id: stored.id, ...body });
+    const beat = async () =>
+      ((await call(heartbeat, 'POST', '/api/v1/heartbeat', { key, body: { machine: 'pc', kind: 'claude-code', agentIds: [SESSION] } })).body as HeartbeatResponse).resume;
+    const opened = () => call(resumeLoopAck, 'POST', '/api/v1/loops/resume-ack', { key, body: { loop: stored.id, machine: 'pc', status: 'opened' } });
+    const now = async () => (await loops())[0]!;
+
+    await update({ runSettings: { model: 'opus', effort: 'high' } });
+    for (const bad of [['medium'], ['max', 'max'], ['medium', 'huge'], 'max']) expect((await update({ effortTest: bad })).status).toBe(400);
+    expect((await update({ effortTest: ['medium', 'max'] })).status).toBe(200);
+    expect(await now()).toMatchObject({ runSettings: { model: 'opus', effort: 'medium' }, effortTest: { efforts: ['medium', 'max'], before: 'high' } });
+
+    // Mid-run it waits; between runs the restart goes out, once.
+    expect(await beat()).toBeUndefined();
+    await send({ loop: stored.id, state: 'idle', turn: 'end' });
+    expect(await beat()).toEqual([expect.objectContaining({ restart: true, runSettings: { model: 'opus', effort: 'medium' } })]);
+    await opened();
+    expect(await beat()).toBeUndefined();
+    tick(23 * 60);
+    await send({ state: 'idle' });
+    expect(await beat()).toBeUndefined();
+
+    // The next day it's the other's turn. Changing the model keeps the test going.
+    tick(61);
+    await send({ state: 'idle' });
+    expect(await beat()).toEqual([expect.objectContaining({ restart: true, runSettings: { model: 'opus', effort: 'max' } })]);
+    await opened();
+    await update({ runSettings: { model: 'sonnet', effort: 'max' } });
+    expect((await now()).effortTest).toMatchObject({ efforts: ['medium', 'max'] });
+
+    // Paused, nothing turns.
+    await update({ paused: true });
+    tick(24 * 60);
+    await send({ state: 'idle' });
+    expect(await beat()).toBeUndefined();
+    expect((await now()).runSettings).toMatchObject({ effort: 'max' });
+    await update({ paused: false });
+
+    // Ending it puts back the effort from before; so does nothing else but the owner's own pick, which ends it.
+    await update({ effortTest: null });
+    expect(await now()).toMatchObject({ runSettings: { model: 'sonnet', effort: 'high' }, effortTest: null });
+    await update({ effortTest: ['low', 'high'] });
+    await update({ runSettings: { effort: 'xhigh' } });
+    expect(await now()).toMatchObject({ runSettings: { effort: 'xhigh' }, effortTest: null });
   });
 
   it('restarts a loop whose session is open, between runs, so it takes its settings', async () => {

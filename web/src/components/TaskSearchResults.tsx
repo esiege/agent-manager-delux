@@ -3,7 +3,7 @@
 // task in any project has the words, so a search never leaves you wondering where else to look.
 
 import { TASK_STATUS_LABEL, type TaskSearchHit, type TaskSummary } from '@agent-manager-delux/shared';
-import { Badge, Button, Code, Group, Highlight, Loader, Paper, Stack, Text, UnstyledButton } from '@mantine/core';
+import { Anchor, Badge, Button, Code, Group, Highlight, Loader, Paper, Stack, Text, UnstyledButton } from '@mantine/core';
 import { IconSearch } from '@tabler/icons-react';
 import { useState } from 'react';
 import { plural } from '../lib/labels';
@@ -16,6 +16,8 @@ export function TaskSearchResults({
   search,
   words,
   onBoard,
+  dropped,
+  onShowDropped,
   elsewhere,
   project,
   hits,
@@ -29,6 +31,9 @@ export function TaskSearchResults({
   words: string[];
   /** Matches on the board as it shows now. */
   onBoard: number;
+  /** Matches left off it because they were dropped and "Show dropped" is off. */
+  dropped: number;
+  onShowDropped: () => void;
   /** Matches not on it: other projects, or this one outside the period. */
   elsewhere: TaskSummary[];
   /** The board's project. */
@@ -49,7 +54,7 @@ export function TaskSearchResults({
     other.length ? `${other.length} in ${plural(otherProjects, 'other project')}` : '',
     outside ? `${outside} in this project outside the period` : '',
   ].filter(Boolean);
-  const none = !loading && onBoard === 0 && elsewhere.length === 0;
+  const none = !loading && onBoard === 0 && dropped === 0 && elsewhere.length === 0;
   return (
     <Paper withBorder radius="md" p="sm" mb="md" className="am-task-search">
       <Group gap={8} wrap="nowrap" align="center">
@@ -68,6 +73,14 @@ export function TaskSearchResults({
               {plural(onBoard, 'match', 'matches')} on this board
               {more.length > 0 && `; ${more.join(' and ')}`}
               {truncated && ' (the first 300 with descriptions)'}
+              {dropped > 0 && (
+                <>
+                  {' · '}
+                  <Anchor component="button" type="button" size="sm" onClick={onShowDropped}>
+                    Show {dropped} dropped
+                  </Anchor>
+                </>
+              )}
             </>
           )}
         </Text>

@@ -6,6 +6,7 @@ import { TableSkeleton } from './components/States';
 import { AgentDetailPage } from './pages/AgentDetailPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { NewProjectPage } from './pages/NewProjectPage';
 import { KeysPage } from './pages/KeysPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { OverviewPage } from './pages/OverviewPage';
@@ -24,8 +25,9 @@ const LoopsPage = lazy(() => import('./pages/LoopsPage').then((m) => ({ default:
 const BottlenecksPage = lazy(() => import('./pages/BottlenecksPage').then((m) => ({ default: m.BottlenecksPage })));
 const ConnectorsPage = lazy(() => import('./pages/ConnectorsPage').then((m) => ({ default: m.ConnectorsPage })));
 const TestsPage = lazy(() => import('./pages/TestsPage').then((m) => ({ default: m.TestsPage })));
+const ArtifactsPage = lazy(() => import('./pages/ArtifactsPage').then((m) => ({ default: m.ArtifactsPage })));
 const AssetsPage = lazy(() => import('./pages/AssetsPage').then((m) => ({ default: m.AssetsPage })));
-const EventsPage = lazy(() => import('./pages/EventsPage').then((m) => ({ default: m.EventsPage })));
+const RetrosPage = lazy(() => import('./pages/RetrosPage').then((m) => ({ default: m.RetrosPage })));
 const LocksPage = lazy(() => import('./pages/LocksPage').then((m) => ({ default: m.LocksPage })));
 const SubscriptionsPage = lazy(() => import('./pages/SubscriptionsPage').then((m) => ({ default: m.SubscriptionsPage })));
 const TasksPage = lazy(() => import('./pages/TasksPage').then((m) => ({ default: m.TasksPage })));
@@ -94,10 +96,26 @@ export function App() {
             }
           />
           <Route
+            path="artifacts"
+            element={
+              <Suspense fallback={<TableSkeleton rows={10} />}>
+                <ArtifactsPage />
+              </Suspense>
+            }
+          />
+          <Route
             path="assets"
             element={
               <Suspense fallback={<TableSkeleton rows={10} />}>
                 <AssetsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="retros"
+            element={
+              <Suspense fallback={<TableSkeleton rows={10} />}>
+                <RetrosPage />
               </Suspense>
             }
           />
@@ -117,14 +135,8 @@ export function App() {
               </Suspense>
             }
           />
-          <Route
-            path="events"
-            element={
-              <Suspense fallback={<TableSkeleton rows={6} />}>
-                <EventsPage />
-              </Suspense>
-            }
-          />
+          {/* The Events tab is gone: old alert links land on its shutdowns, now in Settings. */}
+          <Route path="events" element={<Navigate to="/settings#shutdown" replace />} />
           <Route
             path="subscriptions"
             element={
@@ -210,6 +222,7 @@ export function App() {
               </Suspense>
             }
           />
+          <Route path="new-project" element={<NewProjectPage />} />
           <Route path="keys" element={<KeysPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<NotFoundPage />} />

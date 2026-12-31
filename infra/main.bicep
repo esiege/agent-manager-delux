@@ -60,10 +60,14 @@ var containers = [
   { id: 'crashes', partitionKey: '/id', ttl: 365 * 24 * 3600 }
   { id: 'lockJobs', partitionKey: '/loopId', ttl: 31 * 24 * 3600 }
   { id: 'calendar', partitionKey: '/id', ttl: 180 * 24 * 3600 }
+  { id: 'retros', partitionKey: '/id', ttl: 365 * 24 * 3600 }
+  { id: 'retroThemes', partitionKey: '/id', ttl: 365 * 24 * 3600 }
   { id: 'assets', partitionKey: '/id', ttl: null }
   { id: 'testRuns', partitionKey: '/id', ttl: 60 * 24 * 3600 }
+  { id: 'jevRuns', partitionKey: '/id', ttl: 365 * 24 * 3600 }
   { id: 'testLogs', partitionKey: '/id', ttl: 60 * 24 * 3600 }
   { id: 'testCases', partitionKey: '/id', ttl: null }
+  { id: 'artifacts', partitionKey: '/id', ttl: null }
   { id: 'connectorInventories', partitionKey: '/id', ttl: null }
   { id: 'connectorUse', partitionKey: '/id', ttl: 180 * 24 * 3600 }
   { id: 'connectorNotes', partitionKey: '/id', ttl: null }
@@ -198,6 +202,8 @@ resource site 'Microsoft.Web/staticSites@2023-12-01' = {
   properties: {}
 }
 
+// A deploy of this replaces every setting: STEAM_PUBLISHER_KEY (scripts/set-steam-key.ps1) isn't here,
+// so run that script again after one.
 resource siteSettings 'Microsoft.Web/staticSites/config@2023-12-01' = {
   parent: site
   name: 'appsettings'

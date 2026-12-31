@@ -6,7 +6,8 @@ import { IconArrowUpRight, IconBook2, IconBrandGithub, IconCheck, IconChevronDow
 import { createElement, useState, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { CopyField, CopyIcon, CopyTextButton } from '../components/Copy';
+import { CodeBlock, textOf } from '../components/CodeBlock';
+import { CopyField, CopyTextButton } from '../components/Copy';
 import { PageHeader } from '../components/PageHeader';
 import { UpdatePcs } from '../components/UpdatePcs';
 import { LoadError, TableSkeleton } from '../components/States';
@@ -34,14 +35,6 @@ async function loadInstructions(signal: AbortSignal): Promise<string> {
   return res.text();
 }
 
-/** The plain text of a Markdown syntax-tree node. */
-function textOf(node: unknown): string {
-  if (!node || typeof node !== 'object') return '';
-  const n = node as { type?: unknown; value?: unknown; children?: unknown };
-  if (n.type === 'text' && typeof n.value === 'string') return n.value;
-  return Array.isArray(n.children) ? n.children.map(textOf).join('') : '';
-}
-
 /** Heading anchors in the usual Markdown style, so links like #claude-code work. */
 function slug(text: string): string {
   return text
@@ -59,17 +52,7 @@ function heading(tag: 'h1' | 'h2' | 'h3' | 'h4') {
 
 const components: Components = {
   // Every code block gets a copy button (U-06).
-  pre({ node, children }) {
-    const text = textOf(node).replace(/\n$/, '');
-    return (
-      <div className="am-code-block">
-        <pre>{children}</pre>
-        <div className="am-code-copy">
-          <CopyIcon value={text} label="Copy code" />
-        </div>
-      </div>
-    );
-  },
+  pre: CodeBlock,
   a({ href, children }) {
     const external = !!href && /^https?:\/\//i.test(href) && !href.startsWith(window.location.origin);
     return (

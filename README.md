@@ -56,17 +56,19 @@ And you can see where it all went. Reporting splits the hours and tokens by kind
 - **What each one is doing.** The story it's working on, its current step, and your latest prompt to it.
 - **Finished work, with what to check.** When an agent finishes, it reports what it did in a few bullets, a list of things for you to check, and a link to the commit.
 - **Reporting.** Work sorted by type (features, bug fixes, docs and so on), with the tokens each kind of work used, and what uses each PC's memory, down to each Claude Code session.
-- **Tasks.** Each project's backlog as a board, with effort points, priorities and metrics. Related tasks are linked, so an agent takes them together and ships them in one build.
+- **Tasks.** Each project's backlog as a board, with effort points, priorities and metrics. Related tasks are linked, so an agent takes them together and ships them in one build. A task can depend on others, and loops leave it until those are done.
 - **Loops.** Work your agents repeat on a schedule. A lead loop hands the tasks out and keeps each loop's queue of next tasks full.
 - **Reviews.** Press Review on a loop, a lock or a project's tasks, and a fresh, read-only session says what to change, the most worth doing first. Once a loop's or a lock's changes are in, you see the numbers before and after.
 - **Locks.** Which loops wait for the same build, test run or editor, and whose jobs hold the others up.
 - **Chat.** Ask a project's agent anything, and get an answer that links the tasks and loops it names. Ask for a change to a loop's instructions or a task, and apply it with a click.
 - **More than one Claude plan.** Loops move to your next plan when one reaches its cap, and back once it has room.
-- **Assets.** Music, sound effects, pictures and videos for your game, in categories you name. Play music in the bar at the bottom, open videos and pictures full size, keep a feedback clip for good with one click, and let agents fetch or add files with `agentctl assets`.
+- **New Claude models.** A notice when one comes out: which PCs are ready for it, a button that updates Claude Code on the rest, and one that moves your loops over.
+- **Artifacts.** Every Claude artifact your agents published, by project, with who made it and the releases and feedback requests that link to it. Comment on one, and the comment becomes a task to update it.
+- **Assets.** Music, sound effects, pictures and videos for your game, in categories you name. Play music in the bar at the bottom, open videos and pictures full size, keep a feedback clip for good with one click, upload a video to your YouTube channel from its right-click menu, and let agents fetch or add files with `agentctl assets`.
 - **Tests.** Every test run your agents make, picked up by itself from their sessions: each project's latest result at a glance, then every run with what passed, what failed and its output. The Tests view lists each test your repos hold, with its code and a short description of what it checks (written by Claude when you open a file, or by an agent with `agentctl tests describe`). A script's run can be added with `agentctl tests add`.
 - **Connectors.** Each project's own skills (the repo's `.claude/skills`), how often its sessions use them, and whether they're worth it: the requests that use a skill against the project's others (tokens and minutes per request, how many end in a commit, how many test runs fail). A repo with none gets a nudge to write some. **Add** a skill, plugin or MCP server in a few fields, or say what you need and Chat finds one and proposes it (Chat settings: "Add skills, plugins and MCP servers"); a project's skill goes to its repo as a task, the rest go to the PCs with their heartbeat (with messages on), and each PC's result shows. Agents and loops write skills with `agentctl connectors add skill`. The All connectors view lists every skill, plugin and MCP server your PCs have, with uses by project, PC and loop, and a Keep, Review or Retire verdict for each.
 - **Bottlenecks.** Run a report when you want one: it goes through questions waiting on you, loops waiting for locks or with nothing to do, slow steps, stuck tasks, failing tests and agents stopped on a prompt, sizes each in hours and names the bottleneck. With a Claude key on the Chat tab, Claude says what to do about it.
-- **Events.** A calendar of shutdowns, upgrades, PC reservations and cleanups that you and your agents both add to. Loops finish up and stand by, and the page says when it's OK to shut down.
+- **Shutting down a PC.** Press Shut down a PC in Settings. Its loops finish up and stand by, and it says when it's OK. Agents can reserve a PC the same way.
 - **Phone alerts** through [ntfy](https://ntfy.sh) when an agent finishes, waits on you, fails, or is cut off mid-request. You can limit them to certain projects.
 - **Messages to an idle session** from its page. The setup instructions turn them on; `agentctl install --no-messages` turns them off on a PC.
 - **Other agents and services** can report through the same API. Any agent sets itself up by reading the instructions page the site serves.
@@ -83,6 +85,10 @@ One panel per tab in the app's header. Click one to see its screenshots.
 One list of everything that needs you: questions waiting for an answer, agents that are waiting, failed, lost or cut off mid-request, crashes from the last day and PCs on an older agentctl. Below it, a card for each tab in the header, with its numbers for the last week and its latest items: who is working, open questions, releases, loops, hours and tokens, play sessions and crashes, agents, PCs to update and keys. Click a row or a card to go there.
 
 ![The Overview tab: the things that need you, then a card for each tab with its numbers and latest items.](Docs/screenshots/v2/overview/overview.png)
+
+When a new Claude model comes out, a notice at the top says so. It lists each PC with its Claude Code version, whether it's ready for the new model, and the models it has run. One button updates Claude Code on the PCs that are behind, and another moves the loops set to the older model. Loops on the default or a family name (opus, sonnet) move by themselves as their sessions restart.
+
+![The new-models notice on the Overview tab: three PCs, each marked Ready, with their Claude Code versions and the models they ran.](Docs/screenshots/v2/overview/new-models.png)
 
 </details>
 
@@ -108,11 +114,11 @@ Pick a project and ask in your own words: "Where's the UI story at?", "What did 
 
 ![The Chat tab: a question about whether a loop saw some screenshots, and an answer that names the tasks and loops involved as tags you can click.](Docs/screenshots/v2/chat/chat.png)
 
-You can change how a loop works from here too. Say what you want in your own words, and the agent writes the loop's new instructions and shows what's added and taken out. Click Apply and the loop follows them from its next run. It can add and edit tasks the same way. Both are off until you turn them on in the chat's Settings.
+You can change how a loop works from here too. Say what you want in your own words, and the agent writes the loop's new instructions and shows what's added and taken out. Click Apply and the loop follows them from its next run. It can add and edit tasks too, right away. When a request is a lot of work it says so, with the task's effort as a numbered badge (green for 1, red for 21), and a cheaper way comes as a small card: press its button and the task switches to that plan. Both are off until you turn them on in the chat's Settings.
 
 ![A chat answer with a loop's new instructions: the lines taken out in red, the lines added in green, and a badge that says the change was applied.](Docs/screenshots/v2/chat/chat-change-loop.png)
 
-Each question goes to one of your PCs that has a session of the project, where a fresh Claude Code session answers it, so your working agents aren't interrupted. That session can only read, so nothing changes unless you apply it yourself. Ask a follow-up in the same chat and it keeps the thread. Each project keeps its latest 20 chats. That PC needs messages turned on.
+Each question goes to one of your PCs that has a session of the project, where a fresh Claude Code session answers it, so your working agents aren't interrupted. That session can only read your files. Ask a follow-up in the same chat and it keeps the thread. Each project keeps its latest 20 chats. That PC needs messages turned on.
 
 </details>
 
@@ -128,9 +134,11 @@ Open a task to see what was asked, what done looks like, its notes and pictures,
 
 Related tasks groups work that belongs together. Link tasks that touch the same code or system, and an agent that starts one takes the open others along, so they ship in one build. Agents link them too: adding a task names the open ones that look like it.
 
+A task can also depend on others: pick them on its page or when you add it. It shows what it waits for, and loops work on other tasks until those are done.
+
 ![One task opened: what was asked, what done looks like, a picture, its commits, and its priority, effort, loop and related tasks at the side.](Docs/screenshots/v2/tasks/task-open.png)
 
-Metrics shows what got done in the period you pick, in points or in tasks: points closed per day by each loop, then each loop's points per hour of runs, run time and tokens per point.
+Metrics shows what got done in the period you pick, in points or in tasks: points closed per day by each loop, then each loop's points per hour of runs, run time and tokens per point. Model and effort sets the tasks done at each level (Opus at max next to Opus at medium, say) side by side: how many were reopened or corrected, and the agent time and tokens per point. Every task keeps the models and efforts it was worked at: Recently done and the task's page show them as Ran at, and `agentctl tasks list --json` gives them (`engines`) for an analysis of your own. For a fair comparison, a loop can alternate two efforts by day on its normal queue: turn it on under Model and effort on its card.
 
 ![Tasks metrics over 30 days: points done, added and open, points closed per day by loop, and a table of the loops.](Docs/screenshots/v2/tasks/task-metrics.png)
 
@@ -174,15 +182,23 @@ Release settings set when each project releases and how its version goes up. Rel
 
 ![Release settings for every project: the cadence, critical fixes, and the Versioning panel.](Docs/screenshots/v2/releases/release-settings.png)
 
+A game on Steam can have a staging branch and a production one. Agents upload each build and set it live on staging; the Steam panel shows which version is on each, and what players would get. **Promote to production** makes that same build live for everyone, with no rebuild, and **Roll back** puts the one before it back. For a game that's out, Steam asks you to approve it on your phone. To set it up, run `./scripts/set-steam-key.ps1` with a Steam publisher key, then open Steam settings on the tab. Only you can promote: agents' keys can't.
+
+A game on the Epic Games Store gets a panel too. Epic makes a build live only from its own portal, after a review, so **Release on Epic** walks you through that and then records what's live.
+
+The easiest way to set up either is to ask on the Chat tab: "Set up a Steam release profile". It guides you a step at a time and proposes the profile, which is saved when you click Apply.
+
 </details>
 
 <details>
 <summary><picture><img src="Docs/assets/tab-loops.svg" alt="Loops: Work your agents repeat on a schedule, with a timer to the next run." width="880" align="top"></picture></summary>
 <br>
 
-Each loop's card shows whether it's running or waiting, what its last run did, how long its runs take, and the effort points it finishes per hour of runs. Open one to edit its instructions, leave a comment for the agent, or see its queue, runs and finished work. Run now starts the next run without waiting for the timer, a yellow ! lists the questions the loop has for you, and Set all loops changes the cadence, model or effort of every loop at once, or pauses, resumes or reopens them all.
+Each loop's card shows whether it's running or waiting, what its last run did, how long its runs take, and the effort points it finishes per hour of runs. Open one to edit its instructions, leave a comment for the agent, or see its queue, runs and finished work. Run now starts the next run without waiting for the timer, a yellow ! lists the questions the loop has for you, and Set all loops changes the cadence, model or effort of every loop at once, or pauses, resumes, reopens or restarts them all. A loop with nothing to do slows down after 3 idle runs in a row and stops after 8, until there's work for it; its options menu, or Set all loops, turns that off.
 
 The Model button on a card sets the loop's own model, effort, fast mode and when it compacts. A running session keeps the model and effort it started with, so the button shows an orange dot while the loop's last run used something else. Save and restart waits for a quiet moment between runs. Then it ends the loop's session and reopens it with the new settings, in a console window on its PC. This needs messages turned on there.
+
+Restart loop, in a card's options menu, closes the loop's session and starts the loop in a new one, with a new conversation: right away, or after the run that's going. Its instructions, queue, comments and history stay.
 
 ![The Loops tab for one project: where loop time goes, Dispatch folded up, and a card per loop with its timer, model and latest run.](Docs/screenshots/v2/loops/loops.png)
 
@@ -212,7 +228,7 @@ When the loop runs again, the warning turns green and says what cleared it. It s
 
 ![A running loop whose Stalled warning cleared after it was asked why, with its answer.](Docs/screenshots/v2/loops/loop-cleared.png)
 
-Review makes a loop better. The manager first flags what its own numbers show, such as a slow start, runs with nothing to do, or time spent waiting on another loop's lock. A fresh, read-only session in the loop's folder then explains why, from the project and the loop's latest runs, and suggests changes, the one that saves most first. Each suggestion has Do it, which asks the loop's agent to make the change, and Skip. Once a few runs have ended, each done suggestion shows its effect: run time, tokens, idle runs and finished work, before and after.
+Review makes a loop better. The manager first flags what its own numbers show, such as a slow start, runs with nothing to do, or time spent waiting on another loop's lock. A fresh, read-only session in the loop's folder then explains why, from the project and the loop's latest runs, and suggests changes, the one that saves most first. Each suggestion has Do it, which asks the loop's agent to make the change, and Skip. Once a few runs have ended, each done suggestion shows its effect: run time, tokens, idle runs and finished work, before and after. While any suggestions wait on you, the Review all button at the top reads Approve all, with how many, and asks every loop to do its own at once.
 
 ![A review of the Optimize loop: the reviewer's summary, then its suggestions, each done by the loop's agent. Since then a run takes 62 seconds instead of 2 minutes and finishes more work.](Docs/screenshots/v2/loops/loop-review.png)
 
@@ -235,18 +251,6 @@ Each lock in What's locked has a Review button, which does for that lock what Re
 </details>
 
 <details>
-<summary><picture><img src="Docs/assets/tab-events.svg" alt="Events: Shutdowns, PC reservations and cleanups that your loops make room for." width="880" align="top"></picture></summary>
-<br>
-
-What's planned for your PCs, added by you or your agents: a shutdown, an upgrade or restart, a PC reservation, a cleanup, or an announcement. Loops are told about each one on their PC.
-
-Before you shut down a PC, press Shut down a PC. Its loops finish what they're on, commit and stand by, and the page lists who is ready and who is still busy, and why. When everyone has stood by, it says OK to shut down. Done, carry on sends them back to work. An agent can reserve a PC the same way, for a benchmark or a test nothing else may disturb.
-
-![The Events tab with example events: a shutdown waiting for one busy loop, a cleanup with each loop's answer, and a PC reservation planned for later.](Docs/screenshots/v2/events/events.png)
-
-</details>
-
-<details>
 <summary><picture><img src="Docs/assets/tab-subscriptions.svg" alt="Subscriptions: The Claude accounts your loops run on, and failover when one is full." width="880" align="top"></picture></summary>
 <br>
 
@@ -256,13 +260,15 @@ When one Claude plan isn't enough, list your other accounts here. Each one shows
 
 There's nothing to assign: with Move loops automatically on, every loop runs on one plan, as long as it's under its cap. Use first picks which: the plan whose weekly limit resets soonest, since what's left of it is lost then (the default), or the one with the least used. At its cap, of its 5-hour or weekly limit (each plan has its own, such as 90% to keep some for yourself, or 100%), loops move to the next plan, and back once it has room. A move ends the loop's session at a quiet moment between runs and reopens it on the other account, in a console window on its PC. This needs messages turned on there.
 
+When no plan has room, loops stop, and the manager resumes them by itself once one does: at the reset, or sooner if the limit lifts early (the PC checks every 15 minutes). The same goes for a loop whose request died on a usage limit, or on a billing or sign-in error. Its card says so, with a link to leave it stopped. The PC has to be on.
+
 The manager never sees a token. To add an account, press Sign in on its row and pick the PC you're at. That PC opens a window running Claude Code's own sign-in, and Claude's page opens in your browser. Once you've signed in, the window saves the token in a Windows user variable named on this tab, such as `CLAUDE_SUB_SECOND_ULTRA`, and the row says Saved. Do it once on each PC that runs loops; it needs messages on. By hand, save the token from `claude setup-token` with `setx` instead. The PC reads it when it opens a session. Main is whatever account each PC is signed in to.
 
 A plan with no reading lately (one just signed in, or one nothing runs on in a terminal) gets checked: a PC that has its token sends one tiny request on it, a few hundred tokens on Haiku, and Claude Code reports its use and reset times. Check now on its row does the same. The other limits come from Claude Code's status line, which `agentctl install` sets up when you don't have one of your own. `agentctl install --no-usage-line` leaves it out. Only sessions in a terminal run the status line: Claude Code in VS Code doesn't, so loops there send no readings.
 
 Last 24 hours charts each account's use hour by hour: how many points of the weekly limit, and of the 5-hour limit, each hour used, as the status line showed them rising.
 
-An account can also be a Claude Console API key, saved on each PC the same way. Loops never run on one, but tick Run reviews on an API key and loop, task and lock reviews do. They run headless, so the monthly API credits that come with your plan pay for them instead of its limits. Those credits don't cover interactive Claude Code, which is how loops run.
+An account can also be a Claude Console API key, saved on each PC the same way. Loops never run on one, but tick Run reviews on an API key and reviews and Chat answers do. Without one, they run on the plan loops would use, and move to the next when it's at its limit. They run headless, so the monthly API credits that come with your plan pay for them instead of its limits. Those credits don't cover interactive Claude Code, which is how loops run.
 
 </details>
 
@@ -270,7 +276,11 @@ An account can also be a Claude Console API key, saved on each PC the same way. 
 <summary><picture><img src="Docs/assets/tab-reporting.svg" alt="Reporting: Where time and tokens go, by kind of work, project, day and model." width="880" align="top"></picture></summary>
 <br>
 
-Each report has a subtab of its own: Summary, Kind of work, Projects, Models, Loops, Stories, Delux, Cache reads and Computers. The Summary has tokens per minute and the burn rate, the totals, and agent time and tokens per day. Pick a period from 5 minutes to a year, and filter every report to one project or model.
+Each report has a subtab of its own: Summary, Efficiency, Token usage, Kind of work, Projects, Models, Loops, Stories, Delux, Cache reads and Computers. The Summary has tokens per minute and the burn rate, the totals, and agent time and tokens per day. Pick a period from 5 minutes to a year, and filter every report to one project or model.
+
+Efficiency shows how well the work is going: agent time per effort point, tokens per effort point, how many finished tasks came back within a week, and your own rating of the results, for each model and effort and over time. Rate finished work shows you one finished task at a time to score from 0 to 5, without saying which model did it. Accepted suggestions lists every token review suggestion you said yes to, with the project's tokens before it and after it was done.
+
+Token usage shows where every token went. What the tokens were splits them by cause: tools (then each tool, program and kind of file), cache rebuilds and why, starting up, thinking, replies, reminders and prompts. Who used them splits them by project, loop, part of a loop, sub-agent, model, effort, kind of work, story, session, PC, size, day, weekday or hour, and any of those by any other. By story lists every story with its task's points and tokens per point. Per effort point puts each project's tokens over the points it finished, over time and by size of task. Review has a fresh, read-only session in the project's folder read the instructions and scripts behind the numbers and suggest how to do the same work with fewer tokens. Each suggestion can go to the project's lead loop, and shows its effect once done.
 
 ![The Reporting tab: tokens per minute, totals, and hours by kind of work.](Docs/screenshots/v2/reporting/reporting.png)
 
@@ -342,6 +352,8 @@ Further down, its timeline of events:
 <summary><picture><img src="Docs/assets/tab-instructions.svg" alt="Instructions: The sentence that sets an agent up, and a button to update every PC." width="880" align="top"></picture></summary>
 <br>
 
+Once a PC is connected, the **New project** tab beside this one starts a project on it: say what it is, take over the setup, mechanics, style or world of one you have, add its first loop, and give the message it writes to Claude Code there.
+
 Send an agent the sentence and it sets itself up. When you deploy a new version, **Auto-update all PCs** moves every connected PC to it: each PC downloads the new `agentctl` at its next heartbeat (about a minute, while a session is open), checks its SHA-256 against what the site deployed, and installs it. No need to visit each machine. `agentctl install --no-auto-update` turns it off on a PC.
 
 ![The Instructions tab: the sentence to copy, and the update and performance options.](Docs/screenshots/v2/instructions/instructions.png)
@@ -392,7 +404,7 @@ Agent Manager Delux is two parts:
 ## What leaves your PC
 
 The reporter sends:
-- **Session events:** start and end, waiting on you, sub-agents, API failures, and token counts.
+- **Session events:** start and end, waiting on you, sub-agents, API failures, and token counts. The counts are broken down by the tool, the program and the kind of file they went to (`Bash`, `git`, `.ts`): names only, never a path or a command.
 - **Tool activity:** the tool's name and its short description only. It never sends commands, their output, or file contents.
 - **Your prompts,** up to 2,000 characters. Pasted text is replaced with `[pasted text]`, and the server masks anything that looks like a secret. To keep prompts on the PC, set `"prompts": false` in `~/.agent-manager/config.json`.
 - **Git details:** the project's name, the branch, and a link to the commit, built from the repo's remote.

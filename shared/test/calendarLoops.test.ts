@@ -15,7 +15,7 @@ function loop(extra: Partial<Loop>): Loop {
   } as unknown as Loop;
 }
 
-describe('the Events tab and the Loops tab agree on loops', () => {
+describe('shutdowns and the Loops tab agree on loops', () => {
   it('waits on a job an earlier run queued that never said it was done, and the Loops tab finds the same job', () => {
     const l = loop({ jobs: [{ id: 'j', runId: 'r1', name: 'Build', state: 'running', queuedAt: at('15:12'), startedAt: at('15:45'), endedAt: null }] as Loop['jobs'] });
     expect(loopOpenJob(l, now)?.name).toBe('Build');

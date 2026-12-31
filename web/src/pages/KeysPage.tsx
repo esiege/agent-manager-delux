@@ -145,7 +145,7 @@ function RevokeModal({ target, onClose, onRevoked }: { target: MachineKey | null
     }
   };
   return (
-    <Modal opened={target !== null} onClose={onClose} title={<Text fw={600}>Revoke {target?.name}?</Text>}>
+    <Modal className="am-confirm" opened={target !== null} onClose={onClose} title={<Text fw={600}>Revoke {target?.name}?</Text>}>
       <Stack gap="md">
         <Text size="sm">Whatever uses this key stops reporting at once, and needs a new key to report again. This can&apos;t be undone.</Text>
         <Group justify="flex-end">

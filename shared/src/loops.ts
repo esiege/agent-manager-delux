@@ -1,7 +1,8 @@
 // Loop cadences as people write and read them: "5m", "1h", "1h30m", "1d".
 
 import { LIMITS, LOOP_MAX_SECONDS, LOOP_MIN_SECONDS } from './contract';
-import { TASK_PRIORITY_LABEL, TASK_STATUS_LABEL, compareTaskKeys, taskPriorityRank, type TaskPriority, type TaskStatus } from './tasks';
+import { TASK_LEVEL_LABEL, type TaskLevel } from './taskLevel';
+import { TASK_PRIORITY_LABEL, TASK_STATUS_LABEL, compareTaskKeys, openDependencies, taskPriorityRank, tasksByKey, type TaskPriority, type TaskStatus } from './tasks';
 
 /** The longest line loopSummary takes from the instructions: their whole first sentence, short of a wall of text. */
 export const LOOP_SUMMARY_TAKEN_LENGTH = 280;
@@ -143,9 +144,9 @@ export const openCount = (q: TaskQueue): number => q.new + q.doing + q.blocked;
  * with loopWords), those that name no owner ("none" counts as none), and those whose owner is none of
  * these loops (a stopped loop's old name, a free-text note), by what they say. With `doneSince` (ms),
  * each also counts the tasks it finished since then. `weight` says what a task counts for (its effort
- * points, say); each counts 1 without it.
+ * points, say); each counts 1 without it. One in a session of its own is no loop's: left out.
  */
-export function loopQueues<T extends { status: string; loop?: string | null; doneAt?: string | null }>(
+export function loopQueues<T extends { status: string; loop?: string | null; doneAt?: string | null; ownSession?: object }>(
   loops: readonly { name: string; title?: string | null }[],
   tasks: readonly T[],
   doneSince?: number,
@@ -160,6 +161,7 @@ export function loopQueues<T extends { status: string; loop?: string | null; don
   const unowned = emptyQueue();
   const strays = new Map<string, TaskQueue>();
   for (const t of tasks) {
+    if (t.ownSession) continue;
     const finished = doneSince !== undefined && t.status === 'done' && t.doneAt ? Date.parse(t.doneAt) >= doneSince : false;
     const status = finished ? 'done' : OPEN_STATUSES.find((s) => s === t.status);
     if (!status) continue;
@@ -193,10 +195,10 @@ export interface UrgentTasks {
 }
 
 type LoopNames = { name: string; title?: string | null };
-type UrgentInput = { key: string; title: string; status: string; priority?: string | null; loop?: string | null };
+type UrgentInput = { key: string; title: string; status: string; priority?: string | null; loop?: string | null; ownSession?: object };
 
 const isUrgent = (t: UrgentInput): t is UrgentInput & Pick<UrgentTask, 'priority' | 'status'> =>
-  (t.priority === 'high' || t.priority === 'extra-high') && (t.status === 'new' || t.status === 'doing');
+  (t.priority === 'high' || t.priority === 'extra-high') && (t.status === 'new' || t.status === 'doing') && !t.ownSession;
 
 /** Extra high first; then one in progress before a new one; then the lower key. */
 const urgentOrder = (a: UrgentTask, b: UrgentTask) =>
@@ -268,8 +270,12 @@ export interface QueuedTask {
   status: Extract<TaskStatus, 'new' | 'doing' | 'blocked'>;
   /** Normal when the task names none. */
   priority: TaskPriority;
+  /** The level to run it at, for a loop with levels on (taskLevel.ts). */
+  level?: TaskLevel;
   /** In progress, but no session has worked it for QUEUE_WORKED_HOURS or more: how many hours. */
   staleHours?: number;
+  /** Keys of the open tasks it depends on: it can't be worked until they're done. */
+  waitsOn?: string[];
 }
 
 type QueueInput = {
@@ -280,10 +286,20 @@ type QueueInput = {
   loop?: string | null;
   startedAt?: string | null;
   workedAt?: string | null;
+  /** In a session of its own (Task.ownSession): no loop's to take. */
+  ownSession?: object;
+  dependsOn?: string[];
 };
+
+/** Whether a queued task can be worked now: not blocked, and waiting for no other task. */
+export const isWorkable = (t: Pick<QueuedTask, 'status' | 'waitsOn'>): boolean => t.status !== 'blocked' && !t.waitsOn?.length;
 
 /** A task in progress that no session has worked for this long is stale: it's queued by priority, like a new one. */
 export const QUEUE_WORKED_HOURS = 6;
+
+/** Keys of the open tasks `t` depends on. A status the board doesn't know holds nothing up. */
+const waitingFor = (t: Pick<QueueInput, 'status' | 'dependsOn'>, byKey: ReadonlyMap<string, { key: string; status: string }>): string[] =>
+  openDependencies(t, byKey as ReadonlyMap<string, { key: string; status: TaskStatus }>).map((d) => d.key);
 
 const openStatus = (s: string): s is QueuedTask['status'] => s === 'new' || s === 'doing' || s === 'blocked';
 
@@ -312,44 +328,48 @@ export const queueOrder =
   };
 
 /**
- * A loop's queue as tasks, in its order: the open ones. A task that's done, dropped or gone has left
- * it. `tasks` are its project's (the queued ones at least). With `now`, a stale one says so.
+ * A loop's queue as tasks, in its order: the open ones. A task that's done, dropped or gone, or that
+ * the person started in a session of its own, has left it. `tasks` are its project's (the queued ones and those they
+ * depend on at least). With `now`, a stale one says so.
  */
 export function queuedTasks(queue: readonly { key: string }[] | undefined, tasks: readonly QueueInput[], now?: number): QueuedTask[] {
   if (!queue?.length) return [];
-  const byKey = new Map(tasks.map((t) => [t.key.toUpperCase(), t]));
+  const byKey = tasksByKey(tasks);
   const out: QueuedTask[] = [];
   for (const q of queue) {
     const t = byKey.get(q.key.toUpperCase());
-    if (!t || !openStatus(t.status)) continue;
+    if (!t || !openStatus(t.status) || t.ownSession) continue;
     const stale = now === undefined ? null : staleHours(t, now);
-    out.push({ key: t.key, title: t.title, status: t.status, priority: t.priority ?? 'normal', ...(stale !== null ? { staleHours: stale } : {}) });
+    const waitsOn = waitingFor(t, byKey);
+    out.push({ key: t.key, title: t.title, status: t.status, priority: t.priority ?? 'normal', ...(stale !== null ? { staleHours: stale } : {}), ...(waitsOn.length ? { waitsOn } : {}) });
   }
   return out;
 }
 
 /**
  * The tasks a loop could queue next, in the order to queue them (queueOrder at `now`): open ones it
- * owns (its "Loop:" line, matched with loopWords), not blocked, and in no loop's queue (`queued`, by key).
+ * owns (its "Loop:" line, matched with loopWords), not blocked, waiting for no other task, and in no loop's queue (`queued`,
+ * by key). `tasks` are the project's.
  */
 export function queueCandidates<T extends QueueInput>(loop: LoopNames, tasks: readonly T[], queued: ReadonlySet<string>, now: number): T[] {
   const own = new Set([loop.name, loop.title].filter((n): n is string => Boolean(n?.trim())).map(loopWords));
+  const byKey = tasksByKey(tasks);
   return tasks
-    .filter((t) => (t.status === 'new' || t.status === 'doing') && t.loop && own.has(loopWords(t.loop)) && !queued.has(t.key.toUpperCase()))
+    .filter((t) => (t.status === 'new' || t.status === 'doing') && !t.ownSession && t.loop && own.has(loopWords(t.loop)) && !queued.has(t.key.toUpperCase()) && !waitingFor(t, byKey).length)
     .sort(queueOrder(now));
 }
 
-/** "in progress, not worked for 30h" */
-export function queuedStatus(t: Pick<QueuedTask, 'status' | 'staleHours'>): string {
+/** "in progress, not worked for 30h", "new, waits for T-3" */
+export function queuedStatus(t: Pick<QueuedTask, 'status' | 'staleHours' | 'waitsOn'>): string {
   const status = TASK_STATUS_LABEL[t.status].toLowerCase();
-  return t.staleHours !== undefined ? `${status}, not worked for ${t.staleHours}h` : status;
+  return `${status}${t.staleHours !== undefined ? `, not worked for ${t.staleHours}h` : ''}${t.waitsOn?.length ? `, waits for ${t.waitsOn.join(' and ')}` : ''}`;
 }
 
 /** "T-12  in progress, High: the title" */
 function queuedLine(t: QueuedTask): string {
   const title = t.title.length > 90 ? `${t.title.slice(0, 89)}…` : t.title;
   const priority = t.priority === 'normal' ? '' : `, ${TASK_PRIORITY_LABEL[t.priority]}`;
-  return `${t.key}  ${queuedStatus(t)}${priority}: ${title}`;
+  return `${t.key}  ${queuedStatus(t)}${priority}${t.level ? `, ${TASK_LEVEL_LABEL[t.level]}` : ''}: ${title}`;
 }
 
 /**
@@ -383,9 +403,9 @@ export function idleStreak(runs: readonly { endedAt: string | null; idle: boolea
 /** Idle runs in a row, with two or more queued tasks that could be worked, that get a word about it. */
 export const IDLE_WITH_QUEUE_RUNS = 2;
 
-/** The queued tasks that could be worked while the first one waits: the ones after it that aren't blocked. */
+/** The queued tasks that could be worked while the first one waits: the ones after it that aren't blocked or waiting for another task. */
 export function workableBehind(queued: readonly QueuedTask[]): QueuedTask[] {
-  const workable = queued.filter((t) => t.status !== 'blocked');
+  const workable = queued.filter(isWorkable);
   return workable.length >= 2 ? workable.slice(1) : [];
 }
 
@@ -418,7 +438,8 @@ export function queueNote(
       `Until then take the next task it owns: one in progress first, then by priority.${offLine}`
     );
   }
-  const workable = queued.filter((t) => t.status !== 'blocked');
+  const workable = queued.filter(isWorkable);
+  const waiting = queued.some((t) => t.waitsOn?.length);
   const behind = workableBehind(queued);
   const idleLine =
     idle >= IDLE_WITH_QUEUE_RUNS && behind.length
@@ -431,6 +452,7 @@ export function queueNote(
     `Work them first to last: carry on with one in progress before starting a new one, and start nothing outside the queue while one in it can be worked ` +
     `(the person's High and Extra high tasks come first, if a note above lists them). ` +
     `Start one with a story that begins with its key (agentctl story "${(workable[0] ?? queued[0]!).key}: <title>"), and mark it done when it's done: it leaves the queue, and the lead fills its place. ` +
+    (waiting ? `One that "waits for" another task depends on it: don't start it until that one is done, wherever it is in the queue. ` : '') +
     `${WHILE_WAITING} ` +
     `If none of them can be worked now, say why in the run's Run: line and take the next task the loop owns.${offLine}${idleLine}` +
     (related ? `\n${related}` : '')
@@ -447,6 +469,8 @@ export interface LeadQueueRow {
   off?: { key: string } | null;
   /** Its latest runs that ended Idle one after another (idleStreak). */
   idle?: number;
+  /** It stopped after idle runs in a row (Loop.idleStop). */
+  stopped?: boolean;
 }
 
 /**
@@ -461,12 +485,12 @@ export function leadQueuesNote(project: string, rows: readonly LeadQueueRow[]): 
     if (r.paused) return `  ${name}: paused, leave it${r.queued.length ? ` (${r.queued.map((t) => t.key).join(', ')})` : ''}`;
     const open = max - r.queued.length;
     const what = r.queued
-      .map((t) => `${t.key}${t.status === 'doing' ? (t.staleHours !== undefined ? ` in progress, not worked for ${t.staleHours}h` : ' in progress') : t.status === 'blocked' ? ' blocked' : ''}`)
+      .map((t) => `${t.key}${t.status === 'doing' ? (t.staleHours !== undefined ? ` in progress, not worked for ${t.staleHours}h` : ' in progress') : t.status === 'blocked' ? ' blocked' : ''}${t.waitsOn?.length ? ` waits for ${t.waitsOn.join(' and ')}` : ''}`)
       .join(', ');
     const off = r.off ? `; its runs are on ${r.off.key}, outside its queue` : '';
     const behind = workableBehind(r.queued);
     const idle = (r.idle ?? 0) >= IDLE_WITH_QUEUE_RUNS && behind.length ? `; its last ${r.idle} runs ended Idle with ${behind.map((t) => t.key).join(', ')} workable in its queue` : '';
-    return `  ${name}: ${open <= 0 ? 'full' : r.queued.length ? `${open} to fill` : `empty, ${max} to fill`}${what ? ` (${what})` : ''}${off}${idle}`;
+    return `  ${name}: ${open <= 0 ? 'full' : r.queued.length ? `${open} to fill` : `empty, ${max} to fill`}${what ? ` (${what})` : ''}${off}${idle}${r.stopped ? '; it stopped with nothing to do, and queueing a task starts it again' : ''}`;
   });
   return (
     `Queues: keep each loop's queue at ${max} of the tasks it owns, in the order to do them: its tasks in progress first, then by priority (Extra high, High, Medium, Low). ` +
@@ -475,6 +499,7 @@ export function leadQueuesNote(project: string, rows: readonly LeadQueueRow[]): 
     `A loop whose runs end Idle while its queue has tasks it could work: tell it (agentctl loop comment) to start the next one while the first waits, and to read its queue each run (its wrapper script or helper agent may not pass it on). ` +
     `A loop whose runs are on a task outside its queue: queue that task if it's the right work now (first, when it's nearly landed), else tell the loop to park it and work its queue. ` +
     `Tasks related to each other (agentctl tasks show lists them; agentctl tasks relate links them) go to the same loop, so it ships them in one build: give them one owner, and queue them together. ` +
+    `A task that depends on an open one ("waits for") can't be worked yet: queue what it waits for first, and see that a loop owns it. When a task can't start before another is done, say so with agentctl tasks depend <key> <the one it needs>. ` +
     `When you go through new tasks, link the ones that touch the same code or system as another open task and aren't linked yet. ` +
     `Set one with agentctl loop queue "<loop>" <key> <key> <key> --game ${game}: it replaces what's queued, a task with no owner becomes the loop's, and a task leaves the queue it was in. ` +
     `A loop with nothing it owns to queue needs tasks given to it. agentctl loop list --game ${game} shows the tasks each could take next. Now:\n${lines.join('\n')}`

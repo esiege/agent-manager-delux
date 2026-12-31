@@ -13,23 +13,30 @@ import { checkInbox } from './inbox';
 import { paths } from './paths';
 import { claudeCodeState, maybeUpdateClaude } from './claudeUpdate';
 import { agentctlState, fileSha256, selfUpdate, settleAttempt, shouldUpdate } from './selfupdate';
-import { isAlive } from './proc';
-import { resumeLoops, startLoops } from './resume';
+import { closedWhileWaiting } from './permit';
+import { isAlive, processTable } from './proc';
+import { goneSessions, resumeLoops, startLoops, startTasks } from './resume';
 import { signInAccounts } from './signin';
 import { askForApprovals } from './approvals';
 import { pingAccounts } from './ping';
 import { applyProjectSettings, clearProjectSettingsAcks, pendingProjectSettingsAcks } from './projectSettings';
 import { installConnectors } from './connectorsCmd';
-import { reviewLockProjects, reviewTestProjects, reviewLoops, reviewTaskProjects } from './review';
+import { reviewLockProjects, reviewTestProjects, reviewLoops, reviewTaskProjects, reviewTokenProjects } from './review';
 import { estimateTaskProjects } from './estimate';
 import { post } from './send';
 import { measureSystem } from './system';
 import { markSent, newLimits } from './limits';
 import { savedAccountVariables } from './userVariable';
+import { jevKey } from './jev';
 import { ownSignIn } from './ownSignIn';
 import { listSessions, listSubagents, pruneSessions, removeSubagent, writeSession, type SessionRecord } from './sessions';
 
 const BEAT_MS = 60_000;
+/**
+ * How long a beat waits for its answer. The answer carries the orders (sessions to open, updates), and
+ * the manager counts them as handed over: giving up early loses them. It takes 4 to 6 s with many loops.
+ */
+export const BEAT_WAIT_MS = 45_000;
 /** How often it asks for messages from the owner, when they're on (inbox.ts). */
 const INBOX_MS = 5_000;
 const EXIT_AFTER_IDLE_MS = 10 * 60_000;
@@ -92,13 +99,29 @@ function fullReport(config: Config, s: SessionRecord, state: ReportInput['state'
   };
 }
 
-/** One beat: notice closed windows, then send the list of live sessions, and how busy the PC is. */
-export async function beat(config: Config, runningSha: string | null = null, system?: SystemUsage): Promise<number> {
+/**
+ * Sessions whose PID was reused while no heartbeat ran (a reboot) look alive: found once as it
+ * starts, since from then on each beat sees a window close.
+ */
+let reused: Set<string> | null = null;
+
+function findReused(): Set<string> {
+  if (!listSessions().some((s) => !s.endedAt && s.pid !== null)) return new Set();
+  return new Set(goneSessions(listSessions(), processTable()).map((s) => s.sessionId));
+}
+
+/**
+ * One beat: notice closed windows, then send the list of live sessions, and how busy the PC is.
+ * Gives how many sessions are live, and whether loops of this PC wait for an account to have room.
+ */
+export async function beat(config: Config, runningSha: string | null = null, system?: SystemUsage): Promise<{ live: number; loopsWaiting: boolean }> {
   const now = new Date().toISOString();
   const live: SessionRecord[] = [];
+  const gone = reused;
+  if (gone) reused = new Set();
   for (const s of listSessions()) {
     if (s.endedAt) continue;
-    if (s.pid !== null && !isAlive(s.pid)) {
+    if (s.pid !== null && (gone?.has(s.sessionId) || !isAlive(s.pid))) {
       // The window closed without a SessionEnd hook.
       writeSession({ ...s, endedAt: now });
       for (const sub of listSubagents(s.sessionId)) removeSubagent(s.sessionId, sub.subagentId);
@@ -135,7 +158,9 @@ export async function beat(config: Config, runningSha: string | null = null, sys
     ...(tokens ? { tokens } : {}),
     ...(signIn ? { signIn } : {}),
     ...(claudeCode ? { claudeCode } : {}),
-  });
+    // Whether it has a Jev key, never the key: Reporting's Jev tab unlocks its switches.
+    jev: jevKey() !== null,
+  }, BEAT_WAIT_MS);
   markSent(live, subscriptions);
 
   // Sessions the manager has never heard of (its first report failed, or it started before
@@ -148,6 +173,8 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   if (res.resume?.length) await resumeLoops(config, res.resume);
   // The owner made a new loop on the Loops tab and asked this PC to start it.
   if (res.newLoops?.length) await startLoops(config, res.newLoops);
+  // The owner pressed Start task on a task's page and this PC is to open its session.
+  if (res.taskStarts?.length) await startTasks(config, res.taskStarts);
   // The owner pressed Sign in on an account on the Subscriptions tab and picked this PC.
   if (res.signIns?.length) await signInAccounts(config, res.signIns);
   // The owner pressed "Turn on approvals" for this PC: a window asks whoever is here.
@@ -163,6 +190,8 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   if (res.lockReviews?.length) await reviewLockProjects(config, res.lockReviews);
   // And of a project's tests.
   if (res.testReviews?.length) await reviewTestProjects(config, res.testReviews);
+  // And of where a project's tokens go.
+  if (res.tokenReviews?.length) await reviewTokenProjects(config, res.tokenReviews);
   // Tasks of a project this PC has sessions of came in without effort points: guess them here.
   if (res.taskEstimates?.length) await estimateTaskProjects(config, res.taskEstimates);
   // Skills, plugins and MCP servers asked for on the Connectors tab (by the owner, the chat or an agent).
@@ -171,7 +200,7 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   maybeUpdateClaude(config, res.claudeCodeUpdate);
   // The owner asked every PC to update: install the new agentctl, which restarts this heartbeat.
   if (runningSha && shouldUpdate(config, res.update, runningSha)) await selfUpdate(res.update);
-  return live.length;
+  return { live: live.length, loopsWaiting: res.loopsWaiting === true };
 }
 
 export async function runDaemon(): Promise<void> {
@@ -184,19 +213,29 @@ export async function runDaemon(): Promise<void> {
 
   let idleSince: number | null = null;
   let lastPrune = 0;
+  let checkedReused = false;
   for (;;) {
     writeJsonFile(paths.daemon(), { pid: process.pid, beatAt: new Date().toISOString() } satisfies DaemonState);
     try {
       if (runningSha) settleAttempt(runningSha);
       const config = loadConfig();
       writeMachineName(config.machine);
+      if (!checkedReused) {
+        checkedReused = true;
+        try {
+          reused = findReused();
+        } catch (e) {
+          logLine(`heartbeat: could not check for sessions a reboot closed: ${(e as Error).message}`);
+        }
+      }
       const sessions = listSessions().flatMap((s) => (!s.endedAt && s.pid ? [{ pid: s.pid, agentId: s.agentId, name: s.name, project: s.project }] : []));
       const system = await measureSystem(sessions).catch((e: Error) => {
         logLine(`heartbeat: could not measure this PC: ${e.message}`);
         return undefined;
       });
-      const live = await beat(config, runningSha, system);
-      idleSince = live > 0 ? null : (idleSince ?? Date.now());
+      const { live, loopsWaiting } = await beat(config, runningSha, system);
+      // Loops stopped at a limit are resumed by this heartbeat: it stays for them with every window closed.
+      idleSince = live > 0 || loopsWaiting ? null : (idleSince ?? Date.now());
     } catch (e) {
       logLine(`heartbeat: ${(e as Error).message}`);
     }
@@ -214,7 +253,7 @@ export async function runDaemon(): Promise<void> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
-/** Waits for the next beat. With messages or approvals on, it checks for them every few seconds meanwhile. */
+/** Waits for the next beat. With messages or approvals on, it checks for them every few seconds meanwhile, and cuts the wait short when a session closed on an open prompt. */
 async function untilNextBeat() {
   const next = Date.now() + BEAT_MS;
   while (Date.now() < next) {
@@ -227,5 +266,6 @@ async function untilNextBeat() {
     if (!config?.messages && !config?.approvals) return sleep(next - Date.now());
     await sleep(Math.min(INBOX_MS, next - Date.now()));
     await checkInbox(config).catch((e: Error) => logLine(`inbox: ${e.message}`));
+    if (closedWhileWaiting(listSessions())) return;
   }
 }

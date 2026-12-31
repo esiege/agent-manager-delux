@@ -3,6 +3,7 @@ import {
   OWNER_WRITE_HEADER,
   type AgentDetailResponse,
   type AgentMessage,
+  type BlockedResponse,
   type CreateKeyResponse,
   type Feedback,
   type FeedbackListResponse,
@@ -15,7 +16,7 @@ import { report } from '../src/handlers/ingest';
 import { createKey } from '../src/handlers/keys';
 import { ackMessage, inbox } from '../src/handlers/messages';
 import { resolvePermission } from '../src/handlers/permissions';
-import { agent } from '../src/handlers/read';
+import { agent, blocked } from '../src/handlers/read';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
 
@@ -59,8 +60,10 @@ const resolve = (action: string, requestId = PROMPT) =>
 
 const collect = async () => ((await call(inbox, 'POST', '/api/v1/inbox', { key, body: { machine: 'pc' } })).body as InboxResponse).messages;
 
-const ack = (m: AgentMessage, status: 'delivered' | 'failed', reason?: string) =>
-  call(ackMessage, 'POST', '/api/v1/inbox/ack', { key, body: { id: m.id, machine: 'pc', status, ...(reason ? { reason } : {}) } });
+const ack = (m: AgentMessage, status: 'delivered' | 'failed', reason?: string, stillOpen = false) =>
+  call(ackMessage, 'POST', '/api/v1/inbox/ack', { key, body: { id: m.id, machine: 'pc', status, ...(reason ? { reason } : {}), ...(stillOpen ? { stillOpen } : {}) } });
+
+const blockedNow = async () => ((await call(blocked, 'GET', '/api/v1/agents/blocked', { owner: true })).body as BlockedResponse).blocked;
 
 const feedback = async () => ((await call(feedbackList, 'GET', '/api/v1/feedback', { owner: true })).body as FeedbackListResponse).feedback;
 
@@ -141,6 +144,92 @@ describe('a permission prompt', () => {
     expect((await resolve('maybe')).status).toBe(400);
     await send({ state: 'stopped' });
     expect((await resolve('approve')).status).toBe(409);
+  });
+});
+
+describe('the sessions waiting on the person', () => {
+  it('lists one while its prompt is open, whatever a report from the same moment said, since when it asked', async () => {
+    expect(await blockedNow()).toEqual([]);
+    await send({ state: 'working', story: 'T-7: The soundtrack videos' });
+    tick(30);
+    const since = clock.toISOString();
+    await askPermission();
+    await send({ state: 'working', activity: 'Run the tests' });
+    tick(60);
+    expect(await blockedNow()).toMatchObject([{ id: SESSION, taskKey: 'T-7', since, effectiveState: 'waiting', permissions: [{ id: PROMPT, summary: 'Run the tests' }] }]);
+    expect((await stored()).effectiveState).toBe('waiting');
+  });
+
+  it('puts the one waiting longest first, and keeps since when through repeated notices', async () => {
+    await send({ agentId: 'pc/claude/s2', name: 'Second', state: 'waiting', activity: 'Waiting for you' });
+    const since = clock.toISOString();
+    tick(60);
+    await askPermission();
+    await send({ agentId: 'pc/claude/s2', state: 'waiting', activity: 'Still waiting for you' });
+    expect((await blockedNow()).map((b) => [b.id, b.since])).toEqual([
+      ['pc/claude/s2', since],
+      [SESSION, clock.toISOString()],
+    ]);
+  });
+
+  it('goes on at once when the site’s answer is taken: a long command says nothing until it ends', async () => {
+    await askPermission();
+    await resolve('approve');
+    // Until the PC takes it, it's still waiting.
+    expect(await blockedNow()).toHaveLength(1);
+    const [m] = await collect();
+    await ack(m!, 'delivered');
+    expect(await blockedNow()).toEqual([]);
+    expect(await stored()).toMatchObject({ state: 'working', effectiveState: 'working', activity: 'Approved: Bash: Run the tests' });
+  });
+
+  it('goes on when it was answered in the terminal, and only for that prompt', async () => {
+    await askPermission();
+    tick(1);
+    await askPermission({ id: 'prompt-0002', summary: 'Push it' });
+    tick(1);
+    await send({ state: 'working', activity: 'Prompt answered in the session', permissionOver: PROMPT });
+    expect(await blockedNow()).toMatchObject([{ permissions: [{ id: 'prompt-0002' }] }]);
+    await send({ state: 'working', activity: 'Prompt answered in the session', permissionOver: 'prompt-0002' });
+    expect(await blockedNow()).toEqual([]);
+    expect((await stored()).state).toBe('working');
+    // Word of it that comes after the request ended doesn't start it again.
+    await send({ state: 'idle', activity: 'Finished its turn' });
+    await send({ state: 'working', activity: 'Prompt answered in the session', permissionOver: 'prompt-0002' });
+    expect(await stored()).toMatchObject({ state: 'idle', activity: 'Finished its turn' });
+  });
+
+  it('keeps the prompt, with why, when the decision never reached it', async () => {
+    await askPermission();
+    await resolve('approve');
+    const [m] = await collect();
+    await ack(m!, 'failed', 'The waiting prompt didn’t take the decision', true);
+    const [b] = await blockedNow();
+    expect(b!.permissions[0]).toMatchObject({ id: PROMPT, missed: { decision: 'allow', reason: 'The waiting prompt didn’t take the decision' } });
+    expect(b!.permissions[0]!.decision).toBeUndefined();
+    // It can be tried again at once.
+    expect((await resolve('approve')).status).toBe(200);
+    expect((await blockedNow())[0]!.permissions[0]!.missed).toBeUndefined();
+  });
+
+  it('leaves out one that died while it waited: closed, or gone silent', async () => {
+    await askPermission();
+    tick(3 * 3600);
+    expect(await blockedNow()).toEqual([]);
+    expect((await stored()).effectiveState).toBe('lost');
+    await send({ state: 'waiting', activity: 'Back' });
+    expect(await blockedNow()).toHaveLength(1);
+    await send({ state: 'stopped', activity: 'Session closed' });
+    expect(await blockedNow()).toEqual([]);
+  });
+
+  it('is only the owner’s to read and to decide: an agent’s key can’t approve, its own or another’s', async () => {
+    await askPermission();
+    const approve = { agentId: SESSION, requestId: PROMPT, action: 'approve' };
+    expect((await call(resolvePermission, 'POST', '/api/v1/agents/permission', { key, body: approve })).status).toBe(401);
+    expect((await call(blocked, 'GET', '/api/v1/agents/blocked', { key })).status).toBe(401);
+    expect(await collect()).toEqual([]);
+    expect((await stored()).permissions![0]!.decision).toBeUndefined();
   });
 });
 

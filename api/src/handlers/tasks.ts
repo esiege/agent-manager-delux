@@ -18,11 +18,21 @@ import {
   doneDateUnknown,
   effectiveState,
   HOLD_NEEDS_REASON,
+  feedbackIdsIn,
+  taskFeedbackWhy,
+  type TaskFeedback,
   isRunning,
   maskSecrets,
   normalizeTaskKey,
   openTaskComments,
   relatedOpenTasks,
+  dependencyCircle,
+  dependentsOf,
+  dependsNote,
+  effortJumped,
+  openDependencies,
+  tasksByKey,
+  isTasksFile,
   similarTasks,
   relatedTasksNote,
   taskKeyNumber,
@@ -37,7 +47,10 @@ import {
   type TaskCommit,
   type TaskCommitsResponse,
   type Agent,
+  type AgentTurn,
   type Task,
+  type TaskOwnSession,
+  type TaskStart,
   type TaskPriority,
   type TaskComment,
   type TaskCommentResponse,
@@ -48,17 +61,23 @@ import {
   type TaskMediaResponse,
   type TaskMoveResponse,
   type TaskStatus,
+  readTaskRate,
   type TaskSummary,
   type TasksResponse,
   type TaskWriteResponse,
   type WorkResult,
+  isOpenStatus,
+  reopensIn,
+  type TokenBreakdown,
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req } from '../http';
 import { dropMedia, receiveFile, serveMedia } from './feedback';
 import { linkCitedNotes } from './feedbackTasks';
+import { countTaskDone } from './loopAfter';
 import { queueMessage, whyNoMessages } from './messages';
 import { noteUnestimated } from './taskPoints';
+import { withJev } from './jev';
 
 /** An import carries up to TASK_LIMITS.importTasks bodies. */
 const IMPORT_BYTES = 8 * 1024 * 1024;
@@ -104,6 +123,9 @@ export async function projectTasks(ctx: Ctx, project: string): Promise<TaskSumma
   return (await ctx.store.listTasks(TASK_LIMITS.listed)).filter((t) => fold(t.project) === fold(project));
 }
 
+/** A task file's name, without its folders. */
+const fileName = (path: string) => fold(path.split(/[\\/]/).at(-1));
+
 /** The next free T-<n> in a project. */
 function nextKey(taken: Iterable<string>): string {
   let max = 0;
@@ -126,6 +148,20 @@ async function takeKey(ctx: Ctx, project: string, book?: TaskKeyBook): Promise<s
   return key;
 }
 
+/** Tries at a free key when others add tasks at the same moment. */
+const KEY_TRIES = 5;
+
+/** Stores a new task under a key nobody has: when another took it a moment ago, the next free one. Never writes over a task. */
+async function putNew(ctx: Ctx, task: Task): Promise<Task> {
+  let next = task;
+  for (let i = 0; i < KEY_TRIES; i++) {
+    if (await ctx.store.addTask(next)) return next;
+    const key = nextKey([next.key, ...(await projectTasks(ctx, task.project)).map((t) => t.key)]);
+    next = { ...task, id: taskId(task.project, key), key };
+  }
+  throw new HttpError(409, 'Many tasks are being added at once: try again');
+}
+
 const isFinished = (status: TaskStatus) => status === 'done' || status === 'dropped';
 
 /** Status changes set when it started and finished, and add a step to its history. */
@@ -133,9 +169,13 @@ function withStatus(task: Task, status: TaskStatus, who: Who, note: string | nul
   if (task.status === status && task.history.length) return task;
   const history = [...task.history, { at, status, by: who.by, ...(note ? { note } : {}) }].slice(-TASK_LIMITS.historyKept);
   // A change made here has its own date: the task is no longer one imported done without one.
-  const { importedDone: _dated, ...rest } = task;
+  const { importedDone: _dated, ownSession, ...rest } = task;
+  const back = task.status === 'done' && isOpenStatus(status) ? (task.reopens ?? reopensIn(task.history)) + 1 : 0;
   return {
     ...rest,
+    ...(back ? { reopens: back } : {}),
+    // New again, or finished: it's no longer in a session of its own, so loops may take it.
+    ...(ownSession && status !== 'new' && !isFinished(status) ? { ownSession } : {}),
     status,
     history,
     startedAt: status === 'doing' ? at : task.startedAt,
@@ -199,15 +239,23 @@ export function applyInput(existing: Task | null, project: string, key: string, 
     startedAt: existing?.startedAt ?? null,
     doneAt: existing?.doneAt ?? null,
     ...(existing?.workedAt ? { workedAt: existing.workedAt } : {}),
+    ...(existing?.ownSession ? { ownSession: existing.ownSession } : {}),
     history: existing?.history ?? [],
     keyName: existing ? existing.keyName : who.keyName,
     ...(existing?.comments ? { comments: existing.comments, commentCount: existing.commentCount, openComments: existing.openComments } : {}),
+    ...(existing?.engines ? { engines: existing.engines } : {}),
+    ...(existing?.reopens ? { reopens: existing.reopens } : {}),
+    ...(existing?.ranAt ? { ranAt: existing.ranAt } : {}),
+    ...((input.level !== undefined ? input.level : existing?.level) ? { level: (input.level ?? existing?.level)! } : {}),
+    ...(existing?.jevLevel ? { jevLevel: existing.jevLevel } : {}),
+    ...(existing?.rating ? { rating: existing.rating } : {}),
     ...(existing?.importedDone !== undefined ? { importedDone: existing.importedDone } : {}),
     ...(existing?.media?.length ? { media: existing.media, mediaCount: existing.media.length } : {}),
     ...workLinks(existing, input),
     ...(priorityOf(existing, input) ? { priority: priorityOf(existing, input) } : {}),
     ...pointsOf(existing, input),
     ...relatedOf(existing, key, input),
+    ...dependsOf(existing, key, input),
   };
   return withStatus(base, input.status ?? base.status, who, input.note ? note : null, at);
 }
@@ -241,10 +289,19 @@ function relatedOf(existing: Task | null, key: string, input: Pick<TaskInput, 'r
   return related.length ? { related } : {};
 }
 
+/** The tasks a task depends on: what it had, with the input's depend added and undepend taken out. */
+function dependsOf(existing: Task | null, key: string, input: Pick<TaskInput, 'depend' | 'undepend'>): Pick<Task, 'dependsOn'> {
+  const self = fold(key);
+  const drop = new Set((input.undepend ?? []).map(fold));
+  const keys = [...(existing?.dependsOn ?? []), ...(input.depend ?? [])].filter((k) => fold(k) !== self && !drop.has(fold(k)));
+  const dependsOn = [...new Map(keys.map((k) => [fold(k), normalizeTaskKey(k)])).values()].slice(0, TASK_LIMITS.dependsOn);
+  return dependsOn.length ? { dependsOn } : {};
+}
+
 /** Whether a change would alter anything people see (who and when aside). */
 function sameTask(a: Task, b: Task): boolean {
-  const fields: (keyof Task)[] = ['title', 'body', 'status', 'type', 'group', 'source', 'note', 'createdAt', 'doneAt', 'importedDone', 'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed'];
-  return fields.every((f) => (a[f] ?? null) === (b[f] ?? null)) && (a.related ?? []).join() === (b.related ?? []).join();
+  const fields: (keyof Task)[] = ['title', 'body', 'status', 'type', 'group', 'source', 'note', 'createdAt', 'doneAt', 'importedDone', 'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed', 'level'];
+  return fields.every((f) => (a[f] ?? null) === (b[f] ?? null)) && (a.related ?? []).join() === (b.related ?? []).join() && (a.dependsOn ?? []).join() === (b.dependsOn ?? []).join();
 }
 
 /**
@@ -258,6 +315,45 @@ async function knownRelations(ctx: Ctx, project: string, input: Pick<TaskInput, 
   const missing = input.relate.filter((k) => !have.has(fold(k)));
   if (missing.length) warnings.push(`${missing.join(', ')} ${missing.length === 1 ? "isn't a task" : "aren't tasks"} of ${project}: not related`);
   input.relate = input.relate.filter((k) => have.has(fold(k)));
+}
+
+/**
+ * Keeps only the keys of `input.depend` that `key` can depend on: tasks of the project (`board`),
+ * and none that already waits for it. Gives why each other one was left out.
+ */
+function knownDependencies(project: string, key: string, input: Pick<TaskInput, 'depend' | 'undepend'>, board: readonly Pick<TaskSummary, 'key' | 'dependsOn'>[]): string[] {
+  if (!input.depend?.length) return [];
+  const have = new Set(board.map((t) => fold(t.key)));
+  const why: string[] = [];
+  input.depend = input.depend.filter((k) => {
+    const circle = fold(k) === fold(key) ? [key, key] : have.has(fold(k)) ? dependencyCircle(key, k, board) : null;
+    if (circle) why.push(circle.length > 2 ? `${key} can't depend on ${k}: that makes a circle (${circle.join(' → ')})` : `${key} can't depend on itself`);
+    else if (!have.has(fold(k))) why.push(`${k} isn't a task of ${project}: ${key} doesn't depend on it`);
+    return !circle && have.has(fold(k));
+  });
+  return why;
+}
+
+/**
+ * The tasks of the project that depended on `key` now depend on `to`, or, when it's null, let go of
+ * it. `board` is the project's tasks when the caller has them: it's kept up to date.
+ */
+async function moveDependents(ctx: Ctx, project: string, key: string, to: string | null, at: string, board?: readonly TaskSummary[]): Promise<void> {
+  for (const t of dependentsOf(key, board ?? (await projectTasks(ctx, project)))) {
+    const task = await ctx.store.getTask(t.id);
+    if (!task) continue;
+    const { dependsOn: _old, ...rest } = task;
+    const next = dependsOf(task, task.key, { undepend: [key], ...(to ? { depend: [to] } : {}) });
+    await ctx.store.putTask({ ...rest, ...next, updatedAt: at });
+    t.dependsOn = next.dependsOn;
+  }
+}
+
+/** These tasks (of one project) and the ones they depend on, for openDependencies and queuedTasks. */
+export async function withDependencies(ctx: Ctx, project: string, tasks: readonly TaskSummary[]): Promise<TaskSummary[]> {
+  const have = new Set(tasks.map((t) => fold(t.key)));
+  const missing = [...new Set(tasks.flatMap((t) => t.dependsOn ?? []).filter((k) => !have.has(fold(k))))];
+  return missing.length ? [...tasks, ...(await ctx.store.getTaskSummaries(missing.map((k) => taskId(project, k))))] : [...tasks];
 }
 
 /**
@@ -303,8 +399,8 @@ async function linkNotes(ctx: Ctx, tasks: Task[], who: Who, at: string, warnings
 export async function addOwnerTask(ctx: Ctx, project: string, input: TaskInput, book?: TaskKeyBook): Promise<Task> {
   const who: Who = { by: 'owner', agentId: null, agentName: null, keyName: null };
   const key = await takeKey(ctx, project, book);
-  const task = applyInput(null, project, key, input, who, ctx.now().toISOString());
-  await ctx.store.putTask(task);
+  const task = await putNew(ctx, applyInput(null, project, key, input, who, ctx.now().toISOString()));
+  book?.get(fold(project))?.add(task.key);
   await noteUnestimated(ctx, task.project, [task]);
   return task;
 }
@@ -337,6 +433,33 @@ export async function startTask(ctx: Ctx, project: string, key: string, who: Who
   const started: Task = { ...withStatus(task, 'doing', who, note, at), ...(note ? { note } : {}), agentId: who.agentId, agentName: who.agentName, updatedAt: at };
   await ctx.store.putTask(started);
   return started;
+}
+
+/** Puts an open task in a session of its own (Start task on its page): In progress, and off the loops' hands. */
+export async function giveOwnSession(ctx: Ctx, task: Task, ownSession: TaskOwnSession, who: Who): Promise<Task> {
+  const next: Task = {
+    ...withStatus(task, 'doing', who, `Started in a session of its own on ${ownSession.machine}`, ownSession.at),
+    ownSession,
+    agentId: who.agentId,
+    agentName: who.agentName,
+    updatedAt: ownSession.at,
+  };
+  await ctx.store.putTask(next);
+  return next;
+}
+
+/**
+ * The session a task was to get couldn't be opened: it goes back to what it was, for the loops to
+ * take. Left as it is once a session worked it, or it was moved since.
+ */
+export async function takeOwnSessionBack(ctx: Ctx, start: TaskStart, who: Who, at: string): Promise<void> {
+  const task = await ctx.store.getTask(start.taskId);
+  if (!task || task.ownSession?.start !== start.id) return;
+  const { ownSession: _own, ...others } = task;
+  // Started a second time: the session it had before still has it.
+  const rest: Task = { ...others, ...(start.before.ownSession ? { ownSession: start.before.ownSession } : {}) };
+  const back = task.status === 'doing' ? withStatus(rest, start.before.status, who, `Couldn't start a session on ${start.machine}`, at) : rest;
+  await ctx.store.putTask({ ...back, updatedAt: at });
 }
 
 /** The note a task waits on the person's answer with: it goes back to work only while it still says this. */
@@ -405,6 +528,10 @@ export const saveTask: Handler = async (req, ctx) => {
   const { who, agent } = await caller(req, ctx, input.agentId);
   const project = input.project ?? agent?.project ?? null;
   if (!project) return fail(400, 'project is required: the game or app the task belongs to (agentctl tasks takes --game)');
+  if (input.level !== undefined && who.by !== 'owner') {
+    delete input.level;
+    result.warnings.push('level is the person\'s to pick, on the Tasks tab; it was left as it is');
+  }
 
   const at = ctx.now().toISOString();
   let key = input.key;
@@ -426,12 +553,31 @@ export const saveTask: Handler = async (req, ctx) => {
   // On hold needs its reason, given with the move.
   if (input.status === 'hold' && existing?.status !== 'hold' && !input.note?.trim()) return fail(400, HOLD_NEEDS_REASON);
   await knownRelations(ctx, project, input, result.warnings);
-  const task = applyInput(existing, project, key, input, who, at);
+  if (input.depend?.length) {
+    const refused = knownDependencies(project, existing?.key ?? key, input, board ?? (await projectTasks(ctx, project)));
+    // The change is only this: say no rather than save nothing. With more in it, the rest is saved.
+    if (refused.length && !input.depend.length && existing) return fail(409, refused.join('. '));
+    result.warnings.push(...refused);
+  }
+  let task = applyInput(existing, project, key, input, who, at);
+  if (task.status === 'doing' && (existing?.status !== 'doing' || input.depend?.length)) {
+    const waitsOn = openDependencies(task, tasksByKey(await withDependencies(ctx, project, [task])));
+    if (waitsOn.length) result.warnings.push(`${task.key} depends on ${waitsOn.map((t) => t.key).join(', ')}, not finished yet: do ${waitsOn.length === 1 ? 'that' : 'those'} first`);
+  }
+  if (who.by !== 'owner' && !existing?.pointsGuessed && effortJumped(existing?.points, task.points)) {
+    result.warnings.push(
+      `${task.key}'s effort went from ${existing!.points} to ${task.points}. Tell the person so, with about how many more hours of work that is, why, and a cheaper way if there is one`,
+    );
+  }
   if (!input.test && !(existing && sameTask(existing, task))) {
-    await ctx.store.putTask(task);
+    if (existing) await ctx.store.putTask(task);
+    else if (!input.key) task = await putNew(ctx, task);
+    else if (!(await ctx.store.addTask(task))) return fail(409, `Someone added ${task.key} to ${project} at the same moment: leave the key out to get the next free one`);
     await mirrorRelations(ctx, task, existing?.related ?? [], at, result.warnings);
     if (existing?.body !== task.body) await linkNotes(ctx, [task], who, at, result.warnings);
     await noteUnestimated(ctx, task.project, [task]);
+    // Finished by a helper after its loop's run: best effort, the task is saved whatever happens to the loop's count.
+    if (agent && task.status === 'done' && existing?.status !== 'done') await countTaskDone(ctx, agent, task, at).catch(() => {});
   }
   const body: TaskWriteResponse = {
     ok: true,
@@ -452,6 +598,8 @@ export const saveTask: Handler = async (req, ctx) => {
  * POST /api/v1/tasks/import: many tasks of one project, matched by their file (source), then by key.
  * A file's task whose key isn't the one the file gives (its number) moves to it, keeping everything
  * else; a task of another file that holds that key moves to a free one until its own file comes.
+ * A file that only shares its number with a task added here is another task: it gets a free key, and
+ * the task here keeps its own (it was once written over, title and description).
  */
 export const importTasks: Handler = async (req, ctx) => {
   const result = validateTaskImport(readJson(req, IMPORT_BYTES));
@@ -474,6 +622,8 @@ export const importTasks: Handler = async (req, ctx) => {
   const saved: Task[] = [];
   /** Tasks whose relations changed: mirrored once all are saved, so a link to one added later in the import holds both ways. */
   const relating: { task: Task; before: string[] }[] = [];
+  /** What tasks depend on: added once all are saved, so one can depend on another later in the import. */
+  const depending: { key: string; depend: string[] }[] = [];
 
   /** The task under another key: the same task (history, comments) with the id that key gives. */
   const move = async (from: TaskSummary, key: string): Promise<Task | null> => {
@@ -491,7 +641,8 @@ export const importTasks: Handler = async (req, ctx) => {
     byKey.set(fold(key), moved);
     if (moved.source) bySource.set(moved.source, moved);
     response.rekeyed!.push(`${full.key} → ${key}`);
-    // Its related tasks follow it to the new key.
+    // Its related tasks, and those that depend on it, follow it to the new key.
+    if (!test) await moveDependents(ctx, project, full.key, key, at, [...byKey.values()]);
     if (!test && moved.related?.length) {
       await mirrorRelations(ctx, { ...full, related: [] }, full.related ?? [], at, response.warnings);
       await mirrorRelations(ctx, moved, [], at, response.warnings);
@@ -500,7 +651,24 @@ export const importTasks: Handler = async (req, ctx) => {
   };
 
   for (const item of input.tasks) {
-    const summary = (item.source ? bySource.get(item.source) : undefined) ?? (item.key ? byKey.get(fold(item.key)) : undefined);
+    let summary = item.source ? bySource.get(item.source) : undefined;
+    /** The key for a new task. */
+    let free = item.key;
+    const holds = !summary && item.key ? byKey.get(fold(item.key)) : undefined;
+    if (holds && isTasksFile(holds, item)) summary = holds;
+    else if (holds) {
+      // The file may have come before under another key, and moved to another folder since.
+      summary = known.find((t) => t.source && fileName(t.source) === fileName(item.source!) && byKey.get(fold(t.key))?.id === t.id);
+      if (!summary) {
+        const spare = nextKey(taken);
+        taken.add(spare);
+        if (holds.source) await move(holds, spare);
+        else {
+          free = spare;
+          response.warnings.push(`${item.source} is ${spare}, not ${item.key}: ${item.key} is "${holds.title}", another task, added here`);
+        }
+      }
+    }
     let existing = summary ? await ctx.store.getTask(summary.id) : null;
     if (existing && item.key && fold(existing.key) !== fold(item.key)) {
       const holder = byKey.get(fold(item.key));
@@ -515,7 +683,7 @@ export const importTasks: Handler = async (req, ctx) => {
         existing = await move(existing, item.key);
       }
     }
-    const key = existing?.key ?? item.key ?? nextKey(taken);
+    const key = existing?.key ?? free ?? nextKey(taken);
     if (seen.has(fold(key))) {
       response.warnings.push(`${key} was in the import twice: the first one was kept`);
       continue;
@@ -525,7 +693,8 @@ export const importTasks: Handler = async (req, ctx) => {
     // A finished task keeps the commit it has (one a report linked is the work itself); the import's
     // is the commit that moved its file, for a task the manager had no commit for.
     const { commit: _commit, commitUrl: _url, ...withoutCommit } = item;
-    const fields = existing?.commit && isFinished(existing.status) ? withoutCommit : item;
+    const { depend, ...fields } = existing?.commit && isFinished(existing.status) ? withoutCommit : item;
+    if (depend?.length) depending.push({ key, depend });
     let task: Task;
     try {
       if (fields.relate?.length) {
@@ -545,13 +714,33 @@ export const importTasks: Handler = async (req, ctx) => {
       response.unchanged.push(key);
       continue;
     }
-    if (!test) await ctx.store.putTask(task);
+    if (!test && existing) await ctx.store.putTask(task);
+    else if (!test && !(await ctx.store.addTask(task))) {
+      response.warnings.push(`${key} was left out: another task took that key at the same moment. Import again`);
+      continue;
+    }
     if (!test && (task.related ?? []).join() !== (existing?.related ?? []).join()) relating.push({ task, before: existing?.related ?? [] });
     if (!test && existing?.body !== task.body) citing.push(task);
     if (!test) saved.push(task);
     (existing ? response.updated : response.created).push(key);
   }
   for (const r of relating) await mirrorRelations(ctx, r.task, r.before, at, response.warnings);
+  if (depending.length && !test) {
+    const board = await projectTasks(ctx, project);
+    for (const d of depending) {
+      response.warnings.push(...knownDependencies(project, d.key, d, board));
+      const task = await ctx.store.getTask(taskId(project, d.key));
+      if (!task) continue;
+      const next: Task = { ...task, ...dependsOf(task, task.key, d) };
+      if (sameTask(task, next)) continue;
+      await ctx.store.putTask({ ...next, updatedAt: at });
+      // For the circles the next ones could close.
+      const onBoard = board.find((t) => fold(t.key) === fold(d.key));
+      if (onBoard) onBoard.dependsOn = next.dependsOn;
+      const same = response.unchanged.indexOf(d.key);
+      if (same >= 0) response.updated.push(...response.unchanged.splice(same, 1));
+    }
+  }
   await linkNotes(ctx, citing, who, at, response.warnings);
   await noteUnestimated(ctx, project, saved);
   if (!response.rekeyed!.length) delete response.rekeyed;
@@ -569,18 +758,42 @@ export const listTasks: Handler = async (req, ctx) => {
   tasks = tasks.slice(0, TASK_LIMITS.listed);
   if (project) tasks = tasks.filter((t) => fold(t.project) === fold(project));
   if (status) tasks = tasks.filter((t) => t.status === status);
-  const body: TasksResponse = { tasks, truncated };
+  const body: TasksResponse = { tasks: await withJev(ctx, tasks), truncated };
   return ok(body);
 };
 
-/** GET /api/v1/tasks/item?id=... or ?project=...&key=...: one task, with its body, history and commits. */
+/** GET /api/v1/tasks/item?id=... or ?project=...&key=...: one task, with its body, history and commits, and for the owner its feedback. */
 export const taskItem: Handler = async (req, ctx) => {
   await requireOwnerOrKey(req, ctx);
-  const task = await taskIn(ctx, query(req));
+  const [task] = (await withJev(ctx, [await taskIn(ctx, query(req))])) as [Task];
   const commits = (await ctx.store.getTaskCommits(task.id))?.commits ?? [];
-  const body: TaskDetailResponse = { task, ...(commits.length ? { commits } : {}) };
+  // For the page only: agents read their own requests with `agentctl feedback`.
+  const feedback = req.headers.get('x-agent-manager-key') ? [] : await feedbackOn(ctx, task);
+  const body: TaskDetailResponse = { task, ...(commits.length ? { commits } : {}), ...(feedback.length ? { feedback } : {}) };
   return ok(body);
 };
+
+/** Requests read for a task's page, and requests its description cites that are looked up. */
+const FEEDBACK_READ = 100;
+const FEEDBACK_CITED = 40;
+
+/** The feedback that has to do with a task, newest first. The page still opens when it can't be read. */
+async function feedbackOn(ctx: Ctx, task: Task): Promise<TaskFeedback[]> {
+  try {
+    const found = new Map((await ctx.store.listFeedbackAbout(task.project, task.key, FEEDBACK_READ)).map((f) => [f.id, f]));
+    const cited = feedbackIdsIn(task.body).filter((id) => !found.has(id)).slice(0, FEEDBACK_CITED);
+    for (const f of await Promise.all(cited.map((id) => ctx.store.getFeedback(id)))) if (f) found.set(f.id, f);
+    return [...found.values()]
+      .flatMap((feedback) => {
+        const why = taskFeedbackWhy(feedback, task);
+        return why ? [{ feedback, why }] : [];
+      })
+      .sort((a, b) => b.feedback.createdAt.localeCompare(a.feedback.createdAt));
+  } catch (e) {
+    console.error(`Couldn't read the feedback on ${task.key}`, e);
+    return [];
+  }
+}
 
 /**
  * POST /api/v1/tasks/commits, with a machine key: commits a PC read from git, each with the tasks
@@ -655,6 +868,24 @@ export const taskMedia: Handler = async (req, ctx) => {
   return serveMedia(req, ctx, task.id, task.media ?? [], params.get('media') ?? '');
 };
 
+/**
+ * POST /api/v1/tasks/rate {"id","result"}, as the owner: how a finished task came out, 0 to 5,
+ * "cant-tell", or null to take it back. updatedAt stays: rating a task is no work on it.
+ */
+export const rateTask: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const input = readTaskRate(readJson(req, 4096));
+  if (!input.ok) return fail(400, input.error);
+  const { id, result } = input.value;
+  const task = await ctx.store.getTask(id);
+  if (!task) return fail(404, `No task with id ${id}`);
+  if (result !== null && task.status !== 'done') return fail(409, `${task.key} isn't done: only finished tasks are rated`);
+  const { rating: _old, ...rest } = task;
+  const next: Task = result === null ? rest : { ...rest, rating: { result: result === 'cant-tell' ? null : result, by: owner.login, at: ctx.now().toISOString() } };
+  await ctx.store.putTask(next);
+  return ok({ task: next });
+};
+
 /** POST /api/v1/tasks/delete, as the owner: removes a task for good, with its pictures. */
 export const deleteTask: Handler = async (req, ctx) => {
   requireOwnerWrite(req, ctx);
@@ -664,6 +895,7 @@ export const deleteTask: Handler = async (req, ctx) => {
   await ctx.store.deleteTask(body.id);
   // The tasks it was related to let go of it.
   if (found?.related?.length) await mirrorRelations(ctx, { ...found, related: [] }, found.related, ctx.now().toISOString(), []);
+  if (found) await moveDependents(ctx, found.project, found.key, null, ctx.now().toISOString());
   if (found?.media?.length) await dropMedia(ctx, found.id, found.media);
   return ok({ ok: true });
 };
@@ -671,8 +903,8 @@ export const deleteTask: Handler = async (req, ctx) => {
 /**
  * POST /api/v1/tasks/move {id, project}, as the owner: puts a task that landed in the wrong project
  * into another one. It keeps its key when that project has none like it, else takes the next free
- * T-<n>. Its history, comments, commits and pictures go with it; its related tasks (keys of the old
- * project) let go of it.
+ * T-<n>. Its history, comments, commits and pictures go with it; its related tasks and
+ * dependencies (keys of the old project) let go of it.
  */
 export const moveTask: Handler = async (req, ctx) => {
   requireOwnerWrite(req, ctx);
@@ -693,8 +925,9 @@ export const moveTask: Handler = async (req, ctx) => {
   const keyFree = !taken.some((k) => fold(k) === fold(found.key));
   const key = keyFree ? found.key : nextKey(taken);
   const step = { at, status: found.status, by: 'owner', note: `Moved from ${found.project}${keyFree ? '' : ` (was ${found.key})`}` };
+  const { dependsOn, ...others } = found;
   const moved: Task = {
-    ...found,
+    ...others,
     id: taskId(project, key),
     project,
     key,
@@ -720,6 +953,8 @@ export const moveTask: Handler = async (req, ctx) => {
     await mirrorRelations(ctx, { ...found, related: [] }, found.related, at, warnings);
     warnings.push(`It was related to ${found.related.join(', ')} in ${found.project}: those links are off now`);
   }
+  await moveDependents(ctx, found.project, found.key, null, at);
+  if (dependsOn?.length) warnings.push(`It depended on ${dependsOn.join(', ')} in ${found.project}: it no longer does`);
   const res: TaskMoveResponse = { task: moved, rekeyed: !keyFree, warnings };
   return ok(res);
 };
@@ -736,15 +971,17 @@ export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string, orig
   try {
     let task = await ctx.store.getTask(taskId(agent.project, key));
     if (!task) return null;
-    note = await relatedNoteFor(ctx, agent.project, [task]);
+    const waitsOn = openDependencies(task, tasksByKey(await withDependencies(ctx, agent.project, [task])));
+    note = [dependsNote(task.key, waitsOn), await relatedNoteFor(ctx, agent.project, [task])].filter(Boolean).join('\n') || null;
     let changed = false;
-    if (task.status === 'new') {
+    // One that waits for another task stays New: it can't be worked yet.
+    if (task.status === 'new' && !waitsOn.length) {
       const who: Who = { by: agent.name, agentId: agent.id, agentName: agent.name, keyName: agent.keyName };
       // Started in a loop's run: the loop is on it.
       const loop = loopId ? (await ctx.store.getLoop(loopId))?.name : undefined;
       task = { ...withStatus(task, 'doing', who, null, at), agentId: agent.id, agentName: agent.name, updatedAt: at, workedAt: at, ...(loop ? { loop } : {}) };
       changed = true;
-    } else if (task.status === 'doing' && workedBefore(task, at)) {
+    } else if (task.status === 'doing' && (workedBefore(task, at) || (task.ownSession && (task.workedAt ?? '') < task.ownSession.at))) {
       // A session took it up again: it isn't stale.
       task = { ...task, workedAt: at };
       changed = true;
@@ -771,7 +1008,12 @@ export async function relatedNoteFor(ctx: Ctx, project: string, tasks: readonly 
   if (!tasks.some((t) => t.related?.length)) return null;
   const board = await projectTasks(ctx, project);
   const keys = tasks.map((t) => t.key);
-  return relatedTasksNote(keys, relatedOpenTasks(keys, board));
+  // One in a session of its own is being done there, and one that waits for a task outside this pass
+  // can't be done in it: not to be taken along.
+  const byKey = tasksByKey(board);
+  const found = relatedOpenTasks(keys, board).filter((t) => !t.ownSession);
+  const pass = new Set([...keys, ...found.map((t) => t.key)]);
+  return relatedTasksNote(keys, found.filter((t) => openDependencies(t, byKey).every((d) => pass.has(d.key))));
 }
 
 /** Kept at most this often: a task's workedAt moves on once it's older. */
@@ -820,6 +1062,48 @@ export async function linkTaskToWork(ctx: Ctx, agent: Agent, result: WorkResult,
       // The task keeps what it had.
     }
   }
+}
+
+/** The models and efforts kept on a task, at most: more than a few is only ever a long-lived one. */
+const ENGINES_KEPT = 12;
+
+/**
+ * A request ended: the tasks it named (else the one its session's story starts with) keep the models
+ * and efforts it ran at. A task done before the request began wasn't its work. Who changed the task
+ * and when stay as they were. Best effort: a report never fails over it.
+ */
+export async function recordTaskEngines(ctx: Ctx, project: string | null, story: string | null, turn: AgentTurn): Promise<void> {
+  if (!project || !turn.engines?.length) return;
+  const own = taskKeyOf(story);
+  for (const key of turn.taskKeys ?? (own ? [own] : [])) {
+    try {
+      const task = await ctx.store.getTask(taskId(project, key));
+      if (!task || (isFinished(task.status) && task.doneAt && task.doneAt < turn.startedAt)) continue;
+      const had = task.engines ?? [];
+      const added = turn.engines.filter((e) => !had.some((x) => x.model === e.model && x.effort === e.effort));
+      if (added.length) await ctx.store.putTask({ ...task, engines: [...had, ...added].slice(-ENGINES_KEPT) });
+    } catch {
+      // The task keeps what it had.
+    }
+  }
+}
+
+/** Kinds of sub-agent run kept on a task, at most. */
+const RAN_AT_KEPT = 12;
+
+/**
+ * A sub-agent stopped: the task its session was on keeps the type, model and effort it ran at, so
+ * the suggested levels can be checked against what happened. Best effort.
+ */
+export async function recordTaskSubAgent(ctx: Ctx, sub: Pick<Agent, 'name' | 'project' | 'parentId'>, breakdown: readonly Pick<TokenBreakdown, 'model' | 'effort'>[]): Promise<void> {
+  const session = sub.parentId ? await ctx.store.getAgent(sub.parentId) : null;
+  const key = taskKeyOf(session?.story ?? null);
+  if (!key || !session?.project) return;
+  const task = await ctx.store.getTask(taskId(session.project, key));
+  if (!task || isFinished(task.status)) return;
+  const had = task.ranAt ?? [];
+  const added = breakdown.map((b) => ({ agent: sub.name, model: b.model, effort: b.effort })).filter((e) => !had.some((x) => x.agent === e.agent && x.model === e.model && x.effort === e.effort));
+  if (added.length) await ctx.store.putTask({ ...task, ranAt: [...had, ...added].slice(-RAN_AT_KEPT) });
 }
 
 // ---- Comments ----

@@ -277,7 +277,7 @@ export function loopFindings(loop: Loop, others: Loop[] = [], extra: { asks?: re
       detail: `${lastStep.note ?? 'The agent confirmed the cadence, but the gap between runs did not change'}.`,
       question: `The loop confirmed a cadence of ${formatCadence(change.seconds)} but its runs come further apart. What schedules the runs (a /loop interval, a cron, a wait it picks itself), and why did it not change?`,
     });
-  } else if (loop.cadenceSeconds && m.gapSeconds !== null && runs.length >= ENOUGH_RUNS && m.gapSeconds > cadenceAllowedGapSeconds(loop.cadenceSeconds)) {
+  } else if (loop.cadenceSeconds && !loop.idleSlow && !loop.idleStop && m.gapSeconds !== null && runs.length >= ENOUGH_RUNS && m.gapSeconds > cadenceAllowedGapSeconds(loop.cadenceSeconds)) {
     add({
       id: 'gap',
       severity: 'medium',

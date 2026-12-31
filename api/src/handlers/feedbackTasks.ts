@@ -1,4 +1,4 @@
-// Feedback filed as tasks. A playtest note gets its task on the project's Tasks tab the moment it's
+// Feedback filed as tasks. A playtest note (and a comment on an artifact, the same thing here) gets its task on the project's Tasks tab the moment it's
 // sent (made: true), so it never waits without one: the note shows the task's badge on the Releases
 // and Feedback tabs right away, and the agent is told to work the note as that task. The note's steps
 // move it along (implementing starts it, closed finishes it). Other ways a note gets a task:
@@ -19,6 +19,7 @@
 import {
   FEEDBACK_DONE_STATUSES,
   feedbackIdsIn,
+  isOwnerNote,
   madeTaskOf,
   type Feedback,
   type FeedbackLinkTasksResponse,
@@ -80,7 +81,8 @@ export function fileAsTask(f: Feedback, task: Pick<Task, 'project' | 'key' | 'ti
 export function noteTaskInput(f: Feedback): TaskInput {
   const text = (f.response?.note ?? '').trim() || f.title;
   const first = text.split(/\r?\n/).find((l) => l.trim())?.trim() ?? text;
-  const title = first.length > 150 ? `${first.slice(0, 149)}…` : first;
+  const named = f.artifact ? `${f.artifact.title}: ${first}` : first;
+  const title = named.length > 150 ? `${named.slice(0, 149)}…` : named;
   const quoted = text.length > 8000 ? `${text.slice(0, 7999)}…` : text;
   const files = f.answerMedia?.length ?? 0;
   const body = [
@@ -93,7 +95,7 @@ export function noteTaskInput(f: Feedback): TaskInput {
     '',
     '## Done looks like',
     '',
-    `What the note asks for, in the game. Then close the note, which moves this task to Done: agentctl feedback status ${f.id} closed --note "<what you did, in their words>".`,
+    `${f.artifact ? `What the comment asks for, in the artifact: read ${f.artifact.url} as it is now, and publish the change as a new version of it, so its link stays the same. Don't make a new artifact.` : 'What the note asks for, in the game.'} Then close the note, which moves this task to Done: agentctl feedback status ${f.id} closed --note "<what you did, in their words>".`,
     '',
     '## Notes',
     '',
@@ -103,7 +105,7 @@ export function noteTaskInput(f: Feedback): TaskInput {
     title,
     body,
     status: f.status === 'implementing' ? 'doing' : 'new',
-    group: f.group ? `Playtest ${f.group}` : null,
+    group: f.artifact ? `Artifact: ${f.artifact.title}`.slice(0, 120) : f.group ? `Playtest ${f.group}` : null,
     loop: f.loop?.name ?? null,
     ...(f.priority ? { priority: f.priority === 'normal' ? null : f.priority } : {}),
   };
@@ -128,7 +130,7 @@ export async function carryPriority(ctx: Ctx, f: Feedback, only?: readonly Pick<
  * Gives it as stored next; the caller stores it.
  */
 export async function giveNoteTask(ctx: Ctx, f: Feedback, at: string, book?: TaskKeyBook): Promise<Feedback> {
-  if (!f.release || !f.project || f.tasks?.length || !WORKING.includes(f.status)) return f;
+  if (!isOwnerNote(f) || !f.project || f.tasks?.length || !WORKING.includes(f.status)) return f;
   const task = await addOwnerTask(ctx, f.project, noteTaskInput(f), book);
   return { ...f, tasks: [{ project: task.project, key: task.key, title: task.title, at, existing: false, made: true }] };
 }
@@ -185,7 +187,7 @@ export async function linkCitedNotes(ctx: Ctx, task: Pick<Task, 'project' | 'key
   for (const id of feedbackIdsIn(task.body).slice(0, CITED_PER_TASK)) {
     const found = await ctx.store.getFeedback(id);
     // Only notes: a task citing an agent's own question (a before/after check) wasn't filed from it.
-    if (!found?.release) continue;
+    if (!found || !isOwnerNote(found)) continue;
     const next = linkCited(found, task, by, at);
     if (!next) continue;
     await ctx.store.putFeedback(await giveWay(ctx, next));
@@ -206,7 +208,7 @@ export const linkFeedbackTasks: Handler = async (req, ctx) => {
   if (req.headers.get('x-agent-manager-key')) await requireKey(req, ctx);
   else requireOwnerWrite(req, ctx);
   const at = ctx.now().toISOString();
-  const notes = new Map((await ctx.store.listReleaseNotes()).map((f) => [f.id, f]));
+  const notes = new Map((await ctx.store.listOwnerNotes()).map((f) => [f.id, f]));
   const tasks = await ctx.store.listTaskTexts();
   const changed = new Set<string>();
   let filed = 0;

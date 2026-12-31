@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { idleStreak, leadQueuesNote, offQueueTask, queueCandidates, queuedTasks, queueNote, queueOrder, staleHours } from '../src/loops';
-import { relatedOpenTasks, relatedTasksNote, similarTasks } from '../src/tasks';
+import { relatedOpenTasks, relatedTasksNote, sameSubjectTasks, similarTasks } from '../src/tasks';
 
 const NOW = Date.parse('2026-12-11T12:00:00Z');
 const hoursAgo = (h: number) => new Date(NOW - h * 3600_000).toISOString();
@@ -138,6 +138,21 @@ describe('related tasks in the queue note', () => {
   });
 });
 
+describe('sameSubjectTasks', () => {
+  const t = (key: string, title: string, group: string | null, status: 'new' | 'done' = 'new') => ({ key, title, status, group });
+  const board = [t('T-1', 'Clunk should go faster', 'Clunks'), t('T-2', 'Menu font', 'Clunks'), t('T-3', 'Clunk armor plating', null), t('T-4', 'Clunk wheels', 'Clunks', 'done'), t('T-5', 'Road signs', 'Level')];
+  const mine = { key: 'T-9', title: 'Clunk needs more armor and goes faster', body: null, group: 'clunks' };
+  it('puts tasks alike in words and group first, then words, then the rest of the group', () => {
+    expect(sameSubjectTasks(mine, board).map((x) => [x.task.key, x.why])).toEqual([['T-1', 'both'], ['T-3', 'words'], ['T-2', 'group']]);
+  });
+  it('leaves out the task itself, finished ones and those linked already', () => {
+    expect(sameSubjectTasks({ ...mine, related: ['T-1'] }, [...board, t('T-9', mine.title, 'Clunks')]).map((x) => x.task.key)).toEqual(['T-3', 'T-2']);
+  });
+  it("doesn't take the group of a release's playtest notes for a subject", () => {
+    expect(sameSubjectTasks({ key: 'T-9', title: 'Zoom blur', body: null, group: 'Playtest 0.1.4' }, [t('T-1', 'Goo speed', 'Playtest 0.1.4')])).toEqual([]);
+  });
+});
+
 describe('similarTasks', () => {
   const t = (key: string, title: string, status: 'new' | 'done' = 'new') => ({ key, title, status });
   const board = [
@@ -175,5 +190,25 @@ describe('idle runs with a workable queue', () => {
     expect(queueNote(queued, { queue: [] }, null, null, 1)).not.toContain('ended Idle while');
     const lead = leadQueuesNote('Game', [{ name: 'Boss loop', paused: false, queued, idle: 4 }]);
     expect(lead).toContain('its last 4 runs ended Idle with T-2 workable in its queue');
+  });
+});
+
+describe('queued tasks that depend on others', () => {
+  const t = (key: string, status: string, dependsOn?: string[]) => ({ key, title: key, status, loop: 'Task loop', ...(dependsOn ? { dependsOn } : {}) });
+
+  it('says what one waits for, and starts with one that can be worked', () => {
+    const queue = [{ key: 'T-2' }, { key: 'T-3' }];
+    const queued = queuedTasks(queue, [t('T-1', 'doing'), t('T-2', 'new', ['T-1']), t('T-3', 'new')]);
+    expect(queued.map((q) => q.waitsOn)).toEqual([['T-1'], undefined]);
+    const note = queueNote(queued, { queue })!;
+    expect(note).toContain('T-2  new, waits for T-1');
+    expect(note).toContain('agentctl story "T-3: <title>"');
+    // Done, dropped or gone: it waits for nothing.
+    for (const board of [[t('T-1', 'done')], [t('T-1', 'dropped')], []]) expect(queuedTasks(queue, [...board, t('T-2', 'new', ['T-1'])])[0]!.waitsOn).toBeUndefined();
+  });
+
+  it('offers only tasks that wait for none', () => {
+    const board = [t('T-1', 'new'), t('T-2', 'new', ['T-1']), t('T-3', 'new', ['T-9'])];
+    expect(queueCandidates({ name: 'Task loop' }, board, new Set(), Date.now()).map((x) => x.key)).toEqual(['T-1', 'T-3']);
   });
 });

@@ -14,6 +14,7 @@ import { PageHeader } from '../components/PageHeader';
 import { SortTh, useTableSort } from '../components/SortTh';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
+import { StackScroll } from '../components/StackScroll';
 import { api } from '../lib/api';
 import { formatAbsolute } from '../lib/time';
 import { useUrlState } from '../lib/urlState';
@@ -100,7 +101,7 @@ export function CrashesPage() {
         </EmptyState>
       ) : (
         <Paper withBorder radius="md">
-          <Table.ScrollContainer minWidth={820} type="native">
+          <StackScroll minWidth={820}>
             <Table highlightOnHover verticalSpacing="xs" fz="sm" aria-label="Crashes">
               <Table.Thead>
                 <Table.Tr>
@@ -147,7 +148,7 @@ export function CrashesPage() {
                 ))}
               </Table.Tbody>
             </Table>
-          </Table.ScrollContainer>
+          </StackScroll>
         </Paper>
       )}
     </>

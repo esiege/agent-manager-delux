@@ -10,30 +10,39 @@ import {
   type BottleneckReport,
   type TestCase,
   type ConnectorInventory,
+  type Artifact,
   type ConnectorNote,
   type ConnectorInstall,
   type ConnectorUseDay,
   type TestRun,
+  type JevRun,
+  type JevSettings,
   type AgentMessage,
   type AlertSubscription,
   type Asset,
   type CalendarEvent,
+  type Retro,
+  type RetroThemes,
   type Feedback,
   type KeyScope,
   type LockJob,
   type LockLabel,
   type Loop,
+  type LoopRun,
   type MachineKey,
   type MachineHardware,
   type MachineRecord,
   type ProjectSettingsRecord,
   type ReleaseSettingsRecord,
+  type SteamRecord,
+  type EpicRecord,
   type SubscriptionsRecord,
   type SubscriptionHistory,
   type SignInRequest,
   type PingRequest,
   type SubscriptionUsage,
   type LoopDraft,
+  type TaskStart,
   type MessageStatus,
   type PerfSample,
   type PerfSession,
@@ -41,7 +50,10 @@ import {
   type Task,
   type TaskCommitsDoc,
   type TaskProject,
+  type TaskStep,
   type TaskSummary,
+  type TurnOutcome,
+  type RunEngine,
 } from '@agent-manager-delux/shared';
 
 /** A machine key as stored: the key's metadata plus a SHA-256 hash of the secret. */
@@ -81,19 +93,35 @@ export type UsageEvent = Pick<AgentEvent, 'agentId' | 'at' | 'loop'> & { usage: 
 export type ResultEvent = Pick<AgentEvent, 'agentId' | 'at' | 'loop'>;
 
 /**
- * A request (turn) or a report of finished work, as listWorkEvents gives them: who, when, the story
- * then, and the request's span or the report's title. For counting the time spent on each task.
+ * A request (turn), a report of finished work, or tokens used, as listWorkEvents gives them: who,
+ * when, the story then, and the request's span or the report's title. For counting what each task took.
  */
 export interface WorkEvent {
   agentId: string;
-  type: 'turn' | 'result';
+  /** "usage" is the tokens a report carried, in an entry of its own whatever else the report was. */
+  type: 'turn' | 'result' | 'usage';
   at: string;
   story: string | null;
+  /** A usage entry's: totalTokens of what was reported (no cache reads). */
+  tokens?: number;
   /** A turn's. */
   startedAt?: string | null;
   endedAt?: string | null;
+  outcome?: TurnOutcome | null;
+  engines?: RunEngine[];
+  /** The start of its prompt, to tell a correction. */
+  prompt?: string | null;
   /** A report's. */
   title?: string | null;
+}
+
+/** What a loop's run ran at, as listRunEngines gives it. */
+export type RunEngines = Pick<LoopRun, 'agentId' | 'startedAt'> & { engines: RunEngine[] };
+
+/** When a task went to each status, oldest first, as listTaskSteps gives it. */
+export interface TaskSteps {
+  id: string;
+  steps: Pick<TaskStep, 'at' | 'status'>[];
 }
 
 /** Whether an agent is one of these sessions or a sub-agent of one ("<session>/<sub-agent>"). */
@@ -117,6 +145,12 @@ export const PERF_SAMPLE_RETENTION_SECONDS = PERF_SAMPLE_DAYS * 86_400;
 /** Crashes are kept as long as the sessions they belong to. */
 export const CRASH_RETENTION_SECONDS = PERF_MAX_DAYS * 86_400;
 
+/** An event as reports read it, with the effort its tokens ran at. */
+export type ReportingEvent = Pick<
+  AgentEvent,
+  'id' | 'agentId' | 'type' | 'at' | 'story' | 'workType' | 'turn' | 'result' | 'usage' | 'managerUsage' | 'loop' | 'breakdown'
+> & { effort?: string | null };
+
 export interface Store {
   getKey(id: string): Promise<StoredKey | null>;
   listKeys(): Promise<StoredKey[]>;
@@ -132,8 +166,11 @@ export interface Store {
   addEvents(events: AgentEvent[]): Promise<void>;
   /** Newest first; with `range`, only those with `at` from `range.from` to `range.to`, both included. */
   listEvents(agentId: string, limit: number, range?: { from: string; to: string }): Promise<AgentEvent[]>;
-  /** Every agent's reporting events (isReportingEvent) at or after `since`, in no order. */
-  listReportingEvents(since: string): Promise<AgentEvent[]>;
+  /**
+   * Every agent's reporting events (isReportingEvent) at or after `since`, in no order: only what
+   * reports are made from. The breakdowns of their tokens are big, so they come only when asked for.
+   */
+  listReportingEvents(since: string, opts?: { breakdowns?: boolean }): Promise<ReportingEvent[]>;
   /**
    * The reports with tokens at or after `since` of these sessions and their sub-agents (ids that
    * start with "<session>/"), in no order: only who, when, the tokens and the loop.
@@ -143,6 +180,10 @@ export interface Store {
   listResultEvents(sessions: string[], since: string): Promise<ResultEvent[]>;
   /** Every agent's requests and reports of finished work at or after `since`, in no order. */
   listWorkEvents(since: string): Promise<WorkEvent[]>;
+  /** The status changes of every task changed at or after `since`. */
+  listTaskSteps(since: string): Promise<TaskSteps[]>;
+  /** Every loop's runs that say what they ran at: only that much of them, since loops are big. */
+  listRunEngines(): Promise<RunEngines[]>;
 
   getAlert(id: string): Promise<AlertSubscription | null>;
   listAlerts(): Promise<AlertSubscription[]>;
@@ -165,8 +206,16 @@ export interface Store {
   listFeedback(since: string): Promise<Feedback[]>;
   /** One machine key's requests that aren't closed or followed up, newest first. */
   listFeedbackFor(keyName: string): Promise<Feedback[]>;
-  /** Every playtest note (a request with a release), whatever its status or age, oldest first. */
-  listReleaseNotes(): Promise<Feedback[]>;
+  /** Every playtest note (a request with a release) and comment on an artifact, whatever its status or age, oldest first. */
+  listOwnerNotes(): Promise<Feedback[]>;
+  /**
+   * Requests that may have to do with a task, whatever their status, newest first, at most `limit`:
+   * filed as it, holding it, or of its project with its key somewhere in the title or text ("T-1"
+   * is in "T-12" too: taskFeedbackWhy decides).
+   */
+  listFeedbackAbout(project: string, key: string, limit: number): Promise<Feedback[]>;
+  /** Requests whose text contains `text`, whatever their status, newest first. */
+  listFeedbackMentioning(text: string, limit: number): Promise<Feedback[]>;
 
   getPerfSession(id: string): Promise<PerfSession | null>;
   putPerfSession(session: PerfSession): Promise<void>;
@@ -187,6 +236,8 @@ export interface Store {
 
   getTask(id: string): Promise<Task | null>;
   putTask(task: Task): Promise<void>;
+  /** Stores a new task; false, and nothing stored, when there's one with its id already. */
+  addTask(task: Task): Promise<boolean>;
   /** Every project's tasks without their body and history, latest change first. */
   listTasks(limit: number): Promise<TaskSummary[]>;
   /** These tasks (by id), without their body and history; ids with no task are left out. */
@@ -204,6 +255,11 @@ export interface Store {
   /** Each project's comments and reviews on the Tasks tab, one document per project. */
   getTaskProject(id: string): Promise<TaskProject | null>;
   putTaskProject(project: TaskProject): Promise<void>;
+  /**
+   * Changes the document as it is now, so a save going on at the same time isn't written over: `change` runs again
+   * when another got in first, so it must do nothing else. It returns null to change nothing. Resolves to what was saved, or null.
+   */
+  updateTaskProject(id: string, change: (current: TaskProject) => TaskProject | null): Promise<TaskProject | null>;
   listTaskProjects(): Promise<TaskProject[]>;
 
   getLoop(id: string): Promise<Loop | null>;
@@ -231,10 +287,18 @@ export interface Store {
   /** Jobs queued at or after `since`, in no order. */
   listLockJobs(since: string): Promise<LockJob[]>;
 
-  /** The Events tab's entries (calendar.ts), in no order. */
+  /** Shutdowns and other events (calendar.ts), in no order. */
   getCalendarEvent(id: string): Promise<CalendarEvent | null>;
   putCalendarEvent(event: CalendarEvent): Promise<void>;
   listCalendarEvents(): Promise<CalendarEvent[]>;
+  /** The Retro tab's days, one per loop and day; `since` is a YYYY-MM-DD, in no order. */
+  getRetro(id: string): Promise<Retro | null>;
+  putRetro(retro: Retro): Promise<void>;
+  listRetros(since: string): Promise<Retro[]>;
+  /** The lead's themes over a round of retros; `since` as above. */
+  getRetroThemes(id: string): Promise<RetroThemes | null>;
+  putRetroThemes(themes: RetroThemes): Promise<void>;
+  listRetroThemes(since: string): Promise<RetroThemes[]>;
 
   /** The Assets tab's entries (assets.ts), in no order; the files are in the asset media store. */
   getAsset(id: string): Promise<Asset | null>;
@@ -249,6 +313,12 @@ export interface Store {
   putTestRuns(runs: TestRun[]): Promise<void>;
   /** Runs whose `at` is at or after `since`, newest first. */
   listTestRuns(since: string, limit: number): Promise<TestRun[]>;
+  /** Which functions Jev has (jev.ts); null until a switch is used. */
+  getJevSettings(): Promise<JevSettings | null>;
+  putJevSettings(settings: JevSettings): Promise<void>;
+  putJevRuns(runs: JevRun[]): Promise<void>;
+  /** Runs whose `at` is at or after `since`, newest first. */
+  listJevRuns(since: string, limit: number): Promise<JevRun[]>;
   /** A run's output, under the run's id. */
   putTestLog(id: string, log: string): Promise<void>;
   getTestLog(id: string): Promise<string | null>;
@@ -262,6 +332,10 @@ export interface Store {
   listBottleneckReports(): Promise<BottleneckReport[]>;
   putBottleneckReport(report: BottleneckReport): Promise<void>;
   deleteBottleneckReport(id: string): Promise<void>;
+
+  /** The Artifacts tab: every artifact published, kept for good. */
+  listArtifacts(): Promise<Artifact[]>;
+  putArtifact(artifact: Artifact): Promise<void>;
 
   /** The Connectors tab: each PC's inventory (and each repo's on it), replaced when it's sent again. */
   putConnectorInventory(inv: ConnectorInventory): Promise<void>;
@@ -298,6 +372,15 @@ export interface Store {
   /** Release cadence and versioning by game (releaseSettings.ts). */
   getReleaseSettings(): Promise<ReleaseSettingsRecord[]>;
   putReleaseSettings(records: ReleaseSettingsRecord[]): Promise<void>;
+  /** The YouTube channel videos are uploaded to, with its sign-in (youtube.ts); null before it's connected. */
+  getYouTube(): Promise<YouTubeRecord | null>;
+  putYouTube(record: YouTubeRecord): Promise<void>;
+  /** Games promoted on Steam, with what waits and what went live (steam.ts). */
+  getSteamRecords(): Promise<SteamRecord[]>;
+  putSteamRecords(records: SteamRecord[]): Promise<void>;
+  /** Games on the Epic Games Store, with the versions the owner said are live (epic.ts). */
+  getEpicRecords(): Promise<EpicRecord[]>;
+  putEpicRecords(records: EpicRecord[]): Promise<void>;
 
   /** New loops made on the Loops tab, newest first (loopDraft.ts). */
   getLoopDrafts(): Promise<LoopDraft[]>;
@@ -308,6 +391,9 @@ export interface Store {
   getChatSettings(): Promise<import('@agent-manager-delux/shared').ChatSettings | null>;
   putChatSettings(settings: import('@agent-manager-delux/shared').ChatSettings): Promise<void>;
   putLoopDrafts(drafts: LoopDraft[]): Promise<void>;
+  /** Tasks started in sessions of their own, newest first (taskStart.ts). */
+  getTaskStarts(): Promise<TaskStart[]>;
+  putTaskStarts(starts: TaskStart[]): Promise<void>;
 
   /** The owner's subscriptions (subscriptions.ts); null until first saved. */
   getSubscriptions(): Promise<SubscriptionsRecord | null>;
@@ -327,6 +413,18 @@ export interface Store {
 }
 
 /** The Assets tab's storage settings. Holds secrets: never sent to the page as is (AssetStorageView). */
+/** The owner's YouTube sign-in. Its Google client is the one in AssetStorageRecord.drive. */
+export interface YouTubeRecord {
+  /** The client it was made with: with another one saved, it no longer works. */
+  clientId: string;
+  refreshToken: string | null;
+  email: string | null;
+  channel: { id: string; title: string } | null;
+  connectedAt: string | null;
+  error: string | null;
+  state: { value: string; expiresAt: string } | null;
+}
+
 export interface AssetStorageRecord {
   use: import('@agent-manager-delux/shared').AssetStorage;
   drive: {

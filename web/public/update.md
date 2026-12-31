@@ -1,6 +1,6 @@
 # Agent Manager Delux: update to the latest
 
-Updated: **2026-12-17** · Instructions version: **44**
+Updated: **2026-12-31** · Instructions version: **56**
 
 You are an AI agent on a PC that already reports to Agent Manager Delux, and the person wants this PC on the latest version. This page tells you how. It takes a minute and changes nothing else on the PC. (Setting up a new PC? Use `$MANAGER_URL/instructions.md` instead.)
 
@@ -12,7 +12,7 @@ Run:
 node "$HOME/.agent-manager/agentctl.js" version
 ```
 
-- It prints `agentctl, instructions version 44 (2026-12-17)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
+- It prints `agentctl, instructions version 56 (2026-12-31)` or a later version or date: this PC is up to date. Only check step 5 below (the `CLAUDE.md` section), then tell the person "Already up to date" and stop.
 - It prints an older version, a version without a date, or nothing (the file is missing): follow the steps below. If the file is missing, this PC was never set up: follow `$MANAGER_URL/instructions.md` instead.
 
 - **`$MANAGER_URL`** below means the address you fetched this page from, without `/update.md` (for example `https://agents.example.net`).
@@ -47,7 +47,7 @@ Don't read all of `$MANAGER_URL/instructions.md` for this: `changes` prints just
    node "$HOME/.agent-manager/agentctl.js" install --allow-messages
    ```
 4. Check:
-   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 44`.
+   - `node "$HOME/.agent-manager/agentctl.js" version` says `instructions version 56`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Updates: on`.
    - `node "$HOME/.agent-manager/agentctl.js" doctor` shows `Hooks: installed`, `Messages: on` and `Connection: OK`.
 5. Update the `## Agent Manager Delux` section (older installs call it `## Agent Manager`) of the user's `~/.claude/CLAUDE.md` (and of the project's `CLAUDE.md`, if it has one) to the text below. Replace the old section rather than adding a second one; add it if there is none. Leave the rest of the file alone.
@@ -91,7 +91,7 @@ Don't read all of `$MANAGER_URL/instructions.md` for this: `changes` prints just
      tab and go with your default. If the task can't go on without the answer, ask with
      `--task <key>` (it waits as Blocked until they answer) and take the next task: there's always
      something to work on, so waiting on an answer is no reason to idle.
-   - The person and agents plan shutdowns, PC reservations and cleanups on the Events tab. When a
+   - The person and agents plan shutdowns, PC reservations and cleanups. When a
      message or `loop run` tells you of one, do what it says. If you need a PC to yourself (a test
      nothing may disturb), reserve it first: `agentctl event reserve "<what for>" --minutes <n>`. When
      the person tells you they want to shut down or upgrade a PC, add it: `agentctl event add shutdown
@@ -99,6 +99,12 @@ Don't read all of `$MANAGER_URL/instructions.md` for this: `changes` prints just
    - An agentctl call in a command of its own costs a whole extra request that reads your context
      again. Put each one in the same command as the work next to it, joined with `;`
      (`node "$HOME/.agent-manager/agentctl.js" loop status Build; npm run build`).
+   - Save every picture you make (screenshots, renders, mockups, contact sheets) as PNG, not JPEG, and set
+     scripts that make them to PNG. Use another type only when the person asks or what reads it needs it.
+   - Say how much work things are, in effort points (1 tiny, 2 small, 3 medium, 5 large, 8 very large, 13 huge,
+     21 massive). When the person asks for something, or you add a task, tell them its effort; at 8 or more, also
+     about how many hours, and a cheaper way with its effort. When a change makes a task bigger, say so first:
+     "This takes T-12 from a 3 to a 21: about 100 more hours of work, because ...", and set its new effort.
    - Keep everything short and plain. Never include secrets, file contents or command lines.
    ```
 6. Tell the person it's done. Sessions that are already open pick up the new version at their next step; there's nothing to restart. On the Agents tab, this PC's sessions lose their "old version" badge once they report again.

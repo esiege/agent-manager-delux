@@ -395,6 +395,9 @@ export function describeFeedbackAnswer(f: Feedback): string {
   return lines.join('\n');
 }
 
+/** A note the owner wrote on their own (a playtest note on a release, a comment on an artifact), not an answer to an agent: it gets a task. */
+export const isOwnerNote = (f: Pick<Feedback, 'release' | 'artifact'>): boolean => Boolean(f.release || f.artifact);
+
 /** The task the manager made for a note when it was sent, while it's still the note's. */
 export function madeTaskOf(f: Pick<Feedback, 'tasks'>): FeedbackTaskLink | null {
   return f.tasks?.find((t) => t.made) ?? null;
@@ -417,7 +420,11 @@ export function feedbackNextSteps(f: Feedback, agentctl = 'agentctl'): string {
         '',
       ]
     : [];
+  const artifact = f.artifact
+    ? [`It's about the artifact "${f.artifact.title}": ${f.artifact.url}. Read it as it is now, then publish the change as a new version of that artifact, so its link stays the same. Don't make a new one.`, '']
+    : [];
   return [
+    ...artifact,
     ...task,
     ...priority,
     'Keep the person posted on this feedback as you go:',
@@ -437,6 +444,32 @@ const FEEDBACK_ID_IN_TEXT = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[
 /** The feedback ids a text cites (a task's description: "(Feedback 55f94c27-…)"), each once, in lower case. */
 export function feedbackIdsIn(text: string | null | undefined): string[] {
   return [...new Set((text ?? '').match(FEEDBACK_ID_IN_TEXT)?.map((id) => id.toLowerCase()) ?? [])];
+}
+
+/**
+ * How a request has to do with a task: "waiting" (the task is held until it's answered), "filed" (it
+ * was filed as the task), "cited" (the task's description cites its id) or "named" (it's from the
+ * task's project, and its title or text names the task's key).
+ */
+export type TaskFeedbackWhy = 'waiting' | 'filed' | 'cited' | 'named';
+
+/** A request that has to do with a task, for the task's page. */
+export interface TaskFeedback {
+  feedback: Feedback;
+  why: TaskFeedbackWhy;
+}
+
+/** How a request has to do with a task, the closest way first; null when it doesn't. */
+export function taskFeedbackWhy(f: Pick<Feedback, 'id' | 'project' | 'title' | 'body' | 'tasks' | 'holds'>, task: { project: string; key: string; body?: string | null }): TaskFeedbackWhy | null {
+  const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
+  const isTask = (t: { project: string; key: string }) => fold(t.project) === fold(task.project) && fold(t.key) === fold(task.key);
+  if (f.holds && isTask(f.holds)) return 'waiting';
+  if (f.tasks?.some(isTask)) return 'filed';
+  if (feedbackIdsIn(task.body).includes(f.id.toLowerCase())) return 'cited';
+  if (fold(f.project) !== fold(task.project)) return null;
+  // The whole key: T-1 isn't named by "T-12" or "PT-1".
+  const key = task.key.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![A-Za-z0-9-])${key}(?![A-Za-z0-9]|-[A-Za-z0-9])`, 'i').test(`${f.title}\n${f.body ?? ''}`) ? 'named' : null;
 }
 
 /** Everything about one request, for `agentctl feedback <id>` and the message to the session. */

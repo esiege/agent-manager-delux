@@ -40,9 +40,11 @@ import { PageHeader } from '../components/PageHeader';
 import { AddConnector, InstallsList } from '../components/AddConnector';
 import { baselines, beforeAfter, effectOf, type Effect } from '../lib/connectorStats';
 import { SkillSourceButton } from '../components/SkillSource';
+import { SessionStarts, StartupWarnings } from '../components/SessionStarts';
 import { ProjectSkills } from '../components/ProjectSkills';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
+import { StackScroll } from '../components/StackScroll';
 import { api } from '../lib/api';
 import { notifyError } from '../lib/notify';
 import { useUrlState } from '../lib/urlState';
@@ -458,7 +460,7 @@ export function ConnectorsPage() {
   const search = params.get('q') ?? '';
   const showBuiltIn = params.get('builtin') === '1';
   const unusedOnly = params.get('unused') === '1';
-  const view = params.get('view') === 'all' ? 'all' : 'projects';
+  const view = params.get('view') === 'all' ? 'all' : params.get('view') === 'start' ? 'start' : 'projects';
   const [open, setOpen] = useState<string | null>(null);
   const [saved, setSaved] = useState<Record<string, ConnectorNote>>({});
   const [adding, setAdding] = useState(false);
@@ -510,9 +512,10 @@ export function ConnectorsPage() {
           data={[
             { value: 'projects', label: 'Projects' },
             { value: 'all', label: 'All connectors' },
+            { value: 'start', label: 'Session starts' },
           ]}
           value={view}
-          onChange={(v) => update({ view: v === 'all' ? 'all' : null })}
+          onChange={(v) => update({ view: v === 'projects' ? null : v })}
         />
         {view === 'all' && (
           <SegmentedControl
@@ -537,14 +540,17 @@ export function ConnectorsPage() {
           searchable
           w={180}
         />
-        <SegmentedControl
-          aria-label="Period"
-          data={PERIODS.map((p) => ({ value: p, label: `${p} d` }))}
-          value={period}
-          onChange={(v) => update({ days: v === DEFAULT_PERIOD ? null : v })}
-        />
+        {view !== 'start' && (
+          <SegmentedControl
+            aria-label="Period"
+            data={PERIODS.map((p) => ({ value: p, label: `${p} d` }))}
+            value={period}
+            onChange={(v) => update({ days: v === DEFAULT_PERIOD ? null : v })}
+          />
+        )}
       </PageHeader>
       <AddConnector opened={adding} onClose={() => setAdding(false)} project={project} projects={projects} machines={machines} onAdded={refresh} />
+      {data && <StartupWarnings data={data} project={project} />}
       {data && <InstallsList installs={data.installs ?? []} onChanged={refresh} />}
       {!data ? (
         error ? (
@@ -552,6 +558,8 @@ export function ConnectorsPage() {
         ) : (
           <TableSkeleton rows={10} />
         )
+      ) : view === 'start' ? (
+        <SessionStarts data={data} project={project} />
       ) : view === 'projects' ? (
         <ProjectSkills data={data} project={project} onPick={(p) => update({ project: p })} onShowAll={() => update({ view: 'all' })} />
       ) : all.length === 0 ? (
@@ -582,7 +590,7 @@ export function ConnectorsPage() {
             <EmptyState title="Nothing here">No connector matches these filters.</EmptyState>
           ) : (
             <Paper withBorder radius="md">
-              <Table.ScrollContainer minWidth={860} type="native">
+              <StackScroll minWidth={860}>
                 <Table highlightOnHover verticalSpacing="xs" fz="sm" aria-label="Connectors">
                   <Table.Thead>
                     <Table.Tr>
@@ -689,7 +697,7 @@ export function ConnectorsPage() {
                     })}
                   </Table.Tbody>
                 </Table>
-              </Table.ScrollContainer>
+              </StackScroll>
             </Paper>
           )}
           <Text size="xs" c="dimmed" mt="sm">

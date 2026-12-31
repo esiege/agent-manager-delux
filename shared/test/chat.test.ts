@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { chatChangesIn, chatFacts, chatRefs, chatTagsIn, chatTitle, clipSteps, throttledText, type ChatState } from '../src/chat';
+import { chatChanges, chatChangesIn, chatFacts, chatRefs, chatTagsIn, chatTitle, clipSteps, throttledText, type ChatState } from '../src/chat';
 import type { Asset } from '../src/assets';
+import { effortJumped } from '../src/tasks';
 
 describe('chatTagsIn', () => {
   it('finds tags, with and without labels, and skips what only looks like one', () => {
@@ -128,5 +129,31 @@ describe('clipSteps', () => {
     expect(kept[0]!.n).toBe(10);
     expect(kept[0]!.detail.length).toBe(3000);
     expect(clipSteps('nope')).toEqual([]);
+  });
+});
+
+describe('effort in chat', () => {
+  const state = {
+    project: 'Game',
+    agents: [],
+    loops: [],
+    feedback: [],
+    tasks: [{ key: 'T-1', title: 'New background', status: 'new', points: 3, group: null, type: null, note: null }],
+  } as unknown as ChatState;
+  const read = (json: string) => chatChanges([{ kind: 'task', arg: '', text: json }] as never, state, { tasks: true }, () => 'x').changes[0];
+
+  it('tells the chat each task\'s effort, and puts it on the task\'s tag', () => {
+    expect(chatFacts(state, 0)).toContain('[[task:T-1]] New background (effort 3)');
+    expect(chatRefs('[[task:T-1]]', state, 0)[0]).toMatchObject({ id: 'T-1', points: 3 });
+  });
+
+  it('keeps the old and new effort of a change, and the task\'s own when it stays', () => {
+    expect(read('{"key": "T-1", "points": 21}')).toMatchObject({ before: { points: 3 }, fields: { points: 21 } });
+    expect(read('{"key": "T-1", "priority": "high"}')).toMatchObject({ points: 3 });
+    expect(read('{"title": "Another", "points": 4}')).toMatchObject({ fields: { points: 5 } });
+  });
+
+  it('knows a jump from a small step', () => {
+    expect([effortJumped(3, 21), effortJumped(2, 5), effortJumped(8, 13), effortJumped(3, 5), effortJumped(21, 3), effortJumped(null, 21)]).toEqual([true, true, true, false, false, false]);
   });
 });

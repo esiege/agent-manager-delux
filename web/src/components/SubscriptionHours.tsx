@@ -6,6 +6,7 @@ import '@mantine/charts/styles.css';
 import { BarChart } from '@mantine/charts';
 import { lastHours, type HourOfUse, type Subscription, type SubscriptionHistory } from '@agent-manager-delux/shared';
 import { Group, Paper, SimpleGrid, Stack, Text } from '@mantine/core';
+import { useMediaQuery } from '@mantine/hooks';
 
 const HOURS = 24;
 
@@ -47,6 +48,7 @@ function HourTooltip({ row, which }: { row: Row | undefined; which: 'sevenDay' |
 
 function HoursChart({ rows, which, title }: { rows: Row[]; which: 'sevenDay' | 'fiveHour'; title: string }) {
   const key = which === 'sevenDay' ? 'sevenDayUsed' : 'fiveHourUsed';
+  const phone = useMediaQuery('(max-width: 48em)') ?? false;
   const total = rows.reduce((sum, r) => sum + (r[key] ?? 0), 0);
   return (
     <Stack gap={4}>
@@ -66,7 +68,7 @@ function HoursChart({ rows, which, title }: { rows: Row[]; which: 'sevenDay' | '
         valueFormatter={pct}
         gridAxis="x"
         tickLine="none"
-        xAxisProps={{ interval: 2 }}
+        xAxisProps={{ interval: phone ? 5 : 2 }}
         yAxisProps={{ width: 40, tickCount: 3, domain: [0, 'auto'] }}
         tooltipProps={{ content: ({ label }) => <HourTooltip row={rows.find((r) => r.label === label)} which={which} /> }}
         aria-label={`${title}, percent used each hour over the last ${HOURS} hours: ${pct(total)} in all`}

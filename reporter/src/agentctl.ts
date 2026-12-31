@@ -39,8 +39,13 @@ import {
   type Loop,
   type LoopComment,
   type LoopReview,
+  type SuggestionTitle,
+  type UntitledSuggestion,
   type LoopJob,
   type LoopDraftResponse,
+  subLimitsNotice,
+  taskLevelsNotice,
+  levelLine,
   type LoopRunResponse,
   type LoopsResponse,
   type WriteResponse,
@@ -52,6 +57,9 @@ import {
   TASK_STATUS_LABEL,
   TASK_STATUSES,
   compareTaskKeys,
+  dependentsOf,
+  openDependencies,
+  tasksByKey,
   taskPointsOf,
   taskPriorityOf,
   taskStatusOf,
@@ -69,6 +77,7 @@ import {
   type TaskWriteResponse,
   cadenceFlag,
   formatCadence,
+  loopEverySeconds,
   loopPurpose,
   parseCadence,
   releasedAtOf,
@@ -82,8 +91,11 @@ import {
   type ReportedState,
   type WorkType,
   reportTitle,
+  isOpenStatus,
 } from '@agent-manager-delux/shared';
 import { eventCommand } from './events';
+import { retroCommand } from './retro';
+import { artifactsCommand, artifactsScanned } from './artifacts';
 import { assetsCommand } from './assets';
 import { spoolTestLogs, testsCommand } from './testsCmd';
 import { connectorsCommand } from './connectorsCmd';
@@ -104,12 +116,13 @@ import { BUILT_UPDATE_LOG, noticeAfterUpdate, noticeDue, noticeText, parseUpdate
 import { ensureDaemon, runDaemon } from './daemon';
 import { signInReportCommand } from './signin';
 import { approvalsReportCommand } from './approvals';
-import { runLockReview, runReview, runTaskReview, runTestReview } from './review';
+import { runLockReview, runReview, runTaskReview, runTestReview, runTokenReview } from './review';
 import { runChat } from './chat';
 import { runEstimate } from './estimate';
+import { endWith } from './exit';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
-import { commitInfo, commitWebUrl, findRepoRoot, hasUncommittedChanges, originUrl, projectName, readBranch, readHead, resolveCommit, resolveOwnCommit } from './git';
+import { commitInfo, commitWebUrl, findRepoRoot, hasUncommittedChanges, originUrl, projectName, readBranch, readHead, ownCommitInfo, resolveCommit } from './git';
 import { compactLoopReminder, planHook, type HookInput, type PlannedReport } from './hook';
 import { cadenceNotice } from './loopCadence';
 import { removeAllInboxes, syncInbox } from './inbox';
@@ -126,6 +139,7 @@ import {
   writePermit,
   type SessionRecord,
   loopAfterRun,
+  loopForStatus,
   readContext,
   readInbox,
   readSendState,
@@ -138,12 +152,13 @@ import {
 } from './sessions';
 import { PERMIT_EVENT, hasAgentctlHooks, hasAgentctlStatusLine, hasPermitHook, withAgentctlHooks, withAgentctlStatusLine, withoutAgentctlHooks } from './settings';
 import { keepLimits, markLimitHit, statusLineText, subscriptionFromEnv, type StatusLineInput } from './limits';
-import { clearPermits, decisionOutput, permissionAsk, waitForDecision } from './permit';
+import { clearPermits, decisionOutput, expirePermit, PERMIT_WAIT_MS, permissionAsk, waitForDecision } from './permit';
 import { splitChecks } from './result';
 import { scanTaskFolder, type ScanResult, type ScannedTask } from './tasks';
 import { readCommitsState, readTaskCommits, writeCommitsState } from './taskCommits';
 import { changedTasks, lockTaskFolder, rememberTaskFolder, taskFolders, unlockTaskFolder } from './taskSync';
 import { instructionsTokens } from './managerUsage';
+import { subCallsOutput } from './subCalls';
 import { readCommitsMade, readTranscript, readUsage } from './transcript';
 
 const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Manager Delux.
@@ -180,7 +195,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Asks the person for feedback on the Feedback tab: one item, named in the title. --body is
       Markdown ("-" reads it from stdin): what's built, what changed, what the question is not
       about, the default you go ahead with if they don't answer. Files up to 25 MB: pictures, clips and
-      sounds show; any other file (--file, such as a log) is a download. --screen captures the screen (macOS, Linux).
+      sounds show; any other file (--file, such as a log) is a download. --screen captures the screen as a PNG (macOS, Linux).
       Question flags, in order (without any, they get one free-text box):
         --question "<question>"                    free text
         --choice "<question>|<the option you recommend>*|<other option>"
@@ -249,7 +264,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       each error and retry, and with --blocked when it can't go on (a post without --blocked
       clears it). Announcing the release ends it.
   agentctl event [list] | event <id> [--wait <seconds>]
-      The Events tab: shutdowns, PC reservations, cleanups and announcements on or coming up,
+      Shutdowns, PC reservations, cleanups and announcements on or coming up,
       and who each one still waits for.
   agentctl event reserve "<what for>" --minutes <n> [--at <time>] [--machine <pc>]
       Reserves this PC (or another) for you alone, such as for a test nothing may disturb: its
@@ -263,6 +278,20 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Says you've stood by (or done your part), or that you need longer.
   agentctl event done <id> | event cancel <id>
       Ends or calls off one you added.
+  agentctl retro format
+      The Retro tab: each loop's day, and what to change. Prints the files write and review take.
+  agentctl retro write "<loop>" --file <retro.json> [--event <id>] [--day <YYYY-MM-DD>] [--game <name>]
+      Sends the loop's retro (--event: the retro event it answers): a summary (worked on, successes, failures) and at most two
+      items (Add, Keep, Drop, Improve), only for what needs the person or touches other loops.
+      Sending again replaces its undecided items.
+  agentctl retro review "<loop>" --file <review.json> [--day <YYYY-MM-DD>] [--game <name>]
+      The lead's review of another loop's retro: corrections, a yes or no on each proposal with
+      the reason, and items of its own.
+  agentctl retro themes "<lead loop>" --file <themes.json> [--event <id> | --day <YYYY-MM-DD>] [--game <name>]
+      The lead's 3 to 5 themes over the loops' retros, one decision each (the latest retros when
+      no event or day is given). Sending again replaces its undecided themes.
+  agentctl retro list [--day <YYYY-MM-DD>] [--game <name>] [--json]
+      The themes and retros, with each item's id, review and the person's answer (30 days with --json).
   agentctl assets [list] [--folder <name>] [--kind audio|video|image|other] [--game <name>] [--json]
       The Assets tab: the game's music, sound effects, pictures and videos, each with its id.
   agentctl assets get <id> [--save <folder>]
@@ -270,6 +299,13 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl assets add <file> [--folder <name>] [--name "<name>"] [--game <name>] [--replaces <id>]
       (the same file name in the same folder makes a new version; the earlier one is kept)
       Adds a file to the Assets tab, such as a promo clip or a sound you made (up to 2 GB).
+  agentctl artifacts [list] [--game <name>] [--json]
+      The Artifacts tab: the Claude artifacts made for each project. What you publish gets there by itself.
+  agentctl artifacts add <claude.ai link> [--title "<title>"] [--game <name>]
+      Adds one agentctl can't see, such as one made in the Claude app. For one that's listed already,
+      --game moves it to that project and --title renames it in the list.
+  agentctl artifacts scan
+      Reads this PC's older transcripts for artifacts. The first session after an update does it by itself.
   agentctl connectors [list] [--json]
       The Connectors tab: the skills, plugins and MCP servers this PC's Claude Code has.
   agentctl connectors scan [--repo <folder>] [--game <name>] [--force]
@@ -298,11 +334,12 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       The project's tasks, from the Tasks tab: In progress and New, and how many are Done (--all
       lists those too). The project is this session's, or --game.
   agentctl tasks add "<title>" --effort <points> [--key <O-009>] [--body "<Markdown>" | --body-file <file>]
-                  [--type <kind of work>] [--group "<sprint or epic>"] [--status <status>] [--related <key>,<key>] [--game <name>]
+                  [--type <kind of work>] [--group "<sprint or epic>"] [--status <status>] [--related <key>,<key>] [--depends-on <key>,<key>] [--game <name>]
       Adds a task. Without --key it gets the next free T-<n>. Name your story after its key
       (agentctl story "T-12: <title>") and it goes to In progress by itself.
       --effort is required: how much work it is, in points, 1 tiny, 2 small, 3 medium, 5 large,
-      8 very large, 13 too big (split it). The Tasks tab's metrics count points, not tasks.
+      8 very large, 13 huge (split it), 21 massive (100 hours or so: split it or find a cheaper
+      way). Tell the person the effort of what they ask for, and when it goes up.
   agentctl tasks start|done|block|hold|drop <key> [--note "<text>"] [--commit <sha>]
   agentctl tasks move <key> new|doing|blocked|hold|done|dropped [--note "<text>"] [--commit <sha>]
       Moves a task on the board; the note says why (what it's blocked on, what's left). On hold
@@ -312,7 +349,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       --commit links the one given, and later sessions read the work there (git show).
   agentctl tasks edit <key> [--title "<title>"] [--body "<Markdown>" | --body-file <file>]
                   [--type <kind of work>] [--group "<name>"] [--priority low|normal|high|extra-high]
-                  [--effort <points>] [--note "<text>"] [--related <key>,<key>]
+                  [--effort <points>] [--note "<text>"] [--related <key>,<key>] [--depends-on <key>,<key>]
       The person sets a priority on the Tasks tab; take Extra high and High first. A task whose
       size turned out other than its points said: set the points it was.
   agentctl tasks relate <key> <key> [<key>...] | tasks unrelate <key> <key> [<key>...]
@@ -320,6 +357,10 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       ways; unrelate takes links off. A loop that starts on one (its story's key, or its queue) is
       told the open related ones, to do them in the same pass and ship them in one build. Link a
       task you add to the ones it goes with (tasks add ... --related T-3,T-7 does it at once).
+  agentctl tasks depend <key> <key> [<key>...] | tasks undepend <key> <key> [<key>...]
+      The first task can't start before the others are done (or dropped); undepend takes that off.
+      Until then it waits: loops are given other tasks, and a session that starts it is told what it
+      waits for. tasks add ... --depends-on T-3,T-7 does it at once.
   agentctl tasks estimate [--game <name>] [--limit <n>] [--dry-run]
       Guesses the effort points of the project's tasks that have none (an import, an older
       agentctl), from their title and description, with Claude Code here, and marks them as
@@ -345,7 +386,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       commit since the last sync whose subject names a task (jobs' commits too), so the task's page
       lists all its commits and what each changed. --days <n> sends those of the last n days again.
       A request that ends with a commit or ends a loop's run starts it in the background.
-  agentctl loop run "<name>" [--every <cadence>] [--status <name>] [--instructions "<Markdown>"]
+  agentctl loop run "<name>" [--every <cadence>] [--status <name>] [--instructions "<Markdown>"] [--wake]
                   [--instructions-file <file>] [--game <name>] [--json]
       Run it at the start of every run of a loop (work you repeat on a schedule). It makes the
       loop on the Loops tab the first time, starts the run's timer, and prints what to follow:
@@ -355,6 +396,8 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       Loops tab, or by asking you: see loop set --asked), theirs is in force and --every doesn't
       change it. --instructions is kept only while the loop has none.
       --status starts the run in that status (see loop status).
+      After idle runs in a row it says to wait longer, then to stop the schedule until a message
+      comes; --wake runs it anyway, when the person asked for the run or you know of work.
       Until the request ends, its tokens and finished work count for the loop. End the run's
       final message with a line of its own, "Run: <what this run did>", or "Idle: <why>" when
       there was nothing to do: that line ends the run, without a call to loop end.
@@ -387,6 +430,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       --reason (or AGENT_MANAGER_REASON) says in a few words what the job does with the lock
       ("records the trailer", "runs the level tests", "checks the build's output"): the Locks
       tab shows it beside the job holding or waiting for the lock.
+  agentctl loop restart "<name>"
+      Asks for a fresh session to take this loop over once the run is done: for a conversation
+      grown too long or muddled. Write what the next session needs to the loop's files first.
   agentctl loop comment "<loop name or id>" "<text>" [--game <name>]
       Leaves a comment on another loop, marked as from you (not the person). Its agent gets it
       at the loop's next run and answers with loop reply; the answer comes back into your
@@ -416,6 +462,9 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
   agentctl loop review "<name>" <review id> --start | --file <answer.json> [--game <name>]
       A review the person asked of the loop: --start says you've begun, --file sends the answer
       (JSON, in the shape the review's message shows).
+  agentctl loop titles [--file <titles.json>]
+      Review suggestions waiting on the person with no short title, as JSON. --file sends titles
+      for them (about 5 words each): [{"loop","review","index","title"}].
   agentctl loop queue "<loop>" <key> <key> <key> [--game <name>]
   agentctl loop queue "<loop>" --clear | agentctl loop queue "<loop>"
       The tasks queued for a loop, in the order to do them (at most 3): its runs are told them
@@ -443,6 +492,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
                               Prints only what changed in the instructions after the version you
                               knew (default: the one this PC had before its last update).
   agentctl hook               (used by the hooks) Reads one hook event from stdin.
+  agentctl sub-calls <limit>  (used by the hook of a loop with a limit on its sub-agents)
   agentctl daemon             (started by the hooks) Runs the heartbeat.
 
 Exit codes: 0 done, 1 bad usage, 2 not set up, 3 session not found, 4 Agent Manager Delux refused or
@@ -524,6 +574,7 @@ async function hookCommand() {
     now: new Date(),
     claudePid: process.ppid || null,
     entrypoint: process.env.CLAUDE_CODE_ENTRYPOINT,
+    launch: process.env.AGENT_MANAGER_LAUNCH,
     project: projectName,
     branch: (cwd) => {
       const root = findRepoRoot(cwd);
@@ -533,9 +584,9 @@ async function hookCommand() {
       const root = findRepoRoot(cwd);
       return root ? readHead(root) : null;
     },
-    commit: (cwd, sha, transcriptPath, since) => {
+    commit: (cwd, transcriptPath, since) => {
       const root = findRepoRoot(cwd);
-      return root ? commitInfo(root, resolveOwnCommit(root, readCommitsMade(transcriptPath), since) ?? sha) : null;
+      return root ? ownCommitInfo(root, readCommitsMade(transcriptPath), since) : null;
     },
     transcript: readTranscript,
     usage: readUsage,
@@ -556,6 +607,8 @@ async function hookCommand() {
   if (plan.ensureDaemon) ensureDaemon(scriptPath());
   // The Connectors tab: what Claude Code here has, sent when it changed (connectorsCmd.ts).
   if (input.hook_event_name === 'SessionStart' && input.source !== 'compact') scanConnectorsInBackground(plan.session.cwd, input.session_id);
+  // The Artifacts tab: this PC's older transcripts, once (artifacts.ts).
+  if (input.hook_event_name === 'SessionStart' && !artifactsScanned()) scanArtifactsInBackground();
   // Finished work or a run's end, reported without agentctl done or loop end: what they'd sync.
   if (plan.syncTasks) syncTasksInBackground(plan.session.cwd, input.session_id);
   // Test runs: their output goes up apart from the report, then the repo's tests are catalogued.
@@ -589,6 +642,8 @@ async function permitCommand(input: HookInput, config: Config, session: SessionR
   const at = new Date().toISOString();
   const ask = permissionAsk(input, randomUUID(), at);
   writePermit(sid, { id: ask.id, pid: process.pid, at, tool: ask.tool });
+  const startedAt = Date.now();
+  let gaveUp = false;
   try {
     ensureDaemon(scriptPath());
     const report: ReportInput = {
@@ -606,11 +661,15 @@ async function permitCommand(input: HookInput, config: Config, session: SessionR
     await post(config, '/report', report);
     writeSendState(sid, session.agentId, { lastSentAt: Date.now(), pendingSeq: '' });
     const decision = await waitForDecision(sid, ask.id, { parentPid: process.ppid || null });
-    if (!decision) return;
+    if (!decision) {
+      gaveUp = Date.now() - startedAt >= PERMIT_WAIT_MS;
+      return;
+    }
     logLine(`permit: ${ask.tool} ${decision.behavior === 'allow' ? 'approved' : 'denied'} from Agent Manager Delux`);
     await new Promise<void>((done) => process.stdout.write(`${JSON.stringify(decisionOutput(input, decision))}\n`, () => done()));
   } finally {
-    removePermit(sid, ask.id);
+    if (gaveUp) expirePermit(sid, ask.id);
+    else removePermit(sid, ask.id);
   }
 }
 
@@ -725,12 +784,10 @@ async function doneCommand(positional: string[], flags: Record<string, string>, 
   // Only a commit made during this request belongs to this report: HEAD moved, and this request ran
   // a command that may commit (in a checkout shared with other agents, HEAD moves for theirs too).
   const madeNow = head !== null && head !== context.headAtPrompt && Boolean(context.committing);
-  // And HEAD may be another agent's commit made after this one: the commit this request's own
-  // git printed wins.
-  const own = root && madeNow ? resolveOwnCommit(root, readCommitsMade(context.usagePath), context.headAtPrompt) : null;
-  const commit = root && head && madeNow ? commitInfo(root, own ?? head) : null;
+  // And HEAD may still be another agent's commit: only one this request's own git printed is named.
+  const commit = root && madeNow ? ownCommitInfo(root, readCommitsMade(context.usagePath), context.headAtPrompt) : null;
   const given = flags.title?.trim() || commit?.subject;
-  if (!given) throw new UsageError('No commit since the prompt to take a title from: commit first, or pass --title "<name>"');
+  if (!given) throw new UsageError('No commit of this request to take a title from: commit first (without -q: it is found by the "[main 1a2b3c4] ..." line git prints), or pass --title "<name>"');
 
   // Checks can also come as a "How to check" list at the end of the summary.
   const split = splitChecks(text);
@@ -753,7 +810,7 @@ async function doneCommand(positional: string[], flags: Record<string, string>, 
   console.log(`Reported "${title}" for ${s.name}: ${res.agentUrl}`);
   syncTasksInBackground(s.cwd, s.sessionId);
   if (commit && !commit.pushed) console.log('The commit is not pushed yet: its link works once it is.');
-  if (!commit && !('uncommitted' in flags)) console.log('No commit was made during this request, so the report has no commit link.');
+  if (!commit && !('uncommitted' in flags)) console.log('No commit of this request was found, so the report has no commit link. One is found by the "[main 1a2b3c4] ..." line git commit prints: leave it in the output (no -q).');
 }
 
 // ---- feedback ----
@@ -1153,10 +1210,10 @@ async function loopNamed(config: Config, name: string, project: string | undefin
 }
 
 /** "in progress, High: the title" */
-function queuedLine(t: { status: string; title: string; priority?: string | null; staleHours?: number }): string {
+function queuedLine(t: { status: string; title: string; priority?: string | null; staleHours?: number; waitsOn?: string[] }): string {
   const status = (TASK_STATUS_LABEL[t.status as keyof typeof TASK_STATUS_LABEL] ?? t.status) + (t.staleHours !== undefined ? `, not worked for ${t.staleHours}h` : '');
   const priority = t.priority && t.priority !== 'normal' ? `, ${TASK_PRIORITY_LABEL[t.priority as keyof typeof TASK_PRIORITY_LABEL] ?? t.priority}` : '';
-  return `${status.toLowerCase()}${priority}: ${t.title.length > 90 ? `${t.title.slice(0, 89)}…` : t.title}`;
+  return `${status.toLowerCase()}${t.waitsOn?.length ? `, waits for ${t.waitsOn.join(' and ')}` : ''}${priority}: ${t.title.length > 90 ? `${t.title.slice(0, 89)}…` : t.title}`;
 }
 
 /** A loop's queue in loop list --game, and what it could queue next when it has places to fill (in progress first, then by priority). */
@@ -1164,7 +1221,7 @@ function queueLine(l: LoopsResponse['loops'][number], board: TasksResponse['task
   const at = Date.now();
   const queued = queuedTasks(l.queue, board, at);
   const open = LIMITS.loopQueue - queued.length;
-  const now = queued.length ? queued.map((t) => `${t.key}${t.status === 'new' ? '' : ` (${queuedStatus(t)})`}`).join(', ') : 'empty';
+  const now = queued.length ? queued.map((t) => `${t.key}${t.status === 'new' && !t.waitsOn ? '' : ` (${queuedStatus(t)})`}`).join(', ') : 'empty';
   const offTask = offQueueTask(l.runs.slice(0, 1), queued, board);
   const off = offTask ? `; its last run was on ${offTask.key}, outside its queue` : '';
   if (open <= 0) return `queue: ${now}${off}`;
@@ -1279,6 +1336,7 @@ async function loopCommand(args: ParsedArgs) {
       ...(cadenceSeconds !== undefined ? { cadenceSeconds } : {}),
       ...(instructions ? { instructions } : {}),
       ...(flags.status?.trim() ? { status: flags.status.trim() } : {}),
+      ...('wake' in flags ? { wake: true } : {}),
     });
     const loop = res.stored;
     // The session notes its run before anything is printed: a read cut short at its first line
@@ -1303,10 +1361,16 @@ async function loopCommand(args: ParsedArgs) {
           id: loop.id,
           runId: res.runId,
           url: res.loopUrl,
-          paused: loop.paused,
+          // Stopped with nothing to do goes as a pause: a script that wraps this knows to do nothing then.
+          paused: loop.paused || Boolean(res.idleStopped),
+          idleStopped: res.idleStopped ?? false,
+          // Paused: a message comes when it's resumed, so stop its schedule instead of checking back.
+          resumeMessage: res.resumeMessage ?? false,
           // The cadence in force, and who set it: the person's (owner) or auto's isn't the agent's to change.
           cadenceSeconds: loop.cadenceSeconds,
           cadenceBy: loop.cadenceBy ?? 'agent',
+          // How long to wait before the next run: longer than the cadence while it's slowed down.
+          nextRunSeconds: loopEverySeconds(loop),
           cadenceLate: res.cadenceLate ?? null,
           wantedCadenceSeconds: null,
           // What the person says the loop is for: keep its work to that (see the text output).
@@ -1328,14 +1392,18 @@ async function loopCommand(args: ParsedArgs) {
     }
     const quoted = `"${loop.name}"`;
     console.log(`Loop ${quoted}, run ${loop.runCount}: ${res.loopUrl}`);
+    if (res.idleStopped) return console.log(`\n${loop.instructions}`);
     // The queue is printed as its own block, just above the instructions: it comes before them.
     const isQueue = (w: string) => w.startsWith('QUEUE:') || w.startsWith('Queues:');
     for (const w of res.warnings) if (!isQueue(w)) console.log(`Note: ${w}`);
     const queueBlock = loop.paused ? [] : res.warnings.filter(isQueue);
-    if (loop.paused) {
+    if (loop.paused && res.resumeMessage) {
+      console.log(`\nPAUSED: the person paused this loop. Do nothing this run. Stop its schedule now (cancel the cron job or wake-up that starts it) and don't check back: when the person resumes it, a message comes into this session. Keep the session open. End your reply with the line\n  Idle: Paused`);
+    } else if (loop.paused) {
       console.log(`\nPAUSED: the person paused this loop. Do nothing this run: end your reply with the line\n  Idle: Paused\nand stop. While it's paused, run it every 30 minutes whatever its cadence, and go back to its own cadence on the first run that isn't paused.`);
     }
-    console.log(`\n${cadenceNotice(loop, res.cadenceLate)}`);
+    // With no schedule while it's paused, there's no next run to time.
+    if (!res.resumeMessage) console.log(`\n${cadenceNotice(loop, res.cadenceLate)}`);
     const fromPerson = res.comments.filter((c) => !c.byAgent);
     const fromAgents = res.comments.filter((c) => c.byAgent);
     if (fromPerson.length) {
@@ -1349,6 +1417,10 @@ async function loopCommand(args: ParsedArgs) {
     for (const r of res.reviews ?? []) {
       console.log(`\nREVIEW ASKED (${r.id}). Do it in this run, after the loop's own work (or instead of it, if there's nothing to do):\n${r.prompt}`);
     }
+    const limits = loop.paused ? null : subLimitsNotice(loop.runSettings);
+    if (limits) console.log(`\n${limits}`);
+    const levels = loop.paused ? null : taskLevelsNotice(loop.runSettings);
+    if (levels) console.log(`\n${levels}`);
     const purpose = loopPurpose(loop);
     if (purpose) console.log(`\n${purposeNotice(purpose)}`);
     if (!loop.paused && !loop.summary && !loop.proposedSummary) console.log(`\n${taglineNotice(quoted)}`);
@@ -1385,12 +1457,13 @@ async function loopCommand(args: ParsedArgs) {
     if (!status && !('clear' in flags)) throw new UsageError('Usage: agentctl loop status "<what it\'s doing now: Build, Tests, Locked>" [--lock <name>] | agentctl loop status --clear');
     const s = findCallingSession();
     const context = readContext(s.sessionId);
-    if (!context.loop) throw new UsageError('No run of a loop is open in this session: start one with agentctl loop run "<name>"');
+    const loop = loopForStatus(context, listSubagents(s.sessionId).length);
+    if (!loop) throw new UsageError('No run of a loop is open in this session: start one with agentctl loop run "<name>"');
     const lock = flags.lock?.trim();
-    const res = await post<WriteResponse<Loop>>(loadConfig(), '/loops/status', { loop: context.loop.id, status: status || null, ...(lock ? { lock } : {}) });
+    const res = await post<WriteResponse<Loop>>(loadConfig(), '/loops/status', { loop: loop.id, status: status || null, ...(lock ? { lock } : {}) });
     for (const w of res.warnings) console.log(`Note: ${w}`);
     const on = res.stored.status?.lock ? ` (on ${res.stored.status.lock})` : '';
-    console.log(status ? `"${context.loop.name}" is now: ${status}${on}` : `Status cleared for "${context.loop.name}".`);
+    console.log(status ? `"${loop.name}" is now: ${status}${on}` : `Status cleared for "${loop.name}".`);
     return;
   }
 
@@ -1412,6 +1485,19 @@ async function loopCommand(args: ParsedArgs) {
     for (const w of res.warnings) console.log(`Note: ${w}`);
     console.log(`Run of "${context.loop.name}" ended${'idle' in flags ? ' (nothing to do)' : ''}.`);
     if (!('idle' in flags)) syncTasksInBackground(s.cwd, s.sessionId);
+    return;
+  }
+
+  if (verb === 'restart') {
+    const [name] = rest;
+    if (!name) throw new UsageError('Usage: agentctl loop restart "<name>"');
+    const config = loadConfig();
+    const s = findCallingSession();
+    // The run it's in, whatever other projects' loops are called.
+    const open = readContext(s.sessionId).loop;
+    const loop = open?.name.toLowerCase() === name.trim().toLowerCase() ? open.id : await jobLoop(config, name, project);
+    await post(config, '/loops/ask-restart', { agentId: s.agentId, loop });
+    console.log(`A fresh session takes "${name}" over once this run is done. It knows only the loop's instructions and files: write down what it needs, then end the run.`);
     return;
   }
 
@@ -1569,6 +1655,26 @@ async function loopCommand(args: ParsedArgs) {
     const id = await loopByName(config, name);
     await post(config, '/loops/reply', { loop: id, comment, text });
     console.log(`Answered comment ${comment} on "${name}".`);
+    return;
+  }
+
+  if (verb === 'titles') {
+    const config = loadConfig();
+    if (!flags.file) {
+      const res = await get<{ suggestions: UntitledSuggestion[] }>(config, '/loops/suggestion-titles');
+      console.log(JSON.stringify(res.suggestions, null, 2));
+      return;
+    }
+    const path = resolve(flags.file);
+    if (!existsSync(path)) throw new UsageError(`No file at ${path}`);
+    let titles: SuggestionTitle[];
+    try {
+      titles = JSON.parse(readFileSync(path, 'utf8')) as SuggestionTitle[];
+    } catch (e) {
+      throw new UsageError(`${path} isn't JSON: ${(e as Error).message}`);
+    }
+    const res = await post<{ set: number }>(config, '/loops/suggestion-titles', { titles });
+    console.log(`${res.set} of ${titles.length} titles set. The person sees them in Approve all on the Loops tab.`);
     return;
   }
 
@@ -1763,7 +1869,7 @@ async function releaseMoveCommand(from: string, flags: Record<string, string>) {
 
 // ---- tasks ----
 
-const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'hold', 'drop', 'move', 'edit', 'relate', 'unrelate', 'import', 'sync', 'reply', 'comment', 'answer', 'estimate'];
+const TASK_SUBCOMMANDS = ['list', 'add', 'show', 'start', 'done', 'block', 'hold', 'drop', 'move', 'edit', 'relate', 'unrelate', 'depend', 'undepend', 'import', 'sync', 'reply', 'comment', 'answer', 'estimate'];
 const TASK_VERBS: Record<string, TaskStatus> = { start: 'doing', done: 'done', block: 'blocked', hold: 'hold', drop: 'dropped' };
 
 /** The calling session, or null when agentctl isn't run from one. */
@@ -1801,10 +1907,14 @@ function taskStatusArg(value: string | undefined): TaskStatus {
   return status;
 }
 
-const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments' | 'priority' | 'points' | 'mediaCount' | 'related'>) =>
+const ownSessionLine = (o: { machine: string }) => `the person started it in a session of its own on ${o.machine}: loops leave it`;
+
+const taskLine = (t: Pick<TaskSummary, 'key' | 'status' | 'title' | 'group' | 'agentName' | 'note' | 'openComments' | 'priority' | 'points' | 'mediaCount' | 'related' | 'dependsOn' | 'ownSession'>, waitsOn: readonly string[] = []) =>
   `${t.key.padEnd(8)} ${TASK_STATUS_LABEL[t.status].padEnd(11)} ${t.points ? `[${t.points} pt${t.points === 1 ? '' : 's'}] ` : ''}${t.priority && t.priority !== 'normal' ? `(${TASK_PRIORITY_LABEL[t.priority]} priority) ` : ''}${t.title}${t.group ? `  [${t.group}]` : ''}${t.status === 'blocked' && t.note ? `  (blocked: ${t.note})` : ''}${t.status === 'hold' && t.note ? `  (on hold: ${t.note})` : ''}` +
+  (t.ownSession ? `  (${ownSessionLine(t.ownSession)})` : '') +
   (t.openComments ? `  (${t.openComments === 1 ? 'a comment' : `${t.openComments} comments`} from the person to answer)` : '') +
   (t.mediaCount ? `  (${t.mediaCount === 1 ? 'a picture' : `${t.mediaCount} pictures`}: tasks show saves them)` : '') +
+  (waitsOn.length ? `  (waits for ${waitsOn.join(', ')})` : '') +
   (t.related?.length ? `  (related: ${t.related.join(', ')})` : '');
 
 /**
@@ -1834,7 +1944,8 @@ async function tasksListCommand(flags: Record<string, string>) {
   const params = new URLSearchParams({ project });
   const status = flags.status ? taskStatusArg(flags.status) : null;
   if (status) params.set('status', status);
-  const { tasks } = await get<TasksResponse>(loadConfig(), `/tasks?${params}`);
+  const config = loadConfig();
+  const { tasks } = await get<TasksResponse>(config, `/tasks?${params}`);
   if ('json' in flags) {
     console.log(JSON.stringify(tasks, null, 2));
     return;
@@ -1843,12 +1954,15 @@ async function tasksListCommand(flags: Record<string, string>) {
     console.log(`${project} has no tasks${status ? ` ${TASK_STATUS_LABEL[status]}` : ''} yet. Add one with agentctl tasks add "<title>" --effort <points>.`);
     return;
   }
+  // One status alone leaves out the tasks these may wait for: the whole board says.
+  const board = status && tasks.some((t) => t.dependsOn?.length) ? (await get<TasksResponse>(config, `/tasks?${new URLSearchParams({ project })}`)).tasks : tasks;
+  const byKey = tasksByKey(board);
   const shown: TaskStatus[] = status ? [status] : 'all' in flags ? [...TASK_STATUSES] : ['doing', 'blocked', 'new', 'hold'];
   for (const st of shown) {
     const list = tasks.filter((t) => t.status === st).sort((a, b) => compareTaskKeys(a.key, b.key));
     if (!list.length) continue;
     console.log(`${TASK_STATUS_LABEL[st]} (${list.length}):`);
-    for (const t of list) console.log(`  ${taskLine(t)}`);
+    for (const t of list) console.log(`  ${taskLine(t, openDependencies(t, byKey).map((d) => d.key))}`);
   }
   const hidden = tasks.filter((t) => !shown.includes(t.status));
   if (hidden.length) console.log(`And ${hidden.length} done or dropped (agentctl tasks list --all).`);
@@ -1867,15 +1981,27 @@ async function tasksShowCommand(key: string, flags: Record<string, string>) {
   }
   console.log(`${task.key}: ${task.title}`);
   console.log(`${TASK_STATUS_LABEL[task.status]}${task.group ? ` · ${task.group}` : ''}${task.type ? ` · ${task.type}` : ''} · ${task.project}${task.source ? ` · from ${task.source}` : ''}`);
+  if (isOpenStatus(task.status)) console.log(levelLine(task));
   if (task.note) console.log(`Note: ${task.note}`);
   if (task.loop) console.log(`Loop: ${task.loop}`);
+  if (task.ownSession) console.log(`Own session: ${ownSessionLine(task.ownSession)}`);
   if (task.commit) console.log(`Commit: ${task.commit}${task.commitUrl ? ` (${task.commitUrl})` : ''}: git show ${task.commit.slice(0, 12)} has the work`);
+  const { tasks: board } = await get<TasksResponse>(config, `/tasks?${new URLSearchParams({ project })}`);
+  const byKey = tasksByKey(board);
+  if (task.dependsOn?.length) {
+    const open = openDependencies(task, byKey).length;
+    console.log(`Depends on (${open ? `${open} not finished yet: don't build this before` : 'all finished'}):`);
+    for (const k of task.dependsOn) {
+      const d = byKey.get(k.toUpperCase());
+      console.log(`  ${d ? taskLine(d) : `${k}  (not on the board)`}`);
+    }
+  }
+  const needing = dependentsOf(task.key, board).filter((t) => isOpenStatus(t.status));
+  if (needing.length) console.log(`Tasks that wait for it: ${needing.map((t) => t.key).join(', ')}`);
   if (task.related?.length) {
-    const { tasks: board } = await get<TasksResponse>(config, `/tasks?${new URLSearchParams({ project })}`);
-    const byKey = new Map(board.map((t) => [t.key, t]));
     console.log(`Related (the same code or system: take the open ones together and ship them in one build):`);
     for (const k of task.related) {
-      const r = byKey.get(k);
+      const r = byKey.get(k.toUpperCase());
       console.log(`  ${r ? taskLine(r) : `${k}  (not on the board)`}`);
     }
   }
@@ -1962,6 +2088,7 @@ async function tasksSaveCommand(sub: string, rest: string[], flags: Record<strin
   }
   if (flags.note !== undefined) body.note = flags.note.trim() || null;
   if (flags.related?.trim()) body.relate = flags.related.split(/[\s,]+/).filter(Boolean);
+  if (flags['depends-on']?.trim()) body.depend = flags['depends-on'].split(/[\s,]+/).filter(Boolean);
   const s = callingSessionOrNull();
   // Moved in a loop's run, or by its session or a sub-agent of it after the run: the loop is on it,
   // so the Tasks tab counts it for the loop.
@@ -1982,6 +2109,20 @@ async function tasksSaveCommand(sub: string, rest: string[], flags: Record<strin
     for (const s of res.similar) console.log(`  ${s.key.padEnd(8)} ${TASK_STATUS_LABEL[s.status].padEnd(11)} ${s.title}`);
     console.log(`  agentctl tasks relate ${t.key} ${res.similar.map((s) => s.key).join(' ')}   (keep only the ones that are)`);
   }
+  for (const w of res.warnings) console.log(`Note: ${w}`);
+}
+
+/** depend and undepend: the first task can't start before the others are done, or no longer waits for them. */
+async function tasksDependCommand(sub: 'depend' | 'undepend', rest: string[], flags: Record<string, string>) {
+  const keys = rest.flatMap((k) => k.split(/[\s,]+/)).filter(Boolean);
+  if (keys.length < 2) throw new UsageError(`Usage: agentctl tasks ${sub} <key> <key> [<key>...] (the first task ${sub === 'depend' ? 'waits for' : 'no longer waits for'} the others)`);
+  const res = await post<TaskWriteResponse>(loadConfig(), '/tasks', { ...taskTarget(flags), key: keys[0], [sub]: keys.slice(1) }, 15_000);
+  if ('json' in flags) {
+    console.log(JSON.stringify({ ...res.stored, url: res.taskUrl }));
+    return;
+  }
+  const on = res.stored.dependsOn ?? [];
+  console.log(`${res.stored.key} depends on ${on.length ? on.join(', ') : 'no other task'} (${res.taskUrl})`);
   for (const w of res.warnings) console.log(`Note: ${w}`);
 }
 
@@ -2215,6 +2356,16 @@ function syncTasksInBackground(cwd: string, sessionId: string) {
   }
 }
 
+/** Starts agentctl artifacts scan in the background. Marked first, so sessions starting meanwhile don't each read it all. */
+function scanArtifactsInBackground() {
+  try {
+    writeFileSync(paths.artifactScan(), JSON.stringify({ at: new Date().toISOString() }));
+    spawn(process.execPath, [process.argv[1] ?? paths.script(), 'artifacts', 'scan', '--quiet'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  } catch (e) {
+    logLine(`artifacts scan not started: ${(e as Error).message}`);
+  }
+}
+
 /** Starts agentctl connectors scan in the background: it sends only what changed. */
 function scanConnectorsInBackground(cwd: string, sessionId: string) {
   try {
@@ -2283,6 +2434,9 @@ async function tasksCommand(args: ParsedArgs) {
     case 'move':
     case 'edit':
       return tasksSaveCommand(sub, rest, flags);
+    case 'depend':
+    case 'undepend':
+      return tasksDependCommand(sub, rest, flags);
     case 'relate':
     case 'unrelate':
       return tasksRelateCommand(sub, rest, flags);
@@ -2544,6 +2698,14 @@ async function main(argv: string[]): Promise<number> {
       case 'daemon':
         await runDaemon();
         return 0;
+      case 'sub-calls':
+        try {
+          const note = subCallsOutput(await readStdin(), Number(positional[0]), paths.subCalls());
+          if (note) await new Promise<void>((done) => process.stdout.write(`${note}\n`, () => done()));
+        } catch (e) {
+          logLine(`sub-calls: ${(e as Error).message}`);
+        }
+        return 0;
       case 'statusline':
         await statusLineCommand();
         return 0;
@@ -2606,6 +2768,9 @@ async function main(argv: string[]): Promise<number> {
       case 'event':
         await eventCommand(args, loadConfig, () => findCallingSession().agentId!);
         return 0;
+      case 'retro':
+        await retroCommand(args, loadConfig, () => findCallingSession().agentId!, (c, name) => loopNamed(c, name, flags.game?.trim() || undefined));
+        return 0;
       case 'assets':
       case 'asset':
         await assetsCommand(args, loadConfig);
@@ -2622,6 +2787,17 @@ async function main(argv: string[]): Promise<number> {
           const s = findCallingSession();
           return { agentId: s.agentId, agentName: s.name, project: s.project, story: readContext(s.sessionId).story ?? null };
         });
+        return 0;
+      case 'tokens': {
+        // Started by the heartbeat for a review of where a project's tokens go: no session is calling.
+        const [sub, project, review] = positional;
+        if (sub !== 'review-run' || !project || !review || !flags.cwd) throw new UsageError('Usage: agentctl tokens review-run <project> <review id> --cwd <folder>');
+        await runTokenReview(loadConfig(), project, review, flags.cwd);
+        return 0;
+      }
+      case 'artifacts':
+      case 'artifact':
+        await artifactsCommand(args, loadConfig, findCallingSession);
         return 0;
       case 'connectors':
         await connectorsCommand(
@@ -2681,4 +2857,4 @@ async function main(argv: string[]): Promise<number> {
   }
 }
 
-main(process.argv.slice(2)).then((code) => process.exit(code));
+main(process.argv.slice(2)).then((code) => endWith(code));

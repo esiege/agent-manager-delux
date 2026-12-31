@@ -12,6 +12,7 @@ import {
   ASSET_SHARED_FOLDER,
   ASSET_VERSIONS_FOLDER,
   ASSET_VERSIONS_KEPT,
+  assetDownloadName,
   assetInline,
   assetKind,
   cleanCategory,
@@ -58,12 +59,12 @@ const WHOLE_BYTES = 32 * 1024 * 1024;
 
 /**
  * An asset as stored: with the Drive upload session its parts go to, and where its current file is
- * in the manager's storage (left out: `<id>/file`), which never leave the API.
+ * in the manager's storage (left out: `<id>/file`), and its YouTube upload session, which never leave the API.
  */
-type Stored = Asset & { driveSession?: string; fileKey?: string };
+export type Stored = Asset & { driveSession?: string; fileKey?: string; youtubeSession?: string };
 
-function out(a: Stored): Asset {
-  const { driveSession: _session, fileKey: _key, ...rest } = a;
+export function out(a: Stored): Asset {
+  const { driveSession: _session, fileKey: _key, youtubeSession: _youtube, ...rest } = a;
   return rest.history ? { ...rest, history: rest.history.map(({ fileKey: _k, ...v }) => v) } : rest;
 }
 
@@ -87,18 +88,18 @@ async function writer(req: Req, ctx: Ctx): Promise<string> {
   return requireOwnerWrite(req, ctx).login;
 }
 
-function assetId(value: unknown): string {
+export function assetId(value: unknown): string {
   if (typeof value !== 'string' || !ID.test(value)) throw new HttpError(400, 'id must be an asset id');
   return value;
 }
 
-async function mustGet(ctx: Ctx, id: string): Promise<Stored> {
+export async function mustGet(ctx: Ctx, id: string): Promise<Stored> {
   const found = await ctx.store.getAsset(id);
   if (!found) throw new HttpError(404, `No asset with id ${id}`);
   return found;
 }
 
-function obj(body: unknown): Record<string, unknown> {
+export function obj(body: unknown): Record<string, unknown> {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new HttpError(400, 'Send a JSON object');
   return body as Record<string, unknown>;
 }
@@ -197,6 +198,13 @@ async function read(ctx: Ctx, rec: AssetStorageRecord, f: FileAt, range?: MediaR
     return withDrive(ctx, () => drive.client.get(f.driveFileId!, range));
   }
   return manager(ctx).get(f.key, range);
+}
+
+/** Bytes of one version of the asset's file, wherever that version is now; null when it's gone. */
+export async function readVersion(ctx: Ctx, rec: AssetStorageRecord, a: Stored, version: number, range: MediaRange): Promise<MediaFile | null> {
+  if (version === (a.version ?? 1)) return read(ctx, rec, currentFile(a), range);
+  const older = a.history?.find((v) => v.version === version);
+  return older ? read(ctx, rec, versionFile(older), range) : null;
 }
 
 /** Removes a file from wherever it is: Drive files go to Drive's trash. */
@@ -732,7 +740,7 @@ export const assetFile: Handler = async (req, ctx) => {
   // A copied link (link=1) opened in a browser is never sent to storage, whatever it asks for.
   const linked = q.get('link') === '1' && browser;
   const signed =
-    storageOf(asset) === 'manager' ? manager(ctx).readUrl(currentFile(asset).key, { contentType: asset.contentType, download: download ? asset.fileName : undefined, seconds: READ_SECONDS }) : null;
+    storageOf(asset) === 'manager' ? manager(ctx).readUrl(currentFile(asset).key, { contentType: asset.contentType, download: download ? assetDownloadName(asset) : undefined, seconds: READ_SECONDS }) : null;
   // Not kept by the browser: a kept redirect from a picture would send the same link, opened in a
   // tab later, to the storage address that Chrome calls a dangerous site.
   if (signed && !linked && (embedded || !browser)) {
@@ -764,7 +772,7 @@ async function serve(req: Req, get: (range?: MediaRange) => Promise<MediaFile | 
     'cache-control': pinned ? 'private, max-age=86400, immutable' : 'private, no-cache',
     vary: 'sec-fetch-dest, sec-fetch-mode',
     'content-security-policy': "default-src 'none'; sandbox",
-    'content-disposition': download ? `attachment; filename*=UTF-8''${encodeURIComponent(asset.fileName)}` : 'inline',
+    'content-disposition': download ? `attachment; filename*=UTF-8''${encodeURIComponent(assetDownloadName(asset))}` : 'inline',
     'x-content-type-options': 'nosniff',
   };
   if (range) headers['content-range'] = `bytes ${range.start}-${range.start + file.bytes.length - 1}/${file.size}`;

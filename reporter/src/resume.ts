@@ -6,28 +6,33 @@
 //
 // A restart is a resume of a session still open, so it takes the loop's model and effort: at a
 // quiet moment between runs, the session's Claude Code process is ended (only it: what it started
-// is left alone), then the session is reopened as above.
+// is left alone), then the session is reopened as above. A fresh one (Restart in the loop's menu)
+// also closes its window, and a new session with a new conversation takes the loop over.
 
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { paths } from './paths';
 import {
   MAIN_SUBSCRIPTION,
   SUBSCRIPTION_ID,
+  TASK_KEY,
   cadenceFlag,
   loopLaunchArgs,
   loopSettingsFile,
   newLoopPrompt,
   subscriptionVar,
+  taskStartPrompt,
   type LoopRunSettings,
   type LoopResumeAckInput,
   type LoopResumeOrder,
   type LoopStartAckInput,
   type LoopStartOrder,
+  type TaskStartAckInput,
+  type TaskStartOrder,
 } from '@agent-manager-delux/shared';
 import { findRepoRoot } from './git';
-import { markCliSetUp } from './cliSetup';
+import { chromeFlags, markCliSetUp } from './cliSetup';
 import { findClaude } from './review';
 import { readUserVariable } from './userVariable';
 import type { Config } from './config';
@@ -82,6 +87,24 @@ function claudePathLine(claudeDir: string | null): string[] {
   return claudeDir ? [`set "PATH=${claudeDir.replace(/["%\r\n]/g, '')};%PATH%"`] : [];
 }
 
+/**
+ * Puts on the line that runs Claude Code: once the script is gone (forgetLaunch), its window closes
+ * when Claude Code ends. On that same line, since cmd reads a batch file a line at a time.
+ */
+const CLOSE_IF_GONE = ' & if not exist "%AGENT_MANAGER_LAUNCH%" exit';
+/** Tells the session's hooks which script opened its window. */
+const LAUNCH_LINE = 'set "AGENT_MANAGER_LAUNCH=%~f0"';
+
+/** Deletes the script a session's window runs, so the window closes with it. Only a script agentctl wrote. */
+export function forgetLaunch(launch: string | undefined, dir = join(dirname(paths.config()), 'resume')): void {
+  if (!launch || !/\.cmd$/i.test(launch) || resolve(dirname(launch)).toLowerCase() !== resolve(dir).toLowerCase()) return;
+  try {
+    rmSync(launch, { force: true });
+  } catch {
+    // The window stays open, saying its session ended.
+  }
+}
+
 /** The subscription an order opens the session on: the order's, else main. */
 export function orderSubscription(order: { subscription?: string | null }): string {
   const id = order.subscription ?? null;
@@ -125,6 +148,8 @@ export function resumeScript(
   subscription: string = MAIN_SUBSCRIPTION,
   /** The folder of the Claude Code to run, when the PATH may not have it. */
   claudeDir: string | null = null,
+  /** The flags to compact its conversation with first, or null not to. */
+  compact: string[] | null = null,
 ): string | null {
   if (!SESSION_ID.test(session.sessionId)) return null;
   const clean = (s: string) => s.replace(/["%^&|<>\r\n]/g, '');
@@ -133,16 +158,32 @@ export function resumeScript(
     ...inherited.filter((n) => /^CLAUDE(CODE|_CODE_\w+)$/.test(n)).map((n) => `set ${n}=`),
     ...subscriptionLines(subscription, done),
     `title Loop: ${clean(prompt).slice(0, 60)}`,
+    LAUNCH_LINE,
     `cd /d "${clean(session.cwd)}"`,
     ...claudePathLine(claudeDir),
+    ...(compact ? compactLines(session.sessionId, compact) : []),
     // `call`, so a claude.cmd (an npm install) comes back here when it ends.
-    `call claude --resume ${session.sessionId}${flags.map((f) => ` ${f}`).join('')} "${clean(prompt)}"`,
+    `call claude --resume ${session.sessionId}${flags.map((f) => ` ${f}`).join('')} "${clean(prompt)}"${CLOSE_IF_GONE}`,
     `set CODE=%ERRORLEVEL%`,
     // The redirect first: "echo 3> file" would redirect stream 3.
     `> "${clean(done)}" echo %CODE%`,
     'if not "%CODE%"=="0" (echo. & echo Claude Code ended with code %CODE%. & pause)',
     '',
   ].join('\r\n');
+}
+
+/**
+ * Compacts a closed session's conversation, before it's reopened: Claude Code runs its /compact on
+ * it and ends. Its hooks say nothing meanwhile (the session tells of it once it's open). When it
+ * fails the session reopens as it was.
+ */
+function compactLines(sessionId: string, flags: string[]): string[] {
+  return [
+    'echo Compacting the conversation first: about a minute.',
+    'set "AGENT_MANAGER_QUIET=1"',
+    `call claude -p --resume ${sessionId}${flags.map((f) => ` ${f}`).join('')} "/compact" < nul`,
+    'set "AGENT_MANAGER_QUIET="',
+  ];
 }
 
 /** The Claude Code extension's link that reopens a session in VS Code, with a prompt for it. */
@@ -155,7 +196,7 @@ export function vscodeLink(sessionId: string, prompt: string): string {
  * session's folder, then hands VS Code the extension's link, so the session comes back in its
  * editor tab rather than in a console. Only a failure to reach VS Code writes to `done`.
  */
-export function vscodeResumeScript(session: Pick<SessionRecord, 'sessionId' | 'cwd'>, prompt: string, done: string, inherited: string[]): string | null {
+export function vscodeResumeScript(session: Pick<SessionRecord, 'sessionId' | 'cwd'>, prompt: string, done: string, inherited: string[], claudeDir: string | null = null, compact = false): string | null {
   if (!SESSION_ID.test(session.sessionId)) return null;
   const clean = (s: string) => s.replace(/["%^&|<>\r\n]/g, '');
   // In a batch file a % must be doubled; the link is quoted, so its & stays literal.
@@ -164,6 +205,7 @@ export function vscodeResumeScript(session: Pick<SessionRecord, 'sessionId' | 'c
     '@echo off',
     ...inherited.filter((n) => /^CLAUDE(CODE|_CODE_\w+)$/.test(n)).map((n) => `set ${n}=`),
     `cd /d "${clean(session.cwd)}"`,
+    ...(compact ? [...claudePathLine(claudeDir), ...compactLines(session.sessionId, [])] : []),
     // `call`, so code.cmd comes back here; it focuses the folder's window, or opens one.
     `call code "${clean(session.cwd)}"`,
     `set CODE=%ERRORLEVEL%`,
@@ -193,7 +235,7 @@ export function resumeCommand(script: string, platform = process.platform, hidde
  * have no flag of their own, so they go in a settings file beside the script, for --settings.
  */
 export function launchFlags(dir: string, key: string, settings: LoopRunSettings | null | undefined): string[] {
-  const content = loopSettingsFile(settings);
+  const content = loopSettingsFile(settings, { node: process.execPath, script: paths.script() });
   const file = content ? join(dir, `${key}.settings.json`) : null;
   if (file && content) writeFileSync(file, `${JSON.stringify(content, null, 2)}
 `);
@@ -346,6 +388,34 @@ function activityOf(session: SessionRecord, now = Date.now()): SessionActivity {
   return { runGoing: Boolean(context.loop), helpers: helpers.length, oldestHelper: oldest, transcriptStillMs: still };
 }
 
+/** Clocks and records are only so exact: a process this much newer than its session's last sign is another. */
+const REUSED_MS = 60_000;
+
+/**
+ * Whether a session's PID now belongs to something else: after a reboot Windows gives the numbers
+ * out again, to any program, another loop's Claude Code included. `knownAt` is when the process was
+ * last known to be the session's (ms).
+ */
+export function pidReused(p: Proc, knownAt: number | null): boolean {
+  if (!looksLikeClaude(p.name)) return true;
+  return knownAt !== null && p.startedAt !== undefined && p.startedAt > knownAt + REUSED_MS;
+}
+
+/** When the session's process was last known to be its own; older records go by its transcript's last line. */
+export function pidKnownAt(session: SessionRecord): number | null {
+  if (session.pidAt) return Date.parse(session.pidAt);
+  const transcript = readContext(session.sessionId).usagePath;
+  return transcript ? changedAt(transcript) : null;
+}
+
+/** The sessions on record as open whose process is gone and its PID reused, so it looks alive. */
+export function goneSessions(sessions: SessionRecord[], table: Map<number, Proc>, knownAt: (s: SessionRecord) => number | null = pidKnownAt): SessionRecord[] {
+  return sessions.filter((s) => {
+    const p = !s.endedAt && s.pid !== null ? table.get(s.pid) : undefined;
+    return p !== undefined && pidReused(p, knownAt(s));
+  });
+}
+
 export interface EndDeps {
   table: () => Map<number, Proc>;
   alive: (pid: number) => boolean;
@@ -365,13 +435,14 @@ const endDeps: EndDeps = {
 
 /**
  * Ends a session's Claude Code process, and only it: its shells, servers and builds are left alone.
- * Null once it's gone, else why not. A PID that's no longer Claude Code's is never touched.
+ * Null once it's gone, else why not. A PID that's been reused is never touched: the session is gone already.
  */
-export async function endClaude(pid: number | null, deps: EndDeps = endDeps): Promise<string | null> {
+export async function endClaude(pid: number | null, deps: EndDeps = endDeps, knownAt: number | null = null): Promise<string | null> {
   if (pid === null) return 'agentctl has no process on record for its session';
   if (!deps.alive(pid)) return null;
   const p = deps.table().get(pid);
-  if (!p || pid === deps.self || !looksLikeClaude(p.name)) return `Its process (${pid}) isn't Claude Code any more: left alone`;
+  if (!p) return deps.alive(pid) ? `Couldn't tell what its process (${pid}) is: left alone` : null;
+  if (pid === deps.self || pidReused(p, knownAt)) return null;
   try {
     deps.kill(pid);
   } catch (e) {
@@ -391,7 +462,7 @@ export async function resumeLoops(
   orders: LoopResumeOrder[] | undefined,
   open = spawnWindow,
   settleMs = SETTLE_MS,
-  end: (pid: number | null) => Promise<string | null> = endClaude,
+  end: (pid: number | null, knownAt: number | null) => Promise<string | null> = (pid, knownAt) => endClaude(pid, endDeps, knownAt),
   activity: (s: SessionRecord) => SessionActivity = activityOf,
   findTranscript: (sessionId: string) => string | null = transcriptOf,
 ): Promise<void> {
@@ -407,9 +478,9 @@ export async function resumeLoops(
       continue;
     }
     // A stopped session long ended may be on record no more: its conversation, if still there, will do.
-    let session = listSessions().find((s) => s.agentId === order.agentId) ?? (order.restart ? undefined : (forgottenSession(order, findTranscript) ?? undefined));
+    let session = listSessions().find((s) => s.agentId === order.agentId) ?? (order.restart && !order.fresh ? undefined : (forgottenSession(order, findTranscript) ?? undefined));
     if (!session) {
-      await fail(`${config.machine} no longer has a record of the session that ran it${order.restart ? '' : ', and Claude Code there no longer has its conversation'}`);
+      await fail(`${config.machine} no longer has a record of the session that ran it${order.restart && !order.fresh ? '' : ', and Claude Code there no longer has its conversation'}`);
       continue;
     }
     if (!session.endedAt && !order.restart) {
@@ -433,8 +504,8 @@ export async function resumeLoops(
       continue;
     }
     const plain = loopLaunchArgs(order.runSettings, loopSettingsFile(order.runSettings) ? 'settings.json' : null).length === 0;
-    const viaVscode = session.details.surface === 'vscode' && plain && subscription === MAIN_SUBSCRIPTION;
-    const claude = viaVscode ? null : launchDeps.claude();
+    const viaVscode = !order.fresh && session.details.surface === 'vscode' && plain && subscription === MAIN_SUBSCRIPTION;
+    const claude = viaVscode && !order.compact ? null : launchDeps.claude();
     if (!viaVscode && !claude) {
       await fail(notFoundReason(config.machine));
       continue;
@@ -449,7 +520,8 @@ export async function resumeLoops(
         await ack(config, { loop: order.loop, machine: config.machine, status: 'waiting', reason: busy });
         continue;
       }
-      const why = await end(session.pid);
+      forgetLaunch(session.launch);
+      const why = await end(session.pid, pidKnownAt(session));
       if (why) {
         await fail(why);
         continue;
@@ -468,10 +540,13 @@ export async function resumeLoops(
     // The extension's link takes no flags, so a loop with its own model and so on opens in a console.
     const flags = launchFlags(dir, key, order.runSettings);
     // The extension's link can't set a subscription's token either.
-    const inVscode = session.details.surface === 'vscode' && flags.length === 0 && subscription === MAIN_SUBSCRIPTION;
-    const script = inVscode
-      ? vscodeResumeScript(session, resumePrompt(order), done, Object.keys(process.env))
-      : resumeScript(session, resumePrompt(order), done, Object.keys(process.env), flags, subscription, claude ? dirname(claude) : null);
+    // Nor can it start a new conversation by itself.
+    const inVscode = !order.fresh && session.details.surface === 'vscode' && flags.length === 0 && subscription === MAIN_SUBSCRIPTION;
+    const script = order.fresh
+      ? newLoopScript(session.cwd, newLoopPrompt(safeLoopName(order.name), order.cadenceSeconds ?? 1800), done, Object.keys(process.env), [...flags, ...chromeFlags()], subscription, claude ? dirname(claude) : null)
+      : inVscode
+      ? vscodeResumeScript(session, resumePrompt(order), done, Object.keys(process.env), claude ? dirname(claude) : null, Boolean(order.compact && claude))
+      : resumeScript(session, resumePrompt(order), done, Object.keys(process.env), [...flags, ...chromeFlags()], subscription, claude ? dirname(claude) : null, order.compact ? flags : null);
     const command = script ? resumeCommand(file, process.platform, inVscode) : null;
     if (!script || !command) {
       await fail('Its session id is not one agentctl can pass on');
@@ -504,7 +579,7 @@ export async function resumeLoops(
       await fails(order)(`Claude Code started but ended at once (exit code ${code || '?'}); its window on ${config.machine} shows what it said`);
       continue;
     }
-    logLine(`resume: reopened ${sessionId} for ${order.name}${inVscode ? ' in VS Code' : ''}`);
+    logLine(order.fresh ? `resume: opened a new session for ${order.name}, in place of ${sessionId}` : `resume: reopened ${sessionId} for ${order.name}${inVscode ? ' in VS Code' : ''}`);
     await ack(config, { loop: order.loop, machine: config.machine, status: 'opened' });
   }
 }
@@ -520,19 +595,20 @@ export function spawnWindow(command: { file: string; args: string[]; hidden?: bo
   });
 }
 
-// ---- New loops: a fresh session in the project's folder ----
+// ---- New loops, and tasks started on their own: a fresh session in the project's folder ----
 
 /** The batch file that starts a new session with the loop's prompt, in a console of its own. */
-export function newLoopScript(cwd: string, prompt: string, done: string, inherited: string[], flags: string[] = [], subscription: string = MAIN_SUBSCRIPTION, claudeDir: string | null = null): string {
+export function newLoopScript(cwd: string, prompt: string, done: string, inherited: string[], flags: string[] = [], subscription: string = MAIN_SUBSCRIPTION, claudeDir: string | null = null, title = `Loop: ${prompt}`): string {
   const clean = (s: string) => s.replace(/["%^&|<>\r\n]/g, '');
   return [
     '@echo off',
     ...inherited.filter((n) => /^CLAUDE(CODE|_CODE_\w+)$/.test(n)).map((n) => `set ${n}=`),
     ...subscriptionLines(subscription, done),
-    `title Loop: ${clean(prompt).slice(0, 60)}`,
+    `title ${clean(title).slice(0, 66)}`,
+    LAUNCH_LINE,
     `cd /d "${clean(cwd)}"`,
     ...claudePathLine(claudeDir),
-    `call claude${flags.map((f) => ` ${f}`).join('')} "${clean(prompt)}"`,
+    `call claude${flags.map((f) => ` ${f}`).join('')} "${clean(prompt)}"${CLOSE_IF_GONE}`,
     `set CODE=%ERRORLEVEL%`,
     `> "${clean(done)}" echo %CODE%`,
     'if not "%CODE%"=="0" (echo. & echo Claude Code ended with code %CODE%. & pause)',
@@ -550,76 +626,143 @@ export function projectFolder(project: string, sessions: SessionRecord[] = listS
   return null;
 }
 
-async function startAck(config: Config, input: LoopStartAckInput) {
-  await post(config, '/loops/new-ack', input).catch((e: Error) => logLine(`new loop: could not report on ${input.draft}: ${e.message}`));
+/** A session to open in a project's folder: a new loop's first, or a task's own. */
+interface NewSession {
+  /** The start of its files' names in the resume folder. */
+  file: string;
+  /** What the log calls it. */
+  what: string;
+  /** Its window's title. */
+  title: string;
+  project: string;
+  prompt: string;
+  runSettings?: LoopRunSettings | null;
+  subscription?: string;
+  ack: (status: 'opened' | 'failed', reason?: string) => Promise<unknown>;
 }
 
-/** Acts on the heartbeat's new-loop orders: opens a session for each in its project's folder, and says how it went. */
-export async function startLoops(config: Config, orders: LoopStartOrder[] | undefined, open = spawnWindow, settleMs = SETTLE_MS, sessions?: SessionRecord[]): Promise<void> {
-  const fail = (order: LoopStartOrder, reason: string) => {
-    logLine(`new loop: ${order.name}: ${reason}`);
-    return startAck(config, { draft: order.draft, machine: config.machine, status: 'failed', reason });
+/** Opens each in a console window of its own, and says how it went. */
+async function openSessions(config: Config, list: NewSession[], open: typeof spawnWindow, settleMs: number, sessions?: SessionRecord[]): Promise<void> {
+  const fail = (s: NewSession, reason: string) => {
+    logLine(`${s.what}: ${reason}`);
+    return s.ack('failed', reason);
   };
-  const opened: { order: LoopStartOrder; done: string }[] = [];
-  for (const order of orders ?? []) {
+  const opened: { s: NewSession; done: string }[] = [];
+  for (const s of list) {
     if (!config.messages) {
-      await fail(order, `Messages are off on ${config.machine}: run agentctl install --allow-messages there to let the manager start sessions`);
+      await fail(s, `Messages are off on ${config.machine}: run agentctl install --allow-messages there to let the manager start sessions`);
       continue;
     }
     if (process.platform !== 'win32') {
-      await fail(order, `Starting sessions works on Windows only for now, not on ${process.platform}`);
+      await fail(s, `Starting sessions works on Windows only for now, not on ${process.platform}`);
       continue;
     }
     const claude = launchDeps.claude();
     if (!claude) {
-      await fail(order, notFoundReason(config.machine));
+      await fail(s, notFoundReason(config.machine));
       continue;
     }
-    const subscription = orderSubscription(order);
+    const subscription = orderSubscription(s);
     const variable = subscriptionVar(subscription);
     if (variable && !launchDeps.hasToken(variable)) {
-      await fail(order, noTokenReason(subscription, config.machine));
+      await fail(s, noTokenReason(subscription, config.machine));
       continue;
     }
-    const folder = projectFolder(order.project, sessions);
+    const folder = projectFolder(s.project, sessions);
     if (!folder) {
-      await fail(order, `${config.machine} has no session in ${order.project} on record, so it doesn't know the project's folder: open one there first`);
+      await fail(s, `${config.machine} has no session in ${s.project} on record, so it doesn't know the project's folder: open one there first`);
       continue;
     }
     const dir = join(dirname(paths.config()), 'resume');
     mkdirSync(dir, { recursive: true });
-    const done = join(dir, `new-${order.draft}.exit`);
-    const file = join(dir, `new-${order.draft}.cmd`);
+    const done = join(dir, `${s.file}.exit`);
+    const file = join(dir, `${s.file}.cmd`);
     rmSync(done, { force: true });
-    const prompt = newLoopPrompt(safeLoopName(order.name), order.cadenceSeconds);
     try {
       // --no-chrome: with the Chrome extension installed, a first session asks whether to use the
-      // browser, and a loop's window has no one to answer, so it would never start.
-      const flags = [...launchFlags(dir, `new-${order.draft}`, order.runSettings), '--no-chrome'];
-      writeFileSync(file, newLoopScript(folder, prompt, done, Object.keys(process.env), flags, subscription, dirname(claude)));
+      // browser, and a window nobody sits at has no one to answer, so it would never start.
+      const flags = [...launchFlags(dir, s.file, s.runSettings), '--no-chrome'];
+      writeFileSync(file, newLoopScript(folder, s.prompt, done, Object.keys(process.env), flags, subscription, dirname(claude), s.title));
       const command = resumeCommand(file);
       if (!command) throw new Error('no way to open a window here');
       launchDeps.setUpCli();
       await open(command, folder);
     } catch (e) {
-      await fail(order, `Couldn't open it: ${(e as Error).message}`);
+      rmSync(file, { force: true });
+      await fail(s, `Couldn't open it: ${(e as Error).message}`);
       continue;
     }
-    opened.push({ order, done });
+    opened.push({ s, done });
   }
   if (opened.length === 0) return;
   await new Promise((r) => setTimeout(r, settleMs));
-  for (const { order, done } of opened) {
+  for (const { s, done } of opened) {
     const code = existsSync(done) ? readFileSync(done, 'utf8').trim() : null;
     if (code === NO_TOKEN_EXIT) {
-      await fail(order, noTokenReason(orderSubscription(order), config.machine));
+      await fail(s, noTokenReason(orderSubscription(s), config.machine));
       continue;
     }
     if (code !== null) {
-      await fail(order, `Claude Code started but ended at once (exit code ${code || '?'}); its window on ${config.machine} shows what it said`);
+      await fail(s, `Claude Code started but ended at once (exit code ${code || '?'}); its window on ${config.machine} shows what it said`);
       continue;
     }
-    logLine(`new loop: opened a session for ${order.name}`);
-    await startAck(config, { draft: order.draft, machine: config.machine, status: 'opened' });
+    logLine(`${s.what}: opened a session`);
+    await s.ack('opened');
   }
+}
+
+/** Acts on the heartbeat's new-loop orders: opens a session for each in its project's folder, and says how it went. */
+export async function startLoops(config: Config, orders: LoopStartOrder[] | undefined, open = spawnWindow, settleMs = SETTLE_MS, sessions?: SessionRecord[]): Promise<void> {
+  const list = (orders ?? []).map((order): NewSession => {
+    const prompt = newLoopPrompt(safeLoopName(order.name), order.cadenceSeconds);
+    return {
+      file: `new-${order.draft}`,
+      what: `new loop: ${order.name}`,
+      title: `Loop: ${prompt}`,
+      project: order.project,
+      prompt,
+      runSettings: order.runSettings,
+      subscription: order.subscription,
+      ack: (status, reason) =>
+        post(config, '/loops/new-ack', { draft: order.draft, machine: config.machine, status, ...(reason ? { reason } : {}) } satisfies LoopStartAckInput).catch((e: Error) =>
+          logLine(`new loop: could not report on ${order.draft}: ${e.message}`),
+        ),
+    };
+  });
+  await openSessions(config, list, open, settleMs, sessions);
+}
+
+/** The start ids the manager makes: they name files here. */
+const START_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+/**
+ * Acts on the heartbeat's task orders (Start task on a task's page): opens a session of its own for
+ * each. One it opened already (its answer got lost, so the order came again) isn't opened twice.
+ */
+export async function startTasks(config: Config, orders: TaskStartOrder[] | undefined, open = spawnWindow, settleMs = SETTLE_MS, sessions?: SessionRecord[]): Promise<void> {
+  const list: NewSession[] = [];
+  for (const order of orders ?? []) {
+    if (!START_ID.test(order.start) || !TASK_KEY.test(order.key)) {
+      logLine('start task: left out an order that names no task');
+      continue;
+    }
+    const s: NewSession = {
+      file: `task-${order.start}`,
+      what: `start task: ${order.key}`,
+      title: `Task ${order.key}`,
+      project: order.project,
+      prompt: taskStartPrompt(order.key, safeLoopName(order.project)),
+      runSettings: order.runSettings,
+      subscription: order.subscription,
+      ack: (status, reason) =>
+        post(config, '/tasks/start-ack', { start: order.start, machine: config.machine, status, ...(reason ? { reason } : {}) } satisfies TaskStartAckInput).catch((e: Error) =>
+          logLine(`start task: could not report on ${order.key}: ${e.message}`),
+        ),
+    };
+    const at = join(dirname(paths.config()), 'resume', s.file);
+    const code = existsSync(`${at}.exit`) ? readFileSync(`${at}.exit`, 'utf8').trim() : '0';
+    if (existsSync(`${at}.cmd`) && code === '0') await s.ack('opened');
+    else list.push(s);
+  }
+  await openSessions(config, list, open, settleMs, sessions);
 }

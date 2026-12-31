@@ -71,6 +71,7 @@ import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { agentPath, STATE_COLOR, STATE_LABEL } from '../lib/labels';
 import { whyNotAttach } from '../lib/media';
+import { READ_AFTER_ANSWER, unreadUntilAnswered } from '../lib/blocked';
 import { notifyError } from '../lib/notify';
 import { PRIORITY_COLOR } from '../lib/tasks';
 import { formatAbsolute } from '../lib/time';
@@ -1266,7 +1267,7 @@ function SkipButton({ onSkip, loading, disabled }: { onSkip: () => void; loading
 
 // ---- A request you've answered, while the agent works on it ----
 
-/** Takes a request back to "Waiting on you", with its answer filled in to change. */
+/** Opens a request again where it is, with its answer filled in to change. It counts as waiting on you. */
 export function ReopenButton({ feedback, onReopen }: { feedback: Feedback; onReopen: (feedback: Feedback) => Promise<boolean> }) {
   const [busy, setBusy] = useState(false);
   // Answered but not yet acted on: taking it back is unsending it.
@@ -1275,8 +1276,8 @@ export function ReopenButton({ feedback, onReopen }: { feedback: Feedback; onReo
     <Tooltip
       label={
         unsend
-          ? 'Take your answer back: the request goes back to Waiting on you, with your answer filled in to change. The agent is told to wait for the new one.'
-          : 'Back to Waiting on you, with your answer filled in to change. The agent is told to wait for the new one.'
+          ? 'Take your answer back: it opens right here, filled in for you to change. The agent is told to wait for the new one.'
+          : 'Opens right here, with your answer filled in to change. The agent is told to wait for the new one.'
       }
       multiline
       maw={280}
@@ -1298,8 +1299,9 @@ export function ReopenButton({ feedback, onReopen }: { feedback: Feedback; onReo
 }
 
 /** What happened to the message that carried the answer, or the server's note on why none went. */
-function deliveryLine(f: Feedback, message: AgentMessage | undefined, now: string): { text: string; color: string } {
+function deliveryLine(f: Feedback, message: AgentMessage | undefined, now: string, blockedSince: string | null): { text: string; color: string } {
   if (!message) return { text: f.delivery ?? '', color: 'dimmed' };
+  if (message.status === 'delivered' && blockedSince && unreadUntilAnswered(message.doneAt, { since: blockedSince })) return { text: READ_AFTER_ANSWER, color: 'orange' };
   if (message.status === 'delivered') return { text: 'Posted to the session', color: 'teal' };
   if (message.status === 'failed') return { text: `Not delivered: ${message.reason ?? 'agentctl couldn’t post it'}`, color: 'red' };
   if (message.expiresAt < now) {
@@ -1325,9 +1327,11 @@ interface FeedbackProgressCardProps {
   onPriority?: OnPriority;
   /** Keeps one of the answer's files on the Assets tab. */
   onKeepMedia?: OnKeep;
+  /** Its session is stopped on a prompt: since when, and the prompt with its buttons. */
+  blocked?: { since: string; prompts: ReactNode } | null;
 }
 
-export function FeedbackProgressCard({ feedback, findRequest, agent, message, now, release, highlighted, mediaUrl, onClose, onSkip, onReopen, onPriority, onKeepMedia }: FeedbackProgressCardProps) {
+export function FeedbackProgressCard({ blocked, feedback, findRequest, agent, message, now, release, highlighted, mediaUrl, onClose, onSkip, onReopen, onPriority, onKeepMedia }: FeedbackProgressCardProps) {
   const [busy, setBusy] = useState(false);
   const [skipping, setSkipping] = useState(false);
 
@@ -1336,7 +1340,7 @@ export function FeedbackProgressCard({ feedback, findRequest, agent, message, no
     setSkipping(true);
     if (!(await onSkip(feedback))) setSkipping(false);
   }
-  const delivery = feedback.status === 'sent' || feedback.status === 'dismissed' ? deliveryLine(feedback, message, now) : null;
+  const delivery = feedback.status === 'sent' || feedback.status === 'dismissed' ? deliveryLine(feedback, message, now, agent?.blockedSince ?? null) : null;
 
   async function close() {
     if (busy) return;
@@ -1366,7 +1370,8 @@ export function FeedbackProgressCard({ feedback, findRequest, agent, message, no
           <FeedbackReleaseTag release={release} />
         </Group>
         <AnswerSummary feedback={feedback} lines={4} mediaUrl={mediaUrl} onKeep={onKeepMedia} />
-        <FeedbackProgress feedback={feedback} />
+        <FeedbackProgress feedback={feedback} blockedSince={blocked?.since} />
+        {blocked?.prompts}
         <Group justify="space-between" wrap="wrap" gap="xs">
           {delivery?.text ? (
             <Text size="xs" c={delivery.color}>
@@ -1387,6 +1392,41 @@ export function FeedbackProgressCard({ feedback, findRequest, agent, message, no
         </Group>
       </Stack>
     </Paper>
+  );
+}
+
+/** All of a finished request, under its line in the Done list: what was asked with its files, each question with its choices, your answer and every step. */
+export function FeedbackDetails({ feedback, mediaUrl, onKeepMedia }: { feedback: Feedback; mediaUrl: MediaUrl; onKeepMedia?: OnKeep }) {
+  return (
+    <Stack gap="sm" py="xs">
+      <MediaStrip items={feedback.media} mediaUrl={mediaUrl} captions={feedback.captions ?? {}} onKeep={onKeepMedia} />
+      {feedback.body && <Body text={feedback.body} />}
+      {feedback.questions.map((q) => (
+        <div key={q.id}>
+          <Text size="sm" fw={600} style={{ overflowWrap: 'anywhere' }}>
+            {q.prompt}
+          </Text>
+          {q.type === 'choice' && (
+            <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+              The choices: {q.options.map((o) => o.label).join(' · ')}
+            </Text>
+          )}
+        </div>
+      ))}
+      <Stack gap={4}>
+        <Text size="sm" fw={600}>
+          Your answer
+        </Text>
+        {feedback.response || feedback.history.some((s) => s.status === 'dismissed') ? (
+          <AnswerSummary feedback={feedback} mediaUrl={mediaUrl} onKeep={onKeepMedia} />
+        ) : (
+          <Text size="sm" c="dimmed">
+            Closed without one.
+          </Text>
+        )}
+      </Stack>
+      <FeedbackProgress feedback={feedback} />
+    </Stack>
   );
 }
 

@@ -74,20 +74,23 @@ export function PictureRow({
   onRemove,
   disabled,
   hint,
+  touch,
 }: {
   pictures: Picture[];
   onAdd: (files: File[]) => void;
   onRemove: (p: Picture) => void;
   disabled?: boolean;
   hint?: string;
+  /** Buttons big enough for a finger. */
+  touch?: boolean;
 }) {
   return (
     <Group gap="xs" wrap="wrap" align="center">
       {pictures.map((p) => (
         <div key={p.preview} className="am-note-picture">
           <img src={p.preview} alt={p.file.name} />
-          <ActionIcon size="xs" radius="xl" variant="filled" color="dark" disabled={disabled} onClick={() => onRemove(p)} aria-label={`Remove ${p.file.name}`}>
-            <IconX size={10} />
+          <ActionIcon size={touch ? 'md' : 'xs'} radius="xl" variant="filled" color="dark" disabled={disabled} onClick={() => onRemove(p)} aria-label={`Remove ${p.file.name}`}>
+            <IconX size={touch ? 16 : 10} />
           </ActionIcon>
         </div>
       ))}
@@ -98,7 +101,7 @@ export function PictureRow({
       )}
       <FileButton onChange={onAdd} accept="image/png,image/jpeg,image/webp,image/gif" multiple disabled={disabled}>
         {(props) => (
-          <Button {...props} variant="subtle" size="compact-xs" leftSection={<IconPhoto size={14} />}>
+          <Button {...props} variant={touch ? 'light' : 'subtle'} size={touch ? 'sm' : 'compact-xs'} leftSection={<IconPhoto size={touch ? 18 : 14} />}>
             Add pictures
           </Button>
         )}

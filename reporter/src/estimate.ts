@@ -8,10 +8,12 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import {
+  JEV_LIMITS,
   TASK_ESTIMATE,
   TASK_POINTS,
   TASK_POINTS_ABOUT,
   taskPointsOf,
+  type JevRunInput,
   type TaskEstimateDoneInput,
   type TaskEstimateOrder,
   type TaskPointsResponse,
@@ -19,6 +21,7 @@ import {
 } from '@agent-manager-delux/shared';
 import type { Config } from './config';
 import { logLine } from './files';
+import { askJev, jevKey, type JevAnswers } from './jev';
 import { home, paths } from './paths';
 import { extractJson, runClaude } from './review';
 import { get, post } from './send';
@@ -35,7 +38,7 @@ export function estimatePrompt(job: UnestimatedTasksResponse): string {
   const scale = TASK_POINTS.map((p) => `${p}: ${TASK_POINTS_ABOUT[p]}`).join('\n');
   const line = (t: { key: string; title: string; type: string | null }) => `${t.key} | ${t.type ?? '-'} | ${t.title}`;
   const examples = job.examples.length ? `\nTasks of this project already sized by its people (key | kind | title = points):\n${job.examples.map((e) => `${line(e)} = ${e.points}`).join('\n')}\n` : '';
-  const tasks = job.tasks.map((t) => `${line(t)}${t.group ? ` | ${t.group}` : ''}${t.excerpt ? `\n  ${t.excerpt}` : ''}`).join('\n');
+  const tasks = job.tasks.map((t) => `${line(t)}${t.group ? ` | ${t.group}` : ''}${t.excerpt ? `\n  ${t.excerpt.length > TASK_ESTIMATE.excerpt + 1 ? `${t.excerpt.slice(0, TASK_ESTIMATE.excerpt)}…` : t.excerpt}` : ''}`).join('\n');
   return [
     `Estimate the effort of each task of the project "${job.project}" in effort points, for an AI coding agent doing it.`,
     `Scale (Fibonacci; pick the nearest):\n${scale}`,
@@ -60,7 +63,7 @@ export function parseEstimates(text: string, asked: readonly string[]): Record<s
   return out;
 }
 
-type Ask = (prompt: string) => Promise<{ text: string; failed: string | null }>;
+type Ask = (prompt: string) => Promise<{ text: string; tokens?: number; failed: string | null }>;
 
 /** In place of Claude Code's own, which is long and about tools the guesses don't use. */
 const SYSTEM_PROMPT = 'You size software tasks in effort points. You answer with one JSON object and nothing else.';
@@ -69,7 +72,7 @@ const askClaude: Ask = async (prompt) => {
   // Not in a project's folder: the guesses need no files, and its CLAUDE.md would only cost tokens.
   const cwd = existsSync(home()) ? home() : homedir();
   const r = await runClaude(prompt, cwd, undefined, BATCH_TIMEOUT_MS, undefined, { model: ESTIMATE_MODEL, tools: 'none', systemPrompt: SYSTEM_PROMPT });
-  return { text: r.text, failed: r.failed };
+  return { text: r.text, ...(r.tokens !== undefined ? { tokens: r.tokens } : {}), failed: r.failed };
 };
 
 export interface EstimateResult {
@@ -86,12 +89,14 @@ export interface EstimateResult {
 export async function runEstimate(
   config: Config,
   project: string,
-  opts: { limit?: number; dry?: boolean; report?: boolean; log?: (line: string) => void; ask?: Ask } = {},
+  opts: { limit?: number; dry?: boolean; report?: boolean; log?: (line: string) => void; ask?: Ask; jev?: { key: string | null; ask: typeof askJev } } = {},
 ): Promise<EstimateResult> {
   const ask = opts.ask ?? askClaude;
   const log = opts.log ?? (() => undefined);
   const result: EstimateResult = { project, set: 0, remaining: 0, failed: null };
   let budget = opts.limit ?? Infinity;
+  // What decided, Jev or Claude, and the tokens it took: Reporting's Jev tab compares them.
+  const runs: JevRunInput[] = [];
   try {
     for (let batch = 0; batch < MAX_BATCHES && budget > 0; batch++) {
       const size = Math.min(TASK_ESTIMATE.batch, budget);
@@ -100,9 +105,24 @@ export async function runEstimate(
       result.remaining = job.remaining;
       if (!job.tasks.length) break;
       const keys = job.tasks.map((t) => t.key);
-      const reply = await ask(estimatePrompt(job));
-      if (reply.failed) throw new Error(reply.failed);
-      const points = parseEstimates(reply.text, keys);
+      // With functions switched to Jev and a key here, it goes first; Claude gets what it left.
+      const key = job.jev ? (opts.jev ? opts.jev.key : jevKey()) : null;
+      const jev: JevAnswers | null = key && job.jev ? await (opts.jev?.ask ?? askJev)(key, job.project, job.tasks, job.jev) : null;
+      if (jev) runs.push(...jev.runs);
+      const points: Record<string, number> = { ...jev?.points };
+      const rest = job.tasks.filter((t) => !points[t.key]);
+      if (rest.length) {
+        const began = Date.now();
+        const reply = await ask(estimatePrompt({ ...job, tasks: rest }));
+        const claude = reply.failed ? {} : parseEstimates(reply.text, rest.map((t) => t.key));
+        // Jev's answers are kept when Claude can't be asked: the rest wait for the next run.
+        if (reply.failed && !Object.keys(points).length) throw new Error(reply.failed);
+        if (reply.failed) result.failed = reply.failed;
+        Object.assign(points, claude);
+        if (reply.tokens !== undefined && !reply.failed) {
+          runs.push({ fn: 'points', by: 'claude', project: job.project, model: ESTIMATE_MODEL, asked: rest.length, decided: Object.keys(claude).length, tokens: reply.tokens, seconds: Math.round((Date.now() - began) / 1000), confidence: null });
+        }
+      }
       const got = Object.keys(points).length;
       if (!got) throw new Error(`Claude Code's reply had no points for the ${keys.length} tasks asked about`);
       if (opts.dry) {
@@ -110,16 +130,19 @@ export async function runEstimate(
         result.set += got;
         break;
       }
-      const res = await post<TaskPointsResponse>(config, '/tasks/points', { project: job.project, points, guessed: true }, 60_000);
+      const res = await post<TaskPointsResponse>(config, '/tasks/points', { project: job.project, points, guessed: true, ...(jev && Object.keys(jev.levels).length ? { levels: jev.levels } : {}) }, 60_000);
       result.set += res.set.length;
       result.remaining = res.remaining;
       budget -= keys.length;
       log(`${res.set.length} of ${keys.length} given points; ${res.remaining} left`);
       // Nothing it could set (all skipped): the same tasks would come back.
-      if (!res.set.length) break;
+      if (!res.set.length || result.failed) break;
     }
   } catch (e) {
     result.failed = (e as Error).message;
+  }
+  if (runs.length && !opts.dry) {
+    await post(config, '/jev/runs', { machine: config.machine, runs: runs.slice(0, JEV_LIMITS.runs) }).catch((e: Error) => logLine(`estimate: could not send what decided: ${e.message}`));
   }
   if (opts.report && !opts.dry) {
     await post(config, '/tasks/estimate-done', { project: result.project, set: result.set, ...(result.failed ? { failed: result.failed.slice(0, 1000) } : {}) } satisfies TaskEstimateDoneInput).catch(

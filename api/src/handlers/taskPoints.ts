@@ -7,6 +7,7 @@
 // person can also ask at once (POST /tasks/estimate) from the Tasks tab.
 
 import {
+  JEV_EXCERPT,
   TASK_ESTIMATE,
   TASK_POINTS,
   compareTaskKeys,
@@ -68,6 +69,9 @@ export const unestimatedTasks: Handler = async (req, ctx) => {
   const limit = Math.min(TASK_ESTIMATE.batch, Math.max(1, Number(params.get('limit')) || TASK_ESTIMATE.batch));
   const all = await projectTasks(ctx, project);
   const waiting = all.filter(needsPoints).sort(estimateOrder);
+  const jev = await ctx.store.getJevSettings();
+  const jevOn = Boolean(jev?.points || jev?.levels);
+  const max = jevOn ? JEV_EXCERPT : TASK_ESTIMATE.excerpt;
   const tasks: TaskToEstimate[] = [];
   for (const t of waiting.slice(0, limit)) {
     const full = t.bodyChars ? await ctx.store.getTask(t.id) : null;
@@ -78,7 +82,7 @@ export const unestimatedTasks: Handler = async (req, ctx) => {
       type: t.type,
       group: t.group,
       status: t.status,
-      excerpt: body ? (body.length > TASK_ESTIMATE.excerpt ? `${body.slice(0, TASK_ESTIMATE.excerpt)}…` : body) : null,
+      excerpt: body ? (body.length > max ? `${body.slice(0, max)}…` : body) : null,
     });
   }
   // Sized by someone, a few of each size, so the guesses match how this project sizes work.
@@ -87,7 +91,7 @@ export const unestimatedTasks: Handler = async (req, ctx) => {
   const examples = TASK_POINTS.flatMap((size) => sized.filter((t) => t.points === size).slice(0, perSize))
     .slice(0, TASK_ESTIMATE.examples)
     .map((t) => ({ key: t.key, title: t.title, type: t.type, points: t.points as TaskPoints }));
-  const body: UnestimatedTasksResponse = { project: all[0]?.project ?? project, tasks, remaining: waiting.length, examples };
+  const body: UnestimatedTasksResponse = { project: all[0]?.project ?? project, tasks, remaining: waiting.length, examples, ...(jev && jevOn ? { jev: { points: jev.points, levels: jev.levels } } : {}) };
   return ok(body);
 };
 
@@ -103,6 +107,7 @@ export const saveTaskPoints: Handler = async (req, ctx) => {
   const at = ctx.now().toISOString();
   const set: string[] = [];
   const skipped: string[] = [];
+  const levels = new Map(Object.entries(input.levels ?? {}).map(([k, l]) => [fold(k), l]));
   for (const [key, points] of Object.entries(input.points)) {
     const summary = byKey.get(fold(key));
     if (!summary || (input.guessed && summary.points && !summary.pointsGuessed)) {
@@ -115,7 +120,8 @@ export const saveTaskPoints: Handler = async (req, ctx) => {
       continue;
     }
     const { pointsGuessed: _was, ...rest } = task;
-    if (!test) await ctx.store.putTask({ ...rest, points: points as TaskPoints, ...(input.guessed ? { pointsGuessed: true } : {}), updatedAt: at });
+    const level = levels.get(fold(key));
+    if (!test) await ctx.store.putTask({ ...rest, points: points as TaskPoints, ...(input.guessed ? { pointsGuessed: true } : {}), ...(level ? { jevLevel: level } : {}), updatedAt: at });
     byKey.set(fold(key), { ...summary, points: points as TaskPoints });
     set.push(summary.key);
   }

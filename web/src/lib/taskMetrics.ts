@@ -8,7 +8,7 @@ import { WORK_TYPE_INFO, doneDateUnknown, taskWeight, workType, type TaskMeasure
 
 /** A period the Metrics view looks back over: `days` may be a part of one (an hour is 1/24). */
 export interface TaskPeriod {
-  /** In the URL: a preset's ("1h", "30"), or a custom one's length ("45m", "6h", "3d"). */
+  /** In the URL: a preset's ("15m", "1h", "30"), or a custom one's length ("45m", "6h", "3d"). */
   value: string;
   label: string;
   /** After "in the last": "hour", "45 minutes". */
@@ -17,6 +17,7 @@ export interface TaskPeriod {
 }
 
 export const TASK_PERIODS: readonly TaskPeriod[] = [
+  { value: '15m', label: '15 min', text: '15 minutes', days: 15 / 1440 },
   { value: '1h', label: '1 h', text: 'hour', days: 1 / 24 },
   { value: '1', label: '24 h', text: '24 hours', days: 1 },
   { value: '7', label: '7 days', text: '7 days', days: 7 },
@@ -64,20 +65,20 @@ export function periodParts(p: TaskPeriod): { amount: number; unit: PeriodUnit }
 }
 
 /**
- * An hour or less shows each 5 minutes; up to 6 hours, each 15; up to 2 days, each hour; up to a
- * month, each day; longer, each week (from Monday).
+ * 15 minutes or less shows each minute; up to an hour, each 5; up to 6 hours, each 15; up to 2 days,
+ * each hour; up to a month, each day; longer, each week (from Monday).
  */
-export type TaskBucket = 'min5' | 'min15' | 'hour' | 'day' | 'week';
-export const bucketFor = (days: number): TaskBucket => (days <= 1 / 24 ? 'min5' : days <= 0.25 ? 'min15' : days <= 2 ? 'hour' : days <= 31 ? 'day' : 'week');
+export type TaskBucket = 'min1' | 'min5' | 'min15' | 'hour' | 'day' | 'week';
+export const bucketFor = (days: number): TaskBucket => (days <= 15 / 1440 ? 'min1' : days <= 1 / 24 ? 'min5' : days <= 0.25 ? 'min15' : days <= 2 ? 'hour' : days <= 31 ? 'day' : 'week');
 
 /** A bucket in words, after "per" or "each": "5 minutes", "hour". */
-export const BUCKET_TEXT: Record<TaskBucket, string> = { min5: '5 minutes', min15: '15 minutes', hour: 'hour', day: 'day', week: 'week' };
+export const BUCKET_TEXT: Record<TaskBucket, string> = { min1: 'minute', min5: '5 minutes', min15: '15 minutes', hour: 'hour', day: 'day', week: 'week' };
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 /** Buckets of a fixed length; days and weeks go by the calendar. */
-const FIXED: Partial<Record<TaskBucket, number>> = { min5: 5 * MINUTE, min15: 15 * MINUTE, hour: HOUR };
+const FIXED: Partial<Record<TaskBucket, number>> = { min1: MINUTE, min5: 5 * MINUTE, min15: 15 * MINUTE, hour: HOUR };
 /** The length of a bucket in fixed time, or null for days and weeks. */
 export const bucketMs = (bucket: TaskBucket): number | null => FIXED[bucket] ?? null;
 

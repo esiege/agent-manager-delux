@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, AgentEvent, Task, TaskEffortResponse, TaskSummary } from '@agent-manager-delux/shared';
-import { keysNamedIn, taskEffort, taskEffortOf } from '../src/handlers/taskEffort';
+import { keysNamedIn, reopenedAt, taskEffort, taskEffortOf } from '../src/handlers/taskEffort';
 import { guarded, type Ctx, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
+import { nextTurn } from '../src/handlers/ingest';
 import type { WorkEvent } from '../src/store/types';
 
 const NOW = Date.parse('2026-12-09T20:00:00Z');
@@ -97,7 +98,63 @@ describe('taskEffortOf', () => {
   });
 });
 
+describe('what a task ran at and how it turned out', () => {
+  const MAX = { model: 'claude-opus-5-6', effort: 'max' };
+  const MED = { model: 'claude-opus-5-6', effort: 'medium' };
+  const ran = (from: string, to: string, story: string, over: Partial<WorkEvent> = {}): WorkEvent => ({ ...turn(LOOP, from, to, story), outcome: 'finished', engines: [MAX], ...over });
+  const used = (agentId: string, at: string, output: number): WorkEvent => ({
+    agentId,
+    type: 'usage',
+    at: `2026-12-09T${at}:00Z`,
+    story: null,
+    tokens: output + 10,
+  });
+
+  it("keeps each model and effort once, and counts sub-agents' tokens", () => {
+    const events = [ran('10:00', '10:30', 'T-1: a'), ran('11:00', '11:30', 'T-1: a', { engines: [MED, MAX] }), used(LOOP, '10:30', 90), used(`${LOOP}/sub`, '10:50', 190), used(LOOP, '15:00', 999)];
+    expect(taskEffortOf([task('T-1')], events, agents, NOW).get('id-T-1')).toMatchObject({ engines: [MAX, MED], tokens: 300 });
+  });
+
+  it("takes a loop run's when the request didn't keep one", () => {
+    const runs = [{ agentId: LOOP, startedAt: '2026-12-09T10:01:00Z', engines: [MED] }];
+    const got = taskEffortOf([task('T-1')], [ran('10:00', '10:30', 'T-1: a', { engines: undefined })], agents, NOW, { runs });
+    expect(got.get('id-T-1')?.engines).toEqual([MED]);
+  });
+
+  it('marks a task the next prompt pushed back on, but not for a prompt that repeats', () => {
+    const push = "no, that's wrong";
+    const once = [ran('10:00', '10:30', 'T-1: a'), ran('11:00', '11:30', 'T-2: b', { prompt: push })];
+    const got = taskEffortOf([task('T-1'), task('T-2')], once, agents, NOW);
+    expect(got.get('id-T-1')?.corrected).toBe(true);
+    expect(got.get('id-T-2')?.corrected).toBeUndefined();
+    const again = [...once, ran('12:00', '12:30', 'T-2: b', { prompt: push })];
+    expect(taskEffortOf([task('T-1'), task('T-2')], again, agents, NOW).get('id-T-1')?.corrected).toBeUndefined();
+  });
+
+  it('counts a reopened task against what it was first done at, with the rework in its time', () => {
+    const events = [ran('10:00', '10:30', 'T-1: a'), ran('13:00', '13:30', 'T-1: a', { engines: [MED] })];
+    const reopened = new Map([['id-T-1', '2026-12-09T12:00:00Z']]);
+    expect(taskEffortOf([task('T-1')], events, agents, NOW, { reopened }).get('id-T-1')).toMatchObject({ seconds: 3600, engines: [MAX], reopenedAt: '2026-12-09T12:00:00Z' });
+  });
+
+  it('finds when a task was reopened, leaving out a quick undo and one dropped', () => {
+    const step = (at: string, status: TaskSummary['status']) => ({ at: `2026-12-09T${at}:00Z`, status });
+    expect(reopenedAt([step('10:00', 'doing'), step('11:00', 'done'), step('12:00', 'doing'), step('13:00', 'done')])).toBe('2026-12-09T12:00:00Z');
+    expect(reopenedAt([step('11:00', 'done'), step('11:01', 'doing')])).toBeNull();
+    expect(reopenedAt([step('11:00', 'done'), step('12:00', 'dropped')])).toBeNull();
+  });
+
+  it("keeps a request's model and effort on its turn, and a new prompt's report on the one before", () => {
+    const start = nextTurn(null, { turn: 'start' }, 'one', '2026-12-09T10:00:00Z').turn;
+    const next = nextTurn(start, { turn: 'start', engine: MAX }, 'two', '2026-12-09T10:10:00Z');
+    expect(next.ended?.engines).toEqual([MAX]);
+    expect(next.turn?.engines).toBeUndefined();
+    expect(nextTurn(next.turn, { turn: 'end', state: 'idle', engine: MED }, undefined, '2026-12-09T10:20:00Z').ended?.engines).toEqual([MED]);
+  });
+});
+
 describe('GET /api/v1/tasks/effort', () => {
+  const MAX = { model: 'claude-opus-5-6', effort: 'max' };
   it("gives the owner the agent time of the period's done tasks", async () => {
     const clock = new Date(NOW);
     const store = new MemoryStore(undefined, () => clock);
@@ -108,6 +165,7 @@ describe('GET /api/v1/tasks/effort', () => {
     const event = (over: Partial<AgentEvent>): AgentEvent => ({ id: Math.random().toString(36).slice(2), agentId: LOOP, type: 'turn', at: '', receivedAt: clock.toISOString(), state: null, activity: null, link: null, details: null, ...over });
     await store.addEvents([
       event({ type: 'turn', at: '2026-12-09T10:30:00Z', story: 'T-1: the ring', turn: { prompt: null, startedAt: '2026-12-09T10:00:00Z', endedAt: '2026-12-09T10:30:00Z', outcome: 'finished', reason: null } }),
+      event({ type: 'report', at: '2026-12-09T10:30:00Z', usage: [{ model: 'claude-opus-5-6', input: 10, output: 90, cacheWrite: 100, cacheWrite1h: 0, cacheRead: 5000 }] }),
     ]);
 
     const headers = new Headers({ host: 'manager.test', 'x-forwarded-proto': 'https' });
@@ -115,8 +173,13 @@ describe('GET /api/v1/tasks/effort', () => {
     const req: Req = { method: 'GET', url: 'https://manager.test/api/v1/tasks/effort?days=7', headers, body: '' };
     const res = await guarded(taskEffort, () => {})(req, ctx);
     const body = res.body as TaskEffortResponse;
-    expect(body.effort).toEqual({ 'id-T-1': { seconds: 1800, requests: 1, sessions: 1 } });
+    expect(body.effort).toEqual({ 'id-T-1': { seconds: 1800, requests: 1, sessions: 1, tokens: 200 } });
     expect(body.doneSince).toBe('2026-12-01T20:00:00.000Z');
+
+    // A task from before tasks kept what they ran at gets it from its requests, once.
+    await store.addEvents([event({ type: 'turn', at: '2026-12-09T11:30:00Z', story: 'T-1: the ring', turn: { prompt: null, startedAt: '2026-12-09T11:00:00Z', endedAt: '2026-12-09T11:30:00Z', outcome: 'finished', reason: null, engines: [MAX] } })]);
+    await guarded(taskEffort, () => {})(req, ctx);
+    expect((await store.getTask('id-T-1'))?.engines).toEqual([MAX]);
 
     const anon = await guarded(taskEffort, () => {})({ ...req, headers: new Headers({ host: 'manager.test' }) }, ctx);
     expect(anon.status).toBe(401);

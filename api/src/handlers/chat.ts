@@ -19,6 +19,7 @@ import {
   CHAT_WHERE,
   chatChanges,
   chatChangesIn,
+  chatCapabilityOn,
   chatWaiting,
   clipSteps,
   type ChatStep,
@@ -43,10 +44,12 @@ import {
   type ChatChangeResponse,
   type ChatEditInput,
   TASK_POINTS,
+  TASK_POINTS_ABOUT,
   TASK_PRIORITIES,
   TASK_STATUSES,
   WORK_TYPES,
   type ChatQueued,
+  type ChatSavingChange,
   type ChatTaskChange,
   type TaskInput,
   type ChatStopResponse,
@@ -58,6 +61,9 @@ import {
   type ChatResponse,
   type ChatState,
   type ChatThread,
+  type ChatLongText,
+  type ChatTextFile,
+  type ChatTextResponse,
   type ChatMediaResponse,
   type ChatPartialResponse,
   type ChatUnreadResponse,
@@ -71,14 +77,17 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, ok, query, readJson, type Ctx, type Handler } from '../http';
+import { saveEpicProfile } from './epic';
+import { keyOf, saveSteamProfile, steamView } from './steam';
 import { dropMedia, looksLike, receiveFile, serveMedia } from './feedback';
 import { withInstructions } from './loops';
 import { createConnectorInstall } from './connectors';
-import { reviewsKeyFor } from './subscriptions';
+import { reviewerRunsOn } from './subscriptions';
 import { projectOf, taskProjectId } from './taskProjects';
 import { addOwnerTask, applyInput, projectTasks, taskId, type Who } from './tasks';
 
-const MAX_BODY = 32 * 1024;
+/** A question of CHAT_LIMITS.questionLength in any script, as JSON. */
+const MAX_BODY = 12 * 1024 * 1024;
 const ANSWER_MAX_BODY = 384 * 1024;
 /** Sessions seen within this long count as the project's, for the state and for picking a PC. */
 const SESSION_DAYS = 7;
@@ -122,7 +131,7 @@ export async function chatState(ctx: Ctx, project: string): Promise<ChatState> {
     loops: loops.filter(mine),
     tasks,
     feedback: feedback.filter(mine),
-    assets: assets.filter((a) => !a.project || mine(a)).map(({ driveSession: _s, ...a }: typeof assets[number] & { driveSession?: string }) => a),
+    assets: assets.filter((a) => !a.project || mine(a)).map(({ driveSession: _s, youtubeSession: _y, ...a }: typeof assets[number] & { driveSession?: string; youtubeSession?: string }) => a),
     assetStorage: assetStorage?.use ?? 'manager',
   };
 }
@@ -168,6 +177,24 @@ function placeAnswer(messages: ChatMessage[], question: string, answer: ChatMess
 
 /** The waiting question that is `question`: the first, or one sent alongside it. */
 const waitingFor = (t: ChatThread, question: string) => chatWaiting(t).find((p) => p.question === question) ?? null;
+
+/** Every message waiting for an answer, in the thread's order. */
+function unanswered(t: ChatThread): string[] {
+  const ids = new Set(chatWaiting(t).flatMap((p) => [...(p.also ?? []), p.question]));
+  return t.messages.filter((m) => ids.has(m.id)).map((m) => m.id);
+}
+
+/** What a waiting question asks, as one: its message with the earlier ones it covers, and the chat without those. Null when it's gone. */
+function askedTogether(t: ChatThread, p: ChatPending): { question: ChatMessage; thread: ChatThread } | null {
+  const own = t.messages.find((m) => m.id === p.question);
+  if (!own) return null;
+  const parts = t.messages.filter((m) => m === own || p.also?.includes(m.id));
+  const media = parts.flatMap((m) => m.media ?? []);
+  return {
+    question: { ...own, text: parts.map((m) => m.text).filter(Boolean).join('\n\n'), ...(media.length ? { media } : {}) },
+    thread: { ...t, messages: t.messages.filter((m) => m === own || !parts.includes(m)) },
+  };
+}
 
 /** The thread with a waiting question changed (its start noted). */
 const withWaiting = (t: ChatThread, question: string, change: Partial<ChatPending>): ChatThread =>
@@ -280,6 +307,81 @@ export const chatMedia: Handler = async (req, ctx) => {
   const found = await projectOf(ctx, params.get('project')?.trim() || '');
   return serveMedia(req, ctx, mediaOwner(found.project), allMedia(found), params.get('media') ?? '');
 };
+
+// ---- Long messages: the thread has the start, the media store the whole ----
+
+/** A text as a message or the queue holds it: all of it, or its start and where the whole is. */
+interface Kept {
+  text: string;
+  long?: ChatLongText;
+}
+
+const textName = (project: string, id: string) => `${mediaOwner(project)}/text-${id}`;
+
+/** Stores a text too long for the thread, and answers what the thread holds of it. */
+async function keepText(ctx: Ctx, project: string, text: string): Promise<Kept> {
+  // With nowhere to put files it stays in the thread.
+  if (text.length <= CHAT_LIMITS.inlineLength || !ctx.media) {
+    if (text.length > MAX_CHAT_CHARS / 4) throw new HttpError(413, "A message this long needs file storage, which isn't set up on this Agent Manager Delux (no BLOB_ACCOUNT)");
+    return { text };
+  }
+  const id = randomUUID();
+  await ctx.media.put(textName(project, id), Buffer.from(text, 'utf8'), 'text/plain; charset=utf-8');
+  return { text: `${text.slice(0, CHAT_LIMITS.previewLength).trimEnd()}…`, long: { id, chars: text.length } };
+}
+
+/** The whole text of a message. */
+async function wholeText(ctx: Ctx, project: string, m: Kept): Promise<string> {
+  if (!m.long) return m.text;
+  const file = await ctx.media?.get(textName(project, m.long.id));
+  return file ? file.bytes.toString('utf8') : `${m.text}\n\n(The rest of this message is gone.)`;
+}
+
+/** Deletes the stored texts of messages no longer in a thread. */
+async function dropTexts(ctx: Ctx, project: string, gone: readonly Kept[]): Promise<void> {
+  for (const m of gone) if (m.long) await ctx.media?.delete(textName(project, m.long.id)).catch(() => undefined);
+}
+
+/** GET /api/v1/chat/text?project=&id=: a long message's whole text, for the owner or a PC answering. */
+export const chatText: Handler = async (req, ctx) => {
+  await requireOwnerOrKey(req, ctx);
+  const params = query(req);
+  const found = await projectOf(ctx, params.get('project')?.trim() || '');
+  const id = params.get('id') ?? '';
+  const held = (found.chats ?? []).flatMap((t): Kept[] => [...t.messages, ...(t.queue ?? [])]).find((m) => m.long?.id === id);
+  if (!held) throw new HttpError(404, 'No such message');
+  return ok({ text: await wholeText(ctx, found.project, held) } satisfies ChatTextResponse);
+};
+
+/** Messages before the question a fresh session gets. */
+const HISTORY = 12;
+
+/**
+ * What a waiting question asks (askedTogether), its long messages whole again. With `files`, those past
+ * what a prompt takes are left as files for agentctl to save. Earlier messages come only when the prompt has them.
+ */
+async function askedInFull(ctx: Ctx, project: string, thread: ChatThread, p: ChatPending, opts: { files?: boolean; history?: boolean } = {}) {
+  const asked = new Set([...(p.also ?? []), p.question]);
+  const recent = new Set(opts.history === false ? [] : thread.messages.slice(-HISTORY - asked.size).map((m) => m.id));
+  const texts: ChatTextFile[] = [];
+  const whole = new Map<string, string>();
+  let room: number = opts.files ? CHAT_LIMITS.promptLength : CHAT_LIMITS.questionLength;
+  const long = thread.messages.filter((m) => m.long && (asked.has(m.id) || recent.has(m.id))).reverse();
+  // What's asked now has the room first, then the latest.
+  for (const m of [...long.filter((x) => asked.has(x.id)), ...long.filter((x) => !asked.has(x.id))]) {
+    const { id, chars } = m.long!;
+    if (chars <= room || (!opts.files && asked.has(m.id))) {
+      room -= chars;
+      whole.set(m.id, await wholeText(ctx, project, m));
+    } else if (opts.files) {
+      const name = `message-${id.slice(0, 8)}.txt`;
+      texts.push({ id, chars, name, path: `/chat/text?${new URLSearchParams({ project, id })}` });
+      whole.set(m.id, `${m.text}\n\n(That is only the start: the whole message is ${chars} characters, in the file ${name}. Where it is is said at the end.)`);
+    } else whole.set(m.id, `${m.text}\n\n(That is only the start of a message of ${chars} characters.)`);
+  }
+  const asks = askedTogether({ ...thread, messages: thread.messages.map((m) => (whole.has(m.id) ? { ...m, text: whole.get(m.id)! } : m)) }, p);
+  return asks && { ...asks, texts };
+}
 
 /** The answer so far to a question being answered, kept beside the thread so writing it never races the thread's saves. */
 const partialName = (project: string, question: string) => `${mediaOwner(project)}/partial-${question.replace(/[^A-Za-z0-9-]/g, '').slice(0, 64)}`;
@@ -397,33 +499,70 @@ export async function chatSettings(ctx: Ctx): Promise<ChatSettings> {
   return (await ctx.store.getChatSettings()) ?? CHAT_SETTINGS_DEFAULT;
 }
 
-const can = (s: ChatSettings, c: ChatCapability) => s.capabilities[c] === true;
+/** Whether a capability is on: tasks are also on while "Auto-add tasks" is. */
+const can = (s: ChatSettings, c: ChatCapability) => chatCapabilityOn(s, c) || (c === 'tasks' && s.autoTasks === true);
+const capabilitiesOn = (s: ChatSettings) => Object.fromEntries(CHAT_CAPABILITIES.map((c) => [c, can(s, c)])) as Record<ChatCapability, boolean>;
 
-/** POST /api/v1/chat/settings {"capabilities":{...}}: turns capabilities on or off. */
+/** POST /api/v1/chat/settings {"capabilities":{...},"autoTasks":bool}: turns capabilities, or "Auto-add tasks", on or off. */
 export const setChatSettings: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
   const given = raw.capabilities;
-  if (!given || typeof given !== 'object' || Array.isArray(given)) throw new HttpError(400, 'capabilities is required');
+  if (given === undefined && raw.autoTasks === undefined) throw new HttpError(400, 'capabilities or autoTasks is required');
+  if (given !== undefined && (!given || typeof given !== 'object' || Array.isArray(given))) throw new HttpError(400, 'capabilities must be an object');
+  if (raw.autoTasks !== undefined && typeof raw.autoTasks !== 'boolean') throw new HttpError(400, 'autoTasks must be true or false');
   const current = await chatSettings(ctx);
   const capabilities = { ...current.capabilities };
-  for (const [k, v] of Object.entries(given as Record<string, unknown>)) {
+  for (const [k, v] of Object.entries((given ?? {}) as Record<string, unknown>)) {
     if (!CHAT_CAPABILITIES.includes(k as ChatCapability)) throw new HttpError(400, `No capability ${k}`);
     if (typeof v !== 'boolean') throw new HttpError(400, `${k} must be true or false`);
     capabilities[k as ChatCapability] = v;
   }
-  const settings: ChatSettings = { capabilities, updatedAt: ctx.now().toISOString(), updatedBy: owner.login };
+  const autoTasks = typeof raw.autoTasks === 'boolean' ? raw.autoTasks : current.autoTasks === true;
+  const settings: ChatSettings = { capabilities, ...(autoTasks ? { autoTasks } : {}), updatedAt: ctx.now().toISOString(), updatedBy: owner.login };
   await ctx.store.putChatSettings(settings);
   return ok({ settings });
 };
 
+/**
+ * Whether the talk is about setting up a store. Only then does the prompt carry the guide and what's
+ * live, which asks Steam: other chats don't pay for either.
+ */
+const aboutStores = (s: ChatSettings, thread: Pick<ChatThread, 'messages'>, question: Pick<ChatMessage, 'text'>): boolean =>
+  can(s, 'stores') && [question, ...thread.messages.slice(-HISTORY)].some((m) => /\b(steam|steamworks|epic|release profile)\b/i.test(m.text));
+
 /** The state, in Markdown, for the prompt: with each loop's whole instructions when the chat may change them. */
-async function promptFacts(ctx: Ctx, project: string, settings: ChatSettings, at: number): Promise<string> {
+async function promptFacts(ctx: Ctx, project: string, settings: ChatSettings, at: number, stores: boolean): Promise<string> {
   const state = await chatState(ctx, project);
   const facts = chatFacts(state, at);
   const withLoops = can(settings, 'loop-instructions') ? `${facts}\n\n${chatLoopInstructions(state)}` : facts;
   const withConnectors = can(settings, 'connectors') ? `${withLoops}\n\n${await connectorFacts(ctx, project)}` : withLoops;
-  return maskSecrets(withConnectors);
+  const withStores = stores ? `${withConnectors}\n\n${await storeFacts(ctx, project)}` : withConnectors;
+  return maskSecrets(withStores);
+}
+
+/** The project's Steam and Epic profiles as they stand, so the chat asks only for what's missing. */
+async function storeFacts(ctx: Ctx, project: string): Promise<string> {
+  try {
+    const mine = (r: { game: string }) => fold(r.game) === fold(project);
+    const [steam, epic] = await Promise.all([ctx.store.getSteamRecords(), ctx.store.getEpicRecords()]);
+    const s = steam.find(mine);
+    const e = epic.find(mine);
+    const lines = ['### Store releases (Steam and Epic, on the Releases tab)', `- Steam publisher key: ${keyOf(ctx) ? 'set' : 'not set yet'}`];
+    if (s) {
+      const v = keyOf(ctx) ? await steamView(ctx, s) : null;
+      lines.push(`- Steam profile: app ${s.appId}, staging branch ${s.stagingBranch}, approving SteamID ${s.steamId}, promotions ${s.promotions ? 'on' : 'off'}`);
+      if (v?.error) lines.push(`- Steam can't be read: ${v.error}`);
+      else if (v) {
+        const name = (b: typeof v.staging) => (b ? (b.release?.version ?? `build ${b.buildId}`) : 'nothing');
+        lines.push(`- Live on Steam: staging has ${name(v.staging)}, players have ${name(v.production)}${v.pending ? '; a promotion is waiting for approval' : ''}`);
+      }
+    } else lines.push('- Steam profile: none');
+    lines.push(e ? `- Epic profile: portal ${e.portalUrl}, store page ${e.storeUrl ?? 'none yet'}, live version ${e.history[0]?.version ?? 'none marked yet'}` : '- Epic profile: none');
+    return lines.join('\n');
+  } catch {
+    return '### Store releases\n(unknown)';
+  }
 }
 
 /** What the PCs and the project already have, so the chat proposes only what's missing. */
@@ -452,16 +591,41 @@ async function answerMessage(ctx: Ctx, project: string, raw: string, extra: Pick
   const state = await chatState(ctx, project);
   const any = CHAT_CAPABILITIES.some((c) => can(settings, c));
   const parsed = any ? chatChangesIn(maskSecrets(raw)) : { text: maskSecrets(raw), changes: [] };
-  const { changes, problems } = chatChanges(parsed.changes, state, settings.capabilities, () => randomUUID().slice(0, 8));
+  const read = chatChanges(parsed.changes, state, capabilitiesOn(settings), () => randomUUID().slice(0, 8));
+  const changes = await autoApplyTasks(ctx, project, read.changes);
   // What couldn't be read is said, so the person knows to ask again.
-  const notes = problems.map((p) => `_${p}: ask again._`).join('\n\n');
+  const notes = read.problems.map((p) => `_${p}: ask again._`).join('\n\n');
   const body = parsed.text || (changes.length ? 'Here is the change.' : '');
-  const text = [body.slice(0, CHAT_LIMITS.answerLength), notes].filter(Boolean).join('\n\n');
+  const cut = body.length > CHAT_LIMITS.answerLength ? `_The answer was longer than ${CHAT_LIMITS.answerLength.toLocaleString('en-US')} characters: the rest isn't shown._` : '';
+  const text = [body.slice(0, CHAT_LIMITS.answerLength), cut, notes].filter(Boolean).join('\n\n');
   const refs = chatRefs(text, state, ctx.now().getTime());
   return { id: randomUUID().slice(0, 8), role: 'agent', text, at: ctx.now().toISOString(), ...extra, ...(refs.length ? { refs } : {}), ...(changes.length ? { changes } : {}) };
 }
 
 const OWNER: Who = { by: 'owner', agentId: null, agentName: null, keyName: null };
+
+/**
+ * Each task an answer adds or changes is done now, in order (one that can't be stays proposed), and a cheaper way for a task just
+ * added gets its key. What waits for a press: cheaper ways, and what changes how the PCs work (loops' instructions, connectors).
+ */
+async function autoApplyTasks(ctx: Ctx, project: string, changes: ChatChange[]): Promise<ChatChange[]> {
+  const at = ctx.now().toISOString();
+  const out: ChatChange[] = [];
+  for (const c of changes) {
+    if (c.kind !== 'task') {
+      const made = c.kind === 'saving' && c.newTask ? out.find((x) => x.id === c.newTask) : undefined;
+      out.push(made?.kind === 'task' && made.created ? ({ ...c, key: made.created } as ChatSavingChange) : c);
+      continue;
+    }
+    try {
+      const created = await applyTaskChange(ctx, project, c, at);
+      out.push({ ...c, status: 'applied', doneAt: at, doneBy: 'chat', auto: true, ...(created ? { created } : {}) });
+    } catch {
+      out.push(c);
+    }
+  }
+  return out;
+}
 
 /** Makes a task change: a new task (its key is returned), or the fields changed on one, unless they changed since. */
 async function applyTaskChange(ctx: Ctx, project: string, change: ChatTaskChange, at: string): Promise<string | null> {
@@ -479,11 +643,23 @@ async function applyTaskChange(ctx: Ctx, project: string, change: ChatTaskChange
   return null;
 }
 
+/** Swaps a cheaper way into its task: the effort it says, and the plan at the end of the description, unless the effort changed since. */
+async function applySaving(ctx: Ctx, project: string, change: ChatSavingChange, at: string): Promise<void> {
+  if (!change.key) throw new HttpError(409, `Add the task "${change.taskTitle}" first`);
+  const task = await ctx.store.getTask(taskId(project, change.key));
+  if (!task) throw new HttpError(404, `${change.key} is gone`);
+  if (task.status === 'done' || task.status === 'dropped') throw new HttpError(409, `${change.key} is ${task.status} already`);
+  if (task.points !== change.from) throw new HttpError(409, `${change.key}'s effort changed since this was written: ask for a cheaper way again`);
+  const plan = `**Do it this way instead (picked in chat, effort ${change.from} to ${change.to}): ${change.title}**\n\n${change.idea}`;
+  const body = task.body?.trim() ? `${task.body.trimEnd()}\n\n${plan}` : plan;
+  await ctx.store.putTask(applyInput(task, project, task.key, { points: change.to, body } as TaskInput, OWNER, at));
+}
+
 /** The install each applied connector change made, for its entry in the thread. */
 const installMade = new Map<string, string>();
 
 /** Applies one change (a loop's new instructions, or a task's); the key of a task it made. Throws why it can't. */
-async function applyChange(ctx: Ctx, project: string, change: ChatChange, at: string): Promise<string | null> {
+async function applyChange(ctx: Ctx, project: string, change: ChatChange, at: string, by: string): Promise<string | null> {
   if (change.kind === 'loop-instructions') {
     const loop = await ctx.store.getLoop(change.loop);
     if (!loop) throw new HttpError(404, `The loop ${change.loopName} is gone`);
@@ -497,6 +673,22 @@ async function applyChange(ctx: Ctx, project: string, change: ChatChange, at: st
     const install = await createConnectorInstall(ctx, { spec: change.spec, project: change.project }, 'chat');
     installMade.set(change.id, install.id);
     return install.task;
+  }
+  if (change.kind === 'store') {
+    if (change.profile.store === 'epic') {
+      const { store: _, ...config } = change.profile;
+      await saveEpicProfile(ctx, by, project, config);
+    } else {
+      const { store: _, ...config } = change.profile;
+      // Promotions stay as the person has them, and start off for a new app.
+      const before = (await ctx.store.getSteamRecords()).find((r) => fold(r.game) === fold(project));
+      await saveSteamProfile(ctx, by, project, { ...config, promotions: before?.appId === config.appId && before.promotions }, true);
+    }
+    return null;
+  }
+  if (change.kind === 'saving') {
+    await applySaving(ctx, project, change, at);
+    return null;
   }
   return applyTaskChange(ctx, project, change, at);
 }
@@ -519,7 +711,7 @@ export const actOnChatChange: Handler = async (req, ctx) => {
   const thread = threadOr404(found, input.thread);
   const message = thread.messages.find((m) => m.id === input.message);
   const all = input.change === CHAT_ALL_CHANGES;
-  const picked = all ? (message?.changes ?? []).filter((c) => c.status === 'proposed') : (message?.changes ?? []).filter((c) => c.id === input.change);
+  const picked = all ? (message?.changes ?? []).filter((c) => c.status === 'proposed' && c.kind !== 'saving') : (message?.changes ?? []).filter((c) => c.id === input.change);
   if (!message || (!all && !picked.length)) throw new HttpError(404, 'No such change in this chat');
   if (!all && picked[0]!.status !== 'proposed') throw new HttpError(409, `This change was ${picked[0]!.status} already`);
   const at = ctx.now().toISOString();
@@ -530,7 +722,7 @@ export const actOnChatChange: Handler = async (req, ctx) => {
     let created: string | null = null;
     if (input.action === 'apply') {
       try {
-        created = await applyChange(ctx, found.project, change, at);
+        created = await applyChange(ctx, found.project, change, at, owner.login);
       } catch (e) {
         if (!all) throw e;
         failed.push({ change: change.id, title: change.kind === 'loop-instructions' ? change.loopName : change.title, reason: (e as Error).message });
@@ -541,9 +733,17 @@ export const actOnChatChange: Handler = async (req, ctx) => {
     installMade.delete(change.id);
     done.push({ ...change, status: input.action === 'apply' ? 'applied' : 'dismissed', doneAt: at, doneBy: owner.login, ...(created ? { created } : {}), ...(install ? { install } : {}) } as ChatChange);
   }
+  // A task just added gives its cheaper ways their key; one way picked, the task's others are off.
+  const after = (c: ChatChange): ChatChange => {
+    const acted = done.find((d) => d.id === c.id);
+    if (acted || c.kind !== 'saving' || c.status !== 'proposed') return acted ?? c;
+    if (done.some((d) => d.kind === 'saving' && d.status === 'applied' && d.key === c.key)) return { ...c, status: 'dismissed', doneAt: at, doneBy: owner.login };
+    const made = done.find((d) => d.id === c.newTask);
+    return made?.kind === 'task' && made.created ? { ...c, key: made.created } : c;
+  };
   const next: ChatThread = {
     ...thread,
-    messages: thread.messages.map((m) => (m.id === message.id ? { ...m, changes: m.changes!.map((c) => done.find((d) => d.id === c.id) ?? c) } : m)),
+    messages: thread.messages.map((m) => (m.id === message.id ? { ...m, changes: m.changes!.map(after) } : m)),
   };
   if (done.length) await ctx.store.putTaskProject(withThread(found, next));
   return ok({ thread: next, change: done.at(-1) ?? null, ...(all ? { done, failed } : {}) } satisfies ChatChangeResponse);
@@ -677,19 +877,10 @@ interface Dispatched {
 
 /**
  * Adds the question to the thread and sends it: to a PC's inbox, or to wait for the cloud (the page asks
- * POST /chat/cloud). Throws when nothing can answer it. Saves nothing: the caller does.
+ * POST /chat/cloud). Its answer covers the messages in `also` too. Throws when nothing can answer it. Saves nothing: the caller does.
  */
-async function dispatch(ctx: Ctx, project: string, thread: ChatThread, question: ChatMessage, where: ChatWhere, alongside = false): Promise<Dispatched> {
-  const sent = await dispatchFirst(ctx, project, thread, question, where);
-  if (!alongside) return sent;
-  // Sent while another waits: it waits beside it, and the session that answered last stays the one a follow-up resumes.
-  return {
-    ...sent,
-    thread: { ...sent.thread, pending: thread.pending, alongside: [...(thread.alongside ?? []), sent.thread.pending!], failed: thread.failed, sessionId: thread.sessionId, machine: thread.machine },
-  };
-}
-
-async function dispatchFirst(ctx: Ctx, project: string, thread: ChatThread, question: ChatMessage, where: ChatWhere): Promise<Dispatched> {
+async function dispatch(ctx: Ctx, project: string, thread: ChatThread, question: ChatMessage, where: ChatWhere, also: string[] = []): Promise<Dispatched> {
+  const joined = also.length ? { also } : {};
   const now = ctx.now();
   const at = now.toISOString();
   const agent = where === 'cloud' ? null : await answerer(ctx, project, thread.machine);
@@ -704,7 +895,7 @@ async function dispatchFirst(ctx: Ctx, project: string, thread: ChatThread, ques
       thread: {
         ...thread,
         messages: [...thread.messages, question],
-        pending: { question: question.id, askedAt: at, machine: CHAT_CLOUD, agentId: '', messageId: '', startedAt: null, cloud: true },
+        pending: { question: question.id, ...joined, askedAt: at, machine: CHAT_CLOUD, agentId: '', messageId: '', startedAt: null, cloud: true },
         failed: null,
         updatedAt: at,
         sessionId: null,
@@ -735,7 +926,7 @@ async function dispatchFirst(ctx: Ctx, project: string, thread: ChatThread, ques
     thread: {
       ...thread,
       messages: [...thread.messages, question],
-      pending: { question: question.id, askedAt: at, machine: agent.machine, agentId: agent.id, messageId: message.id, startedAt: null },
+      pending: { question: question.id, ...joined, askedAt: at, machine: agent.machine, agentId: agent.id, messageId: message.id, startedAt: null },
       failed: null,
       updatedAt: at,
       ...(samePc ? {} : { sessionId: null, machine: null }),
@@ -746,37 +937,76 @@ async function dispatchFirst(ctx: Ctx, project: string, thread: ChatThread, ques
   };
 }
 
-/** The queued messages as one question, the latest's "where" for all. */
-function fromQueue(queue: ChatQueued[]): { question: ChatMessage; where: ChatWhere } | null {
+/** The queued messages as one question, the latest's "where" for all; `spent` are those whose stored texts it replaces. */
+async function fromQueue(ctx: Ctx, project: string, queue: ChatQueued[]): Promise<{ question: ChatMessage; where: ChatWhere; spent: Kept[] } | null> {
   const last = queue.at(-1);
   if (!last) return null;
-  const text = queue.map((q) => q.text).filter(Boolean).join('\n\n').slice(0, CHAT_LIMITS.questionLength * 2);
+  const alone = queue.length === 1;
+  const kept: Kept = alone
+    ? { text: last.text, ...(last.long ? { long: last.long } : {}) }
+    : await keepText(ctx, project, (await Promise.all(queue.map((q) => wholeText(ctx, project, q)))).filter(Boolean).join('\n\n'));
   const media = queue.flatMap((q) => q.media ?? []);
-  return { question: { id: randomUUID().slice(0, 8), role: 'user', text, at: last.at, by: last.by, ...(media.length ? { media } : {}) }, where: last.where };
+  return { question: { id: randomUUID().slice(0, 8), role: 'user', ...kept, at: last.at, by: last.by, ...(media.length ? { media } : {}) }, where: last.where, spent: alone ? [] : queue };
 }
 
-/** The thread, its question settled: with the queue sent as the next question, if it has one. Saves it. */
-async function saveAndDrain(ctx: Ctx, found: TaskProject, thread: ChatThread): Promise<ChatThread> {
-  const next = fromQueue(thread.pending ? [] : (thread.queue ?? []));
-  if (!next) {
-    await ctx.store.putTaskProject(withThread(found, thread));
-    return thread;
-  }
-  const emptied = { ...thread, queue: [] };
-  let sent: Dispatched;
-  try {
-    sent = await dispatch(ctx, found.project, emptied, next.question, next.where);
-  } catch (e) {
-    const failed = { ...emptied, messages: [...emptied.messages, next.question], failed: (e as Error).message, updatedAt: ctx.now().toISOString() };
-    await ctx.store.putTaskProject(withThread(found, failed));
-    return failed;
-  }
-  await ctx.store.putTaskProject(withThread(found, sent.thread));
-  if (sent.message) await ctx.store.putMessage(sent.message);
-  return sent.thread;
+/** Saves `next` in place of the thread as it was read. False, with nothing saved, when the thread changed since. */
+async function replaceThread(ctx: Ctx, project: string, was: ChatThread, next: ChatThread): Promise<boolean> {
+  const before = JSON.stringify(was);
+  return !!(await ctx.store.updateTaskProject(taskProjectId(project), (p) =>
+    JSON.stringify((p.chats ?? []).find((t) => t.id === was.id)) === before ? withThread(p, next) : null,
+  ));
 }
 
-/** POST /api/v1/chat {"project","thread"?,"text"}: the person asks; the question goes to a PC's inbox, or the cloud. While one waits, it's queued. */
+/** How often a chat's save starts over because the person changed the chat meanwhile. */
+const SAVE_ATTEMPTS = 8;
+
+/** Runs `attempt` until it saves: it returns undefined when the chat changed under it. */
+async function untilSaved<T>(attempt: () => Promise<T | undefined>): Promise<T> {
+  for (let i = 0; i < SAVE_ATTEMPTS; i++) {
+    const saved = await attempt();
+    if (saved !== undefined) return saved;
+  }
+  throw new HttpError(409, 'The chat keeps changing: try again');
+}
+
+/**
+ * Settles the thread's question with `change`, sends the queue as the next question if it has one, and saves it.
+ * It works on the thread as it is at the save, so a message taken out of the queue meanwhile stays out. Null when
+ * the thread is gone or `change` says there's nothing to do.
+ */
+async function saveAndDrain(ctx: Ctx, project: string, id: string, change: (now: ChatThread) => ChatThread | null): Promise<ChatThread | null> {
+  return untilSaved(async () => {
+    const was = ((await projectOf(ctx, project)).chats ?? []).find((t) => t.id === id);
+    const thread = was ? change(was) : null;
+    if (!was || !thread) return null;
+    const next = await fromQueue(ctx, project, thread.pending ? [] : (thread.queue ?? []));
+    if (!next) return (await replaceThread(ctx, project, was, thread)) ? thread : undefined;
+    const emptied = { ...thread, queue: [] };
+    let sent: Pick<Dispatched, 'thread' | 'message'>;
+    try {
+      sent = await dispatch(ctx, project, emptied, next.question, next.where);
+    } catch (e) {
+      sent = { thread: { ...emptied, messages: [...emptied.messages, next.question], failed: (e as Error).message, updatedAt: ctx.now().toISOString() }, message: null };
+    }
+    if (!(await replaceThread(ctx, project, was, sent.thread))) {
+      // The joined text was stored for this try only.
+      if (next.spent.length) await dropTexts(ctx, project, [next.question]);
+      return undefined;
+    }
+    if (sent.message) await ctx.store.putMessage(sent.message);
+    await dropTexts(ctx, project, next.spent);
+    return sent.thread;
+  });
+}
+
+/**
+ * The thread with its waiting question put aside, for one that joins it: the answer starts over with every message, and the one
+ * under way is dropped when it comes. A session already at work may still be writing to its conversation, so the new one starts
+ * fresh, from the chat so far.
+ */
+const startingOver = (t: ChatThread): ChatThread => ({ ...t, pending: null, alongside: [], ...(chatWaiting(t).some((p) => p.startedAt) ? { sessionId: null } : {}) });
+
+/** POST /api/v1/chat {"project","thread"?,"text"}: the person asks; the question goes to a PC's inbox, or the cloud. While one waits, it's queued, or with send "now" joins it. */
 export const askChat: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const raw = (readJson(req, MAX_BODY) ?? {}) as Record<string, unknown>;
@@ -795,27 +1025,35 @@ export const askChat: Handler = async (req, ctx) => {
   const thread: ChatThread = input.thread
     ? { ...settle(threadOr404(found, input.thread), now.getTime()), seenAt: at }
     : { id: randomUUID().slice(0, 8), title: chatTitle(input.text || (media.length > 1 ? 'Pictures' : 'A picture')), by: owner.login, createdAt: at, updatedAt: at, seenAt: at, messages: [], pending: null, failed: null, sessionId: null, machine: null };
-  const text = maskSecrets(input.text);
+  const kept = await keepText(ctx, found.project, maskSecrets(input.text));
+  // Not sent after all: its stored text goes too.
+  const unsent = (...texts: Kept[]) => async (e: unknown): Promise<never> => {
+    await dropTexts(ctx, found.project, texts);
+    throw e;
+  };
   const where = input.where ?? 'auto';
   if (thread.pending && raw.send === 'now') {
-    if ((thread.alongside ?? []).length >= CHAT_LIMITS.alongside) throw new HttpError(409, `${CHAT_LIMITS.alongside + 1} questions are waiting already: wait for an answer, or queue this one`);
-    const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', text, at, by: owner.login, ...(media.length ? { media } : {}) };
-    const sent = await dispatch(ctx, found.project, thread, question, where, true);
+    const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', ...kept, at, by: owner.login, ...(media.length ? { media } : {}) };
+    const waiting = chatWaiting(thread);
+    const sent = await dispatch(ctx, found.project, startingOver(thread), question, where, unanswered(thread)).catch(unsent(kept));
+    await callOff(ctx, thread, at, 'Asked again with a message sent after it');
     await ctx.store.putTaskProject(withThread(found, sent.thread));
     if (sent.message) await ctx.store.putMessage(sent.message);
-    return ok({ thread: sent.thread, delivery: `Sent now, answered alongside the question waiting. ${sent.delivery}`, ...(sent.cloud ? { cloud: true } : {}) } satisfies ChatAskResponse, 201);
+    await dropPartial(ctx, found.project, waiting.map((p) => p.question));
+    return ok({ thread: sent.thread, delivery: `Sent now: one answer covers it and what was waiting. ${sent.delivery}`, ...(sent.cloud ? { cloud: true } : {}) } satisfies ChatAskResponse, 201);
   }
   if (thread.pending) {
     const queue = thread.queue ?? [];
-    if (queue.length >= CHAT_LIMITS.queued) throw new HttpError(409, `${CHAT_LIMITS.queued} messages are queued already: wait for the answer, or stop it`);
-    const queued: ChatThread = { ...thread, queue: [...queue, { id: randomUUID().slice(0, 8), text, at, by: owner.login, where, ...(media.length ? { media } : {}) }], updatedAt: at };
+    if (queue.length >= CHAT_LIMITS.queued) return unsent(kept)(new HttpError(409, `${CHAT_LIMITS.queued} messages are queued already: wait for the answer, or stop it`));
+    const queued: ChatThread = { ...thread, queue: [...queue, { id: randomUUID().slice(0, 8), ...kept, at, by: owner.login, where, ...(media.length ? { media } : {}) }], updatedAt: at };
     await ctx.store.putTaskProject(withThread(found, queued));
     return ok({ thread: queued, delivery: 'Queued: it goes out when the answer comes.', queued: true } satisfies ChatAskResponse, 201);
   }
   // Anything still queued (its question failed meanwhile) goes out with this one.
-  const all = fromQueue([...(thread.queue ?? []), { id: '', text, at, by: owner.login, where, ...(media.length ? { media } : {}) }])!;
-  const sent = await dispatch(ctx, found.project, { ...thread, queue: [] }, all.question, where);
+  const all = (await fromQueue(ctx, found.project, [...(thread.queue ?? []), { id: '', ...kept, at, by: owner.login, where, ...(media.length ? { media } : {}) }]))!;
+  const sent = await dispatch(ctx, found.project, { ...thread, queue: [] }, all.question, where).catch(unsent(kept, all.question));
   await ctx.store.putTaskProject(withThread(found, sent.thread));
+  await dropTexts(ctx, found.project, all.spent);
   if (sent.message) await ctx.store.putMessage(sent.message);
   return ok({ thread: sent.thread, delivery: sent.delivery, ...(sent.cloud ? { cloud: true } : {}) } satisfies ChatAskResponse, 201);
 };
@@ -830,11 +1068,11 @@ function stopped(thread: ChatThread, at: string): ChatThread {
 }
 
 /** The inbox message carrying a question no PC picked up yet is called off. */
-async function callOff(ctx: Ctx, thread: ChatThread, at: string): Promise<void> {
+async function callOff(ctx: Ctx, thread: ChatThread, at: string, reason = 'Stopped on the Chat tab'): Promise<void> {
   for (const p of chatWaiting(thread)) {
     if (!p.messageId || p.startedAt) continue;
     const m = await ctx.store.getMessage(p.machine, p.messageId);
-    if (m?.status === 'pending') await ctx.store.putMessage({ ...m, status: 'failed', doneAt: at, reason: 'Stopped on the Chat tab' });
+    if (m?.status === 'pending') await ctx.store.putMessage({ ...m, status: 'failed', doneAt: at, reason });
   }
 }
 
@@ -846,11 +1084,12 @@ export const stopChat: Handler = async (req, ctx) => {
   const thread = threadOr404(found, str(raw, 'thread', 64));
   const at = ctx.now().toISOString();
   await callOff(ctx, thread, at);
-  const queued = (thread.queue ?? []).map((q) => q.text).filter(Boolean);
+  const queued = (await Promise.all((thread.queue ?? []).map((q) => wholeText(ctx, found.project, q)))).filter(Boolean);
   const queuedMedia = (thread.queue ?? []).flatMap((q) => q.media ?? []);
   // Its pictures stay on the thread, so the page can still show them and send them again.
   const next: ChatThread = { ...stopped(thread, at), queue: [], ...(queuedMedia.length ? { held: [...(thread.held ?? []), ...queuedMedia].slice(-CHAT_LIMITS.pictures * 2) } : {}) };
   await ctx.store.putTaskProject(withThread(found, next));
+  await dropTexts(ctx, found.project, thread.queue ?? []);
   return ok({ thread: next, queued, ...(queuedMedia.length ? { queuedMedia } : {}) } satisfies ChatStopResponse);
 };
 
@@ -863,7 +1102,7 @@ export const seenChat: Handler = async (req, ctx) => {
   if (!chatUnread(thread)) return ok({ thread });
   // Not updatedAt: reading changes nothing in the chat itself.
   const next: ChatThread = { ...thread, seenAt: ctx.now().toISOString() };
-  await ctx.store.putTaskProject({ ...found, chats: (found.chats ?? []).map((t) => (t.id === next.id ? next : t)) });
+  await ctx.store.updateTaskProject(found.id, (p) => ({ ...p, chats: (p.chats ?? []).map((t) => (t.id === next.id ? { ...t, seenAt: next.seenAt } : t)) }));
   return ok({ thread: next });
 };
 
@@ -886,11 +1125,49 @@ export const unqueueChat: Handler = async (req, ctx) => {
   requireOwnerWrite(req, ctx);
   const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
   const found = await projectOf(ctx, str(raw, 'project', 200));
-  const thread = threadOr404(found, str(raw, 'thread', 64));
+  const threadId = str(raw, 'thread', 64);
+  threadOr404(found, threadId);
   const id = str(raw, 'id', 64);
-  const next = { ...thread, queue: (thread.queue ?? []).filter((q) => q.id !== id) };
-  await ctx.store.putTaskProject(withThread(found, next));
-  return ok({ thread: next });
+  let taken: Kept | undefined;
+  let next: ChatThread | undefined;
+  await ctx.store.updateTaskProject(found.id, (p) => {
+    const thread = threadOr404(p, threadId);
+    taken = queuedOr409(thread, id);
+    next = { ...thread, queue: thread.queue!.filter((q) => q.id !== id) };
+    return withThread(p, next);
+  });
+  await dropTexts(ctx, found.project, [taken!]);
+  return ok({ thread: next! });
+};
+
+function queuedOr409(thread: ChatThread, id: string): ChatQueued {
+  const q = (thread.queue ?? []).find((x) => x.id === id);
+  if (!q) throw new HttpError(409, 'That message isn’t in the queue anymore: it went out, or was taken out');
+  return q;
+}
+
+/** POST /api/v1/chat/send-queued {"project","thread","id"}: a queued message goes out now, joining the question waiting; the rest stay queued. */
+export const sendQueuedChat: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
+  const { project } = await projectOf(ctx, str(raw, 'project', 200));
+  const threadId = str(raw, 'thread', 64);
+  const id = str(raw, 'id', 64);
+  const { was, sent, at } = await untilSaved(async () => {
+    const now = ctx.now();
+    const at = now.toISOString();
+    const was = threadOr404(await projectOf(ctx, project), threadId);
+    const { where, ...q } = queuedOr409(was, id);
+    const thread = settle(was, now.getTime());
+    const base: ChatThread = { ...startingOver(thread), queue: thread.queue!.filter((x) => x.id !== id), seenAt: at };
+    const question: ChatMessage = { ...q, id: randomUUID().slice(0, 8), role: 'user', at, by: owner.login };
+    const sent = await dispatch(ctx, project, base, question, where, unanswered(thread));
+    return (await replaceThread(ctx, project, was, sent.thread)) ? { was, sent, at } : undefined;
+  });
+  await callOff(ctx, was, at, 'Asked again with a message sent after it');
+  if (sent.message) await ctx.store.putMessage(sent.message);
+  await dropPartial(ctx, project, chatWaiting(was).map((p) => p.question));
+  return ok({ thread: sent.thread, delivery: sent.delivery, ...(sent.cloud ? { cloud: true } : {}) } satisfies ChatAskResponse, 201);
 };
 
 /**
@@ -928,9 +1205,17 @@ export const editChat: Handler = async (req, ctx) => {
     // The pictures of what's dropped stay servable until the thread goes.
     held: [...(thread.held ?? []), ...thread.messages.slice(index).flatMap((m) => m.media ?? [])].filter((m) => !media.some((x) => x.id === m.id)).slice(-CHAT_LIMITS.pictures * 4),
   };
-  const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', text: maskSecrets(input.text), at, by: owner.login, ...(media.length ? { media } : {}) };
-  const sent = await dispatch(ctx, found.project, back, question, input.where ?? 'auto');
+  const kept = await keepText(ctx, found.project, maskSecrets(input.text));
+  const question: ChatMessage = { id: randomUUID().slice(0, 8), role: 'user', ...kept, at, by: owner.login, ...(media.length ? { media } : {}) };
+  // Rewritten while it waited together with earlier messages: the answer still covers those.
+  const waited = unanswered(thread);
+  const also = waited.includes(input.message) ? waited.filter((id) => back.messages.some((m) => m.id === id)) : [];
+  const sent = await dispatch(ctx, found.project, back, question, input.where ?? 'auto', also).catch(async (e: unknown) => {
+    await dropTexts(ctx, found.project, [kept]);
+    throw e;
+  });
   await ctx.store.putTaskProject(withThread(found, sent.thread));
+  await dropTexts(ctx, found.project, [...thread.messages.slice(index), ...(thread.queue ?? [])]);
   if (sent.message) await ctx.store.putMessage(sent.message);
   return ok({ thread: sent.thread, delivery: sent.delivery, ...(sent.cloud ? { cloud: true } : {}) } satisfies ChatAskResponse);
 };
@@ -944,6 +1229,7 @@ export const deleteChat: Handler = async (req, ctx) => {
   const gone = threadOr404(found, id);
   await ctx.store.putTaskProject({ ...found, chats: (found.chats ?? []).filter((t) => t.id !== id), updatedAt: ctx.now().toISOString() });
   await dropMedia(ctx, mediaOwner(found.project), allMedia({ ...found, chats: [gone] }));
+  await dropTexts(ctx, found.project, [...gone.messages, ...(gone.queue ?? [])]);
   await dropPartial(ctx, found.project, chatWaiting(gone).map((p) => p.question));
   return ok({ ok: true });
 };
@@ -959,8 +1245,9 @@ export const answerCloud: Handler = async (req, ctx) => {
   const p = asked ? waitingFor(thread, asked) : thread.pending;
   if (!p?.cloud) throw new HttpError(409, 'This chat has no question waiting in the cloud');
   if (p.startedAt) throw new HttpError(409, 'The cloud is already answering this question');
-  const question = thread.messages.find((m) => m.id === p.question);
-  if (!question) throw new HttpError(409, 'The question waiting is gone');
+  const asks = await askedInFull(ctx, found.project, thread, p);
+  if (!asks) throw new HttpError(409, 'The question waiting is gone');
+  const { question } = asks;
   const key = await cloudKey(ctx);
   const started = ctx.now();
   await ctx.store.putTaskProject(withThread(found, withWaiting(thread, p.question, { startedAt: started.toISOString() })));
@@ -968,36 +1255,32 @@ export const answerCloud: Handler = async (req, ctx) => {
   if (!key) reply = { text: null, failed: 'The cloud needs an API key: set one in Settings on the Chat tab' };
   else {
     const settings = await chatSettings(ctx);
-    const extra = await questionContext(ctx, found.project, thread, question);
-    const facts = (await promptFacts(ctx, found.project, settings, started.getTime())) + extra.text;
+    const extra = await questionContext(ctx, found.project, asks.thread, question);
+    const facts = (await promptFacts(ctx, found.project, settings, started.getTime(), aboutStores(settings, asks.thread, question))) + extra.text;
     const { pictures, note } = await cloudPictures(ctx, extra.pictures);
     const soFar = throttledText((now) => {
       const { text, steps } = JSON.parse(now) as { text: string; steps: ChatStep[] };
       return putPartial(ctx, found.project, question.id, text, !text && steps.length ? 'Thinking' : null, steps);
     });
     try {
-      reply = await chatCloud.ask(key.key, chatPrompt(found.project, thread, question, facts, false, started.toISOString(), true, settings) + note, can(settings, 'loop-instructions'), pictures, (text, steps) => soFar.push(JSON.stringify({ text, steps })));
+      reply = await chatCloud.ask(key.key, chatPrompt(found.project, asks.thread, question, facts, false, started.toISOString(), true, settings) + note, can(settings, 'loop-instructions'), pictures, (text, steps) => soFar.push(JSON.stringify({ text, steps })));
     } finally {
       await soFar.stop();
     }
   }
   // The thread as it is now: the person may have deleted it meanwhile.
-  const now = await projectOf(ctx, found.project);
-  const current = (now.chats ?? []).find((t) => t.id === thread.id);
-  if (!current || !waitingFor(current, question.id)) {
+  const current = async () => ((await projectOf(ctx, found.project)).chats ?? []).find((t) => t.id === thread.id) ?? null;
+  const still = await current();
+  if (!still || !waitingFor(still, question.id)) {
     await dropPartial(ctx, found.project, [question.id]);
-    return ok({ ok: true, thread: current ?? null });
+    return ok({ ok: true, thread: still });
   }
   const at = ctx.now().toISOString();
-  let next: ChatThread;
-  if (reply.text) {
-    const seconds = Math.round((ctx.now().getTime() - started.getTime()) / 1000);
-    const answer = await answerMessage(ctx, found.project, reply.text, { machine: CHAT_CLOUD, seconds });
-    next = done(current, question.id, answer, null, at);
-  } else {
-    next = done(current, question.id, null, maskSecrets(reply.failed ?? 'The cloud gave no answer'), at);
-  }
-  const saved = await saveAndDrain(ctx, now, next);
+  const seconds = Math.round((ctx.now().getTime() - started.getTime()) / 1000);
+  const answer = reply.text ? await answerMessage(ctx, found.project, reply.text, { machine: CHAT_CLOUD, seconds }) : null;
+  const failed = answer ? null : maskSecrets(reply.failed ?? 'The cloud gave no answer');
+  const saved =
+    (await saveAndDrain(ctx, found.project, thread.id, (t) => (waitingFor(t, question.id) ? done(t, question.id, answer, failed, at) : null))) ?? (await current());
   // Only once the answer is saved: the page shows the text so far until the answer takes its place.
   await dropPartial(ctx, found.project, [question.id]);
   return ok({ ok: true, thread: saved });
@@ -1016,14 +1299,13 @@ export const setChatKey: Handler = async (req, ctx) => {
 /** agentctl said whether it started a session for a chat question (from POST /inbox/ack). */
 export async function chatPickedUp(ctx: Ctx, m: AgentMessage): Promise<void> {
   if (!m.chat) return;
-  const found = await projectOf(ctx, m.chat.project);
-  const thread = (found.chats ?? []).find((t) => t.id === m.chat!.thread);
-  const p = thread ? chatWaiting(thread).find((x) => x.messageId === m.id) : null;
-  if (!thread || !p) return;
+  const { project } = await projectOf(ctx, m.chat.project);
   const at = ctx.now().toISOString();
-  const next: ChatThread =
-    m.status === 'delivered' ? withWaiting(thread, p.question, { startedAt: at }) : done(thread, p.question, null, `${m.machine} couldn't answer: ${m.reason ?? 'no reason given'}`, at);
-  await saveAndDrain(ctx, found, next);
+  await saveAndDrain(ctx, project, m.chat.thread, (thread) => {
+    const p = chatWaiting(thread).find((x) => x.messageId === m.id);
+    if (!p) return null;
+    return m.status === 'delivered' ? withWaiting(thread, p.question, { startedAt: at }) : done(thread, p.question, null, `${m.machine} couldn't answer: ${m.reason ?? 'no reason given'}`, at);
+  });
 }
 
 const RULES =
@@ -1057,7 +1339,10 @@ const LOOP_INSTRUCTIONS_RULE =
 const changesNote = (m: ChatMessage) =>
   (m.changes ?? [])
     .map((c) => {
-      const what = c.kind === 'connector' ? `adding ${c.title}${c.project ? ` to ${c.project}` : ' for every session'}` : c.kind === 'loop-instructions' ? `new instructions for [[loop:${c.loop}]]` : c.key ? `a change to [[task:${c.key}]]` : `a new task, "${c.title}"${c.created ? ` (now [[task:${c.created}]])` : ''}`;
+      if (c.kind === 'saving') {
+        return `\n(You offered a cheaper way for ${c.key ? `[[task:${c.key}]]` : `"${c.taskTitle}"`}, "${c.title}", effort ${c.from} to ${c.to}: ${c.status === 'applied' ? 'the person picked it, and the task says so' : 'not picked'}.)`;
+      }
+      const what = c.kind === 'store' ? `a ${c.title}` : c.kind === 'connector' ? `adding ${c.title}${c.project ? ` to ${c.project}` : ' for every session'}` : c.kind === 'loop-instructions' ? `new instructions for [[loop:${c.loop}]]` : c.key ? `a change to [[task:${c.key}]]${c.fields.points ? `, its effort from ${c.before?.points ?? 'none'} to ${c.fields.points}` : ''}` : `a new task, "${c.title}"${c.fields.points ? `, effort ${c.fields.points}` : ''}${c.created ? ` (now [[task:${c.created}]])` : ''}`;
       return `\n(You proposed ${what}: ${c.status === 'proposed' ? 'not applied yet' : c.status}.)`;
     })
     .join('');
@@ -1069,7 +1354,36 @@ const TASKS_RULE =
   `"group", "loop" (a loop's name, for the loop that should work it), "points" (${TASK_POINTS.join(', ')}), "type" (${WORK_TYPES.join(', ')})}. ` +
   `To change one: {"key": "T-12", and only the fields that change: "title", "status" (${TASK_STATUSES.join(', ')}), "priority", "group", "loop", "points", "type", "note", ` +
   `or "bodyAppend": text added to its description}. You see only the descriptions of tasks the question names, so never replace one: add to it with bodyAppend. ` +
-  `Each block is applied only when the person clicks Apply: say it's ready to apply, not that it's done.`;
+  `Each block is done as soon as your answer comes, with nothing for the person to click: say you added or changed it, not that it's ready to apply.`;
+
+/** Effort said in the open: what work costs, cheaper ways, and every rise. The person often can't see how big a request is. */
+const EFFORT_RULE =
+  `- Be open about effort. The scale: ${TASK_POINTS.map((p) => `${p} (${TASK_POINTS_ABOUT[p]})`).join('; ')}. ` +
+  `Whenever you suggest, add or change a task, or the person asks for something that is work, say its effort in your answer, not only in a block. ` +
+  `A few words can hide a lot of work ("just use another background" can mean recording every area again): when it's bigger than their words suggest, say so first, and why.\n` +
+  `- At 8 or more, also say about how many hours of work it is, and offer one or two cheaper ways with the effort of each: something that exists already, fewer places, a smaller first version. ` +
+  `Such as: "Recording it all again is a 21, about 100 hours. The screenshots we have might do, and that's a 5." Say which you'd pick.\n` +
+  `- When a change makes a task bigger, start your answer with the jump, how many hours it adds and why: "This takes T-12 from a 3 to a 21: about 100 more hours of work, because every area is recorded again." ` +
+  `Then the cheaper way, if there is one. Never raise a task's effort without saying so. Say it in a few words when it gets smaller too.\n` +
+  `- Hours are your rough estimate: count the parts and the time each takes, with the waiting (recordings, renders, builds, test runs), and say "about". If you can't tell, say what it depends on.\n` +
+  `- Every new task's block has "points", and a change that makes a task bigger or smaller has its new "points".`;
+
+/** With tasks on: a cheaper way comes as a block the page shows with a button. */
+const SAVING_RULE =
+  `- Give each cheaper way for a task as a block too, after the task's own if it has one: a line [[change:saving]], one JSON object, and a line [[/change]]: ` +
+  `{"task": "T-12" (or the exact title of a task this answer adds), "title": "<the idea in under 8 words: Use the backgrounds we have>", ` +
+  `"idea": "<one to three sentences: what is done instead, and what is given up>", "points": <the task's effort done this way, lower than now>}. ` +
+  `The page shows it as a small card with a button that takes the task's effort down (8 to 3). Pressing it approves the plan and puts it in the task, ` +
+  `so don't change the task to the cheaper way yourself unless they say so in words. Two at most for a task, and only ones you'd stand behind. ` +
+  `In your answer, name the idea in a line and leave the details to the card.`;
+
+/** The tasks rule with "Auto-add tasks" on: the chat is asked to add tasks unprompted. */
+const AUTO_TASKS_RULE = TASKS_RULE.replace(
+  /Do it only when they ask, or agree to one you suggested\. /,
+  `The person also turned on "Auto-add tasks": add a task whenever the chat turns up work worth doing (a bug, an idea, a follow-up, ` +
+    `something they say they want, a step an answer of yours says is missing), without waiting to be asked. Don't add one that's on the ` +
+    `Tasks tab already (change that one instead, or name it), and keep each to one piece of work. Change existing tasks only when they ask, or agree to it. `,
+);
 
 const CONNECTORS_RULE =
   `- You may add skills, plugins and MCP servers (the Connectors tab): the person turned that on. Propose one when they ask, or when the work ` +
@@ -1082,6 +1396,27 @@ const CONNECTORS_RULE =
   `Add "forProject": false for one every session on the PCs should have; by default it's for this project (a skill goes into its repo by a task). ` +
   `Name only plugins and packages you know exist. Each is added only when the person clicks Apply: say it's ready to apply, not that it's done.`;
 
+/** Guides the person through a store's release profile, a step at a time. */
+const STORES_RULE =
+  `- You may set up a release profile for Steam or the Epic Games Store (the panels on the Releases tab). When the person asks for one, guide them: one step a message, ` +
+  `say where to click, and wait for their answer. Skip what "Store releases" below shows is done. If they didn't say which store, ask. You can't see or do anything in Steam or Epic yourself.\n` +
+  `  Steam, in order: (1) the app ID, the number in its store or Steamworks address; (2) in Steamworks, under SteamPipe, Builds: a branch named staging with a password; ` +
+  `(3) the publisher key: in Steamworks, Users & Permissions, Manage Groups, a Web API key, then they run ./scripts/set-steam-key.ps1 in the Agent Manager Delux repo, which asks for it; ` +
+  `(4) the SteamID (17 digits, starting 7656119) of the account that approves releases on its phone, which needs the Edit App and Publish permissions. ` +
+  `The key isn't needed to save the profile, only to promote. Then end your answer with a block: a line [[change:store]], ` +
+  `{"store": "steam", "appId": 480, "steamId": "<17 digits, in quotes>", "stagingBranch": "staging"}, and a line [[/change]]. ` +
+  `Once it's applied, tell them to open Steam settings on the Releases tab and turn on Allow promotions: that's theirs to do, never yours. ` +
+  `A build then goes to players with Promote to production.\n` +
+  `  Epic, in order: (1) the game's page in the Dev Portal, a link starting https://dev.epicgames.com/; (2) its store page, starting https://store.epicgames.com/, if it has one yet. ` +
+  `The block's JSON: {"store": "epic", "portalUrl": "...", "storeUrl": "..." or null}. ` +
+  `Say plainly that Epic has no one-click promote: they push a build to Stage in its portal, Epic's team reviews it, they push it to Live, and then they mark it live on the Releases tab.\n` +
+  `  Never ask for a key, secret or password, in chat or in a block. If they paste one, don't repeat it: tell them to revoke it and make a new one. ` +
+  `Use only values they gave you or that are listed below: never make one up.\n` +
+  `  The game's agents need an upload step too. Steam: upload each build with SteamPipe, set it live on the staging branch, and put the release's exact version in the build's description. ` +
+  `Epic: upload with BuildPatchTool to the Dev sandbox, with the release's exact version as BuildVersion, and its client secret in an environment variable on the build PC. ` +
+  `When the profile is proposed, add a task for that if you may add tasks and none is there; otherwise offer the text for one.\n` +
+  `  The profile is saved only when the person clicks Apply: say it's ready to apply, not that it's done.`;
+
 /** For a capability that's off: what to say when the person asks for it. */
 const OFF_RULE = (what: string, setting: string) =>
   `- If the person asks you to ${what}, say you can once they turn on "${setting}" in Settings on the Chat tab, then ask again.`;
@@ -1089,29 +1424,36 @@ const OFF_RULE = (what: string, setting: string) =>
 const NO_TOOLS_RULE =
   `- Make a change only with a [[change:...]] block: don't edit files, run agentctl or try any other way, which you can't from here.`;
 
+const tasksRule = (s: ChatSettings) => (s.autoTasks ? AUTO_TASKS_RULE : can(s, 'tasks') ? TASKS_RULE : '');
+
 /** The rules a chat answers by: with a line for each capability, on or off. */
-function chatRules(cloud: boolean, settings: ChatSettings): string {
+function chatRules(cloud: boolean, settings: ChatSettings, stores: boolean): string {
   const lines = [cloud ? CLOUD_RULES : RULES];
   lines.push(can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : OFF_RULE("change a loop's instructions", CHAT_CAPABILITY_INFO['loop-instructions'].title));
-  lines.push(can(settings, 'tasks') ? TASKS_RULE : OFF_RULE('add or change tasks', CHAT_CAPABILITY_INFO.tasks.title));
+  lines.push(tasksRule(settings) || OFF_RULE('add or change tasks', CHAT_CAPABILITY_INFO.tasks.title));
+  lines.push(EFFORT_RULE);
+  if (tasksRule(settings)) lines.push(SAVING_RULE);
   lines.push(can(settings, 'connectors') ? CONNECTORS_RULE : OFF_RULE('add a skill, a plugin or an MCP server', CHAT_CAPABILITY_INFO.connectors.title));
+  if (stores) lines.push(STORES_RULE);
+  else if (!can(settings, 'stores')) lines.push(OFF_RULE('set up a Steam or Epic release profile', CHAT_CAPABILITY_INFO.stores.title));
   if (CHAT_CAPABILITIES.some((c) => can(settings, c))) lines.push(NO_TOOLS_RULE);
   return lines.join('\n');
 }
 
 /** The rules for the capabilities on, for a resumed session (it had the rules from its start, maybe with others on). */
-function capabilityRules(settings: ChatSettings): string {
-  const lines = [can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : '', can(settings, 'tasks') ? TASKS_RULE : '', can(settings, 'connectors') ? CONNECTORS_RULE : ''].filter(Boolean);
+function capabilityRules(settings: ChatSettings, stores: boolean): string {
+  const lines = [can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : '', tasksRule(settings), tasksRule(settings) && `${EFFORT_RULE}\n${SAVING_RULE}`, can(settings, 'connectors') ? CONNECTORS_RULE : '', stores ? STORES_RULE : ''].filter(Boolean);
   return lines.length ? `## Rules now (these replace any earlier ones about changes)\n${[...lines, NO_TOOLS_RULE].join('\n')}\n\n` : '';
 }
 
 /** What the session is asked: who it is, the rules, the state now, the thread so far (new sessions only) and the question. */
 export function chatPrompt(project: string, thread: ChatThread, question: ChatMessage, facts: string, resumed: boolean, at: string, cloud = false, settings: ChatSettings = CHAT_SETTINGS_DEFAULT): string {
   const state = `## The manager's state of ${project} now (${at.slice(0, 16).replace('T', ' ')} UTC)\n${facts}`;
+  const stores = aboutStores(settings, thread, question);
   // A resumed session has the rules from its start: those turned on since come again.
   const pics = cloud ? ': they come with this message' : ': agentctl adds where they are, below';
-  if (resumed) return `${capabilityRules(settings)}${state}\n\n## The person's next question\n${withPictures(question, pics)}`;
-  const earlier = thread.messages.filter((m) => m.id !== question.id).slice(-12);
+  if (resumed) return `${capabilityRules(settings, stores)}${state}\n\n## The person's next question\n${withPictures(question, pics)}`;
+  const earlier = thread.messages.filter((m) => m.id !== question.id).slice(-HISTORY);
   const history = earlier.length
     ? `\n\n## The chat so far\n${earlier.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${withPictures(m, ', which you saw then')}${changesNote(m)}`).join('\n\n')}`
     : '';
@@ -1120,7 +1462,7 @@ export function chatPrompt(project: string, thread: ChatThread, question: ChatMe
     `where they follow the AI agents (Claude Code sessions, some running as loops) that work on their projects, the tasks those work from, ` +
     `and the questions agents ask them (feedback requests). You are none of those agents. ` +
     (cloud ? `You run in the cloud, away from the project's files.\n\n` : `You are in the project's folder.\n\n`) +
-    `## Rules\n${chatRules(cloud, settings)}\n\n${state}${history}\n\n## The person's question\n${withPictures(question, pics)}`
+    `## Rules\n${chatRules(cloud, settings, stores)}\n\n${state}${history}\n\n## The person's question\n${withPictures(question, pics)}`
   );
 }
 
@@ -1134,21 +1476,24 @@ export const chatJob: Handler = async (req, ctx) => {
   const named = params.get('question')?.trim();
   const p = named ? waitingFor(thread, named) : thread.pending;
   if (!p) throw new HttpError(409, 'This chat has no question waiting');
-  const question = thread.messages.find((m) => m.id === p.question);
-  if (!question) throw new HttpError(409, 'The question waiting is gone');
   const machine = params.get('machine')?.trim() || p.machine;
   // fresh=1: the session to resume couldn't be, so the PC starts a new one. One sent alongside another always starts fresh: that session is busy.
   const first = p === thread.pending;
   const resume = first && !params.get('fresh') && thread.sessionId && thread.machine === machine ? thread.sessionId : null;
+  // A resumed session has the earlier messages. An older agentctl saves no files: it gets all in the prompt.
+  const asks = await askedInFull(ctx, found.project, thread, p, { files: params.get('files') === '1', history: resume === null });
+  if (!asks) throw new HttpError(409, 'The question waiting is gone');
+  const { question } = asks;
   const settings = await chatSettings(ctx);
-  const extra = await questionContext(ctx, found.project, thread, question);
-  const facts = (await promptFacts(ctx, found.project, settings, ctx.now().getTime())) + extra.text;
+  const extra = await questionContext(ctx, found.project, asks.thread, question);
+  const facts = (await promptFacts(ctx, found.project, settings, ctx.now().getTime(), aboutStores(settings, asks.thread, question))) + extra.text;
   const pictures = extra.pictures.map(({ stored: _s, ...p }) => p);
   const body: ChatJob = {
-    prompt: chatPrompt(found.project, thread, question, facts, resume !== null, ctx.now().toISOString(), false, settings),
+    prompt: chatPrompt(found.project, asks.thread, question, facts, resume !== null, ctx.now().toISOString(), false, settings),
     resume,
-    apiKey: await reviewsKeyFor(ctx),
+    ...(await reviewerRunsOn(ctx, machine)),
     ...(pictures.length ? { pictures } : {}),
+    ...(asks.texts.length ? { texts: asks.texts } : {}),
   };
   return ok(body);
 };
@@ -1169,24 +1514,25 @@ export const answerChat: Handler = async (req, ctx) => {
   };
   if (!input.text && !input.failed) throw new HttpError(400, 'text or failed is required');
   const found = await projectOf(ctx, input.project);
-  const thread = threadOr404(found, input.thread);
   // Called off, or failed by the clock meanwhile: the late answer still shows, as long as it's the latest question's.
-  const last = thread.messages.filter((m) => m.role === 'user').at(-1);
-  const waiting = waitingFor(thread, input.question);
-  if (!waiting && last?.id !== input.question) throw new HttpError(409, 'This is not the latest question of the chat');
-  if (thread.stopped === input.question) throw new HttpError(409, 'The person stopped this question');
+  const wanted = (thread: ChatThread) => {
+    const last = thread.messages.filter((m) => m.role === 'user').at(-1);
+    const waiting = waitingFor(thread, input.question);
+    if (!waiting && last?.id !== input.question) throw new HttpError(409, 'This is not the latest question of the chat');
+    if (thread.stopped === input.question) throw new HttpError(409, 'The person stopped this question');
+    return waiting;
+  };
+  wanted(threadOr404(found, input.thread));
   const at = ctx.now().toISOString();
-  // The first question's session is the one a follow-up resumes; one alongside leaves it be.
-  const first = !waiting || waiting === thread.pending;
-  let next: ChatThread;
-  if (input.text) {
-    const answer = await answerMessage(ctx, found.project, input.text, { machine: input.machine, seconds: input.seconds ?? null });
-    next = done(thread, input.question, answer, null, at);
-    if (first) next = { ...next, sessionId: input.sessionId ?? null, machine: input.sessionId ? input.machine : null };
-  } else {
-    next = done(thread, input.question, null, maskSecrets(input.failed!), at);
-  }
-  const saved = await saveAndDrain(ctx, found, next);
+  const answer = input.text ? await answerMessage(ctx, found.project, input.text, { machine: input.machine, seconds: input.seconds ?? null }) : null;
+  const saved = await saveAndDrain(ctx, found.project, input.thread, (thread) => {
+    const waiting = wanted(thread);
+    const next = done(thread, input.question, answer, answer ? null : maskSecrets(input.failed!), at);
+    // The first question's session is the one a follow-up resumes; one alongside leaves it be.
+    const first = !waiting || waiting === thread.pending;
+    return answer && first ? { ...next, sessionId: input.sessionId ?? null, machine: input.sessionId ? input.machine : null } : next;
+  });
+  if (!saved) throw new HttpError(404, `No chat ${input.thread} in ${found.project}`);
   // Only once the answer is saved: the page shows the text so far until the answer takes its place.
   await dropPartial(ctx, found.project, [input.question]);
   return ok({ ok: true, thread: saved });

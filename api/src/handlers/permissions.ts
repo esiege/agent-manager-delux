@@ -10,6 +10,7 @@ import {
   effectiveState,
   isRunning,
   maskSecrets,
+  permissionText,
   type Agent,
   type AgentMessage,
   type AgentPermission,
@@ -26,12 +27,6 @@ import { messageEvent, preview, queueMessage } from './messages';
 const MAX_BODY = 8 * 1024;
 /** Claude Code marks the option it recommends in the label. */
 const RECOMMENDED = /\s*\(recommended\)\s*$/i;
-
-/** What the prompt is, in a few words: "Bash: Run the tests". */
-export function permissionLabel(p: Pick<AgentPermission, 'tool' | 'summary' | 'questions'>): string {
-  if (p.questions?.length) return p.questions[0]!.question;
-  return p.summary && p.summary !== p.tool ? `${p.tool}: ${p.summary}` : p.tool;
-}
 
 /**
  * The prompt, when the owner can still decide it: it's there, and no decision is on its way to
@@ -59,7 +54,7 @@ export async function queueDecision(
   await ctx.store.putAgent({
     ...latest,
     permissions: (latest.permissions ?? []).map((p) =>
-      p.id === decision.requestId ? { ...p, decision: decision.behavior, decidedBy: by, decidedAt: message.createdAt, messageId: message.id } : p,
+      p.id === decision.requestId ? { ...p, missed: undefined, decision: decision.behavior, decidedBy: by, decidedAt: message.createdAt, messageId: message.id } : p,
     ),
   });
   return message;
@@ -168,7 +163,7 @@ export const resolvePermission: Handler = async (req, ctx) => {
     return ok({ agent: next, feedbackId: feedback.id } satisfies ResolvePermissionResponse, 201);
   }
 
-  const what = preview(permissionLabel(p));
+  const what = preview(permissionText(p));
   const decision: PermissionDecision =
     action === 'approve'
       ? { requestId, behavior: 'allow' }
@@ -183,16 +178,27 @@ export const resolvePermission: Handler = async (req, ctx) => {
 
 /**
  * agentctl said what happened to a decision: the prompt took it, or it was gone (answered on the
- * PC first). Either way the prompt is over. An answer to a question that missed its prompt goes to
- * the session as a message instead.
+ * PC first). Either way the prompt is over, and the session goes on: approving a long command must
+ * not leave it shown as waiting until that ends. When the prompt is `stillOpen`, it stays, with why
+ * the decision missed it. An answer to a question that missed its prompt goes to the session as a
+ * message instead.
  */
-export async function settleDecision(ctx: Ctx, message: AgentMessage, at: string): Promise<void> {
+export async function settleDecision(ctx: Ctx, message: AgentMessage, at: string, stillOpen = false): Promise<void> {
   const decision = message.decision!;
   const agent = await ctx.store.getAgent(message.agentId);
   const p = agent?.permissions?.find((x) => x.id === decision.requestId);
-  if (agent && p) await ctx.store.putAgent({ ...agent, permissions: agent.permissions!.filter((x) => x.id !== p.id) });
-
   const delivered = message.status === 'delivered';
+  if (agent && p && stillOpen) {
+    const { decision: _decision, decidedBy: _by, decidedAt: _at, messageId: _message, ...open } = p;
+    const missed = { decision: decision.behavior, at, reason: message.reason ?? 'It was not taken' };
+    await ctx.store.putAgent({ ...agent, permissions: agent.permissions!.map((x) => (x.id === p.id ? { ...open, missed } : x)) });
+  } else if (agent && p) {
+    const permissions = agent.permissions!.filter((x) => x.id !== p.id);
+    const goesOn = agent.state === 'waiting' && permissions.length === 0;
+    const did = delivered ? (decision.answers ? 'Answered' : decision.behavior === 'allow' ? 'Approved' : 'Denied') : 'Answered in the session';
+    await ctx.store.putAgent({ ...agent, permissions, ...(goesOn ? { state: 'working' as const, waitingAt: null, activity: `${did}: ${permissionText(p)}`.slice(0, LIMITS.activityLength) } : {}) });
+  }
+
   const what = decision.answers ? 'Answer' : decision.behavior === 'allow' ? 'Approval' : 'Denial';
   const activity = delivered ? `${what} from Agent Manager Delux taken by the session` : `${what} from Agent Manager Delux not used: ${message.reason}`;
   await ctx.store.addEvents([messageEvent(message.agentId, activity, at)]);

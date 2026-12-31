@@ -3,14 +3,18 @@
 // between versions, so this is best effort: anything unexpected gives nulls, never an error.
 
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
-import type { ManagerUsage, TokenUsage } from '@agent-manager-delux/shared';
-import { ManagerCounter, type ManagerState, type ManagerStep } from './managerUsage';
+import type { Compaction, ManagerUsage, SessionStart, StartPart, TokenUsage } from '@agent-manager-delux/shared';
+import { ManagerCounter, tokensOf, type ManagerState, type ManagerStep } from './managerUsage';
 import { scanTestRuns, type LocalTestRun } from './testRuns';
+import { scanArtifacts } from './artifacts';
 import { countConnectorUses, countWork } from './connectors';
-import type { ConnectorUseInput, RequestWork } from '@agent-manager-delux/shared';
+import type { ArtifactInput, ConnectorUseInput, RequestWork, TokenBreakdown } from '@agent-manager-delux/shared';
+import { scanBreakdown, startState, type BreakdownState } from './tokenBreakdown';
 
 /** Only the end of the transcript is read, so a long session costs the same as a short one. */
 const TAIL_BYTES = 512 * 1024;
+/** Further back for a request's own commits, read once as it ends: a long one may commit early on. */
+const COMMITS_TAIL_BYTES = 8 * 1024 * 1024;
 const NARRATION_MAX = 200;
 
 export interface TranscriptInfo {
@@ -120,7 +124,7 @@ const COMMIT_LINE = /\[(?:detached HEAD|[\w./-]+)(?: \(root-commit\))? ([0-9a-f]
 export function readCommitsMade(file: string | undefined): string[] {
   if (!file) return [];
   try {
-    return parseCommitsMade(readTail(file, TAIL_BYTES));
+    return parseCommitsMade(readTail(file, COMMITS_TAIL_BYTES));
   } catch {
     return [];
   }
@@ -169,6 +173,12 @@ export interface UsageRead {
   model?: string;
   /** The effort that message was made with (low to max), as Claude Code wrote it. */
   effort?: string;
+  /** The tokens the conversation holds: what its latest reply read, or what a compaction since left. */
+  context?: number;
+  /** What the session's first request held, in the read that first counts it. */
+  start?: SessionStart;
+  /** The compactions in the lines read; without an offset, those of the last minutes. */
+  compactions?: Compaction[];
   /** Where the next read starts: just past the last whole line. */
   offset: number;
   /** What Agent Manager Delux cost in the lines read, when asked for (managerUsage.ts). */
@@ -177,8 +187,12 @@ export interface UsageRead {
   tests?: LocalTestRun[];
   /** The skills and MCP servers used in the lines read, for the Connectors tab. */
   connectors?: ConnectorUseInput[];
+  /** The artifacts published in the lines read, for the Artifacts tab. */
+  artifacts?: ArtifactInput[];
   /** Steps, tool calls and tool errors in the lines read. */
   work?: RequestWork;
+  /** What the tokens were, per model (tokenBreakdown.ts), and what the next read carries on with. */
+  breakdown?: { parts: TokenBreakdown[]; state: BreakdownState };
 }
 
 /**
@@ -186,7 +200,7 @@ export interface UsageRead {
  * agentctl hasn't counted yet) it counts nothing and starts from the end, so history that was
  * never counted, or a resumed session's, isn't counted now as if it just happened.
  */
-export function readUsage(file: string | undefined, offset: number | undefined, subagent = false, manager?: ManagerState): UsageRead | null {
+export function readUsage(file: string | undefined, offset: number | undefined, subagent = false, manager?: ManagerState, before?: BreakdownState | null): UsageRead | null {
   if (!file) return null;
   let fd: number;
   try {
@@ -197,7 +211,13 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
   try {
     const size = fstatSync(fd).size;
     // A shorter file than before was rewritten: start over from its end.
-    if (offset === undefined || offset > size) return { usage: [], offset: size };
+    if (offset === undefined || offset > size) {
+      const tail = readTail(file, TAIL_BYTES);
+      // Compacted while it was closed (a restart between a loop's runs), it's said by the session that reopens.
+      const { context, compactions } = scanContext(tail.split('\n'), subagent);
+      const recent = compactions.filter((c) => Date.now() - Date.parse(c.at) < COMPACTED_LATELY_MS);
+      return { usage: [], offset: size, breakdown: { parts: [], state: startState(tail) }, ...(recent.length ? { compactions: recent, ...(context ? { context } : {}) } : {}) };
+    }
     if (size - offset > USAGE_MAX_BYTES) return { usage: [], offset: size };
     const buf = Buffer.alloc(size - offset);
     readSync(fd, buf, 0, buf.length, offset);
@@ -221,21 +241,110 @@ export function readUsage(file: string | undefined, offset: number | undefined, 
     } catch {
       // Likewise for the Connectors tab.
     }
+    let artifacts: ArtifactInput[] = [];
+    try {
+      artifacts = scanArtifacts(lines, subagent);
+    } catch {
+      // And for the Artifacts tab.
+    }
+    const { context, compactions } = scanContext(lines, subagent);
+    // From the top: what it began with was written before the first count.
+    const start = usage.length && (offset === 0 || before?.fresh) ? scanStart((offset === 0 ? text : readHead(file, START_BYTES)).split('\n'), subagent) : null;
+    let breakdown: UsageRead['breakdown'];
+    try {
+      const { breakdown: parts, state } = scanBreakdown(lines, subagent, before ?? { last: null, ...(offset === 0 ? { fresh: true } : {}), held: {}, waiting: [] });
+      breakdown = { parts, state };
+    } catch {
+      // And for the Token usage subtab.
+    }
     return {
       usage,
       offset: offset + end,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
+      ...(context ? { context } : {}),
+      ...(start ? { start } : {}),
+      ...(compactions.length ? { compactions } : {}),
       ...(scan.manager ? { manager: scan.manager } : {}),
       ...(tests.length ? { tests } : {}),
       ...(connectors.length ? { connectors } : {}),
+      ...(artifacts.length ? { artifacts } : {}),
       ...(work && (work.steps || work.toolCalls) ? { work } : {}),
+      ...(breakdown ? { breakdown } : {}),
     };
   } catch {
     return null;
   } finally {
     closeSync(fd);
   }
+}
+
+/** A compaction this recent is told by the session that starts after it. */
+const COMPACTED_LATELY_MS = 15 * 60_000;
+
+/** How big the conversation is at the end of these lines, and each time it was compacted in them. */
+export function scanContext(lines: readonly string[], subagent = false): { context?: number; compactions: Compaction[] } {
+  let context: number | undefined;
+  const compactions: Compaction[] = [];
+  for (const raw of lines) {
+    if (raw.includes('"compact_boundary"')) {
+      const line = parse(raw) as (UsageLine & { timestamp?: string; compactMetadata?: { preTokens?: number; postTokens?: number } }) | null;
+      if (line?.type !== 'system' || line.subtype !== 'compact_boundary' || (line.isSidechain && !subagent)) continue;
+      const from = count(line.compactMetadata?.preTokens);
+      const to = count(line.compactMetadata?.postTokens) || null;
+      if (from && line.timestamp) compactions.push({ at: line.timestamp, from, to });
+      context = to ?? undefined;
+    } else if (raw.includes('"usage"') && raw.includes('"assistant"')) {
+      const line = parse(raw) as UsageLine | null;
+      const u = line?.message?.usage;
+      if (line?.type !== 'assistant' || (line.isSidechain && !subagent) || !u || line.message?.model?.startsWith('<')) continue;
+      context = count(u.input_tokens) + count(u.cache_creation_input_tokens) + count(u.cache_read_input_tokens) || context;
+    }
+  }
+  return { ...(context ? { context } : {}), compactions };
+}
+
+/** Enough of a transcript to reach its first reply. */
+const START_BYTES = 4 * 1024 * 1024;
+
+function readHead(file: string, bytes: number): string {
+  const fd = openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(Math.min(bytes, fstatSync(fd).size));
+    readSync(fd, buf, 0, buf.length, 0);
+    return buf.toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The part of a start each of Claude Code's notes to the session is. */
+const START_PART: Record<string, StartPart> = {
+  skill_listing: 'skills',
+  mcp_instructions_delta: 'connectors',
+  deferred_tools_delta: 'tools',
+  agent_listing_delta: 'agents',
+  instructions: 'instructions',
+};
+
+/** What the first request in these lines held, and what was in it. Null before there's a reply. */
+export function scanStart(lines: readonly string[], subagent = false): SessionStart | null {
+  const parts: SessionStart['parts'] = {};
+  for (const raw of lines) {
+    if (raw.includes('"attachment"')) {
+      const line = parse(raw) as { type?: string; attachment?: { type?: string } } | null;
+      const { type, ...rest } = line?.type === 'attachment' ? (line.attachment ?? {}) : {};
+      const part = type ? START_PART[type] : undefined;
+      if (part) parts[part] = (parts[part] ?? 0) + tokensOf(JSON.stringify(rest).length);
+    } else if (raw.includes('"usage"') && raw.includes('"assistant"')) {
+      const line = parse(raw) as UsageLine | null;
+      const u = line?.message?.usage;
+      if (line?.type !== 'assistant' || (line.isSidechain && !subagent) || !u || line.message?.model?.startsWith('<')) continue;
+      const tokens = count(u.input_tokens) + count(u.cache_creation_input_tokens) + count(u.cache_read_input_tokens);
+      return tokens ? { tokens, parts } : null;
+    }
+  }
+  return null;
 }
 
 type UsageLine = {

@@ -388,7 +388,9 @@ export function withOutcomes<R extends OutcomeReview<OutcomeSuggestion>>(
   reviews: readonly R[],
   tasks: readonly TaskSummary[],
   replyOf: (s: SuggestionOf<R>) => { reply: string | null; repliedAt: string | null } | null,
-  effectOf: (review: R, from: string, until: string | null) => SuggestionEffect | null,
+  effectOf: (review: R, from: string, until: string | null, s: SuggestionOf<R>) => SuggestionEffect | null,
+  /** Suggestions with a before of their own: measured whenever they were done, whatever reviews came since. */
+  ownBefore: (s: SuggestionOf<R>) => boolean = () => false,
 ): R[] {
   return reviews.map((r) => {
     if (!r.answer) return r;
@@ -402,7 +404,8 @@ export function withOutcomes<R extends OutcomeReview<OutcomeSuggestion>>(
         progress = suggestionProgress(got?.reply, got?.repliedAt, s.stateAt, tasks, about);
       }
       // Done after the next review was asked: it belongs to that one's time, and shows there.
-      const effect = progress?.doneAt && (!until || progress.doneAt < until) ? effectOf(r, progress.doneAt, until) : null;
+      const end = ownBefore(s) ? null : until;
+      const effect = progress?.doneAt && (!end || progress.doneAt < end) ? effectOf(r, progress.doneAt, end, s) : null;
       return { ...s, progress, effect };
     });
     return { ...r, answer: { ...r.answer, suggestions } };

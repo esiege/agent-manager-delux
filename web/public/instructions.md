@@ -1,12 +1,65 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **44** · Updated: **2026-12-17**
+Instructions version: **56** · Updated: **2026-12-31**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 56 · 2026-12-31
+
+- **Say how much work things are.** The person often can't see that a small request ("just use another background") is a big job. When they ask for something, or you add a task, **tell them its effort in points**. At 8 or more, also say about how many hours of work it is, and offer a cheaper way with its effort: "Recording it all again is a 21, about 100 hours. The screenshots we have might do, and that's a 5."
+- **When a change makes a task bigger, say so first**: "This takes T-12 from a 3 to a 21: about 100 more hours of work, because every area is recorded again." Then set it: `agentctl tasks edit T-12 --effort 21`. agentctl reminds you when a task's effort jumps.
+- **The scale now goes to 21**: 13 is huge (split it), 21 is massive (100 hours or so: split it or find a cheaper way). Effort shows as a numbered badge, green for 1 to red for 21. The `CLAUDE.md` section has a new line on this: update it.
+
+### Version 55 · 2026-12-30
+
+- **The person can comment on an artifact**, on the Artifacts tab. Each comment becomes a task on its project's board and goes to the session that made the artifact, as a playtest note on a release does. **Work it as that task, publish the change as a new version of the same artifact** (its link stays the same; don't make a new one), then close the comment: `agentctl feedback status <id> closed --note "<what you did>"`. Nothing changes in the `CLAUDE.md` section.
+
+### Version 54 · 2026-12-30
+
+- **Pictures are PNG by default**: save the ones you make (screenshots, renders, mockups, contact sheets) as `.png`, not `.jpg`. **If a script or a loop's instructions in this project make JPEGs of those, change them to PNG.** Leave a type the app itself needs (what it stores or serves to its users), and don't convert old files. `feedback ask --screen` now captures a PNG. JPEG, WebP and GIF files can still be attached. The `CLAUDE.md` section has a new line on this: update it.
+
+### Version 53 · 2026-12-30
+
+- **A task can depend on others**: `agentctl tasks depend T-5 T-3` says T-5 can't start before T-3 is done (or dropped), `agentctl tasks undepend T-5 T-3` takes it off, and `--depends-on T-3,T-7` does it when you add or edit one. Until then T-5 waits: `loop run` lists it as "waits for T-3" or leaves it out, and starting a story on it prints **DEPENDS** with what to do first. **When you split work into tasks that need each other, link them this way** instead of writing "after T-3" in the description. Nothing changes in the `CLAUDE.md` section.
+
+### Version 52 · 2026-12-30
+
+- **Claude artifacts show on the Artifacts tab**, under their project, with who made them. What you publish gets there by itself when the request ends, and the first session after this update sends the ones in this PC's older transcripts. Nothing to do. Add one agentctl can't see with `agentctl artifacts add <claude.ai link>`; `agentctl artifacts` lists them. Nothing changes in the `CLAUDE.md` section.
+
+### Version 51 · 2026-12-28
+
+- **Tasks have a level**: Light, Standard or Heavy, for how strong a model they need. The manager suggests one from the task's points, kind and whether it came back after being done; the person can pick another on the Tasks tab, and only they can. `agentctl tasks show <key>` prints it. **Give new tasks honest points and a type: the level comes from them.**
+- **A loop can run each task at its level**, when the person turns it on for the loop. `loop run` then says so: hand the task to a sub-agent of type `task-light`, `task-standard` or `task-heavy`, check its result, then commit and close the task yourself. Do 1-point tasks yourself. Nothing changes in the `CLAUDE.md` section.
+
+### Version 50 · 2026-12-28
+
+- **A loop with nothing to do slows down, then stops.** After 3 idle runs in a row `loop run` prints **SLOWED DOWN** with a longer wait: schedule the next run by that, and go back to the loop's cadence as soon as a run has work. After 8 it prints **STOP**: cancel what wakes the session for the loop, keep the session open and end with `Idle: Stopped, nothing to do`. A message comes when there's work (a queued task, a comment, an answer, a job that ended): make the schedule again and run at once. Lead loops only slow down. The person can turn it off for a loop. If the person asks you for a run of a stopped loop, start it with `--wake`.
+- **EARLY** means runs keep coming well before the cadence with nothing to do: list what wakes the session and keep one schedule. **If a script wraps `loop run --json`**, wait `nextRunSeconds` before the next run, and treat `idleStopped` as a pause (`paused` is true then too). Nothing changes in the `CLAUDE.md` section.
+
+### Version 49 · 2026-12-28
+
+- **A loop can have limits on its sub-agents**, set by the person on the Loops tab: how many run at once, and about how many tool calls each may make. `loop run` prints them; keep to them. Near the limit a sub-agent gets a note from Agent Manager Delux telling it to write its notes and finish: that note is real, and nothing cuts the sub-agent off. **Start a fresh sub-agent with those notes** for what's left, and don't resume the long one. **If a loop's instructions set limits of their own, follow the lower.** Nothing changes in the `CLAUDE.md` section.
+
+### Version 48 · 2026-12-28
+
+- **A loop can be kept short between runs.** On the Loops tab the person can have a loop's conversation compacted before its next run once it's long, or every run started in a new session. The session then restarts between runs and carries on: a run may start with only a summary of the earlier ones, so **keep what later runs need in the loop's files or instructions, not only in the conversation**.
+- **Ask for a fresh session** when the conversation has grown too long or muddled: write down what the next one needs, run `agentctl loop restart "<name>"` (at most once an hour), and end the run. A line in your final message asking for a restart does nothing. Nothing changes in the `CLAUDE.md` section.
+
+### Version 47 · 2026-12-28
+
+- **A paused loop stops its schedule; a message starts it again.** When `loop run` prints PAUSED and says to stop the schedule, cancel what wakes the session for the loop, keep the session open, and end with `Idle: Paused`. No checking back. When the person resumes the loop, a message comes into the session: make the schedule again and start a run at once. Where messages are off, `loop run` still says to check back every 30 minutes. **If a script or a loop's instructions tell a paused loop to check back every 30 minutes, take that out** and do what `loop run` prints (with `--json`: `resumeMessage` is true when a message will come). Nothing changes in the `CLAUDE.md` section.
+
+### Version 46 · 2026-12-26
+
+- **Retros are shorter, and the lead sums them up.** A loop's retro (`agentctl retro write`) is its summary and **at most two items**, only for what needs the person or touches other loops, each with a `title` of about 5 words. It no longer carries instruction wording (`change` is refused): small fixes to your own rules, scripts and skills need no approval, so make them, and rewrites of a loop's instructions come from its loop reviews. **If this project's loop instructions say to send more items or exact wording in a retro, change them.** **A lead loop writes the team's themes** once the loops' retros are in (its run says when): 3 to 5, one decision each, listing the loops and items each covers, with `agentctl retro themes "<your loop>" --file <themes.json>` (`agentctl retro format` shows the file). The person decides a theme once for all its items, and the lead is told and gives each part to its loop. Nothing changes in the `CLAUDE.md` section.
+
+### Version 45 · 2026-12-25
+
+- **Loops' retros have a tab.** The new **Retro** tab shows each loop's: what it worked on, successes and failures, then what to add, keep, drop or improve. **If your loop keeps a retro, send it there:** `agentctl retro format` prints the file, `agentctl retro write "<your loop>" --file <retro.json>` sends it. A proposal that changes your instructions quotes the exact wording, before and after: when the person approves it, the manager makes the change, so don't make it yourself. An approved one without the wording comes to you as their comment. **A lead loop reviews the others':** `agentctl retro list --game <name>`, then `agentctl retro review "<loop>" --file <review.json>`. A **Retro** event asks for one as often as the person set, and says what time to cover; sending it answers the event. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 44 · 2026-12-17
 
@@ -270,7 +323,7 @@ node "$HOME\.agent-manager\agentctl.js" doctor
 
 Tell them: the key must already be saved as `AGENT_MANAGER_KEY` (made on the Keys tab); install finds it on its own, so it never goes on the command line; and `doctor` should show `Hooks: installed` and `Connection: OK`. Use the bash commands from step 2 instead if this PC isn't Windows.
 
-What each session reports on its own: its **story** (the ticket in the branch name, such as `AM-123`, with the session's title, or the title alone), its **task** (the in-progress item of its todo list, or the first line of what it last said), and the person's **prompt**. When a request ends with a new commit, it also reports the **finished work**: the commit's subject and link, the prompt, and the agent's final message. It also reports the **tokens** each request and sub-agent used, per model (counts only, read from Claude Code's transcript on the PC), for the Reporting tab. To keep prompts on the PC, add `"prompts": false` to `~/.agent-manager/config.json`.
+What each session reports on its own: its **story** (the ticket in the branch name, such as `AM-123`, with the session's title, or the title alone), its **task** (the in-progress item of its todo list, or the first line of what it last said), and the person's **prompt**. When a request ends with a new commit, it also reports the **finished work**: the commit's subject and link, the prompt, and the agent's final message. It also reports the **tokens** each request and sub-agent used, per model (counts only, read from Claude Code's transcript on the PC), for the Reporting tab, and what they went to: the tool's name, the program a command ran and a file's extension, never a path, a command or any text. To keep prompts on the PC, add `"prompts": false` to `~/.agent-manager/config.json`.
 
 Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name their story and the kind of work it is, and write a proper report of finished work:
 
@@ -313,7 +366,7 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
   tab and go with your default. If the task can't go on without the answer, ask with
   `--task <key>` (it waits as Blocked until they answer) and take the next task: there's always
   something to work on, so waiting on an answer is no reason to idle.
-- The person and agents plan shutdowns, PC reservations and cleanups on the Events tab. When a
+- The person and agents plan shutdowns, PC reservations and cleanups. When a
   message or `loop run` tells you of one, do what it says. If you need a PC to yourself (a test
   nothing may disturb), reserve it first: `agentctl event reserve "<what for>" --minutes <n>`. When
   the person tells you they want to shut down or upgrade a PC, add it: `agentctl event add shutdown
@@ -321,6 +374,12 @@ Recommended: add this to the project's or the user's `CLAUDE.md`, so agents name
 - An agentctl call in a command of its own costs a whole extra request that reads your context
   again. Put each one in the same command as the work next to it, joined with `;`
   (`node "$HOME/.agent-manager/agentctl.js" loop status Build; npm run build`).
+- Save every picture you make (screenshots, renders, mockups, contact sheets) as PNG, not JPEG, and set
+  scripts that make them to PNG. Use another type only when the person asks or what reads it needs it.
+- Say how much work things are, in effort points (1 tiny, 2 small, 3 medium, 5 large, 8 very large, 13 huge,
+  21 massive). When the person asks for something, or you add a task, tell them its effort; at 8 or more, also
+  about how many hours, and a cheaper way with its effort. When a change makes a task bigger, say so first:
+  "This takes T-12 from a 3 to a 21: about 100 more hours of work, because ...", and set its new effort.
 - Keep everything short and plain. Never include secrets, file contents or command lines.
 ```
 
@@ -345,7 +404,7 @@ node "$HOME/.agent-manager/agentctl.js" feedback ask "New Clunk: Beaverlogger" \
 ```
 
 - **Questions**, in the order given: `--question` (free text), `--choice "<question>|<the option you recommend>*|<other option>"` (pick one; `*` marks the one option you recommend, which starts picked, as does `(recommended)` at the end of its label; agentctl prints which one it is), `--multi` (pick any), `--rating "<question>|<low end>|<high end>"` (1 to 5; add a fourth part, such as `|Didn't see it`, to let them say they couldn't judge it). With none, the person gets one free-text box. They can add a note under any question, and attach their own pictures, clips or sounds.
-- **Files**: `--image` (PNG, JPEG, WebP, GIF), `--video` (MP4, WebM), `--audio` (MP3, WAV, OGG, M4A) show on the card; `--file` takes any other file (a log, a save) as a download. Each up to 25 MB, as many as 12. `--caption "<file>=<text>"` puts a caption under one. `--screen` captures the screen on macOS and Linux. If a file doesn't attach, agentctl says so and exits with 7: fix it and ask again with `--supersedes <id>`.
+- **Files**: `--image` (PNG, JPEG, WebP, GIF), `--video` (MP4, WebM), `--audio` (MP3, WAV, OGG, M4A) show on the card; `--file` takes any other file (a log, a save) as a download. Each up to 25 MB, as many as 12. `--caption "<file>=<text>"` puts a caption under one. `--screen` captures the screen as a PNG on macOS and Linux. Save the pictures you make as PNG. If a file doesn't attach, agentctl says so and exits with 7: fix it and ask again with `--supersedes <id>`.
 - **Pictures as options** (an A/B pick) and anything more: write the form as JSON and pass `--form form.json`. It's a list of questions, each `{"type": "text" | "choice" | "rating", "prompt", "options": [{"label", "detail", "media": "gold.png"}], "recommended": "<an option's label>", "multiple", "max" (2 to 10), "low", "high", "notApplicable": "Didn't see it", "media": ["clip.mp4"]}`. Ids are optional (filled in as q1, q2… and 1, 2…). Anywhere a file goes, `{"file": "gold.png", "caption": "Gold teeth, from the front"}` adds a caption. Every file the form names is attached for you, relative to the form; if one isn't there, nothing is sent.
 - **Groups**: `--group v0.20.0` tags the request (a release, say), so the person can filter by it. For a release with several items, ask once per item with the same group.
 - **A task that waits on the answer**: `--task <key>` (`--game` for another project's task) names the task that can't go on until the person answers. It goes to Blocked on the Tasks tab ("Waiting on your answer on the Feedback tab"), and back to In progress or New when the person answers, dismisses or closes the question. Take the next task meanwhile.
@@ -386,9 +445,13 @@ node "$HOME/.agent-manager/agentctl.js" release "v0.20.0"   --url https://github
 - Sending the same game, product and version again **corrects** that release instead of adding another: only what you give changes, and `--url` isn't needed then. `agentctl release "v0.20.0" --notes-file CHANGELOG-0.20.md` fixes the notes; `--date 2025-03-14` fixes the date; an empty value clears one (`--comment ""`, `--link ""`).
 - `agentctl release list [--game <name>] [--type <type>]` lists the releases sent so far; `--json` on either prints JSON.
 
+**A game on Steam with a staging branch.** The person makes a build live for players from the Steam panel on the Releases tab; agents never do. So upload each build, set it live on the staging branch (`setlive` in the build script), and announce it as usual, without `--product`. **Put the release's exact version in the build's description** (`"desc" "v0.46.0"` in the build script): that's how the panel knows which release a build is. When it goes live the manager adds the production release itself, as the product "Production": don't announce that one.
+
+**A game on the Epic Games Store.** Upload each build to the Dev sandbox with Epic's BuildPatchTool, with the release's exact version as `-BuildVersion` (no spaces, and each version only once), and keep its client secret in an environment variable (`-ClientSecretEnvVar`), never in the repo. The person does the rest in Epic's portal and marks the version live on the Releases tab: don't push to Stage or Live, and don't announce the "Production (Epic)" release.
+
 **Which version, and when.** The person sets each project's release settings on the Releases tab (or one set for every project). Before you ship, run `agentctl release plan` (`--game`, `--product` as above; `--json` for scripts). It prints:
 
-- **The cadence** and whether a release is **due**: *when the person says* (never due by itself), *on a schedule* (days and a time in a time zone: due once a scheduled time passed since the last release and something was finished since), or *after finished stories* (due once that many are finished since the last release).
+- **The cadence** and whether a release is **due**: *when the person says* (never due by itself), *on a schedule* (days and a time in a time zone: due once a scheduled time passed since the last release and something was finished since; a release earlier the same day counts as that day's), or *after finished stories* (due once that many are finished since the last release).
 - **The next version**, by Semantic Versioning's MAJOR.MINOR.PATCH: MAJOR is the person's, so never raise it; MINOR goes up (PATCH back to 0) when enough stories are finished since the last release; anything smaller raises PATCH. A finished story is one you named with `agentctl story` and finished with a commit (or `agentctl done`); finished work without a story counts as one.
 - **A critical fix's version**, when the person allows fixes between scheduled releases: ship it as that patch.
 
@@ -401,17 +464,22 @@ A new release whose version raises MAJOR, or MINOR with too few stories, is stil
 The **Tasks** tab shows each project's tasks on a board: New, In progress (blocked ones marked) and Done. The person adds, moves and edits tasks there too.
 
 - **Importing task files**: `agentctl tasks import <folder>` reads Markdown task files into the board, and remembers the folder: from then on the end of each request that reports finished work or a loop's run sends what changed in it in the background (`agentctl tasks sync` does it at once). It reads files in status folders (`todo`, `backlog`, `in-progress`, `blocked`, `done`, `retired`...) and files or folders named like a story (`story-12-...`, `bug-3-...`). A `Status:` line in a file saying Blocked or Dropped wins over its folder. The project is the folder's repo; `--game <name>` names another. `--dry-run` shows what it would add and change without sending anything, and `--skip <name>` leaves out a file or folder. Importing again updates the board, matching tasks by file or key even after a file moved to another status folder, and never makes duplicates. A `Loop: <loop name>` line under a task's title says which loop it's for, and a finished task links the commit that finished it. Each task's dates come from the repo's git history (added when its file was first committed; finished when it got to the done folder, or when its `Status:` line last changed), so the Tasks tab's Metrics show when the work was really done, not when it was imported.
-- **Keys**: a task's key looks like `O-8` (letters, a dash, a number). A file that has one keeps it, numbered files (`1763-boss.md`) become `T-1763` (a number two files share goes to neither), and the rest get the next free `T-` number.
+- **Keys**: a task's key looks like `O-8` (letters, a dash, a number). A file that has one keeps it, numbered files (`1763-boss.md`) become `T-1763` (a number two files share goes to neither, and one a different task on the board already has stays that task's: the file gets the next free key. Name a file you write for a board task with its whole key, `T-1763-boss.md`), and the rest get the next free `T-` number.
 - **Working on a task**: start your story with its key (`agentctl story "O-8: AnalyzeVision in one call" --type feature`). The board shows your session on the task while it works, and moves a New task to In progress.
 - **Comments**: the person can comment on a task on the Tasks tab. A comment comes into the session on the task (or the one that last changed it) as a message, and one that no session could take comes in when a session starts a story with the task's key. `agentctl tasks show <key>` shows them too, and `agentctl tasks list` names the tasks with comments to answer. Act on it if it asks for something, then answer: `agentctl tasks reply <key> "<your answer>"`.
 - **Pictures**: the person can paste screenshots into a task when adding it on the Tasks tab. `agentctl tasks list` says which tasks have them, and `agentctl tasks show <key>` saves them to a folder and prints their paths (`--save <folder>` picks the folder): look at them before working on the task.
 - **Priority**: a task is Low, Medium, High or Extra high (the person sets it on the Tasks tab; `agentctl tasks list` shows any that isn't Medium). Take Extra high and High tasks first. A loop's `agentctl loop run` lists the High and Extra high tasks it owns, to take before the rest of its work, whatever order its instructions give; a project's lead gets the ones no loop owns, to give owners (in a project with no lead, every loop gets them). Set one with `agentctl tasks edit <key> --priority high`, or a `Priority: high` line in the task's file.
-- **Effort**: every task has effort points, how much work it is next to the others: 1 tiny (a line, a setting), 2 small, 3 medium (a few files), 5 large (a feature or a tricky bug), 8 very large (many parts, or unknowns), 13 too big (split it). The Tasks tab's metrics count points, not tasks. Give them when you add a task (`agentctl tasks add "<title>" --effort 3`, required), and set what it really was when it turned out bigger or smaller (`agentctl tasks edit <key> --effort 5`, or an `Effort: 5` line in its file). Tasks that come without points get a guess from a PC with a session of the project: `agentctl tasks estimate` makes one by hand.
+- **Effort**: every task has effort points, how much work it is next to the others: 1 tiny (a line, a setting), 2 small, 3 medium (a few files), 5 large (a feature or a tricky bug), 8 very large (many parts, or unknowns), 13 huge (split it), 21 massive (100 hours or so: split it or find a cheaper way). The Tasks tab's metrics count points, not tasks. **Tell the person the effort of what they ask for before you start**, and when it goes up: from what, to what, about how many more hours, and why. Hours are a rough estimate: count the parts and the time each takes, with the waiting (recordings, renders, builds, test runs); if you can't tell, say what it depends on. At 8 or more, offer a cheaper way with its effort: something that exists already, fewer places, a smaller first version. Give them when you add a task (`agentctl tasks add "<title>" --effort 3`, required), and set what it really was when it turned out bigger or smaller (`agentctl tasks edit <key> --effort 5`, or an `Effort: 5` line in its file). Tasks that come without points get a guess from a PC with a session of the project: `agentctl tasks estimate` makes one by hand.
 - **Comments on the project**: the person can also write to a project's tasks as a whole (Comments and reviews, on the Tasks tab). It comes into a running session of the project as a message with the comment's id, or into the next one that starts a story. Act on it, then answer: `agentctl tasks answer <comment id> "<your answer>"`. A review of the tasks runs by itself in a fresh, read-only session; its suggestions come to you the same way, as comments.
 - **One task, one commit**: where you can, finish a task in a commit of its own whose subject starts with its key (`T-12: ...`). The report of finished work links it to the task, as does `agentctl tasks done` (HEAD, when its subject names the task, or `--commit <sha>`). The Tasks tab links the task to it, and the next session reads the work there (`git show <sha>`) instead of copying notes into the task.
 - **Loops**: a task moved, or committed for, in a loop's run is that loop's; so is one whose file names it (`Loop: boss`). The Tasks tab's Metrics show what each loop closed per hour, has in progress, and took in run time and tokens.
+- **Dependencies**: when a task can't start before another is done, say so: `agentctl tasks depend T-5 T-3` (T-5 waits for T-3), `agentctl tasks undepend T-5 T-3`, or `--depends-on T-3,T-7` when you add or edit one. It counts as finished when it's done or dropped, and the waiting task can then be worked with nothing to change. While it waits it keeps its status, `agentctl tasks list` and a loop's queue show what it waits for, and a story started on it leaves it New. Both are tasks of the same project, and a circle is refused. The person sets them on the task's page and in the New task dialog too.
 - **Related tasks**: link tasks that touch the same code or system, so they ship in one build: `agentctl tasks relate T-3 T-7 T-9` (the first to the others, kept both ways), `agentctl tasks unrelate T-3 T-7`, or `--related T-3,T-7` when you add or edit one. Starting a story on a task (or a loop's run on its queue) lists its open related tasks: take them in the same pass, one commit each with its own key, and mark each done. `agentctl tasks add` lists the open tasks that look like the new one: relate the ones that really touch the same code. A project's lead gives related tasks one owner, queues them together, and links look-alikes it finds when it goes through new tasks. The person links them on the task's page too, or with a Tasks tab review that asks about related work.
 - **Moving and adding**: `agentctl tasks start|done|block|drop <key> [--note "<why>"] [--commit <sha>]`, `agentctl tasks add "<title>" --effort <points> [--key O-9] [--body "<Markdown>"]`, `agentctl tasks edit <key>`, `agentctl tasks list [--status <status>] [--all]` and `agentctl tasks show <key>`. `--game` picks another project, and `--json` prints JSON.
+
+### The Artifacts tab
+
+The **Artifacts** tab lists every Claude artifact (a page published on claude.ai: a guide, a mockup, a report) made for each project, with its link, the session that made it, and the releases and feedback requests that link to it. agentctl reads the publishes from your transcript, so there's nothing to report. Before you make a page, look whether the project has one to update: `agentctl artifacts --game "<project>"`. The person can comment on an artifact there: each comment is a task to update it. Read the artifact as it is now, publish the change as a new version of it so its link stays the same, then close the comment (`agentctl feedback status <id> closed --note "<what you did>"`), which finishes the task. For one made elsewhere, such as in the Claude app: `agentctl artifacts add <claude.ai link> --title "<title>"`.
 
 ### The Assets tab
 
@@ -420,6 +488,8 @@ The **Assets** tab holds the files a game's people and agents share: music, soun
 - `agentctl assets [--category "<name>"] [--kind audio|video|image|other] [--game <project>] [--json]` lists them, each with its id, category, size and length.
 - `agentctl assets get <id> [--save <folder>]` saves one under its file name, to use in the game or a build.
 - `agentctl assets add <file> --category "<name>" [--name "<shown name>"] [--game <project>]` adds a file, up to 2 GB. Use a category that's already there when one fits (`agentctl assets` shows them). Add finished things worth sharing, such as a promo cut, a trailer, a track or key art: not raw footage, test captures or build output. To update a file, add it again with the same file name, folder and `--game`: it becomes the asset's new version (same id and links) and the earlier one is kept, to restore on the tab; `--replaces <id>` does the same for a file of another name.
+
+The person can upload a video from this tab to their YouTube channel (right-click it, **Upload to YouTube**); agents can't. So when a video is meant for YouTube, add it here, and put a title and description they can paste in your final message.
 
 ### Running a loop
 
@@ -473,10 +543,16 @@ there, set its cadence, pause it and comment on it, so the loop works like this:
      apart than it: the schedule that wakes the session never changed. When the person asks you
      for another cadence, set it for them: `agentctl loop set "Balance pass" --every 1h --asked`.
      It's theirs then, as if they set it on the tab. Only for what they asked, in their own words.
-   - **PAUSED.** Do nothing this run: end your reply with the line `Idle: Paused` and stop. While it's
-     paused, run it every 30 minutes whatever its cadence (don't report that with `loop set`),
-     and go back to its own cadence on the first run that isn't paused. A fast loop then stops
-     spending runs, and a slow one notices soon that the person resumed it.
+   - **PAUSED.** Do nothing this run: end your reply with the line `Idle: Paused` and stop. If it
+     says to stop the schedule, cancel what wakes the session for the loop and keep the session
+     open: when the person resumes it, a message says so, and you make the schedule again and run
+     at once. Where messages are off, it says to run every 30 minutes instead, whatever the
+     cadence (don't report that with `loop set`), and go back to its own cadence once resumed.
+   - **SLOWED DOWN** or **STOP.** The loop's last runs had nothing to do. Slowed down: schedule
+     the next run after the wait it names, and put the schedule back to the loop's cadence once a
+     run has work (don't report the longer wait with `loop set`). Stop: cancel what wakes the
+     session for the loop, keep the session open and end with `Idle: Stopped, nothing to do`; a
+     message comes when there's work. If the person asked for the run, add `--wake`.
    - **Questions with no answer yet**: the loop's requests on the Feedback tab still waiting on
      the person. Don't wait on them: go with the default you named, or take the next task.
    - **QUEUE**: the tasks queued for the loop, at most 3, in the order to do them. Work them first

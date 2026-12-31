@@ -6,6 +6,11 @@
 import {
   TASK_LIMITS,
   TASK_POINTS,
+  TASK_LEVELS,
+  TASK_LEVEL_ENGINE,
+  TASK_LEVEL_LABEL,
+  suggestedLevel,
+  type TaskLevel,
   TASK_POINTS_ABOUT,
   TASK_PRIORITIES,
   TASK_PRIORITY_LABEL,
@@ -17,12 +22,19 @@ import {
   type LoopsResponse,
   type Task,
   type TaskComment,
+  type TaskInput,
   type TaskPoints,
   type TaskPriority,
   type TaskStatus,
   type TaskSummary,
   type TasksResponse,
   type WorkType,
+  sameSubjectTasks,
+  dependencyCircle,
+  dependentsOf,
+  isOpenStatus,
+  openDependencies,
+  tasksByKey,
 } from '@agent-manager-delux/shared';
 import {
   ActionIcon,
@@ -46,23 +58,31 @@ import {
   Tooltip,
   Typography,
 } from '@mantine/core';
-import { IconArrowLeft, IconLink, IconPencil, IconSend, IconTrash, IconX } from '@tabler/icons-react';
+import { IconArrowLeft, IconHourglass, IconLink, IconPencil, IconSend, IconTrash, IconX } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import remarkGfm from 'remark-gfm';
+import { EffortBadge } from '../components/EffortBadge';
 import { MediaStrip } from '../components/FeedbackCard';
+import { GroupTasksButton } from '../components/GroupTasks';
 import { HoldReason } from '../components/HoldReason';
 import { PictureRow, pasteImages, usePictures } from '../components/Pictures';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { LoopTag } from '../components/LoopTag';
+import { BlockedSessions } from '../components/BlockedSessions';
+import { useBlocked } from '../hooks/useBlocked';
+import { READ_AFTER_ANSWER, unreadUntilAnswered, withBlocked, type BlockedNow } from '../lib/blocked';
+import { StartTaskButton, StartTaskStatus, useTaskStart } from '../components/StartTask';
 import { SessionPill } from '../components/TaskSessionPill';
 import { TaskCommits } from '../components/TaskCommits';
+import { TaskFeedbackPanel } from '../components/TaskFeedbackPanel';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api, taskMediaUrl } from '../lib/api';
-import { STATE_LABEL } from '../lib/labels';
+import { STATE_LABEL, engineLabel } from '../lib/labels';
 import { notifyError, notifyInfo, notifySuccess } from '../lib/notify';
-import { TASK_COLOR, groupsOf, projectSessions, sessionsOnTasks, taskPath, taskRef } from '../lib/tasks';
+import { flashState } from '../lib/flash';
+import { TASK_COLOR, awaitedInNote, groupsOf, projectSessions, sessionsOnTasks, taskPath, taskRef } from '../lib/tasks';
 import { loopIndex, loopName, taskWorkers } from '../lib/taskLoops';
 import { usePolling } from '../lib/usePolling';
 import './TasksPage.css';
@@ -91,8 +111,9 @@ export interface TaskPageState {
 const AUTO = 'auto';
 
 /** Where one of your comments got to: which session has it, whether it answered. */
-function commentStatus(c: TaskComment): string {
+function commentStatus(c: TaskComment, blocked: BlockedNow): string {
   if (c.answeredAt) return `Answered by ${c.answeredBy ?? 'an agent'}`;
+  if (c.sentTo && unreadUntilAnswered(c.deliveredAt, blocked.byId.get(c.sentTo))) return READ_AFTER_ANSWER;
   if (c.deliveredAt) return `Sent to ${c.sentToName ?? 'an agent'}`;
   return 'Waiting for an agent to start on the task';
 }
@@ -105,6 +126,7 @@ function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: Agen
   const [text, setText] = useDraft(`task.comment.${task.id}`);
   const [to, setTo] = useState<string>(AUTO);
   const [sending, setSending] = useState(false);
+  const blocked = useBlocked();
   const comments = task.comments ?? [];
   const thread = useRef<HTMLDivElement>(null);
   const { pictures, add: addPictures, remove: removePicture, clear: clearPictures, upload } = usePictures(TASK_LIMITS.commentMedia);
@@ -163,7 +185,7 @@ function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: Agen
               )}
               {!c.byAgent && (
                 <Text size="xs" c="dimmed">
-                  {commentStatus(c)}
+                  {commentStatus(c, blocked)}
                 </Text>
               )}
             </div>
@@ -215,7 +237,104 @@ function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: Agen
 
 // ---- The page ----
 
-/** One fact in the side column: a small label over its value. */
+/** A task on a list in the side column: its status, key and title, and a button to take it off. */
+function TaskRow({ project, taskKey, task, removeLabel, saving, onRemove }: { project: string; taskKey: string; task: TaskSummary | undefined; removeLabel?: string; saving?: boolean; onRemove?: () => void }) {
+  return (
+    <Group gap={6} wrap="nowrap" justify="space-between">
+      <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
+        {task && (
+          <Badge size="xs" variant="light" color={TASK_COLOR[task.status]} style={{ flexShrink: 0 }}>
+            {TASK_STATUS_LABEL[task.status]}
+          </Badge>
+        )}
+        <Anchor component={Link} to={taskPath(project, taskKey)} size="sm" truncate td={task?.status === 'dropped' ? 'line-through' : undefined}>
+          {taskKey}
+          {task ? ` · ${task.title}` : ''}
+        </Anchor>
+      </Group>
+      {onRemove && (
+        <Tooltip label={removeLabel}>
+          <ActionIcon size="sm" variant="subtle" color="gray" aria-label={removeLabel} disabled={saving} onClick={onRemove}>
+            <IconX size={14} />
+          </ActionIcon>
+        </Tooltip>
+      )}
+    </Group>
+  );
+}
+
+/**
+ * The tasks that have to be done before this one, with a picker to add another of the project's, and
+ * the open ones that wait for this one. Loops aren't given a task while one it depends on is open.
+ */
+function DependsOn({ task, board, saving, onChange }: { task: Task; board: readonly TaskSummary[]; saving: boolean; onChange: (depend: string[], undepend: string[], done: string) => void }) {
+  const dependsOn = task.dependsOn ?? [];
+  const byKey = useMemo(() => tasksByKey(board), [board]);
+  const needing = useMemo(() => dependentsOf(task.key, board).filter((t) => isOpenStatus(t.status)), [task.key, board]);
+  // Open ones only, and none that already waits for this one.
+  const choices = useMemo(
+    () =>
+      board
+        .filter((t) => t.key !== task.key && !dependsOn.includes(t.key) && isOpenStatus(t.status) && !dependencyCircle(task.key, t.key, board))
+        .sort((a, b) => compareTaskKeys(b.key, a.key))
+        .map((t) => ({ value: t.key, label: `${t.key} · ${t.title}` })),
+    [board, task.key, dependsOn],
+  );
+  return (
+    <Paper withBorder radius="md" p="md">
+      <Group gap={6} mb="xs" wrap="nowrap">
+        <IconHourglass size={16} />
+        <Title order={2} size="h6">
+          Depends on
+        </Title>
+      </Group>
+      {dependsOn.length > 0 ? (
+        <Stack gap={6} mb="sm">
+          {dependsOn.map((k) => (
+            <TaskRow
+              key={k}
+              project={task.project}
+              taskKey={k}
+              task={byKey.get(k.toUpperCase())}
+              removeLabel={`Doesn't depend on ${k}`}
+              saving={saving}
+              onRemove={() => onChange([], [k], `${task.key} no longer depends on ${k}`)}
+            />
+          ))}
+        </Stack>
+      ) : (
+        <Text size="xs" c="dimmed" mb="sm">
+          None. Add the tasks that must be done first: loops leave this one until they are.
+        </Text>
+      )}
+      <Select
+        aria-label="Add a task it depends on"
+        size="xs"
+        placeholder="Add a task it depends on…"
+        searchable
+        clearable
+        nothingFoundMessage="No such open task"
+        data={choices}
+        value={null}
+        disabled={saving}
+        onChange={(v) => v && onChange([v], [], `${task.key} depends on ${v}`)}
+      />
+      {needing.length > 0 && (
+        <>
+          <Text size="xs" fw={600} c="dimmed" mt="md" mb={4}>
+            Waiting for this one
+          </Text>
+          <Stack gap={6}>
+            {needing.map((t) => (
+              <TaskRow key={t.key} project={task.project} taskKey={t.key} task={t} />
+            ))}
+          </Stack>
+        </>
+      )}
+    </Paper>
+  );
+}
+
 /**
  * The tasks it's technically related to (the same code or system), each a link with its status, and
  * a picker to relate another of the project's. A loop that starts on one is told the open others, to
@@ -223,6 +342,7 @@ function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: Agen
  */
 function RelatedTasks({ task, board, saving, onChange }: { task: Task; board: readonly TaskSummary[]; saving: boolean; onChange: (relate: string[], unrelate: string[], done: string) => void }) {
   const related = task.related ?? [];
+  const subject = useMemo(() => (task.status === 'done' || task.status === 'dropped' ? [] : sameSubjectTasks(task, board)), [task, board]);
   const byKey = useMemo(() => new Map(board.map((t) => [t.key.toUpperCase(), t])), [board]);
   const choices = useMemo(
     () =>
@@ -240,35 +360,26 @@ function RelatedTasks({ task, board, saving, onChange }: { task: Task; board: re
           Related tasks
         </Title>
       </Group>
+      <Text size="xs" fw={600} c="dimmed" mb={4}>
+        Done together
+      </Text>
       {related.length > 0 ? (
         <Stack gap={6} mb="sm">
-          {related.map((k) => {
-            const t = byKey.get(k.toUpperCase());
-            return (
-              <Group key={k} gap={6} wrap="nowrap" justify="space-between">
-                <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-                  {t && (
-                    <Badge size="xs" variant="light" color={TASK_COLOR[t.status]} style={{ flexShrink: 0 }}>
-                      {TASK_STATUS_LABEL[t.status]}
-                    </Badge>
-                  )}
-                  <Anchor component={Link} to={taskPath(task.project, k)} size="sm" truncate td={t?.status === 'dropped' ? 'line-through' : undefined}>
-                    {k}
-                    {t ? ` · ${t.title}` : ''}
-                  </Anchor>
-                </Group>
-                <Tooltip label={`Not related to ${k}`}>
-                  <ActionIcon size="sm" variant="subtle" color="gray" aria-label={`Unrelate ${k}`} disabled={saving} onClick={() => onChange([], [k], `${task.key} is no longer related to ${k}`)}>
-                    <IconX size={14} />
-                  </ActionIcon>
-                </Tooltip>
-              </Group>
-            );
-          })}
+          {related.map((k) => (
+            <TaskRow
+              key={k}
+              project={task.project}
+              taskKey={k}
+              task={byKey.get(k.toUpperCase())}
+              removeLabel={`Not related to ${k}`}
+              saving={saving}
+              onRemove={() => onChange([], [k], `${task.key} is no longer related to ${k}`)}
+            />
+          ))}
         </Stack>
       ) : (
         <Text size="xs" c="dimmed" mb="sm">
-          None. Link tasks that touch the same code or system: a loop that starts on one takes the open others along and ships them in the same build.
+          None. A loop that starts on this task takes the open ones linked here along, and ships them in the same build. Link those that touch the same code, or the same thing.
         </Text>
       )}
       <Select
@@ -283,6 +394,30 @@ function RelatedTasks({ task, board, saving, onChange }: { task: Task; board: re
         disabled={saving}
         onChange={(v) => v && onChange([v], [], `${task.key} is related to ${v}`)}
       />
+      {subject.length > 0 && (
+        <>
+          <Text size="xs" fw={600} c="dimmed" mt="md" mb={4}>
+            Same subject
+          </Text>
+          <Stack gap={6}>
+            {subject.map(({ task: t, why }) => (
+              <Group key={t.key} gap={6} wrap="nowrap" justify="space-between">
+                <Tooltip label={why === 'group' ? `Also in ${t.group}` : why === 'both' ? `Alike in words, and also in ${t.group}` : 'Alike in words'}>
+                  <Anchor component={Link} to={taskPath(task.project, t.key)} size="sm" truncate style={{ minWidth: 0 }}>
+                    {t.key} · {t.title}
+                  </Anchor>
+                </Tooltip>
+                <Tooltip label={`Do it together with ${task.key}: one loop, one build`}>
+                  <Button size="compact-xs" variant="light" style={{ flexShrink: 0 }} aria-label={`Link ${t.key}`} disabled={saving} onClick={() => onChange([t.key], [], `${task.key} and ${t.key} are done together now`)}>
+                    Link
+                  </Button>
+                </Tooltip>
+              </Group>
+            ))}
+          </Stack>
+        </>
+      )}
+      <GroupTasksButton project={task.project} mt="md" />
     </Paper>
   );
 }
@@ -317,6 +452,20 @@ export function TaskPage() {
   const loaded = poll.data?.task ?? null;
   const task = saved && loaded && saved.id === loaded.id ? saved : loaded;
   const commits = poll.data?.commits ?? [];
+  const feedback = poll.data?.feedback ?? [];
+  const awaited = awaitedInNote(task?.note, feedback);
+
+  const starts = useTaskStart(loaded?.id ?? null);
+  const onStarted = (t: Task) => {
+    setSaved(t);
+    starts.refresh();
+    poll.refresh();
+  };
+  // Its session opened, or couldn't: the task changed with it.
+  const startStatus = starts.data?.start?.status;
+  useEffect(() => {
+    if (startStatus === 'opened' || startStatus === 'failed') poll.refresh();
+  }, [startStatus]);
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: '', body: '', group: '', type: '' as WorkType | '', note: '' });
@@ -334,14 +483,18 @@ export function TaskPage() {
   const tasksPoll = usePolling('tasks', loadTasks, { intervalMs: null });
   const board = useMemo(() => (tasksPoll.data?.tasks ?? []).filter((t) => fold(t.project) === fold(project)), [tasksPoll.data, project]);
   const groups = useMemo(() => groupsOf(board), [board]);
+  const waitsOn = useMemo(() => (task ? openDependencies(task, tasksByKey(board)) : []), [task, board]);
   // The projects it can move to: every project with tasks, and its own.
   const projects = useMemo(
     () => [...new Set([...(task ? [task.project] : []), ...(tasksPoll.data?.tasks ?? []).map((t) => t.project)])].sort((a, b) => a.localeCompare(b)),
     [tasksPoll.data, task],
   );
 
-  const agents = agentsPoll.data?.agents ?? [];
-  const sessions = useMemo(() => (task ? (sessionsOnTasks(agentsPoll.data?.agents ?? []).get(taskRef(task.project, task.key)) ?? []) : []), [agentsPoll.data, task]);
+  const blocked = useBlocked();
+  const agents = useMemo(() => withBlocked(agentsPoll.data?.agents ?? [], blocked, agentsPoll.data?.now ?? ''), [agentsPoll.data, blocked]);
+  const sessions = useMemo(() => (task ? (sessionsOnTasks(agents).get(taskRef(task.project, task.key)) ?? []) : []), [agents, task]);
+  // Whatever the task's own status says, a session on it that's stopped comes first.
+  const stopped = useMemo(() => blocked.list.filter((b) => task && b.taskKey && b.project && taskRef(b.project, b.taskKey) === taskRef(task.project, task.key)), [blocked.list, task]);
   const commentTo = useMemo(() => (task ? projectSessions(agents, task.project) : []), [agents, task]);
   // The loops that worked on it, and each of the project's loops by its session's name, for the history.
   const loopsPoll = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: LOOPS_POLL_MS });
@@ -365,7 +518,7 @@ export function TaskPage() {
 
   const [holding, setHolding] = useState(false);
 
-  async function save(change: Partial<Pick<Task, 'title' | 'body' | 'group' | 'type' | 'note' | 'status' | 'priority' | 'points'>>, done?: string) {
+  async function save(change: Partial<Pick<Task, 'title' | 'body' | 'group' | 'type' | 'note' | 'status' | 'priority' | 'points' | 'level'>>, done?: string) {
     if (!task) return;
     setSaving(true);
     try {
@@ -381,19 +534,19 @@ export function TaskPage() {
     }
   }
 
-  /** Links it to tasks (both ways), or takes links off. */
-  async function saveRelations(relate: string[], unrelate: string[], done: string) {
+  /** Changes the tasks it's related to (kept both ways) or depends on. */
+  async function saveLinks(links: Pick<TaskInput, 'relate' | 'unrelate' | 'depend' | 'undepend'>, done: string) {
     if (!task) return;
     setSaving(true);
     try {
-      const res = await api.saveTask({ project: task.project, key: task.key, ...(relate.length ? { relate } : {}), ...(unrelate.length ? { unrelate } : {}) });
+      const res = await api.saveTask({ project: task.project, key: task.key, ...links });
       setSaved(res.stored);
       poll.refresh();
       tasksPoll.refresh();
       for (const w of res.warnings) notifyInfo(w);
       notifySuccess(done);
     } catch (e) {
-      notifyError(e, "Couldn't change the related tasks");
+      notifyError(e, "Couldn't change the tasks it's linked to");
     } finally {
       setSaving(false);
     }
@@ -549,19 +702,36 @@ export function TaskPage() {
           </Stack>
         </Paper>
       ) : (
-        <Group justify="space-between" align="flex-start" wrap="nowrap" mb="md">
-          <Title order={1} size="h2" td={task.status === 'dropped' ? 'line-through' : undefined}>
+        <Group justify="space-between" align="flex-start" mb="md">
+          <Title order={1} size="h2" style={{ flex: '1 1 280px', minWidth: 0 }} td={task.status === 'dropped' ? 'line-through' : undefined}>
             {task.title}
           </Title>
-          <Button variant="default" leftSection={<IconPencil size={16} />} onClick={() => startEditing(task)}>
-            Edit
-          </Button>
+          <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
+            <StartTaskButton task={task} starts={starts} sessions={sessions} onStarted={onStarted} />
+            <Button variant="default" leftSection={<IconPencil size={16} />} onClick={() => startEditing(task)}>
+              Edit
+            </Button>
+          </Group>
         </Group>
       )}
 
       <Grid gutter="xl">
         <Grid.Col span={{ base: 12, md: 8 }}>
           <Stack gap="lg">
+            {task && stopped.length > 0 && (
+              <BlockedSessions
+                only={stopped.map((b) => b.id)}
+                mb="0"
+                title={isOpenStatus(task.status) ? `${task.key} is stopped, waiting on you` : `Marked ${TASK_STATUS_LABEL[task.status]}, but a session on it is stopped, waiting on you`}
+                onChange={agentsPoll.refresh}
+              />
+            )}
+            {stopped.length === 0 && !isOpenStatus(task.status) && sessions.some((s) => s.effectiveState === 'working') && (
+              <Text size="sm" c="blue">
+                Marked {TASK_STATUS_LABEL[task.status]}, but {sessions.find((s) => s.effectiveState === 'working')!.name} is still working on it.
+              </Text>
+            )}
+            <StartTaskStatus task={task} starts={starts} sessions={sessions} onStarted={onStarted} />
             <SegmentedControl
               fullWidth
               value={task.status}
@@ -571,6 +741,20 @@ export function TaskPage() {
               color={TASK_COLOR[task.status]}
               aria-label="Status"
             />
+            {waitsOn.length > 0 && (
+              <Text size="sm" c="orange">
+                Waits for{' '}
+                {waitsOn.map((t, i) => (
+                  <span key={t.key}>
+                    {i > 0 && ', '}
+                    <Anchor component={Link} to={taskPath(task.project, t.key)} inherit>
+                      {t.key}
+                    </Anchor>
+                  </span>
+                ))}
+                : loops leave it until {waitsOn.length === 1 ? "that's" : 'those are'} done.
+              </Text>
+            )}
             <HoldReason taskKey={holding ? task.key : null} onCancel={() => setHolding(false)} onHold={async (note) => {
               setHolding(false);
               await save({ status: 'hold', note }, `${task.key} is on hold`);
@@ -582,7 +766,19 @@ export function TaskPage() {
                     Hold reason
                   </Text>
                 )}
-                <Text size="sm">{task.note}</Text>
+                <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
+                  {awaited ? (
+                    <>
+                      {awaited.before}
+                      <Anchor component={Link} to={`/feedback?id=${encodeURIComponent(awaited.id)}`} state={flashState([`feedback-${awaited.id}`])} inherit>
+                        {awaited.title}
+                      </Anchor>
+                      {awaited.after}
+                    </>
+                  ) : (
+                    task.note
+                  )}
+                </Text>
               </Paper>
             )}
             {!editing && (
@@ -608,6 +804,7 @@ export function TaskPage() {
                 )}
               </Paper>
             )}
+            {!editing && feedback.length > 0 && <TaskFeedbackPanel key={task.id} items={feedback} />}
             {!editing && commits.length > 0 && <TaskCommits commits={commits} taskKey={task.key} />}
             {!editing && (
               <TaskComments
@@ -654,8 +851,15 @@ export function TaskPage() {
                     aria-label="Effort points"
                     size="xs"
                     placeholder="Not set: counts 0 points"
-                    data={TASK_POINTS.map((p) => ({ value: String(p), label: `${p} · ${TASK_POINTS_ABOUT[p]}` }))}
+                    data={TASK_POINTS.map((p) => ({ value: String(p), label: TASK_POINTS_ABOUT[p] }))}
                     value={task.points ? String(task.points) : null}
+                    leftSection={task.points ? <EffortBadge points={task.points} guessed={task.pointsGuessed} /> : undefined}
+                    renderOption={({ option }) => (
+                      <Group gap={8} wrap="nowrap">
+                        <EffortBadge points={Number(option.value) as TaskPoints} />
+                        <span>{TASK_POINTS_ABOUT[Number(option.value) as TaskPoints]}</span>
+                      </Group>
+                    )}
                     disabled={saving}
                     allowDeselect={false}
                     onChange={(v) => v && (Number(v) !== task.points || task.pointsGuessed) && save({ points: Number(v) as TaskPoints })}
@@ -665,6 +869,24 @@ export function TaskPage() {
                       A guess from its title and description. Pick the points it is to replace it.
                     </Text>
                   )}
+                </Detail>
+                <Detail label="Level">
+                  <Select
+                    aria-label="Level"
+                    size="xs"
+                    data={[
+                      { value: '', label: `Suggested: ${TASK_LEVEL_LABEL[suggestedLevel(task).level]}` },
+                      ...TASK_LEVELS.map((l) => ({ value: l, label: `${TASK_LEVEL_LABEL[l]} · ${TASK_LEVEL_ENGINE[l].label}` })),
+                    ]}
+                    value={task.level ?? ''}
+                    disabled={saving}
+                    allowDeselect={false}
+                    onChange={(v) => v !== null && v !== (task.level ?? '') && save({ level: (v || null) as TaskLevel })}
+                  />
+                  <Text size="xs" c="dimmed" mt={4}>
+                    {task.level ? 'You picked it: it stays until you change it.' : `${TASK_LEVEL_LABEL[suggestedLevel(task).level]} because ${suggestedLevel(task).why}.`}
+                    {task.ranAt?.length ? ` Its sub-agents ran on ${[...new Set(task.ranAt.map((e) => `${e.model}${e.effort ? ` at ${e.effort} effort` : ''}`))].join(', ')}.` : ''}
+                  </Text>
                 </Detail>
                 <Detail label="On it now">
                   {sessions.length > 0 ? (
@@ -698,6 +920,11 @@ export function TaskPage() {
                         {task.loop}
                       </Text>
                     )}
+                  </Detail>
+                )}
+                {task.engines && (
+                  <Detail label="Ran at">
+                    <Text size="sm">{task.engines.map(engineLabel).join(', ')}</Text>
                   </Detail>
                 )}
                 {queuedIn && task.status !== 'done' && task.status !== 'dropped' && (
@@ -762,11 +989,13 @@ export function TaskPage() {
               </Stack>
             </Paper>
 
+            <DependsOn task={task} board={board} saving={saving} onChange={(depend, undepend, done) => saveLinks({ depend, undepend }, done)} />
+
             <RelatedTasks
               task={task}
               board={board}
               saving={saving}
-              onChange={(relate, unrelate, done) => saveRelations(relate, unrelate, done)}
+              onChange={(relate, unrelate, done) => saveLinks({ relate, unrelate }, done)}
             />
 
             {task.history.length > 0 && (

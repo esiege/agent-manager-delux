@@ -1,5 +1,6 @@
 // What agents call, with a machine key: report and heartbeat (R-01, R-02, R-04, R-05).
 
+import { storeArtifacts } from './artifacts';
 import { connectorInstallOrdersFor, connectorUseDocs, countCorrection, INTERRUPTED, requestStats, storeConnectorUses } from './connectors';
 import { randomUUID } from 'node:crypto';
 import {
@@ -8,6 +9,8 @@ import {
   LIMITS,
   maskSecrets,
   mergeUsage,
+  taskKeyOf,
+  taskKeysIn,
   validateHeartbeat,
   validateReport,
   type Agent,
@@ -27,15 +30,19 @@ import { claudeCodeOrderFor } from './claudeReleases';
 import { endOnReturn, sweepCalendar } from './calendar';
 import { requireKey } from '../auth';
 import { fail, ok, publicOrigin, readJson, type Ctx, type Handler } from '../http';
-import { countForLoop, resumeOrdersFor, reviewOrdersFor } from './loops';
+import { closeDeadRuns, countForLoop, reopenUnwoken, resumeOrdersFor, reviewOrdersFor, turnEffortTests } from './loops';
 import { countAfterRun, loopRanAfter } from './loopAfter';
+import { freshenLoops, noteContext } from './loopContext';
+import { wakeIdleLoops } from './loopIdle';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
-import { pingOrdersFor, placeLoops, recordSubscriptionUsage, signInOrdersFor } from './subscriptions';
-import { linkTaskToWork, startTaskForStory } from './tasks';
+import { taskStartOrdersSafe } from './taskStart';
+import { noteLimitStop, pingOrdersFor, placeLoops, recordSubscriptionUsage, signInOrdersFor } from './subscriptions';
+import { linkTaskToWork, recordTaskEngines, recordTaskSubAgent, startTaskForStory } from './tasks';
 import { deliverProjectComments, taskReviewOrdersSafe } from './taskProjects';
 import { lockReviewOrdersSafe } from './lockReviews';
 import { testReviewOrdersSafe } from './testReviews';
+import { tokenReviewOrdersSafe } from './tokenReviews';
 import { taskEstimateOrdersSafe } from './taskPoints';
 import { withHeldLocks } from './testRuns';
 
@@ -45,10 +52,15 @@ const FRESH_MS = 20_000;
 /** The agent's turn after this report, and the turn it ended if it ended one. */
 export function nextTurn(
   current: AgentTurn | null,
-  input: Pick<ReportInput, 'turn' | 'state' | 'activity'>,
+  input: Pick<ReportInput, 'turn' | 'state' | 'activity' | 'engine'>,
   prompt: string | null | undefined,
   at: string,
 ): { turn: AgentTurn | null; ended: AgentTurn | null } {
+  // A report says what the replies before it ran at, so a new prompt's is the last request's.
+  const e = input.engine;
+  if (current?.outcome === 'running' && e && !current.engines?.some((x) => x.model === e.model && x.effort === e.effort)) {
+    current = { ...current, engines: [...(current.engines ?? []), e].slice(-6) };
+  }
   const end = (outcome: AgentTurn['outcome'], reason: string | null): AgentTurn => ({ ...current!, outcome, reason, endedAt: at });
   const running = current?.outcome === 'running';
   if (input.turn === 'start') {
@@ -74,11 +86,13 @@ const PERMISSION_SETTLE_MS = 3000;
 /** The prompts the agent is stopped on after this report. */
 export function nextPermissions(
   current: AgentPermission[] | undefined,
-  input: Pick<ReportInput, 'permission' | 'state'>,
+  input: Pick<ReportInput, 'permission' | 'permissionOver' | 'state'>,
   newer: boolean,
   at: string,
 ): AgentPermission[] {
   const list = current ?? [];
+  // Only that prompt: the session may be on its next one already.
+  if (input.permissionOver) return list.filter((x) => x.id !== input.permissionOver);
   if (input.permission) {
     const p = input.permission;
     const asked: AgentPermission = {
@@ -119,6 +133,12 @@ export const report: Handler = async (req, ctx) => {
   const newer = !existing || at >= existing.lastReportAt;
   const pick = <T>(incoming: T | undefined, current: T): T => (newer && incoming !== undefined ? incoming : current);
 
+  const permissions = nextPermissions(existing?.permissions, input, newer, at);
+  // A prompt answered in the session says only that. It goes on if that's what it was waiting on; a later report knows better.
+  if (input.permissionOver && existing && (existing.state !== 'waiting' || permissions.length)) {
+    delete input.state;
+    delete input.activity;
+  }
   const state = pick(input.state, existing?.state ?? 'working');
   // Story, task and prompt can quote what the person typed: mask anything that looks like a secret.
   const masked = (v: string | null | undefined) => (typeof v === 'string' ? maskSecrets(v) : v);
@@ -139,7 +159,14 @@ export const report: Handler = async (req, ctx) => {
         at,
       }
     : null;
-  const permissions = nextPermissions(existing?.permissions, input, newer, at);
+  // The tasks this request names, for the models and efforts they keep. A prompt that cut the last
+  // request off names nothing itself.
+  if (newer && turn && !input.parentId && !existing?.parentId && input.turn !== 'start') {
+    const storyKey = story && (input.storySet || story !== existing?.story) ? taskKeyOf(story) : null;
+    const named = [...(storyKey ? [storyKey] : []), ...(workResult ? taskKeysIn(workResult.title) : [])];
+    // `ended` is this same turn when the report ends it.
+    if (named.length && (turn.outcome === 'running' || ended)) turn.taskKeys = [...new Set([...(turn.taskKeys ?? []), ...named])].slice(-20);
+  }
   const loopRan = loopRanAfter(existing, input, at);
   const agent: Agent = {
     id: input.agentId,
@@ -165,7 +192,10 @@ export const report: Handler = async (req, ctx) => {
     lostAlertFor: existing?.lostAlertFor ?? null,
     hiddenAt: existing?.hiddenAt ?? null,
     ...(permissions.length || existing?.permissions ? { permissions } : {}),
+    // Since when, kept while it goes on waiting: Claude Code says so again a few seconds in.
+    waitingAt: state === 'waiting' ? (existing?.state === 'waiting' ? (existing.waitingAt ?? existing.lastReportAt) : at) : null,
     ...(loopRan ? { loopRan } : {}),
+    ...((input.start ?? existing?.start) ? { start: input.start ?? existing!.start } : {}),
     link: pick(input.link, existing?.link ?? null),
     details: { ...existing?.details, ...input.details },
     ...(input.usage?.length || existing?.usageTotals ? { usageTotals: mergeUsage(existing?.usageTotals ?? [], input.usage ?? []) } : {}),
@@ -201,6 +231,7 @@ export const report: Handler = async (req, ctx) => {
     ...(input.workType !== undefined ? { workType: input.workType } : {}),
     ...(input.usage ? { usage: input.usage } : {}),
     ...(input.managerUsage ? { managerUsage: input.managerUsage } : {}),
+    ...(input.breakdown ? { breakdown: input.breakdown } : {}),
     ...(input.loop ? { loop: input.loop } : {}),
     link: input.link ?? null,
     details: input.details && Object.keys(input.details).length ? input.details : null,
@@ -225,6 +256,11 @@ export const report: Handler = async (req, ctx) => {
     const loop = input.loop
       ? await countForLoop(ctx, input.loop, agent, { usage: input.usage, manager: input.managerUsage, engine: input.engine, result: workResult, sub, ended: Boolean(ended) || input.turn === 'end', end: input.loopEnd, at, storyNamed: Boolean(input.storySet) })
       : null;
+    // How big its conversation is, and what compacting did to it. Best effort.
+    if (input.context || input.compactions || (agent.parentId && input.breakdown)) await noteContext(ctx, agent, input).catch((e) => console.error(`Noting a loop's context failed: ${(e as Error).message}`));
+    if (agent.parentId && input.breakdown?.length) await recordTaskSubAgent(ctx, agent, input.breakdown).catch((e) => console.error(`Noting a task's sub-agent failed: ${(e as Error).message}`));
+    // Its request died on its account's limit: its loop is resumed once there's room.
+    if (newer && input.state === 'failed') await noteLimitStop(ctx, agent, at);
     // Outside a run: a loop's session between runs, or a sub-agent that outlived its run. Its tokens,
     // finished work and the sub-agent count for the loop's run. Best effort: the report counts
     // whatever happens to the loop's.
@@ -237,10 +273,14 @@ export const report: Handler = async (req, ctx) => {
         : null;
     // Finished work committed under a task's key links that commit (and the loop) to the task.
     if (workResult?.commit) await linkTaskToWork(ctx, agent, workResult, (loop ?? afterRun)?.name ?? null, at);
+    // After a new prompt cut it off, the story it ran under is the one from before.
+    if (ended && !agent.parentId) await recordTaskEngines(ctx, agent.project, input.turn === 'start' ? (existing?.story ?? null) : agent.story, ended);
     // Test runs it made, for the Tests tab. Best effort: losing one never fails the report.
     if (input.tests?.length) await storeTestRuns(ctx, agent, input.tests, (loop ?? afterRun)?.name ?? null, now).catch(() => {});
     // Skills and MCP servers it used, for the Connectors tab. Best effort too.
     if (input.connectors?.length || request) await storeConnectorUses(ctx, agent, input.connectors ?? [], (loop ?? afterRun)?.name ?? null, at, request).catch(() => {});
+    // Artifacts it published, for the Artifacts tab. Best effort too.
+    if (input.artifacts?.length) await storeArtifacts(ctx, agent, input.artifacts, (loop ?? afterRun)?.name ?? null).catch(() => {});
     if (corrects) await countCorrection(ctx, corrects, at).catch(() => {});
     await notify(ctx, existing, agent, publicOrigin(req, ctx.env));
   }
@@ -273,6 +313,9 @@ function turnEvent(agent: Agent, turn: AgentTurn, at: string, receivedAt: string
     details: null,
   };
 }
+
+/** A PC silent this long was off or asleep: it beats every minute. */
+const AWAY_AFTER_MS = 5 * 60_000;
 
 export const heartbeat: Handler = async (req, ctx) => {
   await requireKey(req, ctx);
@@ -324,29 +367,52 @@ export const heartbeat: Handler = async (req, ctx) => {
     if (events.length) await ctx.store.addEvents(events);
     for (const a of writes) if (a.state === 'stopped') await notify(ctx, before.get(a.id) ?? null, a, publicOrigin(req, ctx.env));
     await sweepLost(ctx, publicOrigin(req, ctx.env));
+    // The runs of sessions that died. Best effort: a beat never fails over it.
+    await closeDeadRuns(ctx, known.filter((a) => stopped.includes(a.id) && !a.parentId)).catch((e) => console.error(`Closing dead sessions' runs failed: ${(e as Error).message}`));
   }
   // Before this beat is noted: a PC back from silence ends its shutdown or upgrade.
   if (!input.test) await endOnReturn(ctx, input.machine);
+  // Off or asleep until now: orders made or left waiting meanwhile get their full time from here.
+  const lastBeat = (await ctx.store.listMachines()).find((m) => m.machine === input.machine && m.kind === input.kind)?.beatAt;
+  const back = Boolean(lastBeat && nowDate.getTime() - Date.parse(lastBeat) > AWAY_AFTER_MS);
   const update = await agentctlForHeartbeat(req, ctx, input);
   if (!input.test) await sweepCalendar(ctx, publicOrigin(req, ctx.env));
+  let loopsWaiting = false;
   if (!input.test) {
     await recordSubscriptionUsage(ctx, input.machine, input.subscriptions);
-    await placeLoops(ctx, input.machine);
+    loopsWaiting = await placeLoops(ctx, input.machine);
+    // Best effort: a beat never fails over it.
+    await turnEffortTests(ctx, input.machine).catch(() => {});
+    // Loops resumed after a pause whose session never got the word. Best effort too.
+    await reopenUnwoken(ctx, input.machine).catch((e) => console.error(`Reopening resumed loops failed: ${(e as Error).message}`));
+    // Loops that slowed down or stopped with nothing to do, and have work now.
+    await wakeIdleLoops(ctx, input.machine).catch((e) => console.error(`Waking idle loops failed: ${(e as Error).message}`));
+    // Loops whose next run is due, with a conversation to compact or start over first.
+    await freshenLoops(ctx, input.machine).catch((e) => console.error(`Compacting loops failed: ${(e as Error).message}`));
   }
-  const resume = await resumeOrdersFor(ctx, input.machine, Boolean(input.test));
-  const reviews = await reviewOrdersFor(ctx, input.machine, Boolean(input.test));
-  const taskReviews = await taskReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
-  const lockReviews = await lockReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
-  const testReviews = await testReviewOrdersSafe(ctx, input.machine, Boolean(input.test));
-  // Projects this PC has sessions of guess their tasks' points here.
-  const taskEstimates = await taskEstimateOrdersSafe(ctx, input.machine, known.map((a) => a.project), Boolean(input.test));
-  const newLoops = await loopStartOrdersFor(ctx, input.machine, Boolean(input.test));
-  const signIns = await signInOrdersFor(ctx, input.machine, Boolean(input.test));
-  const pings = await pingOrdersFor(ctx, input.machine, Boolean(input.test));
-  const approvals = await approvalsOrderFor(ctx, input);
-  const projectSettings = await projectSettingsFor(ctx, input.machine, input.agentIds, input.projectSettings, Boolean(input.test));
-  const connectorInstalls = await connectorInstallOrdersFor(ctx, input.machine, Boolean(input.test));
-  const claudeCodeUpdate = await claudeCodeOrderFor(ctx, input).catch(() => undefined);
+  const test = Boolean(input.test);
+  // The PC waits for this answer, so what doesn't touch the same documents is read at once. The
+  // first group writes loops and projects' task documents: one after the other.
+  const [[resume, reviews, taskReviews, lockReviews, testReviews, tokenReviews, taskEstimates], newLoops, taskStarts, [signIns, pings], approvals, projectSettings, connectorInstalls, claudeCodeUpdate] = await Promise.all([
+    (async () =>
+      [
+        await resumeOrdersFor(ctx, input.machine, test, back),
+        await reviewOrdersFor(ctx, input.machine, test),
+        await taskReviewOrdersSafe(ctx, input.machine, test),
+        await lockReviewOrdersSafe(ctx, input.machine, test),
+        await testReviewOrdersSafe(ctx, input.machine, test),
+        await tokenReviewOrdersSafe(ctx, input.machine, test),
+        // Projects this PC has sessions of guess their tasks' points here.
+        await taskEstimateOrdersSafe(ctx, input.machine, known.map((a) => a.project), test),
+      ] as const)(),
+    loopStartOrdersFor(ctx, input.machine, test),
+    taskStartOrdersSafe(ctx, input.machine, test),
+    (async () => [await signInOrdersFor(ctx, input.machine, test), await pingOrdersFor(ctx, input.machine, test, loopsWaiting)] as const)(),
+    approvalsOrderFor(ctx, input),
+    projectSettingsFor(ctx, input.machine, input.agentIds, input.projectSettings, test),
+    connectorInstallOrdersFor(ctx, input.machine, test),
+    claudeCodeOrderFor(ctx, input).catch(() => undefined),
+  ]);
   const body: HeartbeatResponse = {
     ok: true,
     test: Boolean(input.test),
@@ -354,13 +420,16 @@ export const heartbeat: Handler = async (req, ctx) => {
     warnings: result.warnings,
     ...(update ? { update } : {}),
     ...(resume.length ? { resume } : {}),
+    ...(loopsWaiting ? { loopsWaiting } : {}),
     ...(reviews.length ? { reviews } : {}),
     ...(taskReviews.length ? { taskReviews } : {}),
     ...(lockReviews.length ? { lockReviews } : {}),
     ...(testReviews.length ? { testReviews } : {}),
+    ...(tokenReviews.length ? { tokenReviews } : {}),
     ...(taskEstimates.length ? { taskEstimates } : {}),
     ...(projectSettings.length ? { projectSettings } : {}),
     ...(newLoops.length ? { newLoops } : {}),
+    ...(taskStarts.length ? { taskStarts } : {}),
     ...(signIns.length ? { signIns } : {}),
     ...(pings.length ? { pings } : {}),
     ...(approvals ? { approvals } : {}),

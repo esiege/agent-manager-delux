@@ -205,6 +205,13 @@ export function scheduleSlots(values: Pick<ReleaseSettingsValues, 'days' | 'time
   return { previous, next };
 }
 
+/** Whether two instants fall on the same calendar day in a time zone. */
+function sameDay(a: Date, b: Date, timeZone: string): boolean {
+  const x = zoned(a, timeZone);
+  const y = zoned(b, timeZone);
+  return x.year === y.year && x.month === y.month && x.day === y.day;
+}
+
 // ---- The plan ----
 
 /** A finished story since the last release, as `release plan` lists it. */
@@ -314,9 +321,13 @@ export function planRelease(input: PlanInput): ReleasePlan {
       ? `${plural(count, 'story')} finished ${since}: a release is due (one every ${plural(s.progressStories, 'story')}).`
       : `${plural(count, 'story')} finished ${since}; a release is due at ${s.progressStories}.`;
   } else if (s.cadence === 'scheduled') {
-    const { previous, next: upcoming } = scheduleSlots(s, now);
+    const { previous, next: soonest } = scheduleSlots(s, now);
+    // A release counts for its whole day in the schedule's time zone: one at 07:55 is that day's 08:00 release.
+    const lastAt = last ? new Date(last.releasedAt) : null;
+    const covers = (slot: Date) => lastAt !== null && (lastAt.getTime() >= slot.getTime() || sameDay(lastAt, slot, s.timeZone));
+    const upcoming = soonest && covers(soonest) ? scheduleSlots(s, soonest).next : soonest;
     nextAt = upcoming?.toISOString() ?? null;
-    const missed = previous && (!last || Date.parse(last.releasedAt) < previous.getTime());
+    const missed = previous && !covers(previous);
     due = Boolean(missed && count > 0);
     if (due) dueSince = previous!.toISOString();
     why = due

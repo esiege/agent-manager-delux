@@ -144,6 +144,12 @@ describe('what the next review is told', () => {
     expect(reviews[0]!.answer!.suggestions[0]!.effect?.until).toBe(iso(4));
   });
 
+  it("keeps a suggestion's short title", () => {
+    const shape = { summary: 's', working: [], notWorking: [], issues: [], answers: [], suggestions: [{ title: 'Check the queue first', text: 'Read the queue before the build.' }] };
+    const result = validateLoopReviewAnswer({ loop: 'a'.repeat(32), review: 'r', answer: shape });
+    expect(result.ok && result.value.answer?.suggestions[0]?.title).toBe('Check the queue first');
+  });
+
   it('keeps the earlier suggestion a new one undoes', () => {
     const shape = { summary: 's', working: [], notWorking: [], issues: [], answers: [], suggestions: [{ text: 'Undo 1.2: put the status back.', undoes: '1.2' }] };
     const result = validateLoopReviewAnswer({ loop: 'a'.repeat(32), review: 'r', answer: shape });

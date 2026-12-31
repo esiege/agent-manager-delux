@@ -29,7 +29,7 @@ export function HoldReason({
     }
   }
   return (
-    <Modal opened={taskKey !== null} onClose={onCancel} title={`Put ${taskKey ?? ''} on hold`} centered>
+    <Modal className="am-confirm" opened={taskKey !== null} onClose={onCancel} title={`Put ${taskKey ?? ''} on hold`} centered>
       <form
         onSubmit={(e) => {
           e.preventDefault();

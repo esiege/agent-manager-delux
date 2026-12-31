@@ -23,13 +23,18 @@ import {
   type ChatCapability,
   type ChatChange,
   type ChatConnectorChange,
+  type ChatStoreChange,
+  chatCapabilityOn,
   skillFile,
   type ChatLoopChange,
+  type ChatSavingChange,
   type ChatTaskChange,
   type ChatTaskFields,
+  type TaskPoints,
   type TaskPriority,
   type TaskStatus,
   type ChatCloud,
+  type ChatLongText,
   type ChatMessage,
   type ChatRef,
   type ChatSettings,
@@ -46,14 +51,14 @@ import {
   Box,
   Button,
   Code,
+  Drawer,
   FileButton,
-  Grid,
   Group,
+  Indicator,
   Loader,
   Modal,
   Paper,
   PasswordInput,
-  ScrollArea,
   SegmentedControl,
   Select,
   Stack,
@@ -65,13 +70,37 @@ import {
   Typography,
   UnstyledButton,
 } from '@mantine/core';
-import { IconBulb, IconCloud, IconFileSearch, IconPlug, IconDownload, IconFile, IconLayoutKanban, IconMessageQuestion, IconPencil, IconPhoto, IconPlayerStopFilled, IconPlus, IconRobot, IconRocket, IconSend, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useMediaQuery } from '@mantine/hooks';
+import { EffortBadge, EffortChange } from '../components/EffortBadge';
+import {
+  IconArrowDown,
+  IconBulb,
+  IconCloud,
+  IconFileSearch,
+  IconPlug,
+  IconDownload,
+  IconFile,
+  IconLayoutKanban,
+  IconMessageQuestion,
+  IconMessages,
+  IconPencil,
+  IconPhoto,
+  IconPlayerStopFilled,
+  IconPlus,
+  IconRobot,
+  IconRocket,
+  IconSend,
+  IconSettings,
+  IconTrash,
+  IconX,
+} from '@tabler/icons-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { LoopTag } from '../components/LoopTag';
 import { PageHeader } from '../components/PageHeader';
+import { CodeBlock } from '../components/CodeBlock';
 import { CopyIcon } from '../components/Copy';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { api, assetFileUrl, CHAT_CHANGED_EVENT, chatMediaUrl } from '../lib/api';
@@ -94,7 +123,19 @@ const WHERE_HELP: Record<ChatWhere, string> = {
   pc: 'A read-only session on a PC with a session of the project answers from its files, usually within a minute or two.',
   cloud: 'Claude answers in the cloud within seconds, from the manager’s tasks, loops and sessions, without the project’s files.',
 };
+/** Says so when a message is past what the manager takes; it stays in the box, never cut. */
+function tooLong(text: string): boolean {
+  if (text.length <= CHAT_LIMITS.questionLength) return false;
+  notifyError(
+    new Error(`It’s ${text.length.toLocaleString()} characters; a message can be ${CHAT_LIMITS.questionLength.toLocaleString()}. Send it in parts.`),
+    'Too long for one message',
+  );
+  return true;
+}
+
 const TAG_HREF = '#chat-tag/';
+/** Too narrow for the chats beside the open one: they go in a drawer, and the chat fills the screen (.am-chat-page). */
+const NARROW = '(max-width: 61.99em)';
 
 const ago = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -120,7 +161,19 @@ function rememberedWhere(): ChatWhere {
 }
 
 /** The chat's settings: the capabilities turned on, and the API key cloud answers run on (never shown again, only its last characters). */
-function SettingsModal({ opened, onClose, cloud, settings, onSaved }: { opened: boolean; onClose: () => void; cloud: ChatCloud | undefined; settings: ChatSettings | undefined; onSaved: () => void }) {
+function SettingsModal({
+  opened,
+  onClose,
+  cloud,
+  settings,
+  onSaved,
+}: {
+  opened: boolean;
+  onClose: () => void;
+  cloud: ChatCloud | undefined;
+  settings: ChatSettings | undefined;
+  onSaved: () => void;
+}) {
   const [key, setKey] = useState('');
   const [saving, setSaving] = useState(false);
   // The switches flip at once; the save goes on behind them, and a failed one flips back.
@@ -153,14 +206,14 @@ function SettingsModal({ opened, onClose, cloud, settings, onSaved }: { opened: 
       <Stack gap="sm">
         <Title order={5}>Capabilities</Title>
         <Text size="sm" c="dimmed">
-          What the chat may do beyond answering, for every project. Off at first.
+          What the chat may do beyond answering, for every project.
         </Text>
         {CHAT_CAPABILITIES.map((c) => (
           <Switch
             key={c}
             label={CHAT_CAPABILITY_INFO[c].title}
             description={CHAT_CAPABILITY_INFO[c].detail}
-            checked={mine[c] ?? settings?.capabilities[c] === true}
+            checked={mine[c] ?? (settings ? chatCapabilityOn(settings, c) : false)}
             disabled={!settings}
             styles={{ track: { cursor: 'pointer' }, label: { cursor: 'pointer' } }}
             onChange={(e) => void toggle(c, e.currentTarget.checked)}
@@ -212,14 +265,29 @@ function ChatTag({ chip, project, children }: { chip: ChatRef; project: string; 
   const tip = [chip.detail, chip.status].filter(Boolean).join(' · ') || chip.label;
   const badge = (to: string, color: string, icon: ReactNode) => (
     <Tooltip label={tip} multiline maw={320}>
-      <Badge component={Link} to={to} size="sm" variant="light" color={color} tt="none" leftSection={icon} style={{ cursor: 'pointer', verticalAlign: 'middle' }}>
+      <Badge
+        component={Link}
+        to={to}
+        size="sm"
+        variant="light"
+        color={color}
+        tt="none"
+        leftSection={icon}
+        maw="100%"
+        style={{ cursor: 'pointer', verticalAlign: 'middle' }}
+      >
         {children}
       </Badge>
     </Tooltip>
   );
   switch (chip.kind) {
     case 'task':
-      return badge(taskPath(project, chip.id), 'blue', <IconLayoutKanban size={11} aria-hidden />);
+      return (
+        <>
+          {badge(taskPath(project, chip.id), 'blue', <IconLayoutKanban size={11} aria-hidden />)}
+          {chip.points && <EffortBadge points={chip.points} className="am-effort-after" />}
+        </>
+      );
     case 'agent':
       return badge(`/agents/detail?${new URLSearchParams({ id: chip.id })}`, 'teal', <IconRobot size={11} aria-hidden />);
     case 'feedback':
@@ -242,10 +310,22 @@ function Answer({ message, project }: { message: ChatMessage; project: string })
         remarkPlugins={[remarkGfm]}
         skipHtml
         components={{
+          pre: CodeBlock,
+          // A wide table scrolls sideways on its own, with columns wide enough to read.
+          table: ({ children }) => (
+            <div className="am-chat-table">
+              <table>{children}</table>
+            </div>
+          ),
           a: ({ href, children }) => {
             if (href?.startsWith(TAG_HREF)) {
               const chip = refs[Number(href.slice(TAG_HREF.length))];
-              if (chip) return <ChatTag chip={chip} project={project}>{children}</ChatTag>;
+              if (chip)
+                return (
+                  <ChatTag chip={chip} project={project}>
+                    {children}
+                  </ChatTag>
+                );
             }
             return (
               <Anchor href={href} target="_blank" rel="noreferrer">
@@ -277,7 +357,13 @@ function AssetPreviews({ refs }: { refs: ChatRef[] }) {
                 <img src={src} alt={a.label} loading="lazy" style={{ maxWidth: '100%', maxHeight: 360, borderRadius: 6, display: 'block' }} />
               </Anchor>
             ) : a.media === 'video' ? (
-              <video src={src} controls preload="metadata" playsInline style={{ maxWidth: '100%', maxHeight: 360, borderRadius: 6, background: '#000', display: 'block' }} />
+              <video
+                src={src}
+                controls
+                preload="metadata"
+                playsInline
+                style={{ maxWidth: '100%', maxHeight: 360, borderRadius: 6, background: '#000', display: 'block' }}
+              />
             ) : a.media === 'audio' ? (
               <audio src={src} controls preload="none" style={{ width: '100%', maxWidth: 420, display: 'block' }} />
             ) : null}
@@ -305,16 +391,25 @@ const FIELD_LABEL: Record<keyof ChatTaskFields, string> = {
   priority: 'Priority',
   group: 'Group',
   loop: 'Loop',
-  points: 'Points',
+  points: 'Effort',
   type: 'Kind of work',
   note: 'Note',
 };
 
-function fieldText(name: keyof ChatTaskFields, v: unknown): string {
+function fieldText(name: keyof ChatTaskFields, v: unknown): ReactNode {
   if (v === null || v === undefined || v === '') return '—';
   if (name === 'status') return TASK_STATUS_LABEL[v as TaskStatus];
   if (name === 'priority') return TASK_PRIORITY_LABEL[v as TaskPriority];
+  if (name === 'points') return <EffortBadge points={v as TaskPoints} />;
   return String(v);
+}
+
+/** A task change's effort: a new task's, the task's own, or the old one turning into the new one. */
+function ChangeEffort({ change }: { change: ChatTaskChange }) {
+  const to = change.fields.points;
+  if (!change.key) return <EffortBadge points={to ?? null} label />;
+  if (to === undefined) return change.points ? <EffortBadge points={change.points} label /> : null;
+  return <EffortChange from={change.before?.points ?? null} to={to} />;
 }
 
 /** What a task change does: a new task's fields, or each field's old and new value. */
@@ -340,7 +435,7 @@ function TaskChangeBody({ change, project }: { change: ChatTaskChange; project: 
           </Text>
           {change.key && (
             <>
-              <Text span td="line-through" c="dimmed">
+              <Text span td={n === 'points' ? undefined : 'line-through'} c="dimmed">
                 {fieldText(n, change.before?.[n])}
               </Text>{' '}
               →{' '}
@@ -355,7 +450,7 @@ function TaskChangeBody({ change, project }: { change: ChatTaskChange; project: 
             {FIELD_LABEL[change.fields.body ? 'body' : 'bodyAppend']}
           </Text>
           <Typography className="am-markdown" fz="sm">
-            <Markdown remarkPlugins={[remarkGfm]} skipHtml>
+            <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{ pre: CodeBlock }}>
               {change.fields.body ?? change.fields.bodyAppend ?? ''}
             </Markdown>
           </Typography>
@@ -404,7 +499,7 @@ function loopDiffCounts(change: ChatLoopChange): string {
 /** Apply all or Dismiss all, for an answer with more than one change still proposed. */
 function AllChanges({ message, thread, project, onChanged }: { message: ChatMessage; thread: ChatThread; project: string; onChanged: () => void }) {
   const [busy, setBusy] = useState<'apply' | 'dismiss' | null>(null);
-  const proposed = (message.changes ?? []).filter((c) => c.status === 'proposed').length;
+  const proposed = (message.changes ?? []).filter((c) => c.status === 'proposed' && c.kind !== 'saving').length;
   if (proposed < 2) return null;
   const act = async (action: 'apply' | 'dismiss') => {
     setBusy(action);
@@ -436,6 +531,41 @@ function AllChanges({ message, thread, project, onChanged }: { message: ChatMess
   );
 }
 
+/** A proposed release profile for a store: what would be saved. */
+function StoreChangeBody({ change }: { change: ChatStoreChange }) {
+  const p = change.profile;
+  const rows =
+    p.store === 'steam'
+      ? [
+          ['App ID', String(p.appId)],
+          ['Staging branch', p.stagingBranch],
+          ['Approving SteamID', p.steamId],
+        ]
+      : [
+          ['Dev Portal page', p.portalUrl],
+          ['Store page', p.storeUrl ?? 'None yet'],
+        ];
+  return (
+    <Stack gap={4}>
+      {rows.map(([label, value]) => (
+        <Text key={label} size="sm" style={{ overflowWrap: 'anywhere' }}>
+          <Text span c="dimmed" size="sm">
+            {label}:
+          </Text>{' '}
+          {value}
+        </Text>
+      ))}
+      <Text size="xs" c="dimmed">
+        Saving this releases nothing. It shows on the{' '}
+        <Anchor component={Link} to="/releases" size="xs">
+          Releases tab
+        </Anchor>
+        {p.store === 'steam' ? ', where you turn promotions on.' : '.'}
+      </Text>
+    </Stack>
+  );
+}
+
 /** A proposed skill, plugin or MCP server: what it is and where it goes. */
 function ConnectorChangeBody({ change }: { change: ChatConnectorChange }) {
   const s = change.spec;
@@ -459,15 +589,108 @@ function ConnectorChangeBody({ change }: { change: ChatConnectorChange }) {
         </Code>
       ) : (
         <Code block style={{ whiteSpace: 'pre-wrap' }}>
-          {s.kind === 'plugin' ? `claude plugin install ${s.name}${s.source ? ` --marketplace ${s.source}` : ''}` : s.transport === 'stdio' ? `${s.command} ${(s.args ?? []).join(' ')}` : `${s.transport} ${s.url}`}
+          {s.kind === 'plugin'
+            ? `claude plugin install ${s.name}${s.source ? ` --marketplace ${s.source}` : ''}`
+            : s.transport === 'stdio'
+              ? `${s.command} ${(s.args ?? []).join(' ')}`
+              : `${s.transport} ${s.url}`}
         </Code>
       )}
     </Stack>
   );
 }
 
+/** A cheaper way to do a task: the idea, and one button that takes the task's effort down and puts the plan in it. */
+function SavingCard({
+  change,
+  message,
+  thread,
+  project,
+  onChanged,
+}: {
+  change: ChatSavingChange;
+  message: ChatMessage;
+  thread: ChatThread;
+  project: string;
+  onChanged: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const pick = async () => {
+    setBusy(true);
+    try {
+      await api.actOnChatChange({ project, thread: thread.id, message: message.id, change: change.id, action: 'apply' });
+      notifySuccess(`${change.key} is now an effort ${change.to}, done the cheaper way`);
+      onChanged();
+    } catch (e) {
+      notifyError(e, 'Couldn’t switch to this plan');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const picked = change.status === 'applied';
+  return (
+    <Paper withBorder radius="md" mt="xs" px="md" py="sm" bg="var(--mantine-color-body)" className="am-chat-saving" data-status={change.status}>
+      <Group gap={6} className="am-chat-change-head">
+        <IconBulb size={14} aria-hidden />
+        <Text size="sm" fw={500} className="am-chat-change-title">
+          {change.title}
+        </Text>
+        {picked && (
+          <Badge size="sm" variant="light" color="green" style={{ flexShrink: 0 }}>
+            Plan approved
+          </Badge>
+        )}
+        {change.key && (
+          <Badge
+            component={Link}
+            to={taskPath(project, change.key)}
+            size="sm"
+            variant="light"
+            color="blue"
+            tt="none"
+            leftSection={<IconLayoutKanban size={11} aria-hidden />}
+            style={{ cursor: 'pointer', flexShrink: 0 }}
+          >
+            {change.key}
+          </Badge>
+        )}
+        {change.status !== 'proposed' && <EffortChange from={change.from} to={change.to} />}
+      </Group>
+      <Text size="sm" mt={4} style={{ whiteSpace: 'pre-wrap' }}>
+        {change.idea}
+      </Text>
+      {change.status === 'proposed' && (
+        <Group justify="flex-end" mt="xs">
+          <Button
+            size="xs"
+            variant="default"
+            loading={busy}
+            disabled={!change.key}
+            onClick={() => void pick()}
+            rightSection={<EffortChange from={change.from} to={change.to} />}
+          >
+            Do it this way
+          </Button>
+        </Group>
+      )}
+    </Paper>
+  );
+}
+
 /** A change an answer proposed: what it changes, and Apply or Dismiss while it's proposed. */
-function ChangeCard({ change, message, thread, project, onChanged }: { change: ChatChange; message: ChatMessage; thread: ChatThread; project: string; onChanged: () => void }) {
+function ChangeCard({
+  change,
+  message,
+  thread,
+  project,
+  onChanged,
+}: {
+  change: Exclude<ChatChange, ChatSavingChange>;
+  message: ChatMessage;
+  thread: ChatThread;
+  project: string;
+  onChanged: () => void;
+}) {
   const [busy, setBusy] = useState<'apply' | 'dismiss' | null>(null);
   const counts = useMemo(() => (change.kind === 'loop-instructions' ? loopDiffCounts(change) : null), [change]);
   const act = async (action: 'apply' | 'dismiss') => {
@@ -475,17 +698,19 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
     try {
       const res = await api.actOnChatChange({ project, thread: thread.id, message: message.id, change: change.id, action });
       if (action === 'apply') {
-        const c = res.change!;
+        const c = res.change as typeof change;
         notifySuccess(
-          c.kind === 'connector'
-            ? c.created
-              ? `Added ${c.created}: an agent writes the skill into the repo`
-              : `Adding ${c.title}: the PCs add it at their next heartbeat (Connectors tab)`
-            : c.kind === 'loop-instructions'
-            ? `${c.loopName}'s instructions changed: its agent gets them at its next run`
-            : c.created
-              ? `Added ${c.created} to the Tasks tab`
-              : `${c.key} changed`,
+          c.kind === 'store'
+            ? `Saved the ${c.title}: it’s on the Releases tab`
+            : c.kind === 'connector'
+              ? c.created
+                ? `Added ${c.created}: an agent writes the skill into the repo`
+                : `Adding ${c.title}: the PCs add it at their next heartbeat (Connectors tab)`
+              : c.kind === 'loop-instructions'
+                ? `${c.loopName}'s instructions changed: its agent gets them at its next run`
+                : c.created
+                  ? `Added ${c.created} to the Tasks tab`
+                  : `${c.key} changed`,
         );
       }
       onChanged();
@@ -496,13 +721,24 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
     }
   };
   // An applied task change shows the task it made or changed, as a tag that opens it; a loop's shows when.
-  const taskKey = change.status === 'applied' ? (change.kind === 'task' ? (change.created ?? change.key ?? null) : change.kind === 'connector' ? (change.created ?? null) : null) : null;
+  const taskKey =
+    change.status === 'applied'
+      ? change.kind === 'task'
+        ? (change.created ?? change.key ?? null)
+        : change.kind === 'connector'
+          ? (change.created ?? null)
+          : null
+      : null;
   const done =
     change.status === 'applied'
       ? taskKey
         ? change.kind === 'task' && change.created
-          ? 'Task created'
-          : 'Task changed'
+          ? change.auto
+            ? 'Added automatically'
+            : 'Task created'
+          : change.auto
+            ? 'Changed automatically'
+            : 'Task changed'
         : `Applied ${ago(change.doneAt ?? message.at)}`
       : change.status === 'dismissed'
         ? 'Dismissed'
@@ -512,7 +748,7 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
       <Accordion variant="default" chevronPosition="left" defaultValue={change.status === 'proposed' ? 'diff' : null}>
         <Accordion.Item value="diff" style={{ borderBottom: 0 }}>
           <Accordion.Control>
-            <Group gap={6} wrap="nowrap">
+            <Group gap={6} className="am-chat-change-head">
               {change.kind === 'loop-instructions' ? (
                 <>
                   <Text size="sm" fw={500}>
@@ -523,19 +759,27 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
                     {counts}
                   </Text>
                 </>
+              ) : change.kind === 'store' ? (
+                <>
+                  <IconRocket size={14} aria-hidden />
+                  <Text size="sm" fw={500}>
+                    {change.title} for {project}
+                  </Text>
+                </>
               ) : change.kind === 'connector' ? (
                 <>
                   <IconPlug size={14} aria-hidden />
-                  <Text size="sm" fw={500} lineClamp={1}>
+                  <Text size="sm" fw={500} lineClamp={2} className="am-chat-change-title">
                     Add {change.title} {change.project ? `to ${change.project}` : 'for every session'}
                   </Text>
                 </>
               ) : (
                 <>
                   <IconLayoutKanban size={14} aria-hidden />
-                  <Text size="sm" fw={500} lineClamp={1}>
+                  <Text size="sm" fw={500} lineClamp={2} className="am-chat-change-title">
                     {change.key ? `Change ${change.key}: ${change.title}` : `New task: ${change.title}`}
                   </Text>
+                  <ChangeEffort change={change} />
                 </>
               )}
               {done && (
@@ -566,6 +810,8 @@ function ChangeCard({ change, message, thread, project, onChanged }: { change: C
             <Stack gap="xs">
               {change.kind === 'loop-instructions' ? (
                 <LoopChangeBody change={change} />
+              ) : change.kind === 'store' ? (
+                <StoreChangeBody change={change} />
               ) : change.kind === 'connector' ? (
                 <ConnectorChangeBody change={change} />
               ) : (
@@ -595,6 +841,10 @@ interface ThreadActions {
   /** Rewrites a question; resolves true when it went. */
   onEdit: (message: ChatMessage, text: string) => Promise<boolean>;
   onUnqueue: (id: string) => void;
+  /** Sends a queued message now: it joins the question waiting. */
+  onSendQueued: (id: string) => void;
+  /** Queued messages on their way out after Send now. */
+  sendingQueued: ReadonlySet<string>;
 }
 
 /** Pictures sent with a question: thumbnails that open full size. */
@@ -612,6 +862,40 @@ function MessagePictures({ urls, names }: { urls: string[]; names: (string | nul
 }
 
 const pictureUrls = (project: string, media: FeedbackMedia[] | undefined) => (media ?? []).map((m) => chatMediaUrl(project, m.id));
+
+/** The person's own text. Of a long one, the start, with a button that brings the rest. */
+function OwnText({ text, long, project }: { text: string; long?: ChatLongText; project: string }) {
+  const [whole, setWhole] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  if (!text) return null;
+  const toggle = async () => {
+    if (open || whole !== null || !long) return setOpen(!open);
+    setLoading(true);
+    try {
+      setWhole(await api.chatText(project, long.id));
+      setOpen(true);
+    } catch (e) {
+      notifyError(e, 'Couldn’t get the whole message');
+    }
+    setLoading(false);
+  };
+  return (
+    <>
+      <Text size="sm" style={{ whiteSpace: 'pre-wrap', ...(open ? { maxHeight: '60vh', overflowY: 'auto' } : {}) }}>
+        {open && whole !== null ? whole : text}
+      </Text>
+      {long && (
+        <Group gap={4} mt={4}>
+          <Button size="compact-xs" variant="subtle" loading={loading} onClick={() => void toggle()}>
+            {open ? 'Show less' : `Show all ${long.chars.toLocaleString()} characters`}
+          </Button>
+          {open && whole !== null && <CopyIcon value={whole} label="Copy the whole message" size="xs" />}
+        </Group>
+      )}
+    </>
+  );
+}
 
 /** A message on its way: shown at once, before the manager has it. */
 interface Outgoing {
@@ -633,18 +917,49 @@ interface Attached {
 }
 
 /** A question being rewritten: saving drops what came after it and asks again. */
-function EditQuestion({ message, isLast, onEdit, onDone }: { message: ChatMessage; isLast: boolean; onEdit: ThreadActions['onEdit']; onDone: () => void }) {
-  const [text, setText] = useState(message.text);
+function EditQuestion({
+  message,
+  project,
+  isLast,
+  onEdit,
+  onDone,
+}: {
+  message: ChatMessage;
+  project: string;
+  isLast: boolean;
+  onEdit: ThreadActions['onEdit'];
+  onDone: () => void;
+}) {
+  // Null until a long message's whole text is here: saving only its start would lose the rest.
+  const [loaded, setText] = useState<string | null>(message.long ? null : message.text);
+  const text = loaded ?? '';
+  const longId = message.long?.id;
+  useEffect(() => {
+    if (!longId) return;
+    let gone = false;
+    api
+      .chatText(project, longId)
+      .then((t) => !gone && setText(t))
+      .catch((e) => {
+        if (gone) return;
+        notifyError(e, 'Couldn’t get the whole message');
+        onDone();
+      });
+    return () => {
+      gone = true;
+    };
+    // Once for the message: onDone is new on every render.
+  }, [project, longId]);
   const [saving, setSaving] = useState(false);
   const save = async () => {
     const t = text.trim();
-    if (!t || saving) return;
+    if (!t || saving || tooLong(t)) return;
     setSaving(true);
     if (await onEdit(message, t)) onDone();
     setSaving(false);
   };
   return (
-    <Paper withBorder px="sm" py="xs" radius="lg" w="85%">
+    <Paper withBorder px="sm" py="xs" radius="lg" className="am-chat-editing">
       <Textarea
         aria-label="Your question, rewritten"
         value={text}
@@ -659,14 +974,15 @@ function EditQuestion({ message, isLast, onEdit, onDone }: { message: ChatMessag
         autosize
         minRows={1}
         maxRows={10}
-        maxLength={4000}
+        disabled={loaded === null}
+        placeholder={loaded === null ? 'Getting the whole message…' : undefined}
         autoFocus
       />
-      <Group justify="space-between" mt={6} wrap="nowrap">
+      <Group justify="space-between" mt={6} gap="xs">
         <Text size="xs" c="dimmed">
           {isLast ? 'Asks it again, in a fresh session.' : 'The chat goes back to here: what came after is dropped, and it’s asked again.'}
         </Text>
-        <Group gap="xs" wrap="nowrap">
+        <Group gap="xs" wrap="nowrap" ml="auto">
           <Button size="compact-sm" variant="subtle" color="gray" onClick={onDone} disabled={saving}>
             Cancel
           </Button>
@@ -679,13 +995,25 @@ function EditQuestion({ message, isLast, onEdit, onDone }: { message: ChatMessag
   );
 }
 
-function Bubble({ message, thread, project, actions, isLast }: { message: ChatMessage; thread: ChatThread; project: string; actions: ThreadActions; isLast: boolean }) {
+function Bubble({
+  message,
+  thread,
+  project,
+  actions,
+  isLast,
+}: {
+  message: ChatMessage;
+  thread: ChatThread;
+  project: string;
+  actions: ThreadActions;
+  isLast: boolean;
+}) {
   const mine = message.role === 'user';
   const [editing, setEditing] = useState(false);
   if (editing) {
     return (
       <Group justify="flex-end" wrap="nowrap">
-        <EditQuestion message={message} isLast={isLast} onEdit={actions.onEdit} onDone={() => setEditing(false)} />
+        <EditQuestion message={message} project={project} isLast={isLast} onEdit={actions.onEdit} onDone={() => setEditing(false)} />
       </Group>
     );
   }
@@ -702,24 +1030,27 @@ function Bubble({ message, thread, project, actions, isLast }: { message: ChatMe
         px="md"
         py="xs"
         radius="lg"
-        maw="85%"
+        className="am-chat-bubble"
+        data-mine={mine || undefined}
         bg={mine ? 'var(--mantine-primary-color-light)' : 'var(--mantine-color-default-hover)'}
         style={{ overflowWrap: 'anywhere' }}
       >
         {mine ? (
           <>
-            {message.text && (
-              <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
-                {message.text}
-              </Text>
-            )}
+            <OwnText text={message.text} long={message.long} project={project} />
             <MessagePictures urls={pictureUrls(project, message.media)} names={(message.media ?? []).map((m) => m.name)} />
           </>
         ) : (
           <Answer message={message} project={project} />
         )}
         <AllChanges message={message} thread={thread} project={project} onChanged={actions.onChanged} />
-        {message.changes?.map((c) => <ChangeCard key={c.id} change={c} message={message} thread={thread} project={project} onChanged={actions.onChanged} />)}
+        {message.changes?.map((c) =>
+          c.kind === 'saving' ? (
+            <SavingCard key={c.id} change={c} message={message} thread={thread} project={project} onChanged={actions.onChanged} />
+          ) : (
+            <ChangeCard key={c.id} change={c} message={message} thread={thread} project={project} onChanged={actions.onChanged} />
+          ),
+        )}
         <AllChanges message={message} thread={thread} project={project} onChanged={actions.onChanged} />
         <Group gap={4} justify={mine ? 'flex-end' : 'flex-start'} mt={4} wrap="nowrap">
           <Text size="xs" c="dimmed">
@@ -727,7 +1058,7 @@ function Bubble({ message, thread, project, actions, isLast }: { message: ChatMe
             {!mine && message.machine ? ` · ${message.machine}` : ''}
             {!mine && message.seconds ? ` · ${message.seconds < 90 ? `${message.seconds}s` : `${Math.round(message.seconds / 60)} min`}` : ''}
           </Text>
-          {message.text && (
+          {message.text && !message.long && (
             <span className="am-chat-copy">
               <CopyIcon value={plainChatText(message)} label={mine ? 'Copy the question' : 'Copy the answer'} size="xs" />
             </span>
@@ -751,10 +1082,18 @@ function plainChatText(message: ChatMessage): string {
 function OutgoingBubble({ o }: { o: Outgoing }) {
   return (
     <Group justify="flex-end" wrap="nowrap">
-      <Paper px="md" py="xs" radius="lg" maw="85%" bg="var(--mantine-primary-color-light)" style={{ overflowWrap: 'anywhere', opacity: 0.8 }}>
+      <Paper
+        px="md"
+        py="xs"
+        radius="lg"
+        className="am-chat-bubble"
+        data-mine
+        bg="var(--mantine-primary-color-light)"
+        style={{ overflowWrap: 'anywhere', opacity: 0.8 }}
+      >
         {o.text && (
           <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
-            {o.text}
+            {o.text.length > CHAT_LIMITS.inlineLength ? `${o.text.slice(0, CHAT_LIMITS.previewLength)}…` : o.text}
           </Text>
         )}
         <MessagePictures urls={o.previews} names={o.previews.map(() => null)} />
@@ -770,9 +1109,8 @@ function OutgoingBubble({ o }: { o: Outgoing }) {
 const PARTIAL_MS = 1000;
 
 /** The question being answered: what's written so far, as it comes, and where it's being answered. */
-function Writing({ p, label, thread, project, onGrow, onDone }: { p: ChatPending; label: string; thread: ChatThread; project: string; onGrow: () => void; onDone: () => void }) {
+function Writing({ p, label, thread, project, onDone }: { p: ChatPending; label: string; thread: ChatThread; project: string; onDone: () => void }) {
   const [text, setText] = useState('');
-  const [doing, setDoing] = useState<string | null>(null);
   const [steps, setSteps] = useState<ChatStep[]>([]);
   const had = useRef(false);
   const started = !!p.startedAt;
@@ -792,7 +1130,6 @@ function Writing({ p, label, thread, project, onGrow, onDone }: { p: ChatPending
           }
           had.current = !!r.text;
           setText(r.text);
-          setDoing(r.doing ?? null);
           setSteps(r.steps ?? []);
         })
         .catch(() => undefined)
@@ -807,33 +1144,35 @@ function Writing({ p, label, thread, project, onGrow, onDone }: { p: ChatPending
     };
   }, [started, project, thread.id, p.question]);
   // Change blocks show as cards once the answer is in: while it's written, only the words.
-  const shown = useMemo(() => {
-    const s = chatChangesIn(text);
-    return { text: s.text.trim(), changes: s.changes.length };
-  }, [text]);
-  useEffect(() => {
-    if (shown.text || doing || steps.length) onGrow();
-  }, [shown.text, doing, steps.length, onGrow]);
-  // The status stays under what's written: what the session is doing, or where it's answered.
+  const shown = useMemo(() => chatChangesIn(text).text.trim(), [text]);
+  // One bar, closed until the person opens it, so nothing around it moves while the session works. Its steps are inside.
   const status = (
-    <Group gap="xs" c="dimmed">
-      <Loader size="xs" type="dots" />
-      <Text size="sm" c="dimmed">
-        {shown.changes > 0 ? `Writing ${shown.changes === 1 ? 'a change' : `${shown.changes} changes`}…` : doing ? `${doing}${p.cloud ? '' : ` on ${p.machine}`}…` : shown.text ? 'Writing…' : label}
-      </Text>
-    </Group>
+    <Accordion chevronPosition="left" variant="separated" radius="md" className="am-chat-working">
+      <Accordion.Item value="steps">
+        <Accordion.Control disabled={!steps.length}>
+          <Group gap="xs" wrap="nowrap" miw={0}>
+            <Loader size="xs" type="dots" />
+            <Text size="sm" c="dimmed" truncate role="status">
+              {shown ? 'Adding details…' : label}
+            </Text>
+          </Group>
+        </Accordion.Control>
+        <Accordion.Panel>
+          <Steps steps={steps} />
+        </Accordion.Panel>
+      </Accordion.Item>
+    </Accordion>
   );
   return (
     <Stack gap={4}>
-      {shown.text && (
+      {shown && (
         <Group justify="flex-start" wrap="nowrap" gap={4}>
-          <Paper px="md" py="xs" radius="lg" maw="85%" bg="var(--mantine-color-default-hover)" style={{ overflowWrap: 'anywhere' }}>
-            <Answer message={{ id: `partial-${p.question}`, role: 'agent', text: shown.text, at: p.askedAt }} project={project} />
+          <Paper px="md" py="xs" radius="lg" className="am-chat-bubble" bg="var(--mantine-color-default-hover)" style={{ overflowWrap: 'anywhere' }}>
+            <Answer message={{ id: `partial-${p.question}`, role: 'agent', text: shown, at: p.askedAt }} project={project} />
           </Paper>
         </Group>
       )}
       {status}
-      <Steps steps={steps} />
     </Stack>
   );
 }
@@ -847,7 +1186,7 @@ function Steps({ steps }: { steps: ChatStep[] }) {
   if (!steps.length) return null;
   const last = steps.at(-1)!.n;
   return (
-    <Accordion multiple value={open} onChange={setOpen} chevronPosition="left" variant="separated" radius="md" maw="85%" className="am-chat-steps">
+    <Accordion multiple value={open} onChange={setOpen} chevronPosition="left" variant="separated" radius="md" className="am-chat-steps">
       {steps.map((st) => {
         const Icon = STEP_ICON[st.kind];
         const running = st.n === last && (st.kind === 'thinking' || (st.kind === 'tool' && st.result == null));
@@ -857,7 +1196,7 @@ function Steps({ steps }: { steps: ChatStep[] }) {
             <Accordion.Control py={2}>
               <Group gap={6} wrap="nowrap" miw={0}>
                 <Icon size={14} aria-hidden style={{ flexShrink: 0 }} />
-                <Text size="xs" fw={500} style={{ flexShrink: 0 }}>
+                <Text size="xs" fw={500} truncate style={{ flexShrink: st.kind === 'tool' ? 1 : 0 }}>
                   {st.title}
                 </Text>
                 {st.kind !== 'tool' && first && (
@@ -896,34 +1235,71 @@ function Steps({ steps }: { steps: ChatStep[] }) {
   );
 }
 
-/** The nearest parent that scrolls. */
-function scroller(el: HTMLElement | null): HTMLElement | null {
-  for (let e = el?.parentElement ?? null; e; e = e.parentElement) {
-    const y = getComputedStyle(e).overflowY;
-    if ((y === 'auto' || y === 'scroll') && e.scrollHeight > e.clientHeight) return e;
-  }
-  return null;
+/** How far from the end, in pixels, the "Latest" button shows. */
+const AWAY_PX = 120;
+
+/**
+ * The open chat's messages, scrolling on their own. It goes to the end when a chat opens and when the person
+ * sends something, and otherwise stays where they are reading: an answer being written and the
+ * polls never move it. "Latest" goes to the end.
+ */
+function ThreadScroll({ id, sent, children }: { id: string | null; sent: number; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const last = useRef<{ id: string | null; sent: number } | null>(null);
+  const [away, setAway] = useState(false);
+  // Only this box scrolls: scrollIntoView would move the page too.
+  const toEnd = () => {
+    if (box.current) box.current.scrollTop = box.current.scrollHeight;
+  };
+  const look = () => {
+    const b = box.current;
+    if (b) setAway(b.scrollHeight - b.scrollTop - b.clientHeight > AWAY_PX);
+  };
+  useLayoutEffect(() => {
+    const was = last.current;
+    last.current = { id, sent };
+    if (!was || was.id !== id || sent > was.sent) toEnd();
+  }, [id, sent]);
+  useEffect(() => {
+    const sizes = new ResizeObserver(look);
+    sizes.observe(box.current!);
+    sizes.observe(content.current!);
+    return () => sizes.disconnect();
+  }, []);
+  return (
+    <div className="am-chat-scroll-wrap">
+      <div ref={box} className="am-chat-scroll" onScroll={look}>
+        <div ref={content}>{children}</div>
+      </div>
+      {away && (
+        <Button
+          className="am-chat-latest"
+          size="compact-sm"
+          radius="xl"
+          variant="default"
+          leftSection={<IconArrowDown size={14} aria-hidden />}
+          onClick={toEnd}
+        >
+          Latest
+        </Button>
+      )}
+    </div>
+  );
 }
 
+/** How many messages the person has in a chat, sent or on their way. */
+const sentCount = (thread: ChatThread | null, outgoing: Outgoing[]) =>
+  (thread?.messages.filter((m) => m.role === 'user').length ?? 0) + (thread?.queue?.length ?? 0) + outgoing.length;
+
 function Thread({ thread, project, actions, outgoing }: { thread: ChatThread | null; project: string; actions: ThreadActions; outgoing: Outgoing[] }) {
-  const bottom = useRef<HTMLDivElement>(null);
-  const count = (thread?.messages.length ?? 0) + (thread?.queue?.length ?? 0) + outgoing.length;
   const lastQuestion = thread?.messages.filter((m) => m.role === 'user').at(-1)?.id;
-  useEffect(() => {
-    bottom.current?.scrollIntoView({ block: 'end' });
-  }, [count, thread?.pending, thread?.alongside?.length, thread?.id]);
-  // An answer being written keeps in view, unless the person scrolled up to read.
-  const onGrow = useCallback(() => {
-    const box = scroller(bottom.current);
-    if (!box || box.scrollHeight - box.scrollTop - box.clientHeight < 160) bottom.current?.scrollIntoView({ block: 'end' });
-  }, []);
   if (!thread && outgoing.length) {
     return (
       <Stack gap="sm" p="sm">
         {outgoing.map((o) => (
           <OutgoingBubble key={o.id} o={o} />
         ))}
-        <div ref={bottom} />
       </Stack>
     );
   }
@@ -949,44 +1325,67 @@ function Thread({ thread, project, actions, outgoing }: { thread: ChatThread | n
           p={p}
           thread={thread}
           project={project}
-          onGrow={onGrow}
           onDone={actions.onChanged}
           label={`${p.cloud ? 'Thinking in the cloud' : p.startedAt ? `Thinking on ${p.machine}` : `Waiting for ${p.machine} to pick it up`}${all.length > 1 ? ` (question ${i + 1} of ${all.length})` : ''}…`}
         />
       ))}
-      {thread.failed && !chatWaiting(thread).length && (thread.failed === CHAT_STOPPED ? (
-        <Text size="sm" c="dimmed">
-          Stopped.
-        </Text>
-      ) : (
-        <Alert color="red" variant="light" p="xs">
-          <Text size="sm">No answer: {thread.failed}</Text>
-        </Alert>
-      ))}
+      {thread.failed &&
+        !chatWaiting(thread).length &&
+        (thread.failed === CHAT_STOPPED ? (
+          <Text size="sm" c="dimmed">
+            Stopped.
+          </Text>
+        ) : (
+          <Alert color="red" variant="light" p="xs">
+            <Text size="sm">No answer: {thread.failed}</Text>
+          </Alert>
+        ))}
       {thread.queue?.map((q) => (
         <Group key={q.id} justify="flex-end" wrap="nowrap" gap={4}>
-          <Tooltip label="Take it out of the queue">
-            <ActionIcon variant="subtle" color="gray" size="sm" aria-label="Take this message out of the queue" onClick={() => actions.onUnqueue(q.id)}>
-              <IconX size={14} />
-            </ActionIcon>
-          </Tooltip>
-          <Paper px="md" py="xs" radius="lg" maw="85%" withBorder style={{ overflowWrap: 'anywhere', borderStyle: 'dashed', opacity: 0.75 }}>
-            {q.text && (
-              <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
-                {q.text}
-              </Text>
-            )}
+          {!actions.sendingQueued.has(q.id) && (
+            <Tooltip label="Take it out of the queue">
+              <ActionIcon variant="subtle" color="gray" size="md" aria-label="Take this message out of the queue" onClick={() => actions.onUnqueue(q.id)}>
+                <IconX size={14} />
+              </ActionIcon>
+            </Tooltip>
+          )}
+          <Paper
+            px="md"
+            py="xs"
+            radius="lg"
+            className="am-chat-bubble"
+            data-mine
+            withBorder
+            style={{ overflowWrap: 'anywhere', borderStyle: 'dashed', opacity: 0.75 }}
+          >
+            <OwnText text={q.text} long={q.long} project={project} />
             <MessagePictures urls={pictureUrls(project, q.media)} names={(q.media ?? []).map((m) => m.name)} />
-            <Text size="xs" c="dimmed" ta="right" mt={4}>
-              {thread.pending ? 'Queued: goes out when the answer comes' : 'Queued: goes out with your next message'}
-            </Text>
+            {actions.sendingQueued.has(q.id) ? (
+              <Text size="xs" c="dimmed" ta="right" mt={4}>
+                Sending…
+              </Text>
+            ) : (
+              <Group gap="xs" justify="flex-end" mt={4}>
+                <Text size="xs" c="dimmed">
+                  {thread.pending ? 'Queued: goes out when the answer comes' : 'Queued: goes out with your next message'}
+                </Text>
+                <Tooltip
+                  multiline
+                  w={240}
+                  label={thread.pending ? 'Send async: it joins your question now, and the answer starts over to cover both' : 'Send it now'}
+                >
+                  <Button size="compact-xs" variant="light" leftSection={<IconSend size={12} aria-hidden />} onClick={() => actions.onSendQueued(q.id)}>
+                    Send now
+                  </Button>
+                </Tooltip>
+              </Group>
+            )}
           </Paper>
         </Group>
       ))}
       {outgoing.map((o) => (
         <OutgoingBubble key={o.id} o={o} />
       ))}
-      <div ref={bottom} />
     </Stack>
   );
 }
@@ -997,18 +1396,27 @@ export function ChatPage() {
   const threadId = params.get('thread');
   const [project, setProject] = useState<string | null>(urlProject ?? remembered(LAST_PROJECT));
   const [where, setWhere] = useState<ChatWhere>(rememberedWhere);
+  // "Auto-add tasks" flips at once; the save goes on behind it, and a failed one flips back.
+  const [autoMine, setAutoMine] = useState<boolean | null>(null);
   const [keyOpen, setKeyOpen] = useState(false);
+  const narrow = useMediaQuery(NARROW, undefined, { getInitialValueInEffect: false }) ?? false;
+  const [listOpen, setListOpen] = useState(false);
   const [draft, setDraft] = useDraft(`chat.question.${project ?? ''}`);
   const [attached, setAttached] = useState<Attached[]>([]);
   const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
   const [dragging, setDragging] = useState(false);
-  // While an answer is coming: send at once (answered alongside), or queue.
+  // While an answer is coming: send at once (it joins the question waiting: one answer covers both), or queue.
   const [sendNow, setSendNow] = useState(() => remembered(SEND_NOW) === '1');
   // Threads as the last send answered, until a poll brings them as new.
   const [answered, setAnswered] = useState<Record<string, ChatThread>>({});
+  // Queued messages taken out (gone at once, whatever a poll already on its way says) or being sent now. A failure puts them back.
+  const [leaving, setLeaving] = useState<Record<string, 'out' | 'sending'>>({});
+  const sendingQueued = useMemo(() => new Set(Object.keys(leaving).filter((id) => leaving[id] === 'sending')), [leaving]);
 
   const [waiting, setWaiting] = useState(false);
-  const { data, error, loading, refresh } = usePolling(`chat:${project ?? ''}`, (signal) => api.chats(project, signal), { intervalMs: waiting ? 3000 : 20_000 });
+  const { data, error, loading, refresh } = usePolling(`chat:${project ?? ''}`, (signal) => api.chats(project, signal), {
+    intervalMs: waiting ? 3000 : 20_000,
+  });
   const threads = useMemo(() => {
     const polled = data?.threads ?? [];
     const newer = (t: ChatThread) => {
@@ -1017,8 +1425,10 @@ export function ChatPage() {
     };
     // A chat just made, before a poll brings it.
     const missing = Object.values(answered).filter((a) => !polled.some((t) => t.id === a.id));
-    return [...missing, ...polled.map(newer)];
-  }, [data, answered, project]);
+    return [...missing, ...polled.map(newer)].map((t) =>
+      t.queue?.some((q) => leaving[q.id] === 'out') ? { ...t, queue: t.queue.filter((q) => leaving[q.id] !== 'out') } : t,
+    );
+  }, [data, answered, leaving, project]);
   const projects = data?.projects ?? [];
   const thread = threads.find((t) => t.id === threadId) ?? null;
   // Read here, before a poll brings it: thread id to when.
@@ -1085,7 +1495,10 @@ export function ChatPage() {
         continue;
       }
       if (file.size > CHAT_LIMITS.pictureBytes) {
-        notifyError(new Error(`${file.name} is ${(file.size / 1024 / 1024).toFixed(1)} MB; the limit is ${CHAT_LIMITS.pictureBytes / 1024 / 1024} MB`), "Can't attach that picture");
+        notifyError(
+          new Error(`${file.name} is ${(file.size / 1024 / 1024).toFixed(1)} MB; the limit is ${CHAT_LIMITS.pictureBytes / 1024 / 1024} MB`),
+          "Can't attach that picture",
+        );
         continue;
       }
       if (taken.length >= room) {
@@ -1114,7 +1527,7 @@ export function ChatPage() {
   const send = () => {
     const text = draft.trim();
     const pictures = attached;
-    if ((!text && !pictures.length) || !project) return;
+    if ((!text && !pictures.length) || !project || tooLong(text)) return;
     const o: Outgoing = { id: `out-${Date.now()}`, thread: threadNow.current, text, previews: pictures.map((p) => p.preview) };
     setOutgoing((prev) => [...prev, o]);
     setDraft('');
@@ -1200,7 +1613,13 @@ export function ChatPage() {
       // What was queued comes back to the input box, ahead of anything typed since.
       if (res.queued.length) setDraft((d) => [...res.queued, d].filter((x) => x.trim()).join('\n\n'));
       if (res.queuedMedia?.length) {
-        const back = res.queuedMedia.map((m): Attached => ({ key: m.id, preview: chatMediaUrl(project, m.id), name: m.name ?? 'Picture', local: false, upload: Promise.resolve(m) }));
+        const back = res.queuedMedia.map((m): Attached => ({
+          key: m.id,
+          preview: chatMediaUrl(project, m.id),
+          name: m.name ?? 'Picture',
+          local: false,
+          upload: Promise.resolve(m),
+        }));
         setAttached((prev) => [...back, ...prev].slice(0, CHAT_LIMITS.pictures));
       }
       setAnswered((prev) => ({ ...prev, [res.thread.id]: res.thread }));
@@ -1210,6 +1629,7 @@ export function ChatPage() {
     }
   };
 
+  const stay = (id: string) => setLeaving(({ [id]: _back, ...rest }) => rest);
   const actions: ThreadActions = {
     onChanged: refresh,
     onEdit: async (message, text) => {
@@ -1226,11 +1646,31 @@ export function ChatPage() {
     },
     onUnqueue: (id) => {
       if (!project || !thread) return;
+      setLeaving((prev) => ({ ...prev, [id]: 'out' }));
       api
         .unqueueChat(project, thread.id, id)
-        .catch((e) => notifyError(e, 'Couldn’t take it out'))
+        .catch((e) => {
+          stay(id);
+          notifyError(e, 'Couldn’t take it out');
+        })
         .finally(refresh);
     },
+    onSendQueued: (id) => {
+      if (!project || !thread) return;
+      setLeaving((prev) => ({ ...prev, [id]: 'sending' }));
+      api
+        .sendQueuedChat(project, thread.id, id)
+        .then((res) => {
+          setAnswered((prev) => ({ ...prev, [res.thread.id]: res.thread }));
+          setWaiting(true);
+        })
+        .catch((e) => {
+          stay(id);
+          notifyError(e, 'Couldn’t send it');
+        })
+        .finally(refresh);
+    },
+    sendingQueued,
   };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1239,6 +1679,21 @@ export function ChatPage() {
       send();
     }
   };
+
+  const autoTasks = autoMine ?? data?.settings?.autoTasks === true;
+  const toggleAutoTasks = async (on: boolean) => {
+    setAutoMine(on);
+    try {
+      await api.setChatAutoTasks(on);
+      refresh();
+    } catch (e) {
+      setAutoMine(null);
+      notifyError(e, 'Couldn’t change Auto-add tasks');
+    }
+  };
+  // Once the saved settings come back, they speak for themselves.
+  const settingsAt = data?.settings?.updatedAt;
+  useEffect(() => setAutoMine(null), [settingsAt]);
 
   const remove = async (t: ChatThread) => {
     if (!project) return;
@@ -1257,31 +1712,105 @@ export function ChatPage() {
     label: p !== project && unreadIn[p] ? `${p} (${unreadIn[p]} unread)` : p,
   }));
 
+  const openThreadOutgoing = outgoing.filter((o) => o.thread === (thread?.id ?? null));
+  const unreadElsewhere = threads.filter((t) => t.id !== threadId && unread(t)).length;
+  const projectPicker = (
+    <Select
+      aria-label="Project"
+      placeholder="Project"
+      data={projectOptions}
+      value={project}
+      onChange={(v) => {
+        if (!v) return;
+        setProject(v);
+        update({ project: v, thread: null });
+      }}
+      searchable
+      w={narrow ? undefined : 240}
+      style={narrow ? { flex: 1, minWidth: 0 } : undefined}
+    />
+  );
+  const threadList = (
+    <Stack gap={4}>
+      {threads.length === 0 && (
+        <Text size="sm" c="dimmed">
+          No chats about {project} yet.
+        </Text>
+      )}
+      {threads.map((t) => (
+        <Group key={t.id} gap={4} wrap="nowrap">
+          <UnstyledButton
+            onClick={() => {
+              update({ thread: t.id });
+              setListOpen(false);
+            }}
+            p="xs"
+            style={{ flex: 1, minWidth: 0, borderRadius: 'var(--mantine-radius-sm)' }}
+            bg={t.id === threadId ? 'var(--mantine-primary-color-light)' : undefined}
+          >
+            <Group gap={6} wrap="nowrap" justify="space-between">
+              <Text size="sm" truncate fw={t.id === threadId || unread(t) ? 600 : 400}>
+                {t.title}
+              </Text>
+              {unread(t) && t.id !== threadId && (
+                <Badge size="xs" color="red" radius="xl" px={5} miw={16} style={{ flexShrink: 0 }} aria-label={`${unreadCount(t)} unread`}>
+                  {unreadCount(t)}
+                </Badge>
+              )}
+            </Group>
+            <Text size="xs" c="dimmed">
+              {chatWaiting(t).length ? 'Waiting for an answer…' : ago(t.updatedAt)}
+            </Text>
+          </UnstyledButton>
+          <Tooltip label="Delete this chat">
+            <ActionIcon variant="subtle" color="gray" size="sm" aria-label={`Delete the chat "${t.title}"`} onClick={() => void remove(t)}>
+              <IconTrash size={14} />
+            </ActionIcon>
+          </Tooltip>
+        </Group>
+      ))}
+    </Stack>
+  );
+
   return (
-    <>
-      <PageHeader title="Chat">
-        <Select
-          aria-label="Project"
-          placeholder="Project"
-          data={projectOptions}
-          value={project}
-          onChange={(v) => {
-            if (!v) return;
-            setProject(v);
-            update({ project: v, thread: null });
-          }}
-          searchable
-          w={240}
-        />
-        <Button leftSection={<IconPlus size={16} />} variant="light" onClick={() => update({ thread: null })} disabled={!thread}>
-          New chat
-        </Button>
-        <Tooltip label="Capabilities, and the cloud key">
-          <Button leftSection={<IconSettings size={16} />} variant="default" onClick={() => setKeyOpen(true)}>
-            Settings
+    <div className="am-chat-page">
+      {narrow ? (
+        <Group gap="xs" mb="xs" wrap="nowrap">
+          <title>Chat · Agent Manager Delux</title>
+          {projectPicker}
+          <Indicator label={unreadElsewhere} size={16} color="red" disabled={!unreadElsewhere}>
+            <ActionIcon
+              size={36}
+              variant="default"
+              aria-label={unreadElsewhere ? `Chats, ${unreadElsewhere} unread` : 'Chats'}
+              onClick={() => setListOpen(true)}
+            >
+              <IconMessages size={18} />
+            </ActionIcon>
+          </Indicator>
+          <ActionIcon size={36} variant="light" aria-label="New chat" onClick={() => update({ thread: null })} disabled={!thread}>
+            <IconPlus size={18} />
+          </ActionIcon>
+          <ActionIcon size={36} variant="default" aria-label="Settings" onClick={() => setKeyOpen(true)}>
+            <IconSettings size={18} />
+          </ActionIcon>
+        </Group>
+      ) : (
+        <PageHeader title="Chat">
+          {projectPicker}
+          <Button leftSection={<IconPlus size={16} />} variant="light" onClick={() => update({ thread: null })} disabled={!thread}>
+            New chat
           </Button>
-        </Tooltip>
-      </PageHeader>
+          <Tooltip label="Capabilities, and the cloud key">
+            <Button leftSection={<IconSettings size={16} />} variant="default" onClick={() => setKeyOpen(true)}>
+              Settings
+            </Button>
+          </Tooltip>
+        </PageHeader>
+      )}
+      <Drawer opened={narrow && listOpen} onClose={() => setListOpen(false)} title="Chats" size="min(22rem, 88vw)">
+        {threadList}
+      </Drawer>
       <SettingsModal opened={keyOpen} onClose={() => setKeyOpen(false)} cloud={data?.cloud} settings={data?.settings} onSaved={refresh} />
       {error && !data ? (
         <LoadError message={error.message} onRetry={refresh} />
@@ -1290,167 +1819,157 @@ export function ChatPage() {
       ) : !project ? (
         <EmptyState title="No projects yet">Chat works with a project once one of its sessions reports here.</EmptyState>
       ) : (
-        <Grid gutter="md">
-          <Grid.Col span={{ base: 12, md: 3 }}>
-            <Stack gap={4}>
-              {threads.length === 0 && (
-                <Text size="sm" c="dimmed">
-                  No chats about {project} yet.
-                </Text>
+        <div className="am-chat-columns">
+          {!narrow && <div className="am-chat-list">{threadList}</div>}
+          <Paper withBorder radius="md" className="am-chat-panel">
+            <ThreadScroll id={thread?.id ?? null} sent={sentCount(thread, openThreadOutgoing)}>
+              <Thread thread={thread} project={project} actions={actions} outgoing={openThreadOutgoing} />
+            </ThreadScroll>
+            <Box
+              p="sm"
+              style={{
+                borderTop: '1px solid var(--mantine-color-default-border)',
+                outline: dragging ? '2px dashed var(--mantine-primary-color-filled)' : undefined,
+                outlineOffset: -4,
+              }}
+              onDragOver={(e) => {
+                if (![...e.dataTransfer.types].includes('Files')) return;
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={onDrop}
+            >
+              {attached.length > 0 && (
+                <Group gap="xs" mb={6}>
+                  {attached.map((a) => (
+                    <div key={a.key} className="am-note-picture">
+                      <img src={a.preview} alt={a.name} />
+                      <ActionIcon size="xs" radius="xl" variant="filled" color="dark" onClick={() => unattach(a)} aria-label={`Remove ${a.name}`}>
+                        <IconX size={10} />
+                      </ActionIcon>
+                    </div>
+                  ))}
+                </Group>
               )}
-              {threads.map((t) => (
-                <Group key={t.id} gap={4} wrap="nowrap">
-                  <UnstyledButton
-                    onClick={() => update({ thread: t.id })}
-                    p="xs"
-                    style={{ flex: 1, minWidth: 0, borderRadius: 'var(--mantine-radius-sm)' }}
-                    bg={t.id === threadId ? 'var(--mantine-primary-color-light)' : undefined}
-                  >
-                    <Group gap={6} wrap="nowrap" justify="space-between">
-                      <Text size="sm" truncate fw={t.id === threadId || unread(t) ? 600 : 400}>
-                        {t.title}
-                      </Text>
-                      {unread(t) && t.id !== threadId && (
-                        <Badge size="xs" color="red" radius="xl" px={5} miw={16} style={{ flexShrink: 0 }} aria-label={`${unreadCount(t)} unread`}>
-                          {unreadCount(t)}
-                        </Badge>
-                      )}
-                    </Group>
-                    <Text size="xs" c="dimmed">
-                      {chatWaiting(t).length ? 'Waiting for an answer…' : ago(t.updatedAt)}
-                    </Text>
-                  </UnstyledButton>
-                  <Tooltip label="Delete this chat">
-                    <ActionIcon variant="subtle" color="gray" size="sm" aria-label={`Delete the chat "${t.title}"`} onClick={() => void remove(t)}>
-                      <IconTrash size={14} />
+              <Group align="flex-end" gap="xs" wrap="nowrap">
+                <Textarea
+                  aria-label="Your question"
+                  placeholder={
+                    thread?.pending
+                      ? sendNow
+                        ? 'Send async: it joins your question, for one answer…'
+                        : 'Queue a message: it goes out when the answer comes…'
+                      : thread
+                        ? 'Ask a follow-up…'
+                        : `Ask about ${project}…`
+                  }
+                  value={draft}
+                  onChange={(e) => setDraft(e.currentTarget.value)}
+                  onKeyDown={onKey}
+                  onPaste={onPaste}
+                  autosize
+                  minRows={1}
+                  maxRows={8}
+                  style={{ flex: 1 }}
+                />
+                {thread && chatWaiting(thread).length > 0 && (
+                  <Tooltip label="Stop: the answer is dropped, and what's queued comes back here">
+                    <ActionIcon size="lg" variant="light" color="red" aria-label="Stop" onClick={() => void stop()}>
+                      <IconPlayerStopFilled size={16} />
                     </ActionIcon>
                   </Tooltip>
-                </Group>
-              ))}
-            </Stack>
-          </Grid.Col>
-          <Grid.Col span={{ base: 12, md: 9 }}>
-            <Paper withBorder radius="md">
-              <ScrollArea.Autosize mah="calc(100vh - 300px)" mih={240}>
-                <Thread thread={thread} project={project} actions={actions} outgoing={outgoing.filter((o) => o.thread === (thread?.id ?? null))} />
-              </ScrollArea.Autosize>
-              <Box
-                p="sm"
-                style={{ borderTop: '1px solid var(--mantine-color-default-border)', outline: dragging ? '2px dashed var(--mantine-primary-color-filled)' : undefined, outlineOffset: -4 }}
-                onDragOver={(e) => {
-                  if (![...e.dataTransfer.types].includes('Files')) return;
-                  e.preventDefault();
-                  setDragging(true);
-                }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={onDrop}
-              >
-                {attached.length > 0 && (
-                  <Group gap="xs" mb={6}>
-                    {attached.map((a) => (
-                      <div key={a.key} className="am-note-picture">
-                        <img src={a.preview} alt={a.name} />
-                        <ActionIcon size="xs" radius="xl" variant="filled" color="dark" onClick={() => unattach(a)} aria-label={`Remove ${a.name}`}>
-                          <IconX size={10} />
-                        </ActionIcon>
-                      </div>
-                    ))}
-                  </Group>
                 )}
-                <Group align="flex-end" gap="xs" wrap="nowrap">
-                  <Textarea
-                    aria-label="Your question"
-                    placeholder={
-                      thread?.pending
-                        ? sendNow
-                          ? 'Send async: it’s answered alongside the question waiting…'
-                          : 'Queue a message: it goes out when the answer comes…'
-                        : thread
-                          ? 'Ask a follow-up…'
-                          : `Ask about ${project}…`
-                    }
-                    value={draft}
-                    onChange={(e) => setDraft(e.currentTarget.value)}
-                    onKeyDown={onKey}
-                    onPaste={onPaste}
-                    autosize
-                    minRows={1}
-                    maxRows={8}
-                    maxLength={4000}
-                    style={{ flex: 1 }}
-                  />
-                  {thread && chatWaiting(thread).length > 0 && (
-                    <Tooltip label="Stop: the answer is dropped, and what's queued comes back here">
-                      <ActionIcon size="lg" variant="light" color="red" aria-label="Stop" onClick={() => void stop()}>
-                        <IconPlayerStopFilled size={16} />
+                <Tooltip label={thread?.pending && !sendNow ? 'Queue it' : 'Send'}>
+                  <ActionIcon
+                    size="lg"
+                    variant="filled"
+                    aria-label={thread?.pending && !sendNow ? 'Queue' : 'Send'}
+                    onClick={send}
+                    disabled={!draft.trim() && !attached.length}
+                  >
+                    <IconSend size={18} />
+                  </ActionIcon>
+                </Tooltip>
+              </Group>
+              <Group gap="xs" mt={6}>
+                <SegmentedControl
+                  size="xs"
+                  aria-label="Where it's answered"
+                  value={where}
+                  onChange={(v) => {
+                    setWhere(v as ChatWhere);
+                    remember(LAST_WHERE, v);
+                  }}
+                  data={CHAT_WHERE.map((w) => ({ value: w, label: WHERE_LABELS[w] }))}
+                />
+                <Tooltip
+                  multiline
+                  w={280}
+                  label={
+                    autoTasks
+                      ? 'Auto-add tasks is on: the chat adds a task whenever the talk turns up work worth doing, and each shows under its answer as added. Press to turn it off.'
+                      : 'Auto-add tasks: let the chat add tasks on its own whenever the talk turns up work worth doing, not only when you ask. For every project.'
+                  }
+                >
+                  <Button
+                    size="compact-xs"
+                    variant={autoTasks ? 'light' : 'default'}
+                    leftSection={<IconLayoutKanban size={12} aria-hidden />}
+                    aria-pressed={autoTasks}
+                    disabled={!data?.settings}
+                    onClick={() => void toggleAutoTasks(!autoTasks)}
+                    style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                  >
+                    Auto-add tasks{autoTasks ? ': on' : ''}
+                  </Button>
+                </Tooltip>
+                <FileButton onChange={addPictures} accept="image/png,image/jpeg,image/webp,image/gif" multiple>
+                  {(props) => (
+                    <Tooltip label="Add pictures (or paste or drop them here)">
+                      <ActionIcon {...props} size="sm" variant="subtle" color="gray" aria-label="Add pictures">
+                        <IconPhoto size={16} />
                       </ActionIcon>
                     </Tooltip>
                   )}
-                  <Tooltip label={thread?.pending && !sendNow ? 'Queue it' : 'Send'}>
-                    <ActionIcon size="lg" variant="filled" aria-label={thread?.pending && !sendNow ? 'Queue' : 'Send'} onClick={send} disabled={!draft.trim() && !attached.length}>
-                      <IconSend size={18} />
-                    </ActionIcon>
-                  </Tooltip>
-                </Group>
-                <Group gap="xs" mt={6} wrap="nowrap" align="flex-start">
-                  <SegmentedControl
-                    size="xs"
-                    aria-label="Where it's answered"
-                    value={where}
-                    onChange={(v) => {
-                      setWhere(v as ChatWhere);
-                      remember(LAST_WHERE, v);
+                </FileButton>
+                <Tooltip
+                  multiline
+                  w={260}
+                  label={
+                    sendNow
+                      ? 'Send async: a message sent while an answer is coming joins your question: the answer starts over and covers everything you sent. Press for Queue.'
+                      : 'Queue: a message sent while an answer is coming waits, and goes out when the answer comes. Press for Send async.'
+                  }
+                >
+                  <Button
+                    size="compact-xs"
+                    variant={sendNow ? 'light' : 'default'}
+                    onClick={() => {
+                      setSendNow(!sendNow);
+                      remember(SEND_NOW, sendNow ? '0' : '1');
                     }}
-                    data={CHAT_WHERE.map((w) => ({ value: w, label: WHERE_LABELS[w] }))}
-                  />
-                  <Text size="xs" c="dimmed" style={{ flex: 1 }}>
-                    {WHERE_HELP[where]}
-                    {where !== 'pc' && data?.cloud && !data.cloud.ready && (
-                      <>
-                        {' '}
-                        <Anchor size="xs" component="button" onClick={() => setKeyOpen(true)}>
-                          <IconCloud size={11} aria-hidden /> The cloud needs a key.
-                        </Anchor>
-                      </>
-                    )}{' '}
-                    Enter sends; Shift+Enter starts a new line.
-                  </Text>
-                  <FileButton onChange={addPictures} accept="image/png,image/jpeg,image/webp,image/gif" multiple>
-                    {(props) => (
-                      <Tooltip label="Add pictures (or paste or drop them here)">
-                        <ActionIcon {...props} size="sm" variant="subtle" color="gray" aria-label="Add pictures">
-                          <IconPhoto size={16} />
-                        </ActionIcon>
-                      </Tooltip>
-                    )}
-                  </FileButton>
-                  <Tooltip
-                    multiline
-                    w={260}
-                    label={
-                      sendNow
-                        ? 'Send async: a message sent while an answer is coming goes at once, answered alongside it in a fresh session. Press for Queue.'
-                        : 'Queue: a message sent while an answer is coming waits, and goes out when the answer comes. Press for Send async.'
-                    }
+                    style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
                   >
-                    <Button
-                      size="compact-xs"
-                      variant={sendNow ? 'light' : 'default'}
-                      onClick={() => {
-                        setSendNow(!sendNow);
-                        remember(SEND_NOW, sendNow ? '0' : '1');
-                      }}
-                      style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
-                    >
-                      {sendNow ? 'Send async' : 'Queue'}
-                    </Button>
-                  </Tooltip>
-                </Group>
-              </Box>
-            </Paper>
-          </Grid.Col>
-        </Grid>
+                    {sendNow ? 'Send async' : 'Queue'}
+                  </Button>
+                </Tooltip>
+              </Group>
+              {/* On its own row, never squeezed beside the buttons; a phone shows only what needs doing. */}
+              {!narrow && (
+                <Text size="xs" c="dimmed" mt={6}>
+                  {WHERE_HELP[where]} Enter sends; Shift+Enter starts a new line.
+                </Text>
+              )}
+              {where !== 'pc' && data?.cloud && !data.cloud.ready && (
+                <Anchor size="xs" component="button" type="button" mt={4} onClick={() => setKeyOpen(true)}>
+                  <IconCloud size={11} aria-hidden /> The cloud needs a key.
+                </Anchor>
+              )}
+            </Box>
+          </Paper>
+        </div>
       )}
-    </>
+    </div>
   );
 }

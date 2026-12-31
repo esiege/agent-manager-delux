@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { readJsonFile, writeJsonFile } from './files';
 import type { LimitsRecord } from './limits';
 import type { ManagerStep } from './managerUsage';
+import type { BreakdownState } from './tokenBreakdown';
 import { paths } from './paths';
 
 export interface SessionRecord {
@@ -23,8 +24,12 @@ export interface SessionRecord {
   cwd: string;
   /** The Claude Code process, used by the heartbeat to notice closed windows. */
   pid: number | null;
+  /** When that process was last seen to be this session's: one started later has reused its PID. */
+  pidAt?: string;
   startedAt: string;
   endedAt: string | null;
+  /** The script agentctl opened its window with (resume.ts): deleted, the window closes when the session ends. */
+  launch?: string;
   details: Record<string, unknown>;
 }
 
@@ -83,6 +88,8 @@ export interface SessionContext {
   managerCarry?: Record<string, number>;
   /** The session's latest request, so the next read can tell an extra one the manager caused (managerUsage.ts). */
   managerStep?: ManagerStep | null;
+  /** What its conversation is made of, for the next count of what its tokens were (tokenBreakdown.ts). */
+  breakdown?: BreakdownState;
 }
 
 /**
@@ -196,6 +203,8 @@ export interface PermitRecord {
   pid: number;
   at: string;
   tool: string;
+  /** The hook waited as long as Claude Code lets it: the prompt is still open, but only the session can answer it now. */
+  expired?: boolean;
 }
 
 const permitFile = (sessionId: string, id: string) => join(dirOf(sessionId), `permit-${safe(id)}.json`);
@@ -282,4 +291,12 @@ export function loopAfterRun(context: SessionContext, now = Date.now()): { id: s
   const from = Date.parse(ran.endedAt ?? ran.at);
   const cadence = ran.every ? parseCadence(ran.every) : null;
   return Number.isFinite(from) && now - from <= loopWindowMs(cadence) ? { id: ran.id, name: ran.name } : null;
+}
+
+/**
+ * The loop a status is for: the run that's open, or the one that just ended while a helper of the
+ * session (`helpers` running) works on. With no helper, a status after the run is a mistake: null.
+ */
+export function loopForStatus(context: SessionContext, helpers: number, now = Date.now()): { id: string; name: string } | null {
+  return context.loop ?? (helpers > 0 ? loopAfterRun(context, now) : null);
 }

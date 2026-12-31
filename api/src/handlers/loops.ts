@@ -14,9 +14,13 @@ import {
   leadQueuesNote,
   loopWords,
   offQueueTask,
+  openDependencies,
+  tasksByKey,
   idleStreak,
+  idleSettingsOf,
   queueNote,
   queuedTasks,
+  taskLevel,
   taskKeyOf,
   validateLoopQueue,
   type LoopQueueItem,
@@ -36,7 +40,9 @@ import {
   LOOP_RESUME_WAIT_MS,
   MAIN_SUBSCRIPTION,
   LOOP_RESTART_WAIT_MS,
+  LOOP_RESUME_KEEP_MS,
   LOOP_REVIEW_QUESTIONS,
+  LOOP_REVIEWS_AT_ONCE,
   type LoopReview,
   type LoopReviewAskInput,
   type LoopReviewProblem,
@@ -72,6 +78,7 @@ import {
   type LoopResumeOrder,
   effectiveState,
   isRunning,
+  messageStatus,
   loopJobEnd,
   loopJobStretches,
   validateLoopJob,
@@ -91,7 +98,12 @@ import {
   validateLoopSetAll,
   type LoopCadenceAllResponse,
   type LoopRunSettings,
+  type LoopUpdateInput,
+  effortTestNow,
   type LoopSetAllResponse,
+  type LoopApproveAllResponse,
+  type SuggestionTitle,
+  type UntitledSuggestion,
   type Agent,
   type AgentEvent,
   type Loop,
@@ -121,12 +133,15 @@ import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '
 import { pendingLoopDrafts, takeLoopDraft } from './loopDrafts';
 import { handOverFeedback, loopAsksNote } from './feedback';
 import { recountAfter } from './loopAfter';
+import { themesDueNote } from './retros';
 import { calendarNotes, holdInstructions, loopHold, machineHold } from './calendar';
 import { withSettledJobs } from './locks';
-import { cappedReason, reviewsKeyFor, subscriptionFor } from './subscriptions';
+import { idleStep, idleStopInstructions, runCommand, withIdleSettings } from './loopIdle';
+import { withJev } from './jev';
+import { cappedReason, reviewerRunsOn, subscriptionFor, withLimit } from './subscriptions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { preview, queueMessage, whyNoMessages } from './messages';
-import { caller, markTaskWorked, projectTasks, relatedNoteFor, taskId } from './tasks';
+import { caller, markTaskWorked, projectTasks, relatedNoteFor, taskId, withDependencies } from './tasks';
 
 const MAX_LOOPS = 500;
 const MAX_BODY = 64 * 1024;
@@ -222,10 +237,16 @@ function closeRun(loop: Loop, at: string, note?: string, idle?: boolean, byTurn 
   // (A run with work that names nothing keeps its time unnamed: that was mostly work, not startup.)
   const checked = run.idle && !latest.endedAt && loop.status?.auto && !Object.keys(latest.statusSeconds ?? {}).length;
   const status = checked ? { name: loop.status!.name, since: loop.status!.since } : loop.status;
-  // What it said it was doing ends with the run.
-  const next = settleStatus({ ...loop, status, runs: [run, ...rest], idleCount: loop.idleCount + becameIdle }, latest.endedAt ?? at);
+  // What it said it was doing ends with the run. Named after the run ended, it's a helper's still at
+  // work: that ends now, not back when the run did.
+  const later = latest.endedAt && status && status.since >= latest.endedAt;
+  const next = settleStatus({ ...loop, status, runs: [run, ...rest], idleCount: loop.idleCount + becameIdle }, later ? at : (latest.endedAt ?? at));
   const counted = ran || becameIdle ? countDay(next, run.endedAt!, (d) => ({ ...d, runSeconds: d.runSeconds + ran, idleRuns: Math.max(0, d.idleRuns + becameIdle) })) : next;
-  return countJobs(counted, at);
+  // A run with work puts a slowed loop back to its cadence.
+  const slow = counted.idleSlow;
+  const { over: _over, ...slowed } = slow ?? { seconds: 0, runs: 0, at };
+  const paced = slow ? { ...counted, idleSlow: run.idle ? slowed : { ...slowed, over: true as const } } : counted;
+  return countJobs(paced, at);
 }
 
 /** A day with `seconds` more in a status; past LIMITS.loopStatusesPerDay of them, the rest count as Other. */
@@ -348,7 +369,7 @@ function checkCadence(loop: Loop, prev: LoopRun | undefined, startedAt: string):
   // A paused loop's runs still come on its schedule, so one on time shows it took. A late one isn't
   // held against it: its agent may have stopped its schedule while there was nothing to do.
   if (gap <= cadenceAllowedGapSeconds(c.seconds)) return { loop: withCadenceStep(loop, { step: 'onTime', at: startedAt, note }) };
-  if (loop.paused) return { loop };
+  if (loop.paused || loop.resumeWait || loop.idleSlow) return { loop };
   const runs = lastStep.step === 'late' ? (lastStep.runs ?? 1) + 1 : 1;
   const late = { seconds: c.seconds, gapSeconds: gap, runs };
   const step: CadenceStep = { step: 'late', at: startedAt, runs, note: `${note}, not ${gapText(c.seconds)}: its schedule didn't change${runs > 1 ? ` (${runs} runs in a row)` : ''}` };
@@ -375,6 +396,48 @@ async function lastActive(ctx: Ctx, loop: Loop, run: LoopRun, cutoff: string | n
   for (const s of run.segments ?? []) if (s.to > end) end = s.to;
   if (loop.status && loop.status.since > end) end = loop.status.since;
   return end < at ? end : at;
+}
+
+/** A session with no sign of life from its PC this long is taken for dead: its open run is closed. */
+const DEAD_AFTER_MS = 30 * 60_000;
+/** How often the heartbeats look for runs left open by sessions that died. */
+const DEAD_SWEEP_MS = 5 * 60_000;
+let lastDeadSweep = -Infinity;
+
+/**
+ * Closes the runs that sessions left open when they died, at each one's last report: those of the
+ * sessions a heartbeat just found gone (`gone`, as they were before it), and now and then those of
+ * sessions whose PC has been silent for half an hour. A session that's still alive keeps its run,
+ * however quiet: its helper or a long command is at work.
+ */
+export async function closeDeadRuns(ctx: Ctx, gone: readonly Agent[]): Promise<void> {
+  const now = ctx.now().getTime();
+  if (!gone.length && now - lastDeadSweep < DEAD_SWEEP_MS && now >= lastDeadSweep) return;
+  lastDeadSweep = now;
+  const at = new Date(now).toISOString();
+  const before = new Map(gone.map((a) => [a.id, a]));
+  for (const { id, runs } of await ctx.store.listLoops(500)) {
+    const run = runs[0];
+    if (!run || run.endedAt) continue;
+    const agent = before.get(run.agentId) ?? (await ctx.store.getAgent(run.agentId));
+    if (!agent) continue;
+    const silent = effectiveState(agent, now) === 'lost' && now - Date.parse(agent.lastSeen) > DEAD_AFTER_MS;
+    if (!before.has(agent.id) && !silent) continue;
+    // A fresh copy: a report may have closed it meanwhile.
+    const loop = await ctx.store.getLoop(id);
+    const open = loop?.runs[0];
+    if (!loop || !open || open.id !== run.id || open.endedAt) continue;
+    const children = await ctx.store.listChildren(agent.id);
+    const signs = [open.resumedAt ?? open.startedAt, agent.lastReportAt, ...children.map((c) => (c.state === 'stopped' ? '' : c.lastReportAt)), loop.status && !loop.status.auto ? loop.status.since : '', ...(open.segments ?? []).map((s) => s.to)];
+    const last = signs.reduce((a, b) => (b > a ? b : a));
+    // As a request's end closes it: a session that turns out alive carries the run on.
+    await ctx.store.putLoop({ ...closeRun(loop, last < at ? last : at, undefined, undefined, true), updatedAt: at });
+  }
+}
+
+/** The loop with the status a helper named after its run ended closed at `at`, now that the last helper is done. */
+export function endHelperStatus(loop: Loop, at: string): Loop {
+  return loop.runs[0]?.endedAt && loop.status && !loop.status.auto ? settleStatus(loop, at) : loop;
 }
 
 /** Reports looked through for the end of a lost run's request. */
@@ -544,7 +607,8 @@ export const startLoopRun: Handler = async (req, ctx) => {
   const warnings = [...result.warnings];
   // Its --every is the loop's cadence, unless the owner (or auto) set one: that stays. Its --every
   // comes from the prompt or skill that starts each run, so it's told to change it there.
-  const said = input.cadenceSeconds;
+  // A slowed loop's longer wait isn't its cadence, whatever its --every says.
+  const said = loop.idleSlow && input.cadenceSeconds === loop.idleSlow.seconds ? undefined : input.cadenceSeconds;
   const overruled = said !== undefined && cadenceHeld(loop) && loop.cadenceSeconds !== null && said !== loop.cadenceSeconds;
   if (overruled) {
     const every = cadenceFlag(loop.cadenceSeconds!);
@@ -657,6 +721,8 @@ export const startLoopRun: Handler = async (req, ctx) => {
     instructionsSeenRev: loop.instructionsRev,
     // Running again is what resuming was for; a restart still waiting for a quiet moment stays.
     resume: loop.resume?.restart && loop.resume.status === null ? loop.resume : null,
+    // It runs again: whatever limit stopped it is over (a run stopped at one is marked again below).
+    limited: null,
     comments: loop.comments.map((c) => (c.deliveredAt ? c : { ...c, deliveredAt: at })),
     status,
     updatedAt: at,
@@ -670,6 +736,9 @@ export const startLoopRun: Handler = async (req, ctx) => {
     warnings.push(...(await loopAsksNote(ctx, loop, key.name, ctx.now())));
   }
   if (loop.lead && loop.project) warnings.push(leadNote(loop.project));
+  // The loops' retros are in: the lead writes the team's themes. Best effort.
+  const themes = await themesDueNote(ctx, loop).catch(() => null);
+  if (themes) warnings.push(themes);
   const endNote = loop.paused ? null : loopEndNote(loop, run.id);
   if (endNote) warnings.push(endNote);
   const urgent = await urgentFor(ctx, loop);
@@ -678,7 +747,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
   const queue = await queueFor(ctx, loop);
   loop = queue.loop;
   if (queue.note) warnings.push(queue.note);
-  // Events on or coming for its PC (the Events tab): first, since a hold overrides the rest.
+  // Events on or coming for its PC (calendar.ts): first, since a hold overrides the rest.
   warnings.unshift(...(await calendarNotes(ctx, loop, agent)));
   const loopUrl = loopPage(publicOrigin(req, ctx.env), id);
   // Held for a shutdown: the run is given only the hold, nothing to work on (a loop given its queue too kept working through one).
@@ -701,10 +770,10 @@ export const startLoopRun: Handler = async (req, ctx) => {
     return ok(held, existing ? 200 : 201);
   }
   // Its plan is at its cap and there's no other to move it to: an error, and the run does nothing,
-  // rather than carry on past the owner's cap. Resume brings it back once a plan has room.
+  // rather than carry on past the owner's cap. The manager resumes it once a plan has room (reviveLoops).
   const capped = input.test ? null : await cappedReason(ctx, loop);
   if (capped) {
-    loop = { ...loop, comments: found?.comments ?? loop.comments, reviews: found?.reviews ?? loop.reviews };
+    loop = withLimit({ ...loop, limited: found?.limited ?? null, comments: found?.comments ?? loop.comments, reviews: found?.reviews ?? loop.reviews }, at);
     await ctx.store.putLoop(loop);
     await ctx.store.addEvents([loopEvent(agent.id, `Stopped the loop ${loop.name}: ${capped}`, at, loopUrl, id)]);
     const stopped: LoopRunResponse = {
@@ -720,6 +789,39 @@ export const startLoopRun: Handler = async (req, ctx) => {
     };
     return ok(stopped, existing ? 200 : 201);
   }
+  // Started again by the person, or asked to: the idle runs before don't count.
+  const by = existing?.resume?.by;
+  if (input.wake || existing?.limited || (by && by !== 'manager' && by !== 'its agent')) loop = { ...loop, idleFrom: run.startedAt };
+  // After idle runs in a row it waits longer, then stops. Best effort: a run never fails over it.
+  if (!input.test && !loop.paused) {
+    const given = Boolean(input.wake || waiting.length || reviewsWaiting.length || found?.feedbackWaiting?.length);
+    const step = await idleStep(ctx, loop, agent, given).catch(() => null);
+    if (step?.stopped) {
+      loop = step.loop;
+      await ctx.store.putLoop(loop);
+      await ctx.store.addEvents([loopEvent(agent.id, `Stopped the loop ${loop.name}: ${loop.idleStop!.runs} runs in a row with nothing to do`, at, loopUrl, id)]);
+      const rest: LoopRunResponse = {
+        ok: true,
+        test: false,
+        stored: { ...loop, instructions: idleStopInstructions(loop), comments: [], queue: [] },
+        runId: run.id,
+        loopUrl,
+        instructionsChanged: false,
+        comments: [],
+        resumeMessage: true,
+        idleStopped: true,
+        warnings: [`STOPPED: ${loop.idleStop!.runs} runs in a row had nothing to do. Cancel this loop's schedule: a message starts it again when there's work.`],
+      };
+      return ok(rest, 200);
+    }
+    if (step) {
+      loop = step.loop;
+      warnings.unshift(...step.notes);
+    }
+  }
+  // Paused, it needs no schedule when a message can start it again.
+  const resumeMessage = loop.paused && !(await messageRefusal(ctx, agent));
+  loop = { ...loop, idleStop: null, resumeWait: resumeMessage ? { since: at } : null };
   const body: LoopRunResponse = {
     ok: true,
     test: Boolean(input.test),
@@ -729,6 +831,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
     instructionsChanged,
     comments: waiting,
     ...(cadenceLate ? { cadenceLate } : {}),
+    ...(resumeMessage ? { resumeMessage } : {}),
     ...(reviewsWaiting.length ? { reviews: reviewsWaiting.map((r) => ({ id: r.id, prompt: reviewPrompt(loop, r) })) } : {}),
     ...(urgent ? { urgentTasks: urgent.tasks } : {}),
     ...(queue.tasks ? { queue: queue.tasks } : {}),
@@ -742,7 +845,7 @@ export const startLoopRun: Handler = async (req, ctx) => {
 
 /** What a run on a plan at its cap is told: stop, and don't schedule another. */
 export function cappedInstructions(reason: string): string {
-  return `STOP: ${reason}\n\nDo no work this run and schedule no next run: end your reply with the line\n  Idle: Account at its cap\nand stop. The person resumes the loop from the Loops tab once an account has room.`;
+  return `STOP: ${reason}\n\nDo no work this run and schedule no next run: end your reply with the line\n  Idle: Account at its cap\nand stop. The manager resumes the loop by itself once an account has room.`;
 }
 
 /** POST /api/v1/loops/end: the run is over, with a line on what it did. */
@@ -963,7 +1066,7 @@ export const loopJob: Handler = async (req, ctx) => {
     if (hold) {
       throw new HttpError(
         409,
-        `${found.machine} is held for "${hold.title}" (event ${hold.id} on the Events tab): no job is queued or started there until it's over. ` +
+        `${found.machine} is held for "${hold.title}" (event ${hold.id}, in Settings): no job is queued or started there until it's over. ` +
           `Stop here; the job can be queued again after the restart.`,
       );
     }
@@ -1090,9 +1193,12 @@ export const loopRunDetail: Handler = async (req, ctx) => {
  * change goes to the session now when it takes messages, rather than waiting up to a whole
  * cadence for the next run.
  */
+/** A cadence the owner sets is what it runs at now: the idle runs before don't slow it. A stopped loop stays stopped. */
+const freshPace = (loop: Loop, at: string): Partial<Loop> => (loop.idleStop ? {} : { idleFrom: at, idleSlow: null });
+
 async function ownerCadence(ctx: Ctx, found: Loop, seconds: number | null, login: string, at: string): Promise<Loop> {
   if (seconds === null) return { ...found, autoCadence: false, cadenceBy: 'agent', cadenceChange: found.cadenceChange && lastCadenceStep(found.cadenceChange) === 'onTime' ? found.cadenceChange : null };
-  const loop = setCadence({ ...found, autoCadence: false }, seconds, 'owner', at);
+  const loop = setCadence({ ...found, autoCadence: false, ...freshPace(found, at) }, seconds, 'owner', at);
   const c = loop.cadenceChange;
   return c && c !== found.cadenceChange && lastCadenceStep(c) === 'asked' ? sendCadenceNow(ctx, loop, login, ctx.now()) : loop;
 }
@@ -1103,7 +1209,7 @@ async function ownerCadence(ctx: Ctx, found: Loop, seconds: number | null, login
  * session's goes to the loop's session now, as one set on the tab does.
  */
 async function askedCadence(ctx: Ctx, found: Loop, seconds: number, agent: Agent, at: string): Promise<Loop> {
-  const loop = setCadence({ ...found, autoCadence: false }, seconds, 'owner', at);
+  const loop = setCadence({ ...found, autoCadence: false, ...freshPace(found, at) }, seconds, 'owner', at);
   const c = loop.cadenceChange;
   if (!c || c === found.cadenceChange || lastCadenceStep(c) !== 'asked') return loop;
   if (agent.id !== loop.agentId) return sendCadenceNow(ctx, loop, agent.name, ctx.now(), true);
@@ -1121,7 +1227,10 @@ async function urgentFor(ctx: Ctx, loop: Loop): Promise<{ tasks: UrgentTasks; no
   if (!loop.project) return null;
   const project = loop.project.trim().toLowerCase();
   try {
-    const tasks = (await ctx.store.listUrgentTasks()).filter((t) => t.project.trim().toLowerCase() === project);
+    const marked = (await ctx.store.listUrgentTasks()).filter((t) => t.project.trim().toLowerCase() === project);
+    // One that waits for a task it depends on can't be taken first.
+    const byKey = tasksByKey(await withDependencies(ctx, project, marked));
+    const tasks = marked.filter((t) => !openDependencies(t, byKey).length);
     if (!tasks.length) return null;
     let urgent = urgentTasksFor(loop, tasks);
     let hasLead = Boolean(loop.lead);
@@ -1196,13 +1305,13 @@ async function queueFor(ctx: Ctx, loop: Loop): Promise<{ loop: Loop; note: strin
       const others = (await ctx.store.listLoops(MAX_LOOPS)).filter((l) => l.id !== loop.id && !l.lead && sameProject(l.project, project));
       if (!others.length) return { loop, note: null };
       const keys = others.flatMap((l) => [...(l.queue ?? []).map((q) => q.key), onTask(l) ?? []].flat()).map((k) => taskId(project, k));
-      const tasks = keys.length ? await ctx.store.getTaskSummaries(keys) : [];
+      const tasks = keys.length ? await withDependencies(ctx, project, await ctx.store.getTaskSummaries(keys)) : [];
       const rows = others
-        .filter((l) => l.lastRunAt && now - Date.parse(l.lastRunAt) < QUEUE_STALE_MS)
+        .filter((l) => l.lastRunAt && (l.idleStop || now - Date.parse(l.lastRunAt) < QUEUE_STALE_MS))
         .map((l) => {
           const queued = queuedTasks(l.queue, tasks, now);
           const off = l.queue === undefined ? null : offQueueTask(l.runs.slice(0, 1), queued, tasks);
-          return { name: l.name, title: l.title, paused: l.paused, queued, off: off ? { key: off.key } : null, idle: idleStreak(l.runs) };
+          return { name: l.name, title: l.title, paused: l.paused, queued, off: off ? { key: off.key } : null, idle: idleStreak(l.runs), stopped: Boolean(l.idleStop) };
         });
       return { loop, note: rows.length ? leadQueuesNote(project, rows) : null };
     }
@@ -1210,7 +1319,8 @@ async function queueFor(ctx: Ctx, loop: Loop): Promise<{ loop: Loop; note: strin
     const on = onTask(loop);
     const keys = [...loop.queue.map((q) => q.key), ...(on ? [on] : [])];
     const tasks = keys.length ? await ctx.store.getTaskSummaries(keys.map((k) => taskId(project, k))) : [];
-    const queued = queuedTasks(loop.queue, tasks, now);
+    const leveled = new Map(loop.runSettings?.taskLevels ? (await withJev(ctx, tasks)).map((t) => [t.key, taskLevel(t).level] as const) : []);
+    const queued = queuedTasks(loop.queue, await withDependencies(ctx, project, tasks), now).map((t) => (leveled.has(t.key) ? { ...t, level: leveled.get(t.key)! } : t));
     const open = new Set(queued.map((t) => t.key.toUpperCase()));
     const kept = loop.queue.filter((q) => open.has(q.key.toUpperCase()));
     // Only the run just started counts: an earlier run's task may be long done.
@@ -1251,7 +1361,7 @@ export const setLoopQueue: Handler = async (req, ctx) => {
     for (const q of found.queue ?? []) {
       if (q.by !== 'owner' || input.keys.includes(q.key)) continue;
       const t = await ctx.store.getTask(taskId(project, q.key));
-      if (!t || !['new', 'doing', 'blocked'].includes(t.status)) continue;
+      if (!t || t.ownSession || !['new', 'doing', 'blocked'].includes(t.status)) continue;
       input.keys.push(q.key);
       result.warnings.push(`${q.key} stays in the queue: the person queued it`);
     }
@@ -1265,8 +1375,14 @@ export const setLoopQueue: Handler = async (req, ctx) => {
     if (!task) throw new HttpError(404, `${project} has no task ${key}`);
     if (task.status === 'done' || task.status === 'dropped') throw new HttpError(409, `${task.key} is ${TASK_STATUS_LABEL[task.status].toLowerCase()} already: queue open tasks`);
     if (task.status === 'hold') throw new HttpError(409, `${task.key} is on hold${task.note ? ` (${task.note})` : ''}: move it back to New or In progress before queueing it`);
+    if (task.ownSession) throw new HttpError(409, `${task.key} is in a session of its own on ${task.ownSession.machine} (the person pressed Start task): leave it to that session. Moved back to New, it can be queued`);
     if (task.status === 'blocked') warnings.push(`${task.key} is blocked: the loop can't work it until it's unblocked`);
     tasks.push(task);
+  }
+  const byKey = tasksByKey(await withDependencies(ctx, project, tasks.map(summaryOf)));
+  for (const task of tasks) {
+    const waitsOn = openDependencies(task, byKey).map((t) => t.key);
+    if (waitsOn.length) warnings.push(`${task.key} depends on ${waitsOn.join(', ')}: the loop can't work it until ${waitsOn.length === 1 ? "that's" : "those are"} done`);
   }
   const others = (await ctx.store.listLoops(MAX_LOOPS)).filter((l) => l.id !== found.id && sameProject(l.project, project));
   const by = who.by === 'owner' ? 'owner' : ([found, ...others].find((l) => who.agentId && l.agentId === who.agentId)?.name ?? who.by);
@@ -1320,6 +1436,63 @@ async function withLead(ctx: Ctx, loop: Loop, lead: boolean, at: string): Promis
   return { ...loop, lead: true };
 }
 
+/** The loop with settings saved, stamped only when they changed: that's what tells its session doesn't run with them yet. */
+const settingsSaved = (loop: Loop, settings: LoopRunSettings | null, at: string): Loop =>
+  JSON.stringify(settings) === JSON.stringify(loop.runSettings ?? null) ? loop : { ...loop, runSettings: settings, runSettingsAt: at };
+
+/** Settings with this effort (null: the default), null when none is left. */
+function withEffort(settings: LoopRunSettings | null | undefined, effort: LoopRunSettings['effort']): LoopRunSettings | null {
+  const { effort: _old, ...rest } = settings ?? {};
+  const next: LoopRunSettings = { ...rest, ...(effort ? { effort } : {}) };
+  return Object.keys(next).length ? next : null;
+}
+
+/**
+ * The owner's run settings and effort test on a loop. During a test the effort is the test's to set:
+ * picking another by hand ends it, and ending it puts back the effort from before.
+ */
+function withRunSettings(loop: Loop, input: Pick<LoopUpdateInput, 'runSettings' | 'effortTest'>, by: string, at: string): Loop {
+  const old = loop.effortTest ?? null;
+  const settings = input.runSettings !== undefined ? input.runSettings : (loop.runSettings ?? null);
+  if (input.effortTest) {
+    if (loop.kind !== 'claude-code') throw new HttpError(409, 'Only loops run by Claude Code sessions can alternate efforts');
+    const same = old && old.efforts.join() === input.effortTest.join();
+    const test = same ? old : { efforts: input.effortTest, startedAt: at, by, before: old ? old.before : (loop.runSettings?.effort ?? null) };
+    return { ...settingsSaved(loop, withEffort(settings, effortTestNow(test, Date.parse(at)).effort), at), effortTest: test };
+  }
+  if (!old) return settingsSaved(loop, settings, at);
+  if (input.effortTest === null) return { ...settingsSaved(loop, input.runSettings !== undefined ? settings : withEffort(settings, old.before), at), effortTest: null };
+  const picked = (settings?.effort ?? null) !== (loop.runSettings?.effort ?? null);
+  return { ...settingsSaved(loop, settings, at), ...(picked ? { effortTest: null } : {}) };
+}
+
+/** A restart for a loop's effort test that failed is tried again after this. */
+const EFFORT_TEST_RETRY_MS = 15 * 60_000;
+
+/**
+ * This PC's loops that alternate efforts: at each turn's start the loop's effort is changed, and an
+ * open session is restarted between its runs to take it. A stopped one takes it when it's resumed.
+ */
+export async function turnEffortTests(ctx: Ctx, machine: string): Promise<void> {
+  const now = ctx.now();
+  const at = now.toISOString();
+  const testing = (await ctx.store.listLoops(MAX_LOOPS)).filter((l) => l.machine === machine && l.effortTest && !l.paused && l.kind === 'claude-code');
+  if (!testing.length) return;
+  const held = await machineHold(ctx, machine);
+  for (const found of testing) {
+    let loop = settingsSaved(found, withEffort(found.runSettings, effortTestNow(found.effortTest!, now.getTime()).effort), at);
+    const pending = Boolean(loop.runSettingsAt && !(loop.runSettingsAppliedAt && loop.runSettingsAppliedAt >= loop.runSettingsAt));
+    const r = loop.resume;
+    const busy = Boolean(r && (r.status === null || (r.status === 'failed' && now.getTime() - Date.parse(r.at) < EFFORT_TEST_RETRY_MS)));
+    // One stopped at a limit is resumed, with these settings, once there's room.
+    if (pending && !busy && !held && !loop.limited) {
+      const agent = await ctx.store.getAgent(loop.agentId);
+      if (agent && agent.state !== 'stopped') loop = withResume(loop, await resumeFor(ctx, loop, 'manager', at, true, false));
+    }
+    if (loop !== found) await ctx.store.putLoop({ ...loop, updatedAt: at });
+  }
+}
+
 /** POST /api/v1/loops/update: the owner edits the instructions, sets the cadence, or pauses it. */
 export const updateLoop: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
@@ -1336,14 +1509,93 @@ export const updateLoop: Handler = async (req, ctx) => {
   if (input.title !== undefined) loop = { ...loop, title: input.title && input.title !== loop.name ? maskSecrets(input.title) : null };
   // The person's tagline, or theirs cleared: either way the agent's proposal has been seen.
   if (input.summary !== undefined) loop = { ...loop, summary: input.summary ? maskSecrets(input.summary) : null, proposedSummary: null };
-  if (input.runSettings !== undefined && JSON.stringify(input.runSettings ?? null) !== JSON.stringify(loop.runSettings ?? null)) loop = { ...loop, runSettings: input.runSettings, runSettingsAt: at };
+  if (input.runSettings !== undefined || input.effortTest !== undefined) loop = withRunSettings(loop, input, owner.login, at);
   // Its home subscription: the heartbeat moves its session there at a quiet moment (subscriptions.ts).
   if (input.subscription !== undefined) loop = { ...loop, subscription: input.subscription };
   if (input.lead !== undefined) loop = await withLead(ctx, loop, input.lead, at);
-  loop = { ...loop, updatedAt: at };
+  if (input.idleSettings !== undefined) loop = withIdleSettings(loop, input.idleSettings);
+  const woken = await wakeResumed(ctx, found, loop, owner.login);
+  loop = { ...woken.loop, updatedAt: at };
   await ctx.store.putLoop(loop);
-  return ok({ loop: (await view(ctx, [loop]))[0]! });
+  return ok({ loop: (await view(ctx, [loop]))[0]!, ...(woken.delivery ? { delivery: woken.delivery } : {}) });
 };
+
+/** Why a message can't reach the agent's session now (its own state, or its PC takes none), or null when it can. */
+export async function messageRefusal(ctx: Ctx, agent: Agent): Promise<string | null> {
+  const refused = whyNoMessages(agent, ctx.now());
+  if (refused) return refused;
+  const takes = (await ctx.store.listMachines()).some((m) => m.machine === agent.machine && m.kind === agent.kind && m.agentctl.messages);
+  return takes ? null : `Messages are off on ${agent.machine}`;
+}
+
+/**
+ * A loop the owner just resumed runs at once: its session is sent a message to schedule it again and
+ * start a run, or is reopened when it has ended, or when it dropped its schedule and can't be reached.
+ * Not saved here. `delivery` says what happens, for the person.
+ */
+async function wakeResumed(ctx: Ctx, before: Loop, loop: Loop, login: string): Promise<{ loop: Loop; delivery?: string }> {
+  // Stopped with nothing to do, it's started again when that's turned off.
+  const restarted = !before.paused && Boolean(loop.idleStop) && !idleSettingsOf(loop).on;
+  if ((!before.paused && !restarted) || loop.paused) return { loop };
+  loop = { ...loop, idleFrom: ctx.now().toISOString() };
+  if (loop.kind !== 'claude-code') return { loop };
+  // Already on its way back, or waiting for a plan with room (reviveLoops).
+  if (loop.limited || loop.resume?.status === null) return { loop };
+  // Paused and resumed within a run: it never heard of the pause.
+  if (!loop.resumeWait && loop.runs[0] && !loop.runs[0].endedAt) return { loop };
+  const now = ctx.now();
+  const at = now.toISOString();
+  const agent = await ctx.store.getAgent(loop.agentId);
+  const state = agent ? effectiveState(agent, now.getTime()) : 'stopped';
+  const refused = agent && isRunning(state) ? await messageRefusal(ctx, agent) : 'Its session has ended';
+  if (agent && !refused) {
+    const asked = await askToRun(ctx, loop, agent, login, `${login} resumed your loop "${loop.name}" (Agent Manager Delux, Loops tab).`, `Resumed: the loop ${loop.name}, by ${login}`, true);
+    return { loop: asked, delivery: 'Resumed: its session is asked to run it now' };
+  }
+  loop = { ...loop, idleStop: null };
+  if (isRunning(state) && !loop.resumeWait) return { loop, delivery: 'Resumed: it carries on at its next run' };
+  const resumed = withResume({ ...loop, resumeWait: null }, await resumeFor(ctx, loop, login, at, state !== 'stopped', false));
+  return { loop: resumed, delivery: resumed.resume?.status === 'failed' ? `Resumed, but its session can't reopen yet: ${resumed.resume.reason}` : `Resumed: its session is reopened on ${loop.machine}` };
+}
+
+/**
+ * Asks a loop's session to start its next run now. One that dropped its schedule (`stopped`) makes
+ * it again first, and the idle runs before don't count. Gives the loop as it waits for that run.
+ */
+export async function askToRun(ctx: Ctx, loop: Loop, agent: Agent, from: string, lead: string, activity: string, stopped: boolean): Promise<Loop> {
+  const at = ctx.now().toISOString();
+  const schedule = stopped
+    ? `If you stopped its schedule while it was ${loop.idleStop ? 'stopped' : 'paused'}, make it again${loop.cadenceSeconds ? `, for every ${formatCadence(loop.cadenceSeconds)}` : ''}; if one is still there, keep just that one. Then start`
+    : 'Start';
+  const sent = await queueMessage(ctx, agent, `${lead} ${schedule} its next run now: ${runCommand(loop)}, and do what it prints.`, from, activity);
+  return stopped ? { ...loop, idleStop: null, idleSlow: null, idleFrom: at, resumeWait: { since: loop.resumeWait?.since ?? at, sentAt: at, messageId: sent.id } } : loop;
+}
+
+/** A session that got the message that its loop was resumed, and sits idle without a run this long, is reopened. */
+const RESUME_IGNORED_MS = 10 * 60_000;
+
+/**
+ * This PC's loops whose message on resuming never arrived (the PC was asleep, its inbox refused it) or
+ * did nothing: with no schedule nothing else would start them, so their session is reopened.
+ */
+export async function reopenUnwoken(ctx: Ctx, machine: string): Promise<void> {
+  const now = ctx.now().getTime();
+  const unwoken = (l: Loop) => l.machine === machine && !l.paused && !l.limited && l.resumeWait?.sentAt && l.resume?.status !== null;
+  for (const { id } of (await ctx.store.listLoops(MAX_LOOPS)).filter(unwoken)) {
+    if (await machineHold(ctx, machine)) return;
+    // A fresh copy: its run may have started meanwhile.
+    const loop = await ctx.store.getLoop(id);
+    if (!loop || !unwoken(loop)) continue;
+    const message = loop.resumeWait!.messageId ? await ctx.store.getMessage(machine, loop.resumeWait!.messageId) : null;
+    const status = message ? messageStatus(message, now) : 'expired';
+    if (status === 'pending') continue;
+    const agent = await ctx.store.getAgent(loop.agentId);
+    const state = agent ? effectiveState(agent, now) : 'stopped';
+    if (status === 'delivered' && isRunning(state) && (state !== 'idle' || now - Date.parse(message!.doneAt ?? message!.createdAt) < RESUME_IGNORED_MS)) continue;
+    const at = new Date(now).toISOString();
+    await ctx.store.putLoop({ ...withResume({ ...loop, resumeWait: null }, await resumeFor(ctx, loop, 'manager', at, state !== 'stopped', false)), updatedAt: at });
+  }
+}
 
 /** POST /api/v1/loops/cadence: the owner sets one cadence for every loop of a project. */
 export const setProjectCadence: Handler = async (req, ctx) => {
@@ -1370,7 +1622,8 @@ export const setProjectCadence: Handler = async (req, ctx) => {
 /**
  * POST /api/v1/loops/set-all: the owner sets the same cadence, model, effort or pause on many loops
  * at once (Set all loops on the Loops tab), each as its card would. With restart, an open session
- * whose model or effort changed restarts between its runs to take them.
+ * whose model or effort changed restarts between its runs to take them. With restartAll, every one
+ * not paused restarts in a new session.
  */
 export const setAllLoops: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
@@ -1384,6 +1637,7 @@ export const setAllLoops: Handler = async (req, ctx) => {
   let changed = 0;
   let restarting = 0;
   let reopening = 0;
+  let renewing = 0;
   for (const before of found) {
     let loop = before;
     if (input.cadenceSeconds !== undefined) loop = await ownerCadence(ctx, loop, input.cadenceSeconds, owner.login, at);
@@ -1394,31 +1648,48 @@ export const setAllLoops: Handler = async (req, ctx) => {
       if (input.effort === null) delete next.effort;
       else if (input.effort !== undefined) next.effort = input.effort;
       const settings = Object.keys(next).length ? next : null;
-      if (JSON.stringify(settings) !== JSON.stringify(loop.runSettings ?? null)) loop = { ...loop, runSettings: settings, runSettingsAt: at };
+      loop = settingsSaved(loop, settings, at);
+      // An effort set for every loop is the owner's pick: it ends a loop's effort test.
+      if (input.effort !== undefined && loop.effortTest) loop = { ...loop, effortTest: null };
     }
     // Saved settings reach a session only when it (re)starts: restart each open one that doesn't
     // run with them yet, whether they changed now or earlier, unless a restart is already on its way.
     const pending = Boolean(loop.runSettingsAt && !(loop.runSettingsAppliedAt && loop.runSettingsAppliedAt >= loop.runSettingsAt));
     const ordered = Boolean(loop.resume && loop.resume.status === null);
-    if (input.restart && pending && !ordered && loop.kind === 'claude-code') {
+    // Restart all: each in a new session, as its card's Restart loop. A paused one stays as it is,
+    // and one already on its way isn't asked again, unless it's to happen sooner.
+    const renew = Boolean(input.restartAll) && loop.kind === 'claude-code' && !(input.paused ?? loop.paused);
+    if (renew) {
+      const now = input.restartAll === 'now';
+      if (!(ordered && loop.resume!.fresh && (loop.resume!.force || !now))) {
+        loop = withResume(loop, await resumeFor(ctx, loop, owner.login, at, true, now, true));
+        if (loop.resume!.status !== 'failed') renewing++;
+      }
+    }
+    if (!renew && input.restart && pending && !ordered && loop.kind === 'claude-code') {
       const agent = await ctx.store.getAgent(loop.agentId);
       if (agent && agent.state !== 'stopped') {
-        loop = { ...loop, resume: await resumeFor(ctx, loop, owner.login, at, true, false) };
+        loop = withResume(loop, await resumeFor(ctx, loop, owner.login, at, true, false));
         restarting++;
       }
     }
     // Resume all also reopens a session that ended (after a restart of its PC, say), as its card's
     // Resume does, unless a resume is already on its way.
-    if (input.paused === false && !ordered && loop.kind === 'claude-code') {
+    if (!renew && input.paused === false && !ordered && loop.kind === 'claude-code') {
       const agent = await ctx.store.getAgent(loop.agentId);
       const state = agent ? effectiveState(agent, ctx.now().getTime()) : 'stopped';
       if (!isRunning(state)) {
-        loop = { ...loop, resume: await resumeFor(ctx, loop, owner.login, at, state !== 'stopped', false) };
+        loop = withResume(loop, await resumeFor(ctx, loop, owner.login, at, state !== 'stopped', false));
         reopening++;
       }
     }
     if (input.paused !== undefined) loop = { ...loop, paused: input.paused };
-    const shown = (l: Loop) => JSON.stringify([l.cadenceSeconds, l.autoCadence ?? false, l.runSettings ?? null, l.paused, l.resume ?? null]);
+    if (input.idleStop !== undefined && idleSettingsOf(loop).on !== input.idleStop) {
+      const { off: _off, ...numbers } = loop.idleSettings ?? {};
+      loop = withIdleSettings(loop, input.idleStop ? (Object.keys(numbers).length ? numbers : null) : { ...numbers, off: true });
+    }
+    if (!renew) loop = (await wakeResumed(ctx, before, loop, owner.login)).loop;
+    const shown = (l: Loop) => JSON.stringify([l.cadenceSeconds, l.autoCadence ?? false, l.runSettings ?? null, l.effortTest ?? null, l.paused, l.resume ?? null, l.idleSettings ?? null]);
     if (shown(loop) === shown(before)) {
       loops.push(before);
       continue;
@@ -1428,7 +1699,7 @@ export const setAllLoops: Handler = async (req, ctx) => {
     await ctx.store.putLoop(saved);
     loops.push(saved);
   }
-  const body: LoopSetAllResponse = { loops: await view(ctx, loops), changed, restarting, reopening };
+  const body: LoopSetAllResponse = { loops: await view(ctx, loops), changed, restarting, reopening, renewing };
   return ok(body);
 };
 
@@ -1440,7 +1711,8 @@ export const setAllLoops: Handler = async (req, ctx) => {
 async function sendCadenceNow(ctx: Ctx, loop: Loop, from: string, now: Date, inSession = false): Promise<Loop> {
   const c = loop.cadenceChange!;
   const agent = await ctx.store.getAgent(loop.agentId);
-  const refused = agent ? whyNoMessages(agent, now) : 'The agent that ran it is gone';
+  // Paused with its schedule stopped, it's told with the message that it's resumed: this one would start the schedule again.
+  const refused = (loop.paused || loop.idleStop) && loop.resumeWait ? (loop.paused ? "it's paused, and has no schedule until you resume it" : 'it stopped with nothing to do, and has no schedule until there is work') : agent ? whyNoMessages(agent, now) : 'The agent that ran it is gone';
   let note = `Waiting for its next run, where it's told (${refused})`;
   if (agent && !refused) {
     const every = cadenceFlag(c.seconds);
@@ -1622,6 +1894,7 @@ const REVIEW_SHAPE = JSON.stringify(
     issues: [{ text: 'A concrete problem and its cause in the code, scripts or instructions.', severity: 'high', refs: ['src/loop/check.ts:40-58'] }],
     suggestions: [
       {
+        title: 'Check the queue first',
         text: 'The change to make, specific enough to do.',
         why: 'The evidence: what you read or the number that shows it.',
         saves: 'about 4 min a run',
@@ -1642,7 +1915,7 @@ const REVIEW_RULES =
   `- Every point rests on something you read or a number given here. Where you could not check, say so in the text; never guess.\n` +
   `- refs are files you opened, as paths from the project root with a line or range: "tools/build.ps1:12-30". No ref is better than a wrong one.\n` +
   `- At most 5 points each in working and notWorking, 8 issues (severity high, medium or low), and 7 suggestions.\n` +
-  `- Suggestions are ranked: the one that saves the most first. Each says what it saves, with a number where you can estimate one (minutes a run, runs avoided, tokens), ` +
+  `- Suggestions are ranked: the one that saves the most first. Each has a title (the change in 5 words or fewer, starting with a verb, clear without the text), says what it saves, with a number where you can estimate one (minutes a run, runs avoided, tokens), ` +
   `its effort (small: minutes, an edit; medium: an hour or two; large: more), and its kind (instructions, code, cadence, other-loop, other). ` +
   `Three suggestions that would change the numbers beat seven that tidy.\n` +
   `- Explain each thing the numbers show (below) by its cause, and answer each question in answers, with the question as asked.\n` +
@@ -1769,14 +2042,21 @@ function reviewOr404(loop: Loop, id: string): LoopReview {
 /**
  * The reviews waiting for a PC's heartbeat to start a reviewer for; each is marked sent. One the PC
  * never started falls to the loop's own agent, and one that started and never answered has failed.
+ * Past LOOP_REVIEWS_AT_ONCE on the PC, the rest are held until one of those ends.
  */
 export async function reviewOrdersFor(ctx: Ctx, machine: string, test: boolean): Promise<LoopReviewOrder[]> {
   const now = ctx.now();
   const at = now.toISOString();
   const orders: LoopReviewOrder[] = [];
-  for (const loop of await ctx.store.listLoops(MAX_LOOPS)) {
-    if (loop.machine !== machine) continue;
-    const review = (loop.reviews ?? []).find((r) => reviewOpen(r) && r.reviewer === 'session' && r.launch);
+  const toStart = (l: Loop) => (l.reviews ?? []).find((r) => reviewOpen(r) && r.reviewer === 'session' && r.launch);
+  const loops = (await ctx.store.listLoops(MAX_LOOPS)).filter((l) => l.machine === machine);
+  // Started, or sent to the PC to start: each has one of its places.
+  let going = loops.filter((l) => {
+    const launch = toStart(l)?.launch;
+    return launch && (launch.status === 'started' || (launch.status === null && launch.sentAt));
+  }).length;
+  for (const loop of loops) {
+    const review = toStart(loop);
     if (!review?.launch) continue;
     const launch = review.launch;
     if (launch.status === 'started') {
@@ -1786,7 +2066,13 @@ export async function reviewOrdersFor(ctx: Ctx, machine: string, test: boolean):
       continue;
     }
     if (launch.status !== null) continue;
-    if (now.getTime() - Date.parse(review.askedAt) > REVIEW_LAUNCH_WAIT_MS) {
+    if (!launch.sentAt && going >= LOOP_REVIEWS_AT_ONCE) {
+      if (!launch.heldAt && !test) await ctx.store.putLoop(withReview(loop, { ...review, launch: { ...launch, heldAt: at } }, at));
+      continue;
+    }
+    // One that was held has the whole wait from when its turn came.
+    const turnCame = Boolean(launch.heldAt && !launch.sentAt);
+    if (!turnCame && now.getTime() - Date.parse(launch.heldAt ?? review.askedAt) > REVIEW_LAUNCH_WAIT_MS) {
       if (test) continue;
       const fallen = await reviewByLoopAgent(ctx, loop, { ...review, launch: { ...launch, status: 'failed', reason: `${machine} didn't start a reviewer in ${REVIEW_LAUNCH_WAIT_MS / 60_000} minutes` } }, now);
       await ctx.store.putLoop(withReview(loop, fallen.review, at));
@@ -1794,8 +2080,9 @@ export async function reviewOrdersFor(ctx: Ctx, machine: string, test: boolean):
     }
     // Sent and not answered within a couple of beats: send it again.
     if (launch.sentAt && now.getTime() - Date.parse(launch.sentAt) < 3 * 60_000) continue;
+    if (!launch.sentAt) going += 1;
     orders.push({ loop: loop.id, review: review.id, agentId: loop.agentId, name: loop.name, project: loop.project });
-    if (!test) await ctx.store.putLoop(withReview(loop, { ...review, launch: { ...launch, sentAt: at } }, at));
+    if (!test) await ctx.store.putLoop(withReview(loop, { ...review, launch: { ...launch, sentAt: at, ...(turnCame ? { heldAt: at } : {}) } }, at));
   }
   return orders;
 }
@@ -1828,7 +2115,7 @@ export const loopReviewJob: Handler = async (req, ctx) => {
   const body: LoopReviewJob = {
     review,
     prompt: reviewPrompt(loop, review),
-    apiKey: await reviewsKeyFor(ctx),
+    ...(await reviewerRunsOn(ctx, params.get('machine'))),
     loop: { id: loop.id, name: loop.name, agentId: loop.agentId, runs: loop.runs.map((r) => ({ agentId: r.agentId, startedAt: r.startedAt, endedAt: r.endedAt, idle: r.idle, note: r.note })) },
   };
   return ok(body);
@@ -1896,7 +2183,7 @@ export const answerLoopReview: Handler = async (req, ctx) => {
         working: a.working.map(mask),
         notWorking: a.notWorking.map(mask),
         issues: a.issues.map(mask),
-        suggestions: a.suggestions.map((s) => ({ ...s, text: maskSecrets(s.text), ...(s.why ? { why: maskSecrets(s.why) } : {}), ...(s.saves ? { saves: maskSecrets(s.saves) } : {}), ...refs(s) })),
+        suggestions: a.suggestions.map((s) => ({ ...s, ...(s.title ? { title: maskSecrets(s.title) } : {}), text: maskSecrets(s.text), ...(s.why ? { why: maskSecrets(s.why) } : {}), ...(s.saves ? { saves: maskSecrets(s.saves) } : {}), ...refs(s) })),
         answers: a.answers.map((x) => ({ ...x, question: maskSecrets(x.question), answer: maskSecrets(x.answer), ...refs(x) })),
         ...(a.instructions ? { instructions: maskSecrets(a.instructions) } : {}),
       },
@@ -1905,6 +2192,102 @@ export const answerLoopReview: Handler = async (req, ctx) => {
   await ctx.store.putLoop(withReview(found, next, at));
   if (a) await ctx.store.addEvents([loopEvent(found.agentId, `A review of the loop ${found.name} was answered`, at, loopPage(publicOrigin(req, ctx.env), found.id), found.id)]);
   const body: WriteResponse<LoopReview> = { ok: true, test: false, stored: next, warnings: result.warnings };
+  return ok(body);
+};
+
+/** Asks the loop's agent to do one suggestion of a review: a comment on the loop, whose reply says it's done. Not saved here. */
+async function askSuggestion(ctx: Ctx, found: Loop, review: LoopReview, index: number, login: string, now: Date): Promise<{ loop: Loop; review: LoopReview; delivery: string }> {
+  const at = now.toISOString();
+  const suggestion = review.answer!.suggestions[index]!;
+  const text =
+    `From the review of ${review.answeredAt?.slice(0, 10) ?? 'this loop'}, please do this:\n\n${suggestion.text}` +
+    `${suggestion.why ? `\n\nWhy: ${suggestion.why}` : ''}${suggestion.saves ? `\nIt should save: ${suggestion.saves}` : ''}` +
+    `${suggestion.refs?.length ? `\nWhere: ${suggestion.refs.join(', ')}` : ''}` +
+    `${suggestion.undoes ? `\nIt undoes suggestion ${suggestion.undoes} of an earlier review.` : ''}` +
+    `\n\nCheck it against the code first; if it turns out wrong or not worth it, say why instead. ${SUGGESTION_DONE_ASK}`;
+  const posted = await postOwnerComment(ctx, found, login, text.slice(0, LIMITS.loopCommentLength), now);
+  // It names its review, so the review's comments fold into one line on the Loops tab.
+  const loop = { ...posted.loop, comments: posted.loop.comments.map((c) => (c.id === posted.comment.id ? { ...c, review: review.id } : c)) };
+  const next = withSuggestion(review, index, { ...suggestion, state: 'asked', stateAt: at, commentId: posted.comment.id });
+  return { loop: withReview(loop, next, at), review: next, delivery: posted.delivery };
+}
+
+const withSuggestion = (review: LoopReview, index: number, changed: LoopReviewSuggestion): LoopReview => ({
+  ...review,
+  answer: { ...review.answer!, suggestions: review.answer!.suggestions.map((s, i) => (i === index ? changed : s)) },
+});
+
+/** GET /api/v1/loops/suggestion-titles, with a machine key: the waiting suggestions with no short title. */
+export const untitledSuggestions: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const suggestions: UntitledSuggestion[] = (await ctx.store.listLoops(MAX_LOOPS)).flatMap((l) =>
+    (l.reviews ?? []).flatMap((r) =>
+      (r.answer?.suggestions ?? []).flatMap((s, index) => (s.state || s.title ? [] : [{ loop: l.id, name: l.title ?? l.name, project: l.project, review: r.id, index, text: s.text }])),
+    ),
+  );
+  return ok({ suggestions });
+};
+
+/** POST /api/v1/loops/suggestion-titles {"titles"}, with a machine key: gives waiting suggestions a short title. One decided or gone meanwhile is left out. */
+export const titleSuggestions: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const titles = (readJson(req, MAX_BODY) as { titles?: unknown } | null)?.titles;
+  const valid = (t: Partial<SuggestionTitle> | null): t is SuggestionTitle =>
+    typeof t?.loop === 'string' && LOOP_ID.test(t.loop) && typeof t.review === 'string' && Number.isInteger(t.index) && typeof t.title === 'string' && !!t.title.trim() && t.title.trim().length <= 80;
+  if (!Array.isArray(titles) || !titles.length || !titles.every(valid)) throw new HttpError(400, 'titles is required: each with loop, review, index and a title of at most 80 characters');
+  let set = 0;
+  for (const id of new Set(titles.map((t) => t.loop))) {
+    const loop = await ctx.store.getLoop(id);
+    if (!loop) continue;
+    let here = 0;
+    const reviews = (loop.reviews ?? []).map((r) => {
+      if (!r.answer) return r;
+      const suggestions = r.answer.suggestions.map((s, i) => {
+        const t = s.state ? undefined : titles.find((x) => x.loop === id && x.review === r.id && x.index === i);
+        if (!t) return s;
+        here++;
+        return { ...s, title: maskSecrets(t.title.trim()) };
+      });
+      return { ...r, answer: { ...r.answer, suggestions } };
+    });
+    if (here) await ctx.store.putLoop({ ...loop, reviews });
+    set += here;
+  }
+  return ok({ set });
+};
+
+/**
+ * POST /api/v1/loops/approve-suggestions {"ids"}: the owner approves every suggestion still waiting
+ * on these loops' reviews at once, each as its Do it would.
+ */
+export const approveAllSuggestions: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = readJson(req, MAX_BODY) as { ids?: unknown } | null;
+  const ids = raw?.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_LOOPS || !ids.every((id): id is string => typeof id === 'string' && LOOP_ID.test(id))) {
+    throw new HttpError(400, 'ids is required: the loops whose suggestions to approve');
+  }
+  const now = ctx.now();
+  const body: LoopApproveAllResponse = { approved: 0, loops: 0 };
+  for (const id of new Set(ids)) {
+    let loop = await ctx.store.getLoop(id);
+    if (!loop) continue;
+    let asked = 0;
+    // Oldest review first, so its agent reads them in the order they were made.
+    for (const { id: reviewId } of [...(loop.reviews ?? [])].sort((a, b) => a.askedAt.localeCompare(b.askedAt))) {
+      let review: LoopReview = reviewOr404(loop, reviewId);
+      for (const [i, s] of (review.answer?.suggestions ?? []).entries()) {
+        if (s.state) continue;
+        ({ loop, review } = await askSuggestion(ctx, loop, review, i, owner.login, now));
+        asked++;
+      }
+    }
+    if (!asked) continue;
+    // Saved loop by loop: one that fails later leaves these asked for once.
+    await ctx.store.putLoop(loop);
+    body.approved += asked;
+    body.loops++;
+  }
   return ok(body);
 };
 
@@ -1924,31 +2307,21 @@ export const actOnReviewSuggestion: Handler = async (req, ctx) => {
   if (!review.answer || !suggestion) throw new HttpError(404, 'No such suggestion on this review');
   const now = ctx.now();
   const at = now.toISOString();
-  let loop = found;
+  let loop: Loop;
   let delivery = '';
-  let changed: LoopReviewSuggestion;
   if (input.action === 'do') {
     if (suggestion.state === 'asked') throw new HttpError(409, 'The agent was already asked to do this one');
-    const text =
-      `From the review of ${review.answeredAt?.slice(0, 10) ?? 'this loop'}, please do this:\n\n${suggestion.text}` +
-      `${suggestion.why ? `\n\nWhy: ${suggestion.why}` : ''}${suggestion.saves ? `\nIt should save: ${suggestion.saves}` : ''}` +
-      `${suggestion.refs?.length ? `\nWhere: ${suggestion.refs.join(', ')}` : ''}` +
-      `${suggestion.undoes ? `\nIt undoes suggestion ${suggestion.undoes} of an earlier review.` : ''}` +
-      `\n\nCheck it against the code first; if it turns out wrong or not worth it, say why instead. ${SUGGESTION_DONE_ASK}`;
-    const posted = await postOwnerComment(ctx, found, owner.login, text.slice(0, LIMITS.loopCommentLength), now);
-    // It names its review, so the review's comments fold into one line on the Loops tab.
-    loop = { ...posted.loop, comments: posted.loop.comments.map((c) => (c.id === posted.comment.id ? { ...c, review: review.id } : c)) };
-    delivery = posted.delivery;
-    changed = { ...suggestion, state: 'asked', stateAt: at, commentId: posted.comment.id };
-  } else if (input.action === 'skip') changed = { ...suggestion, state: 'skipped', stateAt: at };
-  else {
-    changed = { ...suggestion };
-    delete changed.state;
-    delete changed.stateAt;
-    delete changed.commentId;
+    ({ loop, delivery } = await askSuggestion(ctx, found, review, input.index, owner.login, now));
+  } else {
+    const changed: LoopReviewSuggestion = { ...suggestion };
+    if (input.action === 'skip') Object.assign(changed, { state: 'skipped', stateAt: at });
+    else {
+      delete changed.state;
+      delete changed.stateAt;
+      delete changed.commentId;
+    }
+    loop = withReview(found, withSuggestion(review, input.index, changed), at);
   }
-  const answer = { ...review.answer, suggestions: review.answer.suggestions.map((s, i) => (i === input.index ? changed : s)) };
-  loop = withReview(loop, { ...review, answer }, at);
   await ctx.store.putLoop(loop);
   return ok({ loop: (await view(ctx, [loop]))[0]!, reviews: await loopReviewsWithOutcomes(ctx, loop), delivery });
 };
@@ -1958,40 +2331,47 @@ export const actOnReviewSuggestion: Handler = async (req, ctx) => {
  * POST /api/v1/loops/resume: the owner asks to resume a loop whose session is gone. Its PC's
  * heartbeat reopens that session, in its own folder, and asks it to carry on the loop. With
  * `restart`, a session still open is ended first, between runs, so it reopens with the loop's settings.
+ * With `fresh`, whatever is left of its session is closed and a new one takes the loop over.
  */
 /**
  * An order to the loop's PC to reopen its session with the loop's settings: a stopped one now, an
  * open one (restart) at a quiet moment between its runs, unless force says now.
  */
-async function resumeFor(ctx: Ctx, found: Loop, login: string, at: string, open: boolean, force: boolean): Promise<LoopResume> {
+export async function resumeFor(ctx: Ctx, found: Loop, login: string, at: string, open: boolean, force: boolean, fresh = false): Promise<LoopResume> {
   const picked = await subscriptionFor(ctx, found.machine);
   // Every plan its PC has is at its cap: it fails now, with why, and no order goes to the PC.
-  if ('error' in picked) return { at, by: login, machine: found.machine, agentId: found.agentId, sentAt: null, status: 'failed', reason: picked.error };
+  if ('error' in picked) return { at, by: login, machine: found.machine, agentId: found.agentId, sentAt: null, status: 'failed', reason: picked.error, ...(fresh ? { fresh: true } : {}) };
   const subscription = picked.id;
-  return { at, by: login, machine: found.machine, agentId: found.agentId, sentAt: null, status: null, reason: null, subscription, ...(open ? { restart: true } : {}), ...(open && force ? { force: true } : {}) };
+  return { at, by: login, machine: found.machine, agentId: found.agentId, sentAt: null, status: null, reason: null, subscription, ...(open ? { restart: true } : {}), ...(open && force ? { force: true } : {}), ...(fresh ? { fresh: true } : {}) };
+}
+
+/** The loop with a resume asked for. One that failed at once had no account with room: it's resumed when there is. */
+export function withResume(loop: Loop, resume: LoopResume): Loop {
+  return { ...(resume.status === 'failed' ? withLimit(loop, resume.at, 'limit', null, resume.fresh) : loop), resume };
 }
 
 export const resumeLoop: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
-  const raw = readJson(req, 4096) as { id?: unknown; cancel?: unknown; restart?: unknown; force?: unknown };
+  const raw = readJson(req, 4096) as { id?: unknown; cancel?: unknown; restart?: unknown; force?: unknown; fresh?: unknown };
   if (typeof raw?.id !== 'string' || !LOOP_ID.test(raw.id)) throw new HttpError(400, 'id is required: the loop to resume');
   const found = await loopOr404(ctx, raw.id);
   const at = ctx.now().toISOString();
   let loop: Loop;
-  if (raw.cancel === true) loop = { ...found, resume: null, updatedAt: at };
+  if (raw.cancel === true) loop = { ...found, resume: null, limited: null, updatedAt: at };
   else {
+    const fresh = raw.fresh === true;
     const agent = await ctx.store.getAgent(found.agentId);
     // An open session is restarted only when asked to (to take the loop's settings), and between
     // runs, unless the owner says now (force): what it's doing then is cut off. A failed or lost
     // one isn't running the loop, whatever its window does: it resumes like one that ended.
     const state = agent ? effectiveState(agent, ctx.now().getTime()) : 'stopped';
     const open = isRunning(state);
-    if (open && raw.restart !== true) throw new HttpError(409, 'Its session is still open: comment on the loop instead, and it reads that at its next run');
+    if (open && raw.restart !== true && !fresh) throw new HttpError(409, 'Its session is still open: comment on the loop instead, and it reads that at its next run');
     if (found.kind !== 'claude-code') throw new HttpError(409, 'Only loops run by Claude Code sessions can be resumed from here');
     // Unless it reported closing, its PC may still have it open: the order is then a restart, so
     // the PC ends what's left of it first rather than refusing.
-    const resume = await resumeFor(ctx, found, owner.login, at, state !== 'stopped', raw.force === true);
-    loop = { ...found, paused: open ? found.paused : false, resume, updatedAt: at };
+    const resume = await resumeFor(ctx, found, owner.login, at, state !== 'stopped' || fresh, raw.force === true, fresh);
+    loop = { ...withResume(found, resume), paused: open && !fresh ? found.paused : false, updatedAt: at };
   }
   await ctx.store.putLoop(loop);
   return ok({ loop: (await view(ctx, [loop]))[0]! });
@@ -2014,13 +2394,20 @@ export const runLoopNow: Handler = async (req, ctx) => {
   if (!agent || agent.state === 'stopped') throw new HttpError(409, 'Its session has ended: resume it instead');
   const refused = whyNoMessages(agent, now);
   if (refused) throw new HttpError(409, `Can't reach its session: ${refused}`);
+  const delivery = `Asked its session on ${found.machine} to run it now: the run shows here when it starts.`;
+  if (found.idleStop) {
+    // It has no schedule: this starts it again.
+    const asked = { ...(await askToRun(ctx, found, agent, owner.login, `${owner.login} asked for a run of your loop "${found.name}" now (Agent Manager Delux, Loops tab).`, `Run now: the loop ${found.name}, asked by ${owner.login}`, true)), updatedAt: now.toISOString() };
+    await ctx.store.putLoop(asked);
+    return ok({ loop: (await view(ctx, [asked]))[0]!, delivery });
+  }
   const every = found.cadenceSeconds ? ` --every ${cadenceFlag(found.cadenceSeconds)}` : '';
   const message =
     `${owner.login} asked for a run of your loop "${found.name}" now (Agent Manager Delux, Loops tab). ` +
     `Start its next run now, as at a scheduled wake-up: agentctl loop run "${found.name}"${every}, and do what it prints. ` +
     `Keep the loop's schedule as it is.`;
   await queueMessage(ctx, agent, message, owner.login, `Run now: the loop ${found.name}, asked by ${owner.login}`);
-  return ok({ loop: (await view(ctx, [found]))[0]!, delivery: `Asked its session on ${found.machine} to run it now: the run shows here when it starts.` });
+  return ok({ loop: (await view(ctx, [found]))[0]!, delivery });
 };
 
 /**
@@ -2048,7 +2435,9 @@ export const resumeLoopAck: Handler = async (req, ctx) => {
   const applied = raw.status === 'opened' && found.runSettingsAt && sent && sent >= found.runSettingsAt ? { runSettingsAppliedAt: at } : {};
   // The subscription it opened on: the order's (main for older resumes, which had none).
   const subscriptionNow = raw.status === 'opened' ? { subscriptionNow: { id: found.resume.subscription ?? MAIN_SUBSCRIPTION, at, auto: Boolean(found.resume.auto) } } : {};
-  const loop: Loop = { ...found, ...applied, ...subscriptionNow, resume: { ...found.resume, status: raw.status, reason, waiting: null }, updatedAt: at };
+  // Open again, on an account with room: no limit holds it now. Stopped at one again, it's marked again.
+  const limited = raw.status === 'opened' ? { limited: null } : {};
+  const loop: Loop = { ...found, ...applied, ...subscriptionNow, ...limited, resume: { ...found.resume, status: raw.status, reason, waiting: null }, updatedAt: at };
   await ctx.store.putLoop(loop);
   return ok({ ok: true });
 };
@@ -2056,18 +2445,26 @@ export const resumeLoopAck: Handler = async (req, ctx) => {
 /** A restart stops waiting for a session stopped on a prompt (Agent.state "waiting") this long into its request. */
 const STUCK_ON_PROMPT_MS = 30 * 60_000;
 
-/** The resume orders waiting for a PC's heartbeat; each is marked sent. Orders past LOOP_RESUME_WAIT_MS (a restart's, LOOP_RESTART_WAIT_MS) are given up. */
-export async function resumeOrdersFor(ctx: Ctx, machine: string, test: boolean): Promise<LoopResumeOrder[]> {
+/**
+ * The resume orders waiting for a PC's heartbeat; each is marked sent. Orders past LOOP_RESUME_WAIT_MS
+ * (a restart's, LOOP_RESTART_WAIT_MS) are given up. `back`: the PC was off or asleep until this
+ * beat, so that time doesn't count, up to LOOP_RESUME_KEEP_MS.
+ */
+export async function resumeOrdersFor(ctx: Ctx, machine: string, test: boolean, back = false): Promise<LoopResumeOrder[]> {
   const now = ctx.now();
   const orders: LoopResumeOrder[] = [];
   for (const loop of await ctx.store.listLoops(MAX_LOOPS)) {
-    const r = loop.resume;
+    let r = loop.resume;
     if (!r || r.machine !== machine || r.status !== null) continue;
+    if (back && now.getTime() - Date.parse(r.at) < LOOP_RESUME_KEEP_MS) {
+      r = { ...r, since: now.toISOString(), sentAt: null };
+      if (!test) await ctx.store.putLoop({ ...loop, resume: r });
+    }
     // Sent and not answered within a couple of beats: send it again, until it's given up. A
     // restart isn't answered until its session has a quiet moment, so it's sent again meanwhile.
     if (r.sentAt && now.getTime() - Date.parse(r.sentAt) < 3 * 60_000) continue;
     const wait = r.restart ? LOOP_RESTART_WAIT_MS : LOOP_RESUME_WAIT_MS;
-    if (now.getTime() - Date.parse(r.at) > wait) {
+    if (now.getTime() - Date.parse(r.since ?? r.at) > wait) {
       const reason = r.restart
         ? `${machine} didn't restart it within ${wait / 60_000} minutes: its session may have stayed busy, or agentctl there may be out of date`
         : `${machine} didn't take it within ${wait / 60_000} minutes: is a session open there, and agentctl up to date?`;
@@ -2090,6 +2487,8 @@ export async function resumeOrdersFor(ctx: Ctx, machine: string, test: boolean):
       ...(r.restart ? { restart: true } : {}),
       ...(r.subscription !== undefined ? { subscription: r.subscription } : {}),
       ...(r.force ? { force: true } : {}),
+      ...(r.fresh ? { fresh: true } : {}),
+      ...(r.compact ? { compact: true } : {}),
     });
     if (!test) await ctx.store.putLoop({ ...loop, resume: { ...r, sentAt: now.toISOString() } });
   }

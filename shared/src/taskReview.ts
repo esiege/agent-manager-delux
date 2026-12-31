@@ -5,7 +5,7 @@
 // no one asked, and a review sends the same to its reviewer.
 
 import type { LoopFinding, LoopReviewItem, LoopReviewSource } from './contract';
-import { TASK_PRIORITY_LABEL, compareTaskKeys, doneDateUnknown, type TaskEstimateState, type TaskSummary } from './tasks';
+import { TASK_PRIORITY_LABEL, compareTaskKeys, doneDateUnknown, openDependencies, tasksByKey, type TaskEstimateState, type TaskSummary } from './tasks';
 
 export const TASK_REVIEW_QUESTIONS = [
   { id: 'direction', title: 'Direction', text: 'Is the work heading where the project needs to go? Do the recent and open tasks match its goals and plans (its docs, roadmap, design), or is effort drifting?' },
@@ -16,7 +16,10 @@ export const TASK_REVIEW_QUESTIONS = [
   {
     id: 'related',
     title: 'Related work',
-    text: 'Which open tasks touch the same code or system and should be done together, in one build? Check the code they would change, group them, and leave out links they already have.',
+    text:
+      'Which open tasks should be done together, in one pass and one build? Group them two ways: tasks that touch the same code or system (check the code they would change), ' +
+      'and tasks on the same subject, such as two changes to the same character or the same part of a level, that would go through the same build, tests and playtest. ' +
+      'Say in why which it is and what doing them together saves. Leave out links they already have, and tasks that only sound alike.',
   },
   { id: 'next', title: 'What next', text: 'What should be done next, in order, and why?' },
 ] as const;
@@ -148,6 +151,8 @@ export interface TaskProject {
   lockReviews?: import('./lockReview').LockReview[];
   /** Reviews of its tests (testReview.ts), newest first, the latest TEST_REVIEW_LIMITS.reviewsKept. Missing until one is asked. */
   testReviews?: import('./testReview').TestReview[];
+  /** Reviews of where its tokens go (tokenReview.ts), newest first, the latest TOKEN_REVIEW_LIMITS.reviewsKept. Missing until one is asked. */
+  tokenReviews?: import('./tokenReview').TokenReview[];
   /** The person's latest request for a release now (Releases tab), on the project as a game. Missing until one is asked. */
   releaseRequest?: import('./releaseSettings').ReleaseRequest | null;
   /** The agent's posts on the release it's working on (agentctl release progress). */
@@ -217,6 +222,8 @@ export interface TaskReviewJob {
   prompt: string;
   /** As LoopReviewJob's. */
   apiKey?: { id: string; name: string } | null;
+  /** As LoopReviewJob's. */
+  plans?: { id: string; name: string }[];
 }
 
 /** POST /api/v1/tasks/review-answer, with a machine key: the reviewer's answer, or why there is none. */
@@ -443,7 +450,7 @@ export function taskReviewFacts(project: string, tasks: readonly TaskSummary[], 
     `Project: ${project}. As of ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
     `Open: ${m.open} (New ${m.newCount}, in progress ${m.doing}, blocked ${m.blocked}). Closed in 7 days: ${m.done7} (added ${m.added7}). In 30 days: closed ${m.done30}, added ${m.added30}, dropped ${m.dropped30}.` +
       (m.leadHours !== null ? ` From added to done (30 days, median): ${hoursText(m.leadHours)}.` : ''),
-    `Effort points closed (1 tiny to 13 too big): ${m.points7} in 7 days, ${m.points30} in 30 days.` +
+    `Effort points closed (1 tiny to 21 massive): ${m.points7} in 7 days, ${m.points30} in 30 days.` +
       (m.unestimated ? ` ${plural(m.unestimated, 'task')} have no points yet and count 0.` : ''),
   ];
   if (m.imported || m.undated) {
@@ -462,6 +469,9 @@ export function taskReviewFacts(project: string, tasks: readonly TaskSummary[], 
   if (doing.length) parts.push(`In progress (longest first, at most 25):\n${doing.slice(0, 25).map((t) => row(t, [`${ago(t.startedAt ?? t.updatedAt, now)}`, by(t)].filter(Boolean).join(' · '))).join('\n')}`);
   const blocked = tasks.filter((t) => t.status === 'blocked');
   if (blocked.length) parts.push(`Blocked (at most 20):\n${blocked.slice(0, 20).map((t) => row(t, t.note ? line(t.note, 120) : '')).join('\n')}`);
+  const byKey = tasksByKey(tasks);
+  const waiting = tasks.filter((t) => openDependencies(t, byKey).length);
+  if (waiting.length) parts.push(`Waiting for a task they depend on (at most 20):\n${waiting.slice(0, 20).map((t) => row(t, `waits for ${openDependencies(t, byKey).map((d) => d.key).join(', ')}`)).join('\n')}`);
   const done = tasks.filter((t) => doneWithin(t, now, 14)).sort((a, b) => b.doneAt!.localeCompare(a.doneAt!));
   if (done.length) parts.push(`Closed in the last 14 days (newest first, at most 40):\n${done.slice(0, 40).map((t) => row(t, [t.doneAt!.slice(0, 10), by(t)].filter(Boolean).join(' · '))).join('\n')}`);
   const committed = tasks.filter((t) => t.commit && now - Date.parse(t.updatedAt) <= 7 * DAY).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -479,7 +489,7 @@ export function taskReviewFacts(project: string, tasks: readonly TaskSummary[], 
       `Every open task, for finding related ones (at most ${RELATED_LISTED}; "related" are links it has already):\n` +
         open
           .slice(0, RELATED_LISTED)
-          .map((t) => `- ${t.key} · ${line(t.title, 70)}${t.type ? ` · ${t.type}` : ''}${t.group ? ` · ${line(t.group, 30)}` : ''}${t.related?.length ? ` · related ${t.related.join(', ')}` : ''}`)
+          .map((t) => `- ${t.key} · ${line(t.title, 70)}${t.type ? ` · ${t.type}` : ''}${t.group ? ` · ${line(t.group, 30)}` : ''}${t.related?.length ? ` · related ${t.related.join(', ')}` : ''}${t.dependsOn?.length ? ` · depends on ${t.dependsOn.join(', ')}` : ''}`)
           .join('\n'),
     );
   }

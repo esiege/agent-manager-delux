@@ -19,6 +19,8 @@ import {
   type AlertSubscription,
   type Asset,
   type CalendarEvent,
+  type Retro,
+  type RetroThemes,
   type AgentctlUpdateRequest,
   type ClaudeCodeUpdateRequest,
   type ClaudeReleaseInfo,
@@ -26,22 +28,29 @@ import {
   type BottleneckReport,
   type TestCase,
   type ConnectorInventory,
+  type Artifact,
   type ConnectorNote,
   type ConnectorInstall,
   type ConnectorUseDay,
   CONNECTOR_USE_RETENTION_DAYS,
   type TestRun,
+  type JevRun,
+  type JevSettings,
   TEST_RUN_RETENTION_DAYS,
+  JEV_RUN_RETENTION_DAYS,
   type MachineHardware,
   type MachineRecord,
   type ProjectSettingsRecord,
   type ReleaseSettingsRecord,
+  type SteamRecord,
+  type EpicRecord,
   type SubscriptionsRecord,
   type SubscriptionHistory,
   type SignInRequest,
   type PingRequest,
   type SubscriptionUsage,
   type LoopDraft,
+  type TaskStart,
   type Feedback,
   type LockJob,
   type LockLabel,
@@ -64,10 +73,14 @@ import {
   REPORTING_RETENTION_DAYS,
   RETENTION_DAYS,
   type AssetStorageRecord,
+  type YouTubeRecord,
   type MessageFilter,
   type Store,
   type StoredKey,
+  type RunEngines,
+  type TaskSteps,
   type TaskText,
+  type ReportingEvent,
   type ResultEvent,
   type WorkEvent,
   type UsageEvent,
@@ -117,12 +130,20 @@ const CONTAINERS = {
   taskProjects: { partitionKey: '/id' },
   // Each task's commits, under the task's id: kept apart so saving a task never drops them.
   taskCommits: { partitionKey: '/id' },
-  // The Events tab: shutdowns, reservations and announcements, gone half a year after their last change.
+  // Events: shutdowns, reservations and announcements, gone half a year after their last change.
   calendar: { partitionKey: '/id', defaultTtl: 180 * 86_400 },
+  // Each loop's daily retro.
+  retros: { partitionKey: '/id', defaultTtl: 365 * 86_400 },
+  // The lead's themes over them.
+  retroThemes: { partitionKey: '/id', defaultTtl: 365 * 86_400 },
   // The Assets tab: kept until the owner deletes one, like the files themselves.
   assets: { partitionKey: '/id' },
+  // The Artifacts tab: Claude artifacts agents published, kept for good.
+  artifacts: { partitionKey: '/id' },
   // The Tests tab: agents' test runs, gone two months after they ran.
   testRuns: { partitionKey: '/id', defaultTtl: TEST_RUN_RETENTION_DAYS * 86_400 },
+  // Reporting's Jev tab: each batch of decisions, by Jev or by Claude, for a year.
+  jevRuns: { partitionKey: '/id', defaultTtl: JEV_RUN_RETENTION_DAYS * 86_400 },
   // Each run's output, kept as long as the run.
   testLogs: { partitionKey: '/id', defaultTtl: TEST_RUN_RETENTION_DAYS * 86_400 },
   // The Tests tab's catalog: each test with its source and description, until a scan finds it gone.
@@ -137,11 +158,17 @@ const CONTAINERS = {
   bottlenecks: { partitionKey: '/id' },
 } as const;
 
+/** How often updateTaskProject tries again when other saves keep getting in first. */
+const UPDATE_ATTEMPTS = 10;
+
+/** How many parts listWorkEvents reads its period in at once. */
+const WORK_READ_PARTS = 4;
+
 /** What task lists read: everything but the body and history, which only one task's page needs. */
 const TASK_SUMMARY_FIELDS: readonly (keyof TaskSummary)[] = [
   'id', 'project', 'key', 'title', 'bodyChars', 'status', 'type', 'group', 'source', 'note',
-  'agentId', 'agentName', 'createdAt', 'updatedAt', 'startedAt', 'doneAt', 'workedAt', 'keyName', 'commentCount', 'openComments', 'importedDone',
-  'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed', 'mediaCount', 'related',
+  'agentId', 'agentName', 'createdAt', 'updatedAt', 'startedAt', 'doneAt', 'workedAt', 'ownSession', 'keyName', 'commentCount', 'openComments', 'importedDone',
+  'loop', 'commit', 'commitUrl', 'priority', 'points', 'pointsGuessed', 'level', 'jevLevel', 'reopens', 'ranAt', 'engines', 'mediaCount', 'related', 'dependsOn', 'rating',
 ];
 
 type Name = keyof typeof CONTAINERS;
@@ -284,24 +311,28 @@ export class CosmosStore implements Store {
     );
   }
 
-  async listReportingEvents(since: string) {
+  async listReportingEvents(since: string, opts: { breakdowns?: boolean } = {}): Promise<ReportingEvent[]> {
     const container = await this.c('events');
+    const where = "c.at >= @since AND (c.type = 'turn' OR c.type = 'result' OR ARRAY_LENGTH(c.usage) > 0 OR IS_OBJECT(c.managerUsage))";
+    const parameters = [{ name: '@since', value: since }];
+    // Only what reports use: a whole event is several times the size, most of it its breakdown.
     const { resources } = await container.items
-      .query<AgentEvent & { ttl?: number } & Record<string, unknown>>({
-        query: "SELECT * FROM c WHERE c.at >= @since AND (c.type = 'turn' OR c.type = 'result' OR ARRAY_LENGTH(c.usage) > 0 OR IS_OBJECT(c.managerUsage))",
-        parameters: [{ name: '@since', value: since }],
+      .query<Omit<ReportingEvent, 'effort'> & { ttl?: number; efforts?: string[] }>({
+        query: `SELECT c.id, c.agentId, c.type, c.at, c.story, c.workType, c.turn, c.result, c.usage, c.managerUsage, c.loop, c.ttl, ARRAY(SELECT VALUE b.effort FROM b IN c.breakdown WHERE IS_STRING(b.effort)) AS efforts${opts.breakdowns ? ', c.breakdown' : ''} FROM c WHERE ${where}`,
+        parameters,
       }, paged())
       .fetchAll();
     // Events stored before reporting kept them longer still expire with the container's default:
-    // write them once more with the longer TTL (the clock restarts from the write).
-    const old = resources.filter((r) => r.ttl === undefined);
-    for (let i = 0; i < old.length; i += 50) {
-      await Promise.all(old.slice(i, i + 50).map((r) => container.items.upsert(eventDoc(clean<AgentEvent>(r)))));
+    // write them once more, whole, with the longer TTL (the clock restarts from the write).
+    if (resources.some((r) => r.ttl === undefined)) {
+      const { resources: old } = await container.items
+        .query<AgentEvent & Record<string, unknown>>({ query: `SELECT * FROM c WHERE ${where} AND NOT IS_DEFINED(c.ttl)`, parameters }, paged())
+        .fetchAll();
+      for (let i = 0; i < old.length; i += 50) {
+        await Promise.all(old.slice(i, i + 50).map((r) => container.items.upsert(eventDoc(clean<AgentEvent>(r)))));
+      }
     }
-    return resources.map((r) => {
-      const { ttl: _ttl, ...event } = clean<AgentEvent & { ttl?: number }>(r);
-      return event as AgentEvent;
-    });
+    return resources.map(({ ttl: _ttl, efforts, ...event }) => ({ ...event, effort: efforts?.[0] ?? null }));
   }
 
   async listUsageEvents(sessions: string[], since: string) {
@@ -340,19 +371,37 @@ export class CosmosStore implements Store {
 
   async listWorkEvents(since: string): Promise<WorkEvent[]> {
     const container = await this.c('events');
-    const { resources } = await container.items
-      .query<WorkEvent>({
-        query:
-          "SELECT c.agentId, c.type, c.at, c.story, c.turn.startedAt AS startedAt, c.turn.endedAt AS endedAt, c.result.title AS title FROM c WHERE c.at >= @since AND (c.type = 'turn' OR c.type = 'result')",
-        parameters: [{ name: '@since', value: since }],
-      }, paged())
-      .fetchAll();
-    return resources.map((r) => ({
+    const read = async (query: string, from: string, to?: string) =>
+      (
+        await container.items
+          .query<WorkEvent>({ query, parameters: [{ name: '@from', value: from }, ...(to ? [{ name: '@to', value: to }] : [])] }, paged())
+          .fetchAll()
+      ).resources;
+    const work =
+      "SELECT c.agentId, c.type, c.at, c.story, c.turn.startedAt AS startedAt, c.turn.endedAt AS endedAt, c.result.title AS title, c.turn.outcome AS outcome, c.turn.engines AS engines, LEFT(c.turn.prompt, 400) AS prompt FROM c WHERE c.at >= @from AND (c.type = 'turn' OR c.type = 'result')";
+    const usage =
+      'SELECT c.agentId, c.at, (SELECT VALUE SUM(u.input + u.output + u.cacheWrite) FROM u IN c.usage) AS tokens FROM c WHERE c.at >= @from AND ARRAY_LENGTH(c.usage) > 0';
+    // Pages of one query come one after another, so the period is read in parts, side by side.
+    const start = Date.parse(since);
+    const step = Math.max(1, (Date.now() - start) / WORK_READ_PARTS);
+    const edges = Array.from({ length: WORK_READ_PARTS }, (_, i) => (i ? new Date(start + i * step).toISOString() : since));
+    const parts = await Promise.all(
+      edges.flatMap((from, i) => {
+        const to = edges[i + 1];
+        const until = to ? ' AND c.at < @to' : '';
+        return [read(work + until, from, to), read(usage + until, from, to).then((list) => list.map((r) => ({ ...r, type: 'usage' as const })))];
+      }),
+    );
+    return parts.flat().map((r) => ({
       agentId: r.agentId,
       type: r.type,
       at: r.at,
       story: r.story ?? null,
-      ...(r.type === 'turn' ? { startedAt: r.startedAt ?? null, endedAt: r.endedAt ?? null } : { title: r.title ?? null }),
+      ...(r.type === 'turn'
+        ? { startedAt: r.startedAt ?? null, endedAt: r.endedAt ?? null, outcome: r.outcome ?? null, prompt: r.prompt ?? null, ...(r.engines ? { engines: r.engines } : {}) }
+        : r.type === 'usage'
+          ? { tokens: r.tokens ?? 0 }
+          : { title: r.title ?? null }),
     }));
   }
 
@@ -443,8 +492,30 @@ export class CosmosStore implements Store {
     return docs.map(feedbackFromStored);
   }
 
-  async listReleaseNotes() {
-    const docs = await this.query<Feedback>('blockers', 'SELECT * FROM c WHERE IS_DEFINED(c.release) AND NOT IS_NULL(c.release) ORDER BY c.createdAt ASC', []);
+  async listOwnerNotes() {
+    const docs = await this.query<Feedback>('blockers', 'SELECT * FROM c WHERE (IS_DEFINED(c.release) AND NOT IS_NULL(c.release)) OR (IS_DEFINED(c.artifact) AND NOT IS_NULL(c.artifact)) ORDER BY c.createdAt ASC', []);
+    return docs.map(feedbackFromStored);
+  }
+  async listFeedbackMentioning(text: string, limit: number) {
+    const docs = await this.query<Feedback>('blockers', 'SELECT * FROM c WHERE CONTAINS(c.body, @text) ORDER BY c.createdAt DESC OFFSET 0 LIMIT @limit', [
+      { name: '@text', value: text },
+      { name: '@limit', value: limit },
+    ]);
+    return docs.map(feedbackFromStored);
+  }
+  async listFeedbackAbout(project: string, key: string, limit: number) {
+    const docs = await this.query<Feedback>(
+      'blockers',
+      `SELECT * FROM c WHERE EXISTS(SELECT VALUE t FROM t IN c.tasks WHERE StringEquals(t["key"], @key, true) AND StringEquals(t.project, @project, true))
+         OR (StringEquals(c.holds["key"], @key, true) AND StringEquals(c.holds.project, @project, true))
+         OR (StringEquals(c.project, @project, true) AND (CONTAINS(c.title, @key, true) OR CONTAINS(c.body, @key, true)))
+       ORDER BY c.createdAt DESC OFFSET 0 LIMIT @limit`,
+      [
+        { name: '@project', value: project.trim() },
+        { name: '@key', value: key.trim() },
+        { name: '@limit', value: limit },
+      ],
+    );
     return docs.map(feedbackFromStored);
   }
 
@@ -507,6 +578,10 @@ export class CosmosStore implements Store {
   listLoops(limit: number) {
     return this.query<Loop>('loops', 'SELECT TOP @limit * FROM c', [{ name: '@limit', value: limit }]);
   }
+  async listRunEngines() {
+    const loops = await this.query<{ runs: RunEngines[] }>('loops', 'SELECT ARRAY(SELECT r.agentId, r.startedAt, r.engines FROM r IN c.runs WHERE ARRAY_LENGTH(r.engines) > 0) AS runs FROM c', []);
+    return loops.flatMap((l) => l.runs);
+  }
   async deleteLoop(id: string) {
     try {
       await (await this.c('loops')).item(id, id).delete();
@@ -523,6 +598,15 @@ export class CosmosStore implements Store {
   }
   async putTaskCommits(doc: TaskCommitsDoc) {
     await (await this.c('taskCommits')).items.upsert(doc);
+  }
+  async addTask(task: Task) {
+    try {
+      await (await this.c('tasks')).items.create(task);
+      return true;
+    } catch (e) {
+      if ((e as { code?: number | string }).code === 409) return false;
+      throw e;
+    }
   }
   async putTask(task: Task) {
     await (await this.c('tasks')).items.upsert(task);
@@ -545,6 +629,9 @@ export class CosmosStore implements Store {
       [],
     );
   }
+  listTaskSteps(since: string) {
+    return this.query<TaskSteps>('tasks', 'SELECT c.id, ARRAY(SELECT h["at"], h.status FROM h IN c.history) AS steps FROM c WHERE c.updatedAt >= @since', [{ name: '@since', value: since }]);
+  }
   listTaskTexts() {
     return this.query<TaskText>('tasks', 'SELECT c.id, c.project, c["key"], c.title, c.body, c.agentName, c.createdAt, c["group"], c.note FROM c', []);
   }
@@ -561,6 +648,21 @@ export class CosmosStore implements Store {
   }
   async putTaskProject(project: TaskProject) {
     await (await this.c('taskProjects')).items.upsert(project);
+  }
+  async updateTaskProject(id: string, change: (current: TaskProject) => TaskProject | null) {
+    const item = (await this.c('taskProjects')).item(id, id);
+    for (let attempt = 1; ; attempt++) {
+      const { resource, etag } = await item.read<TaskProject & Record<string, unknown>>();
+      const next = resource ? change(clean<TaskProject>(resource)) : null;
+      if (!next) return null;
+      try {
+        await item.replace(next, { accessCondition: { type: 'IfMatch', condition: etag } });
+        return next;
+      } catch (e) {
+        // 412: another save got in between; read it again and change that.
+        if ((e as { code?: number }).code !== 412 || attempt >= UPDATE_ATTEMPTS) throw e;
+      }
+    }
   }
   listTaskProjects() {
     return this.query<TaskProject>('taskProjects', 'SELECT TOP 500 * FROM c', []);
@@ -639,6 +741,23 @@ export class CosmosStore implements Store {
     ]);
   }
 
+  async getJevSettings() {
+    return (await this.read<{ id: string; settings: JevSettings }>('settings', JEV_SETTINGS_ID, JEV_SETTINGS_ID))?.settings ?? null;
+  }
+  async putJevSettings(settings: JevSettings) {
+    await (await this.c('settings')).items.upsert({ id: JEV_SETTINGS_ID, settings });
+  }
+  async putJevRuns(runs: JevRun[]) {
+    const container = await this.c('jevRuns');
+    for (const run of runs) await container.items.upsert(run);
+  }
+  listJevRuns(since: string, limit: number) {
+    return this.query<JevRun>('jevRuns', 'SELECT TOP @limit * FROM c WHERE c.at >= @since ORDER BY c.at DESC', [
+      { name: '@since', value: since },
+      { name: '@limit', value: limit },
+    ]);
+  }
+
   async putTestLog(id: string, log: string) {
     await (await this.c('testLogs')).items.upsert({ id, log });
   }
@@ -701,6 +820,12 @@ export class CosmosStore implements Store {
   listConnectorUse(since: string) {
     return this.query<ConnectorUseDay>('connectorUse', 'SELECT * FROM c WHERE c.day >= @since', [{ name: '@since', value: since }]);
   }
+  listArtifacts() {
+    return this.query<Artifact>('artifacts', 'SELECT * FROM c', []);
+  }
+  async putArtifact(artifact: Artifact) {
+    await (await this.c('artifacts')).items.upsert(artifact);
+  }
   listConnectorNotes() {
     return this.query<ConnectorNote>('connectorNotes', 'SELECT * FROM c', []);
   }
@@ -752,6 +877,27 @@ export class CosmosStore implements Store {
   async putProjectSettings(records: ProjectSettingsRecord[]) {
     await (await this.c('settings')).items.upsert({ id: PROJECT_SETTINGS_ID, records });
   }
+  async getEpicRecords() {
+    const doc = await this.read<{ id: string; records: EpicRecord[] }>('settings', EPIC_ID, EPIC_ID);
+    return doc?.records ?? [];
+  }
+  async putEpicRecords(records: EpicRecord[]) {
+    await (await this.c('settings')).items.upsert({ id: EPIC_ID, records });
+  }
+  async getYouTube() {
+    const doc = await this.read<{ id: string; record: YouTubeRecord }>('settings', YOUTUBE_ID, YOUTUBE_ID);
+    return doc?.record ?? null;
+  }
+  async putYouTube(record: YouTubeRecord) {
+    await (await this.c('settings')).items.upsert({ id: YOUTUBE_ID, record });
+  }
+  async getSteamRecords() {
+    const doc = await this.read<{ id: string; records: SteamRecord[] }>('settings', STEAM_ID, STEAM_ID);
+    return doc?.records ?? [];
+  }
+  async putSteamRecords(records: SteamRecord[]) {
+    await (await this.c('settings')).items.upsert({ id: STEAM_ID, records });
+  }
   async getReleaseSettings() {
     const doc = await this.read<{ id: string; records: ReleaseSettingsRecord[] }>('settings', RELEASE_SETTINGS_ID, RELEASE_SETTINGS_ID);
     return doc?.records ?? [];
@@ -764,6 +910,24 @@ export class CosmosStore implements Store {
   }
   async putCalendarEvent(event: CalendarEvent) {
     await (await this.c('calendar')).items.upsert(event);
+  }
+  getRetro(id: string) {
+    return this.read<Retro>('retros', id, id);
+  }
+  async putRetro(retro: Retro) {
+    await (await this.c('retros')).items.upsert(retro);
+  }
+  listRetros(since: string) {
+    return this.query<Retro>('retros', 'SELECT * FROM c WHERE c.day >= @since', [{ name: '@since', value: since }]);
+  }
+  getRetroThemes(id: string) {
+    return this.read<RetroThemes>('retroThemes', id, id);
+  }
+  async putRetroThemes(themes: RetroThemes) {
+    await (await this.c('retroThemes')).items.upsert(themes);
+  }
+  listRetroThemes(since: string) {
+    return this.query<RetroThemes>('retroThemes', 'SELECT * FROM c WHERE c.day >= @since', [{ name: '@since', value: since }]);
   }
   listCalendarEvents() {
     return this.query<CalendarEvent>('calendar', 'SELECT * FROM c', []);
@@ -798,6 +962,13 @@ export class CosmosStore implements Store {
   }
   async putLoopDrafts(drafts: LoopDraft[]) {
     await (await this.c('settings')).items.upsert({ id: LOOP_DRAFTS_ID, drafts });
+  }
+  async getTaskStarts() {
+    const doc = await this.read<{ id: string; starts: TaskStart[] }>('settings', TASK_STARTS_ID, TASK_STARTS_ID);
+    return doc?.starts ?? [];
+  }
+  async putTaskStarts(starts: TaskStart[]) {
+    await (await this.c('settings')).items.upsert({ id: TASK_STARTS_ID, starts });
   }
   async getChatKey() {
     const doc = await this.read<{ id: string; record: ChatKeyRecord | null }>('settings', CHAT_KEY_ID, CHAT_KEY_ID);
@@ -857,12 +1028,17 @@ const MACHINE_NAMES_ID = 'machine-names';
 const LOCK_LABELS_ID = 'lock-labels';
 const PROJECT_SETTINGS_ID = 'project-settings';
 const LOOP_DRAFTS_ID = 'loop-drafts';
+const TASK_STARTS_ID = 'task-starts';
 const CHAT_KEY_ID = 'chat-key';
 const ASSET_STORAGE_ID = 'asset-storage';
 const CHAT_SETTINGS_ID = 'chat-settings';
 type ChatKeyRecord = import('@agent-manager-delux/shared').ChatKeyRecord;
 type ChatSettings = import('@agent-manager-delux/shared').ChatSettings;
 const RELEASE_SETTINGS_ID = 'release-settings';
+const STEAM_ID = 'steam';
+const YOUTUBE_ID = 'youtube';
+const EPIC_ID = 'epic';
+const JEV_SETTINGS_ID = 'jev-settings';
 const SUBSCRIPTIONS_ID = 'subscriptions';
 const SUBSCRIPTION_USAGE_ID = 'subscription-usage';
 const SUBSCRIPTION_HISTORY_ID = 'subscription-history';

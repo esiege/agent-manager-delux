@@ -6,6 +6,7 @@ import { mayCommit, promptText, storyFrom, taskFromTool } from './context';
 import { describeTool } from './describe';
 import type { CommitInfo } from './git';
 import type { ManagerState } from './managerUsage';
+import type { BreakdownState } from './tokenBreakdown';
 import { resultFrom } from './result';
 import { runEndFrom } from './runEnd';
 import type { SessionContext, SessionRecord, SubagentRecord } from './sessions';
@@ -66,19 +67,21 @@ export interface PlanContext {
   claudePid: number | null;
   /** CLAUDE_CODE_ENTRYPOINT, when Claude Code sets it. */
   entrypoint: string | undefined;
+  /** AGENT_MANAGER_LAUNCH: the script that opened its window, when agentctl did. */
+  launch?: string;
   project: (cwd: string) => string;
   branch: (cwd: string) => string | null;
   /** The commit HEAD points at (read from .git, fast). */
   head: (cwd: string) => string | null;
   /**
-   * About a commit, from git (slow: only used when a request ends with a new commit). The commit
-   * the transcript's own git output printed wins over `sha` (HEAD may be another agent's).
+   * The commit this request made, from git (slow: only used when a request ends with HEAD moved):
+   * the one the transcript's own git output printed. Null when there's none; HEAD may be another agent's.
    */
-  commit: (cwd: string, sha: string, transcriptPath?: string, since?: string) => CommitInfo | null;
+  commit: (cwd: string, transcriptPath?: string, since?: string) => CommitInfo | null;
   /** What the transcript says; read at most once per event. */
   transcript: (path: string | undefined) => TranscriptInfo;
   /** The tokens used in a transcript from a byte offset on (transcript.ts readUsage). */
-  usage: (path: string | undefined, offset: number | undefined, subagent?: boolean, manager?: ManagerState) => UsageRead | null;
+  usage: (path: string | undefined, offset: number | undefined, subagent?: boolean, manager?: ManagerState, before?: BreakdownState | null) => UsageRead | null;
   /** Tokens of the Agent Manager Delux section in the CLAUDE.md files a session in `cwd` reads (managerUsage.ts). */
   instructionsTokens?: (cwd: string) => number;
   /** The session's context.json. */
@@ -103,6 +106,18 @@ const USAGE_EVENTS = new Set(['Stop', 'UserPromptSubmit', 'SessionEnd']);
 // StopFailure too: a request an API error stopped (a usage limit, say) is over as well, and a run
 // still marked going keeps a restart from its quiet moment.
 const LOOP_END_EVENTS = new Set(['Stop', 'StopFailure', 'UserPromptSubmit', 'SessionEnd']);
+
+/**
+ * A prompt that is only Claude Code's own notice that a background command or agent finished, with
+ * or without the "[SYSTEM NOTIFICATION - NOT USER INPUT]" lines it can put before it.
+ */
+function isTaskNotice(prompt: string | undefined): boolean {
+  if (!prompt?.includes('<task-notification>')) return false;
+  return !prompt
+    .replace(/^\s*\[SYSTEM NOTIFICATION\b[\s\S]*?(?=<task-notification>)/, '')
+    .replace(/<task-notification>[\s\S]*?<\/task-notification>/g, '')
+    .trim();
+}
 
 const END_REASONS: Record<string, string> = {
   clear: 'Session cleared',
@@ -162,8 +177,11 @@ export function planHook(
       project,
       cwd,
       pid: ctx.claudePid ?? existing?.pid ?? null,
+      ...(ctx.claudePid ? { pidAt: now } : existing?.pidAt ? { pidAt: existing.pidAt } : {}),
       startedAt: existing?.startedAt ?? now,
       endedAt: null,
+      // Only a console session's own: one in VS Code may have inherited another's.
+      ...(ctx.launch && surface(ctx.entrypoint) === 'terminal' ? { launch: ctx.launch } : {}),
       details: {
         sessionId: sid,
         model: input.model ?? existing?.details.model ?? null,
@@ -191,13 +209,16 @@ export function planHook(
   let context = ctx.context;
   let modelChanged = false;
   const testLogs: { id: string; log: string }[] = [];
-  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'managerUsage' | 'loop' | 'loopEnd' | 'engine' | 'tests' | 'connectors' | 'work'> = {};
+  const what: Pick<ReportInput, 'story' | 'task' | 'prompt' | 'turn' | 'result' | 'workType' | 'usage' | 'context' | 'start' | 'compactions' | 'managerUsage' | 'breakdown' | 'loop' | 'loopEnd' | 'engine' | 'tests' | 'connectors' | 'artifacts' | 'work'> = {};
   // A run of a loop (agentctl loop run): what this request uses and finishes counts for the loop.
   // The event that ends the request still carries it, since it carries the request's tokens.
   const loop = ctx.context.loop?.id;
+  // The run's request ends with Stop, which drops the loop: a notice that comes while it's still
+  // here came in the middle of the request, so the request, and its run, go on.
+  const midRunNotice = Boolean(main && loop) && event === 'UserPromptSubmit' && isTaskNotice(input.prompt);
   if (main && loop) {
     what.loop = loop;
-    if (LOOP_END_EVENTS.has(event)) {
+    if (LOOP_END_EVENTS.has(event) && !midRunNotice) {
       // What the session and its sub-agents do after it still counts for the loop for a while (loopAfterRun).
       const ran = context.loopRan;
       context = { ...context, loop: undefined, ...(ran && ran.id === loop ? { loopRan: { ...ran, endedAt: now } } : {}) };
@@ -212,7 +233,7 @@ export function planHook(
       // What the manager itself costs is counted alongside: what it left in the context carries on.
       const fresh = restart || !sameFile;
       const manager = { sectionTokens: ctx.instructionsTokens?.(cwd) ?? 0, carry: fresh ? {} : (context.managerCarry ?? {}), step: fresh ? null : (context.managerStep ?? null) };
-      const read = ctx.usage(input.transcript_path, fresh ? undefined : context.usageOffset, false, manager);
+      const read = ctx.usage(input.transcript_path, fresh ? undefined : context.usageOffset, false, manager, fresh ? null : context.breakdown);
       if (read) {
         if (read.offset !== context.usageOffset || !sameFile) context = { ...context, usagePath: input.transcript_path, usageOffset: read.offset };
         const carry = read.manager ? read.manager.carry : fresh ? undefined : context.managerCarry;
@@ -220,8 +241,14 @@ export function planHook(
         const step = read.manager ? (read.manager.step ?? null) : fresh ? undefined : context.managerStep;
         if (JSON.stringify(step ?? null) !== JSON.stringify(context.managerStep ?? null)) context = { ...context, managerStep: step };
         if (read.usage.length) what.usage = read.usage;
+        if (read.context) what.context = read.context;
+        if (read.start) what.start = read.start;
+        if (read.compactions?.length) what.compactions = read.compactions;
+        if (read.breakdown) context = { ...context, breakdown: read.breakdown.state };
+        if (read.usage.length && read.breakdown?.parts.length) what.breakdown = read.breakdown.parts;
         if (read.manager?.usage) what.managerUsage = read.manager.usage;
         if (read.connectors?.length) what.connectors = read.connectors;
+        if (read.artifacts?.length) what.artifacts = read.artifacts;
         if (read.work) what.work = read.work;
         if (read.tests?.length) {
           what.tests = read.tests.map(({ log: _log, ...run }) => run);
@@ -242,11 +269,12 @@ export function planHook(
   if (event === 'PreToolUse' && !context.committing && mayCommit(input.tool_name ?? '', input.tool_input)) {
     context = { ...context, committing: true };
   }
+  let mayHaveCommitted = false;
   if (main && !PLAIN_EVENTS.has(event)) {
     let transcript: TranscriptInfo | null = null;
     const read = () => (transcript ??= ctx.transcript(input.transcript_path));
 
-    if (event === 'UserPromptSubmit') {
+    if (event === 'UserPromptSubmit' && !midRunNotice) {
       // A new prompt starts a new request and task: drop the task agentctl pinned for the last,
       // and note HEAD, so Stop can tell whether this request made a commit.
       context = { ...context, task: undefined, headAtPrompt: ctx.head(cwd) ?? undefined, reported: undefined, committing: undefined };
@@ -260,8 +288,10 @@ export function planHook(
       // moving isn't enough: in a checkout shared with other agents, it's often their commit.
       const head = context.headAtPrompt !== undefined && !context.reported ? ctx.head(cwd) : null;
       if (head && head !== context.headAtPrompt) {
-        const commit = context.committing ? ctx.commit(cwd, head, input.transcript_path, context.headAtPrompt) : null;
+        const commit = context.committing ? ctx.commit(cwd, input.transcript_path, context.headAtPrompt) : null;
         if (commit) what.result = resultFrom(commit, input.last_assistant_message);
+        // Its commits go to the tasks they name even when none was found as its own (git ran quietly).
+        mayHaveCommitted = Boolean(context.committing);
         context = { ...context, headAtPrompt: head, reported: true, committing: undefined };
       }
       // A run of a loop that agentctl loop end didn't end: the final message's "Run:" or "Idle:"
@@ -316,7 +346,7 @@ export function planHook(
 
   const plan: Plan = { session, sessionChanged, reports: [], ensureDaemon: isNew };
   // What agentctl done and loop end did for imported task folders, now that the request does it.
-  if (what.result || (what.loopEnd && !what.loopEnd.idle)) plan.syncTasks = true;
+  if (what.result || mayHaveCommitted || (what.loopEnd && !what.loopEnd.idle)) plan.syncTasks = true;
   if (context !== ctx.context) plan.context = context;
 
   switch (event) {
@@ -332,7 +362,7 @@ export function planHook(
       break;
     }
     case 'UserPromptSubmit':
-      plan.reports.push(sessionReport('working', 'Working on your prompt'));
+      plan.reports.push(sessionReport('working', midRunNotice ? 'A background task finished' : 'Working on your prompt'));
       plan.ensureDaemon = true;
       break;
     case 'PreToolUse': {
@@ -372,7 +402,11 @@ export function planHook(
         const stopped = subReport(input.agent_id, input.agent_type, 'stopped', 'Finished');
         const read = ctx.usage(input.agent_transcript_path, 0, true);
         if (read?.usage.length) stopped.report.usage = read.usage;
+        if (read?.start) stopped.report.start = read.start;
+        if (read?.compactions?.length) stopped.report.compactions = read.compactions;
+        if (read?.usage.length && read.breakdown?.parts.length) stopped.report.breakdown = read.breakdown.parts;
         if (read?.connectors?.length) stopped.report.connectors = read.connectors;
+        if (read?.artifacts?.length) stopped.report.artifacts = read.artifacts;
         if (read?.tests?.length) {
           stopped.report.tests = read.tests.map(({ log: _log, ...run }) => run);
           testLogs.push(...read.tests.map((r) => ({ id: r.id, log: r.log })));

@@ -180,7 +180,7 @@ export interface TaskLoopMetrics {
   others: { key: string; name: string; closed: number }[];
   closedByLoops: number;
   closedByOthers: number;
-  /** The chart's bucket, the Metrics view's for the period: 5 or 15 minutes, hours up to 2 days, then days or weeks. */
+  /** The chart's bucket, the Metrics view's for the period: 1, 5 or 15 minutes, hours up to 2 days, then days or weeks. */
   unit: TaskBucket;
   series: LoopSeries[];
   buckets: LoopBucket[];

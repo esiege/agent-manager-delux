@@ -28,16 +28,19 @@ export class DriveError extends Error {
   }
 }
 
-export function driveAuthUrl(clientId: string, redirectUri: string, state: string): string {
+export const driveAuthUrl = (clientId: string, redirectUri: string, state: string) => googleAuthUrl(clientId, redirectUri, state, DRIVE_SCOPES, true);
+
+/** Google's page that asks for `scopes`; with `along`, the sign-in also carries what was allowed before. */
+export function googleAuthUrl(clientId: string, redirectUri: string, state: string, scopes: readonly string[], along: boolean): string {
   const q = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: DRIVE_SCOPES.join(' '),
+    scope: scopes.join(' '),
     access_type: 'offline',
     // Always ask, so Google sends a refresh token every time.
     prompt: 'consent',
-    include_granted_scopes: 'true',
+    ...(along ? { include_granted_scopes: 'true' } : {}),
     state,
   });
   return `${AUTH_URL}?${q.toString()}`;
@@ -59,7 +62,7 @@ async function tokenCall(body: Record<string, string>): Promise<Record<string, u
 }
 
 /** Trades the code Google sent back for a refresh token and the account's address. */
-export async function driveExchange(clientId: string, clientSecret: string, code: string, redirectUri: string): Promise<{ refreshToken: string; email: string | null }> {
+export async function driveExchange(clientId: string, clientSecret: string, code: string, redirectUri: string): Promise<{ refreshToken: string; email: string | null; scope: string }> {
   const json = await tokenCall({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: 'authorization_code' });
   const refreshToken = typeof json.refresh_token === 'string' ? json.refresh_token : null;
   if (!refreshToken) throw new DriveError('Google sent no refresh token; remove the app from your Google account\'s third-party access and connect again');
@@ -73,7 +76,7 @@ export async function driveExchange(clientId: string, clientSecret: string, code
       email = null;
     }
   }
-  return { refreshToken, email };
+  return { refreshToken, email, scope: typeof json.scope === 'string' ? json.scope : '' };
 }
 
 // Access tokens last an hour; one per refresh token, shared by the calls an instance serves.
@@ -101,27 +104,28 @@ export interface DriveCredentials {
   refreshToken: string;
 }
 
+/** An access token for a sign-in, kept for its hour. */
+export async function googleAccessToken(creds: DriveCredentials): Promise<string> {
+  const cached = tokens.get(creds.refreshToken);
+  if (cached && cached.expires > Date.now() + 60_000) return cached.value;
+  const json = await tokenCall({ client_id: creds.clientId, client_secret: creds.clientSecret, refresh_token: creds.refreshToken, grant_type: 'refresh_token' });
+  const value = String(json.access_token ?? '');
+  tokens.set(creds.refreshToken, { value, expires: Date.now() + Number(json.expires_in ?? 3600) * 1000 });
+  return value;
+}
+
+/** After a refusal: the next call gets a new one. */
+export function forgetGoogleToken(creds: DriveCredentials) {
+  tokens.delete(creds.refreshToken);
+}
+
 export class DriveClient {
   constructor(private readonly creds: DriveCredentials) {}
-
-  private async accessToken(): Promise<string> {
-    const cached = tokens.get(this.creds.refreshToken);
-    if (cached && cached.expires > Date.now() + 60_000) return cached.value;
-    const json = await tokenCall({
-      client_id: this.creds.clientId,
-      client_secret: this.creds.clientSecret,
-      refresh_token: this.creds.refreshToken,
-      grant_type: 'refresh_token',
-    });
-    const value = String(json.access_token ?? '');
-    tokens.set(this.creds.refreshToken, { value, expires: Date.now() + Number(json.expires_in ?? 3600) * 1000 });
-    return value;
-  }
 
   private async call(url: string, init: { method?: string; headers?: Record<string, string>; body?: string | Buffer } = {}, allow: number[] = []): Promise<Response> {
     const res = await fetch(url, {
       method: init.method ?? 'GET',
-      headers: { authorization: `Bearer ${await this.accessToken()}`, ...init.headers },
+      headers: { authorization: `Bearer ${await googleAccessToken(this.creds)}`, ...init.headers },
       body: init.body,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -134,7 +138,7 @@ export class DriveClient {
       // Not JSON.
     }
     if (res.status === 401) {
-      tokens.delete(this.creds.refreshToken);
+      forgetGoogleToken(this.creds);
       throw new DriveError(`Google Drive refused the sign-in: ${why}`, true);
     }
     throw new DriveError(`Google Drive answered ${res.status}: ${why}`);

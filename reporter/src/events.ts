@@ -1,4 +1,4 @@
-// agentctl event: the Events tab (shared/src/calendar.ts) from a session's side. Plan a shutdown or
+// agentctl event: shutdowns and PC reservations (shared/src/calendar.ts) from a session's side. Plan a shutdown or
 // a reservation, see where one stands, and say when this session has stood by.
 
 import {

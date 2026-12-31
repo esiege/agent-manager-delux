@@ -1,11 +1,15 @@
 import { DEFAULT_LOST_AFTER_SECONDS, type Agent, type AgentMessage, type AgentState, type AgentTurn, type MessageStatus } from './contract';
 
-/** An agent's state as shown: what it last reported, or Lost once it has been silent too long. */
-export function effectiveState(agent: Pick<Agent, 'state' | 'lastSeen' | 'lostAfterSeconds'>, now: number): AgentState {
+/**
+ * An agent's state as shown: what it last reported, or Lost once it has been silent too long.
+ * One with a prompt open is waiting on the person, even when a report from the same moment said working.
+ */
+export function effectiveState(agent: Pick<Agent, 'state' | 'lastSeen' | 'lostAfterSeconds' | 'permissions'>, now: number): AgentState {
   if (agent.state === 'stopped' || agent.state === 'failed') return agent.state;
   const silentMs = now - Date.parse(agent.lastSeen);
   const limitMs = (agent.lostAfterSeconds || DEFAULT_LOST_AFTER_SECONDS) * 1000;
-  return silentMs > limitMs ? 'lost' : agent.state;
+  if (silentMs > limitMs) return 'lost';
+  return agent.state === 'working' && agent.permissions?.length ? 'waiting' : agent.state;
 }
 
 /** A message's status as shown: a pending message past its expiry is expired. */

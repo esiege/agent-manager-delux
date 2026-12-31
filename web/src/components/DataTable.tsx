@@ -5,6 +5,7 @@ import { Button, Center, Group, Table, Text, UnstyledButton } from '@mantine/cor
 import { IconArrowDown, IconArrowUp, IconArrowsSort } from '@tabler/icons-react';
 import { flexRender, type Header, type Row, type RowData, type Table as TanTable } from '@tanstack/react-table';
 import { Fragment, useState, type MouseEvent, type ReactNode } from 'react';
+import { StackScroll } from './StackScroll';
 
 declare module '@tanstack/react-table' {
   // The type parameters must match TanStack's declaration.
@@ -78,7 +79,7 @@ export function DataTable<T>({
 
   return (
     <>
-      <Table.ScrollContainer minWidth={minWidth} type="native">
+      <StackScroll minWidth={minWidth}>
         <Table highlightOnHover={!!onRowClick} verticalSpacing={6} fz="sm" aria-label={label}>
           <Table.Thead>
             {table.getHeaderGroups().map((group) => (
@@ -136,7 +137,7 @@ export function DataTable<T>({
             ))}
           </Table.Tbody>
         </Table>
-      </Table.ScrollContainer>
+      </StackScroll>
       {rows.length > visible.length && pageSize !== undefined && (
         <Center mt="xs">
           <Button variant="subtle" size="xs" onClick={() => setShown((n) => n + pageSize)}>

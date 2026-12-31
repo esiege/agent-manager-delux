@@ -6,9 +6,9 @@ import type { ReleaseTask, TaskPriority, TaskSummary } from './tasks';
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 44;
+export const INSTRUCTIONS_VERSION = 56;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
-export const INSTRUCTIONS_UPDATED = '2026-12-17';
+export const INSTRUCTIONS_UPDATED = '2026-12-31';
 
 export const AGENT_KINDS = ['claude-code', 'openclaw', 'service', 'other'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
@@ -235,17 +235,29 @@ export interface ReportInput {
   usage?: TokenUsage[];
   /** The model and effort its latest reply ran at, read from the transcript with the usage. */
   engine?: RunEngine;
+  /** What its first request held, with the report that first counts it (startup.ts). */
+  start?: import('./startup').SessionStart;
+  /** How many tokens its conversation holds, as of its latest reply. */
+  context?: number;
+  /** The times its conversation (or, from a sub-agent, that one's) was compacted since its last report. */
+  compactions?: Compaction[];
   /** What Agent Manager Delux itself cost in that usage, read from the transcript with it. */
   managerUsage?: ManagerUsage;
+  /** What that usage was, piece by piece (the Token usage subtab), read from the transcript with it. */
+  breakdown?: import('./tokenBreakdown').TokenBreakdown[];
   /** Test runs the agent made since its last report (the Tests tab), read from the transcript with the usage. */
   tests?: import('./testRuns').TestRunInput[];
   /** Skills and MCP servers it used since its last report (the Connectors tab), read from the transcript with the usage. */
   connectors?: import('./connectors').ConnectorUseInput[];
+  /** Claude artifacts it published since its last report (the Artifacts tab), read from the transcript with the usage. */
+  artifacts?: import('./artifacts').ArtifactInput[];
   /** Steps, tool calls and tool errors since its last report that carried usage, read with it. */
   work?: import('./connectors').RequestWork;
   link?: string | null;
   /** A permission prompt or question the session is stopped on now, which the owner can resolve from the UI. */
   permission?: PermissionAsk;
+  /** The id of a prompt that is over: answered in the session itself. A waiting session with no other prompt goes on. */
+  permissionOver?: string;
   details?: Record<string, unknown>;
   /** How long silence means Lost. Agents that heartbeat rarely raise it. */
   lostAfterSeconds?: number;
@@ -254,6 +266,14 @@ export interface ReportInput {
   at?: string;
   /** Validate without storing (R-04). */
   test?: boolean;
+}
+
+/** A conversation summarised to a smaller one: its tokens before and after. */
+export interface Compaction {
+  at: string;
+  from: number;
+  /** Null when Claude Code didn't say. */
+  to: number | null;
 }
 
 /** POST /api/v1/heartbeat: the agents of one kind still alive on one machine. */
@@ -276,6 +296,8 @@ export interface HeartbeatInput {
   signIn?: string;
   /** The Claude Code this PC runs, and how its last update went. Missing from older agentctl. */
   claudeCode?: import('./claudeReleases').ClaudeCodeState;
+  /** Whether a Jev key is saved on this PC (jev.ts): never the key. Missing from older agentctl. */
+  jev?: boolean;
   test?: boolean;
 }
 
@@ -441,10 +463,14 @@ export interface MachineRecord {
   tokens?: string[];
   /** A fingerprint of its own Claude Code sign-in, at its last heartbeat (HeartbeatInput.signIn). */
   signIn?: string;
+  /** When its sign-in was last seen to be another account than before: what it saw of main until then was the other one's. */
+  signInAt?: string;
   /** The owner's latest ask to turn approvals on here, and how it went. */
   approvalsAsk?: ApprovalsAsk;
   /** The Claude Code it runs, at its last heartbeat. Missing from older agentctl. */
   claudeCode?: import('./claudeReleases').ClaudeCodeState;
+  /** A Jev key is saved on it (jev.ts), at its last heartbeat. */
+  jev?: boolean;
 }
 
 export const APPROVALS_ASK_STATUSES = ['asked', 'opened', 'on', 'declined', 'failed'] as const;
@@ -604,6 +630,10 @@ export interface AgentTurn {
   outcome: TurnOutcome;
   /** Why it didn't finish, in a few words. */
   reason: string | null;
+  /** The model and effort its replies ran at, each once, in the order seen. Missing when no report said, and on turns from before these were kept. */
+  engines?: RunEngine[];
+  /** Keys of the tasks it named so far: in a story set during it, or in work it finished. */
+  taskKeys?: string[];
 }
 
 // ---- Permission prompts resolved from the UI ----
@@ -644,6 +674,8 @@ export interface AgentPermission extends PermissionAsk {
   messageId?: string;
   /** The feedback request made from its questions, where the owner answers them. */
   feedbackId?: string;
+  /** The last decision that didn't reach the prompt, which is still open: what it was and why. */
+  missed?: { decision: 'allow' | 'deny'; at: string; reason: string };
 }
 
 /** What agentctl hands the waiting prompt; an AgentMessage carries it to the PC. */
@@ -702,6 +734,8 @@ export interface Agent {
   workType?: WorkType | null;
   link: string | null;
   details: Record<string, unknown>;
+  /** What its first request held. */
+  start?: import('./startup').SessionStart;
   /** Tokens it has used in all, one entry per model, counted from its reports' usage. */
   usageTotals?: TokenUsage[];
   lostAfterSeconds: number;
@@ -718,6 +752,8 @@ export interface Agent {
   hiddenAt?: string | null;
   /** Permission prompts and questions it is stopped on, oldest first. */
   permissions?: AgentPermission[];
+  /** When it began waiting on the person, while it is. */
+  waitingAt?: string | null;
   /**
    * The loop it ran last (a session, not a sub-agent) and its latest report in a run of it: its
    * reports outside a run, and its sub-agents', count for that loop for a while (loopAttribution.ts).
@@ -755,6 +791,8 @@ export interface AgentEvent {
   usage?: TokenUsage[] | null;
   /** What Agent Manager Delux itself cost in them. */
   managerUsage?: ManagerUsage | null;
+  /** What those tokens were, per model. */
+  breakdown?: import('./tokenBreakdown').TokenBreakdown[] | null;
   /** The loop the report was a run of. */
   loop?: string | null;
   link: string | null;
@@ -880,6 +918,8 @@ export interface MessageAckInput {
   machine: string;
   status: 'delivered' | 'failed';
   reason?: string;
+  /** Failed, for a decision on a prompt: the prompt is still open in the session. */
+  stillOpen?: boolean;
 }
 
 /** POST /api/v1/agents/hide, as the owner: hide agents from the UI, or show them again. */
@@ -1096,6 +1136,8 @@ export interface Feedback {
   group?: string | null;
   /** The release a playtest note is about (its id), for notes the owner adds on the Releases tab. */
   release?: string | null;
+  /** The Claude artifact a comment is about, for comments the owner adds on the Artifacts tab. */
+  artifact?: { url: string; title: string } | null;
   /** The session's question prompt this request was made from: its answer goes into that prompt. */
   permission?: { requestId: string } | null;
   /** Captions for attached files, by file name. */
@@ -1278,6 +1320,8 @@ export interface FeedbackAgentInfo {
   state: AgentState;
   /** Why an answer can't go to the session as a message, or null when it can. */
   noMessages: string | null;
+  /** When it stopped on a prompt, while it is: set by the page (withBlocked). */
+  blockedSince?: string | null;
   /** The loop its session ran last: the tag for its requests from before Feedback.loop was kept. */
   loop?: FeedbackLoop | null;
 }
@@ -1322,6 +1366,8 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   update?: { requestedAt: string; sha256: string; url: string };
   /** Loops the owner asked to resume whose last session was on this PC (agentctl acts on them only with messages on). */
   resume?: LoopResumeOrder[];
+  /** Loops of this PC wait for an account to have room, and come back by themselves: the heartbeat stays on for them. */
+  loopsWaiting?: boolean;
   /** Reviews the owner asked for of loops whose session was on this PC: agentctl starts a reviewer for each (only with messages on). */
   reviews?: LoopReviewOrder[];
   /** Reviews the owner asked for of projects' tasks, on this PC: agentctl starts a reviewer in a session's folder (only with messages on). */
@@ -1330,12 +1376,16 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   lockReviews?: import('./lockReview').LockReviewOrder[];
   /** Reviews of a project's tests for this PC to start a reviewer for (agentctl tests review-run). */
   testReviews?: import('./testReview').TestReviewOrder[];
+  /** Reviews of where a project's tokens go for this PC to start a reviewer for (agentctl tokens review-run). */
+  tokenReviews?: import('./tokenReview').TokenReviewOrder[];
   /** Projects whose tasks with no effort points this PC should guess: agentctl tasks estimate, with no window (only with messages on). */
   taskEstimates?: import('./tasks').TaskEstimateOrder[];
   /** Settings for the projects of this PC's sessions: agentctl writes them into each project's .claude/settings.local.json. */
   projectSettings?: import('./projectSettings').ProjectSettingsOrder[];
   /** New loops the owner asked this PC to start: agentctl opens a session for each (only with messages on). */
   newLoops?: import('./loopDraft').LoopStartOrder[];
+  /** Tasks the owner pressed Start task on, for this PC: agentctl opens a session for each (only with messages on). */
+  taskStarts?: import('./taskStart').TaskStartOrder[];
   /** Accounts the owner asked this PC to sign in: agentctl opens Claude Code's sign-in for each (only with messages on). */
   signIns?: import('./subscriptions').SignInOrder[];
   /** Accounts this PC should ping for their limits: agentctl runs Claude Code once on each, with no window. */
@@ -1366,6 +1416,10 @@ export interface LoopResumeOrder {
   subscription?: string | null;
   /** End its session now rather than waiting for a quiet moment: its subscription is full, so it's stuck anyway. */
   force?: boolean;
+  /** Restart on the Loops tab: a new session, with a new conversation, takes the loop over instead of the old one reopening. */
+  fresh?: boolean;
+  /** Compact its conversation before it reopens. */
+  compact?: boolean;
 }
 
 /** POST /api/v1/loops/resume-ack, with a machine key: what agentctl did with a resume order. */
@@ -1443,6 +1497,8 @@ export interface ReportingUsage {
   workType: WorkType | null;
   /** The loop whose run it counted for (Loop.id), when it did. */
   loop?: string | null;
+  /** The effort its replies ran at, where the report's breakdown says. */
+  effort?: string | null;
 }
 
 /** A report of finished work. */
@@ -2228,6 +2284,8 @@ export interface LoopResult {
   agentId: string;
   title: string;
   commitUrl: string | null;
+  /** The key of the task moved to Done that this is, until a report of its work takes its place. */
+  task?: string;
 }
 
 /** What the owner wrote to a loop: a question, a nudge, an order. The agent reads it at its next run, or at once if the session takes messages. */
@@ -2426,6 +2484,8 @@ export interface Loop {
   runSettingsAt?: string | null;
   /** When the manager last started or resumed its session with them: older than runSettingsAt, they're not applied yet. */
   runSettingsAppliedAt?: string | null;
+  /** It alternates two efforts by day: runSettings.effort is the one whose turn it is. */
+  effortTest?: import('./loopRunSettings').LoopEffortTest | null;
   /** Its home subscription (subscriptions.ts), picked on the Subscriptions tab. Unset: main, the account each PC is signed in to. */
   subscription?: string | null;
   /** The subscription the manager last opened its session on, and whether failover picked it. Missing: never opened by the manager, so main. */
@@ -2434,6 +2494,31 @@ export interface Loop {
   autoCadence?: boolean;
   /** The owner asked to resume it: its PC's heartbeat reopens the session that ran it. */
   resume?: LoopResume | null;
+  /**
+   * Paused, its session dropped its schedule: only a message starts it again. `sentAt` and
+   * `messageId`: the owner resumed it and that message went out. Cleared by its next run that isn't paused.
+   */
+  resumeWait?: { since: string; sentAt?: string; messageId?: string } | null;
+  /** What it does after idle runs in a row (loopIdle.ts), when the owner changed it. */
+  idleSettings?: import('./loopIdle').LoopIdleSettings | null;
+  /** Slowed down after idle runs in a row: it runs this often until a run has work (`over`: one had, and its next run checks its schedule). `wokenAt`: asked to run sooner, for new work. */
+  idleSlow?: { seconds: number; runs: number; at: string; over?: true; wokenAt?: string } | null;
+  /** Stopped after this many idle runs in a row: its session was told to cancel its schedule (resumeWait), and new work starts it again. */
+  idleStop?: { at: string; runs: number } | null;
+  /** Idle runs before this don't count: it was started again, or its cadence was set, then. */
+  idleFrom?: string | null;
+  /** How many tokens its session's conversation held at its latest reply. */
+  context?: { tokens: number; at: string; agentId: string } | null;
+  /** The latest compactions of its session's conversation and of its sub-agents' (`sub`), newest first. */
+  compactions?: (Compaction & { sub?: true })[];
+  /** The latest sub-agents of its session that finished, newest first, and the tool calls each made. */
+  subAgents?: { id: string; name: string; at: string; calls: number }[];
+  /** When the manager last asked for its conversation to be compacted between runs. */
+  compactAskedAt?: string;
+  /** When its agent last asked for a fresh session (agentctl loop restart). */
+  freshAskedAt?: string;
+  /** An account's limit stopped it: the manager resumes it once an account has room. Cleared when its session reopens, or by its next run that isn't stopped. */
+  limited?: LoopLimited | null;
   /** The latest cadence asked for, and how far the agent got with it. */
   cadenceChange?: CadenceChange | null;
   /** Reviews asked of its agent, newest first: the latest LIMITS.loopReviewsKept. */
@@ -2510,6 +2595,20 @@ export interface LoopQueueResponse extends WriteResponse<Loop> {
   tasks: TaskSummary[];
 }
 
+/** Why and since when a loop is stopped at an account's limit, and the manager's tries at bringing it back. */
+export interface LoopLimited {
+  at: string;
+  /** limit: an account at its cap or usage limit, which resets by itself. account: billing or sign-in, which only a working request shows is over. */
+  kind: 'limit' | 'account';
+  /** When an account is expected to have room; null when that isn't known. */
+  until: string | null;
+  /** How often the manager has tried to resume it since, and when it last did: each try waits longer than the one before. */
+  tries?: number;
+  triedAt?: string | null;
+  /** It was to restart in a new session. */
+  fresh?: boolean;
+}
+
 export interface LoopResume {
   at: string;
   by: string;
@@ -2528,6 +2627,12 @@ export interface LoopResume {
   auto?: boolean;
   /** Ends its session without waiting for a quiet moment (its subscription is full, or the owner said Restart now). */
   force?: boolean;
+  /** In a new session, with a new conversation (Restart), rather than the one that ran it. */
+  fresh?: boolean;
+  /** Its conversation is compacted before it reopens (loopContext.ts). */
+  compact?: boolean;
+  /** Its PC came back from being off or asleep then: how long the order waits counts from here. */
+  since?: string;
   /** A restart its PC hasn't done yet: what the PC said it waits for, and when it last said so. */
   waiting?: { reason: string; at: string } | null;
 }
@@ -2536,6 +2641,8 @@ export interface LoopResume {
 export const LOOP_RESUME_WAIT_MS = 15 * 60_000;
 /** A restart also waits for a quiet moment between the loop's runs: longer. */
 export const LOOP_RESTART_WAIT_MS = 90 * 60_000;
+/** An order made while its PC was off waits for it to come back, but no longer than this. */
+export const LOOP_RESUME_KEEP_MS = 24 * 60 * 60_000;
 
 /** A loop with how its agent is doing now. */
 export interface LoopView extends Loop {
@@ -2592,7 +2699,7 @@ export function loopOpenJob(loop: Pick<Loop, 'jobs'>, now: number): LoopJob | nu
 
 /**
  * Whether a run is going now, as the Loops tab shows it Running: its latest run is open and its session
- * is alive (and hasn't lost it), or that run has ended and a job it queued still goes. The Events tab
+ * is alive (and hasn't lost it), or that run has ended and a job it queued still goes. A shutdown
  * asks the same, so the two never disagree.
  */
 export function loopRunGoing(loop: Pick<LoopView, 'runs' | 'jobs' | 'agentId' | 'status' | 'agentState' | 'agentIdleAt' | 'agentTurnStartedAt'>, now: number): boolean {
@@ -2615,6 +2722,8 @@ export interface LoopRunInput {
   instructions?: string;
   /** The status the run starts in, as `/loops/status` takes it. */
   status?: string;
+  /** There is work the manager doesn't know of (the person asked for the run, say): don't stop it for idle runs. */
+  wake?: boolean;
   test?: boolean;
 }
 
@@ -2637,6 +2746,10 @@ export interface LoopRunResponse extends WriteResponse<Loop> {
   urgentTasks?: import('./loops').UrgentTasks;
   /** The open tasks queued for it, in order (Loop.queue): its warnings say the same. Missing when none ever were. */
   queue?: import('./loops').QueuedTask[];
+  /** Paused, and its session gets a message when it's resumed: stop its schedule, no checking back. */
+  resumeMessage?: true;
+  /** Stopped after idle runs in a row, with nothing new: the run does nothing and cancels the schedule (stored.instructions say how). */
+  idleStopped?: true;
   /** Its account is at its cap with no other to move to: why. The run must stop (stored.instructions say how). */
   capped?: string;
 }
@@ -2692,6 +2805,9 @@ export const LOOP_REVIEW_QUESTIONS = [
   { id: 'overlap', title: 'Other loops', text: 'Does it wait on, block or redo the work of the other loops in the project (locks, shared files, the same checks)?' },
   { id: 'results', title: 'What it delivers', text: 'What has the loop actually delivered lately, and is that worth its time and tokens? What should it stop doing?' },
 ] as const;
+
+/** Fresh sessions reviewing loops on one PC at a time: with more asked (Review all), the rest wait their turn. */
+export const LOOP_REVIEWS_AT_ONCE = 3;
 
 export type LoopReviewQuestionId = (typeof LOOP_REVIEW_QUESTIONS)[number]['id'];
 
@@ -2751,6 +2867,8 @@ export const LOOP_REVIEW_KINDS = ['instructions', 'code', 'cadence', 'other-loop
 
 /** A change the review suggests, most worth doing first. */
 export interface LoopReviewSuggestion {
+  /** The change in about 5 words, for lists. Missing on reviews from before it was asked for. */
+  title?: string;
   text: string;
   /** The evidence for it. */
   why?: string;
@@ -2809,8 +2927,11 @@ export interface LoopReview {
   facts: string;
   /** What came of the earlier reviews of the same item, as the reviewer was told it. Missing on the first, and on reviews from before. */
   earlier?: string;
-  /** For a fresh session: when its PC's heartbeat took the order, and how starting it went. */
-  launch?: { sentAt: string | null; status: 'started' | 'failed' | null; reason: string | null } | null;
+  /**
+   * For a fresh session: when its PC's heartbeat took the order, and how starting it went. `heldAt`
+   * is set on one that waited its turn (LOOP_REVIEWS_AT_ONCE): when it began to, then when its turn came.
+   */
+  launch?: { sentAt: string | null; status: 'started' | 'failed' | null; reason: string | null; heldAt?: string } | null;
   /** For the loop's own agent: posted into the session when asked (messages on), or not. */
   sentNow: boolean;
   /** For the loop's own agent: when a run of the loop handed it over. */
@@ -2887,6 +3008,8 @@ export interface LoopReviewJob {
   prompt: string;
   /** The API key to run the reviewer on (its Windows user variable, from subscriptionVar); missing or null: the PC's own sign-in. */
   apiKey?: { id: string; name: string } | null;
+  /** Without an API key: the plans to try, best first; one stopped at its limit gives way to the next. Missing from an older API: the PC's own sign-in. */
+  plans?: { id: string; name: string }[];
   loop: { id: string; name: string; agentId: string; runs: { agentId: string; startedAt: string; endedAt: string | null; idle: boolean; note: string | null }[] };
 }
 
@@ -2896,6 +3019,35 @@ export interface LoopReviewSuggestionInput {
   review: string;
   index: number;
   action: 'do' | 'skip' | 'reset';
+}
+
+/**
+ * POST /api/v1/loops/approve-suggestions {"ids"}, as the owner (the Loops tab's Approve all): every
+ * review suggestion of these loops neither asked for nor skipped yet is asked of its loop's agent.
+ */
+export interface LoopApproveAllResponse {
+  /** How many suggestions were asked for, and of how many loops. */
+  approved: number;
+  loops: number;
+}
+
+/** A review suggestion waiting on the owner that has no short title (its review was from before they were asked for one). */
+export interface UntitledSuggestion {
+  loop: string;
+  name: string;
+  project: string | null;
+  review: string;
+  index: number;
+  text: string;
+}
+
+/** POST /api/v1/loops/suggestion-titles, with a machine key: short titles for waiting suggestions. */
+export interface SuggestionTitle {
+  loop: string;
+  review: string;
+  index: number;
+  /** The change in about 5 words. */
+  title: string;
 }
 
 /** How far apart runs may come and still be on a cadence: half again, and two minutes for the run itself. */
@@ -2979,14 +3131,18 @@ export interface LoopUpdateInput {
   title?: string | null;
   /** One line on what it does; null or empty goes back to the one taken from the instructions. */
   summary?: string | null;
-  /** Null goes back to the project's settings. */
+  /** Null goes back to the project's settings. Another effort ends the loop's effort test. */
   runSettings?: import('./loopRunSettings').LoopRunSettings | null;
+  /** Two efforts to alternate by day, the first one first; null ends the test and puts back the effort from before it. */
+  effortTest?: [import('./loopRunSettings').LoopEffort, import('./loopRunSettings').LoopEffort] | null;
   /** Its home subscription's id; null or "main" is main. The manager moves its session there at a quiet moment between runs. */
   subscription?: string | null;
   /** True sets the cadence its runs take (autoCadenceSeconds), and keeps it there; a cadenceSeconds turns it off. */
   autoCadence?: boolean;
   /** True makes it the project's lead loop (the one there was stops being it); false makes it a loop like the others. */
   lead?: boolean;
+  /** What it does after idle runs in a row; null goes back to the usual. */
+  idleSettings?: import('./loopIdle').LoopIdleSettings | null;
 }
 
 /**
@@ -3003,11 +3159,18 @@ export interface LoopSetAllInput {
   effort?: import('./loopRunSettings').LoopEffort | null;
   /** True pauses them all; false resumes them. */
   paused?: boolean;
+  /** Whether they slow down and stop after idle runs in a row; each keeps its own numbers. */
+  idleStop?: boolean;
   /**
    * Restarts each open session whose saved model or effort it doesn't run with yet (changed now or
    * before), at a quiet moment between its runs, so it runs with them. Can be given on its own.
    */
   restart?: boolean;
+  /**
+   * Restarts every one that isn't paused, as Restart loop on its card does: its session is closed,
+   * now or once its run is over, and the loop starts in a new one.
+   */
+  restartAll?: 'now' | 'after-run';
 }
 
 export interface LoopSetAllResponse {
@@ -3018,6 +3181,8 @@ export interface LoopSetAllResponse {
   restarting: number;
   /** How many ended sessions Resume all asked their PCs to reopen. */
   reopening?: number;
+  /** How many restart in a new session (restartAll). */
+  renewing?: number;
 }
 
 /** POST /api/v1/loops/cadence, as the owner: one cadence for every loop of a project. */

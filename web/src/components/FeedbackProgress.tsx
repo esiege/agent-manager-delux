@@ -94,7 +94,8 @@ export function FeedbackTaskLinks({ feedback, tasks }: { feedback: Feedback; tas
   );
 }
 
-export function FeedbackProgress({ feedback }: { feedback: Feedback }) {
+/** `blockedSince`: its session is stopped on a prompt since then, so nothing goes on until you answer that. */
+export function FeedbackProgress({ feedback, blockedSince = null }: { feedback: Feedback; blockedSince?: string | null }) {
   // The steps there on first render are old news; anything later is new and animates.
   const seen = useRef<Set<string> | null>(null);
   const steps = feedback.history.filter((s) => s.status !== 'open');
@@ -127,6 +128,14 @@ export function FeedbackProgress({ feedback }: { feedback: Feedback }) {
           </div>
         );
       })}
+      {blockedSince && (
+        <div className="am-feedback-step" role="listitem" data-tone="orange">
+          <Text size="xs" fw={600} c="inherit">
+            Stopped, waiting on you
+          </Text>
+          <RelativeTime iso={blockedSince} size="xs" c="inherit" style={{ opacity: 0.8 }} />
+        </div>
+      )}
       {next && (
         <div className="am-feedback-step" role="listitem" data-next aria-label={`Next: ${FEEDBACK_STATUS_LABEL[next]}`}>
           <Text size="xs" fw={500} c="inherit">

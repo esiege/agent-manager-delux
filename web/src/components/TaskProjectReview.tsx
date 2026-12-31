@@ -55,8 +55,8 @@ const stamp = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The button by the view toggle, for the project the board shows, and the modal it opens. */
-export function ProjectReviewButton({ project, tasks, onOpenTask }: { project: string; tasks: TaskSummary[]; onOpenTask: (key: string) => void }) {
-  const [opened, setOpened] = useState(false);
+export function ProjectReviewButton({ project, tasks, startOpen = false, onClosed, onOpenTask }: { project: string; tasks: TaskSummary[]; /** Open on its reviews: a link to them. */ startOpen?: boolean; onClosed?: () => void; onOpenTask: (key: string) => void }) {
+  const [opened, setOpened] = useState(startOpen);
   const poll = usePolling(`tasks:project:${project.toLowerCase()}`, (signal) => api.taskProject(project, true, signal), { intervalMs: POLL_MS });
   const brief = poll.data?.project ?? null;
   const waiting = (brief?.reviews ?? []).some(reviewOpen);
@@ -88,12 +88,19 @@ export function ProjectReviewButton({ project, tasks, onOpenTask }: { project: s
           Comments and reviews
         </Button>
       </Tooltip>
-      <Modal opened={opened} onClose={() => setOpened(false)} title={`${project}: comments and reviews`} size="min(1280px, 94vw)" scrollAreaComponent={ScrollArea.Autosize}>
+      <Modal opened={opened} 
+        onClose={() => {
+          setOpened(false);
+          onClosed?.();
+        }}
+        title={`${project}: comments and reviews`}
+        size="min(1280px, 94vw)" scrollAreaComponent={ScrollArea.Autosize}>
         {opened && brief && (
           <ProjectPanel
             project={project}
             tasks={tasks}
             brief={brief}
+            startOn={startOpen ? 'review' : 'comments'}
             onChanged={poll.refresh}
             onOpenTask={(key) => {
               setOpened(false);
@@ -107,7 +114,7 @@ export function ProjectReviewButton({ project, tasks, onOpenTask }: { project: s
   );
 }
 
-function ProjectPanel({ project, tasks, brief, onChanged, onOpenTask }: { project: string; tasks: TaskSummary[]; brief: TaskProject; onChanged: () => void; onOpenTask: (key: string) => void }) {
+function ProjectPanel({ project, tasks, brief, startOn, onChanged, onOpenTask }: { project: string; tasks: TaskSummary[]; brief: TaskProject; startOn: 'comments' | 'review'; onChanged: () => void; onOpenTask: (key: string) => void }) {
   // The poll leaves the reviews' bodies out: they're read here, again when one changes.
   const [full, setFull] = useState<TaskProject | null>(null);
   const [loops, setLoops] = useState<LoopsResponse | null>(null);
@@ -137,7 +144,7 @@ function ProjectPanel({ project, tasks, brief, onChanged, onOpenTask }: { projec
   const [shown, setShown] = useState<string | null>(null);
   const review = answered.find((r) => r.id === shown) ?? answered[0];
   const [tab, setTab] = useState<string | null>(null);
-  const active = tab ?? 'comments';
+  const active = tab ?? (startOn === 'review' && reviews.length ? 'review' : 'comments');
   // Counted when the tasks change: a review is about them as they are.
   const now = useMemo(() => Date.now(), [tasks]);
   const metrics = useMemo(() => taskReviewMetrics(tasks, now), [tasks, now]);

@@ -24,6 +24,7 @@ import {
 import { Alert, Badge, Box, Button, Group, List, Loader, Modal, Paper, Radio, ScrollArea, SegmentedControl, Select, Stack, Stepper, Switch, Text, TextInput, Textarea, ThemeIcon } from '@mantine/core';
 import { IconArrowRight, IconCircleCheck, IconCopy, IconCrown, IconPlayerPlay, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
+import { PROJECT_LIST, projectChoices, useKnownProjects } from '../hooks/useKnownProjects';
 import { api } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { CopyField, CopyTextButton } from './Copy';
@@ -103,6 +104,7 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
   }, [draft?.usedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const projects = info?.projects ?? [];
+  const known = useKnownProjects();
   const chosenProject = project ?? (projects.length === 1 ? projects[0]!.project : null);
   const machines = projects.find((p) => p.project === chosenProject)?.machines ?? [];
   const startable = machines.filter((m) => m.canStart);
@@ -253,7 +255,8 @@ function NewLoopWizard({ initialProject, onChanged, onClose }: { initialProject:
             <Select
               label="Project"
               description="The folder it runs in: a project an agent has reported from."
-              data={projects.map((p) => p.project)}
+              data={projectChoices(projects.map((p) => p.project), known, Date.now())}
+              {...PROJECT_LIST}
               value={chosenProject}
               onChange={setProject}
               searchable

@@ -39,6 +39,11 @@ export function syncServerClock(serverNowIso: string): void {
   if (!Number.isNaN(t)) serverOffsetMs = t - Date.now();
 }
 
+/** The server's time now, in ms. */
+export function serverNow(): number {
+  return Date.now() + serverOffsetMs;
+}
+
 /** "12s ago" for a server timestamp, re-rendering only when the text changes. */
 export function useAgo(iso: string | null | undefined): string {
   return useSyncExternalStore(subscribe, () => (iso ? formatAgo(clientNow + serverOffsetMs - Date.parse(iso)) : ''));

@@ -53,6 +53,20 @@ describe('the Connectors tab', () => {
     expect(usage.find((u) => u.key === 'skill:loop')?.calls).toBe(1);
   });
 
+  it('gives what sessions load at their start: file sizes, and the measured starts by project', async () => {
+    const startup = [{ kind: 'project', name: 'CLAUDE.md', chars: 258_000, text: 'never kept' }];
+    await call(addConnectorInventory, 'POST', '/api/v1/connectors/inventory', { key, body: { machine: 'pc', project: 'Game', items: [], startup } });
+    const body = { agentId: 'pc/claude/s1', kind: 'claude-code', machine: 'pc', name: 'Task loop', project: 'Game', start: { tokens: 160_000, parts: { skills: 6000 } } };
+    await call(report, 'POST', '/api/v1/report', { key, body });
+    // A later report without it keeps it.
+    await call(report, 'POST', '/api/v1/report', { key, body: { ...body, start: undefined } });
+    const res = await list();
+    expect(res.inventories[0]!.startup).toEqual([{ kind: 'project', name: 'CLAUDE.md', chars: 258_000 }]);
+    expect(res.starts).toEqual([{ project: 'Game', sub: false, count: 1, tokens: 160_000, largest: 160_000, parts: { skills: 6000 } }]);
+    clock = new Date('2026-12-26T20:00:00Z');
+    expect((await list()).starts).toEqual([]);
+  });
+
   it('keeps the owner’s review', async () => {
     const res = await call(setConnectorNote, 'POST', '/api/v1/connectors/note', { owner: true, body: { key: 'mcp:claude_ai_gmail', status: 'retire', note: 'unused' } });
     expect(res.status).toBe(200);

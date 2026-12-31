@@ -1,11 +1,14 @@
-// The full-size picture viewer: a picture in a dialog, with arrows to page through several, and zoom.
+// The full-size picture viewer: a picture over the whole screen, with arrows to page through several, and
+// zoom. The frame it zooms in is all of the screen between the title and the zoom bar, whatever the
+// picture's shape, so a wide picture on a phone has the full height to zoom into.
 // Scroll (or pinch) zooms on the spot under the pointer, a click zooms in to the picture's own pixels
 // (or twice the size) and clicks back out, dragging moves a zoomed picture, and the buttons and the
-// + - 0 keys do the same from the middle. Paging to another picture starts it fitted again.
+// + - 0 keys do the same from the middle. Paging to another picture starts it fitted again. A click on
+// the empty space around a fitted picture closes the viewer.
 
-import { ActionIcon, Anchor, Group, Modal, Stack, Text, Tooltip } from '@mantine/core';
+import { ActionIcon, Anchor, Group, Modal, Text, Tooltip } from '@mantine/core';
 import { IconChevronLeft, IconChevronRight, IconZoomIn, IconZoomOut, IconZoomReset } from '@tabler/icons-react';
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 
 export interface Picture {
   /** Tells pictures apart: the viewer starts each one fitted. */
@@ -15,14 +18,22 @@ export interface Picture {
   title: string;
 }
 
-/** Scale 1 is the picture fitted to the dialog; x and y move its top left corner, in screen pixels. */
+/** Scale 1 is the picture fitted to the frame; x and y are its top left corner in the frame, in screen pixels. */
 interface View {
   s: number;
   x: number;
   y: number;
 }
 
-const FIT: View = { s: 1, x: 0, y: 0 };
+/** The frame, the picture fitted in it (never enlarged), and the picture's own pixels per fitted pixel. */
+interface Sizes {
+  w: number;
+  h: number;
+  pw: number;
+  ph: number;
+  natural: number;
+}
+
 /** How much a button or key press zooms. */
 const STEP = 1.5;
 /** A press that moves less than this is a click, not a drag. */
@@ -32,17 +43,22 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, n));
 }
 
-/** Keeps the zoom in range and the picture covering its frame, so it can't be dragged off. */
-function settle(v: View, w: number, h: number, max: number): View {
-  const s = clamp(v.s, 1, max);
-  return { s, x: clamp(v.x, w - w * s, 0), y: clamp(v.y, h - h * s, 0) };
+const maxZoom = (b: Sizes) => Math.max(8, b.natural * 2);
+
+/** Keeps the zoom in range, and each way the picture covering the frame, or in its middle while it's smaller. */
+function settle(v: View, b: Sizes): View {
+  const s = clamp(v.s, 1, maxZoom(b));
+  const along = (at: number, size: number, room: number) => (size <= room ? (room - size) / 2 : clamp(at, room - size, 0));
+  return { s, x: along(v.x, b.pw * s, b.w), y: along(v.y, b.ph * s, b.h) };
 }
 
+const fitted = (b: Sizes): View => settle({ s: 1, x: 0, y: 0 }, b);
+
 /** Zooms to scale `s`, keeping the point (px, py) of the frame over the same spot of the picture. */
-function zoomAt(v: View, s: number, px: number, py: number, w: number, h: number, max: number): View {
-  const next = clamp(s, 1, max);
+function zoomAt(v: View, s: number, px: number, py: number, b: Sizes): View {
+  const next = clamp(s, 1, maxZoom(b));
   const k = next / v.s;
-  return settle({ s: next, x: px - (px - v.x) * k, y: py - (py - v.y) * k }, w, h, max);
+  return settle({ s: next, x: px - (px - v.x) * k, y: py - (py - v.y) * k }, b);
 }
 
 function distance(a: { x: number; y: number }, b: { x: number; y: number }): number {
@@ -50,56 +66,59 @@ function distance(a: { x: number; y: number }, b: { x: number; y: number }): num
 }
 
 /** One picture that zooms and pans, with its zoom buttons and whatever else goes beside them. */
-function ZoomablePicture({ picture, arrows, footer }: { picture: Picture; arrows: ReactNode; footer: ReactNode }) {
+function ZoomablePicture({ picture, arrows, footer, onClose }: { picture: Picture; arrows: ReactNode; footer: ReactNode; onClose: () => void }) {
   const frame = useRef<HTMLDivElement>(null);
   const img = useRef<HTMLImageElement>(null);
-  const [view, setView] = useState<View>(FIT);
-  // The picture's own pixels per fitted pixel: above 1 when it's shrunk to fit.
-  const [natural, setNatural] = useState(1);
+  const [view, setView] = useState<View>({ s: 1, x: 0, y: 0 });
+  // Null until the picture has loaded.
+  const [sizes, setSizes] = useState<Sizes | null>(null);
   // Clicks, buttons and keys glide; scrolling, dragging and pinching follow the hand.
   const [smooth, setSmooth] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const max = Math.max(8, natural * 2);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<{ start: { x: number; y: number }; last: { x: number; y: number }; moved: boolean } | null>(null);
   const pinch = useRef<{ dist: number; mid: { x: number; y: number }; view: View } | null>(null);
 
-  const size = () => ({ w: frame.current?.clientWidth ?? 0, h: frame.current?.clientHeight ?? 0 });
   const local = (clientX: number, clientY: number) => {
     const r = frame.current!.getBoundingClientRect();
     return { x: clientX - r.left, y: clientY - r.top };
   };
   const zoomBy = (k: number) => {
-    const { w, h } = size();
+    if (!sizes) return;
     setSmooth(true);
-    setView((v) => zoomAt(v, v.s * k, w / 2, h / 2, w, h, max));
+    setView((v) => zoomAt(v, v.s * k, sizes.w / 2, sizes.h / 2, sizes));
   };
   const fit = () => {
+    if (!sizes) return;
     setSmooth(true);
-    setView(FIT);
+    setView(fitted(sizes));
   };
 
-  const measure = () => {
-    const el = img.current;
-    if (el && el.clientWidth > 0) setNatural(Math.max(1, el.naturalWidth / el.clientWidth));
-  };
-
-  // A new window size fits the picture again: its frame changed size under it.
-  useEffect(() => {
-    // A picture from the cache may have loaded before its load handler was there.
-    if (img.current?.complete) measure();
-    const onResize = () => {
-      setView(FIT);
-      measure();
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+  // Fits the picture to its frame, when it loads and whenever the frame changes size (a phone turned round).
+  const measure = useCallback(() => {
+    const el = frame.current;
+    const pic = img.current;
+    if (!el || !pic?.complete || el.clientWidth === 0) return;
+    const [w, h] = [el.clientWidth, el.clientHeight];
+    // A drawing with no size of its own fills the frame.
+    const [nw, nh] = [pic.naturalWidth || w, pic.naturalHeight || h];
+    const k = Math.min(1, w / nw, h / nh);
+    const next = { w, h, pw: nw * k, ph: nh * k, natural: 1 / k };
+    setSizes(next);
+    setSmooth(false);
+    setView(fitted(next));
   }, []);
+  useEffect(() => {
+    measure();
+    const ro = new ResizeObserver(measure);
+    if (frame.current) ro.observe(frame.current);
+    return () => ro.disconnect();
+  }, [measure]);
 
   // Scrolling zooms. React's wheel handler can't stop the page scrolling, so this one is added by hand.
   useEffect(() => {
     const el = frame.current;
-    if (!el) return;
+    if (!el || !sizes) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const r = el.getBoundingClientRect();
@@ -107,11 +126,11 @@ function ZoomablePicture({ picture, arrows, footer }: { picture: Picture; arrows
       // A trackpad pinch comes as a wheel with Ctrl held, in small steps.
       const k = Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.002));
       setSmooth(false);
-      setView((v) => zoomAt(v, v.s * k, e.clientX - r.left, e.clientY - r.top, r.width, r.height, max));
+      setView((v) => zoomAt(v, v.s * k, e.clientX - r.left, e.clientY - r.top, sizes));
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [max]);
+  }, [sizes]);
 
   // + and - zoom, 0 fits.
   useEffect(() => {
@@ -125,9 +144,9 @@ function ZoomablePicture({ picture, arrows, footer }: { picture: Picture; arrows
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-    // zoomBy reads the frame when it runs; only the zoom limit changes what it does.
+    // Of what zoomBy and fit read, only the sizes change what it does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [max]);
+  }, [sizes]);
 
   function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -147,14 +166,14 @@ function ZoomablePicture({ picture, arrows, footer }: { picture: Picture; arrows
     if (!pointers.current.has(e.pointerId)) return;
     const p = local(e.clientX, e.clientY);
     pointers.current.set(e.pointerId, p);
-    const { w, h } = size();
+    if (!sizes) return;
     if (pointers.current.size >= 2 && pinch.current) {
       const [a, b] = [...pointers.current.values()] as [{ x: number; y: number }, { x: number; y: number }];
       const start = pinch.current;
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      const zoomed = zoomAt(start.view, (start.view.s * distance(a, b)) / Math.max(1, start.dist), start.mid.x, start.mid.y, w, h, max);
+      const zoomed = zoomAt(start.view, (start.view.s * distance(a, b)) / Math.max(1, start.dist), start.mid.x, start.mid.y, sizes);
       setSmooth(false);
-      setView(settle({ ...zoomed, x: zoomed.x + mid.x - start.mid.x, y: zoomed.y + mid.y - start.mid.y }, w, h, max));
+      setView(settle({ ...zoomed, x: zoomed.x + mid.x - start.mid.x, y: zoomed.y + mid.y - start.mid.y }, sizes));
       return;
     }
     const g = gesture.current;
@@ -166,7 +185,7 @@ function ZoomablePicture({ picture, arrows, footer }: { picture: Picture; arrows
     if (g.moved && view.s > 1) {
       setDragging(true);
       setSmooth(false);
-      setView((v) => settle({ ...v, x: v.x + dx, y: v.y + dy }, w, h, max));
+      setView((v) => settle({ ...v, x: v.x + dx, y: v.y + dy }, sizes));
     }
   }
 
@@ -184,18 +203,22 @@ function ZoomablePicture({ picture, arrows, footer }: { picture: Picture; arrows
     gesture.current = null;
     pinch.current = null;
     setDragging(false);
-    // A click: zoom in on that spot, or back out to fit.
-    if (e.type === 'pointerup' && g && !g.moved) {
-      const { w, h } = size();
+    // A click: zoom in on that spot, or back out to fit; beside a fitted picture, close.
+    if (e.type === 'pointerup' && g && !g.moved && sizes) {
       const p = local(e.clientX, e.clientY);
+      const on = p.x >= view.x && p.x <= view.x + sizes.pw * view.s && p.y >= view.y && p.y <= view.y + sizes.ph * view.s;
+      if (view.s === 1 && !on) {
+        onClose();
+        return;
+      }
       setSmooth(true);
-      setView((v) => (v.s > 1 ? FIT : zoomAt(v, Math.max(2, natural), p.x, p.y, w, h, max)));
+      setView((v) => (v.s > 1 ? fitted(sizes) : zoomAt(v, Math.max(2, sizes.natural), p.x, p.y, sizes)));
     }
   }
 
   const zoomed = view.s > 1;
   return (
-    <Stack gap="xs" align="center">
+    <div className="am-viewer">
       <div className="am-feedback-viewer">
         <div
           ref={frame}
@@ -210,42 +233,41 @@ function ZoomablePicture({ picture, arrows, footer }: { picture: Picture; arrows
         >
           <img
             ref={img}
-            className="am-feedback-full"
             src={picture.src}
             alt={picture.title}
             draggable={false}
             onLoad={measure}
-            style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})` }}
+            style={sizes ? { width: sizes.pw, height: sizes.ph, transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})` } : { visibility: 'hidden' }}
           />
         </div>
         {arrows}
       </div>
-      <Group gap="md" justify="center">
+      <Group className="am-viewer-bar" gap="xs" justify="center">
         <Group gap={4} wrap="nowrap">
           <Tooltip label="Zoom out (-)">
-            <ActionIcon variant="subtle" color="gray" onClick={() => zoomBy(1 / STEP)} disabled={!zoomed} aria-label="Zoom out">
-              <IconZoomOut size={18} />
+            <ActionIcon size="lg" variant="subtle" color="gray" onClick={() => zoomBy(1 / STEP)} disabled={!zoomed} aria-label="Zoom out">
+              <IconZoomOut size={20} />
             </ActionIcon>
           </Tooltip>
           <Tooltip label="Scroll, pinch or click the picture to zoom; drag to move it">
             <Text size="sm" c="dimmed" w={48} ta="center" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {Math.round((view.s / natural) * 100)}%
+              {Math.round((view.s / (sizes?.natural ?? 1)) * 100)}%
             </Text>
           </Tooltip>
           <Tooltip label="Zoom in (+)">
-            <ActionIcon variant="subtle" color="gray" onClick={() => zoomBy(STEP)} disabled={view.s >= max} aria-label="Zoom in">
-              <IconZoomIn size={18} />
+            <ActionIcon size="lg" variant="subtle" color="gray" onClick={() => zoomBy(STEP)} disabled={!sizes || view.s >= maxZoom(sizes)} aria-label="Zoom in">
+              <IconZoomIn size={20} />
             </ActionIcon>
           </Tooltip>
           <Tooltip label="Fit (0)">
-            <ActionIcon variant="subtle" color="gray" onClick={fit} disabled={!zoomed} aria-label="Fit the picture">
-              <IconZoomReset size={18} />
+            <ActionIcon size="lg" variant="subtle" color="gray" onClick={fit} disabled={!zoomed} aria-label="Fit the picture">
+              <IconZoomReset size={20} />
             </ActionIcon>
           </Tooltip>
         </Group>
         {footer}
       </Group>
-    </Stack>
+    </div>
   );
 }
 
@@ -266,18 +288,43 @@ export function PictureViewer({ pictures, at, onAt }: { pictures: Picture[]; at:
     return () => window.removeEventListener('keydown', onKey);
   });
   return (
-    <Modal opened={open !== null} onClose={() => onAt(null)} size="auto" title={open?.title ?? ''} centered>
+    <Modal
+      opened={open !== null}
+      onClose={() => onAt(null)}
+      fullScreen
+      title={open?.title ?? ''}
+      classNames={{ content: 'am-viewer-dialog', header: 'am-viewer-head', title: 'am-viewer-title', body: 'am-viewer-body' }}
+    >
       {open && at !== null && (
         <ZoomablePicture
           key={open.id}
           picture={open}
+          onClose={() => onAt(null)}
           arrows={
             many && (
               <>
-                <ActionIcon className="am-feedback-page" data-side="prev" variant="filled" color="dark" radius="xl" size="lg" onClick={() => step(-1)} aria-label="Previous picture">
+                <ActionIcon
+                  className="am-feedback-page"
+                  data-side="prev"
+                  variant="filled"
+                  color="dark"
+                  radius="xl"
+                  size="lg"
+                  onClick={() => step(-1)}
+                  aria-label="Previous picture"
+                >
                   <IconChevronLeft size={20} />
                 </ActionIcon>
-                <ActionIcon className="am-feedback-page" data-side="next" variant="filled" color="dark" radius="xl" size="lg" onClick={() => step(1)} aria-label="Next picture">
+                <ActionIcon
+                  className="am-feedback-page"
+                  data-side="next"
+                  variant="filled"
+                  color="dark"
+                  radius="xl"
+                  size="lg"
+                  onClick={() => step(1)}
+                  aria-label="Next picture"
+                >
                   <IconChevronRight size={20} />
                 </ActionIcon>
               </>

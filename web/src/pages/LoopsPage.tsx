@@ -20,6 +20,8 @@ import {
   type CadenceStep,
   type CadenceStepName,
   cadenceFlag,
+  idleSettingsOf,
+  loopEverySeconds,
   formatCadence,
   loopJobEnd,
   loopJobStretches,
@@ -36,6 +38,7 @@ import {
   runManagerTokens,
   totalTokens,
   wholeRunUsage,
+  type LoopIdleSettings,
   type LoopComment,
   type LoopRun,
   type RunEngine,
@@ -60,23 +63,27 @@ import {
   staleHours,
   loopAsks,
   type TokenUsage,
+  isOpenStatus,
 } from '@agent-manager-delux/shared';
 import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Checkbox, Divider, FocusTrap, Group, Indicator, Menu, Modal, Pagination, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconAdjustmentsHorizontal, IconAlertOctagon, IconAlertTriangle, IconChartBar, IconCircleCheck, IconClock, IconCopy, IconExclamationMark, IconExternalLink, IconFilePlus, IconFileText, IconHistory, IconMessage, IconPencil, IconMessageQuestion, IconPlayerPauseFilled, IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { IconArrowUp, IconChevronDown, IconChevronRight, IconCrown, IconListNumbers, IconPlaylistAdd, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
+import { IconArrowUp, IconChevronDown, IconChevronRight, IconCrown, IconListNumbers, IconPlaylistAdd, IconRefresh, IconSettings, IconTrash, IconX } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { LeadMap, type LoopLook } from '../components/LeadMap';
 import { DEFAULT_METRIC_PERIOD, LoopMetrics, loopsTotals, jobNow, runGoing, runParts, runSpanSeconds, runSections, UNNAMED, type LoopsTotals, type Section } from '../components/LoopMetrics';
-import { LoopReviewButton } from '../components/LoopReview';
-import { LoopRunSettingsButton } from '../components/LoopRunSettings';
+import { LoopReviewButton, ReviewAllLoops } from '../components/LoopReview';
+import { LoopIdleItems, LoopIdleNote, LoopIdleNumbers } from '../components/LoopIdle';
+import { LoopContextLine, LoopSubAgentsLine, LoopRunSettingsButton, restartState } from '../components/LoopRunSettings';
 import { NewTask } from '../components/NewTask';
 import { NewLoopButton, PendingLoops } from '../components/NewLoop';
-import { useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
+import { PROJECT_LIST, projectChoices, useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
 import { PermissionPrompts } from '../components/PermissionPrompts';
 import { PageHeader } from '../components/PageHeader';
+import { useBlocked } from '../hooks/useBlocked';
+import { loopsWithBlocked } from '../lib/blocked';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
@@ -120,7 +127,7 @@ const loadFeedback = (signal: AbortSignal) => api.feedback(signal);
 /** The Feedback tab's list, for the questions each loop waits on the person for: as often as the tab's badge. */
 const FEEDBACK_POLL_MS = 20_000;
 
-type LoopStatus = 'running' | 'lost' | 'waiting' | 'working' | 'paused' | 'stopped' | 'untimed';
+type LoopStatus = 'running' | 'lost' | 'waiting' | 'working' | 'paused' | 'resting' | 'stopped' | 'untimed';
 
 const STATUS: Record<LoopStatus, { label: string; color: string; about: string }> = {
   running: { label: 'Running', color: 'green', about: 'A run is going now: the ring fills with what it is doing.' },
@@ -131,7 +138,8 @@ const STATUS: Record<LoopStatus, { label: string; color: string; about: string }
   },
   waiting: { label: 'Waiting', color: 'blue', about: 'Between runs. The ring shows what the last run was doing.' },
   working: { label: 'Working', color: 'blue', about: 'Its next run was due a while ago: the agent is likely busy with something else and will run it when it can.' },
-  paused: { label: 'Paused', color: 'gray', about: 'You paused it: the agent does nothing at each run until you resume it.' },
+  paused: { label: 'Paused', color: 'gray', about: 'You paused it: it does nothing until you resume it, then runs at once.' },
+  resting: { label: 'Stopped: nothing to do', color: 'gray', about: 'It had nothing to do for a while, so it stopped. New work, or Run now, starts it again.' },
   stopped: { label: 'Stopped', color: 'gray', about: 'The session that ran it has ended or stopped reporting, so nothing runs it until it starts again.' },
   untimed: { label: 'No cadence', color: 'gray', about: "The agent hasn't said how often it runs." },
 };
@@ -142,13 +150,16 @@ function statusOf(loop: LoopView, now: number): LoopStatus {
   const alive = loop.agentState === 'working' || loop.agentState === 'waiting' || loop.agentState === 'idle';
   // Open, but its session finished requests since without it: not running, whatever it last said.
   if (alive && lostLoopRun(loop, now)) return 'lost';
-  // The Events tab asks the same (loopRunGoing), so a shutdown waits on what shows Running here.
+  // Shutdowns ask the same (loopRunGoing), so a shutdown waits on what shows Running here.
   if (loopRunGoing(loop, now)) return 'running';
   if (!alive) return 'stopped';
   if (loop.paused) return 'paused';
+  if (loop.idleStop) return 'resting';
   if (!loop.cadenceSeconds || !loop.lastRunAt) return 'untimed';
+  // Just resumed: its session is being asked to run it, however long ago it last ran.
+  if (loop.resumeWait?.sentAt) return 'waiting';
   const elapsed = now - Date.parse(loop.lastRunAt);
-  return elapsed > loop.cadenceSeconds * 1000 * LATE_FACTOR + LATE_GRACE_MS ? 'working' : 'waiting';
+  return elapsed > loopEverySeconds(loop)! * 1000 * LATE_FACTOR + LATE_GRACE_MS ? 'working' : 'waiting';
 }
 
 /**
@@ -215,7 +226,7 @@ function longJobProblem(loop: LoopView, now: number): LoopProblem | null {
 }
 
 function scheduleProblem(loop: LoopView, status: LoopStatus, now: number): LoopProblem | null {
-  if (loop.paused || status === 'running') return null;
+  if (loop.paused || status === 'running' || status === 'resting' || loop.resumeWait?.sentAt) return null;
   const run = loop.runs[0];
   const sinceRun = loop.lastRunAt ? now - Date.parse(loop.lastRunAt) : null;
   const lost = status === 'lost' ? lostLoopRun(loop, now) : null;
@@ -237,7 +248,7 @@ function scheduleProblem(loop: LoopView, status: LoopStatus, now: number): LoopP
   const set = cadenceSet(loop);
   // Until its agent follows a new cadence, its runs may still come on the old one.
   const following = !set || set.last.step === 'onTime' || set.last.step === 'rescheduled';
-  const cadence = !following && set.change.fromSeconds ? Math.max(set.change.fromSeconds, loop.cadenceSeconds) : loop.cadenceSeconds;
+  const cadence = !following && set.change.fromSeconds ? Math.max(set.change.fromSeconds, loop.cadenceSeconds) : loopEverySeconds(loop)!;
   const due = cadence * 1000;
   const setAgo = set ? `${span(now - Date.parse(set.change.steps[0]!.at))} ago` : '';
   if (sinceRun < due * STALL_CADENCES || sinceRun - due < STALL_MIN_MS) {
@@ -444,7 +455,7 @@ function Ring({ loop, status, now, colorOf, onOpen, starting = false }: { loop: 
   const currentAt = current ? parts.findIndex(([name]) => name === current) : -1;
   if (currentAt >= 0) parts.push(...parts.splice(currentAt, 1));
   // Between runs, the ring goes on in black for the time it's been idle since the last one.
-  const idle = !going && !lost && shown && status !== 'paused' && status !== 'stopped' ? idleAfter(loop, shown, now) : null;
+  const idle = !going && !lost && shown && status !== 'paused' && status !== 'resting' && status !== 'stopped' ? idleAfter(loop, shown, now) : null;
   if (idle) parts.push([IDLE, (idle.to - idle.from) / 1000]);
   const total = parts.reduce((sum, [, s]) => sum + s, 0);
   // Beside its idle time the run is drawn on a square-root scale, as in the Runs tab, so a few
@@ -473,8 +484,8 @@ function Ring({ loop, status, now, colorOf, onOpen, starting = false }: { loop: 
   } else if (lost) {
     big = span(runSpanSeconds(loop, lost, now) * 1000);
     small = 'not reporting';
-  } else if (status === 'paused' || status === 'stopped') {
-    big = status === 'paused' ? 'Paused' : 'Stopped';
+  } else if (status === 'paused' || status === 'resting' || status === 'stopped') {
+    big = status === 'paused' ? 'Paused' : status === 'resting' ? 'Resting' : 'Stopped';
     small = loop.lastRunAt ? `ran ${span(sinceRun)} ago` : 'never ran';
   } else if (shown) {
     const ran = span(runSpanSeconds(loop, shown, now) * 1000);
@@ -494,7 +505,7 @@ function Ring({ loop, status, now, colorOf, onOpen, starting = false }: { loop: 
     return arc;
   });
   // Past its cadence the ring turns into a spiral, a turn inward for each cadence gone by.
-  const turns = hand ? Math.min(SPIRAL_TURNS, sinceRun / ((loop.cadenceSeconds ?? 1) * 1000)) : 0;
+  const turns = hand ? Math.min(SPIRAL_TURNS, sinceRun / ((loopEverySeconds(loop) ?? 1) * 1000)) : 0;
   const spiral = shown && turns > 1 ? spiralArcs(drawn, drawnTotal, turns) : null;
   // The hand is the pen: it takes the color of the status the loop is in now, black while it's idle.
   const drawing = current ?? (parts.length ? parts[parts.length - 1]![0] : null);
@@ -549,7 +560,7 @@ function Ring({ loop, status, now, colorOf, onOpen, starting = false }: { loop: 
         className="am-loop-timer"
         role="img"
         aria-label={label}
-        data-dim={status === 'paused' || status === 'stopped' || undefined}
+        data-dim={status === 'paused' || status === 'resting' || status === 'stopped' || undefined}
         data-hovering={callout ? true : undefined}
         onMouseMove={pick}
         onMouseLeave={() => setHover(null)}
@@ -589,7 +600,7 @@ function Ring({ loop, status, now, colorOf, onOpen, starting = false }: { loop: 
             ))}
             {hand && (
               // A clock hand from inside the ring out past it: where the loop is in its cadence now.
-              <g className="am-loop-hand" data-over={(hand.over && !pen) || undefined} style={{ ...(pen ? { stroke: pen } : {}), transform: `rotate(${(spiral ? (sinceRun / ((loop.cadenceSeconds ?? 1) * 1000)) % 1 : hand.fraction) * 360}deg)`, transformOrigin: `${RING / 2}px ${RING / 2}px` }}>
+              <g className="am-loop-hand" data-over={(hand.over && !pen) || undefined} style={{ ...(pen ? { stroke: pen } : {}), transform: `rotate(${(spiral ? (sinceRun / ((loopEverySeconds(loop) ?? 1) * 1000)) % 1 : hand.fraction) * 360}deg)`, transformOrigin: `${RING / 2}px ${RING / 2}px` }}>
                 <line x1={RING / 2 + HAND_FROM} y1={RING / 2} x2={RING / 2 + RADIUS + STROKE / 2 + HAND_OUT} y2={RING / 2} strokeWidth={HAND_WIDTH} strokeLinecap="round" />
               </g>
             )}
@@ -664,11 +675,12 @@ function spiralArcs(parts: [string, number][], total: number, turns: number): { 
  * now, a full turn at its next run. Past due, it stays at the top.
  */
 function cadenceHand(loop: LoopView, status: LoopStatus, sinceRun: number): { fraction: number; over: boolean; about: string } | null {
-  if (status === 'paused' || status === 'stopped' || !loop.lastRunAt || !loop.cadenceSeconds) return null;
-  const left = loop.cadenceSeconds * 1000 - sinceRun;
-  const every = formatCadence(loop.cadenceSeconds);
+  const cadenceNow = loopEverySeconds(loop);
+  if (status === 'paused' || status === 'resting' || status === 'stopped' || !loop.lastRunAt || !cadenceNow) return null;
+  const left = cadenceNow * 1000 - sinceRun;
+  const every = formatCadence(cadenceNow);
   return {
-    fraction: Math.min(1, Math.max(0, sinceRun / (loop.cadenceSeconds * 1000))),
+    fraction: Math.min(1, Math.max(0, sinceRun / (cadenceNow * 1000))),
     over: left < 0,
     about: left < 0 ? `Runs every ${every}: its next run is ${span(-left)} past due.` : `Runs every ${every}: next run in about ${span(left)}.`,
   };
@@ -2308,6 +2320,7 @@ function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops:
   const onTask = loop.runs[0]?.task ? board?.get(taskRef(project, loop.runs[0].task)) : undefined;
   const off = onTask ? offQueueTask(loop.runs.slice(0, 1), keys.map((key) => ({ key })), [onTask]) : null;
   const left = LIMITS.loopQueue - items.length;
+  const waitsFor = (t: TaskSummary) => (t.dependsOn ?? []).filter((k) => isOpenStatus(t.status) && isOpenStatus(board?.get(taskRef(project, k))?.status ?? 'done'));
   const options = useMemo(() => {
     if (!board) return [];
     const p = project.trim().toLowerCase();
@@ -2321,7 +2334,7 @@ function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops:
     const now = Date.now();
     const own = queueCandidates(loop, tasks, queued, now).slice(0, QUEUE_OFFERED);
     const unowned = tasks
-      .filter((t) => (t.status === 'new' || t.status === 'doing') && (!t.loop || loopWords(t.loop) === 'none') && !queued.has(t.key.toUpperCase()))
+      .filter((t) => (t.status === 'new' || t.status === 'doing') && !t.ownSession && (!t.loop || loopWords(t.loop) === 'none') && !queued.has(t.key.toUpperCase()))
       .sort(queueOrder(now))
       .slice(0, QUEUE_OFFERED);
     return [
@@ -2381,6 +2394,13 @@ function LoopQueue({ loop, loops, hasLead, onChanged }: { loop: LoopView; loops:
               </Text>
               {task && task.status !== 'new' && (
                 <QueuedStatus task={task} />
+              )}
+              {task && waitsFor(task).length > 0 && (
+                <Tooltip label="It depends on a task that isn't done: the loop works the others until it is">
+                  <Badge size="xs" variant="light" color="orange" tt="none">
+                    Waits for {waitsFor(task).join(', ')}
+                  </Badge>
+                </Tooltip>
               )}
               {task?.priority && task.priority !== 'normal' && (
                 <Badge size="xs" variant="light" color={task.priority === 'low' ? 'gray' : task.priority === 'extra-high' ? 'red' : 'orange'} tt="none">
@@ -2478,9 +2498,89 @@ function pointsPerHour(loop: LoopView, loops: LoopView[], board: Map<string, Tas
   return { points, count, hours: seconds / 3600, rate: seconds >= 60 ? points / (seconds / 3600) : null };
 }
 
-/** The card's less used actions, in one menu: add a task, lead, cost and models, delete. */
-function LoopOptions({ loop, busy, onAddTask, onLead, onDeleted }: { loop: LoopView; busy: boolean; onAddTask: () => void; onLead: () => void; onDeleted: () => void }) {
+/** Stopped at an account's limit: that it comes back by itself, and when that's known. */
+function limitedText(loop: LoopView, now: number): string | null {
+  const l = loop.limited;
+  if (!l || loop.paused || (loop.resume && loop.resume.status === null)) return null;
+  const until = l.until ? Date.parse(l.until) : NaN;
+  const when = until > now ? `, at ${new Date(until).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })} or sooner` : '';
+  return l.kind === 'account'
+    ? 'Stopped by a billing or sign-in error on its account. It resumes by itself once the account works again.'
+    : `Stopped at its account's limit. It resumes by itself once an account has room${when}.`;
+}
+
+/** On the card: a restart on its way (or why it failed), or that the loop waits for its account's limit to lift. */
+function SessionNote({ loop, now, onCancel }: { loop: LoopView; now: number; onCancel: () => void }) {
+  const limited = limitedText(loop, now);
+  // Moves the manager makes by itself show on the Subscriptions tab.
+  const restart = loop.resume && (loop.resume.fresh || loop.resume.by !== 'manager') ? restartState(loop) : null;
+  const text = limited ?? restart?.text;
+  if (!text) return null;
+  return (
+    <Text size="xs" c={limited ? 'orange' : restart!.color} className="am-loop-resume-note">
+      {text}{' '}
+      {(limited || restart!.waiting) && (
+        <Anchor component="button" type="button" size="xs" onClick={onCancel}>
+          {limited ? "Don't resume it" : 'Call off'}
+        </Anchor>
+      )}
+    </Text>
+  );
+}
+
+/** Restart in the card's menu: closes the loop's session and starts the loop in a new one. */
+function RestartLoop({ loop, running, opened, onClose, onChanged }: { loop: LoopView; running: boolean; opened: boolean; onClose: () => void; onChanged: () => void }) {
+  const [busy, setBusy] = useState<'now' | 'wait' | null>(null);
+  const name = loop.title?.trim() || loop.name;
+  const restart = async (wait: boolean) => {
+    setBusy(wait ? 'wait' : 'now');
+    try {
+      const { loop: after } = await api.restartLoopFresh(loop.id, wait);
+      if (after.resume?.status === 'failed') notifyError(new Error(after.resume.reason ?? 'no reason given'), "Couldn't restart it now");
+      else notifySuccess(wait ? `${name} restarts once its run is over` : `${loop.machine} restarts ${name} within a minute or so`);
+      onClose();
+      onChanged();
+    } catch (err) {
+      notifyError(err, "Couldn't restart the loop");
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <Modal className="am-confirm" opened={opened} onClose={onClose} title={<Text fw={600}>Restart {name}?</Text>}>
+      <Stack gap="sm">
+        <Text size="sm">
+          {loop.machine} closes its session and starts the loop in a new one, in a console window, with a new conversation. Its instructions, queue, comments and history stay.
+        </Text>
+        {running && (
+          <Text size="sm" c="orange">
+            A run is going. Restart now cuts it off, and what it hasn't committed stays in its folder unfinished.
+          </Text>
+        )}
+        {loop.paused && <Text size="sm">It's paused: restarting also resumes it.</Text>}
+        <Group justify="flex-end" gap="xs">
+          <Button variant="default" onClick={onClose} disabled={busy !== null}>
+            Cancel
+          </Button>
+          {running && (
+            <Button variant="default" loading={busy === 'wait'} disabled={busy === 'now'} onClick={() => void restart(true)}>
+              After this run
+            </Button>
+          )}
+          <Button loading={busy === 'now'} disabled={busy === 'wait'} onClick={() => void restart(false)}>
+            Restart now
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+/** The card's less used actions, in one menu: add a task, lead, cost and models, what it does when idle, restart, delete. */
+function LoopOptions({ loop, busy, running, onAddTask, onLead, onIdle, onChanged }: { loop: LoopView; busy: boolean; running: boolean; onAddTask: () => void; onLead: () => void; onIdle: (settings: LoopIdleSettings | null) => void; onChanged: () => void }) {
   const [confirming, setConfirming] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  const [numbers, setNumbers] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const name = loop.title?.trim() || loop.name;
   const remove = async () => {
@@ -2489,7 +2589,7 @@ function LoopOptions({ loop, busy, onAddTask, onLead, onDeleted }: { loop: LoopV
       await api.deleteLoop(loop.id);
       notifySuccess(`Deleted ${name}`);
       setConfirming(false);
-      onDeleted();
+      onChanged();
     } catch (err) {
       notifyError(err, "Couldn't delete the loop");
     } finally {
@@ -2500,7 +2600,7 @@ function LoopOptions({ loop, busy, onAddTask, onLead, onDeleted }: { loop: LoopV
     <>
       <Menu position="bottom-end" withinPortal shadow="md">
         <Menu.Target>
-          <Tooltip label="Options: add a task, lead, cost and models, delete">
+          <Tooltip label="Options: add a task, lead, cost and models, stop when idle, restart, delete">
             <ActionIcon variant="default" size={30} aria-label={`Options for ${name}`}>
               <IconSettings size={14} />
             </ActionIcon>
@@ -2525,13 +2625,21 @@ function LoopOptions({ loop, busy, onAddTask, onLead, onDeleted }: { loop: LoopV
           >
             Cost and models
           </Menu.Item>
+          {loop.kind === 'claude-code' && <LoopIdleItems loop={loop} busy={busy} onSave={onIdle} onNumbers={() => setNumbers(true)} />}
           <Menu.Divider />
+          {loop.kind === 'claude-code' && (
+            <Menu.Item leftSection={<IconRefresh size={14} />} onClick={() => setRestarting(true)}>
+              Restart loop
+            </Menu.Item>
+          )}
           <Menu.Item leftSection={<IconTrash size={14} />} color="red" onClick={() => setConfirming(true)}>
             Delete loop
           </Menu.Item>
         </Menu.Dropdown>
       </Menu>
-      <Modal opened={confirming} onClose={() => setConfirming(false)} title={<Text fw={600}>Delete {name}?</Text>}>
+      <LoopIdleNumbers loop={loop} opened={numbers} busy={busy} onClose={() => setNumbers(false)} onSave={onIdle} />
+      <RestartLoop loop={loop} running={running} opened={restarting} onClose={() => setRestarting(false)} onChanged={onChanged} />
+      <Modal className="am-confirm" opened={confirming} onClose={() => setConfirming(false)} title={<Text fw={600}>Delete {name}?</Text>}>
         <Stack gap="sm">
           <Text size="sm">
             Its card, runs, instructions and comments go. Its session isn't closed: if it starts another run under this name, a new card appears, so stop its /loop there too.
@@ -2555,7 +2663,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
   // A job an earlier run queued that still goes: the ring doesn't show it, but a shutdown waits for it.
   const openJob = loopOpenJob(loop, now);
   const leftJob = openJob && openJob.runId !== loop.runs[0]?.id ? openJob : null;
-  const still = status === 'stopped' || status === 'paused';
+  const still = status === 'stopped' || status === 'paused' || status === 'resting';
   const foldKey = `${loop.id}:${still ? 'still' : 'running'}`;
   const [, refold] = useState(0);
   const folded = foldsNow()[foldKey] ?? still;
@@ -2617,8 +2725,8 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
   const change = async (what: Parameters<typeof api.updateLoop>[1], done: string, rethrow = false) => {
     setBusy(true);
     try {
-      await api.updateLoop(loop.id, what);
-      notifySuccess(done);
+      const { delivery } = await api.updateLoop(loop.id, what);
+      notifySuccess(delivery ?? done);
       onChanged();
     } catch (err) {
       notifyError(err, "Couldn't change the loop");
@@ -2634,7 +2742,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
       await api.resumeLoop(loop.id, cancel, !cancel && open, force);
       notifySuccess(
         cancel
-          ? 'Restart called off'
+          ? 'Called off'
           : open && force
             ? `${loop.machine} ends its session at its next beat, within a minute or so, and reopens it with these`
             : open
@@ -2693,7 +2801,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
       <div className="am-loop-head">
         <div className="am-loop-head-ring">
           <Ring loop={loop} status={status} now={now} colorOf={all.colorOf} onOpen={openRun} starting={starting} />
-          {status === 'waiting' && !loop.paused && !starting && <RunNow loop={loop} onChanged={onChanged} onStarted={() => setAskedAt({ at: Date.now(), lastRunAt: loop.lastRunAt })} />}
+          {(status === 'waiting' || status === 'resting') && !loop.paused && !starting && <RunNow loop={loop} onChanged={onChanged} onStarted={() => setAskedAt({ at: Date.now(), lastRunAt: loop.lastRunAt })} />}
         </div>
         <div className="am-loop-ident">
           {/* Short on room, the badges go under the name rather than squeeze it. */}
@@ -2735,14 +2843,19 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           </Anchor>{' '}
           on {loop.machine}
         </Text>
-        {restartable && restart.note && <div className="am-loop-resume-note">{restart.note}</div>}
+        {restartable && restart.note && !loop.resume?.fresh && !limitedText(loop, now) ? (
+          <div className="am-loop-resume-note">{restart.note}</div>
+        ) : (
+          <SessionNote loop={loop} now={now} onCancel={() => void restartSession(true).catch(() => undefined)} />
+        )}
+        <LoopIdleNote loop={loop} />
         <div className="am-loop-actions">
           {restartable && restart.buttons}
           <LoopAsks loop={loop} asks={asks} now={now} />
           <LoopReviewButton loop={loop} loops={loops} asks={asks} onChanged={onChanged} />
           {/* With its agent gone nothing runs it, so there's nothing to pause; a paused loop can still be resumed. */}
           {(loop.paused || status !== 'stopped') && (
-            <Tooltip label={loop.paused ? 'Resume: the agent carries on at its next run' : 'Pause: the agent does nothing at each run until you resume it'} multiline maw={260}>
+            <Tooltip label={loop.paused ? 'Resume: it runs at once, then on its schedule' : 'Pause: it does nothing until you resume it'} multiline maw={260}>
               <ActionIcon
                 variant={loop.paused ? 'filled' : 'default'}
                 size={30}
@@ -2757,10 +2870,10 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           <LoopRunSettingsButton
             loop={loop}
             busy={busy}
-            onSave={(runSettings) => change({ runSettings }, runSettings ? 'Saved: its session gets them the next time the manager starts, resumes or restarts it' : 'Back to the defaults', true)}
+            onSave={(runSettings, effortTest) => change({ runSettings, ...(effortTest !== undefined ? { effortTest } : {}) }, effortTest ? `Saved: it alternates ${effortTest.join(' and ')} by day, restarting between runs` : runSettings ? 'Saved: its session gets them the next time the manager starts, resumes or restarts it' : 'Back to the defaults', true)}
             onRestart={restartSession}
           />
-          <LoopOptions loop={loop} busy={busy} onAddTask={() => setAddingTask(true)} onLead={() => void change({ lead: !loop.lead }, loop.lead ? 'Not the lead now' : `${loop.project}'s lead loop now: its next run is told`)} onDeleted={onChanged} />
+          <LoopOptions loop={loop} busy={busy} running={status === 'running'} onAddTask={() => setAddingTask(true)} onLead={() => void change({ lead: !loop.lead }, loop.lead ? 'Not the lead now' : `${loop.project}'s lead loop now: its next run is told`)} onIdle={(idleSettings) => void change({ idleSettings }, idleSettings?.off ? 'Off: it keeps to its cadence with nothing to do too' : 'On: it slows down, then stops, when it has nothing to do')} onChanged={onChanged} />
           <Tooltip label={folded ? 'Unfold: its last run, stats and tabs' : 'Fold it to this row'}>
             <ActionIcon variant="subtle" color="gray" size={30} onClick={() => setFolded(!folded)} aria-expanded={!folded} aria-controls={`loop-${loop.id}-body`} aria-label={folded ? `Unfold ${loop.name}` : `Fold ${loop.name}`}>
               <IconChevronDown size={16} style={{ transform: folded ? 'rotate(-90deg)' : undefined, transition: 'transform 150ms' }} />
@@ -2846,6 +2959,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
       </div>
       <CadenceProgress loop={loop} />
 
+      <LoopSubAgentsLine loop={loop} overOnly />
       <Tabs
         value={tab}
         onChange={(t) => {
@@ -2908,6 +3022,8 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           <Comments loop={loop} onSend={comment} />
         </Tabs.Panel>
         <Tabs.Panel value="runs" pt="sm">
+          <LoopContextLine loop={loop} />
+          <LoopSubAgentsLine loop={loop} />
           <Runs loop={loop} now={now} colorOf={all.colorOf} focus={runFocus} />
         </Tabs.Panel>
         <Tabs.Panel value="work" pt="sm">
@@ -2956,7 +3072,9 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
   const [model, setModel] = useState<string | null>(null);
   const [effort, setEffort] = useState<string | null>(null);
   const [running, setRunning] = useState<'keep' | 'pause' | 'resume'>('keep');
+  const [idle, setIdle] = useState<'keep' | 'on' | 'off'>('keep');
   const [restart, setRestart] = useState(true);
+  const [renew, setRenew] = useState<'keep' | 'after-run' | 'now'>('keep');
   const [busy, setBusy] = useState(false);
   const read = typed.trim() ? parseCadenceInput(typed) : null;
   const seconds = read && 'seconds' in read ? read.seconds : null;
@@ -2966,13 +3084,19 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
     ...(model !== null ? { model: model === DEFAULT_PICK ? null : model } : {}),
     ...(effort !== null ? { effort: effort === DEFAULT_PICK ? null : (effort as LoopEffort) } : {}),
     ...(running !== 'keep' ? { paused: running === 'pause' } : {}),
+    ...(idle !== 'keep' ? { idleStop: idle === 'on' } : {}),
   };
   const settings = model !== null || effort !== null;
   // Open sessions whose saved model or effort they don't run with yet: a restart alone puts it in.
   const waiting = loops.filter(settingsWaiting).length;
-  const restarts = restart && (settings || waiting > 0);
-  const onlyRestart = Object.keys(change).length === 0 && restarts;
-  const ready = (Object.keys(change).length > 0 || restarts) && !cadenceError;
+  // Restart all: a new session for each loop not paused (or being resumed here); it takes the model and effort too.
+  const renewed = renew === 'keep' || running === 'pause' ? [] : loops.filter((l) => l.kind === 'claude-code' && (!l.paused || running === 'resume'));
+  const renews = renewed.length > 0;
+  const renewPcs = [...new Set(renewed.map((l) => l.machine))];
+  const cutOff = renew === 'now' ? renewed.filter((l) => loopRunGoing(l, Date.now())).length : 0;
+  const restarts = !renews && restart && (settings || waiting > 0);
+  const onlyRestart = Object.keys(change).length === 0 && (restarts || renews);
+  const ready = (Object.keys(change).length > 0 || restarts || renews) && !cadenceError;
   const paused = loops.filter((l) => l.paused).length;
   // Sessions that ended (a PC restart, say): Resume all reopens them, as each card's Resume does.
   const ended = loops.filter((l) => l.kind === 'claude-code' && !(l.agentState === 'working' || l.agentState === 'waiting' || l.agentState === 'idle') && !(l.resume && l.resume.status === null)).length;
@@ -2983,20 +3107,25 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
     setModel(null);
     setEffort(null);
     setRunning('keep');
+    setIdle('keep');
     setRestart(true);
+    setRenew('keep');
   };
   const apply = async () => {
     if (!ready) return;
     setBusy(true);
     try {
-      const res = await api.setAllLoops({ ids: loops.map((l) => l.id), ...change, ...(restarts ? { restart: true } : {}) });
+      const res = await api.setAllLoops({ ids: loops.map((l) => l.id), ...change, ...(restarts ? { restart: true } : {}), ...(renews && renew !== 'keep' ? { restartAll: renew } : {}) });
       const notes = [
         ...(onlyRestart ? [] : [`${res.changed} of ${loops.length} loops changed`]),
         ...(seconds !== null ? ['their agents are told to reschedule'] : []),
         ...(res.reopening ? [`${res.reopening} ended ${res.reopening === 1 ? 'session reopens' : 'sessions reopen'} on ${res.reopening === 1 ? 'its PC' : 'their PCs'}`] : []),
+        ...(renews
+          ? [res.renewing ? `${res.renewing} ${res.renewing === 1 ? 'loop restarts' : 'loops restart'} in a new session${renew === 'now' ? ' within a minute or so' : ' once no run is going'}` : 'no other loop restarts: each is on its way already, or has no account with room']
+          : []),
         ...(res.restarting
           ? [`${res.restarting} ${res.restarting === 1 ? 'session restarts' : 'sessions restart'} between runs to use its model and effort`]
-          : settings || onlyRestart
+          : !renews && (settings || onlyRestart)
             ? ['no open session restarts: each uses the model and effort the next time it starts or resumes']
             : []),
       ];
@@ -3059,7 +3188,7 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
               onChange={setEffort}
             />
           </Group>
-          {(settings || waiting > 0) && (
+          {!renews && (settings || waiting > 0) && (
             <Checkbox
               label="Restart their open sessions between runs, so they use the model and effort now"
               description={
@@ -3087,15 +3216,60 @@ function SetAllLoops({ loops, project, onChanged }: { loops: LoopView[]; project
             <Text size="xs" c="dimmed">
               {paused ? `${paused} of them ${paused === 1 ? 'is' : 'are'} paused now. ` : 'None of them is paused now. '}
               {ended ? `${ended} of them ${ended === 1 ? 'has a session that ended' : 'have sessions that ended'}: Resume all reopens ${ended === 1 ? 'it' : 'them'} on ${ended === 1 ? 'its PC' : 'their PCs'}. ` : ''}
-              A paused loop does nothing at its runs until it's resumed.
+              A paused loop does nothing until it's resumed, then runs at once.
             </Text>
+          </Stack>
+          <Stack gap={4}>
+            <Text size="sm" fw={500}>
+              Slow down and stop when idle
+            </Text>
+            <SegmentedControl
+              aria-label="Slow down and stop them all when idle"
+              value={idle}
+              onChange={(v) => setIdle(v as typeof idle)}
+              data={[
+                { value: 'keep', label: 'Leave as is' },
+                { value: 'on', label: 'On for all' },
+                { value: 'off', label: 'Off for all' },
+              ]}
+            />
+            <Text size="xs" c="dimmed">
+              On for {loops.filter((l) => idleSettingsOf(l).on).length} of {loops.length} now. After a few idle runs in a row a loop waits longer between runs, then stops until there's work. Lead loops only slow down.
+            </Text>
+          </Stack>
+          <Stack gap={4}>
+            <Text size="sm" fw={500}>
+              Restart
+            </Text>
+            <SegmentedControl
+              aria-label="Restart them all"
+              value={running === 'pause' ? 'keep' : renew}
+              disabled={running === 'pause'}
+              onChange={(v) => setRenew(v as typeof renew)}
+              data={[
+                { value: 'keep', label: 'Leave as is' },
+                { value: 'after-run', label: 'After their runs' },
+                { value: 'now', label: 'Restart all now' },
+              ]}
+            />
+            <Text size="xs" c="dimmed">
+              {renews
+                ? `${renewed.length} ${renewed.length === 1 ? 'loop starts' : 'loops start'} in a new session with a new conversation, each in a console window on ${renewPcs.join(', ')}. Instructions, queue, comments and history stay.`
+                : 'Closes each session and starts the loop in a new one.'}
+              {paused > 0 && running === 'keep' ? ' Paused loops are left alone.' : ''}
+            </Text>
+            {cutOff > 0 && (
+              <Text size="xs" c="orange">
+                {cutOff} {cutOff === 1 ? 'has a run' : 'have runs'} going: restarting now cuts {cutOff === 1 ? 'it' : 'them'} off, and what's not committed stays in the folder unfinished.
+              </Text>
+            )}
           </Stack>
           <Group justify="flex-end">
             <Button variant="default" onClick={close}>
               Cancel
             </Button>
             <Button loading={busy} disabled={!ready} onClick={() => void apply()}>
-              {onlyRestart ? `Restart ${waiting} ${waiting === 1 ? 'session' : 'sessions'}` : `Set ${loops.length} ${loops.length === 1 ? 'loop' : 'loops'}`}
+              {onlyRestart ? (renews ? `Restart ${renewed.length} ${renewed.length === 1 ? 'loop' : 'loops'}` : `Restart ${waiting} ${waiting === 1 ? 'session' : 'sessions'}`) : `Set ${loops.length} ${loops.length === 1 ? 'loop' : 'loops'}`}
             </Button>
           </Group>
         </Stack>
@@ -3137,7 +3311,9 @@ export function LoopsPage() {
   // The chart's and Dispatch's period, the Tasks tab's kind (?days=: a preset, or a custom "45m", "6h", "3d").
   const metricPeriod = useMemo(() => parsePeriod(params.get('days')) ?? parsePeriod(DEFAULT_METRIC_PERIOD)!, [params]);
   const metricDays = metricPeriod.days;
-  const { data, error, updatedAt, refresh } = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: POLL_MS });
+  const { data: loaded, error, updatedAt, refresh } = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: POLL_MS });
+  const blocked = useBlocked();
+  const data = useMemo(() => loaded && { ...loaded, loops: loopsWithBlocked(loaded.loops, blocked, loaded.now) }, [loaded, blocked]);
   const { data: feedback } = usePolling<FeedbackListResponse>('feedback', loadFeedback, { intervalMs: FEEDBACK_POLL_MS });
   // The tasks there are, so a card's finished work can open the task it names.
   const { data: tasks } = usePolling<TasksResponse>('tasks', loadTasks, { intervalMs: TASKS_POLL_MS });
@@ -3173,7 +3349,7 @@ export function LoopsPage() {
   const order = (l: LoopView) => (l.lead ? Math.min(rank(l), 1) - 0.5 : rank(l));
   const shownLoops = [...loops].sort((a, b) => order(a) - order(b));
   // Two sections: loops something runs (idle between runs too) on top; stopped and paused ones below.
-  const still = (l: LoopView) => statuses.get(l.id) === 'stopped' || statuses.get(l.id) === 'paused';
+  const still = (l: LoopView) => statuses.get(l.id) === 'stopped' || statuses.get(l.id) === 'paused' || statuses.get(l.id) === 'resting';
   // While the page is open the cards keep the order and section they first had, so none jumps
   // under the pointer; a new loop goes last in its section. Another project, or a reload, sorts again.
   const placed = useRef<{ project: string; at: Map<string, { i: number; still: boolean }> }>({ project: '', at: new Map() });
@@ -3189,7 +3365,7 @@ export function LoopsPage() {
   const look = useCallback(
     (l: LoopView): LoopLook => {
       const s = statusOf(l, now);
-      return { label: STATUS[s].label, color: STATUS[s].color, still: s === 'stopped' || s === 'paused', doing: runNow(l, s, now) };
+      return { label: STATUS[s].label, color: STATUS[s].color, still: s === 'stopped' || s === 'paused' || s === 'resting', doing: runNow(l, s, now) };
     },
     [now],
   );
@@ -3205,7 +3381,7 @@ export function LoopsPage() {
         <UpdatedAgo updatedAt={updatedAt} error={error} />
         <NewLoopButton project={project} onChanged={refresh} />
         {projects.length > 1 && (
-          <Select aria-label="Project" placeholder="All projects" data={projects} value={project} onChange={(value) => update({ project: value })} clearable searchable w={200} />
+          <Select aria-label="Project" placeholder="All projects" data={projectChoices(projects, known, now)} value={project} onChange={(value) => update({ project: value })} clearable searchable w={200} {...PROJECT_LIST} />
         )}
       </PageHeader>
       {!data ? (
@@ -3264,6 +3440,7 @@ export function LoopsPage() {
               </Badge>
             )}
             {loops.length > 0 && <SetAllLoops loops={loops} project={oneProject} onChanged={refresh} />}
+            {loops.length > 0 && <ReviewAllLoops loops={byPlace} project={oneProject} onChanged={refresh} />}
           </Group>
           <LoopMetrics all={all} period={metricPeriod} onDays={(value) => update({ days: value === DEFAULT_METRIC_PERIOD ? null : value })} />
           <PendingLoops drafts={pending} now={now} onChanged={refresh} />

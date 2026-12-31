@@ -2,12 +2,16 @@
 // in folders. Agents add and move tasks with agentctl tasks; you can too: drag a card to another
 // column, or open it to change its status, edit it or delete it. A session whose story starts with a
 // task's key ("O-008: ...") shows on that card while it works, and a project tile shows how far its
-// backlog has got. A period (1 h to a year, or a custom length) shows only the tasks touched in it,
+// backlog has got. A period (15 min to a year, or a custom length) shows only the tasks touched in it,
 // on the board too, where All is the default; Metrics always has one. The project, period, search and
-// sprint, loop and status filters live in the URL (the Loops tab's Dispatch map links here with them). A card opens the task's own page (TaskPage); old ?task=<key> links land there too.
+// sprint, loop, status and assignment filters live in the URL (the Loops tab's Dispatch map links here with them). A card opens the task's own page (TaskPage); old ?task=<key> links land there too.
 
 import {
-  TASK_POINTS_ABOUT,
+  blockedOn,
+  TASK_LEVEL_ENGINE,
+  isOpenStatus,
+  TASK_LEVEL_LABEL,
+  taskLevel,
   countTasks,
   TASK_PRIORITY_LABEL,
   TASK_STATUSES,
@@ -23,6 +27,8 @@ import {
   type TaskSummary,
   loopWords,
   searchWords,
+  openDependencies,
+  tasksByKey,
 } from '@agent-manager-delux/shared';
 import {
   ActionIcon,
@@ -57,6 +63,7 @@ import type { LoopSegment } from '../components/TaskLoops';
 import { ALL_PERIOD, TaskPeriodPicker } from '../components/TaskPeriodPicker';
 import { TaskSearchResults } from '../components/TaskSearchResults';
 import { ProjectReviewButton } from '../components/TaskProjectReview';
+import { EffortBadge } from '../components/EffortBadge';
 import { SessionPill } from '../components/TaskSessionPill';
 import { UpdatedAgo } from '../components/Time';
 import { api } from '../lib/api';
@@ -73,7 +80,9 @@ import {
   columnOf,
   columnTasks,
   groupsOf,
+  assignmentTest,
   matchesSearch,
+  parseAssignment,
   inTaskWindow,
   sessionsOnTasks,
   summarizeProjects,
@@ -84,6 +93,8 @@ import {
 } from '../lib/tasks';
 import { DEFAULT_TASK_PERIOD, hasTopic, parsePeriod, periodStart, taskMetrics } from '../lib/taskMetrics';
 import { OTHER, closedSeriesOf, loopName, taskLoopMetrics } from '../lib/taskLoops';
+import { useBlocked } from '../hooks/useBlocked';
+import { withBlocked } from '../lib/blocked';
 import { usePolling } from '../lib/usePolling';
 import { useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
 import { useTaskSearch } from '../lib/useTaskSearch';
@@ -212,6 +223,7 @@ function PriorityTag({ task, onPriority }: { task: TaskSummary; onPriority: (p: 
 
 function TaskCard({
   task,
+  waitsOn,
   sessions,
   href,
   onOpen,
@@ -224,6 +236,8 @@ function TaskCard({
   snippet,
 }: {
   task: TaskSummary;
+  /** The open tasks it depends on. */
+  waitsOn: TaskSummary[];
   sessions: AgentView[];
   /** The task's page, for Ctrl+click and middle-click to open in a new tab. */
   href: string;
@@ -239,6 +253,7 @@ function TaskCard({
   snippet: string | null;
 }) {
   const working = sessions.some((s) => s.effectiveState === 'working');
+  const stopped = sessions.find((s) => s.effectiveState === 'waiting');
   const url = useHref(href);
   const open = (newTab: boolean) => (newTab ? window.open(url, '_blank', 'noopener') : onOpen());
   return (
@@ -272,6 +287,13 @@ function TaskCard({
         <Group gap={4} wrap="nowrap" style={{ minWidth: 0 }}>
           <IconGripVertical size={14} className="am-task-grip" aria-hidden />
           <Code className="am-task-key">{task.key}</Code>
+          {stopped && (
+            <Tooltip label={`${stopped.name} is stopped: ${blockedOn({ permissions: stopped.permissions ?? [], activity: stopped.activity })}. Open the task to answer.`} multiline maw={320}>
+              <Badge size="xs" color="orange" variant="filled">
+                Waiting on you
+              </Badge>
+            </Tooltip>
+          )}
           {task.status === 'blocked' && (
             <Badge size="xs" color="red" variant="light">
               Blocked
@@ -286,6 +308,14 @@ function TaskCard({
             <Badge size="xs" color="gray" variant="light">
               Dropped
             </Badge>
+          )}
+          {waitsOn.length > 0 && (
+            <Tooltip label={`Depends on ${waitsOn.map((t) => `${t.key} (${TASK_STATUS_LABEL[t.status].toLowerCase()})`).join(', ')}: loops leave it until ${waitsOn.length === 1 ? "that's" : 'those are'} done`} multiline maw={320}>
+              <Badge size="xs" color="orange" variant="light" tt="none">
+                Waits for {waitsOn[0]!.key}
+                {waitsOn.length > 1 ? ` +${waitsOn.length - 1}` : ''}
+              </Badge>
+            </Tooltip>
           )}
           <PriorityTag task={task} onPriority={onPriority} />
         </Group>
@@ -314,9 +344,12 @@ function TaskCard({
       {(task.group || task.type || task.points || (task.commentCount ?? 0) > 0 || (task.related?.length ?? 0) > 0) && (
         <Group gap={6} mt={6} wrap="wrap" align="center">
           {task.points && (
-            <Tooltip label={`${task.points} effort ${task.points === 1 ? 'point' : 'points'}: ${TASK_POINTS_ABOUT[task.points]}${task.pointsGuessed ? '. A guess from its title and description.' : ''}`}>
-              <Badge size="xs" variant="light" color="grape" radius="sm" className="am-task-points">
-                {task.points} pt{task.points === 1 ? '' : 's'}
+            <EffortBadge points={task.points} guessed={task.pointsGuessed} />
+          )}
+          {task.points && isOpenStatus(task.status) && (
+            <Tooltip label={`${TASK_LEVEL_LABEL[taskLevel(task).level]} (${TASK_LEVEL_ENGINE[taskLevel(task).level].label}): ${task.level ? 'you picked it' : `suggested because ${taskLevel(task).why}`}`}>
+              <Badge size="xs" variant={task.level ? 'light' : 'outline'} color="gray" radius="sm">
+                {TASK_LEVEL_LABEL[taskLevel(task).level]}
               </Badge>
             </Tooltip>
           )}
@@ -390,6 +423,7 @@ function Column({
   id,
   label,
   tasks,
+  waitsOnOf,
   on,
   dragId,
   setDragId,
@@ -402,6 +436,8 @@ function Column({
   id: ColumnId;
   label: string;
   tasks: TaskSummary[];
+  /** The open tasks a task depends on. */
+  waitsOnOf: (t: TaskSummary) => TaskSummary[];
   on: Map<string, AgentView[]>;
   dragId: string | null;
   setDragId: (id: string | null) => void;
@@ -472,6 +508,7 @@ function Column({
           <TaskCard
             key={t.id}
             task={t}
+            waitsOn={waitsOnOf(t)}
             sessions={on.get(taskRef(t.project, t.key)) ?? []}
             href={taskPath(t.project, t.key)}
             onOpen={() => onOpen(t)}
@@ -540,6 +577,8 @@ export function TasksPage() {
   const prioritySaves = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const [dragId, setDragId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  /** The assignment filter was opened: it lists the loops, so they're loaded from then on. */
+  const [assigning, setAssigning] = useState(false);
   const metricsView = params.get('view') === 'metrics';
   const periodParam = params.get('period');
   const picked = useMemo(() => parsePeriod(periodParam), [periodParam]);
@@ -584,7 +623,8 @@ export function TasksPage() {
       }),
     [data, moved, prioritized],
   );
-  const on = useMemo(() => sessionsOnTasks(agentsPoll.data?.agents ?? []), [agentsPoll.data]);
+  const blocked = useBlocked();
+  const on = useMemo(() => sessionsOnTasks(withBlocked(agentsPoll.data?.agents ?? [], blocked, agentsPoll.data?.now ?? '')), [agentsPoll.data, blocked]);
   // The period's window, as of the latest load: each load (tasks) moves it on to now.
   const periodWindow = useMemo(() => {
     if (!shownPeriod || !tasks) return undefined;
@@ -619,6 +659,8 @@ export function TasksPage() {
   // A loop's tasks (their Loop: line, by the loop's name or title) and one status: the Loops tab's map links here with them.
   const loopParam = params.get('loop');
   const statusParam = TASK_STATUSES.find((s) => s === params.get('status')) ?? null;
+  // Who a task is assigned to: anyone, no one, or one session or loop (assignmentTest).
+  const assignment = parseAssignment(params.get('assigned'));
   // One segment of the Metrics view's loops chart (a click there): the tasks a loop (its id, or Other) closed in a window, "<from ms>-<to ms>".
   const closedParam = useMemo(() => {
     const m = /^(\d+)-(\d+)$/.exec(params.get('closed') ?? '');
@@ -637,8 +679,8 @@ export function TasksPage() {
   }, [tasks, search, words, found]);
   const projectTasks = useMemo(() => (project ? tasks.filter((t) => fold(t.project) === fold(project.name)) : metricsView ? tasks : []), [tasks, project, metricsView]);
   const groups = useMemo(() => groupsOf(projectTasks), [projectTasks]);
-  // The loops are read for Metrics, and to know a filtered loop's other name (its title, or its name).
-  const wantLoops = metricsView || !!loopParam || !!closedParam?.by;
+  // The loops are read for Metrics, for the assignment filter, and to know a filtered loop's other name (its title, or its name).
+  const wantLoops = metricsView || assigning || !!assignment || !!loopParam || !!closedParam?.by;
   const loopsPoll = usePolling(wantLoops ? 'loops' : 'tasks:no-loops', wantLoops ? loadLoops : noLoops, { intervalMs: wantLoops ? LOOPS_POLL_MS : null });
   const loopNames = useMemo(() => {
     if (!loopParam) return null;
@@ -683,12 +725,34 @@ export function TasksPage() {
   }, [closedParam, loopsPoll.data]);
   // Status filters the board only: Metrics weighs every status.
   const ofStatus = (t: TaskSummary) => metricsView || !statusParam || t.status === statusParam;
+  // So does the assignment.
+  const ofAssignment = useMemo(() => assignmentTest(metricsView ? null : assignment, on, loopsPoll.data?.loops ?? null), [metricsView, assignment, on, loopsPoll.data]);
+  // Its choices: the sessions on the project's open tasks now and the project's loops, and the one picked even when it's gone.
+  const assignmentChoices = useMemo(() => {
+    const sessions = new Map<string, AgentView>();
+    for (const t of projectTasks) if (isOpenStatus(t.status)) for (const a of on.get(taskRef(t.project, t.key)) ?? []) sessions.set(a.id, a);
+    const list = [...sessions.values()];
+    const agents = list.map((a) => ({ value: `agent:${a.id}`, label: list.some((b) => b !== a && b.name === a.name) ? `${a.name} (${a.machine})` : a.name }));
+    const loops = (loopsPoll.data?.loops ?? []).filter((l) => project && fold(l.project) === fold(project.name)).map((l) => ({ value: `loop:${l.id}`, label: loopName(l) }));
+    if (assignment?.startsWith('agent:') && !agents.some((a) => a.value === assignment)) {
+      const gone = agentsPoll.data?.agents.find((a) => `agent:${a.id}` === assignment);
+      agents.push({ value: assignment, label: gone?.name ?? 'An agent not on a task now' });
+    }
+    if (assignment?.startsWith('loop:') && !loops.some((l) => l.value === assignment)) loops.push({ value: assignment, label: loopsPoll.data ? 'A loop not in this project' : 'Loading the loop' });
+    const byLabel = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label);
+    return [
+      { value: 'yes', label: 'Assigned' },
+      { value: 'no', label: 'Not assigned' },
+      ...(agents.length ? [{ group: 'Agents on a task now', items: agents.sort(byLabel) }] : []),
+      ...(loops.length ? [{ group: 'Loops', items: loops.sort(byLabel) }] : []),
+    ];
+  }, [projectTasks, on, loopsPoll.data, agentsPoll.data, project, assignment]);
   // The board's cards are the period's too; Metrics weighs the period itself (open ones count whenever they came).
   const filtered = useMemo(() => {
     const inPeriod = metricsView ? () => true : inTaskWindow(periodWindow, on);
-    return projectTasks.filter((t) => inPeriod(t) && (!matched || matched.has(t.id)) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic)) && ofLoop(t) && ofStatus(t) && ofClosed(t));
+    return projectTasks.filter((t) => inPeriod(t) && (!matched || matched.has(t.id)) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic)) && ofLoop(t) && ofStatus(t) && ofAssignment(t) && ofClosed(t));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- ofLoop, ofStatus and ofClosed go by loopNames, statusParam, closedParam, seriesOf and metricsView
-  }, [projectTasks, matched, group, topic, metricsView, periodWindow, on, loopNames, statusParam, closedParam, seriesOf]);
+  }, [projectTasks, matched, group, topic, metricsView, periodWindow, on, loopNames, statusParam, closedParam, seriesOf, ofAssignment]);
   // The board's search matches it doesn't show: other projects', and this one's outside the period.
   const elsewhere = useMemo(() => {
     if (!matched || metricsView || !project) return [];
@@ -696,10 +760,10 @@ export function TasksPage() {
     const here = (t: TaskSummary) => fold(t.project) === fold(project.name);
     const byDescription = (t: TaskSummary) => (found?.hits.get(t.id)?.in === 'description' ? 1 : 0);
     return tasks
-      .filter((t) => matched.has(t.id) && (!here(t) || (!inPeriod(t) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic)) && ofLoop(t) && ofStatus(t))))
+      .filter((t) => matched.has(t.id) && (!here(t) || (!inPeriod(t) && (!group || t.group === group) && (!topic || hasTopic(t.title, topic)) && ofLoop(t) && ofStatus(t) && ofAssignment(t))))
       .sort((a, b) => Number(here(b)) - Number(here(a)) || a.project.localeCompare(b.project) || byDescription(a) - byDescription(b) || b.updatedAt.localeCompare(a.updatedAt));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- ofLoop and ofStatus go by loopNames, statusParam and metricsView
-  }, [tasks, matched, metricsView, project, periodWindow, on, found, group, topic, loopNames, statusParam]);
+  }, [tasks, matched, metricsView, project, periodWindow, on, found, group, topic, loopNames, statusParam, ofAssignment]);
   const oldLink = openKey ? (tasks.find((t) => t.key === openKey.toUpperCase() && (!openIn || fold(t.project) === fold(openIn))) ?? null) : null;
   const metrics = useMemo(() => (metricsView ? taskMetrics(filtered, period.days, Date.now(), measure) : null), [metricsView, filtered, period, measure]);
   const effortPoll = usePolling(
@@ -711,6 +775,18 @@ export function TasksPage() {
     () => (metricsView && loopsPoll.data ? taskLoopMetrics(filtered, loopsPoll.data.loops, period.days, Date.now(), measure) : null),
     [metricsView, loopsPoll.data, filtered, period, measure],
   );
+
+  /** Every project's tasks by key, for what a card waits for: the filters don't count. */
+  const byProject = useMemo(() => {
+    const lists = new Map<string, TaskSummary[]>();
+    for (const t of tasks) {
+      const list = lists.get(fold(t.project));
+      if (list) list.push(t);
+      else lists.set(fold(t.project), [t]);
+    }
+    return new Map([...lists].map(([p, list]) => [p, tasksByKey(list)]));
+  }, [tasks]);
+  const waitsOnOf = (t: TaskSummary) => (t.dependsOn?.length ? openDependencies(t, byProject.get(fold(t.project)) ?? new Map<string, TaskSummary>()) : []);
 
   async function move(task: TaskSummary, status: TaskStatus, note?: string) {
     const current = tasks.find((t) => t.id === task.id);
@@ -755,13 +831,13 @@ export function TasksPage() {
     );
   }
 
-  const activeFilters = (search ? 1 : 0) + (group ? 1 : 0) + (topic ? 1 : 0) + (loopParam ? 1 : 0) + (statusParam && !metricsView ? 1 : 0) + (closedParam && !metricsView ? 1 : 0);
+  const activeFilters = (search ? 1 : 0) + (group ? 1 : 0) + (topic ? 1 : 0) + (loopParam ? 1 : 0) + (statusParam && !metricsView ? 1 : 0) + (assignment && !metricsView ? 1 : 0) + (closedParam && !metricsView ? 1 : 0);
   const shownProjects = metricsView ? [allProjects, ...projects] : projects;
 
   /** A click on a segment of the loops chart: the board with its tasks; Back returns to Metrics. */
   function openSegment(seg: LoopSegment) {
     const q = new URLSearchParams(params);
-    for (const k of ['view', 'status', 'period']) q.delete(k);
+    for (const k of ['view', 'status', 'assigned', 'period']) q.delete(k);
     q.set('closed', `${seg.from}-${seg.to}`);
     q.set('closer', seg.series);
     navigate({ search: q.toString() });
@@ -826,7 +902,7 @@ export function TasksPage() {
             },
           ]}
         />
-        {project && <ProjectReviewButton project={project.name} tasks={projectTasks} onOpenTask={(key) => openTask({ project: project.name, key })} />}
+        {project && <ProjectReviewButton key={project.name} project={project.name} tasks={projectTasks} startOpen={params.get('reviews') === '1'} onClosed={() => params.has('reviews') && update({ reviews: null })} onOpenTask={(key) => openTask({ project: project.name, key })} />}
         <Button leftSection={<IconPlus size={16} />} onClick={() => setAdding(true)}>
           New task
         </Button>
@@ -854,7 +930,7 @@ export function TasksPage() {
                   project={p}
                   selected={isAll ? project === null : p === project}
                   periodText={shownPeriod?.text}
-                  onSelect={() => update({ project: isAll ? null : p.name, group: null })}
+                  onSelect={() => update({ project: isAll ? null : p.name, group: null, ...(assignment?.includes(':') ? { assigned: null } : {}) })}
                 />
               );
             })}
@@ -904,6 +980,19 @@ export function TasksPage() {
                 w={160}
               />
             )}
+            {!metricsView && (
+              <Select
+                placeholder="Any assignment"
+                aria-label="Assignment"
+                data={assignmentChoices}
+                value={assignment}
+                onChange={(v) => update({ assigned: v })}
+                onDropdownOpen={() => setAssigning(true)}
+                clearable
+                searchable
+                w={200}
+              />
+            )}
             {topic && (
               <Tooltip label="Tasks whose title has this word, singular or plural">
                 <Button variant="light" size="xs" rightSection={<IconX size={14} />} onClick={() => update({ topic: null })} mb={4} aria-label={`Stop filtering by the topic ${topic}`}>
@@ -920,7 +1009,7 @@ export function TasksPage() {
             )}
             {!metricsView && <Switch label="Show dropped" checked={showDropped} onChange={(e) => update({ dropped: e.currentTarget.checked ? '1' : null })} mb={6} />}
             {activeFilters > 0 && (
-              <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ q: null, group: null, topic: null, loop: null, status: null, closed: null, closer: null })} mb={4}>
+              <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ q: null, group: null, topic: null, loop: null, status: null, assigned: null, closed: null, closer: null })} mb={4}>
                 Clear
               </Button>
             )}
@@ -930,7 +1019,9 @@ export function TasksPage() {
             <TaskSearchResults
               search={search}
               words={words}
-              onBoard={filtered.length}
+              onBoard={filtered.filter((t) => showDropped || t.status !== 'dropped').length}
+              dropped={showDropped ? 0 : filtered.filter((t) => t.status === 'dropped').length}
+              onShowDropped={() => update({ dropped: '1' })}
               elsewhere={elsewhere}
               project={project?.name ?? null}
               hits={found.hits}
@@ -944,6 +1035,7 @@ export function TasksPage() {
           {metrics ? (
             <TaskMetrics
               m={metrics}
+              tasks={filtered}
               loops={loopMetrics}
               effort={effortPoll.data ?? null}
               periodText={period.text}
@@ -962,7 +1054,8 @@ export function TasksPage() {
                   key={c.id}
                   id={c.id}
                   label={c.label}
-                  tasks={columnTasks(c.id, filtered, showDropped || words.length > 0, sortAt)}
+                  tasks={columnTasks(c.id, filtered, showDropped, sortAt)}
+                  waitsOnOf={waitsOnOf}
                   on={on}
                   dragId={dragId}
                   setDragId={setDragId}
@@ -994,6 +1087,7 @@ export function TasksPage() {
         project={project?.name ?? null}
         projects={projects.map((p) => p.name)}
         groups={groups}
+        tasks={tasks}
         onAdded={(t) => {
           refresh();
           update({ project: t.project });

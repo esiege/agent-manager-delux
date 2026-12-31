@@ -6,6 +6,7 @@ import {
   FEEDBACK_DONE_STATUSES,
   feedbackFromStored,
   LOCK_HISTORY_DAYS,
+  totalTokens,
   type LockJob,
   type LockLabel,
   type Agent,
@@ -19,23 +20,32 @@ import {
   type BottleneckReport,
   type TestCase,
   type ConnectorInventory,
+  type Artifact,
+  isOwnerNote,
   type ConnectorNote,
   type ConnectorInstall,
   type ConnectorUseDay,
   type TestRun,
+  type JevRun,
+  type JevSettings,
   type AlertSubscription,
   type Asset,
   type CalendarEvent,
+  type Retro,
+  type RetroThemes,
   type Feedback,
   type MachineRecord,
   type ProjectSettingsRecord,
   type ReleaseSettingsRecord,
+  type SteamRecord,
+  type EpicRecord,
   type SubscriptionsRecord,
   type SubscriptionHistory,
   type SignInRequest,
   type PingRequest,
   type SubscriptionUsage,
   type LoopDraft,
+  type TaskStart,
   type PerfSample,
   type PerfSession,
   type Loop,
@@ -55,10 +65,13 @@ import {
   REPORTING_RETENTION_DAYS,
   RETENTION_DAYS,
   type AssetStorageRecord,
+  type YouTubeRecord,
   type MessageFilter,
   type Store,
   type StoredKey,
+  type TaskSteps,
   type TaskText,
+  type ReportingEvent,
   type ResultEvent,
   type WorkEvent,
   type UsageEvent,
@@ -95,23 +108,32 @@ export interface Snapshot {
   taskCommits?: TaskCommitsDoc[];
   crashes?: CrashRecord[];
   testRuns?: TestRun[];
+  jevRuns?: JevRun[];
+  jevSettings?: JevSettings | null;
   testLogs?: Record<string, string>;
   testCases?: TestCase[];
   connectorInventories?: ConnectorInventory[];
   connectorUse?: ConnectorUseDay[];
   connectorNotes?: ConnectorNote[];
+  artifacts?: Artifact[];
   connectorInstalls?: ConnectorInstall[];
   bottlenecks?: BottleneckReport[];
   /** Missing in files saved before the Locks tab existed. */
   lockJobs?: LockJob[];
   lockLabels?: LockLabel[];
   calendar?: CalendarEvent[];
+  retros?: Retro[];
+  retroThemes?: RetroThemes[];
   assets?: Asset[];
   assetStorage?: AssetStorageRecord | null;
   machineNames?: Record<string, string>;
   projectSettings?: ProjectSettingsRecord[];
   releaseSettings?: ReleaseSettingsRecord[];
+  steam?: SteamRecord[];
+  youtube?: YouTubeRecord | null;
+  epic?: EpicRecord[];
   loopDrafts?: LoopDraft[];
+  taskStarts?: TaskStart[];
   chatKey?: import('@agent-manager-delux/shared').ChatKeyRecord | null;
   chatSettings?: import('@agent-manager-delux/shared').ChatSettings | null;
   subscriptions?: SubscriptionsRecord | null;
@@ -141,22 +163,31 @@ export class MemoryStore implements Store {
   private taskCommits = new Map<string, TaskCommitsDoc>();
   private crashes = new Map<string, CrashRecord>();
   private readonly testRuns = new Map<string, TestRun>();
+  private readonly jevRuns = new Map<string, JevRun>();
+  private jevSettings: JevSettings | null = null;
   private readonly testLogs = new Map<string, string>();
   private readonly testCases = new Map<string, TestCase>();
   private readonly connectorInventories = new Map<string, ConnectorInventory>();
   private readonly connectorUse = new Map<string, ConnectorUseDay>();
   private readonly connectorNotes = new Map<string, ConnectorNote>();
+  private readonly artifacts = new Map<string, Artifact>();
   private readonly connectorInstalls = new Map<string, ConnectorInstall>();
   private readonly bottlenecks = new Map<string, BottleneckReport>();
   private lockJobs = new Map<string, LockJob>();
   private lockLabels: LockLabel[] = [];
   private readonly calendar = new Map<string, CalendarEvent>();
+  private readonly retros = new Map<string, Retro>();
+  private readonly retroThemes = new Map<string, RetroThemes>();
   private readonly assets = new Map<string, Asset>();
   private assetStorage: AssetStorageRecord | null = null;
   private machineNames: Record<string, string> = {};
   private projectSettings: ProjectSettingsRecord[] = [];
   private releaseSettings: ReleaseSettingsRecord[] = [];
+  private steam: SteamRecord[] = [];
+  private youtube: YouTubeRecord | null = null;
+  private epic: EpicRecord[] = [];
   private loopDrafts: LoopDraft[] = [];
+  private taskStarts: TaskStart[] = [];
   private chatKey: import('@agent-manager-delux/shared').ChatKeyRecord | null = null;
   private chatSettings: import('@agent-manager-delux/shared').ChatSettings | null = null;
   private subscriptions: SubscriptionsRecord | null = null;
@@ -193,19 +224,28 @@ export class MemoryStore implements Store {
       this.machineNames = snap.machineNames ?? {};
       this.lockLabels = snap.lockLabels ?? [];
       for (const e of snap.calendar ?? []) this.calendar.set(e.id, e);
+      for (const r of snap.retros ?? []) this.retros.set(r.id, r);
+      for (const t of snap.retroThemes ?? []) this.retroThemes.set(t.id, t);
       for (const a of snap.assets ?? []) this.assets.set(a.id, a);
       this.assetStorage = snap.assetStorage ?? null;
       for (const t of snap.testRuns ?? []) this.testRuns.set(t.id, t);
+      for (const r of snap.jevRuns ?? []) this.jevRuns.set(r.id, r);
+      this.jevSettings = snap.jevSettings ?? null;
       for (const [id, log] of Object.entries(snap.testLogs ?? {})) this.testLogs.set(id, log);
       for (const c of snap.testCases ?? []) this.testCases.set(c.id, c);
       for (const c of snap.connectorInventories ?? []) this.connectorInventories.set(c.id, c);
       for (const c of snap.connectorUse ?? []) this.connectorUse.set(c.id, c);
       for (const c of snap.connectorNotes ?? []) this.connectorNotes.set(c.id, c);
+      for (const a of snap.artifacts ?? []) this.artifacts.set(a.id, a);
       for (const c of snap.connectorInstalls ?? []) this.connectorInstalls.set(c.id, c);
       for (const r of snap.bottlenecks ?? []) this.bottlenecks.set(r.id, r);
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
+      this.steam = snap.steam ?? [];
+      this.youtube = snap.youtube ?? null;
+      this.epic = snap.epic ?? [];
       this.loopDrafts = snap.loopDrafts ?? [];
+      this.taskStarts = snap.taskStarts ?? [];
       this.chatKey = snap.chatKey ?? null;
       this.chatSettings = snap.chatSettings ?? null;
       this.subscriptions = snap.subscriptions ?? null;
@@ -254,19 +294,28 @@ export class MemoryStore implements Store {
       machineNames: this.machineNames,
       lockLabels: this.lockLabels,
       calendar: [...this.calendar.values()],
+      retros: [...this.retros.values()],
+      retroThemes: [...this.retroThemes.values()],
       assets: [...this.assets.values()],
       assetStorage: this.assetStorage,
       testRuns: [...this.testRuns.values()],
+      jevRuns: [...this.jevRuns.values()],
+      jevSettings: this.jevSettings,
       testLogs: Object.fromEntries(this.testLogs),
       testCases: [...this.testCases.values()],
       connectorInventories: [...this.connectorInventories.values()],
       connectorUse: [...this.connectorUse.values()],
       connectorNotes: [...this.connectorNotes.values()],
+      artifacts: [...this.artifacts.values()],
       connectorInstalls: [...this.connectorInstalls.values()],
       bottlenecks: [...this.bottlenecks.values()],
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
+      steam: this.steam,
+      youtube: this.youtube,
+      epic: this.epic,
       loopDrafts: this.loopDrafts,
+      taskStarts: this.taskStarts,
       chatKey: this.chatKey,
       chatSettings: this.chatSettings,
       subscriptions: this.subscriptions,
@@ -320,8 +369,12 @@ export class MemoryStore implements Store {
     );
   }
 
-  async listReportingEvents(since: string) {
-    return structuredClone(this.events.filter((e) => e.at >= since && isReportingEvent(e)));
+  async listReportingEvents(since: string, opts: { breakdowns?: boolean } = {}): Promise<ReportingEvent[]> {
+    return structuredClone(
+      this.events
+        .filter((e) => e.at >= since && isReportingEvent(e))
+        .map(({ breakdown, ...e }) => ({ ...e, effort: breakdown?.find((b) => b.effort)?.effort ?? null, ...(opts.breakdowns ? { breakdown } : {}) })),
+    );
   }
   async listUsageEvents(sessions: string[], since: string): Promise<UsageEvent[]> {
     return this.events
@@ -331,15 +384,18 @@ export class MemoryStore implements Store {
 
   async listWorkEvents(since: string): Promise<WorkEvent[]> {
     return this.events
-      .filter((e) => e.at >= since && (e.type === 'turn' || e.type === 'result'))
-      .map((e) => ({
-        agentId: e.agentId,
-        type: e.type as WorkEvent['type'],
-        at: e.at,
-        story: e.story ?? null,
-        ...(e.turn ? { startedAt: e.turn.startedAt, endedAt: e.turn.endedAt } : {}),
-        ...(e.result ? { title: e.result.title } : {}),
-      }));
+      .filter((e) => e.at >= since)
+      .flatMap((e): WorkEvent[] => {
+        const of = { agentId: e.agentId, at: e.at, story: e.story ?? null };
+        const out: WorkEvent[] = [];
+        if (e.type === 'turn' && e.turn) {
+          const { startedAt, endedAt, outcome, prompt, engines } = e.turn;
+          out.push({ ...of, type: 'turn', startedAt, endedAt, outcome, prompt: prompt?.slice(0, 400) ?? null, ...(engines ? { engines } : {}) });
+        }
+        if (e.type === 'result') out.push({ ...of, type: 'result', title: e.result?.title ?? null });
+        if (e.usage?.length) out.push({ ...of, type: 'usage', tokens: e.usage.reduce((sum, u) => sum + totalTokens(u), 0) });
+        return out;
+      });
   }
 
   async listResultEvents(sessions: string[], since: string): Promise<ResultEvent[]> {
@@ -414,12 +470,33 @@ export class MemoryStore implements Store {
     );
   }
 
-  async listReleaseNotes() {
+  async listOwnerNotes() {
     return structuredClone(
       [...this.feedback.values()]
         .map(feedbackFromStored)
-        .filter((f) => f.release)
+        .filter(isOwnerNote)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    );
+  }
+  async listFeedbackMentioning(text: string, limit: number) {
+    return structuredClone(
+      [...this.feedback.values()]
+        .map(feedbackFromStored)
+        .filter((f) => f.body?.includes(text))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, limit),
+    );
+  }
+  async listFeedbackAbout(project: string, key: string, limit: number) {
+    const p = project.trim().toLowerCase();
+    const k = key.trim().toLowerCase();
+    const isTask = (t: { project: string; key: string }) => t.project.toLowerCase() === p && t.key.toLowerCase() === k;
+    return structuredClone(
+      [...this.feedback.values()]
+        .map(feedbackFromStored)
+        .filter((f) => f.tasks?.some(isTask) || (f.holds && isTask(f.holds)) || (f.project?.toLowerCase() === p && `${f.title}\n${f.body ?? ''}`.toLowerCase().includes(k)))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, limit),
     );
   }
 
@@ -471,6 +548,11 @@ export class MemoryStore implements Store {
     this.taskCommits.set(doc.id, structuredClone(doc));
     this.save();
   }
+  async addTask(task: Task) {
+    if (this.tasks.has(task.id)) return false;
+    await this.putTask(task);
+    return true;
+  }
   async putTask(task: Task) {
     this.tasks.set(task.id, structuredClone(task));
     this.save();
@@ -487,6 +569,9 @@ export class MemoryStore implements Store {
     const open = new Set(['new', 'doing', 'blocked']);
     return (await this.listTasks(Number.MAX_SAFE_INTEGER)).filter((t) => (t.priority === 'high' || t.priority === 'extra-high') && open.has(t.status));
   }
+  async listTaskSteps(since: string) {
+    return [...this.tasks.values()].filter((t) => t.updatedAt >= since).map((t): TaskSteps => ({ id: t.id, steps: t.history.map(({ at, status }) => ({ at, status })) }));
+  }
   async listTaskTexts() {
     return [...this.tasks.values()].map(({ id, project, key, title, body, agentName, createdAt, group, note }): TaskText => ({ id, project, key, title, body, agentName, createdAt, group, note }));
   }
@@ -502,6 +587,12 @@ export class MemoryStore implements Store {
     this.taskProjects.set(project.id, structuredClone(project));
     this.save();
   }
+  async updateTaskProject(id: string, change: (current: TaskProject) => TaskProject | null) {
+    const current = this.taskProjects.get(id);
+    const next = current ? change(structuredClone(current)) : null;
+    if (next) await this.putTaskProject(next);
+    return next;
+  }
   async listTaskProjects() {
     return structuredClone([...this.taskProjects.values()]);
   }
@@ -515,6 +606,9 @@ export class MemoryStore implements Store {
   }
   async listLoops(limit: number) {
     return structuredClone([...this.loops.values()].slice(0, limit));
+  }
+  async listRunEngines() {
+    return [...this.loops.values()].flatMap((l) => l.runs).flatMap(({ agentId, startedAt, engines }) => (engines?.length ? [{ agentId, startedAt, engines }] : []));
   }
   async deleteLoop(id: string) {
     this.loops.delete(id);
@@ -591,6 +685,26 @@ export class MemoryStore implements Store {
     );
   }
 
+  async getJevSettings() {
+    return structuredClone(this.jevSettings);
+  }
+  async putJevSettings(settings: JevSettings) {
+    this.jevSettings = structuredClone(settings);
+    this.save();
+  }
+  async putJevRuns(runs: JevRun[]) {
+    for (const run of runs) this.jevRuns.set(run.id, structuredClone(run));
+    this.save();
+  }
+  async listJevRuns(since: string, limit: number) {
+    return structuredClone(
+      [...this.jevRuns.values()]
+        .filter((r) => r.at >= since)
+        .sort((a, b) => b.at.localeCompare(a.at))
+        .slice(0, limit),
+    );
+  }
+
   async putTestLog(id: string, log: string) {
     this.testLogs.set(id, log);
     this.save();
@@ -644,6 +758,13 @@ export class MemoryStore implements Store {
   }
   async listConnectorUse(since: string) {
     return structuredClone([...this.connectorUse.values()].filter((d) => d.day >= since));
+  }
+  async listArtifacts() {
+    return structuredClone([...this.artifacts.values()]);
+  }
+  async putArtifact(artifact: Artifact) {
+    this.artifacts.set(artifact.id, structuredClone(artifact));
+    this.save();
   }
   async listConnectorNotes() {
     return structuredClone([...this.connectorNotes.values()]);
@@ -702,6 +823,26 @@ export class MemoryStore implements Store {
     this.calendar.set(event.id, structuredClone(event));
     this.save();
   }
+  async getRetro(id: string) {
+    return structuredClone(this.retros.get(id) ?? null);
+  }
+  async putRetro(retro: Retro) {
+    this.retros.set(retro.id, structuredClone(retro));
+    this.save();
+  }
+  async listRetros(since: string) {
+    return structuredClone([...this.retros.values()].filter((r) => r.day >= since));
+  }
+  async getRetroThemes(id: string) {
+    return structuredClone(this.retroThemes.get(id) ?? null);
+  }
+  async putRetroThemes(themes: RetroThemes) {
+    this.retroThemes.set(themes.id, structuredClone(themes));
+    this.save();
+  }
+  async listRetroThemes(since: string) {
+    return structuredClone([...this.retroThemes.values()].filter((t) => t.day >= since));
+  }
   async listCalendarEvents() {
     return structuredClone([...this.calendar.values()]);
   }
@@ -734,11 +875,39 @@ export class MemoryStore implements Store {
     this.projectSettings = structuredClone(records);
     this.save();
   }
+  async getEpicRecords() {
+    return structuredClone(this.epic);
+  }
+  async putEpicRecords(records: EpicRecord[]) {
+    this.epic = structuredClone(records);
+    this.save();
+  }
+  async getYouTube() {
+    return structuredClone(this.youtube);
+  }
+  async putYouTube(record: YouTubeRecord) {
+    this.youtube = structuredClone(record);
+    this.save();
+  }
+  async getSteamRecords() {
+    return structuredClone(this.steam);
+  }
+  async putSteamRecords(records: SteamRecord[]) {
+    this.steam = structuredClone(records);
+    this.save();
+  }
   async getReleaseSettings() {
     return structuredClone(this.releaseSettings);
   }
   async putReleaseSettings(records: ReleaseSettingsRecord[]) {
     this.releaseSettings = structuredClone(records);
+    this.save();
+  }
+  async getTaskStarts() {
+    return structuredClone(this.taskStarts);
+  }
+  async putTaskStarts(starts: TaskStart[]) {
+    this.taskStarts = structuredClone(starts);
     this.save();
   }
   async getLoopDrafts() {

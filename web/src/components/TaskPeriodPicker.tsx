@@ -1,4 +1,4 @@
-// The Tasks tab's period: the presets (1 h to a year), and Custom, any length from 5 minutes to a
+// The Tasks tab's period: the presets (15 min to a year), and Custom, any length from 5 minutes to a
 // year, typed in minutes, hours or days. A custom period shows its length on its button; a click on
 // it opens the box again to change it. The board has All too: no period, every card.
 

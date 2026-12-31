@@ -10,6 +10,7 @@ import { api, DRIVE_CONNECT_URL } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
 import { LoadError, TableSkeleton } from './States';
+import { YouTubeSettings } from './YouTubeSettings';
 
 const load = (signal: AbortSignal) => api.assetStorage(signal);
 
@@ -81,7 +82,9 @@ function MoveFiles({ view, onDone }: { view: AssetStorageView; onDone: () => voi
   );
 }
 
-function DriveSetup({ view, onSaved }: { view: AssetStorageView; onSaved: (v: AssetStorageView) => void }) {
+/** Making the Google client that Drive and YouTube share, for whichever is set up first. */
+export function GoogleClientSetup({ view, onSaved, service }: { view: AssetStorageView; onSaved: (v: AssetStorageView) => void; service: 'drive' | 'youtube' }) {
+  const button = service === 'drive' ? 'Connect Google Drive' : 'Connect YouTube';
   const [clientId, setClientId] = useState(view.drive?.clientId ?? '');
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
@@ -90,7 +93,7 @@ function DriveSetup({ view, onSaved }: { view: AssetStorageView; onSaved: (v: As
     try {
       onSaved(await api.saveAssetStorage({ clientId, clientSecret: secret }));
       setSecret('');
-      notifySuccess('Saved. Now press Connect Google Drive.');
+      notifySuccess(`Saved. Now press ${button}.`);
     } catch (e) {
       notifyError(e, "Couldn't save the client");
     } finally {
@@ -102,7 +105,12 @@ function DriveSetup({ view, onSaved }: { view: AssetStorageView; onSaved: (v: As
       <List type="ordered" size="sm" spacing={4}>
         <List.Item>
           In <Anchor href="https://console.cloud.google.com/projectcreate" target="_blank">Google Cloud</Anchor>, make a project (free), and turn on the{' '}
-          <Anchor href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank">Google Drive API</Anchor> for it.
+          {service === 'drive' ? (
+            <Anchor href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank">Google Drive API</Anchor>
+          ) : (
+            <Anchor href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank">YouTube Data API v3</Anchor>
+          )}{' '}
+          for it.
         </List.Item>
         <List.Item>
           Set up the <Anchor href="https://console.cloud.google.com/auth/overview" target="_blank">OAuth consent screen</Anchor>: External, any app name, your email. On its Branding page, fill in the home page and privacy policy links with{' '}
@@ -117,7 +125,7 @@ function DriveSetup({ view, onSaved }: { view: AssetStorageView; onSaved: (v: As
             <CopyIcon value={view.redirectUri} label="Copy the redirect URI" />
           </Group>
         </List.Item>
-        <List.Item>Paste its client ID and secret here, save, and press Connect Google Drive.</List.Item>
+        <List.Item>Paste its client ID and secret here, save, and press {button}.</List.Item>
       </List>
       <Group align="flex-end" gap="sm" wrap="wrap">
         <TextInput label="Client ID" placeholder="1234-abc.apps.googleusercontent.com" value={clientId} onChange={(e) => setClientId(e.currentTarget.value)} w={360} />
@@ -133,8 +141,10 @@ function DriveSetup({ view, onSaved }: { view: AssetStorageView; onSaved: (v: As
         </Button>
       </Group>
       <Text size="xs" c="dimmed">
-        Google will say the app isn't verified: it's your own app. Choose Advanced, then go on to it. The manager asks for your whole Drive so files you put in its folder show
-        up too, but it only reads and changes that one folder.
+        Google will say the app isn't verified: it's your own app. Choose Advanced, then go on to it.{' '}
+        {service === 'drive'
+          ? 'The manager asks for your whole Drive so files you put in its folder show up too, but it only reads and changes that one folder.'
+          : "The manager asks to upload videos and to see your channel's name; it can't change or delete videos."}
       </Text>
     </Stack>
   );
@@ -279,7 +289,7 @@ export function AssetStorageSettings() {
                     <Text size="sm" fw={600}>
                       Set up Google Drive (once, about 5 minutes)
                     </Text>
-                    <DriveSetup view={v} onSaved={setView} />
+                    <GoogleClientSetup view={v} onSaved={setView} service="drive" />
                     {d?.clientId && d.hasSecret && (
                       <Button component="a" href={DRIVE_CONNECT_URL} leftSection={<IconBrandGoogleDrive size={16} />} style={{ alignSelf: 'flex-start' }}>
                         Connect Google Drive
@@ -292,6 +302,7 @@ export function AssetStorageSettings() {
           </Stack>
         </Paper>
       )}
+      <YouTubeSettings storage={v} onSaved={setView} />
     </>
   );
 }

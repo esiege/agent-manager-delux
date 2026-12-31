@@ -2,17 +2,19 @@
 // what to do when it changed or the runs come late. The person's cadence (set on the Loops tab, or
 // by asking an agent: loop set --asked) is the one in force: an agent's --every doesn't change it.
 
-import { cadenceFlag, formatCadence, type Loop, type LoopRunResponse } from '@agent-manager-delux/shared';
+import { cadenceFlag, formatCadence, loopEverySeconds, type Loop, type LoopRunResponse } from '@agent-manager-delux/shared';
 
 /** A gap as a cadence reads, to the minute: "59 min", "1 h 58 min". */
 const gapText = (seconds: number) => formatCadence(Math.max(60, Math.round(seconds / 60) * 60));
 
-export function cadenceNotice(loop: Pick<Loop, 'name' | 'cadenceSeconds' | 'cadenceBy' | 'cadenceChange'>, late?: LoopRunResponse['cadenceLate']): string {
+export function cadenceNotice(loop: Pick<Loop, 'name' | 'cadenceSeconds' | 'cadenceBy' | 'cadenceChange'> & Pick<Partial<Loop>, 'idleSlow'>, late?: LoopRunResponse['cadenceLate']): string {
   const quoted = `"${loop.name}"`;
   const seconds = loop.cadenceSeconds;
   if (!seconds) return `Cadence: not given yet, so the Loops tab can't show its timer. Say how often it runs:\n  agentctl loop set ${quoted} --every <5m|30m|1h|1d>`;
   const every = formatCadence(seconds);
   const flag = cadenceFlag(seconds);
+  const now = loopEverySeconds(loop)!;
+  if (now !== seconds) return `Cadence: every ${every} (${seconds} s), slowed to every ${formatCadence(now)} while it has nothing to do: schedule the next run ${formatCadence(now)} after this one, and every ${every} again as soon as a run has work.`;
   const lines = [
     loop.cadenceBy === 'owner' || loop.cadenceBy === 'auto'
       ? `Cadence: every ${every} (${seconds} s), ${loop.cadenceBy === 'auto' ? 'set on the Loops tab to follow how long its runs take' : 'set by the person'}. ` +

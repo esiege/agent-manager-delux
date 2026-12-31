@@ -32,12 +32,15 @@ import {
 } from '@mantine/core';
 import {
   IconArrowDownRight,
+  IconArrowsExchange,
   IconArrowUpRight,
   IconBook,
   IconBrain,
   IconCategory,
   IconChevronDown,
   IconChevronRight,
+  IconCoins,
+  IconGauge,
   IconDatabase,
   IconDeviceDesktop,
   IconFlame,
@@ -56,8 +59,10 @@ import { useComputers } from '../components/ComputerUsage';
 import { Computers } from '../components/Computers';
 import { LoopCosts } from '../components/LoopCosts';
 import { DataTable } from '../components/DataTable';
+import { TokenUsage } from '../components/TokenUsage';
 import { PageHeader } from '../components/PageHeader';
 import { ReviewExportButton } from '../components/ReviewExport';
+import { Jev } from '../components/Jev';
 import { SortTh, useTableSort, type TableSort } from '../components/SortTh';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { UpdatedAgo } from '../components/Time';
@@ -80,6 +85,7 @@ import {
 } from '../lib/reporting';
 import { useSortParam, useUrlState } from '../lib/urlState';
 import { usePolling } from '../lib/usePolling';
+import { Efficiency } from '../components/Efficiency';
 
 /** The page's period, in minutes: everything on the page covers the last this long. */
 const PERIODS = [
@@ -102,6 +108,8 @@ const DEFAULT_PERIOD = '43200';
  */
 const VIEWS = [
   { value: 'summary', label: 'Summary', icon: IconLayoutDashboard },
+  { value: 'efficiency', label: 'Efficiency', icon: IconGauge },
+  { value: 'tokens', label: 'Token usage', icon: IconCoins },
   { value: 'work', label: 'Kind of work', icon: IconCategory },
   { value: 'projects', label: 'Projects', icon: IconFolder },
   { value: 'models', label: 'Models', icon: IconBrain },
@@ -109,6 +117,7 @@ const VIEWS = [
   { value: 'stories', label: 'Stories', icon: IconBook },
   { value: 'manager', label: 'Delux', icon: IconPlug },
   { value: 'cache', label: 'Cache reads', icon: IconDatabase },
+  { value: 'jev', label: 'Jev', icon: IconArrowsExchange },
   { value: 'computers', label: 'Computers', icon: IconDeviceDesktop },
 ] as const satisfies readonly { value: string; label: string; icon: Icon }[];
 type View = (typeof VIEWS)[number]['value'];
@@ -904,7 +913,7 @@ function ManagerCost({ report, project }: { report: Report; project: string | nu
               note={
                 m.extraRequests
                   ? `made only to carry on after an agentctl call on its own: each read the conversation again, ${formatCount(m.extraTokens / m.extraRequests)} cache reads`
-                  : 'none counted yet. PCs count them once they run the newest agentctl (Update all PCs on the Keys tab).'
+                  : 'none counted yet. PCs count them once they run the newest agentctl (Update all PCs on the Instructions tab).'
               }
             />
           </SimpleGrid>
@@ -1267,22 +1276,25 @@ export function ReportingPage() {
               searchable
               w={200}
             />
-            <Tooltip
-              label="Tokens are known per model. Agent time, requests and finished work go by the model the agent is on now."
-              multiline
-              maw={300}
-              openDelay={400}
-            >
-              <Select
-                aria-label="Model"
-                placeholder="All models"
-                data={allModels}
-                value={model}
-                onChange={(value) => update({ model: value })}
-                clearable
-                w={200}
-              />
-            </Tooltip>
+            {/* Efficiency sets the models side by side; Jev is about who decided. */}
+            {view !== 'efficiency' && view !== 'jev' && (
+              <Tooltip
+                label="Tokens are known per model. Agent time, requests and finished work go by the model the agent is on now."
+                multiline
+                maw={300}
+                openDelay={400}
+              >
+                <Select
+                  aria-label="Model"
+                  placeholder="All models"
+                  data={allModels}
+                  value={model}
+                  onChange={(value) => update({ model: value })}
+                  clearable
+                  w={200}
+                />
+              </Tooltip>
+            )}
             <SegmentedControl
               aria-label="Period"
               data={PERIODS.map(({ value, label }) => ({ value, label }))}
@@ -1304,6 +1316,8 @@ export function ReportingPage() {
       </Tabs>
       {view === 'computers' ? (
         <ComputersView picked={params.get('pc')} onPick={(pc) => update({ pc })} />
+      ) : view === 'jev' ? (
+        <Jev project={project} minutes={minutes} period={period.text} />
       ) : (
         <>
           {view === 'summary' && (
@@ -1330,6 +1344,8 @@ export function ReportingPage() {
                   <TimeOverTime report={report} />
                 </>
               )}
+              {view === 'efficiency' && <Efficiency project={project} projects={allProjects} minutes={minutes} period={period.text} />}
+              {view === 'tokens' && <TokenUsage data={data} project={project} model={model} minutes={minutes} days={days} period={period.text} />}
               {view === 'work' && (
                 <>
                   <TimeByType report={report} />
