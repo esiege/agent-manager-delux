@@ -893,6 +893,12 @@ export class MemoryStore implements Store {
     this.youtube = structuredClone(record);
     this.save();
   }
+  async getSteamDoc<T>(name: string) {
+    return this.getYouTubeDoc<T>(`steam:${name}`);
+  }
+  async putSteamDoc(name: string, value: unknown) {
+    await this.putYouTubeDoc(`steam:${name}`, value);
+  }
   async getYouTubeDoc<T>(name: string) {
     return structuredClone((this.youtubeDocs[name] as T | undefined) ?? null);
   }

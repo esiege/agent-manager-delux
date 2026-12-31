@@ -104,6 +104,7 @@ import {
   type SteamPromoteInput,
   type SteamResponse,
   type SteamSettingsInput,
+  type SteamUploadStartInput,
   type JevResponse,
   type JevSettings,
   type JevSettingsInput,
@@ -376,6 +377,9 @@ export const api = {
   // The Steam changes carry a signal, so they're never kept offline: a promotion sent hours later could surprise players.
   saveSteamSettings: (input: SteamSettingsInput) => request<{ ok: true }>('/releases/steam/settings', { method: 'POST', body: input, signal: new AbortController().signal }),
   promoteSteam: (input: SteamPromoteInput) => request<SteamGameView>('/releases/steam/promote', { method: 'POST', body: input, signal: new AbortController().signal }),
+  startSteamUpload: (input: SteamUploadStartInput) => request<unknown>('/releases/steam/upload', { method: 'POST', body: input, signal: new AbortController().signal }),
+  stopSteamUpload: (game: string) => request<unknown>('/releases/steam/upload/stop', { method: 'POST', body: { game }, signal: new AbortController().signal }),
+  steamBranchMade: (game: string, run: string) => request<unknown>('/releases/steam/upload/branch-made', { method: 'POST', body: { game, run }, signal: new AbortController().signal }),
   stopSteamWait: (game: string) => request<SteamGameView>('/releases/steam/stop', { method: 'POST', body: { game }, signal: new AbortController().signal }),
   epic: (signal?: AbortSignal) => request<EpicResponse>('/releases/epic', { signal }),
   saveEpicSettings: (input: EpicSettingsInput) => request<{ ok: true }>('/releases/epic/settings', { method: 'POST', body: input, signal: new AbortController().signal }),

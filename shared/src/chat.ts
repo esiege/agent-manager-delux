@@ -263,7 +263,7 @@ export interface ChatConnectorChange extends ChatChangeBase {
 /** A change an answer proposes. */
 export type ChatChange = ChatLoopChange | ChatTaskChange | ChatConnectorChange | ChatSavingChange | ChatStoreChange;
 
-/** A game's release profile for a store (the Releases tab). Promotions aren't the chat's to turn on. */
+/** A game's release profile for a store (the Releases tab). Promotions, and starting an upload, aren't the chat's to do. */
 export interface ChatStoreChange extends ChatChangeBase {
   kind: 'store';
   title: string;

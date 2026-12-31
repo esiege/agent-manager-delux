@@ -1394,6 +1394,8 @@ export interface HeartbeatResponse extends WriteResponse<{ alive: number; stoppe
   approvals?: { askedAt: string };
   /** This PC has a folder of videos to list or a YouTube batch to upload: agentctl youtube run does it (only with messages on). */
   youtube?: true;
+  /** Uploads to Steam, or their checks, to open a window for: agentctl steam run <id> (only with messages on). */
+  steamRuns?: { id: string; name: string }[];
   /** Skills, plugins and MCP servers to add on this PC (the Connectors tab): agentctl adds them (only with messages on) and acks each. */
   connectorInstalls?: import('./connectors').ConnectorInstallOrder[];
   /** The owner asked the PCs to run this Claude Code version at least, and this one runs an older one. */

@@ -146,6 +146,29 @@ describe('setting a store up from the chat', () => {
     expect((await ctx.store.getSteamRecords())[0]).toMatchObject({ game: GAME, appId: 480, steamId: STEAM_ID, promotions: false });
   });
 
+  it('takes a whole upload profile, with no SteamID, and shows it back', async () => {
+    await ctx.store.putMachine({ machine: 'Grokkenberg', kind: 'claude-code', beatAt: clock.toISOString(), agentctl: { sha256: 'x', autoUpdate: true, messages: true } } as never);
+    const upload = {
+      name: 'Friends test',
+      depotId: '481',
+      machine: 'Grokkenberg',
+      package: 'Saved/Release/Windows',
+      build: 'v0.46.0 (abc1234)',
+      steps: [
+        { title: 'Check', kind: 'check', script: 'Scripts/up.ps1', says: ['READY {build}'] },
+        { title: 'Upload', kind: 'upload', script: 'Scripts/up.ps1', args: ['-Upload'], firstArgs: ['-First'], never: ['ERROR'] },
+      ],
+    };
+    reply = block({ store: 'steam', appId: 480, stagingBranch: 'friends-test', upload });
+    const a = await answer();
+    expect(prompts[0]).toContain('"kind": "check" | "preview" | "upload"');
+    expect((await apply(a)).status).toBe(200);
+    expect((await ctx.store.getSteamRecords())[0]).toMatchObject({ steamId: '', promotions: false, upload: { depotId: 481, machine: 'Grokkenberg' } });
+    reply = 'Done.';
+    await answer('Is the Steam profile set?');
+    expect(prompts.at(-1)).toContain('no build yet, so the next upload is the first');
+  });
+
   it('checks Steam on Apply when the key is set, and keeps promotions as the person has them', async () => {
     ctx.env.STEAM_PUBLISHER_KEY = 'A'.repeat(32);
     let betas: Record<string, unknown> = { public: { BuildID: 1 } };

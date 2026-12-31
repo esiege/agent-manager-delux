@@ -186,6 +186,8 @@ A game on Steam can have a staging branch and a production one. Agents upload ea
 
 A game on the Epic Games Store gets a panel too. Epic makes a build live only from its own portal, after a review, so **Release on Epic** walks you through that and then records what's live.
 
+A Steam profile can also hold the upload itself: the depot, the PC, the package folder, the one build it may upload, and the project's own PowerShell scripts to run in order. **Start upload** opens a window on that PC, which runs them, stops at the first failure, and lets Steam ask for your sign-in there; that sign-in is never read or kept. The panel then shows Steam's build ID and, after the first upload, what to do in Steamworks. Only you can start an upload; agents can start the steps before it (`agentctl steam check`). It needs no publisher key, but the PC needs messages on.
+
 The easiest way to set up either is to ask on the Chat tab: "Set up a Steam release profile". It guides you a step at a time and proposes the profile, which is saved when you click Apply.
 
 </details>

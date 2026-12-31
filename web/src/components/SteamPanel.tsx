@@ -12,6 +12,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
+import { SteamUploadPanel } from './SteamUploadPanel';
 import { RelativeTime } from './Time';
 
 const buildName = (b: { buildId: number; version?: string | null; release?: SteamBuild['release'] }) => b.release?.version ?? b.version ?? `build ${b.buildId}`;
@@ -41,13 +42,15 @@ function BuildBox({ label, build, color }: { label: string; build: SteamBuild | 
 
 type Ask = { kind: 'promote' | 'rollback'; buildId: number; name: string; known: boolean };
 
-function SteamCard({ view: v, onChanged }: { view: SteamGameView; onChanged: () => void }) {
+function SteamCard({ view: v, keySet, onChanged }: { view: SteamGameView; keySet: boolean; onChanged: () => void }) {
   const [ask, setAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const { game, promotions, stagingBranch } = v.config;
   const same = Boolean(v.staging && v.staging.buildId === v.production?.buildId);
   const last = v.history[0];
+  // Uploads need no key: with promotions off too, there's nothing to read from Steam and nothing wrong.
+  const uploadsOnly = Boolean(v.upload) && !keySet && !promotions && !v.pending;
 
   const run = async (work: () => Promise<SteamGameView>, done: (after: SteamGameView) => string, failed: string) => {
     setBusy(true);
@@ -82,7 +85,9 @@ function SteamCard({ view: v, onChanged }: { view: SteamGameView; onChanged: () 
           )}
         </Group>
 
-        {v.error ? (
+        {v.upload && <SteamUploadPanel config={v.config} view={v.upload} onChanged={onChanged} />}
+
+        {uploadsOnly ? null : v.error ? (
           <Alert color="red" variant="light" p="xs" icon={<IconAlertTriangle size={16} />} title="Can't read Steam">
             <Text size="sm">{v.error}</Text>
           </Alert>
@@ -218,7 +223,7 @@ export function SteamPanel({ data, game, onChanged }: { data: SteamResponse | un
   return (
     <Stack gap="sm" maw={960} mb="md">
       {shown.map((g) => (
-        <SteamCard key={g.config.game} view={g} onChanged={onChanged} />
+        <SteamCard key={g.config.game} view={g} keySet={data!.keySet} onChanged={onChanged} />
       ))}
     </Stack>
   );
