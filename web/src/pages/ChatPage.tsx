@@ -1610,7 +1610,7 @@ export function ChatPage() {
         <EmptyState title="No projects yet">Chat works with a project once one of its sessions reports here.</EmptyState>
       ) : (
         <div className="am-chat-columns">
-          {!narrow && threadList}
+          {!narrow && <div className="am-chat-list">{threadList}</div>}
           <Paper withBorder radius="md" className="am-chat-panel">
             <ThreadScroll id={thread?.id ?? null} sent={sentCount(thread, openThreadOutgoing)}>
               <Thread thread={thread} project={project} actions={actions} outgoing={openThreadOutgoing} />

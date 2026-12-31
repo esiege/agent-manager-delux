@@ -3456,24 +3456,42 @@ button.am-review-row:hover {
   }
 }
 
-/* Chat: the chats beside the open one, whose messages scroll on their own. */
+/* Chat: it fills the screen under the header, so the page stays put: the list of chats and the open
+   chat's messages each scroll on their own. */
+.am-chat-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--app-shell-header-height, 0px) - 2 * var(--app-shell-padding, 0px));
+  min-height: 420px;
+}
 .am-chat-columns {
   display: grid;
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
   gap: var(--mantine-spacing-md);
-  align-items: start;
+  min-height: 0;
+}
+.am-chat-list {
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
 }
 .am-chat-panel {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
 }
 .am-chat-scroll-wrap {
   position: relative;
+  flex: 1;
   min-height: 0;
 }
 .am-chat-scroll {
-  min-height: 240px;
-  max-height: calc(100vh - 300px);
+  height: 100%;
   overflow: hidden auto;
+  overscroll-behavior: contain;
 }
 .am-chat-latest {
   position: absolute;
@@ -3519,33 +3537,13 @@ button.am-review-row:hover {
   max-width: 18em;
 }
 
-/* Chat on a phone or a narrow window: it fills the screen under the header, so only the messages scroll. */
+/* Chat on a phone or a narrow window: the chats are in a drawer, so the open one has the whole width. */
 @media (max-width: 61.99em) {
   .am-chat-page {
-    display: flex;
-    flex-direction: column;
-    height: calc(100dvh - var(--app-shell-header-height, 0px) - 2 * var(--app-shell-padding, 0px));
     min-height: 320px;
   }
   .am-chat-columns {
-    display: flex;
-    flex: 1;
-    min-height: 0;
-    align-items: stretch;
-  }
-  .am-chat-panel {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-  }
-  .am-chat-scroll-wrap {
-    flex: 1;
-  }
-  .am-chat-scroll {
-    height: 100%;
-    min-height: 0;
-    max-height: none;
-    overscroll-behavior: contain;
+    grid-template-columns: minmax(0, 1fr);
   }
   .am-chat-bubble,
   .am-chat-steps {
