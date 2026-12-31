@@ -11,7 +11,6 @@ import {
   readSteamBuilds,
   releaseOfBuild,
   rollbackTarget,
-  stagingReleases,
   STEAM_HISTORY,
   STEAM_PRODUCTION_PRODUCT,
   STEAM_PUBLIC_BRANCH,
@@ -26,15 +25,14 @@ import {
 import { requireOwner, requireOwnerWrite } from '../auth';
 import { HttpError, ok, readJson, type Ctx, type Handler } from '../http';
 import { inAzure } from '../store';
-import { releaseId } from './releases';
+import { gameIn, putProduction, releasesOf } from './storeReleases';
 
 const STEAM_API = 'https://partner.steam-api.com';
 const TIMEOUT_MS = 10_000;
 const BUILDS_READ = 100;
-const MAX_RELEASES = 500;
 const fold = (s: string) => s.trim().toLowerCase();
 
-const keyOf = (ctx: Ctx) => ctx.env.STEAM_PUBLISHER_KEY?.trim() || null;
+export const keyOf = (ctx: Ctx) => ctx.env.STEAM_PUBLISHER_KEY?.trim() || null;
 /** Off Azure, STEAM_API_URL can point at a pretend Steam to try this out; the site ignores it. */
 const apiOf = (ctx: Ctx) => (!inAzure(ctx.env) && ctx.env.STEAM_API_URL) || STEAM_API;
 
@@ -109,7 +107,6 @@ async function change(ctx: Ctx, game: string, edit: (r: SteamRecord) => SteamRec
 }
 
 const recordOf = async (ctx: Ctx, game: string) => (await ctx.store.getSteamRecords()).find((r) => fold(r.game) === fold(game)) ?? null;
-const releasesOf = async (ctx: Ctx, game: string) => stagingReleases(await ctx.store.listReleases(MAX_RELEASES), game);
 
 function end(p: SteamPromotion, state: 'live' | 'stopped', at: string): (r: SteamRecord) => SteamRecord {
   return (r) => (r.pending?.id === p.id ? { ...r, pending: null, history: [{ ...p, state, endedAt: at }, ...r.history].slice(0, STEAM_HISTORY) } : r);
@@ -123,31 +120,17 @@ async function settle(ctx: Ctx, record: SteamRecord, live: Live, own: readonly R
   const shipped = p.kind === 'promote' ? (own.find((r) => r.version === p.version) ?? null) : null;
   if (shipped) {
     const before = own.find((r) => r.version === p.fromVersion) ?? null;
-    const { loop, ...rest } = shipped;
-    const id = releaseId(shipped.project, shipped.agentName, shipped.version, STEAM_PRODUCTION_PRODUCT);
-    const release: Release = {
-      ...rest,
-      id,
-      ...(loop ? { loop } : {}),
-      product: STEAM_PRODUCTION_PRODUCT,
-      type: 'game',
-      url: `https://store.steampowered.com/app/${record.appId}`,
-      links: [],
-      notes: changesBetween(own, before, shipped, LIMITS.releaseNotesLength).notes,
-      comment: `Steam build ${p.buildId}, promoted from ${record.stagingBranch}.`,
-      // Its pictures are stored under the staging release's id.
-      screenshots: [],
-      releasedAt: at,
-      createdAt: (await ctx.store.getRelease(id))?.createdAt ?? at,
-      updatedAt: at,
-    };
     // Before the promotion ends: if this fails, the next look tries again.
-    await ctx.store.putRelease(release);
+    await putProduction(ctx, own, shipped, before, {
+      product: STEAM_PRODUCTION_PRODUCT,
+      url: `https://store.steampowered.com/app/${record.appId}`,
+      comment: `Steam build ${p.buildId}, promoted from ${record.stagingBranch}.`,
+    });
   }
   return change(ctx, record.game, end(p, 'live', at));
 }
 
-async function view(ctx: Ctx, stored: SteamRecord): Promise<SteamGameView> {
+export async function steamView(ctx: Ctx, stored: SteamRecord): Promise<SteamGameView> {
   let record = stored;
   const base = { staging: null, production: null, previous: null, changes: null, changesCount: 0 };
   try {
@@ -186,15 +169,32 @@ export const listSteam: Handler = async (req, ctx) => {
   const records = await ctx.store.getSteamRecords();
   const games: SteamGameView[] = [];
   // One at a time: settling one writes the document they share.
-  for (const r of records) games.push(await view(ctx, r));
+  for (const r of records) games.push(await steamView(ctx, r));
   const body: SteamResponse = { keySet: Boolean(keyOf(ctx)), games };
   return ok(body);
 };
 
-function gameIn(raw: Record<string, unknown> | null): string {
-  const game = typeof raw?.game === 'string' ? raw.game.trim() : '';
-  if (!game || game.length > LIMITS.idLength) throw new HttpError(400, 'game is required: the project, as its releases name it');
-  return game;
+/**
+ * Sets a game up, keeping its promotions' history. Turning promotions on, or `check` with a key set,
+ * reads Steam first, so a wrong app or a missing branch is said now.
+ */
+export async function saveSteamProfile(ctx: Ctx, by: string, game: string, config: Omit<SteamConfig, 'game'>, check = false): Promise<void> {
+  const before = await recordOf(ctx, game);
+  const otherApp = before && before.appId !== config.appId;
+  if (before?.pending && (otherApp || before.stagingBranch !== config.stagingBranch))
+    throw new HttpError(409, 'A promotion is waiting: finish it or stop waiting first');
+  if (config.promotions || (check && keyOf(ctx))) await readSteam(ctx, { game, ...config });
+  const record: SteamRecord = {
+    game: before?.game ?? game,
+    ...config,
+    pending: before?.pending ?? null,
+    // Another app's builds are nothing to roll back to.
+    history: otherApp ? [] : (before?.history ?? []),
+    updatedAt: ctx.now().toISOString(),
+    updatedBy: by,
+  };
+  const others = (await ctx.store.getSteamRecords()).filter((r) => fold(r.game) !== fold(game));
+  await ctx.store.putSteamRecords([...others, record]);
 }
 
 /** POST /api/v1/releases/steam/settings: sets a game up, or removes it. Turning promotions on checks Steam first. */
@@ -211,21 +211,7 @@ export const saveSteamSettings: Handler = async (req, ctx) => {
   const checked = checkSteamConfig(raw!.config);
   if (!checked.ok) throw new HttpError(400, checked.error);
   const config = checked.value;
-  const otherApp = before && before.appId !== config.appId;
-  if (before?.pending && (otherApp || before.stagingBranch !== config.stagingBranch))
-    throw new HttpError(409, 'A promotion is waiting: finish it or stop waiting first');
-  if (config.promotions) await readSteam(ctx, { game, ...config });
-  const record: SteamRecord = {
-    game: before?.game ?? game,
-    ...config,
-    pending: before?.pending ?? null,
-    // Another app's builds are nothing to roll back to.
-    history: otherApp ? [] : (before?.history ?? []),
-    updatedAt: ctx.now().toISOString(),
-    updatedBy: owner.login,
-  };
-  const others = (await ctx.store.getSteamRecords()).filter((r) => fold(r.game) !== fold(game));
-  await ctx.store.putSteamRecords([...others, record]);
+  await saveSteamProfile(ctx, owner.login, game, config);
   return ok({ ok: true });
 };
 
@@ -315,7 +301,7 @@ export const promoteSteam: Handler = async (req, ctx) => {
       throw new HttpError(502, `Steam refused to make build ${target} live (result ${String(result).slice(0, 20)})`);
     }
   }
-  return ok(await view(ctx, (await recordOf(ctx, record.game))!));
+  return ok(await steamView(ctx, (await recordOf(ctx, record.game))!));
 };
 
 /** POST /api/v1/releases/steam/stop {"game"}: stops waiting. It can't take the request back from Steam. */
@@ -324,5 +310,5 @@ export const stopSteamWait: Handler = async (req, ctx) => {
   const game = gameIn(readJson(req, 4096) as Record<string, unknown> | null);
   const record = await recordOf(ctx, game);
   if (!record?.pending) throw new HttpError(404, 'Nothing is waiting for Steam');
-  return ok(await view(ctx, await change(ctx, game, end(record.pending, 'stopped', ctx.now().toISOString()))));
+  return ok(await steamView(ctx, await change(ctx, game, end(record.pending, 'stopped', ctx.now().toISOString()))));
 };

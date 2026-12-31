@@ -22,6 +22,7 @@ export * from './projectSettings';
 export * from './releaseSettings';
 export * from './incomingRelease';
 export * from './steam';
+export * from './epic';
 export * from './loopDraft';
 export * from './tasks';
 export * from './taskRating';

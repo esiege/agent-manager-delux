@@ -35,6 +35,7 @@ import {
   type ProjectSettingsRecord,
   type ReleaseSettingsRecord,
   type SteamRecord,
+  type EpicRecord,
   type SubscriptionsRecord,
   type SubscriptionHistory,
   type SignInRequest,
@@ -372,6 +373,9 @@ export interface Store {
   /** Games promoted on Steam, with what waits and what went live (steam.ts). */
   getSteamRecords(): Promise<SteamRecord[]>;
   putSteamRecords(records: SteamRecord[]): Promise<void>;
+  /** Games on the Epic Games Store, with the versions the owner said are live (epic.ts). */
+  getEpicRecords(): Promise<EpicRecord[]>;
+  putEpicRecords(records: EpicRecord[]): Promise<void>;
 
   /** New loops made on the Loops tab, newest first (loopDraft.ts). */
   getLoopDrafts(): Promise<LoopDraft[]>;

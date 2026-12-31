@@ -38,6 +38,7 @@ import {
   type ProjectSettingsRecord,
   type ReleaseSettingsRecord,
   type SteamRecord,
+  type EpicRecord,
   type SubscriptionsRecord,
   type SubscriptionHistory,
   type SignInRequest,
@@ -128,6 +129,7 @@ export interface Snapshot {
   projectSettings?: ProjectSettingsRecord[];
   releaseSettings?: ReleaseSettingsRecord[];
   steam?: SteamRecord[];
+  epic?: EpicRecord[];
   loopDrafts?: LoopDraft[];
   taskStarts?: TaskStart[];
   chatKey?: import('@agent-manager-delux/shared').ChatKeyRecord | null;
@@ -180,6 +182,7 @@ export class MemoryStore implements Store {
   private projectSettings: ProjectSettingsRecord[] = [];
   private releaseSettings: ReleaseSettingsRecord[] = [];
   private steam: SteamRecord[] = [];
+  private epic: EpicRecord[] = [];
   private loopDrafts: LoopDraft[] = [];
   private taskStarts: TaskStart[] = [];
   private chatKey: import('@agent-manager-delux/shared').ChatKeyRecord | null = null;
@@ -236,6 +239,7 @@ export class MemoryStore implements Store {
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
       this.steam = snap.steam ?? [];
+      this.epic = snap.epic ?? [];
       this.loopDrafts = snap.loopDrafts ?? [];
       this.taskStarts = snap.taskStarts ?? [];
       this.chatKey = snap.chatKey ?? null;
@@ -304,6 +308,7 @@ export class MemoryStore implements Store {
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
       steam: this.steam,
+      epic: this.epic,
       loopDrafts: this.loopDrafts,
       taskStarts: this.taskStarts,
       chatKey: this.chatKey,
@@ -858,6 +863,13 @@ export class MemoryStore implements Store {
   }
   async putProjectSettings(records: ProjectSettingsRecord[]) {
     this.projectSettings = structuredClone(records);
+    this.save();
+  }
+  async getEpicRecords() {
+    return structuredClone(this.epic);
+  }
+  async putEpicRecords(records: EpicRecord[]) {
+    this.epic = structuredClone(records);
     this.save();
   }
   async getSteamRecords() {

@@ -10,6 +10,8 @@ import type { Asset } from './assets';
 import type { Agent, Feedback, FeedbackMedia, Loop, Release } from './contract';
 import { RELEASE_TYPE_LABEL, releasedAtOf, releaseTypeOf } from './contract';
 import type { ReleaseRequest } from './releaseSettings';
+import { checkEpicConfig, type EpicConfig } from './epic';
+import { checkSteamConfig, type SteamConfig } from './steam';
 import { effectiveState } from './state';
 import { WORK_TYPES, type WorkType } from './contract';
 import { TASK_PRIORITIES, TASK_PRIORITY_LABEL, TASK_STATUSES, TASK_STATUS_LABEL, type TaskPoints, type TaskPriority, type TaskStatus, type TaskSummary, taskPointsOf } from './tasks';
@@ -120,7 +122,7 @@ export interface ChatMessage {
 
 // ---- Capabilities: what the chat may do beyond answering, each turned on in its settings ----
 
-export const CHAT_CAPABILITIES = ['loop-instructions', 'tasks', 'connectors'] as const;
+export const CHAT_CAPABILITIES = ['loop-instructions', 'tasks', 'connectors', 'stores'] as const;
 export type ChatCapability = (typeof CHAT_CAPABILITIES)[number];
 
 export const CHAT_CAPABILITY_INFO: Record<ChatCapability, { title: string; detail: string }> = {
@@ -139,9 +141,18 @@ export const CHAT_CAPABILITY_INFO: Record<ChatCapability, { title: string; detai
     detail:
       'When you ask for one, or the work needs one, the agent proposes a skill, a plugin or an MCP server to add, for this project or every session. Each shows under its answer; applied, it goes to the PCs (a project’s skill goes to its repo as a task). PCs add them only with messages on.',
   },
+  stores: {
+    title: 'Set up Steam and Epic releases',
+    detail:
+      'Ask it to set up a release profile for a game, and it guides you through it. The profile shows under its answer; nothing is saved until you apply it. It can’t release anything to players.',
+  },
 };
 
-/** The Chat tab's settings: the capabilities turned on (all off at first). */
+/** On until the person turns it off: it only answers someone who asks to set a store up, and nothing is saved until Apply. */
+const ON_AT_FIRST: readonly ChatCapability[] = ['stores'];
+export const chatCapabilityOn = (s: Pick<ChatSettings, 'capabilities'>, c: ChatCapability): boolean => s.capabilities[c] ?? ON_AT_FIRST.includes(c);
+
+/** The Chat tab's settings: the capabilities turned on or off (chatCapabilityOn says what one is before that). */
 export interface ChatSettings {
   capabilities: Partial<Record<ChatCapability, boolean>>;
   /**
@@ -246,7 +257,14 @@ export interface ChatConnectorChange extends ChatChangeBase {
 }
 
 /** A change an answer proposes. */
-export type ChatChange = ChatLoopChange | ChatTaskChange | ChatConnectorChange | ChatSavingChange;
+export type ChatChange = ChatLoopChange | ChatTaskChange | ChatConnectorChange | ChatSavingChange | ChatStoreChange;
+
+/** A game's release profile for a store (the Releases tab). Promotions aren't the chat's to turn on. */
+export interface ChatStoreChange extends ChatChangeBase {
+  kind: 'store';
+  title: string;
+  profile: ({ store: 'steam' } & Omit<SteamConfig, 'game' | 'promotions'>) | ({ store: 'epic' } & Omit<EpicConfig, 'game'>);
+}
 
 /** POST /api/v1/chat/change: the person applies or dismisses a proposed change. */
 export interface ChatChangeInput {
@@ -564,12 +582,12 @@ export function chatTagsIn(text: string): ChatTagMatch[] {
 
 // ---- Changes an answer proposes ----
 
-const CHANGE_START = /^\s*\[\[change:(loop-instructions|task|connector|saving)(?::(\[\[loop:[^\]\n]{1,120}\]\]|[^\]\n]{1,120}))?\]\]\s*$/;
+const CHANGE_START = /^\s*\[\[change:(loop-instructions|task|connector|saving|store)(?::(\[\[loop:[^\]\n]{1,120}\]\]|[^\]\n]{1,120}))?\]\]\s*$/;
 const CHANGE_END = /^\s*\[\[\/change\]\]\s*$/;
 const FENCE = /^\s*(```|~~~)[\w-]*\s*$/;
 
 export interface ChatChangeMatch {
-  kind: 'loop-instructions' | 'task' | 'connector' | 'saving';
+  kind: 'loop-instructions' | 'task' | 'connector' | 'saving' | 'store';
   /** For loop instructions: the loop's id or name, as the answer gave it. */
   arg: string;
   text: string;
@@ -637,6 +655,8 @@ export function chatChanges(found: ChatChangeMatch[], state: ChatState, can: Cha
   const tasks: ChatTaskChange[] = [];
   const connectors: ChatConnectorChange[] = [];
   const savings: string[] = [];
+  /** One for each store, the last given. */
+  const stores = new Map<string, ChatStoreChange>();
   const problems: string[] = [];
   for (const c of found) {
     if (c.kind === 'loop-instructions') {
@@ -657,6 +677,11 @@ export function chatChanges(found: ChatChangeMatch[], state: ChatState, can: Cha
       const k = chatConnectorChange(c.text, state, makeId);
       if (typeof k === 'string') problems.push(k);
       else connectors.push(k);
+    } else if (c.kind === 'store') {
+      if (!can.stores) continue;
+      const s = chatStoreChange(c.text, makeId);
+      if (typeof s === 'string') problems.push(s);
+      else stores.set(s.profile.store, s);
     } else if (c.kind === 'saving') {
       if (can.tasks) savings.push(c.text);
     } else {
@@ -673,12 +698,35 @@ export function chatChanges(found: ChatChangeMatch[], state: ChatState, can: Cha
     if (typeof s === 'string') problems.push(s);
     else cheaper.push(s);
   }
-  const changes = [...loops.values(), ...tasks, ...connectors, ...cheaper];
+  const changes = [...loops.values(), ...tasks, ...connectors, ...stores.values(), ...cheaper];
   if (changes.length > CHAT_LIMITS.changesPerAnswer) problems.push(`Only the first ${CHAT_LIMITS.changesPerAnswer} changes are shown`);
   return { changes: changes.slice(0, CHAT_LIMITS.changesPerAnswer), problems };
 }
 
 const oneOf = <T>(list: readonly T[], v: unknown): v is T => list.includes(v as T);
+
+/** A store block's JSON as a change, or why it can't be one. */
+function chatStoreChange(text: string, makeId: () => string): ChatStoreChange | string {
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return 'A release profile wasn’t valid JSON';
+  }
+  if (raw?.store === 'steam') {
+    // Models write the app ID as text as often as not. The SteamID must be text: as a number it loses digits.
+    const checked = checkSteamConfig({ ...raw, appId: Number(raw.appId), promotions: false });
+    if (!checked.ok) return `The Steam profile couldn’t be read (${checked.error})`;
+    const { promotions: _, ...value } = checked.value;
+    return { id: makeId(), kind: 'store', title: 'Steam release profile', profile: { store: 'steam', ...value }, status: 'proposed' };
+  }
+  if (raw?.store === 'epic') {
+    const checked = checkEpicConfig(raw);
+    if (!checked.ok) return `The Epic profile couldn’t be read (${checked.error})`;
+    return { id: makeId(), kind: 'store', title: 'Epic release profile', profile: { store: 'epic', ...checked.value }, status: 'proposed' };
+  }
+  return 'A release profile was for a store the manager doesn’t know';
+}
 
 /** A connector block's JSON as a change, or why it can't be one. "forProject": false makes it for every session. */
 function chatConnectorChange(text: string, state: ChatState, makeId: () => string): ChatConnectorChange | string {

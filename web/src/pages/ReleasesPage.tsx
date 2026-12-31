@@ -15,11 +15,12 @@
 // Incoming releases, above the list: the ones asked for with Request one now that haven't gone out,
 // with when each should be out (IncomingReleases.tsx).
 // Steam, above those: what's on staging and what players have, with Promote to production
-// (SteamPanel.tsx), for the games set up in Steam settings (SteamSettings.tsx).
+// (SteamPanel.tsx), for the games set up in Steam settings (SteamSettings.tsx) or in the chat; and the
+// same for Epic, where the person releases from Epic's own portal (EpicPanel.tsx).
 // Change notes link the tasks they name ("1020: UFOs only in Las Vegas", "T-12") that are on the
 // project's board, with the task's status and title on hover.
 
-import { TASK_STATUS_LABEL, feedbackReleases, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type Feedback, type FeedbackMedia, type FeedbackRelease, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type SteamResponse, type TaskSummary } from '@agent-manager-delux/shared';
+import { TASK_STATUS_LABEL, feedbackReleases, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type EpicResponse, type Feedback, type FeedbackMedia, type FeedbackRelease, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type SteamResponse, type TaskSummary } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, Select, Stack, Switch, Text, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
 import { IconBrandSteam, IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconSettings, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -28,6 +29,7 @@ import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { MediaStrip } from '../components/FeedbackCard';
 import { taskLinkKey } from '../components/FeedbackProgress';
+import { EpicPanel } from '../components/EpicPanel';
 import { FilterBar } from '../components/FilterBar';
 import { IncomingReleases } from '../components/IncomingReleases';
 import { notesByStatus, OwnerNotes } from '../components/OwnerNotes';
@@ -52,6 +54,7 @@ const FOLD_LINES = 14;
 const loadReleases = (signal: AbortSignal) => api.releases(signal, { tasks: true });
 const loadNotes = (signal: AbortSignal) => api.releaseNotes(signal);
 const loadIncoming = (signal: AbortSignal) => api.incomingReleases(signal);
+const loadEpic = (signal: AbortSignal) => api.epic(signal);
 const loadSteam = (signal: AbortSignal) => api.steam(signal);
 
 const projectOf = (r: Release) => r.project ?? r.agentName;
@@ -413,6 +416,7 @@ export function ReleasesPage() {
   const { data, error, updatedAt, refresh } = usePolling<ReleasesResponse>('releases', loadReleases, { intervalMs: POLL_MS });
   const notesPoll = usePolling<ReleaseNotesListResponse>('release-notes', loadNotes, { intervalMs: POLL_MS });
   const incomingPoll = usePolling<IncomingReleasesResponse>('releases-incoming', loadIncoming, { intervalMs: POLL_MS });
+  const epicPoll = usePolling<EpicResponse>('releases-epic', loadEpic, { intervalMs: POLL_MS });
   const steamPoll = usePolling<SteamResponse>('releases-steam', loadSteam, { intervalMs: POLL_MS });
   const { params, update } = useUrlState();
   const focusId = params.get('id');
@@ -521,6 +525,14 @@ export function ReleasesPage() {
         game={game}
         onChanged={() => {
           steamPoll.refresh();
+          refresh();
+        }}
+      />
+      <EpicPanel
+        data={epicPoll.data}
+        game={game}
+        onChanged={() => {
+          epicPoll.refresh();
           refresh();
         }}
       />

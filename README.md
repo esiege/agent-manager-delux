@@ -184,6 +184,10 @@ Release settings set when each project releases and how its version goes up. Rel
 
 A game on Steam can have a staging branch and a production one. Agents upload each build and set it live on staging; the Steam panel shows which version is on each, and what players would get. **Promote to production** makes that same build live for everyone, with no rebuild, and **Roll back** puts the one before it back. For a game that's out, Steam asks you to approve it on your phone. To set it up, run `./scripts/set-steam-key.ps1` with a Steam publisher key, then open Steam settings on the tab. Only you can promote: agents' keys can't.
 
+A game on the Epic Games Store gets a panel too. Epic makes a build live only from its own portal, after a review, so **Release on Epic** walks you through that and then records what's live.
+
+The easiest way to set up either is to ask on the Chat tab: "Set up a Steam release profile". It guides you a step at a time and proposes the profile, which is saved when you click Apply.
+
 </details>
 
 <details>

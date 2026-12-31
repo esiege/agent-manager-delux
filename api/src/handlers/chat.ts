@@ -19,6 +19,7 @@ import {
   CHAT_WHERE,
   chatChanges,
   chatChangesIn,
+  chatCapabilityOn,
   chatWaiting,
   clipSteps,
   type ChatStep,
@@ -76,6 +77,8 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { HttpError, ok, query, readJson, type Ctx, type Handler } from '../http';
+import { saveEpicProfile } from './epic';
+import { keyOf, saveSteamProfile, steamView } from './steam';
 import { dropMedia, looksLike, receiveFile, serveMedia } from './feedback';
 import { withInstructions } from './loops';
 import { createConnectorInstall } from './connectors';
@@ -497,7 +500,7 @@ export async function chatSettings(ctx: Ctx): Promise<ChatSettings> {
 }
 
 /** Whether a capability is on: tasks are also on while "Auto-add tasks" is. */
-const can = (s: ChatSettings, c: ChatCapability) => s.capabilities[c] === true || (c === 'tasks' && s.autoTasks === true);
+const can = (s: ChatSettings, c: ChatCapability) => chatCapabilityOn(s, c) || (c === 'tasks' && s.autoTasks === true);
 const capabilitiesOn = (s: ChatSettings) => Object.fromEntries(CHAT_CAPABILITIES.map((c) => [c, can(s, c)])) as Record<ChatCapability, boolean>;
 
 /** POST /api/v1/chat/settings {"capabilities":{...},"autoTasks":bool}: turns capabilities, or "Auto-add tasks", on or off. */
@@ -521,13 +524,45 @@ export const setChatSettings: Handler = async (req, ctx) => {
   return ok({ settings });
 };
 
+/**
+ * Whether the talk is about setting up a store. Only then does the prompt carry the guide and what's
+ * live, which asks Steam: other chats don't pay for either.
+ */
+const aboutStores = (s: ChatSettings, thread: Pick<ChatThread, 'messages'>, question: Pick<ChatMessage, 'text'>): boolean =>
+  can(s, 'stores') && [question, ...thread.messages.slice(-HISTORY)].some((m) => /\b(steam|steamworks|epic|release profile)\b/i.test(m.text));
+
 /** The state, in Markdown, for the prompt: with each loop's whole instructions when the chat may change them. */
-async function promptFacts(ctx: Ctx, project: string, settings: ChatSettings, at: number): Promise<string> {
+async function promptFacts(ctx: Ctx, project: string, settings: ChatSettings, at: number, stores: boolean): Promise<string> {
   const state = await chatState(ctx, project);
   const facts = chatFacts(state, at);
   const withLoops = can(settings, 'loop-instructions') ? `${facts}\n\n${chatLoopInstructions(state)}` : facts;
   const withConnectors = can(settings, 'connectors') ? `${withLoops}\n\n${await connectorFacts(ctx, project)}` : withLoops;
-  return maskSecrets(withConnectors);
+  const withStores = stores ? `${withConnectors}\n\n${await storeFacts(ctx, project)}` : withConnectors;
+  return maskSecrets(withStores);
+}
+
+/** The project's Steam and Epic profiles as they stand, so the chat asks only for what's missing. */
+async function storeFacts(ctx: Ctx, project: string): Promise<string> {
+  try {
+    const mine = (r: { game: string }) => fold(r.game) === fold(project);
+    const [steam, epic] = await Promise.all([ctx.store.getSteamRecords(), ctx.store.getEpicRecords()]);
+    const s = steam.find(mine);
+    const e = epic.find(mine);
+    const lines = ['### Store releases (Steam and Epic, on the Releases tab)', `- Steam publisher key: ${keyOf(ctx) ? 'set' : 'not set yet'}`];
+    if (s) {
+      const v = keyOf(ctx) ? await steamView(ctx, s) : null;
+      lines.push(`- Steam profile: app ${s.appId}, staging branch ${s.stagingBranch}, approving SteamID ${s.steamId}, promotions ${s.promotions ? 'on' : 'off'}`);
+      if (v?.error) lines.push(`- Steam can't be read: ${v.error}`);
+      else if (v) {
+        const name = (b: typeof v.staging) => (b ? (b.release?.version ?? `build ${b.buildId}`) : 'nothing');
+        lines.push(`- Live on Steam: staging has ${name(v.staging)}, players have ${name(v.production)}${v.pending ? '; a promotion is waiting for approval' : ''}`);
+      }
+    } else lines.push('- Steam profile: none');
+    lines.push(e ? `- Epic profile: portal ${e.portalUrl}, store page ${e.storeUrl ?? 'none yet'}, live version ${e.history[0]?.version ?? 'none marked yet'}` : '- Epic profile: none');
+    return lines.join('\n');
+  } catch {
+    return '### Store releases\n(unknown)';
+  }
 }
 
 /** What the PCs and the project already have, so the chat proposes only what's missing. */
@@ -624,7 +659,7 @@ async function applySaving(ctx: Ctx, project: string, change: ChatSavingChange, 
 const installMade = new Map<string, string>();
 
 /** Applies one change (a loop's new instructions, or a task's); the key of a task it made. Throws why it can't. */
-async function applyChange(ctx: Ctx, project: string, change: ChatChange, at: string): Promise<string | null> {
+async function applyChange(ctx: Ctx, project: string, change: ChatChange, at: string, by: string): Promise<string | null> {
   if (change.kind === 'loop-instructions') {
     const loop = await ctx.store.getLoop(change.loop);
     if (!loop) throw new HttpError(404, `The loop ${change.loopName} is gone`);
@@ -638,6 +673,18 @@ async function applyChange(ctx: Ctx, project: string, change: ChatChange, at: st
     const install = await createConnectorInstall(ctx, { spec: change.spec, project: change.project }, 'chat');
     installMade.set(change.id, install.id);
     return install.task;
+  }
+  if (change.kind === 'store') {
+    if (change.profile.store === 'epic') {
+      const { store: _, ...config } = change.profile;
+      await saveEpicProfile(ctx, by, project, config);
+    } else {
+      const { store: _, ...config } = change.profile;
+      // Promotions stay as the person has them, and start off for a new app.
+      const before = (await ctx.store.getSteamRecords()).find((r) => fold(r.game) === fold(project));
+      await saveSteamProfile(ctx, by, project, { ...config, promotions: before?.appId === config.appId && before.promotions }, true);
+    }
+    return null;
   }
   if (change.kind === 'saving') {
     await applySaving(ctx, project, change, at);
@@ -675,7 +722,7 @@ export const actOnChatChange: Handler = async (req, ctx) => {
     let created: string | null = null;
     if (input.action === 'apply') {
       try {
-        created = await applyChange(ctx, found.project, change, at);
+        created = await applyChange(ctx, found.project, change, at, owner.login);
       } catch (e) {
         if (!all) throw e;
         failed.push({ change: change.id, title: change.kind === 'loop-instructions' ? change.loopName : change.title, reason: (e as Error).message });
@@ -1209,7 +1256,7 @@ export const answerCloud: Handler = async (req, ctx) => {
   else {
     const settings = await chatSettings(ctx);
     const extra = await questionContext(ctx, found.project, asks.thread, question);
-    const facts = (await promptFacts(ctx, found.project, settings, started.getTime())) + extra.text;
+    const facts = (await promptFacts(ctx, found.project, settings, started.getTime(), aboutStores(settings, asks.thread, question))) + extra.text;
     const { pictures, note } = await cloudPictures(ctx, extra.pictures);
     const soFar = throttledText((now) => {
       const { text, steps } = JSON.parse(now) as { text: string; steps: ChatStep[] };
@@ -1295,7 +1342,7 @@ const changesNote = (m: ChatMessage) =>
       if (c.kind === 'saving') {
         return `\n(You offered a cheaper way for ${c.key ? `[[task:${c.key}]]` : `"${c.taskTitle}"`}, "${c.title}", effort ${c.from} to ${c.to}: ${c.status === 'applied' ? 'the person picked it, and the task says so' : 'not picked'}.)`;
       }
-      const what = c.kind === 'connector' ? `adding ${c.title}${c.project ? ` to ${c.project}` : ' for every session'}` : c.kind === 'loop-instructions' ? `new instructions for [[loop:${c.loop}]]` : c.key ? `a change to [[task:${c.key}]]${c.fields.points ? `, its effort from ${c.before?.points ?? 'none'} to ${c.fields.points}` : ''}` : `a new task, "${c.title}"${c.fields.points ? `, effort ${c.fields.points}` : ''}${c.created ? ` (now [[task:${c.created}]])` : ''}`;
+      const what = c.kind === 'store' ? `a ${c.title}` : c.kind === 'connector' ? `adding ${c.title}${c.project ? ` to ${c.project}` : ' for every session'}` : c.kind === 'loop-instructions' ? `new instructions for [[loop:${c.loop}]]` : c.key ? `a change to [[task:${c.key}]]${c.fields.points ? `, its effort from ${c.before?.points ?? 'none'} to ${c.fields.points}` : ''}` : `a new task, "${c.title}"${c.fields.points ? `, effort ${c.fields.points}` : ''}${c.created ? ` (now [[task:${c.created}]])` : ''}`;
       return `\n(You proposed ${what}: ${c.status === 'proposed' ? 'not applied yet' : c.status}.)`;
     })
     .join('');
@@ -1349,6 +1396,27 @@ const CONNECTORS_RULE =
   `Add "forProject": false for one every session on the PCs should have; by default it's for this project (a skill goes into its repo by a task). ` +
   `Name only plugins and packages you know exist. Each is added only when the person clicks Apply: say it's ready to apply, not that it's done.`;
 
+/** Guides the person through a store's release profile, a step at a time. */
+const STORES_RULE =
+  `- You may set up a release profile for Steam or the Epic Games Store (the panels on the Releases tab). When the person asks for one, guide them: one step a message, ` +
+  `say where to click, and wait for their answer. Skip what "Store releases" below shows is done. If they didn't say which store, ask. You can't see or do anything in Steam or Epic yourself.\n` +
+  `  Steam, in order: (1) the app ID, the number in its store or Steamworks address; (2) in Steamworks, under SteamPipe, Builds: a branch named staging with a password; ` +
+  `(3) the publisher key: in Steamworks, Users & Permissions, Manage Groups, a Web API key, then they run ./scripts/set-steam-key.ps1 in the Agent Manager Delux repo, which asks for it; ` +
+  `(4) the SteamID (17 digits, starting 7656119) of the account that approves releases on its phone, which needs the Edit App and Publish permissions. ` +
+  `The key isn't needed to save the profile, only to promote. Then end your answer with a block: a line [[change:store]], ` +
+  `{"store": "steam", "appId": 480, "steamId": "<17 digits, in quotes>", "stagingBranch": "staging"}, and a line [[/change]]. ` +
+  `Once it's applied, tell them to open Steam settings on the Releases tab and turn on Allow promotions: that's theirs to do, never yours. ` +
+  `A build then goes to players with Promote to production.\n` +
+  `  Epic, in order: (1) the game's page in the Dev Portal, a link starting https://dev.epicgames.com/; (2) its store page, starting https://store.epicgames.com/, if it has one yet. ` +
+  `The block's JSON: {"store": "epic", "portalUrl": "...", "storeUrl": "..." or null}. ` +
+  `Say plainly that Epic has no one-click promote: they push a build to Stage in its portal, Epic's team reviews it, they push it to Live, and then they mark it live on the Releases tab.\n` +
+  `  Never ask for a key, secret or password, in chat or in a block. If they paste one, don't repeat it: tell them to revoke it and make a new one. ` +
+  `Use only values they gave you or that are listed below: never make one up.\n` +
+  `  The game's agents need an upload step too. Steam: upload each build with SteamPipe, set it live on the staging branch, and put the release's exact version in the build's description. ` +
+  `Epic: upload with BuildPatchTool to the Dev sandbox, with the release's exact version as BuildVersion, and its client secret in an environment variable on the build PC. ` +
+  `When the profile is proposed, add a task for that if you may add tasks and none is there; otherwise offer the text for one.\n` +
+  `  The profile is saved only when the person clicks Apply: say it's ready to apply, not that it's done.`;
+
 /** For a capability that's off: what to say when the person asks for it. */
 const OFF_RULE = (what: string, setting: string) =>
   `- If the person asks you to ${what}, say you can once they turn on "${setting}" in Settings on the Chat tab, then ask again.`;
@@ -1359,29 +1427,32 @@ const NO_TOOLS_RULE =
 const tasksRule = (s: ChatSettings) => (s.autoTasks ? AUTO_TASKS_RULE : can(s, 'tasks') ? TASKS_RULE : '');
 
 /** The rules a chat answers by: with a line for each capability, on or off. */
-function chatRules(cloud: boolean, settings: ChatSettings): string {
+function chatRules(cloud: boolean, settings: ChatSettings, stores: boolean): string {
   const lines = [cloud ? CLOUD_RULES : RULES];
   lines.push(can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : OFF_RULE("change a loop's instructions", CHAT_CAPABILITY_INFO['loop-instructions'].title));
   lines.push(tasksRule(settings) || OFF_RULE('add or change tasks', CHAT_CAPABILITY_INFO.tasks.title));
   lines.push(EFFORT_RULE);
   if (tasksRule(settings)) lines.push(SAVING_RULE);
   lines.push(can(settings, 'connectors') ? CONNECTORS_RULE : OFF_RULE('add a skill, a plugin or an MCP server', CHAT_CAPABILITY_INFO.connectors.title));
+  if (stores) lines.push(STORES_RULE);
+  else if (!can(settings, 'stores')) lines.push(OFF_RULE('set up a Steam or Epic release profile', CHAT_CAPABILITY_INFO.stores.title));
   if (CHAT_CAPABILITIES.some((c) => can(settings, c))) lines.push(NO_TOOLS_RULE);
   return lines.join('\n');
 }
 
 /** The rules for the capabilities on, for a resumed session (it had the rules from its start, maybe with others on). */
-function capabilityRules(settings: ChatSettings): string {
-  const lines = [can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : '', tasksRule(settings), tasksRule(settings) && `${EFFORT_RULE}\n${SAVING_RULE}`, can(settings, 'connectors') ? CONNECTORS_RULE : ''].filter(Boolean);
+function capabilityRules(settings: ChatSettings, stores: boolean): string {
+  const lines = [can(settings, 'loop-instructions') ? LOOP_INSTRUCTIONS_RULE : '', tasksRule(settings), tasksRule(settings) && `${EFFORT_RULE}\n${SAVING_RULE}`, can(settings, 'connectors') ? CONNECTORS_RULE : '', stores ? STORES_RULE : ''].filter(Boolean);
   return lines.length ? `## Rules now (these replace any earlier ones about changes)\n${[...lines, NO_TOOLS_RULE].join('\n')}\n\n` : '';
 }
 
 /** What the session is asked: who it is, the rules, the state now, the thread so far (new sessions only) and the question. */
 export function chatPrompt(project: string, thread: ChatThread, question: ChatMessage, facts: string, resumed: boolean, at: string, cloud = false, settings: ChatSettings = CHAT_SETTINGS_DEFAULT): string {
   const state = `## The manager's state of ${project} now (${at.slice(0, 16).replace('T', ' ')} UTC)\n${facts}`;
+  const stores = aboutStores(settings, thread, question);
   // A resumed session has the rules from its start: those turned on since come again.
   const pics = cloud ? ': they come with this message' : ': agentctl adds where they are, below';
-  if (resumed) return `${capabilityRules(settings)}${state}\n\n## The person's next question\n${withPictures(question, pics)}`;
+  if (resumed) return `${capabilityRules(settings, stores)}${state}\n\n## The person's next question\n${withPictures(question, pics)}`;
   const earlier = thread.messages.filter((m) => m.id !== question.id).slice(-HISTORY);
   const history = earlier.length
     ? `\n\n## The chat so far\n${earlier.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${withPictures(m, ', which you saw then')}${changesNote(m)}`).join('\n\n')}`
@@ -1391,7 +1462,7 @@ export function chatPrompt(project: string, thread: ChatThread, question: ChatMe
     `where they follow the AI agents (Claude Code sessions, some running as loops) that work on their projects, the tasks those work from, ` +
     `and the questions agents ask them (feedback requests). You are none of those agents. ` +
     (cloud ? `You run in the cloud, away from the project's files.\n\n` : `You are in the project's folder.\n\n`) +
-    `## Rules\n${chatRules(cloud, settings)}\n\n${state}${history}\n\n## The person's question\n${withPictures(question, pics)}`
+    `## Rules\n${chatRules(cloud, settings, stores)}\n\n${state}${history}\n\n## The person's question\n${withPictures(question, pics)}`
   );
 }
 
@@ -1415,7 +1486,7 @@ export const chatJob: Handler = async (req, ctx) => {
   const { question } = asks;
   const settings = await chatSettings(ctx);
   const extra = await questionContext(ctx, found.project, asks.thread, question);
-  const facts = (await promptFacts(ctx, found.project, settings, ctx.now().getTime())) + extra.text;
+  const facts = (await promptFacts(ctx, found.project, settings, ctx.now().getTime(), aboutStores(settings, asks.thread, question))) + extra.text;
   const pictures = extra.pictures.map(({ stored: _s, ...p }) => p);
   const body: ChatJob = {
     prompt: chatPrompt(found.project, asks.thread, question, facts, resume !== null, ctx.now().toISOString(), false, settings),

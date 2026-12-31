@@ -23,6 +23,8 @@ import {
   type ChatCapability,
   type ChatChange,
   type ChatConnectorChange,
+  type ChatStoreChange,
+  chatCapabilityOn,
   skillFile,
   type ChatLoopChange,
   type ChatSavingChange,
@@ -124,7 +126,10 @@ const WHERE_HELP: Record<ChatWhere, string> = {
 /** Says so when a message is past what the manager takes; it stays in the box, never cut. */
 function tooLong(text: string): boolean {
   if (text.length <= CHAT_LIMITS.questionLength) return false;
-  notifyError(new Error(`It’s ${text.length.toLocaleString()} characters; a message can be ${CHAT_LIMITS.questionLength.toLocaleString()}. Send it in parts.`), 'Too long for one message');
+  notifyError(
+    new Error(`It’s ${text.length.toLocaleString()} characters; a message can be ${CHAT_LIMITS.questionLength.toLocaleString()}. Send it in parts.`),
+    'Too long for one message',
+  );
   return true;
 }
 
@@ -201,14 +206,14 @@ function SettingsModal({
       <Stack gap="sm">
         <Title order={5}>Capabilities</Title>
         <Text size="sm" c="dimmed">
-          What the chat may do beyond answering, for every project. Off at first.
+          What the chat may do beyond answering, for every project.
         </Text>
         {CHAT_CAPABILITIES.map((c) => (
           <Switch
             key={c}
             label={CHAT_CAPABILITY_INFO[c].title}
             description={CHAT_CAPABILITY_INFO[c].detail}
-            checked={mine[c] ?? settings?.capabilities[c] === true}
+            checked={mine[c] ?? (settings ? chatCapabilityOn(settings, c) : false)}
             disabled={!settings}
             styles={{ track: { cursor: 'pointer' }, label: { cursor: 'pointer' } }}
             onChange={(e) => void toggle(c, e.currentTarget.checked)}
@@ -526,6 +531,41 @@ function AllChanges({ message, thread, project, onChanged }: { message: ChatMess
   );
 }
 
+/** A proposed release profile for a store: what would be saved. */
+function StoreChangeBody({ change }: { change: ChatStoreChange }) {
+  const p = change.profile;
+  const rows =
+    p.store === 'steam'
+      ? [
+          ['App ID', String(p.appId)],
+          ['Staging branch', p.stagingBranch],
+          ['Approving SteamID', p.steamId],
+        ]
+      : [
+          ['Dev Portal page', p.portalUrl],
+          ['Store page', p.storeUrl ?? 'None yet'],
+        ];
+  return (
+    <Stack gap={4}>
+      {rows.map(([label, value]) => (
+        <Text key={label} size="sm" style={{ overflowWrap: 'anywhere' }}>
+          <Text span c="dimmed" size="sm">
+            {label}:
+          </Text>{' '}
+          {value}
+        </Text>
+      ))}
+      <Text size="xs" c="dimmed">
+        Saving this releases nothing. It shows on the{' '}
+        <Anchor component={Link} to="/releases" size="xs">
+          Releases tab
+        </Anchor>
+        {p.store === 'steam' ? ', where you turn promotions on.' : '.'}
+      </Text>
+    </Stack>
+  );
+}
+
 /** A proposed skill, plugin or MCP server: what it is and where it goes. */
 function ConnectorChangeBody({ change }: { change: ChatConnectorChange }) {
   const s = change.spec;
@@ -561,7 +601,19 @@ function ConnectorChangeBody({ change }: { change: ChatConnectorChange }) {
 }
 
 /** A cheaper way to do a task: the idea, and one button that takes the task's effort down and puts the plan in it. */
-function SavingCard({ change, message, thread, project, onChanged }: { change: ChatSavingChange; message: ChatMessage; thread: ChatThread; project: string; onChanged: () => void }) {
+function SavingCard({
+  change,
+  message,
+  thread,
+  project,
+  onChanged,
+}: {
+  change: ChatSavingChange;
+  message: ChatMessage;
+  thread: ChatThread;
+  project: string;
+  onChanged: () => void;
+}) {
   const [busy, setBusy] = useState(false);
   const pick = async () => {
     setBusy(true);
@@ -589,7 +641,16 @@ function SavingCard({ change, message, thread, project, onChanged }: { change: C
           </Badge>
         )}
         {change.key && (
-          <Badge component={Link} to={taskPath(project, change.key)} size="sm" variant="light" color="blue" tt="none" leftSection={<IconLayoutKanban size={11} aria-hidden />} style={{ cursor: 'pointer', flexShrink: 0 }}>
+          <Badge
+            component={Link}
+            to={taskPath(project, change.key)}
+            size="sm"
+            variant="light"
+            color="blue"
+            tt="none"
+            leftSection={<IconLayoutKanban size={11} aria-hidden />}
+            style={{ cursor: 'pointer', flexShrink: 0 }}
+          >
             {change.key}
           </Badge>
         )}
@@ -600,7 +661,14 @@ function SavingCard({ change, message, thread, project, onChanged }: { change: C
       </Text>
       {change.status === 'proposed' && (
         <Group justify="flex-end" mt="xs">
-          <Button size="xs" variant="default" loading={busy} disabled={!change.key} onClick={() => void pick()} rightSection={<EffortChange from={change.from} to={change.to} />}>
+          <Button
+            size="xs"
+            variant="default"
+            loading={busy}
+            disabled={!change.key}
+            onClick={() => void pick()}
+            rightSection={<EffortChange from={change.from} to={change.to} />}
+          >
             Do it this way
           </Button>
         </Group>
@@ -632,15 +700,17 @@ function ChangeCard({
       if (action === 'apply') {
         const c = res.change as typeof change;
         notifySuccess(
-          c.kind === 'connector'
-            ? c.created
-              ? `Added ${c.created}: an agent writes the skill into the repo`
-              : `Adding ${c.title}: the PCs add it at their next heartbeat (Connectors tab)`
-            : c.kind === 'loop-instructions'
-              ? `${c.loopName}'s instructions changed: its agent gets them at its next run`
-              : c.created
-                ? `Added ${c.created} to the Tasks tab`
-                : `${c.key} changed`,
+          c.kind === 'store'
+            ? `Saved the ${c.title}: it’s on the Releases tab`
+            : c.kind === 'connector'
+              ? c.created
+                ? `Added ${c.created}: an agent writes the skill into the repo`
+                : `Adding ${c.title}: the PCs add it at their next heartbeat (Connectors tab)`
+              : c.kind === 'loop-instructions'
+                ? `${c.loopName}'s instructions changed: its agent gets them at its next run`
+                : c.created
+                  ? `Added ${c.created} to the Tasks tab`
+                  : `${c.key} changed`,
         );
       }
       onChanged();
@@ -689,6 +759,13 @@ function ChangeCard({
                     {counts}
                   </Text>
                 </>
+              ) : change.kind === 'store' ? (
+                <>
+                  <IconRocket size={14} aria-hidden />
+                  <Text size="sm" fw={500}>
+                    {change.title} for {project}
+                  </Text>
+                </>
               ) : change.kind === 'connector' ? (
                 <>
                   <IconPlug size={14} aria-hidden />
@@ -733,6 +810,8 @@ function ChangeCard({
             <Stack gap="xs">
               {change.kind === 'loop-instructions' ? (
                 <LoopChangeBody change={change} />
+              ) : change.kind === 'store' ? (
+                <StoreChangeBody change={change} />
               ) : change.kind === 'connector' ? (
                 <ConnectorChangeBody change={change} />
               ) : (
@@ -838,7 +917,19 @@ interface Attached {
 }
 
 /** A question being rewritten: saving drops what came after it and asks again. */
-function EditQuestion({ message, project, isLast, onEdit, onDone }: { message: ChatMessage; project: string; isLast: boolean; onEdit: ThreadActions['onEdit']; onDone: () => void }) {
+function EditQuestion({
+  message,
+  project,
+  isLast,
+  onEdit,
+  onDone,
+}: {
+  message: ChatMessage;
+  project: string;
+  isLast: boolean;
+  onEdit: ThreadActions['onEdit'];
+  onDone: () => void;
+}) {
   // Null until a long message's whole text is here: saving only its start would lose the rest.
   const [loaded, setText] = useState<string | null>(message.long ? null : message.text);
   const text = loaded ?? '';
@@ -1278,7 +1369,11 @@ function Thread({ thread, project, actions, outgoing }: { thread: ChatThread | n
                 <Text size="xs" c="dimmed">
                   {thread.pending ? 'Queued: goes out when the answer comes' : 'Queued: goes out with your next message'}
                 </Text>
-                <Tooltip multiline w={240} label={thread.pending ? 'Send async: it joins your question now, and the answer starts over to cover both' : 'Send it now'}>
+                <Tooltip
+                  multiline
+                  w={240}
+                  label={thread.pending ? 'Send async: it joins your question now, and the answer starts over to cover both' : 'Send it now'}
+                >
                   <Button size="compact-xs" variant="light" leftSection={<IconSend size={12} aria-hidden />} onClick={() => actions.onSendQueued(q.id)}>
                     Send now
                   </Button>
