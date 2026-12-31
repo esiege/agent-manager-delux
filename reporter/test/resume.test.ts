@@ -177,6 +177,8 @@ describe('restart', () => {
     process.env.AGENT_MANAGER_HOME = home;
     process.env.PATH = `${bin};${path}`;
     const windows: ChildProcess[] = [];
+    const scripts: string[] = [];
+    const ended = (w: ChildProcess) => (w.exitCode === null ? new Promise((r) => w.once('exit', r)) : null);
     const pidFile = join(home, 'claude.pid');
     const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
     const nextPid = async (not: number | null) => {
@@ -196,6 +198,7 @@ describe('restart', () => {
       // Its window, hidden: cmd runs the script the start command names.
       const open = async (command: { args: string[] }) => {
         const script = /"([^"]+\.cmd)"$/.exec(command.args[0]!)![1]!;
+        scripts.push(script);
         windows.push(spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', script], { cwd: home, stdio: 'ignore', windowsHide: true }));
       };
       const quiet = () => ({ runGoing: false, helpers: 0, transcriptStillMs: null });
@@ -211,14 +214,19 @@ describe('restart', () => {
       // Restarted on Opus: the first session's window ends, and the new one opens and stays.
       await resumeLoops(config, [{ ...order, restart: true, runSettings: { model: 'claude-opus-5-5', effort: 'medium' } }], open, 3000, end, quiet);
       last = await nextPid(first);
+      // However slow the PC, the old window has read its script to the end before the checks.
+      await ended(windows[0]!);
+      expect(scripts).toHaveLength(2);
+      expect(existsSync(scripts[1]!.replace(/\.cmd$/, '.exit'))).toBe(false);
       const log = readFileSync(join(home, 'reporter.log'), 'utf8');
       expect(log).not.toMatch(/ended at once/);
       expect(log.match(/resume: reopened/g)).toHaveLength(2);
-      const script = readFileSync(join(home, 'resume', readdirSync(join(home, 'resume')).find((n) => n.endsWith('.cmd'))!), 'utf8');
-      expect(script).toContain('--model claude-opus-5-5 --effort medium');
+      // The script the new window got, not any in the folder: Windows won't delete the old one while its
+      // window reads it, and then it stays until the next launch.
+      expect(readFileSync(scripts[1]!, 'utf8')).toContain('--model claude-opus-5-5 --effort medium');
     } finally {
       if (last && isAlive(last)) process.kill(last);
-      await Promise.all(windows.map((w) => (w.exitCode === null ? new Promise((r) => w.once('exit', r)) : null)));
+      await Promise.all(windows.map(ended));
       process.env.PATH = path;
       delete process.env.AGENT_MANAGER_HOME;
       rmSync(home, { recursive: true, force: true });
