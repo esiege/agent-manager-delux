@@ -445,6 +445,9 @@ export const api = {
   unqueueChat: (project: string, thread: string, id: string) => request<{ thread: ChatThread }>('/chat/unqueue', { method: 'POST', body: { project, thread, id } }),
   /** Sends a queued message now: it joins the question waiting, for one answer. */
   sendQueuedChat: (project: string, thread: string, id: string) => request<ChatAskResponse>('/chat/send-queued', { method: 'POST', body: { project, thread, id } }),
+  /** Claude reads the whole chat and names it: named when this returns (cloud), or `naming` until a PC has (up to a minute or so). */
+  nameChat: (project: string, thread: string, where: ChatWhere) =>
+    request<{ thread: ChatThread | null }>('/chat/name', { method: 'POST', body: { project, thread, where } }),
   deleteChat: (project: string, thread: string) => request<{ ok: true }>('/chat/delete', { method: 'POST', body: { project, thread } }),
   feedback: (signal?: AbortSignal) => request<FeedbackListResponse>('/feedback', { signal }),
   /** With tasks, the tasks their change notes name too, for the Releases tab's links. */

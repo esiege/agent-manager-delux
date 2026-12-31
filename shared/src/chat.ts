@@ -52,6 +52,10 @@ export const CHAT_LIMITS = {
   answerMs: 15 * 60_000,
   /** A question asked in the cloud and not answered in this long has failed (the page that asked was closed). */
   cloudMs: 3 * 60_000,
+  /** A new name for a chat that hasn't come in this long isn't coming. */
+  nameMs: 5 * 60_000,
+  /** How much of a chat is read to name it; past it, its longest messages lose their middles. */
+  nameReads: 300_000,
 } as const;
 
 /** Where a question is answered: a PC with a session of the project (the cloud when none can), only a PC, or the cloud. */
@@ -306,9 +310,18 @@ export interface ChatPending {
   startedAt: string | null;
 }
 
+/** A new name for the chat on its way: Claude is reading the thread, on a PC or in the cloud. */
+export interface ChatNaming {
+  /** Stands where a question's id goes (the inbox message, chat/job and chat/answer), so any agentctl that answers chats can do it. */
+  id: string;
+  askedAt: string;
+  /** CHAT_CLOUD in the cloud. */
+  machine: string;
+}
+
 export interface ChatThread {
   id: string;
-  /** The first question, cut short. */
+  /** The first question, cut short, until the person has the chat renamed. */
   title: string;
   by: string;
   createdAt: string;
@@ -330,6 +343,10 @@ export interface ChatThread {
   held?: FeedbackMedia[];
   /** When the person last read it; an answer after it is unread. Chats from before it was kept are read. */
   seenAt?: string;
+  /** Set while a new name is being made. */
+  naming?: ChatNaming | null;
+  /** Why the last new name asked for didn't come. */
+  nameFailed?: string | null;
 }
 
 /** How many answers came that the person hasn't read. */
@@ -1026,6 +1043,41 @@ export function chatLoopInstructions(state: ChatState): string {
     lines.push(text ? (text.length > CHAT_LIMITS.changeLength ? `${text.slice(0, CHAT_LIMITS.changeLength)}\n(cut short here)` : text) : '(None saved with the manager.)');
   }
   return lines.join('\n');
+}
+
+/** POST /api/v1/chat/name: Claude reads the whole thread and names it. The thread comes back with the name (cloud), or `naming` set (a PC). */
+export interface ChatNameInput {
+  project: string;
+  thread: string;
+  where?: ChatWhere;
+}
+
+/** The name in what Claude replied: its first line, without quotes, Markdown, tags or a full stop. Null when there's none. */
+export function chatName(reply: string): string | null {
+  const plain = (line: string) =>
+    line
+      .replace(TAG, (_all, _kind, id: string, label?: string) => (label ?? id).trim())
+      .replace(/^[\s#>*_`"'“”‘’-]+/, '')
+      .replace(/^(?:name|title)\s*:\s*/i, '')
+      .replace(/^[\s*_`"'“”‘’]+|[\s*_`"'“”‘’.]+$/g, '');
+  const name = reply.split(/\r?\n/).map(plain).find((line) => line && !line.endsWith(':'));
+  return name ? clip(name, CHAT_LIMITS.titleLength) : null;
+}
+
+/** Messages as one text of about `max` characters at most: when they're more, the longest lose their middles, so every message is still there. */
+export function chatTranscript(messages: readonly Pick<ChatMessage, 'role' | 'text'>[], max: number): string {
+  let room = max;
+  let left = messages.length;
+  let share = max;
+  // Short messages leave their room to the longer ones.
+  for (const n of messages.map((m) => m.text.length).sort((a, b) => a - b)) {
+    share = Math.floor(room / left);
+    if (n > share) break;
+    room -= n;
+    left--;
+  }
+  const fit = (t: string) => (t.length <= share ? t : `${t.slice(0, Math.ceil(share / 2))}\n(…)\n${t.slice(t.length - Math.floor(share / 2))}`);
+  return messages.map((m) => `${m.role === 'user' ? 'Person' : 'Agent'}: ${fit(m.text)}`).join('\n\n');
 }
 
 /** A thread's title: its first question, cut short. */

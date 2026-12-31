@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { chatChanges, chatChangesIn, chatFacts, chatRefs, chatTagsIn, chatTitle, clipSteps, throttledText, type ChatState } from '../src/chat';
+import { CHAT_LIMITS, chatChanges, chatChangesIn, chatFacts, chatName, chatRefs, chatTagsIn, chatTitle, chatTranscript, clipSteps, throttledText, type ChatState } from '../src/chat';
 import type { Asset } from '../src/assets';
 import { effortJumped } from '../src/tasks';
 
@@ -155,5 +155,23 @@ describe('effort in chat', () => {
 
   it('knows a jump from a small step', () => {
     expect([effortJumped(3, 21), effortJumped(2, 5), effortJumped(8, 13), effortJumped(3, 5), effortJumped(21, 3), effortJumped(null, 21)]).toEqual([true, true, true, false, false, false]);
+  });
+});
+
+describe('naming a chat', () => {
+  it('takes the name out of a reply', () => {
+    expect(chatName('**"Friends test 2 on Steam."**')).toBe('Friends test 2 on Steam');
+    expect(chatName("Here's a name:\n\nTitle: [[task:T-12]] promo video")).toBe('T-12 promo video');
+    expect(chatName('## [[loop:abc|Boss loop]] locks')).toBe('Boss loop locks');
+    expect(chatName(' \n""')).toBeNull();
+    expect(chatName('word '.repeat(60))!.length).toBeLessThanOrEqual(CHAT_LIMITS.titleLength);
+  });
+
+  it('keeps every message, and cuts only the longest when the chat is too long', () => {
+    const messages = [{ role: 'user' as const, text: 'Short one' }, { role: 'agent' as const, text: `START${'x'.repeat(5000)}END` }, { role: 'user' as const, text: 'Last one' }];
+    expect(chatTranscript(messages, 10_000)).toBe(`Person: Short one\n\nAgent: ${messages[1]!.text}\n\nPerson: Last one`);
+    const cut = chatTranscript(messages, 1000);
+    expect(cut.length).toBeLessThan(1100);
+    for (const part of ['Short one', 'START', 'END', 'Last one']) expect(cut).toContain(part);
   });
 });
