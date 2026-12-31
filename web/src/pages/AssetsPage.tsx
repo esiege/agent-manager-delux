@@ -75,6 +75,7 @@ import {
 } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type RefObject } from 'react';
 import { Link } from 'react-router';
+import { AssetMoveStrip } from '../components/AssetMove';
 import { PageHeader } from '../components/PageHeader';
 import { PictureViewer } from '../components/PictureViewer';
 import { YouTubeUpload } from '../components/YouTubeUpload';
@@ -1522,6 +1523,7 @@ export function AssetsPage() {
           This Agent Manager Delux has no file storage set up (BLOB_ACCOUNT), so assets can't be added.
         </Alert>
       )}
+      <AssetMoveStrip />
       <UploadList uploads={uploads} onClear={clear} onShow={showAsset} raised={Boolean(track)} />
 
       <Stack gap="xs" mb="md">

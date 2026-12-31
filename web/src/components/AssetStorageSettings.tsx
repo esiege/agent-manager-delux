@@ -1,86 +1,20 @@
 // Settings: where the Assets tab's files are kept (the manager's Azure storage or Google Drive),
 // connecting Drive, and moving files from one to the other.
-import { ASSET_STORAGE_LABEL, type Asset, type AssetStorage, type AssetStorageView } from '@agent-manager-delux/shared';
-import { Alert, Anchor, Button, Code, Group, List, Paper, PasswordInput, Progress, SegmentedControl, Stack, Text, TextInput, Title } from '@mantine/core';
+import { ASSET_STORAGE_LABEL, type AssetStorage, type AssetStorageView } from '@agent-manager-delux/shared';
+import { Alert, Anchor, Button, Code, Group, List, Paper, PasswordInput, SegmentedControl, Stack, Text, TextInput, Title } from '@mantine/core';
 import { IconBrandGoogleDrive, IconRefresh } from '@tabler/icons-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { CopyIcon } from './Copy';
 import { api, DRIVE_CONNECT_URL } from '../lib/api';
+import { useAssetMover } from '../lib/assetMover';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
+import { AssetMovePanel } from './AssetMove';
 import { LoadError, TableSkeleton } from './States';
 import { YouTubeSettings } from './YouTubeSettings';
 
 const load = (signal: AbortSignal) => api.assetStorage(signal);
-
-function size(bytes: number): string {
-  return bytes < 1024 ** 3 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${(bytes / 1024 ** 3).toFixed(2)} GB`;
-}
-
-const where = (a: Asset): AssetStorage => a.storage ?? 'manager';
-
-/** Moves every file not where Settings says new files go, a part at a time; stoppable. */
-function MoveFiles({ view, onDone }: { view: AssetStorageView; onDone: () => void }) {
-  const [progress, setProgress] = useState<{ done: number; total: number; name: string } | null>(null);
-  const stop = useRef(false);
-  const other: AssetStorage = view.use === 'drive' ? 'manager' : 'drive';
-  const count = view.counts[other];
-  if (count === 0 && !progress) return null;
-  const run = async () => {
-    stop.current = false;
-    try {
-      const all = (await api.assets()).assets.filter((a) => a.status === 'ready' && where(a) !== view.use);
-      const total = all.reduce((n, a) => n + a.bytes, 0);
-      let done = 0;
-      for (const a of all) {
-        setProgress({ done, total, name: a.name });
-        for (;;) {
-          if (stop.current) throw new Error('stopped');
-          const res = await api.moveAsset(a.id);
-          setProgress({ done: done + (res.done ? a.bytes : (res.asset.moving?.sent ?? 0)), total, name: a.name });
-          if (res.done) break;
-        }
-        done += a.bytes;
-      }
-      notifySuccess(`Moved ${all.length} files to ${ASSET_STORAGE_LABEL[view.use]}`);
-    } catch (e) {
-      if ((e as Error).message !== 'stopped') notifyError(e, "Couldn't move every file");
-    } finally {
-      setProgress(null);
-      onDone();
-    }
-  };
-  return (
-    <Stack gap={4}>
-      {progress ? (
-        <>
-          <Group justify="space-between">
-            <Text size="sm">
-              Moving {progress.name}: {size(progress.done)} of {size(progress.total)}
-            </Text>
-            <Button size="xs" variant="default" onClick={() => (stop.current = true)}>
-              Stop
-            </Button>
-          </Group>
-          <Progress value={(progress.done / Math.max(1, progress.total)) * 100} />
-          <Text size="xs" c="dimmed">
-            Keep this page open until it's done. Stopped part way, a file stays where it was.
-          </Text>
-        </>
-      ) : (
-        <Group gap="sm">
-          <Button size="xs" variant="light" onClick={run}>
-            Move {count} {count === 1 ? 'file' : 'files'} to {ASSET_STORAGE_LABEL[view.use]}
-          </Button>
-          <Text size="xs" c="dimmed">
-            Optional: files stay playable where they are. Moved ones leave {ASSET_STORAGE_LABEL[other]}{other === 'drive' ? " (to Drive's trash)" : ''}.
-          </Text>
-        </Group>
-      )}
-    </Stack>
-  );
-}
 
 /** Making the Google client that Drive and YouTube share, for whichever is set up first. */
 export function GoogleClientSetup({ view, onSaved, service }: { view: AssetStorageView; onSaved: (v: AssetStorageView) => void; service: 'drive' | 'youtube' }) {
@@ -156,6 +90,11 @@ export function AssetStorageSettings() {
   const [params, setParams] = useSearchParams();
   const [busy, setBusy] = useState(false);
   const v = view ?? data;
+  const moving = ['starting', 'running', 'pausing'].includes(useAssetMover().status);
+  const reload = useCallback(() => {
+    setView(undefined);
+    refresh();
+  }, [refresh]);
 
   // Back from Google: say how it went, once.
   useEffect(() => {
@@ -210,7 +149,7 @@ export function AssetStorageSettings() {
               </Text>
               <SegmentedControl
                 value={v.use}
-                disabled={busy}
+                disabled={busy || moving}
                 onChange={(use) => void save({ use: use as AssetStorage }, `New files go to ${ASSET_STORAGE_LABEL[use as AssetStorage]}`)}
                 data={[
                   { value: 'manager', label: ASSET_STORAGE_LABEL.manager, disabled: !v.managerAvailable },
@@ -219,10 +158,10 @@ export function AssetStorageSettings() {
                 style={{ alignSelf: 'flex-start' }}
               />
               <Text size="xs" c="dimmed">
-                {v.counts.manager} files in {ASSET_STORAGE_LABEL.manager} · {v.counts.drive} in Google Drive
+                Agents are told this too: what they add with <Code>agentctl assets add</Code> goes there by itself.
               </Text>
             </Stack>
-            <MoveFiles view={v} onDone={() => { setView(undefined); refresh(); }} />
+            <AssetMovePanel view={v} onChange={reload} />
 
             <Stack gap="xs">
               <Group gap="xs">

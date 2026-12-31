@@ -18,6 +18,8 @@ class FakeDrive {
   sessions = new Map<string, { name: string; mimeType: string; parent: string; total: number; got: Buffer[] }>();
   next = 1;
   refreshCalls = 0;
+  /** Bytes Drive says are missing from every file. */
+  short = 0;
 
   add(name: string, mimeType: string, parent: string, bytes = Buffer.alloc(0)) {
     const id = `f${this.next++}`;
@@ -70,6 +72,7 @@ class FakeDrive {
       const meta = JSON.parse(String(init.body)) as { name: string; mimeType: string; parents?: string[] };
       return json({ id: this.add(meta.name, meta.mimeType, meta.parents?.[0] ?? 'root') });
     }
+    if (url.pathname === '/drive/v3/about') return json({ storageQuota: { limit: '1000', usage: '400' } });
     const id = url.pathname.split('/').pop()!;
     const f = this.files.get(id);
     if (!f) return json({ error: { message: 'not found' } }, 404);
@@ -79,7 +82,7 @@ class FakeDrive {
       const part = f.bytes.subarray(Number(m[1]), Number(m[2]) + 1);
       return new Response(new Uint8Array(part), { status: 206, headers: { 'content-range': `bytes ${m[1]}-${Number(m[1]) + part.length - 1}/${f.bytes.length}` } });
     }
-    if (method === 'GET') return json({ trashed: f.trashed, parents: f.parents });
+    if (method === 'GET') return json({ trashed: f.trashed, parents: f.parents, size: String(f.bytes.length - this.short) });
     if (method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as { trashed?: boolean; name?: string };
       if (url.searchParams.get('addParents')) f.parents = [url.searchParams.get('addParents')!];
@@ -331,6 +334,106 @@ describe('assets in Google Drive', () => {
     expect((ctx.assetMedia as MemoryMediaStore).files.get(`${asset.id}/v1`)!.bytes.equals(bytes)).toBe(true);
     expect(drive.files.get(asset.driveFileId ?? '')).toBeUndefined();
     expect(drive.live().filter((f) => f.mimeType !== FOLDER_MIME)).toEqual([]);
+  });
+
+  const move = async (id: string) => {
+    let res: AssetMoveResponse;
+    do {
+      const r = await call(moveAsset, '/api/v1/assets/move', { body: { id } });
+      expect(r.status).toBe(200);
+      res = r.body as AssetMoveResponse;
+    } while (!res.done);
+    return res.asset;
+  };
+  const azure = () => (ctx.assetMedia as MemoryMediaStore).files;
+  const toDrive = () => call(saveAssetStorage, '/api/v1/assets/storage', { body: { use: 'drive' } });
+
+  it('moves earlier versions along, each to its Versions folder, and back', async () => {
+    await connect();
+    const first = await upload(Buffer.from('one'), { fileName: 'art.png', contentType: 'image/png', category: 'Art' });
+    await upload(Buffer.from('two!'), { fileName: 'art.png', contentType: 'image/png', category: 'Art' });
+    await toDrive();
+    const moved = await move(first.id);
+    expect(moved).toMatchObject({ storage: 'drive', version: 2, history: [{ version: 1, storage: 'drive' }] });
+    expect(azure().size).toBe(0);
+    const old = drive.files.get(moved.history![0]!.driveFileId!)!;
+    expect(old).toMatchObject({ name: 'art (v1).png', parents: [drive.folderNamed('Versions').id] });
+    expect(old.bytes.toString()).toBe('one');
+    // Reading the folder changes nothing: no copies, nothing lost.
+    await call(syncDriveNow, '/api/v1/assets/drive/sync');
+    expect((await listed()).assets).toHaveLength(1);
+
+    await call(saveAssetStorage, '/api/v1/assets/storage', { body: { use: 'manager' } });
+    const home = await move(first.id);
+    expect(home).toMatchObject({ storage: 'manager', history: [{ version: 1, storage: 'manager' }] });
+    expect([...azure().values()].map((f) => f.bytes.toString()).sort()).toEqual(['one', 'two!']);
+  });
+
+  it("keeps the Azure copy when Drive doesn't have every byte, and works on the next try", async () => {
+    await connect();
+    const a = await upload(Buffer.from('music'), { fileName: 'a.mp3', contentType: 'audio/mpeg', category: 'Music' });
+    await toDrive();
+    drive.short = 1;
+    expect((await call(moveAsset, '/api/v1/assets/move', { body: { id: a.id } })).status).toBe(502);
+    expect(azure().size).toBe(1);
+    expect((await listed()).assets[0]).toMatchObject({ storage: 'manager' });
+    expect(drive.live().filter((f) => f.mimeType !== FOLDER_MIME)).toEqual([]);
+    drive.short = 0;
+    expect(await move(a.id)).toMatchObject({ storage: 'drive' });
+    expect(azure().size).toBe(0);
+  });
+
+  it('starts a file over when its Drive session has ended', async () => {
+    await connect();
+    const bytes = Buffer.alloc(ASSET_LIMITS.partBytes + 5, 7);
+    const a = await upload(bytes, { fileName: 'long.mp4', contentType: 'video/mp4', category: 'Clips' });
+    await toDrive();
+    await call(moveAsset, '/api/v1/assets/move', { body: { id: a.id } });
+    const real = drive.fetch;
+    vi.stubGlobal('fetch', async (i: string | URL, init?: RequestInit) => (String(i).includes('upload.fake') ? new Response('gone', { status: 410 }) : real(i, init)));
+    expect((await call(moveAsset, '/api/v1/assets/move', { body: { id: a.id } })).status).toBe(502);
+    vi.stubGlobal('fetch', real);
+    const moved = await move(a.id);
+    expect(drive.files.get(moved.driveFileId!)!.bytes.equals(bytes)).toBe(true);
+  });
+
+  it('keeps an edit made while the file goes over, in Drive too', async () => {
+    await connect();
+    const a = await upload(Buffer.alloc(ASSET_LIMITS.partBytes + 5, 7), { fileName: 'long.mp4', contentType: 'video/mp4', category: 'Clips' });
+    await toDrive();
+    await call(moveAsset, '/api/v1/assets/move', { body: { id: a.id } });
+    await call(updateAsset, '/api/v1/assets/update', { body: { id: a.id, category: 'Trailers', notes: 'final' } });
+    const moved = await move(a.id);
+    expect(moved).toMatchObject({ category: 'Trailers', notes: 'final' });
+    expect(drive.files.get(moved.driveFileId!)!.parents).toEqual([drive.folderNamed('Trailers').id]);
+  });
+
+  it('reading the Drive folder during a move neither loses nor doubles a file', async () => {
+    await connect();
+    const a = await upload(Buffer.from('one'), { fileName: 'a.png', contentType: 'image/png', category: 'Art', notes: 'keep me' });
+    await toDrive();
+    // The move lands after the folder is read and before the sync acts on it.
+    const real = drive.fetch;
+    let once = true;
+    vi.stubGlobal('fetch', async (i: string | URL, init?: RequestInit) => {
+      const res = await real(i, init);
+      if (once && String(i).includes('in+parents') && !String(i).includes('name+%3D')) {
+        once = false;
+        await move(a.id);
+      }
+      return res;
+    });
+    await call(syncDriveNow, '/api/v1/assets/drive/sync');
+    expect(once).toBe(false);
+    vi.stubGlobal('fetch', real);
+    const now = (await listed()).assets;
+    expect(now).toHaveLength(1);
+    expect(now[0]).toMatchObject({ id: a.id, notes: 'keep me', storage: 'drive' });
+  });
+
+  it('says how much room the Google account has', async () => {
+    await connect();
+    expect((await storage()).drive?.freeBytes).toBe(600);
   });
 
   it('refuses Drive until it is connected, and says so when the sign-in stops working', async () => {

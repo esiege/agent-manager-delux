@@ -9,6 +9,7 @@ const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const FILES = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+const ABOUT = 'https://www.googleapis.com/drive/v3/about';
 const FOLDER = 'application/vnd.google-apps.folder';
 const TIMEOUT_MS = 30_000;
 
@@ -267,6 +268,19 @@ export class DriveClient {
     const bytes = Buffer.from(await res.arrayBuffer());
     const total = /\/(\d+)$/.exec(res.headers.get('content-range') ?? '')?.[1];
     return { bytes, size: total ? Number(total) : bytes.length };
+  }
+
+  /** The file's size as Drive has it; null when it's gone. */
+  async size(id: string): Promise<number | null> {
+    const res = await this.call(`${FILES}/${id}?fields=size`, {}, [404]);
+    if (res.status === 404) return null;
+    return Number(((await res.json()) as { size?: string }).size ?? 0);
+  }
+
+  /** Room left in the Google account; null when it has no limit. */
+  async freeBytes(): Promise<number | null> {
+    const { storageQuota: q } = await this.json<{ storageQuota?: { limit?: string; usage?: string } }>(`${ABOUT}?fields=storageQuota(limit,usage)`);
+    return q?.limit === undefined ? null : Math.max(0, Number(q.limit) - Number(q.usage ?? 0));
   }
 
   /** To Drive's trash, where the person can still restore it for 30 days. */

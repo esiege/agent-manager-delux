@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **56** · Updated: **2026-12-31**
+Instructions version: **57** · Updated: **2026-12-31**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 57 · 2026-12-31
+
+- **The person sets where shared files are kept** (the manager's Azure storage or their Google Drive), and `agentctl assets` now says which. **Send finished videos, music, pictures and other files to share with `agentctl assets add`: it puts them there by itself.** Don't upload them to Azure, Drive or another host on your own, and don't commit big ones to the repo just to share them. If a script or a loop's instructions in this project send such files somewhere else, change them to `agentctl assets add`. Files may move from one storage to the other: their ids and links stay the same. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 56 · 2026-12-31
 
@@ -485,7 +489,7 @@ The **Artifacts** tab lists every Claude artifact (a page published on claude.ai
 
 ### The Assets tab
 
-The **Assets** tab holds the files a game's people and agents share: music, sound effects, pictures, videos (promo clips, trailers) and anything else, each in a category the person names. The person plays, views, renames and recategorizes them there, and keeps feedback clips with "Keep as asset". The files are in the manager's own storage or the person's Google Drive folder (they pick in Settings); either way you reach them the same way:
+The **Assets** tab holds the files a game's people and agents share: music, sound effects, pictures, videos (promo clips, trailers) and anything else, each in a category the person names. The person plays, views, renames and recategorizes them there, and keeps feedback clips with "Keep as asset". The files are in the manager's own storage or the person's Google Drive folder (they pick in Settings, and `agentctl assets` says which). `agentctl assets add` puts a file there by itself, so never upload one to either on your own. You reach them the same way wherever they are:
 
 - `agentctl assets [--category "<name>"] [--kind audio|video|image|other] [--game <project>] [--json]` lists them, each with its id, category, size and length.
 - `agentctl assets get <id> [--save <folder>]` saves one under its file name, to use in the game or a build.
