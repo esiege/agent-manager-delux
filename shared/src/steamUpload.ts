@@ -5,6 +5,8 @@
 // that window, to Steam's own program: what's typed or shown during those steps is never read.
 
 export const STEAM_UPLOAD = {
+  /** What every step's script finds the profile's branch in, so the branch is set in one place. */
+  branchEnv: 'STEAM_BRANCH',
   steps: 8,
   runsKept: 10,
   /** An order a PC hasn't taken in this time lapses: a window that opens hours later would surprise. */

@@ -46,7 +46,7 @@ export const steamDeps = {
   wait: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
   print: (line = '') => console.log(line),
   folders: (project: string) => projectFolders(project),
-  run: (file: string, args: string[], cwd: string, reads: boolean) => runPowerShell(file, args, cwd, reads),
+  run: (file: string, args: string[], cwd: string, reads: boolean, env: Record<string, string>) => runPowerShell(file, args, cwd, reads, env),
   /** Asks here, at this window. '' with nobody to answer. */
   ask: (question: string): string => {
     process.stdout.write(`${question} `);
@@ -190,18 +190,19 @@ function writtenSince(before: Logs, after: Logs): string | null {
   return parts.length ? parts.join('\n') : null;
 }
 
-async function runScript(folder: string, step: SteamUploadStep, first: boolean): Promise<{ code: number; output: string }> {
+async function runScript(folder: string, step: SteamUploadStep, run: SteamRun): Promise<{ code: number; output: string }> {
   const root = resolve(folder);
   const file = resolve(root, step.script);
   if (!file.startsWith(root + sep)) throw new Error(`${step.script} isn't inside the project`);
   if (!existsSync(file)) throw new Error(`${step.script} isn't there`);
-  return steamDeps.run(file, steamStepArgs(step, first), root, step.kind === 'check');
+  return steamDeps.run(file, steamStepArgs(step, run.first), root, step.kind === 'check', { [STEAM_UPLOAD.branchEnv]: run.branch });
 }
 
-function runPowerShell(file: string, args: string[], cwd: string, reads: boolean): Promise<{ code: number; output: string }> {
+function runPowerShell(file: string, args: string[], cwd: string, reads: boolean, env: Record<string, string>): Promise<{ code: number; output: string }> {
   return new Promise((done, fail) => {
     const child = spawn('powershell.exe', ['-NoProfile', '-File', file, ...args], {
       cwd,
+      env: { ...process.env, ...env },
       // Only a check's output is read. A step that signs in gets the window itself.
       stdio: reads ? ['ignore', 'pipe', 'pipe'] : 'inherit',
     });
@@ -236,7 +237,7 @@ const tail = (output: string) =>
 async function doStep(run: SteamRun, step: SteamUploadStep, folder: string): Promise<Went> {
   const words = step.never.map((w) => fillSteamText(w, run));
   if (step.kind === 'check') {
-    const { code, output } = await runScript(folder, step, run.first);
+    const { code, output } = await runScript(folder, step, run);
     if (code !== 0) return { ok: false, note: `It ended with ${code}.\n${tail(output)}` };
     const missing = step.says.map((t) => fillSteamText(t, run)).find((t) => !output.includes(t));
     if (missing) return { ok: false, note: `It didn't say "${missing}".\n${tail(output)}` };
@@ -249,7 +250,7 @@ async function doStep(run: SteamRun, step: SteamUploadStep, folder: string): Pro
   if (now && now !== run.upload.build) return { ok: false, note: `The package is ${now} now, not ${run.upload.build}` };
   const logFolder = step.logs ? join(folder, step.logs) : null;
   const before = readLogs(logFolder);
-  const { code } = await runScript(folder, step, run.first);
+  const { code } = await runScript(folder, step, run);
   const log = writtenSince(before, readLogs(logFolder));
   const buildId = step.kind === 'upload' && log ? steamBuildIdIn(log) : null;
   if (code !== 0) return { ok: false, note: `It ended with ${code}; the window shows why`, buildId };

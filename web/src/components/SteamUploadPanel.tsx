@@ -12,7 +12,7 @@ import {
   type SteamStepState,
   type SteamUploadView,
 } from '@agent-manager-delux/shared';
-import { Alert, Anchor, Badge, Button, Group, Loader, Modal, Stack, Text, ThemeIcon } from '@mantine/core';
+import { Alert, Anchor, Badge, Button, Group, Loader, Modal, Stack, Text, TextInput, ThemeIcon } from '@mantine/core';
 import { IconAlertTriangle, IconCheck, IconCircleDashed, IconListCheck, IconPlayerStop, IconUpload, IconX } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
@@ -36,6 +36,8 @@ function StepIcon({ state, skipped }: { state: SteamStepState; skipped: boolean 
 export function SteamUploadPanel({ config, view, onChanged }: { config: SteamConfig; view: SteamUploadView; onChanged: () => void }) {
   const [ask, setAsk] = useState<SteamRunScope | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The branch as typed, while its dialog is open. */
+  const [branch, setBranch] = useState<string | null>(null);
   const [wanted, setWanted] = useState<ReleaseInstructionFile[]>([]);
   const upload = config.upload!;
   const { game } = config;
@@ -71,6 +73,7 @@ export function SteamUploadPanel({ config, view, onChanged }: { config: SteamCon
       notifyError(e, failed);
     } finally {
       setAsk(null);
+      setBranch(null);
       setBusy(false);
       onChanged();
     }
@@ -83,8 +86,16 @@ export function SteamUploadPanel({ config, view, onChanged }: { config: SteamCon
           {upload.name}
         </Text>
         <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
-          {view.build ?? 'No finished build yet'} from {upload.machine} to {config.stagingBranch}
+          {view.build ?? 'No finished build yet'} from {upload.machine}
         </Text>
+        <Group gap={6}>
+          <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
+            Steam branch: <b>{config.stagingBranch}</b>
+          </Text>
+          <Button size="compact-xs" variant="subtle" aria-label="Change the Steam branch" disabled={active} onClick={() => setBranch(config.stagingBranch)}>
+            Change
+          </Button>
+        </Group>
         {view.builtAt && (
           <Text size="xs" c="dimmed">
             The newest finished build there, made <RelativeTime iso={view.builtAt} span size="xs" c="dimmed" />
@@ -281,6 +292,44 @@ export function SteamUploadPanel({ config, view, onChanged }: { config: SteamCon
             </Button>
           </Group>
         </Stack>
+      </Modal>
+
+      <Modal opened={branch !== null} onClose={() => !busy && setBranch(null)} title={<Text fw={600}>Change the Steam branch</Text>} centered>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const to = branch?.trim();
+            if (!to || to === config.stagingBranch) return;
+            const { appId, steamId, promotions } = config;
+            void act(
+              () => api.saveSteamSettings({ game, config: { appId, steamId, promotions, stagingBranch: to } }),
+              `The next upload goes to ${to}`,
+              "Couldn't change the branch",
+            );
+          }}
+        >
+          <Stack gap="sm">
+            <TextInput label="Branch" description="Its exact name in Steamworks" value={branch ?? ''} onChange={(e) => setBranch(e.currentTarget.value)} data-autofocus />
+            <Text size="sm">
+              Steam can't make a branch from here: if it's new, make it on the{' '}
+              <Anchor href={builds} target="_blank" rel="noreferrer" size="sm">
+                Builds page
+              </Anchor>{' '}
+              first, with a password.
+            </Text>
+            <Text size="sm" c="dimmed">
+              This is for the next upload. Builds already on Steam stay on the branch they're on.
+            </Text>
+            <Group justify="flex-end" gap="xs">
+              <Button variant="default" onClick={() => setBranch(null)} disabled={busy}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={busy} disabled={!branch?.trim() || branch.trim() === config.stagingBranch}>
+                Save
+              </Button>
+            </Group>
+          </Stack>
+        </form>
       </Modal>
     </Stack>
   );

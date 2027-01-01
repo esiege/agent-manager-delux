@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **58** · Updated: **2027-01-01**
+Instructions version: **59** · Updated: **2027-01-01**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 59 · 2027-01-01
+
+- **The Steam branch is set in one place**: the game's Steam profile (Change, on the Steam panel). Every script of a Steam upload now gets it as the environment variable `STEAM_BRANCH`. **If this project has a Steam upload script, make it set the build live on `$env:STEAM_BRANCH`** when that's there, keep its own branch only for runs by hand, print the branch it uses in its check, and refuse `default` and `public`. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 58 · 2027-01-01
 
@@ -454,7 +458,7 @@ node "$HOME/.agent-manager/agentctl.js" release "v0.20.0"   --url https://github
 - Sending the same game, product and version again **corrects** that release instead of adding another: only what you give changes, and `--url` isn't needed then. `agentctl release "v0.20.0" --notes-file CHANGELOG-0.20.md` fixes the notes; `--date 2025-03-14` fixes the date; an empty value clears one (`--comment ""`, `--link ""`).
 - `agentctl release list [--game <name>] [--type <type>]` lists the releases sent so far; `--json` on either prints JSON.
 
-**Uploading to Steam from a PC.** When a game's Steam profile has an upload, `agentctl steam` shows its build, steps and last run, and `agentctl steam check --game <name>` runs the steps before the upload in a window on its PC. A step that signs in to Steam waits for the person there: never ask for, type or store that sign-in. Only the person starts the upload itself, with Start upload on the Releases tab. The panel names the build by itself, from `build.txt` beside the package folder (`Release/build.txt` for `Release/Windows`): **have the packaging script write it last**, as one line with the version and commit, exactly as the check prints it, such as `v1.2.0 (abc1234)`. Never ask the person to type the build's name.
+**Uploading to Steam from a PC.** When a game's Steam profile has an upload, `agentctl steam` shows its build, steps and last run, and `agentctl steam check --game <name>` runs the steps before the upload in a window on its PC. A step that signs in to Steam waits for the person there: never ask for, type or store that sign-in. Only the person starts the upload itself, with Start upload on the Releases tab. The panel names the build by itself, from `build.txt` beside the package folder (`Release/build.txt` for `Release/Windows`): **have the packaging script write it last**, as one line with the version and commit, exactly as the check prints it, such as `v1.2.0 (abc1234)`. Never ask the person to type the build's name. The branch comes from the profile too: every script gets it as `STEAM_BRANCH`, so **read `$env:STEAM_BRANCH` in the upload script** instead of writing a branch into it, and print it in the check.
 
 **A game on Steam with a staging branch.** The person makes a build live for players from the Steam panel on the Releases tab; agents never do. So upload each build, set it live on the staging branch (`setlive` in the build script), and announce it as usual, without `--product`. **Put the release's exact version in the build's description** (`"desc" "v0.46.0"` in the build script): that's how the panel knows which release a build is. When it goes live the manager adds the production release itself, as the product "Production": don't announce that one.
 
