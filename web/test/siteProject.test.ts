@@ -68,8 +68,9 @@ describe('the site-wide project', () => {
     expect(withRecent(['a'], NO_PROJECT)).toEqual(['a']);
   });
 
-  it("counts one project's, however it's spelled", () => {
-    expect(countIn({ TwistedVanworld: 2, 'Twisted Vanworld': 1, Game: 4 }, 'TwistedVanworld')).toBe(3);
+  it("counts one project's, by the name a page would show", () => {
+    expect(countIn({ 'Twisted Vanworld': 2, Game: 4 }, 'TwistedVanworld')).toBe(2);
+    expect(countIn({ 'agent-manager': 1, 'Agent Manager Delux': 5 }, 'agent-manager')).toBe(1);
     expect(countIn({ Game: 4 }, 'Other')).toBe(0);
   });
 
@@ -81,6 +82,6 @@ describe('the site-wide project', () => {
     expect(spelledAs('TwistedVanworld', ['Twisted Vanworld'])).toBe('Twisted Vanworld');
     expect(spelledAs('agent-manager', ['Agent Manager Delux'])).toBe('Agent Manager Delux');
     expect(spelledAs('Other', ['Game'])).toBe('Other');
-    expect(mergeProjects(['agent-manager', 'b'], ['B', 'Agent Manager Delux', NO_PROJECT, 'a'])).toEqual(['a', 'agent-manager', 'b']);
+    expect(mergeProjects(['agent-manager', 'b'], ['B', 'Agent Manager Delux', NO_PROJECT, 'a'])).toEqual(['a', 'Agent Manager Delux', 'agent-manager', 'b'].sort((x, y) => x.localeCompare(y)));
   });
 });

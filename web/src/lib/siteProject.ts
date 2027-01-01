@@ -132,24 +132,26 @@ export function projectOnPage(pathname: string, search: string, project: string 
 }
 
 // Its folder, its site and its releases each name the manager their own way.
-const letters = (s: string) => (isManagerProject(s) ? 'agentmanagerdelux' : s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''));
+const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') || s;
+const letters = (s: string) => (isManagerProject(s) ? 'agentmanagerdelux' : plain(s));
 
 /** The project as this page's data spells it ("Twisted Vanworld" for TwistedVanworld), else as it is. */
 export function spelledAs(project: string | null, names: readonly string[]): string | null {
   if (project === null || names.includes(project)) return project;
   const key = letters(project);
-  return (key && names.find((n) => letters(n) === key)) || project;
+  return names.find((n) => letters(n) === key) ?? project;
 }
 
-/** One project's count, from counts by project, however they spell it. */
+/** One project's count, from counts by project: the one a page would show for it (spelledAs). */
 export const countIn = (counts: Readonly<Record<string, number>>, project: string): number =>
-  Object.entries(counts).reduce((n, [name, count]) => n + (spelledAs(name, [project]) === project ? count : 0), 0);
+  counts[spelledAs(project, Object.keys(counts)) ?? project] ?? 0;
 
-/** Every name once, whatever its case or spacing (the first spelling wins), A to Z. */
+/** Every name once, whatever its case or spacing (the first spelling wins), A to Z.
+ * The manager's own names stay apart: each can have a task board of its own. */
 export function mergeProjects(...lists: readonly (readonly string[])[]): string[] {
   const seen = new Map<string, string>();
   for (const name of lists.flat()) {
-    const key = letters(name) || name;
+    const key = plain(name);
     if (name && name !== NO_PROJECT && !seen.has(key)) seen.set(key, name);
   }
   return [...seen.values()].sort((a, b) => a.localeCompare(b));
@@ -187,7 +189,7 @@ function loadRecent(): readonly string[] {
 /** The recent projects once this one is picked: it first, each once, the oldest dropped. */
 export function withRecent(recent: readonly string[], project: string | null): readonly string[] {
   if (project === null || project === NO_PROJECT) return recent;
-  return [project, ...recent.filter((p) => spelledAs(p, [project]) !== project)].slice(0, RECENT_MAX);
+  return [project, ...recent.filter((p) => plain(p) !== plain(project))].slice(0, RECENT_MAX);
 }
 
 /** The names picked lately, latest first, and the rest in their order. */

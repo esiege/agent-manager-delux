@@ -1,8 +1,8 @@
 // Tasks: each project's backlog as a board (New, In progress, Done), kept here instead of task files
 // in folders. Agents add and move tasks with agentctl tasks; you can too: drag a card to another
 // column, or open it to change its status, edit it or delete it. A session whose story starts with a
-// task's key ("O-008: ...") shows on that card while it works, and a project tile shows how far its
-// backlog has got. A period (15 min to a year, or a custom length) shows only the tasks touched in it,
+// task's key ("O-008: ...") shows on that card while it works, and the bar on top shows how far the
+// backlog of the project picked in the header has got. A period (15 min to a year, or a custom length) shows only the tasks touched in it,
 // on the board too, where All is the default; Metrics always has one. The project, period, search and
 // sprint, loop, status and assignment filters live in the URL (the Loops tab's Dispatch map links here with them). A card opens the task's own page (TaskPage); old ?task=<key> links land there too.
 
@@ -47,7 +47,6 @@ import {
   Text,
   Title,
   Tooltip,
-  UnstyledButton,
 } from '@mantine/core';
 import { IconChartBar, IconDots, IconGripVertical, IconLayoutKanban, IconLink, IconMessageCircle, IconPlus, IconSearch, IconX } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
@@ -124,51 +123,57 @@ const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
 
 // ---- Projects ----
 
-/** A project's tile: its tasks of all time, or with `periodText`, only those touched in that period (summarizeProjects). */
-function ProjectTile({ project, selected, onSelect, periodText }: { project: ProjectSummary; selected: boolean; onSelect: () => void; periodText?: string }) {
+/** How far the project picked in the header has got (or all of them, in Metrics): its tasks of all time, or with `periodText`, only those touched in that period (summarizeProjects). */
+function ProjectBar({ project, periodText }: { project: ProjectSummary; periodText?: string }) {
   const { counts } = project;
   const counted = project.total - counts.dropped;
   const pct = (n: number) => (counted ? (n / counted) * 100 : 0);
-  const line =
-    project.total === 0 && !project.updatedAt ? (
-      'No tasks yet: add its first'
-    ) : periodText && counted === 0 ? (
-      `Nothing in the last ${periodText}`
-    ) : (
-      <>
-        {counts.done}/{counted} done · {counts.doing + counts.blocked} going · {counts.new} new{counts.hold ? ` · ${counts.hold} on hold` : ''}
-      </>
-    );
+  const parts = (['done', 'doing', 'blocked', 'hold', 'new'] as const).filter((s) => counts[s] > 0);
+  const done = `${Math.floor(project.progress * 100)}% done`;
   return (
-    <UnstyledButton className="am-task-project" data-selected={selected || undefined} onClick={onSelect} aria-pressed={selected}>
-      <Group justify="space-between" gap={6} wrap="nowrap">
-        <Text fw={600} size="sm" truncate>
-          {project.name}
-        </Text>
+    <section className="am-task-progress" aria-label={`${project.name}: ${done}`}>
+      <Group gap="4px var(--mantine-spacing-md)" mb={8}>
+        {counted === 0 ? (
+          <Text size="sm" c="dimmed">
+            {periodText ? `Nothing in the last ${periodText}` : 'No tasks yet: add the first with New task'}
+          </Text>
+        ) : (
+          <>
+            <Text fw={700}>{done}</Text>
+            {parts.map((s) => (
+              <Text key={s} size="sm" c="dimmed" className="am-task-progress-part">
+                <span className="am-task-progress-dot" style={s === 'new' ? undefined : { background: `var(--mantine-color-${TASK_COLOR[s]}-filled)` }} aria-hidden />
+                {counts[s].toLocaleString()} {TASK_STATUS_LABEL[s].toLowerCase()}
+              </Text>
+            ))}
+            <Text size="sm" c="dimmed" ml="auto">
+              {periodText ? (
+                <Tooltip label={`Tasks added, started, finished or changed in the last ${periodText}, and ones being worked on now, by where they are now`} multiline maw={300} openDelay={400}>
+                  <span>
+                    {plural(counted, 'task')} in the last {periodText}
+                  </span>
+                </Tooltip>
+              ) : (
+                plural(counted, 'task')
+              )}
+            </Text>
+          </>
+        )}
         {project.live > 0 && (
-          <Tooltip label={`${plural(project.live, 'task')} being worked on now`}>
-            <span className="am-task-live-dot" aria-label={`${project.live} being worked on`} />
-          </Tooltip>
+          <Text size="sm" c="dimmed" className="am-task-progress-part">
+            <span className="am-task-live-dot" aria-hidden />
+            {project.live.toLocaleString()} being worked on now
+          </Text>
         )}
       </Group>
-      <Progress.Root size={6} mt={8} aria-label={`${Math.round(project.progress * 100)}% done`}>
-        <Progress.Section value={pct(counts.done)} color={TASK_COLOR.done} />
-        <Progress.Section value={pct(counts.doing)} color={TASK_COLOR.doing} />
-        <Progress.Section value={pct(counts.blocked)} color={TASK_COLOR.blocked} />
-        <Progress.Section value={pct(counts.hold)} color={TASK_COLOR.hold} />
+      <Progress.Root size={12} radius="xl" aria-hidden>
+        {parts
+          .filter((s) => s !== 'new')
+          .map((s) => (
+            <Progress.Section key={s} value={pct(counts[s])} color={TASK_COLOR[s]} />
+          ))}
       </Progress.Root>
-      {periodText ? (
-        <Tooltip label={`Tasks added, started, finished or changed in the last ${periodText}, and ones being worked on now, by where they are now`} multiline maw={300} openDelay={400}>
-          <Text size="xs" c="dimmed" mt={6}>
-            {line}
-          </Text>
-        </Tooltip>
-      ) : (
-        <Text size="xs" c="dimmed" mt={6}>
-          {line}
-        </Text>
-      )}
-    </UnstyledButton>
+    </section>
   );
 }
 
@@ -632,7 +637,7 @@ export function TasksPage() {
     const now = Date.now();
     return { since: periodStart(shownPeriod.days, now), now };
   }, [shownPeriod, tasks]);
-  // The tiles count the period's tasks, when there is one.
+  // The bar counts the period's tasks, when there is one.
   // Projects agents reported from without a task yet come after, empty, so they can get their first.
   const known = useKnownProjects();
   const wanted = params.get('project');
@@ -839,7 +844,6 @@ export function TasksPage() {
   }
 
   const activeFilters = (search ? 1 : 0) + (group ? 1 : 0) + (topic ? 1 : 0) + (loopParam ? 1 : 0) + (statusParam && !metricsView ? 1 : 0) + (assignment && !metricsView ? 1 : 0) + (closedParam && !metricsView ? 1 : 0);
-  const shownProjects = metricsView ? [allProjects, ...projects] : projects;
 
   /** A click on a segment of the loops chart: the board with its tasks; Back returns to Metrics. */
   function openSegment(seg: LoopSegment) {
@@ -928,20 +932,7 @@ export function TasksPage() {
         </EmptyState>
       ) : (
         <>
-          <div className="am-task-projects" role="group" aria-label="Projects">
-            {shownProjects.map((p) => {
-              const isAll = p === allProjects;
-              return (
-                <ProjectTile
-                  key={isAll ? ' all projects' : p.name}
-                  project={p}
-                  selected={isAll ? project === null : p === project}
-                  periodText={shownPeriod?.text}
-                  onSelect={() => update({ project: isAll ? null : p.name, group: null, ...(assignment?.includes(':') ? { assigned: null } : {}) })}
-                />
-              );
-            })}
-          </div>
+          <ProjectBar project={project ?? allProjects} periodText={shownPeriod?.text} />
 
           <FilterBar activeCount={activeFilters}>
             <DebouncedTextInput
