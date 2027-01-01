@@ -9,6 +9,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { join, resolve } from 'node:path';
 import { readJsonFile, writeJsonFile } from './files';
 import { paths } from './paths';
+import { projectsNow } from './projectNames';
 import { isAlive } from './proc';
 import type { ScannedTask } from './tasks';
 
@@ -34,16 +35,18 @@ const fileOf = (folder: string) => join(paths.taskFolders(), `${fileId(folder)}.
 export const taskHash = (t: ScannedTask): string => createHash('sha1').update(JSON.stringify(t)).digest('base64').slice(0, 12);
 
 export function readTaskFolder(folder: string): TaskFolder | null {
-  return readJsonFile<TaskFolder>(fileOf(resolve(folder)));
+  return projectsNow(readJsonFile<TaskFolder>(fileOf(resolve(folder))));
 }
 
 /** Every folder this PC imported; with `repo`, those in that repo. */
 export function taskFolders(repo?: string): TaskFolder[] {
   const dir = paths.taskFolders();
   if (!existsSync(dir)) return [];
-  const all = readdirSync(dir)
-    .filter((f) => f.endsWith('.json'))
-    .flatMap((f) => readJsonFile<TaskFolder>(join(dir, f)) ?? []);
+  const all = projectsNow(
+    readdirSync(dir)
+      .filter((f) => f.endsWith('.json'))
+      .flatMap((f) => readJsonFile<TaskFolder>(join(dir, f)) ?? []),
+  );
   return repo ? all.filter((t) => same(resolve(t.base), resolve(repo))) : all;
 }
 

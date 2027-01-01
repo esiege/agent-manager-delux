@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **59** · Updated: **2027-01-01**
+Instructions version: **60** · Updated: **2027-01-01**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 60 · 2027-01-01
+
+- **The person can rename a project in Settings**, under Project names, or make two names one. Everything kept under the old name goes to the new one, and this PC then reports under the new name by itself. **Don't rename the project's folder for it.** `--game` with the old name still works. If the person merged two projects, a task may have a new key: its history says which it had. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 59 · 2027-01-01
 

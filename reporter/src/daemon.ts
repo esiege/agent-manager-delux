@@ -19,6 +19,7 @@ import { goneSessions, resumeLoops, startLoops, startTasks } from './resume';
 import { signInAccounts } from './signin';
 import { askForApprovals } from './approvals';
 import { pingAccounts } from './ping';
+import { keepProjectNames } from './projectNames';
 import { applyProjectSettings, clearProjectSettingsAcks, pendingProjectSettingsAcks } from './projectSettings';
 import { installConnectors } from './connectorsCmd';
 import { reviewLockProjects, reviewTestProjects, reviewLoops, reviewTaskProjects, reviewTokenProjects } from './review';
@@ -165,6 +166,8 @@ export async function beat(config: Config, runningSha: string | null = null, sys
     jev: jevKey() !== null,
   }, BEAT_WAIT_MS);
   markSent(live, subscriptions);
+  // First: the orders below name projects as they're called now.
+  keepProjectNames(res.projectNames);
 
   // Sessions the manager has never heard of (its first report failed, or it started before
   // agentctl was installed): send everything about them now.

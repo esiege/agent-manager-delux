@@ -34,6 +34,7 @@ import { closeDeadRuns, countForLoop, reopenUnwoken, resumeOrdersFor, reviewOrde
 import { countAfterRun, loopRanAfter } from './loopAfter';
 import { freshenLoops, noteContext } from './loopContext';
 import { wakeIdleLoops } from './loopIdle';
+import { renamedProjects } from './projectNames';
 import { projectSettingsFor } from './projects';
 import { loopStartOrdersFor } from './loopDrafts';
 import { taskStartOrdersSafe } from './taskStart';
@@ -443,6 +444,7 @@ export const heartbeat: Handler = async (req, ctx) => {
     ...(steamPackages.length ? { steamPackages } : {}),
     ...(connectorInstalls.length ? { connectorInstalls } : {}),
     ...(claudeCodeUpdate ? { claudeCodeUpdate } : {}),
+    projectNames: await renamedProjects(ctx),
   };
   return ok(body);
 };

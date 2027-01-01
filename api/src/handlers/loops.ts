@@ -155,6 +155,21 @@ export function loopId(project: string | null, agentName: string, name: string):
   return createHash('sha256').update(`loop\n${owner}\n${name.trim().toLowerCase()}`).digest('hex').slice(0, 32);
 }
 
+/**
+ * The loop of this project and name, and its id. Usually the id they make; a loop whose project was
+ * renamed (Settings) keeps the id it had, so that what it ran stays its own.
+ */
+export async function loopNamed(ctx: Ctx, project: string | null, agentName: string, name: string): Promise<{ id: string; found: Loop | null }> {
+  const same = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
+  const id = loopId(project, agentName, name);
+  const direct = await ctx.store.getLoop(id);
+  if (direct && same(direct.project, project)) return { id, found: direct };
+  const found = project ? ((await ctx.store.listLoops(MAX_LOOPS)).find((l) => same(l.project, project) && same(l.name, maskSecrets(name))) ?? null) : null;
+  if (found) return { id: found.id, found };
+  // Another project's loop has the id: it was this project's once.
+  return { id: direct ? randomUUID().replace(/-/g, '') : id, found: null };
+}
+
 export function loopPage(origin: string, id: string): string {
   return `${origin}/loops?id=${encodeURIComponent(id)}`;
 }
@@ -549,9 +564,8 @@ export const startLoopRun: Handler = async (req, ctx) => {
   const input = result.value;
   const agent = await agentFor(ctx, input.agentId);
   const project = input.project ?? agent.project ?? null;
-  const id = loopId(project, agent.name, input.name);
+  const { id, found } = await loopNamed(ctx, project, agent.name, input.name);
   // A job end the loop's copy lost is put back here, so the stored loop heals at its next run.
-  const found = await ctx.store.getLoop(id);
   const existing = found ? (await withSettledJobs(ctx, [found]))[0]! : null;
   const at = ctx.now().toISOString();
 
@@ -979,8 +993,7 @@ export const setLoop: Handler = async (req, ctx) => {
   if (!result.ok) return fail(400, result.error);
   const input = result.value;
   const agent = await agentFor(ctx, input.agentId);
-  const id = loopId(input.project ?? agent.project ?? null, agent.name, input.name);
-  const found = await ctx.store.getLoop(id);
+  const { found } = await loopNamed(ctx, input.project ?? agent.project ?? null, agent.name, input.name);
   if (!found) throw new HttpError(404, `No loop named "${input.name}" in this project yet: start a run of it first (POST /api/v1/loops/run)`);
   const at = ctx.now().toISOString();
   let loop = settleWanted(found);

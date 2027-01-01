@@ -20,7 +20,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerWrite } from '../auth';
 import { HttpError, ok, readJson, type Ctx, type Handler } from '../http';
-import { loopId } from './loops';
+import { loopNamed } from './loops';
 import { subscriptionFor } from './subscriptions';
 
 /** Drafts kept, newest first. */
@@ -162,8 +162,7 @@ async function storeDraft(ctx: Ctx, raw: Record<string, unknown>, by: string, by
   const settings = checkLoopRunSettings(raw.runSettings);
   if (!settings.ok) throw new HttpError(400, settings.error);
 
-  const id = loopId(project, '', name);
-  if (await ctx.store.getLoop(id)) throw new HttpError(409, `There's already a loop named ${name} in ${project}: pick another name`);
+  if ((await loopNamed(ctx, project, '', name)).found) throw new HttpError(409, `There's already a loop named ${name} in ${project}: pick another name`);
 
   const at = ctx.now().toISOString();
   const draft: LoopDraft = {

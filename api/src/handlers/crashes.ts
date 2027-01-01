@@ -30,6 +30,7 @@ import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Hand
 import { machineNamesFor } from '../machineNames';
 import { UnrealCrashError, readUnrealCrash, scrub, summarizeUnrealCrash } from '../unrealCrash';
 import { askAboutCrash, crashAnswer } from './feedback';
+import { projectNow } from './projectNames';
 
 const DEFAULT_DAYS = 30;
 const MAX_CRASHES = 1000;
@@ -155,7 +156,7 @@ export const unrealCrash: Handler = async (req, ctx) => {
   const params = query(req);
   const kind = (PERF_RUN_KINDS as readonly string[]).includes(summary.kind ?? '') ? (summary.kind as PerfRunKind) : undefined;
   const input: CrashInput = {
-    game: summary.game || params.get('AppID') || 'unknown game',
+    game: await projectNow(ctx, summary.game || params.get('AppID') || 'unknown game'),
     machine: summary.machine || 'unknown machine',
     build: summary.build ?? params.get('AppVersion'),
     sessionId: summary.sessionId,

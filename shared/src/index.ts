@@ -52,3 +52,4 @@ export * from './tokenReview';
 export * from './reviewOutcome';
 export * from './bottlenecks';
 export * from './claudeReleases';
+export * from './projectNames';

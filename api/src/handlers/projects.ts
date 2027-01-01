@@ -14,6 +14,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireOwner, requireOwnerWrite } from '../auth';
 import { HttpError, ok, readJson, type Ctx, type Handler } from '../http';
+import { renamedProjects } from './projectNames';
 
 /** Projects seen this recently are offered on the page. */
 const PROJECTS_SINCE_MS = 30 * 86_400_000;
@@ -35,7 +36,7 @@ export const listKnownProjects: Handler = async (req, ctx) => {
     by.set(a.project, p);
   }
   const projects = [...by.values()].map((p) => ({ ...p, machines: p.machines.sort() })).sort((a, b) => b.firstSeen.localeCompare(a.firstSeen) || a.project.localeCompare(b.project));
-  const body: KnownProjectsResponse = { projects };
+  const body: KnownProjectsResponse = { projects, renamed: await renamedProjects(ctx) };
   return ok(body);
 };
 

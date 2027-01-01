@@ -50,6 +50,9 @@ function text(b: Record<string, unknown>, name: string, max: number): string | n
   return t ? t.slice(0, max) : null;
 }
 
+export const connectorInventoryId = (machine: string, project: string | null) => hash(`${machine}\n${project ?? ''}`);
+export const connectorUseId = (day: string, key: string, project: string | null, machine: string) => hash(`${day}\n${key}\n${project ?? ''}\n${machine}`);
+
 /** POST /api/v1/connectors/inventory {machine, project, items}: what a PC has, replacing what it sent before. */
 export const addConnectorInventory: Handler = async (req, ctx) => {
   const key = await requireKey(req, ctx);
@@ -59,7 +62,7 @@ export const addConnectorInventory: Handler = async (req, ctx) => {
   const project = text(b, 'project', 200);
   const items = readConnectorItems(b.items, warnings);
   const startup = readStartupFiles(b.startup);
-  const inv: ConnectorInventory = { id: hash(`${machine}\n${project ?? ''}`), machine, project, items, startup, scannedAt: ctx.now().toISOString() };
+  const inv: ConnectorInventory = { id: connectorInventoryId(machine, project), machine, project, items, startup, scannedAt: ctx.now().toISOString() };
   await ctx.store.putConnectorInventory(inv);
   return ok({ ok: true, items: items.length, warnings });
 };
@@ -134,6 +137,12 @@ const addStats = (a: RequestStats, b: RequestStats | null): RequestStats => {
   return out;
 };
 
+/** Two projects' days of one connector as one's, for a project merged into another (projectNames.ts). */
+export function mergeUseDays(a: ConnectorUseDay, b: ConnectorUseDay): ConnectorUseDay {
+  const all = (x: string[], y: string[]) => y.reduce((list, v) => addCapped(list, v), x);
+  return { ...a, ...addStats(a, b), calls: a.calls + b.calls, sessions: all(a.sessions, b.sessions), agents: all(a.agents, b.agents), loops: all(a.loops, b.loops), lastAt: a.lastAt > b.lastAt ? a.lastAt : b.lastAt };
+}
+
 /** What one finished request came to, for the effectiveness numbers. */
 export function requestStats(
   input: { usage?: TokenUsage[]; tests?: { outcome: string }[]; work?: RequestWork },
@@ -165,7 +174,7 @@ export function connectorUseDocs(project: string | null, machine: string, uses: 
   const entries = request ? [...uses, { kind: 'all' as const, name: 'requests' }] : uses;
   return entries.map((u) => {
     const key = u.kind === 'all' ? REQUESTS_KEY : connectorKey(u.kind, u.name);
-    return { kind: u.kind, name: u.name, key, id: hash(`${day}\n${key}\n${project ?? ''}\n${machine}`) };
+    return { kind: u.kind, name: u.name, key, id: connectorUseId(day, key, project, machine) };
   });
 }
 

@@ -285,6 +285,14 @@ async function answerer(ctx: Ctx, project: string, prefer: string | null): Promi
 // ---- Pictures: uploaded first, then sent with a question ----
 
 /** Where a project's chat pictures are kept: `<this>/<picture id>` in the media store. */
+/** Every file kept for a project's chats, by its name under `chat-<project id>/`. */
+export function chatFiles(p: Pick<TaskProject, 'chats'>): { id: string; contentType: string }[] {
+  return (p.chats ?? []).flatMap((t) => [
+    ...[...t.messages, ...(t.queue ?? [])].flatMap((m) => [...(m.media ?? []).map((f) => ({ id: f.id, contentType: f.contentType as string })), ...(m.long ? [{ id: `text-${m.long.id}`, contentType: 'text/plain; charset=utf-8' }] : [])]),
+    ...(t.held ?? []).map((f) => ({ id: f.id, contentType: f.contentType as string })),
+  ]);
+}
+
 const mediaOwner = (project: string) => `chat-${taskProjectId(project)}`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

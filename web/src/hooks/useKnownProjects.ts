@@ -3,8 +3,9 @@
 // loop, and the Overview tab can say it's new.
 
 import { NEW_PROJECT_MS, type KnownProject, type KnownProjectsResponse } from '@agent-manager-delux/shared';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { api } from '../lib/api';
+import { setRenamedProjects } from '../lib/siteProject';
 import { usePolling } from '../lib/usePolling';
 
 const POLL_MS = 120_000;
@@ -13,6 +14,9 @@ const load = (signal: AbortSignal) => api.knownProjects(signal);
 /** The projects agents reported from lately, the most recently first seen first; [] until loaded. */
 export function useKnownProjects(): KnownProject[] {
   const { data } = usePolling<KnownProjectsResponse>('known-projects', load, { intervalMs: POLL_MS });
+  useEffect(() => {
+    if (data?.renamed) setRenamedProjects(data.renamed);
+  }, [data]);
   return useMemo(() => data?.projects ?? [], [data]);
 }
 

@@ -129,6 +129,7 @@ import { runEstimate } from './estimate';
 import { endWith } from './exit';
 import { fileSha256, lastAttempt } from './selfupdate';
 import { logLine, readJsonFile, writeJsonFile } from './files';
+import { projectNow } from './projectNames';
 import { commitInfo, commitWebUrl, findRepoRoot, hasUncommittedChanges, originUrl, projectName, readBranch, readHead, ownCommitInfo, resolveCommit } from './git';
 import { compactLoopReminder, planHook, type HookInput, type PlannedReport } from './hook';
 import { cadenceNotice } from './loopCadence';
@@ -2721,6 +2722,8 @@ async function main(argv: string[]): Promise<number> {
   try {
     const args = parseArgs(rest);
     const { positional, flags, lists } = args;
+    // Instructions and habits go on naming a project as it was.
+    if (flags.game) flags.game = projectNow(flags.game.trim());
     switch (command) {
       case 'hook':
         try {

@@ -65,6 +65,11 @@ import {
   REPORTING_RETENTION_DAYS,
   RETENTION_DAYS,
   type AssetStorageRecord,
+  PROJECT_ANYWHERE,
+  projectFieldOf,
+  type ProjectContainer,
+  type ProjectDoc,
+  type ProjectMention,
   type YouTubeRecord,
   type MessageFilter,
   type Store,
@@ -77,7 +82,10 @@ import {
   type UsageEvent,
 } from './types';
 
+type ProjectNamesRecord = import('@agent-manager-delux/shared').ProjectNamesRecord;
+
 export interface Snapshot {
+  projectNames?: ProjectNamesRecord | null;
   keys: StoredKey[];
   agents: Agent[];
   events: AgentEvent[];
@@ -145,6 +153,7 @@ export interface Snapshot {
 }
 
 export class MemoryStore implements Store {
+  private projectNames: ProjectNamesRecord | null = null;
   private keys = new Map<string, StoredKey>();
   private agents = new Map<string, Agent>();
   private events: AgentEvent[] = [];
@@ -241,6 +250,7 @@ export class MemoryStore implements Store {
       for (const a of snap.artifacts ?? []) this.artifacts.set(a.id, a);
       for (const c of snap.connectorInstalls ?? []) this.connectorInstalls.set(c.id, c);
       for (const r of snap.bottlenecks ?? []) this.bottlenecks.set(r.id, r);
+      this.projectNames = snap.projectNames ?? null;
       this.projectSettings = snap.projectSettings ?? [];
       this.releaseSettings = snap.releaseSettings ?? [];
       this.steam = snap.steam ?? [];
@@ -312,6 +322,7 @@ export class MemoryStore implements Store {
       artifacts: [...this.artifacts.values()],
       connectorInstalls: [...this.connectorInstalls.values()],
       bottlenecks: [...this.bottlenecks.values()],
+      projectNames: this.projectNames,
       projectSettings: this.projectSettings,
       releaseSettings: this.releaseSettings,
       steam: this.steam,
@@ -329,6 +340,83 @@ export class MemoryStore implements Store {
       pings: this.pings,
     };
     writeFileSync(this.file, JSON.stringify(snap));
+  }
+
+  async getProjectNames() {
+    return structuredClone(this.projectNames);
+  }
+  async putProjectNames(record: ProjectNamesRecord) {
+    this.projectNames = structuredClone(record);
+    this.save();
+  }
+  /** Each setting as the document Cosmos keeps it in, near enough: its id, and the value. */
+  private settingDocs(): Record<string, { get: () => unknown; set: (v: unknown) => void }> {
+    const field = <K extends 'projectSettings' | 'releaseSettings' | 'steam' | 'epic' | 'lockLabels' | 'loopDrafts' | 'taskStarts' | 'assetStorage'>(k: K) => ({
+      get: () => this[k] as unknown,
+      set: (v: unknown) => void ((this as unknown as Record<string, unknown>)[k] = v),
+    });
+    return {
+      'project-settings': field('projectSettings'),
+      'release-settings': field('releaseSettings'),
+      steam: field('steam'),
+      epic: field('epic'),
+      'lock-labels': field('lockLabels'),
+      'loop-drafts': field('loopDrafts'),
+      'task-starts': field('taskStarts'),
+      'asset-storage': field('assetStorage'),
+      ...Object.fromEntries(Object.keys(this.youtubeDocs).map((name) => [name, { get: () => this.youtubeDocs[name], set: (v: unknown) => void (v === undefined ? delete this.youtubeDocs[name] : (this.youtubeDocs[name] = v)) }])),
+    };
+  }
+  private projectMap(container: ProjectContainer): Map<string, { id: string }> {
+    const maps: Record<Exclude<ProjectContainer, 'settings' | 'messages'>, Map<string, { id: string }>> = {
+      tasks: this.tasks, loops: this.loops, releases: this.releases, assets: this.assets, blockers: this.feedback, agents: this.agents, taskProjects: this.taskProjects,
+      artifacts: this.artifacts, testRuns: this.testRuns, testCases: this.testCases, perfSessions: this.perfSessions, crashes: this.crashes,
+      connectorInventories: this.connectorInventories, connectorUse: this.connectorUse, connectorInstalls: this.connectorInstalls, lockJobs: this.lockJobs,
+      retros: this.retros, retroThemes: this.retroThemes, calendar: this.calendar, jevRuns: this.jevRuns, bottlenecks: this.bottlenecks, alerts: this.alerts,
+    };
+    if (container === 'messages') return new Map(this.messages.map((m) => [m.id, m]));
+    if (container === 'settings') return new Map(Object.entries(this.settingDocs()).flatMap(([id, d]) => (d.get() ? [[id, { id, value: d.get() }] as const] : [])));
+    return maps[container];
+  }
+  async findProjectDocs(container: ProjectContainer, project: string, fields?: readonly string[]) {
+    const wanted = project.trim().toLowerCase();
+    const field = projectFieldOf(container);
+    const docs = [...this.projectMap(container).values()] as ProjectDoc[];
+    const mine = PROJECT_ANYWHERE.includes(container) ? docs : docs.filter((d) => typeof d[field] === 'string' && d[field].toLowerCase() === wanted);
+    return structuredClone(fields ? mine.map((d) => Object.fromEntries(fields.map((f) => [f, d[f]])) as ProjectDoc) : mine);
+  }
+  async getProjectDoc(container: ProjectContainer, id: string) {
+    return structuredClone((this.projectMap(container).get(id) as ProjectDoc | undefined) ?? null);
+  }
+  async listProjectMentions(container: ProjectContainer) {
+    const field = projectFieldOf(container);
+    return ([...this.projectMap(container).values()] as ProjectDoc[]).flatMap((d): ProjectMention[] =>
+      typeof d[field] === 'string' ? [{ name: d[field], machine: typeof d.machine === 'string' ? d.machine : null, at: (d.lastSeen ?? d.updatedAt ?? d.lastAt ?? d.at ?? null) as string | null }] : [],
+    );
+  }
+  async saveProjectDoc(container: ProjectContainer, doc: ProjectDoc) {
+    const copy = structuredClone(doc);
+    if (container === 'messages') this.messages = this.messages.map((m) => (m.id === doc.id ? (copy as unknown as AgentMessage) : m));
+    else if (container === 'settings') {
+      const found = this.settingDocs()[doc.id];
+      if (found) found.set(copy.value);
+      else this.youtubeDocs[doc.id] = copy.value;
+    } else this.projectMap(container).set(doc.id, copy);
+    this.save();
+    return true;
+  }
+  async addProjectDoc(container: ProjectContainer, doc: ProjectDoc) {
+    return this.projectMap(container).has(doc.id) ? false : this.saveProjectDoc(container, doc);
+  }
+  async deleteProjectDoc(container: ProjectContainer, doc: ProjectDoc) {
+    if (container === 'settings') this.settingDocs()[doc.id]?.set(undefined);
+    else this.projectMap(container).delete(doc.id);
+    this.save();
+    return true;
+  }
+  async deleteTaskCommits(id: string) {
+    this.taskCommits.delete(id);
+    this.save();
   }
 
   async getKey(id: string) {

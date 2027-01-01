@@ -269,7 +269,7 @@ function withFile(a: Stored, v: AssetVersion): Stored {
  * In Drive, puts the asset's current file in its folder (named as on the tab) and its earlier
  * versions in that folder's Versions folder, as "name (vN).ext". Not connected: left as they are.
  */
-async function placeInDrive(ctx: Ctx, rec: AssetStorageRecord, a: Stored): Promise<void> {
+export async function placeInDrive(ctx: Ctx, rec: AssetStorageRecord, a: Stored): Promise<void> {
   const drive = driveFor(rec);
   const old = (a.history ?? []).filter((v) => v.storage === 'drive' && v.driveFileId);
   if (!drive || (!(storageOf(a) === 'drive' && a.driveFileId) && !old.length)) return;

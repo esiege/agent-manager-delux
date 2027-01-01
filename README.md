@@ -378,6 +378,8 @@ Anything that isn't you signs in with a key. A **machine key** is for the report
 <summary><picture><img src="Docs/assets/tab-settings.svg" alt="Settings: Claude Code settings per project, phone alerts, and the header's tabs." width="880" align="top"></picture></summary>
 <br>
 
+**Project names** lists every name your projects go by, with what's under each. Rename one and everything under it goes along: tasks, loops, releases, assets, chats, feedback, tests and settings. Give two names of one project the same name to merge them, or remove a stray one. No folder has to be renamed: what PCs send under the old name goes to the new one.
+
 **Project settings** sets Claude Code's settings for every session in a project, loops included: when conversations compact, the model and effort, thinking, fast mode, memory, and more. Each PC with a session in the project writes them into the project's `.claude/settings.local.json` and leaves the rest of that file alone. A setting left on Default isn't written.
 
 ![Project settings: pick a project, then its context and compaction settings.](Docs/screenshots/v2/settings/project-settings.png)

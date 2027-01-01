@@ -9,6 +9,7 @@ import {
   DRIVE_FOLDER_NAME,
   assetKind,
   defaultAssetCategory,
+  projectNameLookup,
   type Asset,
   type AssetStorage,
   type AssetStorageInput,
@@ -18,6 +19,7 @@ import { requireOwner, requireOwnerWrite } from '../auth';
 import { DriveClient, DriveError, driveAuthUrl, driveExchange } from '../drive';
 import { HttpError, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req } from '../http';
 import type { AssetStorageRecord } from '../store/types';
+import { projectRules } from './projectNames';
 
 const MAX_BODY = 8 * 1024;
 /** How long a Google sign-in may take. */
@@ -285,9 +287,10 @@ export async function syncDrive(ctx: Ctx, rec: AssetStorageRecord, force = true)
     return;
   }
   const known = await assetProjects(ctx, rec);
-  // A project's folder name as the manager spells it; Shared (and a file at the top) is no project.
+  const renamed = projectNameLookup(await projectRules(ctx));
+  // A project's folder name as the manager spells it (a renamed project's old folder is the new one's); Shared (and a file at the top) is no project.
   const projectOf = (name: string | undefined): string | null =>
-    name === undefined || fold(name) === fold(ASSET_SHARED_FOLDER) ? null : (known.find((p) => sameProject(p, name)) ?? name);
+    name === undefined || fold(name) === fold(ASSET_SHARED_FOLDER) ? null : (renamed(name) ?? known.find((p) => sameProject(p, name)) ?? name);
   const assets = await ctx.store.listAssets();
   const byFile = new Map(assets.filter((a) => a.driveFileId).map((a) => [a.driveFileId!, a]));
   const seen = new Set<string>();

@@ -24,6 +24,8 @@ export const paths = {
   testCatalogs: () => join(home(), 'test-catalogs'),
   /** What each Connectors tab inventory last sent, and when (connectorsCmd.ts). */
   connectorScans: () => join(home(), 'connector-scans.json'),
+  /** What renamed projects are called now, from the last heartbeat (projectNames.ts). */
+  projectNames: () => join(home(), 'project-names.json'),
   /** That this PC's older transcripts were read for artifacts (artifacts.ts). */
   artifactScan: () => join(home(), 'artifact-scan.json'),
   /** How many tool calls each limited sub-agent made (subCalls.ts). */

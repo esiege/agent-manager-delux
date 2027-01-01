@@ -3,7 +3,7 @@
 import type { OnChangeFn, SortingState } from '@tanstack/react-table';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router';
-import { filterStep, setSiteProject, siteProject } from './siteProject';
+import { filterStep, searchRenamed, setSiteProject, siteProject, useRenamedProjects } from './siteProject';
 
 export type UrlPatch = Record<string, string | readonly string[] | null | undefined>;
 
@@ -95,6 +95,12 @@ export function useRememberedFilters(): void {
   const navigationType = useNavigationType();
   const navigate = useNavigate();
   const last = useRef<{ pathname: string; search: string } | null>(null);
+  const renamed = useRenamedProjects();
+  // A link from before its project was renamed.
+  useEffect(() => {
+    const next = searchRenamed(pathname, search, renamed);
+    if (next !== null) navigate({ pathname, search: `?${next}` }, { replace: true });
+  }, [pathname, search, renamed, navigate]);
   useEffect(() => {
     const prev = last.current;
     last.current = { pathname, search };

@@ -6,7 +6,7 @@ import type { ReleaseTask, TaskPriority, TaskSummary } from './tasks';
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 59;
+export const INSTRUCTIONS_VERSION = 60;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
 export const INSTRUCTIONS_UPDATED = '2027-01-01';
 
@@ -1372,6 +1372,8 @@ export interface ReportResponse extends WriteResponse<Agent> {
 }
 
 export interface HeartbeatResponse extends WriteResponse<{ alive: number; stopped: string[]; unknown: string[] }> {
+  /** Projects renamed in Settings: the PC still knows them by their folder's name (projectNames.ts). */
+  projectNames?: { from: string; to: string }[];
   /** Present when the owner asked every PC to update and this one runs a different agentctl. */
   update?: { requestedAt: string; sha256: string; url: string };
   /** Loops the owner asked to resume whose last session was on this PC (agentctl acts on them only with messages on). */
