@@ -132,6 +132,137 @@ html:root[data-mantine-color-scheme='dark'] {
   --am-header-accent2: hsl(var(--brand2-600));
 }
 
+/* ---- The project picker, beside your name ---- */
+.am-project-picker {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 320px;
+  height: 44px;
+  padding: 0 12px 0 7px;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  /* The theme's two colors run round the edge. */
+  background:
+    linear-gradient(var(--mantine-color-default), var(--mantine-color-default)) padding-box,
+    linear-gradient(100deg, var(--am-header-accent), var(--am-header-accent2)) border-box;
+  color: var(--mantine-color-default-color);
+  font-family: inherit;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: box-shadow 160ms ease;
+}
+
+.am-project-picker[data-picked] {
+  background:
+    linear-gradient(
+        100deg,
+        color-mix(in srgb, var(--am-header-accent) 26%, var(--mantine-color-default)),
+        color-mix(in srgb, var(--am-header-accent2) 26%, var(--mantine-color-default))
+      )
+      padding-box,
+    linear-gradient(100deg, var(--am-header-accent), var(--am-header-accent2)) border-box;
+}
+
+@media (hover: hover) {
+  .am-project-picker:hover {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--am-header-accent) 28%, transparent);
+  }
+}
+
+.am-project-picker[data-open] {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--am-header-accent) 40%, transparent);
+}
+
+.am-project-picker:focus-visible {
+  outline: 2px solid var(--am-header-accent);
+  outline-offset: 3px;
+}
+
+.am-project-picker-name,
+.am-project-option-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.am-project-picker-chevron {
+  flex: none;
+  transition: transform 160ms ease;
+}
+
+.am-project-picker[data-open] .am-project-picker-chevron {
+  transform: rotate(180deg);
+}
+
+.am-project-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background-color: hsl(var(--mark-hue) 55% 38%);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+
+.am-project-mark[data-all] {
+  background-color: hsl(var(--brand-600));
+}
+
+.am-project-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+}
+
+.am-project-option[data-current] {
+  font-weight: 800;
+}
+
+.am-project-option .am-project-option-name {
+  flex: 1;
+}
+
+.am-project-option > :not(.am-project-option-name) {
+  flex: none;
+}
+
+@media (max-width: 48em) {
+  .am-project-picker {
+    gap: 7px;
+    height: 38px;
+    padding: 0 8px 0 5px;
+    font-size: 14px;
+  }
+
+  /* The switch alone does it there: its sun and moon leave the room to the project's name. */
+  .am-header .am-switch-end {
+    display: none;
+  }
+
+  .am-project-picker .am-project-mark {
+    width: 24px;
+    height: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-project-picker,
+  .am-project-picker-chevron {
+    transition: none;
+  }
+}
+
 /* ---- The light / dark switch ---- */
 .am-switch {
   display: flex;

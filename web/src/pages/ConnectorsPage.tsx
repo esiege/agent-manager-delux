@@ -23,7 +23,6 @@ import {
   Group,
   Paper,
   SegmentedControl,
-  Select,
   SimpleGrid,
   Stack,
   Switch,
@@ -49,6 +48,7 @@ import { api } from '../lib/api';
 import { notifyError } from '../lib/notify';
 import { useUrlState } from '../lib/urlState';
 import { usePolling } from '../lib/usePolling';
+import { spelledAs, usePageProjects } from '../lib/siteProject';
 
 const PERIODS = ['7', '30', '90', '180'] as const;
 const DEFAULT_PERIOD = '30';
@@ -456,7 +456,6 @@ export function ConnectorsPage() {
   const period = (PERIODS as readonly string[]).includes(params.get('days') ?? '') ? params.get('days')! : DEFAULT_PERIOD;
   const days = Math.min(CONNECTOR_USE_RETENTION_DAYS, Number(period));
   const kind = (['skill', 'plugin', 'mcp'] as const).find((k) => k === params.get('kind')) ?? null;
-  const project = params.get('project');
   const search = params.get('q') ?? '';
   const showBuiltIn = params.get('builtin') === '1';
   const unusedOnly = params.get('unused') === '1';
@@ -483,6 +482,8 @@ export function ConnectorsPage() {
     }
     return [...set].sort((a, b) => a.localeCompare(b));
   }, [all, data]);
+  const project = spelledAs(params.get('project'), projects);
+  usePageProjects({ projects });
   const machines = useMemo(() => [...new Set((data?.inventories ?? []).map((i) => i.machine))].sort(), [data]);
   const scoped = all.filter((r) => {
     // Claude Code's own plugins (tips, title, promos) and skills nobody used are noise until asked for.
@@ -530,16 +531,6 @@ export function ConnectorsPage() {
             onChange={(v) => update({ kind: v === 'all' ? null : v })}
           />
         )}
-        <Select
-          aria-label="Project"
-          placeholder="All projects"
-          data={projects}
-          value={project}
-          onChange={(v) => update({ project: v })}
-          clearable
-          searchable
-          w={180}
-        />
         {view !== 'start' && (
           <SegmentedControl
             aria-label="Period"

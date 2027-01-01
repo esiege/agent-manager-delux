@@ -4,7 +4,7 @@
 // lists each test the repos hold, with its code and a short description (TestCatalog).
 
 import { TEST_RUN_RETENTION_DAYS, type TestRun, type TestRunsResponse } from '@agent-manager-delux/shared';
-import { Anchor, Badge, Code, Group, Loader, Paper, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, Tooltip } from '@mantine/core';
+import { Anchor, Badge, Code, Group, Loader, Paper, SegmentedControl, SimpleGrid, Stack, Switch, Table, Text, Tooltip } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconCircleCheck, IconCircleX, IconLock } from '@tabler/icons-react';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
@@ -20,12 +20,12 @@ import { parsePeriod, periodStart, type TaskPeriod } from '../lib/taskMetrics';
 import { formatAbsolute } from '../lib/time';
 import { useUrlState } from '../lib/urlState';
 import { usePolling } from '../lib/usePolling';
+import { NO_PROJECT, spelledAs, usePageProjects } from '../lib/siteProject';
 
 /** The period the tab opens on (TaskPeriodPicker's value): 7 days. */
 const DEFAULT_PERIOD = '7';
 
 const NO_RUNS: TestRun[] = [];
-const NO_PROJECT = '(no project)';
 
 function duration(ms: number | null): string {
   if (ms === null) return '–';
@@ -243,7 +243,6 @@ export function TestsPage() {
   const period: TaskPeriod = useMemo(() => parsePeriod(periodParam) ?? parsePeriod(DEFAULT_PERIOD)!, [periodParam]);
   // Whole days fetched (runs are kept TEST_RUN_RETENTION_DAYS), then cut to the period's start.
   const days = Math.min(TEST_RUN_RETENTION_DAYS, Math.ceil(period.days) + 1);
-  const project = params.get('project');
   const failedOnly = params.get('failed') === '1';
   const view = params.get('view') === 'tests' ? 'tests' : 'runs';
   const [open, setOpen] = useState<string | null>(null);
@@ -256,6 +255,8 @@ export function TestsPage() {
   }, [data, period.days]);
   const summaries = useMemo(() => summarize(all), [all]);
   const projects = summaries.map((s) => s.project).sort((a, b) => a.localeCompare(b));
+  const project = spelledAs(params.get('project'), projects);
+  usePageProjects({ projects, none: projects.includes(NO_PROJECT) });
   const runs = all.filter((r) => (!project || (r.project ?? NO_PROJECT) === project) && (!failedOnly || r.outcome === 'failed'));
 
   return (
@@ -272,16 +273,6 @@ export function TestsPage() {
         />
         <UpdatedAgo updatedAt={updatedAt} error={error} />
         {project && project !== NO_PROJECT && <TestReviewButton project={project} />}
-        <Select
-          aria-label="Project"
-          placeholder="All projects"
-          data={projects}
-          value={project}
-          onChange={(value) => update({ project: value })}
-          clearable
-          searchable
-          w={200}
-        />
         {view === 'runs' && <Switch label="Failed only" checked={failedOnly} onChange={(e) => update({ failed: e.currentTarget.checked ? '1' : null })} />}
         <TaskPeriodPicker period={period} onChange={(v) => update({ period: v === DEFAULT_PERIOD ? null : v, days: null })} />
       </PageHeader>

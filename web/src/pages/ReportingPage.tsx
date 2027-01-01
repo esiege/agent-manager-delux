@@ -85,6 +85,7 @@ import {
 } from '../lib/reporting';
 import { useSortParam, useUrlState } from '../lib/urlState';
 import { usePolling } from '../lib/usePolling';
+import { NO_PROJECT, spelledAs, usePageProjects } from '../lib/siteProject';
 import { Efficiency } from '../components/Efficiency';
 
 /** The page's period, in minutes: everything on the page covers the last this long. */
@@ -1247,16 +1248,17 @@ export function ReportingPage() {
   const minutes = Number(period.value);
   // The data comes by whole days; a shorter period is cut from the last day (lib/reporting).
   const days = Math.ceil(minutes / 1440);
-  const project = params.get('project');
 
   const { data, error, updatedAt, refresh } = usePolling<ReportingResponse>(`reporting:${days}`, (signal) => api.reporting(days, signal), {
     intervalMs: days === 1 ? SHORT_POLL_MS : LONG_POLL_MS,
   });
+  const allProjects = useMemo(() => (data ? buildReport(data, { project: null }).projects : []), [data]);
+  const project = spelledAs(params.get('project'), allProjects);
+  usePageProjects({ projects: allProjects, none: allProjects.includes(NO_PROJECT) });
   const model = params.get('model');
   const report = useMemo(() => (data ? buildReport(data, { project, model, minutes }) : null), [data, project, model, minutes]);
   const rate = useMemo(() => (data ? buildRate(data, { project, model, minutes }) : null), [data, project, model, minutes]);
   const allModels = useMemo(() => [...new Set([...(rate?.models ?? []), ...(model ? [model] : [])])], [rate, model]);
-  const allProjects = useMemo(() => (data ? buildReport(data, { project: null }).projects : []), [data]);
 
   return (
     <>
@@ -1266,16 +1268,6 @@ export function ReportingPage() {
         {!pcView && (
           <>
             <UpdatedAgo updatedAt={updatedAt} error={error} />
-            <Select
-              aria-label="Project"
-              placeholder="All projects"
-              data={allProjects}
-              value={project}
-              onChange={(value) => update({ project: value })}
-              clearable
-              searchable
-              w={200}
-            />
             {/* Efficiency sets the models side by side; Jev is about who decided. */}
             {view !== 'efficiency' && view !== 'jev' && (
               <Tooltip

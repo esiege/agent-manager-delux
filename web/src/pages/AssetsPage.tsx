@@ -88,6 +88,7 @@ import { convertsTo, PICTURE_FORMATS, usePictureFormat } from '../lib/pictureFor
 import { replacementFile } from '../lib/assetReplace';
 import { notifyError, notifyInfo, notifySuccess, notifyUndo } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
+import { NO_PROJECT, setSiteProject, spelledAs, usePageProjects, useSiteProject } from '../lib/siteProject';
 
 const load = (signal: AbortSignal) => api.assets(signal);
 const ALL = '*';
@@ -1082,8 +1083,10 @@ export function AssetsPage() {
   const [fileDrag, setFileDrag] = useState(false);
   const [kind, setKind] = useState<AssetKind | typeof ALL>(ALL);
   const [category, setCategory] = useState<string>(ALL);
-  /** The project picked above (SHARED for files of no project); null until picked, then remembered. */
-  const [pickedProject, setPickedProject] = useState<string | null>(() => localStorage.getItem(PROJECT_KEY));
+  /** The project picked in the header (SHARED for files of no project), else the one last open here. */
+  const site = useSiteProject();
+  const [lastProject] = useState<string | null>(() => localStorage.getItem(PROJECT_KEY));
+  const pickedProject = site === NO_PROJECT ? SHARED : (site ?? lastProject);
   const [newProject, setNewProject] = useState(false);
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Asset | null>(null);
@@ -1139,20 +1142,27 @@ export function AssetsPage() {
   const projects = useMemo(() => data?.projects ?? [], [data]);
   // The project shown: the one picked, else the one with the most files, else Shared.
   const project = useMemo(() => {
-    if (pickedProject === SHARED || (pickedProject && projects.some((p) => sameProject(p, pickedProject)))) {
-      return pickedProject === SHARED ? SHARED : projects.find((p) => sameProject(p, pickedProject))!;
-    }
+    if (pickedProject === SHARED) return SHARED;
+    const found = spelledAs(pickedProject, projects);
+    // One picked in the header that has no files yet shows empty, ready for its first.
+    if (found && (site || projects.includes(found))) return found;
     const most = new Map<string, number>();
     for (const a of ready) if (a.project) most.set(a.project, (most.get(a.project) ?? 0) + 1);
     return [...most.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? SHARED;
-  }, [pickedProject, projects, ready]);
+  }, [pickedProject, site, projects, ready]);
   const proj = project === SHARED ? null : project;
   const setProject = (p: string) => {
-    setPickedProject(p);
+    setSiteProject(p === SHARED ? NO_PROJECT : p);
+  };
+  usePageProjects({ projects, one: project === SHARED ? NO_PROJECT : project, none: true });
+  // Another project, picked here or in the header: its folders and files, with nothing ticked.
+  useEffect(() => {
     setCategory(ALL);
     setPicked(new Set());
-    localStorage.setItem(PROJECT_KEY, p);
-  };
+  }, [project]);
+  useEffect(() => {
+    if (site) localStorage.setItem(PROJECT_KEY, project);
+  }, [site, project]);
   const inProject = useMemo(() => ready.filter((a) => sameProject(a.project, proj)), [ready, proj]);
   const categories = useMemo(
     () =>
@@ -1461,16 +1471,6 @@ export function AssetsPage() {
     >
       <PageHeader title="Assets">
         <Group gap={4} wrap="nowrap">
-          <Select
-            w={220}
-            value={project}
-            onChange={(v) => v !== null && setProject(v)}
-            data={projectOptions(projects)}
-            allowDeselect={false}
-            searchable
-            leftSection={<IconFolder size={16} />}
-            aria-label="Project"
-          />
           <Tooltip label="New project">
             <ActionIcon variant="default" size="lg" onClick={() => setNewProject(true)} aria-label="New project">
               <IconPlus size={16} />

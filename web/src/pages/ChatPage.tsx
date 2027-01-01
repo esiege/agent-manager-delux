@@ -58,7 +58,6 @@ import {
   Paper,
   PasswordInput,
   SegmentedControl,
-  Select,
   Stack,
   Switch,
   Text,
@@ -97,7 +96,7 @@ import { CodeBlock } from '../components/CodeBlock';
 import { Answer, AnswerSoFar, ThreadScroll, plainChatText } from '../components/ChatParts';
 import { CopyIcon } from '../components/Copy';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
-import { api, CHAT_CHANGED_EVENT, chatMediaUrl } from '../lib/api';
+import { api, chatMediaUrl } from '../lib/api';
 import { diffLines, foldDiff } from '../lib/diff';
 import { mediaTypeOf } from '../lib/media';
 import { notifyError, notifySuccess } from '../lib/notify';
@@ -105,6 +104,7 @@ import { taskPath } from '../lib/tasks';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
 import { useDraft } from '../lib/useDraft';
+import { NO_PROJECT, usePageProjects, useSiteProject } from '../lib/siteProject';
 
 const LAST_PROJECT = 'am:chatProject';
 const LAST_WHERE = 'am:chatWhere';
@@ -1123,7 +1123,11 @@ export function ChatPage() {
   const { params, update } = useUrlState();
   const urlProject = params.get('project');
   const threadId = params.get('thread');
-  const [project, setProject] = useState<string | null>(urlProject ?? remembered(LAST_PROJECT));
+  // The project picked in the header; with every project picked, the one last chatted about.
+  const site = useSiteProject();
+  const sitePick = site === NO_PROJECT ? null : site;
+  const [fallback, setFallback] = useState<string | null>(() => remembered(LAST_PROJECT));
+  const project = urlProject ?? sitePick ?? fallback;
   const [where, setWhere] = useState<ChatWhere>(rememberedWhere);
   // "Auto-add tasks" flips at once; the save goes on behind it, and a failed one flips back.
   const [autoMine, setAutoMine] = useState<boolean | null>(null);
@@ -1178,22 +1182,6 @@ export function ChatPage() {
     document.addEventListener('visibilitychange', mark);
     return () => document.removeEventListener('visibilitychange', mark);
   }, [project, openUnread]);
-  // Unread chats in the other projects, for the project picker.
-  const [unreadIn, setUnreadIn] = useState<Record<string, number>>({});
-  useEffect(() => {
-    const stop = new AbortController();
-    const load = () =>
-      api
-        .unreadChats(stop.signal)
-        .then((r) => setUnreadIn(r.projects))
-        .catch(() => undefined);
-    load();
-    window.addEventListener(CHAT_CHANGED_EVENT, load);
-    return () => {
-      stop.abort();
-      window.removeEventListener(CHAT_CHANGED_EVENT, load);
-    };
-  }, [data]);
   // Sends go one after another, each to the thread the one before made.
   const threadNow = useRef<string | null>(null);
   threadNow.current = thread?.id ?? null;
@@ -1213,14 +1201,16 @@ export function ChatPage() {
 
   // No project picked yet: the one with the latest session.
   useEffect(() => {
-    if (!project && projects.length) setProject(projects[0]!);
+    if (!project && projects.length) setFallback(projects[0]!);
   }, [project, projects]);
   useEffect(() => setAnswered({}), [project]);
   useEffect(() => {
     if (!project) return;
     remember(LAST_PROJECT, project);
-    if (project !== urlProject) update({ project });
-  }, [project, urlProject, update]);
+    // A pick from the header gets into the link by itself (useRememberedFilters).
+    if (!urlProject && !sitePick) update({ project });
+  }, [project, urlProject, sitePick, update]);
+  usePageProjects({ projects, one: project });
 
   const addPictures = (files: File[]) => {
     if (!project) return;
@@ -1460,29 +1450,8 @@ export function ChatPage() {
     }
   };
 
-  const projectOptions = [...new Set([...(project ? [project] : []), ...projects])].map((p) => ({
-    value: p,
-    label: p !== project && unreadIn[p] ? `${p} (${unreadIn[p]} unread)` : p,
-  }));
-
   const openThreadOutgoing = outgoing.filter((o) => o.thread === (thread?.id ?? null));
   const unreadElsewhere = threads.filter((t) => t.id !== threadId && unread(t)).length;
-  const projectPicker = (
-    <Select
-      aria-label="Project"
-      placeholder="Project"
-      data={projectOptions}
-      value={project}
-      onChange={(v) => {
-        if (!v) return;
-        setProject(v);
-        update({ project: v, thread: null });
-      }}
-      searchable
-      w={narrow ? undefined : 240}
-      style={narrow ? { flex: 1, minWidth: 0 } : undefined}
-    />
-  );
   const threadList = (
     <Stack gap={4}>
       {threads.length === 0 && (
@@ -1540,9 +1509,8 @@ export function ChatPage() {
   return (
     <div className="am-chat-page">
       {narrow ? (
-        <Group gap="xs" mb="xs" wrap="nowrap">
+        <Group gap="xs" mb="xs" wrap="nowrap" justify="flex-end">
           <title>Chat · Agent Manager Delux</title>
-          {projectPicker}
           <Indicator label={unreadElsewhere} size={16} color="red" disabled={!unreadElsewhere}>
             <ActionIcon
               size={36}
@@ -1562,7 +1530,6 @@ export function ChatPage() {
         </Group>
       ) : (
         <PageHeader title="Chat">
-          {projectPicker}
           <Button leftSection={<IconPlus size={16} />} variant="light" onClick={() => update({ thread: null })} disabled={!thread}>
             New chat
           </Button>

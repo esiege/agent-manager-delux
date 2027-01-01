@@ -31,7 +31,6 @@ import {
   Group,
   Modal,
   Paper,
-  Select,
   SimpleGrid,
   Stack,
   Table,
@@ -57,6 +56,7 @@ import { taskPath } from '../lib/tasks';
 import { formatStamp } from '../lib/time';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
+import { spelledAs, usePageProjects } from '../lib/siteProject';
 
 const POLL_MS = 60_000;
 /** The period the tab opens on (TaskPeriodPicker's value): 7 days. */
@@ -932,7 +932,6 @@ function Gaps({ summary }: { summary: LockSummary }) {
 
 export function LocksPage() {
   const { params, update } = useUrlState();
-  const project = params.get('project');
   // A lock a link names (a test run on the Tests tab): shown highlighted.
   const focusLock = params.get('lock');
   // The period as on the Tasks tab (15 min to a year, or a custom length); an old link's ?days=1|7|30 still works.
@@ -941,6 +940,8 @@ export function LocksPage() {
   const days = period.days;
   const { data, error, updatedAt, refresh } = usePolling<LocksResponse>(`locks:${period.value}`, (signal) => api.locks(days, signal), { intervalMs: POLL_MS });
   const projects = useMemo(() => [...new Set((data?.loops ?? []).map((l) => l.project).filter((p): p is string => Boolean(p)))].sort((a, b) => a.localeCompare(b)), [data]);
+  const project = spelledAs(params.get('project'), projects);
+  usePageProjects({ projects });
   const summary = useMemo(() => (data ? summarizeLocks(data, project) : null), [data, project]);
   const since = data ? Date.parse(data.since) : 0;
   const now = data ? Date.parse(data.now) : 0;
@@ -957,7 +958,6 @@ export function LocksPage() {
       <PageHeader title="Locks">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
         <TaskPeriodPicker period={period} onChange={(v) => update({ period: v === DEFAULT_PERIOD ? null : v, days: null })} />
-        {projects.length > 1 && <Select aria-label="Project" placeholder="All projects" data={projects} value={project} onChange={(value) => update({ project: value })} clearable searchable w={200} />}
       </PageHeader>
       {!data || !summary ? (
         error ? (

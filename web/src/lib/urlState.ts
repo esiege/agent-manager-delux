@@ -2,7 +2,8 @@
 
 import type { OnChangeFn, SortingState } from '@tanstack/react-table';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { NavigationType, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router';
+import { filterStep, setSiteProject, siteProject } from './siteProject';
 
 export type UrlPatch = Record<string, string | readonly string[] | null | undefined>;
 
@@ -65,8 +66,6 @@ export function useSortParam(key: string, fallback: SortingState): [SortingState
 }
 
 const FILTERS_KEY = 'am:filters:';
-/** Keys that point at one item rather than filter a list: a link carrying one shows that item, as sent. */
-const ITEM_KEYS = ['id'];
 
 function readSaved(pathname: string): string | null {
   try {
@@ -89,24 +88,19 @@ function writeSaved(pathname: string, search: string): void {
  * Remembers each page's filters in local storage, so they're still set on the next visit.
  * A change made on the page (a replace) is saved; arriving at a page with no filters in its
  * link brings the saved ones back. A link that carries its own filters, or an item id, wins.
+ * The project is the whole site's, not the page's: see filterStep (lib/siteProject).
  */
 export function useRememberedFilters(): void {
   const { pathname, search } = useLocation();
   const navigationType = useNavigationType();
   const navigate = useNavigate();
-  const lastPathname = useRef<string | null>(null);
+  const last = useRef<{ pathname: string; search: string } | null>(null);
   useEffect(() => {
-    const samePage = lastPathname.current === pathname;
-    lastPathname.current = pathname;
-    const params = new URLSearchParams(search);
-    if (ITEM_KEYS.some((key) => params.has(key))) return;
-    // A redirect (such as /blockers to /feedback) is a replace too, but not a change made on the page.
-    if (navigationType === NavigationType.Replace && samePage) {
-      writeSaved(pathname, params.toString());
-      return;
-    }
-    if ([...params.keys()].length > 0) return;
-    const saved = readSaved(pathname);
-    if (saved) navigate({ pathname, search: `?${saved}` }, { replace: true });
+    const prev = last.current;
+    last.current = { pathname, search };
+    const step = filterStep({ pathname, search, prev, navigation: navigationType, saved: readSaved(pathname), project: siteProject() });
+    if (step.project !== undefined) setSiteProject(step.project);
+    if (step.save !== undefined) writeSaved(pathname, step.save);
+    if (step.search !== undefined) navigate({ pathname, search: step.search ? `?${step.search}` : '' }, { replace: true });
   }, [pathname, search, navigationType, navigate]);
 }

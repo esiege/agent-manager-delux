@@ -48,6 +48,7 @@ import { remarkTaskLinks, type TaskLinkOf } from '../lib/taskLinks';
 import { taskPath } from '../lib/tasks';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
+import { spelledAs, usePageProjects } from '../lib/siteProject';
 
 const POLL_MS = 30_000;
 const FOLD_CHARS = 900;
@@ -481,14 +482,15 @@ export function ReleasesPage() {
     const v = params.get(key);
     return v && list.includes(v) ? v : null;
   };
-  const game = pickIn('game', games);
+  const game = spelledAs(params.get('game'), games);
+  usePageProjects({ projects: games });
   const type = pickIn(
     'type',
     types.map((t) => t.value),
   );
   const agentName = pickIn('agent', agentNames);
   const machine = pickIn('pc', machines);
-  const activeCount = [game, type, agentName, machine].filter(Boolean).length;
+  const activeCount = [type, agentName, machine].filter(Boolean).length;
   const incoming = (incomingPoll.data?.incoming ?? []).filter((i) => !game || i.game.toLowerCase() === game.toLowerCase());
   const shown = everything.filter(
     (r) =>
@@ -578,12 +580,11 @@ export function ReleasesPage() {
       ) : (
         <Stack gap="md" maw={960}>
           <FilterBar activeCount={activeCount}>
-            <Select label="Project" placeholder="All projects" data={games} value={game} onChange={(v) => update({ game: v })} clearable searchable size="xs" w={200} />
             <Select label="Type" placeholder="All types" data={types} value={type} onChange={(v) => update({ type: v })} clearable size="xs" w={130} />
             <Select label="Agent" placeholder="All agents" data={agentNames} value={agentName} onChange={(v) => update({ agent: v })} clearable searchable size="xs" w={180} />
             <Select label="PC" placeholder="All PCs" data={machines} value={machine} onChange={(v) => update({ pc: v })} clearable searchable size="xs" w={150} />
             {activeCount > 0 && (
-              <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ game: null, type: null, agent: null, pc: null })}>
+              <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ type: null, agent: null, pc: null })}>
                 Clear filters
               </Button>
             )}
@@ -605,7 +606,9 @@ export function ReleasesPage() {
             </Group>
           </Group>
           {shown.length === 0 ? (
-            <EmptyState title="Nothing matches these filters">Clear a filter to see more.</EmptyState>
+            <EmptyState title={game && !activeCount ? `No releases of ${game} yet` : 'Nothing matches these filters'}>
+              {game && !activeCount ? 'Pick another project at the top of the page to see its releases.' : 'Clear a filter to see more.'}
+            </EmptyState>
           ) : (
             <Stack gap="sm">
               {shown.map((r) => (

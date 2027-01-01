@@ -99,6 +99,7 @@ import { usePolling } from '../lib/usePolling';
 import { useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
 import { useTaskSearch } from '../lib/useTaskSearch';
 import { useUrlState } from '../lib/urlState';
+import { spelledAs, usePageProjects } from '../lib/siteProject';
 import type { TaskPageState } from './TaskPage';
 import './TasksPage.css';
 
@@ -634,21 +635,27 @@ export function TasksPage() {
   // The tiles count the period's tasks, when there is one.
   // Projects agents reported from without a task yet come after, empty, so they can get their first.
   const known = useKnownProjects();
+  const wanted = params.get('project');
   const projects = useMemo(() => {
     const have = summarizeProjects(tasks, on, periodWindow);
-    const empty = withKnownProjects(
+    const names = withKnownProjects(
       have.map((p) => p.name),
       known,
-    )
+    );
+    // The project picked in the header, when it has no tasks yet: its own empty board, not another project's.
+    const spelled = spelledAs(wanted, names);
+    const empty = (spelled && data && !names.includes(spelled) && !names.some((n) => fold(n) === fold(spelled)) ? [...names, spelled] : names)
       .slice(have.length)
       .map((name): ProjectSummary => ({ name, total: 0, counts: countTasks([]), progress: 0, updatedAt: '', live: 0 }));
     return [...have, ...empty];
-  }, [tasks, on, periodWindow, known]);
+  }, [tasks, on, periodWindow, known, wanted, data]);
 
-  const wanted = params.get('project');
-  const chosen = projects.find((p) => fold(p.name) === fold(wanted)) ?? null;
+  const names = useMemo(() => projects.map((p) => p.name), [projects]);
+  const chosenName = spelledAs(wanted, names);
+  const chosen = projects.find((p) => fold(p.name) === fold(chosenName)) ?? null;
   // The board shows one project (the latest changed, when none is picked); Metrics can show them all.
   const project = metricsView ? chosen : (chosen ?? projects[0] ?? null);
+  usePageProjects({ projects: names, one: metricsView ? undefined : (project?.name ?? null) });
   const allProjects = useMemo(() => allProjectsSummary(projects), [projects]);
   const search = params.get('q') ?? '';
   const words = useMemo(() => searchWords(search), [search]);

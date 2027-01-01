@@ -29,6 +29,7 @@ import { useMe } from './AuthGate';
 import { BLOCKED_ID } from './BlockedSessions';
 import { Logo } from './Logo';
 import { OfflineSyncCorner } from './OfflineSync';
+import { SiteProjectPicker } from './SiteProjectPicker';
 import { ThemeSwitch } from './ThemeSwitch';
 import { useMediaQuery } from '@mantine/hooks';
 
@@ -37,13 +38,20 @@ const HEADER_PHONE = 112;
 
 const FEEDBACK_COUNT_MS = 20_000;
 
+/** How many wait on you, in all and by project. */
+interface Waiting {
+  count: number;
+  projects: Readonly<Record<string, number>>;
+}
+const NONE_WAITING: Waiting = { count: 0, projects: {} };
+
 /**
  * How many feedback requests wait on you, for the tab's badge. Quiet on errors: the pages say when the API
  * is unreachable. Reloads on navigation and as soon as you answer, close or reopen a request. What it loads
  * is kept for the Feedback tab and the others that show requests.
  */
-function useOpenFeedback(pathname: string): number {
-  const [count, setCount] = useState(0);
+function useOpenFeedback(pathname: string): Waiting {
+  const [count, setCount] = useState<Waiting>(NONE_WAITING);
   useEffect(() => {
     const controller = new AbortController();
     // Only the latest load counts: an older poll that lands after an answer must not bring the old number back.
@@ -55,7 +63,10 @@ function useOpenFeedback(pathname: string): number {
         .feedback(controller.signal)
         .then((r) => {
           if (mine !== latest) return;
-          setCount(r.feedback.filter((f) => f.status === 'open').length);
+          const projects: Record<string, number> = {};
+          const open = r.feedback.filter((f) => f.status === 'open');
+          for (const f of open) if (f.project) projects[f.project] = (projects[f.project] ?? 0) + 1;
+          setCount({ count: open.length, projects });
           // The same list the Feedback tab polls: it opens with this at once.
           primePolling('feedback', r);
         })
@@ -76,8 +87,8 @@ function useOpenFeedback(pathname: string): number {
 }
 
 /** How many chats have an answer you haven't read, for the Chat tab's badge; reloads at once when you read one. */
-function useUnreadChats(pathname: string): number {
-  const [count, setCount] = useState(0);
+function useUnreadChats(pathname: string): Waiting {
+  const [count, setCount] = useState<Waiting>(NONE_WAITING);
   useEffect(() => {
     const controller = new AbortController();
     let latest = 0;
@@ -86,7 +97,7 @@ function useUnreadChats(pathname: string): number {
       const mine = ++latest;
       api
         .unreadChats(controller.signal)
-        .then((r) => mine === latest && setCount(r.count))
+        .then((r) => mine === latest && setCount({ count: r.count, projects: r.projects }))
         .catch(() => {});
     };
     load();
@@ -129,8 +140,9 @@ export function AppLayout() {
 function Shell() {
   const me = useMe();
   const { pathname } = useLocation();
-  const feedbackCount = useOpenFeedback(pathname);
-  const chatCount = useUnreadChats(pathname);
+  const { count: feedbackCount, projects: feedbackIn } = useOpenFeedback(pathname);
+  const { count: chatCount, projects: chatsIn } = useUnreadChats(pathname);
+  const waiting = useMemo(() => ({ feedback: feedbackIn, chats: chatsIn }), [feedbackIn, chatsIn]);
   // The tabs' badges: what waits on you there.
   const openFeedback = useMemo<Badges>(() => ({ '/feedback': feedbackCount, '/chat': chatCount }), [feedbackCount, chatCount]);
   const { headerTone } = useSiteTheme();
@@ -164,7 +176,8 @@ function Shell() {
             <Anchor component={Link} to="/" underline="never" c="inherit" aria-label="Agent Manager Delux" pt={{ base: 6, sm: 8 }} style={{ flexShrink: 0, alignSelf: 'flex-start', lineHeight: 0 }}>
               <Logo height={phone ? 48 : 72} />
             </Anchor>
-            <Group gap="xs" wrap="nowrap" miw={0}>
+            <Group gap="xs" wrap="nowrap" miw={0} justify="flex-end" style={{ flex: 1 }}>
+              <SiteProjectPicker waiting={waiting} />
               <Text size="sm" c="dimmed" truncate="end" maw={240} visibleFrom="sm" title={`Signed in as ${me.login}`}>
                 {me.login}
               </Text>

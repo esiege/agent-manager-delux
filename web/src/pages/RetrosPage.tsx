@@ -48,6 +48,7 @@ import { diffLines, foldDiff } from '../lib/diff';
 import { shortText } from '../lib/loopReviews';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
+import { spelledAs, usePageProjects } from '../lib/siteProject';
 
 const load = (signal: AbortSignal) => api.retros(signal);
 const loadLoops = (signal: AbortSignal) => api.loops(signal);
@@ -755,7 +756,8 @@ export function RetrosPage() {
   const allLoops = loops.data?.loops ?? [];
   // Loops come latest run first, so the busiest project leads.
   const projects = [...new Set([...retros.map((r) => r.project), ...allLoops.flatMap((l) => (l.project ? [l.project] : []))])];
-  const project = params.get('project') ?? projects[0] ?? null;
+  const project = spelledAs(params.get('project'), projects) ?? projects[0] ?? null;
+  usePageProjects({ projects, one: project });
   const mine = retros.filter((r) => r.project === project);
   const themes = (data?.themes ?? []).filter((t) => t.project.toLowerCase() === project?.toLowerCase());
   const covered = retroCovered(themes);
@@ -777,15 +779,6 @@ export function RetrosPage() {
     <>
       <PageHeader title="Retro">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
-        {projects.length > 0 && (
-          <Select
-            aria-label="Project"
-            data={projects}
-            value={project}
-            onChange={(v) => v && setParams({ project: v }, { replace: true })}
-            allowDeselect={false}
-          />
-        )}
         <Select
           aria-label="Day"
           w={280}
