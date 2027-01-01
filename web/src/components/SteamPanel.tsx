@@ -1,17 +1,19 @@
-// Steam, on the Releases tab: for each game set up for it, the build on staging and the build players
-// have, as Steam has them now (shared/src/steam.ts). Promote to production makes staging's build live
-// for players, with no rebuild; Roll back puts the build before it back. Both ask first, naming the
-// version. For a released game Steam then asks for approval on the owner's phone, and the promotion
-// waits here until Steam shows it live.
+// Steam, on the Releases tab: a Deploy to Steam button for each game set up for it, with a tag when
+// something is under way or needs the owner. It opens the upload and its branch (SteamUploadPanel.tsx,
+// SteamBranchPanel.tsx), and the build on staging and the one players have, as Steam has them now
+// (shared/src/steam.ts). Promote to production makes staging's build live for players, with no rebuild;
+// Roll back puts the build before it back. Both ask first, naming the version. For a released game Steam
+// then asks for approval on the owner's phone, and the promotion waits here until Steam shows it live.
 
-import { type SteamBuild, type SteamGameView, type SteamResponse } from '@agent-manager-delux/shared';
+import { steamRunActive, type SteamBuild, type SteamGameView, type SteamResponse } from '@agent-manager-delux/shared';
 import { Alert, Anchor, Badge, Button, Collapse, Group, Modal, Paper, SimpleGrid, Stack, Text, Typography } from '@mantine/core';
-import { IconAlertTriangle, IconArrowBackUp, IconBrandSteam, IconDeviceMobile, IconRocket } from '@tabler/icons-react';
+import { IconAlertTriangle, IconArrowBackUp, IconBrandSteam, IconChevronDown, IconChevronRight, IconDeviceMobile, IconRocket } from '@tabler/icons-react';
 import { useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
+import { SteamBranchPanel } from './SteamBranchPanel';
 import { SteamUploadPanel } from './SteamUploadPanel';
 import { RelativeTime } from './Time';
 
@@ -42,7 +44,19 @@ function BuildBox({ label, build, color }: { label: string; build: SteamBuild | 
 
 type Ask = { kind: 'promote' | 'rollback'; buildId: number; name: string; known: boolean };
 
-function SteamCard({ view: v, keySet, onChanged }: { view: SteamGameView; keySet: boolean; onChanged: () => void }) {
+/** What the closed button has to say: work under way, or something only the owner can do. */
+function steamTag(v: SteamGameView, readError: boolean): { text: string; color: string } | null {
+  const run = v.upload?.runs[0];
+  if (run && steamRunActive(run)) return { text: run.scope === 'upload' ? 'Uploading' : 'Checking', color: 'blue' };
+  if (v.pending) return { text: 'Waiting for Steam', color: 'orange' };
+  if (run?.state === 'failed') return { text: run.scope === 'upload' ? 'Upload failed' : 'Checks failed', color: 'red' };
+  if (readError) return { text: "Can't read Steam", color: 'red' };
+  if (v.upload?.branchToMake) return { text: 'Branch to set up', color: 'orange' };
+  return null;
+}
+
+function SteamCard({ view: v, keySet, named, onChanged }: { view: SteamGameView; keySet: boolean; named: boolean; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
@@ -51,6 +65,10 @@ function SteamCard({ view: v, keySet, onChanged }: { view: SteamGameView; keySet
   const last = v.history[0];
   // Uploads need no key: with promotions off too, there's nothing to read from Steam and nothing wrong.
   const uploadsOnly = Boolean(v.upload) && !keySet && !promotions && !v.pending;
+
+  const tag = steamTag(v, Boolean(v.error) && !uploadsOnly);
+  const panelId = `steam-${v.config.appId}`;
+  const uploadActive = Boolean(v.upload?.runs[0] && steamRunActive(v.upload.runs[0]));
 
   const run = async (work: () => Promise<SteamGameView>, done: (after: SteamGameView) => string, failed: string) => {
     setBusy(true);
@@ -73,114 +91,128 @@ function SteamCard({ view: v, keySet, onChanged }: { view: SteamGameView; keySet
     );
 
   return (
-    <Paper withBorder radius="md" p="md">
-      <Stack gap="sm">
-        <Group gap="xs">
-          <IconBrandSteam size={18} />
-          <Text fw={600}>{game} on Steam</Text>
-          {same && (
-            <Badge variant="light" color="teal" tt="none">
-              Players have the staging build
-            </Badge>
-          )}
-        </Group>
-
-        {v.upload && <SteamUploadPanel config={v.config} view={v.upload} onChanged={onChanged} />}
-
-        {uploadsOnly ? null : v.error ? (
-          <Alert color="red" variant="light" p="xs" icon={<IconAlertTriangle size={16} />} title="Can't read Steam">
-            <Text size="sm">{v.error}</Text>
-          </Alert>
-        ) : (
-          <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="sm">
-            <BuildBox label={stagingBranch.toLowerCase() === 'staging' ? 'Staging' : `Staging (${stagingBranch})`} build={v.staging} color="blue" />
-            <BuildBox label="Production" build={v.production} color="teal" />
-          </SimpleGrid>
+    <div>
+      <Group gap="xs">
+        <Button
+          variant={open ? 'light' : 'filled'}
+          leftSection={<IconBrandSteam size={18} />}
+          rightSection={open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={() => setOpen((o) => !o)}
+        >
+          {named ? `Deploy ${game} to Steam` : 'Deploy to Steam'}
+        </Button>
+        {tag && (
+          <Badge variant="light" color={tag.color} tt="none">
+            {tag.text}
+          </Badge>
         )}
+      </Group>
+      <Collapse in={open} id={panelId}>
+        <Stack gap="sm" pt="sm">
+          {v.upload && (
+            <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="sm" style={{ alignItems: 'start' }}>
+              <SteamUploadPanel config={v.config} view={v.upload} onChanged={onChanged} />
+              <SteamBranchPanel config={v.config} view={v.upload} locked={uploadActive} onChanged={onChanged} />
+            </SimpleGrid>
+          )}
 
-        {v.pending && (
-          <Alert
-            color="orange"
-            variant="light"
-            p="sm"
-            icon={<IconDeviceMobile size={18} />}
-            title={`Waiting for Steam: ${buildName(v.pending)}${v.pending.kind === 'rollback' ? ' (roll back)' : ''}`}
-          >
-            <Group justify="space-between" gap="sm">
-              <Text size="sm" style={{ flex: '1 1 260px' }}>
-                {v.pending.note ?? 'Steam took it, but doesn’t show it live yet.'} Asked <RelativeTime iso={v.pending.at} span size="sm" />.
-              </Text>
+          {uploadsOnly ? null : v.error ? (
+            <Alert color="red" variant="light" p="xs" icon={<IconAlertTriangle size={16} />} title="Can't read Steam">
+              <Text size="sm">{v.error}</Text>
+            </Alert>
+          ) : (
+            <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="sm">
+              <BuildBox label={stagingBranch.toLowerCase() === 'staging' ? 'Staging' : `Staging (${stagingBranch})`} build={v.staging} color="blue" />
+              <BuildBox label={same ? 'Production, same as staging' : 'Production'} build={v.production} color="teal" />
+            </SimpleGrid>
+          )}
+
+          {v.pending && (
+            <Alert
+              color="orange"
+              variant="light"
+              p="sm"
+              icon={<IconDeviceMobile size={18} />}
+              title={`Waiting for Steam: ${buildName(v.pending)}${v.pending.kind === 'rollback' ? ' (roll back)' : ''}`}
+            >
+              <Group justify="space-between" gap="sm">
+                <Text size="sm" style={{ flex: '1 1 260px' }}>
+                  {v.pending.note ?? 'Steam took it, but doesn’t show it live yet.'} Asked <RelativeTime iso={v.pending.at} span size="sm" />.
+                </Text>
+                <Button
+                  size="xs"
+                  variant="default"
+                  loading={busy}
+                  onClick={() =>
+                    void run(
+                      () => api.stopSteamWait(game),
+                      () => 'Stopped waiting. Decline it in the Steam app too, or it can still go live.',
+                      "Couldn't stop waiting",
+                    )
+                  }
+                >
+                  Stop waiting
+                </Button>
+              </Group>
+            </Alert>
+          )}
+
+          {v.changes && (
+            <div>
+              <Anchor component="button" type="button" size="sm" onClick={() => setNotesOpen((o) => !o)}>
+                {notesOpen ? 'Hide' : 'Show'} what players would get ({v.changesCount} {v.changesCount === 1 ? 'release' : 'releases'})
+              </Anchor>
+              <Collapse in={notesOpen}>
+                <Typography mt="xs" fz="sm" style={{ maxHeight: 360, overflowY: 'auto' }}>
+                  <Markdown remarkPlugins={[remarkGfm]} components={{ h1: 'h4', h2: 'h4', h3: 'h5' }}>
+                    {v.changes}
+                  </Markdown>
+                </Typography>
+              </Collapse>
+            </div>
+          )}
+
+          {!v.error && !v.pending && (
+            <Group gap="xs">
               <Button
                 size="xs"
-                variant="default"
-                loading={busy}
+                leftSection={<IconRocket size={14} />}
+                disabled={!promotions || !v.staging || same}
                 onClick={() =>
-                  void run(
-                    () => api.stopSteamWait(game),
-                    () => 'Stopped waiting. Decline it in the Steam app too, or it can still go live.',
-                    "Couldn't stop waiting",
-                  )
+                  v.staging && setAsk({ kind: 'promote', buildId: v.staging.buildId, name: buildName(v.staging), known: Boolean(v.staging.release) })
                 }
               >
-                Stop waiting
+                Promote to production
               </Button>
+              {v.previous && (
+                <Button
+                  size="xs"
+                  variant="default"
+                  leftSection={<IconArrowBackUp size={14} />}
+                  disabled={!promotions}
+                  onClick={() => v.previous && setAsk({ kind: 'rollback', buildId: v.previous.buildId, name: buildName(v.previous), known: true })}
+                >
+                  Roll back to {buildName(v.previous)}
+                </Button>
+              )}
+              {!promotions && (
+                <Text size="xs" c="dimmed">
+                  Promotions are off. Turn them on in Steam settings.
+                </Text>
+              )}
             </Group>
-          </Alert>
-        )}
+          )}
 
-        {v.changes && (
-          <div>
-            <Anchor component="button" type="button" size="sm" onClick={() => setNotesOpen((o) => !o)}>
-              {notesOpen ? 'Hide' : 'Show'} what players would get ({v.changesCount} {v.changesCount === 1 ? 'release' : 'releases'})
-            </Anchor>
-            <Collapse in={notesOpen}>
-              <Typography mt="xs" fz="sm" style={{ maxHeight: 360, overflowY: 'auto' }}>
-                <Markdown remarkPlugins={[remarkGfm]} components={{ h1: 'h4', h2: 'h4', h3: 'h5' }}>
-                  {v.changes}
-                </Markdown>
-              </Typography>
-            </Collapse>
-          </div>
-        )}
-
-        {!v.error && !v.pending && (
-          <Group gap="xs">
-            <Button
-              size="xs"
-              leftSection={<IconRocket size={14} />}
-              disabled={!promotions || !v.staging || same}
-              onClick={() =>
-                v.staging && setAsk({ kind: 'promote', buildId: v.staging.buildId, name: buildName(v.staging), known: Boolean(v.staging.release) })
-              }
-            >
-              Promote to production
-            </Button>
-            {v.previous && (
-              <Button
-                size="xs"
-                variant="default"
-                leftSection={<IconArrowBackUp size={14} />}
-                disabled={!promotions}
-                onClick={() => v.previous && setAsk({ kind: 'rollback', buildId: v.previous.buildId, name: buildName(v.previous), known: true })}
-              >
-                Roll back to {buildName(v.previous)}
-              </Button>
-            )}
-            {!promotions && (
-              <Text size="xs" c="dimmed">
-                Promotions are off. Turn them on in Steam settings.
-              </Text>
-            )}
-          </Group>
-        )}
-
-        {last && (
-          <Text size="xs" c="dimmed">
-            Last: {last.kind === 'rollback' ? 'rolled back to' : 'promoted'} {buildName(last)}
-            {last.state === 'stopped' ? ' (stopped waiting)' : ''} <RelativeTime iso={last.endedAt ?? last.at} span size="xs" c="dimmed" />
-          </Text>
-        )}
-      </Stack>
+          {last && (
+            <Text size="xs" c="dimmed">
+              Last: {last.kind === 'rollback' ? 'rolled back to' : 'promoted'} {buildName(last)}
+              {last.state === 'stopped' ? ' (stopped waiting)' : ''} <RelativeTime iso={last.endedAt ?? last.at} span size="xs" c="dimmed" />
+            </Text>
+          )}
+        </Stack>
+      </Collapse>
 
       <Modal
         opened={ask !== null}
@@ -213,7 +245,7 @@ function SteamCard({ view: v, keySet, onChanged }: { view: SteamGameView; keySet
           </Stack>
         )}
       </Modal>
-    </Paper>
+    </div>
   );
 }
 
@@ -223,7 +255,7 @@ export function SteamPanel({ data, game, onChanged }: { data: SteamResponse | un
   return (
     <Stack gap="sm" maw={960} mb="md">
       {shown.map((g) => (
-        <SteamCard key={g.config.game} view={g} keySet={data!.keySet} onChanged={onChanged} />
+        <SteamCard key={g.config.game} view={g} keySet={data!.keySet} named={shown.length > 1} onChanged={onChanged} />
       ))}
     </Stack>
   );
