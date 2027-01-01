@@ -11,6 +11,8 @@ const TRIES = 3;
 /** Files failing in a row before it pauses itself: Drive is full or the sign-in ended, not one bad file. */
 const GIVE_UP_AFTER = 4;
 const SPEED_WINDOW_MS = 60_000;
+/** The speed shows once parts are this big on average. */
+const SPEED_FROM_BYTES = 2 * 1024 * 1024;
 const WANTED_KEY = 'am-asset-move';
 const LOCK = 'am-asset-move';
 
@@ -28,6 +30,8 @@ export const other = (s: AssetStorage): AssetStorage => (s === 'drive' ? 'manage
 
 /** Bytes still to go to `to`, less what has gone of the file on its way. */
 export function bytesLeft(a: Asset, to: AssetStorage): number {
+  // An upload under way, or given up on, isn't a file yet: it doesn't move.
+  if (a.status !== 'ready') return 0;
   const left = bytesIn(a)[other(to)];
   return left === 0 ? 0 : left - (a.moving?.to === to ? a.moving.sent : 0);
 }
@@ -88,7 +92,7 @@ export interface MoveState {
   failed: MoveFailure[];
   /** Files moved, and bytes gone over, since it started. */
   moved: number;
-  /** Bytes a second over the last minute; null until there's enough to say. */
+  /** Bytes a second over the last minute; null until there's enough to say, and while the files are too small to tell. */
   speed: number | null;
   /** Why it paused by itself. */
   problem: string | null;
@@ -142,7 +146,10 @@ export class AssetMover {
     const first = this.samples[0];
     const span = first ? this.deps.now() - first.at : 0;
     if (this.samples.length < 3 || span < 3000) return null;
-    return (this.samples.reduce((n, s) => n + s.bytes, 0) / span) * 1000;
+    const bytes = this.samples.reduce((n, s) => n + s.bytes, 0);
+    // Small files spend their time starting, not moving: by them, 50 GB would take days.
+    if (bytes / this.samples.length < SPEED_FROM_BYTES) return null;
+    return (bytes / span) * 1000;
   }
 
   /** Moves everything not in `to` there. The server moves toward what Settings has picked, so pick it first. */
