@@ -3,10 +3,10 @@
 
 import { Badge, Combobox, Text, Tooltip, useCombobox } from '@mantine/core';
 import { IconCheck, IconChevronDown, IconStack2 } from '@tabler/icons-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { PROJECT_LIST, projectChoices, useKnownProjects } from '../hooks/useKnownProjects';
-import { mergeProjects, NO_PROJECT, projectOnPage, PROJECT_ROUTES, searchForProject, setSiteProject, spelledAs, useOpenPageProjects, useSiteProject } from '../lib/siteProject';
+import { countIn, mergeProjects, NO_PROJECT, projectOnPage, PROJECT_ROUTES, searchForProject, setSiteProject, spelledAs, splitRecent, useOpenPageProjects, useRecentProjects, useSiteProject } from '../lib/siteProject';
 
 /** The option for every project: no project can have this name. */
 const ALL = ' all';
@@ -43,16 +43,15 @@ function Mark({ project }: { project: string | null }) {
   );
 }
 
-const countFor = (counts: Readonly<Record<string, number>>, project: string) =>
-  Object.entries(counts).reduce((n, [name, count]) => n + (spelledAs(name, [project]) === project ? count : 0), 0);
-
 export function SiteProjectPicker({ waiting }: { waiting: ProjectWaiting }) {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const site = useSiteProject();
   const page = useOpenPageProjects();
+  const recent = useRecentProjects();
   const known = useKnownProjects();
   const [words, setWords] = useState('');
+  const list = useRef<HTMLDivElement>(null);
   const combobox = useCombobox({
     onDropdownClose: () => {
       combobox.resetSelectedOption();
@@ -60,6 +59,13 @@ export function SiteProjectPicker({ waiting }: { waiting: ProjectWaiting }) {
     },
     onDropdownOpen: () => combobox.focusSearchInput(),
   });
+  // It keeps its scroll while closed: start at the top again, where the recent ones are, once it shows.
+  const opened = combobox.dropdownOpened;
+  useEffect(() => {
+    if (!opened) return;
+    const frame = requestAnimationFrame(() => list.current?.scrollTo({ top: 0 }));
+    return () => cancelAnimationFrame(frame);
+  }, [opened]);
   // Enter takes the first match, once there's something typed to match.
   useEffect(() => void (words.trim() ? combobox.selectFirstOption() : combobox.resetSelectedOption()), [words]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -83,13 +89,18 @@ export function SiteProjectPicker({ waiting }: { waiting: ProjectWaiting }) {
 
   const needle = words.trim().toLowerCase();
   const matches = names.filter((n) => n.toLowerCase().includes(needle));
-  const choices = projectChoices(matches, known, Date.now());
-  const groups = choices.map((c) => (typeof c === 'string' ? null : c)).filter((c) => c !== null);
+  // The ones picked lately on top, then those new this week, then the rest.
+  const { recent: top, rest } = splitRecent(matches, recent);
+  const others = projectChoices(rest, known, Date.now()).map((c) => (typeof c === 'string' ? null : c)).filter((c) => c !== null);
+  const groups = [
+    ...(top.length ? [{ group: 'Recent', items: top }] : []),
+    ...(others.length ? others : top.length && rest.length ? [{ group: 'Other projects', items: rest }] : []),
+  ];
 
   const option = (value: string, project: string | null, disabled = false) => {
     const active = shown === project;
-    const asks = project ? countFor(waiting.feedback, project) : 0;
-    const chats = project ? countFor(waiting.chats, project) : 0;
+    const asks = project ? countIn(waiting.feedback, project) : 0;
+    const chats = project ? countIn(waiting.chats, project) : 0;
     return (
       <Combobox.Option key={value} value={value} active={active} disabled={disabled} className="am-project-option" data-current={active || undefined}>
         <Mark project={project} />
@@ -129,7 +140,7 @@ export function SiteProjectPicker({ waiting }: { waiting: ProjectWaiting }) {
       </Combobox.Target>
       <Combobox.Dropdown>
         <Combobox.Search value={words} onChange={(e) => setWords(e.currentTarget.value)} placeholder="Find a project" aria-label="Find a project" />
-        <Combobox.Options mah={PROJECT_LIST.maxDropdownHeight} style={{ overflowY: 'auto' }}>
+        <Combobox.Options ref={list} mah={PROJECT_LIST.maxDropdownHeight} style={{ overflowY: 'auto' }}>
           {!needle && option(ALL, null, oneOnly)}
           {!needle && page.none && option(NO_PROJECT, NO_PROJECT)}
           {groups.length > 0

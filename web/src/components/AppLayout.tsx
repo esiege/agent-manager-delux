@@ -24,6 +24,7 @@ import { useRememberedFilters } from '../lib/urlState';
 import { api, CHAT_CHANGED_EVENT, FEEDBACK_CHANGED_EVENT, LOGOUT_URL } from '../lib/api';
 import { navItems, useNavTabs, type NavGroup, type NavGroupId, type NavTab } from '../lib/navTabs';
 import { primePolling } from '../lib/usePolling';
+import { countIn, NO_PROJECT, useSiteProject } from '../lib/siteProject';
 import { useSiteTheme } from '../lib/siteTheme';
 import { useMe } from './AuthGate';
 import { BLOCKED_ID } from './BlockedSessions';
@@ -140,8 +141,13 @@ export function AppLayout() {
 function Shell() {
   const me = useMe();
   const { pathname } = useLocation();
-  const { count: feedbackCount, projects: feedbackIn } = useOpenFeedback(pathname);
-  const { count: chatCount, projects: chatsIn } = useUnreadChats(pathname);
+  const { count: feedbackTotal, projects: feedbackIn } = useOpenFeedback(pathname);
+  const { count: chatTotal, projects: chatsIn } = useUnreadChats(pathname);
+  // With a project picked, the badges count what waits in it, as the tabs show; the picker's list has the others'.
+  const site = useSiteProject();
+  const one = site === NO_PROJECT ? null : site;
+  const feedbackCount = one === null ? feedbackTotal : countIn(feedbackIn, one);
+  const chatCount = one === null ? chatTotal : countIn(chatsIn, one);
   const waiting = useMemo(() => ({ feedback: feedbackIn, chats: chatsIn }), [feedbackIn, chatsIn]);
   // The tabs' badges: what waits on you there.
   const openFeedback = useMemo<Badges>(() => ({ '/feedback': feedbackCount, '/chat': chatCount }), [feedbackCount, chatCount]);

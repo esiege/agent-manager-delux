@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterStep, mergeProjects, NO_PROJECT, projectOnPage, searchForProject, spelledAs, type StepInput } from '../src/lib/siteProject';
+import { countIn, filterStep, mergeProjects, NO_PROJECT, projectOnPage, searchForProject, spelledAs, splitRecent, withRecent, type StepInput } from '../src/lib/siteProject';
 
 const step = (over: Partial<StepInput>) => filterStep({ pathname: '/loops', search: '', prev: null, navigation: 'PUSH', saved: null, project: null, ...over });
 const on = (pathname: string, search: string) => ({ pathname, search });
@@ -58,6 +58,23 @@ describe('the site-wide project', () => {
     expect(searchForProject('/loops', '?project=Old&id=abc', null)).toBe('');
     expect(searchForProject('/bottlenecks', '?id=report', 'Game')).toBe('id=report&project=Game');
     expect(searchForProject('/agents', '?q=x', 'Game')).toBeNull();
+  });
+
+  it('keeps the last four picked, latest first, each once', () => {
+    expect(withRecent(['b', 'a'], 'a')).toEqual(['a', 'b']);
+    expect(withRecent(['d', 'c', 'b', 'a'], 'e')).toEqual(['e', 'd', 'c', 'b']);
+    expect(withRecent(['Twisted Vanworld'], 'TwistedVanworld')).toEqual(['TwistedVanworld']);
+    expect(withRecent(['a'], null)).toEqual(['a']);
+    expect(withRecent(['a'], NO_PROJECT)).toEqual(['a']);
+  });
+
+  it("counts one project's, however it's spelled", () => {
+    expect(countIn({ TwistedVanworld: 2, 'Twisted Vanworld': 1, Game: 4 }, 'TwistedVanworld')).toBe(3);
+    expect(countIn({ Game: 4 }, 'Other')).toBe(0);
+  });
+
+  it('puts the recent ones on top, and only those there are', () => {
+    expect(splitRecent(['a', 'b', 'c'], ['c', 'gone', 'a'])).toEqual({ recent: ['c', 'a'], rest: ['b'] });
   });
 
   it('knows a project by any spelling', () => {
