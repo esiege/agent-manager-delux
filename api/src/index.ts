@@ -13,6 +13,7 @@ import { agentctlStatus, approvalsAck, askApprovals, requestAgentctlUpdate } fro
 import { claudeReleases, requestClaudeCodeUpdate } from './handlers/claudeReleases';
 import { crashDetail, listCrashes, machineNames, postCrash, setMachineName, unrealCrash } from './handlers/crashes';
 import { ackMessage, inbox, sendMessage } from './handlers/messages';
+import { liveOf, reportLive } from './handlers/live';
 import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatJob, chatMedia, chatPartial, chatPartialText, chatText, deleteChat, editChat, listChats, nameChat, seenChat, setChatKey, setChatSettings, sendQueuedChat, stopChat, unqueueChat, unreadChats } from './handlers/chat';
 import { hideAgents } from './handlers/hide';
 import { resolvePermission } from './handlers/permissions';
@@ -409,3 +410,5 @@ register('chatPartialText', 'GET', 'v1/chat/partial', chatPartialText);
 register('sendMessage', 'POST', 'v1/messages', sendMessage);
 register('inbox', 'POST', 'v1/inbox', inbox);
 register('ackMessage', 'POST', 'v1/inbox/ack', ackMessage);
+register('reportLive', 'POST', 'v1/messages/live', reportLive);
+register('liveOf', 'GET', 'v1/messages/live', liveOf);

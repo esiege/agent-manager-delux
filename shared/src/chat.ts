@@ -476,6 +476,8 @@ export interface ChatStep {
   detail: string;
   /** What the tool gave back, cut short; null while it runs. */
   result?: string | null;
+  /** From a working session (live.ts): only what the tool was for is sent, never what it was given or gave back. */
+  brief?: boolean;
 }
 
 /** The steps kept for the page: the latest, each cut short. */
@@ -498,6 +500,7 @@ export function clipSteps(raw: unknown): ChatStep[] {
       title: cutTo(s.title, CHAT_STEP_LIMITS.title),
       detail: cutTo(s.detail, CHAT_STEP_LIMITS.detail),
       ...(typeof s.result === 'string' ? { result: cutTo(s.result, CHAT_STEP_LIMITS.result) } : s.kind === 'tool' ? { result: null } : {}),
+      ...(s.brief === true ? { brief: true } : {}),
     });
   }
   return out.slice(-CHAT_STEP_LIMITS.steps);

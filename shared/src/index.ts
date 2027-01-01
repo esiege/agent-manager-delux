@@ -39,6 +39,7 @@ export * from './calendar';
 export * from './retro';
 export * from './taskCommits';
 export * from './chat';
+export * from './live';
 export * from './assets';
 export * from './youtube';
 export * from './youtubeBatch';

@@ -59,7 +59,7 @@ import {
   Typography,
 } from '@mantine/core';
 import { IconArrowLeft, IconHourglass, IconLink, IconPencil, IconSend, IconTrash, IconX } from '@tabler/icons-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import remarkGfm from 'remark-gfm';
@@ -70,6 +70,8 @@ import { HoldReason } from '../components/HoldReason';
 import { PictureRow, pasteImages, usePictures } from '../components/Pictures';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { LoopTag } from '../components/LoopTag';
+import { ThreadScroll } from '../components/ChatParts';
+import { AgentAnswer, LiveReply, liveMessages } from '../components/LiveReply';
 import { BlockedSessions } from '../components/BlockedSessions';
 import { useBlocked } from '../hooks/useBlocked';
 import { READ_AFTER_ANSWER, unreadUntilAnswered, withBlocked, type BlockedNow } from '../lib/blocked';
@@ -122,19 +124,14 @@ function commentStatus(c: TaskComment, blocked: BlockedNow): string {
  * The task's comments, oldest first, as a conversation: yours on the right, agents' on the left.
  * Yours goes into an agent's session: the one on the task (or that last changed it) unless you pick one.
  */
-function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: AgentView[]; onPosted: (t: Task) => void }) {
+function TaskComments({ task, sessions, onPosted, onRefresh }: { task: Task; sessions: AgentView[]; onPosted: (t: Task) => void; onRefresh: () => void }) {
   const [text, setText] = useDraft(`task.comment.${task.id}`);
   const [to, setTo] = useState<string>(AUTO);
   const [sending, setSending] = useState(false);
   const blocked = useBlocked();
   const comments = task.comments ?? [];
-  const thread = useRef<HTMLDivElement>(null);
+  const live = liveMessages(comments.map((c) => ({ id: c.id, messageId: c.messageId, answered: c.byAgent || Boolean(c.answeredAt), sentAt: c.deliveredAt })), Date.now());
   const { pictures, add: addPictures, remove: removePicture, clear: clearPictures, upload } = usePictures(TASK_LIMITS.commentMedia);
-  const toBottom = () => {
-    if (thread.current) thread.current.scrollTop = thread.current.scrollHeight;
-  };
-  // The newest is at the bottom: show it when the task opens and when one comes in.
-  useEffect(toBottom, [task.id, comments.length]);
   // A session picked that has stopped since falls back to automatic.
   const target = to !== AUTO && sessions.some((s) => s.id === to) ? to : AUTO;
 
@@ -164,33 +161,44 @@ function TaskComments({ task, sessions, onPosted }: { task: Task; sessions: Agen
         Comments{comments.length > 0 && ` (${comments.length})`}
       </Title>
       {comments.length > 0 && (
-        <Stack gap={8} mb="sm" className="am-task-comments" ref={thread} onLoadCapture={toBottom}>
-          {comments.map((c) => (
-            <div key={c.id} className="am-task-comment" data-by={c.byAgent ? 'agent' : 'person'} data-open={(!c.byAgent && !c.answeredAt) || undefined}>
-              <Group gap={6} justify="space-between" wrap="nowrap">
-                <Text size="xs" fw={600} truncate>
-                  {c.byAgent ? c.from : 'You'}
-                </Text>
-                <RelativeTime iso={c.at} size="xs" c="dimmed" />
-              </Group>
-              <Typography className="am-markdown" fz="sm">
-                <Markdown remarkPlugins={[remarkGfm]} skipHtml>
-                  {c.text}
-                </Markdown>
-              </Typography>
-              {c.media && (
-                <Box my={4}>
-                  <MediaStrip items={(task.media ?? []).filter((m) => c.media!.includes(m.id))} mediaUrl={(mediaId) => taskMediaUrl(task.project, task.key, mediaId)} captions={{}} />
-                </Box>
-              )}
-              {!c.byAgent && (
-                <Text size="xs" c="dimmed">
-                  {commentStatus(c, blocked)}
-                </Text>
-              )}
-            </div>
-          ))}
-        </Stack>
+        <Box mb="sm">
+          <ThreadScroll id={task.id} sent={comments.filter((c) => !c.byAgent).length}>
+            <Stack gap={8} className="am-task-comments">
+              {comments.map((c) => (
+                <Fragment key={c.id}>
+                  <div className="am-task-comment" data-by={c.byAgent ? 'agent' : 'person'} data-open={(!c.byAgent && !c.answeredAt) || undefined}>
+                    <Group gap={6} justify="space-between" wrap="nowrap">
+                      <Text size="xs" fw={600} truncate>
+                        {c.byAgent ? c.from : 'You'}
+                      </Text>
+                      <RelativeTime iso={c.at} size="xs" c="dimmed" />
+                    </Group>
+                    {c.byAgent ? (
+                      <AgentAnswer text={c.text} refs={c.refs} project={task.project} />
+                    ) : (
+                      <Typography className="am-markdown" fz="sm">
+                        <Markdown remarkPlugins={[remarkGfm]} skipHtml>
+                          {c.text}
+                        </Markdown>
+                      </Typography>
+                    )}
+                    {c.media && (
+                      <Box my={4}>
+                        <MediaStrip items={(task.media ?? []).filter((m) => c.media!.includes(m.id))} mediaUrl={(mediaId) => taskMediaUrl(task.project, task.key, mediaId)} captions={{}} />
+                      </Box>
+                    )}
+                    {!c.byAgent && (
+                      <Text size="xs" c="dimmed">
+                        {commentStatus(c, blocked)}
+                      </Text>
+                    )}
+                  </div>
+                  {live.has(c.id) && <LiveReply messageId={live.get(c.id)!} who={c.sentToName ?? 'the agent'} project={task.project} onOver={onRefresh} />}
+                </Fragment>
+              ))}
+            </Stack>
+          </ThreadScroll>
+        </Box>
       )}
       <Stack gap={6}>
         <Textarea
@@ -810,6 +818,7 @@ export function TaskPage() {
               <TaskComments
                 task={task}
                 sessions={commentTo}
+                onRefresh={poll.refresh}
                 onPosted={(t) => {
                   setSaved(t);
                   poll.refresh();

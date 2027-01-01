@@ -2,6 +2,7 @@
 
 import {
   type AgentctlStatusResponse,
+  type LiveResponse,
   type ChatAskResponse,
   type ChatMediaResponse,
   type ChatPartialResponse,
@@ -416,6 +417,8 @@ export const api = {
   claudeReleases: (signal?: AbortSignal) => request<ClaudeReleasesResponse>('/claude-releases', { signal }),
   /** "Update Claude Code on all PCs": each PC on an older one moves to this version (npm's latest when left out). */
   updateClaudeCode: (version?: string) => request<ClaudeCodeUpdateResponse>('/claude-releases/update', { method: 'POST', body: version ? { version } : {} }),
+  /** What a session is doing with a comment or message it was sent. */
+  messageLive: (id: string, signal?: AbortSignal) => request<LiveResponse>(`/messages/live?${new URLSearchParams({ id }).toString()}`, { signal }),
   sendMessage: (input: SendMessageInput) => request<SendMessageResponse>('/messages', { method: 'POST', body: input }),
   chats: (project: string | null, signal?: AbortSignal) => request<ChatResponse>(`/chat${project ? `?${new URLSearchParams({ project })}` : ''}`, { signal }),
   askChat: (project: string, text: string, thread?: string, where?: ChatWhere, media?: FeedbackMedia[], send?: ChatSend) =>

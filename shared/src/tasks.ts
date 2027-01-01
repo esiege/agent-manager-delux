@@ -310,6 +310,10 @@ export interface TaskComment {
   answeredBy: string | null;
   /** The pictures attached to it: ids in the task's media. */
   media?: string[];
+  /** The message that took it to the session, for what it's doing with it (live.ts). */
+  messageId?: string;
+  /** An agent's: the tags in it that the manager knows. */
+  refs?: import('./chat').ChatRef[];
 }
 
 export interface Task {

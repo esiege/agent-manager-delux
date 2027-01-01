@@ -45,6 +45,7 @@ import {
   type WriteResponse,
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
+import { TAGS_NOTE, endLive, refsIn } from './live';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import { queueMessage } from './messages';
 import { reviewerRunsOn } from './subscriptions';
@@ -136,7 +137,7 @@ function commentMessage(p: TaskProject, comments: TaskProjectComment[], origin: 
   return (
     `${comments.length > 1 ? 'Comments' : 'A comment'} from ${who} on the tasks of ${p.project} (Agent Manager Delux, Tasks tab: ${projectPage(origin, p.project)}):\n\n${texts}\n\n` +
     `Act on it if it asks for something: do the work, or change the tasks (agentctl tasks add|edit|start|done|block${game}). ` +
-    `Then answer it, even if only to say what you did or will do: ${answer}`
+    `Then answer it, even if only to say what you did or will do: ${answer}\n${TAGS_NOTE}`
   );
 }
 
@@ -156,8 +157,8 @@ export async function postComment(ctx: Ctx, found: TaskProject, login: string, r
   }
   let delivery: string;
   if (to) {
-    await queueMessage(ctx, to, commentMessage(found, [comment], origin), login, `Comment on the tasks of ${found.project} by ${login}`);
-    comment = { ...comment, sentTo: to.id, sentToName: to.name, deliveredAt: at };
+    const message = await queueMessage(ctx, to, commentMessage(found, [comment], origin), login, `Comment on the tasks of ${found.project} by ${login}`, null, null, 'comment');
+    comment = { ...comment, sentTo: to.id, sentToName: to.name, deliveredAt: at, messageId: message.id };
     delivery = `Sent to ${to.name} on ${to.machine}`;
   } else {
     delivery = `Waits for a session (${why ?? `no session of ${found.project} is running`}). The next session of ${found.project} that starts a story gets it.`;
@@ -187,9 +188,9 @@ export async function deliverProjectComments(ctx: Ctx, agent: Agent, at: string,
     const found = await ctx.store.getTaskProject(taskProjectId(agent.project));
     const waiting = (found?.comments ?? []).filter((c) => !c.byAgent && !c.deliveredAt && !c.reply);
     if (!found || !waiting.length || (await whyCantTake(ctx, agent, new Date(at)))) return;
-    await queueMessage(ctx, agent, commentMessage(found, waiting, origin), waiting[0]!.from, `Comments on the tasks of ${found.project} handed over`);
+    const message = await queueMessage(ctx, agent, commentMessage(found, waiting, origin), waiting[0]!.from, `Comments on the tasks of ${found.project} handed over`, null, null, 'comment');
     const ids = new Set(waiting.map((c) => c.id));
-    await ctx.store.putTaskProject({ ...found, comments: found.comments.map((c) => (ids.has(c.id) ? { ...c, sentTo: agent.id, sentToName: agent.name, deliveredAt: at } : c)), updatedAt: at });
+    await ctx.store.putTaskProject({ ...found, comments: found.comments.map((c) => (ids.has(c.id) ? { ...c, sentTo: agent.id, sentToName: agent.name, deliveredAt: at, messageId: message.id } : c)), updatedAt: at });
   } catch {
     // They wait for the next session.
   }
@@ -209,14 +210,19 @@ export const replyOnProject: Handler = async (req, ctx) => {
   if (!comment) return fail(404, `${found.project} has no comment ${input.comment} (only the latest ${TASK_REVIEW_LIMITS.commentsKept} are kept)`);
   const at = ctx.now().toISOString();
   const text = maskSecrets(input.text);
+  const reply = comment.reply ? `${comment.reply}\n\n${text}`.slice(-TASK_REVIEW_LIMITS.commentLength) : text;
+  const refs = await refsIn(ctx, found.project, reply);
   const answered: TaskProjectComment = {
     ...comment,
-    reply: comment.reply ? `${comment.reply}\n\n${text}`.slice(-TASK_REVIEW_LIMITS.commentLength) : text,
+    reply,
+    ...(refs.length ? { refs } : {}),
     repliedAt: at,
     repliedBy: agent?.name ?? key.name,
     deliveredAt: comment.deliveredAt ?? at,
   };
   await ctx.store.putTaskProject({ ...found, comments: found.comments.map((c) => (c.id === comment.id ? answered : c)), updatedAt: at });
+  // A message that handed over several goes on until the last is answered.
+  if (!found.comments.some((c) => c.id !== comment.id && c.messageId === comment.messageId && !c.reply)) await endLive(ctx, [comment.messageId]);
   const body: WriteResponse<TaskProjectComment> = { ok: true, test: false, stored: answered, warnings: result.warnings };
   return ok(body);
 };

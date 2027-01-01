@@ -11,6 +11,7 @@ import type { AgentMessage, InboxResponse, MessageAckInput } from '@agent-manage
 import type { Config } from './config';
 import { logLine } from './files';
 import { startChat } from './chat';
+import { followLive, transcriptAt } from './live';
 import { answeredPrompts, deliverDecision, hasWaitingPrompt } from './permit';
 import { isAlive } from './proc';
 import { post } from './send';
@@ -120,6 +121,9 @@ export async function checkInbox(config: Config): Promise<void> {
   for (const m of messages) {
     let ack = unacked.get(m.id);
     if (!ack) {
+      // Where its session's transcript ends before the message goes in.
+      const session = m.live ? live.find((s) => s.agentId === m.agentId) : undefined;
+      const from = session ? transcriptAt(session.sessionId) : null;
       ack = m.chat
         ? await startChat(config, m)
         : m.decision
@@ -127,6 +131,8 @@ export async function checkInbox(config: Config): Promise<void> {
           : await deliverMessage(m, inboxes.get(m.agentId), config.machine);
       logLine(`inbox: message ${m.id} for ${m.agentId}: ${ack.status}${ack.reason ? ` (${ack.reason})` : ''}`);
       unacked.set(m.id, ack);
+      // Not awaited: it goes on for as long as the session works on it.
+      if (from && ack.status === 'delivered') void followLive(config, m, formatMessage(m), from);
     }
     try {
       await post(config, '/inbox/ack', ack);
