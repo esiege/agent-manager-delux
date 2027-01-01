@@ -21,6 +21,7 @@ import {
   progressOpen,
   readReleaseProgress,
   RELEASE_PROGRESS_LIMITS,
+  parseVersion,
   planRelease,
   releaseWorkMinutes,
   RELEASE_REQUEST_TASK_TITLE,
@@ -589,11 +590,19 @@ async function closeRequest(ctx: Ctx, game: string, release: Release, who: Param
 
 export async function planFor(ctx: Ctx, game: string, product: string | null): Promise<ReleasePlan> {
   const releases = (await ctx.store.listReleases(MAX_RELEASES)).map((r) => ({ ...r, releasedAt: releasedAtOf(r) }));
-  const last = releases
+  const own = releases
     .filter((r) => fold(r.project) === fold(game) && fold(r.product) === fold(product))
-    .sort((a, b) => b.releasedAt.localeCompare(a.releasedAt) || b.createdAt.localeCompare(a.createdAt))[0];
+    .sort((a, b) => b.releasedAt.localeCompare(a.releasedAt) || b.createdAt.localeCompare(a.createdAt));
+  const last = own[0];
   const now = ctx.now();
-  const since = last?.releasedAt ?? new Date(now.getTime() - FIRST_RELEASE_DAYS * DAY_MS).toISOString();
+  const oldest = new Date(now.getTime() - FIRST_RELEASE_DAYS * DAY_MS).toISOString();
+  const since = last?.releasedAt ?? oldest;
+  // When MINOR last went up: the first release with the last one's MAJOR.MINOR. At most 90 days are read.
+  const v = last && parseVersion(last.version);
+  const series = v ? own.filter((r) => ((o) => o?.major === v.major && o.minor === v.minor)(parseVersion(r.version))) : [];
+  const started = series.at(-1)?.releasedAt ?? since;
+  const from = started < oldest ? oldest : started;
+  const stories = await storiesSince(ctx, game, releases, from < since ? from : since);
   const { values, source } = releaseSettingsFor(await ctx.store.getReleaseSettings(), game);
   return planRelease({
     game,
@@ -601,7 +610,8 @@ export async function planFor(ctx: Ctx, game: string, product: string | null): P
     settings: values,
     source,
     last: last ? { version: last.version, releasedAt: last.releasedAt, id: last.id } : null,
-    stories: await storiesSince(ctx, game, releases, since),
+    stories: stories.filter((s) => s.at > since),
+    storiesSinceMinor: stories.filter((s) => s.at > from).length,
     now,
     // A request is for the game's main build, not a guide or site that belongs to it.
     request: product ? null : await releaseRequestOf(ctx, game),
@@ -848,8 +858,8 @@ async function versionWarnings(ctx: Ctx, release: Release): Promise<string[]> {
   if (!plan.last) return [];
   const bump = versionBump(plan.last.version, release.version);
   if (bump === 'major') return [`${release.version} raises the major version, which only the person does (release settings on the Releases tab); the plan was ${plan.next ?? 'a minor or patch release'}.`];
-  if (bump === 'minor' && plan.storiesSince < plan.settings.minorStories) {
-    return [`${release.version} is a minor release, but only ${plan.storiesSince} of the ${plan.settings.minorStories} stories a minor release needs are finished since ${plan.last.version}; the plan was ${plan.next}.`];
+  if (bump === 'minor' && plan.bump !== 'minor') {
+    return [`${release.version} is a minor release, but it's only due after ${plan.settings.minorStories} stories or releases since MINOR last went up, and there are ${plan.storiesSinceMinor} and ${plan.releasesSinceMinor}; the plan was ${plan.next}.`];
   }
   return [];
 }

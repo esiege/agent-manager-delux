@@ -28,7 +28,7 @@ export interface ReleaseSettingsValues {
   timeZone: string;
   /** For a progress cadence: release once this many stories are finished since the last release. */
   progressStories: number;
-  /** A release with at least this many finished stories since the last one raises MINOR; fewer, PATCH. */
+  /** MINOR goes up after this many finished stories, or this many PATCH releases, since it last did: PATCH never passes it. */
   minorStories: number;
   /** A critical fix may go out as a patch release between scheduled ones. */
   hotfixes: boolean;
@@ -265,7 +265,11 @@ export interface ReleasePlan {
   last: { version: string; releasedAt: string; id: string } | null;
   /** Stories finished since the last release (or in the last 90 days, before the first). */
   storiesSince: number;
-  /** The newest of them, newest first. */
+  /** Stories finished since MINOR last went up: what the next version goes by. */
+  storiesSinceMinor: number;
+  /** PATCH releases since then: the last version's PATCH. */
+  releasesSinceMinor: number;
+  /** The newest stories since the last release, newest first. */
   stories: PlanStory[];
   /** The version to give a release now; null before the first release or when the last one has no numbers. */
   next: string | null;
@@ -293,6 +297,8 @@ export interface PlanInput {
   source: ReleasePlan['source'];
   last: ReleasePlan['last'];
   stories: PlanStory[];
+  /** Stories finished since MINOR last went up; those since the last release when it's left out. */
+  storiesSinceMinor?: number;
   now: Date;
   /** The person's open request for a release, if any; one older than the last release is ignored. */
   request?: ReleaseRequest | null;
@@ -309,9 +315,12 @@ export function planRelease(input: PlanInput): ReleasePlan {
   const { settings: s, last, now } = input;
   const stories = [...input.stories].sort((a, b) => b.at.localeCompare(a.at));
   const count = stories.length;
-  const bump: 'minor' | 'patch' = count >= s.minorStories ? 'minor' : 'patch';
+  const storiesSinceMinor = input.storiesSinceMinor ?? count;
+  const releasesSinceMinor = (last && parseVersion(last.version)?.patch) ?? 0;
+  const full = releasesSinceMinor >= s.minorStories;
+  const bump: 'minor' | 'patch' = full || storiesSinceMinor >= s.minorStories ? 'minor' : 'patch';
   const next = last ? bumpVersion(last.version, bump) : null;
-  const hotfix = last && s.hotfixes ? bumpVersion(last.version, 'patch') : null;
+  const hotfix = last && s.hotfixes ? bumpVersion(last.version, full ? 'minor' : 'patch') : null;
   const since = last ? `since ${last.version}` : 'so far';
   let due = false;
   let why: string;
@@ -349,5 +358,5 @@ export function planRelease(input: PlanInput): ReleasePlan {
   }
   if (last && !next) why += ` The last version (${last.version}) has no numbers to raise: pick the next one yourself.`;
   if (!last) why += ' There is no release yet: pick the first version yourself (such as 0.1.0 or 1.0.0).';
-  return { game: input.game, product: input.product, settings: s, source: input.source, last, storiesSince: count, stories: stories.slice(0, 30), next, bump: next ? bump : null, hotfix, due, why, nextAt, dueSince, requested };
+  return { game: input.game, product: input.product, settings: s, source: input.source, last, storiesSince: count, storiesSinceMinor, releasesSinceMinor, stories: stories.slice(0, 30), next, bump: next ? bump : null, hotfix, due, why, nextAt, dueSince, requested };
 }
