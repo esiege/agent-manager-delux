@@ -151,7 +151,40 @@ export type ReportingEvent = Pick<
   'id' | 'agentId' | 'type' | 'at' | 'story' | 'workType' | 'turn' | 'result' | 'usage' | 'managerUsage' | 'loop' | 'breakdown'
 > & { effort?: string | null };
 
+/** Where documents name a project, for renaming one (handlers/projectNames.ts). Named as in Cosmos. */
+export const PROJECT_CONTAINERS = [
+  'tasks', 'loops', 'releases', 'assets', 'blockers', 'agents', 'taskProjects', 'artifacts', 'testRuns', 'testCases', 'perfSessions', 'crashes',
+  'connectorInventories', 'connectorUse', 'connectorInstalls', 'lockJobs', 'retros', 'retroThemes', 'calendar', 'jevRuns', 'bottlenecks', 'messages', 'alerts', 'settings',
+] as const;
+export type ProjectContainer = (typeof PROJECT_CONTAINERS)[number];
+/** Containers whose documents name projects anywhere in them: read whole. The others have it in one field. */
+export const PROJECT_ANYWHERE: readonly ProjectContainer[] = ['blockers', 'taskProjects', 'calendar', 'bottlenecks', 'messages', 'alerts', 'settings'];
+export const projectFieldOf = (c: ProjectContainer): 'project' | 'game' => (c === 'perfSessions' || c === 'crashes' ? 'game' : 'project');
+/** A document as stored, with the version it was read at. */
+export type ProjectDoc = Record<string, unknown> & { id: string };
+export interface ProjectMention {
+  name: string;
+  at: string | null;
+  machine: string | null;
+}
+
 export interface Store {
+  /** Names projects were renamed from, and a rename under way. */
+  getProjectNames(): Promise<import('@agent-manager-delux/shared').ProjectNamesRecord | null>;
+  putProjectNames(record: import('@agent-manager-delux/shared').ProjectNamesRecord): Promise<void>;
+  /** The container's documents of this project, whatever the case; every document where they name it anywhere (PROJECT_ANYWHERE). `fields`: only these. */
+  findProjectDocs(container: ProjectContainer, project: string, fields?: readonly string[]): Promise<ProjectDoc[]>;
+  getProjectDoc(container: ProjectContainer, id: string): Promise<ProjectDoc | null>;
+  /** The project each document is of, where it has one. */
+  listProjectMentions(container: ProjectContainer): Promise<ProjectMention[]>;
+  /** Stores a document read with findProjectDocs, under its id; false when it changed since it was read, and is left. */
+  saveProjectDoc(container: ProjectContainer, doc: ProjectDoc): Promise<boolean>;
+  /** Stores a new document; false when there's one with its id. */
+  addProjectDoc(container: ProjectContainer, doc: ProjectDoc): Promise<boolean>;
+  /** Deletes a document read with findProjectDocs; false when it changed since, and is left. */
+  deleteProjectDoc(container: ProjectContainer, doc: ProjectDoc): Promise<boolean>;
+  deleteTaskCommits(id: string): Promise<void>;
+
   getKey(id: string): Promise<StoredKey | null>;
   listKeys(): Promise<StoredKey[]>;
   putKey(key: StoredKey): Promise<void>;

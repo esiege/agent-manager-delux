@@ -79,6 +79,7 @@ import { countTaskDone } from './loopAfter';
 import { queueMessage, whyNoMessages } from './messages';
 import { noteUnestimated } from './taskPoints';
 import { withJev } from './jev';
+import { movedTask } from './projectNames';
 
 /** An import carries up to TASK_LIMITS.importTasks bodies. */
 const IMPORT_BYTES = 8 * 1024 * 1024;
@@ -838,7 +839,7 @@ async function taskIn(ctx: Ctx, params: URLSearchParams): Promise<Task> {
   const project = params.get('project')?.trim();
   const key = params.get('key')?.trim();
   if (!id && !(project && key)) throw new HttpError(400, 'Give id, or project and key (O-008)');
-  const task = await ctx.store.getTask(id ?? taskId(project!, normalizeTaskKey(key!)));
+  const task = (await ctx.store.getTask(id ?? taskId(project!, normalizeTaskKey(key!)))) ?? (id ? await movedTask(ctx, id) : null);
   if (!task) throw new HttpError(404, id ? `No task with id ${id}` : `${project} has no task ${normalizeTaskKey(key!)}`);
   return task;
 }

@@ -3,6 +3,7 @@
 // bookmarked and sent: the step below keeps that and the pick the same. A link that names a project
 // switches the site to it; a link that names none gets the one picked.
 
+import { renamedProject } from '@agent-manager-delux/shared';
 import { useEffect, useSyncExternalStore } from 'react';
 import { isManagerProject } from './newProject';
 
@@ -11,6 +12,7 @@ export const NO_PROJECT = '(no project)';
 
 const KEY = 'am:project';
 const RECENT_KEY = 'am:recentProjects';
+const RENAMED_KEY = 'am:renamedProjects';
 /** How many recent projects the picker puts on top. */
 const RECENT_MAX = 4;
 
@@ -174,6 +176,48 @@ function load(): string | null {
   }
 }
 
+// ---- Projects renamed in Settings: picks, recents and links from before go to the new name ----
+
+type Renamed = readonly { from: string; to: string }[];
+
+function loadRenamed(): Renamed {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(RENAMED_KEY) ?? '[]');
+    return Array.isArray(saved) ? (saved as Renamed) : [];
+  } catch {
+    return [];
+  }
+}
+
+let renamed: Renamed = loadRenamed();
+export const useRenamedProjects = (): Renamed => useSyncExternalStore(subscribe, () => renamed);
+
+/** The query string with a renamed project by its name now; null when it names none. */
+export function searchRenamed(pathname: string, search: string, list: Renamed): string | null {
+  const param = PROJECT_ROUTES[pathname]?.param;
+  const params = new URLSearchParams(search);
+  const named = param ? params.get(param) : null;
+  if (!param || !named || renamedProject(list, named) === named) return null;
+  params.set(param, renamedProject(list, named));
+  return params.toString();
+}
+
+/** What the manager says was renamed (useKnownProjects). */
+export function setRenamedProjects(list: Renamed): void {
+  if (JSON.stringify(list) === JSON.stringify(renamed)) return;
+  renamed = list;
+  if (picked !== null) picked = renamedProject(list, picked);
+  recent = [...new Set(recent.map((p) => renamedProject(list, p)))];
+  try {
+    localStorage.setItem(RENAMED_KEY, JSON.stringify(list));
+    localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
+    if (picked !== null) localStorage.setItem(KEY, picked);
+  } catch {
+    // Private mode: for this visit only.
+  }
+  changed();
+}
+
 let picked: string | null = load();
 
 function loadRecent(): readonly string[] {
@@ -205,7 +249,8 @@ export const useRecentProjects = (): readonly string[] => useSyncExternalStore(s
 
 export const siteProject = (): string | null => picked;
 
-export function setSiteProject(project: string | null): void {
+export function setSiteProject(wanted: string | null): void {
+  const project = wanted === null ? null : renamedProject(renamed, wanted);
   if (project === picked) return;
   picked = project;
   recent = withRecent(recent, project);

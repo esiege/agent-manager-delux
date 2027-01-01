@@ -28,6 +28,7 @@ import { createCalendarEvent, endCalendarEvent, listCalendar, replyCalendarEvent
 import { actOnLockReviewSuggestion, answerLockReview, askLockReview, cancelLockReview, lockReviewJob, lockReviewLaunchAck, lockReviews } from './handlers/lockReviews';
 import { acceptedSuggestions, actOnTokenReviewSuggestion, answerTokenReview, askTokenReview, cancelTokenReview, tokenReviewJob, tokenReviewLaunchAck, tokenReviews } from './handlers/tokenReviews';
 import { actOnTestReviewSuggestion, answerTestReview, askTestReview, cancelTestReview, testReviewJob, testReviewLaunchAck, testReviews } from './handlers/testReviews';
+import { forgetProjectName, listProjectNames, renameProject, stepProjectRename, withProjectNames } from './handlers/projectNames';
 import { listKnownProjects, listProjectSettings, saveProjectSettings } from './handlers/projects';
 import { askPing, askSignIn, listSubscriptions, pingResult, saveSubscriptions, signInAck } from './handlers/subscriptions';
 import { addTaskMedia, commentOnTask, rateTask, deleteTask, moveTask, addTaskCommits, importTasks, listTasks, saveTask, taskItem, taskMedia } from './handlers/tasks';
@@ -100,7 +101,7 @@ function register(name: string, method: 'GET' | 'POST', route: string, handler: 
       }
       const raw = method === 'GET' ? undefined : Buffer.from(await request.arrayBuffer());
       const body = raw ? raw.toString('utf8') : '';
-      const res = await guarded(handler, (m) => invocation.error(m))(
+      const res = await guarded(withProjectNames(handler), (m) => invocation.error(m))(
         { method: request.method, url: request.url, headers: request.headers as unknown as Headers, body, raw },
         ctx,
       );
@@ -242,6 +243,10 @@ register('askLoopDraft', 'POST', 'v1/loops/new-asked', askLoopDraft);
 register('loopStartAck', 'POST', 'v1/loops/new-ack', loopStartAck);
 register('discardLoopDraft', 'POST', 'v1/loops/new-discard', discardLoopDraft);
 register('listKnownProjects', 'GET', 'v1/projects', listKnownProjects);
+register('listProjectNames', 'GET', 'v1/projects/names', listProjectNames);
+register('renameProject', 'POST', 'v1/projects/names', renameProject);
+register('stepProjectRename', 'POST', 'v1/projects/names/step', stepProjectRename);
+register('forgetProjectName', 'POST', 'v1/projects/names/forget', forgetProjectName);
 register('listProjectSettings', 'GET', 'v1/projects/settings', listProjectSettings);
 register('listSubscriptions', 'GET', 'v1/subscriptions', listSubscriptions);
 register('saveSubscriptions', 'POST', 'v1/subscriptions', saveSubscriptions);

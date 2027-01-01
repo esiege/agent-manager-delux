@@ -4,6 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { projectNow } from './projectNames';
 
 /** The repo root above `cwd`, or null outside a repo. */
 export function findRepoRoot(cwd: string): string | null {
@@ -40,9 +41,9 @@ export function readBranch(repoRoot: string): string | null {
   }
 }
 
-/** The project name: the repo folder's name, or the working folder's name outside a repo. */
+/** The project name: the repo folder's name, or the working folder's name outside a repo; or what it was renamed to. */
 export function projectName(cwd: string): string {
-  return basename(findRepoRoot(cwd) ?? resolve(cwd)) || cwd;
+  return projectNow(basename(findRepoRoot(cwd) ?? resolve(cwd)) || cwd);
 }
 
 /**
@@ -56,9 +57,9 @@ export function repoProject(cwd: string): string | null {
     const gitDir = root && gitDirOf(root);
     if (!root || !gitDir) return null;
     const shared = join(gitDir, 'commondir');
-    if (!existsSync(shared)) return basename(root) || null;
+    if (!existsSync(shared)) return projectNow(basename(root)) || null;
     const common = resolve(gitDir, readFileSync(shared, 'utf8').trim());
-    return basename(basename(common) === '.git' ? dirname(common) : root) || null;
+    return projectNow(basename(basename(common) === '.git' ? dirname(common) : root)) || null;
   } catch {
     return null;
   }

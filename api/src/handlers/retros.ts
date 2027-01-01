@@ -253,7 +253,7 @@ const THEMES_DAYS = 3;
 
 const sameProject = (a: string | null | undefined, b: string) => (a ?? '').trim().toLowerCase() === b.trim().toLowerCase();
 const sinceDay = (ctx: Ctx, days: number) => new Date(ctx.now().getTime() - days * 86_400_000).toISOString().slice(0, 10);
-const roundId = (project: string, round: string) => retroId(`themes ${project.trim().toLowerCase()}`, round);
+export const themesId = (project: string, round: string) => retroId(`themes ${project.trim().toLowerCase()}`, round);
 
 /** The day most of the round's retros are on (an event's can run past midnight). */
 function roundDay(retros: Retro[]): string {
@@ -274,7 +274,7 @@ export async function themesDueNote(ctx: Ctx, loop: Loop): Promise<string | null
   const project = loop.project;
   if (!loop.lead || !project) return null;
   const round = pickRound((await ctx.store.listRetros(sinceDay(ctx, THEMES_DAYS))).filter((r) => sameProject(r.project, project)), null, null);
-  if (round.length < 2 || (await ctx.store.getRetroThemes(roundId(project, retroRound(round[0]!))))) return null;
+  if (round.length < 2 || (await ctx.store.getRetroThemes(themesId(project, retroRound(round[0]!))))) return null;
   const now = ctx.now().getTime();
   const waited = now - Math.min(...round.map((r) => Date.parse(r.createdAt))) >= THEMES_WAIT_MS;
   const loops = waited ? [] : (await ctx.store.listLoops(MAX_LOOPS)).filter((l) => sameProject(l.project, project) && !l.paused && l.lastRunAt && now - Date.parse(l.lastRunAt) < 86_400_000);
@@ -302,7 +302,7 @@ export const putRetroThemes: Handler = async (req, ctx) => {
   const all = (await ctx.store.listRetros(sinceDay(ctx, RETRO_LIMITS.days))).filter((r) => sameProject(r.project, loop.project));
   const round = pickRound(all, event, day);
   if (!round.length) throw new HttpError(404, `${loop.project} has no retros ${event ? `for the event ${event}` : day ? `on ${day}` : 'yet'}`);
-  const id = roundId(loop.project, retroRound(round[0]!));
+  const id = themesId(loop.project, retroRound(round[0]!));
   const found = await ctx.store.getRetroThemes(id);
   const decided = (found?.themes ?? []).filter((t) => t.decidedAt);
   const settled = new Set(decided.flatMap((t) => t.items));

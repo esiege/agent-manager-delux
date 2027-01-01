@@ -4,6 +4,7 @@ import { resetAuthState } from '../src/auth';
 import { resetDriveTokens } from '../src/drive';
 import { addAssetPart, assetFile, assetFolder, assetProject, assetVersion, createAsset, deleteAsset, finishAsset, listAssets, moveAsset, updateAsset } from '../src/handlers/assets';
 import { connectDrive, driveCallback, getAssetStorage, saveAssetStorage, syncDriveNow } from '../src/handlers/assetStorage';
+import { renameProject, stepProjectRename } from '../src/handlers/projectNames';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
 import { MemoryStore } from '../src/store/memory';
@@ -429,6 +430,36 @@ describe('assets in Google Drive', () => {
     const now = (await listed()).assets;
     expect(now).toHaveLength(1);
     expect(now[0]).toMatchObject({ id: a.id, notes: 'keep me', storage: 'drive' });
+  });
+
+  it("takes a renamed project's folder along, and moves its files into the other's when two become one", async () => {
+    await connect();
+    await call(saveAssetStorage, '/api/v1/assets/storage', { body: { use: 'drive' } });
+    const file = { fileName: 'a.png', contentType: 'image/png', category: 'Art' };
+    const mine = await upload(Buffer.from('one'), { ...file, project: 'Old' });
+    const folder = drive.folderNamed('Old').id;
+    const rename = async (from: string, to: string) => {
+      const go = (body: object, path = '') => call(path ? stepProjectRename : renameProject, `/api/v1/projects/names${path}`, { body });
+      expect((await go({ from, to, merge: true })).status).toBe(200);
+      const now = ctx.now();
+      for (let i = 1; i < 9; i++) {
+        ctx.now = () => new Date(now.getTime() + i * 5000);
+        if (!((await go({}, '/step')).body as { job: unknown }).job) return;
+      }
+      throw new Error('never ended');
+    };
+    await rename('Old', 'New');
+    expect(drive.files.get(folder)).toMatchObject({ name: 'New', trashed: false });
+    expect((await listed()).assets).toMatchObject([{ id: mine.id, project: 'New' }]);
+
+    await upload(Buffer.from('two'), { ...file, project: 'Game', fileName: 'b.png' });
+    await rename('New', 'Game');
+    expect(drive.files.get(folder)!.trashed).toBe(true);
+    const art = drive.live().filter((f) => f.name === 'Art');
+    expect(art).toHaveLength(1);
+    expect(drive.live().filter((f) => f.parents[0] === art[0]!.id).map((f) => f.name).sort()).toEqual(['a.png', 'b.png']);
+    await call(syncDriveNow, '/api/v1/assets/drive/sync');
+    expect((await listed()).assets.map((a) => a.project)).toEqual(['Game', 'Game']);
   });
 
   it('says how much room the Google account has', async () => {

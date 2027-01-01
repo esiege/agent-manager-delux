@@ -73,6 +73,11 @@ import {
   REPORTING_RETENTION_DAYS,
   RETENTION_DAYS,
   type AssetStorageRecord,
+  PROJECT_ANYWHERE,
+  projectFieldOf,
+  type ProjectContainer,
+  type ProjectDoc,
+  type ProjectMention,
   type FinishedWork,
   type YouTubeRecord,
   type MessageFilter,
@@ -289,6 +294,68 @@ export class CosmosStore implements Store {
     const container = await this.c(name);
     const { resource } = await container.item(id, partitionKey).read<T & Record<string, unknown>>();
     return resource ? clean<T>(resource) : null;
+  }
+
+  async getProjectNames() {
+    return (await this.read<{ id: string; record: ProjectNamesRecord }>('settings', PROJECT_NAMES_ID, PROJECT_NAMES_ID))?.record ?? null;
+  }
+  async putProjectNames(record: ProjectNamesRecord) {
+    await (await this.c('settings')).items.upsert({ id: PROJECT_NAMES_ID, record });
+  }
+  async findProjectDocs(container: ProjectContainer, project: string, fields?: readonly string[]) {
+    const select = fields ? fields.map((f) => `c["${f}"]`).join(', ') : '*';
+    if (PROJECT_ANYWHERE.includes(container)) return (await this.raw<ProjectDoc>(container, `SELECT ${select} FROM c`)).filter((d) => d.id !== PROJECT_NAMES_ID);
+    return this.raw<ProjectDoc>(container, `SELECT ${select} FROM c WHERE StringEquals(c.${projectFieldOf(container)}, @project, true)`, [{ name: '@project', value: project }]);
+  }
+  /** Only for containers partitioned by id. */
+  async getProjectDoc(container: ProjectContainer, id: string) {
+    return (await (await this.c(container)).item(id, id).read<ProjectDoc>()).resource ?? null;
+  }
+  async listProjectMentions(container: ProjectContainer) {
+    const field = projectFieldOf(container);
+    const rows = await this.raw<{ name: string; machine?: unknown; lastSeen?: string; updatedAt?: string; lastAt?: string; at?: string }>(
+      container,
+      `SELECT c.${field} AS name, c.machine, c.lastSeen, c.updatedAt, c.lastAt, c["at"] FROM c WHERE IS_STRING(c.${field})`,
+    );
+    return rows.map((r): ProjectMention => ({ name: r.name, machine: typeof r.machine === 'string' ? r.machine : null, at: r.lastSeen ?? r.updatedAt ?? r.lastAt ?? r.at ?? null }));
+  }
+  private async projectItem(container: ProjectContainer, doc: ProjectDoc) {
+    const field = CONTAINERS[container].partitionKey.slice(1);
+    return (await this.c(container)).item(doc.id, doc[field] as string);
+  }
+  async saveProjectDoc(container: ProjectContainer, doc: ProjectDoc) {
+    try {
+      await (await this.projectItem(container, doc)).replace(clean(doc), { accessCondition: { type: 'IfMatch', condition: doc._etag as string } });
+      return true;
+    } catch (e) {
+      if ([404, 412].includes((e as { code?: number }).code ?? 0)) return false;
+      throw e;
+    }
+  }
+  async addProjectDoc(container: ProjectContainer, doc: ProjectDoc) {
+    try {
+      await (await this.c(container)).items.create(clean(doc));
+      return true;
+    } catch (e) {
+      if (Number((e as { code?: number | string }).code) === 409) return false;
+      throw e;
+    }
+  }
+  async deleteProjectDoc(container: ProjectContainer, doc: ProjectDoc) {
+    try {
+      await (await this.projectItem(container, doc)).delete({ accessCondition: { type: 'IfMatch', condition: doc._etag as string } });
+      return true;
+    } catch (e) {
+      const code = (e as { code?: number }).code;
+      if (code === 404) return true;
+      if (code === 412) return false;
+      throw e;
+    }
+  }
+  async deleteTaskCommits(id: string) {
+    await (await this.c('taskCommits')).item(id, id).delete().catch((e: { code?: number }) => {
+      if (e.code !== 404) throw e;
+    });
   }
 
   getKey(id: string) {
@@ -1116,6 +1183,8 @@ export class CosmosStore implements Store {
   }
 }
 
+type ProjectNamesRecord = import('@agent-manager-delux/shared').ProjectNamesRecord;
+const PROJECT_NAMES_ID = 'project-names';
 const UPDATE_REQUEST_ID = 'agentctl-update-request';
 const CLAUDE_RELEASES_ID = 'claude-releases';
 const CLAUDE_UPDATE_REQUEST_ID = 'claude-code-update-request';

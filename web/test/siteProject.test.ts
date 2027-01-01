@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countIn, filterStep, mergeProjects, NO_PROJECT, projectOnPage, searchForProject, spelledAs, splitRecent, withRecent, type StepInput } from '../src/lib/siteProject';
+import { countIn, filterStep, mergeProjects, NO_PROJECT, projectOnPage, searchForProject, searchRenamed, setRenamedProjects, setSiteProject, siteProject, spelledAs, splitRecent, withRecent, type StepInput } from '../src/lib/siteProject';
 
 const step = (over: Partial<StepInput>) => filterStep({ pathname: '/loops', search: '', prev: null, navigation: 'PUSH', saved: null, project: null, ...over });
 const on = (pathname: string, search: string) => ({ pathname, search });
@@ -83,5 +83,23 @@ describe('the site-wide project', () => {
     expect(spelledAs('agent-manager', ['Agent Manager Delux'])).toBe('Agent Manager Delux');
     expect(spelledAs('Other', ['Game'])).toBe('Other');
     expect(mergeProjects(['agent-manager', 'b'], ['B', 'Agent Manager Delux', NO_PROJECT, 'a'])).toEqual(['a', 'Agent Manager Delux', 'agent-manager', 'b'].sort((x, y) => x.localeCompare(y)));
+  });
+});
+
+describe('a renamed project', () => {
+  const list = [{ from: 'Old Game', to: 'New' }];
+  it('is found by links from before, on pages that filter by it', () => {
+    expect(searchRenamed('/tasks', '?project=old+game&view=metrics', list)).toBe('project=New&view=metrics');
+    expect(searchRenamed('/feedback', '?game=Old+Game', list)).toBe('game=New');
+    expect(searchRenamed('/tasks', '?project=New', list)).toBeNull();
+    expect(searchRenamed('/settings', '?project=Old+Game', list)).toBeNull();
+  });
+  it('is the pick and a recent one by its new name', () => {
+    setSiteProject('Old Game');
+    setRenamedProjects(list);
+    expect(siteProject()).toBe('New');
+    setSiteProject('Old Game');
+    expect(siteProject()).toBe('New');
+    setSiteProject(null);
   });
 });

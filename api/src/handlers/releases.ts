@@ -132,7 +132,9 @@ export const createRelease: Handler = async (req, ctx) => {
   const project = input.project ?? agent.project ?? null;
   const product = input.product ?? null;
   const existing = await findRelease(ctx, project, agent.name, input.version, product);
-  const id = existing?.id ?? releaseId(project, agent.name, input.version, product);
+  const made = releaseId(project, agent.name, input.version, product);
+  // A project renamed since took its releases along under their ids: one of those may have this one.
+  const id = existing?.id ?? ((await ctx.store.getRelease(made)) ? randomUUID().replace(/-/g, '') : made);
   const page = releasePage(publicOrigin(req, ctx.env), id);
   if (input.upload) await needDrive(ctx);
   // With a file to come and no link of its own, its page here stands in until the file is up.

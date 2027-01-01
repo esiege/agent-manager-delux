@@ -279,6 +279,8 @@ export interface KnownProject {
 /** GET /api/v1/projects, as the owner: the projects agents reported from in the last 30 days, the newest first. */
 export interface KnownProjectsResponse {
   projects: KnownProject[];
+  /** Names that are another project's now (projectNames.ts), for a browser that still has an old one picked. Missing from an older API. */
+  renamed?: { from: string; to: string }[];
 }
 
 /** A project first seen this recently is new: the Overview tab says so. */

@@ -15,6 +15,7 @@ import type { LimitsRecord } from './limits';
 import type { ManagerStep } from './managerUsage';
 import type { BreakdownState } from './tokenBreakdown';
 import { paths } from './paths';
+import { projectsNow } from './projectNames';
 
 export interface SessionRecord {
   sessionId: string;
@@ -124,7 +125,7 @@ const sendFile = (sessionId: string, agentId: string) =>
   join(dirOf(sessionId), `send-${safe(agentId.split('/').pop() ?? 'main')}.json`);
 
 export function readSession(sessionId: string): SessionRecord | null {
-  return readJsonFile<SessionRecord>(sessionFile(sessionId));
+  return projectsNow(readJsonFile<SessionRecord>(sessionFile(sessionId)));
 }
 
 export function writeSession(s: SessionRecord) {
@@ -133,9 +134,11 @@ export function writeSession(s: SessionRecord) {
 
 export function listSessions(): SessionRecord[] {
   if (!existsSync(paths.sessions())) return [];
-  return readdirSync(paths.sessions())
-    .map((d) => readJsonFile<SessionRecord>(join(paths.sessions(), d, 'session.json')))
-    .filter((s): s is SessionRecord => s !== null);
+  return projectsNow(
+    readdirSync(paths.sessions())
+      .map((d) => readJsonFile<SessionRecord>(join(paths.sessions(), d, 'session.json')))
+      .filter((s): s is SessionRecord => s !== null),
+  );
 }
 
 export function addSubagent(sessionId: string, sub: SubagentRecord) {
