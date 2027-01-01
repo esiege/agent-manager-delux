@@ -1133,7 +1133,6 @@ export function AssetsPage() {
 
   const all = useMemo(() => data?.assets ?? [], [data]);
   const ready = useMemo(() => all.filter((a) => a.status === 'ready'), [all]);
-  const stuck = useMemo(() => all.filter((a) => a.status === 'uploading' && Date.now() - Date.parse(a.createdAt) > 3_600_000), [all]);
   const projects = useMemo(() => data?.projects ?? [], [data]);
   // The project shown: the one picked, else the one with the most files, else Shared.
   const project = useMemo(() => {
@@ -1583,18 +1582,6 @@ export function AssetsPage() {
         </EmptyState>
       )}
       {data && ready.length > 0 && shown.length === 0 && filtering && <EmptyState title="Nothing matches">Try another folder, kind or search.</EmptyState>}
-
-      {stuck.length > 0 && (
-        <Alert color="gray" mb="md" title={`${stuck.length} upload${stuck.length > 1 ? 's' : ''} didn't finish`}>
-          <Group gap="xs">
-            {stuck.map((a) => (
-              <Badge key={a.id} variant="default" rightSection={<CloseButton size="xs" onClick={() => void remove(a)} aria-label={`Delete ${a.name}`} />}>
-                {a.name}
-              </Badge>
-            ))}
-          </Group>
-        </Alert>
-      )}
 
       {picked.size > 0 && (
         <Paper
