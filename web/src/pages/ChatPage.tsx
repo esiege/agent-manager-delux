@@ -1499,6 +1499,7 @@ export function ChatPage() {
 
   const remove = async (t: ChatThread) => {
     if (!project) return;
+    if (!window.confirm(`Delete the chat "${t.title}"? Its messages can't be brought back.`)) return;
     try {
       await api.deleteChat(project, t.id);
       setAnswered(({ [t.id]: _gone, ...rest }) => rest);
