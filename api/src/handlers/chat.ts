@@ -37,7 +37,7 @@ import {
   effectiveState,
   isOpenStatus,
   loopAtWork,
-  loopsOfTask,
+  loopQueueing,
   type Loop,
   isRunning,
   maskSecrets,
@@ -960,13 +960,13 @@ export const chatCloud = {
   },
 };
 
-/** The status now of the tasks on the threads' cards, by key, and the running loop each is assigned to. Best effort: without it the cards only lack their badge and Start task. */
+/** The status now of the tasks on the threads' cards, by key, and the running loop with each in its queue. Best effort: without it the cards only lack their badge and Start task. */
 async function cardTasks(ctx: Ctx, project: string, threads: ChatThread[]): Promise<Required<Pick<ChatResponse, 'taskStatus' | 'taskLoop'>>> {
   const keys = new Set(threads.flatMap((t) => t.messages.flatMap((m) => (m.changes ?? []).map(chatChangeTask))).filter((k) => k !== null));
   try {
     const tasks = await ctx.store.getTaskSummaries([...keys].map((k) => taskId(project, k)));
-    const owned = tasks.filter((t) => t.loop?.trim() && isOpenStatus(t.status));
-    const loops = owned.length ? await ctx.store.listLoops(500) : [];
+    const open = tasks.filter((t) => isOpenStatus(t.status));
+    const loops = open.length ? await ctx.store.listLoops(500) : [];
     const now = ctx.now().getTime();
     const working = new Map<string, Promise<boolean>>();
     const atWork = (l: Loop) => {
@@ -979,12 +979,9 @@ async function cardTasks(ctx: Ctx, project: string, threads: ChatThread[]): Prom
       return asked;
     };
     const taskLoop: Record<string, string> = {};
-    for (const t of owned) {
-      for (const l of loopsOfTask(t, loops)) {
-        if (!(await atWork(l))) continue;
-        taskLoop[t.key] = l.title?.trim() || l.name;
-        break;
-      }
+    for (const t of open) {
+      const l = loopQueueing(t, loops);
+      if (l && (await atWork(l))) taskLoop[t.key] = l.title?.trim() || l.name;
     }
     return { taskStatus: Object.fromEntries(tasks.map((t) => [t.key, t.status])), taskLoop };
   } catch (e) {
@@ -1574,7 +1571,7 @@ const CLOUD_RULES = RULES.replace(
 /** How the person gets a task going: without it the chat gave them messages to paste into sessions. */
 const START_RULE =
   `- The person can start a task themselves: "Start task" on the task's page (its badge opens it) opens a new session on one of their PCs that does ` +
-  `that task and nothing else, with no loop involved. So when an open task should be worked on now, name it by its tag and say to press Start task. A task you add has "Start task" on its card under your answer too: say to press that one. While its card says "Approve", it isn't on the board yet: they press that first, and it turns into "Start task". A task assigned to a loop that is running has no Start task anywhere: that loop takes it, so say that instead. Don't tell ` +
+  `that task and nothing else, with no loop involved. So when an open task should be worked on now, name it by its tag and say to press Start task. A task you add has "Start task" on its card under your answer too: say to press that one. While its card says "Approve", it isn't on the board yet: they press that first, and it turns into "Start task". A task in the queue of a loop that is running has no Start task: that loop is about to do it, so say that instead. Don't tell ` +
   `them to paste a message into a session, or write one for them to paste, for work a task covers: if the task lacks something the session needs, that ` +
   `belongs in the task. If a session or loop is on it already, say so instead: starting it again would have two doing the same work. You can't press it ` +
   `yourself, and adding or changing a task doesn't start it. If the button is off, it says why.`;
