@@ -15,6 +15,7 @@ import { IconExternalLink } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
+import { spelledAs, useSiteProject } from '../lib/siteProject';
 import { RelativeTime } from './Time';
 
 const same = (a: ProjectSettingValues, b: ProjectSettingValues) => {
@@ -50,7 +51,10 @@ export function ProjectSettings() {
   }, []);
 
   const projects = data?.projects ?? [];
-  const chosen = project ?? projects[0]?.project ?? null;
+  // Starts on the project picked in the header.
+  const site = useSiteProject();
+  const names = projects.map((p) => p.project);
+  const chosen = project ?? names.find((n) => n === spelledAs(site, names)) ?? names[0] ?? null;
   const record = data?.settings.find((s) => s.project === chosen) ?? null;
   const savedAt = record?.updatedAt ?? null;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the values change only with updatedAt; the poll makes a new object each time.

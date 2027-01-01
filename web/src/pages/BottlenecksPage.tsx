@@ -11,7 +11,7 @@ import {
   type BottleneckReport,
   type BottleneckReportsResponse,
 } from '@agent-manager-delux/shared';
-import { ActionIcon, Alert, Anchor, Badge, Button, Group, Paper, SegmentedControl, Select, Stack, Text, Title, Tooltip } from '@mantine/core';
+import { ActionIcon, Alert, Anchor, Badge, Button, Group, Paper, SegmentedControl, Stack, Text, Title, Tooltip } from '@mantine/core';
 import { IconMessageQuestion, IconPlayerPlay, IconSparkles, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -24,6 +24,7 @@ import { notifyError } from '../lib/notify';
 import { formatAbsolute } from '../lib/time';
 import { useUrlState } from '../lib/urlState';
 import { usePolling } from '../lib/usePolling';
+import { spelledAs, usePageProjects } from '../lib/siteProject';
 
 const WINDOW_LABEL: Record<number, string> = { 1: '24 hours', 3: '3 days', 7: '7 days', 14: '14 days', 30: '30 days' };
 const KIND_COLOR: Record<BottleneckFinding['kind'], string> = {
@@ -139,9 +140,10 @@ function Report({ report }: { report: BottleneckReport }) {
 export function BottlenecksPage() {
   const { params, update } = useUrlState();
   const days = (BOTTLENECK_WINDOWS as readonly number[]).includes(Number(params.get('days'))) ? Number(params.get('days')) : 7;
-  const project = params.get('project');
   const shown = params.get('id');
   const { data, error, refresh } = usePolling<BottleneckReportsResponse>('bottlenecks', (signal) => api.bottlenecks(signal), { intervalMs: null });
+  const project = spelledAs(params.get('project'), data?.projects ?? []);
+  usePageProjects({ projects: data?.projects ?? [] });
   const [running, setRunning] = useState(false);
 
   const run = async () => {
@@ -172,16 +174,6 @@ export function BottlenecksPage() {
   return (
     <>
       <PageHeader title="Bottlenecks">
-        <Select
-          aria-label="Project"
-          placeholder="All projects"
-          data={data?.projects ?? []}
-          value={project}
-          onChange={(value) => update({ project: value })}
-          clearable
-          searchable
-          w={200}
-        />
         <SegmentedControl
           aria-label="Window"
           data={BOTTLENECK_WINDOWS.map((d) => ({ value: String(d), label: d === 1 ? '24 h' : `${d} d` }))}

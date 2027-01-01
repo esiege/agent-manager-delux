@@ -22,6 +22,7 @@ import { commentsByArtifact, filterArtifacts, isOffList, NO_PROJECT, projectCoun
 import { notifyError, notifySuccess } from '../lib/notify';
 import { useUrlState } from '../lib/urlState';
 import { usePolling } from '../lib/usePolling';
+import { spelledAs, usePageProjects } from '../lib/siteProject';
 
 const NONE: ArtifactRow[] = [];
 /** Rows shown at first, and added by Show more. */
@@ -154,7 +155,6 @@ function RowMenu({ artifact, onHide, onPickProject }: { artifact: ArtifactRow; o
 export function ArtifactsPage() {
   const { params, update } = useUrlState();
   const focusId = params.get('id');
-  const project = params.get('project');
   const search = params.get('q') ?? '';
   const showHidden = params.get('hidden') === '1';
   const blockedNow = useBlocked();
@@ -165,6 +165,9 @@ export function ArtifactsPage() {
   const { data, error, updatedAt, refresh } = usePolling<ArtifactsResponse>('artifacts', (signal) => api.artifacts(signal), { intervalMs: 60_000 });
   const all = data?.artifacts ?? NONE;
   const projects = useMemo(() => projectCounts(all, showHidden), [all, showHidden]);
+  const names = useMemo(() => projects.map((p) => p.project), [projects]);
+  const project = spelledAs(params.get('project'), names);
+  usePageProjects({ projects: names, none: names.includes(NO_PROJECT) });
   const rows = useMemo(() => (focusId ? all.filter((a) => a.id === focusId || a.keys.includes(focusId)) : filterArtifacts(all, { project, search, showHidden })), [all, focusId, project, search, showHidden]);
   const comments = useMemo(() => commentsByArtifact(all, data?.comments ?? []), [all, data]);
   const tasks = useMemo(() => new Map((data?.tasks ?? []).map((t) => [taskLinkKey(t.project, t.key), t])), [data]);
@@ -215,17 +218,7 @@ export function ArtifactsPage() {
               </Anchor>
             </Text>
           ) : (
-            <FilterBar activeCount={[project, search, showHidden].filter(Boolean).length}>
-              <Select
-                label="Project"
-                placeholder="All projects"
-                data={projects.map((p) => ({ value: p.project, label: `${p.project} (${p.count})` }))}
-                value={project}
-                onChange={(value) => update({ project: value })}
-                clearable
-                searchable
-                w={260}
-              />
+            <FilterBar activeCount={[search, showHidden].filter(Boolean).length}>
               <TextInput
                 label="Search"
                 placeholder="Title, agent or loop"

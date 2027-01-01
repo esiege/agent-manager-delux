@@ -46,6 +46,7 @@ import {
 } from '../lib/perf';
 import { useSortParam, useUrlState } from '../lib/urlState';
 import { usePolling } from '../lib/usePolling';
+import { spelledAs, usePageProjects } from '../lib/siteProject';
 
 const WINDOWS = [
   { value: '1', label: '24 hours' },
@@ -401,7 +402,6 @@ export function PerformancePage() {
   const { params, update } = useUrlState();
   const days = WINDOWS.some((w) => w.value === params.get('days')) ? Number(params.get('days')) : 30;
   const by = (GROUP_BY as readonly string[]).includes(params.get('by') ?? '') ? (params.get('by') as GroupBy) : 'machine';
-  const game = params.get('game');
   const machine = params.get('machine');
   const build = params.get('build');
 
@@ -416,6 +416,10 @@ export function PerformancePage() {
   const names = renamed ?? data?.machineNames;
   // A machine id with a name in the URL (an older link) filters by that name.
   const machineFilter = machine ? machineLabel(machine, names) : null;
+
+  const games = useMemo(() => distinct(data?.sessions ?? [], 'game'), [data]);
+  const game = spelledAs(params.get('game'), games);
+  usePageProjects({ projects: games });
 
   const view = useMemo(() => {
     if (!data) return null;
@@ -434,13 +438,12 @@ export function PerformancePage() {
       rows,
       groups: groupSessions(sessions, by),
       total: sessions.length ? perfStats(mergePerfTotals(sessions.map((s) => s.totals))) : null,
-      games: distinct(filterSessions(named, { game: null, machine: machineFilter, build }), 'game'),
       machines: distinct(filterSessions(named, { game, machine: null, build }), 'machine'),
       builds: distinct(filterSessions(named, { game, machine: machineFilter, build: null }), 'build'),
     };
   }, [data, names, game, machineFilter, build, by]);
 
-  const filter = (label: string, key: 'game' | 'machine' | 'build', options: string[], value: string | null) => (
+  const filter = (label: string, key: 'machine' | 'build', options: string[], value: string | null) => (
     <Select
       aria-label={label}
       placeholder={`All ${label.toLowerCase()}s`}
@@ -464,7 +467,6 @@ export function PerformancePage() {
           Manage game keys
         </Button>
         <UpdatedAgo updatedAt={updatedAt} error={error} />
-        {filter('Game', 'game', view?.games ?? [], game)}
         {filter('Machine', 'machine', view?.machines ?? [], machineFilter)}
         {filter('Build', 'build', view?.builds ?? [], build)}
         <Switch label="Show test runs" checked={tests} onChange={(e) => update({ tests: e.currentTarget.checked ? '1' : null })} />
@@ -481,7 +483,7 @@ export function PerformancePage() {
           Nothing arrived in the last {days === 1 ? '24 hours' : `${days} days`}. <HowToSend />
         </EmptyState>
       ) : view.rows.length === 0 || !view.total ? (
-        <EmptyState title="No sessions match these filters">Clear a filter above to see more.</EmptyState>
+        <EmptyState title="No sessions match these filters">Clear a filter, or pick another project at the top of the page, to see more.</EmptyState>
       ) : (
         <Stack gap="md">
           {data.truncated && (

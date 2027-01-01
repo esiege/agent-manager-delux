@@ -79,7 +79,7 @@ import { LoopIdleItems, LoopIdleNote, LoopIdleNumbers } from '../components/Loop
 import { LoopContextLine, LoopSubAgentsLine, LoopRunSettingsButton, restartState } from '../components/LoopRunSettings';
 import { NewTask } from '../components/NewTask';
 import { NewLoopButton, PendingLoops } from '../components/NewLoop';
-import { PROJECT_LIST, projectChoices, useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
+import { useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
 import { PermissionPrompts } from '../components/PermissionPrompts';
 import { PageHeader } from '../components/PageHeader';
 import { AgentAnswer, LiveReply, liveMessages } from '../components/LiveReply';
@@ -100,6 +100,7 @@ import { useClientNow } from '../lib/time';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
 import { useDraft } from '../lib/useDraft';
+import { spelledAs, usePageProjects } from '../lib/siteProject';
 
 const POLL_MS = 15_000;
 /** A loop shows as Working (busy elsewhere) once it's this far past when its next run was due. */
@@ -3311,7 +3312,6 @@ function LoopsSection({ title, count, about, mt, children }: { title: string; co
 
 export function LoopsPage() {
   const { params, update } = useUrlState();
-  const project = params.get('project');
   const openId = params.get('id');
   // The chart's and Dispatch's period, the Tasks tab's kind (?days=: a preset, or a custom "45m", "6h", "3d").
   const metricPeriod = useMemo(() => parsePeriod(params.get('days')) ?? parsePeriod(DEFAULT_METRIC_PERIOD)!, [params]);
@@ -3335,6 +3335,8 @@ export function LoopsPage() {
     const have = [...new Set((data?.loops ?? []).map((l) => l.project).filter((p): p is string => Boolean(p)))].sort((a, b) => a.localeCompare(b));
     return withKnownProjects(have, known);
   }, [data, known]);
+  const project = spelledAs(params.get('project'), projects);
+  usePageProjects({ projects });
   const loops = useMemo(() => (data?.loops ?? []).filter((l) => !project || l.project === project), [data, project]);
   // New loops made here that haven't had their first run: placeholders above the cards.
   const pending = useMemo(() => (data?.pending ?? []).filter((d) => !project || d.project === project), [data, project]);
@@ -3385,9 +3387,6 @@ export function LoopsPage() {
       <PageHeader title="Loops">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
         <NewLoopButton project={project} onChanged={refresh} />
-        {projects.length > 1 && (
-          <Select aria-label="Project" placeholder="All projects" data={projectChoices(projects, known, now)} value={project} onChange={(value) => update({ project: value })} clearable searchable w={200} {...PROJECT_LIST} />
-        )}
       </PageHeader>
       {!data ? (
         error ? (

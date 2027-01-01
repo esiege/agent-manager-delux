@@ -54,6 +54,7 @@ import { PermissionPrompts } from '../components/PermissionPrompts';
 import { usePolling } from '../lib/usePolling';
 import { useStableOrder } from '../lib/useStableOrder';
 import { useUrlState } from '../lib/urlState';
+import { spelledAs, usePageProjects } from '../lib/siteProject';
 
 const POLL_MS = 5000;
 
@@ -326,13 +327,14 @@ export function FeedbackPage() {
     const v = params.get(key);
     return v && list.includes(v) ? v : null;
   };
-  const game = pickIn('game', projects);
+  const game = spelledAs(params.get('game'), projects);
+  usePageProjects({ projects });
   const loopId = pickIn('loop', loops.map((l) => l.id));
   const agentName = pickIn('agent', agentNames);
   const machine = pickIn('pc', machines);
   const group = pickIn('group', groups);
   const q = params.get('q') ?? '';
-  const activeCount = [game, loopId, agentName, machine, group, q.trim()].filter(Boolean).length;
+  const activeCount = [loopId, agentName, machine, group, q.trim()].filter(Boolean).length;
 
   const matching = everything
     .filter((f) => {
@@ -578,7 +580,7 @@ export function FeedbackPage() {
           everything={everything.filter(shown)}
           shown={shownOpen}
           onPage={onPage}
-          filtered={activeCount > 0 || tab !== 'all'}
+          filtered={activeCount > 0 || game !== null || tab !== 'all'}
           projects={projects}
           initialProject={game}
           now={data.now}
@@ -629,7 +631,6 @@ export function FeedbackPage() {
                 size="xs"
                 w={{ base: '100%', sm: 240 }}
               />
-              <Select label="Game" placeholder="All games" data={projects} value={game} onChange={(v) => update({ game: v })} clearable searchable size="xs" w={180} />
               {loops.length > 0 && (
                 <Select label="Loop" placeholder="All loops" data={loopOptions} value={loopId} onChange={(v) => update({ loop: v })} clearable searchable size="xs" w={180} />
               )}
@@ -648,18 +649,20 @@ export function FeedbackPage() {
                 w={170}
               />
               {activeCount > 0 && (
-                <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ game: null, loop: null, agent: null, pc: null, group: null, q: null })}>
+                <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => update({ loop: null, agent: null, pc: null, group: null, q: null })}>
                   Clear filters
                 </Button>
               )}
             </FilterBar>
           </Stack>
 
-          {activeCount > 0 && counts.all === 0 && (
-            <EmptyState title="Nothing matches these filters">Clear a filter to see more.</EmptyState>
+          {(activeCount > 0 || game) && counts.all === 0 && (
+            <EmptyState title={activeCount > 0 ? 'Nothing matches these filters' : `No feedback in ${game} yet`}>
+              {activeCount > 0 ? 'Clear a filter to see more.' : 'Pick another project at the top of the page to see its requests.'}
+            </EmptyState>
           )}
 
-          {!show('waiting') || (open.length === 0 && (activeCount > 0 || counts.waiting > 0)) ? null : open.length === 0 ? (
+          {!show('waiting') || (open.length === 0 && (activeCount > 0 || game !== null || counts.waiting > 0)) ? null : open.length === 0 ? (
             <EmptyState title="Nothing waiting on you">
               When an agent wants your view on something it made, or can't get past something without you, it asks here. Agents
               ask with{' '}
