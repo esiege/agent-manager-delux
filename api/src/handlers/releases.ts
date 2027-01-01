@@ -57,6 +57,7 @@ import {
   type ReleaseTask,
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
+import { releaseInstructionsOf } from './releaseInstructions';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import type { MediaStore } from '../store/media';
 import { dropMedia, fileName, looksLike, moveReleaseNotes, parseRange, playtestNote } from './feedback';
@@ -682,7 +683,8 @@ export const releasePlan: Handler = async (req, ctx) => {
   const agentId = params.get('agentId');
   if (!game && agentId) game = (await ctx.store.getAgent(agentId))?.project ?? null;
   if (!game || game.length > LIMITS.idLength) throw new HttpError(400, 'game is required: the game or app to plan the next release of');
-  return ok(await planFor(ctx, game, params.get('product')?.trim() || null));
+  const [plan, instructions] = await Promise.all([planFor(ctx, game, params.get('product')?.trim() || null), releaseInstructionsOf(ctx, game)]);
+  return ok({ ...plan, instructions } satisfies ReleasePlan);
 };
 
 /**

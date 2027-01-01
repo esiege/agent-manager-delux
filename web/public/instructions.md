@@ -459,6 +459,7 @@ node "$HOME/.agent-manager/agentctl.js" release "v0.20.0"   --url https://github
 
 - **The cadence** and whether a release is **due**: *when the person says* (never due by itself), *on a schedule* (days and a time in a time zone: due once a scheduled time passed since the last release and something was finished since; a release earlier the same day counts as that day's), or *after finished stories* (due once that many are finished since the last release).
 - **The next version**, by Semantic Versioning's MAJOR.MINOR.PATCH: MAJOR is the person's, so never raise it; MINOR goes up (PATCH back to 0) when enough stories are finished since the last release; anything smaller raises PATCH. A finished story is one you named with `agentctl story` and finished with a commit (or `agentctl done`); finished work without a story counts as one.
+- **The person's instructions** for each kind of release, such as what to hide or turn on in the Steam one (Release instructions on the Releases tab; only the person writes them). Follow "Every release" and the one you're making (`--for "<release>"` prints only those), before you make the build. Put in `--comment` what you did for each, and what you couldn't.
 - **A critical fix's version**, when the person allows fixes between scheduled releases: ship it as that patch.
 
 A new release whose version raises MAJOR, or MINOR with too few stories, is still announced, with a warning back: say why in `--comment` if it was meant.

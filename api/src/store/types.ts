@@ -380,7 +380,7 @@ export interface Store {
   getYouTubeDoc<T>(name: string): Promise<T | null>;
   putYouTubeDoc(name: string, value: unknown): Promise<void>;
   deleteYouTubeDoc(name: string): Promise<void>;
-  /** The Steam uploads' own documents (steamUpload.ts), by name. */
+  /** Documents of the Steam uploads (steamUpload.ts) and the release instructions (releaseInstructions.ts), by name. */
   getSteamDoc<T>(name: string): Promise<T | null>;
   putSteamDoc(name: string, value: unknown): Promise<void>;
   /** Games promoted on Steam, with what waits and what went live (steam.ts). */

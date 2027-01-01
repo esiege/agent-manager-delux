@@ -282,6 +282,8 @@ export interface ReleasePlan {
   dueSince?: string | null;
   /** The person's request for a release now, while no release has gone out since (the game's main product only). */
   requested: ReleaseRequest | null;
+  /** The person's instructions for the game's releases: GET /releases/plan adds them. */
+  instructions?: import('./releaseInstructions').ReleaseInstructionFile[];
 }
 
 export interface PlanInput {
