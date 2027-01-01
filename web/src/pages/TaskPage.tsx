@@ -35,6 +35,8 @@ import {
   isOpenStatus,
   openDependencies,
   tasksByKey,
+  loopAtWork,
+  loopsOfTask,
 } from '@agent-manager-delux/shared';
 import {
   ActionIcon,
@@ -506,6 +508,13 @@ export function TaskPage() {
   const commentTo = useMemo(() => (task ? projectSessions(agents, task.project) : []), [agents, task]);
   // The loops that worked on it, and each of the project's loops by its session's name, for the history.
   const loopsPoll = usePolling<LoopsResponse>('loops', loadLoops, { intervalMs: LOOPS_POLL_MS });
+  // The running loop it's assigned to: it takes the task, so Start task isn't shown. Undefined until the loops are in.
+  const startLoop = useMemo(() => {
+    if (!task?.loop?.trim() || (!loopsPoll.data && loopsPoll.error)) return null;
+    if (!loopsPoll.data) return undefined;
+    const at = loopsOfTask(task, loopsPoll.data.loops).find((l) => loopAtWork(l, Date.now()));
+    return at ? loopName(at) : null;
+  }, [loopsPoll.data, loopsPoll.error, task]);
   const { workers, loopOf, queuedIn } = useMemo(() => {
     const loops = (loopsPoll.data?.loops ?? []).filter((l) => task && fold(l.project) === fold(task.project));
     const bySession = new Map(loops.map((l) => [l.agentName, loopName(l)]));
@@ -715,7 +724,7 @@ export function TaskPage() {
             {task.title}
           </Title>
           <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
-            <StartTaskButton task={task} starts={starts} sessions={sessions} onStarted={onStarted} />
+            <StartTaskButton task={task} starts={starts} loop={startLoop} sessions={sessions} onStarted={onStarted} />
             <Button variant="default" leftSection={<IconPencil size={16} />} onClick={() => startEditing(task)}>
               Edit
             </Button>

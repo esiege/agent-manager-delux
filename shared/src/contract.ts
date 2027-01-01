@@ -2734,6 +2734,13 @@ export function loopRunGoing(loop: Pick<LoopView, 'runs' | 'jobs' | 'agentId' | 
   return loopRunJob(loop, now) !== null;
 }
 
+/** Whether something runs the loop, idle between runs too: what the Loops tab lists under Running. Not one that's paused, resting or whose session ended. */
+export function loopAtWork(loop: Parameters<typeof loopRunGoing>[0] & Pick<LoopView, 'paused' | 'idleStop'>, now: number): boolean {
+  if (loopRunGoing(loop, now)) return true;
+  const alive = loop.agentState === 'working' || loop.agentState === 'waiting' || loop.agentState === 'idle';
+  return alive && (lostLoopRun(loop, now) !== null || (!loop.paused && !loop.idleStop));
+}
+
 /** POST /api/v1/loops/run, with a machine key: the start of a run. Makes the loop the first time. */
 export interface LoopRunInput {
   agentId: string;

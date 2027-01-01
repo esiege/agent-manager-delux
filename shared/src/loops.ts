@@ -545,3 +545,11 @@ export function isFiledResult(title: string): boolean {
   const status = m[0] + rest.slice(0, rest.search(/[:(]|$/));
   return !WORK_DONE.test(status);
 }
+
+/** The project's loops a task is assigned to: its loop's name, matched with loopWords. More than one when sessions share a name. */
+export function loopsOfTask<T extends { name: string; title?: string | null; project: string | null }>(task: { loop?: string | null; project: string }, loops: readonly T[]): T[] {
+  const words = task.loop?.trim() ? loopWords(task.loop) : '';
+  if (!words) return [];
+  const project = task.project.trim().toLowerCase();
+  return loops.filter((l) => (l.project ?? '').trim().toLowerCase() === project && [l.name, l.title].some((n) => n?.trim() && loopWords(n) === words));
+}
