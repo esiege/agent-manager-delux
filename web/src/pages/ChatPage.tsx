@@ -392,7 +392,7 @@ const uploadRows = (u: SteamUpload): [string, string][] => [
   ['Depot', String(u.depotId)],
   ['PC', u.machine],
   ['Package', u.package],
-  ['Build', u.build],
+  ['Build', u.build || 'The newest finished one on that PC'],
   ['Steam has a build already', u.hasBuild ? 'Yes' : 'No'],
   ...u.steps.map((s, i): [string, string] => [
     `Step ${i + 1}`,

@@ -79,8 +79,8 @@ export function SteamUploadForm({ draft: d, onChange }: { draft: UploadDraft; on
       </Group>
       <TextInput label="Package folder" description="Inside the project's folder" value={d.package} onChange={(e) => set({ package: e.currentTarget.value })} />
       <TextInput
-        label="Build"
-        description="The only one it may upload: its version and commit, as the check prints it"
+        label="Build name (optional)"
+        description="Found by itself, from the build.txt beside the package folder. Only used if there is none"
         placeholder="v0.46.0 test 2 (f53e2a2)"
         value={d.build}
         onChange={(e) => set({ build: e.currentTarget.value })}

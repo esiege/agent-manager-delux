@@ -1,4 +1,4 @@
-// The upload part of a game's Steam panel (shared/src/steamUpload.ts): the build the profile names,
+// The upload part of a game's Steam panel (shared/src/steamUpload.ts): the build that's next,
 // its steps with how each went, Start upload and Run the checks, and what's left to do in Steamworks
 // after the first one. The work happens in a window on the PC, where Steam asks for the sign-in.
 
@@ -83,8 +83,13 @@ export function SteamUploadPanel({ config, view, onChanged }: { config: SteamCon
           {upload.name}
         </Text>
         <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
-          {upload.build} from {upload.machine} to {config.stagingBranch}
+          {view.build ?? 'No finished build yet'} from {upload.machine} to {config.stagingBranch}
         </Text>
+        {view.builtAt && (
+          <Text size="xs" c="dimmed">
+            The newest finished build there, made <RelativeTime iso={view.builtAt} span size="xs" c="dimmed" />
+          </Text>
+        )}
         <Text size="xs" c="dimmed">
           App {config.appId}, depot {upload.depotId}. {view.first ? 'Steam has no build yet.' : 'Steam has a build.'}
         </Text>
@@ -194,10 +199,10 @@ export function SteamUploadPanel({ config, view, onChanged }: { config: SteamCon
         </Group>
       ) : (
         <Group gap="xs">
-          <Button size="xs" leftSection={<IconUpload size={14} />} disabled={view.why !== null} onClick={() => setAsk('upload')}>
+          <Button size="xs" leftSection={<IconUpload size={14} />} disabled={view.why !== null || !view.build} onClick={() => setAsk('upload')}>
             Start upload
           </Button>
-          <Button size="xs" variant="default" leftSection={<IconListCheck size={14} />} disabled={view.why !== null} onClick={() => setAsk('checks')}>
+          <Button size="xs" variant="default" leftSection={<IconListCheck size={14} />} disabled={view.why !== null || !view.build} onClick={() => setAsk('checks')}>
             Run the checks only
           </Button>
           {view.why && (
@@ -218,11 +223,11 @@ export function SteamUploadPanel({ config, view, onChanged }: { config: SteamCon
           <Text>
             {ask === 'upload' ? (
               <>
-                Upload <b>{upload.build}</b> to Steam app {config.appId}?
+                Upload <b>{view.build}</b> to Steam app {config.appId}?
               </>
             ) : (
               <>
-                Check <b>{upload.build}</b>? Nothing is uploaded.
+                Check <b>{view.build}</b>? Nothing is uploaded.
               </>
             )}
           </Text>
@@ -266,7 +271,7 @@ export function SteamUploadPanel({ config, view, onChanged }: { config: SteamCon
               onClick={() =>
                 ask &&
                 void act(
-                  () => api.startSteamUpload({ game: config.game, scope: ask, build: upload.build, first: view.first }),
+                  () => api.startSteamUpload({ game: config.game, scope: ask, build: view.build!, first: view.first }),
                   `Asked ${upload.machine} to open the window`,
                   "Couldn't start it",
                 )

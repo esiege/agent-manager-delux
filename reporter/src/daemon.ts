@@ -29,7 +29,7 @@ import { markSent, newLimits } from './limits';
 import { savedAccountVariables } from './userVariable';
 import { jevKey } from './jev';
 import { ownSignIn } from './ownSignIn';
-import { openSteamRuns } from './steam';
+import { openSteamRuns, reportSteamPackages } from './steam';
 import { resumeUploads } from './releaseUpload';
 import { startYouTube } from './youtube';
 import { listSessions, listSubagents, pruneSessions, removeSubagent, writeSession, type SessionRecord } from './sessions';
@@ -201,6 +201,8 @@ export async function beat(config: Config, runningSha: string | null = null, sys
   if (res.connectorInstalls?.length) await installConnectors(config, res.connectorInstalls);
   // An upload to Steam, or its checks: a window here runs the steps and asks for the Steam sign-in.
   if (res.steamRuns?.length) await openSteamRuns(config, res.steamRuns);
+  // The build the Steam panel offers next is the finished package's here.
+  if (res.steamPackages?.length) await reportSteamPackages(config, res.steamPackages);
   // A folder of videos to list, or a batch to upload to YouTube: a process of its own does it.
   if (res.youtube) startYouTube(config);
   // A release's file not in Google Drive yet: goes on after a restart, or when the owner says upload it after all.

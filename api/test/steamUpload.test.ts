@@ -15,10 +15,10 @@ import {
 } from '@agent-manager-delux/shared';
 import { hashSecret, newKeySecret, resetAuthState } from '../src/auth';
 import { listSteam, saveSteamSettings } from '../src/handlers/steam';
-import { startSteamChecks, startSteamUpload, steamBranchMade, steamPc, steamRunsFor, stopSteamUpload } from '../src/handlers/steamUpload';
+import { startSteamChecks, startSteamUpload, steamBranchMade, steamPackaged, steamPackagesFor, steamPc, steamRunsFor, stopSteamUpload } from '../src/handlers/steamUpload';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryStore } from '../src/store/memory';
-import { runSteam, steamDeps } from '../../reporter/src/steam';
+import { reportSteamPackages, runSteam, steamDeps } from '../../reporter/src/steam';
 import type { Config } from '../../reporter/src/config';
 
 const OWNER = 'owner@example.com';
@@ -106,7 +106,6 @@ describe('the profile', () => {
     const bad: unknown[] = [
       { ...UPLOAD, package: '..\\other' },
       { ...UPLOAD, package: 'C:/x' },
-      { ...UPLOAD, build: '' },
       { ...UPLOAD, build: 'v1"; calc' },
       { ...UPLOAD, depotId: 5996490 },
       { ...UPLOAD, steps: UPLOAD.steps.slice(0, 3) },
@@ -268,9 +267,9 @@ describe('the window on the PC', () => {
         return { code: 0, output: '' };
       },
     });
-    vi.stubGlobal('fetch', async (_: unknown, init: RequestInit) => {
+    vi.stubGlobal('fetch', async (url: unknown, init: RequestInit) => {
       clock = new Date(clock.getTime() + 200);
-      const res = await call(steamPc, 'POST', JSON.parse(String(init.body)), 'pc');
+      const res = await call(String(url).endsWith('/steam/packaged') ? steamPackaged : steamPc, 'POST', JSON.parse(String(init.body)), 'pc');
       return new Response(JSON.stringify(res.body), { status: res.status });
     });
     await setUp();
@@ -309,6 +308,41 @@ describe('the window on the PC', () => {
     expect(await runSteam(config, idOf(await begin()))).toBe(1);
     expect((await latest()).error).toContain('test 1');
     expect(printed.join('\n')).not.toContain('=====');
+  });
+  it('takes the build from the finished package, with nothing typed', async () => {
+    const NEXT = 'v0.46.5 test 5 (abc1234)';
+    await setUp({ ...CONFIG, upload: { ...UPLOAD, build: '' } });
+    expect((await look()).upload).toMatchObject({ build: null, builtAt: null });
+    expect((await begin()).status).toBe(409);
+
+    await reportSteamPackages(config, await steamPackagesFor(ctx, PC));
+    expect((await look()).upload).toMatchObject({ build: BUILD, builtAt: expect.any(String) });
+    const said = vi.spyOn(globalThis, 'fetch');
+    await reportSteamPackages(config, await steamPackagesFor(ctx, PC));
+    expect(said).not.toHaveBeenCalled();
+
+    // A new package wins over a name typed long ago, and what was on the page before can't start it.
+    await setUp();
+    put('Saved/Release/steamtest/build.txt', NEXT);
+    await reportSteamPackages(config, await steamPackagesFor(ctx, PC));
+    expect((await look()).upload!.build).toBe(NEXT);
+    expect((await begin()).status).toBe(409);
+    const id = idOf(await begin('upload', true, NEXT));
+    expect((await latest()).upload.build).toBe(NEXT);
+
+    // Packaged again after the start: the run is still for the build that was confirmed.
+    put('Saved/Release/steamtest/build.txt', 'v0.46.6 (def5678)');
+    expect(await runSteam(config, id)).toBe(1);
+    expect((await latest()).error).toContain('v0.46.6');
+  });
+  it('takes a package only from the PC and folder of the profile, with a key', async () => {
+    const body = { game: GAME, machine: PC, package: 'Saved/Release/steamtest/Windows', build: 'v9 (abc)', builtAt: clock.toISOString() };
+    expect((await call(steamPackaged, 'POST', body, 'nobody')).status).toBe(401);
+    expect((await call(steamPackaged, 'POST', { ...body, machine: 'other' }, 'pc')).status).toBe(409);
+    expect((await call(steamPackaged, 'POST', { ...body, package: 'Saved/Other' }, 'pc')).status).toBe(409);
+    expect((await call(steamPackaged, 'POST', { ...body, build: 'v1"; calc' }, 'pc')).status).toBe(400);
+    expect((await look()).upload!.build).toBe(BUILD);
+    expect(await steamPackagesFor(ctx, 'other')).toEqual([]);
   });
   it('asks at the window when SteamPipe leaves no log, and takes silence as a no', async () => {
     put('nolog.txt', '');

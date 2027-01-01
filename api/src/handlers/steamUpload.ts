@@ -3,15 +3,20 @@
 // window on the PC says where it is: it asks before each step, so what the owner stopped, or a step
 // the run may not do, isn't begun. The runs are written as the PC reports; what the owner says about
 // them is a document of its own, so a report never undoes a stop.
+//
+// Which build is next comes from the PC: its heartbeat says when the finished package there is another
+// one, so nobody types its name. A run keeps the build it was started for.
 
 import { randomUUID } from 'node:crypto';
 import {
   STEAM_UPLOAD,
+  isSteamBuildName,
   maskSecrets,
   steamRunActive,
   steamRunNow,
   steamRunSteps,
   steamRunUploaded,
+  type SteamPackageWatch,
   type SteamPcResponse,
   type SteamRecord,
   type SteamRun,
@@ -26,13 +31,20 @@ import { gameIn } from './storeReleases';
 
 /** `built`: the apps Steam has a build of, kept after the run that uploaded it is gone from the list. */
 type Runs = { runs: SteamRun[]; built: number[] };
+/** The finished package a PC found. Another PC's, or another folder's, says nothing about this one. */
+type Packaged = { machine: string; package: string; build: string; builtAt: string };
 type Said = { stopped: string[]; branchMade: string | null };
 
 const fold = (s: string) => s.trim().toLowerCase();
 /** A game's name can hold what a document's can't. */
-const docOf = (kind: 'runs' | 'said', game: string) => `${kind}-${Buffer.from(fold(game)).toString('base64url')}`;
+const docOf = (kind: 'runs' | 'said' | 'packaged', game: string) => `${kind}-${Buffer.from(fold(game)).toString('base64url')}`;
 const runsOf = async (ctx: Ctx, game: string): Promise<Runs> => (await ctx.store.getSteamDoc<Runs>(docOf('runs', game))) ?? { runs: [], built: [] };
 const saidOf = async (ctx: Ctx, game: string): Promise<Said> => (await ctx.store.getSteamDoc<Said>(docOf('said', game))) ?? { stopped: [], branchMade: null };
+
+async function packagedOf(ctx: Ctx, game: string, upload: SteamUpload): Promise<Packaged | null> {
+  const p = await ctx.store.getSteamDoc<Packaged>(docOf('packaged', game));
+  return p && fold(p.machine) === fold(upload.machine) && p.package === upload.package ? p : null;
+}
 
 const asItIs = (run: SteamRun, said: Said, now: Date): SteamRun =>
   said.stopped.includes(run.id) && steamRunActive(run) ? { ...run, state: 'stopped', error: null } : steamRunNow(run, now);
@@ -48,11 +60,18 @@ export async function steamUploadMachine(ctx: Ctx, upload: SteamUpload): Promise
 export async function steamUploadView(ctx: Ctx, record: SteamRecord): Promise<SteamUploadView | null> {
   if (!record.upload) return null;
   const { machine, hasBuild } = record.upload;
-  const [{ runs, built }, said, machines] = await Promise.all([runsOf(ctx, record.game), saidOf(ctx, record.game), ctx.store.listMachines()]);
+  const [{ runs, built }, said, machines, packaged] = await Promise.all([
+    runsOf(ctx, record.game),
+    saidOf(ctx, record.game),
+    ctx.store.listMachines(),
+    packagedOf(ctx, record.game, record.upload),
+  ]);
   const now = ctx.now();
   const latest = runs.find(steamRunUploaded);
   return {
     runs: runs.map((r) => asItIs(r, said, now)),
+    build: packaged?.build ?? (record.upload.build || null),
+    builtAt: packaged?.builtAt ?? null,
     first: !hasBuild && !built.includes(record.appId),
     why: cantStart(
       machine,
@@ -69,8 +88,11 @@ async function profile(ctx: Ctx, game: string): Promise<SteamRecord & { upload: 
   return record as SteamRecord & { upload: SteamUpload };
 }
 
-async function start(ctx: Ctx, record: SteamRecord & { upload: SteamUpload }, scope: SteamRunScope, by: string): Promise<SteamRun> {
+async function start(ctx: Ctx, record: SteamRecord & { upload: SteamUpload }, scope: SteamRunScope, by: string, saw?: { build: unknown; first: unknown }): Promise<SteamRun> {
   const view = (await steamUploadView(ctx, record))!;
+  if (!view.build) throw new HttpError(409, `${record.upload.machine} has found no finished build in ${record.upload.package} yet`);
+  if (saw && saw.build !== view.build) throw new HttpError(409, `The build is ${view.build} now: look again before you start`);
+  if (saw && saw.first !== view.first) throw new HttpError(409, 'Whether Steam has a build changed since you looked: look again before you start');
   if (view.why) throw new HttpError(409, view.why);
   if (view.runs.some(steamRunActive)) throw new HttpError(409, `One is under way on ${record.upload.machine} already: finish it or stop it first`);
   const run: SteamRun = {
@@ -80,7 +102,7 @@ async function start(ctx: Ctx, record: SteamRecord & { upload: SteamUpload }, sc
     first: view.first,
     appId: record.appId,
     branch: record.stagingBranch,
-    upload: record.upload,
+    upload: { ...record.upload, build: view.build },
     by,
     askedAt: ctx.now().toISOString(),
     state: 'asked',
@@ -104,10 +126,7 @@ export const startSteamUpload: Handler = async (req, ctx) => {
   const record = await profile(ctx, gameIn(raw));
   const { scope, build, first } = raw!;
   if (scope !== 'checks' && scope !== 'upload') throw new HttpError(400, 'scope must be checks or upload');
-  if (build !== record.upload.build) throw new HttpError(409, `The profile's build is ${record.upload.build} now: look again before you start`);
-  if (first !== (await steamUploadView(ctx, record))!.first)
-    throw new HttpError(409, 'Whether Steam has a build changed since you looked: look again before you start');
-  return ok({ run: await start(ctx, record, scope, owner.login) });
+  return ok({ run: await start(ctx, record, scope, owner.login, { build, first }) });
 };
 
 /** POST /api/v1/releases/steam/upload/stop {game}: it stops before its next step. */
@@ -167,6 +186,37 @@ export async function steamRunsFor(ctx: Ctx, machine: string): Promise<{ id: str
     return [];
   }
 }
+
+/** The packages this PC is to look at, each with what it last said of it, so it only calls about a change. Best effort too. */
+export async function steamPackagesFor(ctx: Ctx, machine: string): Promise<SteamPackageWatch[]> {
+  try {
+    const out: SteamPackageWatch[] = [];
+    for (const { game, upload } of await ctx.store.getSteamRecords()) {
+      if (!upload || fold(upload.machine) !== fold(machine)) continue;
+      const known = await packagedOf(ctx, game, upload);
+      out.push({ game, package: upload.package, build: known?.build ?? null, builtAt: known?.builtAt ?? null });
+    }
+    return out;
+  } catch (e) {
+    console.error(`Reading the Steam packages failed: ${(e as Error).message}`);
+    return [];
+  }
+}
+
+/** POST /api/v1/steam/packaged {game, machine, package, build, builtAt}: the finished package on the PC is another build. */
+export const steamPackaged: Handler = async (req, ctx) => {
+  await requireKey(req, ctx);
+  const raw = readJson(req, 4096) as Record<string, unknown> | null;
+  const { upload, game } = await profile(ctx, gameIn(raw));
+  const { machine, package: folder, build, builtAt } = raw!;
+  if (typeof machine !== 'string' || fold(machine) !== fold(upload.machine) || folder !== upload.package)
+    throw new HttpError(409, `${game}'s Steam profile names another PC or package`);
+  if (typeof build !== 'string' || !isSteamBuildName(build)) throw new HttpError(400, 'build must be a version and commit, such as v1.2.0 (abc1234)');
+  const at = typeof builtAt === 'string' ? Date.parse(builtAt) : NaN;
+  if (Number.isNaN(at)) throw new HttpError(400, 'builtAt must be a date and time');
+  await ctx.store.putSteamDoc(docOf('packaged', game), { machine: upload.machine, package: folder, build, builtAt: new Date(at).toISOString() } satisfies Packaged);
+  return ok({ ok: true });
+};
 
 /** POST /api/v1/steam/pc: the window on the PC takes a run, asks to begin a step, and says how it ended. */
 export const steamPc: Handler = async (req, ctx) => {

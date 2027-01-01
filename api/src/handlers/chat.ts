@@ -578,6 +578,7 @@ async function storeFacts(ctx: Ctx, project: string): Promise<string> {
       const up = s.upload && (await steamUploadView(ctx, s));
       if (s.upload && up) {
         lines.push(`- Its upload from a PC, as saved: ${JSON.stringify(s.upload)}`);
+        lines.push(`- The build it would upload now: ${up.build ?? 'none found yet'}${up.builtAt ? ` (the finished package on the PC, made ${up.builtAt})` : ''}`);
         lines.push(`- Steam has ${up.first ? 'no build yet, so the next upload is the first' : 'a build'}; the PC can be asked now: ${up.why ? `no (${up.why})` : 'yes'}`);
         const r = up.runs[0];
         if (r) lines.push(`- Its last run (${r.scope}, ${r.askedAt}): ${r.state}${r.error ? `, ${r.error}` : ''}${r.buildId ? `, Steam build ${r.buildId}` : ''}`);
@@ -1500,7 +1501,7 @@ const STORES_RULE =
   `Once it's applied, tell them to open Steam settings on the Releases tab and turn on Allow promotions: that's theirs to do, never yours. ` +
   `A build then goes to players with Promote to production.\n` +
   `  The profile can also hold the upload itself, run on one of their PCs from the Steam panel. Add "upload" to the block when they ask for that or give you its steps: ` +
-  `{"name": "<what they call it>", "depotId": 481, "machine": "<the PC>", "package": "<its folder inside the project's, with />", "build": "<the one build it may upload: version and commit, exactly as the script prints it>", ` +
+  `{"name": "<what they call it>", "depotId": 481, "machine": "<the PC>", "package": "<its folder inside the project's, with />", "build": "" (leave it empty: the PC reads the name from build.txt beside the package folder, which the packaging script writes last, such as v1.2.0 (abc1234), exactly as the check prints it; only without a build.txt is it typed here), ` +
   `"hasBuild": false (true if Steam has a build of the app already), "steps": [ ... ]}. Each step: {"title": "...", "kind": "check" | "preview" | "upload", "script": "Scripts/x.ps1", "args": ["-Preview"], ` +
   `"firstArgs": [arguments added only while Steam has no build], "says": [text a check must print], "never": [words no line may have, such as "ERROR"], "logs": "<the folder SteamPipe's logs go to>"}. ` +
   `"check" is a step with no Steam sign-in, and its output is read. "preview" and "upload" sign in: the person types it in the window that opens on that PC, so nothing on it is read or kept; for them give "never" and "logs", and no "says". ` +

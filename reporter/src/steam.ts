@@ -12,11 +12,14 @@ import { dirname, join, resolve, sep } from 'node:path';
 import {
   STEAM_UPLOAD,
   fillSteamText,
+  isSteamBuildName,
   lineWith,
   steamBuildIdIn,
   steamRunActive,
   steamRunSteps,
   steamStepArgs,
+  type SteamPackageWatch,
+  type SteamPackagedInput,
   type SteamPcInput,
   type SteamPcResponse,
   type SteamRun,
@@ -125,6 +128,37 @@ function folderFor(run: SteamRun, folders: string[]): string {
       ? `No folder of ${run.game} on this PC has ${run.upload.package}`
       : `This PC has no recent session in ${run.game}, so its folder isn't known: open one there first`,
   );
+}
+
+/** The latest finished package among the project's folders. */
+function latestPackage(folders: string[], pack: string): { build: string; builtAt: string } | null {
+  let latest: { build: string; builtAt: string } | null = null;
+  for (const f of folders) {
+    if (!existsSync(join(f, pack))) continue;
+    try {
+      const file = join(f, dirname(pack), 'build.txt');
+      const build = readFileSync(file, 'utf8').trim();
+      const builtAt = statSync(file).mtime.toISOString();
+      if (isSteamBuildName(build) && (!latest || builtAt > latest.builtAt)) latest = { build, builtAt };
+    } catch {
+      // No build.txt here, or it's being written: the next beat looks again.
+    }
+  }
+  return latest;
+}
+
+/** The heartbeat's: says when a finished package here is another build, so the Steam panel names it by itself. */
+export async function reportSteamPackages(config: Config, watched: SteamPackageWatch[]): Promise<void> {
+  for (const w of watched) {
+    try {
+      const found = latestPackage(steamDeps.folders(w.game), w.package);
+      if (!found || (found.build === w.build && found.builtAt === w.builtAt)) continue;
+      await post(config, '/steam/packaged', { game: w.game, machine: config.machine, package: w.package, ...found } satisfies SteamPackagedInput, 20_000);
+      logLine(`steam: ${w.game}'s package is ${found.build}`);
+    } catch (e) {
+      logLine(`steam: couldn't say which build ${w.game}'s package is: ${(e as Error).message}`);
+    }
+  }
 }
 
 // ---- The steps ----
@@ -274,7 +308,7 @@ export async function runSteam(config: Config, id: string): Promise<number> {
     const folder = folderFor(run, steamDeps.folders(run.game));
     print(`Folder: ${folder}`);
     const has = packagedBuild(folder, u);
-    if (has && has !== u.build) throw new Error(`The package here is ${has}, and the profile is for ${u.build}`);
+    if (has && has !== u.build) throw new Error(`The package here is ${has}, and this run is for ${u.build}`);
     for (let i = 0; i < count; i++) {
       const step = u.steps[i]!;
       await say({ do: 'begin', step: i }, 3);
@@ -342,7 +376,7 @@ export async function steamCommand(config: Config, positional: string[], flags: 
   }
   if (!shown.length) console.log('No Steam upload is set up. The person does that on the Chat tab, or in Steam settings on the Releases tab.');
   for (const g of shown) {
-    console.log(`${g.game}: ${g.upload.name}, ${g.upload.build} from ${g.upload.machine} to ${g.branch}`);
+    console.log(`${g.game}: ${g.upload.name}, ${g.view.build ?? 'no finished build yet'} from ${g.upload.machine} to ${g.branch}`);
     const run = g.view.runs[0];
     if (!run) {
       console.log('  Not run yet.');

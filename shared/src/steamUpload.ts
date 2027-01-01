@@ -42,7 +42,11 @@ export interface SteamUpload {
   machine: string;
   /** The package's folder, inside the project's. */
   package: string;
-  /** The one build it may upload: its version and commit, as the package and Steam's build list name it. */
+  /**
+   * The one build it may upload: its version and commit, as the package and Steam's build list name it.
+   * In a profile it may be '', and only counts while the PC has found no build.txt beside the package;
+   * in a run it's always the build the run is for.
+   */
   build: string;
   /** Steam has a build of this app already, uploaded some other way. */
   hasBuild: boolean;
@@ -84,6 +88,10 @@ export interface SteamRun {
 /** The upload part of a game's Steam panel. */
 export interface SteamUploadView {
   runs: SteamRun[];
+  /** The build the next run is for: the finished package's own name, else the profile's. null with neither. */
+  build: string | null;
+  /** When that package was finished; null when the name is the profile's. */
+  builtAt: string | null;
   /** Whether the next upload is the app's first. */
   first: boolean;
   /** Why the PC can't be asked now. */
@@ -98,6 +106,22 @@ export interface SteamUploadStartInput {
   scope: SteamRunScope;
   build: string;
   first: boolean;
+}
+
+/** In the heartbeat's answer: a package this PC looks at, and the build it last said is there. */
+export interface SteamPackageWatch {
+  game: string;
+  package: string;
+  build: string | null;
+  builtAt: string | null;
+}
+/** POST /api/v1/steam/packaged, with a machine key: the finished package on this PC is another build now. */
+export interface SteamPackagedInput {
+  game: string;
+  machine: string;
+  package: string;
+  build: string;
+  builtAt: string;
 }
 
 /** POST /api/v1/steam/pc, with a machine key: the window on the PC says where it is. */
@@ -118,6 +142,8 @@ const FOLDER = /^(?:[A-Za-z0-9_-][A-Za-z0-9_. -]*\/){0,10}[A-Za-z0-9_-][A-Za-z0-
 // A switch, or a plain value for the one before it: nothing PowerShell would read as anything else.
 const ARG = /^-?[A-Za-z0-9_][A-Za-z0-9_.\\/-]{0,100}$/;
 const BUILD = /^[A-Za-z0-9][A-Za-z0-9 .()+_#-]{0,99}$/;
+/** Whether a text can name a build: short, on one line, and nothing a script could read as more. */
+export const isSteamBuildName = (s: string): boolean => BUILD.test(s);
 const KINDS: readonly SteamStepKind[] = ['check', 'preview', 'upload'];
 
 const slashes = (s: string) => s.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
@@ -150,7 +176,7 @@ export function checkSteamUpload(raw: unknown, appId: number): Checked {
   const pack = inside(raw.package, FOLDER);
   if (!pack) return no("The package is a folder inside the project's, such as Saved/Release/Windows");
   const build = typeof raw.build === 'string' ? raw.build.trim() : '';
-  if (!BUILD.test(build)) return no('Name the build to upload, with its version and commit, such as v1.2.0 (abc1234)');
+  if (build && !isSteamBuildName(build)) return no('Name the build to upload, with its version and commit, such as v1.2.0 (abc1234)');
   if (!Array.isArray(raw.steps) || raw.steps.length < 2 || raw.steps.length > STEAM_UPLOAD.steps)
     return no(`It needs 2 to ${STEAM_UPLOAD.steps} steps, the last one the upload`);
   const steps: SteamUploadStep[] = [];
