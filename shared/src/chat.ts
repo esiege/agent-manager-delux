@@ -142,7 +142,7 @@ export const CHAT_CAPABILITY_INFO: Record<ChatCapability, { title: string; detai
   tasks: {
     title: 'Add and edit tasks',
     detail:
-      'When you ask for it, or agree to one it suggests, the agent writes new tasks for the Tasks tab, or changes to tasks there (status, priority, title, loop, a line added to the description). Each is made at once and shows under its answer. A cheaper way to do a task comes with a button: nothing changes until you press it.',
+      'When you ask for it, or agree to one it suggests, the agent writes new tasks for the Tasks tab, or changes to tasks there (status, priority, title, loop, a line added to the description). Each shows under its answer. A new task waits for you to approve it, unless Auto-approve tasks is on; a change to a task is made at once. A cheaper way to do a task waits for you to approve it too.',
   },
   connectors: {
     title: 'Add skills, plugins and MCP servers',
@@ -164,8 +164,9 @@ export const chatCapabilityOn = (s: Pick<ChatSettings, 'capabilities'>, c: ChatC
 export interface ChatSettings {
   capabilities: Partial<Record<ChatCapability, boolean>>;
   /**
-   * "Auto-add tasks", the switch by the chat's box: the chat may add tasks (as with the tasks capability), and is asked to add one
-   * whenever the talk turns up work worth doing, not only when the person asks.
+   * "Auto-approve tasks", the switch by the chat's box: new tasks go on the board as the answer comes, without waiting for Approve.
+   * The chat may add tasks (as with the tasks capability), and is asked to add one whenever the talk turns up work worth doing, not
+   * only when the person asks.
    */
   autoTasks?: boolean;
   updatedAt: string | null;
@@ -187,7 +188,7 @@ interface ChatChangeBase {
   doneBy?: string | null;
   /** Applied by itself when the answer came (a task added or changed). */
   auto?: boolean;
-  /** The PC asked to open a session of its own for the task ("Approve & start"). */
+  /** The PC asked to open a session of its own for the task ("Start task"). */
   started?: string;
 }
 
@@ -283,7 +284,7 @@ export interface ChatChangeInput {
   message: string;
   /** The change's id, or CHAT_ALL_CHANGES for every one still proposed on the message. */
   change: string;
-  /** start ("Approve & start"): applies it if it isn't yet, then starts its task as Start task does. One task at a time. */
+  /** start ("Start task"): applies it if it isn't yet, then starts its task as Start task does. One task at a time. */
   action: 'apply' | 'dismiss' | 'start';
 }
 

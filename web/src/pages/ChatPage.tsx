@@ -72,6 +72,7 @@ import {
 import { useMediaQuery } from '@mantine/hooks';
 import { EffortBadge, EffortChange } from '../components/EffortBadge';
 import {
+  IconCheck,
   IconBulb,
   IconCloud,
   IconPlug,
@@ -358,6 +359,7 @@ function loopDiffCounts(change: ChatLoopChange): string {
 /** Apply all or Dismiss all, for an answer with more than one change still proposed. */
 function AllChanges({ message, thread, project, onChanged }: { message: ChatMessage; thread: ChatThread; project: string; onChanged: () => void }) {
   const [busy, setBusy] = useState<'apply' | 'dismiss' | null>(null);
+  const allNewTasks = (message.changes ?? []).every((c) => c.status !== 'proposed' || c.kind === 'saving' || (c.kind === 'task' && !c.key));
   const proposed = (message.changes ?? []).filter((c) => c.status === 'proposed' && c.kind !== 'saving').length;
   if (proposed < 2) return null;
   const act = async (action: 'apply' | 'dismiss') => {
@@ -384,7 +386,7 @@ function AllChanges({ message, thread, project, onChanged }: { message: ChatMess
         Dismiss all
       </Button>
       <Button size="compact-sm" onClick={() => void act('apply')} loading={busy === 'apply'} disabled={busy !== null}>
-        Apply all {proposed}
+        {allNewTasks ? 'Approve' : 'Apply'} all {proposed}
       </Button>
     </Group>
   );
@@ -495,22 +497,33 @@ function TaskStatusBadge({ status }: { status: TaskStatus | undefined }) {
   );
 }
 
-/** Whether "Approve & start" can start it: open, and nobody on it. */
+/** Whether "Start task" can start it: open, and nobody on it. */
 const canStartTask = (status: TaskStatus | undefined) => status === 'new' || status === 'hold' || status === 'blocked';
 
-/** Says how "Approve & start" went: the task is approved even when no PC could start it. */
-function notifyStart(res: ChatChangeResponse, wasApplied: boolean) {
+/** Says how "Start task" went. */
+function notifyStart(res: ChatChangeResponse) {
   const c = res.change;
   const key = (c && chatChangeTask(c)) ?? 'The task';
-  if (res.notStarted) notifyError(new Error(res.notStarted), wasApplied ? `${key} wasn’t started` : `${key} is approved, but wasn’t started`);
+  if (res.notStarted) notifyError(new Error(res.notStarted), `${key} wasn’t started`);
   else notifySuccess(`${c?.started ?? 'A PC'} opens a new session for ${key} within a minute or so`);
 }
 
-function ApproveStart({ busy, disabled, onClick }: { busy: boolean; disabled: boolean; onClick: () => void }) {
+function StartTask({ busy, disabled, onClick }: { busy: boolean; disabled: boolean; onClick: () => void }) {
   return (
-    <Tooltip multiline maw={320} label="Approves the task and opens a new session on one of your PCs that works on it only. No loop is involved.">
+    <Tooltip multiline maw={320} label="Opens a new session on one of your PCs that works on it only. No loop is involved.">
       <Button size="xs" leftSection={<IconPlayerPlay size={14} />} loading={busy} disabled={disabled} onClick={onClick}>
-        Approve & start
+        Start task
+      </Button>
+    </Tooltip>
+  );
+}
+
+/** Approves a new task, or a cheaper way to do one. Once approved, "Start task" takes its place. */
+function Approve({ tip, busy, disabled, onClick, effort }: { tip: string; busy: boolean; disabled: boolean; onClick: () => void; effort?: ReactNode }) {
+  return (
+    <Tooltip multiline maw={320} label={tip}>
+      <Button size="xs" color="teal" leftSection={<IconCheck size={14} />} rightSection={effort} loading={busy} disabled={disabled} onClick={onClick}>
+        Approve
       </Button>
     </Tooltip>
   );
@@ -538,11 +551,11 @@ function SavingCard({
     setBusy(action);
     try {
       const res = await api.actOnChatChange({ project, thread: thread.id, message: message.id, change: change.id, action });
-      if (action === 'start') notifyStart(res, false);
+      if (action === 'start') notifyStart(res);
       else notifySuccess(`${change.key} is now an effort ${change.to}, done the cheaper way`);
       onChanged();
     } catch (e) {
-      notifyError(e, 'Couldn’t switch to this plan');
+      notifyError(e, action === 'start' ? 'Couldn’t start the task' : 'Couldn’t switch to this plan');
     } finally {
       setBusy(null);
     }
@@ -582,17 +595,23 @@ function SavingCard({
       </Text>
       {change.status === 'proposed' && (
         <Group justify="flex-end" mt="xs" gap="xs">
-          <Button
-            size="xs"
-            variant="default"
-            loading={busy === 'apply'}
+          {!change.key && (
+            <Text size="xs" c="dimmed">
+              Approve the task first
+            </Text>
+          )}
+          <Approve
+            tip="Switches the task to this plan. Nothing starts yet."
+            busy={busy === 'apply'}
             disabled={!change.key || !!busy}
             onClick={() => void pick('apply')}
-            rightSection={<EffortChange from={change.from} to={change.to} />}
-          >
-            Do it this way
-          </Button>
-          {canStartTask(status) && <ApproveStart busy={busy === 'start'} disabled={!!busy} onClick={() => void pick('start')} />}
+            effort={<EffortChange from={change.from} to={change.to} />}
+          />
+        </Group>
+      )}
+      {picked && canStartTask(status) && (
+        <Group justify="flex-end" mt="xs">
+          <StartTask busy={busy === 'start'} disabled={!!busy} onClick={() => void pick('start')} />
         </Group>
       )}
     </Paper>
@@ -617,11 +636,12 @@ function ChangeCard({
 }) {
   const [busy, setBusy] = useState<'apply' | 'dismiss' | 'start' | null>(null);
   const counts = useMemo(() => (change.kind === 'loop-instructions' ? loopDiffCounts(change) : null), [change]);
+  const newTask = change.kind === 'task' && !change.key;
   const act = async (action: 'apply' | 'dismiss' | 'start') => {
     setBusy(action);
     try {
       const res = await api.actOnChatChange({ project, thread: thread.id, message: message.id, change: change.id, action });
-      if (action === 'start') notifyStart(res, change.status === 'applied');
+      if (action === 'start') notifyStart(res);
       else if (action === 'apply') {
         const c = res.change as typeof change;
         notifySuccess(
@@ -640,14 +660,14 @@ function ChangeCard({
       }
       onChanged();
     } catch (e) {
-      notifyError(e, action === 'start' ? 'Couldn’t start the task' : action === 'apply' ? 'Couldn’t apply the change' : 'Couldn’t dismiss the change');
+      notifyError(e, action === 'start' ? 'Couldn’t start the task' : action === 'apply' ? (newTask ? 'Couldn’t approve the task' : 'Couldn’t apply the change') : 'Couldn’t dismiss the change');
     } finally {
       setBusy(null);
     }
   };
   const cardTask = chatChangeTask(change);
   const status = cardTask ? taskStatus[cardTask] : undefined;
-  // Tasks go on the board as the answer comes: one still waiting to be worked on can be started from here.
+  // Approved, by the person or by itself (Auto-approve tasks), and still waiting to be worked on: it can be started from here.
   const startable = change.kind === 'task' && change.status === 'applied' && !!change.created && canStartTask(status);
   // An applied task change shows the task it made or changed, as a tag that opens it; a loop's shows when.
   const taskKey =
@@ -663,8 +683,8 @@ function ChangeCard({
       ? taskKey
         ? change.kind === 'task' && change.created
           ? change.auto
-            ? 'Added automatically'
-            : 'Task created'
+            ? 'Approved automatically'
+            : 'Approved'
           : change.auto
             ? 'Changed automatically'
             : 'Task changed'
@@ -752,10 +772,13 @@ function ChangeCard({
                   <Button size="xs" variant="subtle" color="gray" loading={busy === 'dismiss'} disabled={!!busy} onClick={() => void act('dismiss')}>
                     Dismiss
                   </Button>
-                  <Button size="xs" variant={change.kind === 'task' && !change.key ? 'default' : 'filled'} loading={busy === 'apply'} disabled={!!busy} onClick={() => void act('apply')}>
-                    {change.kind === 'task' && !change.key ? 'Add task' : change.kind === 'connector' ? 'Add it' : 'Apply'}
-                  </Button>
-                  {change.kind === 'task' && !change.key && <ApproveStart busy={busy === 'start'} disabled={!!busy} onClick={() => void act('start')} />}
+                  {newTask ? (
+                    <Approve tip="Puts it on the Tasks tab. Nothing starts yet: this button turns into Start task." busy={busy === 'apply'} disabled={!!busy} onClick={() => void act('apply')} />
+                  ) : (
+                    <Button size="xs" loading={busy === 'apply'} disabled={!!busy} onClick={() => void act('apply')}>
+                      {change.kind === 'connector' ? 'Add it' : 'Apply'}
+                    </Button>
+                  )}
                 </Group>
               )}
             </Stack>
@@ -764,7 +787,7 @@ function ChangeCard({
       </Accordion>
       {startable && (
         <Group justify="flex-end" px="md" pb="sm">
-          <ApproveStart busy={busy === 'start'} disabled={!!busy} onClick={() => void act('start')} />
+          <StartTask busy={busy === 'start'} disabled={!!busy} onClick={() => void act('start')} />
         </Group>
       )}
     </Paper>
@@ -1204,7 +1227,7 @@ export function ChatPage() {
   const [fallback, setFallback] = useState<string | null>(() => remembered(LAST_PROJECT));
   const project = urlProject ?? sitePick ?? fallback;
   const [where, setWhere] = useState<ChatWhere>(rememberedWhere);
-  // "Auto-add tasks" flips at once; the save goes on behind it, and a failed one flips back.
+  // "Auto-approve tasks" flips at once; the save goes on behind it, and a failed one flips back.
   const [autoMine, setAutoMine] = useState<boolean | null>(null);
   const [keyOpen, setKeyOpen] = useState(false);
   const narrow = useMediaQuery(NARROW, undefined, { getInitialValueInEffect: false }) ?? false;
@@ -1492,7 +1515,7 @@ export function ChatPage() {
       refresh();
     } catch (e) {
       setAutoMine(null);
-      notifyError(e, 'Couldn’t change Auto-add tasks');
+      notifyError(e, 'Couldn’t change Auto-approve tasks');
     }
   };
   // Once the saved settings come back, they speak for themselves.
@@ -1719,8 +1742,8 @@ export function ChatPage() {
                   w={280}
                   label={
                     autoTasks
-                      ? 'Auto-add tasks is on: the chat adds a task whenever the talk turns up work worth doing, and each shows under its answer as added. Press to turn it off.'
-                      : 'Auto-add tasks: let the chat add tasks on its own whenever the talk turns up work worth doing, not only when you ask. For every project.'
+                      ? 'Auto-approve tasks is on: the chat adds a task whenever the talk turns up work worth doing, and it goes on the Tasks tab at once, ready to start. Press to turn it off: new tasks then wait for you to approve them.'
+                      : 'Auto-approve tasks is off: each new task waits for you to approve it. Turned on, the chat adds tasks on its own whenever the talk turns up work worth doing, not only when you ask. For every project.'
                   }
                 >
                   <Button
@@ -1732,7 +1755,7 @@ export function ChatPage() {
                     onClick={() => void toggleAutoTasks(!autoTasks)}
                     style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
                   >
-                    Auto-add tasks{autoTasks ? ': on' : ''}
+                    Auto-approve tasks{autoTasks ? ': on' : ''}
                   </Button>
                 </Tooltip>
                 <FileButton onChange={addPictures} accept="image/png,image/jpeg,image/webp,image/gif" multiple>

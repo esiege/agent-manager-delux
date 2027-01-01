@@ -562,11 +562,11 @@ export async function chatSettings(ctx: Ctx): Promise<ChatSettings> {
   return (await ctx.store.getChatSettings()) ?? CHAT_SETTINGS_DEFAULT;
 }
 
-/** Whether a capability is on: tasks are also on while "Auto-add tasks" is. */
+/** Whether a capability is on: tasks are also on while "Auto-approve tasks" is. */
 const can = (s: ChatSettings, c: ChatCapability) => chatCapabilityOn(s, c) || (c === 'tasks' && s.autoTasks === true);
 const capabilitiesOn = (s: ChatSettings) => Object.fromEntries(CHAT_CAPABILITIES.map((c) => [c, can(s, c)])) as Record<ChatCapability, boolean>;
 
-/** POST /api/v1/chat/settings {"capabilities":{...},"autoTasks":bool}: turns capabilities, or "Auto-add tasks", on or off. */
+/** POST /api/v1/chat/settings {"capabilities":{...},"autoTasks":bool}: turns capabilities, or "Auto-approve tasks", on or off. */
 export const setChatSettings: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
   const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
@@ -663,7 +663,7 @@ async function answerMessage(ctx: Ctx, project: string, raw: string, extra: Pick
   const any = CHAT_CAPABILITIES.some((c) => can(settings, c));
   const parsed = any ? chatChangesIn(maskSecrets(raw)) : { text: maskSecrets(raw), changes: [] };
   const read = chatChanges(parsed.changes, state, capabilitiesOn(settings), () => randomUUID().slice(0, 8));
-  const changes = await autoApplyTasks(ctx, project, read.changes);
+  const changes = await autoApplyTasks(ctx, project, read.changes, settings.autoTasks === true);
   // What couldn't be read is said, so the person knows to ask again.
   const notes = read.problems.map((p) => `_${p}: ask again._`).join('\n\n');
   const body = parsed.text || (changes.length ? 'Here is the change.' : '');
@@ -676,16 +676,20 @@ async function answerMessage(ctx: Ctx, project: string, raw: string, extra: Pick
 const OWNER: Who = { by: 'owner', agentId: null, agentName: null, keyName: null };
 
 /**
- * Each task an answer adds or changes is done now, in order (one that can't be stays proposed), and a cheaper way for a task just
- * added gets its key. What waits for a press: cheaper ways, and what changes how the PCs work (loops' instructions, connectors).
+ * Each change to a task is done now, in order (one that can't be stays proposed), and so is each new task with "Auto-approve tasks"
+ * on (`approve`); a cheaper way for a task just added gets its key. What waits for a press: new tasks otherwise, cheaper ways, and what changes how the PCs work (loops' instructions, connectors).
  */
-async function autoApplyTasks(ctx: Ctx, project: string, changes: ChatChange[]): Promise<ChatChange[]> {
+async function autoApplyTasks(ctx: Ctx, project: string, changes: ChatChange[], approve: boolean): Promise<ChatChange[]> {
   const at = ctx.now().toISOString();
   const out: ChatChange[] = [];
   for (const c of changes) {
     if (c.kind !== 'task') {
       const made = c.kind === 'saving' && c.newTask ? out.find((x) => x.id === c.newTask) : undefined;
       out.push(made?.kind === 'task' && made.created ? ({ ...c, key: made.created } as ChatSavingChange) : c);
+      continue;
+    }
+    if (!c.key && !approve) {
+      out.push(c);
       continue;
     }
     try {
@@ -1544,7 +1548,7 @@ const CLOUD_RULES = RULES.replace(
 /** How the person gets a task going: without it the chat gave them messages to paste into sessions. */
 const START_RULE =
   `- The person can start a task themselves: "Start task" on the task's page (its badge opens it) opens a new session on one of their PCs that does ` +
-  `that task and nothing else, with no loop involved. So when an open task should be worked on now, name it by its tag and say to press Start task. A task you add, and a cheaper way you offer, has "Approve & start" on its card under your answer, which does the same: say to press that one. Don't tell ` +
+  `that task and nothing else, with no loop involved. So when an open task should be worked on now, name it by its tag and say to press Start task. A task you add has "Start task" on its card under your answer too: say to press that one. While its card says "Approve", it isn't on the board yet: they press that first, and it turns into "Start task". Don't tell ` +
   `them to paste a message into a session, or write one for them to paste, for work a task covers: if the task lacks something the session needs, that ` +
   `belongs in the task. If a session or loop is on it already, say so instead: starting it again would have two doing the same work. You can't press it ` +
   `yourself, and adding or changing a task doesn't start it. If the button is off, it says why.`;
@@ -1569,6 +1573,12 @@ const changesNote = (m: ChatMessage) =>
     })
     .join('');
 
+/** How a new task goes on the board: when the person approves it, or at once with "Auto-approve tasks" on. */
+const TASKS_WAIT =
+  `A new task goes on the board only when the person presses Approve on its card, under your answer: say it's ready to approve, not that you added it. ` +
+  `A change to a task is done as soon as your answer comes: say you changed it.`;
+const TASKS_AT_ONCE = `Each block is done as soon as your answer comes, with nothing for the person to click: say you added or changed it, not that it's ready to apply.`;
+
 const TASKS_RULE =
   `- You may add and edit tasks on the Tasks tab: the person turned that on. Do it only when they ask, or agree to one you suggested. ` +
   `For each task, end your answer with a block: a line [[change:task]], one JSON object, and a line [[/change]]. ` +
@@ -1576,7 +1586,7 @@ const TASKS_RULE =
   `"group", "loop" (a loop's name, for the loop that should work it), "points" (${TASK_POINTS.join(', ')}), "type" (${WORK_TYPES.join(', ')})}. ` +
   `To change one: {"key": "T-12", and only the fields that change: "title", "status" (${TASK_STATUSES.join(', ')}), "priority", "group", "loop", "points", "type", "note", ` +
   `or "bodyAppend": text added to its description}. You see only the descriptions of tasks the question names, so never replace one: add to it with bodyAppend. ` +
-  `Each block is done as soon as your answer comes, with nothing for the person to click: say you added or changed it, not that it's ready to apply.`;
+  TASKS_WAIT;
 
 /** Effort said in the open: what work costs, cheaper ways, and every rise. The person often can't see how big a request is. */
 const EFFORT_RULE =
@@ -1599,13 +1609,13 @@ const SAVING_RULE =
   `so don't change the task to the cheaper way yourself unless they say so in words. Two at most for a task, and only ones you'd stand behind. ` +
   `In your answer, name the idea in a line and leave the details to the card.`;
 
-/** The tasks rule with "Auto-add tasks" on: the chat is asked to add tasks unprompted. */
+/** The tasks rule with "Auto-approve tasks" on: the chat is asked to add tasks unprompted. */
 const AUTO_TASKS_RULE = TASKS_RULE.replace(
   /Do it only when they ask, or agree to one you suggested\. /,
-  `The person also turned on "Auto-add tasks": add a task whenever the chat turns up work worth doing (a bug, an idea, a follow-up, ` +
+  `The person also turned on "Auto-approve tasks": add a task whenever the chat turns up work worth doing (a bug, an idea, a follow-up, ` +
     `something they say they want, a step an answer of yours says is missing), without waiting to be asked. Don't add one that's on the ` +
     `Tasks tab already (change that one instead, or name it), and keep each to one piece of work. Change existing tasks only when they ask, or agree to it. `,
-);
+).replace(TASKS_WAIT, TASKS_AT_ONCE);
 
 const CONNECTORS_RULE =
   `- You may add skills, plugins and MCP servers (the Connectors tab): the person turned that on. Propose one when they ask, or when the work ` +

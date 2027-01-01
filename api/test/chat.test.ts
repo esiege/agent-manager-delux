@@ -390,10 +390,11 @@ describe('chat', () => {
         call(actOnChatChange, 'POST', '/api/v1/chat/change', { owner: true, body: { project: PROJECT, thread: t.id, message: t.messages[1]!.id, change: t.messages[1]!.changes![i]!.id, action } });
 
       const tasksOn = () => call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { capabilities: { tasks: true } } });
+      const autoOn = () => call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { capabilities: { tasks: true }, autoTasks: true } });
       const block = (kind: string, json: unknown) => `[[change:${kind}]]\n${JSON.stringify(json)}\n[[/change]]`;
 
-      it('adds a task and changes one as the answer comes, with nothing to click', async () => {
-        await tasksOn();
+      it('with Auto-approve tasks on, adds a task and changes one as the answer comes, with nothing to click', async () => {
+        await autoOn();
         reply = [
           'Two changes.',
           block('task', { title: 'Lint the build', body: 'Run the linter.', priority: 'high', points: 3, bogus: 1 }),
@@ -402,7 +403,6 @@ describe('chat', () => {
         const t = await askAndAnswer('Add a lint task and block T-1');
         expect(prompts[0]).toContain('[[change:task]]');
         expect(prompts[0]).toContain('nothing for the person to click');
-        expect(prompts[0]).not.toContain('Auto-add tasks');
         expect(t.messages[1]!.text).toBe('Two changes.');
         const [add, edit] = t.messages[1]!.changes as ChatTaskChange[];
         expect(add).toMatchObject({ kind: 'task', status: 'applied', auto: true, created: 'T-2', fields: { title: 'Lint the build', body: 'Run the linter.', priority: 'high', points: 3 } });
@@ -415,7 +415,7 @@ describe('chat', () => {
       });
 
       it('says the effort rules, and offers cheaper ways that a press puts in the task', async () => {
-        await tasksOn();
+        await autoOn();
         reply = [
           'That is a 21.',
           block('task', { title: 'Record every area again', body: 'All of them.', points: 21 }),
@@ -439,8 +439,35 @@ describe('chat', () => {
         expect(task.body).toContain('Use the screenshots');
       });
 
-      it('approves and starts a task, and says each card task\'s status', async () => {
+      it('keeps a new task off the board until it is approved, and then it can be started', async () => {
         await tasksOn();
+        reply = [
+          block('task', { title: 'Lint the build', points: 8 }),
+          block('saving', { task: 'Lint the build', title: 'Only the web', idea: 'Less.', points: 3 }),
+          block('task', { key: 'T-1', note: 'Soon' }),
+        ].join('\n');
+        const t = await askAndAnswer('Add a lint task');
+        expect(prompts[0]).toContain('presses Approve');
+        expect(prompts[0]).not.toContain('nothing for the person to click');
+        expect(prompts[0]).not.toContain('turned on "Auto-approve tasks"');
+        // Changes to a task there already don't wait.
+        expect(t.messages[1]!.changes!.map((c) => c.status)).toEqual(['proposed', 'applied', 'proposed']);
+        expect(await projectTasksOf()).toHaveLength(1);
+
+        await messagesOn();
+        const approved = (await act(t, 'apply')).body as ChatChangeResponse;
+        expect(approved.change).toMatchObject({ status: 'applied', created: 'T-2', doneBy: OWNER });
+        expect(approved.change).not.toHaveProperty('started');
+        expect(approved.thread.messages[1]!.changes![2]).toMatchObject({ kind: 'saving', key: 'T-2', status: 'proposed' });
+        expect((await chats()).taskStatus!['T-2']).toBe('new');
+        expect((await act(t, 'apply')).status).toBe(409);
+
+        expect(((await act(t, 'start')).body as ChatChangeResponse).change).toMatchObject({ started: 'pc' });
+        expect((await chats()).taskStatus!['T-2']).toBe('doing');
+      });
+
+      it('approves and starts a task, and says each card task\'s status', async () => {
+        await autoOn();
         reply = [
           block('task', { title: 'Lint the build', points: 8 }),
           block('saving', { task: 'Lint the build', title: 'Only the web', idea: 'Less.', points: 3 }),
@@ -487,14 +514,14 @@ describe('chat', () => {
         expect((all.body as ChatChangeResponse).done).toEqual([]);
       });
 
-      it('with Auto-add tasks on, is asked to add tasks unprompted', async () => {
+      it('with Auto-approve tasks on, is asked to add tasks unprompted', async () => {
         // Tasks capability off: the switch alone turns it on.
         expect((await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { autoTasks: 'yes' } })).status).toBe(400);
         const set = await call(setChatSettings, 'POST', '/api/v1/chat/settings', { owner: true, body: { autoTasks: true } });
         expect((set.body as { settings: { autoTasks?: boolean } }).settings.autoTasks).toBe(true);
         reply = `Added one.\n${block('task', { title: 'Fix the save bug' })}`;
         const t = await askAndAnswer('The save button loses my work sometimes');
-        expect(prompts[0]).toContain('Auto-add tasks');
+        expect(prompts[0]).toContain('Auto-approve tasks');
         expect(prompts[0]).toContain('without waiting to be asked');
         expect(t.messages[1]!.changes![0]).toMatchObject({ status: 'applied', auto: true, created: 'T-2' });
         // Off again: no tasks at all, as the capability is off.
