@@ -113,12 +113,16 @@ export const askTaskStart: Handler = async (req, ctx) => {
   const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
   const task = await ctx.store.getTask(typeof raw.id === 'string' ? raw.id : '');
   if (!task) throw new HttpError(404, 'No such task');
+  return ok(await startInOwnSession(ctx, task, owner.login, typeof raw.machine === 'string' ? raw.machine.trim() : ''));
+};
+
+/** Starts an open task in a new session on `wanted`, or else on the best PC that can. Throws why it can't. */
+export async function startInOwnSession(ctx: Ctx, task: Task, by: string, wanted = ''): Promise<TaskStartResponse> {
   if (!isOpenStatus(task.status)) throw new HttpError(409, `${task.key} is finished: move it back to New to start it again`);
   const starts = await settledStarts(ctx);
   const going = starts.find((s) => s.taskId === task.id && s.status === 'asked');
   if (going) throw new HttpError(409, `${task.key} is being started on ${going.machine} already`);
 
-  const wanted = typeof raw.machine === 'string' ? raw.machine.trim() : '';
   const machines = await machinesFor(ctx, task.project);
   const pc = wanted ? machines.find((m) => fold(m.machine) === fold(wanted)) : (machines.find((m) => m.canStart && !m.capped) ?? machines.find((m) => m.canStart) ?? machines[0]);
   if (!pc) throw new HttpError(409, `${wanted || 'No PC'} has had ${wanted ? 'no' : 'a'} session of ${task.project} in the last 30 days: open one there first, so it knows the project's folder`);
@@ -133,7 +137,7 @@ export const askTaskStart: Handler = async (req, ctx) => {
     project: task.project,
     key: task.key,
     machine: pc.machine,
-    by: owner.login,
+    by,
     askedAt: at,
     sentAt: null,
     status: 'asked',
@@ -145,9 +149,8 @@ export const askTaskStart: Handler = async (req, ctx) => {
   };
   const next = await giveOwnSession(ctx, task, { start: start.id, at, machine: pc.machine }, OWNER);
   await ctx.store.putTaskStarts([start, ...starts].slice(0, STARTS_KEPT));
-  const body: TaskStartResponse = { task: next, start };
-  return ok(body);
-};
+  return { task: next, start };
+}
 
 /** For a heartbeat: the tasks this PC is to open a session for (each sent again after a few minutes until it answers). */
 async function taskStartOrdersFor(ctx: Ctx, machine: string): Promise<TaskStartOrder[]> {

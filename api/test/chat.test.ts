@@ -439,6 +439,39 @@ describe('chat', () => {
         expect(task.body).toContain('Use the screenshots');
       });
 
+      it('approves and starts a task, and says each card task\'s status', async () => {
+        await tasksOn();
+        reply = [
+          block('task', { title: 'Lint the build', points: 8 }),
+          block('saving', { task: 'Lint the build', title: 'Only the web', idea: 'Less.', points: 3 }),
+          block('task', { key: 'T-1', note: 'Soon' }),
+        ].join('\n');
+        const t = await askAndAnswer('Add a lint task');
+        expect((await chats()).taskStatus).toEqual({ 'T-1': 'doing', 'T-2': 'new' });
+        expect((await act(t, 'begin')).status).toBe(400);
+
+        // No PC can: the plan is approved all the same, and it says why it didn't start.
+        ctx.store.listMachines = async () => [];
+        const none = (await act(t, 'start', 2)).body as ChatChangeResponse;
+        expect(none.notStarted).toBeTruthy();
+        expect(none.change).toMatchObject({ kind: 'saving', status: 'applied' });
+        expect((await chats()).taskStatus!['T-2']).toBe('new');
+        delete (ctx.store as Partial<typeof ctx.store>).listMachines;
+
+        // A task the chat added by itself is only started, and each of its cards says so.
+        await messagesOn();
+        const res = (await act(t, 'start')).body as ChatChangeResponse;
+        expect(res.notStarted).toBeUndefined();
+        expect(res.change).toMatchObject({ status: 'applied', auto: true, created: 'T-2', started: 'pc' });
+        expect(res.thread.messages[1]!.changes!.map((c) => c.started ?? null)).toEqual(['pc', null, 'pc']);
+        expect((await ctx.store.getTaskStarts())[0]).toMatchObject({ key: 'T-2', machine: 'pc', status: 'asked', by: OWNER });
+        expect((await projectTasksOf()).find((x) => x.key === 'T-2')).toMatchObject({ status: 'doing', points: 3 });
+        expect((await chats()).taskStatus!['T-2']).toBe('doing');
+        expect(((await act(t, 'start')).body as ChatChangeResponse).notStarted).toContain('in progress already');
+        // One somebody is on already is left alone.
+        expect(((await act(t, 'start', 1)).body as ChatChangeResponse).notStarted).toContain('in progress already');
+      });
+
       it("won't take a cheaper way once the task's effort changed, or one that isn't cheaper", async () => {
         await tasksOn();
         await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-1', points: 3 } });
