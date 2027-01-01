@@ -12,7 +12,7 @@ import { resetAuthState } from '../src/auth';
 import { resetDriveTokens } from '../src/drive';
 import { assetVersion, listAssets, updateAsset } from '../src/handlers/assets';
 import { saveAssetStorage } from '../src/handlers/assetStorage';
-import { connectYouTube, disconnectYouTube, getYouTube, googleCallback, sendYouTubePart, startYouTubeUpload, stopYouTubeUpload } from '../src/handlers/youtube';
+import { connectYouTube, defaultYouTube, disconnectYouTube, getYouTube, googleCallback, sendYouTubePart, startYouTubeUpload, stopYouTubeUpload } from '../src/handlers/youtube';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
 import { MemoryStore } from '../src/store/memory';
@@ -27,6 +27,9 @@ const SCOPES = 'openid https://www.googleapis.com/auth/youtube.upload https://ww
 class FakeYouTube {
   scope = SCOPES;
   channels: unknown[] = [{ id: 'UC1', snippet: { title: 'My Games' } }];
+  /** Which Google sign-in the next connect gives, and which one each upload call used. */
+  account = '';
+  used: string[] = [];
   privacy: string | null = null;
   meta: { snippet: Record<string, unknown>; status: Record<string, unknown> } | null = null;
   got = Buffer.alloc(0);
@@ -43,10 +46,12 @@ class FakeYouTube {
     if (url.host === 'oauth2.googleapis.com') {
       const form = new URLSearchParams(String(init.body));
       return form.get('grant_type') === 'refresh_token'
-        ? json({ access_token: 'access', expires_in: 3600 })
-        : json({ refresh_token: 'refresh-yt', scope: this.scope });
+        ? json({ access_token: `access${form.get('refresh_token')!.slice('refresh-yt'.length)}`, expires_in: 3600 })
+        : json({ refresh_token: `refresh-yt${this.account}`, scope: this.scope });
     }
-    expect(headers.get('authorization')).toBe('Bearer access');
+    const auth = headers.get('authorization')!;
+    expect(auth).toMatch(/^Bearer access/);
+    if (url.pathname !== '/youtube/v3/channels') this.used.push(auth.slice('Bearer access'.length));
     if (this.refuse) return json({ error: { message: 'no', errors: [{ reason: this.refuse.reason }] } }, this.refuse.status);
     if (url.pathname === '/youtube/v3/channels') return json({ items: this.channels });
     if (url.pathname === '/upload/youtube/v3/videos') {
@@ -149,7 +154,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('videos to YouTube', () => {
   it('connects a channel through the redirect address Drive uses, and leaves Drive alone', async () => {
     const res = await connect();
-    expect(res.headers!.location).toBe('https://manager.test/settings?youtube=connected#youtube');
+    expect(res.headers!.location).toBe('https://manager.test/settings?youtube=connected&channel=My+Games#youtube');
     expect(await view()).toMatchObject({ clientReady: true, connected: true, channel: { title: 'My Games' }, error: null });
     expect(JSON.stringify(await view())).not.toMatch(/shh|refresh-yt/);
     expect((await ctx.store.getAssetStorage())!.drive!.refreshToken).toBeNull();
@@ -159,6 +164,74 @@ describe('videos to YouTube', () => {
     expect(to.searchParams.get('scope')).not.toContain('auth/drive');
     await call(disconnectYouTube, '/api/v1/assets/youtube/disconnect', { body: {} });
     expect((await view()).connected).toBe(false);
+  });
+
+  /** Connects a second channel the way the upload dialog does. */
+  async function connectSecond() {
+    yt.account = '-two';
+    yt.channels = [{ id: 'UC2', snippet: { title: 'Idle Flower' } }];
+    const go = new URL((await call(connectYouTube, '/api/v1/assets/youtube/connect?tab=1', { method: 'GET' })).headers!.location!);
+    expect(go.searchParams.get('prompt')).toContain('select_account');
+    return call(googleCallback, `/api/v1/assets/drive/callback?code=good&state=${go.searchParams.get('state')}`, { method: 'GET', as: 'nobody' });
+  }
+
+  it('adds a second channel beside the first, and uploads to the one picked', async () => {
+    await connect();
+    const res = await connectSecond();
+    expect(res.headers!.location).toBe('https://manager.test/youtube-connected?youtube=connected&channel=Idle+Flower');
+    expect(await view()).toMatchObject({ channel: { id: 'UC1' }, channels: [{ id: 'UC1' }, { id: 'UC2', title: 'Idle Flower', error: null }] });
+    expect(JSON.stringify(await ctx.store.getYouTube())).not.toContain('refresh-yt');
+
+    expect((await start({ channelId: 'UCnope' })).status).toBe(409);
+    expect((await start({ channelId: 'UC2' })).status).toBe(201);
+    // Another default while it uploads changes nothing for it.
+    await part();
+    await call(defaultYouTube, '/api/v1/assets/youtube/default', { body: { channelId: 'UC2' } });
+    await call(defaultYouTube, '/api/v1/assets/youtube/default', { body: { channelId: 'UC1' } });
+    expect((await part()).body).toMatchObject({ done: true, asset: { youtube: [{ channel: 'Idle Flower' }] } });
+    expect(new Set(yt.used)).toEqual(new Set(['-two']));
+
+    yt.used = [];
+    await start();
+    expect(yt.used).toEqual(['']);
+  });
+
+  it('keeps a refused sign-in with its own channel, and connecting it again clears it in place', async () => {
+    await connect();
+    await connectSecond();
+    yt.refuse = { status: 401, reason: 'authError' };
+    await start({ channelId: 'UC2' });
+    yt.refuse = null;
+    expect((await view()).channels.map((c) => Boolean(c.error))).toEqual([false, true]);
+    await connectSecond();
+    expect((await view()).channels.map((c) => [c.id, c.error])).toEqual([['UC1', null], ['UC2', null]]);
+  });
+
+  it('makes another channel the default, disconnects one at a time, and ends only its uploads', async () => {
+    await connect();
+    await connectSecond();
+    const set = (as?: 'agent') => call(defaultYouTube, '/api/v1/assets/youtube/default', { body: { channelId: 'UC2' }, as });
+    expect((await set('agent')).status).toBeGreaterThanOrEqual(401);
+    expect((await set()).body).toMatchObject({ channel: { id: 'UC2' }, channels: [{ id: 'UC2' }, { id: 'UC1' }] });
+    await start({ channelId: 'UC2' });
+    await call(disconnectYouTube, '/api/v1/assets/youtube/disconnect', { body: { channelId: 'UC2' } });
+    expect((await view()).channels.map((c) => c.id)).toEqual(['UC1']);
+    yt.used = [];
+    expect(errorOf(await part())).toContain("Idle Flower isn't connected any more");
+    expect(yt.used).toEqual([]);
+  });
+
+  it('goes on with an upload from before channels had ids, by its name', async () => {
+    await connect();
+    await start();
+    const a = (await ctx.store.getAsset(ID))!;
+    delete a.youtubeUpload!.channelId;
+    await ctx.store.putAsset(a);
+    await connectSecond();
+    await call(defaultYouTube, '/api/v1/assets/youtube/default', { body: { channelId: 'UC2' } });
+    yt.used = [];
+    expect((await part()).status).toBe(200);
+    expect(new Set(yt.used)).toEqual(new Set(['']));
   });
 
   it('refuses a made-up state, unticked boxes and an account without a channel', async () => {

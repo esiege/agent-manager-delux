@@ -523,7 +523,8 @@ export const api = {
   /** The YouTube channel videos go to. */
   youtube: (signal?: AbortSignal) => request<YouTubeView>('/assets/youtube', { signal }),
   // The YouTube changes carry a signal, so they're never kept offline: a video published hours later could surprise.
-  disconnectYouTube: () => request<YouTubeView>('/assets/youtube/disconnect', { method: 'POST', body: {}, signal: new AbortController().signal }),
+  defaultYouTube: (channelId: string) => request<YouTubeView>('/assets/youtube/default', { method: 'POST', body: { channelId }, signal: new AbortController().signal }),
+  disconnectYouTube: (channelId: string) => request<YouTubeView>('/assets/youtube/disconnect', { method: 'POST', body: { channelId }, signal: new AbortController().signal }),
   startYouTubeUpload: (input: YouTubeUploadInput) => request<YouTubeUploadResponse>('/assets/youtube/upload', { method: 'POST', body: input, signal: new AbortController().signal }),
   /** Sends the next part of an upload; call it until done. */
   sendYouTubePart: (ref: YouTubeUploadRef) => request<YouTubeUploadResponse>('/assets/youtube/part', { method: 'POST', body: ref, signal: new AbortController().signal }),
@@ -698,6 +699,8 @@ export function feedbackMediaUrl(feedbackId: string, mediaId: string): string {
 /** Where the browser goes to allow Google Drive; Google sends it back to Settings. */
 export const DRIVE_CONNECT_URL = `${API_BASE}/assets/drive/connect`;
 export const YOUTUBE_CONNECT_URL = `${API_BASE}/assets/youtube/connect`;
+/** The same sign-in in a tab of its own, so the page that opened it keeps what's filled in. */
+export const youtubeConnectTabUrl = (playlists: boolean) => `${YOUTUBE_CONNECT_URL}?tab=1${playlists ? '&playlists=1' : ''}`;
 /** The same sign-in, also asking to make playlists and add videos to them. */
 export const YOUTUBE_PLAYLISTS_URL = `${YOUTUBE_CONNECT_URL}?playlists=1`;
 

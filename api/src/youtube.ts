@@ -29,8 +29,9 @@ export class YouTubeError extends Error {
   }
 }
 
+/** Google's page; it asks which account each time, since another channel may be another account's. */
 export const youtubeAuthUrl = (clientId: string, redirectUri: string, state: string, playlists: boolean) =>
-  googleAuthUrl(clientId, redirectUri, state, playlists ? [...YOUTUBE_SCOPES, PLAYLIST_SCOPE] : YOUTUBE_SCOPES, false);
+  googleAuthUrl(clientId, redirectUri, state, playlists ? [...YOUTUBE_SCOPES, PLAYLIST_SCOPE] : YOUTUBE_SCOPES, false, 'select_account consent');
 
 export const youtubePlaylistsGiven = (scope: string) => scope.split(' ').includes(PLAYLIST_SCOPE);
 

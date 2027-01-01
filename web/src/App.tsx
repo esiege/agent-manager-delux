@@ -11,6 +11,7 @@ import { KeysPage } from './pages/KeysPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { YouTubeConnectedPage } from './pages/YouTubeConnectedPage';
 
 // The Markdown renderer is only needed on the Instructions, Feedback and Releases tabs.
 // The charts are only needed on the Reporting and Runtime tabs.
@@ -112,6 +113,7 @@ export function App() {
               </Suspense>
             }
           />
+          <Route path="youtube-connected" element={<YouTubeConnectedPage />} />
           <Route
             path="assets/youtube"
             element={

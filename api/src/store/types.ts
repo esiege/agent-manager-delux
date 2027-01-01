@@ -421,7 +421,18 @@ export interface Store {
 }
 
 /** The Assets tab's storage settings. Holds secrets: never sent to the page as is (AssetStorageView). */
-/** The owner's YouTube sign-in. Its Google client is the one in AssetStorageRecord.drive. */
+/** One connected YouTube channel and its sign-in. */
+export interface YouTubeAccount {
+  channel: { id: string; title: string };
+  /** Encrypted (secretBox.ts). */
+  refreshToken: string;
+  playlists: boolean;
+  email: string | null;
+  connectedAt: string | null;
+  error: string | null;
+}
+
+/** The owner's YouTube sign-ins: the default channel's in the fields here, the rest in `others`. Its Google client is the one in AssetStorageRecord.drive. */
 export interface YouTubeRecord {
   /** The client it was made with: with another one saved, it no longer works. */
   clientId: string;
@@ -435,7 +446,9 @@ export interface YouTubeRecord {
   channel: { id: string; title: string } | null;
   connectedAt: string | null;
   error: string | null;
-  state: { value: string; expiresAt: string } | null;
+  others?: YouTubeAccount[];
+  /** A sign-in under way; `tab`: it runs in a tab of its own, opened from the upload dialog. */
+  state: { value: string; expiresAt: string; tab?: boolean } | null;
 }
 
 export interface AssetStorageRecord {

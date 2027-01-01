@@ -32,6 +32,8 @@ export interface AssetYouTubeUpload {
   title: string;
   privacy: YouTubePrivacy;
   channel: string;
+  /** Missing on uploads from before there could be several channels: `channel` says which, then. */
+  channelId?: string;
   version: number;
   bytes: number;
   sent: number;
@@ -39,8 +41,21 @@ export interface AssetYouTubeUpload {
   startedAt: string;
 }
 
-/** GET /api/v1/assets/youtube */
+/** A channel the owner connected. Each has a sign-in of its own. */
+export interface YouTubeChannel {
+  id: string;
+  title: string;
+  email: string | null;
+  connectedAt: string | null;
+  playlists: boolean;
+  /** The last thing YouTube refused about its sign-in. */
+  error: string | null;
+}
+
+/** GET /api/v1/assets/youtube. The single fields are the default channel's. */
 export interface YouTubeView {
+  /** Every connected channel, the default one first. */
+  channels: YouTubeChannel[];
   /** The Google client (shared with Drive) is saved. */
   clientReady: boolean;
   connected: boolean;
@@ -68,6 +83,8 @@ export interface YouTubeDetails {
 /** POST /api/v1/assets/youtube/upload: starts it. Then POST .../part until `done`. */
 export interface YouTubeUploadInput extends YouTubeDetails {
   id: string;
+  /** One of the connected channels; the default one when it's left out. */
+  channelId?: string;
 }
 
 /** POST /api/v1/assets/youtube/part and .../stop: which upload. */

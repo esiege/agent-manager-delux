@@ -32,7 +32,7 @@ export class DriveError extends Error {
 export const driveAuthUrl = (clientId: string, redirectUri: string, state: string) => googleAuthUrl(clientId, redirectUri, state, DRIVE_SCOPES, true);
 
 /** Google's page that asks for `scopes`; with `along`, the sign-in also carries what was allowed before. */
-export function googleAuthUrl(clientId: string, redirectUri: string, state: string, scopes: readonly string[], along: boolean): string {
+export function googleAuthUrl(clientId: string, redirectUri: string, state: string, scopes: readonly string[], along: boolean, prompt = 'consent'): string {
   const q = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
@@ -40,7 +40,7 @@ export function googleAuthUrl(clientId: string, redirectUri: string, state: stri
     scope: scopes.join(' '),
     access_type: 'offline',
     // Always ask, so Google sends a refresh token every time.
-    prompt: 'consent',
+    prompt,
     ...(along ? { include_granted_scopes: 'true' } : {}),
     state,
   });
