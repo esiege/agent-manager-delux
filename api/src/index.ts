@@ -42,7 +42,7 @@ import { listEpic, markEpicLive, saveEpicSettings } from './handlers/epic';
 import { releaseUploadPc, setReleaseUpload } from './handlers/releaseUpload';
 import { listReleaseInstructions, saveReleaseInstruction } from './handlers/releaseInstructions';
 import { listSteam, promoteSteam, saveSteamSettings, stopSteamWait } from './handlers/steam';
-import { listSteamUploads, startSteamChecks, startSteamUpload, steamBranchMade, steamPc, stopSteamUpload } from './handlers/steamUpload';
+import { listSteamUploads, startSteamChecks, startSteamUpload, steamBranchMade, steamPackaged, steamPc, stopSteamUpload } from './handlers/steamUpload';
 import { linkFeedbackTasks } from './handlers/feedbackTasks';
 import { addArtifactComments, addArtifacts, editArtifact, listArtifacts } from './handlers/artifacts';
 import { ackConnectorInstall, addConnectorInstall, addConnectorInventory, cancelConnectorInstall, connectorSource, listConnectors, setConnectorNote } from './handlers/connectors';
@@ -158,6 +158,7 @@ register('steamBranchMade', 'POST', 'v1/releases/steam/upload/branch-made', stea
 register('listSteamUploads', 'GET', 'v1/steam/uploads', listSteamUploads);
 register('startSteamChecks', 'POST', 'v1/steam/checks', startSteamChecks);
 register('steamPc', 'POST', 'v1/steam/pc', steamPc);
+register('steamPackaged', 'POST', 'v1/steam/packaged', steamPackaged);
 register('listEpic', 'GET', 'v1/releases/epic', listEpic);
 register('saveEpicSettings', 'POST', 'v1/releases/epic/settings', saveEpicSettings);
 register('markEpicLive', 'POST', 'v1/releases/epic/live', markEpicLive);
