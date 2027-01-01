@@ -1186,6 +1186,11 @@ export interface Feedback {
    * it's set ("normal" is Medium, set on purpose).
    */
   priority?: TaskPriority;
+  /**
+   * The chat it was brought to ("Chat about it"). `moved` when that closed it here; a blocker stays
+   * open, and so does one reopened since.
+   */
+  chat?: { project: string; thread: string; moved: boolean } | null;
 }
 
 /** A loop a feedback request came from: its session ran it. */

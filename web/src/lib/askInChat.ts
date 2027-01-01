@@ -10,3 +10,6 @@ export function askInChatPath(project: string | null | undefined, question: stri
   q.set('ask', question.slice(0, CHAT_LIMITS.askLength));
   return `/chat?${q}`;
 }
+
+/** The Chat tab's address of one chat. */
+export const chatThreadPath = (project: string, thread: string): string => `/chat?${new URLSearchParams({ project, thread })}`;

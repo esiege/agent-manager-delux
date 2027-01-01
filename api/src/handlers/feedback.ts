@@ -18,6 +18,7 @@ import {
   FEEDBACK_RECENT_DAYS,
   FEEDBACK_STATUS_LABEL,
   feedbackStatusLabel,
+  isBlocker,
   FeedbackFormError,
   LIMITS,
   canAgentMove,
@@ -383,7 +384,7 @@ export async function receiveFile(req: Req, ctx: Ctx, id: string): Promise<Feedb
   return item;
 }
 
-function mustBeOpen(f: Feedback) {
+export function mustBeOpen(f: Feedback) {
   if (f.status !== 'open') throw new HttpError(409, `The request is ${FEEDBACK_STATUS_LABEL[f.status].toLowerCase()} already`);
 }
 
@@ -873,6 +874,8 @@ async function reopen(ctx: Ctx, found: Feedback, by: string): Promise<Feedback> 
     response: null,
     delivery: null,
     messageId: null,
+    // The chat stays linked, so "Chat about it" goes back to it.
+    ...(found.chat ? { chat: { ...found.chat, moved: false } } : {}),
   };
   const agent = await ctx.store.getAgent(found.agentId);
   if (agent && !whyNoMessages(agent, now)) {
@@ -883,6 +886,26 @@ async function reopen(ctx: Ctx, found: Feedback, by: string): Promise<Feedback> 
   }
   await ctx.store.putFeedback(next);
   await ctx.store.addEvents([feedbackEvent(found.agentId, `Feedback reopened by ${by}: ${preview(found.title)}`, at)]);
+  return next;
+}
+
+/**
+ * Links an open request to the chat it was brought to, and closes it here. A blocker stays open: work
+ * stands still until it's answered, and a chat answers nothing. As with Close, the agent isn't told: it goes on with its default.
+ */
+export async function moveToChat(ctx: Ctx, id: string, chat: { project: string; thread: string }, by: string): Promise<Feedback> {
+  const found = await ctx.store.getFeedback(id);
+  if (!found) throw new HttpError(404, `No feedback request with id ${id}`);
+  mustBeOpen(found);
+  if (isBlocker(found)) {
+    const next: Feedback = { ...found, chat: { ...chat, moved: false } };
+    await ctx.store.putFeedback(next);
+    return next;
+  }
+  const at = ctx.now().toISOString();
+  const next: Feedback = { ...step(found, 'closed', by, `${by} moved it to a chat, to talk it over there`, at), chat: { ...chat, moved: true } };
+  await ctx.store.putFeedback(next);
+  await ctx.store.addEvents([feedbackEvent(found.agentId, `Feedback moved to a chat by ${by}: ${preview(found.title)}`, at)]);
   return next;
 }
 

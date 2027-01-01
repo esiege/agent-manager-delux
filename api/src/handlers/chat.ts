@@ -69,6 +69,8 @@ import {
   type ChatTextFile,
   type ChatTextResponse,
   type ChatMediaResponse,
+  type ChatFeedbackResponse,
+  type Feedback,
   type ChatPartialResponse,
   type ChatUnreadResponse,
   type ChatPicture,
@@ -84,7 +86,7 @@ import { HttpError, ok, query, readJson, type Ctx, type Handler } from '../http'
 import { saveEpicProfile } from './epic';
 import { keyOf, saveSteamProfile, steamView } from './steam';
 import { steamUploadView } from './steamUpload';
-import { dropMedia, looksLike, receiveFile, serveMedia } from './feedback';
+import { dropMedia, looksLike, moveToChat, mustBeOpen, receiveFile, serveMedia } from './feedback';
 import { withInstructions } from './loops';
 import { createConnectorInstall } from './connectors';
 import { reviewerRunsOn } from './subscriptions';
@@ -491,8 +493,10 @@ async function questionContext(ctx: Ctx, project: string, thread: ChatThread, qu
     id: m.id, contentType: m.contentType, name: m.name, bytes: m.bytes, about: 'sent with the question',
     path: `/chat/media?${new URLSearchParams({ project, media: m.id })}`, stored: `${mediaOwner(project)}/${m.id}`,
   }));
+  const about = await feedbackContext(ctx, project, thread);
+  pictures.push(...about.pictures);
   const tasks = await namedTasks(ctx, project, thread, question);
-  if (!tasks.length) return { text: '', pictures };
+  if (!tasks.length) return { text: about.text, pictures };
   let room = TASK_PICTURES;
   const parts = tasks.map((t) => {
     const body = (t.body ?? '').trim();
@@ -508,12 +512,46 @@ async function questionContext(ctx: Ctx, project: string, thread: ChatThread, qu
     const pics = images.length ? `\n(${images.length} picture${images.length === 1 ? '' : 's'} on it${shown.length < images.length ? `, ${shown.length} shown to you` : ', shown to you'}${shown.length ? ': see where below' : ''}.)` : '';
     return `### [[task:${t.key}]] ${t.title}\n${body ? (body.length > TASK_BODY_CHARS ? `${body.slice(0, TASK_BODY_CHARS)}…` : body) : '(no description)'}${pics}`;
   });
-  return { text: `\n\n## The tasks this question is about: their descriptions, and pictures\n${maskSecrets(parts.join('\n\n'))}`, pictures };
+  return { text: `${about.text}\n\n## The tasks this question is about: their descriptions, and pictures\n${maskSecrets(parts.join('\n\n'))}`, pictures };
+}
+
+/** For a chat that started from a feedback request: what it asked, which the chat itself leaves out, and its pictures. */
+async function feedbackContext(ctx: Ctx, project: string, thread: ChatThread): Promise<{ text: string; pictures: Shown[] }> {
+  const m = thread.messages.find((x) => x.feedback);
+  if (!m?.feedback) return { text: '', pictures: [] };
+  const images = (m.media ?? []).filter((x) => x.kind === 'image');
+  const others = (m.media ?? []).filter((x) => x.kind !== 'image');
+  const caption = (x: FeedbackMedia) => (x.name ? m.captions?.[x.name] : undefined);
+  const pictures = images.map((x): Shown => ({
+    id: x.id, contentType: x.contentType, name: x.name, bytes: x.bytes, about: `on the feedback request${caption(x) ? `: ${caption(x)}` : ''}`,
+    path: `/chat/media?${new URLSearchParams({ project, media: x.id })}`, stored: `${mediaOwner(project)}/${x.id}`,
+  }));
+  // Gone once it ages out: the chat still has its text and files.
+  const f = await ctx.store.getFeedback(m.feedback.id);
+  const asked = (f?.questions ?? []).map((q) =>
+    q.type === 'choice'
+      ? `- ${q.prompt} Choices: ${q.options.map((o) => `${o.label}${o.detail ? ` (${o.detail})` : ''}${q.recommended === o.id ? ' [recommended by the agent]' : ''}`).join('; ')}`
+      : `- ${q.prompt}${q.type === 'rating' ? ` (a score from 1 to ${q.max})` : ''}`,
+  );
+  const lines = [
+    `The chat's first message is a feedback request from the agent "${m.feedback.agentName}", which the person brought here to talk over. You didn't write it.`,
+    ...(asked.length ? ['It asked:', ...asked] : []),
+    !f
+      ? ''
+      : f.status === 'open'
+        ? "It's still open on the Feedback tab: only the person's answer there reaches that agent."
+        : f.chat?.moved
+          ? "Moving it here closed it on the Feedback tab without an answer: that agent goes on with its default, and doesn't see this chat."
+          : '',
+    others.length ? `It also has files the person can play or open here and you can't: ${others.map((x) => `${caption(x) ?? x.name ?? 'a file'} (${x.kind})`).join(', ')}.` : '',
+  ];
+  return { text: `\n\n## The feedback request this chat is about\n${maskSecrets(lines.filter(Boolean).join('\n'))}`, pictures };
 }
 
 /** A question as the prompt gives it: its text, and a line for its pictures. */
-const withPictures = (m: Pick<ChatMessage, 'text' | 'media'>, where: string) => {
-  const n = m.media?.length ?? 0;
+const withPictures = (m: Pick<ChatMessage, 'text' | 'media' | 'feedback'>, where: string) => {
+  // A feedback request's files are said with it (feedbackContext).
+  const n = m.feedback ? 0 : (m.media?.length ?? 0);
   if (!n) return m.text;
   return `${m.text}${m.text ? '\n\n' : ''}(The person sent ${n === 1 ? 'a picture' : `${n} pictures`} with this${where})`;
 };
@@ -1133,6 +1171,58 @@ export const askChat: Handler = async (req, ctx) => {
   return ok({ thread: sent.thread, delivery: sent.delivery, ...(sent.cloud ? { cloud: true } : {}) } satisfies ChatAskResponse, 201);
 };
 
+/** The request as an agent's message: its title, description and files (copied, so they outlive it). Its questions and answer stay behind. */
+async function feedbackMessage(ctx: Ctx, project: string, f: Feedback, at: string): Promise<ChatMessage> {
+  const media: FeedbackMedia[] = [];
+  // One at a time: a clip can be 25 MB.
+  for (const m of f.media) {
+    const file = await ctx.media?.get(`${f.id}/${m.id}`);
+    if (!file) continue;
+    const id = randomUUID();
+    await ctx.media!.put(`${mediaOwner(project)}/${id}`, file.bytes, m.contentType);
+    media.push({ ...m, id });
+  }
+  // A choice's picture is named by its choice, when it has no caption of its own.
+  const captions: Record<string, string> = {};
+  for (const q of f.questions) if (q.type === 'choice') for (const o of q.options) if (o.media) captions[o.media] = o.label;
+  Object.assign(captions, f.captions);
+  return {
+    id: randomUUID().slice(0, 8),
+    role: 'agent',
+    text: `### ${f.title}${f.body ? `\n\n${f.body}` : ''}`,
+    at,
+    feedback: { id: f.id, title: f.title, agentName: f.agentName },
+    ...(media.length ? { media } : {}),
+    ...(Object.keys(captions).length ? { captions } : {}),
+  };
+}
+
+/**
+ * POST /api/v1/chat/feedback {"id"}: "Chat about it" on a feedback card. The request becomes the first message of a new chat,
+ * and closes on the Feedback tab (a blocker stays open). Nothing is asked until the person writes. Done before, it's the same chat.
+ */
+export const chatFeedback: Handler = async (req, ctx) => {
+  const owner = requireOwnerWrite(req, ctx);
+  const raw = (readJson(req, 4096) ?? {}) as Record<string, unknown>;
+  const id = str(raw, 'id', 64);
+  const f = await ctx.store.getFeedback(id);
+  if (!f) throw new HttpError(404, `No feedback request with id ${id}`);
+  if (!f.project) throw new HttpError(409, 'This request has no project to chat with');
+  mustBeOpen(f);
+  const found = await projectOf(ctx, f.project);
+  const before = f.chat ? (found.chats ?? []).find((t) => t.id === f.chat!.thread) : undefined;
+  if (before) {
+    return ok({ project: found.project, thread: before, feedback: await moveToChat(ctx, id, { project: found.project, thread: before.id }, owner.login) } satisfies ChatFeedbackResponse);
+  }
+  const at = ctx.now().toISOString();
+  const message = await feedbackMessage(ctx, found.project, f, at);
+  const thread: ChatThread = { id: randomUUID().slice(0, 8), title: chatTitle(f.title), by: owner.login, createdAt: at, updatedAt: at, seenAt: at, messages: [message], pending: null, failed: null, sessionId: null, machine: null };
+  // Copying files takes a moment: other chats may have changed since. The project's first chat makes its document.
+  if (!(await ctx.store.updateTaskProject(found.id, (p) => withThread(p, thread)))) await ctx.store.putTaskProject(withThread(found, thread));
+  const feedback = await moveToChat(ctx, id, { project: found.project, thread: thread.id }, owner.login);
+  return ok({ project: found.project, thread, feedback } satisfies ChatFeedbackResponse, 201);
+};
+
 /** The thread with its waiting question stopped: a late answer to it is dropped. */
 function stopped(thread: ChatThread, at: string): ChatThread {
   const waiting = chatWaiting(thread);
@@ -1183,7 +1273,7 @@ export const seenChat: Handler = async (req, ctx) => {
 
 /** What Claude is asked to name a chat: every message, long ones whole. */
 async function namePrompt(ctx: Ctx, project: string, thread: ChatThread): Promise<string> {
-  const messages = await Promise.all(thread.messages.map(async (m) => ({ role: m.role, text: withPictures({ text: await wholeText(ctx, project, m), media: m.media }, '') })));
+  const messages = await Promise.all(thread.messages.map(async (m) => ({ role: m.role, text: withPictures({ text: await wholeText(ctx, project, m), media: m.media, feedback: m.feedback }, '') })));
   return (
     `Name a chat between a person and an AI agent about the project ${project}, for a narrow list of the person's chats. Read all of it, below: ` +
     `the name has to fit the whole chat, not only how it starts.\n\n` +
