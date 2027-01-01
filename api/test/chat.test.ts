@@ -499,11 +499,15 @@ describe('chat', () => {
         expect(((await act(t, 'start', 1)).body as ChatChangeResponse).notStarted).toContain('in progress already');
       });
 
-      it('says which running loop has a card\'s task, and not one that is paused or gone', async () => {
+      it('says which running loop has a card\'s task in its queue, and not one that is paused or gone', async () => {
         await autoOn();
         const { id } = ((await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Dev loop', cadenceSeconds: 1800 } })).body as { stored: { id: string } }).stored;
         reply = [block('task', { title: 'Lint the build', loop: 'Dev loop' }), block('task', { title: 'Free for anyone' })].join('\n');
         await askAndAnswer('Add two tasks');
+        // Assigned to it is not enough: a loop can own many tasks it won't get to soon.
+        expect((await chats()).taskLoop).toEqual({});
+        const unqueued = (await ctx.store.getLoop(id))!;
+        await ctx.store.putLoop({ ...unqueued, queue: [{ key: 'T-2', at: clock.toISOString(), by: 'owner' }] });
         expect((await chats()).taskLoop).toEqual({ 'T-2': 'Dev loop' });
         // Between runs it still has it; paused, it doesn't.
         const loop = (await ctx.store.getLoop(id))!;

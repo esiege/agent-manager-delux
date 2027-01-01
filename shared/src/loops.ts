@@ -546,10 +546,8 @@ export function isFiledResult(title: string): boolean {
   return !WORK_DONE.test(status);
 }
 
-/** The project's loops a task is assigned to: its loop's name, matched with loopWords. More than one when sessions share a name. */
-export function loopsOfTask<T extends { name: string; title?: string | null; project: string | null }>(task: { loop?: string | null; project: string }, loops: readonly T[]): T[] {
-  const words = task.loop?.trim() ? loopWords(task.loop) : '';
-  if (!words) return [];
-  const project = task.project.trim().toLowerCase();
-  return loops.filter((l) => (l.project ?? '').trim().toLowerCase() === project && [l.name, l.title].some((n) => n?.trim() && loopWords(n) === words));
+/** The project's loop with the task in its queue (one at most), which is about to do it. */
+export function loopQueueing<T extends { project: string | null; queue?: readonly { key: string }[] | null }>(task: { key: string; project: string }, loops: readonly T[]): T | null {
+  const fold = (v: string | null) => (v ?? '').trim().toLowerCase();
+  return loops.find((l) => fold(l.project) === fold(task.project) && (l.queue ?? []).some((q) => fold(q.key) === fold(task.key))) ?? null;
 }

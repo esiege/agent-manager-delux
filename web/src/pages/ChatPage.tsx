@@ -68,7 +68,6 @@ import {
   Title,
   Typography,
   UnstyledButton,
-  Loader,
 } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { EffortBadge, EffortChange } from '../components/EffortBadge';
@@ -487,7 +486,7 @@ function ConnectorChangeBody({ change }: { change: ChatConnectorChange }) {
 }
 
 type TaskStatuses = Readonly<Record<string, TaskStatus>>;
-/** The running loop each card's task is assigned to, by key. */
+/** The running loop with each card's task in its queue, by key. */
 type TaskLoops = Readonly<Record<string, string>>;
 
 /** Where the card's task is now: New, In progress, Done. */
@@ -511,42 +510,30 @@ function notifyStart(res: ChatChangeResponse) {
   else notifySuccess(`${c?.started ?? 'A PC'} opens a new session for ${key} within a minute or so`);
 }
 
-function StartTask({ onClick }: { onClick: () => void }) {
+function StartTask({ busy, disabled, onClick }: { busy: boolean; disabled: boolean; onClick: () => void }) {
   return (
     <Tooltip multiline maw={320} label="Opens a new session on one of your PCs that works on it only. No loop is involved.">
-      <Button size="xs" leftSection={<IconPlayerPlay size={14} />} onClick={onClick}>
+      <Button size="xs" leftSection={<IconPlayerPlay size={14} />} loading={busy} disabled={disabled} onClick={onClick}>
         Start task
       </Button>
     </Tooltip>
   );
 }
 
-/** In place of a card's buttons while what was pressed is on its way. */
-function Going({ what }: { what: string }) {
-  return (
-    <Group gap={6} role="status">
-      <Loader size={14} />
-      <Text size="xs" c="dimmed">
-        {what}
-      </Text>
-    </Group>
-  );
-}
-
-/** In place of "Start task": the running loop the task is assigned to. */
+/** In place of "Start task": the running loop with the task in its queue. */
 function LoopHasIt({ loop }: { loop: string }) {
   return (
     <Text size="xs" c="dimmed">
-      Assigned to {loop}, which is running
+      In {loop}&apos;s queue
     </Text>
   );
 }
 
 /** Approves a new task, or a cheaper way to do one. Once approved, "Start task" takes its place. */
-function Approve({ tip, disabled, onClick, effort }: { tip: string; disabled?: boolean; onClick: () => void; effort?: ReactNode }) {
+function Approve({ tip, busy, disabled, onClick, effort }: { tip: string; busy: boolean; disabled: boolean; onClick: () => void; effort?: ReactNode }) {
   return (
     <Tooltip multiline maw={320} label={tip}>
-      <Button size="xs" color="teal" leftSection={<IconCheck size={14} />} rightSection={effort} disabled={disabled} onClick={onClick}>
+      <Button size="xs" color="teal" leftSection={<IconCheck size={14} />} rightSection={effort} loading={busy} disabled={disabled} onClick={onClick}>
         Approve
       </Button>
     </Tooltip>
@@ -629,16 +616,18 @@ function SavingCard({
               Approve the task first
             </Text>
           )}
-          {busy ? (
-            <Going what="Approving…" />
-          ) : (
-            <Approve tip="Switches the task to this plan. Nothing starts yet." disabled={!change.key} onClick={() => void pick('apply')} effort={<EffortChange from={change.from} to={change.to} />} />
-          )}
+          <Approve
+            tip="Switches the task to this plan. Nothing starts yet."
+            busy={busy === 'apply'}
+            disabled={!change.key || !!busy}
+            onClick={() => void pick('apply')}
+            effort={<EffortChange from={change.from} to={change.to} />}
+          />
         </Group>
       )}
       {picked && canStartTask(status) && (
         <Group justify="flex-end" mt="xs">
-          {loop ? <LoopHasIt loop={loop} /> : busy ? <Going what="Starting…" /> : <StartTask onClick={() => void pick('start')} />}
+          {loop ? <LoopHasIt loop={loop} /> : <StartTask busy={busy === 'start'} disabled={!!busy} onClick={() => void pick('start')} />}
         </Group>
       )}
     </Paper>
@@ -799,18 +788,13 @@ function ChangeCard({
               ) : (
                 <TaskChangeBody change={change} project={project} />
               )}
-              {change.status === 'proposed' && newTask && busy && (
-                <Group justify="flex-end">
-                  <Going what={busy === 'dismiss' ? 'Dismissing…' : 'Approving…'} />
-                </Group>
-              )}
-              {change.status === 'proposed' && !(newTask && busy) && (
+              {change.status === 'proposed' && (
                 <Group justify="flex-end" gap="xs">
                   <Button size="xs" variant="subtle" color="gray" loading={busy === 'dismiss'} disabled={!!busy} onClick={() => void act('dismiss')}>
                     Dismiss
                   </Button>
                   {newTask ? (
-                    <Approve tip="Puts it on the Tasks tab. Nothing starts yet: this button turns into Start task." onClick={() => void act('apply')} />
+                    <Approve tip="Puts it on the Tasks tab. Nothing starts yet: this button turns into Start task." busy={busy === 'apply'} disabled={!!busy} onClick={() => void act('apply')} />
                   ) : (
                     <Button size="xs" loading={busy === 'apply'} disabled={!!busy} onClick={() => void act('apply')}>
                       {change.kind === 'connector' ? 'Add it' : 'Apply'}
@@ -824,7 +808,7 @@ function ChangeCard({
       </Accordion>
       {startable && (
         <Group justify="flex-end" px="md" pb="sm">
-          {loop ? <LoopHasIt loop={loop} /> : busy ? <Going what="Starting…" /> : <StartTask onClick={() => void act('start')} />}
+          {loop ? <LoopHasIt loop={loop} /> : <StartTask busy={busy === 'start'} disabled={!!busy} onClick={() => void act('start')} />}
         </Group>
       )}
     </Paper>
