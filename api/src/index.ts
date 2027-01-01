@@ -14,7 +14,7 @@ import { claudeReleases, requestClaudeCodeUpdate } from './handlers/claudeReleas
 import { crashDetail, listCrashes, machineNames, postCrash, setMachineName, unrealCrash } from './handlers/crashes';
 import { ackMessage, inbox, sendMessage } from './handlers/messages';
 import { liveOf, reportLive } from './handlers/live';
-import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatJob, chatMedia, chatPartial, chatPartialText, chatText, deleteChat, editChat, listChats, nameChat, seenChat, setChatKey, setChatSettings, sendQueuedChat, stopChat, unqueueChat, unreadChats } from './handlers/chat';
+import { actOnChatChange, addChatMedia, answerChat, answerCloud, askChat, chatFeedback, chatJob, chatMedia, chatPartial, chatPartialText, chatText, deleteChat, editChat, listChats, nameChat, seenChat, setChatKey, setChatSettings, sendQueuedChat, stopChat, unqueueChat, unreadChats } from './handlers/chat';
 import { hideAgents } from './handlers/hide';
 import { resolvePermission } from './handlers/permissions';
 import { reporting, reportingTokens } from './handlers/reporting';
@@ -391,6 +391,7 @@ register('approvalsAck', 'POST', 'v1/agentctl/approvals-ack', approvalsAck);
 
 register('listChats', 'GET', 'v1/chat', listChats);
 register('askChat', 'POST', 'v1/chat', askChat);
+register('chatFeedback', 'POST', 'v1/chat/feedback', chatFeedback);
 register('deleteChat', 'POST', 'v1/chat/delete', deleteChat);
 register('nameChat', 'POST', 'v1/chat/name', nameChat);
 register('chatJob', 'GET', 'v1/chat/job', chatJob);

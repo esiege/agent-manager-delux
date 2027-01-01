@@ -94,6 +94,7 @@ import Markdown from 'react-markdown';
 import { Link } from 'react-router';
 import remarkGfm from 'remark-gfm';
 import { LoopTag } from '../components/LoopTag';
+import { MediaStrip } from '../components/FeedbackCard';
 import { PageHeader } from '../components/PageHeader';
 import { CodeBlock } from '../components/CodeBlock';
 import { Answer, AnswerSoFar, ThreadScroll, plainChatText } from '../components/ChatParts';
@@ -969,6 +970,7 @@ function Bubble({
         radius="lg"
         className="am-chat-bubble"
         data-mine={mine || undefined}
+        data-feedback={message.feedback ? true : undefined}
         bg={mine ? 'var(--mantine-primary-color-light)' : 'var(--mantine-color-default-hover)'}
         style={{ overflowWrap: 'anywhere' }}
       >
@@ -978,7 +980,22 @@ function Bubble({
             <MessagePictures urls={pictureUrls(project, message.media)} names={(message.media ?? []).map((m) => m.name)} />
           </>
         ) : (
-          <Answer message={message} project={project} />
+          <>
+            {message.feedback && (
+              <Text size="xs" c="dimmed" mb={4}>
+                <Anchor component={Link} to={`/feedback?id=${encodeURIComponent(message.feedback.id)}`} size="xs">
+                  Feedback request
+                </Anchor>{' '}
+                from {message.feedback.agentName}
+              </Text>
+            )}
+            <Answer message={message} project={project} />
+            {message.feedback && message.media && (
+              <Box mt="xs">
+                <MediaStrip items={message.media} mediaUrl={(id) => chatMediaUrl(project, id)} captions={message.captions ?? {}} />
+              </Box>
+            )}
+          </>
         )}
         <AllChanges message={message} thread={thread} project={project} onChanged={actions.onChanged} />
         {message.changes?.map((c) =>
@@ -1653,7 +1670,9 @@ export function ChatPage() {
                         ? 'Send async: it joins your question, for one answer…'
                         : 'Queue a message: it goes out when the answer comes…'
                       : thread
-                        ? 'Ask a follow-up…'
+                        ? thread.messages.some((m) => m.role === 'user')
+                          ? 'Ask a follow-up…'
+                          : 'Say what you think, or ask about it…'
                         : `Ask about ${project}…`
                   }
                   value={draft}

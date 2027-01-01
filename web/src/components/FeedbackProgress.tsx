@@ -2,7 +2,7 @@
 // viewed, planning, implementing, closed), then the step expected next, dashed. Steps that arrive
 // while the page is open slide in, so you notice when the agent picks your answer up.
 
-import { FEEDBACK_STATUS_LABEL, TASK_STATUS_LABEL, feedbackStatusLabel, type Feedback, type FeedbackRelease, type FeedbackStatus, type FeedbackStep, type TaskSummary } from '@agent-manager-delux/shared';
+import { FEEDBACK_CHAT_LABEL, FEEDBACK_STATUS_LABEL, TASK_STATUS_LABEL, feedbackStatusLabel, type Feedback, type FeedbackRelease, type FeedbackStatus, type FeedbackStep, type TaskSummary } from '@agent-manager-delux/shared';
 import { Badge, Group, Text, Tooltip } from '@mantine/core';
 import { IconFilePlus, IconLink, IconTag } from '@tabler/icons-react';
 import { useEffect, useRef } from 'react';
@@ -26,7 +26,7 @@ export const FEEDBACK_STATUS_COLOR: Record<FeedbackStatus, string> = {
 };
 
 /** A request's badge color: its status's, and cyan for a filed one whose tasks were all there before it ("Task already exists"). */
-export function feedbackStatusColor(f: Pick<Feedback, 'status' | 'tasks'>): string {
+export function feedbackStatusColor(f: Pick<Feedback, 'status' | 'tasks' | 'chat'>): string {
   return feedbackStatusLabel(f) === FEEDBACK_STATUS_LABEL[f.status] ? FEEDBACK_STATUS_COLOR[f.status] : 'cyan';
 }
 
@@ -109,14 +109,14 @@ export function FeedbackProgress({ feedback, blockedSince = null }: { feedback: 
   return (
     <>
     <div className="am-feedback-steps" role="list" aria-label="Progress">
-      {steps.map((s) => {
+      {steps.map((s, i) => {
         const key = stepKey(s);
         const isNew = !seen.current!.has(key);
         return (
           <div key={key} className="am-feedback-step" role="listitem" data-tone={tone(s.status)} data-new={isNew || undefined}>
             <Tooltip label={`${formatAbsolute(s.at)} · ${s.by}`}>
               <Text size="xs" fw={600} c="inherit">
-                {FEEDBACK_STATUS_LABEL[s.status]}
+                {s.status === 'closed' && i === steps.length - 1 && feedback.chat?.moved ? FEEDBACK_CHAT_LABEL : FEEDBACK_STATUS_LABEL[s.status]}
               </Text>
             </Tooltip>
             <RelativeTime iso={s.at} size="xs" c="inherit" style={{ opacity: 0.8 }} />

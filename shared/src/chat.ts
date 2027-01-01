@@ -118,8 +118,12 @@ export interface ChatMessage {
   refs?: ChatRef[];
   /** For an answer: the changes it makes (tasks) or proposes, which the person applies or dismisses. */
   changes?: ChatChange[];
-  /** For a question: the pictures the person sent with it (GET /chat/media). */
+  /** For a question: the pictures the person sent with it (GET /chat/media). For a feedback request brought here: all its files. */
   media?: FeedbackMedia[];
+  /** The feedback request this message is, brought here with "Chat about it": nothing was asked yet. */
+  feedback?: { id: string; title: string; agentName: string };
+  /** Captions for `media`, by file name. */
+  captions?: Record<string, string>;
   /** For an answer: the question it answers. Missing from older answers (they answer the question before them). */
   answers?: string;
 }
@@ -514,6 +518,14 @@ export function clipSteps(raw: unknown): ChatStep[] {
     });
   }
   return out.slice(-CHAT_STEP_LIMITS.steps);
+}
+
+/** POST /api/v1/chat/feedback {"id"}, as the owner: a feedback request, as the first message of a chat. */
+export interface ChatFeedbackResponse {
+  project: string;
+  thread: ChatThread;
+  /** As it is now: closed as moved, or still open when it's a blocker. */
+  feedback: Feedback;
 }
 
 export interface ChatMediaResponse {

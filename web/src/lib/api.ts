@@ -4,6 +4,7 @@ import {
   type AgentctlStatusResponse,
   type LiveResponse,
   type ChatAskResponse,
+  type ChatFeedbackResponse,
   type ChatMediaResponse,
   type ChatPartialResponse,
   type ChatTextResponse,
@@ -428,6 +429,9 @@ export const api = {
       method: 'POST',
       body: { project, text, ...(thread ? { thread } : {}), ...(where ? { where } : {}), ...(media?.length ? { media } : {}), ...(send === 'now' ? { send } : {}) },
     }),
+  /** "Chat about it": a feedback request becomes the first message of a chat. Carries a signal, so it's never kept offline: the page opens the chat it makes. */
+  chatAboutFeedback: (id: string) =>
+    request<ChatFeedbackResponse>('/chat/feedback', { method: 'POST', body: { id }, signal: new AbortController().signal }).then(feedbackChanged),
   /** Uploads a picture for a chat question; it's sent with the question after. */
   addChatMedia: (project: string, file: File, contentType: string) =>
     request<ChatMediaResponse>(`/chat/media?${new URLSearchParams({ project, name: file.name }).toString()}`, {}, { bytes: file, contentType }),

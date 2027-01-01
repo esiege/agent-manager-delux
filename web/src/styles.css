@@ -3552,6 +3552,10 @@ button.am-review-row:hover {
   min-width: 0;
   max-width: 85%;
 }
+/* A feedback request brought to the chat: wide enough for its pictures, however short its text. */
+.am-chat-bubble[data-feedback] {
+  width: 640px;
+}
 .am-chat-editing {
   width: 85%;
 }

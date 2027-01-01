@@ -43,8 +43,12 @@ export const FEEDBACK_STATUS_LABEL: Record<FeedbackStatus, string> = {
 /** A filed request whose tasks were all on the board before it was made: it asked for what one already covers. */
 export const FEEDBACK_EXISTING_TASK_LABEL = 'Task already exists';
 
-/** How a request's status reads: "Task already exists" for a filed one whose tasks were all there before it. */
-export function feedbackStatusLabel(f: Pick<Feedback, 'status' | 'tasks'>): string {
+/** A request closed by moving it to a chat ("Chat about it"): nothing was approved. */
+export const FEEDBACK_CHAT_LABEL = 'Moved to chat';
+
+/** How a request's status reads: "Task already exists" for a filed one whose tasks were all there before it, "Moved to chat" for one closed that way. */
+export function feedbackStatusLabel(f: Pick<Feedback, 'status' | 'tasks' | 'chat'>): string {
+  if (f.status === 'closed' && f.chat?.moved) return FEEDBACK_CHAT_LABEL;
   if (f.status === 'filed' && f.tasks?.length && f.tasks.every((t) => t.existing)) return FEEDBACK_EXISTING_TASK_LABEL;
   return FEEDBACK_STATUS_LABEL[f.status];
 }

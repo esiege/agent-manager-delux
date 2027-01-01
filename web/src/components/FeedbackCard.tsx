@@ -57,6 +57,7 @@ import {
   IconMail,
   IconMessageCircle,
   IconMessageCircleOff,
+  IconMessages,
   IconMusic,
   IconPaperclip,
   IconReplace,
@@ -949,6 +950,8 @@ export interface FeedbackCardProps {
   onAnswer: (action: FeedbackAction, answer: FeedbackAnswer) => Promise<boolean>;
   /** Ends it as not relevant (out of date); the answer page leaves it out. */
   onSkip?: () => Promise<boolean>;
+  /** Brings it to a chat, and opens that; the answer page leaves it out. */
+  onChat?: () => Promise<boolean>;
   /** Sets its priority; the answer page leaves it out, and shows the priority it has. */
   onPriority?: OnPriority;
   /** Keeps one of its files on the Assets tab (signed in only). */
@@ -968,11 +971,13 @@ export function FeedbackCard({
   removeAnswerMedia,
   onAnswer,
   onSkip,
+  onChat,
   onPriority,
   onKeepMedia,
   preselect,
 }: FeedbackCardProps) {
   const [skipping, setSkipping] = useState(false);
+  const [moving, setMoving] = useState(false);
   const draft = feedback.draft ?? undefined;
   // What you typed and didn't save is kept in this browser, so a refresh or another tab doesn't lose it.
   const localKey = `feedback.${feedback.id}`;
@@ -993,7 +998,7 @@ export function FeedbackCard({
   const noQuestions = feedback.questions.length === 0;
   const anyNote = Object.values(notes).some((n) => n.trim() !== '');
   const canSend = note.trim() !== '' || anyNote || attached.length > 0 || Object.values(answers).some(hasValue);
-  const working = busy !== null || skipping || uploading.length > 0;
+  const working = busy !== null || skipping || moving || uploading.length > 0;
   const current = cleaned(answers, notes, note);
   // What was last saved (or the untouched form), to tell whether there's anything new to save.
   const [savedKey, setSavedKey] = useState(() =>
@@ -1059,6 +1064,12 @@ export function FeedbackCard({
     if (working || !onSkip) return;
     setSkipping(true);
     if (!(await onSkip())) setSkipping(false);
+  }
+
+  async function chat() {
+    if (working || !onChat) return;
+    setMoving(true);
+    if (!(await onChat())) setMoving(false);
   }
 
   async function answer(action: FeedbackAction) {
@@ -1210,7 +1221,7 @@ export function FeedbackCard({
               </FileButton>
               {showDelivery && <DeliveryHint status={agent} />}
             </Group>
-            <Group gap="xs" wrap="nowrap" ml="auto">
+            <Group gap="xs" wrap="wrap" justify="flex-end" ml="auto">
               {(savedAt || unsaved) && (
                 <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
                   {unsaved ? (
@@ -1222,14 +1233,29 @@ export function FeedbackCard({
                   )}
                 </Text>
               )}
-              {onSkip && <SkipButton loading={skipping} disabled={busy !== null || uploading.length > 0} onSkip={() => void skip()} />}
+              {onChat && (
+                <Tooltip
+                  label={
+                    isBlocker(feedback)
+                      ? 'Opens a chat with this in it, to talk it over. Work waits on this one, so it stays here for your answer.'
+                      : 'Moves this to a chat, to talk it over there. It closes here without an answer, and the agent goes ahead with its default.'
+                  }
+                  multiline
+                  maw={280}
+                >
+                  <Button variant="subtle" size="xs" leftSection={<IconMessages size={14} />} loading={moving} disabled={working && !moving} onClick={() => void chat()}>
+                    Chat about it
+                  </Button>
+                </Tooltip>
+              )}
+              {onSkip && <SkipButton loading={skipping} disabled={busy !== null || moving || uploading.length > 0} onSkip={() => void skip()} />}
               <Tooltip label="Keep your answer to finish later. The agent doesn't see it until you close it.">
                 <Button
                   variant="default"
                   size="xs"
                   leftSection={<IconDeviceFloppy size={14} />}
                   loading={busy === 'save'}
-                  disabled={(busy !== null && busy !== 'save') || uploading.length > 0 || !unsaved}
+                  disabled={(busy !== null && busy !== 'save') || moving || uploading.length > 0 || !unsaved}
                   onClick={() => void answer('save')}
                 >
                   Save
@@ -1240,7 +1266,7 @@ export function FeedbackCard({
                   size="xs"
                   leftSection={<IconCheck size={14} />}
                   loading={busy === 'send' || busy === 'dismiss'}
-                  disabled={busy === 'save' || uploading.length > 0}
+                  disabled={busy === 'save' || moving || uploading.length > 0}
                   onClick={() => void answer('send')}
                 >
                   Close

@@ -43,6 +43,7 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { api, feedbackMediaUrl } from '../lib/api';
+import { chatThreadPath } from '../lib/askInChat';
 import { shownSection, statusSection, withLatest, type FeedbackSection } from '../lib/feedbackPlace';
 import { flashIds, flashState } from '../lib/flash';
 import { mediaTypeOf } from '../lib/media';
@@ -247,6 +248,11 @@ function DoneRow({
         </Text>
       )}
       {!open && <FeedbackTaskLinks feedback={f} />}
+      {f.chat?.moved && (
+        <Anchor component={Link} to={chatThreadPath(f.chat.project, f.chat.thread)} size="xs" style={{ alignSelf: 'flex-start' }}>
+          Open the chat
+        </Anchor>
+      )}
       {f.followedBy && (
         <Anchor component="button" type="button" size="xs" onClick={() => scrollToFeedback(f.followedBy!)} style={{ alignSelf: 'flex-start' }}>
           {f.history.some((s) => s.status === 'followup') ? 'See the follow-up' : 'See what replaced it'}
@@ -503,6 +509,20 @@ export function FeedbackPage() {
     }
   }
 
+  /** Moves a request to a chat, as its first message, and opens it there. A blocker stays here too. */
+  async function onChat(f: Feedback): Promise<boolean> {
+    try {
+      const { project, thread, feedback: next } = await api.chatAboutFeedback(f.id);
+      if (next.status !== 'open') notifyUndo(`Moved "${f.title}" to this chat`, () => void undo([f]));
+      navigate(chatThreadPath(project, thread.id));
+      return true;
+    } catch (e) {
+      notifyError(e, "Couldn't open a chat about it");
+      refresh();
+      return false;
+    }
+  }
+
   async function onClose(f: Feedback): Promise<boolean> {
     try {
       await api.respondFeedback({ id: f.id, action: 'close' });
@@ -536,6 +556,7 @@ export function FeedbackPage() {
       }}
       onAnswer={(action, answer) => onAnswer(f, action, answer)}
       onSkip={() => onSkip(f)}
+      onChat={f.project ? () => onChat(f) : undefined}
       onPriority={(p) => onPriority(f, p)}
       onKeepMedia={(m) => keepAsAsset(f, m)}
     />
