@@ -1,37 +1,22 @@
 /* The Tasks tab: project tiles, then the board's three columns of cards. */
 
-.am-task-projects {
-  display: flex;
-  gap: 10px;
+.am-task-progress {
   margin-bottom: var(--mantine-spacing-md);
-  padding-bottom: 4px;
-  overflow-x: auto;
-  scrollbar-width: thin;
 }
 
-.am-task-project {
-  flex: 0 0 220px;
-  padding: 10px 12px;
-  border: 1px solid var(--mantine-color-default-border);
-  border-radius: var(--mantine-radius-lg);
-  background: var(--mantine-color-body);
-  transition:
-    border-color 120ms ease,
-    box-shadow 120ms ease;
+.am-task-progress-part {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
-.am-task-project:hover {
-  box-shadow: var(--mantine-shadow-sm);
-}
-
-.am-task-project[data-selected] {
-  border-color: var(--mantine-primary-color-filled);
-  box-shadow: 0 0 0 1px var(--mantine-primary-color-filled);
-}
-
-.am-task-project:focus-visible {
-  outline: 2px solid var(--mantine-primary-color-filled);
-  outline-offset: 2px;
+/* A status by its color in the bar; new tasks are what's left of it. */
+.am-task-progress-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mantine-color-default-border);
 }
 
 /* Someone is on one of its tasks right now. */
