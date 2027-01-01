@@ -71,7 +71,7 @@ function ConnectSteps({ waiting, onOpen }: { waiting: boolean; onOpen: () => voi
   );
 }
 
-/** What the last upload from each project was given, in this browser: all but its title. */
+/** What was last filled in for each project, in this browser, uploaded or not: all but the title. */
 const LAST_KEY = 'youtube-channel';
 interface LastUpload {
   channelId?: string;
@@ -142,22 +142,29 @@ export function YouTubeUpload({
     notifySuccess(`${fresh.title} is connected`);
   }, [before, data]);
 
+  const remember = (id: string | undefined) => {
+    const now: LastUpload = {
+      channelId: id,
+      description,
+      tags: many ? tags : tags.filter((t) => !asset.tags.includes(t)),
+      privacy,
+      kids: kids ?? undefined,
+      syntheticMedia,
+    };
+    try {
+      localStorage.setItem(LAST_KEY, JSON.stringify({ ...lastUploads(), [asset.project ?? '']: now }));
+    } catch {
+      // Private windows may refuse: the form just starts empty next time.
+    }
+  };
+  // Kept as it's typed, so closing the dialog loses nothing.
+  useEffect(() => remember(channelId), [channelId, description, tags, privacy, kids, syntheticMedia]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const start = async () => {
     if (!channel) return;
-    const used = () => {
-      const now: LastUpload = {
-        channelId: channel.id,
-        description,
-        tags: many ? tags : tags.filter((t) => !asset.tags.includes(t)),
-        privacy,
-        kids: kids ?? undefined,
-        syntheticMedia,
-      };
-      localStorage.setItem(LAST_KEY, JSON.stringify({ ...lastUploads(), [asset.project ?? '']: now }));
-    };
+    remember(channel.id);
     if (many) {
       if (privacy === 'public' && !window.confirm(`Publish ${todo.length} videos for everyone to see on ${channel.title}?`)) return;
-      used();
       void youtubeQueue.add(
         todo.map((a) => ({
           id: a.id,
@@ -176,7 +183,6 @@ export function YouTubeUpload({
     setBusy(true);
     try {
       onStarted((await api.startYouTubeUpload({ id: asset.id, ...details, channelId: channel.id })).asset);
-      used();
       onClose();
     } catch (e) {
       notifyError(e, "Couldn't start the upload to YouTube");
