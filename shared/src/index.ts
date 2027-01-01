@@ -22,6 +22,7 @@ export * from './loopAttribution';
 export * from './projectSettings';
 export * from './releaseSettings';
 export * from './incomingRelease';
+export * from './releaseInstructions';
 export * from './steam';
 export * from './steamUpload';
 export * from './epic';

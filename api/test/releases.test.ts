@@ -17,6 +17,7 @@ import {
   type ReleaseNotesResponse,
   type RespondFeedbackResponse,
   type TaskWriteResponse,
+  instructionsFor,
   type ReleasePlan,
   type ReleaseRequestResponse,
   type ReleaseCancelResponse,
@@ -37,6 +38,7 @@ import { importTasks, saveTask, taskId } from '../src/handlers/tasks';
 import { listLoops, startLoopRun } from '../src/handlers/loops';
 import { ackMessage, inbox } from '../src/handlers/messages';
 import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, deleteReleaseNote, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, postReleaseProgress, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from '../src/handlers/releases';
+import { saveReleaseInstruction } from '../src/handlers/releaseInstructions';
 import { guarded, type Ctx, type Handler, type Req } from '../src/http';
 import { MemoryMediaStore } from '../src/store/media';
 import { MemoryStore } from '../src/store/memory';
@@ -516,6 +518,26 @@ describe('release settings and the plan', () => {
     await call(saveReleaseSettings, 'POST', '/api/v1/releases/settings', { owner: true, body: { game: 'Twisted Vanworld', values: null } });
     got = (await call(listReleaseSettings, 'GET', '/api/v1/releases/settings', { owner: true })).body as ReleaseSettingsResponse;
     expect(got.settings.map((r) => r.game)).toEqual(['']);
+  });
+
+  it('keeps an instruction file per release, written only by the owner, and gives them with the plan', async () => {
+    const save = (over: object, who: object = { owner: true }) =>
+      call(saveReleaseInstruction, 'POST', '/api/v1/releases/instructions', { ...who, body: { game: 'Twisted Vanworld', name: 'Steam', text: 'Hide adventure mode.', baseRev: 0, ...over } });
+    expect((await save({}, { key })).status).toBe(401);
+    expect((await save({ name: '' })).status).toBe(400);
+    expect((await save({ text: `Use sk-ant-api03-${'x'.repeat(60)}` })).status).toBe(400);
+    expect((await save({})).status).toBe(200);
+    expect((await save({ name: 'steam', text: 'Stale.' })).status).toBe(409);
+    expect((await save({ name: 'steam', text: 'Hide it, and add a survey.', baseRev: 1 })).status).toBe(200);
+    await save({ name: 'Local', text: 'Show all.' });
+    await save({ name: 'Every release', text: 'Be kind.' });
+    const files = (await plan('game=twisted%20vanworld', true)).instructions!;
+    expect(files.find((f) => f.name === 'Steam')).toMatchObject({ rev: 2, text: 'Hide it, and add a survey.' });
+    expect(instructionsFor(files, 'STEAM').map((f) => f.name)).toEqual(['Every release', 'Steam']);
+    expect(instructionsFor(files, null)).toHaveLength(3);
+    expect((await plan('game=Other')).instructions).toEqual([]);
+    await save({ name: 'Steam', text: '', baseRev: 2 });
+    expect((await plan()).instructions!.map((f) => f.name)).toEqual(['Local', 'Every release']);
   });
 
   it('counts stories finished since the last release and gives the next version', async () => {

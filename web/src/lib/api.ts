@@ -93,6 +93,8 @@ import {
   type ReleaseRequestResponse,
   type ReleaseCancelResponse,
   type IncomingReleasesResponse,
+  type ReleaseInstructionInput,
+  type ReleaseInstructionsResponse,
   type ReleaseSettingsInput,
   type ReleaseSettingsRecord,
   type ReleaseSettingsResponse,
@@ -370,6 +372,8 @@ export const api = {
   knownProjects: (signal?: AbortSignal) => request<KnownProjectsResponse>('/projects', { signal }),
   projectSettings: (signal?: AbortSignal) => request<ProjectSettingsResponse>('/projects/settings', { signal }),
   saveProjectSettings: (input: ProjectSettingsInput) => request<{ settings: ProjectSettingsRecord }>('/projects/settings', { method: 'POST', body: input }),
+  releaseInstructions: (game: string, signal?: AbortSignal) => request<ReleaseInstructionsResponse>(`/releases/instructions?${new URLSearchParams({ game })}`, { signal }),
+  saveReleaseInstruction: (input: ReleaseInstructionInput) => request<ReleaseInstructionsResponse>('/releases/instructions', { method: 'POST', body: input, signal: new AbortController().signal }),
   releaseSettings: (signal?: AbortSignal) => request<ReleaseSettingsResponse>('/releases/settings', { signal }),
   saveReleaseSettings: (input: ReleaseSettingsInput) => request<{ settings: ReleaseSettingsRecord | null }>('/releases/settings', { method: 'POST', body: input }),
   /** What Steam has live on staging and for players, for each game set up for it. */

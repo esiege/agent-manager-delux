@@ -2,7 +2,16 @@
 // its steps with how each went, Start upload and Run the checks, and what's left to do in Steamworks
 // after the first one. The work happens in a window on the PC, where Steam asks for the sign-in.
 
-import { steamRunActive, steamRunSteps, type SteamConfig, type SteamRunScope, type SteamStepState, type SteamUploadView } from '@agent-manager-delux/shared';
+import {
+  instructionsFor,
+  steamRunActive,
+  steamRunSteps,
+  type ReleaseInstructionFile,
+  type SteamConfig,
+  type SteamRunScope,
+  type SteamStepState,
+  type SteamUploadView,
+} from '@agent-manager-delux/shared';
 import { Alert, Anchor, Badge, Button, Group, Loader, Modal, Stack, Text, ThemeIcon } from '@mantine/core';
 import { IconAlertTriangle, IconCheck, IconCircleDashed, IconListCheck, IconPlayerStop, IconUpload, IconX } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
@@ -27,7 +36,18 @@ function StepIcon({ state, skipped }: { state: SteamStepState; skipped: boolean 
 export function SteamUploadPanel({ config, view, onChanged }: { config: SteamConfig; view: SteamUploadView; onChanged: () => void }) {
   const [ask, setAsk] = useState<SteamRunScope | null>(null);
   const [busy, setBusy] = useState(false);
+  const [wanted, setWanted] = useState<ReleaseInstructionFile[]>([]);
   const upload = config.upload!;
+  const { game } = config;
+  useEffect(() => {
+    if (ask !== 'upload') return;
+    const ctl = new AbortController();
+    api
+      .releaseInstructions(game, ctl.signal)
+      .then((r) => setWanted(instructionsFor(r.files, upload.name)))
+      .catch(() => {});
+    return () => ctl.abort();
+  }, [ask, game, upload.name]);
   const run = view.runs[0] ?? null;
   const active = run !== null && steamRunActive(run);
   // What ran is shown by its own steps, which may not be the profile's of now.
@@ -220,6 +240,21 @@ export function SteamUploadPanel({ config, view, onChanged }: { config: SteamCon
           {ask === 'upload' && view.branchToMake && !view.first && (
             <Alert color="orange" variant="light" p="xs">
               Make the branch {config.stagingBranch} in Steamworks first: without it, this upload can't go live there.
+            </Alert>
+          )}
+          {ask === 'upload' && wanted.length > 0 && (
+            <Alert color="blue" variant="light" p="xs" title="Does this build follow your instructions?">
+              <Text size="xs">The manager can't check that for you.</Text>
+              {wanted.map((f) => (
+                <div key={f.name}>
+                  <Text size="xs" fw={600} mt={6}>
+                    {f.name} (changed {new Date(f.updatedAt).toLocaleString()})
+                  </Text>
+                  <Text size="xs" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 180, overflowY: 'auto' }}>
+                    {f.text}
+                  </Text>
+                </div>
+              ))}
             </Alert>
           )}
           <Group justify="flex-end" gap="xs">

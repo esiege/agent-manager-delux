@@ -22,7 +22,7 @@
 
 import { TASK_STATUS_LABEL, feedbackReleases, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type EpicResponse, type Feedback, type FeedbackMedia, type FeedbackRelease, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type SteamResponse, type TaskSummary } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, Select, Stack, Switch, Text, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
-import { IconBrandSteam, IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconSettings, IconX } from '@tabler/icons-react';
+import { IconBrandSteam, IconFileText, IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconSettings, IconX } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Markdown, { type Components, type Options } from 'react-markdown';
 import { Link } from 'react-router';
@@ -34,6 +34,7 @@ import { FilterBar } from '../components/FilterBar';
 import { IncomingReleases } from '../components/IncomingReleases';
 import { notesByStatus, OwnerNotes } from '../components/OwnerNotes';
 import { PageHeader } from '../components/PageHeader';
+import { ReleaseInstructions } from '../components/ReleaseInstructions';
 import { ReleaseSettings } from '../components/ReleaseSettings';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { SteamPanel } from '../components/SteamPanel';
@@ -427,6 +428,7 @@ export function ReleasesPage() {
   // all; and the ones folded or opened one at a time since.
   const [fold, setFold] = useState<'older' | 'all' | 'none'>('older');
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
+  const [instructionsOpen, setInstructionsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [steamOpen, setSteamOpen] = useState(false);
   const refreshSteam = steamPoll.refresh;
@@ -518,6 +520,9 @@ export function ReleasesPage() {
     <>
       <PageHeader title="Releases">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
+        <Button variant="default" size="xs" leftSection={<IconFileText size={14} />} onClick={() => setInstructionsOpen(true)}>
+          Release instructions
+        </Button>
         <Button variant="default" size="xs" leftSection={<IconBrandSteam size={14} />} onClick={() => setSteamOpen(true)}>
           Steam settings
         </Button>
@@ -525,6 +530,13 @@ export function ReleasesPage() {
           Release settings
         </Button>
       </PageHeader>
+      <ReleaseInstructions
+        opened={instructionsOpen}
+        onClose={() => setInstructionsOpen(false)}
+        games={games}
+        initialGame={game}
+        uploads={(steamPoll.data?.games ?? []).flatMap((g) => (g.config.upload ? [{ game: g.config.game, name: g.config.upload.name }] : []))}
+      />
       <ReleaseSettings opened={settingsOpen} onClose={() => setSettingsOpen(false)} games={games} initialGame={game} onRequested={incomingPoll.refresh} />
       <SteamSettings opened={steamOpen} onClose={() => setSteamOpen(false)} games={games} initialGame={game} data={steamPoll.data} onSaved={steamPoll.refresh} />
       <SteamPanel

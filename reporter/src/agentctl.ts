@@ -33,6 +33,9 @@ import {
   type FeedbackQuestion,
   type ReleaseCreateResponse,
   type ReleaseMoveResponse,
+  EVERY_RELEASE,
+  instructionsFor,
+  sameRelease,
   type ReleasePlan,
   type ReleaseProgressResponse,
   type ReleasesResponse,
@@ -254,11 +257,13 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
                   [--from-product <name>] [--dry-run]
       Puts releases announced under the wrong game name under the right one, as a product of
       it if --product is given. Their links, notes and screenshots stay.
-  agentctl release plan [--game <name>] [--product <name>] [--json]
+  agentctl release plan [--game <name>] [--product <name>] [--for "<release>"] [--json]
       The version to give the next release and whether one is due, from the release settings
       the person sets on the Releases tab: the cadence (when they say, on a schedule, or after a
       number of finished stories) and the versioning (MAJOR.MINOR.PATCH: MAJOR is theirs, MINOR
       goes up after enough finished stories, PATCH for anything smaller, such as a critical fix).
+      Then the person's instructions for each kind of release (what to hide, turn on or add):
+      follow them. --for "Steam friends test" prints only those of that release.
   agentctl release progress "<what you're doing now>" [--version <v>] [--game <name>]
                   [--error "<what went wrong>"] [--retry <n/of>] [--blocked "<what stops it>"]
       Says where a release you're working on is: the Releases tab shows it on the incoming
@@ -1815,6 +1820,9 @@ async function releasePlanCommand(flags: Record<string, string>) {
   else params.set('agentId', findCallingSession().agentId);
   if (flags.product?.trim()) params.set('product', flags.product.trim());
   const plan = await get<ReleasePlan>(loadConfig(), `/releases/plan?${params}`);
+  const only = flags.for?.trim() || null;
+  const wanted = instructionsFor(plan.instructions ?? [], only);
+  if (plan.instructions) plan.instructions = wanted;
   if ('json' in flags) {
     console.log(JSON.stringify(plan, null, 2));
     return;
@@ -1836,6 +1844,11 @@ async function releasePlanCommand(flags: Record<string, string>) {
   if (plan.next) console.log(`  Next version: ${plan.next} (${plan.bump}: ${plan.bump === 'minor' ? `${plan.storiesSince} stories, ${s.minorStories} needed` : `fewer than the ${s.minorStories} stories a minor release needs`})`);
   if (plan.hotfix) console.log(`  A critical fix can go out any time as ${plan.hotfix}.`);
   console.log('  Never raise the major version (the first number): only the person does.');
+  if (!wanted.length) return;
+  console.log(`\nThe person's instructions${only ? ` for ${only}` : ''}. Follow them before you make the build, and say in the release's --comment what you did for each:`);
+  if (!only && wanted.some((f) => !sameRelease(f.name, EVERY_RELEASE)))
+    console.log(`Each is for the release it names: follow "${EVERY_RELEASE}" and the one you're making, not the others.`);
+  for (const f of wanted) console.log(`\n===== ${f.name} (revision ${f.rev}) =====\n${f.text}`);
 }
 
 async function releaseListCommand(flags: Record<string, string>) {

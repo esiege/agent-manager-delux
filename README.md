@@ -180,6 +180,8 @@ Collapse all folds every release to one line, so you can run down a project's wh
 
 Release settings set when each project releases and how its version goes up. Release when you say, on a schedule (8:00 on weekdays, say), or once a number of stories are finished. Critical fixes can go out at any time as a patch. Versions are MAJOR.MINOR.PATCH: the first number is yours alone, MINOR goes up once enough stories are done (15 by default), and anything smaller is a PATCH. Agents run `agentctl release plan` before they ship, which tells them the next version and whether a release is due. You can set rules once for every project, and give any project its own.
 
+Release instructions are Markdown files you write for each kind of release a game has: what to hide in the Steam one, what to turn on, what to add. Type them on the tab or load a file. Agents get them from the same `agentctl release plan`, and Start upload on the Steam panel shows them to you before a build goes up.
+
 ![Release settings for every project: the cadence, critical fixes, and the Versioning panel.](Docs/screenshots/v2/releases/release-settings.png)
 
 A game on Steam can have a staging branch and a production one. Agents upload each build and set it live on staging; the Steam panel shows which version is on each, and what players would get. **Promote to production** makes that same build live for everyone, with no rebuild, and **Roll back** puts the one before it back. For a game that's out, Steam asks you to approve it on your phone. To set it up, run `./scripts/set-steam-key.ps1` with a Steam publisher key, then open Steam settings on the tab. Only you can promote: agents' keys can't.
