@@ -183,6 +183,8 @@ interface ChatChangeBase {
   doneBy?: string | null;
   /** Applied by itself when the answer came (a task added or changed). */
   auto?: boolean;
+  /** The PC asked to open a session of its own for the task ("Approve & start"). */
+  started?: string;
 }
 
 /** New instructions for a loop. */
@@ -277,7 +279,8 @@ export interface ChatChangeInput {
   message: string;
   /** The change's id, or CHAT_ALL_CHANGES for every one still proposed on the message. */
   change: string;
-  action: 'apply' | 'dismiss';
+  /** start ("Approve & start"): applies it if it isn't yet, then starts its task as Start task does. One task at a time. */
+  action: 'apply' | 'dismiss' | 'start';
 }
 
 /** ChatChangeInput.change for all of a message's proposed changes at once. */
@@ -291,6 +294,8 @@ export interface ChatChangeResponse {
   /** With CHAT_ALL_CHANGES: those done, and why each other one couldn't be. */
   done?: ChatChange[];
   failed?: { change: string; title: string; reason: string }[];
+  /** With start: why the task, though approved, wasn't started. */
+  notStarted?: string;
 }
 
 /** The question waiting for an answer. */
@@ -418,7 +423,12 @@ export interface ChatResponse {
   cloud?: ChatCloud;
   /** Missing from an older API. */
   settings?: ChatSettings;
+  /** The status now of each task the threads' cards added, changed or offer a cheaper way for, by key. One that's gone isn't there. */
+  taskStatus?: Record<string, TaskStatus>;
 }
+
+/** The key of the task a change is about; null for other changes, and a task not added yet. */
+export const chatChangeTask = (c: ChatChange): string | null => (c.kind === 'task' ? (c.created ?? c.key) : c.kind === 'saving' ? c.key : null);
 
 export interface ChatCloud {
   /** An API key is set: on the Chat tab, or as the site's ANTHROPIC_API_KEY. */

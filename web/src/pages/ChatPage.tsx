@@ -15,6 +15,7 @@ import {
   chatWaiting,
   chatUnreadCount,
   chatChangesIn,
+  chatChangeTask,
   type ChatPending,
   type ChatStep,
   TASK_PRIORITY_LABEL,
@@ -28,6 +29,7 @@ import {
   skillFile,
   type ChatLoopChange,
   type ChatSavingChange,
+  type ChatChangeResponse,
   type ChatTaskChange,
   type ChatTaskFields,
   type TaskPoints,
@@ -82,6 +84,7 @@ import {
   IconRocket,
   IconSend,
   IconSettings,
+  IconPlayerPlay,
   IconSparkles,
   IconTrash,
   IconX,
@@ -100,7 +103,7 @@ import { api, chatMediaUrl } from '../lib/api';
 import { diffLines, foldDiff } from '../lib/diff';
 import { mediaTypeOf } from '../lib/media';
 import { notifyError, notifySuccess } from '../lib/notify';
-import { taskPath } from '../lib/tasks';
+import { TASK_COLOR, taskPath } from '../lib/tasks';
 import { usePolling } from '../lib/usePolling';
 import { useUrlState } from '../lib/urlState';
 import { useDraft } from '../lib/useDraft';
@@ -479,31 +482,68 @@ function ConnectorChangeBody({ change }: { change: ChatConnectorChange }) {
   );
 }
 
+type TaskStatuses = Readonly<Record<string, TaskStatus>>;
+
+/** Where the card's task is now: New, In progress, Done. */
+function TaskStatusBadge({ status }: { status: TaskStatus | undefined }) {
+  if (!status) return null;
+  return (
+    <Badge size="sm" variant="dot" color={TASK_COLOR[status]} tt="none" style={{ flexShrink: 0 }}>
+      {TASK_STATUS_LABEL[status]}
+    </Badge>
+  );
+}
+
+/** Whether "Approve & start" can start it: open, and nobody on it. */
+const canStartTask = (status: TaskStatus | undefined) => status === 'new' || status === 'hold' || status === 'blocked';
+
+/** Says how "Approve & start" went: the task is approved even when no PC could start it. */
+function notifyStart(res: ChatChangeResponse, wasApplied: boolean) {
+  const c = res.change;
+  const key = (c && chatChangeTask(c)) ?? 'The task';
+  if (res.notStarted) notifyError(new Error(res.notStarted), wasApplied ? `${key} wasn’t started` : `${key} is approved, but wasn’t started`);
+  else notifySuccess(`${c?.started ?? 'A PC'} opens a new session for ${key} within a minute or so`);
+}
+
+function ApproveStart({ busy, disabled, onClick }: { busy: boolean; disabled: boolean; onClick: () => void }) {
+  return (
+    <Tooltip multiline maw={320} label="Approves the task and opens a new session on one of your PCs that works on it only. No loop is involved.">
+      <Button size="xs" leftSection={<IconPlayerPlay size={14} />} loading={busy} disabled={disabled} onClick={onClick}>
+        Approve & start
+      </Button>
+    </Tooltip>
+  );
+}
+
 /** A cheaper way to do a task: the idea, and one button that takes the task's effort down and puts the plan in it. */
 function SavingCard({
   change,
   message,
   thread,
   project,
+  taskStatus,
   onChanged,
 }: {
   change: ChatSavingChange;
   message: ChatMessage;
   thread: ChatThread;
   project: string;
+  taskStatus: TaskStatuses;
   onChanged: () => void;
 }) {
-  const [busy, setBusy] = useState(false);
-  const pick = async () => {
-    setBusy(true);
+  const [busy, setBusy] = useState<'apply' | 'start' | null>(null);
+  const status = change.key ? taskStatus[change.key] : undefined;
+  const pick = async (action: 'apply' | 'start') => {
+    setBusy(action);
     try {
-      await api.actOnChatChange({ project, thread: thread.id, message: message.id, change: change.id, action: 'apply' });
-      notifySuccess(`${change.key} is now an effort ${change.to}, done the cheaper way`);
+      const res = await api.actOnChatChange({ project, thread: thread.id, message: message.id, change: change.id, action });
+      if (action === 'start') notifyStart(res, false);
+      else notifySuccess(`${change.key} is now an effort ${change.to}, done the cheaper way`);
       onChanged();
     } catch (e) {
       notifyError(e, 'Couldn’t switch to this plan');
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
   const picked = change.status === 'applied';
@@ -533,23 +573,25 @@ function SavingCard({
             {change.key}
           </Badge>
         )}
+        <TaskStatusBadge status={status} />
         {change.status !== 'proposed' && <EffortChange from={change.from} to={change.to} />}
       </Group>
       <Text size="sm" mt={4} style={{ whiteSpace: 'pre-wrap' }}>
         {change.idea}
       </Text>
       {change.status === 'proposed' && (
-        <Group justify="flex-end" mt="xs">
+        <Group justify="flex-end" mt="xs" gap="xs">
           <Button
             size="xs"
             variant="default"
-            loading={busy}
-            disabled={!change.key}
-            onClick={() => void pick()}
+            loading={busy === 'apply'}
+            disabled={!change.key || !!busy}
+            onClick={() => void pick('apply')}
             rightSection={<EffortChange from={change.from} to={change.to} />}
           >
             Do it this way
           </Button>
+          {canStartTask(status) && <ApproveStart busy={busy === 'start'} disabled={!!busy} onClick={() => void pick('start')} />}
         </Group>
       )}
     </Paper>
@@ -562,21 +604,24 @@ function ChangeCard({
   message,
   thread,
   project,
+  taskStatus,
   onChanged,
 }: {
   change: Exclude<ChatChange, ChatSavingChange>;
   message: ChatMessage;
   thread: ChatThread;
   project: string;
+  taskStatus: TaskStatuses;
   onChanged: () => void;
 }) {
-  const [busy, setBusy] = useState<'apply' | 'dismiss' | null>(null);
+  const [busy, setBusy] = useState<'apply' | 'dismiss' | 'start' | null>(null);
   const counts = useMemo(() => (change.kind === 'loop-instructions' ? loopDiffCounts(change) : null), [change]);
-  const act = async (action: 'apply' | 'dismiss') => {
+  const act = async (action: 'apply' | 'dismiss' | 'start') => {
     setBusy(action);
     try {
       const res = await api.actOnChatChange({ project, thread: thread.id, message: message.id, change: change.id, action });
-      if (action === 'apply') {
+      if (action === 'start') notifyStart(res, change.status === 'applied');
+      else if (action === 'apply') {
         const c = res.change as typeof change;
         notifySuccess(
           c.kind === 'store'
@@ -594,11 +639,15 @@ function ChangeCard({
       }
       onChanged();
     } catch (e) {
-      notifyError(e, action === 'apply' ? 'Couldn’t apply the change' : 'Couldn’t dismiss the change');
+      notifyError(e, action === 'start' ? 'Couldn’t start the task' : action === 'apply' ? 'Couldn’t apply the change' : 'Couldn’t dismiss the change');
     } finally {
       setBusy(null);
     }
   };
+  const cardTask = chatChangeTask(change);
+  const status = cardTask ? taskStatus[cardTask] : undefined;
+  // Tasks go on the board as the answer comes: one still waiting to be worked on can be started from here.
+  const startable = change.kind === 'task' && change.status === 'applied' && !!change.created && canStartTask(status);
   // An applied task change shows the task it made or changed, as a tag that opens it; a loop's shows when.
   const taskKey =
     change.status === 'applied'
@@ -683,6 +732,7 @@ function ChangeCard({
                   </Badge>
                 </Tooltip>
               )}
+              <TaskStatusBadge status={status} />
             </Group>
           </Accordion.Control>
           <Accordion.Panel>
@@ -701,21 +751,29 @@ function ChangeCard({
                   <Button size="xs" variant="subtle" color="gray" loading={busy === 'dismiss'} disabled={!!busy} onClick={() => void act('dismiss')}>
                     Dismiss
                   </Button>
-                  <Button size="xs" loading={busy === 'apply'} disabled={!!busy} onClick={() => void act('apply')}>
+                  <Button size="xs" variant={change.kind === 'task' && !change.key ? 'default' : 'filled'} loading={busy === 'apply'} disabled={!!busy} onClick={() => void act('apply')}>
                     {change.kind === 'task' && !change.key ? 'Add task' : change.kind === 'connector' ? 'Add it' : 'Apply'}
                   </Button>
+                  {change.kind === 'task' && !change.key && <ApproveStart busy={busy === 'start'} disabled={!!busy} onClick={() => void act('start')} />}
                 </Group>
               )}
             </Stack>
           </Accordion.Panel>
         </Accordion.Item>
       </Accordion>
+      {startable && (
+        <Group justify="flex-end" px="md" pb="sm">
+          <ApproveStart busy={busy === 'start'} disabled={!!busy} onClick={() => void act('start')} />
+        </Group>
+      )}
     </Paper>
   );
 }
 
 /** What the thread's question handlers do: the page passes them down. */
 interface ThreadActions {
+  /** Each card's task's status now, by key. */
+  taskStatus: TaskStatuses;
   onChanged: () => void;
   /** Rewrites a question; resolves true when it went. */
   onEdit: (message: ChatMessage, text: string) => Promise<boolean>;
@@ -925,9 +983,9 @@ function Bubble({
         <AllChanges message={message} thread={thread} project={project} onChanged={actions.onChanged} />
         {message.changes?.map((c) =>
           c.kind === 'saving' ? (
-            <SavingCard key={c.id} change={c} message={message} thread={thread} project={project} onChanged={actions.onChanged} />
+            <SavingCard key={c.id} change={c} message={message} thread={thread} project={project} taskStatus={actions.taskStatus} onChanged={actions.onChanged} />
           ) : (
-            <ChangeCard key={c.id} change={c} message={message} thread={thread} project={project} onChanged={actions.onChanged} />
+            <ChangeCard key={c.id} change={c} message={message} thread={thread} project={project} taskStatus={actions.taskStatus} onChanged={actions.onChanged} />
           ),
         )}
         <AllChanges message={message} thread={thread} project={project} onChanged={actions.onChanged} />
@@ -1359,6 +1417,7 @@ export function ChatPage() {
 
   const stay = (id: string) => setLeaving(({ [id]: _back, ...rest }) => rest);
   const actions: ThreadActions = {
+    taskStatus: data?.taskStatus ?? {},
     onChanged: refresh,
     onEdit: async (message, text) => {
       if (!project || !thread) return false;

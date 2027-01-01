@@ -18,6 +18,7 @@ import {
   CHAT_STOPPED,
   CHAT_WHERE,
   chatChanges,
+  chatChangeTask,
   chatChangesIn,
   chatCapabilityOn,
   chatWaiting,
@@ -88,6 +89,7 @@ import { withInstructions } from './loops';
 import { createConnectorInstall } from './connectors';
 import { reviewerRunsOn } from './subscriptions';
 import { projectOf, taskProjectId } from './taskProjects';
+import { startInOwnSession } from './taskStart';
 import { addOwnerTask, applyInput, projectTasks, taskId, type Who } from './tasks';
 
 /** A question of CHAT_LIMITS.questionLength in any script, as JSON. */
@@ -726,9 +728,23 @@ async function applyChange(ctx: Ctx, project: string, change: ChatChange, at: st
   return applyTaskChange(ctx, project, change, at);
 }
 
+/** Starts a task approved in the chat, as Start task on its page does: the PC asked, or why none was. */
+async function startApproved(ctx: Ctx, project: string, key: string | null, by: string): Promise<{ started?: string; notStarted?: string }> {
+  try {
+    const task = key ? await ctx.store.getTask(taskId(project, key)) : null;
+    if (!task) throw new HttpError(404, `${key ?? 'The task'} is gone`);
+    // Its page asks before a second session goes on a task; here it's left alone.
+    if (task.status === 'doing') throw new HttpError(409, `${task.key} is in progress already: its page can start another session on it`);
+    return { started: (await startInOwnSession(ctx, task, by)).start.machine };
+  } catch (e) {
+    if (!(e instanceof HttpError)) console.error(`Starting ${key} from the chat failed: ${(e as Error).message}`);
+    return { notStarted: e instanceof HttpError ? e.message : 'Something went wrong: try Start task on its page' };
+  }
+}
+
 /**
  * POST /api/v1/chat/change {"project","thread","message","change","action"}: the person applies or dismisses a proposed change,
- * or with change "*" all those still proposed on the message (each that can't be is said, and stays proposed).
+ * or approves and starts its task (one the chat added by itself too), or with change "*" all those still proposed on the message (each that can't be is said, and stays proposed).
  */
 export const actOnChatChange: Handler = async (req, ctx) => {
   const owner = requireOwnerWrite(req, ctx);
@@ -738,7 +754,7 @@ export const actOnChatChange: Handler = async (req, ctx) => {
     thread: str(raw, 'thread', 64),
     message: str(raw, 'message', 64),
     change: str(raw, 'change', 64),
-    action: raw.action === 'apply' || raw.action === 'dismiss' ? raw.action : (() => { throw new HttpError(400, 'action must be apply or dismiss'); })(),
+    action: raw.action === 'apply' || raw.action === 'dismiss' || raw.action === 'start' ? raw.action : (() => { throw new HttpError(400, 'action must be apply, dismiss or start'); })(),
   };
   const found = await projectOf(ctx, input.project);
   const thread = threadOr404(found, input.thread);
@@ -746,14 +762,22 @@ export const actOnChatChange: Handler = async (req, ctx) => {
   const all = input.change === CHAT_ALL_CHANGES;
   const picked = all ? (message?.changes ?? []).filter((c) => c.status === 'proposed' && c.kind !== 'saving') : (message?.changes ?? []).filter((c) => c.id === input.change);
   if (!message || (!all && !picked.length)) throw new HttpError(404, 'No such change in this chat');
-  if (!all && picked[0]!.status !== 'proposed') throw new HttpError(409, `This change was ${picked[0]!.status} already`);
+  const starting = input.action === 'start';
+  if (starting && (all || (picked[0]!.kind !== 'task' && picked[0]!.kind !== 'saving'))) throw new HttpError(400, 'Only a task can be started, one at a time');
+  // A task the chat added by itself is applied already: it only starts.
+  const applied = starting && picked[0]!.status === 'applied';
+  if (!all && !applied && picked[0]!.status !== 'proposed') throw new HttpError(409, `This change was ${picked[0]!.status} already`);
   const at = ctx.now().toISOString();
   const done: ChatChange[] = [];
   const failed: NonNullable<ChatChangeResponse['failed']> = [];
   // One after another: a task made by one may be what the next changes.
   for (const change of picked) {
     let created: string | null = null;
-    if (input.action === 'apply') {
+    if (applied) {
+      done.push(change);
+      continue;
+    }
+    if (input.action !== 'dismiss') {
       try {
         created = await applyChange(ctx, found.project, change, at, owner.login);
       } catch (e) {
@@ -764,8 +788,12 @@ export const actOnChatChange: Handler = async (req, ctx) => {
     }
     const install = installMade.get(change.id);
     installMade.delete(change.id);
-    done.push({ ...change, status: input.action === 'apply' ? 'applied' : 'dismissed', doneAt: at, doneBy: owner.login, ...(created ? { created } : {}), ...(install ? { install } : {}) } as ChatChange);
+    done.push({ ...change, status: input.action === 'dismiss' ? 'dismissed' : 'applied', doneAt: at, doneBy: owner.login, ...(created ? { created } : {}), ...(install ? { install } : {}) } as ChatChange);
   }
+  const startKey = starting ? chatChangeTask(done[0]!) : null;
+  const start = starting ? await startApproved(ctx, found.project, startKey, owner.login) : {};
+  // Every card of the task says it's started.
+  const marked = (c: ChatChange): ChatChange => (start.started && c.status === 'applied' && chatChangeTask(c) === startKey ? { ...c, started: start.started } : c);
   // A task just added gives its cheaper ways their key; one way picked, the task's others are off.
   const after = (c: ChatChange): ChatChange => {
     const acted = done.find((d) => d.id === c.id);
@@ -776,10 +804,10 @@ export const actOnChatChange: Handler = async (req, ctx) => {
   };
   const next: ChatThread = {
     ...thread,
-    messages: thread.messages.map((m) => (m.id === message.id ? { ...m, changes: m.changes!.map(after) } : m)),
+    messages: thread.messages.map((m) => (m.id === message.id ? { ...m, changes: m.changes!.map((c) => marked(after(c))) } : m)),
   };
   if (done.length) await ctx.store.putTaskProject(withThread(found, next));
-  return ok({ thread: next, change: done.at(-1) ?? null, ...(all ? { done, failed } : {}) } satisfies ChatChangeResponse);
+  return ok({ thread: next, change: done.length ? marked(done.at(-1)!) : null, ...(all ? { done, failed } : {}), ...(start.notStarted ? { notStarted: start.notStarted } : {}) } satisfies ChatChangeResponse);
 };
 
 // ---- The cloud ----
@@ -886,6 +914,17 @@ export const chatCloud = {
   },
 };
 
+/** The status now of the tasks on the threads' cards, by key. Best effort: without it the cards only lack their badge. */
+async function cardTasks(ctx: Ctx, project: string, threads: ChatThread[]): Promise<NonNullable<ChatResponse['taskStatus']>> {
+  const keys = new Set(threads.flatMap((t) => t.messages.flatMap((m) => (m.changes ?? []).map(chatChangeTask))).filter((k) => k !== null));
+  try {
+    return Object.fromEntries((await ctx.store.getTaskSummaries([...keys].map((k) => taskId(project, k)))).map((t) => [t.key, t.status]));
+  } catch (e) {
+    console.error(`Reading the chat's tasks failed: ${(e as Error).message}`);
+    return {};
+  }
+}
+
 /** GET /api/v1/chat?project=: the project's threads; with no project, only the projects. */
 export const listChats: Handler = async (req, ctx) => {
   requireOwner(req, ctx);
@@ -897,7 +936,7 @@ export const listChats: Handler = async (req, ctx) => {
   const p = await projectOf(ctx, name);
   const now = ctx.now().getTime();
   const threads = (p.chats ?? []).map((t) => settle(t, now));
-  return ok({ project: p.project, threads, projects, cloud, settings } satisfies ChatResponse);
+  return ok({ project: p.project, threads, projects, cloud, settings, taskStatus: await cardTasks(ctx, p.project, threads) } satisfies ChatResponse);
 };
 
 interface Dispatched {
@@ -1415,7 +1454,7 @@ const CLOUD_RULES = RULES.replace(
 /** How the person gets a task going: without it the chat gave them messages to paste into sessions. */
 const START_RULE =
   `- The person can start a task themselves: "Start task" on the task's page (its badge opens it) opens a new session on one of their PCs that does ` +
-  `that task and nothing else, with no loop involved. So when an open task should be worked on now, name it by its tag and say to press Start task. Don't tell ` +
+  `that task and nothing else, with no loop involved. So when an open task should be worked on now, name it by its tag and say to press Start task. A task you add, and a cheaper way you offer, has "Approve & start" on its card under your answer, which does the same: say to press that one. Don't tell ` +
   `them to paste a message into a session, or write one for them to paste, for work a task covers: if the task lacks something the session needs, that ` +
   `belongs in the task. If a session or loop is on it already, say so instead: starting it again would have two doing the same work. You can't press it ` +
   `yourself, and adding or changing a task doesn't start it. If the button is off, it says why.`;
@@ -1435,7 +1474,7 @@ const changesNote = (m: ChatMessage) =>
       if (c.kind === 'saving') {
         return `\n(You offered a cheaper way for ${c.key ? `[[task:${c.key}]]` : `"${c.taskTitle}"`}, "${c.title}", effort ${c.from} to ${c.to}: ${c.status === 'applied' ? 'the person picked it, and the task says so' : 'not picked'}.)`;
       }
-      const what = c.kind === 'store' ? `a ${c.title}` : c.kind === 'connector' ? `adding ${c.title}${c.project ? ` to ${c.project}` : ' for every session'}` : c.kind === 'loop-instructions' ? `new instructions for [[loop:${c.loop}]]` : c.key ? `a change to [[task:${c.key}]]${c.fields.points ? `, its effort from ${c.before?.points ?? 'none'} to ${c.fields.points}` : ''}` : `a new task, "${c.title}"${c.fields.points ? `, effort ${c.fields.points}` : ''}${c.created ? ` (now [[task:${c.created}]])` : ''}`;
+      const what = c.kind === 'store' ? `a ${c.title}` : c.kind === 'connector' ? `adding ${c.title}${c.project ? ` to ${c.project}` : ' for every session'}` : c.kind === 'loop-instructions' ? `new instructions for [[loop:${c.loop}]]` : c.key ? `a change to [[task:${c.key}]]${c.fields.points ? `, its effort from ${c.before?.points ?? 'none'} to ${c.fields.points}` : ''}` : `a new task, "${c.title}"${c.fields.points ? `, effort ${c.fields.points}` : ''}${c.created ? ` (now [[task:${c.created}]])` : ''}${c.started ? ', started by the person in a session of its own' : ''}`;
       return `\n(You proposed ${what}: ${c.status === 'proposed' ? 'not applied yet' : c.status}.)`;
     })
     .join('');
