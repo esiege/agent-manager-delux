@@ -17,6 +17,7 @@ import {
   taskSearchText,
   taskKeyOf,
   taskPointsOf,
+  taskWeight,
   type AgentView,
   type Loop,
   type TaskFeedback,
@@ -87,6 +88,10 @@ export interface ProjectSummary {
   name: string;
   total: number;
   counts: Record<TaskStatus, number>;
+  /** The same by effort: each status's points. */
+  points: Record<TaskStatus, number>;
+  /** Tasks not dropped that have no points, so `points` leaves them out. */
+  unestimated: number;
   /** Done out of everything not dropped, 0 to 1. */
   progress: number;
   /** The latest change to any of its tasks. */
@@ -200,10 +205,14 @@ export function summarizeProjects(tasks: readonly TaskSummary[], on: Map<string,
       const list = all.filter(inWindow);
       const counts = countTasks(list);
       const counted = list.length - counts.dropped;
+      const points = countTasks([]);
+      for (const t of list) points[t.status] += taskWeight(t, 'points');
       return {
         name: all[0]!.project,
         total: list.length,
         counts,
+        points,
+        unestimated: list.filter((t) => t.status !== 'dropped' && !t.points).length,
         progress: counted ? counts.done / counted : 0,
         updatedAt: all.reduce((m, t) => (t.updatedAt > m ? t.updatedAt : m), ''),
         live: all.filter(isLive).length,

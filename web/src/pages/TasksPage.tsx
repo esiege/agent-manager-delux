@@ -39,7 +39,6 @@ import {
   Highlight,
   Menu,
   Paper,
-  Progress,
   SegmentedControl,
   Select,
   Stack,
@@ -123,56 +122,81 @@ const fold = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
 
 // ---- Projects ----
 
-/** How far the project picked in the header has got (or all of them, in Metrics): its tasks of all time, or with `periodText`, only those touched in that period (summarizeProjects). */
-function ProjectBar({ project, periodText }: { project: ProjectSummary; periodText?: string }) {
-  const { counts } = project;
-  const counted = project.total - counts.dropped;
-  const pct = (n: number) => (counted ? (n / counted) * 100 : 0);
-  const parts = (['done', 'doing', 'blocked', 'hold', 'new'] as const).filter((s) => counts[s] > 0);
-  const done = `${Math.floor(project.progress * 100)}% done`;
+/** How far the project picked in the header has got (or all of them, in Metrics): its tasks of all time, or with `periodText`, only those touched in that period (summarizeProjects). By effort points, or one each. */
+function ProjectBar({ project, measure, periodText }: { project: ProjectSummary; measure: TaskMeasure; periodText?: string }) {
+  const inPoints = measure === 'points';
+  const counts = inPoints ? project.points : project.counts;
+  const counted = TASK_STATUSES.reduce((sum, s) => sum + (s === 'dropped' ? 0 : counts[s]), 0);
+  const tasks = project.total - project.counts.dropped;
+  const percent = counted ? Math.floor((counts.done / counted) * 100) : 0;
+  const done = `${percent}% done`;
+  const unit = inPoints ? ' pts' : '';
+  // In the board's order and by its columns: what's on hold is among the new, what's blocked among those in progress.
+  const parts = [
+    { id: 'new', label: 'new', count: counts.new + counts.hold, inner: counts.hold, innerLabel: 'on hold', innerColor: TASK_COLOR.hold },
+    { id: 'doing', label: 'in progress', count: counts.doing + counts.blocked, inner: counts.blocked, innerLabel: 'blocked', innerColor: TASK_COLOR.blocked },
+    { id: 'done', label: 'done', count: counts.done, inner: 0, innerLabel: '', innerColor: '' },
+  ] as const;
+  const fill = (color: string) => `var(--mantine-color-${color}-filled)`;
   return (
     <section className="am-task-progress" aria-label={`${project.name}: ${done}`}>
-      <Group gap="4px var(--mantine-spacing-md)" mb={8}>
-        {counted === 0 ? (
-          <Text size="sm" c="dimmed">
-            {periodText ? `Nothing in the last ${periodText}` : 'No tasks yet: add the first with New task'}
-          </Text>
-        ) : (
-          <>
-            <Text fw={700}>{done}</Text>
-            {parts.map((s) => (
-              <Text key={s} size="sm" c="dimmed" className="am-task-progress-part">
-                <span className="am-task-progress-dot" style={s === 'new' ? undefined : { background: `var(--mantine-color-${TASK_COLOR[s]}-filled)` }} aria-hidden />
-                {counts[s].toLocaleString()} {TASK_STATUS_LABEL[s].toLowerCase()}
+      {counted === 0 ? (
+        <Text size="sm" c="dimmed" mb={8}>
+          {tasks > 0
+            ? `${plural(tasks, 'task')} here, none with points yet: switch to Tasks to count them.`
+            : periodText
+              ? `Nothing in the last ${periodText}`
+              : 'No tasks yet: add the first with New task'}
+        </Text>
+      ) : (
+        <div className="am-task-progress-legend">
+          {parts.map((p) => (
+            <div key={p.id} className="am-task-progress-group">
+              <Text size="sm" c="dimmed" className="am-task-progress-part">
+                <span className="am-task-progress-dot" style={{ background: fill(TASK_COLOR[p.id]) }} aria-hidden />
+                {p.id === 'done' ? `${p.count.toLocaleString()} of ${counted.toLocaleString()}${unit} done` : `${p.count.toLocaleString()}${unit} ${p.label}`}
               </Text>
-            ))}
-            <Text size="sm" c="dimmed" ml="auto">
-              {periodText ? (
-                <Tooltip label={`Tasks added, started, finished or changed in the last ${periodText}, and ones being worked on now, by where they are now`} multiline maw={300} openDelay={400}>
-                  <span>
-                    {plural(counted, 'task')} in the last {periodText}
-                  </span>
-                </Tooltip>
-              ) : (
-                plural(counted, 'task')
+              {p.inner > 0 && (
+                <Text size="sm" c="dimmed" className="am-task-progress-part">
+                  <span className="am-task-progress-dot" style={{ background: fill(p.innerColor) }} aria-hidden />
+                  {p.inner.toLocaleString()}
+                  {unit} {p.innerLabel}
+                </Text>
               )}
-            </Text>
-          </>
-        )}
-        {project.live > 0 && (
-          <Text size="sm" c="dimmed" className="am-task-progress-part">
-            <span className="am-task-live-dot" aria-hidden />
-            {project.live.toLocaleString()} being worked on now
-          </Text>
-        )}
-      </Group>
-      <Progress.Root size={12} radius="xl" aria-hidden>
-        {parts
-          .filter((s) => s !== 'new')
-          .map((s) => (
-            <Progress.Section key={s} value={pct(counts[s])} color={TASK_COLOR[s]} />
+              {p.id === 'doing' && project.live > 0 && (
+                <Text size="sm" c="dimmed" className="am-task-progress-part">
+                  <span className="am-task-live-dot" aria-hidden />
+                  {plural(project.live, 'task')} being worked on now
+                </Text>
+              )}
+              {p.id === 'done' && inPoints && project.unestimated > 0 && (
+                <Tooltip label="Tasks with no effort points aren't in the bar. Switch to Tasks to count every task as one." multiline maw={300} openDelay={400}>
+                  <Text size="sm" c="dimmed">
+                    {plural(project.unestimated, 'task')} without points
+                  </Text>
+                </Tooltip>
+              )}
+              {p.id === 'done' && periodText && (
+                <Tooltip label={`Tasks added, started, finished or changed in the last ${periodText}, and ones being worked on now, by where they are now`} multiline maw={300} openDelay={400}>
+                  <Text size="sm" c="dimmed">
+                    last {periodText}
+                  </Text>
+                </Tooltip>
+              )}
+              {p.id === 'done' && <Text fw={700}>{percent}%</Text>}
+            </div>
           ))}
-      </Progress.Root>
+        </div>
+      )}
+      <div className="am-task-progress-bar" aria-hidden>
+        {parts
+          .filter((p) => p.count > 0)
+          .map((p) => (
+            <div key={p.id} className="am-task-progress-segment" style={{ flexGrow: p.count, background: fill(TASK_COLOR[p.id]) }}>
+              {p.inner > 0 && <div className="am-task-progress-inner" style={{ width: `${(p.inner / p.count) * 100}%`, background: fill(p.innerColor) }} />}
+            </div>
+          ))}
+      </div>
     </section>
   );
 }
@@ -550,14 +574,22 @@ function Column({
 
 /** Every project's tasks together, as one tile: the Metrics view's default. */
 function allProjectsSummary(projects: ProjectSummary[]): ProjectSummary {
-  const counts = { new: 0, doing: 0, blocked: 0, hold: 0, done: 0, dropped: 0 } as Record<TaskStatus, number>;
-  for (const p of projects) for (const s of TASK_STATUSES) counts[s] += p.counts[s];
+  const counts = countTasks([]);
+  const points = countTasks([]);
+  for (const p of projects) {
+    for (const s of TASK_STATUSES) {
+      counts[s] += p.counts[s];
+      points[s] += p.points[s];
+    }
+  }
   const total = projects.reduce((sum, p) => sum + p.total, 0);
   const counted = total - counts.dropped;
   return {
     name: 'All projects',
     total,
     counts,
+    points,
+    unestimated: projects.reduce((sum, p) => sum + p.unestimated, 0),
     progress: counted ? counts.done / counted : 0,
     updatedAt: projects[0]?.updatedAt ?? '',
     live: projects.reduce((sum, p) => sum + p.live, 0),
@@ -651,7 +683,7 @@ export function TasksPage() {
     const spelled = spelledAs(wanted, names);
     const empty = (spelled && data && !names.includes(spelled) && !names.some((n) => fold(n) === fold(spelled)) ? [...names, spelled] : names)
       .slice(have.length)
-      .map((name): ProjectSummary => ({ name, total: 0, counts: countTasks([]), progress: 0, updatedAt: '', live: 0 }));
+      .map((name): ProjectSummary => ({ name, total: 0, counts: countTasks([]), points: countTasks([]), unestimated: 0, progress: 0, updatedAt: '', live: 0 }));
     return [...have, ...empty];
   }, [tasks, on, periodWindow, known, wanted, data]);
 
@@ -871,17 +903,15 @@ export function TasksPage() {
     <>
       <PageHeader title="Tasks">
         <UpdatedAgo updatedAt={updatedAt} error={error} />
-        {metricsView && (
-          <SegmentedControl
-            aria-label="Count"
-            value={measure}
-            onChange={(v) => update({ measure: v === 'tasks' ? 'tasks' : null })}
-            data={[
-              { value: 'points', label: 'Points' },
-              { value: 'tasks', label: 'Tasks' },
-            ]}
-          />
-        )}
+        <SegmentedControl
+          aria-label="Count"
+          value={measure}
+          onChange={(v) => update({ measure: v === 'tasks' ? 'tasks' : null })}
+          data={[
+            { value: 'points', label: 'Points' },
+            { value: 'tasks', label: 'Tasks' },
+          ]}
+        />
         {metricsView && (
           <TaskPeriodPicker period={period} onChange={(v) => update({ period: v === DEFAULT_TASK_PERIOD ? null : v })} />
         )}
@@ -932,7 +962,7 @@ export function TasksPage() {
         </EmptyState>
       ) : (
         <>
-          <ProjectBar project={project ?? allProjects} periodText={shownPeriod?.text} />
+          <ProjectBar project={project ?? allProjects} measure={measure} periodText={shownPeriod?.text} />
 
           <FilterBar activeCount={activeFilters}>
             <DebouncedTextInput

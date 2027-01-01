@@ -115,6 +115,11 @@ describe('the board', () => {
     expect(p!.progress).toBeCloseTo(2 / 7);
   });
 
+  it("adds up each status's points, and counts the tasks without any", () => {
+    const sized = [task('T-1', 'done', { points: 5 }), task('T-2', 'blocked', { points: 3 }), task('T-3', 'blocked', { points: 2 }), task('T-4', 'new'), task('T-5', 'dropped')];
+    expect(summarizeProjects(sized, on)[0]).toMatchObject({ points: { new: 0, doing: 0, blocked: 5, hold: 0, done: 5, dropped: 0 }, unestimated: 1 });
+  });
+
   it("counts a period's tasks only: added, started, finished or changed in it, or worked on now", () => {
     const window = { since: Date.parse('2026-12-03T00:00:00Z'), now: Date.parse('2026-12-05T12:00:00Z') };
     const more = [
