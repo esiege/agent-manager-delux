@@ -60,7 +60,7 @@ export const sendMessage: Handler = async (req, ctx) => {
   const now = ctx.now();
   const refused = whyNoMessages(agent, now);
   if (refused) throw new HttpError(409, refused);
-  const message = await queueMessage(ctx, agent, text, owner.login, `Message sent by ${owner.login}: ${preview(text)}`);
+  const message = await queueMessage(ctx, agent, text, owner.login, `Message sent by ${owner.login}: ${preview(text)}`, null, null, 'message');
   const res: SendMessageResponse = { message };
   return ok(res, 201);
 };
@@ -89,6 +89,8 @@ export async function queueMessage(
   activity: string,
   feedbackId: string | null = null,
   decision: PermissionDecision | null = null,
+  /** The page shows what the session does with it: until it's answered with agentctl (a comment), or with what the session says at the end (its own page). */
+  live: 'comment' | 'message' | null = null,
 ): Promise<AgentMessage> {
   const now = ctx.now();
   const at = now.toISOString();
@@ -106,6 +108,8 @@ export async function queueMessage(
     reason: null,
     ...(feedbackId ? { feedbackId } : {}),
     ...(decision ? { decision } : {}),
+    ...(live ? { live: true } : {}),
+    ...(live === 'message' ? { answer: null } : {}),
   };
   await ctx.store.putMessage(message);
   await ctx.store.addEvents([messageEvent(agent.id, activity, at)]);

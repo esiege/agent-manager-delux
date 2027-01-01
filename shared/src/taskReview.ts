@@ -133,6 +133,10 @@ export interface TaskProjectComment {
   repliedBy: string | null;
   /** Asked for from a review's suggestion: that review's id. */
   review?: string | null;
+  /** The message that took it to the session, for what it's doing with it (live.ts). */
+  messageId?: string;
+  /** The tags in the reply that the manager knows. */
+  refs?: import('./chat').ChatRef[];
 }
 
 /** A project's comments and reviews. Stored one per project. */

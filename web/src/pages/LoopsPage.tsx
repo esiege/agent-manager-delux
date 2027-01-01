@@ -82,6 +82,7 @@ import { NewLoopButton, PendingLoops } from '../components/NewLoop';
 import { PROJECT_LIST, projectChoices, useKnownProjects, withKnownProjects } from '../hooks/useKnownProjects';
 import { PermissionPrompts } from '../components/PermissionPrompts';
 import { PageHeader } from '../components/PageHeader';
+import { AgentAnswer, LiveReply, liveMessages } from '../components/LiveReply';
 import { useBlocked } from '../hooks/useBlocked';
 import { loopsWithBlocked } from '../lib/blocked';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
@@ -1535,7 +1536,8 @@ function commentEntries(comments: LoopComment[]): CommentEntry[] {
 const REVIEW_ASK = /^From the review of [^\n]*?, please do this:\s*/;
 const REVIEW_TAIL = /\s*Check it against the code first;[^\n]*$/;
 
-function CommentItem({ loop, c, inReview = false }: { loop: LoopView; c: LoopComment; inReview?: boolean }) {
+function CommentItem({ loop, c, inReview = false, onRefresh }: { loop: LoopView; c: LoopComment; inReview?: boolean; onRefresh: () => void }) {
+  const live = liveMessages([{ id: c.id, messageId: c.messageId, answered: Boolean(c.reply), sentAt: c.at }], Date.now()).get(c.id);
   const state = commentState(c);
   return (
     <div className="am-loop-comment">
@@ -1559,9 +1561,12 @@ function CommentItem({ loop, c, inReview = false }: { loop: LoopView; c: LoopCom
             </Text>
             <RelativeTime iso={c.repliedAt} size="xs" c="dimmed" />
           </Group>
-          <Text size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-            {c.reply}
-          </Text>
+          <AgentAnswer text={c.reply} refs={c.refs} project={loop.project ?? ''} />
+        </Box>
+      )}
+      {live && (
+        <Box mt={6}>
+          <LiveReply messageId={live} who={loop.agentName} project={loop.project ?? ''} onOver={onRefresh} />
         </Box>
       )}
     </div>
@@ -1569,7 +1574,7 @@ function CommentItem({ loop, c, inReview = false }: { loop: LoopView; c: LoopCom
 }
 
 /** The comments one review's suggestions asked for: one line, folded until it's opened. */
-function ReviewComments({ loop, review, comments }: { loop: LoopView; review: string; comments: LoopComment[] }) {
+function ReviewComments({ loop, review, comments, onRefresh }: { loop: LoopView; review: string; comments: LoopComment[]; onRefresh: () => void }) {
   const [open, setOpen] = useState(false);
   const answered = comments.filter((c) => c.reply).length;
   const all = answered === comments.length;
@@ -1593,7 +1598,7 @@ function ReviewComments({ loop, review, comments }: { loop: LoopView; review: st
       {open && (
         <Stack gap="sm" mt="xs">
           {comments.map((c) => (
-            <CommentItem key={c.id} loop={loop} c={c} inReview />
+            <CommentItem key={c.id} loop={loop} c={c} inReview onRefresh={onRefresh} />
           ))}
         </Stack>
       )}
@@ -1605,7 +1610,7 @@ function ReviewComments({ loop, review, comments }: { loop: LoopView; review: st
 const COMMENTS_PER_PAGE = 10;
 
 /** A loop's comments, newest first, in pages: the latest page opens first, and the box to write one is above them. */
-function Comments({ loop, onSend }: { loop: LoopView; onSend: (text: string) => Promise<void> }) {
+function Comments({ loop, onSend, onRefresh }: { loop: LoopView; onSend: (text: string) => Promise<void>; onRefresh: () => void }) {
   const [text, setText] = useDraft(`loop.comment.${loop.id}`);
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(1);
@@ -1655,7 +1660,7 @@ function Comments({ loop, onSend }: { loop: LoopView; onSend: (text: string) => 
         </Text>
       )}
       {entries.slice((shownPage - 1) * COMMENTS_PER_PAGE, shownPage * COMMENTS_PER_PAGE).map((e) =>
-        e.kind === 'one' ? <CommentItem key={e.comment.id} loop={loop} c={e.comment} /> : <ReviewComments key={`review-${e.review}`} loop={loop} review={e.review} comments={e.comments} />,
+        e.kind === 'one' ? <CommentItem key={e.comment.id} loop={loop} c={e.comment} onRefresh={onRefresh} /> : <ReviewComments key={`review-${e.review}`} loop={loop} review={e.review} comments={e.comments} onRefresh={onRefresh} />,
       )}
       {pages > 1 && <Pagination size="sm" total={pages} value={shownPage} onChange={setPage} aria-label="Pages of comments" />}
       {loop.comments.length >= LIMITS.loopCommentsKept && (
@@ -3019,7 +3024,7 @@ function LoopCard({ loop, loops, asks, now, open, all, onChanged }: { loop: Loop
           <Instructions loop={loop} onSave={(text) => change({ instructions: text }, 'Instructions saved: the agent gets them at its next run', true).catch(() => {})} />
         </Tabs.Panel>
         <Tabs.Panel value="comments" pt="sm">
-          <Comments loop={loop} onSend={comment} />
+          <Comments loop={loop} onSend={comment} onRefresh={onChanged} />
         </Tabs.Panel>
         <Tabs.Panel value="runs" pt="sm">
           <LoopContextLine loop={loop} />

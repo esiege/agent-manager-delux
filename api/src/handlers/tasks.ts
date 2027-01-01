@@ -71,6 +71,7 @@ import {
   type TokenBreakdown,
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwnerOrKey, requireOwnerWrite } from '../auth';
+import { TAGS_NOTE, endLive, refsIn } from './live';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler, type Req } from '../http';
 import { dropMedia, receiveFile, serveMedia } from './feedback';
 import { linkCitedNotes } from './feedbackTasks';
@@ -988,9 +989,9 @@ export async function startTaskForStory(ctx: Ctx, agent: Agent, at: string, orig
     }
     const waiting = openTaskComments(task.comments).filter((c) => !c.deliveredAt);
     if (waiting.length && !(await whyCantTake(ctx, agent, new Date(at)))) {
-      await queueMessage(ctx, agent, commentMessage(task, waiting, origin), waiting[0]!.from, `Comments on the task ${task.key} handed over`);
+      const message = await queueMessage(ctx, agent, commentMessage(task, waiting, origin), waiting[0]!.from, `Comments on the task ${task.key} handed over`, null, null, 'comment');
       const ids = new Set(waiting.map((c) => c.id));
-      task = withComments(task, (task.comments ?? []).map((c) => (ids.has(c.id) ? { ...c, sentTo: agent.id, sentToName: agent.name, deliveredAt: at } : c)));
+      task = withComments(task, (task.comments ?? []).map((c) => (ids.has(c.id) ? { ...c, sentTo: agent.id, sentToName: agent.name, deliveredAt: at, messageId: message.id } : c)));
       changed = true;
     }
     if (changed) await ctx.store.putTask(task);
@@ -1139,7 +1140,7 @@ function commentMessage(task: Task, comments: TaskComment[], origin: string): st
     `${comments.length > 1 ? 'Comments' : 'A comment'} from ${who} on the task ${task.key} "${task.title}" in ${task.project}`,
     ` (Agent Manager Delux, Tasks tab: ${taskPage(origin, task.project, task.key)}):\n\n${texts}\n\n`,
     `Act on it if it asks for something: do the work, or change the task (agentctl tasks edit|start|done|block ${task.key}${game}). `,
-    `Then answer it, even if only to say what you did or will do: agentctl tasks reply ${task.key} "<your answer>"${game}`,
+    `Then answer it, even if only to say what you did or will do: agentctl tasks reply ${task.key} "<your answer>"${game}\n${TAGS_NOTE}`,
   ].join('');
 }
 
@@ -1184,6 +1185,8 @@ export const commentOnTask: Handler = async (req, ctx) => {
   let comment: TaskComment;
   let next: Task;
   let delivery: string;
+  /** The messages an agent's comment answers. */
+  let answers: (string | undefined)[] = [];
 
   if (owner) {
     comment = { ...base, from: owner.login, byAgent: false, agentId: null };
@@ -1205,8 +1208,8 @@ export const commentOnTask: Handler = async (req, ctx) => {
       }
     }
     if (to) {
-      await queueMessage(ctx, to, commentMessage(task, [comment], publicOrigin(req, ctx.env)), owner.login, `Comment on the task ${task.key} by ${owner.login}`);
-      comment = { ...comment, sentTo: to.id, sentToName: to.name, deliveredAt: at };
+      const message = await queueMessage(ctx, to, commentMessage(task, [comment], publicOrigin(req, ctx.env)), owner.login, `Comment on the task ${task.key} by ${owner.login}`, null, null, 'comment');
+      comment = { ...comment, sentTo: to.id, sentToName: to.name, deliveredAt: at, messageId: message.id };
       delivery = `Sent to ${to.name} on ${to.machine}`;
     } else {
       delivery = `Waits for an agent (${why ?? `no session of ${task.project} is running`}). The next session that starts a story with ${task.key} gets it.`;
@@ -1214,13 +1217,16 @@ export const commentOnTask: Handler = async (req, ctx) => {
     next = withComments({ ...task, updatedAt: at }, [...comments, comment]);
   } else {
     const who = from!.who;
-    comment = { ...base, from: who.by, byAgent: true, agentId: who.agentId };
+    const refs = await refsIn(ctx, task.project, base.text);
+    comment = { ...base, from: who.by, byAgent: true, agentId: who.agentId, ...(refs.length ? { refs } : {}) };
+    answers = openTaskComments(comments).map((c) => c.messageId);
     const open = new Set(openTaskComments(comments).map((c) => c.id));
     const answered = comments.map((c) => (open.has(c.id) ? { ...c, answeredAt: at, answeredBy: who.by, deliveredAt: c.deliveredAt ?? at } : c));
     next = withComments({ ...task, updatedAt: at }, [...answered, comment]);
     delivery = open.size ? `Answered the person's ${open.size === 1 ? 'comment' : `${open.size} comments`}` : 'Added to the task';
   }
   await ctx.store.putTask(next);
+  await endLive(ctx, answers);
   const body: TaskCommentResponse = { task: next, comment, delivery };
   return ok(body, 201);
 };

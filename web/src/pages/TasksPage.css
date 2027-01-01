@@ -265,8 +265,6 @@
 
 /* Comments: yours on the right, agents' on the left, like a conversation. */
 .am-task-comments {
-  max-height: 420px;
-  overflow-y: auto;
   padding: 2px;
 }
 
@@ -407,7 +405,9 @@ button.am-tm-name:focus-visible {
 }
 
 /* On a task's own page the conversation has room to grow before it scrolls. */
-.am-task-page .am-task-comments {
+.am-task-page .am-chat-scroll {
+  height: auto;
+  min-height: 0;
   max-height: 60vh;
 }
 

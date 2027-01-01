@@ -888,6 +888,11 @@ export interface AgentMessage {
    * project's folder to answer it (agentctl chat-run) instead of posting `text` into a session.
    */
   chat?: import('./chat').ChatMessageOrder | null;
+  /** The page shows what the session does with it (live.ts) until it's answered or its turn is over. */
+  live?: boolean;
+  /** For a message from the session's page: what the session said at the end of its turn, and the tags in it. */
+  answer?: string | null;
+  answerRefs?: import('./chat').ChatRef[];
 }
 
 /** POST /api/v1/messages, as the owner. */
@@ -2315,6 +2320,10 @@ export interface LoopComment {
   problem?: LoopReviewProblem | null;
   /** Asked for from one of a review's suggestions: that review's id. A review's comments show folded into one line. */
   review?: string | null;
+  /** The message that took it to the session, for what it's doing with it (live.ts). */
+  messageId?: string;
+  /** The tags in the reply that the manager knows. */
+  refs?: import('./chat').ChatRef[];
 }
 
 /** One loop's totals for one day (UTC). Time is counted on the day it ended. */

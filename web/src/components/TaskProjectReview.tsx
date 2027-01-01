@@ -29,6 +29,7 @@ import { api } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
 import { Findings, Part, Refs, Tile } from './LoopReview';
+import { AgentAnswer, LiveReply, liveMessages } from './LiveReply';
 import { RelativeTime } from './Time';
 import { AnswerLine, EffectTable, UndoesBadge, filedNotDone, suggestionDoneAt } from './SuggestionOutcome';
 import { useDraft } from '../lib/useDraft';
@@ -177,6 +178,7 @@ function ProjectPanel({ project, tasks, brief, startOn, onChanged, onOpenTask }:
       <Tabs.Panel value="comments">
         <Comments
           project={p}
+          onRefresh={onChanged}
           onSend={async (text) => {
             try {
               const res = await api.commentOnProject(project, text);
@@ -232,7 +234,7 @@ function commentState(c: TaskProjectComment): { label: string; color: string } {
   return { label: 'Waiting for a session', color: 'gray' };
 }
 
-function CommentItem({ c }: { c: TaskProjectComment }) {
+function CommentItem({ c, project, live, onRefresh }: { c: TaskProjectComment; project: string; live?: string; onRefresh: () => void }) {
   const state = commentState(c);
   return (
     <div className="am-loop-comment">
@@ -261,16 +263,20 @@ function CommentItem({ c }: { c: TaskProjectComment }) {
             </Text>
             {c.repliedAt && <RelativeTime iso={c.repliedAt} size="xs" c="dimmed" />}
           </Group>
-          <Text size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-            {withoutMoney(c.reply)}
-          </Text>
+          <AgentAnswer text={withoutMoney(c.reply)} refs={c.refs} project={project} />
+        </Box>
+      )}
+      {live && (
+        <Box mt={6}>
+          <LiveReply messageId={live} who={c.sentToName ?? 'the agent'} project={project} onOver={onRefresh} />
         </Box>
       )}
     </div>
   );
 }
 
-function Comments({ project, onSend }: { project: TaskProject; onSend: (text: string) => Promise<void> }) {
+function Comments({ project, onSend, onRefresh }: { project: TaskProject; onSend: (text: string) => Promise<void>; onRefresh: () => void }) {
+  const live = liveMessages(project.comments.map((c) => ({ id: c.id, messageId: c.messageId, answered: c.byAgent || Boolean(c.reply), sentAt: c.deliveredAt })), Date.now());
   const [text, setText] = useDraft(`project.comment.${project.project}`);
   const [busy, setBusy] = useState(false);
   const send = async () => {
@@ -294,7 +300,7 @@ function Comments({ project, onSend }: { project: TaskProject; onSend: (text: st
         </Text>
       )}
       {project.comments.map((c) => (
-        <CommentItem key={c.id} c={c} />
+        <CommentItem key={c.id} c={c} project={project.project} live={live.get(c.id)} onRefresh={onRefresh} />
       ))}
       <Textarea
         aria-label={`Comment on the tasks of ${project.project}`}

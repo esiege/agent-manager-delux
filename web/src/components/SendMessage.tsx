@@ -3,12 +3,13 @@
 // latest message; the list below shows what happened to each one.
 
 import { LIMITS, isRunning, type AgentMessage, type AgentView, type MessageStatus } from '@agent-manager-delux/shared';
-import { Alert, Anchor, Button, Collapse, Group, Loader, Paper, Stack, Text, Textarea, ThemeIcon } from '@mantine/core';
+import { Alert, Anchor, Box, Button, Collapse, Group, Loader, Paper, Stack, Text, Textarea, ThemeIcon } from '@mantine/core';
 import { IconAlertCircle, IconChevronDown, IconCircleCheck, IconClockX, IconHandStop, IconMessageCircle, IconPlugConnectedX, IconSend } from '@tabler/icons-react';
 import { useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
 import { READ_AFTER_ANSWER, unreadUntilAnswered } from '../lib/blocked';
 import { notifyError } from '../lib/notify';
+import { AgentAnswer, LiveReply, liveMessages } from './LiveReply';
 import { RelativeTime } from './Time';
 import { useDraft } from '../lib/useDraft';
 
@@ -79,14 +80,16 @@ function StatusBar({ agent, latest, blocked, blockedSince }: { agent: AgentView;
   }
 }
 
-function MessageRow({ m }: { m: AgentMessage }) {
+function MessageRow({ m, agent, onRefresh }: { m: AgentMessage; agent: AgentView; onRefresh: () => void }) {
   const s = STATUS[m.status];
+  const project = agent.project ?? '';
+  const live = m.live && m.status === 'delivered' && liveMessages([{ id: m.id, messageId: m.id, answered: false, sentAt: m.createdAt }], Date.now()).has(m.id);
   return (
     <Group gap="sm" wrap="nowrap" align="flex-start">
       <ThemeIcon color={s.color} size="sm" radius="xl" mt={2} aria-label={s.label}>
         {s.icon}
       </ThemeIcon>
-      <div style={{ minWidth: 0 }}>
+      <div style={{ minWidth: 0, flex: 1 }}>
         <Text size="sm" lineClamp={2} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
           {m.text}
         </Text>
@@ -98,6 +101,16 @@ function MessageRow({ m }: { m: AgentMessage }) {
           <RelativeTime iso={m.createdAt} span size="xs" /> by {m.from}
           {m.reason ? ` · ${m.reason}` : ''}
         </Text>
+        {m.answer && (
+          <Box className="am-loop-reply" mt={6}>
+            <AgentAnswer text={m.answer} refs={m.answerRefs} project={project} />
+          </Box>
+        )}
+        {live && (
+          <Box mt={6}>
+            <LiveReply messageId={m.id} who={agent.name} project={project} onOver={onRefresh} />
+          </Box>
+        )}
       </div>
     </Group>
   );
@@ -177,7 +190,7 @@ export function SendMessage({ agent, blockedSince, messages, onSent }: { agent: 
         {messages.length > 0 && (
           <Stack gap={8} pt={4}>
             {messages.map((m) => (
-              <MessageRow key={m.id} m={m} />
+              <MessageRow key={m.id} m={m} agent={agent} onRefresh={onSent} />
             ))}
           </Stack>
         )}

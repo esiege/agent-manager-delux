@@ -130,6 +130,7 @@ import {
   type LoopReviewSuggestion as OutcomeLoopSuggestion,
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
+import { TAGS_NOTE, endLive, refsIn } from './live';
 import { pendingLoopDrafts, takeLoopDraft } from './loopDrafts';
 import { handOverFeedback, loopAsksNote } from './feedback';
 import { recountAfter } from './loopAfter';
@@ -1132,14 +1133,17 @@ export const replyLoopComment: Handler = async (req, ctx) => {
   const text = maskSecrets(input.text);
   // An agent's question is answered in its own session too, so it needn't watch the Loops tab.
   const replySentAt = asked.fromAgentId ? await sendReplyBack(ctx, found, asked, text, now) : null;
+  const reply = addReply(asked.reply, text);
+  const refs = await refsIn(ctx, found.project, reply);
   const loop: Loop = {
     ...found,
     comments: found.comments.map((c) =>
-      c.id === input.comment ? { ...c, reply: addReply(c.reply, text), repliedAt: at, deliveredAt: c.deliveredAt ?? at, ...(replySentAt ? { replySentAt } : {}) } : c,
+      c.id === input.comment ? { ...c, reply, ...(refs.length ? { refs } : {}), repliedAt: at, deliveredAt: c.deliveredAt ?? at, ...(replySentAt ? { replySentAt } : {}) } : c,
     ),
     updatedAt: at,
   };
   await ctx.store.putLoop(loop);
+  await endLive(ctx, [asked.messageId]);
   const warnings = asked.fromAgentId && !replySentAt ? [...result.warnings, `${asked.from}'s session doesn't take messages now, so your answer waits on the Loops tab.`] : result.warnings;
   const body: WriteResponse<Loop> = { ok: true, test: false, stored: loop, warnings };
   return ok(body);
@@ -1744,8 +1748,8 @@ export async function postOwnerComment(ctx: Ctx, found: Loop, login: string, raw
     const message =
       `A comment from ${login} on your loop "${found.name}" (Agent Manager Delux, Loops tab):\n\n${text}\n\n` +
       `Act on it now if it asks for something, and change the loop's instructions if it changes what the loop does ` +
-      `(agentctl loop set "${found.name}" --instructions-file <file>). Then answer it: agentctl loop reply "${found.name}" ${comment.id} "<your answer>"`;
-    await queueMessage(ctx, agent, message, login, `Comment on the loop ${found.name} by ${login}: ${preview(text)}`);
+      `(agentctl loop set "${found.name}" --instructions-file <file>). Then answer it: agentctl loop reply "${found.name}" ${comment.id} "<your answer>"\n${TAGS_NOTE}`;
+    comment.messageId = (await queueMessage(ctx, agent, message, login, `Comment on the loop ${found.name} by ${login}: ${preview(text)}`, null, null, 'comment')).id;
     comment.sentNow = true;
     delivery = `Sent to the session as a message. It arrives if messages are on for ${found.machine}; the loop's next run hands it over either way.`;
   }
