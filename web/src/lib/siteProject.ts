@@ -10,6 +10,9 @@ import { isManagerProject } from './newProject';
 export const NO_PROJECT = '(no project)';
 
 const KEY = 'am:project';
+const RECENT_KEY = 'am:recentProjects';
+/** How many recent projects the picker puts on top. */
+const RECENT_MAX = 4;
 
 export interface ProjectRoute {
   /** The link's key that holds the project. */
@@ -138,6 +141,10 @@ export function spelledAs(project: string | null, names: readonly string[]): str
   return (key && names.find((n) => letters(n) === key)) || project;
 }
 
+/** One project's count, from counts by project, however they spell it. */
+export const countIn = (counts: Readonly<Record<string, number>>, project: string): number =>
+  Object.entries(counts).reduce((n, [name, count]) => n + (spelledAs(name, [project]) === project ? count : 0), 0);
+
 /** Every name once, whatever its case or spacing (the first spelling wins), A to Z. */
 export function mergeProjects(...lists: readonly (readonly string[])[]): string[] {
   const seen = new Map<string, string>();
@@ -167,12 +174,41 @@ function load(): string | null {
 
 let picked: string | null = load();
 
+function loadRecent(): readonly string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
+    if (Array.isArray(saved) && saved.length) return saved.filter((p): p is string => typeof p === 'string');
+  } catch {
+    // Unreadable, or private mode: start over.
+  }
+  return withRecent([], picked);
+}
+
+/** The recent projects once this one is picked: it first, each once, the oldest dropped. */
+export function withRecent(recent: readonly string[], project: string | null): readonly string[] {
+  if (project === null || project === NO_PROJECT) return recent;
+  return [project, ...recent.filter((p) => spelledAs(p, [project]) !== project)].slice(0, RECENT_MAX);
+}
+
+/** The names picked lately, latest first, and the rest in their order. */
+export function splitRecent(names: readonly string[], recent: readonly string[]): { recent: string[]; rest: string[] } {
+  const top = [...new Set(recent.map((p) => spelledAs(p, names)))].filter((p): p is string => p !== null && names.includes(p));
+  return { recent: top, rest: names.filter((n) => !top.includes(n)) };
+}
+
+let recent: readonly string[] = loadRecent();
+
+/** The projects picked lately in this browser, latest first. */
+export const useRecentProjects = (): readonly string[] => useSyncExternalStore(subscribe, () => recent);
+
 export const siteProject = (): string | null => picked;
 
 export function setSiteProject(project: string | null): void {
   if (project === picked) return;
   picked = project;
+  recent = withRecent(recent, project);
   try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
     if (project === null) localStorage.removeItem(KEY);
     else localStorage.setItem(KEY, project);
   } catch {
