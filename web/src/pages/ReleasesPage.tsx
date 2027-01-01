@@ -17,10 +17,12 @@
 // Steam, above those: what's on staging and what players have, with Promote to production
 // (SteamPanel.tsx), for the games set up in Steam settings (SteamSettings.tsx) or in the chat; and the
 // same for Epic, where the person releases from Epic's own portal (EpicPanel.tsx).
+// A release whose file is still going to Google Drive shows how far it is, with Cancel and, later,
+// Upload now (ReleaseUpload.tsx).
 // Change notes link the tasks they name ("1020: UFOs only in Las Vegas", "T-12") that are on the
 // project's board, with the task's status and title on hover.
 
-import { TASK_STATUS_LABEL, feedbackReleases, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, type EpicResponse, type Feedback, type FeedbackMedia, type FeedbackRelease, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type SteamResponse, type TaskSummary } from '@agent-manager-delux/shared';
+import { TASK_STATUS_LABEL, feedbackReleases, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, releaseUploadActive, releaseUploadQuiet, type EpicResponse, type Feedback, type FeedbackMedia, type FeedbackRelease, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type SteamResponse, type TaskSummary } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, Select, Stack, Switch, Text, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
 import { IconBrandSteam, IconFileText, IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconSettings, IconX } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -35,6 +37,7 @@ import { IncomingReleases } from '../components/IncomingReleases';
 import { notesByStatus, OwnerNotes } from '../components/OwnerNotes';
 import { PageHeader } from '../components/PageHeader';
 import { ReleaseInstructions } from '../components/ReleaseInstructions';
+import { ReleaseUpload, ReleaseUploadBadge } from '../components/ReleaseUpload';
 import { ReleaseSettings } from '../components/ReleaseSettings';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
 import { SteamPanel } from '../components/SteamPanel';
@@ -51,6 +54,8 @@ import { useUrlState } from '../lib/urlState';
 import { spelledAs, usePageProjects } from '../lib/siteProject';
 
 const POLL_MS = 30_000;
+/** While a release's file is uploading. */
+const UPLOADING_POLL_MS = 5000;
 const FOLD_CHARS = 900;
 const FOLD_LINES = 14;
 
@@ -61,6 +66,9 @@ const loadEpic = (signal: AbortSignal) => api.epic(signal);
 const loadSteam = (signal: AbortSignal) => api.steam(signal);
 
 const projectOf = (r: Release) => r.project ?? r.agentName;
+
+/** Whether its link leads somewhere yet: not while the link is its file, still on its way. */
+const hasLink = (r: Release) => !r.upload?.isRelease || r.upload.state === 'done';
 
 /** A release's project, then its product when it's a guide, site or the like of that project. */
 function ReleaseName({ release: r }: { release: Release }) {
@@ -226,10 +234,13 @@ interface ReleaseCardProps {
   /** The release each note's change went out in, by note id. */
   fixedIn: Readonly<Record<string, FeedbackRelease | null>>;
   onNotesSaved: () => void;
+  /** The manager's clock as the releases were loaded. */
+  now: Date;
+  onChanged: () => void;
 }
 
 /** A folded release: one row with its project, version, name and date. */
-function ReleaseRow({ release: r, latest, highlighted, onToggle, notes }: ReleaseCardProps) {
+function ReleaseRow({ release: r, latest, highlighted, onToggle, notes, now }: ReleaseCardProps) {
   const blockedNow = useBlocked();
   const shots = r.screenshots?.length ?? 0;
   return (
@@ -264,6 +275,7 @@ function ReleaseRow({ release: r, latest, highlighted, onToggle, notes }: Releas
             </div>
           </Group>
         </UnstyledButton>
+        {r.upload && <ReleaseUploadBadge upload={r.upload} now={now} />}
         {shots > 0 && (
           <Tooltip label={`${shots} screenshot${shots === 1 ? '' : 's'}`}>
             <Group gap={2} wrap="nowrap" c="dimmed" visibleFrom="xs">
@@ -282,18 +294,20 @@ function ReleaseRow({ release: r, latest, highlighted, onToggle, notes }: Releas
         <Text size="xs" c="dimmed" visibleFrom="sm" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
           {releaseDate(releasedAtOf(r))}
         </Text>
-        <Tooltip label="Open release">
-          <ActionIcon component="a" href={r.url} target="_blank" rel="noopener noreferrer" variant="subtle" size="md" aria-label="Open release">
-            <IconExternalLink size={16} />
-          </ActionIcon>
-        </Tooltip>
+        {hasLink(r) && (
+          <Tooltip label="Open release">
+            <ActionIcon component="a" href={r.url} target="_blank" rel="noopener noreferrer" variant="subtle" size="md" aria-label="Open release">
+              <IconExternalLink size={16} />
+            </ActionIcon>
+          </Tooltip>
+        )}
       </Group>
     </Paper>
   );
 }
 
 function ReleaseCard(props: ReleaseCardProps) {
-  const { release: r, latest, highlighted, collapsed, onToggle, notes, tasks, namedTasks, fixedIn, onNotesSaved } = props;
+  const { release: r, latest, highlighted, collapsed, onToggle, notes, tasks, namedTasks, fixedIn, onNotesSaved, now, onChanged } = props;
   if (collapsed) return <ReleaseRow {...props} />;
   const shots = asMedia(r);
   return (
@@ -330,7 +344,7 @@ function ReleaseCard(props: ReleaseCardProps) {
               )}
             </Stack>
           </Group>
-          <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
+          <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }} display={hasLink(r) ? undefined : 'none'}>
             <Button component="a" href={r.url} target="_blank" rel="noopener noreferrer" size="xs" leftSection={<IconExternalLink size={14} />} visibleFrom="xs">
               Open release
             </Button>
@@ -341,6 +355,8 @@ function ReleaseCard(props: ReleaseCardProps) {
             </Tooltip>
           </Group>
         </Group>
+
+        {r.upload && <ReleaseUpload release={r} upload={r.upload} now={now} onChanged={onChanged} />}
 
         {r.links.length > 0 && (
           <Group gap="md" wrap="wrap">
@@ -417,7 +433,9 @@ function ReleaseCard(props: ReleaseCardProps) {
 }
 
 export function ReleasesPage() {
-  const { data, error, updatedAt, refresh } = usePolling<ReleasesResponse>('releases', loadReleases, { intervalMs: POLL_MS });
+  const [uploading, setUploading] = useState(false);
+  const { data, error, updatedAt, refresh } = usePolling<ReleasesResponse>('releases', loadReleases, { intervalMs: uploading ? UPLOADING_POLL_MS : POLL_MS });
+  useEffect(() => setUploading((data?.releases ?? []).some((r) => r.upload && releaseUploadActive(r.upload) && !releaseUploadQuiet(r.upload, new Date(data!.now)))), [data]);
   const notesPoll = usePolling<ReleaseNotesListResponse>('release-notes', loadNotes, { intervalMs: POLL_MS });
   const incomingPoll = usePolling<IncomingReleasesResponse>('releases-incoming', loadIncoming, { intervalMs: POLL_MS });
   const epicPoll = usePolling<EpicResponse>('releases-epic', loadEpic, { intervalMs: POLL_MS });
@@ -623,6 +641,8 @@ export function ReleasesPage() {
                   tasks={notesTasks}
                   namedTasks={namedTasks}
                   fixedIn={fixedIn}
+                  now={new Date(data!.now)}
+                  onChanged={refresh}
                   onNotesSaved={() => {
                     notesPoll.refresh();
                     refresh();

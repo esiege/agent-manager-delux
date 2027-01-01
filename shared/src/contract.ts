@@ -6,9 +6,9 @@ import type { ReleaseTask, TaskPriority, TaskSummary } from './tasks';
 export const API_BASE = '/api/v1';
 
 /** Bump when Docs/instructions.md changes in a way agents must act on (I-05). */
-export const INSTRUCTIONS_VERSION = 57;
+export const INSTRUCTIONS_VERSION = 58;
 /** When the instructions and agentctl last changed. web/public/update.md shows the same date. */
-export const INSTRUCTIONS_UPDATED = '2026-12-31';
+export const INSTRUCTIONS_UPDATED = '2027-01-01';
 
 export const AGENT_KINDS = ['claude-code', 'openclaw', 'service', 'other'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
@@ -1887,6 +1887,8 @@ export interface ReleaseInput {
   releasedAt?: string | null;
   /** True removes its screenshots, to send new ones (POST /api/v1/releases/screenshot). */
   clearScreenshots?: boolean;
+  /** A file that goes to Google Drive after this (releaseUpload.ts). No url is needed then: the release links to the file once it's up. */
+  upload?: import('./releaseUpload').ReleaseUploadInput;
   test?: boolean;
 }
 
@@ -1920,6 +1922,8 @@ export interface Release {
   comment: string | null;
   /** Missing on releases sent before screenshots existed: read `screenshots ?? []`. */
   screenshots?: ReleaseScreenshot[];
+  /** Its file on the way to Google Drive, or there (releaseUpload.ts). */
+  upload?: import('./releaseUpload').ReleaseUpload;
   /** When it was released. Releases sent before this existed lack it: read releasedAtOf(). */
   releasedAt: string;
   /** When it was first sent here. */

@@ -25,6 +25,7 @@ export * from './incomingRelease';
 export * from './releaseInstructions';
 export * from './steam';
 export * from './steamUpload';
+export * from './releaseUpload';
 export * from './epic';
 export * from './loopDraft';
 export * from './tasks';

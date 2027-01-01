@@ -39,6 +39,7 @@ import { askLoopDraft, discardLoopDraft, listLoopDrafts, loopStartAck, saveLoopD
 import { perfSamples, perfSession, perfSessionDetail, perfSessions } from './handlers/perf';
 import { addReleaseNotes, addReleaseScreenshot, cancelReleaseRequest, createRelease, setReleaseLoop, deleteRelease, deleteReleaseNote, listReleaseNotes, listReleases, listReleaseSettings, moveReleases, listIncomingReleases, postReleaseProgress, releasePlan, releaseScreenshot, requestRelease, saveReleaseSettings } from './handlers/releases';
 import { listEpic, markEpicLive, saveEpicSettings } from './handlers/epic';
+import { releaseUploadPc, setReleaseUpload } from './handlers/releaseUpload';
 import { listReleaseInstructions, saveReleaseInstruction } from './handlers/releaseInstructions';
 import { listSteam, promoteSteam, saveSteamSettings, stopSteamWait } from './handlers/steam';
 import { listSteamUploads, startSteamChecks, startSteamUpload, steamBranchMade, steamPc, stopSteamUpload } from './handlers/steamUpload';
@@ -140,6 +141,8 @@ register('setMachineName', 'POST', 'v1/machine-names', setMachineName);
 register('createRelease', 'POST', 'v1/releases', createRelease);
 register('listReleases', 'GET', 'v1/releases', listReleases);
 register('deleteRelease', 'POST', 'v1/releases/delete', deleteRelease);
+register('setReleaseUpload', 'POST', 'v1/releases/upload', setReleaseUpload);
+register('releaseUploadPc', 'POST', 'v1/releases/upload/pc', releaseUploadPc);
 register('moveReleases', 'POST', 'v1/releases/move', moveReleases);
 register('releaseInstructions', 'GET', 'v1/releases/instructions', listReleaseInstructions);
 register('saveReleaseInstruction', 'POST', 'v1/releases/instructions', saveReleaseInstruction);

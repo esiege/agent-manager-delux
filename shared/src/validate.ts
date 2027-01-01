@@ -5,6 +5,7 @@ import { readSessionStart } from './startup';
 import { TASK_LEVELS, type TaskLevel } from './taskLevel';
 import type { ProjectSettingsAck } from './projectSettings';
 import { readTestRuns } from './testRuns';
+import { RELEASE_UPLOAD } from './releaseUpload';
 import { readArtifacts } from './artifacts';
 import { readConnectorUses } from './connectors';
 import { readClaudeCodeState } from './claudeReleases';
@@ -1079,6 +1080,13 @@ export function validateRelease(body: unknown): Result<ReleaseInput> {
       value.links = links.map(readReleaseLink);
     }
     if (r.optionalBool('clearScreenshots')) value.clearScreenshots = true;
+    const upload = r.get('upload') as { fileName?: unknown; bytes?: unknown } | null | undefined;
+    if (upload !== undefined && upload !== null) {
+      const fileName = typeof upload.fileName === 'string' ? upload.fileName.trim() : '';
+      if (!fileName || fileName.length > RELEASE_UPLOAD.nameLength || /[\\/]/.test(fileName)) throw new Invalid(`upload.fileName must be a file's name of at most ${RELEASE_UPLOAD.nameLength} characters, without its folder`);
+      if (!Number.isSafeInteger(upload.bytes) || (upload.bytes as number) <= 0) throw new Invalid("upload.bytes must be the file's size");
+      value.upload = { fileName, bytes: upload.bytes as number };
+    }
     const test = r.optionalBool('test');
     if (test !== undefined) value.test = test;
     const extra = r.unknownKeys();

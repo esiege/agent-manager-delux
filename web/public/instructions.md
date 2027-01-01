@@ -1,12 +1,16 @@
 # Agent Manager Delux: how to report in
 
-Instructions version: **57** · Updated: **2026-12-31**
+Instructions version: **58** · Updated: **2027-01-01**
 
 Already set up on this PC? Follow `$MANAGER_URL/update.md` instead: it checks whether you're on the latest and updates if not.
 
 ## What's new
 
 The update log, newest first. After an update, read from the top down to the version you had, and do what applies to this project. agentctl prints the new entries once in each session after it updates itself ("Update all PCs" or Auto-update on the Instructions tab).
+
+### Version 58 · 2027-01-01
+
+- **A release no longer waits for its upload.** `agentctl release "<version>" --upload <file>` announces the release at once and sends the file (a build's zip) to the person's Google Drive in the background. The Releases tab shows how far it is, and the release links to the file by itself when it's up. The person can cancel the upload there and start it again later; it goes on where it was, also after a restart or when Drive says too many requests. **If a script or a loop's instructions in this project upload a release to Google Drive and then announce it, change them to this**: take out the upload step, and give `--upload <file>` in place of `--url`. Don't wait for it, and keep the file where it is until the Releases tab says it's uploaded. Nothing changes in the `CLAUDE.md` section.
 
 ### Version 57 · 2026-12-31
 
@@ -437,7 +441,8 @@ announce it on the **Releases** tab, so the person has every release of every ga
 node "$HOME/.agent-manager/agentctl.js" release "v0.20.0"   --url https://github.com/example/vanworld/releases/tag/v0.20.0 --title "The Winter Update"   --notes-file CHANGELOG-0.20.md   --comment "Try the frozen lake level first. Known rough: snow drops frames on low-end GPUs."   --link "Windows build=https://example.com/vanworld-0.20-win.zip"
 ```
 
-- **`--url`** (required) is where the release is: its GitHub release, store page or download.
+- **`--url`** is where the release is: its GitHub release, store page or download. Needed the first time, unless you give `--upload`.
+- **`--upload <file>`** sends a file, such as a build's zip, to the person's Google Drive after the release is announced (they connect it in Settings, under Asset storage; until then this is refused, so give `--url`). The command returns at once: don't wait for the upload, and don't announce again when it ends. The Releases tab shows how far it is, and the person can cancel it and start it again later. Without `--url`, the release links to the file once it's up. Leave the file where it is, unchanged, until then; `agentctl release list` says how far it is. To send a new file for the same version, give `--upload` again.
 - **`--notes`** is the change notes in Markdown (up to 20,000 characters; `-` reads them from stdin), or **`--notes-file <file>`** reads them from a file. Write them for the person, not for a commit log: what's new, what's fixed.
 - **`--comment`** is what you have to say about it: what to try first, what's known to be rough, what's next.
 - **`--link "<label>=<url>"`** adds more links (downloads, store pages), up to 8. **`--title`** names the release.
