@@ -3856,9 +3856,6 @@ button.am-review-row:hover {
 .am-chat-saving[data-status='dismissed'] {
   opacity: 0.6;
 }
-.am-effort-after {
-  margin-left: 3px;
-}
 .am-effort-label {
   font-size: var(--mantine-font-size-xs);
   color: var(--mantine-color-dimmed);
@@ -3926,6 +3923,28 @@ button.am-review-row:hover {
 }
 .am-effort[data-from='21'] {
   --effort-from: #c92a2a;
+}
+/* A tag in an answer keeps its own color: the link color there ties with it, and won when its styles loaded last. */
+.am-markdown a.mantine-Badge-root {
+  color: var(--badge-color);
+}
+/* A task's tag and its effort as one pill: the tag's left end round, the effort's right end round. */
+.am-task-pill {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: stretch;
+  vertical-align: middle;
+}
+.am-task-pill > :first-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.am-task-pill .am-effort {
+  height: 100%;
+  padding-inline: 5px 7px;
+  border-radius: 0 1000px 1000px 0;
 }
 @keyframes am-effort-turn {
   from {

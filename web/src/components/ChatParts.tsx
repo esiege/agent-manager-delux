@@ -58,10 +58,11 @@ function ChatTag({ chip, project, children }: { chip: ChatRef; project: string; 
   switch (chip.kind) {
     case 'task':
       return (
-        <>
+        // With its effort, the two are halves of one pill.
+        <span className={chip.points ? 'am-task-pill' : undefined}>
           {badge(taskPath(project, chip.id), 'blue', <IconLayoutKanban size={11} aria-hidden />)}
-          {chip.points && <EffortBadge points={chip.points} className="am-effort-after" />}
-        </>
+          {chip.points && <EffortBadge points={chip.points} />}
+        </span>
       );
     case 'agent':
       return badge(`/agents/detail?${new URLSearchParams({ id: chip.id })}`, 'teal', <IconRobot size={11} aria-hidden />);
