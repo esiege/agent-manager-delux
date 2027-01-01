@@ -227,6 +227,9 @@ describe('the window on the PC', () => {
     writeFileSync(join(dir, path), text);
   };
   let calls: string[];
+  let branches: string[];
+  /** A script that has a branch of its own, whatever it's told. */
+  let scriptBranch: string | null;
   let epicSays: { code: number; output: string };
 
   beforeEach(async () => {
@@ -238,7 +241,9 @@ describe('the window on the PC', () => {
     put('Scripts/eos_check.ps1', '');
     put('Scripts/steam_upload.ps1', '');
     epicSays = { code: 0, output: 'EOS_CHECK_OK' };
+    scriptBranch = null;
     calls = [];
+    branches = [];
     // What an earlier run left there isn't this run's.
     put(`${PREVIEW_LOGS}/app_build_5996490.log`, 'ERROR! from last week\r\n');
     put(`${LOGS}/app_build_5996490.log`, 'AppID 5996490 build (BuildID 1)\r\n');
@@ -247,14 +252,15 @@ describe('the window on the PC', () => {
       folders: () => [tmpdir(), dir],
       ask: () => answers.shift() ?? '',
       wait: async () => {},
-      run: async (file: string, args: string[], cwd: string, reads: boolean) => {
+      run: async (file: string, args: string[], cwd: string, reads: boolean, env: Record<string, string>) => {
+        branches.push(env.STEAM_BRANCH!);
         const name = basename(file);
         calls.push([name, ...args].join(' '));
         // Only the checks' output is ever read.
         expect(reads).toBe(!args.some((a) => a === '-Preview' || a === '-Upload'));
         if (name === 'eos_check.ps1') return epicSays;
         const mode = args.includes('-Upload') ? 'upload' : args.includes('-Preview') ? 'preview' : null;
-        if (!mode) return { code: 0, output: `STEAM_UPLOAD_READY ${BUILD}, 3.1 GB: app 5996490, depot 5996491, branch friends-test\r\n` };
+        if (!mode) return { code: 0, output: `STEAM_UPLOAD_READY ${BUILD}, 3.1 GB: app 5996490, depot 5996491, branch ${scriptBranch ?? env.STEAM_BRANCH}\r\n` };
         if (!existsSync(join(cwd, 'nolog.txt')))
           appendFileSync(
             join(cwd, mode === 'upload' ? LOGS : PREVIEW_LOGS, 'app_build_5996490.log'),
@@ -288,6 +294,25 @@ describe('the window on the PC', () => {
     expect(await runSteam(config, idOf(await begin('upload', false)))).toBe(0);
     expect(calls.at(-1)).toBe('steam_upload.ps1 -Upload');
   });
+  it('gives every script the branch, so changing it in the profile is enough', async () => {
+    const { upload: _, ...rest } = CONFIG;
+    await setUp({ ...rest, stagingBranch: 'beta' });
+    expect(await runSteam(config, idOf(await begin()))).toBe(0);
+    expect(branches).toEqual(['beta', 'beta', 'beta', 'beta']);
+  });
+  it('stops before the upload when the script goes by another branch', async () => {
+    await setUp({ ...CONFIG, stagingBranch: 'beta' });
+    scriptBranch = 'friends-test';
+    expect(await runSteam(config, idOf(await begin()))).toBe(1);
+    expect((await latest()).steps[1]).toMatchObject({ state: 'failed', note: expect.stringContaining('branch beta') });
+    expect(calls).toHaveLength(2);
+  });
+  it('really sets it for PowerShell', async () => {
+    if (process.platform !== 'win32') return;
+    put('Scripts/say.ps1', 'Write-Output "branch $env:STEAM_BRANCH"');
+    const { output } = await real.run(join(dir, 'Scripts/say.ps1'), [], dir, true, { STEAM_BRANCH: 'beta' });
+    expect(output).toContain('branch beta');
+  }, 20_000);
   it('stops at the first failure, and never gets to the upload', async () => {
     epicSays = { code: 1, output: 'EOS_CHECK_FAILED (1)' };
     expect(await runSteam(config, idOf(await begin()))).toBe(1);

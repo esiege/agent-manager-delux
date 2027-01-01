@@ -102,7 +102,7 @@ export function SteamSettings({
         />
         <TextInput
           label="Staging branch"
-          description="Its name in Steamworks, under Builds"
+          description="Its name in Steamworks, under Builds. The upload's scripts get it as STEAM_BRANCH"
           value={draft.stagingBranch}
           onChange={(e) => setDraft({ ...draft, stagingBranch: e.currentTarget.value })}
         />
