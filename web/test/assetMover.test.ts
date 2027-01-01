@@ -42,6 +42,7 @@ describe('what there is to move', () => {
     const a = asset('a', { history: [old(1, 'manager', 4 * MB)], moving: { to: 'drive', sent: 3 * MB } });
     expect(bytesLeft(a, 'drive')).toBe(11 * MB);
     expect(bytesLeft(a, 'manager')).toBe(0);
+    expect(bytesLeft(asset('u', { status: 'uploading' }), 'drive')).toBe(0);
     const only = asset('b', { storage: 'drive', history: [old(1, 'manager', 4 * MB)] });
     expect(toMove([a, only, asset('c', { storage: 'drive' }), asset('d', { status: 'uploading' })], 'drive').map((x) => x.id)).toEqual(['a', 'b']);
     expect(storageSplit([a, only])).toMatchObject({ files: { manager: 1, drive: 1 }, bytes: { manager: 18 * MB, drive: 10 * MB }, kinds: [{ kind: 'video', files: 2 }] });
@@ -56,6 +57,15 @@ describe('what there is to move', () => {
 });
 
 describe('the mover', () => {
+  it('says no speed while the files are tiny', async () => {
+    const small = server(Array.from({ length: 9 }, (_, i) => asset(`s${i}`, { bytes: 1000 })));
+    await small.mover.start('drive');
+    expect(small.mover.snapshot().speed).toBeNull();
+    const big = server(Array.from({ length: 9 }, (_, i) => asset(`b${i}`)));
+    await big.mover.start('drive');
+    expect(big.mover.snapshot().speed).toBeGreaterThan(0);
+  });
+
   it('moves everything, a few at once, and forgets that it was wanted', async () => {
     const s = server(Array.from({ length: 12 }, (_, i) => asset(`f${i}`)));
     await s.mover.start('drive');
