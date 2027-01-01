@@ -84,7 +84,7 @@ function Preview({ plan, loading }: { plan: ReleasePlan | null; loading: boolean
           {plan.next && (
             <>
               {' '}
-              · next: <b>{plan.next}</b> ({plan.bump})
+              · next: <b>{plan.next}</b> ({plan.bump}: {plan.storiesSinceMinor} stories and {plan.releasesSinceMinor} releases since MINOR last went up)
             </>
           )}
           {plan.hotfix && plan.hotfix !== plan.next && <> · a critical fix: {plan.hotfix}</>}
@@ -325,7 +325,7 @@ export function ReleaseSettings({
                   </Table.Td>
                   <Table.Td>
                     <Group gap={6} wrap="wrap" align="center">
-                      <Text size="sm">A release with at least</Text>
+                      <Text size="sm">After</Text>
                       <NumberInput
                         size="xs"
                         w={80}
@@ -337,14 +337,14 @@ export function ReleaseSettings({
                             minorStories: typeof n === 'number' ? n : Number(n) || 1,
                           })
                         }
-                        aria-label="Stories a minor release needs"
+                        aria-label="Stories or releases before MINOR goes up"
                       />
                       <Text size="sm">
-                        stories finished since the last one.
+                        finished stories or releases since it last went up, whichever comes first.
                       </Text>
                     </Group>
                     <Text size="xs" c="dimmed">
-                      {maj}.{min}.{pat} → {maj}.{min + 1}.0
+                      {maj}.{min}.{pat} → {maj}.{min + 1}.0. PATCH never goes past {draft.minorStories}.
                     </Text>
                   </Table.Td>
                 </Table.Tr>

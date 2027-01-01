@@ -261,7 +261,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       The version to give the next release and whether one is due, from the release settings
       the person sets on the Releases tab: the cadence (when they say, on a schedule, or after a
       number of finished stories) and the versioning (MAJOR.MINOR.PATCH: MAJOR is theirs, MINOR
-      goes up after enough finished stories, PATCH for anything smaller, such as a critical fix).
+      goes up after enough stories or releases, PATCH for anything smaller, such as a critical fix).
       Then the person's instructions for each kind of release (what to hide, turn on or add):
       follow them. --for "Steam friends test" prints only those of that release.
   agentctl release progress "<what you're doing now>" [--version <v>] [--game <name>]
@@ -1841,7 +1841,7 @@ async function releasePlanCommand(flags: Record<string, string>) {
   console.log(`  Stories finished since: ${plan.storiesSince}${plan.stories.length ? ` (${plan.stories.slice(0, 5).map((x) => x.story).join('; ')}${plan.storiesSince > 5 ? '; …' : ''})` : ''}`);
   console.log(`  Cadence: release ${cadence}. ${plan.due ? 'A release is DUE now.' : 'No release is due.'}`);
   console.log(`  ${plan.why}`);
-  if (plan.next) console.log(`  Next version: ${plan.next} (${plan.bump}: ${plan.bump === 'minor' ? `${plan.storiesSince} stories, ${s.minorStories} needed` : `fewer than the ${s.minorStories} stories a minor release needs`})`);
+  if (plan.next) console.log(`  Next version: ${plan.next} (${plan.bump}: ${plan.storiesSinceMinor} stories and ${plan.releasesSinceMinor} releases since MINOR last went up; it goes up at ${s.minorStories} of either)`);
   if (plan.hotfix) console.log(`  A critical fix can go out any time as ${plan.hotfix}.`);
   console.log('  Never raise the major version (the first number): only the person does.');
   if (!wanted.length) return;

@@ -52,6 +52,17 @@ describe('the plan', () => {
     expect(planRelease({ ...base, settings, last: null, stories: [] })).toMatchObject({ next: null, bump: null });
   });
 
+  it('raises MINOR after 15 releases too, so PATCH never passes 15, a critical fix included', () => {
+    const at = (version: string, storiesSinceMinor = 0) =>
+      planRelease({ ...base, settings: DEFAULT_RELEASE_SETTINGS, last: { ...last, version }, stories: [], storiesSinceMinor });
+    expect(at('1.54.14')).toMatchObject({ next: '1.54.15', bump: 'patch', hotfix: '1.54.15' });
+    expect(at('1.54.15')).toMatchObject({ next: '1.55.0', bump: 'minor', hotfix: '1.55.0', releasesSinceMinor: 15 });
+    expect(at('1.54.95').next).toBe('1.55.0');
+    // Stories add up across the releases since MINOR last went up.
+    expect(at('1.54.4', 14).next).toBe('1.54.5');
+    expect(at('1.54.4', 15)).toMatchObject({ next: '1.55.0', hotfix: '1.54.5', storiesSince: 0 });
+  });
+
   it('is due after enough stories on a progress cadence', () => {
     const settings = { ...DEFAULT_RELEASE_SETTINGS, cadence: 'progress' as const, progressStories: 5 };
     expect(planRelease({ ...base, settings, last, stories: stories(4) }).due).toBe(false);

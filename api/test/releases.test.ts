@@ -553,6 +553,21 @@ describe('release settings and the plan', () => {
     expect(await plan('agentId=pc%2Fclaude%2Fs1', true)).toMatchObject({ storiesSince: 2, next: 'v0.21.0', bump: 'minor' });
   });
 
+  it('keeps counting stories for MINOR across the small releases between', async () => {
+    await call(saveReleaseSettings, 'POST', '/api/v1/releases/settings', { owner: true, body: { game: 'Twisted Vanworld', values: { ...DEFAULT_RELEASE_SETTINGS, minorStories: 2 } } });
+    await done('VW-1: old work');
+    clock = new Date('2026-11-17T12:00:00Z');
+    await send({ version: 'v0.20.0' });
+    clock = new Date('2026-11-18T12:00:00Z');
+    await done('VW-2: snow');
+    clock = new Date('2026-11-18T13:00:00Z');
+    await send({ version: 'v0.20.1' });
+    expect(await plan()).toMatchObject({ storiesSince: 0, storiesSinceMinor: 1, releasesSinceMinor: 1, next: 'v0.20.2' });
+    clock = new Date('2026-11-18T14:00:00Z');
+    await done('VW-3: ice');
+    expect(await plan()).toMatchObject({ storiesSince: 1, storiesSinceMinor: 2, next: 'v0.21.0', bump: 'minor' });
+  });
+
   it('asks for a release now: a High task, a due plan, the same one again, and Done once a release goes out', async () => {
     const ask = (body: unknown, opts: { key?: string; owner?: boolean } = { owner: true }) => call(requestRelease, 'POST', '/api/v1/releases/request', { ...opts, body });
     expect((await ask({ game: 'Twisted Vanworld' }, { key })).status).toBe(401);
