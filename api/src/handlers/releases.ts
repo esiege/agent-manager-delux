@@ -59,6 +59,7 @@ import {
 } from '@agent-manager-delux/shared';
 import { requireKey, requireOwner, requireOwnerOrKey, requireOwnerWrite } from '../auth';
 import { releaseInstructionsOf } from './releaseInstructions';
+import { needDrive, newUpload, startUpload, withUploads } from './releaseUpload';
 import { HttpError, fail, ok, publicOrigin, query, readJson, type Ctx, type Handler } from '../http';
 import type { MediaStore } from '../store/media';
 import { dropMedia, fileName, looksLike, moveReleaseNotes, parseRange, playtestNote } from './feedback';
@@ -132,7 +133,12 @@ export const createRelease: Handler = async (req, ctx) => {
   const product = input.product ?? null;
   const existing = await findRelease(ctx, project, agent.name, input.version, product);
   const id = existing?.id ?? releaseId(project, agent.name, input.version, product);
-  const url = input.url ?? existing?.url;
+  const page = releasePage(publicOrigin(req, ctx.env), id);
+  if (input.upload) await needDrive(ctx);
+  // With a file to come and no link of its own, its page here stands in until the file is up.
+  const ownUrl = input.url ?? (existing?.upload?.isRelease ? undefined : existing?.url);
+  const upload = input.upload ? newUpload(ctx, input.upload, !ownUrl) : existing?.upload && input.url ? { ...existing.upload, isRelease: false } : existing?.upload;
+  const url = ownUrl ?? (input.upload ? page : existing?.url);
   if (!url) return fail(400, 'url is required: where the release is (its GitHub release, store page or download)');
   const at = ctx.now().toISOString();
   if (input.releasedAt && Date.parse(input.releasedAt) > ctx.now().getTime() + DAY_MS) {
@@ -162,8 +168,9 @@ export const createRelease: Handler = async (req, ctx) => {
     keyName: key.name,
     // Handed to a loop by the person: it stays the loop's.
     ...(existing?.loop ? { loop: existing.loop } : {}),
+    ...(upload ? { upload } : {}),
   };
-  const releaseUrl = releasePage(publicOrigin(req, ctx.env), id);
+  const releaseUrl = page;
   const versionNotes = existing ? [] : await versionWarnings(ctx, release).catch(() => []);
   const body: ReleaseCreateResponse = {
     ok: true,
@@ -175,6 +182,7 @@ export const createRelease: Handler = async (req, ctx) => {
   };
   if (input.test) return ok(body);
 
+  if (input.upload) await startUpload(ctx, id, upload!);
   await ctx.store.putRelease(release);
   if (input.clearScreenshots) await dropScreenshots(ctx, id, existing?.screenshots ?? []);
   const event: AgentEvent = {
@@ -217,7 +225,7 @@ export const listReleases: Handler = async (req, ctx) => {
   const matching = found
     .filter((r) => (!game || (r.project ?? '').toLowerCase() === game) && (!type || releaseTypeOf(r) === type))
     .sort((a, b) => b.releasedAt.localeCompare(a.releasedAt) || b.createdAt.localeCompare(a.createdAt));
-  const releases = matching.slice(0, limit);
+  const releases = await withUploads(ctx, matching.slice(0, limit));
   const body: ReleasesResponse = {
     now: ctx.now().toISOString(),
     releases,

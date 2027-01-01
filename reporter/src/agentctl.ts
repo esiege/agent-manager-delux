@@ -84,6 +84,7 @@ import {
   loopPurpose,
   parseCadence,
   releasedAtOf,
+  releaseUploadPercent,
   releaseNameOf,
   LIMITS,
   standardLoopStatus,
@@ -119,6 +120,7 @@ import { BUILT_UPDATE_LOG, noticeAfterUpdate, noticeDue, noticeText, parseUpdate
 import { ensureDaemon, runDaemon } from './daemon';
 import { steamCommand } from './steam';
 import { runYouTube } from './youtube';
+import { keepUpload, sendReleaseFiles, uploadFileArg } from './releaseUpload';
 import { signInReportCommand } from './signin';
 import { approvalsReportCommand } from './approvals';
 import { runLockReview, runReview, runTaskReview, runTestReview, runTokenReview } from './review';
@@ -236,7 +238,7 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       on that has no task the one a sent note gets (running it again changes nothing).
   agentctl feedback list [--group <tag>] [--json]
       Your requests that aren't closed yet, and where each one is (--json: with answered/viewed).
-  agentctl release "<version>" --url <link> [--title "<name>"] [--notes "<Markdown>"]
+  agentctl release "<version>" (--url <link> | --upload <file>) [--title "<name>"] [--notes "<Markdown>"]
                   [--notes-file <file>] [--comment "<text>"] [--link "<label>=<url>"]...
                   [--screenshot <file>]... [--date <YYYY-MM-DD>] [--game <name>]
                   [--product <name>] [--type <game|website|artifact>] [--json]
@@ -251,6 +253,10 @@ const HELP = `agentctl: reports the Claude Code sessions on this PC to Agent Man
       version again corrects that release: only what you give changes (--url isn't needed
       then), and an empty value clears one (--comment "", --link ""). --date is when it came out
       (default: now); give it when announcing an older release, or to correct one.
+      --upload sends a file (a build's zip) to the person's Google Drive after the release is
+      announced: it returns at once, the Releases tab shows how far it is, and the release links
+      to the file when it's up. The person can cancel it there and start it again later. Leave
+      the file in place until it's uploaded.
   agentctl release list [--game <name>] [--type <game|website|artifact>] [--limit <n>] [--json]
       Lists releases sent so far, newest release date first.
   agentctl release move "<game name they have now>" --game <the game> [--product <name>]
@@ -1728,7 +1734,9 @@ async function releaseCommand(args: ParsedArgs) {
   if (positional[0] === 'plan') return releasePlanCommand(flags);
   if (positional[0] === 'progress') return releaseProgressCommand(positional.slice(1).join(' ').trim(), flags);
   if (positional[0] === 'move') return releaseMoveCommand(positional.slice(1).join(' ').trim(), flags);
-  const usage = 'Usage: agentctl release "<version>" --url <link> [--title "<name>"] [--notes "<Markdown>"] [--comment "<text>"] [--date <YYYY-MM-DD>] (see agentctl help)';
+  // Started by --upload and the heartbeat: no session is calling.
+  if (positional[0] === 'send-files') return sendReleaseFiles(loadConfig());
+  const usage = 'Usage: agentctl release "<version>" (--url <link> | --upload <file>) [--title "<name>"] [--notes "<Markdown>"] [--comment "<text>"] [--date <YYYY-MM-DD>] (see agentctl help)';
   const version = positional.join(' ').trim();
   if (!version) throw new UsageError(usage);
   // Only what's given is sent: resending a version corrects just those, and "" clears one.
@@ -1755,6 +1763,8 @@ async function releaseCommand(args: ParsedArgs) {
   if (flags.product?.trim()) body.product = flags.product.trim();
   if (flags.type?.trim()) body.type = flags.type.trim().toLowerCase();
   if (flags.date?.trim()) body.releasedAt = flags.date.trim();
+  const file = flags.upload?.trim() ? uploadFileArg(flags.upload.trim()) : null;
+  if (file) body.upload = file.input;
   // Screenshots given replace the ones sent before; --screenshot "" just removes them.
   const shotPaths = (lists.screenshot ?? []).map((p) => p.trim()).filter(Boolean);
   if (lists.screenshot) body.clearScreenshots = true;
@@ -1770,7 +1780,8 @@ async function releaseCommand(args: ParsedArgs) {
 
   const s = findCallingSession();
   const config = loadConfig();
-  const res = await post<ReleaseCreateResponse>(config, '/releases', { agentId: s.agentId, ...body });
+  const res = await post<ReleaseCreateResponse>(config, '/releases', { agentId: s.agentId, ...body }, file ? 20_000 : undefined);
+  if (file && res.stored.upload) keepUpload(res.stored.id, res.stored.upload.run, file);
   const attached: string[] = [];
   const missed: string[] = [];
   for (const f of shots) {
@@ -1794,6 +1805,7 @@ async function releaseCommand(args: ParsedArgs) {
   }
   const name = `${releaseNameOf({ ...res.stored, agentName: s.name })} ${res.stored.version}`;
   console.log(`${res.updated ? 'Updated' : 'Announced'} ${name}: ${res.releaseUrl}`);
+  if (file) console.log(`${file.input.fileName} is uploading to Google Drive in the background${res.stored.upload?.isRelease ? ', and its link becomes the release\'s when it\'s up' : ''}. You\'re done: don\'t wait for it. Leave the file where it is until the Releases tab says it\'s uploaded.`);
   if (attached.length) console.log(`Screenshots: ${attached.join(', ')}`);
   for (const m of missed) console.log(`Screenshot not attached: ${m}`);
   for (const w of res.warnings) console.log(`Note: ${w}`);
@@ -1866,7 +1878,8 @@ async function releaseListCommand(flags: Record<string, string>) {
   }
   for (const r of releases) {
     const title = r.title ? ` "${r.title}"` : '';
-    console.log(`${releasedAtOf(r).slice(0, 10)}  ${releaseNameOf(r)} ${r.version}${title}  ${r.url}`);
+    const up = r.upload && r.upload.state !== 'done' ? `  (${r.upload.fileName}: ${r.upload.state}, ${releaseUploadPercent(r.upload)}%)` : '';
+    console.log(`${releasedAtOf(r).slice(0, 10)}  ${releaseNameOf(r)} ${r.version}${title}  ${r.url}${up}`);
   }
   if (truncated) console.log('(more releases exist; raise --limit or narrow with --game)');
 }
