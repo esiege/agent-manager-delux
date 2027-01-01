@@ -10,13 +10,69 @@
   gap: 6px;
 }
 
-/* A status by its color in the bar; new tasks are what's left of it. */
+/* New on the left, in progress in the middle, done on the right, as the board's columns are. */
+.am-task-progress-legend {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--mantine-spacing-xs);
+  margin-bottom: 8px;
+}
+
+.am-task-progress-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: flex-start;
+  gap: 2px var(--mantine-spacing-md);
+}
+
+@media (max-width: 48em) {
+  .am-task-progress-group {
+    column-gap: 8px;
+  }
+
+  .am-task-progress-group .mantine-Text-root {
+    font-size: var(--mantine-font-size-xs);
+  }
+}
+
+.am-task-progress-group:nth-child(2) {
+  justify-content: center;
+}
+
+.am-task-progress-group:last-child {
+  justify-content: flex-end;
+}
+
 .am-task-progress-dot {
   flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
+}
+
+.am-task-progress-bar {
+  display: flex;
+  height: 16px;
+  overflow: hidden;
+  border-radius: 8px;
   background: var(--mantine-color-default-border);
+}
+
+/* However few its tasks, a part stays wide enough to see, and what's inside it too. */
+.am-task-progress-segment {
+  display: flex;
+  flex: 0 1 0;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 18px;
+  padding: 0 4px;
+}
+
+.am-task-progress-inner {
+  min-width: 6px;
+  height: 6px;
+  border-radius: 3px;
 }
 
 /* Someone is on one of its tasks right now. */
