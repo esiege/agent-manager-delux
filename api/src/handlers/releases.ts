@@ -544,24 +544,28 @@ export const saveReleaseSettings: Handler = async (req, ctx) => {
  * or in a project whose agents released it. One per story; a report without a story counts alone.
  */
 async function storiesSince(ctx: Ctx, game: string, releases: readonly Release[], since: string): Promise<PlanStory[]> {
-  const agents = new Map<string, Agent | null>();
+  const own = releases.filter((r) => fold(r.project) === fold(game));
+  const [work, seen] = await Promise.all([ctx.store.listFinishedWork(since), ctx.store.listAgentsSeenSince(since)]);
+  const agents = new Map<string, Agent | null>(seen.map((a) => [a.id, a]));
+  // Those not seen since, all at once: one after another takes too long for a project with many releases.
+  const missing = [...new Set([...own, ...work].map((x) => x.agentId))].filter((id) => !agents.has(id));
+  await Promise.all(missing.map(async (id) => agents.set(id, await ctx.store.getAgent(id))));
   const agentOf = async (id: string): Promise<Agent | null> => {
     if (!agents.has(id)) agents.set(id, await ctx.store.getAgent(id));
     return agents.get(id) ?? null;
   };
   const projects = new Set([fold(game)]);
-  for (const r of releases) {
-    if (fold(r.project) !== fold(game)) continue;
+  for (const r of own) {
     const a = await agentOf(r.agentId);
     if (a?.project) projects.add(fold(a.project));
   }
   const stories = new Map<string, PlanStory>();
-  for (const e of await ctx.store.listReportingEvents(since)) {
-    if (e.type !== 'result' || !e.result || e.at <= since) continue;
+  for (const e of work) {
+    if (e.at <= since) continue;
     let a = await agentOf(e.agentId);
     if (a?.parentId && !a.project) a = await agentOf(a.parentId);
     if (!a || !projects.has(fold(a.project))) continue;
-    const story = e.story?.trim() || e.result.title;
+    const story = e.story?.trim() || e.title;
     const key = e.story?.trim() ? `story:${fold(e.story)}` : `result:${e.id}`;
     const seen = stories.get(key);
     if (!seen || seen.at < e.at) stories.set(key, { story, at: e.at });

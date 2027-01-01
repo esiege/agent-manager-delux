@@ -73,6 +73,7 @@ import {
   REPORTING_RETENTION_DAYS,
   RETENTION_DAYS,
   type AssetStorageRecord,
+  type FinishedWork,
   type YouTubeRecord,
   type MessageFilter,
   type Store,
@@ -372,6 +373,19 @@ export class CosmosStore implements Store {
     );
   }
 
+  async listFinishedWork(since: string) {
+    const container = await this.c('events');
+    const { resources } = await container.items
+      .query<FinishedWork>(
+        {
+          query: "SELECT c.id, c.agentId, c.at, c.story, c.result.title FROM c WHERE c.type = 'result' AND c.at >= @since AND IS_OBJECT(c.result)",
+          parameters: [{ name: '@since', value: since }],
+        },
+        paged(),
+      )
+      .fetchAll();
+    return resources;
+  }
   async listReportingEvents(since: string, opts: { breakdowns?: boolean } = {}): Promise<ReportingEvent[]> {
     const container = await this.c('events');
     const where = "c.at >= @since AND (c.type = 'turn' OR c.type = 'result' OR ARRAY_LENGTH(c.usage) > 0 OR IS_OBJECT(c.managerUsage))";

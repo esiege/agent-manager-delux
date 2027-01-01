@@ -179,6 +179,8 @@ export interface Store {
   listUsageEvents(sessions: string[], since: string): Promise<UsageEvent[]>;
   /** The reports of finished work by these sessions and their sub-agents since then. */
   listResultEvents(sessions: string[], since: string): Promise<ResultEvent[]>;
+  /** Every agent's reports of finished work at or after `since`, in no order: whose, when, the story and the title. */
+  listFinishedWork(since: string): Promise<FinishedWork[]>;
   /** Every agent's requests and reports of finished work at or after `since`, in no order. */
   listWorkEvents(since: string): Promise<WorkEvent[]>;
   /** The status changes of every task changed at or after `since`. */
@@ -421,6 +423,15 @@ export interface Store {
 }
 
 /** The Assets tab's storage settings. Holds secrets: never sent to the page as is (AssetStorageView). */
+/** A report of finished work, as a release plan counts them. */
+export interface FinishedWork {
+  id: string;
+  agentId: string;
+  at: string;
+  story: string | null;
+  title: string;
+}
+
 /** One connected YouTube channel and its sign-in. */
 export interface YouTubeAccount {
   channel: { id: string; title: string };

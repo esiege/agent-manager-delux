@@ -380,6 +380,11 @@ export class MemoryStore implements Store {
         .map(({ breakdown, ...e }) => ({ ...e, effort: breakdown?.find((b) => b.effort)?.effort ?? null, ...(opts.breakdowns ? { breakdown } : {}) })),
     );
   }
+  async listFinishedWork(since: string) {
+    return this.events
+      .filter((e) => e.type === 'result' && e.result && e.at >= since)
+      .map((e) => ({ id: e.id, agentId: e.agentId, at: e.at, story: e.story ?? null, title: e.result!.title }));
+  }
   async listUsageEvents(sessions: string[], since: string): Promise<UsageEvent[]> {
     return this.events
       .filter((e) => e.at >= since && e.usage?.length && ofSessions(e.agentId, sessions))
