@@ -48,10 +48,13 @@ export function StartTaskButton({
   task,
   starts,
   sessions,
+  loop,
   onStarted,
 }: {
   task: Task;
   starts: Polled<TaskStartsResponse | null>;
+  /** The running loop it's assigned to, which takes it, so there's no button; undefined while that isn't known yet. */
+  loop: string | null | undefined;
   /** The sessions on it now: starting another asks first. */
   sessions: readonly AgentView[];
   onStarted: (task: Task) => void;
@@ -59,20 +62,39 @@ export function StartTaskButton({
   const [busy, setBusy] = useState(false);
   /** The PC picked, while the question before it starts is open. */
   const [asking, setAsking] = useState<string | null>(null);
+  // Busy until the next look at its start is in, so the button never comes back for a moment.
+  useEffect(() => setBusy(false), [starts.data]);
   if (!isOpenStatus(task.status)) return null;
+  if (loop)
+    return (
+      <Text size="sm" c="dimmed">
+        Assigned to {loop}, which is running
+      </Text>
+    );
+  // Not until it's known whether it can be started, nor while a press is on its way.
+  if (loop === undefined || (!starts.data && !starts.error)) return null;
+  // Its PC is opening the session: StartTaskStatus says so.
+  const going = starts.data?.start?.status === 'asked';
+  if (going && !busy) return null;
+  if (busy)
+    return (
+      <Group gap={6} role="status">
+        <Loader size={14} />
+        <Text size="sm" c="dimmed">
+          Starting…
+        </Text>
+      </Group>
+    );
 
   const machines = starts.data?.machines ?? [];
   const able = machines.filter((m) => m.canStart);
   const first = defaultMachine(machines);
-  const going = starts.data?.start?.status === 'asked';
   const why = !starts.data
     ? null
-    : going
-      ? `${starts.data.start!.machine} is opening its session`
-      : first
-        ? null
-        : (machines[0]?.why ?? `No PC has had a session of ${task.project} in the last 30 days: open one there first`);
-  const disabled = !starts.data || going || !first;
+    : first
+      ? null
+      : (machines[0]?.why ?? `No PC has had a session of ${task.project} in the last 30 days: open one there first`);
+  const disabled = !starts.data || !first;
 
   async function start(machine: string) {
     setAsking(null);
@@ -83,8 +105,8 @@ export function StartTaskButton({
       notifySuccess(`${res.start.machine} opens a new session for ${task.key} within a minute or so`);
     } catch (e) {
       notifyError(e, "Couldn't start the task");
-    } finally {
       setBusy(false);
+    } finally {
       starts.refresh();
     }
   }
@@ -103,7 +125,6 @@ export function StartTaskButton({
         >
           <Button
             leftSection={<IconPlayerPlay size={16} />}
-            loading={busy}
             data-disabled={disabled || undefined}
             aria-disabled={disabled}
             onClick={() => (disabled ? why && notifyInfo(why, "Can't start it now") : press(first!))}
@@ -111,10 +132,10 @@ export function StartTaskButton({
             Start task
           </Button>
         </Tooltip>
-        {able.length > 1 && !going && (
+        {able.length > 1 && (
           <Menu position="bottom-end">
             <Menu.Target>
-              <ActionIcon size={36} aria-label="Pick the PC to start it on" disabled={busy}>
+              <ActionIcon size={36} aria-label="Pick the PC to start it on">
                 <IconChevronDown size={16} />
               </ActionIcon>
             </Menu.Target>

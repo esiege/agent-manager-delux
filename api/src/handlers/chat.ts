@@ -35,6 +35,10 @@ import {
   chatRefs,
   chatTitle,
   effectiveState,
+  isOpenStatus,
+  loopAtWork,
+  loopsOfTask,
+  type Loop,
   isRunning,
   maskSecrets,
   type Agent,
@@ -956,14 +960,36 @@ export const chatCloud = {
   },
 };
 
-/** The status now of the tasks on the threads' cards, by key. Best effort: without it the cards only lack their badge. */
-async function cardTasks(ctx: Ctx, project: string, threads: ChatThread[]): Promise<NonNullable<ChatResponse['taskStatus']>> {
+/** The status now of the tasks on the threads' cards, by key, and the running loop each is assigned to. Best effort: without it the cards only lack their badge and Start task. */
+async function cardTasks(ctx: Ctx, project: string, threads: ChatThread[]): Promise<Required<Pick<ChatResponse, 'taskStatus' | 'taskLoop'>>> {
   const keys = new Set(threads.flatMap((t) => t.messages.flatMap((m) => (m.changes ?? []).map(chatChangeTask))).filter((k) => k !== null));
   try {
-    return Object.fromEntries((await ctx.store.getTaskSummaries([...keys].map((k) => taskId(project, k)))).map((t) => [t.key, t.status]));
+    const tasks = await ctx.store.getTaskSummaries([...keys].map((k) => taskId(project, k)));
+    const owned = tasks.filter((t) => t.loop?.trim() && isOpenStatus(t.status));
+    const loops = owned.length ? await ctx.store.listLoops(500) : [];
+    const now = ctx.now().getTime();
+    const working = new Map<string, Promise<boolean>>();
+    const atWork = (l: Loop) => {
+      const known = working.get(l.id);
+      if (known) return known;
+      const asked = ctx.store.getAgent(l.agentId).then((a) =>
+        loopAtWork({ ...l, agentState: a ? effectiveState(a, now) : null, agentIdleAt: a?.idleAt ?? null, agentTurnStartedAt: a?.turn?.startedAt ?? null }, now),
+      );
+      working.set(l.id, asked);
+      return asked;
+    };
+    const taskLoop: Record<string, string> = {};
+    for (const t of owned) {
+      for (const l of loopsOfTask(t, loops)) {
+        if (!(await atWork(l))) continue;
+        taskLoop[t.key] = l.title?.trim() || l.name;
+        break;
+      }
+    }
+    return { taskStatus: Object.fromEntries(tasks.map((t) => [t.key, t.status])), taskLoop };
   } catch (e) {
     console.error(`Reading the chat's tasks failed: ${(e as Error).message}`);
-    return {};
+    return { taskStatus: {}, taskLoop: {} };
   }
 }
 
@@ -978,7 +1004,7 @@ export const listChats: Handler = async (req, ctx) => {
   const p = await projectOf(ctx, name);
   const now = ctx.now().getTime();
   const threads = (p.chats ?? []).map((t) => settle(t, now));
-  return ok({ project: p.project, threads, projects, cloud, settings, taskStatus: await cardTasks(ctx, p.project, threads) } satisfies ChatResponse);
+  return ok({ project: p.project, threads, projects, cloud, settings, ...(await cardTasks(ctx, p.project, threads)) } satisfies ChatResponse);
 };
 
 interface Dispatched {
@@ -1548,7 +1574,7 @@ const CLOUD_RULES = RULES.replace(
 /** How the person gets a task going: without it the chat gave them messages to paste into sessions. */
 const START_RULE =
   `- The person can start a task themselves: "Start task" on the task's page (its badge opens it) opens a new session on one of their PCs that does ` +
-  `that task and nothing else, with no loop involved. So when an open task should be worked on now, name it by its tag and say to press Start task. A task you add has "Start task" on its card under your answer too: say to press that one. While its card says "Approve", it isn't on the board yet: they press that first, and it turns into "Start task". Don't tell ` +
+  `that task and nothing else, with no loop involved. So when an open task should be worked on now, name it by its tag and say to press Start task. A task you add has "Start task" on its card under your answer too: say to press that one. While its card says "Approve", it isn't on the board yet: they press that first, and it turns into "Start task". A task assigned to a loop that is running has no Start task anywhere: that loop takes it, so say that instead. Don't tell ` +
   `them to paste a message into a session, or write one for them to paste, for work a task covers: if the task lacks something the session needs, that ` +
   `belongs in the task. If a session or loop is on it already, say so instead: starting it again would have two doing the same work. You can't press it ` +
   `yourself, and adding or changing a task doesn't start it. If the button is off, it says why.`;

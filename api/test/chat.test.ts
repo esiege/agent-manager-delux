@@ -499,6 +499,23 @@ describe('chat', () => {
         expect(((await act(t, 'start', 1)).body as ChatChangeResponse).notStarted).toContain('in progress already');
       });
 
+      it('says which running loop has a card\'s task, and not one that is paused or gone', async () => {
+        await autoOn();
+        const { id } = ((await call(startLoopRun, 'POST', '/api/v1/loops/run', { key, body: { agentId: SESSION, name: 'Dev loop', cadenceSeconds: 1800 } })).body as { stored: { id: string } }).stored;
+        reply = [block('task', { title: 'Lint the build', loop: 'Dev loop' }), block('task', { title: 'Free for anyone' })].join('\n');
+        await askAndAnswer('Add two tasks');
+        expect((await chats()).taskLoop).toEqual({ 'T-2': 'Dev loop' });
+        // Between runs it still has it; paused, it doesn't.
+        const loop = (await ctx.store.getLoop(id))!;
+        const ended = { ...loop, runs: loop.runs.map((r) => ({ ...r, endedAt: clock.toISOString() })) };
+        await ctx.store.putLoop(ended);
+        expect((await chats()).taskLoop).toEqual({ 'T-2': 'Dev loop' });
+        await ctx.store.putLoop({ ...ended, paused: true });
+        expect((await chats()).taskLoop).toEqual({});
+        await ctx.store.putLoop({ ...ended, agentId: 'pc/claude/gone' });
+        expect((await chats()).taskLoop).toEqual({});
+      });
+
       it("won't take a cheaper way once the task's effort changed, or one that isn't cheaper", async () => {
         await tasksOn();
         await call(saveTask, 'POST', '/api/v1/tasks', { key, body: { agentId: SESSION, key: 'T-1', points: 3 } });

@@ -26,6 +26,7 @@ import {
   loopJobEnd,
   loopJobStretches,
   lostLoopRun,
+  loopAtWork,
   loopRunGoing,
   loopOpenJob,
   LOOP_JOB_MAX_SECONDS,
@@ -3356,7 +3357,7 @@ export function LoopsPage() {
   const order = (l: LoopView) => (l.lead ? Math.min(rank(l), 1) - 0.5 : rank(l));
   const shownLoops = [...loops].sort((a, b) => order(a) - order(b));
   // Two sections: loops something runs (idle between runs too) on top; stopped and paused ones below.
-  const still = (l: LoopView) => statuses.get(l.id) === 'stopped' || statuses.get(l.id) === 'paused' || statuses.get(l.id) === 'resting';
+  const still = (l: LoopView) => !loopAtWork(l, now);
   // While the page is open the cards keep the order and section they first had, so none jumps
   // under the pointer; a new loop goes last in its section. Another project, or a reload, sorts again.
   const placed = useRef<{ project: string; at: Map<string, { i: number; still: boolean }> }>({ project: '', at: new Map() });

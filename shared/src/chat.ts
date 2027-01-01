@@ -430,6 +430,8 @@ export interface ChatResponse {
   settings?: ChatSettings;
   /** The status now of each task the threads' cards added, changed or offer a cheaper way for, by key. One that's gone isn't there. */
   taskStatus?: Record<string, TaskStatus>;
+  /** Those of them assigned to a loop that is running (loopAtWork), by key, with the loop's name: the cards leave these to it. */
+  taskLoop?: Record<string, string>;
 }
 
 /** The key of the task a change is about; null for other changes, and a task not added yet. */

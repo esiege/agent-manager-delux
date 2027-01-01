@@ -68,6 +68,7 @@ import {
   Title,
   Typography,
   UnstyledButton,
+  Loader,
 } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { EffortBadge, EffortChange } from '../components/EffortBadge';
@@ -486,6 +487,8 @@ function ConnectorChangeBody({ change }: { change: ChatConnectorChange }) {
 }
 
 type TaskStatuses = Readonly<Record<string, TaskStatus>>;
+/** The running loop each card's task is assigned to, by key. */
+type TaskLoops = Readonly<Record<string, string>>;
 
 /** Where the card's task is now: New, In progress, Done. */
 function TaskStatusBadge({ status }: { status: TaskStatus | undefined }) {
@@ -508,21 +511,42 @@ function notifyStart(res: ChatChangeResponse) {
   else notifySuccess(`${c?.started ?? 'A PC'} opens a new session for ${key} within a minute or so`);
 }
 
-function StartTask({ busy, disabled, onClick }: { busy: boolean; disabled: boolean; onClick: () => void }) {
+function StartTask({ onClick }: { onClick: () => void }) {
   return (
     <Tooltip multiline maw={320} label="Opens a new session on one of your PCs that works on it only. No loop is involved.">
-      <Button size="xs" leftSection={<IconPlayerPlay size={14} />} loading={busy} disabled={disabled} onClick={onClick}>
+      <Button size="xs" leftSection={<IconPlayerPlay size={14} />} onClick={onClick}>
         Start task
       </Button>
     </Tooltip>
   );
 }
 
+/** In place of a card's buttons while what was pressed is on its way. */
+function Going({ what }: { what: string }) {
+  return (
+    <Group gap={6} role="status">
+      <Loader size={14} />
+      <Text size="xs" c="dimmed">
+        {what}
+      </Text>
+    </Group>
+  );
+}
+
+/** In place of "Start task": the running loop the task is assigned to. */
+function LoopHasIt({ loop }: { loop: string }) {
+  return (
+    <Text size="xs" c="dimmed">
+      Assigned to {loop}, which is running
+    </Text>
+  );
+}
+
 /** Approves a new task, or a cheaper way to do one. Once approved, "Start task" takes its place. */
-function Approve({ tip, busy, disabled, onClick, effort }: { tip: string; busy: boolean; disabled: boolean; onClick: () => void; effort?: ReactNode }) {
+function Approve({ tip, disabled, onClick, effort }: { tip: string; disabled?: boolean; onClick: () => void; effort?: ReactNode }) {
   return (
     <Tooltip multiline maw={320} label={tip}>
-      <Button size="xs" color="teal" leftSection={<IconCheck size={14} />} rightSection={effort} loading={busy} disabled={disabled} onClick={onClick}>
+      <Button size="xs" color="teal" leftSection={<IconCheck size={14} />} rightSection={effort} disabled={disabled} onClick={onClick}>
         Approve
       </Button>
     </Tooltip>
@@ -536,6 +560,7 @@ function SavingCard({
   thread,
   project,
   taskStatus,
+  taskLoop,
   onChanged,
 }: {
   change: ChatSavingChange;
@@ -543,20 +568,24 @@ function SavingCard({
   thread: ChatThread;
   project: string;
   taskStatus: TaskStatuses;
+  taskLoop: TaskLoops;
   onChanged: () => void;
 }) {
   const [busy, setBusy] = useState<'apply' | 'start' | null>(null);
   const status = change.key ? taskStatus[change.key] : undefined;
+  const loop = change.key ? taskLoop[change.key] : undefined;
+  // Busy until the card shows what the press did, so the button never comes back for a moment.
+  useEffect(() => setBusy(null), [change.status, status]);
   const pick = async (action: 'apply' | 'start') => {
     setBusy(action);
     try {
       const res = await api.actOnChatChange({ project, thread: thread.id, message: message.id, change: change.id, action });
       if (action === 'start') notifyStart(res);
       else notifySuccess(`${change.key} is now an effort ${change.to}, done the cheaper way`);
+      if (res.notStarted) setBusy(null);
       onChanged();
     } catch (e) {
       notifyError(e, action === 'start' ? 'Couldn’t start the task' : 'Couldn’t switch to this plan');
-    } finally {
       setBusy(null);
     }
   };
@@ -600,18 +629,16 @@ function SavingCard({
               Approve the task first
             </Text>
           )}
-          <Approve
-            tip="Switches the task to this plan. Nothing starts yet."
-            busy={busy === 'apply'}
-            disabled={!change.key || !!busy}
-            onClick={() => void pick('apply')}
-            effort={<EffortChange from={change.from} to={change.to} />}
-          />
+          {busy ? (
+            <Going what="Approving…" />
+          ) : (
+            <Approve tip="Switches the task to this plan. Nothing starts yet." disabled={!change.key} onClick={() => void pick('apply')} effort={<EffortChange from={change.from} to={change.to} />} />
+          )}
         </Group>
       )}
       {picked && canStartTask(status) && (
         <Group justify="flex-end" mt="xs">
-          <StartTask busy={busy === 'start'} disabled={!!busy} onClick={() => void pick('start')} />
+          {loop ? <LoopHasIt loop={loop} /> : busy ? <Going what="Starting…" /> : <StartTask onClick={() => void pick('start')} />}
         </Group>
       )}
     </Paper>
@@ -625,6 +652,7 @@ function ChangeCard({
   thread,
   project,
   taskStatus,
+  taskLoop,
   onChanged,
 }: {
   change: Exclude<ChatChange, ChatSavingChange>;
@@ -632,6 +660,7 @@ function ChangeCard({
   thread: ChatThread;
   project: string;
   taskStatus: TaskStatuses;
+  taskLoop: TaskLoops;
   onChanged: () => void;
 }) {
   const [busy, setBusy] = useState<'apply' | 'dismiss' | 'start' | null>(null);
@@ -658,15 +687,18 @@ function ChangeCard({
                   : `${c.key} changed`,
         );
       }
+      if (res.notStarted) setBusy(null);
       onChanged();
     } catch (e) {
-      notifyError(e, action === 'start' ? 'Couldn’t start the task' : action === 'apply' ? (newTask ? 'Couldn’t approve the task' : 'Couldn’t apply the change') : 'Couldn’t dismiss the change');
-    } finally {
       setBusy(null);
+      notifyError(e, action === 'start' ? 'Couldn’t start the task' : action === 'apply' ? (newTask ? 'Couldn’t approve the task' : 'Couldn’t apply the change') : 'Couldn’t dismiss the change');
     }
   };
   const cardTask = chatChangeTask(change);
   const status = cardTask ? taskStatus[cardTask] : undefined;
+  const loop = cardTask ? taskLoop[cardTask] : undefined;
+  // Busy until the card shows what the press did, so the button never comes back for a moment.
+  useEffect(() => setBusy(null), [change.status, status]);
   // Approved, by the person or by itself (Auto-approve tasks), and still waiting to be worked on: it can be started from here.
   const startable = change.kind === 'task' && change.status === 'applied' && !!change.created && canStartTask(status);
   // An applied task change shows the task it made or changed, as a tag that opens it; a loop's shows when.
@@ -767,13 +799,18 @@ function ChangeCard({
               ) : (
                 <TaskChangeBody change={change} project={project} />
               )}
-              {change.status === 'proposed' && (
+              {change.status === 'proposed' && newTask && busy && (
+                <Group justify="flex-end">
+                  <Going what={busy === 'dismiss' ? 'Dismissing…' : 'Approving…'} />
+                </Group>
+              )}
+              {change.status === 'proposed' && !(newTask && busy) && (
                 <Group justify="flex-end" gap="xs">
                   <Button size="xs" variant="subtle" color="gray" loading={busy === 'dismiss'} disabled={!!busy} onClick={() => void act('dismiss')}>
                     Dismiss
                   </Button>
                   {newTask ? (
-                    <Approve tip="Puts it on the Tasks tab. Nothing starts yet: this button turns into Start task." busy={busy === 'apply'} disabled={!!busy} onClick={() => void act('apply')} />
+                    <Approve tip="Puts it on the Tasks tab. Nothing starts yet: this button turns into Start task." onClick={() => void act('apply')} />
                   ) : (
                     <Button size="xs" loading={busy === 'apply'} disabled={!!busy} onClick={() => void act('apply')}>
                       {change.kind === 'connector' ? 'Add it' : 'Apply'}
@@ -787,7 +824,7 @@ function ChangeCard({
       </Accordion>
       {startable && (
         <Group justify="flex-end" px="md" pb="sm">
-          <StartTask busy={busy === 'start'} disabled={!!busy} onClick={() => void act('start')} />
+          {loop ? <LoopHasIt loop={loop} /> : busy ? <Going what="Starting…" /> : <StartTask onClick={() => void act('start')} />}
         </Group>
       )}
     </Paper>
@@ -798,6 +835,7 @@ function ChangeCard({
 interface ThreadActions {
   /** Each card's task's status now, by key. */
   taskStatus: TaskStatuses;
+  taskLoop: TaskLoops;
   onChanged: () => void;
   /** Rewrites a question; resolves true when it went. */
   onEdit: (message: ChatMessage, text: string) => Promise<boolean>;
@@ -1023,9 +1061,9 @@ function Bubble({
         <AllChanges message={message} thread={thread} project={project} onChanged={actions.onChanged} />
         {message.changes?.map((c) =>
           c.kind === 'saving' ? (
-            <SavingCard key={c.id} change={c} message={message} thread={thread} project={project} taskStatus={actions.taskStatus} onChanged={actions.onChanged} />
+            <SavingCard key={c.id} change={c} message={message} thread={thread} project={project} taskStatus={actions.taskStatus} taskLoop={actions.taskLoop} onChanged={actions.onChanged} />
           ) : (
-            <ChangeCard key={c.id} change={c} message={message} thread={thread} project={project} taskStatus={actions.taskStatus} onChanged={actions.onChanged} />
+            <ChangeCard key={c.id} change={c} message={message} thread={thread} project={project} taskStatus={actions.taskStatus} taskLoop={actions.taskLoop} onChanged={actions.onChanged} />
           ),
         )}
         <AllChanges message={message} thread={thread} project={project} onChanged={actions.onChanged} />
@@ -1458,6 +1496,7 @@ export function ChatPage() {
   const stay = (id: string) => setLeaving(({ [id]: _back, ...rest }) => rest);
   const actions: ThreadActions = {
     taskStatus: data?.taskStatus ?? {},
+    taskLoop: data?.taskLoop ?? {},
     onChanged: refresh,
     onEdit: async (message, text) => {
       if (!project || !thread) return false;
