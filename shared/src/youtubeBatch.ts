@@ -103,6 +103,8 @@ export interface YouTubeBatch {
   why: string | null;
   settings: YouTubeBatchSettings;
   channel: string;
+  /** Missing on batches from before there could be several channels. */
+  channelId?: string;
   count: number;
   bytes: number;
   /** Failed videos from before this are tried again. */

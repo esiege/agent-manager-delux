@@ -47,7 +47,7 @@ import { ackConnectorInstall, addConnectorInstall, addConnectorInventory, cancel
 import { deleteBottleneckReport, listBottleneckReports, runBottleneckReport } from './handlers/bottlenecks';
 import { addTestCatalog, addTestLog, addTestRuns, describeTests, listTestCases, listTestRuns, setTestDescriptions, testCase, testLog } from './handlers/testRuns';
 import { addAssetPart, assetFile, assetFolder, assetProject, assetVersion, assetFromFeedback, createAsset, deleteAsset, finishAsset, listAssets, moveAsset, updateAsset } from './handlers/assets';
-import { connectYouTube, disconnectYouTube, getYouTube, googleCallback, sendYouTubePart, startYouTubeUpload, stopYouTubeUpload } from './handlers/youtube';
+import { connectYouTube, defaultYouTube, disconnectYouTube, getYouTube, googleCallback, sendYouTubePart, startYouTubeUpload, stopYouTubeUpload } from './handlers/youtube';
 import {
   askYouTubeScan,
   controlYouTubeBatch,
@@ -311,6 +311,7 @@ register('youtubePcReport', 'POST', 'v1/youtube/pc/report', youtubePcReport);
 register('getYouTube', 'GET', 'v1/assets/youtube', getYouTube);
 register('connectYouTube', 'GET', 'v1/assets/youtube/connect', connectYouTube);
 register('disconnectYouTube', 'POST', 'v1/assets/youtube/disconnect', disconnectYouTube);
+register('defaultYouTube', 'POST', 'v1/assets/youtube/default', defaultYouTube);
 register('startYouTubeUpload', 'POST', 'v1/assets/youtube/upload', startYouTubeUpload);
 register('sendYouTubePart', 'POST', 'v1/assets/youtube/part', sendYouTubePart);
 register('stopYouTubeUpload', 'POST', 'v1/assets/youtube/stop', stopYouTubeUpload);

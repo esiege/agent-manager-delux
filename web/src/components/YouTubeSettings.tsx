@@ -1,7 +1,7 @@
-// Settings: the YouTube channel videos from the Assets tab go to. It signs in with the same Google
+// Settings: the YouTube channels videos from the Assets tab can go to. It signs in with the same Google
 // client as Drive (AssetStorageSettings, which draws this), but on its own.
-import type { AssetStorageView, YouTubeView } from '@agent-manager-delux/shared';
-import { Alert, Anchor, Button, Group, List, Paper, Stack, Text, Title } from '@mantine/core';
+import type { AssetStorageView, YouTubeChannel, YouTubeView } from '@agent-manager-delux/shared';
+import { Alert, Anchor, Badge, Button, Group, List, Paper, Stack, Text, Title } from '@mantine/core';
 import { IconBrandYoutube } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -24,23 +24,27 @@ export function YouTubeSettings({ storage, onSaved }: { storage: AssetStorageVie
   useEffect(() => {
     const outcome = params.get('youtube');
     if (!outcome) return;
-    if (outcome === 'connected') notifySuccess('YouTube is connected');
+    if (outcome === 'connected') notifySuccess(`${params.get('channel') ?? 'YouTube'} is connected`);
     else notifyError(new Error(params.get('why') ?? 'Google said no'), "Couldn't connect YouTube");
     const next = new URLSearchParams(params);
     next.delete('youtube');
     next.delete('why');
+    next.delete('channel');
     setParams(next, { replace: true });
     document.getElementById('youtube')?.scrollIntoView();
   }, [params, setParams]);
 
-  const disconnect = async () => {
-    if (!window.confirm('Disconnect YouTube? Videos already there stay.')) return;
+  const disconnect = (c: YouTubeChannel) => {
+    if (!window.confirm(`Disconnect ${c.title}? Videos already there stay.`)) return;
+    void change(() => api.disconnectYouTube(c.id), `${c.title} is disconnected`, `Couldn't disconnect ${c.title}`);
+  };
+  const change = async (what: () => Promise<YouTubeView>, done: string, failed: string) => {
     setBusy(true);
     try {
-      setView(await api.disconnectYouTube());
-      notifySuccess('YouTube is disconnected');
+      setView(await what());
+      notifySuccess(done);
     } catch (e) {
-      notifyError(e, "Couldn't disconnect YouTube");
+      notifyError(e, failed);
     } finally {
       setBusy(false);
     }
@@ -53,11 +57,11 @@ export function YouTubeSettings({ storage, onSaved }: { storage: AssetStorageVie
         YouTube
       </Title>
       <Text size="sm" c="dimmed" mb="sm">
-        The channel that videos on the{' '}
+        The channels that videos on the{' '}
         <Anchor component={Link} to="/assets">
           Assets
         </Anchor>{' '}
-        tab go to when you choose <b>Upload to YouTube</b> in a video's menu. Only you can upload; agents can't.
+        tab can go to when you choose <b>Upload to YouTube</b> in a video's menu. Batches go to the default one. Only you can upload; agents can't.
       </Text>
       {!v || !storage ? (
         error ? (
@@ -68,30 +72,50 @@ export function YouTubeSettings({ storage, onSaved }: { storage: AssetStorageVie
       ) : (
         <Paper withBorder p="md" radius="md">
           <Stack gap="sm">
-            {v.error && (
-              <Alert color="orange" title="YouTube stopped working">
-                {v.error}
-              </Alert>
-            )}
             {v.connected && clientReady ? (
-              <Group gap="sm" wrap="wrap">
-                <IconBrandYoutube size={18} aria-hidden />
-                <Text size="sm">
-                  Uploads go to <b>{v.channel?.title}</b>
-                  {v.email ? `, signed in as ${v.email}` : ''}
-                </Text>
-                <Button size="xs" variant="default" component="a" href={YOUTUBE_CONNECT_URL}>
-                  Connect again or switch channel
-                </Button>
-                {!v.playlists && (
-                  <Button size="xs" variant="default" component="a" href={YOUTUBE_PLAYLISTS_URL}>
-                    Allow playlists
+              <>
+                {v.channels.map((c, i) => (
+                  <Stack key={c.id} gap={6}>
+                    {c.error && (
+                      <Alert color="orange" title={`${c.title} needs connecting again`}>
+                        {c.error}
+                      </Alert>
+                    )}
+                    <Group gap="sm" wrap="wrap">
+                      <IconBrandYoutube size={18} aria-hidden />
+                      <Text size="sm">
+                        <b>{c.title}</b>
+                        {c.email ? `, signed in as ${c.email}` : ''}
+                      </Text>
+                      {i === 0 ? (
+                        v.channels.length > 1 && <Badge variant="light">Default</Badge>
+                      ) : (
+                        <Button
+                          size="xs"
+                          variant="default"
+                          disabled={busy}
+                          onClick={() => void change(() => api.defaultYouTube(c.id), `${c.title} is the default now`, "Couldn't change the default")}
+                        >
+                          Make default
+                        </Button>
+                      )}
+                      {i === 0 && !c.playlists && (
+                        <Button size="xs" variant="default" component="a" href={YOUTUBE_PLAYLISTS_URL}>
+                          Allow playlists
+                        </Button>
+                      )}
+                      <Button size="xs" variant="subtle" color="red" disabled={busy} onClick={() => disconnect(c)}>
+                        Disconnect
+                      </Button>
+                    </Group>
+                  </Stack>
+                ))}
+                <Group gap="sm">
+                  <Button size="xs" variant="default" component="a" href={YOUTUBE_CONNECT_URL}>
+                    Connect another channel, or one of these again
                   </Button>
-                )}
-                <Button size="xs" variant="subtle" color="red" disabled={busy} onClick={() => void disconnect()}>
-                  Disconnect
-                </Button>
-              </Group>
+                </Group>
+              </>
             ) : clientReady ? (
               <>
                 <List type="ordered" size="sm" spacing={4}>

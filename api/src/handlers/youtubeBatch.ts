@@ -28,7 +28,7 @@ import { seal, unseal } from '../secretBox';
 import { YouTubeError } from '../youtube';
 import { obj } from './assets';
 import { cantStart } from './loopDrafts';
-import { confirmYouTubeTest, connectedYouTube, loadYouTube, noteYouTubeSignIn, withYouTube } from './youtube';
+import { confirmYouTubeTest, connectedYouTube, loadYouTube, noteYouTubeSignIn, withYouTube, youtubeAccount, type WhichChannel } from './youtube';
 import { countUpload, readDay, stopForToday } from './youtubeDay';
 
 const KEPT = 20;
@@ -187,6 +187,7 @@ export const startYouTubeBatch: Handler = async (req, ctx) => {
     why: null,
     settings: { ...shared, playlist },
     channel: channel.title,
+    channelId: channel.id,
     count: files.length,
     bytes: files.reduce((n, f) => n + f.bytes, 0),
   };
@@ -246,9 +247,9 @@ async function markKnown(ctx: Ctx, machine: string, folder: string, files: YouTu
 }
 
 /** Also marks what the channel has under the same file name or title, however it got there. */
-async function markOnChannel(ctx: Ctx, files: YouTubeScanFile[]): Promise<{ files: YouTubeScanFile[]; checked: boolean }> {
+async function markOnChannel(ctx: Ctx, files: YouTubeScanFile[], which: WhichChannel = {}): Promise<{ files: YouTubeScanFile[]; checked: boolean }> {
   try {
-    const { client, channel } = await connectedYouTube(ctx);
+    const { client, channel } = await connectedYouTube(ctx, which);
     const { videos, whole } = await client.uploads(channel.id);
     const has = new Map<string, string>();
     for (const v of videos) for (const name of [v.title, v.fileName ? batchTitle(v.fileName) : '']) if (name) has.set(fold(name), v.videoId);
@@ -324,8 +325,8 @@ export const youtubePcNext: Handler = async (req, ctx) => {
   if (!next.session) {
     const day = await readDay(ctx);
     if (day.until || day.count >= YOUTUBE_BATCH.perDay) return say({ do: 'wait', seconds: 300 });
-    const { rec } = await loadYouTube(ctx);
-    if (rec.error || !rec.refreshToken) return say({ do: 'wait', seconds: 300 });
+    const account = youtubeAccount((await loadYouTube(ctx)).rec, batch);
+    if (!account || account.error) return say({ do: 'wait', seconds: 300 });
   }
   return say({ do: 'upload', batch: batch.id, folder: batch.folder, item: { n: next.n, path: next.path, bytes: next.bytes, modifiedAt: next.modifiedAt } });
 };
@@ -382,7 +383,7 @@ export const youtubePcBegin: Handler = async (req, ctx) => {
   const at = ctx.now().toISOString();
   let [known] = await markKnown(ctx, '', '', [{ path: item.path, bytes: item.bytes, modifiedAt: item.modifiedAt }]);
   // YouTube forgot the upload: it may have finished, with the answer lost.
-  if (b.restart === true) [known] = (await markOnChannel(ctx, [known!])).files;
+  if (b.restart === true) [known] = (await markOnChannel(ctx, [known!], batch)).files;
   if (known!.skip?.videoId) {
     Object.assign(item, { status: 'skipped', videoId: known!.skip.videoId, at });
     delete item.session;
@@ -391,7 +392,7 @@ export const youtubePcBegin: Handler = async (req, ctx) => {
   }
   const day = await readDay(ctx);
   if (day.until || day.count >= YOUTUBE_BATCH.perDay) return answer({ skip: true });
-  const { client } = await connectedYouTube(ctx);
+  const { client } = await connectedYouTube(ctx, batch);
   const { playlist: _p, ...details } = batch.settings;
   try {
     // Counted first: an upload that fails to start may still count at YouTube.
@@ -404,7 +405,7 @@ export const youtubePcBegin: Handler = async (req, ctx) => {
   } catch (e) {
     if (!(e instanceof YouTubeError)) throw e;
     if (e.kind === 'limit') await stopForToday(ctx, e.message);
-    else if (e.kind === 'signIn') await noteYouTubeSignIn(ctx, e.message);
+    else if (e.kind === 'signIn') await noteYouTubeSignIn(ctx, e.message, batch);
     else if (e.kind === 'setup') await pause(ctx, batch.id, e.message);
     else if (e.kind === 'refused') await fail(ctx, batch, doc, item, e.message);
     else throw new HttpError(502, e.message);
@@ -426,7 +427,7 @@ async function fail(ctx: Ctx, batch: YouTubeBatch, doc: Items, item: Items['item
 
 async function addToPlaylist(ctx: Ctx, batch: YouTubeBatch, item: YouTubeBatchItem): Promise<void> {
   try {
-    const { client } = await connectedYouTube(ctx);
+    const { client } = await connectedYouTube(ctx, batch);
     await client.addToPlaylist(batch.settings.playlist!.id, item.videoId!);
     delete item.playlistError;
   } catch (e) {
@@ -447,7 +448,7 @@ export const youtubePcReport: Handler = async (req, ctx) => {
     // Said twice when the first answer got lost.
     if (item.status === 'done') return ok({ go: batch.state === 'running' });
     // As YouTube has it now; right after an upload it may not list the video yet.
-    const now = await connectedYouTube(ctx)
+    const now = await connectedYouTube(ctx, batch)
       .then(({ client }) => client.privacyOf(d.videoId as string))
       .catch(() => null);
     const privacy = now ?? YOUTUBE_PRIVACIES.find((p) => p === d.privacy) ?? null;
