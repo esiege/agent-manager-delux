@@ -52,10 +52,17 @@ function Sending({ asset }: { asset: Asset }) {
   );
 }
 
-/** Sends the asset's upload (started, or left part way) to the end. `onChange` gets the asset after each part. */
-export async function sendToYouTube(start: Asset, onChange: (a: Asset) => void): Promise<void> {
+/** How sending ended; left: stopped or paused here, before the end. */
+export type SendResult = 'done' | 'left' | { error: string };
+
+/**
+ * Sends the asset's upload (started, or left part way) to the end. `onChange` gets the asset after
+ * each part. `place` ("3 of 27"): it's one of several (youtubeQueue.ts), which says itself how each went.
+ */
+export async function sendToYouTube(start: Asset, onChange: (a: Asset) => void, place?: string): Promise<SendResult> {
   const up = start.youtubeUpload;
-  if (!up || active.has(start.id)) return;
+  if (!up) return { error: "The upload didn't start" };
+  if (active.has(start.id)) return { error: 'This video is being uploaded already' };
   const id = `youtube-${start.id}`;
   const ref = { id: start.id, startedAt: up.startedAt };
   setActive(start.id, true);
@@ -64,7 +71,7 @@ export async function sendToYouTube(start: Asset, onChange: (a: Asset) => void):
     loading: true,
     autoClose: false as const,
     withCloseButton: false,
-    title: 'Uploading to YouTube',
+    title: place ? `Uploading to YouTube: ${place}` : 'Uploading to YouTube',
     message: <Sending asset={asset} />,
   });
   notifications.show(show(start));
@@ -72,7 +79,7 @@ export async function sendToYouTube(start: Asset, onChange: (a: Asset) => void):
   while (active.has(start.id)) {
     try {
       const { asset, done } = await api.sendYouTubePart(ref);
-      if (!active.has(start.id)) return;
+      if (!active.has(start.id)) return 'left';
       failures = 0;
       onChange(asset);
       if (!done) {
@@ -80,6 +87,10 @@ export async function sendToYouTube(start: Asset, onChange: (a: Asset) => void):
         continue;
       }
       setActive(start.id, false);
+      if (place) {
+        notifications.hide(id);
+        return 'done';
+      }
       const video = asset.youtube?.find((v) => v.startedAt === up.startedAt);
       notifications.update({
         id,
@@ -106,7 +117,7 @@ export async function sendToYouTube(start: Asset, onChange: (a: Asset) => void):
           </Stack>
         ),
       });
-      return;
+      return 'done';
     } catch (e) {
       const error = toRequestError(e);
       const again = error.status === 0 || error.status === 429 || error.status >= 500;
@@ -114,8 +125,12 @@ export async function sendToYouTube(start: Asset, onChange: (a: Asset) => void):
         await wait(2000 * 2 ** failures);
         continue;
       }
-      if (!active.has(start.id)) return;
+      if (!active.has(start.id)) return 'left';
       setActive(start.id, false);
+      if (place) {
+        notifications.hide(id);
+        return { error: error.message };
+      }
       notifications.update({
         id,
         loading: false,
@@ -130,7 +145,8 @@ export async function sendToYouTube(start: Asset, onChange: (a: Asset) => void):
         (r) => r.assets.filter((a) => a.id === start.id).forEach(onChange),
         () => {},
       );
-      return;
+      return { error: error.message };
     }
   }
+  return 'left';
 }

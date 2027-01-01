@@ -1,4 +1,4 @@
-// The dialog that puts a video from the Assets tab on one of the owner's YouTube channels. Another
+// The dialog that puts videos from the Assets tab, one or many, on one of the owner's YouTube channels. Another
 // channel is picked, or connected, without leaving it: Google's pages open in a tab of their own.
 import {
   checkYouTubeDetails,
@@ -18,6 +18,7 @@ import { Link } from 'react-router';
 import { api, youtubeConnectTabUrl } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { usePolling } from '../lib/usePolling';
+import { youtubeQueue } from '../lib/youtubeQueue';
 import { LoadError, TableSkeleton } from './States';
 
 const load = (signal: AbortSignal) => api.youtube(signal);
@@ -70,34 +71,65 @@ function ConnectSteps({ waiting, onOpen }: { waiting: boolean; onOpen: () => voi
   );
 }
 
-/** The channel last uploaded to from each project, in this browser. */
+/** What the last upload from each project was given, in this browser: all but its title. */
 const LAST_KEY = 'youtube-channel';
-function lastChannels(): Record<string, string> {
+interface LastUpload {
+  channelId?: string;
+  description?: string;
+  /** Without the video's own: the next one has its own. */
+  tags?: string[];
+  privacy?: YouTubePrivacy;
+  kids?: string;
+  syntheticMedia?: boolean;
+}
+function lastUploads(): Record<string, LastUpload> {
   try {
-    return JSON.parse(localStorage.getItem(LAST_KEY) ?? '{}') as Record<string, string>;
+    const saved = JSON.parse(localStorage.getItem(LAST_KEY) ?? '{}') as Record<string, LastUpload | string>;
+    // v1.55.0 kept only the channel.
+    return Object.fromEntries(Object.entries(saved).map(([project, v]) => [project, typeof v === 'string' ? { channelId: v } : v]));
   } catch {
     return {};
   }
 }
 
-export function YouTubeUpload({ asset, onClose, onStarted }: { asset: Asset; onClose: () => void; onStarted: (a: Asset) => void }) {
+const titleOf = (a: Asset) => a.name.replace(/[<>]/g, '').slice(0, YOUTUBE_LIMITS.titleLength);
+
+/** `onStarted`: one video's upload began. `onQueued`: several were put in line (youtubeQueue.ts). */
+export function YouTubeUpload({
+  assets,
+  onClose,
+  onStarted,
+  onQueued,
+}: {
+  assets: Asset[];
+  onClose: () => void;
+  onStarted: (a: Asset) => void;
+  onQueued: () => void;
+}) {
+  const asset = assets[0]!;
+  const many = assets.length > 1;
+  const [last] = useState<LastUpload>(() => lastUploads()[asset.project ?? ''] ?? {});
   /** While Google's page is open: when each channel was connected before it. */
   const [before, setBefore] = useState<Record<string, string | null> | null>(null);
   const { data, error, refresh } = usePolling('youtube', load, { intervalMs: before ? 3000 : null });
-  const [channelId, setChannelId] = useState<string | undefined>(() => lastChannels()[asset.project ?? '']);
+  const [channelId, setChannelId] = useState(last.channelId);
   const [choosing, setChoosing] = useState(false);
-  const [title, setTitle] = useState(asset.name.replace(/[<>]/g, '').slice(0, YOUTUBE_LIMITS.titleLength));
-  const [description, setDescription] = useState('');
-  const [tags, setTags] = useState<string[]>(asset.tags);
-  const [privacy, setPrivacy] = useState<YouTubePrivacy>('private');
-  const [kids, setKids] = useState<string | null>(null);
-  const [syntheticMedia, setSynthetic] = useState(false);
+  const [title, setTitle] = useState(titleOf(asset));
+  const [description, setDescription] = useState(last.description ?? '');
+  const [tags, setTags] = useState<string[]>([...new Set([...(many ? [] : asset.tags), ...(last.tags ?? [])])]);
+  const [privacy, setPrivacy] = useState<YouTubePrivacy>(last.privacy ?? 'private');
+  const [kids, setKids] = useState<string | null>(last.kids ?? null);
+  const [syntheticMedia, setSynthetic] = useState(last.syntheticMedia ?? false);
   const [busy, setBusy] = useState(false);
   const details: YouTubeDetails = { title, description, tags, privacy, madeForKids: kids === 'yes', syntheticMedia };
-  const wrong = checkYouTubeDetails(details);
   const earlier = asset.youtube?.[0];
   const channels = data?.channels ?? [];
   const channel: YouTubeChannel | undefined = channels.find((c) => c.id === channelId) ?? channels[0];
+  /** Several at once: those this channel has already are left out. */
+  const todo = many ? assets.filter((a) => !a.youtube?.some((v) => v.channel === channel?.title)) : assets;
+  const detailsOf = (a: Asset): YouTubeDetails => (many ? { ...details, title: titleOf(a), tags: [...new Set([...a.tags, ...tags])] } : details);
+  const bad = todo.find((a) => checkYouTubeDetails(detailsOf(a)));
+  const wrong = bad ? `${many ? `${bad.name}: ` : ''}${checkYouTubeDetails(detailsOf(bad))}` : null;
 
   const opened = () => setBefore(Object.fromEntries(channels.map((c) => [c.id, c.connectedAt])));
   // Back from Google's page: the channel that was just connected is the one to use.
@@ -112,10 +144,39 @@ export function YouTubeUpload({ asset, onClose, onStarted }: { asset: Asset; onC
 
   const start = async () => {
     if (!channel) return;
+    const used = () => {
+      const now: LastUpload = {
+        channelId: channel.id,
+        description,
+        tags: many ? tags : tags.filter((t) => !asset.tags.includes(t)),
+        privacy,
+        kids: kids ?? undefined,
+        syntheticMedia,
+      };
+      localStorage.setItem(LAST_KEY, JSON.stringify({ ...lastUploads(), [asset.project ?? '']: now }));
+    };
+    if (many) {
+      if (privacy === 'public' && !window.confirm(`Publish ${todo.length} videos for everyone to see on ${channel.title}?`)) return;
+      used();
+      void youtubeQueue.add(
+        todo.map((a) => ({
+          id: a.id,
+          name: a.name,
+          details: detailsOf(a),
+          channelId: channel.id,
+          channel: channel.title,
+          had: (a.youtube ?? []).map((v) => v.videoId),
+          state: 'waiting',
+        })),
+      );
+      onQueued();
+      onClose();
+      return;
+    }
     setBusy(true);
     try {
       onStarted((await api.startYouTubeUpload({ id: asset.id, ...details, channelId: channel.id })).asset);
-      localStorage.setItem(LAST_KEY, JSON.stringify({ ...lastChannels(), [asset.project ?? '']: channel.id }));
+      used();
       onClose();
     } catch (e) {
       notifyError(e, "Couldn't start the upload to YouTube");
@@ -125,7 +186,13 @@ export function YouTubeUpload({ asset, onClose, onStarted }: { asset: Asset; onC
   };
 
   return (
-    <Modal opened onClose={onClose} title={choosing ? 'Upload to a different channel' : 'Upload to YouTube'} size="lg" centered>
+    <Modal
+      opened
+      onClose={onClose}
+      title={choosing ? 'Upload to a different channel' : many ? `Upload ${assets.length} videos to YouTube` : 'Upload to YouTube'}
+      size="lg"
+      centered
+    >
       {!data ? (
         error ? (
           <LoadError message={error.message} onRetry={refresh} />
@@ -193,7 +260,20 @@ export function YouTubeUpload({ asset, onClose, onStarted }: { asset: Asset; onC
               in a new tab, then come back here.
             </Alert>
           )}
-          {earlier && (
+          {many && (
+            <Text size="sm">
+              Each video's title is its name on the Assets tab. The rest here goes for all of them.
+              {todo.length < assets.length && (
+                <>
+                  {' '}
+                  <b>
+                    {assets.length - todo.length} {assets.length - todo.length === 1 ? 'is' : 'are'} on {channel.title} already and left out.
+                  </b>
+                </>
+              )}
+            </Text>
+          )}
+          {!many && earlier && (
             <Alert color="orange" title="Already on YouTube">
               {earlier.version === (asset.version ?? 1) ? 'This video' : `Version ${earlier.version} of this video`} is on {earlier.channel} as{' '}
               <Anchor href={youtubeUrl(earlier.videoId)} target="_blank" size="sm">
@@ -202,17 +282,19 @@ export function YouTubeUpload({ asset, onClose, onStarted }: { asset: Asset; onC
               . Uploading adds a second video: YouTube can't replace one.
             </Alert>
           )}
-          <TextInput
-            label="Title"
-            value={title}
-            onChange={(e) => setTitle(e.currentTarget.value)}
-            maxLength={YOUTUBE_LIMITS.titleLength}
-            description={`${title.length} of ${YOUTUBE_LIMITS.titleLength}`}
-            inputWrapperOrder={['label', 'input', 'description', 'error']}
-            data-autofocus
-          />
+          {!many && (
+            <TextInput
+              label="Title"
+              value={title}
+              onChange={(e) => setTitle(e.currentTarget.value)}
+              maxLength={YOUTUBE_LIMITS.titleLength}
+              description={`${title.length} of ${YOUTUBE_LIMITS.titleLength}`}
+              inputWrapperOrder={['label', 'input', 'description', 'error']}
+              data-autofocus
+            />
+          )}
           <Textarea label="Description" value={description} onChange={(e) => setDescription(e.currentTarget.value)} autosize minRows={3} maxRows={10} />
-          <TagsInput label="Tags" value={tags} onChange={setTags} placeholder="Type a tag and press Enter" />
+          <TagsInput label={many ? "Tags, besides each video's own" : 'Tags'} value={tags} onChange={setTags} placeholder="Type a tag and press Enter" />
           <Stack gap={4}>
             <Text size="sm" fw={500}>
               Who can watch
@@ -227,14 +309,23 @@ export function YouTubeUpload({ asset, onClose, onStarted }: { asset: Asset; onC
               {WHO_SEES[privacy]}
             </Text>
           </Stack>
-          <Radio.Group label="Is it made for kids?" description="YouTube needs an answer for every video." value={kids} onChange={setKids}>
+          <Radio.Group
+            label={many ? 'Are they made for kids?' : 'Is it made for kids?'}
+            description="YouTube needs an answer for every video."
+            value={kids}
+            onChange={setKids}
+          >
             <Group mt={6}>
               <Radio value="no" label="No" />
               <Radio value="yes" label="Yes" />
             </Group>
           </Radio.Group>
-          <Checkbox checked={syntheticMedia} onChange={(e) => setSynthetic(e.currentTarget.checked)} label="It has realistic content made or changed with AI" />
-          {(asset.duration ?? 0) > YOUTUBE_LIMITS.unverifiedSeconds && (
+          <Checkbox
+            checked={syntheticMedia}
+            onChange={(e) => setSynthetic(e.currentTarget.checked)}
+            label={`${many ? 'They have' : 'It has'} realistic content made or changed with AI`}
+          />
+          {todo.some((a) => (a.duration ?? 0) > YOUTUBE_LIMITS.unverifiedSeconds) && (
             <Text size="xs" c="dimmed">
               Over 15 minutes: YouTube only takes this from a channel that's verified by phone.
             </Text>
@@ -251,8 +342,8 @@ export function YouTubeUpload({ asset, onClose, onStarted }: { asset: Asset; onC
                 Different channel
               </Anchor>
             </Text>
-            <Button leftSection={<IconBrandYoutube size={16} />} onClick={start} loading={busy} disabled={Boolean(wrong) || kids === null}>
-              Upload as {YOUTUBE_PRIVACY_LABEL[privacy].toLowerCase()}
+            <Button leftSection={<IconBrandYoutube size={16} />} onClick={start} loading={busy} disabled={Boolean(wrong) || kids === null || !todo.length}>
+              Upload{many ? ` ${todo.length} ${todo.length === 1 ? 'video' : 'videos'}` : ''} as {YOUTUBE_PRIVACY_LABEL[privacy].toLowerCase()}
             </Button>
           </Group>
         </Stack>

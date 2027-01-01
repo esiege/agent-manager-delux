@@ -480,7 +480,7 @@ export function YouTubeBatchPage() {
   };
   return (
     <>
-      <PageHeader title="YouTube batch">
+      <PageHeader title="YouTube, from a PC folder">
         <Button variant="default" component={Link} to="/assets">
           Back to Assets
         </Button>

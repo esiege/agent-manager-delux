@@ -78,6 +78,7 @@ import { Link } from 'react-router';
 import { AssetMoveStrip } from '../components/AssetMove';
 import { PageHeader } from '../components/PageHeader';
 import { PictureViewer } from '../components/PictureViewer';
+import { YouTubeQueueStrip } from '../components/YouTubeQueueStrip';
 import { YouTubeUpload } from '../components/YouTubeUpload';
 import { leaveYouTubeUpload, sendToYouTube, useYouTubeSending } from '../lib/youtubeUpload';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
@@ -1106,8 +1107,10 @@ export function AssetsPage() {
   const [goTo, setGoTo] = useState<string | null>(null);
   /** The asset whose versions show. */
   const [versionsOf, setVersionsOf] = useState<string | null>(null);
-  /** The video being put on YouTube. */
-  const [toYouTube, setToYouTube] = useState<Asset | null>(null);
+  /** The videos being put on YouTube. */
+  const [toYouTube, setToYouTube] = useState<Asset[] | null>(null);
+  /** Picking videos for YouTube: only videos show, each folder open. */
+  const [forYouTube, setForYouTube] = useState(false);
   const stopYouTube = async (a: Asset) => {
     if (!a.youtubeUpload || !window.confirm(`Stop uploading "${a.youtubeUpload.title}" to YouTube? What's sent so far is dropped, and nothing shows on your channel.`)) return;
     leaveYouTubeUpload(a.id);
@@ -1175,6 +1178,16 @@ export function AssetsPage() {
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   }, [inProject, kind, category, search]);
 
+  /** The ticked videos that can go: not one on its way already. In the order they show. */
+  const videosPicked = ready
+    .filter((a) => picked.has(a.id) && a.kind === 'video' && !a.youtubeUpload)
+    .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const pickForYouTube = (on: boolean) => {
+    setForYouTube(on);
+    setKind(on ? 'video' : ALL);
+    // Ticked already, for moving: the videos among them stay ticked.
+    setPicked(on ? new Set(videosPicked.map((a) => a.id)) : new Set());
+  };
   const filtering = kind !== ALL || search.trim() !== '';
   const groups = useMemo(() => {
     const by = new Map<string, Asset[]>();
@@ -1465,8 +1478,8 @@ export function AssetsPage() {
           </Tooltip>
         </Group>
         <TextInput leftSection={<IconSearch size={14} />} placeholder="Search names, tags, notes" value={search} onChange={(e) => setSearch(e.currentTarget.value)} w={240} />
-        <Button variant="default" component={Link} to="/assets/youtube" leftSection={<IconBrandYoutube size={16} />}>
-          YouTube batch
+        <Button variant={forYouTube ? 'light' : 'default'} aria-pressed={forYouTube} leftSection={<IconBrandYoutube size={16} />} onClick={() => pickForYouTube(!forYouTube)}>
+          Upload to YouTube
         </Button>
         <Button variant="default" leftSection={<IconFolderPlus size={16} />} onClick={() => setNaming('')}>
           New folder
@@ -1523,6 +1536,7 @@ export function AssetsPage() {
         </Alert>
       )}
       <AssetMoveStrip />
+      <YouTubeQueueStrip onDone={refresh} />
       <UploadList uploads={uploads} onClear={clear} onShow={showAsset} raised={Boolean(track)} />
 
       <Stack gap="xs" mb="md">
@@ -1583,7 +1597,7 @@ export function AssetsPage() {
       )}
       {data && ready.length > 0 && shown.length === 0 && filtering && <EmptyState title="Nothing matches">Try another folder, kind or search.</EmptyState>}
 
-      {picked.size > 0 && (
+      {(picked.size > 0 || forYouTube) && (
         <Paper
           withBorder
           shadow="sm"
@@ -1594,16 +1608,39 @@ export function AssetsPage() {
         >
           <Group gap="sm">
             <Text size="sm" fw={600}>
-              {picked.size} picked
+              {forYouTube && picked.size === 0 ? 'Tick the videos to upload' : `${picked.size} picked`}
             </Text>
-            <Button size="xs" leftSection={<IconFolderSymlink size={14} />} onClick={() => setMoving([...picked])}>
-              Move to folder
-            </Button>
-            <Text size="xs" c="dimmed" visibleFrom="sm">
-              or drag them onto a folder
-            </Text>
-            <Button size="xs" variant="subtle" color="gray" onClick={() => setPicked(new Set())} ml="auto">
-              Clear
+            {(forYouTube || videosPicked.length > 0) && (
+              <Button size="xs" leftSection={<IconBrandYoutube size={14} />} disabled={!videosPicked.length} onClick={() => setToYouTube(videosPicked)}>
+                Upload {videosPicked.length} {videosPicked.length === 1 ? 'item' : 'items'}
+                {forYouTube ? '' : ' to YouTube'}
+              </Button>
+            )}
+            {forYouTube ? (
+              <Anchor component={Link} to="/assets/youtube" size="xs">
+                Videos still in a folder on a PC?
+              </Anchor>
+            ) : (
+              <>
+                <Button size="xs" variant="default" leftSection={<IconFolderSymlink size={14} />} onClick={() => setMoving([...picked])}>
+                  Move to folder
+                </Button>
+                <Text size="xs" c="dimmed" visibleFrom="sm">
+                  or drag them onto a folder
+                </Text>
+              </>
+            )}
+            <Button
+              size="xs"
+              variant="subtle"
+              color="gray"
+              onClick={() => {
+                if (forYouTube) pickForYouTube(false);
+                else setPicked(new Set());
+              }}
+              ml="auto"
+            >
+              {forYouTube ? 'Cancel' : 'Clear'}
             </Button>
           </Group>
         </Paper>
@@ -1648,6 +1685,19 @@ export function AssetsPage() {
                     </Text>
                   </Group>
                 </UnstyledButton>
+                {forYouTube && items.length > 0 && (
+                  <Checkbox
+                    size="xs"
+                    label="All"
+                    aria-label={`Pick every video in ${name}`}
+                    checked={items.every((a) => picked.has(a.id))}
+                    indeterminate={items.some((a) => picked.has(a.id)) && !items.every((a) => picked.has(a.id))}
+                    onChange={(e) => {
+                      const on = e.currentTarget.checked;
+                      setPicked((p) => new Set(on ? [...p, ...items.map((a) => a.id)] : [...p].filter((id) => !items.some((a) => a.id === id))));
+                    }}
+                  />
+                )}
                 {sounds.length > 1 && (
                   <Button size="compact-xs" variant="light" leftSection={<IconPlayerPlayFilled size={12} />} onClick={() => player.play(sounds[0]!, sounds)}>
                     Play all
@@ -1710,7 +1760,7 @@ export function AssetsPage() {
                       onEdit={() => setEditing(a)}
                       onReplace={() => pickVersion(a)}
                       onVersions={() => setVersionsOf(a.id)}
-                      onYouTube={() => setToYouTube(a)}
+                      onYouTube={() => setToYouTube(picked.has(a.id) && videosPicked.length > 1 ? videosPicked : [a])}
                       onYouTubeResume={() => void sendToYouTube(a, refresh)}
                       onYouTubeStop={() => void stopYouTube(a)}
                       onMove={() => setMoving(picked.has(a.id) ? [...picked] : [a.id])}
@@ -1735,7 +1785,7 @@ export function AssetsPage() {
                       onEdit={() => setEditing(a)}
                       onReplace={() => pickVersion(a)}
                       onVersions={() => setVersionsOf(a.id)}
-                      onYouTube={() => setToYouTube(a)}
+                      onYouTube={() => setToYouTube(picked.has(a.id) && videosPicked.length > 1 ? videosPicked : [a])}
                       onYouTubeResume={() => void sendToYouTube(a, refresh)}
                       onYouTubeStop={() => void stopYouTube(a)}
                       onDelete={() => void remove(a)}
@@ -1771,7 +1821,7 @@ export function AssetsPage() {
                     size="xs"
                     variant="default"
                     onClick={() => {
-                      setToYouTube(video);
+                      setToYouTube([video]);
                       setVideo(null);
                     }}
                     leftSection={<IconBrandYoutube size={14} />}
@@ -1793,8 +1843,9 @@ export function AssetsPage() {
       )}
       {toYouTube && (
         <YouTubeUpload
-          asset={toYouTube}
+          assets={toYouTube}
           onClose={() => setToYouTube(null)}
+          onQueued={() => pickForYouTube(false)}
           onStarted={(a) => {
             refresh();
             void sendToYouTube(a, refresh);
