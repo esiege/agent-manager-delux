@@ -1,4 +1,4 @@
-// The Steam branch the next upload goes live on, in a panel of its own beside the upload: its name,
+// The Steam branch the next upload goes live on, in a panel of its own beside the upload in Deploy to Steam: its name,
 // Change, and what's left to do for it in Steamworks after the first upload (Steam can't make a
 // branch from here).
 
@@ -9,13 +9,22 @@ import { useState } from 'react';
 import { api } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
 
-export function SteamBranchPanel({ config, view, locked, onChanged }: { config: SteamConfig; view: SteamUploadView; locked: boolean; onChanged: () => void }) {
+export function SteamBranchPanel({
+  config,
+  todo,
+  locked,
+  onChanged,
+}: {
+  config: SteamConfig;
+  todo: SteamUploadView['branchToMake'];
+  locked: boolean;
+  onChanged: () => void;
+}) {
   const [busy, setBusy] = useState(false);
   /** The branch as typed, while its dialog is open. */
   const [typed, setTyped] = useState<string | null>(null);
   const { game, stagingBranch } = config;
   const builds = `https://partner.steamgames.com/apps/builds/${config.appId}`;
-  const todo = view.branchToMake;
 
   const act = async (work: () => Promise<unknown>, done: string, failed: string) => {
     setBusy(true);

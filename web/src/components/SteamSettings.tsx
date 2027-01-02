@@ -64,7 +64,7 @@ export function SteamSettings({
               upload: draft.upload && uploadOf(draft.upload),
             },
       });
-      notifySuccess(remove ? `${game} is off the Steam panel` : `Saved ${game}'s Steam settings`);
+      notifySuccess(remove ? `${game} is no longer set up for Steam` : `Saved ${game}'s Steam settings`);
       onSaved();
       onClose();
     } catch (e) {

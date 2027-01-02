@@ -5,8 +5,8 @@
 // account to approve the change in its mobile app, so a promotion waits until Steam shows it live.
 // https://partner.steamgames.com/doc/webapi/ISteamApps
 
-import { releasedAtOf, type Release } from './contract';
-import { checkSteamUpload, type SteamUpload, type SteamUploadView } from './steamUpload';
+import { releasedAtOf, releaseTypeOf, type Release } from './contract';
+import { checkSteamUpload, steamRunActive, type SteamRun, type SteamUpload, type SteamUploadView } from './steamUpload';
 
 /** Steam's name for the branch players get, in its Web API. */
 export const STEAM_PUBLIC_BRANCH = 'public';
@@ -232,4 +232,65 @@ export function rollbackTarget(history: readonly SteamPromotion[], liveBuildId: 
   const last = history.find((p) => p.state === 'live' && p.kind === 'promote' && p.buildId === liveBuildId);
   if (!last?.fromBuildId) return null;
   return { buildId: last.fromBuildId, version: last.fromVersion };
+}
+
+// ---- Each release's own part of it ----
+
+/** What a game's Steam setup means for one of its releases: the Deploy to Steam part of its card. */
+export interface SteamOfRelease {
+  /** The finished package on the PC is this release's build, so it can be uploaded. */
+  packaged: boolean;
+  /** The release the finished package is of, when it's another one here. */
+  packagedVersion: string | null;
+  /** This release's last upload or checks. */
+  run: SteamRun | null;
+  /** Another release's upload or checks, under way on the same PC. */
+  otherRun: SteamRun | null;
+  /** Its first upload still needs the branch made in Steamworks. */
+  branchToMake: boolean;
+  staged: boolean;
+  live: boolean;
+  /** Promote makes this build live: staging's, when it's this release's. */
+  promote: SteamBuild | null;
+  rollback: SteamGameView['previous'];
+  pending: SteamPromotion | null;
+}
+
+/**
+ * By release id, for the game's own releases: not its guide's, its site's or its production ones.
+ * What matches none of them goes to the newest, so it's never out of sight; an upload doesn't, since
+ * that would offer one version's build on another's card.
+ */
+export function steamByRelease(view: SteamGameView, releases: readonly Release[]): Map<string, SteamOfRelease> {
+  const own = stagingReleases(releases, view.config.game).filter((r) => releaseTypeOf(r) === 'game');
+  const newest = own[0]?.id;
+  const buildOf = (name: string | null | undefined) => releaseOfBuild(own, name ?? null);
+  const packaged = buildOf(view.upload?.build);
+  const runs = (view.upload?.runs ?? []).map((run) => ({ run, of: buildOf(run.upload.build)?.id }));
+  const active = runs.find((r) => steamRunActive(r.run));
+  const holder = (id: string | null | undefined, version?: string | null) =>
+    own.find((r) => r.id === id)?.id ?? own.find((r) => version && r.version === version)?.id ?? newest;
+  const staged = view.staging && holder(view.staging.release?.id);
+  const waiting = view.pending && holder(null, view.pending.version);
+  const back = view.previous && holder(null, view.previous.version);
+  const toMake = view.upload?.branchToMake;
+  const branchOf = toMake && (runs.find((r) => r.run.id === toMake.run)?.of ?? newest);
+  const same = view.staging !== null && view.staging.buildId === view.production?.buildId;
+  return new Map(
+    own.map((r) => [
+      r.id,
+      {
+        packaged: packaged?.id === r.id,
+        packagedVersion: packaged && packaged.id !== r.id ? packaged.version : null,
+        run: runs.find((x) => x.of === r.id)?.run ?? null,
+        otherRun: active && active.of !== r.id ? active.run : null,
+        branchToMake: branchOf === r.id,
+        staged: view.staging?.release?.id === r.id,
+        live: view.production?.release?.id === r.id,
+        promote: staged === r.id && !same ? view.staging : null,
+        rollback: back === r.id ? view.previous : null,
+        pending: waiting === r.id ? view.pending : null,
+      },
+    ]),
+  );
 }
