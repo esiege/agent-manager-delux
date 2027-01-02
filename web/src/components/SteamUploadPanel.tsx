@@ -1,4 +1,4 @@
-// The upload part of a game's Steam panel (shared/src/steamUpload.ts): the build that's next, Start
+// The upload part of a release's Deploy to Steam (shared/src/steamUpload.ts): its build, Start
 // upload and Check only, and how the last run went. The steps show while they run or when one failed,
 // and before a start in its dialog. The work happens in a window on the PC, where Steam asks for the
 // sign-in. The branch is a panel of its own (SteamBranchPanel.tsx).
@@ -9,6 +9,7 @@ import {
   steamRunSteps,
   type ReleaseInstructionFile,
   type SteamConfig,
+  type SteamOfRelease,
   type SteamRunScope,
   type SteamRunState,
   type SteamStepState,
@@ -21,7 +22,6 @@ import { api } from '../lib/api';
 import { notifyError, notifySuccess } from '../lib/notify';
 import { RelativeTime } from './Time';
 
-const ACTIVE_POLL_MS = 5000;
 const STATE_TEXT: Record<SteamStepState, string> = { waiting: 'Not run', running: 'Running', ok: 'Passed', failed: 'Failed' };
 
 const LAST_TEXT: Record<SteamRunScope, Record<SteamRunState, string>> = {
@@ -40,7 +40,19 @@ function StepIcon({ state }: { state: SteamStepState }) {
   );
 }
 
-export function SteamUploadPanel({ config, view, onChanged }: { config: SteamConfig; view: SteamUploadView; onChanged: () => void }) {
+export function SteamUploadPanel({
+  config,
+  view,
+  version,
+  of,
+  onChanged,
+}: {
+  config: SteamConfig;
+  view: SteamUploadView;
+  version: string;
+  of: SteamOfRelease;
+  onChanged: () => void;
+}) {
   const [ask, setAsk] = useState<SteamRunScope | null>(null);
   const [busy, setBusy] = useState(false);
   const [wanted, setWanted] = useState<ReleaseInstructionFile[]>([]);
@@ -55,18 +67,14 @@ export function SteamUploadPanel({ config, view, onChanged }: { config: SteamCon
       .catch(() => {});
     return () => ctl.abort();
   }, [ask, game, upload.name]);
-  const run = view.runs[0] ?? null;
+  const { run } = of;
   const active = run !== null && steamRunActive(run);
   // What ran is shown by its own steps, which may not be the profile's of now.
   const steps = run ? run.upload.steps : upload.steps;
   const uploading = active && steps.some((s, i) => s.kind === 'upload' && run.steps[i]?.state === 'running');
   const signIns = upload.steps.some((s) => s.kind === 'preview' || (ask === 'upload' && s.kind === 'upload'));
 
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(onChanged, ACTIVE_POLL_MS);
-    return () => clearInterval(timer);
-  }, [active, onChanged]);
+  const blocked = of.otherRun ? `${of.otherRun.upload.build} is under way on ${upload.machine}.` : view.why;
 
   const act = async (work: () => Promise<unknown>, done: string, failed: string) => {
     setBusy(true);
@@ -109,14 +117,22 @@ export function SteamUploadPanel({ config, view, onChanged }: { config: SteamCon
   return (
     <Paper withBorder radius="md" p="md">
       <Text size="sm" c="dimmed">
-        {active ? (run.scope === 'upload' ? 'Uploading' : 'Checking') : 'Next build'}
+        {active ? (run.scope === 'upload' ? 'Uploading' : 'Checking') : 'Build'}
       </Text>
       <Text fw={700} size="lg" style={{ overflowWrap: 'anywhere' }}>
-        {active ? run.upload.build : (view.build ?? 'No finished build yet')}
+        {active ? run.upload.build : of.packaged ? view.build : 'Not ready for Steam'}
       </Text>
-      {!active && view.builtAt && (
+      {!active && of.packaged && view.builtAt && (
         <Text size="xs" c="dimmed">
           Built <RelativeTime iso={view.builtAt} span size="xs" c="dimmed" /> on {upload.machine}
+        </Text>
+      )}
+      {!active && !of.packaged && (
+        <Text size="sm">
+          {view.build
+            ? `The Steam package on ${upload.machine} is ${of.packagedVersion ?? view.build}${of.packagedVersion ? '' : ', which has no release here'}.`
+            : `${upload.machine} has no finished Steam package yet.`}{' '}
+          Ask an agent to package {version}.
         </Text>
       )}
 
@@ -138,27 +154,21 @@ export function SteamUploadPanel({ config, view, onChanged }: { config: SteamCon
             {uploading ? `To stop the upload itself, close its window on ${run.upload.machine}.` : `Look at the window on ${run.upload.machine}.`}
           </Text>
         </Group>
-      ) : (
+      ) : of.packaged ? (
         <Group gap="xs" mt="sm">
-          <Button size="xs" leftSection={<IconUpload size={14} />} disabled={view.why !== null || !view.build} onClick={() => setAsk('upload')}>
+          <Button size="xs" leftSection={<IconUpload size={14} />} disabled={blocked !== null} onClick={() => setAsk('upload')}>
             Start upload
           </Button>
-          <Button
-            size="xs"
-            variant="default"
-            leftSection={<IconListCheck size={14} />}
-            disabled={view.why !== null || !view.build}
-            onClick={() => setAsk('checks')}
-          >
+          <Button size="xs" variant="default" leftSection={<IconListCheck size={14} />} disabled={blocked !== null} onClick={() => setAsk('checks')}>
             Check only
           </Button>
-          {view.why && (
+          {blocked && (
             <Text size="xs" c="orange">
-              {view.why}
+              {blocked}
             </Text>
           )}
         </Group>
-      )}
+      ) : null}
       {run && !active && (
         <Text size="xs" c={run.state === 'failed' ? 'red' : 'dimmed'} mt="sm" style={{ overflowWrap: 'anywhere' }}>
           Last: {run.upload.build} {LAST_TEXT[run.scope][run.state]} <RelativeTime iso={run.endedAt ?? run.askedAt} span size="xs" c="dimmed" />

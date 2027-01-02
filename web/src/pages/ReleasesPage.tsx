@@ -14,15 +14,15 @@
 // Release settings (the header button): each game's cadence and versioning rules (ReleaseSettings.tsx).
 // Incoming releases, above the list: the ones asked for with Request one now that haven't gone out,
 // with when each should be out (IncomingReleases.tsx).
-// Steam, above those: what's on staging and what players have, with Promote to production
-// (SteamPanel.tsx), for the games set up in Steam settings (SteamSettings.tsx) or in the chat; and the
-// same for Epic, where the person releases from Epic's own portal (EpicPanel.tsx).
+// Deploy to Steam, in each release's card, for that release (SteamDeploy.tsx), for the games set up in
+// Steam settings (SteamSettings.tsx) or in the chat. Epic is above the list (EpicPanel.tsx):
+// the person releases from Epic's own portal.
 // A release whose file is still going to Google Drive shows how far it is, with Cancel and, later,
 // Upload now (ReleaseUpload.tsx).
 // Change notes link the tasks they name ("1020: UFOs only in Las Vegas", "T-12") that are on the
 // project's board, with the task's status and title on hover.
 
-import { TASK_STATUS_LABEL, feedbackReleases, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, releaseUploadActive, releaseUploadQuiet, type EpicResponse, type Feedback, type FeedbackMedia, type FeedbackRelease, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type SteamResponse, type TaskSummary } from '@agent-manager-delux/shared';
+import { TASK_STATUS_LABEL, feedbackReleases, RELEASE_TYPES, RELEASE_TYPE_LABEL, releasedAtOf, releaseNameOf, releaseTypeOf, releaseUploadActive, releaseUploadQuiet, steamByRelease, steamRunActive, type EpicResponse, type Feedback, type FeedbackMedia, type FeedbackRelease, type IncomingReleasesResponse, type LoopView, type Release, type ReleaseNotesListResponse, type ReleasesResponse, type ReleaseTask, type SteamResponse, type TaskSummary } from '@agent-manager-delux/shared';
 import { ActionIcon, Anchor, Badge, Box, Button, Group, Paper, Select, Stack, Switch, Text, Title, Tooltip, Typography, UnstyledButton } from '@mantine/core';
 import { IconBrandSteam, IconFileText, IconChevronDown, IconChevronRight, IconExternalLink, IconFoldDown, IconFoldUp, IconLink, IconPhoto, IconSettings, IconX } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -40,7 +40,7 @@ import { ReleaseInstructions } from '../components/ReleaseInstructions';
 import { ReleaseUpload, ReleaseUploadBadge } from '../components/ReleaseUpload';
 import { ReleaseSettings } from '../components/ReleaseSettings';
 import { EmptyState, LoadError, TableSkeleton } from '../components/States';
-import { SteamPanel } from '../components/SteamPanel';
+import { SteamDeploy, SteamTag, type SteamDeployProps } from '../components/SteamDeploy';
 import { SteamSettings } from '../components/SteamSettings';
 import { RelativeTime, UpdatedAgo } from '../components/Time';
 import { useBlocked } from '../hooks/useBlocked';
@@ -54,7 +54,7 @@ import { useUrlState } from '../lib/urlState';
 import { spelledAs, usePageProjects } from '../lib/siteProject';
 
 const POLL_MS = 30_000;
-/** While a release's file is uploading. */
+/** While a release's file, or a build for Steam, is uploading. */
 const UPLOADING_POLL_MS = 5000;
 const FOLD_CHARS = 900;
 const FOLD_LINES = 14;
@@ -234,13 +234,16 @@ interface ReleaseCardProps {
   /** The release each note's change went out in, by note id. */
   fixedIn: Readonly<Record<string, FeedbackRelease | null>>;
   onNotesSaved: () => void;
+  /** Its part of the game's Steam setup, when it has one. */
+  steam: Omit<SteamDeployProps, 'version' | 'onChanged'> | undefined;
+  onSteamChanged: () => void;
   /** The manager's clock as the releases were loaded. */
   now: Date;
   onChanged: () => void;
 }
 
 /** A folded release: one row with its project, version, name and date. */
-function ReleaseRow({ release: r, latest, highlighted, onToggle, notes, now }: ReleaseCardProps) {
+function ReleaseRow({ release: r, latest, highlighted, onToggle, notes, steam, now }: ReleaseCardProps) {
   const blockedNow = useBlocked();
   const shots = r.screenshots?.length ?? 0;
   return (
@@ -276,6 +279,11 @@ function ReleaseRow({ release: r, latest, highlighted, onToggle, notes, now }: R
           </Group>
         </UnstyledButton>
         {r.upload && <ReleaseUploadBadge upload={r.upload} now={now} />}
+        {steam && (
+          <Box visibleFrom="xs" mt={3} lh={1}>
+            <SteamTag {...steam} />
+          </Box>
+        )}
         {shots > 0 && (
           <Tooltip label={`${shots} screenshot${shots === 1 ? '' : 's'}`}>
             <Group gap={2} wrap="nowrap" c="dimmed" visibleFrom="xs">
@@ -307,7 +315,7 @@ function ReleaseRow({ release: r, latest, highlighted, onToggle, notes, now }: R
 }
 
 function ReleaseCard(props: ReleaseCardProps) {
-  const { release: r, latest, highlighted, collapsed, onToggle, notes, tasks, namedTasks, fixedIn, onNotesSaved, now, onChanged } = props;
+  const { release: r, latest, highlighted, collapsed, onToggle, notes, tasks, namedTasks, fixedIn, onNotesSaved, steam, onSteamChanged, now, onChanged } = props;
   if (collapsed) return <ReleaseRow {...props} />;
   const shots = asMedia(r);
   return (
@@ -357,6 +365,8 @@ function ReleaseCard(props: ReleaseCardProps) {
         </Group>
 
         {r.upload && <ReleaseUpload release={r} upload={r.upload} now={now} onChanged={onChanged} />}
+
+        {steam && <SteamDeploy {...steam} version={r.version} onChanged={onSteamChanged} />}
 
         {r.links.length > 0 && (
           <Group gap="md" wrap="wrap">
@@ -439,7 +449,9 @@ export function ReleasesPage() {
   const notesPoll = usePolling<ReleaseNotesListResponse>('release-notes', loadNotes, { intervalMs: POLL_MS });
   const incomingPoll = usePolling<IncomingReleasesResponse>('releases-incoming', loadIncoming, { intervalMs: POLL_MS });
   const epicPoll = usePolling<EpicResponse>('releases-epic', loadEpic, { intervalMs: POLL_MS });
-  const steamPoll = usePolling<SteamResponse>('releases-steam', loadSteam, { intervalMs: POLL_MS });
+  const [steamRunning, setSteamRunning] = useState(false);
+  const steamPoll = usePolling<SteamResponse>('releases-steam', loadSteam, { intervalMs: steamRunning ? UPLOADING_POLL_MS : POLL_MS });
+  useEffect(() => setSteamRunning((steamPoll.data?.games ?? []).some((g) => g.upload?.runs.some(steamRunActive))), [steamPoll.data]);
   const { params, update } = useUrlState();
   const focusId = params.get('id');
   const latestOnly = params.get('show') === 'latest';
@@ -468,6 +480,13 @@ export function ReleasesPage() {
     });
 
   const everything = useMemo(() => data?.releases ?? [], [data]);
+  // Each release's own part of its game's Steam setup; none for websites, guides and games not on Steam.
+  const steamOf = useMemo(() => {
+    const by = new Map<string, Omit<SteamDeployProps, 'version' | 'onChanged'>>();
+    for (const view of steamPoll.data?.games ?? [])
+      for (const [id, of] of steamByRelease(view, everything)) by.set(id, { view, of, keySet: steamPoll.data!.keySet });
+    return by;
+  }, [steamPoll.data, everything]);
   // Playtest notes by release, oldest first: all of them, done or not, for as long as feedback is kept.
   const notesByRelease = useMemo(() => {
     const by = new Map<string, Feedback[]>();
@@ -559,11 +578,6 @@ export function ReleasesPage() {
       />
       <ReleaseSettings opened={settingsOpen} onClose={() => setSettingsOpen(false)} games={games} initialGame={game} onRequested={incomingPoll.refresh} />
       <SteamSettings opened={steamOpen} onClose={() => setSteamOpen(false)} games={games} initialGame={game} data={steamPoll.data} onSaved={steamPoll.refresh} />
-      <SteamPanel
-        data={steamPoll.data}
-        game={game}
-        onChanged={steamChanged}
-      />
       <EpicPanel
         data={epicPoll.data}
         game={game}
@@ -641,6 +655,8 @@ export function ReleasesPage() {
                   tasks={notesTasks}
                   namedTasks={namedTasks}
                   fixedIn={fixedIn}
+                  steam={steamOf.get(r.id)}
+                  onSteamChanged={steamChanged}
                   now={new Date(data!.now)}
                   onChanged={refresh}
                   onNotesSaved={() => {
